@@ -96,8 +96,8 @@ var HorizonDays = int(History / (24 * time.Hour))
 func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opts statelog.ApplyOptions) (int, error) {
 	r, err := Decode(rec.Payload)
 	if err != nil {
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return 0, err
 		}
 		return 0, fmt.Errorf("usage: apply at %s: %w", rec.Position, err)
@@ -293,7 +293,7 @@ func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Pos
 		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Ledger),
 		func(i int) []any {
 			l := r.Ledger[i]
-			return []any{s.Day, s.Node, s.Seat, l.Wake, l.Disposition, l.Outcome, l.Turns, l.Input,
+			return []any{s.Day, s.Node, s.Seat, l.Wake, string(l.Disposition), l.Outcome, l.Turns, l.Input,
 				l.Output, l.CacheRead, l.CacheWrite, l.Gapped}
 		})
 	if err != nil {

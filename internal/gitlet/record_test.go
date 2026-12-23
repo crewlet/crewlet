@@ -2,6 +2,7 @@ package gitlet_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,11 +13,11 @@ import (
 // A NEWER BUILD'S RECORD ROUND-TRIPS LOSSLESSLY: a field this build has no name
 // for is carried back on encode, so a node that republishes a record it only
 // half understood never strips the half it did not — and the envelope of a
-// record at a version this build cannot read still decodes, since that is
+// record needing a field this build does not read still decodes, since that is
 // what files it.
 func TestANewerRecordRoundTripsLosslessly(t *testing.T) {
 	t.Parallel()
-	body, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-1", gitlet.RecordVersion)
+	body, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,26 +46,26 @@ func TestANewerRecordRoundTripsLosslessly(t *testing.T) {
 		t.Fatalf("a carried key won over the field this build set: %s", again)
 	}
 
-	future, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-2", gitlet.RecordVersion+3)
+	future, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-2", []string{unreadField})
 	if err != nil {
 		t.Fatal(err)
 	}
 	env, err := gitlet.DecodeEnvelope(future)
-	if err != nil || env.V != gitlet.RecordVersion+3 || env.Subject != gitlet.RepoSubject("repo-a") {
+	if err != nil || !slices.Equal(env.Needs, []string{unreadField}) || env.Subject != gitlet.RepoSubject("repo-a") {
 		t.Fatalf("a future record's envelope = %+v, %v", env, err)
 	}
 	if _, err := gitlet.Decode(future); err == nil {
-		t.Fatal("a record at a version this build does not read decoded whole")
+		t.Fatal("a record needing a field this build does not read decoded whole")
 	} else {
-		var future *gitlet.ErrFutureVersion
-		if !errors.As(err, &future) {
-			t.Fatalf("a future record's decode = %v, want *ErrFutureVersion", err)
+		var unread *statelog.UnreadError
+		if !errors.As(err, &unread) {
+			t.Fatalf("a future record's decode = %v, want *statelog.UnreadError", err)
 		}
 		// THE SUBJECT IS WHAT THE DEFERRAL IS FILED UNDER, so it travels on
 		// the error rather than being re-derived by the caller.
-		if future.Subject != gitlet.RepoSubject("repo-a") || future.Got != gitlet.RecordVersion+3 ||
-			future.Want != gitlet.RecordVersion {
-			t.Fatalf("the future version names %+v", future)
+		if unread.Domain != "gitlet" || unread.Subject != gitlet.RepoSubject("repo-a").String() ||
+			!slices.Equal(unread.Fields, []string{unreadField}) {
+			t.Fatalf("the unread record names %+v", unread)
 		}
 	}
 }
@@ -89,7 +90,7 @@ func TestTheBarrierCarriesNoOpID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode the barrier: %v", err)
 	}
-	if env.OpID != "" || env.V != 1 || env.Gen != 2 || env.Subject != gitlet.BarrierSubject() ||
+	if env.OpID != "" || len(env.Needs) != 0 || env.Gen != 2 || env.Subject != gitlet.BarrierSubject() ||
 		len(env.Scope) != 1 || env.Scope[0] != statelog.FrameworkScope {
 		t.Fatalf("the barrier decodes as %+v", env)
 	}

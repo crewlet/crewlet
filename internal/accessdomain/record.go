@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/iam"
@@ -12,38 +11,17 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// RecordVersion is the record shape THIS BUILD can decode, never the version
-// it stamps: a writer stamps the lowest version that reads its record, computed
-// by [Encode] from [versionedFields], and a record above this is retained.
-//
-//   - 1: the base format: a told record, an SSH certificate, an SSH command, a
-//     seat's removal, an hour's expiry, the trim's trimmed record, and the
-//     framework's eviction, generation and barrier.
-//   - 2: a verdict on a delegated request ([KindVerdict]: [OpVerdict], and
-//     [OpResealed] on its subject), which a build at 1 has no applier or
-//     table for.
-//   - 3: a step of a growth act ([KindGrowth]: [OpGrowth]), which a build at
-//     2 has no applier or table for.
-const RecordVersion = 3
-
-// baseRecordVersion is version 1, the base format.
-const baseRecordVersion = 1
-
-// GateRecordVersion is the version every gate-installing record carries for
-// ever: a node's eviction.
-const GateRecordVersion = 1
-
 // versionedFields is every field or kind an access record has gained since the
-// base format, with the version a reader needs to apply a record carrying it
-// (package doc, "A new record kind joins without reshaping").
+// base format, which is every one this build reads (package doc, "A new record
+// kind joins without reshaping").
 //
 // A KIND NO TAG HAS SHIPPED STILL GETS ITS ROW: a rolling upgrade's builds
 // disagree about it all the same, and one without the row would fault on the
 // record rather than retain it. The row covers every op on the kind's subject,
 // a verdict's reseal included.
 var versionedFields = statelog.RecordFields{
-	{Name: "Subject.Kind verdict", Since: 2, Path: []string{"subject", "k"}, Equals: string(KindVerdict)},
-	{Name: "Subject.Kind growth", Since: 3, Path: []string{"subject", "k"}, Equals: string(KindGrowth)},
+	{Name: "Subject.Kind verdict", Path: []string{"subject", "k"}, Equals: string(KindVerdict)},
+	{Name: "Subject.Kind growth", Path: []string{"subject", "k"}, Equals: string(KindGrowth)},
 }
 
 // OpKind is what a record does.
@@ -104,11 +82,12 @@ var OpKinds = []OpKind{
 // Valid reports whether an op off the wire is one this build knows.
 func (o OpKind) Valid() bool { return slices.Contains(OpKinds, o) }
 
-// RecordEnvelope decodes at every version, before V is consulted. Its eight
-// keys are every strict domain's eight and are reserved for the format's life.
+// RecordEnvelope decodes whatever the record needs, before that is asked. Its
+// eight keys are every strict domain's eight and are reserved for the format's life.
 type RecordEnvelope struct {
-	// V is the record version.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by the
+	// encoder; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is the idempotency key, the broker's message id and the ledger's key.
 	OpID string `json:"op_id,omitempty"`
@@ -148,7 +127,7 @@ type MutationRecord struct {
 	RecordEnvelope
 
 	// Mutation is the typed payload for (Subject.Kind, Op), left as opaque
-	// bytes when the version is above this build's.
+	// bytes when the record needs a field this build does not read.
 	Mutation json.RawMessage `json:"mutation,omitempty"`
 
 	// The actor, as iam.ActorFor records a principal.
@@ -161,29 +140,11 @@ type MutationRecord struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// ErrFutureVersion reports a record a newer build wrote, naming its subject
-// for the deferral arm that files it.
-type ErrFutureVersion struct {
-	Got     int
-	Want    int
-	Subject Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("accessdomain: the record on %s is version %d and this build reads %d: "+
-		"it is retained at its position and reprocessed by a build that knows the shape",
-		e.Subject, e.Got, e.Want)
-}
-
-// DecodeEnvelope is the first pass, and it never fails on version.
+// DecodeEnvelope is the first pass, and it never fails on what a record needs.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	var env RecordEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return RecordEnvelope{}, fmt.Errorf("accessdomain: decode the record envelope: %w", err)
-	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("accessdomain: a record carries version %d: every "+
-			"record states its version", env.V)
 	}
 	if err := env.Subject.Validate(); err != nil {
 		return RecordEnvelope{}, err
@@ -191,16 +152,17 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	return env, nil
 }
 
-// Decode is the second pass, and it may refuse on version. It returns the
-// envelope beside the error whenever the envelope decoded, for the deferral.
+// Decode is the second pass, and it refuses a record needing a field this build
+// does not read ([statelog.UnreadError]). It returns the envelope beside the
+// error whenever the envelope decoded, for the deferral.
 func Decode(payload []byte) (MutationRecord, error) {
 	env, err := DecodeEnvelope(payload)
 	if err != nil {
 		return MutationRecord{}, err
 	}
-	if env.V > RecordVersion {
-		return MutationRecord{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return MutationRecord{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "accessdomain", Subject: env.Subject.String(), Fields: unread,
 		}
 	}
 	var rec MutationRecord
@@ -214,39 +176,24 @@ func Decode(payload []byte) (MutationRecord, error) {
 }
 
 // Encode renders a record, carrying back whatever a newer build wrote, and
-// stamps it with the lowest version that reads it. A zero version is "stamp
-// it"; a set one is kept, and refused below what the record carries.
-func Encode(rec MutationRecord) ([]byte, error) { return encodeWith(rec, versionedFields) }
-
-// encodeWith is [Encode] under a named field table.
-func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error) {
-	stamp := rec.V == 0
-	if stamp {
-		rec.V = baseRecordVersion
-	}
+// states the versioned fields it needs ([statelog.RecordFields.Stamp]). A
+// writer leaves Needs unset; one already stated is kept, as a relay keeps its
+// writer's.
+func Encode(rec MutationRecord) ([]byte, error) {
 	data, err := jsoncarry.Encode(rec, rec.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("accessdomain: encode the record on %s: %w", rec.Subject, err)
 	}
-	minimum, err := fields.Minimum(string(rec.Op), data)
+	needs, err := versionedFields.Stamp(string(rec.Op), data, rec.Needs, rec.readByEveryBuild())
 	if err != nil {
 		return nil, fmt.Errorf("accessdomain: stamp the record on %s: %w", rec.Subject, err)
 	}
-	switch {
-	case rec.readByEveryBuild() && minimum > baseRecordVersion:
-		return nil, fmt.Errorf("accessdomain: the %s record on %s must be readable by every "+
-			"build and it carries %s", rec.Op, rec.Subject,
-			strings.Join(fields.Carried(string(rec.Op), data), ", "))
-	case rec.V >= minimum:
-	case stamp:
-		rec.V = minimum
-		if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
-			return nil, fmt.Errorf("accessdomain: encode the record on %s: %w", rec.Subject, err)
-		}
-	default:
-		return nil, fmt.Errorf("accessdomain: the %s record on %s is stamped version %d and "+
-			"carries %s; leave the version unset and the encoder stamps the lowest that reads it",
-			rec.Op, rec.Subject, rec.V, strings.Join(fields.Carried(string(rec.Op), data), ", "))
+	if slices.Equal(needs, rec.Needs) {
+		return data, nil
+	}
+	rec.Needs = needs
+	if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
+		return nil, fmt.Errorf("accessdomain: encode the record on %s: %w", rec.Subject, err)
 	}
 	return data, nil
 }

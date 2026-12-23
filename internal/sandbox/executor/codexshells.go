@@ -101,13 +101,11 @@ function lastword(l,   i, c, t, body, esc) {
 
 // codexShells is the part of a Codex run's `finish` that adds the shells that
 // ended with the run ([codexShellsJudge]): the run's own rollout's from its
-// lines at the launch, and each of its sub-agents', a rollout written since
-// the run's record ([Paths.SessionRecord]) that names the run's session, as
-// [codexSpawned] finds them.
+// lines at the launch, and each of its sub-agents' ([codexSpawnedRollouts]).
 func codexShells(paths Paths) string {
 	judge := fmt.Sprintf("awk -v max=%d -v event=%s %s", sandbox.MaxShellsNamed, codexShellsEvent,
 		shellword.Quote(codexShellsJudge))
-	return fmt.Sprintf(`[ -z "$r" ] || ! crplain "$r" || crpast "$before" "$r" | %[3]s
-[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do ! crplain "$sf" || ! grep -q -F '"session_id":"'"$sid"'"' "$sf" 2> /dev/null || %[3]s < "$sf"; done
-`, shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), judge)
+	return fmt.Sprintf(`[ -z "$r" ] || ! crplain "$r" || crpast "$before" "$r" | %[2]s
+%[1]s | while IFS= read -r sf; do %[2]s < "$sf"; done
+`, codexSpawnedRollouts(paths), judge)
 }

@@ -542,7 +542,7 @@ func serveSocket(ctx context.Context, conn *websocket.Conn,
 	// their own: a join reads the artifact and its datastore, and the read
 	// loop must not wait on that to answer a ping. One goroutine rather than
 	// one per frame, so a leave can never overtake the join it undoes.
-	rooms := &socketRooms{ops: make(chan request, roomOpsDepth)}
+	rooms := &socketRooms{ops: make(chan request, roomOpsDepth), people: svc.people}
 	var roomWorker sync.WaitGroup
 	roomWorker.Go(func() {
 		for req := range rooms.ops {
@@ -608,10 +608,19 @@ func serveSocket(ctx context.Context, conn *websocket.Conn,
 const roomOpsDepth = 16
 
 // socketRooms is one socket's room frames on their way to its room goroutine,
-// and its presence allowance.
+// its presence allowance, and who is told that its person is using the dashboard.
 type socketRooms struct {
 	ops      chan request
 	presence presenceFrames
+	people   People
+}
+
+// using says that p is using the dashboard this socket serves. Only a person has
+// devices to leave alone for it, so nobody else is noted.
+func (r *socketRooms) using(p iam.Principal) {
+	if r.people != nil && p.Kind == iam.KindPerson {
+		r.people.Using(p.ID)
+	}
 }
 
 // queue hands one room frame to the socket's room goroutine, waiting for room
@@ -759,6 +768,12 @@ func readLoop(ctx context.Context, conn *websocket.Conn,
 			if rooms.presence.take(seats.now()) {
 				rooms.queue(ctx, req)
 			}
+		case "in_use":
+			// SOMEBODY IS AT THIS DASHBOARD, as whoever the last decision of its
+			// credential says, so what is new for them is in front of them and
+			// their devices are left alone. Served in every posture, and under no
+			// allowance: it is a note in memory, told on at the hub's own pace.
+			rooms.using(who.current())
 		case "query_cancel":
 			// A QUESTION ITS CLIENT GAVE UP ON STOPS NOW, not once its wait has
 			// passed: a screen left behind a transcript page's read held this

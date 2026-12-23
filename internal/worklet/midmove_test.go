@@ -382,6 +382,28 @@ func TestAGenerationRecordNamesItsOperatorsKindAndCredential(t *testing.T) {
 	}
 }
 
+// A REANCHOR DONE AGAIN IS RECORDED AS ONE, naming the newest record it made void, and not
+// as a stream that was recreated.
+func TestAReanchorDoneAgainSaysSoInItsRecord(t *testing.T) {
+	t.Parallel()
+	facts := statelog.GenerationFacts{Generation: 2, Writer: "node-a", At: wednesday, Case: statelog.ReanchorRepeated,
+		Discarded: &statelog.TailRecord{Seq: 44, Kind: "task", Subject: "task.t-1", Writer: "node-c", OpID: "op-lost"}}
+	generation, _, err := worklet.GenerationRecord{}.GenerationRecord(facts)
+	if err != nil {
+		t.Fatalf("encode the generation: %v", err)
+	}
+	said := string(generation.Payload)
+	if !strings.Contains(said, "last reanchor of the log") || !strings.Contains(said, "op-lost") ||
+		strings.Contains(said, "recreated") {
+		t.Errorf("the record says: %s", said)
+	}
+	facts.Case, facts.Discarded, facts.Gone = statelog.ReanchorRestored, nil, &statelog.GoneRecords{From: 31, To: 35}
+	if generation, _, err = (worklet.GenerationRecord{}).GenerationRecord(facts); err != nil ||
+		!strings.Contains(string(generation.Payload), "records from 31 to 35 were gone") {
+		t.Errorf("over a trimmed log the record says %s (%v), want which records were gone", generation.Payload, err)
+	}
+}
+
 // A MOVED TASK IS FOUND BY ITS TAGS IN THE PROJECT IT MOVED TO, AND ONLY THERE.
 //
 // A project's tag filter seeks the slug and project together, so it is right

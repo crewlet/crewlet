@@ -148,6 +148,7 @@
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |
 | `skillname` | The one rewrite of a skill's name as a harness lists it (Grok Build's), for the engine and the note helper alike. |
+| `boxhome` | Whose a record in a harness's directory out of the box's home is, by the directory it names, for the engine and the note helper alike. |
 | `copilottrust` | The folders Copilot's `config.json` trusts at a start, for the engine and the note helper alike. |
 | `repoconfig` | The one reading of a checkout's own harness config a seat may trust: which files count, their digest and a remote's key, for the engine and the note helper alike. |
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
@@ -252,6 +253,11 @@
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
+| `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |
+| `webpush/webpushtest` | TEST-ONLY: a browser that opens the messages it is sent, and a push service that keeps what it took. |
+| `pushdevice` | The browsers a person is told on: who turned each on, on which proof, and when it is over with the session it was added from. |
+| `pushduty` | The duty that tells people on their devices what has come to wait on them: what is news, what is held back, and how much at once. |
+| `personpush` | What waits on a person, said as their own devices are told it: one line for each thing, worded from the domains' rows. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |
 | `capability` | What one agent seat can reach, as the seat is told it: a pure snapshot of its access, the closed list of what counts as a change, the difference between two snapshots, and the two prompt sections that say them. |
@@ -304,6 +310,7 @@
 | `vendortext` | The one form of the words a person follows at a vendor: plain words, the vendor's own UI names and menu paths, and each page linked on the words that name it. |
 | `outside` | Each integration's vendor roots (a host and the company's values) a path extends, and shortcuts: what setup steps link and Ask Crewlet offers as a vendor page card. |
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
+| `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes the stream's lead off it and reports it until it is whole. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
 | `jwks` | The one cached, singleflight reader of a published JSON Web Key Set (RSA keys only): what the Forge relay verifies Atlassian's signed token against, and the one place that decides what a key set is trusted to say. |

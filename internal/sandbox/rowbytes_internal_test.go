@@ -946,7 +946,8 @@ func worstRow(t *testing.T) PendingRun {
 		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
-		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
+		// Seen over beside the failures, one of which marks it ([Release.SeenOver]).
+		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(), SeenOver: true,
 		ResumeFailures: math.MaxInt, ResumeFailingSince: worstAt, ResumeFailingOn: worstWindow(),
 		Collected: true, CollectedAt: worstAt,
 		// THE WIDEST WINDOW A RELEASE COUNTS ONTO THE RECORD, a day's: a
@@ -1098,8 +1099,14 @@ func worstRow(t *testing.T) PendingRun {
 	for i := range wroteKeys {
 		wroteKeys[i] = writtenKey(types.ConversationWritten(fmt.Sprintf("chatlet:room:%d", i)))
 	}
+	// A FULL INBOX BATCH: internal/config's bound on turn_engine's
+	// notification_coalesce_max_batch.
+	wakeIDs := make([]string, 100)
+	for i := range wakeIDs {
+		wakeIDs[i] = uuid.NewString()
+	}
 	run := PendingRun{
-		TurnID: plain(64), WorkKey: plain(64), WorkSince: worstAt,
+		TurnID: plain(64), WorkKey: plain(64), WorkSince: worstAt, WakeIDs: wakeIDs,
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,

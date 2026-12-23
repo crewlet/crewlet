@@ -84,7 +84,7 @@ func claimRecord(t *testing.T, opID string, c atlas.Claim) []byte {
 
 // wireClaim is the log's shape of c as a person's claim under opID.
 func wireClaim(opID string, c atlas.Claim) atlasdomain.Claim {
-	out := atlasdomain.Claim{V: 1, ID: atlasdomain.ClaimID(opID),
+	out := atlasdomain.Claim{ID: atlasdomain.ClaimID(opID),
 		Entry: atlasdomain.Ref{Kind: c.Subject.Kind, Key: c.Subject.Key}, Slot: c.Slot(),
 		Facet: c.Facet.Kind, Fact: c.Facet.Fact, Relation: c.Facet.Relation,
 		External: c.Facet.Target.External, Name: c.Facet.Target.Name, Denied: c.Denied,
@@ -102,7 +102,7 @@ func wireClaim(opID string, c atlas.Claim) atlasdomain.Claim {
 func purgeEntryRecord(t *testing.T, opID string, r atlas.Ref) []byte {
 	t.Helper()
 	body, err := rawRecord(atlasdomain.EntrySubject(r), "node-a", opID, atlasdomain.OpPurge, domain(),
-		atlasdomain.Purge{V: atlasdomain.GateRecordVersion})
+		atlasdomain.Purge{})
 	if err != nil {
 		t.Fatalf("encode a purge: %v", err)
 	}
@@ -112,7 +112,7 @@ func purgeEntryRecord(t *testing.T, opID string, r atlas.Ref) []byte {
 func purgeValueRecord(t *testing.T, opID, text string) []byte {
 	t.Helper()
 	body, err := rawRecord(atlasdomain.ValueSubject(text), "node-a", opID, atlasdomain.OpPurge, domain(),
-		atlasdomain.Purge{V: atlasdomain.GateRecordVersion})
+		atlasdomain.Purge{})
 	if err != nil {
 		t.Fatalf("encode a purge: %v", err)
 	}
@@ -123,7 +123,7 @@ func purgeValueRecord(t *testing.T, opID, text string) []byte {
 func expireRecord(t *testing.T, opID string, through time.Time) []byte {
 	t.Helper()
 	body, err := rawRecord(atlasdomain.ExpirySubject(through.Add(-time.Nanosecond)), "node-a", opID,
-		atlasdomain.OpExpire, domain(), atlasdomain.Expire{V: 1, Through: through})
+		atlasdomain.OpExpire, domain(), atlasdomain.Expire{Through: through})
 	if err != nil {
 		t.Fatalf("encode an expiry: %v", err)
 	}

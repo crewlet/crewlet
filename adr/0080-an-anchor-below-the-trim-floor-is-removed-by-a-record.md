@@ -51,9 +51,10 @@ So a holder whose copy is behind appends nothing; a write or a read queued
 behind a sweep on the holder waits one record's apply; on a node that applies
 the records k times slower than the holder it waits at most about k − 1
 budgets, and never more than the cap's records; and a tick's sweeps together
-delay the holder's alarms by at most one interval. The record is version 1 for ever, declares the framework's
-scope sentinel, carries no operation id and names its writer, so an eviction
-gate drops an evicted node's. A log that arbitrates nothing — the compacted
+delay the holder's alarms by at most one interval. The record names no versioned field, ever,
+so every build reads it; it declares the framework's scope sentinel, carries no
+operation id and names its writer, so an eviction gate drops an evicted node's.
+A log that arbitrates nothing — the compacted
 vectors and usage — writes no anchor and has no such record.
 
 ## Why the obvious alternative is wrong

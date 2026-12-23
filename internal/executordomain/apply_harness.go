@@ -193,12 +193,15 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 			return w.written, err
 		}
 	}
+	if err = w.unmerged(); err != nil {
+		return w.written, err
+	}
 	if p.Turn != nil {
 		if err = w.putTurn(*p.Turn); err != nil {
 			return w.written, err
 		}
-		// A TURN WHOSE CHANGE NAMES NO ENTRY (it only removed files) keeps
-		// no provenance row: forget weighs it with the rest.
+		// A TURN NO ENTRY AND NO UNMERGED TEXT NAMES (it only removed files)
+		// keeps no provenance row: forget weighs it with the rest.
 		w.unnamed[p.Turn.Turn] = true
 	}
 	if err = w.forget(); err != nil {
@@ -406,8 +409,8 @@ func (w *harnessApply) put(f HarnessPut) error {
 	return nil
 }
 
-// forget removes every turn the record's files stopped naming that no other
-// entry of the set names.
+// forget removes every turn the record's files and unmerged texts stopped naming
+// that no other of the set's names.
 func (w *harnessApply) forget() error {
 	turns := make([]string, 0, len(w.unnamed))
 	for turn := range w.unnamed {
@@ -415,19 +418,31 @@ func (w *harnessApply) forget() error {
 	}
 	slices.Sort(turns)
 	for _, turn := range turns {
-		var one int
-		err := w.tx.QueryRowContext(w.ctx, harnessTurnNamedStatement, w.p.Handle, w.p.Harness, turn).Scan(&one)
-		switch {
-		case err == nil:
-			continue
-		case !errors.Is(err, sql.ErrNoRows):
+		named, err := w.names(turn)
+		if err != nil {
 			return err
+		}
+		if named {
+			continue
 		}
 		if err = w.exec(forgetHarnessTurnStatement, w.p.Handle, w.p.Harness, turn); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// names reports whether an entry or an unmerged text of the set names turn.
+func (w *harnessApply) names(turn string) (bool, error) {
+	for _, statement := range []string{harnessTurnNamedStatement, harnessUnmergedTurnStatement} {
+		switch one, err := w.one(statement, turn); {
+		case err != nil:
+			return false, err
+		case one != 0:
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // leftOut keeps what an apply left out, a row of its own, and drops each row it
@@ -508,24 +523,29 @@ func sameJob(a, b string) bool {
 	return xOK && yOK && x.Equal(y)
 }
 
-// harnessTurnsStand reports whether every turn the record's entries name is
-// its own or one the set keeps the provenance of, so no entry names a turn
+// harnessTurnsStand reports whether every turn the record's entries and unmerged
+// texts name is its own or one the set keeps the provenance of, so none names a turn
 // nobody can read.
 func harnessTurnsStand(ctx context.Context, tx *sql.Tx, p HarnessFiles) (bool, error) {
-	asked := map[string]bool{}
+	named := map[string]bool{}
 	for _, put := range p.Put {
 		for _, group := range put.Entries {
-			if group.Turn == "" || asked[group.Turn] || (p.Turn != nil && group.Turn == p.Turn.Turn) {
-				continue
+			named[group.Turn] = true
+		}
+	}
+	for _, u := range p.Unmerged {
+		named[u.Turn] = true
+	}
+	for turn := range named {
+		if turn == "" || (p.Turn != nil && turn == p.Turn.Turn) {
+			continue
+		}
+		if _, err := scanHarnessTurn(tx.QueryRowContext(ctx, harnessTurnStatement, p.Handle, p.Harness,
+			turn)); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
 			}
-			asked[group.Turn] = true
-			if _, err := scanHarnessTurn(tx.QueryRowContext(ctx, harnessTurnStatement, p.Handle, p.Harness,
-				group.Turn)); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return false, nil
-				}
-				return false, err
-			}
+			return false, err
 		}
 	}
 	return true, nil
@@ -558,8 +578,11 @@ func harnessWellFormed(op OpKind, p HarnessFiles) error {
 	case len(p.Put) > executorkeep.HarnessSetMaxFiles || len(p.Remove) > executorkeep.HarnessSetMaxFiles:
 		return invalid("the record writes %d files and removes %d, past the %d a set holds", len(p.Put),
 			len(p.Remove), executorkeep.HarnessSetMaxFiles)
-	case op != OpHarnessApply && len(p.Put)+len(p.Remove) == 0:
+	case op != OpHarnessApply && len(p.Put)+len(p.Remove)+len(p.UnmergedGone) == 0:
 		return invalid("the record writes and removes nothing")
+	}
+	if err := p.unmergedWellFormed(op); err != nil {
+		return err
 	}
 	if p.Turn != nil {
 		if err := p.Turn.Validate(); err != nil {

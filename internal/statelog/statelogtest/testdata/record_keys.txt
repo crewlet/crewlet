@@ -1,0 +1,11 @@
+statelog.Envelope.Gen
+statelog.Envelope.Kind
+statelog.Envelope.Needs
+statelog.Envelope.Op
+statelog.Envelope.OpID
+statelog.Envelope.Scope
+statelog.Envelope.Subject
+statelog.Envelope.Writer
+statelog.ScopeSet.Paths
+statelog.Subject.ID
+statelog.Subject.Kind

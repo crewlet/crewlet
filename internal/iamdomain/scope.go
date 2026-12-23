@@ -11,7 +11,7 @@ import (
 )
 
 // A record's scope is the complete set of buckets its apply may write, stated
-// by the writer on the envelope and readable at every version: a node that
+// by the writer on the envelope and readable by every build: a node that
 // cannot decode the record files its deferral there, and a read probes it.
 // Buckets, not per-person paths: the person is inside the payload the deferring
 // node could not decode, and a person's id would leak into every deferral row
@@ -178,7 +178,7 @@ func (s *ScopeSet) UnmarshalJSON(b []byte) error {
 //     on every subject count.
 //
 // Every other kind, an unknown one included, resolves to its declared buckets:
-// they are data readable at every version, so a newer peer's deferral lands
+// they are data every build reads, so a newer peer's deferral lands
 // where a read about those people probes.
 func (s ScopeSet) Resolve(subject Subject) statelog.ScopeSet {
 	switch subject.Kind {

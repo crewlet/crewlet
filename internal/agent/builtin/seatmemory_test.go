@@ -133,6 +133,41 @@ func TestADeleteIsTheSeatOwnerOrLeadsAlone(t *testing.T) {
 	}
 }
 
+// A TEXT NOT MERGED YET IS DELETED BY ITS DIGEST, the engine asked for that text and
+// not for the file, and never together with an entry; one the seat does not keep is
+// said to be neither the file nor an entry.
+//
+// Mutations, each red: drop the digest on its way to the engine; take both; name
+// the file as what is missing.
+func TestATextNotMergedYetIsDeletedByItsDigest(t *testing.T) {
+	t.Parallel()
+	r := &remover{}
+	tool, ctx := memoryTool(t, r, boundTo("jane"))
+	args := aFile()
+	args["unmerged"] = "d1"
+	res, err := tool.Call(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted(t, res, "a delete of one text")
+	if len(r.asked) != 1 || r.asked[0].Unmerged != "d1" || r.asked[0].Entry != "" || !strings.Contains(res.Output,
+		"The file itself stands") {
+		t.Errorf("the engine was asked %+v and the person told %s; want the text alone", r.asked, res.Output)
+	}
+	args["entry"] = "intro"
+	if res, err = tool.Call(ctx, args); err != nil || !res.Failed || len(r.asked) != 1 {
+		t.Errorf("an entry and a text together: %+v (%v), the engine asked %d times; want it refused unasked", res, err,
+			len(r.asked))
+	}
+	delete(args, "entry")
+	gone := &remover{err: &builtin.SeatMemoryNotHeld{Part: builtin.SeatMemoryUnmerged}}
+	tool, ctx = memoryTool(t, gone, boundTo("jane"))
+	if res, err = tool.Call(ctx, args); err != nil || tools.RefusalOf(res) != tools.RefusalNotFound ||
+		!strings.Contains(res.Output, "not merged yet") {
+		t.Errorf("a text the seat does not keep: %+v (%v); want it named not found", res, err)
+	}
+}
+
 // AN AGENT CANNOT DELETE SEAT MEMORY, its own or a colleague's, however
 // granted: a seat unlearning past the people who run it is the one thing the
 // rule is for (humanOnly). Mutation: drop humanOnly from the rule.
@@ -244,8 +279,8 @@ func TestADeleteTheEngineRefusesSaysWhatToCheck(t *testing.T) {
 			"hold no \"memory/notes.md\": check the path"},
 		{&builtin.SeatMemoryNotHeld{Part: builtin.SeatMemoryEntry}, tools.RefusalNotFound,
 			"holds no entry \"notes.md\": check the entry's key"},
-		{&builtin.SeatMemoryNotYet{Why: "node data-b reads the executor log to record version 15"},
-			tools.RefusalUnavailable, "record version 15"},
+		{&builtin.SeatMemoryNotYet{Why: "node data-b does not read harness_apply"},
+			tools.RefusalUnavailable, "does not read harness_apply"},
 		{fmt.Errorf("remove: %w", &executordomain.PartOfSkillError{Path: "skills/deploy/go.sh",
 			Skill: "skills/deploy"}), tools.RefusalInvalid, "`skills/deploy/go.sh` is part of the skill " +
 			"`skills/deploy`, which is kept as one entry: deleting one of its files would leave the skill " +

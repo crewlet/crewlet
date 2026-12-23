@@ -593,18 +593,18 @@ func reanchorRules(t *testing.T, generation, voidAfter, voidBefore uint32,
 	staleAfter uint64) *statelog.Runner {
 	t.Helper()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
-			UPDATE statelog_cursor SET generation = ?, void_after = ?, void_before = ?,
-				stale_after = ?`, generation, voidAfter, voidBefore, staleAfter)
+			UPDATE statelog_cursor SET generation = ?`, generation)
 		return err
 	}); err != nil {
-		t.Fatalf("place the reanchor's rules: %v", err)
+		t.Fatalf("place the reanchor's checkpoint: %v", err)
 	}
+	placeReanchor(t, h.estate, voidBefore, voidAfter, staleAfter, statelog.Opener{})
 	h.upgrade(probeDomain{})
 	if err := h.boot(0); err != nil {
 		t.Fatalf("boot: %v", err)

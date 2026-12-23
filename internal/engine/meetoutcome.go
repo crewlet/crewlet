@@ -71,3 +71,18 @@ func outcomeOwed(m meet.Meet, closer string) []string {
 	}
 	return owed
 }
+
+// meetOutcomeAsk is what a seat's close of m asks of the participant key names,
+// said after how it closed: an answer to its outcome where that one owes it
+// ([outcomeOwed]), else nothing: a run participant, the closer's seat in its other
+// place, and a seat that answered already read the outcome and answer nothing.
+// "" where Crewlet closed m, with no outcome.
+func meetOutcomeAsk(m meet.Meet, key string) string {
+	switch {
+	case m.ClosedBy == "":
+		return ""
+	case slices.Contains(outcomeOwed(m, m.ClosedBy), key):
+		return " Read it, then confirm or object to it, once for your seat."
+	}
+	return " Read it: this run has nothing to answer."
+}

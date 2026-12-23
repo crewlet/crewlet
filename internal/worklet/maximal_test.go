@@ -76,7 +76,6 @@ func TestTheMaximalCommitFitsItsDesignMaximum(t *testing.T) {
 
 	rec := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V:         worklet.RecordVersion,
 			OpID:      "0193f0a0-0000-7000-8000-000000000001",
 			Subject:   worklet.TaskSubject("b1b2b3b4-0000-4000-8000-000000000001"),
 			Op:        worklet.OpPatch,

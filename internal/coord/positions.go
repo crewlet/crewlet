@@ -20,8 +20,8 @@ type Position struct {
 // DomainPosition is what one node has done with one domain's log.
 //
 // Seq is the record it has CONSUMED (its checkpoint); AppliedThrough the
-// prefix it has APPLIED, lower whenever a record was retained (a version this
-// build cannot read). One number would make a node applying nothing look
+// prefix it has APPLIED, lower whenever a record was retained (one needing a
+// field this build does not read). One number would make a node applying nothing look
 // caught up; the trim reads Seq, a reader's coverage question AppliedThrough.
 type DomainPosition struct {
 	Seq            uint64 `json:"seq"`
@@ -49,6 +49,13 @@ type DomainPosition struct {
 	// as history the log may not hold.
 	CheckpointStoredAt time.Time `json:"checkpoint_stored_at,omitzero"`
 
+	// OpenerSeq and OpenerStoredAt name the generation record of the reanchor that
+	// placed this node's checkpoint, while its rows have not consumed it: every copy of
+	// the log holds the record at that checkpoint, and only this node's history holds
+	// this one. Zero for none. [DomainPosition.Judged] is how a peer reads them.
+	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
+	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
+
 	// Snapshot is the newest VERIFIED snapshot this node holds, and its
 	// generation travels with it: a snapshot from before a reanchor is not
 	// a donor for a node that needs one after it, and a bare sequence
@@ -62,16 +69,6 @@ type DomainPosition struct {
 	// beside AppliedThrough to tell a lagging node from a stalled one.
 	Deferred int `json:"deferred,omitempty"`
 
-	// RecordVersion is the highest record version this node's build reads on
-	// the domain's log. Deferral, a rolling upgrade's contract for a record a
-	// peer cannot apply, rests on the peer reading the ENVELOPE; a kind the
-	// envelope refuses stops the applier. So a writer about to publish such a
-	// kind waits until every node the log counts advertises a build that
-	// reads it. ZERO IS "NOT ADVERTISED" (a node counted from its presence
-	// before its first report), weighed as a build that reads nothing newer,
-	// never as one that reads everything.
-	RecordVersion int `json:"record_version,omitempty"`
-
 	// LogDiverged reports that the log holds, at this node's checkpoint,
 	// another record than the one it consumed: a broker restored from an
 	// older copy was written past this node's rows, so each holds history the
@@ -80,6 +77,16 @@ type DomainPosition struct {
 	// log refuses its own writes while this says so, as for a peer past the
 	// log's end, until the operator picks the history the fleet keeps.
 	LogDiverged bool `json:"log_diverged,omitempty"`
+}
+
+// Judged is the position by the record that says whether the log holds this node's
+// history: the one at its checkpoint, or the opener its rows have still to consume. Its
+// Seq is how far the node's rows reach on the log, never what they consumed.
+func (p DomainPosition) Judged() DomainPosition {
+	if p.OpenerSeq > p.Seq {
+		p.Seq, p.CheckpointStoredAt = p.OpenerSeq, p.OpenerStoredAt
+	}
+	return p
 }
 
 // NodePositions is one node's row in the register: every domain it runs, and

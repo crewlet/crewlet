@@ -9,8 +9,9 @@ Agents already collaborate through human-native surfaces (Slack, Jira,
 Confluence, GitHub), so a human only needs to **exist in the model**: agents
 know who they are, how to reach them and what to expect. Agents reach humans as
 they reach each other: their own colleague-surface tools, with an @-mention.
-**The engine never sends as itself**: no system bot, no engine→human
-notification channel.
+**On those surfaces the engine never sends as itself**: there is no system bot.
+What waits on a person it says in the dashboard and, where they turned
+notifications on, [on their own devices](#on-a-laptop-or-a-phone).
 
 ---
 
@@ -201,12 +202,12 @@ Two consequences:
 1. **The engine never wakes a human seat.** A mailbox wakes an *agent* into a turn; a human has none. An inbound notification whose recipient resolves to a human seat is skipped at info level (`notification_skipped`, reason `human seat`), not warned about: the person is already notified natively where the work lives (a Jira assignment emails the assignee; a Slack mention pings them). A schedule never fires into a human seat either. What the engine does tell a person about is its OWN tracker, Worklet: see [How a person learns they have work](#how-a-person-learns-they-have-work).
 2. **Agents must never wait.** The turn model is asynchronous: prompts and tool errors steer the LLM to leave state on the surface and end the turn.
 
-**On Chatlet the first consequence holds but its reason does not.** Delivery is unchanged, but with `chat.backend: chatlet` there is no Jira or Slack to notify the person: the engine is where the conversation lives and never sends as itself. A person mentioned in Chatlet learns of it when they next open the dashboard, where they get an unread count and a mention feed. See [Chatlet § What is not here](chatlet.md#what-is-not-here); an agent that needs a person *now* escalates through a surface that does push.
+**On Chatlet the first consequence holds but its reason does not.** Delivery is unchanged, but with `chat.backend: chatlet` there is no Jira or Slack to notify the person: the engine is where the conversation lives. A person mentioned in Chatlet is told [on a laptop or a phone](#on-a-laptop-or-a-phone) they turned notifications on in, and otherwise learns of it when they next open the dashboard, where they get an unread count and a mention feed.
 
 ---
 ## How a person learns they have work
 
-A person hears about work from three places:
+A person hears about work from four places:
 
 - **The vendor where the work lives.** A Jira assignment emails the assignee, a Slack mention pings them, a GitHub review request lands in their GitHub inbox. The engine forwards none of it.
 - **The engine's own inbox.** Every change to the [Worklet](task-engine.md) writes a notice to each person it concerns, under the one reason that routed it (`assignee`, `mention`, `blocking`, …); so does every record about a change on [Gitlet](gitlet.md) (`mention`, `review_requested`, `changes_requested`, …). The two are **one inbox**: the `inbox` question (`GET /inbox`) and the dashboard's Inbox interleave every native domain's notices by time. It opens to **every signed-in person**, with no app; whose inbox it is is the composed question's rule: your own or a report's you lead. Each domain's notices are then read under its own permission:
@@ -215,6 +216,7 @@ A person hears about work from three places:
 
   Somebody without Worklet still sees a question a colleague put to them on a work item, among their decisions, and may open that item and post their answer ([You may answer what you were asked](identity-and-access.md#what-each-app-opens)); agents send everything else through Worklet, so the dashboard warns when Worklet is unticked for a person. A mention in the engine's own chat is not a notice here: chat keeps its own unread counts and a mention feed, read in the dashboard's Chatlet with the `chatlet` app (the dashboard warns of an unticked Chatlet on a company that runs it).
 - **The dashboard, the moment that inbox moves.** For somebody with no Slack or Jira account this is the delivery surface.
+- **A browser they turned notifications on in**, on a laptop or a phone, while they use no dashboard: [On a laptop or a phone](#on-a-laptop-or-a-phone).
 
 The third is a **push**, not a poll:
 
@@ -260,6 +262,32 @@ The item they open is read in full beside the list, with the answer right there.
 **The Inbox badge counts what waits on you, and nothing else**: asks put to you, runs parked on you, stopped seats you can act on, and conditions you decide that you have not put off. A run you may answer that waits on somebody else counts once its delegates escalate it to people or pass their deadline. A mention, a comment on a task you are assigned or reported, or any update that only informs is listed under Updates, markable as read, and counted by no figure. On every parked run it answers about (`executors`, `decisions`) the engine states whom it is put to (`put_to`), whether to you (`put_to_you`), whether you may answer (`may_answer`) and whether it waits on you (`needs_you`); screens read those rather than deciding. `decisions` answers its `total` of what waits on you, and `answerable` for the rest you may answer. No screen asks for somebody else's queue; a lead reads a report's by name, decided by the [authority table](identity-and-access.md#the-authority-table-one-function-decides). `#/me` is the same principal's own work.
 
 **Answering an agent's decision.** The question arrives in your Inbox with its options, the one it recommends and why, and the evidence it cites. Each option is a button, the recommended one first; one press answers, and **Something else** answers in your own words. The agent is woken with your answer. Where it promised to report the outcome in a channel, the line under the answer says *"Your answer is also posted to #&lt;channel&gt;"*, and that is enforced: the agent's turn is held open until it has posted. **Your own** asks cannot carry that promise (a person has no turn to hold), so an ask you put through the dashboard or your assistant with an `inform` is refused; post the outcome yourself.
+
+### On a laptop or a phone
+
+A [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) is told what comes to wait on its person while they use no dashboard, as a rule within half a minute. No vendor's app is needed: the engine hands each message to the browser's own push service, sealed so that only that browser can read it.
+
+**Turn it on in each browser**, under **Notifications** on your [Account](identity-and-access.md#your-own-account-is-account) page. The browser asks your permission, one message arrives (within seconds as a rule, within a minute in Chrome), and you choose what it tells: the first two groups to begin with. A press on a message opens what it is about.
+
+- The dashboard has to be open at an https address, and the engine's own `api.external_url` has to be one.
+- On an iPhone or iPad, add the dashboard to the Home Screen first (**Share**, then **Add to Home Screen**), and sign in there.
+- The Crewlet desktop app's own window gets none. A browser on the same computer does.
+
+| Group | What it tells |
+|---|---|
+| `needs_you` | A question or an approval put to you, work handed to you, a review asked of you, a report that contradicts what you said of a system, an agent stopped at a limit you can raise and, for an administrator, what the engine can't put right by itself |
+| `messages` | Chat that waits on you, a mention, an answer, a reply where you wrote |
+| `finished` | Work you asked for, own or wrote that ended |
+
+An update that asks nothing of you is in the Inbox alone.
+
+- **What you have seen is not told.** You have seen what came at least a minute before you last used a dashboard, on any node. While you use one, or are in do-not-disturb in chat, nothing is told; what still waits afterwards is told then.
+- **Each thing is told once**, and again when it has something new to say: a room's next message, a limit raised and spent again. What was settled before you were told of it is never told.
+- **What waited before you turned notifications on is not news**, and nothing is a week after it came, however long an outage or a do-not-disturb lasted.
+- **A device is never flooded.** A message takes the place of the last one about the same thing. More than three of a group at once are one message, and a device takes five of a group in ten minutes; what comes past that is told together once there is room.
+- **A device that can't be reached** gets what its push service kept for it, for up to three days. One whose browser has not opened the dashboard for 83 days is told so, a week before its notifications end.
+
+One node does this, under the [`push-notifications` duty](seat-ownership.md#singleton-duties). What each person was told is a record of the [coordination store](coordination.md), so the next node to hold the duty repeats nothing. `crewlet.push.messages` counts the messages by push service and by what became of them ([Metrics](../reference/metrics.md)).
 
 ---
 
@@ -317,7 +345,7 @@ See `examples/nimbus.company.yaml` for a working org with a founder seat above t
 |-----------|----------|
 | Seat placement | Never claimed: only agent seats enter the placement sweep, so a human seat has no lease, no mailbox and no per-role MCP children, and a `placement` block on one is refused |
 | Inbox | None. A notification resolved to a human seat is skipped (`notification_skipped`, reason `human seat`) |
-| Engine notifications | None. The engine never sends as itself; agents reach humans with their own tools |
+| Engine notifications | On a person's own [devices](#on-a-laptop-or-a-phone) alone. On a vendor's surface the engine never sends as itself; agents reach humans there with their own tools |
 | Scheduler | `target: each` fans out to agent members only; an enabled `target: lead` schedule under a (possibly inherited) human lead is a **config error**; human seats cannot define role schedules |
 | Meets | Never called: `call_meet` refuses a human seat |
 | `GET /agents` | Excluded. They appear in `GET /org` with `"kind": "human"`, and Company › Structure says `human` under their name |

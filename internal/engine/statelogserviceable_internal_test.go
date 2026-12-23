@@ -72,7 +72,7 @@ func TestANodeBehindOnItsLogKeepsTheSeatsItHolds(t *testing.T) {
 	s.haltAppliers()
 	at := running.runner.Committed()
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Gen: at.Generation,
 		Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
 	})

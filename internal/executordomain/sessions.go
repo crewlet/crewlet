@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE SESSION'S BYTES: one object per capture, streamed a chunk at a time and
@@ -119,14 +120,11 @@ func placedCapture(payload []byte) (Capture, bool, error) {
 	if err != nil {
 		return Capture{}, false, fmt.Errorf("executordomain: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() || !env.Op.Valid() {
+	if len(versionedFields.Unread(env.Needs)) > 0 || !env.Subject.Kind.Valid() || !env.Op.Valid() {
 		if !mayWriteSessions(env) {
 			return Capture{}, false, nil
 		}
-		return Capture{}, false, fmt.Errorf("%w: the record on %s is version %d (this build reads %d) "+
-			"of a kind or op this build may not know, and the scope its writer stated "+
-			"reaches a seat's sessions", objstore.ErrRecordUnreadable, env.Subject, env.V,
-			RecordVersion)
+		return Capture{}, false, unreadRecord(env, "a seat's sessions")
 	}
 	if env.Subject.Kind != KindConversation || env.Op != OpCapture {
 		return Capture{}, false, nil
@@ -207,14 +205,11 @@ func summaryRecordReferences(payload []byte) ([]objstore.RecordReference, error)
 	if err != nil {
 		return nil, fmt.Errorf("executordomain: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() || !env.Op.Valid() {
+	if len(versionedFields.Unread(env.Needs)) > 0 || !env.Subject.Kind.Valid() || !env.Op.Valid() {
 		if !mayWriteSessions(env) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: the record on %s is version %d (this build reads %d) "+
-			"of a kind or op this build may not know, and the scope its writer stated "+
-			"reaches a seat's sessions", objstore.ErrRecordUnreadable, env.Subject, env.V,
-			RecordVersion)
+		return nil, unreadRecord(env, "a seat's sessions")
 	}
 	if env.Subject.Kind != KindConversation || env.Op != OpEnd {
 		return nil, nil
@@ -852,4 +847,12 @@ func (s *splicedSession) Close() error {
 		memberErr = s.member.Close()
 	}
 	return errors.Join(memberErr, s.text.Close())
+}
+
+// unreadRecord is the refusal of a record that needs a field, or is of a kind or
+// op, this build does not know, where the scope its writer stated reaches what.
+func unreadRecord(env RecordEnvelope, what string) error {
+	return fmt.Errorf("%w: the %s record on %s needs %s, of which this build does not read %s, "+
+		"and the scope its writer stated reaches %s", objstore.ErrRecordUnreadable, env.Op,
+		env.Subject, words.And(env.Needs), words.And(versionedFields.Unread(env.Needs)), what)
 }

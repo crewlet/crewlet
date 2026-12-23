@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -84,8 +85,8 @@ func (e *carriers) Queue(ctx context.Context, p gitlet.QueueProposal) (gitlet.Qu
 	return e.Estate.Queue(ctx, p)
 }
 
-// applied is a data node's applier that keeps each record it applies: its
-// version, its payload, and for a merge its push row's working_for, read in
+// applied is a data node's applier that keeps each record it applies: what
+// it needs, its payload, and for a merge its push row's working_for, read in
 // the record's own transaction.
 type applied struct {
 	statelog.Applier
@@ -96,9 +97,18 @@ type applied struct {
 
 // appliedRecord is one record [applied] kept.
 type appliedRecord struct {
-	v       int
+	needs   []string
 	payload any
 	row     sql.NullString
+}
+
+// names reports whether r names field as a record carrying f under it does:
+// where f is somebody, and needing nothing at all where it is nobody.
+func (r appliedRecord) names(field string, f *types.WorkingFor) bool {
+	if f == nil {
+		return len(r.needs) == 0
+	}
+	return slices.Contains(r.needs, field)
 }
 
 // wrap is a WrapApplier that keeps into a.
@@ -122,7 +132,7 @@ func (a *applied) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	if err != nil || payload == nil {
 		return rows, nil
 	}
-	kept := appliedRecord{v: record.V, payload: payload}
+	kept := appliedRecord{needs: record.Needs, payload: payload}
 	if m, ok := payload.(gitlet.Merge); ok {
 		switch err := tx.QueryRowContext(ctx, `SELECT working_for FROM code_pushes WHERE push_id = ?`,
 			m.MergeID).Scan(&kept.row); {
@@ -154,10 +164,11 @@ func (a *applied) find(is func(payload any) (*types.WorkingFor, bool)) (appliedR
 // gitlet.EngineWrite.WrittenFor, as the write stated it, never stated anew, to
 // the commit's push entry, the merge record and its push row, and the enqueue
 // record. Made for pat's seat, each reaches the committer made for pat and
-// lands carrying pat at gitlet.WorkingForVersion; made for nobody, it
-// reaches it made for nobody and lands carrying nothing at version 1. The estate's refusal catches a request stating
-// nothing, and the committer a carrier its asker may not state; only this
-// catches a node stating nobody in place of the carrier it was handed.
+// lands carrying pat, its record naming that; made for nobody, it reaches it
+// made for nobody and lands carrying and naming nothing. The estate's refusal
+// catches a request stating nothing, and the committer a carrier its asker may
+// not state; only this catches a node stating nobody in place of the carrier it
+// was handed.
 //
 // Mutations: the landing's proposal, the merge's or the enqueue's stating
 // nobody in place of the write's carrier, red.
@@ -174,15 +185,14 @@ func TestAnEngineWriteLandsCarryingWhomItWasMadeFor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			want := tc.writtenFor.Carrier()
-			// version is every carrying record's stamp, row a push row's
-			// working_for: the carrier's version and JSON, or 1 and NULL.
-			version, row := 1, sql.NullString{}
+			// row is a push row's working_for: the carrier's JSON, or NULL.
+			var row sql.NullString
 			if want != nil {
 				encoded, err := json.Marshal(want)
 				if err != nil {
 					t.Fatal(err)
 				}
-				version, row = gitlet.WorkingForVersion, sql.NullString{String: string(encoded), Valid: true}
+				row = sql.NullString{String: string(encoded), Valid: true}
 			}
 			carried := func(e *carriers, what, id string) {
 				t.Helper()
@@ -193,13 +203,14 @@ func TestAnEngineWriteLandsCarryingWhomItWasMadeFor(t *testing.T) {
 				}
 			}
 			// landedCarrying fails the case unless the record a kept that is
-			// asks after carries whom the write was made for, at its version.
-			landedCarrying := func(a *applied, what string, is func(payload any) (*types.WorkingFor, bool)) {
+			// asks after carries whom the write was made for, and names that
+			// under field.
+			landedCarrying := func(a *applied, what, field string, is func(payload any) (*types.WorkingFor, bool)) {
 				t.Helper()
 				rec, got, ok := a.find(is)
-				if !ok || !reflect.DeepEqual(got, want) || rec.v != version {
-					t.Errorf("the %s landed carrying %+v at version %d (applied %v), want %+v at %d", what, got,
-						rec.v, ok, want, version)
+				if !ok || !reflect.DeepEqual(got, want) || !rec.names(field, want) {
+					t.Errorf("the %s landed carrying %+v and needing %v (applied %v), want %+v named by %s", what,
+						got, rec.needs, ok, want, field)
 				}
 			}
 
@@ -212,7 +223,7 @@ func TestAnEngineWriteLandsCarryingWhomItWasMadeFor(t *testing.T) {
 			commit.WrittenFor = tc.writtenFor
 			landed := c.land(commit)
 			carried(built, "commit's push", landed.PushID)
-			landedCarrying(kept, "commit's push entry", func(payload any) (*types.WorkingFor, bool) {
+			landedCarrying(kept, "commit's push entry", "PushEntry.WorkingFor", func(payload any) (*types.WorkingFor, bool) {
 				if b, ok := payload.(gitlet.PushBatch); ok {
 					for _, e := range b.Pushes {
 						if e.PushID == landed.PushID {
@@ -233,7 +244,7 @@ func TestAnEngineWriteLandsCarryingWhomItWasMadeFor(t *testing.T) {
 				merged, ok := payload.(gitlet.Merge)
 				return merged.WorkingFor, ok && merged.MergeID == gitlet.WritePushID(m.OpID)
 			}
-			landedCarrying(kept, "merge record", isMerge)
+			landedCarrying(kept, "merge record", "Mutation.WorkingFor", isMerge)
 			if rec, _, _ := kept.find(isMerge); rec.row != row {
 				t.Errorf("the merge's push row keeps %+v of whom it was made for, want %+v", rec.row, row)
 			}
@@ -259,7 +270,7 @@ func TestAnEngineWriteLandsCarryingWhomItWasMadeFor(t *testing.T) {
 				t.Fatalf("the merge onto a queue target answered %+v %v, want it enqueued", res, err)
 			}
 			carried(queued, "enqueue", gitlet.QueueEntryID(e.OpID))
-			landedCarrying(keptQueued, "enqueue record", func(payload any) (*types.WorkingFor, bool) {
+			landedCarrying(keptQueued, "enqueue record", "Mutation.WorkingFor", func(payload any) (*types.WorkingFor, bool) {
 				enqueue, ok := payload.(gitlet.Enqueue)
 				return enqueue.WorkingFor, ok && enqueue.EntryID == gitlet.QueueEntryID(e.OpID)
 			})

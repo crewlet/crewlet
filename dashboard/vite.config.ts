@@ -7,7 +7,7 @@
 // does carry it, so `go install …@latest` serves it with no Node on the machine
 // (scripts/release-commit.sh). An engine built without it serves a page saying
 // how to get one.
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type IndexHtmlTransformResult, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -64,7 +64,58 @@ function fontLicence(): Plugin {
   };
 }
 
-// brandAssets emits the product's mark from the package that owns it.
+/** A file the build writes at a name of its own, and what it is served as. */
+interface FixedFile {
+  from: string;
+  to: string;
+  type: string;
+}
+
+// fixedFiles puts files at fixed names under `base`, and `shell` into the page
+// that names them.
+//
+// IN BOTH MODES: a build emits them, and the dev server answers them from the
+// same sources, because an emitted asset exists only in a build. Without that a
+// reader of `npm run dev` got a blank tab icon, and a proxy entry papering over
+// it forwarded the path to whatever the running engine had embedded.
+//
+// WHAT NAMES THEM IS WRITTEN HERE rather than in index.html, because a URL there
+// is `base` plus the file and the two modes disagree about a literal: the dev
+// server prefixes `base` to every root-relative URL in the shell, while a build
+// leaves one that is not a public file exactly as written. A tag injected after
+// Vite's own pass is written once, from the resolved base, and is the same in
+// both.
+function fixedFiles(
+  name: string,
+  files: readonly FixedFile[],
+  shell: (base: string, html: string) => IndexHtmlTransformResult,
+): Plugin {
+  const read = (from: string) => readFileSync(fileURLToPath(new URL(from, import.meta.url)));
+  let base = "/";
+  return {
+    name,
+    configResolved(config) {
+      base = config.base;
+    },
+    transformIndexHtml: { order: "post", handler: (html) => shell(base, html) },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? "").split("?")[0];
+        const file = files.find(({ to }) => path === `${base}${to}`);
+        if (!file) return next();
+        res.setHeader("Content-Type", file.type);
+        res.end(read(file.from));
+      });
+    },
+    generateBundle() {
+      for (const { from, to } of files) {
+        this.emitFile({ type: "asset", fileName: to, source: read(from) });
+      }
+    },
+  };
+}
+
+// brandAssets is the product's mark from the package that owns it.
 //
 // Both files are @crewlethq/icons', so the tab icon, the rail lockup, the
 // GitHub App landing page and the raster favicon a browser asks for unprompted
@@ -73,74 +124,37 @@ function fontLicence(): Plugin {
 // They are emitted rather than imported because nothing in the module graph
 // references them: the shell names the SVG in its head and the engine serves
 // the .ico from a route of its own.
-//
-// AND THE DEV SERVER SERVES THEM TOO, from the same package files, under the
-// same base: an emitted asset exists only in a build, so without this a
-// reader of `npm run dev` gets a blank tab icon and an empty lockup — and the
-// proxy entry that used to paper over that forwarded the path to whatever the
-// running engine had embedded instead.
-//
-// THE TAB ICON'S <link> IS WRITTEN HERE rather than in index.html, because its
-// URL is `base` plus the file and the two modes disagree about a literal: the
-// dev server prefixes `base` to every root-relative URL in the shell, so
-// `/static/dashboard/crewlet-icon.svg` became `/static/dashboard/static/
-// dashboard/…` there, while a build leaves a URL that is not a public file
-// exactly as written, so `/crewlet-icon.svg` stayed unprefixed in the
-// artifact. A tag injected after Vite's own pass is written once, from the
-// resolved base, and is the same in both.
-const BRAND_ASSETS: readonly { from: string; to: string }[] = [
-  { from: `${ICONS}/svg/crewlet-icon.svg`, to: "crewlet-icon.svg" },
-  { from: `${ICONS}/favicon/crewlet.ico`, to: "favicon.ico" },
-];
+const brandAssets = () =>
+  fixedFiles(
+    "crewlet:brand-assets",
+    [
+      {
+        from: `${ICONS}/svg/crewlet-icon.svg`,
+        to: "crewlet-icon.svg",
+        type: "image/svg+xml",
+      },
+      { from: `${ICONS}/favicon/crewlet.ico`, to: "favicon.ico", type: "image/x-icon" },
+    ],
+    (base) => [
+      {
+        tag: "link",
+        attrs: { rel: "icon", type: "image/svg+xml", href: `${base}crewlet-icon.svg` },
+        injectTo: "head",
+      },
+    ],
+  );
 
-function brandAssets(): Plugin {
-  const read = (from: string) => readFileSync(fileURLToPath(new URL(from, import.meta.url)));
-  let base = "/";
-  return {
-    name: "crewlet:brand-assets",
-    configResolved(config) {
-      base = config.base;
-    },
-    transformIndexHtml: {
-      order: "post",
-      handler: () => [
-        {
-          tag: "link",
-          attrs: { rel: "icon", type: "image/svg+xml", href: `${base}crewlet-icon.svg` },
-          injectTo: "head",
-        },
-      ],
-    },
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const path = (req.url ?? "").split("?")[0];
-        const asset = BRAND_ASSETS.find(({ to }) => path === `${base}${to}`);
-        if (!asset) return next();
-        res.setHeader("Content-Type", asset.to.endsWith(".svg") ? "image/svg+xml" : "image/x-icon");
-        res.end(read(asset.from));
-      });
-    },
-    generateBundle() {
-      for (const { from, to } of BRAND_ASSETS) {
-        this.emitFile({ type: "asset", fileName: to, source: read(from) });
-      }
-    },
-  };
-}
-
-// bootScreen writes what the shell paints before the app has loaded, at `base`
-// in both modes, as [brandAssets] writes the tab icon: the script that puts the
-// reader's stored mode and theme on the root, and the boot screen's own sheet.
-// Files of their own and never modules of the entry: the engine's policy admits
-// no inline script or style, and a module runs only once its whole graph has
-// arrived, seconds later on a slow connection.
+// bootScreen is what the shell paints before the app has loaded: the script that
+// puts the reader's stored mode and theme on the root, and the boot screen's own
+// sheet. Files of their own and never modules of the entry: the engine's policy
+// admits no inline script or style, and a module runs only once its whole graph
+// has arrived, seconds later on a slow connection.
 //
 // AND THE APP'S SHEET MOVES TO THE END OF THE BODY. In the head it blocks every
 // paint until its megabyte has arrived, boot screen included, so a slow
 // connection still saw a blank page. After the root it holds back nothing above
 // it, and the entry module still waits for it: a deferred script does not run
 // while a sheet the parser met before the end of the document is loading.
-const BOOT_FILES = { "boot-theme.js": "text/javascript", "boot.css": "text/css" } as const;
 const APP_SHEET = /\s*<link\s[^>]*rel="stylesheet"[^>]*href="[^"]*\/assets\/[^"]+\.css"[^>]*>/g;
 
 export function appSheetsToBodyEnd(html: string): string {
@@ -149,41 +163,63 @@ export function appSheetsToBodyEnd(html: string): string {
   return html.replace(APP_SHEET, "").replace("</body>", `${sheets.join("")}\n  </body>`);
 }
 
-function bootScreen(): Plugin {
-  const read = (file: string) =>
-    readFileSync(fileURLToPath(new URL(`./src/app/${file}`, import.meta.url)));
-  let base = "/";
-  return {
-    name: "crewlet:boot-screen",
-    configResolved(config) {
-      base = config.base;
-    },
-    transformIndexHtml: {
-      order: "post",
-      handler: (html) => ({
-        html: appSheetsToBodyEnd(html),
-        tags: [
-          { tag: "script", attrs: { src: `${base}boot-theme.js` }, injectTo: "head-prepend" },
-          { tag: "link", attrs: { rel: "stylesheet", href: `${base}boot.css` }, injectTo: "head" },
-        ],
-      }),
-    },
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const path = (req.url ?? "").split("?")[0] ?? "";
-        const file = Object.keys(BOOT_FILES).find((name) => path === `${base}${name}`);
-        if (!file) return next();
-        res.setHeader("Content-Type", BOOT_FILES[file as keyof typeof BOOT_FILES]);
-        res.end(read(file));
-      });
-    },
-    generateBundle() {
-      for (const fileName of Object.keys(BOOT_FILES)) {
-        this.emitFile({ type: "asset", fileName, source: read(fileName) });
-      }
-    },
-  };
-}
+const bootScreen = () =>
+  fixedFiles(
+    "crewlet:boot-screen",
+    [
+      { from: "./src/app/boot-theme.js", to: "boot-theme.js", type: "text/javascript" },
+      { from: "./src/app/boot.css", to: "boot.css", type: "text/css" },
+    ],
+    (base, html) => ({
+      html: appSheetsToBodyEnd(html),
+      tags: [
+        { tag: "script", attrs: { src: `${base}boot-theme.js` }, injectTo: "head-prepend" },
+        { tag: "link", attrs: { rel: "stylesheet", href: `${base}boot.css` }, injectTo: "head" },
+      ],
+    }),
+  );
+
+// webApp is the dashboard outside its own page: the service worker that shows a
+// person's notifications, the manifest that puts the dashboard on a home screen,
+// which an iPhone gives notifications to alone, and the pictures of both.
+//
+// UNHASHED: a browser knows a worker by its address, and whatever put the
+// dashboard on a home screen asks for its manifest and pictures where they were.
+// `src/contract/push.ts` holds the worker's address and the manifest its
+// pictures'; internal/api asks for each as a browser does.
+const PICTURES = ["app-180", "app-192", "app-512", "app-maskable-512", "badge-96"];
+
+const webApp = () =>
+  fixedFiles(
+    "crewlet:web-app",
+    [
+      { from: "./src/app/sw.js", to: "sw.js", type: "text/javascript" },
+      {
+        from: "./src/app/manifest.webmanifest",
+        to: "manifest.webmanifest",
+        type: "application/manifest+json",
+      },
+      ...PICTURES.map((name) => ({
+        from: `./src/app/icons/${name}.png`,
+        to: `icons/${name}.png`,
+        type: "image/png",
+      })),
+    ],
+    (base) => [
+      {
+        tag: "link",
+        attrs: { rel: "manifest", href: `${base}manifest.webmanifest` },
+        injectTo: "head",
+      },
+      // AN IPHONE'S OWN, a whole square: it cuts the corners itself, and paints the
+      // clear ones of the manifest's picture black.
+      {
+        tag: "link",
+        attrs: { rel: "apple-touch-icon", href: `${base}icons/app-180.png` },
+        injectTo: "head",
+      },
+    ],
+  );
 
 // SOURCE_NOTICES is the third-party material in the bundle that is not an npm
 // package, in the order it is appended. Each license file sits beside what it
@@ -354,6 +390,7 @@ export default defineConfig({
     fontLicence(),
     brandAssets(),
     bootScreen(),
+    webApp(),
     withPackageNotices(NOTICES),
     sourceNotices(),
   ],

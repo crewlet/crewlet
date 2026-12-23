@@ -41,6 +41,11 @@ func (l *memoryLog) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
 	return l.answer(c, key)
 }
 
+func (l *memoryLog) RemoveHarnessUnmerged(_ context.Context, c executordomain.Call,
+	_, _, _, digest string) (executordomain.HarnessResult, error) {
+	return l.answer(c, "unmerged "+digest)
+}
+
 func (l *memoryLog) answer(c executordomain.Call, key string) (executordomain.HarnessResult, error) {
 	l.calls, l.keys = append(l.calls, c), append(l.keys, key)
 	if l.err != nil {
@@ -108,6 +113,14 @@ func TestARetriedDeleteWritesOnce(t *testing.T) {
 	if _, err := d.remove(t.Context(), memoryAsker, entry); err != nil {
 		t.Fatal(err)
 	}
+	text := notesDelete("key-1")
+	text.Unmerged = "intro"
+	if _, err := d.remove(t.Context(), memoryAsker, text); err != nil {
+		t.Fatal(err)
+	}
+	if last := announced[len(announced)-1]; last.Unmerged != "intro" || last.Entry != "" {
+		t.Errorf("a delete of one text not merged yet was announced as %+v", last)
+	}
 	ops := make([]string, len(log.calls))
 	for i, c := range log.calls {
 		ops[i] = c.OpID
@@ -115,13 +128,13 @@ func TestARetriedDeleteWritesOnce(t *testing.T) {
 	if ops[0] != ops[1] {
 		t.Errorf("the same request sent again was published as %s and %s, want one operation", ops[0], ops[1])
 	}
-	for i, j := range [][2]int{{0, 2}, {3, 4}, {0, 3}, {0, 5}} {
+	for i, j := range [][2]int{{0, 2}, {3, 4}, {0, 3}, {0, 5}, {0, 6}, {5, 6}} {
 		if ops[j[0]] == ops[j[1]] {
 			t.Errorf("case %d: two different deletes share operation %s", i, ops[j[0]])
 		}
 	}
-	if log.keys[5] != "intro" || log.keys[0] != "" {
-		t.Errorf("the deletes were asked for entries %q, want the file's then the entry's", log.keys)
+	if log.keys[5] != "intro" || log.keys[0] != "" || log.keys[6] != "unmerged intro" {
+		t.Errorf("the deletes were asked for entries %q, want the file's, the entry's, then the text's", log.keys)
 	}
 }
 
@@ -237,7 +250,9 @@ func TestDeletingWhatIsGoneSaysSo(t *testing.T) {
 	var announced []types.SeatMemoryDeleted
 	log := &memoryLog{}
 	d := memoryDelete(log, &announced)
-	d.readers = func(context.Context) string { return "node data-b reads the executor log to record version 15" }
+	d.readers = func(context.Context) string {
+		return "node data-b does not read HarnessFiles.Put.Executable on the executor log"
+	}
 	_, err := d.remove(t.Context(), memoryAsker, notesDelete("key-1"))
 	var notYet *builtin.SeatMemoryNotYet
 	if !errors.As(err, &notYet) || len(log.calls) != 0 {

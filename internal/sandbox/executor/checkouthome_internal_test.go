@@ -135,8 +135,8 @@ func runShell(t *testing.T, dir, script string) {
 	}
 }
 
-// homeFiles is every file in dir, by name, with its text.
-func homeFiles(t *testing.T, dir string) map[string]string {
+// homeTree is every file in dir, by name, with its text.
+func homeTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -197,11 +197,11 @@ func TestTheSectionsGoIntoTheHomeFileTheHarnessReads(t *testing.T) {
 				if own, ok := c.home[c.into]; ok {
 					want[c.into] = own + "\n\n" + section
 				}
-				if got := homeFiles(t, agent); !maps.Equal(got, want) {
+				if got := homeTree(t, agent); !maps.Equal(got, want) {
 					t.Errorf("killed %v: the home holds %q, want %q", kill, got, want)
 				}
 				runShell(t, work, h.restore()+" && "+h.restore())
-				if got := homeFiles(t, agent); !maps.Equal(got, c.home) {
+				if got := homeTree(t, agent); !maps.Equal(got, c.home) {
 					t.Errorf("killed %v: after the put-back the home holds %q, want %q", kill, got, c.home)
 				}
 				if left, _ := filepath.Glob(filepath.Join(agent, "*"+heldShared+"*")); len(left) != 0 {
@@ -220,7 +220,7 @@ func TestTheSectionsGoIntoTheHomeFileTheHarnessReads(t *testing.T) {
 // ONE CANDIDATE NAMES NO HELD FILE: Codex's home file is the only one it
 // reads, so its gate and put-back never write or read which candidate is
 // held, and its put-back is the file's own, then the removal of a directory
-// the gate made for it ([heldMade]).
+// the gate made for it ([heldMade]), unless the person's own is still held.
 //
 // Mutation: name the held file of one candidate, or drop the made directory's
 // removal, and the script goes red.
@@ -231,7 +231,7 @@ func TestOneHomeFileCandidateNamesNoHeldFile(t *testing.T) {
 		t.Errorf("Codex's gate or put-back names the held file:\n%s\n%s", h.gate(), h.restore())
 	}
 	live := "/home/box/.codex/AGENTS.md"
-	want := "{ " + putBackHome(live, h.held, h.box, sandbox.HomeLeftInstructions) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
+	want := "{ " + putBackHome(live, h.held, h.box, sandbox.HomeLeftInstructions) + ` && { [ -n "$crkp" ] || { ` + h.removeMade(shellword.Quote(live)) + "; }; }; }"
 	if got := h.putBack(); got != want {
 		t.Errorf("Codex's put-back is\n%s\nwant\n%s", got, want)
 	}
@@ -265,7 +265,7 @@ func TestAHoldCutShortNeverReplacesTheHomesFile(t *testing.T) {
 				t.Fatalf("the gate ran to its end past a cp that killed it:\n%s", out)
 			}
 			runShell(t, work, h.restore())
-			if got := homeFiles(t, agent); !maps.Equal(got, map[string]string{"AGENTS.md": own}) {
+			if got := homeTree(t, agent); !maps.Equal(got, map[string]string{"AGENTS.md": own}) {
 				t.Errorf("after the put-back the home holds %q, want its own file whole", got)
 			}
 			for _, held := range []string{h.held, h.held + heldNone, h.held + heldLive, h.held + heldPart} {
@@ -349,7 +349,7 @@ func TestARunIsMarkedEndedOnlyOnceItsFiringsLetGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	var said bytes.Buffer
-	cmd := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\n"+everyStep(h.restore(), h.saySkipped()))
+	cmd := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\n"+h.ended(h.restore()))
 	cmd.Stderr = &said
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -381,6 +381,41 @@ func TestARunIsMarkedEndedOnlyOnceItsFiringsLetGo(t *testing.T) {
 	}
 	if waited != nil || !strings.Contains(said.String(), "notehelper: LATE") {
 		t.Errorf("the end (%v) printed %q, want the line the running firing kept", waited, said.String())
+	}
+}
+
+// EVERY RUNNER'S SCRIPT SAYS WHAT ITS FIRINGS LEFT OUT LAST, once its restore
+// has waited for them ([checkoutHome.ended]): a log printed first misses the
+// line of a firing still running at the end, whichever harness runs it.
+//
+// Mutation: print a runner's log before its restore, and its case goes red.
+func TestEveryRunSaysWhatItsFiringsLeftOutOnceTheyEnded(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/home/user"}
+	const id, fresh = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b", "01a1ff62-fbda-7aa2-af57-6c0abeb8e50c"
+	for _, h := range Registered() {
+		// Antigravity CLI's firings keep no line for the run's end.
+		c, ok := h.(checkoutHolder)
+		if !ok || h.Name() == AntigravityCLIName {
+			continue
+		}
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			home := c.checkoutHome(p)
+			restore := home.restore()
+			if k, keeps := h.(homeKeeper); keeps {
+				restore = k.homeRestore(p)
+			}
+			said, last := home.saySkipped(), restore+"; } || r=1; { "+home.saySkipped()
+			req := sandbox.RunRequest{Brief: "x", Model: "m"}
+			for of, script := range map[string]string{"fresh": h.Script(req, h.Session(req), p, ""),
+				"continued": h.Script(req, Session{ID: id, Continues: true, Fresh: fresh}, p, "")} {
+				if n, after := strings.Count(script, said), strings.Count(script, last); n == 0 || n != after {
+					t.Errorf("the %s run's script says what its firings left out %d times, %d of them once they "+
+						"ended, want every one", of, n, after)
+				}
+			}
+		})
 	}
 }
 
@@ -421,7 +456,7 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		return slices.Sorted(maps.Keys(config))
 	}
 	plain := []string{"agents", "copied", "firingLimit", "first", "importInstructions", "instructions", "limit",
-		"nestedSkillsOnly", "reserved", "skillDirs", "skillSep", "skills", "state", "workdir"}
+		"nestedSkillsOnly", "reserved", "skillDirs", "skillSep", "skills", "staging", "state", "workdir"}
 	for name, c := range map[string]struct {
 		home  checkoutHome
 		spec  checkoutSpec
@@ -434,6 +469,9 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		want := plain
 		if c.gated {
 			want = slices.Sorted(slices.Values(append(slices.Clone(plain), "budget", "gated")))
+		}
+		if name != "pi" { // whose copies are in a directory of the run's own
+			want = slices.Sorted(slices.Values(append(slices.Clone(want), "share")))
 		}
 		if got := keys(c.home, c.spec); !slices.Equal(got, want) {
 			t.Errorf("%s: the launch config's keys are %q, want %q", name, got, want)

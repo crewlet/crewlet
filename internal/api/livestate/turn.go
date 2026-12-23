@@ -38,6 +38,9 @@ type heldTurn struct {
 	// resumed from is settled, so until the set holds a new launch of the
 	// turn, the turn is on none ([LiveState.endLostRun]).
 	resumed bool
+	// over is the launch the set held for the turn until its job ended, empty
+	// once the turn resumed: its run can still be lost, and the turn with it.
+	over string
 }
 
 // turnList is the seat's turns for a reader, oldest first by start, `[]` for
@@ -228,13 +231,21 @@ func (s *LiveState) applyTurnStarted(agent *agentLive, env Envelope, payload map
 	before := agent.overlay()
 	s.touchTurn(agent, env, payload, StageContext)
 	if held := agent.turns[turnID]; held != nil && flag(payload, "resumed") {
-		held.resumed = true
+		held.resumed, held.over = true, ""
 	}
 	// THE SEAT IS WORKING FROM ITS TURN'S START, not from its first phase:
 	// the prefetch before it is work, and a seat that looked idle through
 	// it looked idle with a wake in hand.
 	agent.working()
 	return !sameTurnOverlay(before, agent.overlay())
+}
+
+// noteJobOver records that the job of the launch the set held for a turn ended,
+// so its run's loss, which can follow, is read as the turn's.
+func (s *LiveState) noteJobOver(agentID, turnID, launch string) {
+	if agent := s.agents[agentID]; agent != nil && agent.turns[turnID] != nil {
+		agent.turns[turnID].over = launch
+	}
 }
 
 // endLostRun is an executor that was LOST — `executor_failed`. The turn that
@@ -247,7 +258,8 @@ func (s *LiveState) applyTurnStarted(agent *agentLive, env Envelope, payload map
 // so a turn in any other stage only learns that it carried a failure.
 //
 // AND ONLY FROM THE LAUNCH THE TURN IS ON, which `end` says by the run the set
-// held ([LiveState.applySandbox]): the package doc's LAUNCHES.
+// held ([LiveState.applySandbox]), or [heldTurn.over] by the one it held until
+// that launch's job ended: the package doc's LAUNCHES.
 func (s *LiveState) endLostRun(env Envelope, payload map[string]any, end runEnd) bool {
 	id := str(payload, "agent_id")
 	turnID := str(payload, "turn_id")
@@ -260,7 +272,9 @@ func (s *LiveState) endLostRun(env Envelope, payload map[string]any, end runEnd)
 	}
 	held := agent.turns[turnID]
 	switch {
-	case held == nil, end == endLeft, end == endUnheld && held.resumed:
+	case held == nil, end == endLeft:
+		return false
+	case end == endUnheld && held.resumed && (held.over == "" || held.over != str(payload, "launch_id")):
 		return false
 	case held.turn.Stage == StageParked:
 		s.endTurnRecord(agent, env, turnID, true, false)

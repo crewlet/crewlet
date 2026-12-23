@@ -85,10 +85,12 @@ func (l *Local) recordSetup(ctx context.Context, layout boxLayout, spec Spec, st
 // KeepBox keeps box id where it ran, for its conversation's next turn: its job
 // ended (a container stopped, a direct box's job and all it was set up with killed), every login it
 // was seeded with written back ([collectCredentials]) and removed, the run's
-// Gitlet credential removed, and every file of its home holding one of secrets
-// (what its launches handed it, at least eight bytes each) removed by the home
-// cache's scan ([homecache.Scrub]). In that order: nothing runs in the box while
-// it is read. An error keeps nothing the caller may rely on: it reclaims the box.
+// Gitlet credential removed, every credential file a link led out of a
+// container's home emptied ([containerBox.emptyLanded]), and every file of its
+// home holding one of secrets (what its launches handed it, at least eight
+// bytes each) removed by the home cache's scan ([homecache.Scrub]). In that
+// order: nothing runs in the box while it is read. An error keeps nothing the
+// caller may rely on: it reclaims the box.
 func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error) {
 	layout, err := l.layout(id)
 	if err != nil {
@@ -109,6 +111,10 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 		// UNPAUSED FIRST: a collected box is paused, and a runtime may refuse to
 		// stop a paused container.
 		box.unpause(ctx)
+		// WHILE IT RUNS, which alone sees where they landed.
+		if err = box.emptyLanded(ctx); err != nil {
+			return KeptFacts{}, err
+		}
 		var res ExecResult
 		res, err = runHost(ctx, l.cli.command(0, "stop", "-t", strconv.Itoa(keptStopGrace), box.container))
 		if err == nil && res.ExitCode != 0 {
@@ -208,12 +214,12 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 	return fields[0], size, nil
 }
 
-// dropLogins removes from a box every file the engine wrote into it from a
+// removeLoginFiles removes from a box every file the engine wrote into it from a
 // credential that it can name: the login files at names and the run's Gitlet
-// credential ([GitAccessFile]); then the record of the logins it was seeded with.
-// Every other such file is the scan's ([homecache.Scrub]). Through the home's root,
-// so no link the box made leads a removal elsewhere.
-func dropLogins(layout boxLayout, names []string) error {
+// credential ([GitAccessFile]). Every other such file is the scan's
+// ([homecache.Scrub]). Through the home's root, so no link the box made leads a
+// removal elsewhere.
+func removeLoginFiles(layout boxLayout, names []string) error {
 	home, err := layout.openHome()
 	if err != nil {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
@@ -224,6 +230,11 @@ func dropLogins(layout boxLayout, names []string) error {
 			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
 		}
 	}
+	return nil
+}
+
+// removeLoginRecord removes a box's record of the logins it was seeded with.
+func removeLoginRecord(layout boxLayout) error {
 	if err := removeRecord(layout, credentialsRecord); err != nil {
 		return fmt.Errorf("sandbox: removing box %s's login record: %w", layout.id, err)
 	}
@@ -259,7 +270,7 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 		return &directBox{layout: layout, env: spec.Env, credentials: seeded}, executorkeep.BoxInPlace, nil
 	}
 	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box), env: spec.Env,
-		credentials: seeded}
+		credentials: seeded, secrets: spec.Secrets}
 	box.sweepEnvFiles()
 	image := kept.ImageID
 	if image == "" {

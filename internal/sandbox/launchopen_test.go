@@ -405,6 +405,7 @@ func stoppedInTheWait(t *testing.T, stopFirst bool) {
 	if err := rig.coordinator.StopSeat(context.WithValue(t.Context(), byStop{}, true), "swe", by); err != nil {
 		t.Fatalf("StopSeat: %v", err)
 	}
+	time.Sleep(waitAsksEvery) // the bubble's clock: the wait asks after a stop on its tick
 	synctest.Wait()
 	select {
 	case err := <-done:

@@ -17,11 +17,11 @@ import (
 func TestAPrefixIsAppliedOnlyBelowTheEarliestRetainedRecord(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 9)) // above this build
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1))
-	h.fetch.offer(4, env(4, "edit", "b", "op-4", 1)) // on the rows 2 left stale
-	h.fetch.offer(5, env(5, "edit", "d", "op-5", 9)) // above this build again
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", needsLater)) // above this build
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
+	h.fetch.offer(4, env(4, "edit", "b", "op-4", nil))        // on the rows 2 left stale
+	h.fetch.offer(5, env(5, "edit", "d", "op-5", needsLater)) // above this build again
 	if err := h.run(5); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -103,8 +103,8 @@ func TestAPrefixIsAppliedOnlyBelowTheEarliestRetainedRecord(t *testing.T) {
 func TestAPrefixWithNothingRetainedIsAppliedAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}

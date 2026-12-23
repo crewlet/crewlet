@@ -1,6 +1,7 @@
 /**
  * `#/account` — the signed-in reader's own page: who the engine holds them as,
- * how they prove it, where they are signed in, and the tokens that act as them.
+ * how they prove it, which browsers tell them what waits (`Notifications.tsx`),
+ * where they are signed in, and the tokens that act as them.
  *
  * # Everything here is the reader's own, and the routes say so
  *
@@ -117,6 +118,7 @@ import { auth, pathSegment, rest, RestError, type SessionAnswer } from "~/protoc
 import type { CredentialRow, DirectoryRow, SessionRow } from "~/routes/settings/Access.tsx";
 import { AuthenticatorDialog, RecoveryCodesDialog } from "~/routes/signin/SecondFactor.tsx";
 import { NewPasswordFields, newPasswordReady } from "~/routes/signin/NewPassword.tsx";
+import { Notifications } from "./Notifications.tsx";
 
 /** How the page's reads are kept current: the tab coming back asks again. */
 const READ = { refetchOnFocus: true };
@@ -173,7 +175,7 @@ export function Account() {
  */
 function noteFor(session: SessionAnswer): string {
   if (ownsAccount(session)) {
-    return "Your profile, security, sessions and tokens.";
+    return "Your profile, security, notifications, sessions and tokens.";
   }
   return tierATokenOf(session.login)
     ? "Signed in with an API token. Ends within an hour."
@@ -259,6 +261,7 @@ function PersonAccount({
     <Stack gap={4}>
       <Profile session={session} profile={profile} />
       <Security credentials={credentials} onChanged={moved} />
+      <Notifications session={session} onChanged={moved} />
       <Sessions session={session} sessions={sessions} onChanged={moved} />
       <Tokens
         owner={{ id: session.person, login: session.login, grants: profile.data?.grants ?? grants }}

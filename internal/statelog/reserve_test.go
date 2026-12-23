@@ -356,7 +356,7 @@ func purgeRecord(stamp statelog.Stamp, subject statelog.Subject, scope statelog.
 		Body string
 	}{
 		Envelope: statelog.Envelope{
-			V: 1, Kind: "object", Op: "purge", Subject: subject, OpID: opID,
+			Kind: "object", Op: "purge", Subject: subject, OpID: opID,
 			Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
 		Body: body,
@@ -377,7 +377,7 @@ func evictionRecord(stamp statelog.Stamp, subject statelog.Subject, scope statel
 		Body string
 	}{
 		Envelope: statelog.Envelope{
-			V: 1, Kind: "eviction", Op: "evict", Subject: subject, OpID: opID,
+			Kind: "eviction", Op: "evict", Subject: subject, OpID: opID,
 			Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
 		Body: body,

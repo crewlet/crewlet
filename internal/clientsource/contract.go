@@ -190,10 +190,22 @@ var contract = []Entry{
 	{"NAMED_REF_KINDS", ReadLiteral, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
 	{"MAX_REFERENCES", ReadScalar, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
 
+	// push.ts
+	{"PUSH_GROUPS", ReadLiteral, "internal/personpush.TestTheDashboardOffersEveryGroup"},
+	{"PushOff", ReadUnion, "internal/pushdevice.TestTheDashboardKnowsEveryReasonABrowserIsOff"},
+	{"PushDevice", ReadInterface, "internal/api/authapi.TestTheDashboardReadsWhatItsDevicesAnswer"},
+	{"PushDevices", ReadInterface, "internal/api/authapi.TestTheDashboardReadsWhatItsDevicesAnswer"},
+	{"PushStatement", ReadInterface, "internal/api/authapi.TestTheDashboardReadsWhatItsDevicesAnswer"},
+	{"PushStated", ReadInterface, "internal/api/authapi.TestTheDashboardReadsWhatItsDevicesAnswer"},
+	{"PUSH_WORKER_URL", ReadScalar, "internal/api.TestTheDashboardRegistersTheWorkerTheEngineServes"},
+	{"PUSH_WORKER_SCOPE", ReadScalar, "internal/api.TestTheDashboardRegistersTheWorkerTheEngineServes"},
+	{"PUSH_WORKER_POLICY", ReadScalar, "internal/api.TestTheDashboardRegistersTheWorkerTheEngineServes"},
+
 	// presence.ts
 	{"PRESENCE_ROOMS", ReadLiteral, "internal/presence.TestTheDashboardSpeaksThePresenceVocabulary"},
 	{"PRESENCE_ACTIVITIES", ReadLiteral, "internal/presence.TestTheDashboardSpeaksThePresenceVocabulary"},
 	{"PRESENCE_FRAMES_PER_SECOND", ReadScalar, "internal/presence.TestTheDashboardSpeaksThePresenceVocabulary"},
+	{"IN_USE_EVERY_MS", ReadScalar, "internal/presence.TestTheDashboardSaysItIsInUseInsideTheEnginesMinute"},
 
 	// audit.ts
 	{"OPERATOR_SOURCE", ReadScalar, "internal/events/types.TestTheAuditLogReadsEveryRuntimeAuditType"},
@@ -536,6 +548,8 @@ var contract = []Entry{
 	{"HarnessMemoryWaiting", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessMemoryLeftOut", ReadInterface,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessMemoryUnmerged", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 
 	// followups.ts

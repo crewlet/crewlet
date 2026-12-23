@@ -453,7 +453,7 @@ func TestAnEditAfterADragLeavesTheCardWhereItWasDragged(t *testing.T) {
 	})
 	if _, err := h.apply(worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: 1, OpID: "drag-1", Subject: worklet.RankOrderSubject("ENG"),
+			OpID: "drag-1", Subject: worklet.RankOrderSubject("ENG"),
 			Op: worklet.OpPatch, CreatedAt: at, Writer: "node-a",
 			Scope: worklet.ScopeSet{Terms: []worklet.ScopeTerm{{
 				Kind: worklet.TermContainer, ID: "ENG"}}},

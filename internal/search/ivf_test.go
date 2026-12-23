@@ -658,7 +658,7 @@ func TestAnIndexIsNamedAlikeAcrossGenerations(t *testing.T) {
 // AN INDEX RECORD IS JUDGED BY ITS STRUCTURE, NEVER BY THIS BUILD'S KNOBS.
 //
 // A later build may raise [search.IVFMaxLists] — a tuning constant whose
-// rationale is corpus size — and write its index at the SAME record version,
+// rationale is corpus size — and write its index naming NO NEW FIELD,
 // since the record's shape did not change. Refused here as a writer fault,
 // every node still on this build would fail that record on every redelivery
 // for the length of the upgrade. So an index of twice this build's ceiling is

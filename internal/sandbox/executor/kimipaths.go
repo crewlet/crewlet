@@ -18,16 +18,9 @@ func (p Paths) KimiAgents() string { return p.KimiHome() + "/agents" }
 func (p Paths) KimiMCPConfig() string { return p.KimiHome() + "/mcp.json" }
 
 // KimiHomeMCPConfig is the home's own `mcp.json`, held in the run's work
-// directory while the run's servers stand in its place, and put back once
-// Kimi has stopped ([kimiRestoreMCP]): empty where the home had none.
+// directory while the run's servers stand in its place ([holdHomeAt]), and put
+// back once Kimi has stopped ([kimiPutBackMCP]).
 func (p Paths) KimiHomeMCPConfig() string { return p.WorkDir() + "/kimi-home-mcp.json" }
-
-// KimiMCPOurs is the names the run's servers stand under in the home's
-// `mcp.json`, recorded before they are written there and removed once the
-// home's own file is back: a run cut off between the two left them, and the
-// next run's start takes them out of the file as it then stands
-// ([kimiMCPLeftOut]).
-func (p Paths) KimiMCPOurs() string { return p.WorkDir() + "/kimi-mcp-ours.json" }
 
 // KimiSessions is the directory Kimi files each session's directory under,
 // `wd_<cwd>_<hash>/session_<uuid>/`.
@@ -49,7 +42,7 @@ func (p Paths) KimiServerPid() string { return p.WorkDir() + "/kimi-server.pid" 
 // KimiMCPConfigFresh is where a continuing run's MCP servers are written a
 // second time, wired to the job's other bridge token, for a session its script
 // starts in the continued one's place ([sandbox.RunRequest.FreshWiring]),
-// which the script moves over [Paths.KimiMCPConfig] where it starts one and
+// which the script lays over [Paths.KimiMCPConfig] where it starts one and
 // removes where it continues ([kimiSessionGate]).
 func (p Paths) KimiMCPConfigFresh() string { return p.WorkDir() + "/kimi-mcp-fresh.json" }
 

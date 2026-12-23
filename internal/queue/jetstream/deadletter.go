@@ -197,7 +197,8 @@ func (q *Queue) DeadLetterFrame(ctx context.Context, subject string, seq uint64)
 		return nil, false, err
 	}
 	if letters.copies == nil {
-		return letters.frame(ctx, q, letters.leader, subject, seq)
+		msg, atErr := letters.leader.At(ctx, subject, seq)
+		return q.letterFrame(ctx, subject, seq, msg, atErr)
 	}
 	// ACROSS A LEAF'S LINK: what the sequence holds is found from its
 	// headers, on the leader's own copy, before anything is read whole.
@@ -214,7 +215,8 @@ func (q *Queue) DeadLetterFrame(ctx context.Context, subject string, seq uint64)
 		// ITS LEADER'S REPLY CROSSES THE LINK, held to no more than the
 		// leaf's server carries, so the leader answers, given the time
 		// that reply takes to arrive ([jsapi.Leader.Carrying]).
-		return letters.frame(ctx, q, letters.carrying(q, at.bytes), subject, seq)
+		msg, atErr := letters.copies.byReply(ctx, seq, at)
+		return q.letterFrame(ctx, subject, seq, msg, atErr)
 	}
 	msg, held, err := letters.copies.message(ctx, seq, at)
 	if err != nil {
@@ -223,19 +225,11 @@ func (q *Queue) DeadLetterFrame(ctx context.Context, subject string, seq uint64)
 	return msg.data, held, nil
 }
 
-// carrying is the stream leader's read of an entry of entryBytes on q's
-// connection: presumed lost only once its reply has had time to arrive across
-// the connection at its pace ([jsapi.Leader.Carrying], [link.pace]).
-func (s letterStream) carrying(q *Queue, entryBytes int) *jsapi.Leader {
-	return s.leader.Carrying(entryBytes, q.link.pace)
-}
+// letterFrame is the entry at seq on subject as its stream's leader answered the
+// read of it, refused where seq is another subject's entry.
+func (q *Queue) letterFrame(ctx context.Context, subject string, seq uint64, msg jsapi.Message,
+	err error) ([]byte, bool, error) {
 
-// frame is the entry at seq on subject as leader reads it from the stream's
-// leader, refused where seq is another subject's entry.
-func (s letterStream) frame(ctx context.Context, q *Queue, leader *jsapi.Leader, subject string,
-	seq uint64) ([]byte, bool, error) {
-
-	msg, err := leader.At(ctx, seq)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return nil, false, nil
@@ -318,7 +312,7 @@ type letterStream struct {
 	stream string
 	// leader reads the stream's leader: given the largest entry's reply
 	// arrival where it reads every entry, and none where copies do, each
-	// entry's read then given its own ([letterStream.carrying]).
+	// entry's read then given its own ([copyRead.carrying]).
 	leader *jsapi.Leader
 	// keep is the stream's own age bound, zero for a stream kept by none.
 	keep time.Duration
@@ -395,7 +389,7 @@ func (s letterStream) gone(ctx context.Context, q *Queue, subject string, seq ui
 		}
 		return !at.held, nil
 	}
-	msg, err := s.leader.At(ctx, seq)
+	msg, err := s.leader.At(ctx, subject, seq)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return true, nil

@@ -404,8 +404,11 @@ type conversingLaunch struct {
 }
 
 // newConversingLaunch is the seat's engine, its day capped at ceiling (zero
-// caps nothing) with spent already counted.
-func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
+// caps nothing) with spent already counted, its coordinator as each of with sets
+// it further.
+func newConversingLaunch(t *testing.T, ceiling, spent int,
+	with ...func(*sandbox.CoordinatorOptions)) conversingLaunch {
+
 	t.Helper()
 	c, seat := executorCompany(t)
 	if ceiling > 0 {
@@ -433,12 +436,16 @@ func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
 	pending := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	heads := newHeadLog()
 	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, bridge: bridge}
-	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+	opts := sandbox.CoordinatorOptions{
 		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Leads: testLeads(), Audience: noAudience{}, Pushes: noPushes{},
 		Queue: q, Pending: pending, Manager: manager, Resume: &resumer{engine: e},
 		Restore: headRestore{heads}, Sessions: executorRecordsOf(heads), Keep: conversingKeep{},
-	})
+	}
+	for _, set := range with {
+		set(&opts)
+	}
+	coordinator, err := sandbox.NewCoordinator(opts)
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
 	}

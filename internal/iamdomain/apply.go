@@ -407,7 +407,7 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindGeneration:
 		rows, err = a.applyGeneration(ctx, tx, at)
 	default:
-		// A KIND THIS BUILD DOES NOT KNOW, AT A VERSION IT DECODES: the one
+		// A KIND THIS BUILD DOES NOT KNOW, ON A RECORD IT DECODES: the one
 		// combination the two-pass decode cannot defer, refused rather than
 		// counted as applied.
 		return 0, fmt.Errorf("iamdomain: the record at %s is on subject kind "+

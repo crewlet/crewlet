@@ -92,7 +92,7 @@ func later(a, b time.Time) time.Time {
 // with l laid over it. An error is the set's own: one of what waits is logged, and
 // the launch goes on with what was laid.
 func (l harnessLaying) memory(ctx context.Context, reads harnessLogReads, objects harnessObjects, handle,
-	harness string) (*sandbox.HarnessMemory, error) {
+	harness string, work memoryWork) (*sandbox.HarnessMemory, error) {
 
 	set, err := readSet(ctx, reads, handle, harness)
 	if err != nil {
@@ -111,7 +111,7 @@ func (l harnessLaying) memory(ctx context.Context, reads harnessLogReads, object
 			log.InfoContext(ctx, "harness_memory_laid", attrs...)
 		}
 	}
-	return openMemory(ctx, objects, set)
+	return openMemory(ctx, objects, set, work)
 }
 
 // laidOver is a set with captures laid over it: how many changed it, how many files

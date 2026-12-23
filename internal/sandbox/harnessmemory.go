@@ -27,6 +27,21 @@ import (
 // it to the box: every file whole, at its path under the runner's root.
 type HarnessMemory struct {
 	Files []HarnessMemoryFile
+
+	// Note is what the run's brief says of this memory, "" for nothing: the
+	// project it is laid for, which the seat's prompt, the same for every run,
+	// cannot say. Added as the brief is handed over, so the prompt a run's
+	// record carries, published before the memory is read, does not show it.
+	Note string
+}
+
+// noted is brief, one a launch hands its run, with what it says of memory; an
+// empty one, which the launch does not hand, stays empty.
+func (m *HarnessMemory) noted(brief string) string {
+	if m == nil || m.Note == "" || brief == "" {
+		return brief
+	}
+	return brief + "\n\n" + m.Note
 }
 
 // HarnessMemoryFile is one stored file of a [HarnessMemory].
@@ -36,6 +51,10 @@ type HarnessMemoryFile struct {
 
 	// Executable is whether the box is given it with its executable bit.
 	Executable bool
+
+	// Stored is the digest of the copy the set holds, where Content is that
+	// copy laid in another order for the run; "" where Content is the copy.
+	Stored string
 
 	// Store is set for a store the harness's row declares, a SQLite file:
 	// Content is then empty, and its bytes are streamed into the box, never
@@ -177,8 +196,11 @@ type MemoryOutcome struct {
 // MemoryTaker is a runner that carries its harness's own memory.
 type MemoryTaker interface {
 	// TakeMemory takes box's memory as [MemoryTake] says, scrubbing each
-	// captured file of scrub, and each store it keeps in room.
-	TakeMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom) (MemoryTake, error)
+	// captured file of scrub, and each store it keeps in room. Ended is that the
+	// job's harness ended its run by itself: one stopped, killed or lost may
+	// have been writing a file, so what an index of its lacks may be what it had
+	// not written yet, and is no removal while the file a line names stands.
+	TakeMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom, ended bool) (MemoryTake, error)
 
 	// MemoryPlaces is each directory the harness keeps the seat's memory in,
 	// by its path in the seat's set: what a read that took nothing names left
@@ -259,6 +281,10 @@ type memoryDue struct {
 	scrub    []string
 	mintedAt time.Time
 
+	// ended is that the job's harness ended its run by itself
+	// ([memoryDue.of]); false where no read said so.
+	ended bool
+
 	// sessionBy is the instant the job's session's take must begin by
 	// ([Coordinator.sessionTakeBegins]), which nothing of the memory runs past;
 	// zero where the read has no deadline, or no box and so no session.
@@ -267,6 +293,17 @@ type memoryDue struct {
 	// untaken is why nothing may be taken, whatever the box holds: its scrub is
 	// refused, or the box was not read. Nil where a take may be made.
 	untaken error
+}
+
+// of is due as a take of the job result was collected from: ENDED BY ITSELF
+// where its script recorded a clean exit nobody asked for. A loss's read, which
+// collects no result, says it did not, and so does a request that ended a job's
+// passes alone, which may write the memory too.
+func (d *memoryDue) of(result Result) *memoryDue {
+	if d != nil {
+		d.ended = result.ScriptFinished && !result.HarnessCutOff && result.JobEnd == ""
+	}
+	return d
 }
 
 // dueMemory reads what a take of run's harness memory needs of the stores, so
@@ -475,7 +512,7 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 	if !over {
 		rebuildIn = nil // nothing of it is kept, so its stores are measured alone
 	}
-	take, err := due.taker.TakeMemory(ctx, box, due.scrub, rebuildIn)
+	take, err := due.taker.TakeMemory(ctx, box, due.scrub, rebuildIn, due.ended)
 	switch {
 	case err != nil:
 		return MemoryTake{}, "", err

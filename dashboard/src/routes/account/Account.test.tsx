@@ -199,6 +199,8 @@ function engine({
           return json(200, state.sessions);
         case "/iam/credentials":
           return json(200, { credentials });
+        case "/auth/push":
+          return json(200, { available: false, devices: [] });
       }
       return json(404, { error: "no_route" });
     }),
@@ -1069,7 +1071,9 @@ describe("the page's note", () => {
   test("a person's note promises their own credentials, and a token's does not", async () => {
     engine();
     mount();
-    expect(await screen.findByText("Your profile, security, sessions and tokens.")).toBeDefined();
+    expect(
+      await screen.findByText("Your profile, security, notifications, sessions and tokens."),
+    ).toBeDefined();
     cleanup();
     engine({ session: TIER_A });
     mount();

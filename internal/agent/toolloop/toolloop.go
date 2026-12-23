@@ -248,6 +248,10 @@ type ToolResult struct {
 	// ([mcp.Result.Read]), carried for the run's record as Origin is.
 	Read []provenance.Author
 
+	// Posted is where the call put words people read, and the words
+	// ([mcp.Result.Posted]), carried for the run's record as Origin is.
+	Posted mcp.Posted
+
 	// Unkept is an output the model reads and no record keeps: a record of
 	// the call keeps its size and digest alone (tools.Entry.OutputUnkept).
 	Unkept bool

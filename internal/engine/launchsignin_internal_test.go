@@ -355,6 +355,19 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 		"the same, signing turned on again": {harness: "claude-code", entry: skips, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: map[string]string{"CLAUDE_CODE_SKIP_BEDROCK_AUTH": "0", "AWS_ACCESS_KEY_ID": "agents-id"},
 			want:   map[string]string{"AWS_ACCESS_KEY_ID": "agents-id"}, gone: []string{"ANTHROPIC_CUSTOM_HEADERS"}},
+		"a workload's identity on Codex beside the entry's": {harness: "codex",
+			entry:  map[string]string{"OPENAI_FEDERATION_RULE_ID": "company", "OPENAI_WORKLOAD_IDENTITY_CONTEXT": "company"},
+			values: map[string]string{"OPENAI_FEDERATION_RULE_ID": "agents"},
+			want:   map[string]string{"OPENAI_FEDERATION_RULE_ID": "agents"}, gone: []string{"OPENAI_WORKLOAD_IDENTITY_CONTEXT"}},
+		"that identity's context alone": {harness: "codex", auth: harness.Auth{Mode: harness.AuthAPIKey, APIKey: "company-key"},
+			values: map[string]string{"OPENAI_WORKLOAD_IDENTITY_CONTEXT": "tools"}, entrys: true, login: true,
+			want: map[string]string{"CODEX_API_KEY": "company-key"}},
+		"a tool's keys on pi, whose entry skips signing": {harness: "pi", model: "amazon-bedrock/some-model",
+			entry:  map[string]string{"AWS_ACCESS_KEY_ID": "company-id", "AWS_BEDROCK_SKIP_AUTH": "1"},
+			values: tool, entrys: true, login: true, want: map[string]string{"AWS_ACCESS_KEY_ID": "tools-id"}},
+		"the same by a word pi does not take": {harness: "pi", model: "amazon-bedrock/some-model",
+			entry:  map[string]string{"AWS_ACCESS_KEY_ID": "company-id", "AWS_SESSION_TOKEN": "company-session", "AWS_BEDROCK_SKIP_AUTH": "true"},
+			values: tool, login: true, want: map[string]string{"AWS_ACCESS_KEY_ID": "tools-id"}, gone: []string{"AWS_SESSION_TOKEN"}},
 		"keys of its tools that may be absent, and their region": {harness: "claude-code", entry: awsKeys,
 			auth: harness.Auth{Mode: harness.AuthEnv}, values: map[string]string{"AWS_REGION": "us-east-1"},
 			mayBeAbsent: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, entrys: true, login: true,
@@ -451,6 +464,17 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 			entry:  map[string]string{"HERMES_INFERENCE_PROVIDER": "bedrock", "AWS_BEARER_TOKEN_BEDROCK": "company-key"},
 			values: map[string]string{"AWS_DEFAULT_PROFILE": "agent"}, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"},
 			gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"that file alone": {harness: "pi", model: "amazon-bedrock/some-model", entry: bearer, values: awsFile,
+			entrys: true, login: true, want: map[string]string{"AWS_BEARER_TOKEN_BEDROCK": "company-key"}},
+		"that file and keys for its tools": {harness: "pi", model: "amazon-bedrock/some-model", entry: bearer,
+			values: map[string]string{"AWS_CONFIG_FILE": "/home/agent/aws", "AWS_ACCESS_KEY_ID": "tools-id",
+				"AWS_SECRET_ACCESS_KEY": "tools-secret"}, entrys: true, login: true,
+			want: map[string]string{"AWS_BEARER_TOKEN_BEDROCK": "company-key", "AWS_ACCESS_KEY_ID": "tools-id"}},
+		"a profile and keys for its tools on Hermes": {harness: "hermes", entrys: true, login: true,
+			entry: map[string]string{"HERMES_INFERENCE_PROVIDER": "bedrock", "AWS_BEARER_TOKEN_BEDROCK": "company-key"},
+			values: map[string]string{"AWS_PROFILE": "tools", "AWS_ACCESS_KEY_ID": "tools-id",
+				"AWS_SECRET_ACCESS_KEY": "tools-secret"},
+			want: map[string]string{"AWS_BEARER_TOKEN_BEDROCK": "company-key", "AWS_PROFILE": "tools"}},
 		"that file off that cloud": {harness: "pi", model: "openai/some-model", entry: map[string]string{"OPENAI_API_KEY": "company-key"},
 			values: awsFile, mayBeAbsent: []string{"AWS_BEARER_TOKEN_BEDROCK"}, entrys: true, login: true,
 			want: map[string]string{"OPENAI_API_KEY": "company-key"}},
@@ -810,5 +834,30 @@ roles:
 				t.Errorf("the withheld server is told as %v, want why", told[0])
 			}
 		})
+	}
+}
+
+// A LAUNCH SAYS WHICH VARIABLES ITS ENTRY BRINGS, and hands the rule of every file
+// its harness keeps a login in: by the two the box holds the entry's key to the
+// address it is for. A variable the agent sets is the agent's, one the entry sets
+// too among it.
+//
+// Mutations, each red: hand no names; hand the paths without their rules.
+func TestALaunchSaysWhichVariablesItsEntryBrings(t *testing.T) {
+	t.Parallel()
+	c, seat := chainCompany(t, chainMember{key: "plan", agent: "hermes", model: "gpt-golden",
+		env: map[string]string{"OPENAI_API_KEY": "company-key", "TOOL_MODE": "entrys"}})
+	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"TOOL_MODE": "agents", "AGENTS_OWN": "1"}}
+	agent := launchable(t, c, seat)
+	e := &Engine{issuers: []seatIssuer{}, environ: config.MapSource{}}
+	e.epoch.current.Store(c)
+	given := givenNow(t, e, c, seat, agent)
+	if !slices.Contains(given.EntryVars, "OPENAI_API_KEY") || slices.Contains(given.EntryVars, "TOOL_MODE") ||
+		slices.Contains(given.EntryVars, "AGENTS_OWN") {
+		t.Errorf("the entry is said to bring %v, want its key and nothing the agent sets", given.EntryVars)
+	}
+	rule, held := newExecutorRun(agent).loginPaths[".hermes/.env"]
+	if !held || !slices.Contains(rule.Addresses["OPENAI_API_KEY"], "OPENAI_BASE_URL") {
+		t.Errorf("the rule of the harness's .env is %+v (%v), want the address of the entry's key", rule, held)
 	}
 }

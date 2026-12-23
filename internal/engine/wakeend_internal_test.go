@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,11 +14,13 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -472,6 +475,55 @@ func TestEveryRunOnATaskHearsThatItEnded(t *testing.T) {
 	}
 }
 
+// A RUN THAT ENDS ITS TASK TELLS THE SEAT'S OTHER RUNS ON IT, and never itself: one on
+// another task hears nothing, and no turn starts. The notice waits for no run: where the one
+// that made it is alone on the task it is let go of at once, since set aside it would wait
+// on that run and cut its harness's passes short.
+//
+// Mutations: hand it to the run that made it, and that run reads its own change; let it
+// wait aside as mail does, and it waits on its maker; tell no run, and the other works on.
+func TestARunThatEndsItsTaskTellsTheSeatsOtherRuns(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		for _, alone := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, alone on it %v", name, alone), func(t *testing.T) {
+				t.Parallel()
+				r := newItemRig(t)
+				coordinator := besideRigOf(t, r, 5)
+				want := map[string]int{"run-1": 0, "run-3": 0}
+				on := map[string]string{"run-3": "t-2"}
+				if !alone {
+					want["run-2"], on["run-2"] = 1, "t-1"
+				}
+				for turn, item := range on {
+					r.startRunOn(t, turn, item)
+					if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+						t.Fatalf("OnStarted: %v", err)
+					}
+				}
+				notice, tasks := endedItem(how)
+				r.e.wakeTasks = tasks
+				end := trackerNotice(t, r.e.notify.registry, "op", "t-1", "swe", worklet.AuthorAgent, notice, 40, "swe",
+					func(record *worklet.MutationRecord) { record.TurnID = "run-1" })
+				var ran [][]string
+				d := endDispatcher(r, &ran)
+				d.SetAside = func(context.Context, string, besideAnswer, []*events.Event) error {
+					t.Error("the notice waits aside")
+					return nil
+				}
+				if got := d.Dispatch(t.Context(), "swe", []*events.Event{end}); got.Outcome != queue.OutcomeAck || len(ran) != 0 {
+					t.Errorf("the notice answered %v and ran %v, want acked unrun", got.Outcome, ran)
+				}
+				for turn, want := range want {
+					if got := r.heldBy(t, turn); got != want {
+						t.Errorf("%s holds %d messages, want %d", turn, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A RUN CARRIED ON READS WHAT BECAME OF ITS TASK, for whichever tracker task it works on:
 // one over, one removed with its history, one a colleague holds now. A run on no task
 // of the tracker reads none, and a read that fails is an error, never "still yours". An
@@ -499,7 +551,7 @@ func TestACarriedOnRunReadsWhatBecameOfItsTask(t *testing.T) {
 		"not read": {tasks: &staleTasks{failing: map[string]bool{"t-1": true}}, fails: true},
 	} {
 		e := &Engine{wakeTasks: c.tasks}
-		got, err := e.taskLeftFor(run)(t.Context())
+		got, err := e.taskLeftFor("swe", "run-1", run.WorkItem, takenUpAt(run), nil)(t.Context())
 		if (err != nil) != c.fails || (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
 			t.Errorf("a run whose task is %s reads %+v, %v; want %+v, failing %v", name, got, err, c.want, c.fails)
 		}
@@ -513,16 +565,178 @@ func TestACarriedOnRunReadsWhatBecameOfItsTask(t *testing.T) {
 	} {
 		late := run
 		late.CreatedAt, late.WorkSince = over.StatusEnteredAt.Add(time.Second), c.since
-		e := &Engine{wakeTasks: &staleTasks{tasks: map[string]worklet.Task{"t-1": over}}}
-		got, err := e.taskLeftFor(late)(t.Context())
+		e := &Engine{wakeTasks: &staleTasks{tasks: map[string]worklet.Task{"t-1": over},
+			history: cancelledAt("op-end", over.StatusEnteredAt)}}
+		got, err := e.taskLeftFor("swe", "run-1", late.WorkItem, takenUpAt(late), nil)(t.Context())
 		if err != nil || (got != nil) != c.told {
 			t.Errorf("a run whose task ended %s reads %+v, %v; want it told: %v", name, got, err, c.told)
 		}
 	}
 	elsewhere := run
 	elsewhere.WorkItem = &types.WorkItem{Backend: types.WorkJira, ID: "t-1"}
-	if (&Engine{wakeTasks: &staleTasks{}}).taskLeftFor(elsewhere) != nil {
+	if (&Engine{wakeTasks: &staleTasks{}}).taskLeftFor("swe", "run-1", elsewhere.WorkItem, began, nil) != nil {
 		t.Error("a run on another tracker's item reads the engine's own tracker")
+	}
+}
+
+// cancelledAt is the history of a task the change op cancelled at, as the store keeps it.
+func cancelledAt(op string, at time.Time) []worklet.HistoryEntry {
+	return []worklet.HistoryEntry{{ID: op, Kind: string(worklet.ChangeStatus), Actor: "ceo",
+		At: statelog.AppliedInstant(at), Fields: map[string]any{"status": map[string]any{
+			"from": string(worklet.StatusInProgress), "to": string(worklet.StatusCancelled)}}}}
+}
+
+// NO BRIEF OF A TURN TELLS IT THE END THAT STARTED IT, its first nor a relaunch's, off the
+// wake as the tracker's feed and parser make it: alone, or beside older words. The run's
+// row keeps which wakes started the turn, for a relaunch by any node; one an older build
+// wrote back has lost them, and the end of a single wake stays untold. An end that did not
+// start the turn is told, at the very instant of the words that did.
+//
+// Mutations, each red: go by the instants alone; keep no wake on the row; lose them as the
+// row's turn is resumed; or, for a row without them, compare the instants uncut.
+func TestNoBriefTellsATurnTheEndThatStartedIt(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 123_456_789, time.UTC)
+	for name, c := range map[string]struct {
+		op    string
+		older bool
+		told  bool
+	}{
+		"alone":                       {op: "op-end"},
+		"beside older words":          {op: "op-end", older: true},
+		"another end at that instant": {op: "op-other", told: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := spendingEngine(t)
+			notice, tasks := endedItem(endings["cancelled"])
+			over := tasks.tasks["t-1"]
+			over.StatusEnteredAt = statelog.AppliedInstant(at)
+			tasks.tasks["t-1"], tasks.history = over, cancelledAt(c.op, at)
+			e.wakeTasks = tasks
+			rig := rigRuns(t, e, nil)
+			// THE FEED'S STAMP on the wake: the log's own instant, uncut.
+			end := trackerNotice(t, e.notify.registry, "op-end", "t-1", "ceo", worklet.AuthorHuman, notice, 41, "swe")
+			end.Timestamp = at
+			evs := []*events.Event{end}
+			if c.older {
+				words := taskWake("t-1", over.Key)
+				words.Timestamp = at.Add(-time.Hour)
+				evs = []*events.Event{words, end}
+			}
+			if _, err := e.runTurn(t.Context(), Request{Handle: "swe", RunID: "run-1", Events: evs,
+				WorkKey:   inbox.WorkKeyFor(evs, inbox.Ledgered),
+				WorkSince: inbox.WorkSinceFor(evs, inbox.Ledgered)}); err != nil {
+				t.Fatalf("runTurn: %v", err)
+			}
+			started := rig.runners["claude-code"].Started()
+			if len(started) != 1 {
+				t.Fatalf("the turn started %d jobs, want its first", len(started))
+			}
+			said := over.Key + " was set to cancelled by ceo after this work was asked for"
+			if told := strings.Contains(started[0].Brief, "was set to cancelled"); told != c.told ||
+				told && !strings.Contains(started[0].Brief, said) {
+				t.Errorf("the first brief tells the end: %v, want %v, as after\n%s", told, c.told, started[0].Brief)
+			}
+			row := rig.row(t, "run-1")
+			if !slices.Equal(row.WakeIDs, wakeIDsOf(evs)) {
+				t.Errorf("the row says %v started its turn, want %v", row.WakeIDs, wakeIDsOf(evs))
+			}
+			rows := map[string]sandbox.PendingRun{"its own row": row}
+			if !c.older && !c.told {
+				rows["a row an older build wrote back"] = writtenBackWithout(t, row, "wake_ids")
+			}
+			for which, row := range rows {
+				company := e.Company()
+				in := resumeInput{Company: company, Run: row, Turn: resumedTurn(row,
+					company.Org.AgentSeatByHandle("swe"), company.Org, turnctx.NewHolds(nil))}
+				input, _, err := e.parkedTurnRunner(t.Context(), company, in, nil)
+				if err != nil {
+					t.Fatalf("the relaunch by %s: %v", which, err)
+				}
+				left, err := input.TaskLeft(t.Context())
+				if err != nil || (left != nil) != c.told || left != nil && left.Before {
+					t.Errorf("a relaunch by %s reads %+v, %v; want the end told: %v, as after", which, left, err, c.told)
+				}
+				if got := input.Turn.Context.WakeIDs; !slices.Equal(got, row.WakeIDs) {
+					t.Errorf("a relaunch by %s carries the wakes %v, want %v", which, got, row.WakeIDs)
+				}
+			}
+		})
+	}
+}
+
+// writtenBackWithout is row as a build that does not know field reads it and writes it
+// back: every other field as it was.
+func writtenBackWithout(t *testing.T, row sandbox.PendingRun, field string) sandbox.PendingRun {
+	t.Helper()
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields[field]; !ok {
+		t.Fatalf("the row holds no %q", field)
+	}
+	delete(fields, field)
+	var back sandbox.PendingRun
+	if raw, err = json.Marshal(fields); err == nil {
+		err = json.Unmarshal(raw, &back)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return back
+}
+
+// A TURN'S FIRST BRIEF SAYS THAT ITS TASK IS OVER, and whether it was before the words that
+// started the turn or came after them: they may be about a finished task, or have waited
+// for room or for a run of their conversation, the notice of the end being news to no run.
+// A tracker that does not answer keeps no turn from launching.
+//
+// Mutations, each red: read it for a relaunch alone; go by when the turn began, by which
+// every such end is old; or leave out one over before.
+func TestAFirstBriefSaysItsTaskIsOver(t *testing.T) {
+	t.Parallel()
+	asked := time.Now().UTC().Add(-time.Hour)
+	over := itemTask("t-1", worklet.StatusCancelled)
+	over.StatusEnteredAt = asked.Add(time.Minute)
+	tasks := map[string]worklet.Task{"t-1": over}
+	for name, c := range map[string]struct {
+		tasks *staleTasks
+		since time.Time
+		told  string
+	}{
+		"ended while it waited": {tasks: &staleTasks{tasks: tasks}, since: asked, told: "after"},
+		"over when it was written": {tasks: &staleTasks{tasks: tasks}, since: over.StatusEnteredAt.Add(time.Minute),
+			told: "before"},
+		"still its seat's": {tasks: &staleTasks{tasks: map[string]worklet.Task{
+			"t-1": itemTask("t-1", worklet.StatusInProgress)}}, since: asked},
+		"not read": {tasks: &staleTasks{failing: map[string]bool{"t-1": true}}, since: asked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := spendingEngine(t)
+			e.wakeTasks = c.tasks
+			rig := rigRuns(t, e, nil)
+			if _, err := e.runTurn(t.Context(), Request{Handle: "swe", WorkKey: "wk-1", RunID: "run-1",
+				WorkSince: c.since, Events: []*events.Event{taskWake("t-1", "ENG-1")}}); err != nil {
+				t.Fatalf("runTurn: %v", err)
+			}
+			started := rig.runners["claude-code"].Started()
+			if len(started) != 1 {
+				t.Fatalf("the turn started %d jobs, want its first", len(started))
+			}
+			for _, when := range []string{"before", "after"} {
+				said := "ENG-1 was set to cancelled " + when + " this work was asked for"
+				if told := strings.Contains(started[0].Brief, said); told != (when == c.told) {
+					t.Errorf("the first brief says %q: %v, want its task told as ended %q\n%s", said, told, c.told, started[0].Brief)
+				}
+			}
+		})
 	}
 }
 

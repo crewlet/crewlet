@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/imagetest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -1158,19 +1158,16 @@ func TestAnEngineRestartMidRunStillFinishesTheSameTurn(t *testing.T) {
 // refused here exactly as in `direct`: a container box writes files only
 // under its home mount.)
 //
-// Skipped where no container runtime is usable rather than dropped: it is the
-// half of the gate a workstation cannot always run, and a suite that quietly
-// tested only the easy mode would report a gate it had not met.
+// Skipped on a workstation with no usable container runtime rather than dropped,
+// and failed on a GitHub runner with none ([imagetest.Require]): a suite that
+// quietly tested only the easy mode would report a gate it had not met.
 func TestTheContainerModeRunsTheSameProtocol(t *testing.T) {
 	t.Parallel()
-	runtime := usableContainerRuntime(t)
-	if runtime == "" {
-		t.Skip("no usable container runtime; the direct mode covers the protocol here")
-	}
-	image := sandboxImage()
+	runtime := imagetest.Require(t)
+	image := imagetest.SandboxImage()
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{
 		Placement: sandbox.Container, StateDir: t.TempDir(),
-		Image: image, Runtime: filepath.Base(runtime),
+		Image: image, Runtime: runtime,
 	})
 	if err != nil {
 		t.Fatalf("NewLocal: %v", err)
@@ -1210,16 +1207,13 @@ func TestTheContainerModeRunsTheSameProtocol(t *testing.T) {
 // Mutation: keep the record off the box root, and the second engine lists none.
 func TestAKeptContainerOutlivesItsEngine(t *testing.T) {
 	t.Parallel()
-	runtime := usableContainerRuntime(t)
-	if runtime == "" {
-		t.Skip("no usable container runtime; internal/sandbox proves the restart on a stand-in one")
-	}
+	runtime := imagetest.Require(t)
 	root := t.TempDir()
 	// boot is an engine process's own view of the host: its cell and its record.
 	boot := func() (*sandbox.Local, *sandbox.KeptFiles) {
 		local, err := sandbox.NewLocal(sandbox.LocalOptions{
 			Placement: sandbox.Container, StateDir: root,
-			Image: sandboxImage(), Runtime: filepath.Base(runtime),
+			Image: imagetest.SandboxImage(), Runtime: runtime,
 		})
 		if err != nil {
 			t.Fatalf("NewLocal: %v", err)
@@ -1266,39 +1260,6 @@ func TestAKeptContainerOutlivesItsEngine(t *testing.T) {
 	if err != nil || res.ExitCode != 0 || res.Stdout != "home\nlayer\n" {
 		t.Errorf("the kept container holds %+v, %v; want the turn's work in its home and its layer", res, err)
 	}
-}
-
-// usableContainerRuntime returns a runtime that can actually start a
-// container, or "". Present-on-PATH is not enough: a daemon can be installed
-// and unreachable, which is the ordinary case in a container-in-container CI.
-// sandboxImage is the image the container legs run their boxes from.
-func sandboxImage() string {
-	if image := os.Getenv("CREWLET_TEST_SANDBOX_IMAGE"); image != "" {
-		return image
-	}
-	// PINNED, like every image docker-compose.yml names. `alpine:3` is a
-	// floating tag, and CLAUDE.md's rule against those is not about
-	// tidiness: a green run under one is a claim about a build nobody can
-	// name afterwards, and the day the tag moves this gate's subject
-	// changes with no commit to point at. 3.24.1 is the version `3`
-	// resolves to today (Docker Hub puts 3, 3.24, 3.24.1 and latest on one
-	// digest); nothing bumps a literal in Go source, so a failure here that
-	// names the image IS the bump signal.
-	return "alpine:3.24.1"
-}
-
-func usableContainerRuntime(t *testing.T) string {
-	t.Helper()
-	found, err := sandbox.ResolveContainerRuntime("auto")
-	if err != nil {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	if err := exec.CommandContext(ctx, found, "info").Run(); err != nil {
-		return ""
-	}
-	return found
 }
 
 // THE RESEED LEG. A person can take days, and a paused box is held and paid

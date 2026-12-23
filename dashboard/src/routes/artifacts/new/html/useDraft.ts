@@ -3,12 +3,12 @@
  * every version a later preview publishes onto it.
  *
  * A PREVIEW IS A REAL PUBLISH. The dashboard never runs a page's script on its
- * own origin (it enforces Trusted Types with no policy, and ADR-0035 keeps
- * author code on the credential-less artifact origin), and the artifact origin
- * serves only versions the linter wrote. So the first preview creates the
- * artifact, owned by the person and shared with nobody, and each later one
- * publishes the next version on the head it read. The engine has no draft
- * state that hides an artifact from its owner's gallery: a draft is an
+ * own origin (it enforces Trusted Types with no policy that takes one, and
+ * ADR-0035 keeps author code on the credential-less artifact origin), and the
+ * artifact origin serves only versions the linter wrote. So the first preview
+ * creates the artifact, owned by the person and shared with nobody, and each
+ * later one publishes the next version on the head it read. The engine has no
+ * draft state that hides an artifact from its owner's gallery: a draft is an
  * ordinary private artifact, and Discard moves it to the trash.
  *
  * EVERY STEP IS THE PIPELINE'S: the files go up through an upload

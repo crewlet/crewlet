@@ -11,7 +11,7 @@ import (
 )
 
 // A record's scope, every object its apply may write, is stated by its writer
-// and readable at every version. The paths nest where the rows do, so a
+// and readable whatever the record needs. The paths nest where the rows do, so a
 // seat-wide record covers every record of the seat:
 //
 //	ac                          the whole domain: a gate, an expiry, or an unreadable scope

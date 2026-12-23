@@ -480,7 +480,7 @@ func (w *Writer) Capture(ctx context.Context, c Call, n NewCapture) (CaptureResu
 		return CaptureResult{}, err
 	}
 	p := Capture{
-		V: baseRecordVersion, Handle: n.Handle, Turn: n.Turn,
+		Handle: n.Handle, Turn: n.Turn,
 		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
 		Harness: n.Harness, HarnessVersion: n.HarnessVersion, Entry: n.Entry, SessionID: n.SessionID,
 		Object: n.Object.Key.String(), ObjectHash: string(n.Object.Hash),
@@ -709,7 +709,7 @@ func (w *Writer) Begin(ctx context.Context, c Call, n NewBegin) (BeginResult, er
 		return BeginResult{}, err
 	}
 	p := Begin{
-		V: baseRecordVersion, Handle: n.Handle, Turn: n.Turn,
+		Handle: n.Handle, Turn: n.Turn,
 		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
 		ReadThrough: n.ReadThrough.Packed(), Absorbs: n.Absorbs, BaseTurn: n.BaseTurn,
 	}
@@ -833,6 +833,10 @@ type NewEnd struct {
 
 	Ending executorkeep.Ending
 
+	// WorkItem and WorkedFor are [End.WorkItem] and [End.WorkedFor].
+	WorkItem  string
+	WorkedFor *executorkeep.WorkedFor
+
 	// Served is every other conversation the turn served, the turn's run
 	// having read a wake of it ([End.Served]).
 	Served []string
@@ -865,11 +869,18 @@ func (w *Writer) End(ctx context.Context, c Call, n NewEnd) (statelog.Result, er
 	if err := checkServed(n.Served, n.ConversationKey); err != nil {
 		return statelog.Result{}, err
 	}
+	if !executorkeep.WorkItemWithin(n.WorkItem) {
+		return statelog.Result{}, invalid("the work item %q is not a reference the log records: at most %d bytes, "+
+			"none of them one JSON escapes", n.WorkItem, executorkeep.WorkItemMaxBytes)
+	}
+	if !n.WorkedFor.Within() {
+		return statelog.Result{}, invalid("whom the turn worked for is not one the log records: %+v", *n.WorkedFor)
+	}
 	p := End{
-		V: baseRecordVersion, Handle: n.Handle, Turn: n.Turn,
+		Handle: n.Handle, Turn: n.Turn,
 		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
 		AskExcerpt: executorkeep.Excerpt(n.Ask, AskExcerptMaxBytes), Ending: n.Ending.Fit(),
-		Served: slices.Clone(n.Served),
+		WorkItem: n.WorkItem, WorkedFor: n.WorkedFor, Served: slices.Clone(n.Served),
 	}
 	subject := ConversationSubject(n.Handle, n.ConversationKey, n.Turn)
 	scope := seatScope(n.Handle)
@@ -952,7 +963,7 @@ func (w *Writer) EndLost(ctx context.Context, c Call, handle, conversationKey, t
 	if err := checkTurn(handle, turn, conversationKey, ""); err != nil {
 		return statelog.Result{}, err
 	}
-	p := End{V: baseRecordVersion, Handle: handle, Turn: turn,
+	p := End{Handle: handle, Turn: turn,
 		ConversationKey: conversationKey, Ending: n.Ending.Fit()}
 	subject := ConversationSubject(handle, conversationKey, turn)
 	scope := seatScope(handle) // an end's ([Writer.End])
@@ -997,7 +1008,7 @@ func (w *Writer) DeleteExpired(ctx context.Context, c Call, handle, conversation
 	if err := checkTurn(handle, turn, conversationKey, ""); err != nil {
 		return statelog.Result{}, err
 	}
-	p := Delete{V: baseRecordVersion, Handle: handle, Turn: turn,
+	p := Delete{Handle: handle, Turn: turn,
 		ConversationKey: conversationKey, Cutoff: cutoff.UTC()}
 	subject := ConversationSubject(handle, conversationKey, turn)
 	scope := seatScope(handle)
@@ -1054,7 +1065,7 @@ func (w *Writer) ExpireRemoval(ctx context.Context, c Call, handle string,
 	if !iam.ValidSeatHandle(handle) {
 		return statelog.Result{}, invalid("%q is not a seat's handle", handle)
 	}
-	p := Delete{V: baseRecordVersion, Handle: handle, Cutoff: cutoff.UTC()}
+	p := Delete{Handle: handle, Cutoff: cutoff.UTC()}
 	subject := SeatSubject(handle)
 	scope := ScopeSet{Subject: true}
 	return publish(ctx, w.publisher, request(subject, scope, c.OpID,
@@ -1104,6 +1115,6 @@ func (w *Writer) DeleteSeat(ctx context.Context, c Call, handle string) (statelo
 	return publish(ctx, w.publisher, request(subject, scope, c.OpID,
 		func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return decision(stamp, c.By, subject, OpSeatDelete, scope, c.OpID,
-				SeatDelete{V: baseRecordVersion, Handle: handle}, w.now())
+				SeatDelete{Handle: handle}, w.now())
 		}))
 }

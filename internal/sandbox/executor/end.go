@@ -153,6 +153,13 @@ func isDone(marker []byte) bool {
 	return said != "" && said != harnessOver
 }
 
+// askSession is the line that records that the harness is asked for its session
+// ([Paths.SessionAsked]). One that cannot be written stops nothing: the run then
+// counts for nothing against its session.
+func askSession(paths Paths) string {
+	return "printf 'asked\\n' 2> /dev/null > " + shellword.Quote(paths.SessionAsked()) + " || :\n"
+}
+
 // launchHarness runs harness (its command line) under the end protocol, leaving
 // its exit status in code. A request before the launch starts nothing: code
 // 143, as SIGTERM leaves, recorded as `before`. Otherwise the harness runs in
@@ -179,7 +186,7 @@ func launchWatched(harness, watch string, paths Paths) string {
 	line(`if [ -n "$endasked" ]; then code=143 endedas=before`)
 	line(`else`)
 	line(`rm -f %s`, shellword.Quote(paths.Done()))
-	b.WriteString(start)
+	b.WriteString(start + askSession(paths))
 	line(`exec 3<&0`)
 	line(`%s <&3 3<&- &`, harness)
 	line(`harness=$!`)

@@ -29,11 +29,11 @@ func homeRefused(t *testing.T, err error) *homeRefusal {
 
 // A HOME DECLARING THE RUN'S HOOK OR SERVER REFUSES THE START, naming the
 // file, before any checkout is judged: each hooks.json and mcp_config.json
-// agy loads from the home (the customization root's, the root spellings',
-// and their plugins', and the antigravity-cli home's own and builtin
-// plugins'), where its hook is a top-level key or its server one of
-// `mcpServers`. A file agy does not
-// load, a checkout's, Crewlet's own server name and the name elsewhere pass.
+// agy loads from the home (the customization root's, the root spellings' and
+// the antigravity-cli home's, which a first start moves to the customization
+// root, and their plugins', and the builtin plugins'), where its hook is a
+// top-level key or its server one of `mcpServers`. A file agy does not load, a
+// checkout's, Crewlet's own server name and the name elsewhere pass.
 //
 // Mutations, each red: drop a spelling, the customization root or the
 // plugin-only directory; take a plugin-only or an agents-only directory's
@@ -47,8 +47,8 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 		"no file":             {},
 		"not loaded":          {".gemini/plugins/p/hooks.json", both, ""},
 		"too deep":            {".agents/plugins/m/p/hooks.json", both, ""},
-		"cli home root":       {".gemini/antigravity-cli/hooks.json", both, ""},
-		"cli home servers":    {".gemini/antigravity-cli/mcp_config.json", both, ""},
+		"cli home hooks":      {".gemini/antigravity-cli/hooks.json", both, hook},
+		"cli home servers":    {".gemini/antigravity-cli/mcp_config.json", both, server},
 		"builtin root":        {".gemini/antigravity-cli/builtin/mcp_config.json", both, ""},
 		"gemini root":         {".gemini/mcp_config.json", both, ""},
 		"gemini plugin":       {".gemini/plugins/p/mcp_config.json", both, ""},

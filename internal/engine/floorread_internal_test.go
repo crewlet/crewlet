@@ -142,11 +142,11 @@ func (f *listingsHeld) NodeRetirements(ctx context.Context) ([]coord.NodeRetirem
 	return f.wrappedFleet.NodeRetirements(ctx)
 }
 
-func (f *listingsHeld) CaptureStamps(ctx context.Context) ([]coord.CaptureStampRecord, error) {
+func (f *listingsHeld) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
 	if err := f.hold(ctx); err != nil {
-		return nil, err
+		return coord.NodeRecords{}, err
 	}
-	return f.wrappedFleet.CaptureStamps(ctx)
+	return f.wrappedFleet.NodeRecords(ctx)
 }
 
 func (f *listingsHeld) Admissions(ctx context.Context) ([]coord.Admission, error) {

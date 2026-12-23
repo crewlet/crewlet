@@ -213,10 +213,23 @@ type Info struct {
 // abandons one only once it is older than any upload is allowed to take.
 type Pending struct {
 	// Name is what the upload was being stored under, verbatim — or empty
-	// where the backend cannot say: the broker's object store names an
-	// upload only in the message that completes it, so pieces it never
-	// completed belong to no name.
+	// where the backend cannot say: broker pieces that do not name their
+	// object, as an older build's put or another client's left them.
 	Name string
+
+	// Unreadable is whether the bytes DO name their object, in a spelling
+	// this build cannot read, as a newer one's may be: Name is empty, and
+	// never to be taken for bytes that name nothing.
+	Unreadable bool
+
+	// Leftover is whether the backend KNOWS these bytes are no finished
+	// object's: S3 keeps its unfinished uploads apart from its objects, and
+	// the broker's bucket says so where Name is a finished object made of a
+	// later upload's pieces. False is "cannot tell", never "no": pieces no
+	// metadata names are also what a finished object looks like to a copy of
+	// the bucket that lost its metadata, so whether anything still names the
+	// object decides (internal/objstore/collect).
+	Leftover bool
 
 	// ID is the backend's own handle on the upload — an S3 upload id, a
 	// broker object's piece identifier — which [Backend.Abandon] takes
@@ -253,18 +266,18 @@ type PutMeta struct {
 // name does is no backend's promise. Both ways are streamed: a backend buffers
 // only its own unit of transfer, never an object.
 type Backend interface {
-	// Put stores everything r yields under name. The object becomes
-	// visible only once r is read to its end and every byte is stored; a
-	// read that fails, or ctx ending before then, leaves NOTHING under the
-	// name a listing or a stat could find, and the put fails with the
-	// read's own error. The end is io.EOF ITSELF and nothing else — see
-	// [Fill], which every backend reading in pieces reads through.
+	// Put stores everything r yields under name, visible only once r is read
+	// to its end ([Fill]: io.EOF ITSELF and nothing else) and every byte is
+	// stored. A read that fails, or ctx ending first, fails the put with the
+	// read's own error and leaves NOTHING a listing or a stat could find.
 	//
 	// A put the backend STOPS TAKING — nothing of it accepted or answered
-	// for [Stall] — fails with [ErrStalled], whatever ctx's deadline, and
-	// leaves nothing, as any failed put: a write's deadline is sized for
-	// its bytes at the floor, minutes for a large one, and a person
-	// waiting on a store that stopped is owed the minute a read is.
+	// for [Stall] — fails as cleanly, with [ErrStalled], whatever ctx's
+	// deadline, minutes for a large write: a person waiting on a store that
+	// stopped is owed the minute a read is. WHERE THE BACKEND CANNOT LEARN
+	// whether its last message landed, a failed put may leave the object,
+	// and then WHOLE: a later put of the name replaces it, and the collector
+	// deletes it once nothing names it.
 	Put(ctx context.Context, name string, r io.Reader, m PutMeta) error
 
 	// Get streams n bytes of name from offset off — to the end when n is

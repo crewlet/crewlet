@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -111,6 +110,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq
 			d.Bytes, d.MaxBytes, d.OldestAge = stats.Bytes, stats.MaxBytes, stats.OldestAge
 			d.StreamReadable = true
+			d.Rebuilt = statelog.IdentityOf(running.runner.KeyedTo(), stats.CreatedAt, true) == statelog.StreamRecreated
 		}
 		// THE TICK'S MEASUREMENT, read back rather than taken: see
 		// [retention.measureRates] for why a report never searches a log.
@@ -120,7 +120,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
 		}
-		if published && (floor.Generation == d.Generation ||
+		if published && !ofAnotherStream(floor, d.CreatedAt) && (floor.Generation == d.Generation ||
 			!running.domain.ClaimsIdentity() && floor.Generation > d.Generation) {
 			// THE FLOOR AND THE CONCLUSION ARE TWO FIELDS OF THE ROW, and
 			// the report carries both: filled from one they were always equal
@@ -294,7 +294,7 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	if len(own) == 0 {
 		return own, own
 	}
-	fleet, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
+	fleet, _, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
 	present, upTo = make(map[string]uint32, len(own)), make(map[string]uint32, len(own))
 	for name, generation := range own {
 		present[name] = max(generation, fleet[name])
@@ -326,9 +326,7 @@ func (r *retention) deferral(d *statelog.DomainInputs, running *runningLog,
 		return
 	}
 	d.DeferredAge = running.progress.deferredSinceValue().Age(now)
-	d.DeferredRecord = fmt.Sprintf("at %s, written at record version %d against "+
-		"the %d this build reads", record.Position, record.Version,
-		running.domain.RecordVersion())
+	d.DeferredRecord = record.Told()
 }
 
 // fleetTombstones folds each identity-claiming log's own tombstones into the
@@ -563,6 +561,9 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	}
 	if r.objects != nil {
 		r.objects(now, &out)
+	}
+	if r.shortCopies != nil {
+		r.shortCopies(now, &out)
 	}
 	if r.waiting != nil {
 		r.waiting(now, &out)

@@ -198,9 +198,10 @@ type Incomplete struct {
 	// cannot decode the records to know.
 	Scope []string `json:"scope"`
 
-	// Version is the record version this node could not read: what an
-	// operator needs to pick a build.
-	Version int `json:"version"`
+	// Unread names the record fields this node could not read: what an operator
+	// needs to pick a build. None where the lowest record is held for another
+	// reason, a key this node lacks or an earlier record it cannot apply.
+	Unread []string `json:"unread,omitempty"`
 }
 
 // Answer is one query's result and everything a caller needs to judge it.
@@ -500,7 +501,7 @@ func incompleteFrom(in *statelog.Incomplete) *Incomplete {
 	}
 	return &Incomplete{
 		Records: int(in.Records), From: in.From,
-		Scope: in.Scope.Closure(), Version: in.Version,
+		Scope: in.Scope.Closure(), Unread: in.Unread,
 	}
 }
 
@@ -1955,7 +1956,7 @@ func coverageOf(ctx context.Context, tx *sql.Tx, scope statelog.ScopeSet) (*Inco
 	for _, path := range closure {
 		args = append(args, path)
 	}
-	query := `SELECT COUNT(*), MIN(d.position), MIN(d.version)
+	query := `SELECT COUNT(*), MIN(d.position)
 	          FROM tracker_log_deferred_scope s
 	          JOIN tracker_log_deferred d ON d.position = s.position
 	          WHERE s.path IN (` + placeholders(len(closure)) + `)`
@@ -1964,19 +1965,23 @@ func coverageOf(ctx context.Context, tx *sql.Tx, scope statelog.ScopeSet) (*Inco
 		args = append(args, root, store.LikePrefix(root+statelog.ScopeSeparator))
 	}
 	var count int
-	var lowest, version sql.NullInt64
-	if err := tx.QueryRowContext(ctx, query, args...).
-		Scan(&count, &lowest, &version); err != nil {
+	var lowest sql.NullInt64
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&count, &lowest); err != nil {
 		return nil, fmt.Errorf("worklet: probe the answer's coverage: %w", err)
 	}
 	if count == 0 {
 		return nil, nil
 	}
+	var framed []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM tracker_log_deferred WHERE position = ?`,
+		lowest.Int64).Scan(&framed); err != nil {
+		return nil, fmt.Errorf("worklet: read the retained record behind the answer's coverage: %w", err)
+	}
 	return &Incomplete{
 		Records: count,
 		From:    statelog.Unpack(trackerStream, lowest.Int64),
 		Scope:   scope.Paths,
-		Version: int(version.Int64),
+		Unread:  statelog.UnreadIn(Domain{}, framed),
 	}, nil
 }
 

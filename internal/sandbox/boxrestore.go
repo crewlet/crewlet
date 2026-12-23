@@ -417,7 +417,10 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	var runner Runner
 	var reverted SetupReverted
 	if err == nil {
-		runner, reverted, err = readyTaken(ctx, m, req, box, row.MemoryLaunch, slices.Concat(credentials, rest[prefix:]))
+		runner, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, row.MemoryLaunch)
+	}
+	if err == nil {
+		err = setUpTaken(ctx, box, slices.Concat(credentials, rest[prefix:]), req.Spec.Env)
 	}
 	if err != nil {
 		if box != nil {

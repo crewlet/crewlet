@@ -1,0 +1,61 @@
+kind ivf
+kind page
+kind task
+op centroids
+op embed
+op forget
+op measure
+op reassign
+search.IndexRecord.basis
+search.IndexRecord.centroids
+search.IndexRecord.largest
+search.IndexRecord.lists
+search.IndexRecord.log
+search.IndexRecord.measurement
+search.IndexRecord.probes
+search.IndexRecord.rollout
+search.IndexRecord.seed
+search.IndexRecord.trained_on
+search.IndexRecord.why
+search.IndexVerdict below_min_corpus
+search.IndexVerdict not_worthwhile
+search.MeasureRecord.measurement
+search.MeasureRecord.probes
+search.Measurement.floor
+search.Measurement.head_misses
+search.Measurement.recall
+search.Measurement.shape
+search.Measurement.shape_source
+search.Measurement.sources
+search.QueryShape all
+search.QueryShape container
+search.QueryShape source
+search.ReassignRecord.batch
+search.ReassignRecord.batches
+search.RecordEnvelope.created_at
+search.RecordEnvelope.gen
+search.RecordEnvelope.needs
+search.RecordEnvelope.op
+search.RecordEnvelope.op_id
+search.RecordEnvelope.scope
+search.RecordEnvelope.subject
+search.RecordEnvelope.writer
+search.RolloutRange.from
+search.RolloutRange.source
+search.RolloutRange.to
+search.Source ivf
+search.Source page
+search.Source task
+search.Subject.id
+search.Subject.source
+search.VectorRecord.container
+search.VectorRecord.dim
+search.VectorRecord.embedding
+search.VectorRecord.index
+search.VectorRecord.measure
+search.VectorRecord.model
+search.VectorRecord.reassign
+search.VectorRecord.source_rev
+search.VectorRecord.text_sha
+search.VectorRecord.title
+statelog.ScopeSet.Paths

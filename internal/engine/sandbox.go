@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -1131,6 +1132,7 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 		ProviderKey:   run.Launch.ProviderKey,
 		Model:         run.Launch.Model,
 		LaunchID:      run.LaunchID,
+		LaunchSeq:     run.LaunchSeq,
 		DeliveredRefs: account.DeliveredRefs,
 		RefsElided:    account.RefsElided,
 		Pushed:        account.Pushed,
@@ -1180,7 +1182,7 @@ func refusedRepliesOf(refusals []sandbox.RoundRefusal) []turn.RefusedReply {
 func resumedTurn(run sandbox.PendingRun, seat *org.Role, organization *org.Organization,
 	holds *turnctx.Holds) *turnctx.Turn {
 	return &turnctx.Turn{
-		RunID: run.TurnID, WorkKey: run.WorkKey, WorkSince: run.WorkSince,
+		RunID: run.TurnID, WorkKey: run.WorkKey, WorkSince: run.WorkSince, WakeIDs: run.WakeIDs,
 		Seat: seat, Org: organization,
 		Depth: run.DelegationDepth, Chain: run.DelegationChain,
 		Holds: holds,
@@ -1728,7 +1730,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
-		TaskLeft:     e.taskLeftFor(in.Run),
+		TaskLeft:     e.taskLeftFor(in.Run.AgentHandle, in.Run.TurnID, in.Run.WorkItem, takenUpAt(in.Run), in.Run.WakeIDs),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
 		Sessions:     e.sessions,
@@ -1741,7 +1743,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
-			nil, notes, &refusedIn),
+			nil, false, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
@@ -2586,7 +2588,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 		// other fact about the seat here. The engine's current company is
 		// the next epoch once an apply lands mid-turn, and a renamed
 		// company derives a different id for the same seat.
-		TurnID: t.RunID, WorkKey: t.WorkKey, WorkSince: t.WorkSince,
+		TurnID: t.RunID, WorkKey: t.WorkKey, WorkSince: t.WorkSince, WakeIDs: t.WakeIDs,
 		AgentID: t.AgentID(), AgentHandle: t.Handle(), Role: role,
 		Depth: t.Depth, Chain: t.Chain,
 		TraceID: runTrace.TraceID, SpanID: runTrace.SpanID,
@@ -3038,6 +3040,10 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// from every settle path, so a run that failed before it ever
 		// had a box closes its session too.
 		Ended: e.bridge.Close,
+		// AND A JOB'S WITH THE JOB, its completion waiting for its turn or not:
+		// by the job, so an earlier one's late completion leaves the tools of
+		// the job working now alone. See [sandbox.CoordinatorOptions.JobOver].
+		JobOver: e.bridge.CloseJob,
 		// AND IS SERVED AGAIN wherever the run is taken over while its box
 		// works: this node after a restart, or the seat's next holder —
 		// see [sandbox.CoordinatorOptions.Recovered].
@@ -3310,6 +3316,8 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// job's sealed set beside its row, which every capture of the job's
 		// session is scrubbed by (issued.go, "Recorded before it is written").
 		Record: rt.coordinator.RecordHanded,
+		// AND THE BOX HELD WHILE IT DOES, so the next launch in it waits.
+		Hold: rt.coordinator.HoldBox,
 		// AND EVERY BOX IT FINDS RUNNING IS OFFERED FOR A SAVE of its job's
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
@@ -4394,9 +4402,9 @@ type executorRun struct {
 	// ([executorRun.files], [executorRun.fileRules]).
 	logins map[string]boxLogin
 
-	// loginPaths is every path the harness keeps a login at in a box
-	// ([sandbox.Spec.LoginPaths]), whether or not the entry has one.
-	loginPaths []string
+	// loginPaths is, by every path the harness keeps a login at in a box, the rule
+	// of the file there ([sandbox.Spec.LoginPaths]), whether or not the entry has one.
+	loginPaths map[string]harnessprofile.FileRule
 }
 
 // newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
@@ -4418,9 +4426,12 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
 	}
-	run.loginPaths = slices.Clone(profile.CredentialPaths)
+	run.loginPaths = map[string]harnessprofile.FileRule{}
+	for _, rel := range profile.CredentialPaths {
+		run.loginPaths[rel] = profile.FileRule(path.Base(rel))
+	}
 	if profile.CredentialStore != nil {
-		run.loginPaths = append(run.loginPaths, executor.CredentialDocument)
+		run.loginPaths[executor.CredentialDocument] = profile.FileRule(harnessprofile.CredentialStoreDocument)
 	}
 	rules := agent.SandboxCredentialRules()
 	for rel, source := range agent.SandboxCredentials() {
@@ -4451,6 +4462,9 @@ type executorEnv struct {
 
 	// signIn is the agent's own part of how the run signs in.
 	signIn agentSignIn
+
+	// entryVars is the names of env the entry brings ([sandbox.Given.EntryVars]).
+	entryVars []string
 }
 
 // newExecutorEnv is the [executorEnv] of a box run on agent over seat, the
@@ -4484,6 +4498,12 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 		signIn:    signIn,
 	}
 	maps.Copy(out.env, credentials)
+	for _, name := range slices.Sorted(maps.Keys(entry)) {
+		_, agents := seat.env[name]
+		if _, tools := credentials[name]; !agents && !tools {
+			out.entryVars = append(out.entryVars, name)
+		}
+	}
 	// AND, IN A RUN THE ENTRY SIGNS IN, its cloud's own address over what the agent
 	// sets for its tools ([harnessprofile.RegionalService]).
 	if signIn.entrys {

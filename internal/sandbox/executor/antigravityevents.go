@@ -42,13 +42,13 @@ type agyEvent struct {
 // that ran ([agyWatch]).
 const agyDeniedEvent = "crewlet_denied"
 
-// agyStep is one `step_update`: a model response (`agent_response`, written
-// once, DONE, with the response's whole words and that request's own usage),
-// a checkpoint (written once, DONE, with the summed usage of the summary
-// requests that compacted the conversation), a tool step (ACTIVE as it starts,
-// then DONE or ERROR), or the run's input (`user_input`). Measured on 1.5.30
-// against a stand-in streaming each response in several chunks: no partial
-// response step is written.
+// agyStep is one `step_update`: a model response (`agent_response`, ACTIVE for
+// each piece of its words as agy reads them, then DONE with the last piece and
+// that request's own usage, all under one index: [agyReply]), a checkpoint
+// (written once, DONE, with the summed usage of the summary requests that
+// compacted the conversation), a tool step (ACTIVE as it starts, then DONE or
+// ERROR), or the run's input (`user_input`). Measured on 1.5.30 and 1.6.2: how
+// many pieces is timing's alone, and one chunk of the model's may be two.
 type agyStep struct {
 	ConversationID string   `json:"conversation_id"`
 	Index          int      `json:"step_index"`
@@ -112,11 +112,42 @@ const agyUnknownAgent = "unknown agent"
 // Details: []" with exit 3 too: a passing limit, which sits nothing out.
 var agyLimitWords = []string{"QuotaFailure", "PerDay"}
 
+// agyReply is the words of the response being written, joined from the pieces
+// of its step.
+type agyReply struct {
+	at    int
+	lost  bool // a piece past the line bound was skipped, so none is told as the whole
+	words strings.Builder
+}
+
+// begin starts on the response of the step at index.
+func (r *agyReply) begin(index int) { *r = agyReply{at: index} }
+
+// add joins a piece of the step at index, starting anew where it is another's.
+func (r *agyReply) add(index int, piece string) {
+	if index != r.at {
+		r.begin(index)
+	}
+	r.words.WriteString(piece)
+}
+
+// take is the response's words so far, trimmed, and leaves none; "" where a
+// piece was lost.
+func (r *agyReply) take() string {
+	text := strings.TrimSpace(r.words.String())
+	if r.lost {
+		text = ""
+	}
+	r.begin(0)
+	return text
+}
+
 // agyEvents decodes an Antigravity CLI run's stream ([Decoder]): its answer,
-// the words of the last response that made no call; how it ended, off its
-// last `result`; the calls for its transcript; its spend, off every
-// response's and checkpoint's own usage, never a result's, which sums the
-// whole conversation a resumed run continues.
+// the words of the last response that made no call, never the `result` line's
+// `response`, which runs the words of every response of the turn together
+// (measured); how it ended, off its last `result`; the calls for its
+// transcript; its spend, off every response's and checkpoint's own usage,
+// never a result's, which sums the whole conversation a resumed run continues.
 type agyEvents struct {
 	undecidedLines
 	backgroundShells
@@ -124,8 +155,10 @@ type agyEvents struct {
 	sawLine, sawEvent bool
 	sessionID         string
 
-	// answer is the newest response's words, taken back by a call after it.
+	// answer is the newest whole response's words, taken back by a call after
+	// it; reply the one being written.
 	answer string
+	reply  agyReply
 
 	results int
 	status  string
@@ -166,6 +199,9 @@ var (
 // Entries implements [Decoder].
 func (d *agyEvents) Entries(end bool) []string {
 	d.following = true
+	if end {
+		d.transcript.said(d.reply.take())
+	}
 	return d.transcript.take(end)
 }
 
@@ -174,14 +210,23 @@ func (d *agyEvents) Entries(end bool) []string {
 // within the windows on 1.5.30), so it is charged and its call counted, its
 // words lost, a response as a step and a checkpoint never one
 // ([agyEvents.Requests]); one whose tail shows no usage is counted, its tokens
-// unread.
+// unread. A piece of a response still being written is no call: its step's
+// DONE is.
 func (d *agyEvents) Skipped(line LongLine) {
 	response := inEither(line, `"step_type":"`+agyResponse+`"`)
+	if response {
+		d.answer = ""
+		at, _ := windowInt(line.Head, "step_index", false)
+		d.reply.begin(at)
+		d.reply.lost = true
+	}
+	if response && inEither(line, `"state":"`+agyActive+`"`) {
+		d.transcript.skip(line.Size, line.Bound)
+		return
+	}
 	if response || inEither(line, `"step_type":"`+agyCheckpoint+`"`) {
 		d.requests++
-		if response {
-			d.answer = ""
-		} else {
+		if !response {
 			d.checkpoints++
 		}
 		in, ok1 := windowInt(line.Tail, "input_tokens", true)
@@ -265,10 +310,13 @@ func (d *agyEvents) refused(s *agyStep) {
 func (d *agyEvents) step(s *agyStep) {
 	d.refused(s)
 	switch {
+	case s.Type == agyResponse && s.State == agyActive:
+		d.reply.add(s.Index, s.Text)
 	case s.Type == agyResponse && s.State == agyDone:
 		d.requests++
 		d.spend(s.Usage)
-		text := strings.TrimSpace(s.Text)
+		d.reply.add(s.Index, s.Text)
+		text := d.reply.take()
 		if text != "" {
 			d.transcript.said(text)
 		}
@@ -280,7 +328,8 @@ func (d *agyEvents) step(s *agyStep) {
 		// again in a step of its own (measured on 1.5.30), so the prompt is
 		// charged and the run marked short by the reply ([requestLoser]), its
 		// request counted once, with the answer. A 500 writes no step at all:
-		// a capped run's firings count its request ([collectedFirings]).
+		// a capped run's firings count its request ([collectedFirings]). Its
+		// pieces go as the step asked again begins ([agyReply.add]).
 		d.spend(s.Usage)
 		d.lost = true
 	case s.Type == agyCheckpoint && s.State == agyDone:
@@ -490,6 +539,8 @@ func (d *agyEvents) Result() sandbox.Result {
 	if !d.sawEvent {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
+	// WORDS OF A RESPONSE THE RUN ENDED IN are the transcript's, never the answer.
+	d.transcript.said(d.reply.take())
 	text := d.answer
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
 	d.transcript.hand(&res)

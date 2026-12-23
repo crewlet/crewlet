@@ -72,6 +72,14 @@ type drainRig struct {
 	// room, when set, is what each engine on the rig has for its boxes' runs.
 	room sandbox.BoxRoom
 
+	// entry, when set, is the one entry each engine's seats launch and answer on
+	// ([withLaunchModels]), in place of [reviewer], from before it takes a seat.
+	entry *harness.Provider
+
+	// heard, when set, hears each event an engine on the rig publishes, from before
+	// it takes a seat.
+	heard queue.PublishListener
+
 	mu sync.Mutex
 	// controls is each engine's watch on its seats' control handlers
 	// ([drainRig.control]).
@@ -230,6 +238,12 @@ func (r *drainRig) start(t *testing.T) *Engine {
 	if err := e.startSandboxWaiter(t.Context()); err != nil {
 		t.Fatalf("startSandboxWaiter: %v", err)
 	}
+	if r.heard != nil {
+		e.backends.Queue.AddPublishListener(r.heard)
+	}
+	if r.entry != nil {
+		withLaunchModels(t, e, r.entry)
+	}
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -243,7 +257,9 @@ func (r *drainRig) start(t *testing.T) *Engine {
 	// relaunch this company cannot make, and the failed resume handed its
 	// claim back to be collected again: "collected once" was then a race with
 	// the case's own poll. A case needing another model installs it after.
-	withModels(t, e, reviewer)
+	if r.entry == nil {
+		withModels(t, e, reviewer)
+	}
 	return e
 }
 

@@ -123,6 +123,12 @@ func (c *panel) latest(t *testing.T, tab string, match func(browser.FrameMeta) b
 // answers its outcome.
 func (c *panel) apply(t *testing.T, f browser.FrameMeta, events ...browser.Event) outcome {
 	t.Helper()
+	c.send(f, events...)
+	return c.outcome(t, c.seq)
+}
+
+// send sends the hold's next batch of events, each point made on f.
+func (c *panel) send(f browser.FrameMeta, events ...browser.Event) {
 	c.seq++
 	for i := range events {
 		if events[i].Frame != nil {
@@ -130,7 +136,6 @@ func (c *panel) apply(t *testing.T, f browser.FrameMeta, events ...browser.Event
 		}
 	}
 	c.relay.Send(batchOf(c.epoch, c.seq, f.Boot, events...))
-	return c.outcome(t, c.seq)
 }
 
 // outcome is the answer to the hold's batch seq.
@@ -287,6 +292,37 @@ const pressPage = `() => {
 	document.body.append(b)
 	return 'armed'
 }`
+
+// A CLICK ENTERS A FRAME BESIDE ONE THAT HANGS: with another site's frame held,
+// its script waiting, a click on the button of a sandboxed frame after it, in a
+// process of its own, lands there. On each pin.
+//
+// Mutation: ask the frames one after another.
+func TestAClickEntersAFrameBesideOneThatHangs(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c := panelOn(t, env, boxhelpertest.Options{})
+		c.page.Serve("/beside", `<!doctype html><style>body{margin:0}iframe{position:absolute;left:0;border:0}</style>
+<iframe src="`+c.page.Other()+`hung" style="top:0" width=300 height=100></iframe>
+<iframe src="`+c.page.Other()+`live" style="top:100px" width=300 height=100 sandbox=allow-scripts></iframe>`)
+		c.page.Serve("/hung", `<!doctype html><script>
+fetch('/held/stop').then(() => {
+	const wait = new XMLHttpRequest()
+	wait.open('GET', '/held/frame', false)
+	wait.send()
+})
+</script>`)
+		c.page.Serve("/live", `<!doctype html><style>body{margin:0}</style>
+<button id=b style="position:absolute;left:0;top:0;width:200px;height:80px">b</button>
+<script>b.addEventListener('click', () => fetch('/beacon/clicked')); fetch('/beacon/live')</script>`)
+		acted(t, c.model.Call("browser_navigate", map[string]any{"url": c.page.URL() + "beside"}), "the page")
+		awaitBeacon(t, c.page, "live")
+		c.page.Release("stop")
+		c.page.Arrived("frame")
+		f := c.taken(t)
+		ok(t, "a click on the live frame's button", c.apply(t, f, clickAt(100, 140)), 1)
+		awaitBeacon(t, c.page, "clicked")
+	})
+}
 
 // NO KEY OR BUTTON STAYS PRESSED AFTER CONTROL ENDS: Shift and ArrowDown a
 // person held down by key events, Shift named as each one's modifier, and the

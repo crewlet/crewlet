@@ -84,8 +84,8 @@ func (Hermes) ResidentPeak() ResidentPeak {
 // its history is past what a resume carries ([hermesResumeHistoryBytes]).
 func (Hermes) resumeRefusal() executorkeep.Loss { return executorkeep.LossHistoryTooLarge }
 
-// HandsSkills reports that a Hermes run takes skills of its own, installed in
-// [Paths.HermesSkills] beside the box's.
+// HandsSkills reports that a Hermes run takes skills of its own, written in
+// [Paths.HermesSkills] beside the box's, given up as it ends ([releaseRunSkills]).
 func (Hermes) HandsSkills() bool { return true }
 
 // Session is the session a Hermes run works in ([Harness.Session]): a new one
@@ -142,8 +142,9 @@ func (Hermes) Script(req sandbox.RunRequest, session Session, paths Paths, _ str
 	return hermesScript(req, session, paths, hermesRunTimes())
 }
 
-// hermesReleaseRefusal ends the run before it writes anything into the Hermes
-// home on a box whose Hermes names no release ([bareReleaseShell]) or one below
+// hermesReleaseRefusal ends the run before its script writes anything of the
+// run's into the Hermes home, the launch's skills given up as it ends, on a box
+// whose Hermes names no release ([bareReleaseShell]) or one below
 // [hermesFloor], saying which it printed and which it needs. A newer one runs.
 func hermesReleaseRefusal() string {
 	floor := hermesFloor()
@@ -158,9 +159,9 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 // hermesScript is a Hermes run's script ([Hermes.Script]): the end protocol
 // (end.go), whose request stops the gateway first; the Hermes home settled
 // ([hermesOwnHome]); the release read, the home readied for it where it must be
-// ([hermesReleaseRead]), and refused below [hermesFloor]; the plugin and skills
-// installed ([hermesInstall]); an earlier gateway stopped; the checkouts
-// handed ([hermesCheckouts]); the session settled, the overlay installed
+// ([hermesReleaseRead]), and refused below [hermesFloor]; the plugin installed
+// ([hermesInstall]); an earlier gateway stopped; the checkouts handed
+// ([hermesCheckouts]); the session settled, the overlay installed
 // ([hermesSessionGate]); the store left to it and the seat's others
 // ([hermesSearched]); the run refused where the guard or its own gateway says
 // ([hermesGuard], [hermesQuiet]); the session recorded; the client
@@ -172,6 +173,17 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
+	// THE CHECKOUTS' COPIES AND THE RUN'S SKILLS OUT OF THE HOME'S SKILLS once
+	// the gateway, where their firings run, has stopped, and what those firings
+	// left out said ([Hermes.checkoutHome]), each step whatever came of the
+	// other: a script that refuses the box too, or that its prologue ends over one
+	// hold that lapsed, the launch having written its skills, or that a signal ends
+	// ahead of the traps below; a run killed outright leaves them to the next run's
+	// clear ([homeKeeper]).
+	home := hermesLaunchHome(paths, req.Model)
+	line(`hput() { %s; }; trap hput EXIT`, home.ended(everyStep(home.restore(),
+		releaseRunSkills(paths.HermesSkills(), paths.HermesSkillHeld, paths))))
+	b.WriteString(putOnSignal("hput"))
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(hermesStopGateway(paths, times.gateway))
 	b.WriteString(endHarness("endgw"))
@@ -180,15 +192,10 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesReleaseRead(paths) + hermesReleaseUnread)
 	b.WriteString(hermesReleaseRefusal())
 	b.WriteString(hermesCarryRun(paths))
-	b.WriteString(hermesInstall(req, paths))
+	b.WriteString(hermesSignInSaid(req, paths))
+	b.WriteString(hermesInstall(paths))
 	line(`st= code=1`)
 	b.WriteString(hermesFinish(paths))
-	// THE CHECKOUTS' COPIES OUT OF THE HOME'S SKILLS once the gateway, where
-	// their firings run, has stopped, and what those firings left out said
-	// ([Hermes.checkoutHome]), each step whatever came of the other; a run
-	// killed outright leaves them to the next run's clear ([homeKeeper]).
-	home := hermesLaunchHome(paths, req.Model)
-	line(`hput() { %s; }`, everyStep(home.restore(), home.saySkipped()))
 	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput; finish; exit "$1"; }`)
 	line(`trap 'endgw; hput' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
@@ -432,14 +439,14 @@ func (Hermes) artifactFiles(p Paths) []string {
 		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
-		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(), p.HermesInstalledSkills() + ".next",
+		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(),
 		p.HermesSessions() + ".next", p.HermesReleaseSaid()}
 }
 
-// artifactDirs is the staging directory a Hermes run installs its plugin and
-// skills from ([Paths.HermesStage]), its managed scope, which every launch
-// writes afresh ([hermesInstallOverlay]), and the home a read of the release cut
-// short leaves ([Paths.HermesReleaseHome]).
+// artifactDirs is the staging directory a Hermes run installs its plugin from
+// ([Paths.HermesStage]), its managed scope, which every launch writes afresh
+// ([hermesInstallOverlay]), and the home a read of the release cut short leaves
+// ([Paths.HermesReleaseHome]).
 func (Hermes) artifactDirs(p Paths) []string {
 	return []string{p.HermesStage(), p.HermesManaged(), p.HermesReleaseHome()}
 }

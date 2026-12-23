@@ -2,12 +2,16 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 const (
@@ -52,12 +56,37 @@ func newLoginBox(t *testing.T, local *Local, seeded bool) loginBox {
 
 func (b loginBox) drop(t *testing.T, paths ...string) (droppedLogin, error) {
 	t.Helper()
-	return b.Sandbox.(loginHolder).DropLogin(t.Context(), paths)
+	return b.Sandbox.(loginHolder).DropLogin(t.Context(), wholeFiles(paths...))
+}
+
+// wholeFiles is paths, each a file that is a login whole.
+func wholeFiles(paths ...string) map[string]harnessprofile.FileRule {
+	rules := map[string]harnessprofile.FileRule{}
+	for _, rel := range paths {
+		rules[rel] = harnessprofile.FileRule{}
+	}
+	return rules
 }
 
 func (b loginBox) seed(t *testing.T) error {
 	t.Helper()
-	return b.Sandbox.(loginHolder).SeedLogin(t.Context(), b.files, testRules(b.files), []string{loginRel})
+	_, err := b.hold(t, b.files, false)
+	return err
+}
+
+// hold has the box hold the login that is files, after a job of another entry's
+// where another says so.
+func (b loginBox) hold(t *testing.T, files map[string]string, another bool) (droppedLogin, error) {
+	t.Helper()
+	return b.Sandbox.(loginHolder).HoldLogin(t.Context(), files, testRules(files), wholeFiles(loginRel), another)
+}
+
+// anotherLogin is the login of another entry of the harness, kept beside the first's.
+func anotherLogin(t *testing.T) map[string]string {
+	t.Helper()
+	shared := filepath.Join(t.TempDir(), "credentials.json")
+	writeFile(t, shared, otherLogin)
+	return map[string]string{loginRel: shared}
 }
 
 // readOr is the text at path, or "" where there is no file.
@@ -198,7 +227,7 @@ func TestALoginRecordThatCannotBeReadIsAnError(t *testing.T) {
 		t.Error("DropLogin went on past a record it cannot read")
 	}
 	if err := b.seed(t); err == nil {
-		t.Error("SeedLogin went on past a record it cannot read")
+		t.Error("HoldLogin went on past a record it cannot read")
 	}
 	if got := readOr(t, b.boxs); got != firstLogin {
 		t.Errorf("the box's login = %q, want it left", got)
@@ -275,7 +304,7 @@ func TestABoxHoldingNoLoginIsSeededWithItsNextJobs(t *testing.T) {
 			t.Parallel()
 			b := newLoginBox(t, provider(t), false)
 			if err := b.seed(t); err != nil {
-				t.Fatalf("SeedLogin: %v", err)
+				t.Fatalf("HoldLogin: %v", err)
 			}
 			if got := readOr(t, b.boxs); got != firstLogin {
 				t.Errorf("the box's login = %q, want the host's", got)
@@ -295,24 +324,197 @@ func TestABoxHoldingNoLoginIsSeededWithItsNextJobs(t *testing.T) {
 	}
 }
 
-// A BOX WITH A RECORD OF A LOGIN IS LEFT AS IT IS, whether the box has refreshed
-// it, or the host had none when the box was made and has one now.
+// A BOX WHOSE LOGIN IS STILL ITS LAUNCH'S KEEPS IT, refreshed: the shared one is
+// what the box was seeded with, and the box's copy the only one with the refresh.
 //
-// Mutation: seed over a record, and the refresh is gone, or the late login in.
-func TestABoxWithARecordOfALoginIsNotSeeded(t *testing.T) {
+// Mutation: seed over it, and the refresh is gone.
+func TestABoxsLoginStaysWhileItIsItsLaunchs(t *testing.T) {
 	t.Parallel()
 	b := newLoginBox(t, newDirect(t), true)
 	writeFile(t, b.boxs, rotatedLogin)
 	if err := b.seed(t); err != nil || readOr(t, b.boxs) != rotatedLogin {
 		t.Errorf("the box's login = %q (%v), want the one it refreshed", readOr(t, b.boxs), err)
 	}
-
-	late := newLoginBox(t, newDirect(t), false)
-	if err := recordCredentialMap(late.layout, map[string]seededCredential{loginRel: {Source: late.shared}}); err != nil {
-		t.Fatal(err)
+	if got := readOr(t, b.shared); got != firstLogin {
+		t.Errorf("the host's login = %q, want it untouched while the box lives on", got)
 	}
-	if err := late.seed(t); err != nil || inHome(late, loginRel) {
-		t.Errorf("a box made while the host had no login was seeded (%v)", err)
+}
+
+// A BOX CONTINUED IN IS SIGNED IN BY ITS LAUNCH'S LOGIN: another entry's, the
+// entry's own signed in anew since, one the host had none of before, or none for
+// an entry with a key. The last job's goes back to its own shared login as a box's
+// end puts it, what it held is answered for the scrub, and the box's end then
+// writes the new one's refresh to the new one's place alone.
+//
+// Mutations, each red: leave a login of other files; leave one replaced on the
+// host; take it out with no write-back; answer no values; keep the old record.
+func TestABoxContinuedInHoldsItsLaunchsLogin(t *testing.T) {
+	t.Parallel()
+	const newest = `{"token":"signed-in-anew"}`
+	for cell, provider := range map[string]func(*testing.T) *Local{"direct": newDirect, "container": containerLocal} {
+		for name, tc := range map[string]struct {
+			unseeded bool
+			next     func(*testing.T, loginBox) map[string]string
+			want     string
+			first    string
+		}{
+			"another entry's": {next: func(t *testing.T, _ loginBox) map[string]string { return anotherLogin(t) },
+				want: otherLogin, first: rotatedLogin},
+			"another entry's, the same login": {next: func(t *testing.T, _ loginBox) map[string]string {
+				files := anotherLogin(t)
+				writeFile(t, files[loginRel], firstLogin)
+				return files
+			}, want: firstLogin, first: rotatedLogin},
+			"signed in anew": {next: func(t *testing.T, b loginBox) map[string]string {
+				writeFile(t, b.shared, newest)
+				return b.files
+			}, want: newest, first: newest},
+			"signed in since": {unseeded: true, next: func(t *testing.T, b loginBox) map[string]string {
+				if err := recordCredentialMap(b.layout, map[string]seededCredential{loginRel: {Source: b.shared}}); err != nil {
+					t.Fatal(err)
+				}
+				return b.files
+			}, want: firstLogin, first: firstLogin},
+			"a key": {next: func(*testing.T, loginBox) map[string]string { return nil }, first: rotatedLogin},
+		} {
+			t.Run(cell+", "+name, func(t *testing.T) {
+				t.Parallel()
+				b := newLoginBox(t, provider(t), !tc.unseeded)
+				if !tc.unseeded {
+					writeFile(t, b.boxs, rotatedLogin)
+				}
+				files := tc.next(t, b)
+				dropped, err := b.hold(t, files, false)
+				if err != nil {
+					t.Fatalf("HoldLogin: %v", err)
+				}
+				if got := readOr(t, b.boxs); got != tc.want {
+					t.Errorf("the box's login = %q, want %q", got, tc.want)
+				}
+				if got := readOr(t, b.shared); got != tc.first {
+					t.Errorf("the first login on the host = %q, want %q", got, tc.first)
+				}
+				if !tc.unseeded && !slices.Contains(dropped.values, "rotated") {
+					t.Errorf("the login taken out answers %q, want what it held", dropped.values)
+				}
+				if tc.want != "" {
+					writeFile(t, b.boxs, `{"token":"refreshed-again"}`)
+				}
+				if err = b.Close(t.Context()); err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+				for rel, shared := range files {
+					if got := readOr(t, shared); got != `{"token":"refreshed-again"}` {
+						t.Errorf("the host's %s = %q once the box ended, want its refresh", rel, got)
+					}
+				}
+				if files[loginRel] != b.shared {
+					if got := readOr(t, b.shared); got != tc.first {
+						t.Errorf("the first login on the host = %q once the box ended, want %q", got, tc.first)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A BOX ENDED WITHIN THE CHANGE OF ITS LOGIN PUTS NEITHER LOGIN IN THE OTHER'S
+// PLACE: whichever step it ends after, the first entry's holds what the box had of
+// it and the second's what it held.
+//
+// Mutation: seed before the last login's record is gone, and the second's lands
+// on the first's.
+func TestABoxEndedAsItsLoginChangesMixesNoTwo(t *testing.T) {
+	t.Parallel()
+	for _, refreshed := range []bool{true, false} {
+		for _, at := range []string{loginWrittenBack, loginTakenOut, loginRecordRemoved, loginSeeded, loginRecorded} {
+			t.Run(fmt.Sprintf("%s, refreshed %v", at, refreshed), func(t *testing.T) {
+				t.Parallel()
+				local, reached := newDirect(t), false
+				local.loginStep = func(step string) {
+					if step == at {
+						reached = true
+						panic(at)
+					}
+				}
+				b := newLoginBox(t, local, true)
+				first := firstLogin
+				if refreshed {
+					first = rotatedLogin
+					writeFile(t, b.boxs, rotatedLogin)
+				}
+				next := anotherLogin(t)
+				func() {
+					defer func() { _ = recover() }()
+					_, _ = b.hold(t, next, true)
+				}()
+				if !reached {
+					t.Fatalf("the change of login never came to %q", at)
+				}
+				if err := local.Kill(t.Context(), b.ID()); err != nil {
+					t.Fatalf("Kill: %v", err)
+				}
+				if got := readOr(t, b.shared); got != first {
+					t.Errorf("the first entry's login = %q, want %q", got, first)
+				}
+				if got := readOr(t, next[loginRel]); got != otherLogin {
+					t.Errorf("the second entry's login = %q, want it untouched", got)
+				}
+			})
+		}
+	}
+}
+
+// A FILE THAT HOLDS SETTINGS BESIDE ITS LOGIN KEEPS THE BOX'S OWN through a change
+// of login: the ones neither the last login's file nor the launch's names.
+//
+// Mutations, each red: replace the file whole; take it for a login once its
+// fields are gone.
+func TestAChangeOfLoginLeavesTheSettingsBesideIt(t *testing.T) {
+	t.Parallel()
+	rule := harnessprofile.FileRule{LoginKeys: []string{"token"}, RefreshKeys: []string{"token"}}
+	rules := map[string]harnessprofile.FileRule{loginRel: rule}
+	b := newLoginBox(t, newDirect(t), false)
+	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), b.files, rules, rules, false); err != nil {
+		t.Fatalf("HoldLogin: %v", err)
+	}
+	writeFile(t, b.boxs, `{"token":"first","theme":"dark","font":"wide"}`)
+	next := anotherLogin(t)
+	writeFile(t, next[loginRel], `{"token":"other","theme":"light"}`)
+	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), next, rules, rules, true); err != nil {
+		t.Fatalf("HoldLogin: %v", err)
+	}
+	if got := readOr(t, b.boxs); !strings.Contains(got, `"other"`) || !strings.Contains(got, `"wide"`) ||
+		!strings.Contains(got, `"light"`) || strings.Contains(got, "first") {
+		t.Errorf("the file holds %q, want the second login, its setting and the box's own", got)
+	}
+	if _, err := b.drop(t); err != nil {
+		t.Fatalf("DropLogin: %v", err)
+	}
+	if got := readOr(t, b.boxs); !strings.Contains(got, `"wide"`) || strings.Contains(got, "other") ||
+		strings.Contains(got, "light") {
+		t.Errorf("with its login taken out the file holds %q, want the box's own setting alone", got)
+	}
+	if _, err := b.Sandbox.(loginHolder).HoldLogin(t.Context(), next, rules, rules, false); err != nil ||
+		!strings.Contains(readOr(t, b.boxs), `"other"`) {
+		t.Errorf("a file of settings alone holds %q (%v), want it signed in", readOr(t, b.boxs), err)
+	}
+}
+
+// A LOGIN FILE THE HARNESS WROTE FOR ANOTHER ENTRY'S JOB GOES with that entry, no
+// record of the box's naming it: a harness may write the key it was handed there.
+//
+// Mutation: leave it as one the engine did not write, and the launch is signed in
+// by the entry before.
+func TestAFileAnotherEntrysJobWroteIsReplaced(t *testing.T) {
+	t.Parallel()
+	b := newLoginBox(t, newDirect(t), false)
+	writeHome(t, b, loginRel, rotatedLogin)
+	if _, err := b.hold(t, anotherLogin(t), true); err != nil {
+		t.Fatalf("HoldLogin: %v", err)
+	}
+	if got := readOr(t, b.boxs); got != otherLogin {
+		t.Errorf("the box's login = %q, want the launch's own", got)
 	}
 }
 
@@ -337,7 +539,7 @@ func TestALoginFileTheEngineDidNotWriteIsNotSeededOver(t *testing.T) {
 			b := newLoginBox(t, newDirect(t), false)
 			file := put(t, b)
 			if err := b.seed(t); err != nil {
-				t.Fatalf("SeedLogin: %v", err)
+				t.Fatalf("HoldLogin: %v", err)
 			}
 			if got := readOr(t, file); got != otherLogin {
 				t.Errorf("the file holds %q, want it untouched", got)
@@ -363,7 +565,7 @@ func TestALoginThatCannotBeSeededIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := b.seed(t); err == nil {
-		t.Error("SeedLogin answered nil for a login it could not read")
+		t.Error("HoldLogin answered nil for a login it could not read")
 	}
 	if inHome(b, loginRel) {
 		t.Error("the box holds part of a login")
@@ -394,7 +596,7 @@ func relaunchedIn(t *testing.T, rig *coordRig, first, then LaunchRequest, script
 // which its agent may sign in itself.
 func loginLaunch(files map[string]string, own bool) LaunchRequest {
 	req := launchReq("t1")
-	req.Spec.CredentialFiles, req.Spec.LoginPaths = files, []string{loginRel}
+	req.Spec.CredentialFiles, req.Spec.LoginPaths = files, wholeFiles(loginRel)
 	req.Given = gives(Given{SignInID: "3f9a1c0e22b1d4"})
 	if own {
 		req.Given = gives(Given{SignInID: NoSignIn, NoLogin: true})
@@ -404,32 +606,46 @@ func loginLaunch(files map[string]string, own bool) LaunchRequest {
 
 // A BOX IS MADE WITH AND CONTINUED IN BY WHAT SIGNS ITS JOB IN: one whose agent
 // signs in itself is seeded with no login and loses every one it holds, the ones
-// at its harness's paths only after a job of the entry's; any other is offered
-// its entry's.
+// at its harness's paths only after a job of the entry's; any other holds its
+// entry's, and is told where the job before was another entry's. No setup step ran
+// in it again, so nothing judges it a second time.
 //
 // Mutations, each red: seed the login all the same; take none out; name the paths
-// after a job the agent signed in itself; offer a login to a box whose entry has
-// none.
+// after a job the agent signed in itself; leave an entry with a key the last login;
+// take an agent's own sign-in for another entry's; tell a run otherwise than its box
+// was given, or by the files its entry names alone.
 func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 	t.Parallel()
-	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	shared := filepath.Join(t.TempDir(), "login.json")
+	writeFile(t, shared, "{}")
+	entrys := map[string]string{loginRel: shared}
+	absent := map[string]string{loginRel: filepath.Join(t.TempDir(), "login.json")}
+	all := []string{loginRel}
 	for name, tc := range map[string]struct {
-		files             map[string]string
+		files, then       map[string]string
 		firstOwn, thenOwn bool
-		dropped, seeded   bool
-		paths             []string
+		other             bool
+		want              FakeLogin
 		newHoldsIt        bool
+		unsigned          bool // nobody is signed in to the entry
 	}{
-		"the entry's, both times":       {files: entrys, seeded: true, paths: []string{loginRel}, newHoldsIt: true},
-		"the entry's, then the agent's": {files: entrys, thenOwn: true, dropped: true, paths: []string{loginRel}, newHoldsIt: true},
-		"the agent's, both times":       {files: entrys, firstOwn: true, thenOwn: true, dropped: true},
-		"the agent's, then the entry's": {files: entrys, firstOwn: true, seeded: true, paths: []string{loginRel}},
-		"an entry's key, both times":    {},
+		"the entry's, both times":       {files: entrys, then: entrys, want: FakeLogin{Held: true, Files: entrys, Paths: all}, newHoldsIt: true},
+		"another entry's":               {files: entrys, then: entrys, other: true, want: FakeLogin{Held: true, Another: true, Files: entrys, Paths: all}, newHoldsIt: true},
+		"another entry's key":           {files: entrys, other: true, want: FakeLogin{Held: true, Another: true, Paths: all}, newHoldsIt: true},
+		"the entry's, then the agent's": {files: entrys, then: entrys, thenOwn: true, want: FakeLogin{Dropped: true, Paths: all}, newHoldsIt: true},
+		"the agent's, both times":       {files: entrys, then: entrys, firstOwn: true, thenOwn: true, want: FakeLogin{Dropped: true}},
+		"the agent's, then the entry's": {files: entrys, then: entrys, firstOwn: true, want: FakeLogin{Held: true, Files: entrys, Paths: all}},
+		"the agent's, then another's":   {files: entrys, then: entrys, firstOwn: true, other: true, want: FakeLogin{Held: true, Files: entrys, Paths: all}},
+		"an entry nobody signed in to":  {files: absent, then: absent, want: FakeLogin{Held: true, Files: absent, Paths: all}, newHoldsIt: true, unsigned: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rig := newCoordRig(t)
-			box := relaunchedIn(t, rig, loginLaunch(tc.files, tc.firstOwn), loginLaunch(tc.files, tc.thenOwn), FakeLogin{})
+			first, then := loginLaunch(tc.files, tc.firstOwn), loginLaunch(tc.then, tc.thenOwn)
+			if tc.other && !tc.thenOwn {
+				then.Given = gives(Given{SignInID: "77c0de5a9b1e42"})
+			}
+			box := relaunchedIn(t, rig, first, then, FakeLogin{})
 			if again := rig.get("t1").SandboxID; again != box.ID() {
 				t.Fatalf("the premise: the relaunch runs in %s, want the box before it, %s", again, box.ID())
 			}
@@ -437,11 +653,82 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 				t.Errorf("the new box is seeded with its entry's login: %v", holds)
 			}
 			got := box.Login()
-			if got.Dropped != tc.dropped || got.Seeded != tc.seeded || !slices.Equal(got.Paths, tc.paths) {
-				t.Errorf("the box continued in was told %+v; want dropped %v, seeded %v, paths %v",
-					got, tc.dropped, tc.seeded, tc.paths)
+			if got.Dropped != tc.want.Dropped || got.Held != tc.want.Held || got.Another != tc.want.Another ||
+				!maps.Equal(got.Files, tc.want.Files) || !slices.Equal(got.Paths, tc.want.Paths) || got.Stepped != 0 {
+				t.Errorf("the box continued in was told %+v; want %+v", got, tc.want)
+			}
+			for i, job := range []struct {
+				files map[string]string
+				own   bool
+			}{{tc.files, tc.firstOwn}, {tc.then, tc.thenOwn}} {
+				if told := rig.runner.Started()[i].SeededLogin; told != (len(job.files) > 0 && !job.own && !tc.unsigned) {
+					t.Errorf("run %d is told its launch put its entry's login into the home: %v", i+1, told)
+				}
 			}
 		})
+	}
+}
+
+// A BOX WAS GIVEN A LOGIN ONLY WHERE A FILE OF ONE WAS WRITTEN INTO IT, by its record,
+// so a reconnected box says the same: not where nobody is signed in to the entry
+// that names the file, nor once it is taken out, nor where it was kept out for one
+// the box holds of its agent's.
+//
+// Mutation: go by the files named, or by the record's length.
+func TestABoxWasGivenALoginOnlyWhereOneWasWritten(t *testing.T) {
+	t.Parallel()
+	given := func(box Sandbox) bool { return box.(loginHolder).LoginGiven() }
+	b := newLoginBox(t, newDirect(t), true)
+	if !given(b.Sandbox) {
+		t.Error("a box its entry's login was written into says it was given none")
+	}
+	if _, err := b.drop(t); err != nil {
+		t.Fatal(err)
+	}
+	if given(b.Sandbox) {
+		t.Error("a box whose login was taken out says it was given one")
+	}
+	if err := b.seed(t); err != nil || !given(b.Sandbox) {
+		t.Errorf("a box a login was put into again: %v, given %v", err, given(b.Sandbox))
+	}
+	files := map[string]string{loginRel: filepath.Join(t.TempDir(), "credentials.json")}
+	box := mustCreate(t, newDirect(t), Spec{Placement: Direct, CredentialFiles: files, CredentialRules: testRules(files)})
+	if given(box) {
+		t.Error("a box of an entry nobody signed in to says it was given a login")
+	}
+	agents := newLoginBox(t, newDirect(t), false)
+	writeHome(t, agents, loginRel, otherLogin)
+	if dropped, err := agents.hold(t, agents.files, false); err != nil || dropped.keptOut != loginRel || given(agents.Sandbox) {
+		t.Errorf("a box a login was kept out of: %v, kept out for %q, given %v", err, dropped.keptOut, given(agents.Sandbox))
+	}
+}
+
+// A BOX'S LOGIN IS ASKED OF THE BOX A WRAPPER WRAPS: one reached through its home
+// files is still judged once its steps ran, and still says it was given a login.
+//
+// Mutations, each red: ask the wrapper whether the launch's login is in its box; ask
+// it to judge the login.
+func TestAWrappedBoxAnswersForItsLogin(t *testing.T) {
+	t.Parallel()
+	req := launchReq("t1")
+	req.Spec.CredentialFiles = map[string]string{loginRel: filepath.Join(t.TempDir(), "login.json")}
+	writeFile(t, req.Spec.CredentialFiles[loginRel], firstLogin)
+	box := NewFakeSandbox("box-1")
+	if _, err := box.HoldLogin(t.Context(), req.Spec.CredentialFiles, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := ThroughHomeFiles(box)
+	if _, holds := wrapped.(loginHolder); holds {
+		t.Fatal("the premise: the wrapper itself answers for a login")
+	}
+	if !launchSeeded(req, wrapped) {
+		t.Error("the run is not told that its entry's login is in its box")
+	}
+	if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, wrapped, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := box.Login().Stepped; got != 1 {
+		t.Errorf("the box's login was judged %d times after its steps, want once", got)
 	}
 }
 

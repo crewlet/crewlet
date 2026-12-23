@@ -20,7 +20,7 @@ type DeferReason string
 
 // The records a node hands back because it has decided nothing about them:
 //
-//   - DeferNewerRecord: a newer build's record version (future-version arm);
+//   - DeferNewerRecord: a record needing a field this build does not read;
 //   - DeferNewerEnvelope: a newer build's envelope;
 //   - DeferUnknownKey: sealed under a key this node lacks and a peer may hold;
 //   - DeferUntranslatable: the translator failed on a record this build should
@@ -47,7 +47,7 @@ func (r DeferReason) Valid() bool {
 }
 
 // Deferral is a record this node cannot read and a peer may: a translator
-// answers it (its future-version arm wraps what it met in [Defer]) and an
+// answers it (its unread-record arm wraps what it met in [Defer]) and an
 // opener carries it on the [Message] it met it on ([Message.Deferred]).
 //
 // NEVER ACKED BARE. Every node pulls a domain's feed from ONE durable

@@ -41,9 +41,8 @@ func gated(trusted ...launchTrust) *launchRepoConfig {
 // agyHome is an Antigravity CLI run's home at dir, as the runner names it
 // (internal/sandbox/executor's agyHome), its own server crewlet_ab12.
 func agyHome(dir string) *launchHome {
-	return &launchHome{Dir: dir, Roots: append([]string{".gemini/config"}, repoconfig.Roots(repoconfig.AntigravityCLI)...),
-		Plugins: []string{".gemini/antigravity-cli", ".gemini/antigravity-cli/builtin"},
-		Agents:  []string{".gemini", ".gemini/antigravity-cli"}, Servers: []string{"crewlet_ab12"}}
+	return &launchHome{Dir: dir, Roots: append([]string{".gemini/config", ".gemini/antigravity-cli"}, repoconfig.Roots(repoconfig.AntigravityCLI)...),
+		Plugins: []string{".gemini/antigravity-cli/builtin"}, Agents: []string{".gemini"}, Servers: []string{"crewlet_ab12"}}
 }
 
 // launchGated runs checkout-launch over r's workspace under the agy
@@ -75,7 +74,7 @@ func (r repoRun) launchHome(t *testing.T, rc *launchRepoConfig, env map[string]s
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	err = checkoutLaunch(config, strings.NewReader(""), &errs, func(k string) string { return env[k] })
+	err = checkoutLaunch(t.Context(), config, strings.NewReader(""), &errs, func(k string) string { return env[k] })
 	return errs.String(), err
 }
 

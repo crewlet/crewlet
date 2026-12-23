@@ -351,7 +351,7 @@ func (r *recordReader) closeLocked() {
 func (r *recordReader) requestForLocked(doc map[string]any, e harnessprofile.RequestEvent) *request {
 	id := ""
 	if len(e.ID) > 0 {
-		id, _ = stringAt(doc, e.ID)
+		id = idAt(doc, e.ID)
 	}
 	if id != "" {
 		for _, req := range r.requests {
@@ -412,9 +412,9 @@ func (r *recordReader) estimateInputLocked(req *request) {
 
 // prose is the request's prose: what its text rules read — or, for a record
 // that never writes a response's prose whole and only streams it in fragments
-// (Muse Code's run.output.delta), what its deltas spelled, run together as
-// they were streamed. Never the two together: a record that has both writes
-// the same prose twice.
+// (Muse Code's run.output.delta, the pieces of Antigravity CLI's
+// agent_response), what its deltas spelled, run together as they were streamed.
+// Never the two together: a record that has both writes the same prose twice.
 func (q *request) prose() string {
 	if len(q.text) > 0 {
 		return strings.TrimSpace(strings.Join(q.text, "\n"))
@@ -629,10 +629,11 @@ func (r *recordReader) flushLocked(touched map[*request]bool, final bool) ([]llm
 		if !req.dirty && (!final || req.observed) {
 			continue
 		}
-		if !final && len(req.text) == 0 && len(req.calls) == 0 {
-			// Seen, but with nothing in it yet: observed once it says
-			// something, or when the run ends — so text streamed before
-			// it is attributed to it rather than to the request after.
+		if !final && len(req.text) == 0 && len(req.calls) == 0 && (!req.settled || req.streamed.Len() == 0) {
+			// Seen, but with nothing in it yet, or its prose still streaming:
+			// observed once it says something whole, once the record moves
+			// past it, or when the run ends — so text streamed before it is
+			// attributed to it rather than to the request after.
 			continue
 		}
 		req.observed, req.dirty = true, false
@@ -913,6 +914,19 @@ func stringAt(doc map[string]any, path harnessprofile.Path) (string, bool) {
 	}
 	s, isString := v.(string)
 	return s, isString
+}
+
+// idAt is an id a record writes as a string or as a number (Antigravity CLI's
+// step_index), "" where it writes neither.
+func idAt(doc map[string]any, path harnessprofile.Path) string {
+	v, _ := lookup(doc, path)
+	switch id := v.(type) {
+	case string:
+		return id
+	case json.Number:
+		return id.String()
+	}
+	return ""
 }
 
 // stringsOf is a list of strings, or of objects named by their `name`.

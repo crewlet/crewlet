@@ -266,7 +266,7 @@ func (o LookOutcome) Valid() bool { return slices.Contains(LookOutcomes, o) }
 // findings that opened, on the same model.
 type RunKind string
 
-// The kinds; the empty kind is a run of the rules, as every run before kinds was.
+// The kinds; the empty kind is a run of the rules.
 const (
 	RunKindRules RunKind = "rules"
 	RunKindDeep  RunKind = "deep"

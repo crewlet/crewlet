@@ -49,7 +49,7 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 			"You are in a new box"}},
 		"its box unreachable": {brief: s.Unreachable, says: []string{"kept on storage that no node could reach",
 			"You are in a new box"}, never: []string{"node's disk"}},
-		"its box taken": {brief: s.Taken, says: []string{"Another turn took the box your last turn left",
+		"its box taken": {brief: s.Taken, says: []string{"Another run took the box your last turn left",
 			"You are in a new box"}},
 		"its box elsewhere": {brief: s.Elsewhere, says: []string{"kept on the node your seat ran on then",
 			"asked that node to move it here", "not moved within the time", "You are in a new box"}},

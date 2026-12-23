@@ -137,6 +137,11 @@ type EndRecord struct {
 
 	Ending executorkeep.Ending
 
+	// WorkItem and WorkedFor are [TurnEnd]'s, none while a node applying the
+	// log does not read them ([SessionPolicy.WorkedForRead]).
+	WorkItem  string
+	WorkedFor *executorkeep.WorkedFor
+
 	// Served is [TurnEnd.Served].
 	Served []string
 }
@@ -276,28 +281,35 @@ type SessionPolicy struct {
 
 	// PlainRead says every node applying the executor log reads a capture
 	// stating the plaintext its archive expands to
-	// (executordomain.PlainCaptureVersion), read in MediaApart's pass, so a
+	// (executordomain.PlainCaptureNeeds), read in MediaApart's pass, so a
 	// take counts it ([SessionTake.CountPlain]); while one does not, or the
 	// nodes cannot be read, a capture states none and its launch is weighed
 	// as one whose size is unknown, never deferred on an older applier.
 	PlainRead bool
 
 	// KeptOnRead says every node applying the executor log reads an end naming
-	// the node that kept its turn's box (executordomain.KeptOnEndVersion), read
+	// the node that kept its turn's box (executordomain.KeptOnEndNeeds), read
 	// in the same pass: until then an end names none ([Coordinator.keptOn]),
 	// and a next turn finding no record of its box cannot tell one kept on
 	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
 	// only a rolling upgrade.
 	KeptOnRead bool
 
+	// WorkedForRead says every node applying the executor log reads an end
+	// naming its turn's work item and whom it worked for
+	// (executordomain.WorkedForEndNeeds), read in the same pass: until then
+	// an end names neither, and a run carried on is told that whom such a turn
+	// worked for is not recorded.
+	WorkedForRead bool
+
 	// BoxArchiveRead says every node applying the executor log reads a sealed
-	// box's records (executordomain.BoxArchiveVersion), read in the same pass:
+	// box's records (executordomain.BoxArchiveNeeds), read in the same pass:
 	// until then no box is sealed ([executorkeep.BoxArchiveOff]), since a
 	// node below would defer the record naming it and could not restore it.
 	BoxArchiveRead bool
 
 	// ShedRead says every node applying the executor log reads a capture
-	// naming the plan files its pack shed (executordomain.ShedCaptureVersion),
+	// naming the plan files its pack shed (executordomain.ShedCaptureNeeds),
 	// read in the same pass, so a take names them ([SessionTake.ShedRead]);
 	// until then a shed pack is kept naming none and its take's node logs
 	// them, since a node below would defer a capture naming them, and the
@@ -1408,13 +1420,14 @@ const keepReadRoom = sessionRecordBudget
 
 // MediaReadersRoom is the room the read of the policy and who reads a capture
 // naming media is held to ([SessionPolicy.MediaApart]): the activation pointer,
-// four listings of small values (the live nodes' presences, the position
-// register's rows, the nodes' capture stamp records and the retired node ids)
-// and the executor log's evictions, this node's own rows. MEASURED, 24.7 s for
-// a fleet at its widest (coord.MaxMaintenanceParticipants nodes, each record at
-// its widest, each reply at the floor pace, a read term a read; internal/engine's
-// TestTheMediaGatesReadsFitItsRoomAtTheFloor), so a record's budget
-// ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,
+// the live nodes' presences, what the positions register holds of each node (its
+// row, its capture stamp record and its retirement, one listing), each counted
+// node's record of what it reads on the executor log, by key, and that log's
+// evictions, this node's own rows. COMPUTED, 27 s for a fleet at its widest
+// (coord.MaxMaintenanceParticipants nodes, each record at its widest, each reply
+// at the floor pace, a read term a round trip; internal/engine's
+// TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a
+// record's budget ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,
 // logged with why. Read before the take's budget begins
 // ([Coordinator.placingPolicy]), so [BoxReadBudget] counts it beside the take.
 const MediaReadersRoom = sessionRecordBudget
@@ -3305,7 +3318,7 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	if err != nil {
 		return nil, nil, err
 	}
-	c.takeMemory(ctx, memory, box, at.final)
+	c.takeMemory(ctx, memory.of(result), box, at.final)
 	if !c.capturing() {
 		return nil, nil, nil
 	}
@@ -3432,7 +3445,7 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 	}
 	values := slices.Clone(handed.Values)
 	for _, rel := range slices.Sorted(maps.Keys(handed.Logins)) {
-		inBox, err := box.ReadFile(ctx, boxLoginPath(box, rel))
+		inBox, err := ReadHomeFile(ctx, box, boxLoginPath(box, rel))
 		if err != nil {
 			return nil, fmt.Errorf("%w: the login the box was seeded with at %s could not be read "+
 				"again in the box: %w", ErrHandedUnknown, rel, err)
@@ -4540,6 +4553,11 @@ type TurnEnd struct {
 
 	Ending executorkeep.Ending
 
+	// WorkItem is the reference of the item the turn is charged to, "" for
+	// none, and WorkedFor whom it worked for ([WorkedOn]).
+	WorkItem  string
+	WorkedFor *executorkeep.WorkedFor
+
 	// Facts is what the turn's frame knows of its end for the run's record,
 	// where there is one after all; the log keeps none of it.
 	Facts EndFacts
@@ -4555,6 +4573,7 @@ type TurnEnd struct {
 func (c *Coordinator) turnEndOf(ctx context.Context, run PendingRun, ending executorkeep.Ending) TurnEnd {
 	end := TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID, ConversationKey: run.ConversationKey,
 		WorkKey: run.WorkKey, WorkSince: run.WorkSince, Ask: run.TaskDescription, Ending: ending}
+	end.WorkItem, end.WorkedFor = WorkedOn(run)
 	if c.served != nil {
 		end.Served = c.served(ctx, run)
 	}
@@ -4734,6 +4753,12 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 		return nil
 	}
 	end.Ending.Failure = executorkeep.Excerpt(end.Ending.Failure, executorkeep.FailureMaxBytes)
+	var left int
+	if end.Ending, left = end.Ending.NameableSessions(); left > 0 {
+		log.WarnContext(ctx, "executor_turn_end_sessions_unnamed", "turn_id", end.TurnID, "sessions", left,
+			"detail", "the end leaves out each session whose id is not letters, digits, - and _ within its bound, "+
+				"since the executor log would refuse the whole end")
+	}
 	minted, err := c.keep.MintedAt(ctx, end.TurnID, end.WorkKey, end.WorkSince)
 	if err != nil {
 		return fmt.Errorf("sandbox: the operations of turn %s could not be minted to record its end: %w",
@@ -4741,6 +4766,9 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 	}
 	record := EndRecord{Handle: end.Handle, Turn: end.TurnID, ConversationKey: end.ConversationKey,
 		WorkKey: end.WorkKey, Minted: minted, Ask: end.Ask, Ending: end.Ending, Served: end.Served}
+	if c.logReads(ctx, func(p SessionPolicy) bool { return p.WorkedForRead }) {
+		record.WorkItem, record.WorkedFor = end.WorkItem, end.WorkedFor
+	}
 	var lastErr error
 	ended := false
 	c.askRecord(ctx, "end", end.TurnID, c.recordBudget, func(ctx context.Context) (bool, error) {

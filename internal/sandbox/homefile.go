@@ -41,11 +41,23 @@ type HomeFiles struct {
 }
 
 // stagedWrites is a box whose writes stage under a name the caller gives, so
-// the caller records the name before the file exists. A box that wraps
-// another forwards both, or a write through it would skip its own WriteFile.
+// the caller records the name before the file exists: a home file's write by
+// WriteFileStaged and WriteStreamStaged, and the box's own WriteFile, which
+// replaces a file whatever its mode, by ReplaceFileStaged. A box that wraps
+// another forwards all three, or a write through it would skip its own WriteFile.
 type stagedWrites interface {
+	ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error
 	WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error
 	WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error
+}
+
+// landingBox is a box whose files beyond its home may outlive the run in it: it
+// records where a credential's write lands there, and the digest of what it
+// writes, before the write, out of the run's reach, for its keep and its end to
+// empty ([containerBox.recordLanding]). settle, nil for nothing recorded, is
+// told how the write ended.
+type landingBox interface {
+	recordLanding(at string, content []byte, credential bool) (settle func(wrote error), err error)
 }
 
 // beyondHome is a box that reaches a file beyond its home as its own
@@ -78,9 +90,9 @@ func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 	}
 	staged, ok := box.(stagedWrites)
 	if !ok {
-		return nil, fmt.Errorf("sandbox: a %T stages no write under a name its caller gives (WriteFileStaged, "+
-			"WriteStreamStaged), so its home files' writes could not be recorded: forward both to the box it "+
-			"wraps, as its WriteFile and WriteStream", box)
+		return nil, fmt.Errorf("sandbox: a %T stages no write under a name its caller gives (ReplaceFileStaged, "+
+			"WriteFileStaged, WriteStreamStaged), so its home files' writes could not be recorded: forward all "+
+			"three to the box it wraps, as its WriteFile and WriteStream", box)
 	}
 	beyond, ok := box.(beyondHome)
 	if !ok {
@@ -90,6 +102,20 @@ func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 	}
 	return &HomeFiles{Sandbox: box, staged: staged, beyond: beyond, work: path.Clean(work),
 		targets: map[string]homeTarget{}}, nil
+}
+
+// Inner is the box a [HomeFiles] wraps, box itself for any other: a box's
+// optional traits (its engine host's alias, its pod's network, its kernel,
+// its platform) are asked of the box that has them, which the wrapper, holding
+// the [Sandbox] methods alone, would answer as none.
+func Inner(box Sandbox) Sandbox {
+	for {
+		h, ok := box.(*HomeFiles)
+		if !ok {
+			return box
+		}
+		box = h.Sandbox
+	}
 }
 
 // homeLinkHops is the most links a resolution follows, every one on the way
@@ -118,6 +144,14 @@ const (
 	homeResolved = "crewlet-resolved"
 	homeLoops    = "crewlet-loops"
 	homeNewline  = "crewlet-newline"
+)
+
+// The answers of a [homeWritableScript].
+const (
+	homeWritable   = "crewlet-writable"
+	homeNotRegular = "crewlet-not-regular"
+	homeNoWrite    = "crewlet-read-only"
+	homeDirClosed  = "crewlet-dir-closed"
 )
 
 // A home write's staged file and its record ([HomeFiles.recorded]): the
@@ -215,6 +249,87 @@ done
 cd .. && rmdir -- "${` + homeRecordsVar + `##*/}" 2> /dev/null
 printf '%s\n' ` + homeCleared + `
 `
+
+// homeWritableScript judges $CREWLET_HOME_FILE, a home file's resolved path,
+// as a write through its links would land: a file there that is no regular
+// one, one whose mode grants no write, or a directory to stage in the box's
+// user may not write (closed, or on a read-only filesystem) is said by its
+// word, else [homeWritable] ([HomeFiles.Writable]). ONE CONSTANT, so the twin
+// answers it by name ([FakeSandbox.Exec]).
+const homeWritableScript = `f=$` + homeAskedVar + `
+if [ -e "$f" ] || [ -L "$f" ]; then
+	if [ ! -f "$f" ] || [ -L "$f" ]; then printf '%s\n' ` + homeNotRegular + `; exit 0; fi
+	if [ -z "$(find "$f" -prune \( -perm -0200 -o -perm -0020 -o -perm -0002 \) -print)" ]; then
+		printf '%s\n' ` + homeNoWrite + `; exit 0
+	fi
+fi
+d=${f%/*}
+while [ -n "$d" ] && [ ! -d "$d" ]; do
+	if [ -e "$d" ] || [ -L "$d" ]; then printf '%s\n' ` + homeNotRegular + `; exit 0; fi
+	d=${d%/*}
+done
+[ -w "${d:-/}" ] || { printf '%s %s\n' ` + homeDirClosed + ` "${d:-/}"; exit 0; }
+printf '%s\n' ` + homeWritable + `
+`
+
+// Writable refuses p, a home file, where a write through its links would be
+// refused: a loop, a link into the engine's own directory, or what
+// [homeWritableScript] finds. A launch asks it of a home file it writes
+// before it holds it, so one it could not write is refused with nothing held.
+func (h *HomeFiles) Writable(ctx context.Context, p string) error {
+	refused, _, err := h.judged(ctx, p)
+	return errors.Join(err, refused)
+}
+
+// Holdable is [HomeFiles.Writable] for a launch that may write nothing to p:
+// one closed to writes, by its mode or its directory, is no reason, since it
+// can be held and, unchanged, needs no putting back.
+func (h *HomeFiles) Holdable(ctx context.Context, p string) error {
+	refused, closed, err := h.judged(ctx, p)
+	if closed {
+		return nil
+	}
+	return errors.Join(err, refused)
+}
+
+// judged asks the box about a write to p, a home file, through its links: why
+// it would be refused, nil for not at all, and whether for being closed to
+// writes; err where that could not be told.
+func (h *HomeFiles) judged(ctx context.Context, p string) (refused error, closed bool, err error) {
+	rel, ok := h.linkable(p)
+	if !ok {
+		return nil, false, nil
+	}
+	target, err := h.resolve(ctx, p, rel, &PathRefusedError{Path: p, Refusal: PathDenied,
+		err: fmt.Errorf("sandbox: box %s could not tell where %s leads", h.ID(), p)}, true)
+	if err != nil {
+		return nil, false, err
+	}
+	at := target.at
+	if !target.beyond {
+		at = h.spell(at)
+	}
+	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
+	defer cancel()
+	res, err := h.Exec(ctx, homeWritableScript, ExecOptions{Env: map[string]string{homeAskedVar: at}})
+	if err != nil {
+		return nil, false, fmt.Errorf("sandbox: box %s could not tell whether %s can be written: %w", h.ID(), p, err)
+	}
+	said := lastLine(res.Stdout)
+	word, dir, _ := strings.Cut(said, " ")
+	switch {
+	case res.ExitCode == 0 && said == homeWritable:
+		return nil, false, nil
+	case word == homeNotRegular:
+		return &NotRegularFileError{Path: at, Kind: "no regular file", Write: true}, false, nil
+	case word == homeNoWrite:
+		return readOnlyRefused(h.ID(), at), true, nil
+	case word == homeDirClosed && dir != "":
+		return beyondUnwritable(h.ID(), at, dir), true, nil
+	}
+	return nil, false, fmt.Errorf("sandbox: box %s could not tell whether %s can be written (exit %d): %s", h.ID(), p,
+		res.ExitCode, strings.TrimSpace(res.Stderr))
+}
 
 // linkRefused is whether err is a refusal a link may have caused: one the
 // contract gave for what a path is or where it leads.
@@ -416,14 +531,54 @@ func (h *HomeFiles) WriteFile(ctx context.Context, p string, content []byte) err
 	}
 	h.writing.Lock()
 	defer h.writing.Unlock()
+	return h.writeFile(ctx, p, content, nil)
+}
+
+// replace is [ReplaceHomeFile] of p, its stage recorded as every home write's
+// is, so an engine killed before the rename leaves no value where nothing
+// clears it. A link's refusal is [HomeFiles.writeFile]'s to follow, and a
+// credential's landing beyond the home the box's to record ([landingBox]).
+func (h *HomeFiles) replace(ctx context.Context, p string, content []byte, credential bool) error {
+	if _, ok := h.linkable(p); !ok {
+		return h.Sandbox.WriteFile(ctx, p, content)
+	}
+	h.writing.Lock()
+	defer h.writing.Unlock()
+	if err := h.recorded(ctx, p, false, func(stage string) error {
+		return h.staged.ReplaceFileStaged(ctx, p, content, stage)
+	}); !linkRefused(err) {
+		return err
+	}
+	var landing func(at string) (func(error), error)
+	if box, lands := Inner(h).(landingBox); lands {
+		landing = func(at string) (func(error), error) { return box.recordLanding(at, content, credential) }
+	}
+	return h.writeFile(ctx, p, content, landing)
+}
+
+// writeFile is [HomeFiles.WriteFile] with the wrapper's writes held. landing,
+// nil for none, is told the path beyond the home p's links lead to BEFORE the
+// write, and answers what is told how the write ended, nil for nobody.
+func (h *HomeFiles) writeFile(ctx context.Context, p string, content []byte, landing func(string) (func(error), error)) error {
 	_, err := homeAccess(ctx, h, p, true, func(at string) (struct{}, error) {
 		return struct{}{}, h.recorded(ctx, at, false, func(stage string) error {
 			return h.staged.WriteFileStaged(ctx, at, content, stage)
 		})
 	}, func(at string) (struct{}, error) {
-		return struct{}{}, h.recorded(ctx, at, true, func(stage string) error {
+		var settle func(error)
+		if landing != nil {
+			var err error
+			if settle, err = landing(at); err != nil {
+				return struct{}{}, err
+			}
+		}
+		err := h.recorded(ctx, at, true, func(stage string) error {
 			return h.beyond.WriteOutsideStaged(ctx, at, bytes.NewReader(content), stage)
 		})
+		if settle != nil {
+			settle(err)
+		}
+		return struct{}{}, err
 	})
 	return err
 }
@@ -449,6 +604,9 @@ func (h *HomeFiles) WriteStream(ctx context.Context, p string, content io.Reader
 	}
 	if !absent && !linkRefused(err) {
 		return h.stream(ctx, p, content)
+	}
+	if err == nil {
+		err = fmt.Errorf("sandbox: %s was not written: nothing is there yet", h.spell(rel))
 	}
 	target, err := h.resolve(ctx, p, rel, err, true)
 	switch {
@@ -493,10 +651,10 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, beyond bool, write 
 		staged = path.Join(path.Dir(path.Clean(rel)), homeStagedPrefix+id)
 	}
 	if err := h.Sandbox.WriteFile(ctx, record, []byte(staged)); err != nil {
-		return fmt.Errorf("sandbox: recording where a write of %s stages, before it does: %w", at, err)
+		return fmt.Errorf("sandbox: recording where a write of %s stages, before it does: %w", at, unnamed(err, id))
 	}
 	if err := write(stage); err != nil {
-		return err
+		return unnamed(err, id)
 	}
 	drop, cancel := context.WithTimeout(context.WithoutCancel(ctx), ControlTimeout)
 	defer cancel()
@@ -511,6 +669,26 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, beyond bool, write 
 	return nil
 }
 
+// unnamed is err, a write's failure, with name (one drawn at random for this
+// write) written "*": one failure tried again reads alike each time, so what
+// tells it once tells it once.
+func unnamed(err error, name string) error {
+	if err == nil || !strings.Contains(err.Error(), name) {
+		return err
+	}
+	return &unnamedError{err: err, name: name}
+}
+
+// unnamedError is [unnamed]'s answer, err for whoever asks what it is.
+type unnamedError struct {
+	err  error
+	name string
+}
+
+func (e *unnamedError) Error() string { return strings.ReplaceAll(e.err.Error(), e.name, "*") }
+
+func (e *unnamedError) Unwrap() error { return e.err }
+
 // ClearStaged removes the staged files the home's writes recorded and never
 // dropped (each a write that failed or was killed before its rename), then
 // their records; a file only where a record names it, so another writer's
@@ -518,10 +696,10 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, beyond bool, write 
 // box (a kept local box, a kubernetes home kept on a claim). Its one caller is
 // the clear before a launch, a new wrapper over the home, once every wrapper
 // of it is done (their writes returned), while no run holds the home: a home
-// is one run's at a time, made per launch ([Manager.Acquire]), continued once
-// its job is over ([PriorBox.ContinuesIn]), or taken by exactly one next turn
-// ([KeptFiles.Take]; a claim by a write at the resourceVersion it read,
-// [kubeClaims.Take]).
+// is one launch's at a time, made per launch ([Manager.Acquire]), continued
+// once its job is over ([PriorBox.ContinuesIn]) or taken by one next turn
+// ([KeptFiles.Take], [kubeClaims.Take]), its box held against a poll's refresh
+// and an earlier launch of the turn ([Coordinator.HoldBox]).
 func (h *HomeFiles) ClearStaged(ctx context.Context) error {
 	h.writing.Lock()
 	defer h.writing.Unlock()
@@ -544,6 +722,10 @@ func (h *HomeFiles) ClearStaged(ctx context.Context) error {
 	return fmt.Errorf("sandbox: box %s could not clear its staged home writes (exit %d): %s", h.ID(),
 		res.ExitCode, strings.TrimSpace(res.Stderr))
 }
+
+// RecordsDir is where the home's writes record their stages for
+// [HomeFiles.ClearStaged], in the work directory.
+func (h *HomeFiles) RecordsDir() string { return h.spell(path.Join(h.work, homeRecordsDir)) }
 
 // stagedBeside refuses stage, as the staged file of a write of at (p as
 // asked), unless it is another name in at's own directory, both spelled

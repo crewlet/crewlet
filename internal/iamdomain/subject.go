@@ -64,8 +64,8 @@
 // argues them; what matters here is that a directory record's subject names
 // nobody and a session's names a lineage, and the person each is about is
 // inside a payload the deferring node cannot read. The scope is the only thing
-// that can connect the two, which is why it is on the envelope and readable at
-// every version.
+// that can connect the two, which is why it is on the envelope, readable by
+// every build.
 //
 // # A write answers its whole Result
 //
@@ -253,12 +253,13 @@ func (k ObjectKind) GatedByRemoval() bool {
 // read in the domain, freezing every login and revocation in the company
 // during a rolling upgrade.
 //
-// An EVICTION and an INVALIDATION install a GATE, so an unreadable version
-// stops the applier instead of being deferred; an invalidation is about
-// everybody, so no bucket fits it. A GENERATION pays the cost correctly: a node
-// that cannot read a reanchor cannot certify any read over it. A BARRIER's and
-// a TRIMMED record's scope is [statelog.FrameworkScope], which intersects
-// nothing, and every build reads a trimmed record ([statelog.TrimmedVersion]).
+// An EVICTION and an INVALIDATION install a GATE, so one needing a field this
+// build does not read stops the applier instead of being deferred; an
+// invalidation is about everybody, so no bucket fits it. A GENERATION pays the
+// cost correctly: a node that cannot read a reanchor cannot certify any read
+// over it. A BARRIER's and a TRIMMED record's scope is
+// [statelog.FrameworkScope], which intersects nothing, and every build reads a
+// trimmed record ([MutationRecord.readByEveryBuild]).
 func (k ObjectKind) RootScoped() bool {
 	switch k {
 	case KindInvalidation, KindEviction, KindGeneration, KindBarrier, KindTrimmed:

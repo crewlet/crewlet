@@ -57,7 +57,10 @@ func TestTheFloorIsThePublishedFloorRatherThanTheTicksConclusion(t *testing.T) {
 		{Domain: doclet.Domain{}.Name(), Generation: 3, TrimTo: 0, Floor: 3_000, BlockedBy: "backup_floor"},
 		{Domain: iamdomain.Domain{}.Name(), Generation: 3, TrimTo: 700, Floor: 3_000},
 		{Domain: gitlet.Domain{}.Name(), Generation: 5, TrimTo: 90, Floor: 90},
+		{Domain: chatlet.Domain{}.Name(), Generation: 5, TrimTo: 90, Floor: 90, RemovedFrom: logMade},
+		{Domain: usage.Domain{}.Name(), Generation: 3, TrimTo: 90, Floor: 90, RemovedFrom: logMade},
 	}
+	anew := logMade.Add(time.Hour)
 	// ONE READ OF EACH DOMAIN'S KEY, as every reader holds it: a row per
 	// domain, one asked about and found absent, one never asked about.
 	read := publishedFloors{domains: map[string]domainFloor{executordomain.Domain{}.Name(): {}}, at: time.Now()}
@@ -67,19 +70,28 @@ func TestTheFloorIsThePublishedFloorRatherThanTheTicksConclusion(t *testing.T) {
 	for name, tc := range map[string]struct {
 		domain statelog.Domain
 		gen    uint32
+		on     time.Time // when the log was created, zero where nobody could say
 		want   uint64
 		err    bool
 	}{
-		"the trim's own floor":                     {domain: worklet.Domain{}, gen: 3, want: 4_200},
-		"a blocked trim keeps what it licensed":    {domain: doclet.Domain{}, gen: 3, want: 3_000},
-		"a conclusion the counted minimum dragged": {domain: iamdomain.Domain{}, gen: 3, want: 3_000},
-		"a domain the trim never reached":          {domain: executordomain.Domain{}, gen: 3, want: 0},
-		"a domain the read never asked about":      {domain: search.Domain{}, gen: 3, err: true},
-		"a floor from a previous generation":       {domain: worklet.Domain{}, gen: 4, want: 0},
-		"a floor from a generation ahead":          {domain: gitlet.Domain{}, gen: 3, err: true},
+		"the trim's own floor":                      {domain: worklet.Domain{}, gen: 3, want: 4_200},
+		"a blocked trim keeps what it licensed":     {domain: doclet.Domain{}, gen: 3, want: 3_000},
+		"a conclusion the counted minimum dragged":  {domain: iamdomain.Domain{}, gen: 3, want: 3_000},
+		"a domain the trim never reached":           {domain: executordomain.Domain{}, gen: 3, want: 0},
+		"a domain the read never asked about":       {domain: search.Domain{}, gen: 3, err: true},
+		"a floor from a previous generation":        {domain: worklet.Domain{}, gen: 4, want: 0},
+		"a floor from a generation ahead":           {domain: gitlet.Domain{}, gen: 3, err: true},
+		"one of this log, ahead":                    {domain: chatlet.Domain{}, gen: 3, on: logMade, err: true},
+		"one ahead, of a log nobody could name":     {domain: chatlet.Domain{}, gen: 3, err: true},
+		"one ahead, of a log deleted since":         {domain: chatlet.Domain{}, gen: 3, on: anew},
+		"one level with it, of a log deleted since": {domain: chatlet.Domain{}, gen: 5, on: anew},
+		// THE FLEET WENT ON ON A LOG BUILT SINCE, and rows of the one before must not serve.
+		"one ahead, of a log built since":      {domain: chatlet.Domain{}, gen: 3, on: logMade.Add(-time.Hour), err: true},
+		"on a log each node re-anchors itself": {domain: usage.Domain{}, gen: 3, on: logMade, want: 90},
+		"there, of a log deleted since":        {domain: usage.Domain{}, gen: 3, on: anew},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := read.floor(tc.domain, tc.gen)
+			got, err := read.floor(tc.domain, tc.gen, tc.on)
 			if (err != nil) != tc.err {
 				t.Fatalf("err = %v, want error=%v", err, tc.err)
 			}
@@ -150,6 +162,7 @@ func TestANodeBelowThePublishedFloorRefusesToServe(t *testing.T) {
 		if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 			Domain: worklet.Domain{}.Name(), Generation: at.Generation,
 			TrimTo: floor, Floor: floor, At: time.Now().UTC(), By: "peer",
+			RemovedFrom: running.runner.StreamCreatedAt(),
 		}); err != nil {
 			t.Fatalf("publish a floor: %v", err)
 		}
@@ -372,7 +385,7 @@ func TestTheRecoveryPathDrawsItsLineAtTheNextRecord(t *testing.T) {
 		return s.rejoining || rejoins.Load() > 0
 	}
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind},
 		Gen:     running.runner.Committed().Generation,
 		Scope:   statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
@@ -616,12 +629,13 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		t.Helper()
 		domains := map[string]coord.DomainPosition{
 			running.domain.Name(): {Generation: generation, Seq: trackerSeq,
-				AppliedThrough: trackerSeq},
-			vectors.domain.Name(): {Generation: vectors.runner.Committed().Generation},
+				AppliedThrough: trackerSeq, StreamCreatedAt: running.runner.KeyedTo()},
+			vectors.domain.Name(): {Generation: vectors.runner.Committed().Generation,
+				StreamCreatedAt: vectors.runner.KeyedTo()},
 		}
 		for _, r := range others {
 			domains[r.domain.Name()] = coord.DomainPosition{
-				Generation: r.runner.Committed().Generation}
+				Generation: r.runner.Committed().Generation, StreamCreatedAt: r.runner.KeyedTo()}
 		}
 		if err := back.Fleet.PutPositions(t.Context(), coord.NodePositions{
 			NodeID: away, At: time.Now().UTC(), Domains: domains,
@@ -638,6 +652,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 			Domain: r.domain.Name(), Generation: r.runner.Committed().Generation,
 			TrimTo: f, Floor: f, At: time.Now().UTC(), By: "peer",
+			RemovedFrom: r.runner.StreamCreatedAt(),
 		}); err != nil {
 			t.Fatalf("publish %s's floor: %v", r.domain.Name(), err)
 		}
@@ -821,13 +836,13 @@ func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
 			row: coord.TrimFloor{Domain: domain.Name(), Generation: generation, Floor: 700}}
 	}
 	for _, domain := range registeredDomains() {
-		if got, err := read.floor(domain, generation); err != nil || got != 700 {
+		if got, err := read.floor(domain, generation, time.Time{}); err != nil || got != 700 {
 			t.Errorf("%s's floor at its own generation reads %d, %v, want 700", domain.Name(), got, err)
 		}
-		if got, err := read.floor(domain, generation+1); err != nil || got != 0 {
+		if got, err := read.floor(domain, generation+1, time.Time{}); err != nil || got != 0 {
 			t.Errorf("%s's floor from the generation before reads %d, %v, want 0", domain.Name(), got, err)
 		}
-		got, err := read.floor(domain, generation-1)
+		got, err := read.floor(domain, generation-1, time.Time{})
 		if domain.ClaimsIdentity() && err == nil {
 			t.Errorf("%s's floor from the generation ahead reads %d, want a refusal", domain.Name(), got)
 		}
@@ -840,12 +855,17 @@ func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
 // AN ARTEFACT IS HELD AGAINST EVERY LOG BY THE RECORD AT ITS CHECKPOINT: past the end of
 // a log each node follows from its own rows it is placed below the first record written
 // since, and where another log holds another record there it is refused. Before the
-// transfer a log that does not answer refuses nothing; after it, it does.
+// transfer a log or a floor that does not answer refuses nothing; after it, it does. A floor
+// above the artefact's generation answered, and refuses before a byte is transferred.
+//
+// Mutation: file that floor under what could not be read.
 func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
 	quietHeartbeat(s)
+	// Its own trim publishes every log's floor at its start, over the one below.
+	quietRetention(t, e)
 	putVector(t, e, "page", "text", 1)
 	mustApply(t, e, "a record on the tracker's log", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(time.Now(), "evict"), "node-gone")
@@ -903,6 +923,25 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 	}
 	if _, err := s.stillUsable(unanswered, s.openLogs(), artefact); err == nil {
 		t.Error("after the transfer, logs that do not answer let the artefact in")
+	}
+
+	at := artefact.Domains[tracker]
+	if err := s.fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker, Generation: at.Generation + 1,
+		TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"}); err != nil {
+		t.Fatalf("publish the floor an evicted peer left: %v", err)
+	}
+	unread := &stateLog{nodeID: s.nodeID, fleet: &oneFloorUnread{fleetRegister: s.fleet, domain: tracker}}
+	if _, err := unread.weighOffer(t.Context(), s.openLogs(), artefact); err != nil {
+		t.Errorf("before the transfer, a floor that does not answer refuses the offer: %v", err)
+	}
+	if _, err := unread.stillUsable(t.Context(), s.openLogs(), artefact); err == nil {
+		t.Error("after the transfer, a floor that does not answer lets the artefact in")
+	}
+	for name, weigh := range map[string]func(context.Context, map[string]*jetstream.DomainLog,
+		statelog.Manifest) (map[string]statelog.Placement, error){"before": s.weighOffer, "after": s.stillUsable} {
+		if _, err := weigh(t.Context(), s.openLogs(), artefact); err == nil || !strings.Contains(err.Error(), "re-anchor "+at.Stream) {
+			t.Errorf("%s the transfer, a floor above the artefact's generation answers %v, want a refusal", name, err)
+		}
 	}
 }
 
@@ -1088,6 +1127,7 @@ func TestTheWiredWriteFencesRefuseOnThePublishedFloorAlone(t *testing.T) {
 			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
 				Domain: tc.domain, Generation: at.Generation,
 				TrimTo: floor, Floor: floor, At: time.Now().UTC(), By: "peer",
+				RemovedFrom: running.runner.StreamCreatedAt(),
 			}); err != nil {
 				t.Fatalf("publish %s's floor: %v", tc.domain, err)
 			}
@@ -1132,11 +1172,11 @@ func TestOneDomainsUnreadableFloorRefusesThatDomainAlone(t *testing.T) {
 	s := &stateLog{fleet: fleet}
 
 	read := s.readFloors(t.Context())
-	if floor, err := read.floor(worklet.Domain{}, generation); err != nil || floor != 500 {
+	if floor, err := read.floor(worklet.Domain{}, generation, time.Time{}); err != nil || floor != 500 {
 		t.Fatalf("the tracker's floor read (%d, %v) beside a knowledge base floor "+
 			"that does not read, want its own 500", floor, err)
 	}
-	if _, err := read.floor(doclet.Domain{}, generation); err == nil {
+	if _, err := read.floor(doclet.Domain{}, generation, time.Time{}); err == nil {
 		t.Fatal("the knowledge base's floor does not read, and its floor was answered")
 	}
 	if floor, err := s.trimFloor(t.Context(), worklet.Domain{}, generation); err != nil || floor != 500 {

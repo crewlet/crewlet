@@ -64,6 +64,12 @@
 // What no test here can show is how a model reads the new words, so a change
 // says in its own record what it expects and why.
 //
+// # What a run is told of the memory it was laid
+//
+// [MemoryOfRun] is the brief's, added by the launch once it has read the
+// seat's memory (sandbox.HarnessMemory.Note). A turn's prompts are published
+// before that, so the one on a run's record does not show it.
+//
 // # Byte-stability across rounds
 //
 // A phase's system prompt must be byte-identical on round 1 and round 9 of the

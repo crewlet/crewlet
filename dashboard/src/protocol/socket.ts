@@ -47,6 +47,7 @@
 // alone as `protocol.js`, where the `~` alias does not exist.
 import { CLOSE_FORBIDDEN, CLOSE_UNAUTHENTICATED } from "../contract/closecodes.ts";
 import type { QueryErrorCode } from "../contract/errors.ts";
+import { IN_USE_EVERY_MS } from "../contract/presence.ts";
 import { UNAVAILABLE_RETRY_MS } from "../contract/retry.ts";
 import { MAX_ARTIFACT_ROOMS, QUERY_TIMEOUT_MS } from "../contract/wire.ts";
 import { api } from "./api.ts";
@@ -75,6 +76,7 @@ import type {
   QueryMap,
   QueryName,
   QueryRefusal,
+  SessionAnswer,
 } from "./types.ts";
 
 const PATH = "/ws/stream";
@@ -361,20 +363,20 @@ interface Inflight {
 /** What the app hands the socket that the protocol alone cannot know. */
 export interface LiveSocketOptions {
   /**
-   * Asked with the person a `4401`'s `GET /auth/session` answered for, before
-   * the re-dial: whether this tab carries on as them. The app answers through
+   * Asked with the session a `4401`'s `GET /auth/session` answered, before the
+   * re-dial: whether this tab carries on in it. The app answers through
    * `lib/session.ts`'s `takeSession`, which hands the tab over — a reload with
    * nothing kept — where the session is somebody other than the person the tab
    * was read by, and answers false so nothing is dialled for them in it. A
    * socket handed nothing carries on with every session: the protocol knows
    * no reader, and neither does the e2e replay that drives it.
    */
-  takeSession?: (person: string) => boolean;
+  takeSession?: (session: SessionAnswer) => boolean;
 }
 
 export class LiveSocket {
   private store: Store;
-  private takeSession: (person: string) => boolean;
+  private takeSession: (session: SessionAnswer) => boolean;
   private sock: WebSocket | null = null;
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -438,6 +440,8 @@ export class LiveSocket {
   private typing = false;
   /** The thread of the focused room being typed in, or "" for the room itself. */
   private typingIn = "";
+  /** When this socket last said its reader is using the tab, by `performance.now()`. */
+  private saidInUse = -Infinity;
   /** Seats, by AGENT ID, whose live call is being fetched whole, each with
    *  whether a push found the call behind again while the fetch was out — see
    *  `fetchCalls`. */
@@ -682,6 +686,26 @@ export class LiveSocket {
       this.sock.send(JSON.stringify({ kind: "watch", seat: this.watched }));
     } catch {
       // The close handler owns recovery, and the next open re-sends it.
+    }
+  }
+
+  /**
+   * Say that this tab's reader is using it, so the engine leaves their devices
+   * alone while what is new for them is in front of them.
+   *
+   * CALLED FOR EVERYTHING THEY DO (`app/inUse.ts`) and sent at most every
+   * `IN_USE_EVERY_MS`. Not kept for a socket that is down: by the time one is up
+   * they may have gone, and if they have not, the next thing they do says so.
+   */
+  inUse(): void {
+    if (!this.connected || !this.sock) return;
+    const now = performance.now();
+    if (now - this.saidInUse < IN_USE_EVERY_MS) return;
+    this.saidInUse = now;
+    try {
+      this.sock.send(JSON.stringify({ kind: "in_use" }));
+    } catch {
+      // The close handler owns recovery, and their next move says it again.
     }
   }
 
@@ -1014,6 +1038,8 @@ export class LiveSocket {
       // either: a reader who sat in a room through a reconnect would otherwise
       // be invisible to everybody else in it until they clicked something.
       if (this.focused !== "") this.sendFocus();
+      // WHAT THE LAST SOCKET SAID OF ITS READER may be what was lost with it.
+      this.saidInUse = -Infinity;
     };
     sock.onmessage = (e: MessageEvent) => this.onMessage(String(e.data));
     sock.onclose = (e: CloseEvent) => {
@@ -1093,7 +1119,7 @@ export class LiveSocket {
   private async redialIfSignedIn(): Promise<void> {
     try {
       const session = await auth.session();
-      if (!this.takeSession(session.person)) return;
+      if (!this.takeSession(session)) return;
     } catch (err) {
       if (err instanceof RestError && err.needsSignIn) {
         this.authRejected();
@@ -1125,9 +1151,9 @@ export class LiveSocket {
    */
   private async learnReader(): Promise<void> {
     this.learning = true;
-    let person: string;
+    let session: SessionAnswer;
     try {
-      person = (await auth.session()).person;
+      session = await auth.session();
     } catch (err) {
       this.learning = false;
       if (err instanceof RestError && err.needsSignIn) this.authRejected();
@@ -1135,7 +1161,7 @@ export class LiveSocket {
       return;
     }
     this.learning = false;
-    if (this.isClosed || this.held || !this.takeSession(person)) return;
+    if (this.isClosed || this.held || !this.takeSession(session)) return;
     this.connect(true);
   }
 

@@ -56,7 +56,7 @@ func TestADirectoryIsInsideTheHomeByWhereItLies(t *testing.T) {
 						want[d], dirs[d] = side, home+"/"+d
 					}
 				}
-				got, err := homeSides(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, home, dirs)
+				got, err := homeSides(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, home, dirs)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -71,9 +71,8 @@ func TestADirectoryIsInsideTheHomeByWhereItLies(t *testing.T) {
 }
 
 // A DIRECTORY MADE BEHIND A LINK THAT STAYS IN THE HOME IS WRITTEN BY WHERE IT
-// REALLY LIES, under every shell a box may have, however many there are: a box's
-// file contract follows no absolute link. One elsewhere keeps its own spelling,
-// which the contract refuses.
+// REALLY LIES, under every shell a box may have, however many there are, and one
+// that lies elsewhere fails them all: a write there would follow the link.
 //
 // Mutations, each red: answer each as it is spelled; answer one outside; ask of
 // the first command's directories alone.
@@ -96,12 +95,12 @@ func TestADirectoryIsMadeWhereItsLinkLeads(t *testing.T) {
 					link(t, to, filepath.Join(stands, at))
 				}
 				want := map[string]string{home: home, home + "/plain/x": home + "/plain/x", home + "/new\nline\n": home + "/new\nline\n",
-					home + "/absolute/x/y": home + "/real/x/y", home + "/relative/z": home + "/real/z", home + "/out/x": home + "/out/x"}
+					home + "/absolute/x/y": home + "/real/x/y", home + "/relative/z": home + "/real/z"}
 				for i := range 1200 { // past what one command holds
 					dir := home + "/absolute/" + strings.Repeat("d", 100) + strconv.Itoa(i)
 					want[dir] = strings.Replace(dir, "/absolute/", "/real/", 1)
 				}
-				got, err := makeInHome(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, home, slices.Sorted(maps.Keys(want)))
+				got, err := makeInHome(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, home, slices.Sorted(maps.Keys(want)))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -109,6 +108,10 @@ func TestADirectoryIsMadeWhereItsLinkLeads(t *testing.T) {
 					if fi, err := os.Stat(dir); got[dir] != at || err != nil || !fi.IsDir() {
 						t.Fatalf("%q is written at %q, want %q (made: %v)", dir, got[dir], at, err)
 					}
+				}
+				got, err = makeInHome(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, home, []string{home + "/out/x", home + "/plain/x"})
+				if err == nil || !strings.Contains(err.Error(), home+"/out/x") {
+					t.Errorf("a directory outside the home is written at %q (%v), want it refused by name", got, err)
 				}
 			})
 		}

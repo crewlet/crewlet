@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -167,20 +168,69 @@ func EvictedFromAll(logs []LogEvictions) map[string]bool {
 	return gone
 }
 
-// Readers is the record version every node of a counted set reads on its log,
-// zero for one that has not said: what a writer asks before it publishes a
-// record an older build cannot even defer.
+// LogReaders is what each node of a log's counted set says it reads there: the
+// names its record holds, or nil for a node that has not said.
+type LogReaders map[string][]string
+
+// Readers is what every node of a counted set says it reads on its log, off the
+// log's own records: what a writer asks before it publishes a field an older
+// build would drop, defer or stop on.
 //
 // Deliberately the trim's counted set: a live node with no row still applies
 // the log, and an offline, unevicted node on an old build applies it on return
 // and would stop on such a record, so it holds the writer back as it holds the
-// trim, and an eviction releases both.
-func Readers(counted []NodePosition) map[string]int {
-	out := make(map[string]int, len(counted))
+// trim, and an eviction releases both. A record of a node the log does not
+// count says nothing about it.
+func Readers(counted []NodePosition, said []coord.RecordReads) LogReaders {
+	out := make(LogReaders, len(counted))
 	for _, n := range counted {
-		out[n.NodeID] = n.RecordVersion
+		out[n.NodeID] = nil
+	}
+	for _, r := range said {
+		if _, counts := out[r.NodeID]; counts {
+			out[r.NodeID] = r.Fields
+		}
 	}
 	return out
+}
+
+// Short is the first node, in node order, that has said what it reads and does
+// not read every field of needs, with the ones it lacks: a definite no.
+func (r LogReaders) Short(needs ...string) (node string, lacks []string, short bool) {
+	for _, node := range slices.Sorted(maps.Keys(r)) {
+		reads := r[node]
+		if reads == nil {
+			continue
+		}
+		for _, name := range needs {
+			if !slices.Contains(reads, name) {
+				lacks = append(lacks, name)
+			}
+		}
+		if len(lacks) > 0 {
+			return node, lacks, true
+		}
+	}
+	return "", nil, false
+}
+
+// Unsaid is the first node, in node order, that has not said what it reads: an
+// unknown, which holds a writer as [LogReaders.Short] does.
+func (r LogReaders) Unsaid() (node string, unsaid bool) {
+	for _, node := range slices.Sorted(maps.Keys(r)) {
+		if r[node] == nil {
+			return node, true
+		}
+	}
+	return "", false
+}
+
+// Read reports whether every node has said it reads every field of needs. No
+// node at all is not an answer.
+func (r LogReaders) Read(needs ...string) bool {
+	_, _, short := r.Short(needs...)
+	_, unsaid := r.Unsaid()
+	return len(r) > 0 && !short && !unsaid
 }
 
 // EvictionRefusal reports why an eviction was not permitted.
@@ -260,6 +310,10 @@ type ReadmissionBound struct {
 	// log's own first surviving sequence.
 	Floor uint64
 	First uint64
+
+	// StreamCreatedAt is the creation instant of the log's stream: a position counted on
+	// one it had before names nothing here, at whatever generation.
+	StreamCreatedAt time.Time
 }
 
 // Held is the higher of the two: every record below it may already be gone
@@ -291,6 +345,10 @@ type ReadmissionRefusal struct {
 	Seq        uint64
 	ReportedAt time.Time
 
+	// OtherStream is whether that position was counted on a stream the log had before
+	// it was built again.
+	OtherStream bool
+
 	// Bound is the domain as the asking node read it.
 	Bound ReadmissionBound
 }
@@ -314,6 +372,11 @@ func (e *ReadmissionRefusal) Tell() string {
 		return fmt.Sprintf("%s may not be readmitted: it has never "+
 			"published a position, so as far as the fleet knows it holds "+
 			"nothing, and %s", e.NodeID, gone)
+	case e.OtherStream:
+		return fmt.Sprintf("%s may not be readmitted: its last position "+
+			"in %s%s is %d at generation %d of a stream that was deleted, and the log was "+
+			"built again since, so nothing it holds can be compared with anything the log has",
+			e.NodeID, e.Domain, reported, e.Seq, e.Generation)
 	case e.Generation < e.Bound.Generation:
 		return fmt.Sprintf("%s may not be readmitted: its last position "+
 			"in %s%s is %d at generation %d and the log is at generation %d, a "+
@@ -407,7 +470,10 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 		}
 		refusal.Published = true
 		refusal.Generation, refusal.Seq, refusal.ReportedAt = at.Generation, at.Seq, row.At
+		refusal.OtherStream = IdentityOf(at.StreamCreatedAt, b.StreamCreatedAt, true) == StreamRecreated
 		switch {
+		case refusal.OtherStream:
+			return refusal
 		case at.Generation > b.Generation:
 			return &ReanchorNotApplied{Node: nodeID, Domain: b.Domain,
 				Reported: at.Generation, Runs: b.Generation}

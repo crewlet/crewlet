@@ -72,7 +72,8 @@ type Mark struct {
 	Primary bool
 
 	// Read, Snoozed and SnoozedUntil are the person's own mark over it. A
-	// notice they have never touched is neither.
+	// notice they have never touched is neither. SnoozedUntil outlasts
+	// Snoozed: once its time has come it is when the notice came back.
 	Read         bool
 	Snoozed      bool
 	SnoozedUntil *time.Time
@@ -88,14 +89,15 @@ type Mark struct {
 //
 // A SNOOZE WHOSE TIME HAS COME IS NOT SNOOZED, reported due by this read
 // rather than promoted: putting it back is a write, which a read must not
-// perform from a path with no operation id.
+// perform from a path with no operation id. Its instant stays, as when the
+// notice came back, until the person's next mark prunes it ([Apply]).
 func (c Classifier) Classify(n Ref, now time.Time) Mark {
 	mark := Mark{
 		Primary: c.primary[n.Reason],
 		Read:    !c.unread[n.RecordID] && (c.read[n.RecordID] || readPast(c.seen, n.At)),
 	}
-	if until, asleep := c.snoozed[n.RecordID]; asleep && live(until, now) {
-		mark.Snoozed, mark.SnoozedUntil = true, until
+	if until, put := c.snoozed[n.RecordID]; put {
+		mark.Snoozed, mark.SnoozedUntil = live(until, now), until
 	}
 	return mark
 }

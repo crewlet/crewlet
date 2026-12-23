@@ -28,10 +28,10 @@ import (
 // run that moved on is left to what moved it: a CLAIMED completion, or a job a
 // collection already read ([LaunchRecord.Collected]), is a resumed turn the
 // turn's fence stops; the store refuses their stop, and what that resume
-// WAITS on is ended here ([Coordinator.endCollectedWait]). IDEMPOTENT, so
-// every way a stop reaches a seat may call it. A run with a box job is
-// finished by the ending's own retry ([Coordinator.oweEnding]); a launch
-// stopped before its command was recorded is finished here.
+// WAITS on is ended here ([Coordinator.endCollectedWait]); a claim that goes
+// back to a job at work is stopped then (stopmissed.go). IDEMPOTENT, for every
+// way a stop reaches a seat. A run with a box job is finished by the ending's own
+// retry ([Coordinator.oweEnding]); a launch with no command recorded, here.
 func (c *Coordinator) StopSeat(ctx context.Context, handle string, by RunStop) error {
 	fence, held := c.leaseOf(handle)
 	if !held {
@@ -39,10 +39,9 @@ func (c *Coordinator) StopSeat(ctx context.Context, handle string, by RunStop) e
 	}
 	// SAID FIRST, for a completion whose resume is out as the stop lands: the
 	// listing below leaves that run to its turn, and a refusal its turn then
-	// meets is re-fired rather than kept ([Coordinator.keepRefused]).
-	c.mu.Lock()
-	c.signals[signal{cond: stopLanded, handle: handle}]++
-	c.mu.Unlock()
+	// meets is re-fired rather than kept ([Coordinator.keepRefused]). And out
+	// until every stop is decided, for a claim begun meanwhile.
+	defer c.stopBegins(handle, by)()
 	runs, err := c.pending.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		return fmt.Errorf("sandbox: listing seat %s's runs to stop them: %w", handle, err)
@@ -120,15 +119,12 @@ func (c *Coordinator) stopRelaunch(ctx context.Context, handle string, by RunSto
 	return latest, found
 }
 
-// keepLaunchStop keeps a stop for the frame launching turn's run, and ends the
-// wait that launch may be in.
+// keepLaunchStop keeps a stop for the frame launching turn's run, whose waits ask
+// after it ([Coordinator.launchOver]).
 func (c *Coordinator) keepLaunchStop(turn string, stop launchStop) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.launchStops[turn] = stop
-	if cancel := c.roomStops[turn]; cancel != nil {
-		cancel()
-	}
 }
 
 // stopRun stops one of the seat's runs [Coordinator.StopSeat] listed, as a
@@ -498,8 +494,7 @@ type launchStop struct {
 }
 
 // noteLaunchStop keeps, for the frame launching it, the stop a run was decided
-// to end on while it was still LAUNCHING ([Coordinator.LaunchStopped]), and ends
-// the wait for room its launch may be in ([Coordinator.launchWaits]).
+// to end on while it was still LAUNCHING ([Coordinator.LaunchStopped]).
 func (c *Coordinator) noteLaunchStop(decided PendingRun) {
 	if decided.Stop == nil || decided.Status != StatusLaunching {
 		return

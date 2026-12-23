@@ -96,7 +96,7 @@ func scopeRowsAt(ctx context.Context, t *testing.T, rec Record, limit int) []str
 			`CREATE TABLE probe_deferred (
 				position INTEGER NOT NULL PRIMARY KEY,
 				subject TEXT NOT NULL, subject_kind TEXT NOT NULL,
-				subject_id TEXT NOT NULL, version INTEGER NOT NULL,
+				subject_id TEXT NOT NULL,
 				payload BLOB NOT NULL, stored_at INTEGER NOT NULL)`,
 			`CREATE TABLE probe_scope (
 				position INTEGER NOT NULL, path TEXT NOT NULL,
@@ -144,7 +144,7 @@ func scopeRowsAt(ctx context.Context, t *testing.T, rec Record, limit int) []str
 // A scope has one root per object an operation writes, so an import carries as
 // many as its batch has members, and a probe whose depth grows with the roots
 // hits Turso's `Expression tree is too large (maximum depth 100)` near fifty
-// ([tables.deferredBelow]), losing the whole batch. Five hundred and a thousand
+// ([tables.coveredBelow]), losing the whole batch. Five hundred and a thousand
 // roots must each return an answer rather than an error; what the answer is
 // belongs to the other cases.
 func TestAScopeWithHundredsOfRootsIsProbedRatherThanRefused(t *testing.T) {
@@ -158,7 +158,7 @@ func TestAScopeWithHundredsOfRootsIsProbedRatherThanRefused(t *testing.T) {
 			`CREATE TABLE probe_deferred (
 				position INTEGER NOT NULL PRIMARY KEY,
 				subject TEXT NOT NULL, subject_kind TEXT NOT NULL,
-				subject_id TEXT NOT NULL, version INTEGER NOT NULL,
+				subject_id TEXT NOT NULL,
 				payload BLOB NOT NULL, stored_at INTEGER NOT NULL)`,
 			`CREATE TABLE probe_scope (
 				position INTEGER NOT NULL, path TEXT NOT NULL,
@@ -194,26 +194,26 @@ func TestAScopeWithHundredsOfRootsIsProbedRatherThanRefused(t *testing.T) {
 // A retained record and a probe intersect when one CONTAINS the other, either
 // way round (a record on a task beneath the project a write rewrites, or on the
 // project above the task a write edits), and only then. Each probe below fails
-// when the bindings do not follow the statement's text ([tables.deferredBelow]):
+// when the bindings do not follow the statement's text ([tables.coveredBelow]):
 // no descendant matches, and LIKE runs case-blind with `_` as a wildcard.
 func TestTheCoverageProbeFindsBothDirectionsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	rep := openProbeEstate(ctx, t)
-	tbl := tables{stream: "TEST", deferred: "probe_deferred", scope: "probe_scope"}
+	tbl := tables{domain: frameProbeDomain{}, stream: "TEST", deferred: "probe_deferred", scope: "probe_scope"}
 	if err := rep.Tx(ctx, func(tx *sql.Tx) error {
 		for _, stmt := range []string{
 			`CREATE TABLE probe_deferred (
 				position INTEGER NOT NULL PRIMARY KEY,
 				subject TEXT NOT NULL, subject_kind TEXT NOT NULL,
-				subject_id TEXT NOT NULL, version INTEGER NOT NULL,
+				subject_id TEXT NOT NULL,
 				payload BLOB NOT NULL, stored_at INTEGER NOT NULL)`,
 			`CREATE TABLE probe_scope (
 				position INTEGER NOT NULL, path TEXT NOT NULL,
 				PRIMARY KEY (position, path))`,
-			`INSERT INTO probe_deferred VALUES (7, 's', 'task', 'T-1', 9, x'00', 0)`,
+			`INSERT INTO probe_deferred VALUES (7, 's', 'task', 'T-1', x'00', 0)`,
 			`INSERT INTO probe_scope VALUES (7, 'project/ENG_OPS/task/1')`,
-			`INSERT INTO probe_deferred VALUES (8, 's', 'team', 'teamxa', 9, x'00', 0)`,
+			`INSERT INTO probe_deferred VALUES (8, 's', 'team', 'teamxa', x'00', 0)`,
 			`INSERT INTO probe_scope VALUES (8, 'teamxa')`,
 		} {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {

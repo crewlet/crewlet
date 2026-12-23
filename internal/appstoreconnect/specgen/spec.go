@@ -23,6 +23,7 @@ type spec struct {
 
 type operation struct {
 	OperationID string              `json:"operationId"`
+	Deprecated  bool                `json:"deprecated"`
 	Tags        []string            `json:"tags"`
 	Parameters  []parameter         `json:"parameters"`
 	Responses   map[string]response `json:"responses"`
@@ -51,7 +52,10 @@ type schema struct {
 	Type       string            `json:"type"`
 	Enum       []string          `json:"enum"`
 	Items      *schema           `json:"items"`
+	OneOf      []schema          `json:"oneOf"`
 	Properties map[string]schema `json:"properties"`
+	Required   []string          `json:"required"`
+	Maximum    int               `json:"maximum"`
 }
 
 // op is one operation as the generator emits it.
@@ -147,13 +151,17 @@ func (s *spec) operations() ([]op, error) {
 }
 
 // hop is one related-list read below a parent: its path, the child type it
-// answers, and whether it answers one resource rather than a list.
+// answers, whether it answers one resource rather than a list, the most a page
+// of the list holds, and whether Apple has deprecated it.
 type hop struct {
 	Path, Child string
 	One         bool
+	Limit       int
+	Deprecated  bool
 }
 
-// lists is every related-list read, by parent type: `GET /v1/{parent}/{id}/{relationship}`.
+// lists is every related-list read, by parent type, `GET
+// /v1/{parent}/{id}/{relationship}`, those Apple has deprecated last.
 func (s *spec) lists() map[string][]hop {
 	out := map[string][]hop{}
 	for p, ms := range s.Paths {
@@ -174,11 +182,22 @@ func (s *spec) lists() map[string][]hop {
 			continue
 		}
 		if child, one := s.resourceType(r.Schema); child != "" {
-			out[parts[1]] = append(out[parts[1]], hop{Path: p, Child: child, One: one})
+			h := hop{Path: p, Child: child, One: one, Deprecated: o.Deprecated}
+			for _, prm := range o.Parameters {
+				if prm.Name == "limit" {
+					h.Limit = prm.Schema.Maximum
+				}
+			}
+			out[parts[1]] = append(out[parts[1]], h)
 		}
 	}
 	for k := range out {
-		sort.Slice(out[k], func(i, j int) bool { return out[k][i].Path < out[k][j].Path })
+		slices.SortFunc(out[k], func(a, b hop) int {
+			if a.Deprecated != b.Deprecated {
+				return map[bool]int{false: -1, true: 1}[a.Deprecated]
+			}
+			return strings.Compare(a.Path, b.Path)
+		})
 	}
 	return out
 }
@@ -368,14 +387,49 @@ func (s *spec) instance(t string) (string, []string) {
 	return "", nil
 }
 
+// madeUnder is, per resource type, the types its create requires a to-one
+// relationship to: the parents every one of it has.
+func (s *spec) madeUnder() (map[string][]string, error) {
+	ops, err := s.operations()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, e := range ops {
+		if e.Creates == "" || strings.Contains(e.Path, "{") {
+			continue
+		}
+		var o operation
+		if err := json.Unmarshal(s.Paths[e.Path]["post"], &o); err != nil {
+			return nil, fmt.Errorf("specgen: post %s: %w", e.Path, err)
+		}
+		data := s.resolve(s.resolve(o.RequestBody.Content["application/json"].Schema).Properties["data"])
+		rels := s.resolve(data.Properties["relationships"])
+		for _, name := range rels.Required {
+			// ONE MADE FROM ANOTHER OF ITS TYPE (a webhook's delivery sent
+			// again) names no parent.
+			if to, one := s.resourceType(rels.Properties[name]); one && to != "" && to != e.Creates {
+				out[e.Creates] = append(out[e.Creates], to)
+			}
+		}
+	}
+	return out, nil
+}
+
 // maxDepth bounds how far below an app a resource is looked for: four related
 // lists reach every owned type Apple's document has.
 const maxDepth = 4
 
 // downward is, for each owned type with no upward read, the related lists
-// from an app down to it through owned types alone, shortest first.
-func (s *spec) downward(owned map[string]bool, ups map[string]up) map[string][]hop {
+// from an app down to it through owned types alone, shortest first. A type
+// made under a parent is listed by that parent alone: a list below another
+// holds only those related to it (a retention message's subscriptions).
+func (s *spec) downward(owned map[string]bool, ups map[string]up) (map[string][]hop, error) {
 	lists := s.lists()
+	parents, err := s.madeUnder()
+	if err != nil {
+		return nil, err
+	}
 	chain := map[string][]hop{"apps": nil}
 	queue := []string{"apps"}
 	for len(queue) > 0 {
@@ -388,6 +442,9 @@ func (s *spec) downward(owned map[string]bool, ups map[string]up) map[string][]h
 			if _, seen := chain[l.Child]; seen || !owned[l.Child] {
 				continue
 			}
+			if under := parents[l.Child]; len(under) > 0 && !slices.Contains(under, cur) {
+				continue
+			}
 			chain[l.Child] = append(append([]hop(nil), chain[cur]...), l)
 			queue = append(queue, l.Child)
 		}
@@ -397,7 +454,7 @@ func (s *spec) downward(owned map[string]bool, ups map[string]up) map[string][]h
 			delete(chain, t)
 		}
 	}
-	return chain
+	return chain, nil
 }
 
 // idFilters is, per list read, the filters that name resources by ID: a
@@ -441,4 +498,122 @@ func (s *spec) idFilters() map[string]map[string]string {
 		}
 	}
 	return out
+}
+
+// removals is, per DELETE that takes a body, the type of the resources it lists
+// there to remove. A read that takes a body, another write that takes none and
+// a DELETE whose body is no such list are errors: a call is made on the
+// understanding that Apple has none of them.
+func (s *spec) removals() (map[string]string, error) {
+	ops, err := s.operations()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, e := range ops {
+		var o operation
+		if err := json.Unmarshal(s.Paths[e.Path][strings.ToLower(e.Method)], &o); err != nil {
+			return nil, fmt.Errorf("specgen: %s %s: %w", e.Method, e.Path, err)
+		}
+		switch {
+		case e.Method == "GET" && o.RequestBody != nil:
+			return nil, fmt.Errorf("specgen: %s is a read that takes a body, which no read is sent with", e.ID)
+		case e.Method == "GET", e.Method == "DELETE" && o.RequestBody == nil:
+			continue
+		case o.RequestBody == nil:
+			return nil, fmt.Errorf("specgen: %s is a write that takes no body, which every write but a delete is sent with", e.ID)
+		case e.Method != "DELETE":
+			continue
+		}
+		typ, one := s.resourceType(o.RequestBody.Content["application/json"].Schema)
+		if typ == "" || one {
+			return nil, fmt.Errorf("specgen: %s is a delete whose body is no list of the resources it removes", e.ID)
+		}
+		out[e.ID] = typ
+	}
+	return out, nil
+}
+
+// notHeld are the attributes and filters ending in Id or Ids that no call is
+// held by, and what each is.
+var notHeld = map[string]string{
+	// THE SUBMISSION IS HELD, NOT THESE: it is the team's (team_resources), and
+	// Apple's document does not say what resource its challengeIds are of.
+	"challengeIds":   "the challenges a player's score or achievement counts for",
+	"offerId":        "the code an offer is given",
+	"placeId":        "a place in Apple Maps",
+	"playerId":       "a player of a matchmaking test",
+	"productId":      "the code a product is given",
+	"scopedPlayerId": "a Game Center player",
+	"seedId":         "the team's prefix of a bundle ID",
+	"specId":         "the specification an asset library's image or video meets",
+}
+
+// maxNesting bounds how deep a body's schemas nest: Apple's deepest is eight.
+const maxNesting = 16
+
+// unheld is every write attribute and read filter ending in Id or Ids that is
+// neither held, as held says, nor in notHeld, each with an operation taking it.
+func (s *spec) unheld(held func(name string) bool) ([]string, error) {
+	ops, err := s.operations()
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]string{}
+	for _, e := range ops {
+		see := func(kind, name string) {
+			if (strings.HasSuffix(name, "Id") || strings.HasSuffix(name, "Ids")) && !held(name) && notHeld[name] == "" {
+				found[kind+" "+name] = e.ID
+			}
+		}
+		var o operation
+		if err := json.Unmarshal(s.Paths[e.Path][strings.ToLower(e.Method)], &o); err != nil {
+			return nil, fmt.Errorf("specgen: %s %s: %w", e.Method, e.Path, err)
+		}
+		for _, prm := range o.Parameters {
+			if f, ok := strings.CutPrefix(prm.Name, "filter["); ok {
+				see("filter", strings.TrimSuffix(f, "]"))
+			}
+		}
+		if o.RequestBody == nil {
+			continue
+		}
+		for _, c := range o.RequestBody.Content {
+			if err := s.attributes(c.Schema, false, 0, func(name string) { see("attribute", name) }); err != nil {
+				return nil, fmt.Errorf("specgen: the body of %s: %w", e.ID, err)
+			}
+		}
+	}
+	out := make([]string, 0, len(found))
+	for _, name := range sortedKeys(found) {
+		out = append(out, name+" ("+found[name]+")")
+	}
+	return out, nil
+}
+
+// attributes calls see with the name of every attribute a body of schema sc
+// holds, however deep; in is whether sc stands inside a resource's attributes.
+func (s *spec) attributes(sc schema, in bool, depth int, see func(name string)) error {
+	if depth > maxNesting {
+		return fmt.Errorf("nests past %d schemas", maxNesting)
+	}
+	sc = s.resolve(sc)
+	inner := slices.Clone(sc.OneOf)
+	if sc.Items != nil {
+		inner = append(inner, *sc.Items)
+	}
+	for _, i := range inner {
+		if err := s.attributes(i, in, depth+1, see); err != nil {
+			return err
+		}
+	}
+	for name, p := range sc.Properties {
+		if in {
+			see(name)
+		}
+		if err := s.attributes(p, in || name == "attributes", depth+1, see); err != nil {
+			return err
+		}
+	}
+	return nil
 }

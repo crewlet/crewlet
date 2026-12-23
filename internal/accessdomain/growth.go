@@ -128,8 +128,6 @@ type GrowthMoney struct {
 
 // Growth is one step of a growth act.
 type Growth struct {
-	V int `json:"v"`
-
 	// ID is the record's own id, [GrowthID] of its act and step, and Handle
 	// the agent seat that called: the record's key.
 	ID     string `json:"id"`
@@ -576,7 +574,7 @@ func (w *Writer) Growth(ctx context.Context, c Call, n NewGrowth) (statelog.Resu
 		money = &m
 	}
 	p := Growth{
-		V: baseRecordVersion, ID: GrowthID(act, n.Step), Handle: n.Handle, Turn: n.Turn, Call: n.Call,
+		ID: GrowthID(act, n.Step), Handle: n.Handle, Turn: n.Turn, Call: n.Call,
 		HeldCall: n.HeldCall, Product: n.Product, Connection: n.Connection, Account: n.Account,
 		Target: n.Target, Tool: n.Tool, Class: n.Class, Step: n.Step, AnsweredBy: n.answeredBy(),
 		Answerer: n.Answerer, Via: n.Via, Signer: n.Signer, Operation: n.Operation, Before: n.Before,

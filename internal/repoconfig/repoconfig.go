@@ -82,10 +82,10 @@ func (h Harness) Valid() bool { return slices.Contains(Harnesses, h) }
 
 // Roots is h's config roots, the checkout-relative files, and directories
 // with every file below them, that [Digest] covers, or nil for a harness this
-// package does not know. Antigravity 1.5.30 reads each of its four spellings
-// (measured). Copilot 1.0.129's are what it loads of the checkout it starts in
-// only where that folder is trusted (measured), and not what it loads there
-// either way: instructions, skills and agents.
+// package does not know. Antigravity reads each of its four spellings, 1.5.30
+// and 1.6.2 alike (measured). Copilot 1.0.129's are what it loads of the
+// checkout it starts in only where that folder is trusted (measured), and not
+// what it loads there either way: instructions, skills and agents.
 func Roots(h Harness) []string {
 	switch h {
 	case AntigravityCLI:

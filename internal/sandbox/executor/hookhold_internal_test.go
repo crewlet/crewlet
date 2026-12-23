@@ -384,7 +384,7 @@ func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 		}
 	}
 	grok := grokHooks(paths, false, false, true, 30, nil)
-	has(t, "Grok", grok, "-limit 30", "-daemon-start "+paths.GrokDaemonStart(), "-daemon-logs "+paths.GrokDaemonLogs())
+	has(t, "Grok", grok, "-limit 30", "-daemon-start "+paths.GrokDaemonStart(), "-daemon-logs "+paths.GrokDaemonLogs(), "-home "+paths.Home)
 	if strings.Contains(grokHooks(paths, false, false, true, 0, nil), "-limit") {
 		t.Error("an uncapped Grok run's hook reports a cap")
 	}

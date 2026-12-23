@@ -282,7 +282,7 @@ func (w *Writer) CreateFolders(ctx context.Context, c Call, in FolderCreateInput
 			answer.Folders = append(answer.Folders, plannedFolders(tree, specs, in, c, at)...)
 			answer.Created = len(specs)
 			payload := FolderCreatePayload{
-				V: baseRecordVersion, Folders: specs, Owner: in.Owner, OwnerKind: in.OwnerKind,
+				Folders: specs, Owner: in.Owner, OwnerKind: in.OwnerKind,
 				MaxDepth: artifacts.MaxFolderDepth, MaxFolders: artifacts.MaxFolders,
 				MaxChildren: artifacts.MaxFolderChildren, Authority: c.Authority,
 			}
@@ -521,7 +521,7 @@ func (w *Writer) RenameFolder(ctx context.Context, c Call, id, name string) (Wri
 					other.name)
 			}
 			return w.decision(stamp, c, FolderSubject(), OpRename, treeScope, opID,
-				FolderRenamePayload{V: baseRecordVersion, Folder: id, Name: name, NameKey: key,
+				FolderRenamePayload{Folder: id, Name: name, NameKey: key,
 					Authority: c.Authority}, at)
 		}))
 	return w.folderWritten(ctx, opID, res, err)
@@ -610,7 +610,7 @@ func planFolderMove(tree *folderTree, c Call, id, parent string, at time.Time) (
 			other.name)
 	}
 	return FolderMovePayload{
-		V: baseRecordVersion, Folder: id, Parent: parent, Root: root,
+		Folder: id, Parent: parent, Root: root,
 		MaxDepth: artifacts.MaxFolderDepth, MaxChildren: artifacts.MaxFolderChildren,
 		Shares: shares, Authority: c.Authority,
 	}, true, nil
@@ -653,7 +653,7 @@ func (w *Writer) RemoveFolder(ctx context.Context, c Call, id string) (Written, 
 					strings.Join(taken, ", "))
 			}
 			return w.decision(stamp, c, FolderSubject(), OpRemove, scope, opID,
-				FolderRemovePayload{V: baseRecordVersion, Folder: id, Parent: f.parent,
+				FolderRemovePayload{Folder: id, Parent: f.parent,
 					Authority: c.Authority}, at)
 		}))
 	return w.folderWritten(ctx, opID, res, err)
@@ -739,7 +739,7 @@ func (w *Writer) Move(ctx context.Context, c Call, id artifacts.ID, folder strin
 					}
 				}
 				return w.decision(stamp, c, subject, OpMove, scope, opID,
-					MovePayload{V: baseRecordVersion, From: from, To: folder, Authority: c.Authority}, at)
+					MovePayload{From: from, To: folder, Authority: c.Authority}, at)
 			}))
 		if !errors.Is(err, errFolderMoved) {
 			break

@@ -39,9 +39,9 @@ func TestTheScriptAndTheEngineHoldASessionToOneReleaseRule(t *testing.T) {
 		"a box on a pre-release":                  {"1.10.0-beta.1", "1.9.2", false, "named no release"},
 		"a box on a fourth number":                {"1.10.0.1", "1.9.2", false, "named no release"},
 		"a box past what a shell holds":           {"1.10.4294967296", "1.9.2", false, "named no release"},
-		"a writer that named none":                {"1.10.0", "", false, "written by a Some Harness that named no release"},
-		"a writer on a pre-release":               {"1.10.0", "1.10.0-rc.1", false, "written by a Some Harness that named no release"},
-		"neither named one":                       {"", "", false, "written by a Some Harness that named no release"},
+		"a writer that named none":                {"1.10.0", "", false, "the Some Harness that wrote the session named no release"},
+		"a writer on a pre-release":               {"1.10.0", "1.10.0-rc.1", false, "the Some Harness that wrote the session named no release"},
+		"neither named one":                       {"", "", false, "the Some Harness that wrote the session named no release"},
 		"a box that prints a command":             {"$(exit x) 1.10.0 `y`", "1.9.2", true, ""},
 		"a box whose release opens a file glob":   {"* 1.10.0", "1.9.2", true, ""},
 		"a box whose release ends in a full stop": {"Some Harness 1.10.0.", "1.9.2", true, ""},
@@ -87,15 +87,16 @@ func TestEveryRunnersScriptHoldsACarriedSessionToTheRule(t *testing.T) {
 		script  func(Session, Paths) string
 		parse   string // the script's own reading of v
 	}{
-		"Codex":      {Codex{}, func(s Session, p Paths) string { return codexSessionGate(s, p, false) }, codexReleaseParse()},
-		"Copilot":    {Copilot{}, func(s Session, p Paths) string { return copilotSessionGate(s, p, false) }, ""},
-		"Grok Build": {Grok{}, func(s Session, p Paths) string { return grokSessionGate(s, p, false) }, ""},
-		"Hermes":     {Hermes{}, func(s Session, p Paths) string { return hermesSessionGate(sandbox.RunRequest{}, s, p, false) }, ""},
-		"Kimi Code":  {Kimi{}, func(s Session, p Paths) string { return kimiSessionGate(s, p, false) }, ""},
-		"Muse Code":  {Muse{}, func(s Session, p Paths) string { return museSessionGate(s, p, false) }, ""},
-		"OpenCode":   {OpenCode{}, func(s Session, p Paths) string { return openCodeSessionGate(s, p, false) }, "opencode() { return 1; }\n"},
-		"Pi":         {Pi{}, func(s Session, p Paths) string { return piSessionGate(s, p, false) }, piReleaseParse() + piHeader},
-		"Qwen Code":  {QwenCode{}, func(s Session, p Paths) string { return chatSessionGate(s, p, qwenGate(p, nil)) }, ""},
+		"Antigravity CLI": {AntigravityCLI{}, func(s Session, p Paths) string { return agySessionGate(s, p) }, ""},
+		"Codex":           {Codex{}, func(s Session, p Paths) string { return codexSessionGate(s, p, false) }, codexReleaseParse()},
+		"Copilot":         {Copilot{}, func(s Session, p Paths) string { return copilotSessionGate(s, p, false) }, ""},
+		"Grok Build":      {Grok{}, func(s Session, p Paths) string { return grokSessionGate(s, p, false) }, ""},
+		"Hermes":          {Hermes{}, func(s Session, p Paths) string { return hermesSessionGate(sandbox.RunRequest{}, s, p, false) }, ""},
+		"Kimi Code":       {Kimi{}, func(s Session, p Paths) string { return kimiSessionGate(s, p, false) }, ""},
+		"Muse Code":       {Muse{}, func(s Session, p Paths) string { return museSessionGate(s, p, false) }, ""},
+		"OpenCode":        {OpenCode{}, func(s Session, p Paths) string { return openCodeSessionGate(s, p, false) }, "opencode() { return 1; }\n"},
+		"Pi":              {Pi{}, func(s Session, p Paths) string { return piSessionGate(s, p, false) }, piReleaseParse() + piHeader},
+		"Qwen Code":       {QwenCode{}, func(s Session, p Paths) string { return chatSessionGate(s, p, qwenGate(p, nil)) }, ""},
 	} {
 		floor := h.carrier.releases().floor
 		n, _ := releaseNumbers(floor)

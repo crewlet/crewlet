@@ -185,6 +185,27 @@ func TestEndingSomebodyElsesSessionsAsksForTheAdministratorsProof(t *testing.T) 
 	}
 }
 
+// TURNING NOTIFICATIONS ON IN A BROWSER ASKS A RECENT PROOF OF THE PERSON
+// THEMSELVES, since the browser goes on hearing about them after the session it
+// was added from has run out, as a machine token does. Mutation: give the row a
+// self window of its own that asks nothing, and a week-old cookie adds one.
+func TestTurningNotificationsOnAsksForTheirOwnProof(t *testing.T) {
+	t.Parallel()
+	jane := person("jane.doe")
+	for _, c := range []struct {
+		age  time.Duration
+		want authz.Reason
+	}{{time.Minute, authz.ReasonSelf}, {7 * 24 * time.Hour, authz.ReasonStepUp}} {
+		p := jane
+		p.ReauthAt = decidedOn.LapseIn(time.Hour - c.age)
+		d := authz.Decide(t.Context(), p, authz.ActionDeviceWrite, authz.Object{Kind: authz.KindPerson,
+			Owner: p.ID.String()}, authz.NoChart{}, decidedOn)
+		if d.Allowed != (c.want == authz.ReasonSelf) || d.Reason != c.want {
+			t.Errorf("on a proof %s old, decided %+v; want %s", c.age, d, c.want)
+		}
+	}
+}
+
 // NO TOOL A SEAT MAY TAKE ASKS FOR A PROOF, NOR DOES ANY VERB A TOOL ASKS FROM
 // INSIDE ITSELF. A tool's verb carries the tool's own name, with no dot, and a tool reading a
 // row first asks the same gate a dotted verb next ([toolVerbs]). A seat has no

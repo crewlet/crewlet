@@ -157,10 +157,11 @@ The bucket also holds key material the **engine** keeps for itself, since every 
 | Name | What it is |
 |---|---|
 | `iam/blind-index-key` | The key an address is blinded under in the identity directory |
+| `push/server-key` | What the key push notifications are signed under is derived from |
 
 A person's own values (name, address, a second factor's seed) are not keyed here: they are sealed under the keyring in the identity estate's rows (see [Identity and Access](identity-and-access.md#what-is-in-the-clear-and-what-is-not)).
 
-The namespace has one owner, the identity directory (`iam/`), reserved before it writes its first key. A name with a `/` is one no `${VAR}` can spell, so no document can resolve one into a provider, an `mcp_env` or a child process. Every operator surface refuses them by name, whatever the caller holds: `GET`, `PUT` and `DELETE /secrets/{name}` (a reveal included) answer `403 reserved_name`, and `crewlet secrets get`, `set` and `unset` refuse before opening anything.
+Each name's first segment is its owner's, reserved before the first key under it is written: the identity directory (`iam/`), push notifications (`push/`), the OAuth grants of MCP servers (`mcp/`) and of integrations (`integration/`), and the growth products' renewed tokens (`growth/`). A name with a `/` is one no `${VAR}` can spell, so no document can resolve one into a provider, an `mcp_env` or a child process. Every operator surface refuses them by name, whatever the caller holds: `GET`, `PUT` and `DELETE /secrets/{name}` (a reveal included) answer `403 reserved_name`, and `crewlet secrets get`, `set` and `unset` refuse before opening anything.
 
 The listing does not name them; it **counts** them per keyring key as `engine_keys`, because a rotation has to move them too. A **rekey** reports them as a count (`engine_keys_moved`) beside the names of yours. Counts by surface:
 
@@ -174,7 +175,7 @@ The listing does not name them; it **counts** them per keyring key as `engine_ke
 
 A dry run counts whatever it reached still under an old key, so "nothing to move" is never said while something is sealed under the key you are about to retire.
 
-The blind-index key is never minted over one that was deleted: it comes back with the coordination store it lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)).
+The blind-index key is never minted over one that was deleted: it comes back with the coordination store it lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one.
 
 ---
 
@@ -230,13 +231,14 @@ The rotation is a runbook with no window in it:
 
      - **Harness memory that waits**: a node applies it within a quarter of an hour once one can. Dropping a key while some waits under it loses that memory after 29 days without the key, or after a day where newer memory that waits needs its room: no node opened it, so the seat's Memory page says only how many files it held. What its seat learns waits behind it for a day or so, a database it changed left out, and once [the seat's bound](code-sandbox.md#harness-memory-that-waits-for-a-node) is reached is refused and named on its run; after that it is applied past it.
 
-     Run with this node's engine stopped, the command reaches the store itself and re-seals every row in it (yours and the engine's own `iam/` keys) but not the identity estate, which only the engine holding it can re-seal; it says so, and the rekey is run again through a running node for those values. Its dry run counts no person's values and no invitation either, for the same reason.
+     Run with this node's engine stopped, the command reaches the store itself and re-seals every row in it (yours and the engine's own keys) but not the identity estate, which only the engine holding it can re-seal; it says so, and the rekey is run again through a running node for those values. Its dry run counts no person's values and no invitation either, for the same reason.
    - **The company document**: `POST /config/reload` to a node that is up stores the fleet's document again, sealed under that node's active key, and activates it. On a stopped node, [`crewlet config rekey`](../reference/cli.md#crewlet-config-rekey) re-seals the revision **this node boots on** instead. The node publishes the result at its next start only while the fleet still runs the revision it re-sealed (or, for an offline change the fleet has not taken, the one that change was built on); otherwise the copy is this node's alone and a reload re-seals the fleet's. A reload re-seals only the fleet's revision, and a node that **refused** it boots on what its boot row names (as [`GET /fleet`](../reference/api-endpoints.md#get-fleet)'s `config_boot_revision_id` shows; its `crewlet config revisions` marks a `boots` row that is not the `fleet's`). Run `crewlet config rekey` on that node too, engine stopped, or its first start after the old key goes cannot open that revision and is refused. After it, every start warns `offline_revision_not_published` until the node applies the fleet's revision; that is expected. Without this half, dropping the old key makes the company configuration unreadable at the next apply.
 5. **Drop** the old key only once all of these hold:
    - both halves of step 4 have run;
    - the longest token lifetime has passed (below);
    - every state log has trimmed past the records signed under it;
    - the longest session lifetime (`api.auth.limits.max_session_lifetime`) has elapsed since step 3;
+   - an hour has passed since step 3, in which the maintenance sweep seals every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from)'s push address again under the new key; dropped sooner, a device it had not reached is told nothing until its browser next opens the dashboard;
    - `crewlet secrets rekey -dry-run`, through a running node, reports no outstanding invitation under it (each is redeemed or lapses within a week of being issued), no harness memory waiting under it (dropped while some does, that memory waits for the key and is lost after 29 days, or after a day where newer memory that waits needs its room, and for that first day what its seat learns waits behind it) and no Ask Crewlet value under it (dropped while a conversation is sealed under it, that conversation no longer opens for its owner for the rest of its retention);
    - no answer to a parked executor recorded before step 3 is still waiting on its resume. One is resumed within minutes unless its seat is paused or held for budget; a node that cannot open one logs `sandbox_answer_key_unknown`, and dropped under it, that answer waits, with its seat's mail behind it, until the key is back on the ring;
    - no note to a turn whose executor is in its box, filed before step 3, is still waiting on the executor's record. A note is read at the executor's next step or by its review, so it waits as long as its turn runs; a node that cannot open one logs `steer_note_key_unknown`, naming the keys it holds, and dropped under it, the note waits until the key is back on the ring or expires with its turn.

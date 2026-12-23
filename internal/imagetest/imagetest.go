@@ -4,7 +4,8 @@
 // cache directory keeps, loaded; else one built, then saved to that directory.
 // CI restores a cache before the suite and saves it after, so a run needs no
 // package mirror: a cached apt archive would still need `apt-get update`
-// against the live mirror, and a restored image needs none.
+// against the live mirror, and a restored image needs none. A published image a
+// case runs as it is gets pulled instead, with retries ([Pull]).
 //
 // THE TAG NAMES THE TEXT: an image's tag carries a hash of its Dockerfile, so
 // an image held or kept under it was built from exactly that text, and a
@@ -23,10 +24,12 @@
 //
 // It needs a usable docker or podman. Where neither answers, [Require] skips
 // the case, and internal/skipgate declares each such skip as an environment
-// one: CI's runners have docker, so the cases run there.
+// one: CI's runners have docker, so the cases run there, and one that finds no
+// runtime on them fails.
 package imagetest
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -102,15 +105,78 @@ var runtimeName = sync.OnceValue(func() string {
 })
 
 // Require skips t where no container runtime answers, and answers the one that
-// does. A case that runs subtests calls it before them, so the skip is of the
-// case internal/skipgate declares, never of a subtest nothing declares.
+// does. On a GitHub runner it FAILS t instead: every one the suite runs on has
+// docker, and internal/skipgate lets an environment skip by without a word. A
+// case that runs subtests calls it before them, so the skip is of the case
+// internal/skipgate declares, never of a subtest nothing declares.
 func Require(t testing.TB) string {
 	t.Helper()
 	name := runtimeName()
 	if name == "" {
-		t.Skip("imagetest: needs a usable docker or podman")
+		missing(t, os.Getenv("GITHUB_ACTIONS") == "true")
 	}
 	return name
+}
+
+// missing ends t, which needs a runtime no command answered for: failed where
+// this machine owes it one, skipped elsewhere.
+func missing(t testing.TB, owed bool) {
+	t.Helper()
+	if owed {
+		t.Fatal("imagetest: needs a usable docker or podman, which every GitHub runner of the suite has")
+	}
+	t.Skip("imagetest: needs a usable docker or podman")
+}
+
+// SandboxImage is the image a case's container boxes run from, pinned as
+// docker-compose.yml's are: under a floating `alpine:3` a green run is a claim
+// about a build nobody can name afterwards. Nothing bumps a literal in Go
+// source, so a failure that names the image is the bump's signal.
+func SandboxImage() string {
+	return cmp.Or(os.Getenv("CREWLET_TEST_SANDBOX_IMAGE"), "alpine:3.24.1")
+}
+
+// The pull's bounds: tried four times, waiting 5, 10 and 20 s between, which
+// rides out a registry that resets or rate-limits a burst of shards, all within
+// what one build is given.
+const (
+	pullAttempts  = 4
+	pullFirstWait = 5 * time.Second
+)
+
+// Pull makes the runtime hold ref, an image a registry serves, pulling it only
+// where it is not held. It skips t where no runtime answers ([Require]), and
+// fails it with what every try's pull said last.
+func Pull(t testing.TB, ref string) {
+	t.Helper()
+	name := Require(t)
+	ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
+	defer cancel()
+	if err := pull(ctx, runtimeOf(name), ref, pullFirstWait); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pull is [Pull] on rt, waiting firstWait before the second try and twice as
+// long before each after it.
+func pull(ctx context.Context, rt runtime, ref string, firstWait time.Duration) error {
+	if _, err := rt.run(ctx, nil, "image", "inspect", ref); err == nil {
+		return nil
+	}
+	for try, wait := 1, firstWait; ; try, wait = try+1, 2*wait {
+		out, err := rt.run(ctx, nil, "pull", ref)
+		if err == nil {
+			return nil
+		}
+		if try == pullAttempts {
+			return fmt.Errorf("imagetest: pull %s, tried %d times: %w\n%s", ref, try, err, out)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("imagetest: pull %s: %w\n%s", ref, ctx.Err(), out)
+		case <-time.After(wait): //fixedwait:liveness paces tries whose own answer decides
+		}
+	}
 }
 
 // The tags provided in this process.

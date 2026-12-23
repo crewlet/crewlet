@@ -108,9 +108,10 @@ func WidestPositionsRecords() []PositionsWidest {
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
-			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, SnapshotSeq: math.MaxUint64,
+			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
+			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
-			RecordVersion: math.MinInt64, LogDiverged: true}
+			LogDiverged: true}
 	}
 	add(PositionsWidest{Class: coord.PositionClass, Key: coord.PositionKey(node.NodeID),
 		Bound: coord.SmallValueBytes, Record: node,
@@ -584,6 +585,72 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := queuedMail
 			past.Sealed += "a"
 			_, _, err := f.QueuePlatformMail(ctx, past)
+			return err
+		}})
+
+	// THE WIDEST DEVICE as it is written after its first revision, carrying both
+	// instants the register stamped; added, it is written with neither.
+	device := coord.PushDevice{ID: strings.Repeat("f", 64), Person: uuid.Max.String(),
+		Session: coord.PushSession{Lineage: uuid.Max.String(), Epoch: math.MaxUint64,
+			Generation: math.MaxUint64, Start: math.MaxUint64},
+		Key: plain(87), Sealed: plain(coord.MaxPushDeviceSealedBytes)}
+	for i := range coord.MaxPushDeviceGroups {
+		device.Groups = append(device.Groups,
+			string(rune('a'+i))+strings.Repeat("g", coord.MaxPushDeviceGroupBytes-1))
+	}
+	widestDevice := device
+	widestDevice.AddedAt = coord.StoredOn[coord.InPositions](widestAt)
+	widestDevice.SeenAt = coord.StoredOn[coord.InPositions](widestAt)
+	add(PositionsWidest{Class: coord.PushDeviceClass, Key: coord.PushDeviceKey(device.ID),
+		Bound: coord.SmallValueBytes, Record: widestDevice,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			if _, err := f.AddPushDevice(ctx, device); err != nil {
+				return err
+			}
+			read, _, err := f.PushDevice(ctx, device.ID)
+			if err != nil {
+				return err
+			}
+			rewrite := widestDevice
+			rewrite.Version = read.Version
+			_, err = f.UpdatePushDevice(ctx, rewrite)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := device
+			past.Sealed += "a"
+			_, err := f.AddPushDevice(ctx, past)
+			return err
+		}})
+
+	// WHAT ONE PERSON WAS TOLD at both of its bounds, each entry at its longest.
+	told := coord.PushTold{Person: uuid.Max.String(), Before: widestAt,
+		Dated: map[string]map[string]time.Time{}, Marked: map[string]map[string]int64{}}
+	for i := range coord.MaxPushToldSources {
+		source := string(rune('a'+i)) + strings.Repeat("s", coord.MaxPushToldSourceBytes-1)
+		told.Dated[source], told.Marked[source] = map[string]time.Time{}, map[string]int64{}
+		for j := range coord.MaxPushToldDated / coord.MaxPushToldSources {
+			told.Dated[source][numbered(j, coord.PushToldEntryBytes)] = widestAt
+		}
+		for j := range coord.MaxPushToldMarked / coord.MaxPushToldSources {
+			told.Marked[source][numbered(j, coord.PushToldEntryBytes)] = math.MinInt64
+		}
+	}
+	add(PositionsWidest{Class: coord.PushToldClass, Key: coord.PushToldKey(told.Person),
+		Bound: coord.SmallValueBytes, Record: told,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.PutPushTold(ctx, told)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := told
+			past.Marked = maps.Clone(told.Marked)
+			for source, entries := range told.Marked {
+				past.Marked[source] = maps.Clone(entries)
+				past.Marked[source]["pastpast"] = 1
+				break
+			}
+			_, _, err := f.PutPushTold(ctx, past)
 			return err
 		}})
 

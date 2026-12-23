@@ -173,6 +173,71 @@ func TestAStopEndsTheSeatsParkedRunAndClosesItsTurnAsStopped(t *testing.T) {
 	}
 }
 
+// A STOP THAT LANDS WHILE A JOB'S COLLECTION IS OUT ENDS THE JOB, however it
+// reached the seat, where the job was given up out of reach and goes back to work:
+// its box not answering its collection, or answering with the job at work.
+//
+// Mutation: leave a claimed run to its turn alone, and the job works on with no
+// turn to hear the stop.
+func TestAStopEndsAJobItsCollectionPutsBackToWork(t *testing.T) {
+	t.Parallel()
+	stops := map[string]struct {
+		by   string
+		land func(*testing.T, *Engine)
+	}{
+		"a seat's stop": {by: "jane", land: func(t *testing.T, e *Engine) {
+			pause := janeStops()
+			e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+		}},
+		"the stop of every box": {by: "operate", land: func(t *testing.T, e *Engine) {
+			got := e.StopHeldRuns(t.Context(), sandbox.RunStop{By: "operate", ByKind: string(iam.ActorOperator),
+				OperatorID: "operate", Reason: "stopped by whatever runs the deployment"})
+			if !slices.Contains(got.Seats, "swe") || len(got.Failed) != 0 {
+				t.Errorf("StopHeldRuns = %+v, want swe stopped and nothing failed", got)
+			}
+		}},
+	}
+	for landing, answer := range map[string]error{
+		"its box does not answer": errors.New("exec: i/o timeout"),
+		"its box has it at work":  nil,
+	} {
+		for name, stop := range stops {
+			t.Run(name+", "+landing, func(t *testing.T) {
+				t.Parallel()
+				e, _ := spendingEngine(t)
+				q := e.backends.Queue.(*memory.Queue)
+				rig := rigRuns(t, e, halfwayPlay)
+				parkOnRun(t, e)
+				row := rig.row(t, "run-1")
+				runner := rig.runners[row.Harness]
+				stored := func() sandbox.PendingRun { return rig.row(t, "run-1") }
+				landed := false
+				runner.PollFunc = func(context.Context, sandbox.Sandbox) (sandbox.JobState, error) {
+					runner.PollFunc, landed = nil, true
+					stop.land(t, e)
+					if now := stored(); now.Status != sandbox.StatusResumed || now.Ending != nil {
+						t.Errorf("the control: the run is %s with the ending %+v as the stop lands, want it claimed",
+							now.Status, now.Ending)
+					}
+					return sandbox.JobRunning, answer
+				}
+
+				completion, ev := completionOf(row)
+				completion.Unreached = true
+				err := e.sandbox.Load().coordinator.OnCompleted(t.Context(), completion, ev)
+				if !landed || (err != nil) != (answer != nil) {
+					t.Fatalf("the collection answered %v, the stop landing in it %v", err, landed)
+				}
+				stopFinished(t, e, "run-1")
+				records := closedAsStopped(t, q, "run-1")
+				if len(records.stops) != 1 || records.stops[0].Data.(*types.AgentTurnStopped).StoppedBy != stop.by {
+					t.Fatalf("published %d agent_turn_stopped, want one, by %s", len(records.stops), stop.by)
+				}
+			})
+		}
+	}
+}
+
 // THE OPERATE STOP ENDS EVERY HELD SEAT'S RUNNING RUN AS A PAUSE'S STOP DOES,
 // and pauses nothing: the run ended and its turn closed as stopped by the stop
 // it names, and the seat left free for its next turn.

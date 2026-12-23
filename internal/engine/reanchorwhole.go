@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -27,51 +29,83 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	// Unreadable, the log's own records still answer, and the reanchor refuses on
 	// the register unless forced ([statelog.ReanchorInputs.RegisterReadable]).
 	rows, _ := c.log.fleet.Positions(ctx)
+	unread := func(err error, other *runningLog) error {
+		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
+			"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
+			"Check the broker and re-run", other.spec.Name, on.spec.Name)
+	}
+	created := map[string]time.Time{}
+	for _, running := range c.log.running() {
+		if !running.domain.ClaimsIdentity() {
+			continue
+		}
+		stats, err := running.log.Stats(ctx)
+		if err != nil {
+			return nil, unread(err, running)
+		}
+		created[running.domain.Name()] = stats.CreatedAt
+	}
 	var out []statelog.ReanchoredElsewhere
 	for _, other := range c.log.running() {
 		if other == on || !other.domain.ClaimsIdentity() {
 			continue
 		}
-		peers, err := c.log.reanchorersOf(ctx, other, rows)
+		peers, err := c.log.reanchorersOf(ctx, other, rows, created[other.domain.Name()])
 		if err != nil {
-			return nil, reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
-				"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
-				"Check the broker and re-run", other.spec.Name, on.spec.Name)
+			return nil, unread(err, other)
 		}
-		for _, peer := range peers {
+		for _, peer := range slices.Sorted(maps.Keys(peers)) {
+			stands := peers[peer]
 			holds, err := peerHoldsPast(ctx, on, rows, peer)
 			if err != nil {
 				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
 					"Check the broker and re-run", peer, on.spec.Name)
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
-				Behind: c.log.aheadOf(rows, peer)})
+				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted})
 		}
 	}
 	return out, nil
 }
 
-// aheadOf is whether this node stands past peer's generation of a log that claims
-// identity, by peer's row: peer can then adopt from nobody who isn't. False for a
-// peer with no row.
-func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string) bool {
+// aheadOf is whether this node stands past peer's rows of a log that claims identity, by
+// peer's row and each log's live stream, created then: peer can then adopt from nobody who
+// isn't. False for a peer with no row. AS PEER WOULD JUDGE THIS NODE ([pastRows.overtakenBy]),
+// or each of the two could send an operator to the other.
+func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string, created map[string]time.Time) bool {
 	i := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == peer })
 	return i >= 0 && slices.ContainsFunc(s.running(), func(running *runningLog) bool {
-		at, runs := rows[i].Domains[running.domain.Name()]
-		return runs && running.domain.ClaimsIdentity() && running.runner.Committed().Generation > at.Generation
+		name := running.domain.Name()
+		at, runs := rows[i].Domains[name]
+		if !runs || !running.domain.ClaimsIdentity() {
+			return false
+		}
+		stance := running.runner.Stance()
+		own := coord.DomainPosition{Generation: stance.At.Generation, StreamCreatedAt: stance.KeyedTo}
+		if own.StreamCreatedAt.IsZero() {
+			// Rows keyed to no stream are weighed by their number, as [sameStream] has it.
+			own.StreamCreatedAt = at.StreamCreatedAt
+		}
+		return pastOf(at.Generation, at.StreamCreatedAt, created[name]).overtakenBy(own)
 	})
 }
 
+// reanchorer is how a peer stands past this node's rows of a log
+// ([statelog.ReanchoredElsewhere]'s Level and Deleted).
+type reanchorer struct{ level, deleted bool }
+
 // reanchorersOf is every live peer that opened, or stands in, a generation of
-// running past this node's rows.
-func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions) ([]string, error) {
+// running past this node's rows ([pastRows]), and how. created is its live stream's.
+func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions,
+	created time.Time) (map[string]reanchorer, error) {
+
 	domain := running.domain.Name()
 	own, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
 	if err != nil || !found {
 		return nil, err
 	}
+	past := pastOf(own.At.Generation, own.KeyedTo, created)
 	through := own.At.Generation
-	peers := reanchoredPeers(rows, domain, own.At.Generation, s.nodeID, nil)
 	for _, row := range rows {
 		through = max(through, row.Domains[domain].Generation)
 	}
@@ -80,21 +114,35 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 		return nil, err
 	}
 	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(),
-		own.At.Generation, through)
+		past.after(), through)
 	if err != nil {
 		return nil, err
 	}
-	for _, writer := range openers {
-		if writer != "" && writer != s.nodeID && !slices.Contains(peers, writer) {
-			peers = append(peers, writer)
-		}
+	reanchored, further := reanchoredPeers(rows, domain, past, openers, s.nodeID, nil)
+	candidates := slices.Clone(reanchored)
+	for _, peer := range further {
+		candidates = append(candidates, peer.Node)
 	}
-	slices.Sort(peers)
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), peers)
+	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), candidates)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(peers, func(peer string) bool { return evicted[peer] }), nil
+	above := map[string]bool{}
+	for _, row := range rows {
+		above[row.NodeID] = row.Domains[domain].Generation > own.At.Generation
+	}
+	for gen, writer := range openers {
+		above[writer] = above[writer] || gen > own.At.Generation
+	}
+	out := map[string]reanchorer{}
+	for _, peer := range reanchored {
+		out[peer] = reanchorer{level: !above[peer]}
+	}
+	for _, peer := range further {
+		out[peer.Node] = reanchorer{level: peer.Level, deleted: true}
+	}
+	maps.DeleteFunc(out, func(peer string, _ reanchorer) bool { return evicted[peer] })
+	return out, nil
 }
 
 // peerHoldsPast is whether peer's rows hold records on's log lost, so that a
@@ -110,6 +158,7 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	if !runs || at.LogDiverged {
 		return true, nil
 	}
+	at = at.Judged()
 	stats, err := on.log.Stats(ctx)
 	if err != nil {
 		return false, err

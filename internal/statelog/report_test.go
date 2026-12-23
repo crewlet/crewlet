@@ -823,10 +823,10 @@ func TestAHeldRecordAndAnUnreadableFloorAreEachLogsOwnAlarm(t *testing.T) {
 	t.Parallel()
 	identity := healthyDomain("iam", true)
 	identity.DeferredAge = 2 * time.Hour
-	identity.DeferredRecord = "at CREWLET_IAM@1:88, written at record version 2 against the 1 this build reads"
+	identity.DeferredRecord = "at CREWLET_IAM@1:88, needing person.Phone"
 	work := healthyDomain("tracker", true)
 	work.DeferredAge = 40 * time.Minute
-	work.DeferredRecord = "at CREWLET_TRACKER@1:640, written at record version 3 against the 2 this build reads"
+	work.DeferredRecord = "at CREWLET_TRACKER@1:640, needing task.Asks"
 	// AND ONE LOG'S FLOOR UNREADABLE, the other's fine.
 	work.FloorUnknownFor = 3 * time.Minute
 	work.FloorUnknownCause = "the published floor for tracker is at generation 2 and this node is on 1"
@@ -1385,6 +1385,41 @@ func nulls(path string, v any) []string {
 		}
 	}
 	return out
+}
+
+// ON A LOG BUILT AGAIN A ROW OF THE DELETED STREAM IS LEFT BEHIND, whatever its number:
+// numbers start again there, so its 2 is not ahead of the new stream's 1, nor its 1 current
+// with a lag. A node whose own rows are of the deleted one judges nobody by its stream.
+//
+// Mutations: compare the numbers alone; judge by the stream this node's own rows are of.
+func TestARowOfADeletedStreamIsLeftBehindWhateverItsNumber(t *testing.T) {
+	t.Parallel()
+	states := func(rebuilt bool, created time.Time) map[string]statelog.GenerationState {
+		d := healthyDomain("tracker", true)
+		d.Generation, d.LastSeq, d.CreatedAt, d.Rebuilt = 1, 40, created, rebuilt
+		at := func(node string, gen uint32, on time.Time) coord.NodePositions {
+			return coord.NodePositions{NodeID: node, At: reportAt, Domains: map[string]coord.DomainPosition{
+				"tracker": {Generation: gen, Seq: 5, AppliedThrough: 5, StreamCreatedAt: on}}}
+		}
+		out := map[string]statelog.GenerationState{}
+		for _, n := range statelog.NewReport(statelog.ReportInputs{
+			NodeID: "node-1", At: reportAt, RegisterReadable: true, Domains: []statelog.DomainInputs{d},
+			Register: []coord.NodePositions{at("node-1", 1, created), at("old-at-2", 2, reanchorCreated),
+				at("old-at-1", 1, reanchorCreated), at("new-at-2", 2, reanchorCreated.Add(time.Hour))},
+		}).Nodes {
+			out[n.NodeID] = n.Domains["tracker"].GenerationState
+		}
+		return out
+	}
+	if got, want := states(false, reanchorCreated.Add(time.Hour)), (map[string]statelog.GenerationState{
+		"node-1": statelog.GenerationCurrent, "old-at-2": statelog.GenerationLeft,
+		"old-at-1": statelog.GenerationLeft, "new-at-2": statelog.GenerationAhead,
+	}); !maps.Equal(got, want) {
+		t.Errorf("on the new stream the rows read %v, want %v", got, want)
+	}
+	if got := states(true, reanchorCreated)["new-at-2"]; got != statelog.GenerationAhead {
+		t.Errorf("from rows of the deleted stream a peer on the new one reads %q, want ahead", got)
+	}
 }
 
 // A POSITION FROM ANOTHER GENERATION IS LABELLED, NOT COMPARED.

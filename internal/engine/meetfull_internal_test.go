@@ -115,7 +115,7 @@ func TestTheEnginesWordInAMeetWaitsForAFullRun(t *testing.T) {
 	ctx := t.Context()
 	r, m, _ := fullMeetRig(t, true)
 	closed, err := r.e.meets.Update(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {
@@ -220,7 +220,7 @@ func TestACloseACutWaitWasHandedEndsTheMeetForItsRun(t *testing.T) {
 func closes(t *testing.T, r *routerRig, m meet.Meet) *events.Event {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {
@@ -228,6 +228,42 @@ func closes(t *testing.T, r *routerRig, m meet.Meet) *events.Event {
 	}
 	return events.New(meetFor("swe", closed.Message(closed.Seq, "", "", nil, "ops closed the meet", false, true)),
 		events.TraceContext{})
+}
+
+// leavingRuns is a run store told that a run leaves a meet before the row says so.
+type leavingRuns struct {
+	sandbox.PendingStore
+	leaving func()
+}
+
+func (s leavingRuns) LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	s.leaving()
+	return s.PendingStore.LeaveMeet(ctx, turnID, id)
+}
+
+// A CLOSE IS HEARD ONCE, THOUGH ITS WORD COMES AS A HELD WAIT READS IT OFF THE
+// RECORD: the wait listens until the run is out of the meet, so the word is handed
+// to it or finds nobody there, and is no note for the run to read again.
+//
+// Mutation: take the run out of the meet once the wait stopped listening, and this
+// goes red.
+func TestACloseThatComesAsAWaitReadsItOffTheRecordIsHeardOnce(t *testing.T) {
+	t.Parallel()
+	r, m, _ := fullMeetRig(t, false)
+	word := closes(t, r, m)
+	run := mustRow(t, r.store, "run-1")
+	r.runs.store = leavingRuns{PendingStore: r.store, leaving: sync.OnceFunc(func() { r.decide(t, word) })}
+	got, err := r.e.holdMeetWait(t.Context(), run, m.ID, "swe", time.Minute)
+	if err != nil || got.Ended != meetHeard || len(got.Heard) != 1 || !got.Heard[0].Closing {
+		t.Fatalf("the wait answered %+v, %v; want it to hear the close once", got, err)
+	}
+	if !r.e.meetSettled(t.Context(), "swe", word) || slices.Contains(r.idsOn(t, "run-1"), word.ID.String()) {
+		t.Errorf("the word is settled %v and on the run's record %v, want it settled and heard by the wait alone",
+			r.e.meetSettled(t.Context(), "swe", word), slices.Contains(r.idsOn(t, "run-1"), word.ID.String()))
+	}
+	if row := mustRow(t, r.store, "run-1"); len(row.Meets) != 0 {
+		t.Errorf("the run that heard the close is still in %v", row.Meets)
+	}
 }
 
 // A MEMBER'S LAST MESSAGE IS NEVER LOST TO THE CLOSE THAT FOLLOWS IT: decided once
@@ -379,7 +415,7 @@ func routesMeets(r *routerRig, d *Dispatcher) {
 func (r *routerRig) closes(t *testing.T, m meet.Meet) types.MeetMessage {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {

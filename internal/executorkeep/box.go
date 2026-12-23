@@ -41,8 +41,9 @@ const (
 	// sibling ended first, the node's budget had no room, or its record went
 	// without saying why.
 	BoxUnkept BoxLoss = "not_kept"
-	// BoxTaken is when another turn continuing the same session took it first,
-	// one whose launch was cut included.
+	// BoxTaken is when another run took it first: another turn continuing the same
+	// session, one whose launch was cut, or a launch of the same turn under a newer
+	// lease of its seat.
 	BoxTaken BoxLoss = "taken"
 	// BoxElsewhere is when it is kept on another node than the one launching.
 	BoxElsewhere BoxLoss = "elsewhere"

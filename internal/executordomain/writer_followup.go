@@ -89,6 +89,7 @@ func FollowUpFiredOpID(minted time.Time, handle string, id uuid.UUID, label stri
 // scheduling turn's bound ceiling, never from the seat's arguments
 // (ADR-0109): always set, the nobody kind where that turn worked for nobody
 // but its seat, and a seat requester with the grants that turn held for them.
+// WorkItem is the one that turn was on, nil for none.
 type NewFollowUp struct {
 	ID              uuid.UUID
 	Handle          string
@@ -100,6 +101,7 @@ type NewFollowUp struct {
 	Timezone        string
 	Until           time.Time
 	WorkingFor      *types.WorkingFor
+	WorkItem        *types.WorkItem
 }
 
 // plan is n checked at now: every fault at once (ADR-0059), or the record's
@@ -120,9 +122,12 @@ func (n NewFollowUp) plan(now time.Time) (FollowUpSet, []error) {
 	if err := FollowUpCarrierFault(n.WorkingFor); err != nil {
 		faults = append(faults, err)
 	}
-	p := FollowUpSet{V: baseRecordVersion, Handle: n.Handle, ID: n.ID.String(), Turn: n.Turn,
+	if n.WorkItem != nil && (n.WorkItem.Backend == "" || n.WorkItem.ID == "") {
+		fault("a follow-up's work item names its backend and its id")
+	}
+	p := FollowUpSet{Handle: n.Handle, ID: n.ID.String(), Turn: n.Turn,
 		ConversationKey: n.ConversationKey, Task: redact.Secrets(n.Task), Cron: n.Cron, Timezone: n.Timezone,
-		WorkingFor: n.WorkingFor}
+		WorkingFor: n.WorkingFor, WorkItem: n.WorkItem}
 	horizon := now.Add(MaxFollowUpHorizon)
 	switch {
 	case n.At.IsZero() && n.Cron == "":
@@ -379,7 +384,7 @@ func (w *Writer) CancelFollowUp(ctx context.Context, c Call, handle string, id u
 					ErrNotFound, handle, id)
 			}
 			return decision(stamp, c.By, subject, OpFollowUpCancel, scope, c.OpID,
-				FollowUpCancel{V: baseRecordVersion, Handle: handle, ID: id.String()}, w.now())
+				FollowUpCancel{Handle: handle, ID: id.String()}, w.now())
 		}))
 }
 
@@ -412,7 +417,7 @@ func (w *Writer) FollowUpFired(ctx context.Context, c Call, handle string, id uu
 				return statelog.Decision{}, nil
 			}
 			return decision(stamp, c.By, subject, OpFollowUpFired, scope, c.OpID,
-				FollowUpFired{V: baseRecordVersion, Handle: handle, ID: id.String(), Fire: fire, Label: label,
+				FollowUpFired{Handle: handle, ID: id.String(), Fire: fire, Label: label,
 					Next: NextFollowUpFire(f, fire)}, w.now())
 		}))
 }

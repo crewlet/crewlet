@@ -76,8 +76,6 @@ func TestEveryArtifactRefusalIsOneClassOnBothSurfaces(t *testing.T) {
 		"ErrBadCursor": {why: "a read's refusal, answered by the listing routes, never a write's"},
 		"ErrNotInTrash": {why: "the trash reaper's own purge, made as the engine, never a " +
 			"caller's request"},
-		"ErrFutureVersion": {why: "a record a newer build wrote, which the framework defers " +
-			"rather than refuses"},
 		"ErrUnasked": {why: "a rolling upgrade's condition, the state log's unavailability, met " +
 			"only by an ingress of the older build, never a refusal with a class"},
 	}

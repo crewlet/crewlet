@@ -34,12 +34,12 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 	}{
 		{statelog.StopNewerBuild, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, gatingDomain{})
-			h.fetch.offer(1, env(1, "eviction", "node-b", "op-1", 9))
+			h.fetch.offer(1, env(1, "eviction", "node-b", "op-1", needsLater))
 			return halted(t, h, statelog.ErrStopped)
 		}, "Upgrade this node"},
 		{statelog.StopUnknownKey, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, gatingDomain{})
-			h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "eviction", "node-b", "op-1", 1)))
+			h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "eviction", "node-b", "op-1", nil)))
 			return halted(t, h, statelog.ErrStopped)
 		}, "`secrets.keys`"},
 		{statelog.StopForged, func(t *testing.T) *applyHarness {
@@ -54,7 +54,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		}, "Check first what else writes the broker's stream "},
 		{statelog.StopUnreadable, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
-			scopeless := env(1, "edit", "a", "op-1", 1)
+			scopeless := env(1, "edit", "a", "op-1", nil)
 			scopeless.Scope = statelog.ScopeSet{}
 			h.fetch.offer(1, scopeless)
 			return halted(t, h, statelog.ErrStopped)
@@ -81,7 +81,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// Nobody un-evicted holds the generation, so there is nothing to adopt.
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
-			if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
+			if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return halted(t, h, statelog.ErrGenerationPassed)
@@ -90,7 +90,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 		// this node to ask by.
 		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
 			h := passedByRecord(t, "node-gone")
-			if _, err := h.runner.RecheckPassed(t.Context(), 1, noNodeRuns); err != nil {
+			if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, noNodeRuns)); err != nil {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return h
@@ -102,7 +102,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "goes on asking"},
 		// REBUILT AS WELL, where this node cannot write the eviction the last one
-		// advises, so the line may not send anybody to it.
+		// advises, so the line says where else it is written.
 		{statelog.StopNoDonorRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -112,7 +112,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return h
-		}, "bring back one that does, with its database: this node cannot evict it"},
+		}, "evict it there (`crewlet retention evict <peer> -confirm <peer> -force`)"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -130,9 +130,10 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
 			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9},
-				{Stream: "CREWLET_THIRD", To: 2}})
+				{Stream: "CREWLET_THIRD", To: 2}}, []string{"CREWLET_FOURTH", "CREWLET_FIFTH"})
 			return halted(t, h, statelog.ErrGenerationPassed)
-		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which no other node is known to hold and nobody has given up"},
+		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which no other node is known to hold and nobody has given up. " +
+			"Whether this node's rows also hold records that CREWLET_FOURTH and CREWLET_FIFTH lost couldn't be read yet. Decide whose"},
 		{statelog.StopUndecidedRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -140,7 +141,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Fatal("a stream created an hour later established no rebuild")
 			}
 			passByPeer(t, h)
-			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}})
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil)
 			return h
 		}, "with the records 4 to 9 of CREWLET_OTHER, which no other node is known to hold and nobody has given up"},
 	} {
@@ -166,11 +167,16 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				strings.Contains(fired[0].Detail, "`log_truncated` names over the same restore too"); says != whole {
 				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
 			}
-			// WHERE THE EVICTION IS REFUSED, the line may not send anybody to it.
+			// WHERE THE EVICTION IS REFUSED, the line says so and where else to run it.
+			rebuilt := tc.cause == statelog.StopNoDonorRebuilt || tc.cause == statelog.StopUndecidedRebuilt
 			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts !=
-				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided) {
+				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided || rebuilt) {
 				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good, or given up, alone",
 					tc.cause, fired[0].Detail)
+			}
+			if refused := strings.Contains(fired[0].Detail, "This node can't evict one over these rows"); refused != rebuilt {
+				t.Errorf("the alarm over %s says %q: this node's own eviction is refused over a rebuilt log: %v",
+					tc.cause, fired[0].Detail, rebuilt)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
 				t.Errorf("the alarm over %s says %q: an upgrade ends a newer build's record alone",
@@ -223,7 +229,7 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	if kind, named := h.runner.NamedBy(statelog.Health{}, statelog.RefuseStalled); !named {
 		t.Errorf("a read refused meanwhile is named by %q (%v)", kind, named)
 	}
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	until(t, "the record past the stop", func() bool { return h.runner.Committed().Seq == 2 })
 	if halt, stands := h.runner.Halted(time.Now()); stands {
 		t.Errorf("Halted = %+v once the checkpoint moved past the stop, want none", halt)
@@ -243,7 +249,7 @@ func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	ended := h.stopping(t)
 	until(t, "the write before the hold", func() bool { return h.fetch.ackCount(1) >= 1 })
 	hold.Arm()
@@ -274,8 +280,8 @@ func TestAHaltOutlivesTheCommitBesideIt(t *testing.T) {
 func TestAStartPastItsOwnStopAnswersIt(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -341,7 +347,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		h := passedByRecord(t, "node-peer")
 		recheck := func(fleet uint32, live func(context.Context, string) (bool, error)) {
 			t.Helper()
-			if _, err := h.runner.RecheckPassed(t.Context(), fleet, live); err != nil {
+			if _, _, err := h.runner.RecheckPassed(t.Context(), holds(fleet, live)); err != nil {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 		}
@@ -370,9 +376,9 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		// fleet that cannot answer.
 		h.runner.SnapshotAsked("")
 		waits("after another log's ask")
-		if _, err := h.runner.RecheckPassed(t.Context(), 1, func(context.Context, string) (bool, error) {
+		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, func(context.Context, string) (bool, error) {
 			return true, errors.New("not listed yet")
-		}); err == nil {
+		})); err == nil {
 			t.Error("RecheckPassed told nobody that it could not tell who runs")
 		}
 		waits("on a beat that could not tell who runs")
@@ -403,12 +409,12 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") || strings.Contains(said, "crewlet retention") {
-			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and no "+
-				"command it would be refused", said)
+			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "This node can't evict one over these rows") {
+			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and then "+
+				"that the peer's eviction comes from elsewhere", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
-		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
+		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}
 		halt, stands := h.runner.Halted(time.Now())
@@ -492,7 +498,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		h.runner.SnapshotAsked("")
 		quiet(t, h, "a node whose peer is taking its snapshot")
 		h.runner.SnapshotAsked(statelog.StopNoDonor)
-		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {
+		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
 			t.Fatalf("RecheckPassed: %v", err)
 		}
 		if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopPassed {
@@ -504,7 +510,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		t.Parallel()
 		h := newApplyHarness(t, probeDomain{})
 		h.rebuild(probeDomain{}, born)
-		h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 		if err := h.run(1); err != nil {
 			t.Fatalf("run: %v", err)
 		}
@@ -596,8 +602,8 @@ func passedByRecord(t *testing.T, writer string) *applyHarness {
 		t.Fatalf("NewRunner: %v", err)
 	}
 	h.runner = runner
-	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
-	opened := env(2, "edit", "b", "op-b", 1)
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", nil))
+	opened := env(2, "edit", "b", "op-b", nil)
 	opened.Gen, opened.Writer = 2, writer
 	h.fetch.offer(2, opened)
 	return halted(t, h, statelog.ErrGenerationPassed)

@@ -84,6 +84,7 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 	first := -1
 	for _, row := range in.Register {
 		at, runs := row.Domains[d.Domain]
+		at = at.Judged()
 		if !runs || at.Generation != d.Generation || slices.ContainsFunc(d.Tombstones,
 			func(t Tombstone) bool { return t.NodeID == row.NodeID }) {
 			continue

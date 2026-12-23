@@ -55,18 +55,24 @@ func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, erro
 	// [FleetStore.eachPositionKey], the filter's one copy.
 	err := f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
 		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			var row coord.NodePositions
-			if err := json.Unmarshal(value, &row); err != nil {
-				return fmt.Errorf("coord: the positions row at %s does not "+
-					"decode: the trim takes a minimum across these rows, so a row "+
-					"skipped here raises that minimum and deletes records a node "+
-					"still needs: %w", key, err)
-			}
-			row.StoredAt = stored
+			row, err := positionRow(key, value, stored)
 			out = append(out, row)
-			return nil
+			return err
 		})
 	return out, err
+}
+
+// positionRow decodes a node's row, stored at stored.
+func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
+	var row coord.NodePositions
+	if err := json.Unmarshal(value, &row); err != nil {
+		return row, fmt.Errorf("coord: the positions row at %s does not "+
+			"decode: the trim takes a minimum across these rows, so a row "+
+			"skipped here raises that minimum and deletes records a node "+
+			"still needs: %w", key, err)
+	}
+	row.StoredAt = stored
+	return row, nil
 }
 
 // PutHold writes or renews a trim hold.
@@ -550,15 +556,21 @@ func (f *FleetStore) NodeRetirements(ctx context.Context) ([]coord.NodeRetiremen
 	var out []coord.NodeRetirement
 	err := f.eachPositionKey(ctx, coord.RetirementClass, "the retired nodes",
 		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			var r coord.NodeRetirement
-			if err := json.Unmarshal(value, &r); err != nil {
-				return fmt.Errorf("coord: the retirement at %s does not decode: %w", key, err)
-			}
-			r.StoredAt = stored
+			r, err := retirement(key, value, stored)
 			out = append(out, r)
-			return nil
+			return err
 		})
 	return out, err
+}
+
+// retirement decodes a node's retirement, stored at stored.
+func retirement(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodeRetirement, error) {
+	var r coord.NodeRetirement
+	if err := json.Unmarshal(value, &r); err != nil {
+		return r, fmt.Errorf("coord: the retirement at %s does not decode: %w", key, err)
+	}
+	r.StoredAt = stored
+	return r, nil
 }
 
 // PutCaptureStamp writes a node's capture stamp record at its own key
@@ -580,21 +592,40 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 	return nil
 }
 
-// CaptureStamps reads every node's capture stamp record, each with the instant
-// the broker stored it, the clock a retirement is compared against.
+// NodeRecords reads every node's position row, capture stamp record and
+// retirement in ONE pass over the three classes, filtered at the broker.
 //
-// A DECODE FAILURE IS RAISED: a record skipped here is a node the media gate
-// reads at what it says elsewhere, or not at all.
-func (f *FleetStore) CaptureStamps(ctx context.Context) ([]coord.CaptureStampRecord, error) {
-	var out []coord.CaptureStampRecord
-	err := f.eachPositionKey(ctx, coord.CaptureStampClass, "the capture stamp records",
-		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			var r coord.CaptureStampRecord
-			if err := json.Unmarshal(value, &r); err != nil {
-				return fmt.Errorf("coord: the capture stamp record at %s does not decode: %w", key, err)
+// A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow],
+// [FleetStore.NodeRetirements]); a capture stamp record skipped here is a node
+// the media gate reads at what it says elsewhere, or not at all.
+func (f *FleetStore) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
+	var out coord.NodeRecords
+	filters := []string{coord.DocumentFilter(coord.PositionClass), coord.DocumentFilter(coord.CaptureStampClass),
+		coord.DocumentFilter(coord.RetirementClass)}
+	err := eachEntryUnderAny(ctx, f.js, f.positions, filters, "what the register holds of each node",
+		func(kve jetstream.KeyValueEntry) error {
+			segments, ok := coord.DocumentSegments(kve.Key())
+			if !ok || len(segments) < 2 {
+				return nil
 			}
-			r.StoredAt = stored
-			out = append(out, r)
+			key, value, stored := kve.Key(), kve.Value(), stampOf[coord.InPositions](kve)
+			switch segments[0] {
+			case coord.PositionClass:
+				row, err := positionRow(key, value, stored)
+				out.Positions = append(out.Positions, row)
+				return err
+			case coord.CaptureStampClass:
+				var r coord.CaptureStampRecord
+				if err := json.Unmarshal(value, &r); err != nil {
+					return fmt.Errorf("coord: the capture stamp record at %s does not decode: %w", key, err)
+				}
+				r.StoredAt = stored
+				out.CaptureStamps = append(out.CaptureStamps, r)
+			case coord.RetirementClass:
+				r, err := retirement(key, value, stored)
+				out.Retirements = append(out.Retirements, r)
+				return err
+			}
 			return nil
 		})
 	return out, err

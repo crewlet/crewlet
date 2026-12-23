@@ -170,6 +170,16 @@ type Ending struct {
 	KeptOn string `json:"kept_on,omitempty"`
 }
 
+// Told is what a run of the seat is told of a turn once its row is gone: how it
+// ended, where its reply went and its bounded words, not what became of its
+// session. A field added here needs a record version of its own, as one of the
+// log's records does: nodes that keep different fields hold different rows.
+func (e Ending) Told() Ending {
+	return Ending{Outcome: e.Outcome, Decision: e.Decision, Delivered: e.Delivered, DeliveredTo: e.DeliveredTo,
+		DeliveredAlso: e.DeliveredAlso, DeliveryUnknown: e.DeliveryUnknown, CompletedWork: e.CompletedWork,
+		BlockedOn: e.BlockedOn, StoppedBy: e.StoppedBy, StopReason: e.StopReason, Failure: e.Failure}
+}
+
 // SpentSession is a session a launch of a turn could not go on in, and how
 // ([Loss]): [LossContextExhausted], [LossRequestRefused], [LossResumeRefused] or
 // [LossResumeUnstarted] as this build says it, a newer build's loss a value held
@@ -332,6 +342,12 @@ func (e Ending) Validate() error {
 		return fmt.Errorf("the ending counts %d runs that did not start in a session, and it holds 0 to %d of a "+
 			"valid UTF-8 id of 1 to %d bytes", u.Times, UnstartedLimit, SessionIDMaxBytes)
 	}
+	// THE WRITER'S ALONE: an apply takes any id inside its bound ([Ending.Within]),
+	// so two builds side by side apply one record alike.
+	if _, odd := e.NameableSessions(); odd > 0 {
+		return fmt.Errorf("the ending names %d sessions by an id that is not letters, digits, - and _, at most %d "+
+			"of them", odd, SessionIDMaxBytes)
+	}
 	return nil
 }
 
@@ -436,7 +452,12 @@ func checkWord(field, word string) error {
 // (internal/executordomain.MaxRecordBytes). Each is a code constant (a
 // source's identifier, a decision, a loss), so none holds one.
 func plainWord(s string) bool {
-	if s == "" || len(s) > WordMaxBytes || strings.ContainsAny(s, "\"\\<>&\u2028\u2029") {
+	return s != "" && len(s) <= WordMaxBytes && jsonPlain(s)
+}
+
+// jsonPlain reports whether JSON writes every byte of s as itself.
+func jsonPlain(s string) bool {
+	if strings.ContainsAny(s, "\"\\<>&\u2028\u2029") {
 		return false
 	}
 	for i := range len(s) {

@@ -222,7 +222,7 @@ func TestASpendingTurnIsNotAChangeToTheProjectsWork(t *testing.T) {
 
 	turn := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "turn-1",
+			OpID:    "turn-1",
 			Subject: worklet.TurnSubject("t-1"), Op: worklet.OpTurn,
 			CreatedAt: time.Unix(1_700_000_200, 0).UTC(),
 			Writer:    "node-a", Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
@@ -321,7 +321,7 @@ func seedApplyProject(t *testing.T, h *applyHarness) {
 	}
 	if _, err := h.apply(worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "eng-1",
+			OpID:    "eng-1",
 			Subject: worklet.ProjectSubject("ENG"), Op: worklet.OpCreate,
 			Writer: "node-a", Scope: worklet.ScopeSet{Subject: true},
 		},

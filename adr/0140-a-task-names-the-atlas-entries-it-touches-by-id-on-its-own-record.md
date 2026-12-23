@@ -8,7 +8,7 @@
   - `internal/worklet.TestADetailWithoutEntriesCountsThemAndKeepsEveryOtherEdge`
   - `internal/worklet.TestTheOpenWorkOnEachAtlasEntryIsCounted`
   - `internal/worklet.TestAnAtlasEntrysWorkIsItsOpenAndRecentlyFinishedTasks`
-  - `internal/worklet.TestAClosedRecordVersionGainsNoField`
+  - `internal/worklet.TestARecordCarryingANewFieldNamesIt`
   - `internal/agent/builtin.TestATaskIsLinkedToTheAtlasEntriesItTouches`
   - `internal/agent/builtin.TestLinkingAndReadingATasksEntriesTakesTheAtlas`
   - `internal/api/queries.TestAWorkItemNamesItsAtlasEntriesOnlyToAnAtlasReader`
@@ -35,7 +35,7 @@
 
 **A turn on a work item is told its entries first.** The systems block of a turn's prompt lists the entries the turn's work item names, in the item's order, before the entries its ask names, inside the same bounds and only where the turn may read the atlas.
 
-**Record version 16.** A build reading 15 would keep the edge and leave it out of the history row's deltas, which are derived from the kinds it knows, so its rows would differ from every newer node's. A record whose relations name an entry is stamped 16 and an older node holds it back.
+**The kind is a versioned field** (`Relation.Kind atlas_entry`). A build that did not know it would keep the edge and leave it out of the history row's deltas, which are derived from the kinds it knows, so its rows would differ from every newer node's. A record whose relations name an entry says it needs the field, and an older node holds it back.
 
 ## Why the obvious alternative is wrong
 

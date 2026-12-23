@@ -337,14 +337,13 @@ func TestAGrowthStepIsHeldToItsActClassAndFailure(t *testing.T) {
 	}
 }
 
-// A GROWTH RECORD IS RETAINED BY A BUILD THAT PREDATES IT: the writer stamps
-// every step at the version its kind was introduced at, which a build reading
-// only up to the verdicts holds back rather than faults on, while a told
-// record beside it stays readable by every build.
+// A GROWTH RECORD NAMES ITS KIND, so a build without its applier retains every
+// step rather than faults on it, while a told record beside it names nothing
+// and is read by every build.
 //
-// Mutation: drop the growth row from versionedFields and the step is stamped
-// at 1, which a build without its applier would fault on.
-func TestAGrowthRecordIsRetainedByABuildThatPredatesIt(t *testing.T) {
+// Mutation: drop the growth row from versionedFields and the steps name
+// nothing.
+func TestAGrowthRecordNamesItsKind(t *testing.T) {
 	t.Parallel()
 	log := openAccessLog(t)
 	node := newWriteNode(t, log, "data-1")
@@ -357,7 +356,8 @@ func TestAGrowthRecordIsRetainedByABuildThatPredatesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stamped := map[accessdomain.OpKind][]int{}
+	needs := map[accessdomain.OpKind][]string{accessdomain.OpGrowth: {"Subject.Kind growth"}}
+	written := map[accessdomain.OpKind]int{}
 	for seq := uint64(1); seq <= end; seq++ {
 		_, payload, _, _, err := log.At(t.Context(), seq)
 		if err != nil {
@@ -371,13 +371,14 @@ func TestAGrowthRecordIsRetainedByABuildThatPredatesIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		stamped[accessdomain.OpKind(env.Op)] = append(stamped[accessdomain.OpKind(env.Op)], env.V)
-		if env.Kind == string(accessdomain.KindGrowth) && (env.ReadableBy(2) || !env.ReadableBy(accessdomain.RecordVersion)) {
-			t.Errorf("the growth record on %s is readable by a build at 2, or not by this one", env.Subject)
+		op := accessdomain.OpKind(env.Op)
+		written[op]++
+		if want := needs[op]; !slices.Equal(env.Needs, want) {
+			t.Errorf("the %s record on %s names %q, want %q", op, env.Subject, env.Needs, want)
 		}
 	}
-	if want := map[accessdomain.OpKind][]int{accessdomain.OpTold: {1}, accessdomain.OpGrowth: {3, 3}}; !maps.EqualFunc(stamped, want, slices.Equal) {
-		t.Errorf("the records are stamped %v, want %v", stamped, want)
+	if want := map[accessdomain.OpKind]int{accessdomain.OpTold: 1, accessdomain.OpGrowth: 2}; !maps.Equal(written, want) {
+		t.Errorf("the log holds %v, want %v", written, want)
 	}
 }
 

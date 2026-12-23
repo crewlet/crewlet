@@ -144,8 +144,8 @@ func TestACancelTheEngineRefusesSaysWhy(t *testing.T) {
 	}{
 		{followUpID, fmt.Errorf("%w: gone", executordomain.ErrNotFound), tools.RefusalNotFound,
 			"no pending follow-up"},
-		{followUpID, fmt.Errorf("%w: node data-b reads the executor log to record version 21",
-			builtin.ErrFollowUpsNotYet), tools.RefusalUnavailable, "record version 21"},
+		{followUpID, fmt.Errorf("%w: node data-b does not read followup_set",
+			builtin.ErrFollowUpsNotYet), tools.RefusalUnavailable, "does not read followup_set"},
 		{"tomorrow", nil, tools.RefusalInvalid, "followup_id"},
 	} {
 		c := &canceller{err: tc.err}

@@ -12,7 +12,7 @@ import (
 // sealed is the name of the box seat's turn of conversation left, of size
 // bytes, under a seat budget of budget.
 func sealed(seat, conversation, turn string, size, budget int64) BoxArchive {
-	return BoxArchive{V: 1, Handle: seat, Turn: turn, ConversationKey: conversation, Act: BoxArchiveName,
+	return BoxArchive{Handle: seat, Turn: turn, ConversationKey: conversation, Act: BoxArchiveName,
 		Object: keyAt(monday).String(), ObjectHash: string(objstore.HashOf([]byte("box/" + turn))),
 		ObjectSize: size, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
 		Setup: "setup-1", BoxSince: monday, Budget: budget}
@@ -20,7 +20,7 @@ func sealed(seat, conversation, turn string, size, budget int64) BoxArchive {
 
 // taking is p's take by the turn by.
 func taking(p BoxArchive, by string) BoxArchive {
-	return BoxArchive{V: 1, Handle: p.Handle, Turn: p.Turn, ConversationKey: p.ConversationKey,
+	return BoxArchive{Handle: p.Handle, Turn: p.Turn, ConversationKey: p.ConversationKey,
 		Act: BoxArchiveTake, Object: p.Object, By: by}
 }
 
@@ -105,7 +105,7 @@ func TestNoBoxArchiveOutlivesItsSession(t *testing.T) {
 			ended, _ := e.end(ending("ana", "chat:room", turn, "", completed))
 			e.box(sealed("ana", "chat:room", turn, 40, budget))
 			e.apply(ConversationSubject("ana", "chat:room", turn), OpDelete, ScopeSet{Subject: true},
-				Delete{V: 1, Handle: "ana", Turn: turn, ConversationKey: "chat:room", Cutoff: stamped(ended.Seq)})
+				Delete{Handle: "ana", Turn: turn, ConversationKey: "chat:room", Cutoff: stamped(ended.Seq)})
 			return turn
 		}},
 		{"the seat is removed", func(e *estate) string {
@@ -272,7 +272,7 @@ func TestABoxReleaseTakesOffOnlyTheBoxItRead(t *testing.T) {
 	e.capture(capturing("ana", "chat:room", turn, 1, 1, 10, budget))
 	box := sealed("ana", "chat:room", turn, 40, budget)
 	e.box(box)
-	release := BoxArchive{V: 1, Handle: "ana", Turn: turn, ConversationKey: "chat:room",
+	release := BoxArchive{Handle: "ana", Turn: turn, ConversationKey: "chat:room",
 		Act: BoxArchiveRelease, Object: keyAt(monday.Add(1)).String(), Reason: executorkeep.BoxReleaseCorrupt}
 	if n := e.box(release); n != 0 {
 		t.Errorf("a release of another object wrote %d rows", n)

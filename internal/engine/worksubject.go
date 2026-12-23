@@ -15,15 +15,15 @@ import (
 // Which work item a turn is on (ADR-0022): ONE item or none, never split (a
 // split would invent a ratio), by the first of these rules that names one:
 //
-//  1. TRIGGER: the wake names it — a Worklet wake, a pickup (ADR-0112), a wake
-//     on a change implementing one (ADR-0097), a vendor's issue webhook.
+//  1. TRIGGER: the wake names it — a Worklet wake, a pickup (ADR-0112), a
+//     follow-up (ADR-0212), a wake on a change implementing one (ADR-0097), a
+//     vendor's issue webhook.
 //  2. CALLED_BY: a seat a meet's call started inherits the caller's item.
 //  3. RESUME: the parked executor's row recorded it.
-//  4. SOLE_WRITE: the turn's writes committed to exactly one; at completion
-//     only, when "exactly one" is a fact; see [completedWorkItem].
+//  4. SOLE_WRITE: its writes committed to exactly one, which only its end can
+//     say ([completedWorkItem]); 1-3 resolve at dispatch and stamp every event.
 //
-// Rules 1-3 read what existed before the turn ran, so they resolve at dispatch
-// and stamp every event; a turn on nothing leaves `work_item` absent, not null.
+// A turn on nothing leaves `work_item` absent, not null.
 
 // workItemNamer is what a notification source declares when its wakes can be
 // about one work item: the item a wake's metadata names, if any. Each source's
@@ -84,6 +84,16 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		}
 		return &types.WorkItem{Backend: types.WorkWorklet, ID: p.Item, Key: p.Key, Project: p.Project},
 			types.BasisTrigger
+	}
+	// A FOLLOW-UP'S FIRE goes on with the work the turn that scheduled it was
+	// on. A COPY: the event is shared with every reader of this delivery. A
+	// schedule's fire names no item.
+	if task, ok := events.DataAs[*types.TaskAssigned](ev); ok && task != nil {
+		if task.FollowUp == nil || task.FollowUp.WorkItem == nil || task.FollowUp.WorkItem.ID == "" {
+			return nil, ""
+		}
+		item := *task.FollowUp.WorkItem
+		return &item, types.BasisTrigger
 	}
 	// A MEET'S START is charged to its caller's item: a meet held on a task is
 	// work on it. A COPY: the event is shared with every reader of this

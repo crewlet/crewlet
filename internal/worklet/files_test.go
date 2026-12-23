@@ -545,7 +545,7 @@ func TestTheMaximalFileFitsItsRecord(t *testing.T) {
 	}
 	rec := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "0193f0a0-0000-7000-8000-000000000001",
+			OpID:    "0193f0a0-0000-7000-8000-000000000001",
 			Subject: worklet.FileSubject(file.Project, file.Path), Op: worklet.OpPatch,
 			CreatedAt: at, Gen: 1,
 			Writer: "node-with-a-long-name",

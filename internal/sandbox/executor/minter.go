@@ -62,6 +62,7 @@ func (r *Runner) MintsSession() bool {
 // and the live view read as a minting run's session, never the record's id,
 // which its harness never reported.
 func (r *Runner) ReportedSession(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (string, error) {
+	box = homeFiles(box)
 	if !r.MintsSession() {
 		return "", fmt.Errorf("executor: %s names its session as its run starts, and reports none",
 			r.harness.Name())

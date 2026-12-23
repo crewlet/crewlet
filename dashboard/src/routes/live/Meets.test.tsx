@@ -196,9 +196,40 @@ test("a meet gone from the record still draws the messages the log holds", async
 test("an id neither the record nor the log holds is one not-found state", async () => {
   mount({ meet: () => answer({ meet: null }) });
   expect(await screen.findByText("No such meet in the record")).toBeTruthy();
+  // OVER ALL THE LOG KEEPS: naming no window, the log opens on the one its
+  // reader last chose there, and a meet older than that shows nothing.
+  // Mutation: drop the window from the address.
   expect(screen.getByRole("link", { name: "Open in the event log" }).getAttribute("href")).toBe(
-    `#/live/events?meet=${ID}`,
+    `#/live/events?meet=${ID}&window=30d`,
   );
+});
+
+// EVERY SEAT'S TRANSCRIPT IS ONE PRESS AWAY, the caller's included: a meet
+// carries what its seats said to each other, and what each one's model wrote
+// and did is its own turn's. Mutation: link the turn's page with no tab, or
+// leave the caller's row reading "optional", and a case fails.
+test("each seat links the transcript of the turn it met in", async () => {
+  const joined = meet().participants[0]!;
+  mount({
+    meet: () =>
+      answer({
+        meet: meet({
+          participants: [
+            { ...joined, seat: "pm", needed: false, turn_id: "t-1" },
+            { ...joined, how: "started" },
+            { ...joined, seat: "cto", state: "called", how: "", turn_id: "" },
+          ],
+        }),
+      }),
+  });
+  const links = await screen.findAllByRole("link", { name: /transcript/i });
+  expect(links.map((a) => [a.getAttribute("aria-label"), a.getAttribute("href")])).toEqual([
+    ["pm’s transcript", "#/live/turns/t-1?tab=transcript"],
+    ["swe’s transcript", "#/live/turns/t-2?tab=transcript"],
+  ]);
+  expect(screen.getByText("called it")).toBeTruthy();
+  expect(screen.getByText("started for it")).toBeTruthy();
+  expect(screen.queryByText("optional")).toBeNull();
 });
 
 // A DECLINE SAYS WHY, in a person's words. Mutation: draw `p.reason` raw, and
@@ -244,8 +275,28 @@ test("an objection is drawn with its reason under the outcome", async () => {
   expect(screen.getByText("The migration needs Monday.")).toBeTruthy();
 });
 
+// WHERE THE OUTCOME WAS POSTED IS SAID ONCE IT WAS, by the words the engine
+// names the place with. Mutation: draw the place's id, or the line without one.
+test("the outcome says where it was posted, once it was", async () => {
+  const closed = meet({
+    status: "closed",
+    closed_by: "pm",
+    close_reason: "outcome",
+    closed_at: "2026-12-20T10:05:00Z",
+  });
+  mount({ meet: () => answer({ meet: closed, outcome: "Launch on Friday." }) });
+  expect(await screen.findByText("Launch on Friday.")).toBeTruthy();
+  expect(screen.queryByText(/Posted on/)).toBeNull();
+  cleanup();
+
+  const posted = { ...closed, outcome_posted: { kind: "work_item", id: "t-7", text: "ENG-7" } };
+  mount({ meet: () => answer({ meet: posted, outcome: "Launch on Friday." }) });
+  expect((await screen.findByText(/Posted on/)).textContent).toBe("Posted on Task: ENG-7.");
+});
+
 // A RUN IS ITS SEAT AND ITS TURN: one of the caller's own runs (`pm/t-9`) is
-// named as its seat, with a link to the run, wherever a key names it.
+// named as its seat, with a link to the run's transcript, wherever a key names
+// it, and its row says it is another run of that seat.
 // Mutation: draw a key through the seat's name alone, or link the run column
 // by the participant's turn alone, and a case fails.
 test("a run of the caller's seat is its seat with a link to its run", async () => {
@@ -272,12 +323,13 @@ test("a run of the caller's seat is its seat with a link to its run", async () =
       }),
   });
   expect(await screen.findByText("The rollback is merged.")).toBeTruthy();
-  const runPage = "#/live/turns/t-9";
+  const runPage = "#/live/turns/t-9?tab=transcript";
   const named = screen.getAllByRole("link", { name: "its run" });
-  // swe's own run in the grid, then the message's writer and the meet's closer.
-  expect(named.map((a) => a.getAttribute("href"))).toEqual(["#/live/turns/t-2", runPage, runPage]);
-  const row = screen.getByRole("link", { name: "this run" });
+  // The message's writer, then the meet's closer.
+  expect(named.map((a) => a.getAttribute("href"))).toEqual([runPage, runPage]);
+  const row = screen.getByRole("link", { name: "pm’s transcript, another of its runs" });
   expect(row.getAttribute("href")).toBe(runPage);
+  expect(screen.getByText("another run")).toBeTruthy();
   expect(screen.queryByText(/pm\/t-9/)).toBeNull();
 });
 

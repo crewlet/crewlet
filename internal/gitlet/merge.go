@@ -52,10 +52,10 @@ import (
 
 // # Base format
 //
-// The op, its payload and every field are in the base format ([RecordVersion]),
-// as are `merged_via direct` and `via merge` in their closed sets: the domain
-// landed with them. Only [Merge.WorkingFor] and [ChangeRouting.WorkingFor] came
-// with version 2. It is no gate.
+// The op, its payload and every field are in the base format, as are
+// `merged_via direct` and `via merge` in their closed sets, but
+// [Merge.WorkingFor] and [ChangeRouting.WorkingFor] ([versionedFields]). It is
+// no gate.
 
 // Merge moves a change's target onto the commit its merge built: the record of
 // op merge on the repository's subject, in the base format but for
@@ -102,8 +102,6 @@ type Merge struct {
 	// THE COMMITTER from [MergeProposal.WrittenFor]; nil for a person's merge
 	// or one made for nobody. The apply keeps it on the push row
 	// (code_pushes.working_for), where [landingPusher] reads it back.
-	//
-	// VERSION 2, as every payload's working_for is ([versionedFields]).
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 	// Protected and Green are what the decide's snapshot held of the target,
 	// STAMPED BY THE DECIDE so the apply matches no pattern: Protected writes

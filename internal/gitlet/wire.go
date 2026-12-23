@@ -734,8 +734,7 @@ type ResolvedRef struct {
 	// with OID: what a turn's hold on a seat's branch decides from whether to
 	// record itself ([RefHoldRecordAfter]).
 	//
-	// Estate answer's fields, not a record's: no versionedFields row
-	// ([RecordVersion]).
+	// Estate answer's fields, not a record's: no versionedFields row.
 	At   time.Time `json:"at,omitzero"`
 	Seat string    `json:"seat,omitempty"`
 	// Missing is, for a name no live ref holds, the sentence naming every ref
@@ -973,7 +972,7 @@ func (k ReadKind) Valid() bool { return slices.Contains(ReadKinds(), k) }
 // ReadQuery is a person's, a seat's or a surface's read of Gitlet. Every
 // field is a request field: an older build refuses a key it does not know
 // unread (ErrUnknownKeys) and the router asks the next node, so a newer field
-// takes no versionedFields row ([RecordVersion]).
+// takes no versionedFields row.
 type ReadQuery struct {
 	Kind ReadKind `json:"kind"`
 	// Asker is who reads, REQUIRED for every kind a principal reads
@@ -2390,7 +2389,7 @@ type RoutedRecord struct {
 	RecordID   string            `json:"record_id"`
 	Position   statelog.Position `json:"position"`
 	At         time.Time         `json:"at"`
-	Excerpt    string            `json:"excerpt,omitempty"`
+	Excerpt    string            `json:"excerpt,omitempty" untrusted:"fence"`
 	Recipients []RoutedRecipient `json:"recipients"`
 }
 
@@ -2762,7 +2761,7 @@ const (
 // GitReadKinds is the closed set.
 //
 // A KIND IS A REQUEST'S, NEVER A RECORD'S: no code log record names one, so a
-// new kind moves no RecordVersion and takes no versionedFields row.
+// new kind takes no versionedFields row.
 func GitReadKinds() []GitReadKind {
 	return []GitReadKind{GitTree, GitBlob, GitDiff, GitCompare, GitTips, GitTags, GitLandedIn,
 		GitRevisionFacts, GitReanchor, GitInterdiff, GitLog, GitBlame, GitTreeCommits, GitChecksFile, GitCodeFiles,

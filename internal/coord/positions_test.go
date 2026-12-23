@@ -27,10 +27,11 @@ func TestAPositionsRowAndAFloorAreThePinnedBytes(t *testing.T) {
 			"tracker": {
 				Seq: 7, Generation: 1, AppliedThrough: 6,
 				StreamCreatedAt: created, CheckpointStoredAt: stored,
+				OpenerSeq: 8, OpenerStoredAt: at,
 				SnapshotSeq: 5, SnapshotGeneration: 1, SnapshotAt: snapped,
-				Deferred: 1, RecordVersion: 13, LogDiverged: true,
+				Deferred: 1, LogDiverged: true,
 			},
-			"pages": {Seq: 3, Generation: 1, AppliedThrough: 3, RecordVersion: 2},
+			"pages": {Seq: 3, Generation: 1, AppliedThrough: 3},
 		},
 		SnapshotBytes: 4096, SnapshotSkip: "lagging",
 	}
@@ -51,12 +52,13 @@ func TestAPositionsRowAndAFloorAreThePinnedBytes(t *testing.T) {
 	}{
 		"a positions row": {row, `{"node_id":"node-a","at":"2026-09-28T12:00:00Z",` +
 			`"engine_version":"v0.0.0-test","domains":{` +
-			`"pages":{"seq":3,"generation":1,"applied_through":3,"record_version":2},` +
+			`"pages":{"seq":3,"generation":1,"applied_through":3},` +
 			`"tracker":{"seq":7,"generation":1,"applied_through":6,` +
 			`"stream_created_at":"2026-09-01T08:00:00Z",` +
 			`"checkpoint_stored_at":"2026-09-28T11:59:00Z",` +
+			`"opener_seq":8,"opener_stored_at":"2026-09-28T12:00:00Z",` +
 			`"snapshot_seq":5,"snapshot_generation":1,"snapshot_at":"2026-09-28T03:00:00Z",` +
-			`"deferred":1,"record_version":13,"log_diverged":true}},` +
+			`"deferred":1,"log_diverged":true}},` +
 			`"snapshot_bytes":4096,"snapshot_skip":"lagging"}`},
 		"a row with nothing but positions": {coord.NodePositions{NodeID: "node-b", At: at,
 			Domains: map[string]coord.DomainPosition{"tracker": {Seq: 1, Generation: 1, AppliedThrough: 1}}},

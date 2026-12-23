@@ -78,10 +78,11 @@ func TestTheDashboardPolicyLetsTheManifestFormReachACodeHost(t *testing.T) {
 		"base-uri":        "'none'",
 		"frame-ancestors": "'none'",
 		"form-action":     "'self' https:",
-		// TRUSTED TYPES, enforced with no policy: the dashboard reaches no
-		// markup or script sink (dashboard/src/app/trustedTypes.test.ts).
+		// TRUSTED TYPES, enforced with the one policy its service worker's
+		// address needs: the dashboard reaches no other markup or script sink
+		// (dashboard/src/app/trustedTypes.test.ts).
 		"require-trusted-types-for": "'script'",
-		"trusted-types":             "'none'",
+		"trusted-types":             "crewlet-worker",
 	} {
 		if got := directives[name]; got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)

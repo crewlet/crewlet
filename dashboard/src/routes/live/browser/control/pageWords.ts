@@ -184,6 +184,8 @@ export const REFUSED_WORDS: Record<Refusal, string> = {
   boot_changed: RESTARTED_WORDS,
   not_held:
     "The agent's box did not have your control when that reached it, so it was not done. Try again in a moment.",
+  no_answer:
+    "The page, or a part of it from another site, did not answer, so that was not sent. Click into a field and try again, or reload the page.",
   page_unresponsive:
     "The page did not finish that in time, and may still be working on it. Look at the picture before you go on.",
   undeclared:

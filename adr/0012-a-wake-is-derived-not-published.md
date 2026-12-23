@@ -88,7 +88,7 @@ republish; the decision above holds through it unchanged.
 
 The durable consumer is ONE GROUP for the fleet, so an acknowledgement is the
 fleet's: a record one node acknowledges is a record no node sees again. The
-feed acknowledged every record it could not read — a version or an envelope a
+feed acknowledged every record it could not read — a field or an envelope a
 newer build writes, a frame sealed under a key the node did not hold — as
 though not reading it were a decision, and so lost the wake a node on the newer
 build, or one holding the key, would have derived (#838). `ActorApps` records
@@ -96,9 +96,10 @@ lost their wakes that way on every older node of a roll.
 
 Such a record is now DEFERRED: handed back for redelivery, never acknowledged
 bare, whether the opener met it (an unknown key, a newer envelope) or the
-translator did (its future-version arm answers `changefeed.Defer`, never "no
-wake"). It is handed back with a BACKOFF — two seconds, doubling with every
-delivery, to the domain consumer's thirty-second ack window — so a moment with
+translator did (a record needing a field it does not read answers
+`changefeed.Defer`, never "no wake"). It is handed back with a BACKOFF — two
+seconds, doubling with every delivery, to the domain consumer's thirty-second
+ack window — so a moment with
 only older nodes up does not spin the consumer. A record no build on the node
 can translate is handed back the same way, still counted as `feed_unreadable`.
 

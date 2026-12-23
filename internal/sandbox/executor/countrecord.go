@@ -77,6 +77,7 @@ func (*maxCount) Sources() (streamed, boxed bool) { return true, true }
 // count, and a part that failed fails the read, the others' count still
 // standing.
 func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	counts := make([]sandbox.RequestCount, 0, 1+len(m.parts))
 	counts = append(counts, stream)
 	var errs []error
@@ -158,8 +159,9 @@ type recordPlace struct {
 // named reads the run's pointer ([Paths.CountRecord]) and holds it to the
 // place: under the root at the depth, its parts clean, its name matching.
 // ok is false for no pointer yet, and for one the place refuses: such a run is
-// counted at its collection alone. The box confines every read to its home, so
-// a link out of the home reads nothing either way.
+// counted at its collection alone. A link in its place is read where it leads,
+// as any home file is ([homeFiles]), which gives the run nothing: the record is
+// its own to rewrite in place.
 func (place recordPlace) named(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
 	raw, err := box.ReadFile(ctx, paths.CountRecord())
 	if err != nil {
@@ -249,6 +251,7 @@ type recordCount struct {
 
 // Read implements [boxCount].
 func (c *recordCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	return c.read(ctx, box, false)
 }
 

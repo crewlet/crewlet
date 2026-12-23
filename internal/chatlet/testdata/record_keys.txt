@@ -1,0 +1,177 @@
+chatlet.AuthorKind agent
+chatlet.AuthorKind human
+chatlet.AuthorKind operator
+chatlet.AuthorKind system
+chatlet.ChannelCreate.channel_id
+chatlet.ChannelCreate.chart_epoch
+chatlet.ChannelCreate.created_by
+chatlet.ChannelCreate.created_by_kind
+chatlet.ChannelCreate.kind
+chatlet.ChannelCreate.members
+chatlet.ChannelCreate.name
+chatlet.ChannelCreate.purpose
+chatlet.ChannelCreate.topic
+chatlet.ChannelCreate.unit
+chatlet.ChannelCreate.v
+chatlet.ChannelPatch.archived
+chatlet.ChannelPatch.auto_join
+chatlet.ChannelPatch.auto_join_seats
+chatlet.ChannelPatch.purpose
+chatlet.ChannelPatch.template
+chatlet.ChannelPatch.topic
+chatlet.ChannelPatch.v
+chatlet.Eviction.evicted_at
+chatlet.Eviction.evicted_by
+chatlet.Eviction.node_id
+chatlet.Eviction.readmitted
+chatlet.Generation.by
+chatlet.Generation.from
+chatlet.Generation.generation
+chatlet.Generation.given_up
+chatlet.Generation.prev_highest
+chatlet.Generation.stream_created_at
+chatlet.Kind dm
+chatlet.Kind group
+chatlet.Kind private
+chatlet.Kind public
+chatlet.Kind unit
+chatlet.Member.fa
+chatlet.Member.h
+chatlet.MemberSet.auto_joined
+chatlet.MemberSet.chart_epoch
+chatlet.MemberSet.members
+chatlet.MemberSet.unit
+chatlet.MemberSet.v
+chatlet.MessageDelete.deleted_by
+chatlet.MessageDelete.deleted_by_kind
+chatlet.MessageDelete.message_id
+chatlet.MessageDelete.v
+chatlet.MessageEdit.body
+chatlet.MessageEdit.edited_by
+chatlet.MessageEdit.edited_by_kind
+chatlet.MessageEdit.links
+chatlet.MessageEdit.mentions
+chatlet.MessageEdit.message_id
+chatlet.MessageEdit.v
+chatlet.MessageErase.by
+chatlet.MessageErase.by_kind
+chatlet.MessageErase.message_ids
+chatlet.MessageErase.reason
+chatlet.MessageErase.v
+chatlet.MessagePost.author
+chatlet.MessagePost.author_kind
+chatlet.MessagePost.body
+chatlet.MessagePost.collective
+chatlet.MessagePost.links
+chatlet.MessagePost.members_only
+chatlet.MessagePost.mentions
+chatlet.MessagePost.message_id
+chatlet.MessagePost.thread_root
+chatlet.MessagePost.v
+chatlet.MutationRecord.actor
+chatlet.MutationRecord.actor_kind
+chatlet.MutationRecord.chain
+chatlet.MutationRecord.expect
+chatlet.MutationRecord.mutation
+chatlet.MutationRecord.notify
+chatlet.MutationRecord.operator_id
+chatlet.MutationRecord.turn_id
+chatlet.Notify.answerer
+chatlet.Notify.author
+chatlet.Notify.author_kind
+chatlet.Notify.channel_id
+chatlet.Notify.channel_kind
+chatlet.Notify.channel_name
+chatlet.Notify.excerpt
+chatlet.Notify.mentions
+chatlet.Notify.message_id
+chatlet.Notify.recipients
+chatlet.Notify.thread_root
+chatlet.Notify.wakes_truncated
+chatlet.Prune.cutoff
+chatlet.Prune.v
+chatlet.Reaction.by
+chatlet.Reaction.cap
+chatlet.Reaction.emoji
+chatlet.Reaction.message_id
+chatlet.Reaction.removed
+chatlet.Reaction.v
+chatlet.Reason answer
+chatlet.Reason answerer
+chatlet.Reason awaiting
+chatlet.Reason collective
+chatlet.Reason collective_request
+chatlet.Reason dm
+chatlet.Reason follow
+chatlet.Reason follow_all
+chatlet.Reason mention
+chatlet.Reason named
+chatlet.Reason owing
+chatlet.Reason reply
+chatlet.Reason reply_to_own_root
+chatlet.ReceiptTake.as
+chatlet.ReceiptTake.handle
+chatlet.ReceiptTake.message_id
+chatlet.ReceiptTake.v
+chatlet.Recipient.h
+chatlet.Recipient.r
+chatlet.RecordEnvelope.created_at
+chatlet.RecordEnvelope.gen
+chatlet.RecordEnvelope.needs
+chatlet.RecordEnvelope.op
+chatlet.RecordEnvelope.op_id
+chatlet.RecordEnvelope.scope
+chatlet.RecordEnvelope.subject
+chatlet.RecordEnvelope.writer
+chatlet.RetentionSet.retention_days
+chatlet.RetentionSet.v
+chatlet.ScopeSet.Subject
+chatlet.ScopeSet.Terms
+chatlet.ScopeTerm.i
+chatlet.ScopeTerm.k
+chatlet.Subject.i
+chatlet.Subject.k
+chatlet.Taken joined
+chatlet.TermKind channel
+chatlet.TermKind domain
+chatlet.TermKind name
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
+kind barrier
+kind channel
+kind channelname
+kind eviction
+kind generation
+kind message
+kind trimmed
+op barrier
+op create
+op delete
+op edit
+op erase
+op eviction
+op generation
+op members
+op patch
+op post
+op prune
+op react
+op retention
+op trimmed
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
+types.WorkingFor.apps
+types.WorkingFor.kind
+types.WorkingFor.login
+types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

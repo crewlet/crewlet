@@ -80,8 +80,9 @@ func (s *Store) Put(ctx context.Context, r io.Reader, limit int64, m PutMeta) (O
 // knows every object it may answer for. Minted on this store's clock, never
 // by a client. A NAME IS PUT ONCE: the caller holds a claim that no other put
 // of k runs or has run to its end ([Backend]'s rule); a failed put leaves
-// nothing, so another may follow. A key too old to be named is refused before
-// a byte is read: bytes under it could never be recorded.
+// nothing another does not replace, so another may follow. A key too old to be
+// named is refused before a byte is read: bytes under it could never be
+// recorded.
 func (s *Store) PutMinted(ctx context.Context, k Key, r io.Reader, limit int64, m PutMeta) (Object, error) {
 	if k.IsZero() {
 		return Object{}, errors.New("objstore: a put under a minted key names no key")

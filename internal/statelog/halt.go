@@ -12,7 +12,7 @@ import (
 type StopCause string
 
 const (
-	// StopNewerBuild is a gate a newer build wrote, at a record version this
+	// StopNewerBuild is a gate a newer build wrote, needing a field this
 	// build does not read.
 	StopNewerBuild StopCause = "newer_build"
 
@@ -113,17 +113,25 @@ const reanchorOnOne = "Start every data node first, since what only a stopped on
 // ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
 const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
 
-// rebuiltRemedy ends a log that was rebuilt under the rows AND re-anchored by a
-// peer, once no live node holds that peer's generation. It names no command: the
-// eviction and the reanchor that release any other such log are both refused here
-// ([Publisher.checkIdentity], [PermitReanchor]).
-const rebuiltRemedy = "bring back one that does, with its database: this node cannot evict it, since its rows " +
-	"are keyed to a stream that was deleted, and no command run here releases the log without it yet"
+// rebuiltRemedy is how this node's rows go on where a log was rebuilt under them AND
+// re-anchored by a peer. THE PEER'S EVICTION COMES FROM ELSEWHERE: rows keyed to a deleted
+// stream write none on the new one ([Publisher.checkIdentity]), and the reanchor waits for
+// it ([PermitReanchor]). The peer writes its own, or this node does over empty rows, whose
+// `-wal` goes before the old file comes back: that one may have none to replace it with.
+const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, evict " +
+	"every node that stands at the new generation, then re-anchor here every log this node refuses. This node " +
+	"can't evict one over these rows, which are keyed to a stream that was deleted. If a peer still runs, evict " +
+	"it there (`crewlet retention evict <peer> -confirm <peer> -force`) and stop it. If it's gone for good, " +
+	evictFromEmpty
+
+// evictFromEmpty is how a node whose rows are of a deleted stream evicts a peer that is gone.
+const evictFromEmpty = "stop this node, " + MoveAside + " and start it. Evict the peer from here and stop this " +
+	"node. Remove the new database and its `-wal`, put back what was moved aside, and start it"
 
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
-	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up"
+	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up{besides}"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
 	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then evict it, start " +
 	"it, wait until it has taken the snapshot, and readmit it; or " + MoveAside + " and start it. "
@@ -169,8 +177,7 @@ var stopWords = map[StopCause][2]string{
 		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
 		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
 		"not use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet " +
-		"retention status` on the peer why that takes none. If " +
-		"no live node holds the generation that peer opened, " + rebuiltRemedy},
+		"retention status` on the peer why that takes none. " + rebuiltRemedy},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
 		"`statelog_adoption_refused` or `statelog_estate_lost`, or on `statelog_rejoin_deferred` if a " +
@@ -183,9 +190,7 @@ var stopWords = map[StopCause][2]string{
 	StopUndecided: {undecidedWhat, keepPeers + "To keep this node's, stop the peer, evict it here " +
 		"(`crewlet retention evict <node> -confirm <node>`) and re-anchor here this log and every other one " +
 		"this node names: `crewlet retention reanchor -stream %s`"},
-	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers +
-		"This node's can't go on while a node holds the generation the peer opened. If no live node does, " +
-		rebuiltRemedy},
+	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers + rebuiltRemedy},
 }
 
 // overRebuilt is the cause a passed log's becomes where the log was rebuilt too.
@@ -225,8 +230,9 @@ type Halt struct {
 	Cause StopCause
 	At    Position
 
-	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over.
-	Kept string
+	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over, and Besides
+	// what is said of the logs that could not be asked ([UnreadSaid]).
+	Kept, Besides string
 
 	// EachOwn is a log every data node keeps its own copy of, so each
 	// re-anchors it ([Domain.ClaimsIdentity] false).
@@ -245,7 +251,7 @@ func (h Halt) said() string {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
 	}
 	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At,
-		strings.ReplaceAll(words[0], "{kept}", h.Kept),
+		strings.NewReplacer("{kept}", h.Kept, "{besides}", h.Besides).Replace(words[0]),
 		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
 
@@ -278,7 +284,7 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 			cause = rebuilt
 		}
 		waiting := halt(cause)
-		waiting.Kept = r.passed.kept
+		waiting.Kept, waiting.Besides = r.passed.kept, r.passed.besides
 		return waiting, cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true

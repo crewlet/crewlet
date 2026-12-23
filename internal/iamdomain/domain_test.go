@@ -240,7 +240,7 @@ func TestATrimmedRecordIntersectsNothing(t *testing.T) {
 }
 
 // TestTheTrimmedRecordIsItsLiteral: through the encoder the trim calls, so what
-// is pinned is what is appended — the base version whatever this build reads,
+// is pinned is what is appended — no versioned field whatever this build reads,
 // the writer the eviction gate reads, the floor in the subject, no operation
 // and no person — and the framework's own check of it passes.
 func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
@@ -254,7 +254,7 @@ func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if rec.V != iamdomain.BaseRecordVersion || rec.OpID != "" || rec.Writer != "node-a" ||
+	if len(rec.Needs) != 0 || rec.OpID != "" || rec.Writer != "node-a" ||
 		rec.Gen != 3 || rec.Op != iamdomain.OpTrimmed || rec.Person != "" ||
 		rec.Subject != (iamdomain.Subject{Kind: iamdomain.KindTrimmed, ID: "3.42"}) {
 		t.Fatalf("the trimmed record decodes as %+v", rec)

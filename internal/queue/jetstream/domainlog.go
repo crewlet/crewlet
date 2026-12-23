@@ -266,14 +266,13 @@ func appendMsg(subject, msgID string, expect *uint64, body []byte) *nats.Msg {
 // error when the subject holds no message.
 //
 // "No message here" is a FACT, not a failure: it tells a trimmed anchor from a
-// lost race, and as an error a caller that forgot to check would take the
-// trimmed-anchor branch on a broker merely unreachable. Asked as a read, for
-// [DomainLog.stateInfo]'s reasons, and at the read term even where its reply
-// (the subject's newest record) crosses a slow link, unlike [DomainLog.At]:
-// every create and every rejected append waits on it, and a request dropped
-// across an election must be re-asked in seconds, a second reply on a slow
-// link the price. Across a leaf's link (package doc, "A message too large for
-// a leader's reply is read raw") it reads the newest's headers ([copyRead.last]).
+// lost race. So the leader's index must agree ([jsapi.Leader.Confirm]): a record
+// the server could not read is an error, or a write would go at zero over it.
+// Asked as a read, for [DomainLog.stateInfo]'s reasons, and at the read term even
+// where its reply crosses a slow link, unlike [DomainLog.At]: every create and
+// every rejected append waits on it, and a request dropped across an election must
+// be re-asked in seconds. Across a leaf's link (package doc, "A message too large
+// for a leader's reply is read raw") it reads headers ([copyRead.last]).
 func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
 	if l.copies != nil {
 		seq, found, err := l.copies.last(ctx, subject)
@@ -282,15 +281,33 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 		}
 		return seq, found, nil
 	}
+	// ONE READ'S CEILING for both questions, as for [DomainLog.At]'s.
+	timing := l.q.provisioning()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
+	var seq uint64
+	found, err := l.leader.Confirm(func() (found bool, err error) {
+		seq, found, err = l.newest(ctx, subject)
+		return found, err
+	}, func() (bool, error) { return l.leader.Names(ctx, subject) })
+	if err != nil {
+		return 0, false, fmt.Errorf("jetstream: last message on %q: %w", subject, err)
+	}
+	return seq, found, nil
+}
+
+// newest is [DomainLog.LastSeq] on the word of one read, which finds nothing where
+// the server could not read the message too.
+func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
 	msg, err := jsprovision.ReadWith(ctx, l.q.provisioning(),
 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
 			return l.stream.GetLastMsgForSubject(ctx, subject)
 		}, nil)
-	if err != nil {
-		if errors.Is(err, jetstream.ErrMsgNotFound) {
-			return 0, false, nil
-		}
-		return 0, false, fmt.Errorf("jetstream: last message on %q: %w", subject, err)
+	switch {
+	case errors.Is(err, jetstream.ErrMsgNotFound):
+		return 0, false, nil
+	case err != nil:
+		return 0, false, err
 	}
 	return msg.Sequence, true, nil
 }
@@ -320,22 +337,23 @@ func (l *DomainLog) Bounds(ctx context.Context) (first, last uint64, err error) 
 	return stats.FirstSeq, stats.LastSeq, nil
 }
 
-// At reads one record back by sequence, reporting (false, nil) for one the
-// stream no longer holds: a trim is the retention gate's ordinary work, and
-// "gone" must not read as "the broker is unreachable".
+// At reads one record back by sequence, reporting (false, nil) for one the stream no
+// longer holds, as after a trim, and only where what follows it says so too
+// ([jsapi.Leader.At]): one in a file the server could not open or read is an error. One
+// damaged in a file that reads, or whose file the server lost, answers false too, so a
+// caller that knows the log holds seq takes false for an error ([statelog.UnheldTail]).
 //
 // The leader's read is given its reply's ARRIVAL beyond the read term and the
 // lookup ceiling (jsprovision.Timing.Arriving): the record's own where
-// [copyRead.at] sized it, else [DomainLog.arrival], whose handling
-// BenchmarkADomainLogReadOfItsLargestRecord measured. So a reply still being
-// built or crossing is never re-asked into a second one queued ahead of the
-// node's lease renewals; its callers can afford a slower re-ask after an
-// election, where [DomainLog.LastSeq] cannot. Across a leaf's link: package
-// doc, "A message too large for a leader's reply is read raw".
+// [copyRead.at] sized it, else [DomainLog.arrival]. So a reply still being built or
+// crossing is never re-asked into a second one queued ahead of the node's lease
+// renewals; its callers can afford a slower re-ask after an election. Across a
+// leaf's link: package doc, "A message too large for a leader's reply is read raw".
 func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	payload []byte, storedAt time.Time, ok bool, err error) {
 
 	arrival := l.arrival
+	unfound := func(ctx context.Context) (jsapi.Message, error) { return l.leader.At(ctx, ">", seq) }
 	if l.copies != nil {
 		at, atErr := l.copies.at(ctx, seq)
 		switch {
@@ -351,16 +369,23 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 			return msg.subject, msg.data, msg.time, held, nil
 		}
 		arrival = l.replyArrival(at.bytes)
+		unfound = func(ctx context.Context) (jsapi.Message, error) { return l.copies.byReply(ctx, seq, at) }
 	}
 	timing := l.q.provisioning().Arriving(arrival)
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
 	msg, err := jsprovision.ReadWith(ctx, timing,
 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
 			return l.stream.GetMsg(ctx, seq)
 		}, nil)
-	switch {
-	case errors.Is(err, jetstream.ErrMsgNotFound):
-		return "", nil, time.Time{}, false, nil
-	case err != nil:
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		held, heldErr := unfound(ctx)
+		if errors.Is(heldErr, jsapi.ErrNoMessage) {
+			return "", nil, time.Time{}, false, nil
+		}
+		msg, err = &jetstream.RawStreamMsg{Subject: held.Subject, Data: held.Data, Time: held.Time}, heldErr
+	}
+	if err != nil {
 		return "", nil, time.Time{}, false,
 			fmt.Errorf("jetstream: read %q at %d: %w", l.name, seq, err)
 	}
@@ -372,24 +397,43 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 //
 // "NONE" IS ONE LEADER'S ANSWER, and a leader the cluster has just replaced answers
 // from its own copy until it steps down, so a caller pairing it with an end it read
-// elsewhere checks the record at that end ([statelog.StartAfter]). Across a leaf's
-// link it reads headers alone.
+// elsewhere checks the record at that end ([statelog.StartAfter]). An answer is held
+// against the record before it, by sequence ([jsapi.Leader.ConfirmSince]). Across a
+// leaf's link it reads headers alone.
 func (l *DomainLog) Since(ctx context.Context, at time.Time) (seq uint64, storedAt time.Time, ok bool, err error) {
+	var oldest jsapi.Place
 	if l.copies != nil {
-		seq, storedAt, err = l.copies.since(ctx, at)
+		oldest, err = l.copies.since(ctx, at)
 	} else {
 		var msg jsapi.Message
 		msg, err = l.leader.Since(ctx, at)
 		if errors.Is(err, jsapi.ErrNoMessage) {
 			return 0, time.Time{}, false, nil
 		}
-		seq, storedAt = msg.Sequence, msg.Time
+		oldest = jsapi.Place{Seq: msg.Sequence, At: msg.Time}
 	}
 	if err != nil {
 		return 0, time.Time{}, false, fmt.Errorf("jetstream: read %q since %s: %w", l.name,
 			at.UTC().Format(time.RFC3339Nano), err)
 	}
-	return seq, storedAt, seq > 0, nil
+	return oldest.Seq, oldest.At, oldest.Seq > 0, nil
+}
+
+// Before is when the newest record the log holds below seq was stored; false with a nil
+// error where it holds none there. FOUND BY SEQUENCE ([jsapi.Leader.NewestBefore]), so a
+// record the server cannot read is an error, never passed over. Across a leaf's link it
+// reads headers alone.
+func (l *DomainLog) Before(ctx context.Context, seq uint64) (storedAt time.Time, ok bool, err error) {
+	var newest jsapi.Place
+	if l.copies != nil {
+		newest, err = l.copies.before(ctx, seq)
+	} else {
+		newest, err = l.leader.Before(ctx, seq)
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("jetstream: read %q below %d: %w", l.name, seq, err)
+	}
+	return newest.At, newest.Seq > 0, nil
 }
 
 // LogStats is everything the retention gate reads about a log, in ONE answer,

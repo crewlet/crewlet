@@ -14,14 +14,14 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// THE ENVELOPE DECODES AT A VERSION THIS BUILD HAS NEVER HEARD OF, the property
-// the two-pass decode exists for (package doc, "Why the record decodes in two
-// passes"): without its envelope a newer peer's record could not be retained,
-// and dropping it is data loss.
-func TestAnUnknownVersionStillYieldsAnEnvelope(t *testing.T) {
+// THE ENVELOPE DECODES WHATEVER THE RECORD NEEDS, the property the two-pass
+// decode exists for (package doc, "Why the record decodes in two passes"):
+// without its envelope a newer peer's record could not be retained, and dropping
+// it is data loss.
+func TestARecordNeedingAnUnreadFieldStillYieldsItsEnvelope(t *testing.T) {
 	t.Parallel()
 	payload := []byte(`{
-		"v": 99,
+		"needs": ["MutationRecord.WorkingFor", "suite.Unread"],
 		"op_id": "0193f0a0-0000-7000-8000-000000000001",
 		"subject": {"kind": "task", "id": "b1b2b3b4-0000-4000-8000-000000000001"},
 		"op": "patch",
@@ -33,9 +33,9 @@ func TestAnUnknownVersionStillYieldsAnEnvelope(t *testing.T) {
 
 	env, err := worklet.DecodeEnvelope(payload)
 	if err != nil {
-		t.Fatalf("the envelope of a V99 record did not decode: %v", err)
+		t.Fatalf("the envelope of a record needing an unread field did not decode: %v", err)
 	}
-	if env.V != 99 || env.Subject.Kind != worklet.KindTask || env.Gen != 3 ||
+	if !slices.Contains(env.Needs, unreadField) || env.Subject.Kind != worklet.KindTask || env.Gen != 3 ||
 		env.Writer != "node-2" {
 		t.Fatalf("the envelope decoded as %+v", env)
 	}
@@ -44,34 +44,17 @@ func TestAnUnknownVersionStillYieldsAnEnvelope(t *testing.T) {
 	}
 
 	rec, err := worklet.Decode(payload)
-	var future *worklet.ErrFutureVersion
+	var unread *statelog.UnreadError
 	if err == nil {
-		t.Fatal("a V99 record decoded as one this build can apply")
+		t.Fatal("a record needing a field this build does not read decoded as one it can apply")
 	}
-	if !asFuture(err, &future) {
-		t.Fatalf("a V99 record failed with %v rather than a version refusal", err)
+	// NAMING ONLY WHAT IT DOES NOT READ, which picks the build that does.
+	if !errors.As(err, &unread) || !slices.Equal(unread.Fields, []string{unreadField}) {
+		t.Fatalf("the record failed with %v, want a refusal naming %s alone", err, unreadField)
 	}
 	// AND THE ENVELOPE COMES BACK WITH THE ERROR: the caller retains it.
 	if rec.Subject.Kind != worklet.KindTask {
 		t.Fatalf("the refusal carried no subject to file the record under: %+v", rec)
-	}
-}
-
-func asFuture(err error, target **worklet.ErrFutureVersion) bool {
-	return errors.As(err, target)
-}
-
-// A RECORD WITHOUT A VERSION IS REFUSED, not treated as a newer peer's, which
-// would retain a malformed record at its position for ever.
-func TestARecordWithNoVersionIsRefused(t *testing.T) {
-	t.Parallel()
-	_, err := worklet.DecodeEnvelope([]byte(
-		`{"subject":{"kind":"task","id":"x"},"op":"patch","scope":"s"}`))
-	if err == nil {
-		t.Fatal("a record carrying no version decoded")
-	}
-	if !strings.Contains(err.Error(), "version") {
-		t.Fatalf("the refusal is %q and does not name the version", err)
 	}
 }
 
@@ -223,9 +206,9 @@ func TestATrimmedRecordIntersectsNothing(t *testing.T) {
 	}
 }
 
-// THE TRIMMED RECORD IS ITS LITERAL, through the encoder the trim calls: the
-// base version whatever this build reads, the writer the eviction gate reads,
-// the floor in the subject, and no operation id.
+// THE TRIMMED RECORD IS ITS LITERAL, through the encoder the trim calls: no field
+// named whatever this build reads, the writer the eviction gate reads, the floor
+// in the subject, and no operation id.
 func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	t.Parallel()
 	body, err := worklet.EncodeTrimmed(statelog.TrimmedEnvelope(statelog.Position{
@@ -233,7 +216,7 @@ func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	const want = `{"v":1,"subject":{"kind":"trimmed","id":"3.42"},"op":"trimmed",` +
+	const want = `{"subject":{"kind":"trimmed","id":"3.42"},"op":"trimmed",` +
 		`"gen":3,"writer":"node-a","scope":"s"}`
 	if string(body) != want {
 		t.Fatalf("the trimmed record encodes as\n  %s\nwant\n  %s", body, want)
@@ -318,7 +301,7 @@ func TestAScopeCannotBeBothTheSubjectAndAList(t *testing.T) {
 func TestUnknownTopLevelFieldsRoundTrip(t *testing.T) {
 	t.Parallel()
 	payload := []byte(`{
-		"v": 1,
+		"needs": ["MutationRecord.WorkingFor"],
 		"op_id": "op-1",
 		"subject": {"kind": "task", "id": "t-1"},
 		"op": "patch",
@@ -332,7 +315,7 @@ func TestUnknownTopLevelFieldsRoundTrip(t *testing.T) {
 	if _, held := rec.Extra["lane"]; !held {
 		t.Fatalf("a field this build does not know was dropped: %+v", rec.Extra)
 	}
-	for _, known := range []string{"v", "op_id", "subject", "op", "scope"} {
+	for _, known := range []string{"needs", "op_id", "subject", "op", "scope"} {
 		if _, wrong := rec.Extra[known]; wrong {
 			t.Errorf("%q is carried in Extra as well as in its own field, so it "+
 				"would be encoded twice", known)
@@ -382,16 +365,16 @@ func TestEncodeRefusesARecordThatCannotBeApplied(t *testing.T) {
 // day costs the log, measured").
 func TestTheBarrierRecordIsItsMeasuredLiteral(t *testing.T) {
 	t.Parallel()
-	// THROUGH THE ENCODER THE READ INDEX CALLS, version stamp included: a
-	// barrier is pinned at the base version so every build applies it; at
-	// the newest, an older node retains one per read through an upgrade.
+	// THROUGH THE ENCODER THE READ INDEX CALLS: a barrier names no field, so
+	// every build applies it; naming one, an older node would retain one per
+	// read through an upgrade.
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
 		Kind: statelog.BarrierKind, Gen: 3,
 	})
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	const want = `{"v":1,"subject":{"kind":"barrier","id":""},"op":"barrier","gen":3,"scope":"s"}`
+	const want = `{"subject":{"kind":"barrier","id":""},"op":"barrier","gen":3,"scope":"s"}`
 	if string(body) != want {
 		t.Fatalf("the barrier record encodes as\n  %s\nand the measured literal is\n  %s",
 			body, want)
@@ -411,7 +394,7 @@ func TestARecordFromANewerBuildReEncodesWithItsUnknownFields(t *testing.T) {
 	t.Parallel()
 	original := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "op-1",
+			OpID:    "op-1",
 			Subject: worklet.TaskSubject("t-1"), Op: worklet.OpPatch,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Writer: "node-a",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},

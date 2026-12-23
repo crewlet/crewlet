@@ -122,6 +122,7 @@ func takeSessionSlot(ctx context.Context) (func(), error) {
 // save named by a path that is no save's.
 func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	take sandbox.SessionTake) (sandbox.TakenSession, error) {
+	box = homeFiles(box)
 
 	carries, ok := r.harness.(carrier)
 	if !ok {
@@ -208,7 +209,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// AND THE PLAN FILES IT SHED to fit (planshed.go), which a whole archive
 	// read in its place holds and so sheds none. The capture names them only
 	// once every node applying the log reads it; until then it is kept naming
-	// none, as record version 17, and this node's log alone says them.
+	// none, and this node's log alone says them.
 	shed := r.shedOf(ctx, box, archive)
 	logShed(ctx, r.harness.Name(), archive, shed, take.ShedRead)
 	if take.ShedRead {
@@ -696,6 +697,7 @@ func (t *takenBody) Close() error {
 // (carry.go).
 func (r *Runner) PackCapture(ctx context.Context, box sandbox.Sandbox,
 	working bool) (sandbox.SessionArchive, io.ReadCloser, func(context.Context), error) {
+	box = homeFiles(box)
 	return r.packCapture(ctx, box, working, "")
 }
 
@@ -825,6 +827,7 @@ const packReleaseFloor = 5 * time.Second
 // is read once the session is packed.
 func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, session string) (sandbox.SessionArchive,
 	error) {
+	box = homeFiles(box)
 	saves, ok := r.harness.(saver)
 	if !ok {
 		return sandbox.SessionArchive{}, nil
@@ -883,6 +886,7 @@ func (r *Runner) Saves() bool {
 // work is a subagent's still reads as moved. Zero where the job has written
 // none, a missing file reading as empty.
 func (r *Runner) Streamed(ctx context.Context, box sandbox.Sandbox) (int64, error) {
+	box = homeFiles(box)
 	tail, err := box.ReadTail(ctx, r.harness.Output(PathsFor(box)).Stdout, 0)
 	if err != nil {
 		return 0, fmt.Errorf("executor: reading how far %s's event stream has run: %w", r.harness.Name(), err)
@@ -899,6 +903,7 @@ func (r *Runner) Streamed(ctx context.Context, box sandbox.Sandbox) (int64, erro
 // ([savePath]) is refused and nothing is removed: a release removes one save's
 // archive, never another file of the box.
 func (r *Runner) ReleaseSave(ctx context.Context, box sandbox.Sandbox, path string) error {
+	box = homeFiles(box)
 	if !savePath(PathsFor(box), path) {
 		return fmt.Errorf("executor: %q is no save a runner packed in the box, and a release removes a save "+
 			"and nothing else", path)

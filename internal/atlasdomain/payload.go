@@ -41,7 +41,7 @@ type Value struct {
 }
 
 // Source is who made a claim: a person by the name their record is kept under,
-// an integration's read from version 2, an agent by its seat's handle from 3.
+// an integration's read by its own, an agent by its seat's handle.
 type Source struct {
 	Kind atlas.SourceKind `json:"kind"`
 	Name string           `json:"name"`
@@ -52,8 +52,8 @@ type Source struct {
 	Turn     string         `json:"turn,omitempty"`
 	Evidence atlas.Evidence `json:"evidence,omitempty"`
 
-	// Tool is an agent's too, from version 5: the cited tool's name, absent
-	// where the name is not one a record keeps.
+	// Tool is an agent's too: the cited tool's name, absent where the name is
+	// not one a record keeps.
 	Tool string `json:"tool,omitempty"`
 }
 
@@ -69,8 +69,6 @@ func (s Source) vocabulary() atlas.Source {
 
 // Claim is one claim on one entry, [atlas.Claim] in the log's own stable shape.
 type Claim struct {
-	V int `json:"v"`
-
 	// ID is the claim's id, derived from its operation ([ClaimID]): its row's key.
 	ID string `json:"id"`
 
@@ -107,7 +105,7 @@ type Claim struct {
 // claimOf is the wire shape of a claim the writer judged.
 func claimOf(id string, c atlas.Claim) Claim {
 	out := Claim{
-		V: baseRecordVersion, ID: id, Entry: refOf(c.Subject), Slot: c.Slot(),
+		ID: id, Entry: refOf(c.Subject), Slot: c.Slot(),
 		Facet: c.Facet.Kind, Fact: c.Facet.Fact, Relation: c.Facet.Relation,
 		External: c.Facet.Target.External, Name: c.Facet.Target.Name,
 		Denied: c.Denied, Source: sourceOf(c.Source),
@@ -149,8 +147,6 @@ func (c Claim) vocabulary(observed time.Time, position uint64) atlas.Claim {
 // exists claim, every other slot withdrawn. A read holding exactly what the
 // log holds is never recorded.
 type Read struct {
-	V int `json:"v"`
-
 	// Source is the one voice of every claim and every withdrawal.
 	Source Source `json:"source"`
 
@@ -174,22 +170,18 @@ func ReadClaimID(opID, slot string) string {
 // Purge erases its subject everywhere: an entry with every claim on or naming
 // it, or a value with every claim carrying it and every entry it keys. It
 // carries nothing: a value is named by its digest, never written down.
-type Purge struct {
-	V int `json:"v"`
-}
+type Purge struct{}
 
 // Expire removes the history before Through: every claim its voice replaced,
 // and every entry a person retired with nothing recorded about it since.
 // Through is never later than the retention's cutoff.
 type Expire struct {
-	V       int       `json:"v"`
 	Through time.Time `json:"through"`
 }
 
-// Eviction is a node's eviction from this log, or its readmission: pinned at
-// [GateRecordVersion] for ever.
+// Eviction is a node's eviction from this log, or its readmission. Every
+// build must read it, so it carries no versioned field.
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -201,7 +193,6 @@ type Eviction struct {
 
 // Generation is a reanchor's record.
 type Generation struct {
-	V           int       `json:"v"`
 	Generation  uint32    `json:"generation"`
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
@@ -283,8 +274,7 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// Pinned at the base version for ever: every build must read it.
-			V: baseRecordVersion, Subject: TrimmedSubject(floor), Op: OpTrimmed,
+			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: ScopeSet{Subject: true}, Gen: env.Gen, Writer: env.Writer,
 		},
 	})

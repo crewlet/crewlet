@@ -1,0 +1,867 @@
+gitlet.Activated.config_epoch
+gitlet.ActorKind agent
+gitlet.ActorKind config
+gitlet.ActorKind operator
+gitlet.ActorKind system
+gitlet.Approvals none
+gitlet.Approvals one
+gitlet.AskSettle.change_id
+gitlet.AskSettle.repo_id
+gitlet.AskSettle.reviewers
+gitlet.AskSettle.state
+gitlet.Broken.checks
+gitlet.Broken.oid
+gitlet.Broken.ordinal
+gitlet.Broken.position
+gitlet.Broken.repo_id
+gitlet.Broken.routing
+gitlet.Broken.target_ref
+gitlet.Candidate.base_oid
+gitlet.Candidate.candidates
+gitlet.Candidate.pack
+gitlet.Candidate.repo_id
+gitlet.Candidate.target_ref
+gitlet.Candidate.train
+gitlet.CandidateEntry.commit
+gitlet.CandidateEntry.entry_id
+gitlet.Category correctness
+gitlet.Category design
+gitlet.Category docs
+gitlet.Category performance
+gitlet.Category security
+gitlet.Category style
+gitlet.Category tests
+gitlet.ChangeClass comment_only
+gitlet.ChangeClass no_code_change
+gitlet.ChangeClass whitespace_only
+gitlet.ChangeClose.by
+gitlet.ChangeClose.change_id
+gitlet.ChangeClose.reason
+gitlet.ChangeClose.repo_id
+gitlet.ChangeClose.routing
+gitlet.ChangeDraft.by
+gitlet.ChangeDraft.change_id
+gitlet.ChangeDraft.draft
+gitlet.ChangeDraft.repo_id
+gitlet.ChangeDraft.routing
+gitlet.ChangeEdit.body
+gitlet.ChangeEdit.by
+gitlet.ChangeEdit.change_id
+gitlet.ChangeEdit.clear_work_item
+gitlet.ChangeEdit.mentions
+gitlet.ChangeEdit.repo_id
+gitlet.ChangeEdit.routing
+gitlet.ChangeEdit.title
+gitlet.ChangeEdit.work_item
+gitlet.ChangeLanded.change_id
+gitlet.ChangeLanded.head_oid
+gitlet.ChangeLanded.node
+gitlet.ChangeLanded.push_id
+gitlet.ChangeLanded.push_position
+gitlet.ChangeLanded.repo_id
+gitlet.ChangeLanded.revision
+gitlet.ChangeLanded.routing
+gitlet.ChangeLanded.target_oid
+gitlet.ChangeLanded.target_ref
+gitlet.ChangeOpen.body
+gitlet.ChangeOpen.change_id
+gitlet.ChangeOpen.draft
+gitlet.ChangeOpen.head
+gitlet.ChangeOpen.mentions
+gitlet.ChangeOpen.owner
+gitlet.ChangeOpen.repo_id
+gitlet.ChangeOpen.routing
+gitlet.ChangeOpen.run_id
+gitlet.ChangeOpen.source_ref
+gitlet.ChangeOpen.target_ref
+gitlet.ChangeOpen.title
+gitlet.ChangeOpen.turn_id
+gitlet.ChangeOpen.work_item
+gitlet.ChangeOption.body
+gitlet.ChangeOption.draft
+gitlet.ChangeOption.target
+gitlet.ChangeOption.title
+gitlet.ChangeReopen.by
+gitlet.ChangeReopen.change_id
+gitlet.ChangeReopen.head
+gitlet.ChangeReopen.repo_id
+gitlet.ChangeReopen.routing
+gitlet.ChangeRetarget.by
+gitlet.ChangeRetarget.change_id
+gitlet.ChangeRetarget.repo_id
+gitlet.ChangeRetarget.routing
+gitlet.ChangeRetarget.target_ref
+gitlet.ChangeRouting.actor
+gitlet.ChangeRouting.authors
+gitlet.ChangeRouting.broken
+gitlet.ChangeRouting.change_id
+gitlet.ChangeRouting.change_ref
+gitlet.ChangeRouting.checks_failed
+gitlet.ChangeRouting.conflicted
+gitlet.ChangeRouting.dequeued
+gitlet.ChangeRouting.enqueuer
+gitlet.ChangeRouting.lead
+gitlet.ChangeRouting.lead_fallback
+gitlet.ChangeRouting.mentions
+gitlet.ChangeRouting.merged
+gitlet.ChangeRouting.not_closed
+gitlet.ChangeRouting.owner
+gitlet.ChangeRouting.owner_kind
+gitlet.ChangeRouting.path_owners
+gitlet.ChangeRouting.persons
+gitlet.ChangeRouting.raisers
+gitlet.ChangeRouting.re_review
+gitlet.ChangeRouting.ready_for
+gitlet.ChangeRouting.repo_name
+gitlet.ChangeRouting.requested
+gitlet.ChangeRouting.thread_participants
+gitlet.ChangeRouting.title
+gitlet.ChangeRouting.verdict
+gitlet.ChangeRouting.watchers
+gitlet.ChangeRouting.work_item
+gitlet.CheckCheckout.cone
+gitlet.CheckCheckout.none
+gitlet.CheckDef.checkout
+gitlet.CheckDef.env
+gitlet.CheckDef.name
+gitlet.CheckDef.paths
+gitlet.CheckDef.report
+gitlet.CheckDef.run
+gitlet.CheckDef.timeout_seconds
+gitlet.CheckDispatched.attempts
+gitlet.CheckDispatched.defs_oid
+gitlet.CheckDispatched.dispatched_at
+gitlet.CheckDispatched.heads
+gitlet.CheckDispatched.repo_id
+gitlet.CheckDispatched.target
+gitlet.CheckDispatched.tip
+gitlet.CheckDispatched.tip_position
+gitlet.CheckFailure.line
+gitlet.CheckFailure.message
+gitlet.CheckFailure.path
+gitlet.CheckFailure.test_id
+gitlet.CheckFinished.duration_ms
+gitlet.CheckFinished.exit_code
+gitlet.CheckFinished.failures
+gitlet.CheckFinished.failures_omitted
+gitlet.CheckFinished.finished_at
+gitlet.CheckFinished.log
+gitlet.CheckFinished.reason
+gitlet.CheckFinished.reporter
+gitlet.CheckFinished.routing
+gitlet.CheckFinished.state
+gitlet.CheckFinished.summary
+gitlet.CheckFinished.tail
+gitlet.CheckFinished.url
+gitlet.CheckKey.attempt
+gitlet.CheckKey.name
+gitlet.CheckKey.oid
+gitlet.CheckKey.repo_id
+gitlet.CheckKey.target
+gitlet.CheckLog.hash
+gitlet.CheckLog.object
+gitlet.CheckLog.size
+gitlet.CheckPlacement container
+gitlet.CheckPlacement external
+gitlet.CheckPurpose bisect
+gitlet.CheckPurpose candidate
+gitlet.CheckPurpose head
+gitlet.CheckPurpose tip
+gitlet.CheckQueued.base
+gitlet.CheckQueued.by
+gitlet.CheckQueued.candidate_id
+gitlet.CheckQueued.change_id
+gitlet.CheckQueued.def
+gitlet.CheckQueued.defs_oid
+gitlet.CheckQueued.entry_id
+gitlet.CheckQueued.invalid
+gitlet.CheckQueued.purpose
+gitlet.CheckQueued.queued_at
+gitlet.CheckQueued.reason
+gitlet.CheckQueued.required
+gitlet.CheckQueued.revision
+gitlet.CheckQueued.skipped
+gitlet.CheckReason abandoned
+gitlet.CheckReason box_failed
+gitlet.CheckReason by_person
+gitlet.CheckReason defs_invalid
+gitlet.CheckReason dequeued
+gitlet.CheckReason exit
+gitlet.CheckReason paths
+gitlet.CheckReason reported
+gitlet.CheckReason runner_lost
+gitlet.CheckReason setup_failed
+gitlet.CheckReason superseded
+gitlet.CheckReason timed_out
+gitlet.CheckReport.junit
+gitlet.CheckReport.sarif
+gitlet.CheckStarted.box
+gitlet.CheckStarted.placement
+gitlet.CheckStarted.runner
+gitlet.CheckStarted.started_at
+gitlet.CheckState cancelled
+gitlet.CheckState errored
+gitlet.CheckState failed
+gitlet.CheckState passed
+gitlet.CheckState queued
+gitlet.CheckState running
+gitlet.CheckState skipped
+gitlet.CheckTests.failed
+gitlet.CheckTests.skipped
+gitlet.CheckTests.total
+gitlet.ChecksSweep.repo_id
+gitlet.ChecksSweep.through
+gitlet.CloseOutcome closed
+gitlet.CloseOutcome not_closed
+gitlet.CloseSettled.repo_id
+gitlet.CloseSettled.routing
+gitlet.CloseSettled.settled
+gitlet.Command.detail
+gitlet.Command.forced
+gitlet.Command.new
+gitlet.Command.old
+gitlet.Command.reason
+gitlet.Command.ref
+gitlet.Command.result
+gitlet.CommandResult ng
+gitlet.CommandResult noop
+gitlet.CommandResult ok
+gitlet.Comment.anchor
+gitlet.Comment.body
+gitlet.Comment.by
+gitlet.Comment.change_id
+gitlet.Comment.comment_id
+gitlet.Comment.finding_id
+gitlet.Comment.mentions
+gitlet.Comment.parent_id
+gitlet.Comment.repo_id
+gitlet.Comment.routing
+gitlet.Comment.thread_id
+gitlet.Comment.turn_id
+gitlet.CommentAnchor.blob_oid
+gitlet.CommentAnchor.line
+gitlet.CommentAnchor.path
+gitlet.CommentAnchor.revision
+gitlet.CommentAnchor.side
+gitlet.CommentDelete.by
+gitlet.CommentDelete.change_id
+gitlet.CommentDelete.comment_id
+gitlet.CommentDelete.repo_id
+gitlet.CommentEdit.body
+gitlet.CommentEdit.by
+gitlet.CommentEdit.change_id
+gitlet.CommentEdit.comment_id
+gitlet.CommentEdit.repo_id
+gitlet.Compaction.add
+gitlet.Compaction.compaction_id
+gitlet.Compaction.layer
+gitlet.Compaction.node
+gitlet.Compaction.repo_id
+gitlet.Compaction.retire
+gitlet.Compaction.seen
+gitlet.CreateRepo.import
+gitlet.CreateRepo.name
+gitlet.CreateRepo.repo_id
+gitlet.CreateRepo.settings
+gitlet.DeleteSource none
+gitlet.DeleteSource seats
+gitlet.Dequeue.entry_id
+gitlet.Dequeue.principal
+gitlet.Dequeue.repo_id
+gitlet.Dequeue.routing
+gitlet.DirectPush none
+gitlet.DirectPush persons
+gitlet.DispatchedHead.change_id
+gitlet.DispatchedHead.oid
+gitlet.DispatchedHead.revision
+gitlet.Eject.entries
+gitlet.Eject.repo_id
+gitlet.Eject.routing
+gitlet.Ejection.checks
+gitlet.Ejection.entry_id
+gitlet.Ejection.paths
+gitlet.Ejection.reason
+gitlet.EjectionTrain.base_oid
+gitlet.EjectionTrain.candidate_id
+gitlet.EjectionTrain.commit_oid
+gitlet.Enqueue.change_id
+gitlet.Enqueue.close_task
+gitlet.Enqueue.delete_source
+gitlet.Enqueue.entry_id
+gitlet.Enqueue.head_oid
+gitlet.Enqueue.method
+gitlet.Enqueue.principal
+gitlet.Enqueue.repo_id
+gitlet.Enqueue.target_ref
+gitlet.Eviction.evicted_at
+gitlet.Eviction.evicted_by
+gitlet.Eviction.node_id
+gitlet.Eviction.readmitted
+gitlet.ExpungeBegin.add
+gitlet.ExpungeBegin.drop_epoch
+gitlet.ExpungeBegin.drop_layers
+gitlet.ExpungeBegin.dropping
+gitlet.ExpungeBegin.expunge_id
+gitlet.ExpungeBegin.grace
+gitlet.ExpungeBegin.node
+gitlet.ExpungeBegin.repo_id
+gitlet.ExpungeBegin.request_id
+gitlet.ExpungeBegin.retire
+gitlet.ExpungeBegin.seen
+gitlet.ExpungeCommit.add
+gitlet.ExpungeCommit.commit_id
+gitlet.ExpungeCommit.drop_epoch
+gitlet.ExpungeCommit.expunge_id
+gitlet.ExpungeCommit.node
+gitlet.ExpungeCommit.repo_id
+gitlet.ExpungeCommit.request_id
+gitlet.ExpungeCommit.retire
+gitlet.ExpungeCommit.seen
+gitlet.ExpungeRequest.by
+gitlet.ExpungeRequest.repo_id
+gitlet.ExpungeRequest.request_id
+gitlet.ExpungeScan.node
+gitlet.ExpungeScan.repo_id
+gitlet.ExpungeScan.scan_id
+gitlet.ExpungeScan.seen
+gitlet.Finding.blob_oid
+gitlet.Finding.body
+gitlet.Finding.category
+gitlet.Finding.commit_oid
+gitlet.Finding.id
+gitlet.Finding.line_end
+gitlet.Finding.line_start
+gitlet.Finding.path
+gitlet.Finding.severity
+gitlet.Finding.side
+gitlet.Finding.suggestion
+gitlet.Finding.title
+gitlet.FindingResolution.commit
+gitlet.FindingResolution.finding_id
+gitlet.FindingResolution.note
+gitlet.FindingResolution.resolution
+gitlet.FindingResolve.by
+gitlet.FindingResolve.change_id
+gitlet.FindingResolve.findings
+gitlet.FindingResolve.repo_id
+gitlet.FindingResolve.routing
+gitlet.FindingState dismissed
+gitlet.FindingState disputed
+gitlet.FindingState open
+gitlet.FindingState resolved
+gitlet.FindingState superseded
+gitlet.FindingState wont_fix
+gitlet.Generation.by
+gitlet.Generation.from
+gitlet.Generation.generation
+gitlet.Generation.given_up
+gitlet.Generation.prev_highest
+gitlet.Generation.stream_created_at
+gitlet.Green.oid
+gitlet.Green.repo_id
+gitlet.Green.target_ref
+gitlet.Green.through
+gitlet.Hold.ref
+gitlet.Hold.repo_id
+gitlet.Hold.turn_id
+gitlet.HumanPath.glob
+gitlet.HumanPath.unless
+gitlet.HumanPathMatch.held
+gitlet.HumanPathMatch.waived
+gitlet.ImportChunk.chunk_id
+gitlet.ImportChunk.commands
+gitlet.ImportChunk.node
+gitlet.ImportChunk.packs
+gitlet.ImportChunk.repo_id
+gitlet.ImportChunk.seq
+gitlet.ImportDone.default_branch
+gitlet.ImportDone.error
+gitlet.ImportDone.node
+gitlet.ImportDone.repo_id
+gitlet.ImportDone.seq
+gitlet.ImportSource.credential
+gitlet.ImportSource.url
+gitlet.Land.base_oid
+gitlet.Land.entries
+gitlet.Land.land_id
+gitlet.Land.node
+gitlet.Land.received_at
+gitlet.Land.repo_id
+gitlet.Land.routing
+gitlet.Land.target_ref
+gitlet.Land.tip_oid
+gitlet.Land.train
+gitlet.LandEntry.change_id
+gitlet.LandEntry.commit
+gitlet.LandEntry.delete_source
+gitlet.LandEntry.entry_id
+gitlet.Landing.batch
+gitlet.Landing.depth
+gitlet.LayerPart.hash
+gitlet.LayerPart.object
+gitlet.LayerPart.size
+gitlet.LayerRef.base_id
+gitlet.LayerRef.bitmap_bytes
+gitlet.LayerRef.commits
+gitlet.LayerRef.git
+gitlet.LayerRef.graph_bytes
+gitlet.LayerRef.graph_id
+gitlet.LayerRef.layer_id
+gitlet.LayerRef.midx_bytes
+gitlet.LayerRef.objects
+gitlet.LayerRef.packs
+gitlet.LayerRef.parts
+gitlet.LayerRef.replaces
+gitlet.LayerRef.took_ms
+gitlet.LifecycleRecord.config_epoch
+gitlet.LifecycleRecord.reason
+gitlet.LifecycleRecord.repo_id
+gitlet.LifecycleRecord.settings
+gitlet.ManagedBy config
+gitlet.ManagedBy tools
+gitlet.MarkGesture.primary_reasons
+gitlet.MarkGesture.read
+gitlet.MarkGesture.read_through
+gitlet.MarkGesture.snooze
+gitlet.MarkGesture.unread
+gitlet.MarkGesture.unsnooze
+gitlet.MarkSnooze.record_id
+gitlet.MarkSnooze.until
+gitlet.Merge.base_oid
+gitlet.Merge.change_id
+gitlet.Merge.commit_oid
+gitlet.Merge.delete_source
+gitlet.Merge.green
+gitlet.Merge.head_oid
+gitlet.Merge.merge_id
+gitlet.Merge.method
+gitlet.Merge.node
+gitlet.Merge.override
+gitlet.Merge.pack
+gitlet.Merge.principal
+gitlet.Merge.protected
+gitlet.Merge.received_at
+gitlet.Merge.repo_id
+gitlet.Merge.routing
+gitlet.Merge.source_ref
+gitlet.Merge.target_ref
+gitlet.MergeBy maintainers
+gitlet.MergeBy persons
+gitlet.MergeBy writers
+gitlet.MergeGate.agents_edit_checks
+gitlet.MergeGate.approvals
+gitlet.MergeGate.approvals_unless
+gitlet.MergeGate.checks
+gitlet.MergeGate.delete_source
+gitlet.MergeGate.human_paths
+gitlet.MergeGate.landing
+gitlet.MergeGate.merge_by
+gitlet.MergeGate.owners_approve
+gitlet.MergeMethod fast_forward
+gitlet.MergeMethod merge
+gitlet.MergeMethod squash
+gitlet.MergeState clean
+gitlet.MergeState conflict
+gitlet.MergeState unknown
+gitlet.Mergeability.change_id
+gitlet.Mergeability.change_version
+gitlet.Mergeability.chart_epoch
+gitlet.Mergeability.checks_position
+gitlet.Mergeability.conflicts
+gitlet.Mergeability.conflicts_omitted
+gitlet.Mergeability.head_oid
+gitlet.Mergeability.node
+gitlet.Mergeability.readiness_version
+gitlet.Mergeability.ready
+gitlet.Mergeability.refresh
+gitlet.Mergeability.repo_id
+gitlet.Mergeability.revision
+gitlet.Mergeability.routing
+gitlet.Mergeability.state
+gitlet.Mergeability.target_oid
+gitlet.Mergeability.target_position
+gitlet.Mergeability.target_ref
+gitlet.Mergeability.waits_person
+gitlet.MergeabilityKept.change_id
+gitlet.MergeabilityKept.change_version
+gitlet.MergeabilityKept.chart_epoch
+gitlet.MergeabilityKept.checks_position
+gitlet.MergeabilityKept.readiness_version
+gitlet.MergeabilityKept.repo_id
+gitlet.MergeabilityKept.revision
+gitlet.MergeabilityKept.target_oid
+gitlet.MergeabilityKept.target_position
+gitlet.MirrorSource.credential
+gitlet.MirrorSource.url
+gitlet.MirrorSync.commands
+gitlet.MirrorSync.drop_epoch
+gitlet.MirrorSync.fetched_at
+gitlet.MirrorSync.node
+gitlet.MirrorSync.packs
+gitlet.MirrorSync.repo_id
+gitlet.MirrorSync.sync_id
+gitlet.MirrorTarget.as
+gitlet.MirrorTarget.credential
+gitlet.MirrorTarget.refs
+gitlet.MirrorTarget.url
+gitlet.MutationRecord.actor
+gitlet.MutationRecord.actor_kind
+gitlet.MutationRecord.expect
+gitlet.MutationRecord.mutation
+gitlet.MutationRecord.operator_id
+gitlet.Owner.kind
+gitlet.Owner.ref
+gitlet.OwnerKind seat
+gitlet.OwnerKind unit
+gitlet.PackRef.git_checksum
+gitlet.PackRef.hash
+gitlet.PackRef.index_bytes
+gitlet.PackRef.object
+gitlet.PackRef.objects
+gitlet.PackRef.pack_id
+gitlet.PackRef.reverse_bytes
+gitlet.PackRef.size
+gitlet.PartyKind agent
+gitlet.PartyKind person
+gitlet.PathOwner.owner
+gitlet.PathOwner.paths
+gitlet.PersonMarks.gesture
+gitlet.PersonMarks.handle
+gitlet.PersonMarks.positions
+gitlet.Principal.kind
+gitlet.Principal.operator_id
+gitlet.Principal.run
+gitlet.Principal.seat
+gitlet.PrincipalKind agent
+gitlet.PrincipalKind operator
+gitlet.PrincipalKind system
+gitlet.Protection.gate
+gitlet.Purge.name
+gitlet.Purge.reason
+gitlet.Purge.repo_id
+gitlet.PurgePart.part
+gitlet.PurgePart.repo_id
+gitlet.PushBatch.pushes
+gitlet.PushBatch.repo_id
+gitlet.PushEntry.atomic
+gitlet.PushEntry.change
+gitlet.PushEntry.commands
+gitlet.PushEntry.day
+gitlet.PushEntry.introduced
+gitlet.PushEntry.introduced_count
+gitlet.PushEntry.landings
+gitlet.PushEntry.node
+gitlet.PushEntry.pack
+gitlet.PushEntry.principal
+gitlet.PushEntry.push_id
+gitlet.PushEntry.received_at
+gitlet.PushEntry.routing
+gitlet.PushEntry.via
+gitlet.PushLanding.command
+gitlet.PushLanding.green
+gitlet.PushRule.allow_delete
+gitlet.PushRule.allow_force
+gitlet.PushRule.direct_push
+gitlet.PushRule.pattern
+gitlet.PushVia engine
+gitlet.PushVia expiry
+gitlet.PushVia git
+gitlet.PushVia import
+gitlet.PushVia merge
+gitlet.PushVia mirror
+gitlet.PushVia queue
+gitlet.QueueEndReason asked
+gitlet.QueueEndReason check_failed
+gitlet.QueueEndReason closed
+gitlet.QueueEndReason conflict
+gitlet.QueueEndReason drafted
+gitlet.QueueEndReason gate_unmet
+gitlet.QueueEndReason head_moved
+gitlet.QueueEndReason merged
+gitlet.QueueEndReason not_fast_forward
+gitlet.QueueEndReason repo_mirrored
+gitlet.QueueEndReason retargeted
+gitlet.QueueReason dispatch
+gitlet.QueueReason requeue
+gitlet.QueueReason rerun
+gitlet.QueueSweep.repo_id
+gitlet.QueueSweep.through
+gitlet.Reason changes_requested
+gitlet.Reason checks_failed
+gitlet.Reason conflicted
+gitlet.Reason dequeued
+gitlet.Reason finding_replied
+gitlet.Reason lead_fallback
+gitlet.Reason mention
+gitlet.Reason merged
+gitlet.Reason re_review
+gitlet.Reason ready_to_merge
+gitlet.Reason review_requested
+gitlet.Reason review_submitted
+gitlet.Reason target_broken
+gitlet.Reason thread
+gitlet.Reason watcher
+gitlet.RecordEnvelope.created_at
+gitlet.RecordEnvelope.gen
+gitlet.RecordEnvelope.needs
+gitlet.RecordEnvelope.op
+gitlet.RecordEnvelope.op_id
+gitlet.RecordEnvelope.scope
+gitlet.RecordEnvelope.subject
+gitlet.RecordEnvelope.writer
+gitlet.Refusal atomic
+gitlet.Refusal bad_ref
+gitlet.Refusal blob_too_large
+gitlet.Refusal busy
+gitlet.Refusal compaction_behind
+gitlet.Refusal default_branch
+gitlet.Refusal expunging
+gitlet.Refusal forged_committer
+gitlet.Refusal not_applied
+gitlet.Refusal not_permitted
+gitlet.Refusal pack_too_large
+gitlet.Refusal pending
+gitlet.Refusal protected_delete
+gitlet.Refusal protected_direct
+gitlet.Refusal protected_force
+gitlet.Refusal push_quota
+gitlet.Refusal ref_conflict
+gitlet.Refusal repo_archived
+gitlet.Refusal repo_deleted
+gitlet.Refusal repo_importing
+gitlet.Refusal repo_mirrored
+gitlet.Refusal repo_refs
+gitlet.Refusal repo_size
+gitlet.Refusal reserved_ref
+gitlet.Refusal stale
+gitlet.Refusal store_full
+gitlet.Refusal tag_moved
+gitlet.Refusal too_many_changes
+gitlet.Refusal unavailable
+gitlet.Refusal unknown
+gitlet.Refusal upload_expired
+gitlet.ReleaseName.name
+gitlet.ReleaseName.repo_id
+gitlet.Rename.from
+gitlet.Rename.repo_id
+gitlet.Rename.to
+gitlet.RepoKind project
+gitlet.RepoKind scratch
+gitlet.RepoSettings.archived
+gitlet.RepoSettings.config_epoch
+gitlet.RepoSettings.default_branch
+gitlet.RepoSettings.description
+gitlet.RepoSettings.kind
+gitlet.RepoSettings.managed_by
+gitlet.RepoSettings.mirror_from
+gitlet.RepoSettings.mirror_to
+gitlet.RepoSettings.owner
+gitlet.RepoSettings.path_owners
+gitlet.RepoSettings.protections
+gitlet.RepoSettings.search
+gitlet.RepoSettings.visibility
+gitlet.RetireSweep.repo_id
+gitlet.RetireSweep.through
+gitlet.Review.by
+gitlet.Review.carries
+gitlet.Review.change_id
+gitlet.Review.findings
+gitlet.Review.mentions
+gitlet.Review.model
+gitlet.Review.repo_id
+gitlet.Review.review_id
+gitlet.Review.revision
+gitlet.Review.routing
+gitlet.Review.summary
+gitlet.Review.turn_id
+gitlet.Review.verdict
+gitlet.Reviewer.handle
+gitlet.Reviewer.kind
+gitlet.ReviewerRequest.by
+gitlet.ReviewerRequest.change_id
+gitlet.ReviewerRequest.note
+gitlet.ReviewerRequest.repo_id
+gitlet.ReviewerRequest.request
+gitlet.ReviewerRequest.routing
+gitlet.ReviewerRequest.withdraw
+gitlet.ReviewerState ended
+gitlet.ReviewerState requested
+gitlet.ReviewerState reviewed
+gitlet.ReviewerState withdrawn
+gitlet.Revise.asked
+gitlet.Revise.base_oid
+gitlet.Revise.base_tree
+gitlet.Revise.change_id
+gitlet.Revise.classes
+gitlet.Revise.head_oid
+gitlet.Revise.head_tree
+gitlet.Revise.human_paths
+gitlet.Revise.human_paths_digest
+gitlet.Revise.n
+gitlet.Revise.node
+gitlet.Revise.owners_digest
+gitlet.Revise.patch_id
+gitlet.Revise.patch_id_omitted
+gitlet.Revise.repo_id
+gitlet.Revise.requested_owners
+gitlet.Revise.routing
+gitlet.Revise.skipped_owners
+gitlet.Revise.target_oid
+gitlet.Revise.target_position
+gitlet.Revise.target_ref
+gitlet.Revise.touched
+gitlet.Revise.touches_all
+gitlet.RevisionClasses.comment_only
+gitlet.RevisionClasses.complete
+gitlet.RevisionClasses.whitespace_only
+gitlet.RunProvenance.harness
+gitlet.RunProvenance.model
+gitlet.RunProvenance.run_id
+gitlet.RunProvenance.turn_id
+gitlet.RunProvenance.work_backend
+gitlet.RunProvenance.work_id
+gitlet.RunProvenance.work_key
+gitlet.RunProvenance.work_project
+gitlet.SearchMode grep
+gitlet.SearchMode indexed
+gitlet.SettingsRecord.repo_id
+gitlet.SettingsRecord.settings
+gitlet.SettledClose.detail
+gitlet.SettledClose.entry_id
+gitlet.SettledClose.outcome
+gitlet.Severity blocker
+gitlet.Severity major
+gitlet.Severity minor
+gitlet.Severity nit
+gitlet.Side new
+gitlet.Side old
+gitlet.SkipReason author
+gitlet.SkipReason below_review
+gitlet.SkipReason no_lead
+gitlet.SkipReason no_seat
+gitlet.SkipReason too_many_reviewers
+gitlet.SkippedOwner.handle
+gitlet.SkippedOwner.owner
+gitlet.SkippedOwner.why
+gitlet.Subject.i
+gitlet.Subject.k
+gitlet.ThreadResolve.by
+gitlet.ThreadResolve.change_id
+gitlet.ThreadResolve.repo_id
+gitlet.ThreadResolve.resolved
+gitlet.ThreadResolve.routing
+gitlet.ThreadResolve.thread_id
+gitlet.TrainCandidate.candidate_id
+gitlet.TrainCandidate.entries
+gitlet.TrainCandidate.ordinal
+gitlet.TrainCandidate.tip_oid
+gitlet.Verdict approve
+gitlet.Verdict comment
+gitlet.Verdict request_changes
+gitlet.ViewedKeyRecord.key
+gitlet.ViewedKeyRecord.repo_id
+gitlet.ViewedMark.file_digest
+gitlet.ViewedMark.path_digest
+gitlet.ViewedMarks.change_id
+gitlet.ViewedMarks.forget
+gitlet.ViewedMarks.handle
+gitlet.ViewedMarks.unviewed
+gitlet.ViewedMarks.viewed
+gitlet.Visibility company
+gitlet.Visibility unit
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
+kind barrier
+kind change
+kind checks
+kind company
+kind eviction
+kind generation
+kind name
+kind person
+kind repo
+kind trimmed
+op activate
+op asks
+op barrier
+op broken
+op candidate
+op change_close
+op change_draft
+op change_edit
+op change_landed
+op change_open
+op change_reopen
+op change_retarget
+op check_dispatched
+op check_finished
+op check_queued
+op check_started
+op checks_sweep
+op close_settled
+op comment
+op compact
+op create
+op delete
+op dequeue
+op eject
+op enqueue
+op eviction
+op expunge_begin
+op expunge_commit
+op expunge_request
+op expunge_scan
+op finding_resolve
+op generation
+op green
+op hold
+op import_chunk
+op import_done
+op land
+op marks
+op merge
+op mergeability
+op mergeability_kept
+op mirror_sync
+op purge
+op purge_part
+op push
+op queue_sweep
+op release_name
+op rename
+op restore
+op retire_sweep
+op review
+op reviewers
+op revise
+op settings
+op thread_resolve
+op trimmed
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
+statelog.Position.generation
+statelog.Position.seq
+statelog.Position.stream
+types.WorkBackend github
+types.WorkBackend gitlab
+types.WorkBackend jira
+types.WorkBackend native
+types.WorkItem.backend
+types.WorkItem.id
+types.WorkItem.key
+types.WorkItem.project
+types.WorkingFor.apps
+types.WorkingFor.kind
+types.WorkingFor.login
+types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

@@ -65,7 +65,10 @@ type harnessObjects interface {
 // EMPTY, on a failed read: the box then keeps what it holds and its take
 // applies nothing, where an empty restore would hand the run no memory and
 // its take every file as new.
-func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sandbox.HarnessMemory {
+//
+// Laid for work: an index in its order ([orderedFor]), and what the run's brief
+// says of that.
+func (e *Engine) launchMemory(ctx context.Context, handle, harness string, work memoryWork) *sandbox.HarnessMemory {
 	if !executor.CarriesMemory(harness) || e.router == nil {
 		return nil
 	}
@@ -81,7 +84,7 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sand
 	if err == nil && store != nil {
 		objects = store
 	}
-	mem, err := laying.memory(ctx, e.router.ExecutorReads(), objects, handle, harness)
+	mem, err := laying.memory(ctx, e.router.ExecutorReads(), objects, handle, harness, work)
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_not_restored", "seat", handle, "harness", harness,
 			"detail", err.Error())
@@ -107,8 +110,8 @@ func readSet(ctx context.Context, reads harnessLogReads, handle, harness string)
 
 // openMemory is set as a launch hands it to its box, each file's content opened, a
 // store's only as the box is written.
-func openMemory(ctx context.Context, objects harnessObjects, set executordomain.HarnessSet) (*sandbox.HarnessMemory,
-	error) {
+func openMemory(ctx context.Context, objects harnessObjects, set executordomain.HarnessSet,
+	work memoryWork) (*sandbox.HarnessMemory, error) {
 
 	var err error
 	mem := &sandbox.HarnessMemory{Files: make([]sandbox.HarnessMemoryFile, 0, len(set.Files))}
@@ -134,6 +137,7 @@ func openMemory(ctx context.Context, objects harnessObjects, set executordomain.
 		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: f.Path, Content: content,
 			Executable: f.Executable})
 	}
+	orderedFor(ctx, work, set, mem)
 	return mem, nil
 }
 
@@ -176,8 +180,8 @@ type harnessMemoryWrites struct {
 	objects func() (harnessObjects, error)
 
 	// readers is whether every node applying the executor log reads a
-	// record of a seat's harness files (executordomain.HarnessRecordVersion), or
-	// a late one's (executordomain.HarnessLateRecordVersion): yes, below, or not
+	// record of a seat's harness files (executordomain.HarnessRecordNeeds), or
+	// a late one's (executordomain.HarnessLateRecordNeeds): yes, below, or not
 	// known.
 	readers func(ctx context.Context, late bool) harnessReaders
 

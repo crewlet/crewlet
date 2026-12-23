@@ -738,7 +738,7 @@ func TestAKimiRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	}
 	for _, f := range append(files, dirs...) {
 		if !strings.HasPrefix(f, paths.WorkDir()+"/") && f != paths.KimiAgents()+"/crewlet" ||
-			f == paths.KimiHomeMCPConfig() || f == paths.KimiMCPOurs() {
+			f == paths.KimiHomeMCPConfig() {
 			t.Errorf("the clear removes %s, which is not the run's own", f)
 		}
 	}

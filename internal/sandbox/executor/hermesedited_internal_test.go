@@ -109,7 +109,7 @@ func TestASkillOfHermessOwnTheRunChangedIsNamed(t *testing.T) {
 				write(t, home, dir, hermesRuntimeCaches)
 			}
 			write(t, home, "", c.run)
-			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +174,7 @@ func TestARestoredFileAmongHermessOwnIsNamedOnlyOnceChanged(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -234,7 +234,7 @@ func TestARestoredSkillUnderASetupsNameIsNamedOnlyOnceChanged(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -276,7 +276,7 @@ func TestAHashNoSkillAnswersIsWarnedOfWithHermessRelease(t *testing.T) {
 	var out bytes.Buffer
 	logging.Configure(slog.LevelWarn, logging.FormatText, &out)
 	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestALaunchsFileTheTakeCannotReadIsNamedWhereItsRunChangedIt(t *testing.T) 
 	if err := os.Symlink(filepath.Join(home, grown), filepath.Join(home, linked)); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	want := map[string]executorkeep.LeftOutReason{grown: executorkeep.LeftDelivered,
 		linked: executorkeep.LeftDelivered, setup: executorkeep.LeftDelivered}
 	if left := leftByPath(take); err != nil || !maps.Equal(left, want) || len(take.Changes) != 0 {
@@ -392,7 +392,7 @@ func TestAStoredSkillFileTheLaunchSkippedIsNamedBesideItsSkill(t *testing.T) {
 		t.Fatalf("the launch left %q at the setup's file", raw)
 	}
 	put(t, home, page, hermesSkill("deploy")+"learned more\n")
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	if want := map[string]string{ref: executorkeep.FileDigest("the seat's\n")}; err != nil ||
 		!slices.Equal(keysOf(changesByPath(take)), []string{page}) || !maps.Equal(take.Beside, want) {
 		t.Errorf("the take changes %v beside %v (%v), want %s beside %v", keysOf(changesByPath(take)), take.Beside, err,
@@ -454,7 +454,7 @@ func TestAStateFileTheTakeCannotKeepHoldsNothing(t *testing.T) {
 	put(t, home, "skills/.curator_state", "\xff\xfe")
 	put(t, home, "skills/.curator_suppressed", "apple-notes\n")
 	put(t, home, "memories/MEMORY.md", "a note")
-	take, err := r.TakeMemory(t.Context(), box, nil, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

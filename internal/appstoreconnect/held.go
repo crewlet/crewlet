@@ -90,8 +90,37 @@ func binding(m made, b before) string {
 	return hexSum([]byte(operationDigest(m) + "|" + b.digest + "|" + string(m.class)))
 }
 
-// changesOf are the attributes m's body sets, before and after.
+// maxShown bounds the resources a question's text lists: a person reads twenty
+// before they decide, and the card on the call's page holds every one.
+const maxShown = 20
+
+// removed names each resource m takes off a list by its ID, an app by its name
+// too; none for a call that takes none off.
+func removed(m made) []string {
+	out := make([]string, len(m.removes))
+	for i, r := range m.removes {
+		out[i] = r.ID
+		if name := m.team.nameOf(r.ID); r.Type == "apps" && name != "" {
+			out[i] = name + " (" + r.ID + ")"
+		}
+	}
+	return out
+}
+
+// askOf is what m does, as its question and its card's title say it.
+func askOf(m made) string {
+	if n := len(m.removes); n > 0 {
+		return fmt.Sprintf("remove %d %s from %s", n, m.removes[0].Type, m.op.Resource)
+	}
+	return verbOf(m.op.Method) + " " + m.op.Resource
+}
+
+// changesOf are the attributes m's body sets, before and after, or the whole
+// list of what it removes.
 func changesOf(m made, b before) []growth.CardChange {
+	if len(m.removes) > 0 {
+		return []growth.CardChange{{Field: "data", Label: m.removes[0].Type, Before: strings.Join(removed(m), ", ")}}
+	}
 	data, _ := m.body["data"].(map[string]any)
 	attrs, _ := data["attributes"].(map[string]any)
 	names := make([]string, 0, len(attrs))
@@ -138,7 +167,7 @@ func (p *Product) Prepare(ctx context.Context, call growth.Call) (growth.Hold, e
 	}
 	b, err := p.beforeOf(ctx, m)
 	if err != nil {
-		return growth.Hold{}, said(err)
+		return growth.Hold{}, uncalled(err)
 	}
 	if !m.class.Held() {
 		return growth.Hold{Class: m.class, Binding: binding(m, b)}, nil
@@ -147,14 +176,22 @@ func (p *Product) Prepare(ctx context.Context, call growth.Call) (growth.Hold, e
 	if m.app != "" {
 		where = "app " + m.app
 	}
-	question := fmt.Sprintf("May %s %s %s on %s?", call.Handle, verbOf(m.op.Method), m.op.Resource, where)
+	question := fmt.Sprintf("May %s %s on %s?", call.Handle, askOf(m), where)
 	var ctxt strings.Builder
 	fmt.Fprintf(&ctxt, "%s asks to make **%s** (%s %s) on %s, through its own %s key. Allow once sends exactly "+
 		"this request, once.", call.Handle, m.op.ID, m.op.Method, words.Inert(m.path), where, roleName(m.key.role))
 	if m.op.Danger {
 		ctxt.WriteString(" **It cannot be undone.**")
 	}
-	if ch := changesOf(m, b); len(ch) > 0 {
+	if gone := removed(m); len(gone) > 0 {
+		fmt.Fprintf(&ctxt, "\n\n**Removes these %s**\n", m.removes[0].Type)
+		for _, r := range gone[:min(len(gone), maxShown)] {
+			ctxt.WriteString("\n- " + words.Inert(r))
+		}
+		if rest := len(gone) - maxShown; rest > 0 {
+			fmt.Fprintf(&ctxt, "\n- and %d more\n\nThe call's page shows every one.", rest)
+		}
+	} else if ch := changesOf(m, b); len(ch) > 0 {
 		ctxt.WriteString("\n\n**Changes**\n")
 		for _, c := range ch {
 			fmt.Fprintf(&ctxt, "\n- %s: %s to %s", words.Inert(c.Field), words.Inert(textcut.Within(c.Before, 300)),
@@ -212,7 +249,7 @@ func cardOf(call growth.Call, m made, b before, moved bool, findings []string) g
 	}
 	return growth.Card{Act: m.class.Act(), Product: Kind, Tool: call.Tool,
 		Account: growth.Account{Kind: Kind, Connection: m.team.id, ID: m.app, State: growth.AccountServing},
-		Acts: []growth.CardAct{{Target: target, Summary: verbOf(m.op.Method) + " " + m.op.Resource,
+		Acts: []growth.CardAct{{Target: target, Summary: askOf(m),
 			Changes: changesOf(m, b), Danger: m.op.Danger}},
 		Reason: reasonOf(call.Args), Moved: moved, Findings: findings}
 }
@@ -264,7 +301,7 @@ func (p *Product) Apply(ctx context.Context, call growth.Call, approved string) 
 	if err != nil {
 		rec.Failure = earlyFailure(err)
 		p.note(ctx, growth.StepFailed, rec)
-		return nil, growth.NotSent(said(err))
+		return nil, growth.NotSent(uncalled(err))
 	}
 	rec.Before = b.digest
 	if !growth.BindingHolds(approved, binding(m, b)) {

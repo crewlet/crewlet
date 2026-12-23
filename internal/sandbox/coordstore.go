@@ -1305,6 +1305,7 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		// another node timed it (rowclock.go).
 		if at := release.CollectFailedAt; !at.IsZero() {
 			run.Launch.CollectFailures++
+			run.Launch.SeenOver = run.Launch.SeenOver || release.SeenOver
 			if run.Launch.CollectFailingSince.IsZero() {
 				run.Launch.CollectFailingSince = at.UTC()
 			}

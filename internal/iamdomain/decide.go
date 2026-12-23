@@ -1132,8 +1132,7 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
 		}
 		generation = current + 1
 		rec.Mutation, err = EncodeInvalidation(Invalidation{
-			V: GateRecordVersion, Generation: generation,
-			By: w.Actor,
+			Generation: generation, By: w.Actor,
 		})
 		return err
 	}
@@ -1221,7 +1220,7 @@ func (w *Writer) Remove(ctx context.Context, personID, opID, reason string) (
 		if err != nil {
 			return nil, err
 		}
-		return EncodeRemoval(Removal{V: GateRecordVersion, Released: held})
+		return EncodeRemoval(Removal{Released: held})
 	}
 	return w.publishDirectory(ctx, OpRemove, personID, opID, reason, scopeOf,
 		decide)
@@ -1229,8 +1228,8 @@ func (w *Writer) Remove(ctx context.Context, personID, opID, reason string) (
 
 // heldIdentifiersStatement is the three unique values one person's row holds,
 // by its key: never the issuer link, which a removal's record leaves out. A
-// removal is a gate, whose shape never grows by a versioned field
-// ([GateRecordVersion]), and the link goes with the row it deletes.
+// removal is a gate, which carries no versioned field
+// ([MutationRecord.readByEveryBuild]), and the link goes with the row it deletes.
 const heldIdentifiersStatement = `
 	SELECT email_blind, login, seat_id FROM iam_people WHERE id = ?`
 

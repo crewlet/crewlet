@@ -169,6 +169,8 @@ type PointAsk struct {
 	// documents and credentials the run's server reads are the ones the read
 	// sees.
 	Env map[string]string
+	// SeededLogin is [RunRequest.SeededLogin] of the run.
+	SeededLogin bool
 }
 
 // PointReader is a [Runner] that reads a box's point before a run

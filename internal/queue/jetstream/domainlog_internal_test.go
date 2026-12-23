@@ -519,7 +519,7 @@ func (f *existingOnCreateJS) CreateConsumer(_ context.Context, _ string,
 			Delivered: jetstream.SequenceInfo{Stream: 5},
 			AckFloor:  jetstream.SequenceInfo{Stream: 5}}}, nil
 	}
-	return reportingConsumer{info: &jetstream.ConsumerInfo{Config: cfg}}, nil
+	return reportingConsumer{info: madeFrom(cfg)}, nil
 }
 
 func (f *existingOnCreateJS) DeleteConsumer(context.Context, string, string) error {
@@ -542,6 +542,13 @@ type reportingConsumer struct {
 }
 
 func (c reportingConsumer) CachedInfo() *jetstream.ConsumerInfo { return c.info }
+
+// madeFrom is a consumer as the broker answers its create: at the place cfg asks for, with
+// everything below it counted as read.
+func madeFrom(cfg jetstream.ConsumerConfig) *jetstream.ConsumerInfo {
+	below := jetstream.SequenceInfo{Stream: max(cfg.OptStartSeq, 1) - 1}
+	return &jetstream.ConsumerInfo{Config: cfg, Delivered: below, AckFloor: below}
+}
 
 // firstSurvivorStream reports the first sequence a stream still holds.
 type firstSurvivorStream struct {
@@ -752,8 +759,10 @@ func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 	// until the delete's budget ends ([jsprovision.Timing.Ask]).
 	notAvailable := &jetstream.APIError{Code: 503, ErrorCode: 10008,
 		Description: "JetStream system temporarily unavailable"}
+	// The create's own answer, so taken at once: a create that failed on the
+	// broker's disk is asked again ([jsprovision.Timing.Remake]).
 	createRefused := &jetstream.APIError{Code: 500,
-		ErrorCode: jetstream.JSErrCodeConsumerCreate, Description: "consumer create failed"}
+		ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF), Description: "consumer create failed"}
 	lastRun := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 	// THE LAST RUN'S CONSUMERS, against a checkpoint of 4.
 	left := func(delivered, ackFloor uint64, inFlight int) *jetstream.ConsumerInfo {
@@ -944,7 +953,7 @@ func (f *droppedDeleteJS) DeleteConsumer(ctx context.Context, _, _ string) error
 func (f *droppedDeleteJS) CreateConsumer(_ context.Context, _ string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
 
-	return reportingConsumer{info: &jetstream.ConsumerInfo{Config: cfg}}, nil
+	return reportingConsumer{info: madeFrom(cfg)}, nil
 }
 
 // A RESET'S DELETE IS RE-ASKED LIKE ITS CREATE, on a deadline of its own: it
@@ -1032,7 +1041,7 @@ func (f *firstReadJS) DeleteConsumer(context.Context, string, string) error {
 func (f *firstReadJS) CreateConsumer(_ context.Context, _ string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
 
-	return reportingConsumer{info: &jetstream.ConsumerInfo{Config: cfg}}, nil
+	return reportingConsumer{info: madeFrom(cfg)}, nil
 }
 
 // THE FIRST RECORD HELD IS A READ: asked only where it can change the answer,

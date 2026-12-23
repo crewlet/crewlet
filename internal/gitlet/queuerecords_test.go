@@ -1384,13 +1384,13 @@ func enqueuedForCases(founder *types.WorkingFor) []struct {
 	}
 }
 
-// versionOf is the code record version a record carrying want is stamped at:
-// the carrier's where it carries one, the base otherwise.
-func versionOf(want *types.WorkingFor) int {
+// routingNeeds is what a record needs whose one versioned field may be its
+// routing's carrier: that field where it carries want, nothing otherwise.
+func routingNeeds(want *types.WorkingFor) []string {
 	if want != nil {
-		return gitlet.WorkingForVersion
+		return []string{"ChangeRouting.WorkingFor"}
 	}
-	return 1
+	return nil
 }
 
 // A QUEUE'S LANDING WAKES FOR WHOM ITS ENTRY WAS ENQUEUED (ADR-0109): the
@@ -1398,8 +1398,8 @@ func versionOf(want *types.WorkingFor) int {
 // in a turn somebody woke, so the change's other authors are told it merged
 // for that somebody, off the entry's row, as the seat's own merge would. cto
 // queues dev's change in a turn founder woke: the landing carries founder
-// beside cto at version 2, and dev is woken by cto for founder. cto's enqueue
-// for nobody, and ada's, carry nobody at version 1, dev woken by the enqueuer
+// beside cto, and dev is woken by cto for founder. cto's enqueue
+// for nobody, and ada's, carry nobody, dev woken by the enqueuer
 // alone.
 //
 // Mutation: hand the landing's routing no carrier — cto's entry made for
@@ -1423,10 +1423,10 @@ func TestAQueuesLandingWakesForWhomItsEntryWasEnqueued(t *testing.T) {
 				t.Fatalf("the landing carries %+v, want the change merged by %s, who queued it", routings,
 					tc.by.Seat)
 			}
-			if f, v := routings[0].WorkingFor, n.recordAt(at).V; !reflect.DeepEqual(f, tc.want) ||
-				v != versionOf(tc.want) {
-				t.Errorf("the landing's routing carries %+v at version %d, want %+v at %d", f, v, tc.want,
-					versionOf(tc.want))
+			if f, needs := routings[0].WorkingFor, n.recordAt(at).Needs; !reflect.DeepEqual(f, tc.want) ||
+				!slices.Equal(needs, routingNeeds(tc.want)) {
+				t.Errorf("the landing's routing carries %+v and its record needs %v, want %+v and %v", f, needs,
+					tc.want, routingNeeds(tc.want))
 			}
 			writer := types.NotificationWriter{Kind: iam.ActorAgent, Seat: "cto", WorkingFor: tc.want}
 			if tc.by.Kind != gitlet.PrincipalAgent {
@@ -1451,8 +1451,8 @@ func TestAQueuesLandingWakesForWhomItsEntryWasEnqueued(t *testing.T) {
 // entry's row: a turn worked for the told seat's own would requeue the change,
 // or close the item its requester could not, with every app the seat holds.
 // cto's entry queued for founder: its ejection and its not_closed settle wake
-// dev and cto written by the engine for founder, at version 2; enqueued for
-// nobody, or by ada, by the engine alone, at version 1.
+// dev and cto written by the engine for founder; enqueued for
+// nobody, or by ada, by the engine alone.
 //
 // Mutations: no carrier on the ejection's, or the settle's, routing — dev and
 // cto woken for nobody, red; writerOf passing no engine carrier — both, red.
@@ -1465,7 +1465,7 @@ func TestAnEjectionAndAnUnmadeCloseWakeForWhomTheirEnqueueWasMade(t *testing.T) 
 	founder := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"}
 	item := &types.WorkItem{Backend: types.WorkWorklet, ID: "task-7", Key: "ENG-7", Project: "ENG"}
 	// told is what the record at at carries and wakes: its one routing
-	// carrying want beside no actor, at its version, and the seats seats
+	// carrying want beside no actor, its record naming that, and the seats seats
 	// woken, each written by the engine for want.
 	told := func(t *testing.T, what string, at statelog.Position, want *types.WorkingFor, seats ...string) {
 		t.Helper()
@@ -1473,9 +1473,10 @@ func TestAnEjectionAndAnUnmadeCloseWakeForWhomTheirEnqueueWasMade(t *testing.T) 
 		if len(routings) != 1 || routings[0].Actor != "" {
 			t.Fatalf("the %s carries %+v, want one routing naming no actor", what, routings)
 		}
-		if f, v := routings[0].WorkingFor, n.recordAt(at).V; !reflect.DeepEqual(f, want) || v != versionOf(want) {
-			t.Errorf("the %s's routing carries %+v at version %d, want %+v at %d", what, f, v, want,
-				versionOf(want))
+		if f, needs := routings[0].WorkingFor, n.recordAt(at).Needs; !reflect.DeepEqual(f, want) ||
+			!slices.Equal(needs, routingNeeds(want)) {
+			t.Errorf("the %s's routing carries %+v and its record needs %v, want %+v and %v", what, f, needs, want,
+				routingNeeds(want))
 		}
 		_, relayed, routed := wakesOf(t, feedRecord(t, n, at))
 		got := woken(routed)
@@ -1629,7 +1630,7 @@ func failedOn(repo, entry string, t *gitlet.EjectionTrain) gitlet.QueueProposal 
 // the train, candidate, base A and M1, where e2e failed. The eject abandons the
 // train, the second entry waiting in no candidate, and the first's row keeps
 // the train, weighed by its bytes; the queue read and the change's card answer
-// it, and the record is stamped [gitlet.TestedInVersion].
+// it, and the record names the field.
 //
 // Mutations: leave the train out of ejectedDetail — none named, red; weigh the
 // row without the train — ejected_bytes is not its length, red.
@@ -1648,8 +1649,8 @@ func TestAnEjectionKeepsTheTrainItFailedOn(t *testing.T) {
 	tested := want
 	res, err = c.ProposeQueue(t.Context(), failedOn(repo, entries[0], &tested))
 	at := requireRecorded(t, res, err)
-	if v := n.recordAt(at).V; v != gitlet.TestedInVersion {
-		t.Errorf("the eject naming its train is stamped %d, want %d (TestedInVersion)", v, gitlet.TestedInVersion)
+	if got, want := n.recordAt(at).Needs, []string{"Ejection.TestedIn"}; !slices.Equal(got, want) {
+		t.Errorf("the eject naming its train needs %v, want %v", got, want)
 	}
 	if left := n.count(`SELECT COUNT(*) FROM code_candidates WHERE repo_id = ?`, repo); left != 0 {
 		t.Fatalf("%d candidates outlive the train their entry was ejected from", left)
@@ -1803,13 +1804,13 @@ func TestOnlyAFailedChecksEjectionNamesItsTrain(t *testing.T) {
 	}
 }
 
-// ONLY AN EJECTION NAMING ITS TRAIN STAMPS ITS RECORD: of the ejects a queue lands, the one
-// naming its train is stamped [gitlet.TestedInVersion]; a failed check's naming none and a
-// conflict's are base format, 1.
+// ONLY AN EJECTION NAMING ITS TRAIN NEEDS THE FIELD: of the ejects a queue lands, the record of
+// the one naming its train names Ejection.TestedIn; a failed check's naming none and a conflict's
+// are base format.
 //
-// Mutations: drop the Ejection.TestedIn row (stamped 1, red); tag the field without
-// omitempty (every eject stamped 7, red).
-func TestOnlyAnEjectionNamingItsTrainStampsItsRecord(t *testing.T) {
+// Mutations: drop the Ejection.TestedIn row (nothing named, red); tag the field without
+// omitempty (every eject names it, red).
+func TestOnlyAnEjectionNamingItsTrainNeedsTheField(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
 	n.chart = testChart()
@@ -1820,19 +1821,19 @@ func TestOnlyAnEjectionNamingItsTrainStampsItsRecord(t *testing.T) {
 	res, err := c.ProposeQueue(t.Context(), train)
 	requireRecorded(t, res, err)
 
-	stamped := func(what string, p gitlet.QueueProposal, want int) {
+	needing := func(what string, p gitlet.QueueProposal, want ...string) {
 		t.Helper()
 		got, proposeErr := c.ProposeQueue(t.Context(), p)
-		if v := n.recordAt(requireRecorded(t, got, proposeErr)).V; v != want {
-			t.Errorf("%s is stamped %d, want %d", what, v, want)
+		if needs := n.recordAt(requireRecorded(t, got, proposeErr)).Needs; !slices.Equal(needs, want) {
+			t.Errorf("%s needs %v, want %v", what, needs, want)
 		}
 	}
-	stamped("a culprit's eject naming its train", failedOn(repo, entries[0], &gitlet.EjectionTrain{
-		CandidateID: candidate, BaseOID: oidOf("A"), CommitOID: oidOf("M1")}), gitlet.TestedInVersion)
-	stamped("a failed check's eject naming no train", failedOn(repo, entries[1], nil), 1)
+	needing("a culprit's eject naming its train", failedOn(repo, entries[0], &gitlet.EjectionTrain{
+		CandidateID: candidate, BaseOID: oidOf("A"), CommitOID: oidOf("M1")}), "Ejection.TestedIn")
+	needing("a failed check's eject naming no train", failedOn(repo, entries[1], nil))
 	repo, entries = queuedTwo(t, n, c, w, "api")
-	stamped("a conflict's eject", queueRecord(func(p *gitlet.QueueProposal) {
+	needing("a conflict's eject", queueRecord(func(p *gitlet.QueueProposal) {
 		p.Eject = &gitlet.Eject{RepoID: repo, Entries: []gitlet.Ejection{{EntryID: entries[0],
 			Reason: gitlet.EjectConflict, Paths: []string{"go.mod"}}}}
-	}), 1)
+	}))
 }

@@ -33,7 +33,7 @@ func unheldBy(t *testing.T, h *applyHarness, gen uint32, last uint64) *statelog.
 
 // barrier is a linearizable read's append at seq, which writes no row.
 func barrier(h *applyHarness, seq uint64, storedAt time.Time) {
-	e := env(seq, "barrier", "b", "", 1)
+	e := env(seq, "barrier", "b", "", nil)
 	e.Subject = statelog.Subject{Kind: statelog.BarrierKind, ID: "b"}
 	h.fetch.offerStored(seq, storedAt, e)
 }
@@ -66,7 +66,7 @@ func TestARestoredLogOfThisNodesOwnRecordsHoldsNothingUnheld(t *testing.T) {
 func TestARecordWrittenAfterTheRestoreIsNamed(t *testing.T) {
 	t.Parallel()
 	h := appliedThrough(t, 3)
-	written := env(4, "edit", "4", "op-after-the-restore", 1)
+	written := env(4, "edit", "4", "op-after-the-restore", nil)
 	written.Writer = "node-b"
 	h.fetch.offerStored(4, otherHistory, written)
 	barrier(h, 5, otherHistory.Add(time.Second))
@@ -92,7 +92,7 @@ func TestARecordWrittenAfterTheRestoreIsNamed(t *testing.T) {
 func TestTheSameOperationAtTheSamePositionIsNotTheSameRecord(t *testing.T) {
 	t.Parallel()
 	h := appliedThrough(t, 3)
-	h.fetch.offerStored(3, otherHistory, env(3, "edit", "3", "op-3", 1))
+	h.fetch.offerStored(3, otherHistory, env(3, "edit", "3", "op-3", nil))
 	got := unheld(t, h, 3)
 	if got == nil || got.Seq != 3 {
 		t.Fatalf("a retry of op-3 at sequence 3, stored after the restore, reads as "+
@@ -104,7 +104,7 @@ func TestTheSameOperationAtTheSamePositionIsNotTheSameRecord(t *testing.T) {
 func TestARecordThisNodeRetainedIsHeld(t *testing.T) {
 	t.Parallel()
 	h := appliedThrough(t, 3)
-	h.fetch.offer(4, env(4, "edit", "4", "op-4", 2)) // a version this build cannot read
+	h.fetch.offer(4, env(4, "edit", "4", "op-4", needsLater)) // a field this build cannot read
 	if err := h.run(4); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestRowsHoldWhatTheyConsumedBeforeAReanchor(t *testing.T) {
 	t.Parallel()
 	const applied, retained, since = 3, 4, 5
 	h := appliedThrough(t, applied)
-	h.fetch.offer(retained, env(retained, "edit", "4", "op-4", 2)) // a version this build cannot read
+	h.fetch.offer(retained, env(retained, "edit", "4", "op-4", needsLater)) // a field this build cannot read
 	if err := h.run(retained); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -148,24 +148,24 @@ func TestRowsHoldWhatTheyConsumedBeforeAReanchor(t *testing.T) {
 		}
 	}
 
-	h.fetch.offerStored(since, otherHistory, env(since, "edit", "5", "op-since", 1))
+	h.fetch.offerStored(since, otherHistory, env(since, "edit", "5", "op-since", nil))
 	if got := unheldBy(t, h, consumedIn+1, since); got == nil || got.Seq != since {
 		t.Errorf("a record written after the restore reads as %v", got)
 	}
 	// One microsecond can hold two records, so the instant does not stand for the sequence.
-	for seq, version := range map[uint64]int{applied: 1, retained: 2} {
-		h.fetch.offerStored(since, probeStoredAt(seq), env(since, "edit", "5", fmt.Sprintf("op-%d", seq), version))
+	for seq, needs := range map[uint64][]string{applied: nil, retained: needsLater} {
+		h.fetch.offerStored(since, probeStoredAt(seq), env(since, "edit", "5", fmt.Sprintf("op-%d", seq), needs))
 		if got := unheldBy(t, h, consumedIn+1, since); got == nil || got.Seq != since {
 			t.Errorf("a record stored in the instant of the one at sequence %d reads as %v", seq, got)
 		}
 	}
-	for seq, version := range map[uint64]int{applied: 1, retained: 2} {
-		h.fetch.offerStored(seq, otherHistory, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), version))
+	for seq, needs := range map[uint64][]string{applied: nil, retained: needsLater} {
+		h.fetch.offerStored(seq, otherHistory, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), needs))
 		if got := unheldBy(t, h, consumedIn+1, seq); got == nil || got.Seq != seq {
 			t.Errorf("another record of operation op-%d at sequence %d reads as %v", seq, seq, got)
 		}
 	}
-	h.fetch.offerStored(applied, probeStoredAt(applied), env(applied, "edit", "3", "op-other", 1))
+	h.fetch.offerStored(applied, probeStoredAt(applied), env(applied, "edit", "3", "op-other", nil))
 	if got := unheldBy(t, h, consumedIn+1, applied); got == nil || got.OpID != "op-other" {
 		t.Errorf("another operation's record at sequence %d, stored in the same instant, reads as %v", applied, got)
 	}
@@ -179,7 +179,7 @@ func TestARecordWithNoKnownInstantIsNotHeld(t *testing.T) {
 	t.Parallel()
 	const applied, retained = 3, 4
 	h := appliedThrough(t, applied)
-	h.fetch.offer(retained, env(retained, "edit", "4", "op-4", 2))
+	h.fetch.offer(retained, env(retained, "edit", "4", "op-4", needsLater))
 	if err := h.run(retained); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -193,8 +193,8 @@ func TestARecordWithNoKnownInstantIsNotHeld(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("forget the instants: %v", err)
 	}
-	for seq, version := range map[uint64]int{applied: 1, retained: 2} {
-		h.fetch.offerStored(seq, time.Time{}, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), version))
+	for seq, needs := range map[uint64][]string{applied: nil, retained: needsLater} {
+		h.fetch.offerStored(seq, time.Time{}, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), needs))
 		if got := unheld(t, h, seq); got == nil || got.Seq != seq {
 			t.Errorf("the record at sequence %d, whose instant nobody names, reads as %v", seq, got)
 		}
@@ -219,6 +219,51 @@ func TestARecordWhoseEnvelopeDoesNotDecodeIsAnError(t *testing.T) {
 		h.runner.Committed().Generation, 1, 4)
 	if err == nil || !strings.Contains(err.Error(), "does not decode") {
 		t.Fatalf("UnheldTail over an undecodable record = %v, want an error", err)
+	}
+}
+
+// A SEQUENCE THAT HOLDS NONE IS AN ERROR, NEVER A RECORD THE ROWS HOLD: the log keeps
+// every record between its ends, so the broker lost that one or could not read it, and
+// a reanchor that stepped over it would apply it on no node and say nothing.
+//
+// Mutation: step over it, and the walk ends at the record below, which the rows hold.
+func TestASequenceThatHoldsNoneIsAnError(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 3)
+	barrier(h, 5, otherHistory)
+	got, err := statelog.UnheldTail(t.Context(), probeDomain{}, specOf(probeDomain{}), h.estate,
+		statelog.VerifiedLog{Log: h.fetch, Verifier: testVerifier(t, probeDomain{})},
+		h.runner.Committed().Generation, 1, 5)
+	var missing *statelog.MissingRecord
+	if !errors.As(err, &missing) || got != nil || missing.Seq != 4 || missing.Stream != probeStream {
+		t.Fatalf("UnheldTail over a log with nothing at 4 = %v, %v, want an error naming it", got, err)
+	}
+}
+
+// A REANCHOR STOPPED BY A RECORD THE BROKER LOST SAYS WHAT WORKS: asked again, the walk
+// stops there every time, on the operator's word too, so "check the broker and re-run" is
+// for one that could not be read. Once the generation is open, giving the rows up leaves
+// it to be abandoned.
+//
+// Mutation: say the same of both.
+func TestALostRecordsRemedyIsNotToAskAgain(t *testing.T) {
+	t.Parallel()
+	const again, evict = "Check the broker and re-run", "crewlet retention evict"
+	lost := fmt.Errorf("walk: %w", &statelog.MissingRecord{Stream: probeStream, Seq: 4})
+	for _, opened := range []bool{false, true} {
+		if got := statelog.WalkRemedy(errors.New("no answer"), opened); got != again {
+			t.Errorf("a record nobody could read is answered %q, want %q", got, again)
+		}
+		got := statelog.WalkRemedy(lost, opened)
+		for _, want := range []string{probeStream + " holds no record at 4", "with the discard flag too",
+			"let a stream member that still holds it lead", statelog.MoveAside} {
+			if !strings.Contains(got, want) {
+				t.Errorf("a lost record is answered %q, want it to say %q", got, want)
+			}
+		}
+		if strings.Contains(got, again) || strings.Contains(got, evict) != opened {
+			t.Errorf("a lost record with the generation opened=%v is answered %q, want the eviction named only then", opened, got)
+		}
 	}
 }
 
@@ -327,7 +372,7 @@ func TestARecordHeldFromAPeersSnapshotIsHeld(t *testing.T) {
 		}
 	}
 	log := newProbeFetch()
-	log.offerStored(at.Seq, held, env(at.Seq, "edit", "held", "op-held", 1))
+	log.offerStored(at.Seq, held, env(at.Seq, "edit", "held", "op-held", nil))
 	walk := func(t *testing.T, h *joinHarness) *statelog.TailRecord {
 		t.Helper()
 		got, err := statelog.UnheldTail(t.Context(), probeDomain{}, specOf(probeDomain{}), h.joinEstate,
@@ -408,7 +453,7 @@ func TestALedgersSilenceIsConclusiveOnlySinceItLastLostARow(t *testing.T) {
 			if !c.lost.IsZero() {
 				markLedgerLost(t, h.estate, c.lost)
 			}
-			h.fetch.offerStored(4, otherHistory, env(4, "edit", "4", c.opID, 1))
+			h.fetch.offerStored(4, otherHistory, env(4, "edit", "4", c.opID, nil))
 			got := unheld(t, h, 4)
 			if got == nil || got.Seq != 4 {
 				t.Fatalf("the record written after the restore reads as %v", got)

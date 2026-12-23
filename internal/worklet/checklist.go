@@ -13,10 +13,10 @@ import (
 // second whole collection silently discards the first's change. As with
 // [WatchIntent] and [RelationIntent], the caller states the gesture and
 // [settleChecklist] resolves it inside the decide snapshot. NEVER ON THE WIRE:
-// the record carries the resolved collection, so a replay writes rows and an
-// older node applies it as any checklist write: no record version moves. A gesture that adds names the id it adds,
-// minted by the caller from the operation, never here: the decide reruns on
-// every round and retry, and an id minted inside it would be a second list.
+// the record carries the resolved collection, so a replay writes rows and every
+// build applies it as any checklist write. A gesture that adds names the id it
+// adds, minted by the caller from the operation, never here: the decide reruns
+// on every round and retry, and an id minted inside it would be a second list.
 
 // ChecklistOp is what one checklist gesture does.
 type ChecklistOp string

@@ -188,12 +188,12 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindProject, KindTags, KindCatalogue, KindView, KindPerson, KindFile:
 		return a.applyDocument(ctx, tx, at)
 	}
-	// An unknown kind at a version this build reads is a writer publishing a
-	// kind it never declared: failing makes the mistake visible, where
-	// retaining it would file it under a kind nothing ever applies.
+	// An unknown kind on a record that needs nothing this build cannot read is
+	// a writer publishing a kind it never declared: failing makes the mistake
+	// visible, where retaining it would file it under a kind nothing ever applies.
 	return 0, fmt.Errorf("worklet: %s is not a kind this build applies, and the "+
-		"record at %s claims version %d — a kind is declared before it is "+
-		"published", rec.Subject.Kind, rec.Position, record.V)
+		"record at %s names no field that says so — a kind is declared before it "+
+		"is published", rec.Subject.Kind, rec.Position)
 }
 
 // applyContext is what every case needs, gathered once.

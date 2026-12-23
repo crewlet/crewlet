@@ -2,6 +2,7 @@ package advisordomain_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,17 +166,15 @@ func TestTheExpiryKeepsAHeldKeyThroughItsStoredLapsesMicrosecond(t *testing.T) {
 	}
 }
 
-// A DISMISSAL'S HOLD IS STAMPED AT THE VERSION THAT READS IT AS A SPAN: a
-// span or a hold for good is version 5, so a build that read a hold as an
-// instant retains the record rather than applying a hold it cannot read.
+// A DISMISSAL NAMES THE HOLD IT CARRIES, a span or one for good, so a build
+// that cannot read the hold retains the record rather than applying it without.
 //
-// Mutation: drop either row from versionedFields and its record is stamped
-// below 5.
-func TestADismissalsHoldIsStampedAtTheVersionThatReadsItAsASpan(t *testing.T) {
+// Mutation: drop either row from versionedFields and its record names nothing.
+func TestADismissalNamesTheHoldItCarries(t *testing.T) {
 	t.Parallel()
-	for _, hold := range []advisordomain.Hold{
-		{For: time.Hour, Reason: "wont_fix", Severity: advisordomain.SeverityCosts},
-		{ForGood: true, Reason: "wrong", Severity: advisordomain.SeverityCosts},
+	for name, hold := range map[string]advisordomain.Hold{
+		"Hold.For":     {For: time.Hour, Reason: "wont_fix", Severity: advisordomain.SeverityCosts},
+		"Hold.ForGood": {ForGood: true, Reason: "wrong", Severity: advisordomain.SeverityCosts},
 	} {
 		body, err := rawRecord(findingOn(idleKey), "data-1", "op-hold", advisordomain.OpMove, sentinel(),
 			advisordomain.Move{Episode: suiteEpisode(idleKey), Event: advisordomain.EventClosed,
@@ -187,8 +186,8 @@ func TestADismissalsHoldIsStampedAtTheVersionThatReadsItAsASpan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if env.V != 5 {
-			t.Errorf("a dismissal holding %+v is stamped version %d, want 5", hold, env.V)
+		if want := []string{name}; !slices.Equal(env.Needs, want) {
+			t.Errorf("a dismissal holding %+v names %q, want %q", hold, env.Needs, want)
 		}
 	}
 }

@@ -20,27 +20,29 @@ import (
 func runEnvelope(t *testing.T, new Factory) {
 	t.Helper()
 
-	// An unknown version must still decode: the caller is the arm that cannot
-	// read the payload, and has nothing to retain without an envelope.
-	t.Run("a version above this build still yields an envelope", func(t *testing.T) {
+	// A record needing a field no build here reads must still yield its envelope:
+	// the caller is the arm that cannot read the payload, and has nothing to
+	// retain without one.
+	t.Run("a record needing an unknown field still yields an envelope", func(t *testing.T) {
 		c := new(t)
 		requireKinds(t, c)
-		future := c.Domain.RecordVersion() + 7
-		body, err := c.Encode(c.Kinds[0], "suite-object", "suite-op", future)
+		const future = "suite.Unread"
+		body, err := c.Encode(c.Kinds[0], "suite-object", "suite-op", []string{future})
 		if err != nil {
-			t.Fatalf("a record at version %d could not even be encoded: %v — a "+
+			t.Fatalf("a record needing %s could not even be encoded: %v — a "+
 				"later build publishes exactly this, and this build has to "+
 				"retain it", future, err)
 		}
 		env, err := c.Domain.Envelope(body)
 		if err != nil {
-			t.Fatalf("Envelope refused a record at version %d: %v — every field "+
+			t.Fatalf("Envelope refused a record needing %s: %v — every field "+
 				"the deferral index needs is inside it, so a build that cannot "+
 				"read it can only drop the record", future, err)
 		}
-		if env.V != future {
-			t.Errorf("the envelope reports version %d, want %d — an operator "+
-				"reads this number to decide which build to run", env.V, future)
+		if got := c.Domain.RecordFields().Unread(env.Needs); !slices.Equal(got, []string{future}) {
+			t.Errorf("the envelope says this build does not read %q, want %q — the applier "+
+				"retains a record by this list and an operator reads it to decide which "+
+				"build to run", got, future)
 		}
 		if env.Scope.Empty() {
 			t.Error("the envelope declares no scope — an empty scope claims the " +
@@ -53,11 +55,11 @@ func runEnvelope(t *testing.T, new Factory) {
 		}
 	})
 
-	// A record this build knows decodes to what it was encoded as.
-	t.Run("a record at this build's version round-trips", func(t *testing.T) {
+	// A record this build writes decodes to what it was encoded as.
+	t.Run("a record this build writes round-trips", func(t *testing.T) {
 		c := new(t)
 		requireKinds(t, c)
-		body, err := c.Encode(c.Kinds[0], "suite-object", "suite-op", c.Domain.RecordVersion())
+		body, err := c.Encode(c.Kinds[0], "suite-object", "suite-op", nil)
 		if err != nil {
 			t.Fatalf("encode: %v", err)
 		}
@@ -193,7 +195,7 @@ func applyInto(t *testing.T, new Factory, records []suiteRecord) map[string]stri
 	}
 
 	for _, r := range records {
-		body, err := c.Encode(r.kind, r.id, r.op, c.Domain.RecordVersion())
+		body, err := c.Encode(r.kind, r.id, r.op, nil)
 		if err != nil {
 			t.Fatalf("encode %s/%s: %v", r.kind, r.id, err)
 		}

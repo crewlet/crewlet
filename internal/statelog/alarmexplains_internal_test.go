@@ -27,7 +27,8 @@ import (
 func TestWhatAnAlarmSaysOfTheFaultsBesideIt(t *testing.T) {
 	t.Parallel()
 	environment := []Kind{KindApplyLag, KindClockSkew, KindFeedStopped, KindFloorUnknown, KindLogStopped,
-		KindLogTruncated, KindMaintenanceOpen, KindPoolStarved, KindVolumeLow, KindWALLarge}
+		KindLogTruncated, KindMaintenanceOpen, KindPoolStarved, KindStreamCopyShort,
+		KindVolumeLow, KindWALLarge}
 	halting := []Kind{KindExecutorResumeBlocked, KindLogStopped, KindLogTruncated}
 	lines := map[string]Kind{
 		"artifacts_serve_content_damaged": KindObjectsMissing,

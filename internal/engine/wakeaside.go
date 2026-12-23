@@ -54,18 +54,9 @@ type besideAnswer struct {
 func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) (result queue.Result, waits, asked bool) {
 
-	if d.Beside == nil {
-		return queue.Result{}, false, false
-	}
-	at, err := d.Beside(ctx, handle, evs)
-	if err != nil {
-		log.WarnContext(ctx, "seat_wake_aside_unread", "seat", handle, "error", err.Error(),
-			"detail", "the delivery is deferred rather than run beside a run that may be doing its work")
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
-		return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether the seat's runs "+
-			"work this delivery could not be read: %s", handle, err)), true, false
+	at, result, unread := d.askBeside(ctx, handle, evs)
+	if unread {
+		return result, true, false
 	}
 	if at.Key == "" {
 		return queue.Result{}, false, at.Asked
@@ -80,6 +71,27 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 		reason = "the seat's boxes are asked which of them made its commit"
 	}
 	return d.waitAside(ctx, handle, evs, at, reason), true, false
+}
+
+// askBeside is [Dispatcher.Beside]'s answer of evs, each wake handed to the runs it is
+// for on the way, or how evs are deferred where the seat's runs could not be read.
+func (d *Dispatcher) askBeside(ctx context.Context, handle string,
+	evs []*events.Event) (at besideAnswer, result queue.Result, unread bool) {
+
+	if d.Beside == nil {
+		return besideAnswer{}, queue.Result{}, false
+	}
+	at, err := d.Beside(ctx, handle, evs)
+	if err == nil {
+		return at, queue.Result{}, false
+	}
+	log.WarnContext(ctx, "seat_wake_aside_unread", "seat", handle, "error", err.Error(),
+		"detail", "the delivery is deferred rather than run beside a run that may be doing its work")
+	if d.NoteDeferred != nil {
+		d.NoteDeferred(handle)
+	}
+	return besideAnswer{}, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether the seat's "+
+		"runs work this delivery could not be read: %s", handle, err)), true
 }
 
 // waitAside sets evs aside on handle's inbox under at, for reason, or holds the

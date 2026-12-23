@@ -275,13 +275,14 @@ var categories = map[string]placement{
 
 	// A meet's record changing, one row per write (internal/meet), its
 	// words redacted where the row is built.
-	"meet_called":       {"meet", RateEngine},
-	"meet_joined":       {"meet", RateEngine},
-	"meet_declined":     {"meet", RateEngine},
-	"meet_left":         {"meet", RateEngine},
-	"meet_message_sent": {"meet", RateEngine},
-	"meet_closed":       {"meet", RateEngine},
-	"meet_confirmed":    {"meet", RateEngine},
+	"meet_called":         {"meet", RateEngine},
+	"meet_joined":         {"meet", RateEngine},
+	"meet_declined":       {"meet", RateEngine},
+	"meet_left":           {"meet", RateEngine},
+	"meet_message_sent":   {"meet", RateEngine},
+	"meet_closed":         {"meet", RateEngine},
+	"meet_confirmed":      {"meet", RateEngine},
+	"meet_outcome_posted": {"meet", RateEngine},
 
 	// Nothing in Crewlet publishes these four. DACI discussion is
 	// behavioural guidance carried on the org's own chat surfaces, and a
@@ -371,6 +372,8 @@ var categories = map[string]placement{
 	"iam_stepup_completed":   {"auth", RateAuthenticated},
 	"iam_credential_minted":  {"auth", RateAuthenticated},
 	"iam_credential_revoked": {"auth", RateAuthenticated},
+	"iam_device_added":       {"auth", RateAuthenticated},
+	"iam_device_removed":     {"auth", RateAuthenticated},
 	"iam_grants_changed":     {"auth", RateAuthenticated},
 	"iam_recovery_code_used": {"auth", RateAuthenticated},
 	// AUTHENTICATED because only a caller the password admitted can

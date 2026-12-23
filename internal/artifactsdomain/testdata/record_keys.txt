@@ -1,0 +1,312 @@
+artifacts.Audience.id
+artifacts.Audience.kind
+artifacts.AudienceKind company
+artifacts.AudienceKind seat
+artifacts.AudienceKind unit
+artifacts.Authority.actor
+artifacts.Authority.elevated
+artifacts.Authority.limits
+artifacts.Authority.origin
+artifacts.Authority.role
+artifacts.Authority.work_item
+artifacts.Capability assets
+artifacts.Capability db
+artifacts.Capability identity
+artifacts.Capability presence
+artifacts.Capability state
+artifacts.Entry.carried
+artifacts.Entry.content_type
+artifacts.Entry.object
+artifacts.Entry.path
+artifacts.Entry.script
+artifacts.Kind brand
+artifacts.Kind dashboard
+artifacts.Kind design
+artifacts.Kind doc
+artifacts.Kind html
+artifacts.Kind sheet
+artifacts.Kind slides
+artifacts.Limits.artifacts
+artifacts.Limits.company_bytes
+artifacts.Limits.data_bytes
+artifacts.Limits.data_store_bytes
+artifacts.Limits.pending_bytes
+artifacts.Manifest.entry
+artifacts.Manifest.files
+artifacts.Role commenter
+artifacts.Role contributor
+artifacts.Role editor
+artifacts.Role owner
+artifacts.Role viewer
+artifacts.ScriptPolicy.handler_hashes
+artifacts.ScriptPolicy.nonced
+artifacts.ScriptPolicy.unsafe_eval
+artifacts.ScriptPolicy.wasm_eval
+artifacts.Share.audience
+artifacts.Share.granted_at
+artifacts.Share.granted_by
+artifacts.Share.role
+artifacts.WriteOrigin api
+artifacts.WriteOrigin bridge
+artifacts.WriteOrigin dashboard
+artifacts.WriteOrigin tool
+artifactsdomain.AssetPayload.authority
+artifactsdomain.AssetPayload.content_type
+artifactsdomain.AssetPayload.name
+artifactsdomain.AssetPayload.object
+artifactsdomain.BrandAdoptPayload.authority
+artifactsdomain.BrandAdoptPayload.brand_json
+artifactsdomain.BrandAdoptPayload.css_sha
+artifactsdomain.BrandAdoptPayload.files
+artifactsdomain.BrandAdoptPayload.kit
+artifactsdomain.BrandAdoptPayload.kit_version
+artifactsdomain.BrandAdoptPayload.label
+artifactsdomain.BrandClearPayload.authority
+artifactsdomain.BrandFile.content_type
+artifactsdomain.BrandFile.object
+artifactsdomain.BrandFile.slot
+artifactsdomain.CommentAbout.head
+artifactsdomain.CommentAbout.kind
+artifactsdomain.CommentAbout.label
+artifactsdomain.CommentAbout.quote
+artifactsdomain.CommentAbout.title
+artifactsdomain.CommentAbout.version
+artifactsdomain.CommentEditPayload.body
+artifactsdomain.CommentEditPayload.mentions
+artifactsdomain.CommentEditPayload.remark
+artifactsdomain.CommentNotify.about
+artifactsdomain.CommentNotify.agents
+artifactsdomain.CommentNotify.people
+artifactsdomain.CommentNotify.working_for
+artifactsdomain.CommentOpenPayload.anchor
+artifactsdomain.CommentOpenPayload.body
+artifactsdomain.CommentOpenPayload.crop
+artifactsdomain.CommentOpenPayload.crop_type
+artifactsdomain.CommentOpenPayload.max_threads
+artifactsdomain.CommentOpenPayload.mentions
+artifactsdomain.CommentOpenPayload.notify
+artifactsdomain.CommentOpenPayload.quote
+artifactsdomain.CommentOpenPayload.remark
+artifactsdomain.CommentOpenPayload.version
+artifactsdomain.CommentRemovePayload.remark
+artifactsdomain.CommentReplyPayload.body
+artifactsdomain.CommentReplyPayload.max_remarks
+artifactsdomain.CommentReplyPayload.mentions
+artifactsdomain.CommentReplyPayload.notify
+artifactsdomain.CommentReplyPayload.remark
+artifactsdomain.CommentReplyPayload.reply_to
+artifactsdomain.CommentStatusPayload.notify
+artifactsdomain.CommentStatusPayload.version
+artifactsdomain.CreatePayload.artifact
+artifactsdomain.CreatePayload.authority
+artifactsdomain.CreatePayload.description
+artifactsdomain.CreatePayload.icon
+artifactsdomain.CreatePayload.kind
+artifactsdomain.CreatePayload.owner
+artifactsdomain.CreatePayload.owner_kind
+artifactsdomain.CreatePayload.shares
+artifactsdomain.CreatePayload.source_key
+artifactsdomain.CreatePayload.title
+artifactsdomain.CreatePayload.version
+artifactsdomain.Eviction.evicted_at
+artifactsdomain.Eviction.evicted_by
+artifactsdomain.Eviction.node_id
+artifactsdomain.Eviction.readmitted
+artifactsdomain.FolderCreatePayload.authority
+artifactsdomain.FolderCreatePayload.folders
+artifactsdomain.FolderCreatePayload.max_children
+artifactsdomain.FolderCreatePayload.max_depth
+artifactsdomain.FolderCreatePayload.max_folders
+artifactsdomain.FolderCreatePayload.owner
+artifactsdomain.FolderCreatePayload.owner_kind
+artifactsdomain.FolderCreatePayload.shares
+artifactsdomain.FolderMovePayload.authority
+artifactsdomain.FolderMovePayload.folder
+artifactsdomain.FolderMovePayload.max_children
+artifactsdomain.FolderMovePayload.max_depth
+artifactsdomain.FolderMovePayload.parent
+artifactsdomain.FolderMovePayload.root
+artifactsdomain.FolderMovePayload.shares
+artifactsdomain.FolderRemovePayload.authority
+artifactsdomain.FolderRemovePayload.folder
+artifactsdomain.FolderRemovePayload.parent
+artifactsdomain.FolderRenamePayload.authority
+artifactsdomain.FolderRenamePayload.folder
+artifactsdomain.FolderRenamePayload.name
+artifactsdomain.FolderRenamePayload.name_key
+artifactsdomain.FolderSpec.id
+artifactsdomain.FolderSpec.name
+artifactsdomain.FolderSpec.name_key
+artifactsdomain.FolderSpec.parent
+artifactsdomain.Generation.by
+artifactsdomain.Generation.from
+artifactsdomain.Generation.generation
+artifactsdomain.Generation.given_up
+artifactsdomain.Generation.prev_highest
+artifactsdomain.Generation.stream_created_at
+artifactsdomain.LinkPayload.authority
+artifactsdomain.MarkGesture.primary_reasons
+artifactsdomain.MarkGesture.read
+artifactsdomain.MarkGesture.read_through
+artifactsdomain.MarkGesture.snooze
+artifactsdomain.MarkGesture.unread
+artifactsdomain.MarkGesture.unsnooze
+artifactsdomain.MarkSnooze.record_id
+artifactsdomain.MarkSnooze.until
+artifactsdomain.MovePayload.authority
+artifactsdomain.MovePayload.from
+artifactsdomain.MovePayload.to
+artifactsdomain.MutationRecord.actor
+artifactsdomain.MutationRecord.actor_kind
+artifactsdomain.MutationRecord.mutation
+artifactsdomain.MutationRecord.operator_id
+artifactsdomain.MutationRecord.turn_id
+artifactsdomain.NotifyReason assignee
+artifactsdomain.NotifyReason mention
+artifactsdomain.NotifyReason owner
+artifactsdomain.NotifyReason participant
+artifactsdomain.PatchPayload.description
+artifactsdomain.PatchPayload.icon
+artifactsdomain.PatchPayload.label
+artifactsdomain.PatchPayload.prune
+artifactsdomain.PatchPayload.title
+artifactsdomain.PersonMarks.gesture
+artifactsdomain.PersonMarks.handle
+artifactsdomain.PersonMarks.positions
+artifactsdomain.PublishPayload.authority
+artifactsdomain.PublishPayload.version
+artifactsdomain.ReaderPayload.artifact
+artifactsdomain.ReaderPayload.version
+artifactsdomain.Recipient.addressed
+artifactsdomain.Recipient.reason
+artifactsdomain.Recipient.seat
+artifactsdomain.RecordEnvelope.created_at
+artifactsdomain.RecordEnvelope.gen
+artifactsdomain.RecordEnvelope.needs
+artifactsdomain.RecordEnvelope.op
+artifactsdomain.RecordEnvelope.op_id
+artifactsdomain.RecordEnvelope.scope
+artifactsdomain.RecordEnvelope.subject
+artifactsdomain.RecordEnvelope.writer
+artifactsdomain.ScopeSet.Subject
+artifactsdomain.ScopeSet.Terms
+artifactsdomain.ScopeTerm.a
+artifactsdomain.ScopeTerm.i
+artifactsdomain.ScopeTerm.k
+artifactsdomain.SharePayload.share
+artifactsdomain.StatusPayload.dependents
+artifactsdomain.Subject.i
+artifactsdomain.Subject.k
+artifactsdomain.TermKind artifact
+artifactsdomain.TermKind artifacts
+artifactsdomain.TermKind asset
+artifactsdomain.TermKind brand
+artifactsdomain.TermKind comment
+artifactsdomain.TermKind domain
+artifactsdomain.TermKind folder
+artifactsdomain.TermKind reader
+artifactsdomain.TermKind source
+artifactsdomain.TermKind tree
+artifactsdomain.TransferPayload.to
+artifactsdomain.TransferPayload.to_kind
+artifactsdomain.UnsharePayload.audience
+artifactsdomain.VersionLabel.label
+artifactsdomain.VersionLabel.number
+artifactsdomain.VersionPayload.base
+artifactsdomain.VersionPayload.capabilities
+artifactsdomain.VersionPayload.contract
+artifactsdomain.VersionPayload.forced
+artifactsdomain.VersionPayload.label
+artifactsdomain.VersionPayload.manifest
+artifactsdomain.VersionPayload.number
+artifactsdomain.VersionPayload.prune
+artifactsdomain.VersionPayload.restored_from
+artifactsdomain.VersionPayload.search_text
+artifactsdomain.VersionPayload.version_id
+commentanchor.Anchor.board
+commentanchor.Anchor.kind
+commentanchor.Anchor.name
+commentanchor.Anchor.page
+commentanchor.Anchor.path
+commentanchor.Anchor.point
+commentanchor.Anchor.slide
+commentanchor.Anchor.tag
+commentanchor.Anchor.text
+commentanchor.Anchor.x
+commentanchor.Anchor.y
+commentanchor.Kind design
+commentanchor.Kind html
+commentanchor.Kind slides
+commentanchor.Kind version
+commentanchor.Point.x
+commentanchor.Point.y
+iam.Actor.kind
+iam.Actor.name
+iam.Actor.operator_id
+iam.ActorKind agent
+iam.ActorKind human
+iam.ActorKind operator
+iam.ActorKind system
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
+kind artifact
+kind asset
+kind barrier
+kind eviction
+kind generation
+kind reader
+kind source
+kind trimmed
+objstore.Object.hash
+objstore.Object.key
+objstore.Object.size
+op adopt
+op barrier
+op clear
+op comment_edit
+op comment_open
+op comment_remove
+op comment_reopen
+op comment_reply
+op comment_resolve
+op create
+op eviction
+op generation
+op link_work_item
+op opened
+op patch
+op pin
+op publish
+op purge
+op purge_begin
+op read_elevated
+op remove
+op rename
+op restore
+op restore_version
+op share
+op transfer
+op trash
+op trimmed
+op unpin
+op unshare
+statelog.GivenUp.generation
+statelog.GivenUp.node
+statelog.GivenUp.seq
+statelog.GivenUp.stored_at
+statelog.Position.generation
+statelog.Position.seq
+statelog.Position.stream
+types.WorkingFor.apps
+types.WorkingFor.kind
+types.WorkingFor.login
+types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

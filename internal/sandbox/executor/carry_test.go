@@ -412,7 +412,7 @@ printf '%s' "${CLAUDE_CODE_TRANSCRIPT_LOCAL_GC-unset}" > "$FAKE_DIR/gc"
 				if len(argv) == 0 {
 					argv = []string{"sh"}
 				}
-				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), scriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 				cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir,
 					"FAKE_VERSION=" + tc.version, "CLAUDE_CODE_TRANSCRIPT_LOCAL_GC=1"}
 				var stderr strings.Builder
@@ -813,6 +813,10 @@ func TestTheContinuationCheckHoldsTheBoxsReleaseToTheFloors(t *testing.T) {
 		return sandbox.SessionArchive{Harness: executor.GrokName, SessionID: "11111111-2222-4333-8444-0000000000a1",
 			Format: executor.GrokArchiveFormat, Version: release}
 	}
+	agyArchive := func(release string) sandbox.SessionArchive {
+		return sandbox.SessionArchive{Harness: executor.AntigravityCLIName, SessionID: "11111111-2222-4333-8444-0000000000a1",
+			Format: executor.AgyArchiveFormat, Version: release}
+	}
 	const muse = "Muse Code 1.4.25 (1.4.25-R9361.1)\n"
 	const grok = "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]\n"
 	for name, tc := range map[string]struct {
@@ -869,6 +873,12 @@ func TestTheContinuationCheckHoldsTheBoxsReleaseToTheFloors(t *testing.T) {
 		"grok newer than its release":         {executor.NewGrok(), "grok 2.0.16 (0a1b2c3d4e5f, public 1.0.107) [unified]\n", 0, grokArchive("2.0.15"), true, "2.0.16", ""},
 		"grok, a pre-release":                 {executor.NewGrok(), "grok 2.0.15-rc1 (x) [unified]\n", 0, grokArchive("2.0.15"), false, "", "named no release"},
 		"grok, another release's writer":      {executor.NewGrok(), grok, 0, grokArchive("2.0.16"), false, "2.0.15", "older than the 2.0.16"},
+		"antigravity at its release":          {executor.NewAntigravityCLI(), "1.5.30\n", 0, agyArchive("1.5.30"), true, "1.5.30", ""},
+		"antigravity newer than its release":  {executor.NewAntigravityCLI(), "1.6.2\n", 0, agyArchive("1.5.30"), true, "1.6.2", ""},
+		"antigravity, both newer":             {executor.NewAntigravityCLI(), "1.6.2\n", 0, agyArchive("1.6.2"), true, "1.6.2", ""},
+		"antigravity, a newer writer":         {executor.NewAntigravityCLI(), "1.5.30\n", 0, agyArchive("1.6.2"), false, "1.5.30", "older than the 1.6.2"},
+		"antigravity, an older box":           {executor.NewAntigravityCLI(), "1.5.29\n", 0, agyArchive("1.5.30"), false, "1.5.29", "older than 1.5.30"},
+		"antigravity, an older writer":        {executor.NewAntigravityCLI(), "1.6.2\n", 0, agyArchive("1.5.29"), false, "1.6.2", "older than 1.5.30"},
 		"grok, an unreadable writer":          {executor.NewGrok(), grok, 0, grokArchive(""), false, "2.0.15", "named no release"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1218,7 +1228,7 @@ echo '{"type":"user"}' > "$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_N
 exit 3
 `)
 	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
-	cmd := exec.Command("sh", "-c", script) //nolint:gosec // the script under test
+	cmd := exec.Command("sh", scriptFile(t, script)) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}
 	var stderr strings.Builder
@@ -1271,7 +1281,7 @@ func TestABoxWithoutFindResumesItsSessionAndSaysItCutNoThread(t *testing.T) {
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit 0; fi
 for a; do printf '%s\n' "$a"; done > `+shellword.Quote(argv)+"\n")
 	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x", Resume: session}, p, "")
-	cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the script under test
+	cmd := exec.CommandContext(t.Context(), "sh", scriptFile(t, script)) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}
 	var stderr strings.Builder

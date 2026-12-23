@@ -78,6 +78,9 @@ type TurnRef struct {
 	// for the same reason — see [PendingRun.WorkSince].
 	WorkSince time.Time
 
+	// WakeIDs is the events it was dispatched for ([PendingRun.WakeIDs]).
+	WakeIDs []string
+
 	AgentID     string
 	AgentHandle string
 	Role        string
@@ -369,9 +372,10 @@ type LaunchRequest struct {
 
 	// Fence is the launching turn's own seat fence: its seat still held under
 	// the grant the turn was admitted on, and no person's pause asking its
-	// running work to stop. Asked AGAIN once the job's row exists, after the
-	// wait for room and after the read of Given, all before any box does.
-	// Nil asks nothing: a launch no turn makes.
+	// running work to stop. Asked AGAIN once the job's row exists, after every
+	// wait the seat may move in ([launchHolds.wait]'s too) and after the read of
+	// Given, all before any box does; NEVER ONCE ONE IS TAKEN, whose home a
+	// refusal would cost. Nil asks nothing: a launch no turn makes.
 	//
 	// ASKED AFTER THE ROW, not only before the launch, because a stop lists the
 	// seat's rows ([Coordinator.StopSeat]): one landing between the first check
@@ -379,6 +383,13 @@ type LaunchRequest struct {
 	// just stopped. Now every stop finds the row or is refused here, since the
 	// node takes the pause into its copy before it lists.
 	Fence func() error
+
+	// Draining answers why once the launch's node drains, nil before, and ends its
+	// waits for room and for a cluster that does not answer
+	// ([Coordinator.waitOver]). Nil asks nothing: a launch whose turn's messages cannot
+	// go back to its seat (a relaunch, a meet's turn) would lose the turn, and waits
+	// on through a drain.
+	Draining func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
 	// person's authority to send the turn a note is decided on
@@ -475,6 +486,9 @@ type LaunchRequest struct {
 	keptHomeOnly bool
 	keptLoss     executorkeep.BoxLoss
 
+	// holds are the boxes the launch holds until it returns (boxhold.go).
+	holds *launchHolds
+
 	// given is what Given read, the job's servers and credential joined to it:
 	// set by [Coordinator.Launch] alone.
 	given Given
@@ -518,6 +532,11 @@ type Given struct {
 	// is seeded with none and keeps none. A run signs in only at the address that
 	// sign-in was configured with.
 	NoLogin bool
+
+	// EntryVars is the names of the variables of Env the run's entry brings, the
+	// agent setting none of them: what the entry signs in by among them goes where
+	// the entry says, never where the box's login file does ([Coordinator.settleAddresses]).
+	EntryVars []string
 
 	// HomePaths is each variable the job is handed a path in its box under,
 	// to that path relative to the box's home: a file a CLI is pointed at by
@@ -1037,6 +1056,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	row := PendingRun{
 		TurnID: req.Turn.TurnID, WorkKey: req.Turn.WorkKey,
 		WorkSince:   req.Turn.WorkSince,
+		WakeIDs:     slices.Clone(req.Turn.WakeIDs),
 		AgentHandle: req.Turn.AgentHandle,
 		AgentID:     req.Turn.AgentID, Role: req.Turn.Role,
 		// WRITTEN WITH THE ROW, before the box exists, because every
@@ -1204,6 +1224,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.Spec.TurnID = req.Turn.TurnID
 	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
 	req.Spec.Seat = req.Turn.AgentID
+	// AND UNDER ITS SEAT'S LEASE, by which a home several nodes reach goes to
+	// the newest launch of its turn ([Spec.SeatEpoch]).
+	req.Spec.SeatEpoch = fence.Epoch
 	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
 	req.Spec.Conversation = req.Turn.ConversationKey
 	// ROOM ON THE NODE FOR THE RUN, waited for in arrival order before the box
@@ -1220,8 +1243,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// bound, and before anything of the box exists, since it is made with these
 	// ([LaunchRequest.Given]). What a cell still waits for to make the box, a
 	// kubernetes pod its node, runs on their time. NOT FOR A LAUNCH THAT ENDED
-	// IN ITS WAIT, whose credentials nobody would use ([Coordinator.launchOver]).
-	if err = c.launchOver(ctx, req); err == nil && req.Given != nil {
+	// IN ITS WAIT, whose credentials nobody would use ([Coordinator.launchOver]),
+	// its lead's wait for a home among them ([Coordinator.lostAtLead]).
+	if err = c.launchOver(ctx, req); err == nil {
+		err = c.lostAtLead(ctx, m, req, opened)
+	}
+	if err == nil && req.Given != nil {
 		if req.given, err = req.Given(ctx); err != nil {
 			err = fmt.Errorf("sandbox: what the run's box is given: %w", err)
 		}
@@ -1288,11 +1315,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		reused  bool
 		dropped droppedLogin
 	)
+	req.holds = c.holdsOf(req)
+	defer req.holds.end()
 	took := c.takeKept(ctx, m, req, opened)
 	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason
-	if took.box != nil {
+	switch {
+	case took.err != nil:
+		err = took.err
+	case took.box != nil:
 		box, runner = took.box, took.runner
-	} else {
+	default:
 		var got acquired
 		got, err = c.acquire(ctx, m, req, opened.Prior)
 		box, runner, reused, dropped = got.box, got.runner, got.reused, got.dropped
@@ -1309,14 +1341,31 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
+	settled, err := c.settleAddresses(ctx, req, box, !reused)
+	if err != nil {
+		// NO JOB CONTINUES IN THIS BOX, a kept one too: left for the next launch,
+		// it would fail that one the same way.
+		opening.reclaimsBox()
+		opening.fail(ctx, err)
+		return LaunchResult{}, err
+	}
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
-	// as no step at launch clones from Gitlet ([SetupStep]).
+	// as no step at launch clones from Gitlet ([SetupStep]). ONCE ITS LOGIN IS
+	// SETTLED, since a login taken out takes this file along ([removeLoginFiles]).
 	if gitAccess != "" {
 		if err = ApplySetup(ctx, box, []SetupStep{GitAccessStep(gitAccess)}, nil); err != nil {
 			opening.fail(ctx, err)
 			return LaunchResult{}, fmt.Errorf("sandbox: writing the run's Gitlet credential into its box: %w", err)
 		}
+	}
+	if !reused {
+		dropped = settled
+	}
+	if dropped.keptOut != "" {
+		// NOT SIGNED IN BY ITS ENTRY, so neither its usage, its limits nor a refusal
+		// is the entry's sign-in's.
+		req.given.SignInID = NoSignIn
 	}
 	var read *BoxFacts
 	if !reused && req.ReadBox {
@@ -1461,29 +1510,33 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		c.tellHost(ctx, PendingRun{TurnID: req.Turn.TurnID, LaunchID: opened.LaunchID})
 	}
 	memoryRoom := memorySpool{c: c}
+	loginFiles, logins := loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules)
 	handle, err := runner.Start(ctx, box, RunRequest{
 		System:       buildSystem(req, Workspace(box.Home()), browserOut),
-		Brief:        continued.brief,
-		FreshBrief:   continued.fresh,
-		RefusedBrief: continued.refused,
+		Brief:        memory.noted(continued.brief),
+		FreshBrief:   memory.noted(continued.fresh),
+		RefusedBrief: memory.noted(continued.refused),
 		FreshWiring:  freshWiring,
 		Resume:       continued.session,
 		Carried:      continued.carried,
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
+		SeededLogin:  launchSeeded(req, box),
 		GitOwn:       added.GitOwn,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the
 		// caller passed alongside would be a second answer to the same
 		// question, and it was the one nobody filled in: every launch
 		// went out uncapped while the field looked wired.
-		Limits:    Limits{MaxTurns: req.Spec.MaxTurns},
-		Model:     req.Model,
-		Effort:    req.Effort,
-		WebDenied: req.WebDenied,
-		Workflows: req.Workflows,
-		Memory:    memory,
+		Limits:     Limits{MaxTurns: req.Spec.MaxTurns},
+		Model:      req.Model,
+		Effort:     req.Effort,
+		Logins:     logins,
+		LoginFiles: loginFiles,
+		WebDenied:  req.WebDenied,
+		Workflows:  req.Workflows,
+		Memory:     memory,
 		// WHERE A STORE OF THAT MEMORY IS READ FOR ITS HARNESS: taken only by a
 		// runner that asks, and given back below.
 		MemoryRoom: memoryRoom.spool,
@@ -1728,6 +1781,11 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 		if nowErr != nil {
 			log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID,
 				"sandbox_id", prior.SandboxID, "error", nowErr.Error(), "detail", "the box is not continued in")
+		}
+		// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go): a poll of
+		// its last job may. Refused, the launch ends here.
+		if heldErr := req.holds.wait(ctx, prior.SandboxID); heldErr != nil {
+			return acquired{}, heldErr
 		}
 		if prior.ContinuesIn(req.Spec, now) {
 			box, runner, reconnectErr := m.Reconnect(ctx, req.Spec.Placement, prior.SandboxID, req.Spec.Harness)

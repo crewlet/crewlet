@@ -36,6 +36,7 @@ type demotedCount struct {
 
 // Read implements [sandbox.KeptCount].
 func (k *demotedCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveCount, error) {
+	box = homeFiles(box)
 	out := k.runner.harness.Output(PathsFor(box))
 	if !out.Events {
 		return k.count(), nil

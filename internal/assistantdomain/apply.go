@@ -204,11 +204,11 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindOwner:
 		return applyOwner(ctx, tx, c, payload)
 	}
-	// An unknown kind reaches here only at a version this build reads: a writer
-	// published a kind it never declared, and failing makes that visible.
+	// An unknown kind reaches here only when the record names no field for it: a
+	// writer published a kind it never declared, and failing makes that visible.
 	return 0, fmt.Errorf("assistantdomain: %s is not a kind this build applies, "+
-		"and the record at %s claims version %d: a kind is declared before it is "+
-		"published", record.Subject.Kind, rec.Position, record.V)
+		"and the record at %s names no field that says so: a kind is declared before "+
+		"it is published", record.Subject.Kind, rec.Position)
 }
 
 // applyEviction records a node's removal from this log, or its readmission, as

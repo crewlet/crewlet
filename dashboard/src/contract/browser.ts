@@ -341,6 +341,7 @@ export const BROWSER_INPUT_REFUSALS = [
   "page_crashed",
   "boot_changed",
   "not_held",
+  "no_answer",
   "page_unresponsive",
   "undeclared",
 ] as const;

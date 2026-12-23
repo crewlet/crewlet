@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -482,10 +483,9 @@ func TestAnUnreadLogClockBoundsNothingTheLogStamped(t *testing.T) {
 		t.Errorf("the sweep left sessions %q, want only the ended one %s (the one "+
 			"past its deadline, %s, is collected on fleet time)", got, ended, lapsed)
 	}
-	if rig.lastReadableBy(iamdomain.LogClockVersion - 1) {
-		t.Errorf("a sweep that read no log clock is readable by a build before "+
-			"version %d, which would collect what the log stamped against Expired",
-			iamdomain.LogClockVersion)
+	if needs := rig.lastNeeds(); !slices.Equal(needs, []string{"Sweep.Closed"}) {
+		t.Errorf("a sweep that read no log clock names %q, so a build that does not "+
+			"read Closed would collect what the log stamped against Expired", needs)
 	}
 }
 
@@ -520,9 +520,9 @@ type logUnread struct{}
 
 func (logUnread) Clock(context.Context) (time.Time, error) { return time.Time{}, errLogUnread }
 
-// lastReadableBy reports whether a build reading record version `reads`
-// applies the newest record on the rig's log, or retains it.
-func (r *writeRig) lastReadableBy(reads int) bool {
+// lastNeeds is the versioned fields the newest record on the rig's log names,
+// as the framework reads them.
+func (r *writeRig) lastNeeds() []string {
 	r.t.Helper()
 	last, err := r.log.End(r.t.Context())
 	if err != nil {
@@ -540,7 +540,7 @@ func (r *writeRig) lastReadableBy(reads int) bool {
 	if err != nil {
 		r.t.Fatalf("envelope record %d: %v", last, err)
 	}
-	return env.ReadableBy(reads)
+	return env.Needs
 }
 
 // readsOf is an identity log whose clock reads at and counts its readings.

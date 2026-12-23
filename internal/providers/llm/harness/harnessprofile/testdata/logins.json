@@ -198,6 +198,32 @@
     "carried": {
       "auth.json": "{\n  \"anthropic\": {\n    \"access\": \"anthropic-access-2\",\n    \"expires\": 1795003600000,\n    \"refresh\": \"anthropic-refresh-2\",\n    \"type\": \"oauth\"\n  },\n  \"openai-codex\": {\n    \"access\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWFjY3Qtc2VhdCIsImlhdCI6MiwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImFjY3Qtc2VhdCJ9fQ.c2ln\",\n    \"accountId\": \"acct-seat\",\n    \"expires\": 1795003600000,\n    \"refresh\": \"refresh-2\",\n    \"type\": \"oauth\"\n  }\n}\n"
     },
+    "lapsed": [
+      {
+        "carried": {
+          "auth.json": "{\n  \"anthropic\": {\n    \"access\": \"anthropic-access-1\",\n    \"expires\": 1795000000000,\n    \"refresh\": \"anthropic-refresh-1\",\n    \"type\": \"oauth\"\n  },\n  \"openai-codex\": {\n    \"access\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWFjY3Qtc2VhdCIsImlhdCI6MiwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImFjY3Qtc2VhdCJ9fQ.c2ln\",\n    \"accountId\": \"acct-seat\",\n    \"expires\": 1795003600000,\n    \"refresh\": \"refresh-2\",\n    \"type\": \"oauth\"\n  }\n}\n"
+        },
+        "copy": {
+          "auth.json": "{\n  \"anthropic\": {\n    \"type\": \"PINNED-CHANGE\",\n    \"access\": \"\",\n    \"refresh\": \"\",\n    \"expires\": 0\n  },\n  \"openai-codex\": {\n    \"type\": \"oauth\",\n    \"access\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWFjY3Qtc2VhdCIsImlhdCI6MiwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImFjY3Qtc2VhdCJ9fQ.c2ln\",\n    \"refresh\": \"refresh-2\",\n    \"expires\": 1795003600000,\n    \"accountId\": \"acct-seat\"\n  }\n}\n"
+        }
+      },
+      {
+        "carried": {
+          "auth.json": "{\n  \"anthropic\": {\n    \"access\": \"anthropic-access-2\",\n    \"expires\": 1795003600000,\n    \"refresh\": \"anthropic-refresh-2\",\n    \"type\": \"oauth\"\n  },\n  \"openai-codex\": {\n    \"access\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWFjY3Qtc2VhdCIsImlhdCI6MSwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImFjY3Qtc2VhdCJ9fQ.c2ln\",\n    \"accountId\": \"acct-seat\",\n    \"expires\": 1795000000000,\n    \"refresh\": \"refresh-1\",\n    \"type\": \"oauth\"\n  }\n}\n"
+        },
+        "copy": {
+          "auth.json": "{\n  \"anthropic\": {\n    \"type\": \"PINNED-CHANGE\",\n    \"access\": \"anthropic-access-2\",\n    \"refresh\": \"anthropic-refresh-2\",\n    \"expires\": 1795003600000\n  },\n  \"openai-codex\": {\n    \"type\": \"oauth\",\n    \"access\": \"\",\n    \"refresh\": \"\",\n    \"expires\": 0,\n    \"accountId\": \"acct-seat\"\n  }\n}\n"
+        }
+      },
+      {
+        "carried": {
+          "auth.json": "{\n  \"anthropic\": {\n    \"type\": \"oauth\",\n    \"access\": \"anthropic-access-1\",\n    \"refresh\": \"anthropic-refresh-1\",\n    \"expires\": 1795000000000\n  },\n  \"openai-codex\": {\n    \"type\": \"oauth\",\n    \"access\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWFjY3Qtc2VhdCIsImlhdCI6MSwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImFjY3Qtc2VhdCJ9fQ.c2ln\",\n    \"refresh\": \"refresh-1\",\n    \"expires\": 1795000000000,\n    \"accountId\": \"acct-seat\"\n  }\n}\n"
+        },
+        "copy": {
+          "auth.json": "{\n  \"anthropic\": {\n    \"type\": \"oauth\",\n    \"access\": \"\",\n    \"refresh\": \"\",\n    \"expires\": 0\n  },\n  \"openai-codex\": {\n    \"type\": \"oauth\",\n    \"access\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWFjY3Qtb3RoZXIiLCJpYXQiOjEsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW90aGVyIn19.c2ln\",\n    \"refresh\": \"refresh-9\",\n    \"expires\": 1795003600000,\n    \"accountId\": \"acct-other\"\n  }\n}\n"
+        }
+      }
+    ],
     "other": {
       "auth.json": "{\n  \"anthropic\": {\n    \"type\": \"oauth\",\n    \"access\": \"anthropic-access-9\",\n    \"refresh\": \"anthropic-refresh-9\",\n    \"expires\": 1795003600000\n  },\n  \"openai-codex\": {\n    \"type\": \"oauth\",\n    \"access\": \"eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWFjY3Qtb3RoZXIiLCJpYXQiOjEsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LW90aGVyIn19.c2ln\",\n    \"refresh\": \"refresh-9\",\n    \"expires\": 1795003600000,\n    \"accountId\": \"acct-other\"\n  }\n}\n"
     },

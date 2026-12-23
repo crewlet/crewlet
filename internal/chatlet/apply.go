@@ -62,9 +62,9 @@ func (a *Applier) Committed(context.Context) { a.live.drain() }
 //
 // The erase marker is not a gate: a message record's subject names the ROOM
 // ([KindMessage]), so the ids to compare against [chat_deletions] live in a
-// PAYLOAD, unreadable at an unknown version; a gate decoding it would say "not
-// gated" for exactly the records a rolling upgrade cannot read. [messageErased]
-// consults it where the payload is decoded.
+// PAYLOAD, unreadable where the record needs an unread field; a gate decoding
+// it would say "not gated" for exactly the records a rolling upgrade cannot
+// read. [messageErased] consults it where the payload is decoded.
 func (a *Applier) Gated(ctx context.Context, tx *sql.Tx, rec statelog.Record) (
 	statelog.Reason, bool, error) {
 
@@ -154,13 +154,13 @@ func (a *Applier) apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindMessage:
 		return a.applyMessage(ctx, tx, at)
 	}
-	// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY BY WAY OF A RECORD
-	// AT A VERSION IT CAN READ, which is a writer publishing a kind it
-	// never declared. Retaining it would file it under a kind nothing will
+	// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY WHEN THE RECORD
+	// NAMES NO FIELD FOR IT, which is a writer publishing a kind it never
+	// declared. Retaining it would file it under a kind nothing will
 	// ever apply; failing is what makes the writer's mistake visible.
 	return 0, fmt.Errorf("chatlet: %s is not a kind this build applies, and the "+
-		"record at %s claims version %d — a kind is declared before it is "+
-		"published", rec.Subject.Kind, rec.Position, record.V)
+		"record at %s names no field that says so: a kind is declared before it "+
+		"is published", rec.Subject.Kind, rec.Position)
 }
 
 // applyContext is what every case needs, gathered once.

@@ -82,8 +82,8 @@ func (h *applyHarness) derivedRows() int {
 func TestADerivedColumnIsRederivedOnFirstApplyAfterUpgrade(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("the old build's run: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestADerivedColumnIsRederivedOnFirstApplyAfterUpgrade(t *testing.T) {
 
 	// THE UPGRADE: a build deriving at 1 boots over the old build's rows.
 	upgraded := h.deriving(1)
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
 	if err := h.run(3); err != nil {
 		t.Fatalf("the upgraded build's run: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestADerivedColumnIsRederivedOnFirstApplyAfterUpgrade(t *testing.T) {
 
 	// THE SAME RULES AGAIN: a restart re-derives nothing.
 	same := h.deriving(1)
-	h.fetch.offer(4, env(4, "edit", "d", "op-4", 1))
+	h.fetch.offer(4, env(4, "edit", "d", "op-4", nil))
 	if err := h.run(4); err != nil {
 		t.Fatalf("the restart's run: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestADerivedColumnIsRederivedOnFirstApplyAfterUpgrade(t *testing.T) {
 		t.Fatalf("stage a newer build's rows: %v", err)
 	}
 	older := h.deriving(1)
-	h.fetch.offer(5, env(5, "edit", "e", "op-5", 1))
+	h.fetch.offer(5, env(5, "edit", "e", "op-5", nil))
 	if err := h.run(5); err != nil {
 		t.Fatalf("the older build's run: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestAFreshCheckpointIsStampedWithTheRulesThatDerivedIt(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	first := h.deriving(3)
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestAFreshCheckpointIsStampedWithTheRulesThatDerivedIt(t *testing.T) {
 			got, stored)
 	}
 	again := h.deriving(3)
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}

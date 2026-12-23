@@ -132,7 +132,7 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 					}
 					put(t, kept, s.under(s.files[1]), "the second note, changed\n")
 					before = treeOf(t, target)
-					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -199,7 +199,7 @@ func TestTwoBoxesOverOneDirectoryTakeNothingOfEachOthers(t *testing.T) {
 			before := treeOf(t, target)
 			_, goes := s.movedDir(t, boxes[0])
 			for i, box := range boxes {
-				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -251,7 +251,7 @@ func TestAParentTheRunMovedOutsideTakesNothing(t *testing.T) {
 			}
 			put(t, dir, s.under(s.files[1]), "changed\n")
 			before := treeOf(t, target)
-			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil || len(take.Changes) != 0 ||
 				leftByPath(take)[s.scope.stored()] != executorkeep.LeftPlaceUnusable {
 				t.Errorf("the take hands back %v and leaves out %v (%v), want nothing and the scope %q", takenPaths(take),
@@ -284,7 +284,7 @@ func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
 		link(t, theirs, filepath.Join(home, "notes"))
 		before := treeOf(t, theirs)
 		launchClaudeMemory(t, r, box, mem)
-		take, err := r.TakeMemory(t.Context(), box, nil, nil)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 		if err != nil || len(take.Changes) != 0 || leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftPlaceUnusable {
 			t.Errorf("the take hands back %v and leaves out %v (%v)", takenPaths(take), take.LeftOut.Files, err)
 		}
@@ -411,7 +411,7 @@ func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
 			for _, launch := range []string{"the next launch", "the one after it"} {
 				last = launchMemory(t, r, box, mem, sandbox.MemorySetup{From: last})
 				stands(launch)
-				take, err := r.TakeMemory(t.Context(), box, nil, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 				if why := leftByPath(take)[hermesSkillsDir]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftSetupUnknown {
 					t.Errorf("%s: the take hands back %v and names the scope %q (%v), want nothing and %q", launch, takenPaths(take),
 						why, err, executorkeep.LeftSetupUnknown)
@@ -465,7 +465,7 @@ func TestASharedScopeNoLaunchListsComesBackWithItsHome(t *testing.T) {
 					t.Fatal(err)
 				}
 				launchMemory(t, s.runner, box, s.memory(), src)
-				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 				if why := leftByPath(take)[s.scope.stored()]; err != nil || why != "" || !s.holds(at, s.memory()) {
 					t.Errorf("back in the home the scope is left out as %q (%v), its files restored: %v", why, err,
 						s.holds(at, s.memory()))
@@ -541,7 +541,7 @@ func TestALostSetupFileCostsOneJob(t *testing.T) {
 	src := sandbox.MemorySetup{Made: true, Reverted: reverted}
 	for _, want := range []executorkeep.LeftOutReason{executorkeep.LeftSetupUnknown, ""} {
 		last = launchMemory(t, r, box, mem, src)
-		take, err := r.TakeMemory(t.Context(), box, nil, nil)
+		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 		if err != nil || leftByPath(take)[hermesSkillsDir] != want || (readBoxFile(home, mine) != "") != (want == "") {
 			t.Errorf("a take names the scope %q (%v) with the seat's skill reading %q, want %q", leftByPath(take)[hermesSkillsDir], err,
 				readBoxFile(home, mine), want)

@@ -535,7 +535,7 @@ func FuzzTheApplierDecisionIsTotal(f *testing.F) {
 			return
 		}
 		jane := person("jane", artifacts.RoleEditor).Authority
-		payload, err := json.Marshal(artifactdata.WritePayload{V: 1, Authority: jane,
+		payload, err := json.Marshal(artifactdata.WritePayload{Authority: jane,
 			Write: artifacts.DataWrite{Ops: batch}})
 		if err != nil {
 			return

@@ -115,7 +115,7 @@ func TestContract(t *testing.T) {
 		// what follows the prefix.
 		Unfinished: func(t *testing.T, b objstore.Backend) objstore.Pending {
 			srv, _ := servers.Load(b)
-			return objstore.Pending{Name: "files/unfinished",
+			return objstore.Pending{Name: "files/unfinished", Leftover: true,
 				ID: srv.(*s3fake.Server).Begin("crewlet/files/unfinished")}
 		}})
 }

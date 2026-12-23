@@ -187,11 +187,12 @@ func harnesses(names []string) string {
 // ([SeatMemory.Note], [SeatMemory.Elsewhere]): the room
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
-// slipping past the budget: Antigravity CLI's and GitHub Copilot CLI's (the
-// scopes it may be offered and where, who reads it and wrote its recall). A
+// slipping past the budget: Claude Code's (how a note names its project),
+// Antigravity CLI's and GitHub Copilot CLI's (the scopes it may be offered and
+// where, who reads it and wrote its recall). A
 // whole number of budgetStep, set by its rule (budget_test.go). Only that
 // test's room reads it: nothing caps or reserves a note at run time.
-const MemoryNoteTokens = 400
+const MemoryNoteTokens = 600
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
@@ -491,7 +492,7 @@ func meetSection(offered []string) []string {
 	out = append(out, MeetWeigh)
 	return append(out, "`"+toolname.SpeakInMeet+"` with `wait`, or `"+toolname.WaitInMeet+"`, hears the "+
 		"answer without ending your turn. One of you closes with `"+toolname.CloseMeet+"` and the outcome, "+
-		"and posts it once where the work lives, citing the meet; the others confirm or object with `"+
+		"and posts it once where the work lives, citing the meet; the other seats confirm or object with `"+
 		toolname.AnswerMeetOutcome+"`.")
 }
 

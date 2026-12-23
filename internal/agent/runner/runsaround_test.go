@@ -2,10 +2,12 @@ package runner_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
@@ -16,10 +18,23 @@ import (
 )
 
 // aroundRuns is runs in flight around a run, as the engine would read them.
-type aroundRuns struct{ around []prompts.RunAround }
+type aroundRuns struct {
+	around []prompts.RunAround
+
+	// meanwhile is what [aroundRuns.Meanwhile] answers, for the mark it is asked
+	// after; nil for no turn ended.
+	meanwhile func(briefed int64) (prompts.Meanwhile, error)
+}
 
 func (a aroundRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
 	return a.around, nil
+}
+
+func (a aroundRuns) Meanwhile(_ context.Context, _ string, briefed int64) (prompts.Meanwhile, error) {
+	if a.meanwhile == nil {
+		return prompts.Meanwhile{}, nil
+	}
+	return a.meanwhile(briefed)
 }
 
 func (aroundRuns) Tools() []tools.Callable {
@@ -93,6 +108,82 @@ func TestAWaitedRunsAccountIsToldInItsFence(t *testing.T) {
 		if len(fences) != 1 || !strings.Contains(fences[0], "landed the logout button") ||
 			!strings.Contains(fences[0], "source=executor_session") {
 			t.Errorf("%s: the reviewer's account is not one fence of a kept session's: %q", name, fences)
+		}
+	}
+}
+
+// A CARRIED-ON RUN IS TOLD WHAT ITS SEAT DID MEANWHILE, ONCE. A session that holds
+// the run's last brief is told only the turns ended after it; one restored from an
+// earlier job's capture never read that brief and is told every one since the turn
+// began; and the run parks with the position its brief told through, so the next
+// begins there. A read that failed tells nothing and leaves the position.
+//
+// Mutation: tell every session the turns since the last brief alone, or every one
+// all of them, or move the position on a failed read, and a case goes red.
+func TestACarriedOnRunIsToldWhatItsSeatDidMeanwhileOnce(t *testing.T) {
+	t.Parallel()
+	turn := func(position int64, ask string) prompts.SeatTurn {
+		return prompts.SeatTurn{TurnEnding: prompts.TurnEnding{Turn: ask, Outcome: "completed", Ask: ask},
+			ForKind: "seat", For: "bob", SameConversation: true, Position: position}
+	}
+	read := func(briefed int64) (prompts.Meanwhile, error) {
+		return prompts.Meanwhile{Turns: []prompts.SeatTurn{turn(5, "told before"), turn(15, "ended since")},
+			Total: 2, Unbriefed: 1, Briefed: briefed, Through: 20}, nil
+	}
+	failed := func(int64) (prompts.Meanwhile, error) { return prompts.Meanwhile{}, errors.New("no log") }
+	for path, carry := range paths {
+		for name, tc := range map[string]struct {
+			last          int64
+			read          func(int64) (prompts.Meanwhile, error)
+			before, since bool
+			through       int64
+		}{
+			"the last job's session": {last: 1, read: read, since: true, through: 20},
+			"an older capture":       {last: 2, read: read, before: true, since: true, through: 20},
+			"an unread log":          {last: 1, read: failed, through: 10},
+		} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				r, req := guarded{basis: keptBasis, state: execstate.State{EndedThrough: 10}, carry: carry,
+					prep: func(r *runner.Resume) { r.Run.LaunchSeq = tc.last },
+					runs: aroundRuns{meanwhile: tc.read}}.relaunched(t)
+				if req.Session == nil {
+					t.Fatal("the relaunch continues no kept session")
+				}
+				told := keptHanded(req.Session).brief
+				if strings.Contains(told, "told before") != tc.before || strings.Contains(told, "ended since") != tc.since {
+					t.Errorf("the session is told the turn before its last brief %v and the one since %v, want %v and %v:\n%s",
+						strings.Contains(told, "told before"), strings.Contains(told, "ended since"), tc.before, tc.since, told)
+				}
+				if tc.since != strings.Contains(req.Brief, "told before") {
+					t.Errorf("a session of the round's own is told every turn %v, want %v", !tc.since, tc.since)
+				}
+				if parked, _ := r.Suspended(); parked.State.EndedThrough != tc.through {
+					t.Errorf("the run parks told through %d, want %d", parked.State.EndedThrough, tc.through)
+				}
+			})
+		}
+	}
+}
+
+// A CARRIED-ON RUN REACHES THE RUNS AROUND IT NOW: its brief lists them and it is
+// offered their tools, though it was launched alone.
+//
+// Mutation: offer a relaunch only what its launch was offered, and this goes red.
+func TestACarriedOnRunReachesTheRunsAroundItNow(t *testing.T) {
+	t.Parallel()
+	_, req := guarded{basis: keptBasis, prep: noRestart, carry: func(r *runner.Resume) {
+		r.Asked = &runner.Asked{Question: "Waiting for another run: it pushes first", BoxKept: true,
+			Answer: "The run you waited for left its seat: ended.",
+			Waited: &types.RunWaited{Turn: "run-t", Seat: "cto", Left: types.RunLeftEnded, Outcome: "completed"}}
+	}, runs: aroundRuns{around: []prompts.RunAround{{Turn: "t-2", Seat: "cto", OwnSeat: true, Stage: "running",
+		SameRequester: true, Title: "add the logout button", Label: provenance.ExecutorSession("cto")}}}}.relaunched(t)
+	if req.Session == nil || !strings.Contains(keptHanded(req.Session).brief, "add the logout button") {
+		t.Error("the carried-on session is not told of the run beside it")
+	}
+	for _, tool := range []string{toolname.ListRuns, toolname.WaitForRun} {
+		if !slices.Contains(req.Surface.Active(), tool) {
+			t.Errorf("a run carried on beside another is not offered %s", tool)
 		}
 	}
 }

@@ -67,22 +67,22 @@
 // [Publisher.resolve] answers what a durable record at a position produced, for every
 // acknowledged write, a successful wait included: an evicted node's applier drops its own record
 // under its own gate well inside the budget. It needs no coordination read or clock, the applier
-// being contiguous: passing p applies everything below it, and any eviction or deletion marker
-// that could gate p is below it. A gate drops a record by its
-// WRITER, so a record this call did not append is read off the log (a VerifiedReader) and
-// the gates asked about its writer ([Unavailable.CopyWriter], [Reason.BlamesWriter]). A
-// failed read answers what is known, never "did not land".
+// being contiguous: passing p applies everything below it, any eviction or deletion marker that
+// could gate p included. A gate drops a record by its WRITER, so a record this call did not append
+// is read off the log (a VerifiedReader) and the gates asked about its writer
+// ([Unavailable.CopyWriter], [Reason.BlamesWriter]). A failed read answers what is known, never
+// "did not land".
 //
 // # An operation id carries the instant it was minted
 //
-// Layer 1 can LOSE ROWS ([OpsRetention]), and a retry then decides again on rows holding the
-// first application and publishes a second copy. So the ledger keeps a WATERMARK in the same file, the instant before which it may
-// have lost rows ([Rows.LostBefore], ledgerloss.go), moved only forward by the sweep in the
-// same transaction. The publisher asks whether the ledger can VOUCH for an operation
-// (Publisher.vouches): it cannot for one minted before the watermark whose row it lacks, and
-// the write, a refusal included (not an [Unavailable]), is answered `unknown`, the one answer a retry cannot get wrong. THE LEDGER TRAVELS INSIDE A
-// SNAPSHOT, watermarks included ([Domain.OpsTable]), or an adopter would answer its backlog
-// `unknown`.
+// Layer 1 can LOSE ROWS ([OpsRetention]), and a retry then decides again on rows holding the first
+// application and publishes a second copy. So the ledger keeps a WATERMARK in the same file, the
+// instant before which it may have lost rows ([Rows.LostBefore], ledgerloss.go), moved only forward
+// by the sweep in the same transaction. The publisher asks whether the ledger can VOUCH for an
+// operation (Publisher.vouches): it cannot for one minted before the watermark whose row it lacks,
+// and the write, a refusal included (not an [Unavailable]), is answered `unknown`, the one answer a
+// retry cannot get wrong. THE LEDGER TRAVELS INSIDE A SNAPSHOT, watermarks included
+// ([Domain.OpsTable]), or an adopter would answer its backlog `unknown`.
 //
 // The instant is the id's OWN, a UUIDv7 recovered with [OpMintedAt] and minted only by
 // [NewOpID], [DeriveOpID] and [StepOpID]: every retry reuses the id, and a value stamped
@@ -121,31 +121,29 @@
 //
 // # Retention rests on the ENVELOPE, so a writer can ask who reads what
 //
-// A kind whose envelope an older build REFUSES is a stop there, whatever its version. So each data
-// node's heartbeat names the highest record version it reads per log
-// ([NodePosition].RecordVersion), and a writer of such a kind waits on [Readers] until every
-// node applying the log reads it.
+// A kind whose envelope an older build REFUSES is a stop there, whatever it needs. So a writer of
+// such a kind waits on [Readers] until every node applying the log has SAID it reads them, in a
+// record of its own per log and node ([coord.RecordReads]): the position row is one bounded value,
+// with no room for the names. No record is "has not said" and keeps the wait shut, never "reads
+// nothing newer", which is an empty list. It is written before presence and before the appliers
+// run, or an older build started under a newer one's id would apply while the newer's names stood;
+// and a heartbeat writes a lost one again, so no wait needs a restart.
 //
-// Each data node also records the NAMES of the fields it reads ([coord.RecordReads]), per log:
-// the position row, one bounded value, has no room. No record is "has not said", never "reads
-// nothing newer", an empty list. Written before presence and appliers, or an older build
-// started under a newer one's id would apply while the newer's names stood; a heartbeat writes a
-// lost one again.
+// # A record names the fields it needs
 //
-// # A record is stamped with the lowest version that reads it
-//
-// The version is a promise to the builds that PRECEDE the writer: below what its fields need,
-// an older node applies it with the field dropped; above, every older node retains it. A domain declares a [RecordFields] table and its
-// encoder stamps [RecordFields.Minimum]; [Domain.RecordVersion] is exactly the table's highest
-// ([RecordFields.Check]).
+// A record's envelope names every versioned field it carries, and none for the base format, for the
+// builds that PRECEDE the writer: an older node retains a record needing a field it does not read,
+// where with the name left out it would apply the record and drop the field. NAMES, NEVER A NUMBER:
+// two changes each adding a field would both take the next version. A domain's [RecordFields] table
+// is what its build reads, and its encoder states [RecordFields.Stamp].
 //
 // # A record's broker instant is one value, however the record arrived
 //
 // The broker's instant is the one instant an applier may write of its own
 // ([ApplyOptions.StoredAt]). Live it arrives in nanoseconds and local zone, from the deferred
 // table in the store's encoding (UTC, microsecond), and a document keeps what it is handed. So
-// the loop hands every applier the second shape on both paths ([Record.StoredAt]). No record
-// version and no [Readers] gate ride on it: no record changed.
+// the loop hands every applier the second shape on both paths ([Record.StoredAt]). No versioned
+// field and no [Readers] gate ride on it: no record changed.
 //
 // # THE FLOOR THEOREM
 //
@@ -173,8 +171,9 @@
 //
 // (i) On every object this node holds no deferred SCOPE term for, settled implies applied here,
 // or the record produced no rows on any node. The write path's step 0 probes the deferred-scope
-// index. THE PROBE IS OVER THE SCOPE AND NOT THE SUBJECT: a record deferred under A that also rewrote B's row leaves nothing on B's subject, so
-// B's next writer would retry at zero and silently overwrite the deferred mutation.
+// index. THE PROBE IS OVER THE SCOPE AND NOT THE SUBJECT: a record deferred under A that also
+// rewrote B's row leaves nothing on B's subject, so B's next writer would retry at zero and silently
+// overwrite the deferred mutation.
 //
 // (ii) F <= C+1 is VERIFIED WITHIN THE CALL by every writer reaching an expectation of zero
 // ([Replayable](C, F)); C+1 because a node one below the floor holds everything that may be
@@ -212,53 +211,51 @@
 // An anchor below the floor names a record the log no longer holds; kept, the table grows by every
 // subject the log carried. The trim removes them (ADR-0080): after each purge it appends a
 // [TrimmedKind] record naming the log's first surviving sequence ([PlanSweep]), and every applier
-// removes that log's anchors below it in the applying transaction, never a sweep beside the
-// applier (replicated state, ADR-0002). A write whose anchor went takes the road to zero an
-// unwritten object takes, which the proof covers. The deferral probe, the per-tick floor check and
-// the per-write fence are LOAD-BEARING: none may be optimised away as a rare case.
+// removes that log's anchors below it in the applying transaction, never a sweep beside the applier
+// (replicated state, ADR-0002). A write whose anchor went goes to zero as an unwritten object's
+// does, which the proof covers. The deferral probe, the per-tick floor check and the per-write
+// fence are LOAD-BEARING.
 //
 // # And the premise under all of it: ONE STREAM
 //
 // C, F, every anchor and every broker answer are sequences compared as numbers in one space. A
 // stream rebuilt under the same name counts from 1 again, so C still clears F and an expectation
-// can match by coincidence. So every write asks the applier's stream identity ([Identity]) before
-// anything and again before every append, and a node whose log is not the one its rows are keyed
-// to refuses every write and read, `wrong_stream`, until an operator re-anchors THAT log
-// ([Reanchor]), moving it alone into a new generation. WHICH instant identifies a stream is
-// ADR-0083: the one its creator stamped into its configuration ([CreatedAtKey]), which a snapshot
-// restore keeps and the broker's own does not, read only through [StreamCreatedAt].
+// can match by coincidence. So every write asks the applier's stream identity ([Identity]) first
+// and before every append, and a node whose log is not the one its rows are keyed to refuses every
+// write and read, `wrong_stream`, until an operator re-anchors it ([Reanchor]), moving that log
+// alone into a new generation. WHICH instant identifies a stream is ADR-0083: the one its creator
+// stamped into its configuration ([CreatedAtKey]), which a snapshot restore keeps and the broker's
+// own does not, read only through [StreamCreatedAt].
 //
 // A broker restored from an older copy keeps stream and instant, and the log ENDS below this node's
-// checkpoint ([ZeroFence] compares that end against the applier's LIVE checkpoint). What still
-// breaks the premise is the RECORD at the checkpoint, which never changes on one stream: the
-// applier verifies it by broker instant before applying past it whenever what follows may be
-// another history ([Runner.VerifyCheckpoint]), first GIVING BACK everything held past it.
-// Another record there is [ErrLogDiverged], kept in the node estate and ended only by a reanchor
-// or adoption; a reanchor leaves every OTHER node of the domain
-// ([ErrGenerationPassed]) to adopt a snapshot of the new generation.
+// checkpoint ([ZeroFence] compares that end against the applier's LIVE checkpoint). What breaks the
+// premise is the RECORD at the checkpoint, fixed on one stream: the applier verifies it by broker
+// instant before applying past it whenever what follows may be another history
+// ([Runner.VerifyCheckpoint]), first GIVING BACK everything held past it. Another record there is
+// [ErrLogDiverged], kept in the node estate and ended only by a reanchor or adoption; a reanchor
+// leaves every OTHER node ([ErrGenerationPassed]) to adopt a snapshot of its generation. An offered
+// copy is judged by its checkpoint alone (its manifest has no [Opener]): the adopter of one whose
+// opener the log lost stops at its start.
 //
 // # A reanchor's generation record skips the publisher
 //
 // It goes straight to the broker ([appendGeneration]): every fence of the write authority is about
-// the stream the rows are keyed to, and this write exists to leave it. Identity is the operator's
-// confirmation of the LIVE creation instant, checked before the append and again after; eviction is
-// asked by [Reanchor]; the floor theorem does not apply, nor [Reservation.Bytes] (a gate record).
+// the stream the rows are keyed to, which this write leaves. Identity is the operator's
+// confirmation of the LIVE creation instant, checked before the append and after; eviction is
+// asked by [Reanchor]; neither the floor theorem nor [Reservation.Bytes] applies (a gate record).
 //
 // # A domain declares its own stream
 //
 // A [Domain] declares its stream ([Domain.Stream]), run at the node's Tier A byte ceiling
-// ([StreamSpec.Instantiates]). A domain is also a site in several per-domain lists across the tree,
-// and a list that misses a new one fails SILENTLY: add it wherever an existing domain appears.
+// ([StreamSpec.Instantiates]). A domain is also a site in several per-domain lists, and one
+// that misses it fails SILENTLY: add it wherever another domain appears.
 //
 // # Recovery is three loops on every data node, and the trim a fourth
 //
 // Adopting a peer's snapshot is real only while every data node runs the POSITION HEARTBEAT (its
 // rows are the counted set; a node publishing none is one the trim passes), the SNAPSHOTTER and the
-// DONOR; the TRIM ([Trim]) is the fourth.
-//
-// # What a write costs, measured
-//
-// A LINEARIZABLE READ is a barrier append, then this node REACHING the record ([Runner.Reached]).
+// DONOR; the TRIM ([Trim]) is the fourth. A LINEARIZABLE READ is a barrier append, then this
+// node REACHING the record ([Runner.Reached]).
 //
 // # Who may write a log: every writer is counted, but for its own boot
 //
@@ -288,9 +285,10 @@
 // ordinary appends are refused `log_full` at a SOFT ceiling, [Reservation.Bytes] below the broker's,
 // and only records that install or lift a node's gate land between: an eviction, its readmission,
 // a reanchor's generation record. A PURGE IS NOT one: it frees nothing until the trim runs and
-// nothing bounds how many an operator issues, so it could spend the room an eviction is kept for. Only a log that claims identity keeps a reserve
-// ([ReservationOf]), the larger of the FLEET TERM ([GateReserveFleet] peers' largest appends in
-// flight, plus [GateRoom]) and a sixteenth of the ceiling ([GateReserveDivisor]).
+// nothing bounds how many an operator issues, so it could spend the room an eviction is kept for.
+// Only a log that claims identity keeps a reserve ([ReservationOf]), the larger of the FLEET TERM
+// ([GateReserveFleet] peers' largest appends in flight, plus [GateRoom]) and a sixteenth of the
+// ceiling ([GateReserveDivisor]).
 //
 // # The capacity operation's state machine
 //
@@ -313,9 +311,8 @@
 // ([TransitionID]), published as an inbound delivery that wakes the seats (ADR-0095). It is never
 // a record on a log, which at its ceiling would refuse it.
 //
-// # A run waiting for an operator is raised fleet-wide
-//
-// The give-up never ends such a run ([KindExecutorResumeBlocked]), so its alarm is fleet-wide.
+// A run waiting for an operator is raised fleet-wide, for the give-up never ends one
+// ([KindExecutorResumeBlocked]).
 //
 // # Whose failure a refusal is
 //

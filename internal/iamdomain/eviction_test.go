@@ -207,11 +207,11 @@ func TestAGenerationRecordNamesItsAuthorAndCarriesItsStamp(t *testing.T) {
 				t.Fatalf("decode the envelope: %v", err)
 			}
 			if env.Gen != 2 || env.Writer != "node-a" || env.OpID != record.OpID ||
-				env.V != iamdomain.BaseRecordVersion {
+				len(env.Needs) != 0 {
 				t.Errorf("the envelope reads generation %d, writer %q, op %q, "+
-					"version %d — want the generation it opens, the node that "+
-					"wrote it, its own operation and the base version a peer "+
-					"never defers", env.Gen, env.Writer, env.OpID, env.V)
+					"needs %q — want the generation it opens, the node that "+
+					"wrote it, its own operation and nothing a peer could "+
+					"defer it for", env.Gen, env.Writer, env.OpID, env.Needs)
 			}
 			decoded, err := iamdomain.Decode(record.Payload)
 			if err != nil {

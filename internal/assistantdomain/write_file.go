@@ -79,7 +79,7 @@ func (w *Writer) recordFile(ctx context.Context, c Call, r fileRecord) (statelog
 					"files, the most it keeps", ErrTooManyFiles, f.Conversation, held, f.Origin)
 			}
 			return decision(stamp, c.By, subject, OpFileStored, scope, c.OpID, FileRecorded{
-				V: baseRecordVersion, File: f.ID.String(), Turn: turn,
+				File: f.ID.String(), Turn: turn,
 				Owner: c.Owner.String(), Origin: f.Origin, NameSealed: r.nameSealed,
 				MediaType: f.MediaType, Size: int64(len(f.Content)),
 				Object: r.object.Key.String(), Hash: string(r.object.Hash),

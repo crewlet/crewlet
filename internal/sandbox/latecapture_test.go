@@ -51,7 +51,7 @@ func (a *appliedLog) Begin(context.Context, BeginRecord) (BeginAnswer, error) {
 func (a *appliedLog) Capture(ctx context.Context, c CaptureRecord) (LogAnswer, error) {
 	s := c.Stamp
 	recorded, err := a.log.Capture(ctx, executordomain.Capture{
-		V: 1, Handle: c.Handle, Turn: c.Turn, ConversationKey: c.ConversationKey, WorkKey: c.WorkKey,
+		Handle: c.Handle, Turn: c.Turn, ConversationKey: c.ConversationKey, WorkKey: c.WorkKey,
 		Harness: s.Harness, HarnessVersion: s.HarnessVersion, SessionID: s.SessionID,
 		Object: c.Object.Key.String(), ObjectHash: string(c.Object.Hash), ObjectSize: c.Object.Size,
 		ContentKey: s.ContentKey, ArchiveFormat: s.ArchiveFormat, LaunchSeq: s.LaunchSeq,
@@ -69,12 +69,16 @@ func (a *appliedLog) Capture(ctx context.Context, c CaptureRecord) (LogAnswer, e
 }
 
 // End applies e as the log carries an end: its ask cut and its ending fitted to
-// the log's bounds, as the engine's writer cuts and fits them.
+// the log's bounds, and one naming what no record may refused whole, as the
+// engine's writer does.
 func (a *appliedLog) End(ctx context.Context, e EndRecord) (LogAnswer, error) {
 	a.mu.Lock()
 	a.ends = append(a.ends, e)
 	a.mu.Unlock()
-	if err := a.log.End(ctx, executordomain.End{V: 1, Handle: e.Handle, Turn: e.Turn,
+	if err := e.Ending.Fit().Validate(); err != nil {
+		return LogRefused, err
+	}
+	if err := a.log.End(ctx, executordomain.End{Handle: e.Handle, Turn: e.Turn,
 		ConversationKey: e.ConversationKey, WorkKey: e.WorkKey,
 		AskExcerpt: textcut.Within(e.Ask, executordomain.AskExcerptMaxBytes), Ending: e.Ending.Fit()}); err != nil {
 		return LogUnsettled, err

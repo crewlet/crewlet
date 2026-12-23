@@ -184,6 +184,11 @@ func (o *launchOpening) fail(ctx context.Context, cause error) {
 			"was resumed with")
 }
 
+// reclaimsBox has a launch that fails from here reclaim its box, whichever it is.
+func (o *launchOpening) reclaimsBox() {
+	o.kept, o.priorGone = false, o.priorGone || o.reused
+}
+
 // killLaunched reclaims a box a launch made and gave up, through the cell it was
 // made in, under a context of its own.
 func (c *Coordinator) killLaunched(ctx context.Context, m *Manager, req LaunchRequest, sandboxID string) {

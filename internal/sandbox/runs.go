@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -42,8 +43,8 @@ const (
 	// StageAnswered is a run whose question is answered and whose resume waits.
 	StageAnswered RunStage = "answered"
 	// StageFinishing is a run whose harness runs its own passes after its turn
-	// ([RunPasses]): it takes no message, and its turn's answer is collected
-	// or on its way.
+	// ([RunPasses]), or, as another run is shown it, whose ending is decided: it
+	// takes no message, and its turn's answer is collected or on its way.
 	StageFinishing RunStage = "finishing"
 )
 
@@ -129,6 +130,39 @@ func requesterOf(run PendingRun) principal {
 	return p
 }
 
+// WorkedOn is what run's end says of its work: the reference of the item it is
+// charged to, "" for none, and whom it worked for, as [runPrincipal] reads it.
+// One past the log's bounds is left out, never refused with the end.
+func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
+	var item string
+	if run.WorkItem != nil {
+		if item = run.WorkItem.Ref(); !executorkeep.WorkItemWithin(item) {
+			item = ""
+		}
+	}
+	p := runPrincipal(run)
+	worked := &executorkeep.WorkedFor{Kind: workedForKind(p.kind), Name: p.id}
+	if !worked.Within() {
+		return item, nil
+	}
+	return item, worked
+}
+
+// workedForKind is a kind of [principal] as an end records it, "" for none.
+func workedForKind(kind string) executorkeep.WorkedForKind {
+	switch kind {
+	case principalOwn:
+		return executorkeep.WorkedForOwn
+	case principalSeat:
+		return executorkeep.WorkedForSeat
+	case principalCredential:
+		return executorkeep.WorkedForCredential
+	case principalStranger:
+		return executorkeep.WorkedForStranger
+	}
+	return ""
+}
+
 // The bounds of a wait on another run, each refused naming the bound, never
 // cut.
 const (
@@ -157,18 +191,14 @@ func RunWaitQuestion(reason string) string { return runWaitPrefix + reason }
 // RunWait is what a run parked by `wait_for_run` waits on
 // ([PendingRun.WaitsFor]): the run named by Turn, of the seat Seat, until it
 // leaves [Holding]. Reason is the waiting run's own words; Item the work item
-// the run waited for was charged to, as the person told of the wait reads it;
-// SameRequester whether that run works for the waiting run's requester,
-// decided at the wait while both rows are read, since the waited run's row is
-// gone once it ends and only then may its report be told (ADR-0176).
+// the run waited for was charged to, as the person told of the wait reads it.
 //
 // A SECTION WITH AN EXTRA OF ITS OWN (wirekeys.go).
 type RunWait struct {
-	Turn          string `json:"turn"`
-	Seat          string `json:"seat"`
-	Reason        string `json:"reason"`
-	Item          string `json:"item,omitempty"`
-	SameRequester bool   `json:"same_requester"`
+	Turn   string `json:"turn"`
+	Seat   string `json:"seat"`
+	Reason string `json:"reason"`
+	Item   string `json:"item,omitempty"`
 
 	// Extra is every key of the section this build does not know: see
 	// [RunSteer.Extra].

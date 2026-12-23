@@ -203,7 +203,7 @@ func TestEveryRowAnItemIsOpenedFromSaysWhenItsKeyOpensAnotherTask(t *testing.T) 
 		}
 		return worklet.MutationRecord{
 			RecordEnvelope: worklet.RecordEnvelope{
-				V: worklet.RecordVersion, OpID: person + "-prioritised",
+				OpID:    person + "-prioritised",
 				Subject: worklet.PersonSubject(person), Op: worklet.OpPatch,
 				CreatedAt: at, Writer: "node-a",
 				Scope: worklet.ScopeSet{Subject: true},

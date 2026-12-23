@@ -56,8 +56,8 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	}
 	if err := e.backends.Store.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
-			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 0, ?, ?, ?, 0)
+			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, 0, ?, ?, ?, '[]')
 			ON CONFLICT (stream) DO NOTHING`,
 			vectors.spec.Name, int64(vstats.LastSeq),
 			store.EncodeTime(vstats.CreatedAt), store.EncodeTime(time.Now().UTC()))
@@ -82,8 +82,9 @@ func TestANodeAPeerReanchoredPastIsSentToAdopt(t *testing.T) {
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
 		NodeID: "reanchored-peer", At: time.Now().UTC(),
 		Domains: map[string]coord.DomainPosition{
-			trackerName: {Generation: own.Generation + 1, Seq: 1, AppliedThrough: 1},
-			vectorsName: {Generation: 1, Seq: 1, AppliedThrough: 1},
+			trackerName: {Generation: own.Generation + 1, Seq: 1, AppliedThrough: 1,
+				StreamCreatedAt: running.runner.StreamCreatedAt()},
+			vectorsName: {Generation: 1, Seq: 1, AppliedThrough: 1, StreamCreatedAt: vstats.CreatedAt},
 		},
 	}); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
@@ -389,8 +390,8 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	}
 	// A DONOR THAT IS NOT READY ENDS NO FAULT OF THIS NODE'S OWN, a full volume say:
 	// the alarm would clear at one ask and fire again at the next.
-	s.snapshotAsked(joinUnable, nil)
-	s.snapshotAsked(joinDonorUnready, nil)
+	s.snapshotAsked(joinUnable, joinNeed{})
+	s.snapshotAsked(joinDonorUnready, joinNeed{})
 	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Fatalf("Halted = %+v (%v) once a busy donor answered, want %s", halt, stands, statelog.StopNotInstalled)
 	}

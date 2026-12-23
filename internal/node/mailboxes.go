@@ -25,17 +25,16 @@ import (
 // Guarded by its own mutex, not the node's (which guards the attachment map the
 // seat host's hooks write). Never held across a broker call.
 type mailboxes struct {
-	// pass serialises whole convergence passes against each other. Two
-	// callers drive this concurrently — the loop's tick and a config
-	// apply — and without it an apply landing on a tick sends the
-	// broker two creates for every seat the revision added, which is
-	// precisely the cost this pass exists to remove. A pass with nothing
-	// to do makes no broker call at all, so the wait is a wait on
-	// nothing in the normal case.
+	// pass is the one slot whole convergence passes take in turn
+	// ([mailboxes.enter]). The loop's tick, a config apply and a wake's
+	// confirmation drive them concurrently, and without it an apply landing
+	// on a tick sends the broker two creates for every seat the revision
+	// added, which is the cost this pass exists to remove. A pass with
+	// nothing to do makes no broker call, so the wait is normally on nothing.
 	//
-	// Lock order is pass -> mu, never the reverse; mu is taken only by
-	// the small accessors below and never held across a broker call.
-	pass sync.Mutex
+	// Order is pass -> mu, never the reverse; mu is taken only by the small
+	// accessors below and never held across a broker call.
+	pass chan struct{}
 
 	mu sync.Mutex
 
@@ -62,6 +61,7 @@ type mailboxes struct {
 
 func newMailboxes() *mailboxes {
 	return &mailboxes{
+		pass:         make(chan struct{}, 1),
 		ensured:      map[uuid.UUID]struct{}{},
 		missingSince: map[uuid.UUID]time.Time{},
 		alarmedAt:    map[uuid.UUID]time.Time{},
@@ -112,8 +112,11 @@ func (n *Node) EnsureMailboxesFor(ctx context.Context, seats []placement.Seat) {
 //     fleet tolerates an unserved seat): a recreated stream has lost its
 //     consumers, which a node reading its own memory would never notice.
 func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
-	n.mail.pass.Lock()
-	defer n.mail.pass.Unlock()
+	if !n.mail.enter(ctx) {
+		n.reportInterrupted(ctx)
+		return
+	}
+	defer n.mail.leave()
 
 	// ONE CEILING OVER THE WHOLE PASS, because a pass that does have work
 	// is one replicated create PER SEAT in a row and each carries its own
@@ -294,9 +297,9 @@ func (n *Node) listMailboxes(ctx context.Context) (map[uuid.UUID]struct{}, bool)
 // apart because one of them is routine and the other is not.
 //
 // A CANCEL is this node stopping, which happens on every clean shutdown and
-// is worth a debug line at most. A DEADLINE is the pass's own ceiling running
-// out against a broker that is not answering, which leaves seats without
-// mailboxes and is worth saying.
+// is worth a debug line at most. A DEADLINE is the pass's own ceiling, or its
+// caller's, running out against a broker that is not answering, in this pass or
+// in the one it waited for: it leaves seats without mailboxes and is worth saying.
 func (n *Node) reportInterrupted(ctx context.Context) {
 	detail := "the pass stopped before every seat's mailbox was created; " +
 		"the next tick, apply or start runs it again"
@@ -337,6 +340,23 @@ func (n *Node) alarmMissingMailbox(seat placement.Seat, cause error) {
 			"event published to it — every webhook, notification and scheduled trigger — "+
 			"is being dropped rather than retained. The next tick retries it")
 }
+
+// enter takes the pass slot, reporting false where ctx ended first.
+//
+// A SLOT AND NOT A MUTEX, whose Lock ends only with the pass in flight: a caller
+// with a bound of its own (the scheduler's tick, through [Node.ConfirmMailbox])
+// would wait out another's hung broker call.
+func (m *mailboxes) enter(ctx context.Context) bool {
+	select {
+	case m.pass <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// leave gives the slot [mailboxes.enter] took back.
+func (m *mailboxes) leave() { <-m.pass }
 
 // --- the set ---------------------------------------------------------------
 

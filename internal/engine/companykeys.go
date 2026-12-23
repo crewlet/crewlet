@@ -14,9 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// COMPANY KEYS: secrets the engine mints once per company and every node reads;
-// one exists, the identity estate's blind-index key. Blinds are compared across
-// nodes, so all must hold the SAME key, and a mismatch fails silently.
+// COMPANY KEYS: secrets the engine mints once per company and every node reads,
+// the identity estate's blind-index key and the key push messages are signed
+// under. A node holding ANOTHER fails silently: its blinds match nobody else's,
+// and no browser's push service takes a message it signed.
 //
 // Every mint is behind a guard ([Engine.companyKey] requires one): a missing
 // key may be a DELETED one, and only the caller's estate can tell.
@@ -64,9 +65,7 @@ func (g *ctxGate) enter(ctx context.Context) (func(), error) {
 //
 // may is asked under the hold before a mint, and its error refuses it. It is
 // REQUIRED (the file's header).
-func (e *Engine) companyKey(ctx context.Context, name string, source secrets.Source,
-	may func(context.Context) error) (string, error) {
-
+func (e *Engine) companyKey(ctx context.Context, name string, may func(context.Context) error) (string, error) {
 	if may == nil {
 		return "", fmt.Errorf("engine: %s has no mint guard, and a company key "+
 			"minted with none is minted over a deleted one the day somebody "+
@@ -100,7 +99,7 @@ func (e *Engine) companyKey(ctx context.Context, name string, source secrets.Sou
 			}
 		}
 		if held {
-			value, err := e.mintKey(ctx, store, name, source, may)
+			value, err := e.mintKey(ctx, store, name, may)
 			release()
 			return value, err
 		}
@@ -116,7 +115,7 @@ func (e *Engine) companyKey(ctx context.Context, name string, source secrets.Sou
 
 // mintKey mints a company key under the hold, unless it has appeared since.
 func (e *Engine) mintKey(ctx context.Context, store *fleetsecrets.Estate, name string,
-	source secrets.Source, may func(context.Context) error) (string, error) {
+	may func(context.Context) error) (string, error) {
 
 	// AGAIN UNDER THE HOLD: a peer that held it a moment ago may have
 	// written the key between this node's last read and its claim.
@@ -134,7 +133,7 @@ func (e *Engine) mintKey(ctx context.Context, store *fleetsecrets.Estate, name s
 	// credential asked for this key.
 	if _, err = store.Create(ctx, name, secrets.EncodeKey(minted), secrets.Author{
 		Name: e.id, Kind: string(iam.ActorSystem),
-	}, source, time.Now().UTC()); err != nil {
+	}, secrets.SourceIAM, time.Now().UTC()); err != nil {
 		return "", fmt.Errorf("engine: store %s: %w", name, err)
 	}
 	// READ BACK, never the minted value: another node's may have landed.
@@ -146,7 +145,7 @@ func (e *Engine) mintKey(ctx context.Context, store *fleetsecrets.Estate, name s
 		return "", fmt.Errorf("engine: read back %s: %w", name, err)
 	}
 	if value == secrets.EncodeKey(minted) {
-		log.Info("company_key_minted", "name", name, "source", source)
+		log.Info("company_key_minted", "name", name)
 	}
 	return value, nil
 }
@@ -191,8 +190,7 @@ func (s personBlindSource) Blinder(ctx context.Context) (*iamdomain.Blinder, err
 	if held != nil {
 		return held, nil
 	}
-	value, err := s.e.companyKey(ctx, iamdomain.BlindKeyName, secrets.SourceIAM,
-		s.e.mayMintPersonBlindKey)
+	value, err := s.e.companyKey(ctx, iamdomain.BlindKeyName, s.e.mayMintPersonBlindKey)
 	if err != nil {
 		return nil, err
 	}

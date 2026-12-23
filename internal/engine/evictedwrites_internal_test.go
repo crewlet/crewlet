@@ -557,7 +557,7 @@ func taggedConversation(tag string) uuid.UUID {
 func trackerEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(worklet.Eviction{
-		V: worklet.DocumentVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -565,7 +565,7 @@ func trackerEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: worklet.EvictionSubject(node), Op: worklet.OpEviction,
 			Writer: "node-peer", Scope: worklet.ScopeSet{Subject: true},
 		},
@@ -581,7 +581,7 @@ func trackerEviction(t *testing.T, node string) []byte {
 func pagesEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(doclet.Eviction{
-		V: doclet.DocumentVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -589,7 +589,7 @@ func pagesEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := doclet.Encode(doclet.MutationRecord{
 		RecordEnvelope: doclet.RecordEnvelope{
-			V: doclet.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: doclet.EvictionSubject(node), Op: doclet.OpEviction,
 			Writer: "node-peer", Scope: doclet.ScopeSet{Subject: true},
 		},
@@ -604,15 +604,13 @@ func pagesEviction(t *testing.T, node string) []byte {
 // iamEviction is the same for the identity estate's log.
 func iamEviction(t *testing.T, node string) []byte {
 	t.Helper()
-	body, err := iamdomain.EncodeEviction(iamdomain.Eviction{
-		V: iamdomain.DocumentVersion, By: "operator",
-	})
+	body, err := iamdomain.EncodeEviction(iamdomain.Eviction{By: "operator"})
 	if err != nil {
 		t.Fatalf("encode the eviction: %v", err)
 	}
 	payload, err := iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.RecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: iamdomain.EvictionSubject(node), Op: iamdomain.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: iamdomain.RootScope(),
@@ -629,7 +627,7 @@ func iamEviction(t *testing.T, node string) []byte {
 func chatEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(chatlet.Eviction{
-		V: chatlet.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -637,7 +635,7 @@ func chatEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := chatlet.Encode(chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: chatlet.EvictionSubject(node), Op: chatlet.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: chatlet.ScopeSet{Subject: true},
@@ -656,7 +654,7 @@ func codeEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	at := time.Now().UTC()
 	body, err := json.Marshal(gitlet.Eviction{
-		V: gitlet.GateRecordVersion, NodeID: node, EvictedBy: "operator", EvictedAt: at,
+		NodeID: node, EvictedBy: "operator", EvictedAt: at,
 	})
 	if err != nil {
 		t.Fatalf("encode the eviction: %v", err)
@@ -680,7 +678,7 @@ func codeEviction(t *testing.T, node string) []byte {
 func artifactsEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(artifactsdomain.Eviction{
-		V: artifactsdomain.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -688,7 +686,7 @@ func artifactsEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := artifactsdomain.Encode(artifactsdomain.MutationRecord{
 		RecordEnvelope: artifactsdomain.RecordEnvelope{
-			V: artifactsdomain.RecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: artifactsdomain.EvictionSubject(node), Op: artifactsdomain.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: artifactsdomain.ScopeSet{Subject: true},
@@ -706,7 +704,7 @@ func artifactsEviction(t *testing.T, node string) []byte {
 func artifactDataEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(artifactdata.Eviction{
-		V: artifactdata.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -714,7 +712,7 @@ func artifactDataEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := artifactdata.Encode(artifactdata.MutationRecord{
 		RecordEnvelope: artifactdata.RecordEnvelope{
-			V: artifactdata.RecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: artifactdata.EvictionSubject(node), Op: artifactdata.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: artifactdata.ScopeSet{Subject: true},
@@ -733,7 +731,7 @@ func artifactDataEviction(t *testing.T, node string) []byte {
 func assistantEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(assistantdomain.Eviction{
-		V: assistantdomain.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -741,7 +739,7 @@ func assistantEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := assistantdomain.Encode(assistantdomain.MutationRecord{
 		RecordEnvelope: assistantdomain.RecordEnvelope{
-			V: assistantdomain.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: assistantdomain.EvictionSubject(node), Op: assistantdomain.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: assistantdomain.ScopeSet{Subject: true},
@@ -759,7 +757,7 @@ func assistantEviction(t *testing.T, node string) []byte {
 func accessEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(accessdomain.Eviction{
-		V: accessdomain.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -767,7 +765,7 @@ func accessEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := accessdomain.Encode(accessdomain.MutationRecord{
 		RecordEnvelope: accessdomain.RecordEnvelope{
-			V: accessdomain.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: accessdomain.EvictionSubject(node), Op: accessdomain.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: accessdomain.ScopeSet{Subject: true},
@@ -785,7 +783,7 @@ func accessEviction(t *testing.T, node string) []byte {
 func advisorEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(advisordomain.Eviction{
-		V: advisordomain.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -793,7 +791,7 @@ func advisorEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := advisordomain.Encode(advisordomain.MutationRecord{
 		RecordEnvelope: advisordomain.RecordEnvelope{
-			V: advisordomain.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: advisordomain.EvictionSubject(node), Op: advisordomain.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: advisordomain.ScopeSet{Subject: true},
@@ -811,7 +809,7 @@ func advisorEviction(t *testing.T, node string) []byte {
 func atlasEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(atlasdomain.Eviction{
-		V: atlasdomain.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -819,7 +817,7 @@ func atlasEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := atlasdomain.Encode(atlasdomain.MutationRecord{
 		RecordEnvelope: atlasdomain.RecordEnvelope{
-			V: atlasdomain.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: atlasdomain.EvictionSubject(node), Op: atlasdomain.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: atlasdomain.ScopeSet{Subject: true},
@@ -837,7 +835,7 @@ func atlasEviction(t *testing.T, node string) []byte {
 func executorEviction(t *testing.T, node string) []byte {
 	t.Helper()
 	body, err := json.Marshal(executordomain.Eviction{
-		V: executordomain.GateRecordVersion, NodeID: node, EvictedBy: "operator",
+		NodeID: node, EvictedBy: "operator",
 		EvictedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -845,7 +843,7 @@ func executorEviction(t *testing.T, node string) []byte {
 	}
 	payload, err := executordomain.Encode(executordomain.MutationRecord{
 		RecordEnvelope: executordomain.RecordEnvelope{
-			V: executordomain.GateRecordVersion, OpID: "op-evict-" + node,
+			OpID:    "op-evict-" + node,
 			Subject: executordomain.EvictionSubject(node), Op: executordomain.OpEviction,
 			Writer: "node-peer", CreatedAt: time.Now().UTC(),
 			Scope: executordomain.ScopeSet{Subject: true},

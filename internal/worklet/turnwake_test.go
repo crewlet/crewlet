@@ -116,7 +116,7 @@ func TestOnlyANoticeThatAsksSomethingStartsATurn(t *testing.T) {
 		actor: "sre",
 		want:  nil,
 	}, {
-		name:  "an older build's agent comment naming one seat",
+		name:  "an agent's comment that states nothing, naming one seat",
 		n:     worklet.Notify{Kind: worklet.ChangeComment, Mentions: []string{"pm"}, Snapshot: agentComment},
 		actor: "sre",
 		want:  []string{"pm"},

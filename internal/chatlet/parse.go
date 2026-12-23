@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // THE METADATA THIS DOMAIN ADDS, on top of the shared chat vocabulary.
@@ -514,20 +515,23 @@ func canonicalKind(kind Kind) types.ChannelKind {
 // roomLine is [roomLabel] naming the room (package named), so a line about
 // the wake links to it.
 func roomLine(n *Notify) named.Line {
-	return named.Words("").Name(named.RoomRef(n.ChannelID, roomLabel(n)))
+	return named.Words("").Name(named.RoomRef(n.ChannelID, roomLabel(n.ChannelName, n.ChannelKind)))
 }
 
-// roomLabel is how a room is named in a notification's subject line.
+// NamedRoom is c as a line names it ([roomLabel]).
+func NamedRoom(c Channel) named.Ref { return named.RoomRef(c.ID, roomLabel(c.Name, c.Kind)) }
+
+// roomLabel is how a line names a room.
 //
 // THE NAME WITH ITS SIGIL where there is one, because `#launch` is what a
 // person would write and what the agent has to recognise in the conversation.
 // A direct conversation has no name at all, and its id is not one — so it is
 // described by what it IS rather than rendered as a uuid nobody can place.
-func roomLabel(n *Notify) string {
-	if n.ChannelName != "" {
-		return "#" + n.ChannelName
+func roomLabel(name string, kind Kind) string {
+	if name != "" {
+		return "#" + name
 	}
-	if n.ChannelKind.Direct() {
+	if kind.Direct() {
 		return "a direct conversation"
 	}
 	return "a chat room"
@@ -538,11 +542,11 @@ func roomLabel(n *Notify) string {
 // THROUGH THE DOMAIN'S OWN DECODER, so a newer build's record keeps every
 // field it carried, unknown ones included.
 //
-// A RECORD AT A VERSION A NEWER BUILD WRITES IS DEFERRED to a peer on that
-// build ([notify.Defer]), never refused as unreadable: notify acks what a
+// A RECORD NEEDING A FIELD THIS BUILD DOES NOT READ IS DEFERRED to a peer that
+// reads it ([notify.Defer]), never refused as unreadable: notify acks what a
 // parser refuses, on the ONE group every node takes inbound mail from, so an
 // older node winning the delivery during a roll lost the wake for the whole
-// fleet. It is the feed's future-version arm ([Translator]) met on this side.
+// fleet. It is the feed's unread-record arm ([Translator]) met on this side.
 func recordFromBody(body map[string]any) (MutationRecord, error) {
 	if len(body) == 0 {
 		return MutationRecord{}, fmt.Errorf("chatlet: the delivery carries no " +
@@ -554,8 +558,8 @@ func recordFromBody(body map[string]any) (MutationRecord, error) {
 		return MutationRecord{}, fmt.Errorf("chatlet: read the delivery: %w", err)
 	}
 	record, err := Decode(data)
-	var future *ErrFutureVersion
-	if errors.As(err, &future) {
+	var unread *statelog.UnreadError
+	if errors.As(err, &unread) {
 		return MutationRecord{}, notify.Defer(notify.DeferNewerRecord, err)
 	}
 	return record, err

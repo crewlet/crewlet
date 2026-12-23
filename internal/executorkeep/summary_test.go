@@ -45,6 +45,14 @@ func TestASummaryPastItsBoundKeepsItsEnd(t *testing.T) {
 	}
 }
 
+// wholeSummary is a summary every reader can open and place.
+func wholeSummary() Summary {
+	return Summary{Object: objstore.Object{Key: objstore.KeyAt(time.Unix(1_700_000_000, 0)),
+		Hash: objstore.Hash(strings.Repeat("ab", 32)), Size: 512}, ContentKey: "k1",
+		At: time.Unix(1_700_000_000, 0).UTC(), Bytes: 400, Kept: 400, Harness: "claude-code", Session: "s-1",
+		Place: CapturePlace{LaunchSeq: 1, CaptureSeq: 2}}
+}
+
 // AN ENDING REFUSES A SUMMARY NO READER COULD OPEN OR PLACE: no object, one
 // past a sealed summary's bound, no keyring key, no instant, no bytes kept,
 // more kept than it holds or past a kept summary's bound, no harness, or no
@@ -56,13 +64,7 @@ func TestASummaryPastItsBoundKeepsItsEnd(t *testing.T) {
 // Ending.Within, and its case is taken.
 func TestAnEndingRefusesASummaryNoReaderCouldOpen(t *testing.T) {
 	t.Parallel()
-	whole := func() Summary {
-		return Summary{Object: objstore.Object{Key: objstore.KeyAt(time.Unix(1_700_000_000, 0)),
-			Hash: objstore.Hash(strings.Repeat("ab", 32)), Size: 512}, ContentKey: "k1",
-			At: time.Unix(1_700_000_000, 0).UTC(), Bytes: 400, Kept: 400, Harness: "claude-code", Session: "s-1",
-			Place: CapturePlace{LaunchSeq: 1, CaptureSeq: 2}}
-	}
-	ok := whole()
+	ok := wholeSummary()
 	if err := (Ending{Outcome: OutcomeCompleted, Summary: &ok}).Validate(); err != nil {
 		t.Fatalf("an ending naming a whole summary was refused: %v", err)
 	}
@@ -80,7 +82,7 @@ func TestAnEndingRefusesASummaryNoReaderCouldOpen(t *testing.T) {
 		"no place":            func(s *Summary) { s.Place = CapturePlace{} },
 		"no capture placed":   func(s *Summary) { s.Place.CaptureSeq = 0 },
 	} {
-		s := whole()
+		s := wholeSummary()
 		broken(&s)
 		e := Ending{Outcome: OutcomeCompleted, Summary: &s}
 		if e.Validate() == nil || s.Within() || !e.Within() {

@@ -123,7 +123,7 @@ func TestAFileRecordNamesTheObjectItsRowNames(t *testing.T) {
 	}
 
 	newer := func(payload []byte) []byte {
-		return rewritten(t, payload, func(doc map[string]any) { doc["v"] = worklet.RecordVersion + 1 })
+		return rewritten(t, payload, func(doc map[string]any) { doc["needs"] = []any{unreadField} })
 	}
 	if _, err := records(newer(put)); !errors.Is(err, objstore.ErrRecordUnreadable) {
 		t.Errorf("a file record a newer build wrote: %v; want ErrRecordUnreadable", err)
@@ -152,9 +152,9 @@ func TestAFileRecordNamesTheObjectItsRowNames(t *testing.T) {
 func unreadableRecords(t *testing.T, records func([]byte) ([]objstore.RecordReference, error),
 	put, project []byte) {
 	t.Helper()
-	at := func(payload []byte, v int, fn func(map[string]any)) []byte {
+	at := func(payload []byte, needs []any, fn func(map[string]any)) []byte {
 		return rewritten(t, payload, func(doc map[string]any) {
-			doc["v"] = v
+			doc["needs"] = needs
 			if fn != nil {
 				fn(doc)
 			}
@@ -168,7 +168,7 @@ func unreadableRecords(t *testing.T, records func([]byte) ([]objstore.RecordRefe
 	}
 	file := worklet.FileSubject("ENG", "notes/a.md")
 	_, token, _ := worklet.SplitFileID(file.ID)
-	newer := worklet.RecordVersion + 1
+	newer := []any{unreadField}
 	for _, c := range []struct {
 		name    string
 		payload []byte
@@ -177,7 +177,7 @@ func unreadableRecords(t *testing.T, records func([]byte) ([]objstore.RecordRefe
 		// AN UNKNOWN KIND: this build cannot even say which object the
 		// exactly-the-subject sentinel names.
 		{"a kind this build does not know, a newer build's", at(put, newer, kind("filecopy")), true},
-		{"a kind this build does not know, at a version it reads", at(put, worklet.RecordVersion, kind("filecopy")), true},
+		{"a kind this build does not know, needing no field", at(put, nil, kind("filecopy")), true},
 		{"a kind this build does not know, on a project's subject", at(project, newer, kind("archive")), true},
 		// A KNOWN KIND IS ANSWERED BY ITS SCOPE: an enumeration reaches a
 		// file through a container, the domain, a term this build cannot

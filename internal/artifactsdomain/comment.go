@@ -120,8 +120,6 @@ const MaxNotifyRecipients = artifacts.MaxRemarksPerThread + artifacts.MaxComment
 // CommentOpenPayload opens a thread with its first remark, on the thread's
 // subject, create-only. The thread's id is the subject's.
 type CommentOpenPayload struct {
-	V int `json:"v"`
-
 	// Remark is the opening remark's id, derived from the record's
 	// operation in a namespace of its own.
 	Remark string `json:"remark"`
@@ -151,7 +149,6 @@ type CommentOpenPayload struct {
 
 // CommentReplyPayload adds one remark to a thread.
 type CommentReplyPayload struct {
-	V      int    `json:"v"`
 	Remark string `json:"remark"`
 	Body   string `json:"body"`
 
@@ -169,7 +166,6 @@ type CommentReplyPayload struct {
 
 // CommentEditPayload replaces one remark's body and mentions, by its author.
 type CommentEditPayload struct {
-	V        int      `json:"v"`
 	Remark   string   `json:"remark"`
 	Body     string   `json:"body"`
 	Mentions []string `json:"mentions,omitempty"`
@@ -178,14 +174,12 @@ type CommentEditPayload struct {
 // CommentRemovePayload removes one remark: its row stays, marked removed, with
 // its words cleared.
 type CommentRemovePayload struct {
-	V      int    `json:"v"`
 	Remark string `json:"remark"`
 }
 
 // CommentStatusPayload resolves or reopens a thread. Version is the version
 // that addressed it, on a resolve; zero on a reopen.
 type CommentStatusPayload struct {
-	V       int            `json:"v"`
 	Version int            `json:"version,omitempty"`
 	Notify  *CommentNotify `json:"notify,omitempty"`
 }

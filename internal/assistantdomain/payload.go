@@ -48,14 +48,12 @@ func (r PurgeReason) Valid() bool { return slices.Contains(PurgeReasons, r) }
 
 // ConversationCreated makes a conversation.
 type ConversationCreated struct {
-	V           int    `json:"v"`
 	Owner       string `json:"owner"`
 	TitleSealed string `json:"title_sealed,omitempty"`
 }
 
 // ConversationTitled sets a conversation's title, written by By.
 type ConversationTitled struct {
-	V           int              `json:"v"`
 	TitleSealed string           `json:"title_sealed"`
 	By          wire.TitleSource `json:"by"`
 }
@@ -63,7 +61,6 @@ type ConversationTitled struct {
 // ConversationSummarized is a conversation's summary of its first Through
 // messages, which the prompt carries in their place.
 type ConversationSummarized struct {
-	V             int    `json:"v"`
 	SummarySealed string `json:"summary_sealed"`
 	Through       int    `json:"through"`
 }
@@ -71,7 +68,6 @@ type ConversationSummarized struct {
 // ConversationPlanned is where the person took the conversation's setup
 // plans, the whole set as it stands after one move ([PlanState]).
 type ConversationPlanned struct {
-	V           int    `json:"v"`
 	PlansSealed string `json:"plans_sealed"`
 }
 
@@ -80,7 +76,6 @@ type ConversationPlanned struct {
 // when activity landed after the writer decided: that activity is on a turn's
 // subject, which the conversation's arbitration does not see.
 type ConversationPurged struct {
-	V      int         `json:"v"`
 	Reason PurgeReason `json:"reason"`
 
 	// InactiveBefore is set on a retention purge only.
@@ -90,7 +85,6 @@ type ConversationPurged struct {
 // AuditReadRecorded is one administrator's compliance read. Who read is the
 // record's own actor.
 type AuditReadRecorded struct {
-	V            int    `json:"v"`
 	ReasonSealed string `json:"reason_sealed"`
 }
 
@@ -98,8 +92,6 @@ type AuditReadRecorded struct {
 // its name sealed, the type sniffed from its bytes, and the object its SEALED
 // content was uploaded into before this record was published.
 type FileRecorded struct {
-	V int `json:"v"`
-
 	File string `json:"file"`
 	// Turn is empty for an attachment uploaded before its question.
 	Turn   string          `json:"turn,omitempty"`
@@ -121,8 +113,6 @@ type FileRecorded struct {
 
 // TurnOpened opens a turn in the conversation whose subject it is on.
 type TurnOpened struct {
-	V int `json:"v"`
-
 	Turn  string `json:"turn"`
 	Owner string `json:"owner"`
 
@@ -149,7 +139,6 @@ type TurnOpened struct {
 
 // TurnParked parks a running turn, its loop's conversation sealed beside it.
 type TurnParked struct {
-	V              int    `json:"v"`
 	MessagesSealed string `json:"messages_sealed"`
 	// Steps is how many steps the turn has taken so far: what its `done` and
 	// `status` frames say when the turn is told from its record rather than
@@ -160,14 +149,12 @@ type TurnParked struct {
 // TurnResumed hands a parked turn to the runner on Node, in the process
 // Incarnation names ([NewTurn]).
 type TurnResumed struct {
-	V           int    `json:"v"`
 	Node        string `json:"node"`
 	Incarnation string `json:"incarnation,omitempty"`
 }
 
 // TurnClosed ends a turn.
 type TurnClosed struct {
-	V            int            `json:"v"`
 	State        wire.TurnState `json:"state"`
 	Steps        int            `json:"steps,omitempty"`
 	InputTokens  int64          `json:"input_tokens,omitempty"`
@@ -178,7 +165,6 @@ type TurnClosed struct {
 
 // MessageRecorded is one message the person sent or was shown.
 type MessageRecorded struct {
-	V               int              `json:"v"`
 	Message         string           `json:"message"`
 	Role            wire.MessageRole `json:"role"`
 	TextSealed      string           `json:"text_sealed,omitempty"`
@@ -200,7 +186,6 @@ type MessageRecorded struct {
 // state and its refusal's code in the clear, and the whole wire StepEvent
 // sealed.
 type StepRecorded struct {
-	V           int            `json:"v"`
 	Step        string         `json:"step"`
 	Index       int            `json:"index"`
 	Tool        string         `json:"tool"`
@@ -211,7 +196,6 @@ type StepRecorded struct {
 
 // CardRecorded is one card, its body the whole wire Card sealed.
 type CardRecorded struct {
-	V          int           `json:"v"`
 	Card       string        `json:"card"`
 	Message    string        `json:"message"`
 	Type       wire.CardKind `json:"type"`
@@ -221,8 +205,6 @@ type CardRecorded struct {
 
 // ProposalCreated makes a proposal in the conversation its subject leads with.
 type ProposalCreated struct {
-	V int `json:"v"`
-
 	Turn  string `json:"turn"`
 	Owner string `json:"owner"`
 
@@ -247,7 +229,6 @@ type ProposalCreated struct {
 // ProposalMoved is every proposal move: the state it was decided from, the
 // state it moves to and, for a settlement, what the executed request answered.
 type ProposalMoved struct {
-	V    int                `json:"v"`
 	From wire.ProposalState `json:"from"`
 	To   wire.ProposalState `json:"to"`
 
@@ -257,19 +238,15 @@ type ProposalMoved struct {
 	RefusalCode   string `json:"refusal_code,omitempty"`
 }
 
-// OwnerErased removes everything one person owns here. PINNED AT
-// [GateRecordVersion] FOR EVER and a gate, so its shape may only grow by
-// addition.
+// OwnerErased removes everything one person owns here. As a gate it may carry no
+// versioned field, so its shape only grows by addition.
 type OwnerErased struct {
-	V     int    `json:"v"`
 	Owner string `json:"owner"`
 }
 
-// Eviction is a node's eviction from this log, or its readmission. PINNED AT
-// [GateRecordVersion] FOR EVER and a gate, so its shape may only grow by
-// addition.
+// Eviction is a node's eviction from this log, or its readmission. As a gate it
+// may carry no versioned field, so its shape only grows by addition.
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -283,7 +260,6 @@ type Eviction struct {
 // Generation is a reanchor's record: this log was recreated, and every
 // position below this generation is comparable and safely stale.
 type Generation struct {
-	V           int       `json:"v"`
 	Generation  uint32    `json:"generation"`
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
@@ -421,9 +397,6 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED at the base version for ever: an older node retains a
-			// record it cannot read, and with it every anchor it names.
-			V:       baseRecordVersion,
 			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: ScopeSet{Subject: true}, Gen: env.Gen, Writer: env.Writer,
 		},

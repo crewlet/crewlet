@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/seat"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -155,6 +156,9 @@ type embeddedServer struct {
 	// pings before the leaf closes it ([leafPingTolerance]); zero on a
 	// member.
 	pings time.Duration
+	// copies compares this member's copies with the others'; nil on a leaf
+	// and on a member with no metadata group ([embeddedServer.watchCopies]).
+	copies *shortcopy.Watch
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -359,6 +363,37 @@ func (s *Server) RoutePeers() []string {
 		return nil
 	}
 	return s.embedded.routePeers()
+}
+
+// watchCopies compares a cluster member's copies with the other members'
+// (internal/shortcopy), over connections of its own.
+func (e *embeddedServer) watchCopies(ctx context.Context) error {
+	if e.leaf || !e.metaGroup || !e.auth.system.declared() {
+		return nil
+	}
+	system, err := e.auth.system.connect(e.ns)
+	if err != nil {
+		return fmt.Errorf("jetstream: connect to compare this member's copies: %w", err)
+	}
+	engine, err := e.connect(watched{}, e.auth.engine)
+	if err != nil {
+		system.Close()
+		return fmt.Errorf("jetstream: connect to hand a stream's lead over: %w", err)
+	}
+	if e.copies, err = shortcopy.Start(ctx, e.ns, system, engine); err != nil {
+		return fmt.Errorf("jetstream: compare this member's copies: %w", err)
+	}
+	return nil
+}
+
+// ShortCopies is the streams this node's embedded broker holds fewer messages
+// of than another member, for a minute or longer. None on a leaf, a single
+// node and an external cluster, whose copies are its operator's.
+func (q *Queue) ShortCopies() []shortcopy.Short {
+	if q.embedded == nil {
+		return nil
+	}
+	return q.embedded.copies.Short()
 }
 
 // LeadsStream reports whether this member believes, right now, that it leads
@@ -886,6 +921,10 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
 	}
+	if err := e.watchCopies(ctx); err != nil {
+		e.shutdown()
+		return nil, err
+	}
 	return e, nil
 }
 
@@ -1323,6 +1362,7 @@ func (e *embeddedServer) shutdown() {
 // other broker writes there meanwhile. A nil sync, or no configured store
 // directory, syncs nothing.
 func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
+	e.copies.Close()
 	shutdownAndClean(e.ns, e.started, e.scratch)
 	e.tunnel.close()
 	var err error

@@ -33,7 +33,7 @@ func inHome(box Sandbox, rel string) bool {
 // of its home holding a value it was handed; its work stays. Taken, its run
 // record names the taking turn and it holds that turn's logins.
 //
-// Mutation: skip dropLogins, skip the scan, or leave the run record naming the
+// Mutation: skip dropLogin, skip the scan, or leave the run record naming the
 // kept turn at the take, and this goes red.
 func TestAKeptBoxHoldsNoCredentialItWasHanded(t *testing.T) {
 	t.Parallel()

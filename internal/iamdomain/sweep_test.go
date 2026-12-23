@@ -323,7 +323,7 @@ func (r *sweepRigT) write(seq uint64, now time.Time) {
 	r.t.Helper()
 	payload, err := iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.RecordVersion, OpID: opIDFor(seq),
+			OpID:    opIDFor(seq),
 			Subject: iamdomain.PersonSubject(sweptPerson),
 			Op:      iamdomain.OpStatus, Gen: 0, Writer: "node-a",
 			Scope: iamdomain.PeopleScope(sweptPerson),
@@ -338,7 +338,7 @@ func (r *sweepRigT) write(seq uint64, now time.Time) {
 	}
 	r.apply(statelog.Record{
 		Envelope: statelog.Envelope{
-			V: iamdomain.RecordVersion, Kind: string(iamdomain.KindPerson),
+			Kind: string(iamdomain.KindPerson),
 			Subject: statelog.Subject{
 				Kind: string(iamdomain.KindPerson), ID: sweptPerson,
 			},
@@ -388,11 +388,10 @@ func (r *sweepRigT) trail() []string {
 // sweepRecord wraps one sweep payload as the framework delivers it.
 func sweepRecord(t *testing.T, sweep iamdomain.Sweep) statelog.Record {
 	t.Helper()
-	const version = iamdomain.RecordVersion
 	subject := iamdomain.SweepSubject(sweep.Bucket)
 	payload, err := iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: version, OpID: "sweep-" + subject.ID,
+			OpID:    "sweep-" + subject.ID,
 			Subject: subject, Op: iamdomain.OpSweep, Writer: "node-a",
 			Scope: iamdomain.BucketScope(sweep.Bucket % iamdomain.Buckets),
 		},
@@ -404,7 +403,7 @@ func sweepRecord(t *testing.T, sweep iamdomain.Sweep) statelog.Record {
 	}
 	return statelog.Record{
 		Envelope: statelog.Envelope{
-			V: version, Kind: string(iamdomain.KindSweep),
+			Kind: string(iamdomain.KindSweep),
 			Subject: statelog.Subject{
 				Kind: string(iamdomain.KindSweep), ID: subject.ID,
 			},

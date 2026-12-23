@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/pushdevice"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -144,6 +145,10 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 			jobs = append(jobs, worklet.InboxJobs(trackerEstate, e.inboxRetention)...)
 		}
 		if core != nil {
+			// AND THE BROWSERS PEOPLE ARE TOLD ON, whose bucket has no age:
+			// what ends one is what ended its session, read off this node's
+			// identity rows. See [pushdevice.Jobs].
+			jobs = append(jobs, pushdevice.Jobs(core.devices)...)
 			// AND THE STATE LOG'S OPERATION LEDGERS, one per registered
 			// domain that keeps one: the CORE's, so swept from boot on
 			// every data node, one with no company included (its identity

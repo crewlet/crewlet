@@ -1724,7 +1724,7 @@ func TestEveryCodeOperationCrossesWhole(t *testing.T) {
 
 	// A REFUSAL KEEPS ITS IDENTITY: the admission answers a missing
 	// repository 404, a cache reads a moved snapshot from its first page,
-	// and a newer build's record is a version this one cannot read.
+	// and a newer build's record needs a field this one does not read.
 	for _, refusal := range []error{
 		fmt.Errorf("resolve app: %w", gitlet.ErrRepoNotFound),
 		fmt.Errorf("page 3: %w", gitlet.ErrSnapshotMoved),
@@ -1737,14 +1737,15 @@ func TestEveryCodeOperationCrossesWhole(t *testing.T) {
 			t.Errorf("a served %v crossed as %v", refusal, err)
 		}
 	}
-	future := &gitlet.ErrFutureVersion{Got: 9, Want: 1, Subject: gitlet.RepoSubject(ref.ID)}
+	unread := &statelog.UnreadError{Domain: "gitlet", Subject: gitlet.RepoSubject(ref.ID).String(),
+		Fields: []string{"Push.FromANewerBuild"}}
 	d.mu.Lock()
-	d.err = fmt.Errorf("apply: %w", future)
+	d.err = fmt.Errorf("apply: %w", unread)
 	d.mu.Unlock()
 	_, err = seam.Read(ctx, readQ)
-	var crossed *gitlet.ErrFutureVersion
-	if !errors.As(err, &crossed) || !reflect.DeepEqual(crossed, future) {
-		t.Errorf("a served future version crossed as %v (%+v), want %+v", err, crossed, future)
+	var crossed *statelog.UnreadError
+	if !errors.As(err, &crossed) || !reflect.DeepEqual(crossed, unread) {
+		t.Errorf("a record needing an unread field crossed as %v (%+v), want %+v", err, crossed, unread)
 	}
 }
 
@@ -2209,8 +2210,8 @@ func codeRows(t *testing.T, at statelog.Position) store.ReplicatedHandle {
 			created_at) VALUES ('repo-web', 'web', 'active', 'config', 'unit', 'Platform', 'unit', 'main', 0)`, nil},
 		{`INSERT INTO code_names (token, name, repo_id) VALUES (?, 'web', 'repo-web')`,
 			[]any{gitlet.NameToken("web")}},
-		{`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, ?, ?, 1, 0, 0)`, []any{at.Stream, int64(at.Generation), int64(at.Seq)}},
+		{`INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, ?, ?, 1, 0, '[]')`, []any{at.Stream, int64(at.Generation), int64(at.Seq)}},
 	} {
 		if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(t.Context(), row.statement, row.args...)

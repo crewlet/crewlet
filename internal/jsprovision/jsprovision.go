@@ -558,6 +558,40 @@ func Place(ctx context.Context, term time.Duration,
 	return withTerm(term).Place(ctx, create, awaiting)
 }
 
+// ErrLeftover is what a create handed to [Timing.Remake] answers where the object it
+// made holds what the deleted one of its name stored.
+var ErrLeftover = errors.New("it was made with what the deleted one of its name stored")
+
+// Remake is [Timing.Place] for a consumer whose name was deleted just before: a create
+// that finds the old one's files is not the end, so remove, a [Timing.Write] of its own,
+// is run again and create after it, every t.PlacementRetry while ctx allows, and the last
+// answer returned.
+//
+// A server without peers says a consumer is gone before its files are, to a second
+// delete always and to the first where a write of its state was under way (nats-server's
+// stopWithFlags, consumerFileStore.delete). A create then fails on them, in the disk's
+// words or as "error creating store for consumer", or takes the old state for its own
+// ([ErrLeftover], for create to tell). Nothing says when they are gone but a create that
+// went well. A disk that is really broken is told in its own words once ctx ends.
+func (t Timing) Remake(ctx context.Context, remove, create func(context.Context) error,
+	awaiting func()) error {
+
+	for {
+		err := t.Place(ctx, create, awaiting)
+		apiErr, ok := apiError(err)
+		failed := ok && apiErr.ErrorCode == jetstream.JSErrCodeConsumerCreate
+		if !failed && !errors.Is(err, ErrLeftover) {
+			return err
+		}
+		if !pause(ctx, t.PlacementRetry) {
+			return err
+		}
+		if again := remove(ctx); again != nil {
+			return fmt.Errorf("%w (and it could not be deleted again: %w)", err, again)
+		}
+	}
+}
+
 // Ask runs one idempotent metadata request, RE-ISSUING it while the broker
 // does not answer or answers that the group has no leader, for as long as ctx
 // allows. A dropped reply does not exist, not late: nats-server drops a routed

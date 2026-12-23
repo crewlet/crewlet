@@ -81,8 +81,6 @@ func TestEveryDatastoreRefusalIsOneClassOnBothSurfaces(t *testing.T) {
 			RetryAfter: time.Second}, refines: http.StatusTooManyRequests},
 
 		"ErrBadCursor": {why: "a read's refusal, answered by the read routes, never a write's"},
-		"ErrFutureVersion": {why: "a record a newer build wrote, which the framework defers " +
-			"rather than refuses"},
 	}
 	declared := declaredErrors(t, filepath.Join(sourcetree.Root(t), "internal", "artifactdata"))
 	if len(declared) < 5 {

@@ -153,6 +153,11 @@ type Session struct {
 	// AskExcerpt is what the turn was asked: somebody else's words.
 	AskExcerpt string `untrusted:"fence"`
 
+	// WorkItem and WorkedFor are the end's ([End.WorkItem], [End.WorkedFor]):
+	// "" and nil where it named none, a turn still live among them.
+	WorkItem  string
+	WorkedFor *executorkeep.WorkedFor
+
 	// Summary is the newest compaction summary a box read of the turn kept,
 	// as its end named it, which the row keeps until it goes ([nameSummary]):
 	// nil where none is. Its words are in its object alone
@@ -476,7 +481,7 @@ const sessionColumns = `agent_handle, turn_id, conversation_key, work_key, harne
 	archive_format, launch_seq, capture_seq, home, workspace, captured_at,
 	read_through, absorbs, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
 	base_turn, context_tokens, interrupted, retired_by, retired_loss, entry, trimmed,
-	archive_bytes, plain_bytes, shed_plans`
+	archive_bytes, plain_bytes, shed_plans, work_item, worked_for_kind, worked_for`
 
 // scanSession reads one row.
 func scanSession(row rowScanner) (Session, error) {
@@ -491,14 +496,19 @@ func scanSession(row rowScanner) (Session, error) {
 		absorbs, shed         string
 		delivered             int
 		interrupted, trimmed  int
+		worked                executorkeep.WorkedFor
 	)
 	if err := row.Scan(&s.Handle, &s.Turn, &s.ConversationKey, &s.WorkKey, &s.Harness,
 		&s.HarnessVersion, &s.SessionID, &object, &hash, &size, &s.ContentKey,
 		&s.ArchiveFormat, &s.LaunchSeq, &s.CaptureSeq, &s.Home, &s.Workspace, &captured,
 		&readThrough, &absorbs, &endedAt, &endSeq, &outcome, &delivered, &ending,
 		&s.AskExcerpt, &s.BaseTurn, &s.ContextTokens, &interrupted, &s.RetiredBy, &s.RetiredLoss,
-		&s.Entry, &trimmed, &s.ArchiveBytes, &s.PlainBytes, &shed); err != nil {
+		&s.Entry, &trimmed, &s.ArchiveBytes, &s.PlainBytes, &shed, &s.WorkItem,
+		&worked.Kind, &worked.Name); err != nil {
 		return Session{}, err
+	}
+	if worked.Kind != "" {
+		s.WorkedFor = &worked
 	}
 	s.Absorbs, s.Interrupted, s.Trimmed = splitAbsorbs(absorbs), interrupted == 1, trimmed == 1
 	if shed != "" {
@@ -980,7 +990,8 @@ type SessionRead struct {
 
 // Session is one turn's row, at the level fresh asks for, and where it was
 // read: what a relaunch of the turn reads to continue its own session, and a
-// person's view of one session. A turn with no row is [ErrNotFound].
+// person's view of one session. A turn with no row is [ErrNotFound], and a
+// [TakenError] where a later turn's end took it.
 //
 // Its scope is read off the row, in the answer's own transaction, since only
 // the row names the turn's conversation; a turn with no row here reads over its
@@ -1006,12 +1017,17 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 		return ConversationScope(handle, key, turn), nil
 	}
 	var (
-		out  *Session
-		head string
+		out   *Session
+		taken *TakenError
+		head  string
 	)
 	answer, err := r.log.Read(ctx, fresh.Resolved(resolve, false), func(tx *sql.Tx) (readErr error) {
-		head = ""
-		if out, readErr = oneSession(ctx, tx, sessionStatement, handle, turn); readErr != nil || out == nil {
+		head, taken = "", nil
+		if out, readErr = oneSession(ctx, tx, sessionStatement, handle, turn); readErr != nil {
+			return readErr
+		}
+		if out == nil {
+			taken, readErr = takenOf(ctx, tx, handle, turn)
 			return readErr
 		}
 		one := []Session{*out}
@@ -1026,6 +1042,8 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 	switch {
 	case err != nil:
 		return SessionRead{}, err
+	case taken != nil:
+		return SessionRead{}, taken
 	case out == nil:
 		return SessionRead{}, fmt.Errorf("%w: %s's turn %s", ErrNotFound, handle, turn)
 	}

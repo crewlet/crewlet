@@ -439,6 +439,9 @@ claude-code:
   refresh_keys:
     .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken, claudeAiOauth.expiresAt,
       claudeAiOauth.scopes, claudeAiOauth.rateLimitTier]
+  # A refused refresh empties both and sets the expiry to 0.
+  token_keys:
+    .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken]
   token_env: "CLAUDE_CODE_OAUTH_TOKEN"
   api_key_env: "ANTHROPIC_API_KEY"
   # How each credential begins: the hint a stored one shows, and what tells
@@ -1189,6 +1192,8 @@ codex:
   # measured on a real login). A refresh keeps each.
   refresh_keys:
     auth.json: [tokens.id_token, tokens.access_token, tokens.refresh_token, last_refresh]
+  token_keys:
+    auth.json: [tokens.access_token, tokens.refresh_token]
   identity_keys:
     auth.json: [tokens.account_id, OPENAI_API_KEY, tokens.id_token.@subject]
   # CODEX_API_KEY, not OPENAI_API_KEY: `codex exec` signs its requests with the
@@ -1199,8 +1204,8 @@ codex:
   # is asked whose it is before a run's first call (0.180.0), or an
   # agent identity's run is registered. No variable moves a model call (measured on
   # 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too, as does a workload's
-  # identity: any one of its five selects it over every other sign-in (0.180.0's
-  # login crate).
+  # identity: any one of its five selects it over every other sign-in, and its
+  # context is read only beside them (0.180.0's login crate).
   identity_env: ["CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_AUTHAPI_BASE_URL",
     "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"]
   sign_in_routes:
@@ -1208,7 +1213,8 @@ codex:
        address: [CODEX_REFRESH_TOKEN_URL_OVERRIDE, CODEX_REVOKE_TOKEN_URL_OVERRIDE, CODEX_AUTHAPI_BASE_URL,
          CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL],
        signs: [CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID, OPENAI_IDENTITY_TOKEN_FILE,
-         OPENAI_IDENTITY_TOKEN_SOURCE, OPENAI_SPIFFE_AUDIENCE, OPENAI_SPIFFE_ID]}
+         OPENAI_IDENTITY_TOKEN_SOURCE, OPENAI_SPIFFE_AUDIENCE, OPENAI_SPIFFE_ID],
+       may_sign: [OPENAI_WORKLOAD_IDENTITY_CONTEXT]}
   api_key_prefix: "sk-"
   login_args: ["login"]
   status_args: ["login", "status"]
@@ -1588,6 +1594,8 @@ qwen-code:
   refresh_keys:
     subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in,
       tokens.scope]
+  token_keys:
+    subscription_credentials.json: [tokens.access_token, tokens.refresh_token]
   identity_keys:
     subscription_credentials.json: [tokens.access_token.@subject]
   api_key_env: "OPENAI_API_KEY"
@@ -2789,6 +2797,8 @@ grok:
   refresh_keys:
     auth.json: ["*.key", "*.refresh_token", "*.expires_at", "*.create_time", "*.linked_xai_team_id",
       "*.cursor_team_id"]
+  token_keys:
+    auth.json: ["*.key", "*.refresh_token"]
   identity_keys:
     auth.json: ["*.user_id", "*.key.@subject"]
   # THE HARNESS'S OWN WORD: signed out, 2.0.15 says "set the XAI_API_KEY
@@ -3154,6 +3164,8 @@ muse-code:
   # measured).
   refresh_keys:
     auth.json: [providers.meta.access_token, providers.meta.refresh_token, providers.meta.expires_at]
+  token_keys:
+    auth.json: [providers.meta.access_token, providers.meta.refresh_token]
   identity_keys:
     auth.json: [providers.meta.access_token.@subject]
   # THE WHOLE DATA DIRECTORY, not a list of children. .local/share/muse holds
@@ -3764,13 +3776,14 @@ kimi-code:
   # (measured on 2.10.1, harnessprofile/testdata/kimi-code/refresh.measured.txt):
   # its tokens, expiry and scope (the grant of the token beside it) are
   # carried back, not token_type, which no call acts on. It names no account;
-  # its access token, a JWT (read from the bundle), is held by its subject, so
-  # a refused refresh, which empties the tokens, reads as another login and
-  # carries nothing.
+  # its access token, a JWT (read from the bundle), is held by its subject. A
+  # refused refresh empties both tokens (measured), and then carries nothing.
   login_keys:
     config.toml: [default_model, default_provider, models, providers, services, thinking]
   refresh_keys:
     kimi-code.json: [access_token, refresh_token, expires_at, expires_in, scope]
+  token_keys:
+    kimi-code.json: [access_token, refresh_token]
   identity_keys:
     config.toml: [default_provider, providers, services]
     kimi-code.json: [access_token.@subject]
@@ -4213,8 +4226,9 @@ hermes:
   # harnessprofile/testdata/hermes/refresh.measured.txt). Which account: the
   # Nous login's user_id where it has one, and its access token's subject, a JWT.
   # .env is a MIXED FILE: it is every variable the harness
-  # starts with, base URLs and tool settings beside the keys, so a home is
-  # seeded with, and a refresh carries back, only the provider API keys: each
+  # starts with, base URLs and tool settings beside the keys, so a seat's
+  # home is seeded with only the provider API keys, each with the addresses its
+  # sign_in_routes name, and a refresh carries back only the keys. They are each
   # provider's api_key_env_vars in 0.23.3's PROVIDER_REGISTRY, enumerated with
   # its own interpreter, and OPENROUTER_API_KEY, which it reads apart. A key
   # names whose account it is and never refreshes, so the same keys are its
@@ -4225,6 +4239,9 @@ hermes:
       providers.nous.expires_at, providers.nous.expires_in, providers.nous.scope,
       providers.nous.refresh_expires_at]
     nous_auth.json: [access_token, refresh_token, obtained_at, expires_at, scope, refresh_expires_at]
+  token_keys:
+    auth.json: [providers.nous.access_token, providers.nous.refresh_token]
+    nous_auth.json: [access_token, refresh_token]
   login_keys:
     .env: &hermes_env_keys [
       ACTUAL_API_KEY, AI_GATEWAY_API_KEY, ALIBABA_CODING_PLAN_API_KEY,
@@ -4718,6 +4735,8 @@ pi:
   # Anthropic and Copilot entries hold opaque tokens and expiry alone.
   refresh_keys:
     auth.json: ["*.access", "*.refresh", "*.expires"]
+  token_keys:
+    auth.json: ["*.access", "*.refresh"]
   identity_keys:
     auth.json: [openai-codex.accountId, "*.access.@subject"]
   # THE TUI ITSELF, because `/login` there asks which provider. 1.6.0's own
@@ -4769,7 +4788,7 @@ pi:
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_CONFIG_FILE],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, AWS_BEDROCK_SKIP_AUTH],
-       skip: AWS_BEDROCK_SKIP_AUTH}
+       skip: AWS_BEDROCK_SKIP_AUTH, skip_value: "1"}
     - {id: llama.cpp, address: [LLAMA_BASE_URL], signs: [LLAMA_API_KEY]}
     - {id: google-vertex, endpoint: [GOOGLE_VERTEX_BASE_URL],
        place: [GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],
@@ -4887,6 +4906,9 @@ antigravity-cli:
   complete_args:
     - "--output-format"
     - "stream-json"
+    # A call needs a process of its own, never agy's shared server: its key,
+    # environment, directory and tools are that call's.
+    - "--no-server"
     - "--dangerously-skip-permissions"
     - "--disable-slash-commands"
     - "--agent"
@@ -4988,9 +5010,10 @@ antigravity-cli:
     failure_events:
       - match: [{path: ["event"], equals: "result"}, {path: ["result", "status"], equals: "ERROR"}]
         fields: [["result", "error"]]
-  # One agent_response step per model request, with its whole text and its
-  # own usage, BEFORE the calls it asked for (measured); result.usage sums
-  # the whole conversation, so it charges nothing here.
+  # One agent_response step per model request, BEFORE the calls it asked for:
+  # ACTIVE for each piece of its text, then DONE with the last piece and its
+  # own usage, all under one step_index (measured). result.usage sums the
+  # whole conversation, so it charges nothing here.
   requests:
     source: stdout
     host_namespace: "crewlet"
@@ -5002,9 +5025,17 @@ antigravity-cli:
       - match:
           - {path: ["event"], equals: "step_update"}
           - {path: ["step_update", "step_type"], equals: "agent_response"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        opens: true
+        id: ["step_update", "step_index"]
+        delta: ["step_update", "text_delta"]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "step_type"], equals: "agent_response"}
           - {path: ["step_update", "state"], equals: "DONE"}
         opens: true
-        text: ["step_update", "text_delta"]
+        id: ["step_update", "step_index"]
+        delta: ["step_update", "text_delta"]
         usage:
           input: [["step_update", "usage", "input_tokens"]]
           output: [["step_update", "usage", "output_tokens"]]
@@ -5029,6 +5060,9 @@ antigravity-cli:
           args: ["step_update", "tool_info", "parameters"]
   credential_paths: [".config/gcloud/application_default_credentials.json"]
   host_credential_paths: [".config/gcloud/application_default_credentials.json"]
+  # A person's sign-in holds a refresh token, a service account's file its key.
+  token_keys:
+    application_default_credentials.json: [refresh_token, private_key]
   identity_keys:
     application_default_credentials.json: [client_email, refresh_token]
   volatile_paths:

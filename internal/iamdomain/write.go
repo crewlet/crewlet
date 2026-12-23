@@ -535,10 +535,9 @@ func wholeDirectory(ctx context.Context, tx *sql.Tx) error {
 	return &statelog.Unavailable{
 		Reason:   statelog.ReasonDeferred,
 		Position: d.Position,
-		Detail: fmt.Sprintf("this node holds a record at version %d it cannot "+
-			"decode, at %s, and a directory decision reads every person's "+
-			"login, address and seat — that record may hold one of them, so "+
-			"another node can decide this", d.Version, d.Position),
+		Detail: fmt.Sprintf("this node holds %s, and a directory decision reads "+
+			"every person's login, address and seat — that record may hold one "+
+			"of them, so another node can decide this", d.Told()),
 	}
 }
 
@@ -560,9 +559,7 @@ func (w *Writer) record(subject Subject, op OpKind, person string,
 	}
 	rec := MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// The version is left to the encoder, which stamps the lowest
-			// that carries what the record holds ([Encode]), never the
-			// ceiling ([RecordVersion]).
+			// What the record needs is left to the encoder ([Encode]).
 			Subject:   subject,
 			Op:        op,
 			CreatedAt: w.Now().UTC(),

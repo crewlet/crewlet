@@ -129,7 +129,7 @@ func TestAPersonIsNotWokenByTheirOwnWrite(t *testing.T) {
 }
 
 // THE RECORD AND THE HISTORY ROW NAME THE PERSON AS THEIR SEAT, with the
-// credential beside it as the operator id, and carry nothing a base-version
+// credential beside it as the operator id, and carry nothing a base-format
 // build cannot read: there is no second name for the person to store.
 func TestAHistoryRowNamesThePersonAndTheCredential(t *testing.T) {
 	t.Parallel()
@@ -139,14 +139,14 @@ func TestAHistoryRowNamesThePersonAndTheCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	// THE BASE FORMAT, version 1: a person's write carries no versioned field
+	// THE BASE FORMAT: a person's write carries no versioned field
 	// — a credential's apps ride a credential's own write alone
 	// (MutationRecord.ActorApps) — so every build there has been reads it.
 	if record.Actor != "jane" || record.ActorKind != doclet.AuthorHuman ||
-		record.OperatorID != "pat:4c1e" || record.V != 1 || len(record.ActorApps) != 0 {
-		t.Fatalf("the record names %q (%s) through %q at version %d carrying apps %v, want jane "+
-			"(human) through pat:4c1e at the base version 1 carrying none", record.Actor,
-			record.ActorKind, record.OperatorID, record.V, record.ActorApps)
+		record.OperatorID != "pat:4c1e" || len(record.Needs) != 0 || len(record.ActorApps) != 0 {
+		t.Fatalf("the record names %q (%s) through %q needing %q carrying apps %v, want jane "+
+			"(human) through pat:4c1e needing and carrying none", record.Actor,
+			record.ActorKind, record.OperatorID, record.Needs, record.ActorApps)
 	}
 	changes := r.activity(doclet.PageActivityQuery{Page: created.Page.ID}).Changes
 	if len(changes) != 1 || changes[0].Actor != "jane" || changes[0].OperatorID != "pat:4c1e" {
@@ -154,12 +154,11 @@ func TestAHistoryRowNamesThePersonAndTheCredential(t *testing.T) {
 			"credential beside it", changes)
 	}
 
-	// A SEAT'S OWN WRITE is recorded on the same terms, at the same base
-	// version.
+	// A SEAT'S OWN WRITE is recorded on the same terms, needing nothing either.
 	r.write(agent("swe"), doclet.NewPage{Title: "Design", Body: "prose"})
 	if record, err := doclet.Decode(r.lastRecord()); err != nil || record.Actor != "swe" ||
-		record.V != 1 {
-		t.Fatalf("a seat's record names %q at version %d (err %v), want swe at the base version 1",
-			record.Actor, record.V, err)
+		len(record.Needs) != 0 {
+		t.Fatalf("a seat's record names %q needing %q (err %v), want swe needing nothing",
+			record.Actor, record.Needs, err)
 	}
 }

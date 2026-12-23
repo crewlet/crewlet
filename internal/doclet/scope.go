@@ -9,7 +9,7 @@ import (
 )
 
 // A RECORD'S SCOPE: the complete set of objects its apply may write, stated by
-// the WRITER and readable at every version.
+// the WRITER and readable whatever the record needs.
 //
 // It is what a node that cannot decode a record files the deferral under, and
 // what a later read or write probes to discover it is behind. The framework

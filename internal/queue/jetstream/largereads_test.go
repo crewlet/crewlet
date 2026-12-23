@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -159,6 +160,63 @@ func TestARecordAtTheTransportsCeilingIsReadThroughALeafItsLinkUp(t *testing.T) 
 	if after := leafLink(t, member); after.ID != before.ID {
 		t.Errorf("the member's link to the leaf is connection %d, was %d: the link was closed "+
 			"under the reads", after.ID, before.ID)
+	}
+}
+
+// trimmedBetween is a log's stream whose records below upTo are trimmed as one is
+// read by its position: between a probe of it and the read the probe led to.
+type trimmedBetween struct {
+	jetstream.Stream
+	upTo uint64
+}
+
+func (s trimmedBetween) GetMsg(ctx context.Context, seq uint64, opts ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
+	if err := s.Purge(ctx, jetstream.WithPurgeSequence(s.upTo)); err != nil {
+		return nil, err
+	}
+	return s.Stream.GetMsg(ctx, seq, opts...)
+}
+
+// A RECORD GONE SINCE ITS PROBE IS PROBED AGAIN, NEVER LOOKED PAST: what follows it
+// may be a record whose reply closes the link, and with it every lease across it.
+// Here a small record is probed, trimmed as it is read, and followed by one at the
+// transport's ceiling.
+//
+// Mutation: ask the leader what follows the record ([jsapi.Leader.At]), and the link
+// is another connection.
+func TestARecordGoneSinceItsProbeBringsNoLargerOneAcrossALeafsLink(t *testing.T) {
+	t.Parallel()
+	member, q := leafReading(t)
+	ctx := t.Context()
+	spec := DomainStream{Name: "CREWLET_TRIMMED_LOG", Subjects: []string{"crewlet.trimmed.log.>"},
+		MaxBytes: 4 * queue.MaxPayloadBytes, MaxMessageBytes: queue.MaxPayloadBytes,
+		Duplicates: 2 * time.Minute}
+	if err := q.EnsureDomainStream(ctx, spec); err != nil {
+		t.Fatalf("EnsureDomainStream: %v", err)
+	}
+	log, err := q.DomainLog(ctx, spec.Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	none := uint64(0)
+	small, _, err := log.Append(ctx, "crewlet.trimmed.log.object.small", "small", &none, []byte("small"))
+	if err != nil {
+		t.Fatalf("append the small record: %v", err)
+	}
+	large, _, err := log.Append(ctx, "crewlet.trimmed.log.object.large", "large", &none,
+		incompressible(t, statelog.MaxTransportRecordBytes))
+	if err != nil {
+		t.Fatalf("append the large one: %v", err)
+	}
+	log.stream = trimmedBetween{Stream: log.stream, upTo: large}
+	before := leafLink(t, member)
+	if _, payload, _, held, err := log.At(ctx, small); err != nil || held {
+		t.Errorf("At of a record trimmed since its probe = %d bytes, held %v, %v; want it gone", len(payload), held, err)
+	}
+	after := leafLink(t, member)
+	if crossed := after.OutBytes - before.OutBytes; after.ID != before.ID || crossed > readSlack {
+		t.Errorf("the read left the link connection %d, was %d, %d bytes towards the leaf; want the same link and under %d",
+			after.ID, before.ID, crossed, readSlack)
 	}
 }
 

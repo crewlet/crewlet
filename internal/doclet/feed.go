@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/changefeed"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // Source is the notification source name Doclet registers
@@ -88,8 +89,8 @@ func (t *Translator) Translate(ctx context.Context, rec changefeed.Record) (chan
 		// the newer build, never answered "no wake": the feed's consumer
 		// is the fleet's, so a record this node acked is one no peer
 		// would ever see (#838).
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return changefeed.Delivery{}, false, changefeed.Defer(changefeed.DeferNewerRecord, err)
 		}
 		return changefeed.Delivery{}, false, fmt.Errorf(

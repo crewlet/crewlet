@@ -27,6 +27,8 @@ func TestTheDatastoreDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  artifactdata.Domain{},
 			Applier: artifactdata.NewApplier("suite-node", nil),
+			Record:  artifactdata.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0044).
 			Encode:     encodeSuiteRecord,
@@ -69,7 +71,7 @@ func TestTheDatastoreGateReaderKeepsTheSharedRule(t *testing.T) {
 			},
 			Purge: func(id, writer, opID string) ([]byte, error) {
 				return rawRecord(artifactdata.KindStore, id, writer, opID, artifactdata.OpPurge,
-					artifactdata.PurgePayload{V: 1})
+					artifactdata.PurgePayload{})
 			},
 			Evict: func(node, writer, opID string) ([]byte, error) {
 				return rawRecord(artifactdata.KindEviction, node, writer, opID,
@@ -110,7 +112,7 @@ func suiteAuthority() artifacts.Authority {
 // writePayload is a one-op write into a schemaless collection.
 func writePayload(title string) artifactdata.WritePayload {
 	value, _ := json.Marshal(title)
-	return artifactdata.WritePayload{V: 1, Authority: suiteAuthority(), Write: artifacts.DataWrite{
+	return artifactdata.WritePayload{Authority: suiteAuthority(), Write: artifacts.DataWrite{
 		Ops: []artifacts.DataOp{{Op: artifacts.DataSet, Collection: "tasks", Doc: "row-1",
 			Fields: map[string]json.RawMessage{"title": value}}},
 	}}
@@ -118,21 +120,21 @@ func writePayload(title string) artifactdata.WritePayload {
 
 // encodeSuiteRecord builds one valid record of each kind, the id mapped onto
 // an artifact id.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	store := id
 	if artifactdata.ObjectKind(kind) == artifactdata.KindStore {
 		store = uuid.NewSHA1(suiteNamespace, []byte(id)).String()
 	}
-	return encodeRecord(kind, store, opID, version)
+	return encodeRecord(kind, store, opID, needs)
 }
 
 // encodeRawRecord is [encodeSuiteRecord] with the id used as given.
-func encodeRawRecord(kind, id, opID string, version int) ([]byte, error) {
-	return encodeRecord(kind, id, opID, version)
+func encodeRawRecord(kind, id, opID string, needs []string) ([]byte, error) {
+	return encodeRecord(kind, id, opID, needs)
 }
 
-// encodeRecord is one record of kind about id, at version.
-func encodeRecord(kind, id, opID string, version int) ([]byte, error) {
+// encodeRecord is one record of kind about id, stating needs.
+func encodeRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	var (
 		subject artifactdata.Subject
 		op      artifactdata.OpKind
@@ -147,7 +149,7 @@ func encodeRecord(kind, id, opID string, version int) ([]byte, error) {
 			evictionOf(id, false)
 	case artifactdata.KindGeneration:
 		subject, op, payload = artifactdata.GenerationSubject(2), artifactdata.OpGeneration,
-			artifactdata.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
+			artifactdata.Generation{Generation: 2, By: "suite", StreamAt: suiteStamped}
 	case artifactdata.KindBarrier:
 		subject, op = artifactdata.BarrierSubject(), artifactdata.OpBarrier
 	case artifactdata.KindTrimmed:
@@ -163,7 +165,7 @@ func encodeRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	return artifactdata.Encode(artifactdata.MutationRecord{
 		RecordEnvelope: artifactdata.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op, CreatedAt: suiteStamped,
+			Needs: needs, OpID: opID, Subject: subject, Op: op, CreatedAt: suiteStamped,
 			Gen: 1, Writer: "suite-node", Scope: artifactdata.ScopeSet{Subject: true},
 		},
 		Mutation: body, Actor: suiteActor.Name, ActorKind: suiteActor.Kind,
@@ -173,7 +175,7 @@ func encodeRecord(kind, id, opID string, version int) ([]byte, error) {
 
 // evictionOf is node's eviction, or its readmission.
 func evictionOf(node string, readmit bool) artifactdata.Eviction {
-	return artifactdata.Eviction{V: artifactdata.GateRecordVersion, NodeID: node,
+	return artifactdata.Eviction{NodeID: node,
 		EvictedBy: "suite", EvictedAt: suiteStamped, Readmitted: readmit}
 }
 
@@ -187,7 +189,7 @@ func rawRecord(kind artifactdata.ObjectKind, id, writer, opID string, op artifac
 	}
 	return artifactdata.Encode(artifactdata.MutationRecord{
 		RecordEnvelope: artifactdata.RecordEnvelope{
-			V: artifactdata.RecordVersion, OpID: opID,
+			OpID:    opID,
 			Subject: artifactdata.Subject{Kind: kind, ID: id}, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: writer,
 			Scope: artifactdata.ScopeSet{Subject: true},
@@ -227,4 +229,15 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	_, err = w.Write(ctx, artifactdata.Call{Authority: suiteAuthority()},
 		artifacts.IDFor("the suite's store"), writePayload("suite").Write)
 	return err
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return artifactdata.DecodeMutation(artifactdata.MutationRecord{
+		RecordEnvelope: artifactdata.RecordEnvelope{
+			Subject: artifactdata.Subject{Kind: artifactdata.ObjectKind(kind)}, Op: artifactdata.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }
