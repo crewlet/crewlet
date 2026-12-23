@@ -317,6 +317,19 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 	}
 }
 
+// AN ANTIGRAVITY RUN IS TOLD WHERE ITS REPOSITORIES ARE AND WHERE ITS COMMANDS
+// START, two directories that are not one: a clone goes into the workspace, and
+// run_command starts in the first `--add-dir`, the home.
+//
+// Mutation: say the repositories are where the commands start, and this goes red.
+func TestAnAgyRunIsToldWhereItsRepositoriesAre(t *testing.T) {
+	t.Parallel()
+	const want = "Your repositories are in `/home/u/workspace`, and a command of yours starts in `/home/u`: "
+	if got := (AntigravityCLI{}).system(sandbox.RunRequest{System: "SEAT"}, nil, Paths{Home: "/home/u"}); !strings.HasPrefix(got, want) {
+		t.Errorf("the run's standing text opens %.200q, want %q", got, want)
+	}
+}
+
 // EVERY START RUNS IN THE SAME DIRECTORY, staged afresh: two starts in one box
 // run at one path, and nothing the first left there reaches the second.
 //

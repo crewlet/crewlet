@@ -14,7 +14,7 @@ import (
 
 // checkoutHome is where a runner handing the checkouts below its working
 // directory their instructions and skills through the note helper's core
-// (internal/notehelper's "Checkouts below the working directory") keeps them:
+// (internal/notehelper's "Checkouts in the workspace") keeps them:
 // the helper, its state and launch config ([checkoutSpec]); the home
 // instruction file the harness reads (agents: the first candidate that exists,
 // else the first; none for a harness whose home file is never held, its
@@ -252,7 +252,7 @@ func (d checkoutSkillDir) MarshalJSON() ([]byte, error) {
 // checkoutSlot is one instruction slot as the helper reads it: Names, the
 // file names of which it hands the first, written as a list; or Tree, a
 // directory walked for its files, written as an object (internal/notehelper's
-// "Checkouts below the working directory").
+// "Checkouts in the workspace").
 type checkoutSlot struct {
 	Names []string
 	Tree  *checkoutTree
@@ -323,10 +323,11 @@ func (s checkoutSlot) MarshalJSON() ([]byte, error) {
 var checkoutUnlimited *int
 
 // launchConfig is the helper's checkout-launch config: spec, h's places, the
-// repositories the run pushes to first, and the seats' namespace reserved, so
-// no repository's skills are listed under it.
-func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
-	config := map[string]any{"state": h.state, "agents": h.sections, "first": repos,
+// box's workspace, where every clone is ([sandbox.CloneRecipe]) wherever the
+// harness starts, the repositories the run pushes to first, and the seats'
+// namespace reserved, so no repository's skills are listed under it.
+func (h checkoutHome) launchConfig(paths Paths, spec checkoutSpec, repos []string) []byte {
+	config := map[string]any{"workdir": sandbox.Workspace(paths.Home), "state": h.state, "agents": h.sections, "first": repos,
 		"instructions": spec.Instructions, "limit": spec.Limit, "firingLimit": spec.FiringLimit,
 		"skillDirs": spec.SkillDirs, "skills": h.skills, "copied": h.copied,
 		"reserved":         append([]string{sandbox.SkillNamespace}, spec.Reserved...),
