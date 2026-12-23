@@ -1,8 +1,10 @@
 package executor
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -220,6 +222,106 @@ func TestAKilledRunsSharedCopyIsTakenOver(t *testing.T) {
 		runs[1].end(t)
 		if left := sharedCopiesLeft(t, shared); len(left) != 0 {
 			t.Errorf("%s: after the last run's end %q are left", text, left)
+		}
+	}
+}
+
+// A RUN'S SECOND END LEAVES THE NEXT RUN'S COPIES AS THEY ARE: a script ends its
+// copies once its harness stopped, and again as it exits, by when a run of another
+// box may hold the same names, the text the same or its own. That run's copies,
+// their lists and its entry stay byte for byte, and nothing is said or left locked,
+// though its records are at the path the first's were, as in every box; what a dead
+// run left goes, as at any end. Under every shell a box may run.
+//
+// Mutations, each red: tell a run's entry by its records' path alone; take a copy
+// out whoever holds it.
+func TestASecondEndLeavesTheNextRunsSharedCopies(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		for name, c := range map[string]struct {
+			next string // the next run's text
+			dead bool   // whether a killed run left a copy too
+		}{"the same text": {next: "ONE"}, "another text": {next: "TWO"}, "beside a dead run's": {next: "TWO", dead: true}} {
+			t.Run(sh.name+", "+name, func(t *testing.T) {
+				t.Parallel()
+				shared, runs := copyRuns(t, "ONE", c.next, c.next)
+				first, next, dead := runs[0], runs[1], runs[2]
+				first.start(t)
+				q := shellword.Quote
+				again := q(first.work + "/again")
+				script := "cd " + q(first.work) + " || exit 1; put() { " + Codex{}.checkoutHome(first.p).restore() + " < /dev/null; }; " +
+					"trap " + q("put 2> "+again+" || echo failed >> "+again) + " EXIT; put 2> " + q(first.work+"/said") + " && echo ended; read -r x || :"
+				argv := append(slices.Clone(sh.argv), "-c", script)
+				cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // a shell of this machine's
+				hold, err := cmd.StdinPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				told, err := cmd.StdoutPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				out := bufio.NewReader(told)
+				if line, err := out.ReadString('\n'); err != nil || line != "ended\n" {
+					t.Fatalf("the first end answered %q (%v) and said %q", line, err, readAt(first.work+"/said"))
+				}
+				if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+					t.Fatalf("after the first end %q are left, so this case shows nothing", left)
+				}
+				if c.dead {
+					for _, file := range []string{"HEAD", "index", "refs/heads/main"} {
+						putAt(t, dead.work+"/other/.git/"+file, readAt(dead.work+"/repo/.git/"+file))
+					}
+					putAt(t, dead.work+"/other/.codex/skills/o/SKILL.md", "---\nname: o\ndescription: O.\n---\n")
+					dead.start(t)
+				}
+				if said := next.start(t); said != "" || readAt(shared+"/repo:s/sub/data") != c.next {
+					t.Fatalf("the next run's launch said %q and its copy holds %q", said, readAt(shared+"/repo:s/sub/data"))
+				}
+				entry := strings.Split(readAt(next.entry()), "\n")
+				if len(entry) < 5 || entry[2] != next.p.Box || entry[3] != next.p.CodexRepoSkills() {
+					t.Fatalf("the next run's entry reads %q, want its box and its records' path", entry)
+				}
+				entry[3] = first.p.CodexRepoSkills()
+				putAt(t, next.entry(), strings.Join(entry, "\n"))
+				want := copyTree(t, filepath.Dir(shared))
+				if c.dead {
+					at := filepath.Base(shared)
+					for _, gone := range []string{at + "/other:o/SKILL.md", at + copyLists + "/other:o",
+						at + heldShared + ".d/" + filepath.Base(dead.entry())} {
+						if want[gone] == "" {
+							t.Fatalf("the dead run left no %s, so this case shows nothing: %q", gone, want)
+						}
+						delete(want, gone)
+					}
+					maps.DeleteFunc(want, func(path, _ string) bool { return strings.HasPrefix(path, at+"/other:o/") })
+					dead.lapse(t)
+				}
+				if err = hold.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = io.Copy(io.Discard, out); err != nil {
+					t.Fatal(err)
+				}
+				if err = cmd.Wait(); err != nil {
+					t.Errorf("the script failed: %v", err)
+				}
+				if said := readAt(first.work+"/said") + readAt(first.work+"/again"); said != "" {
+					t.Errorf("the ends said %q", said)
+				}
+				if _, err = os.Lstat(first.work + "/again"); err != nil {
+					t.Errorf("the second end never ran: %v", err)
+				}
+				if got := copyTree(t, filepath.Dir(shared)); !maps.Equal(got, want) {
+					t.Errorf("after the second end the directory and beside it hold %q, want %q", got, want)
+				}
+				if _, err = os.Lstat(shared + "/other:o"); !os.IsNotExist(err) {
+					t.Errorf("the dead run's copy is left (%v)", err)
+				}
+			})
 		}
 	}
 }
