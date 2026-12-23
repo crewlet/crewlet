@@ -472,6 +472,7 @@ func TestAWordOnAPageTheGuardReadsNothingOfEndsAsThePageNavigates(t *testing.T) 
 		other := g.page.Other()
 		g.page.Serve("/first", documentPage("first", "/second", false, `<iframe src="`+other+`inner"></iframe>
 <script>
+addEventListener('blur', () => fetch('/beacon/first-left'))
 fetch('/held/within').then(() => history.pushState(null, '', '?within'))
 fetch('/held/gone').then(() => { document.querySelector('iframe').remove(); f.focus() })
 </script>`))
@@ -505,12 +506,14 @@ fetch('/held/gone').then(() => { document.querySelector('iframe').remove(); f.fo
 		g.page.Release("within")
 		g.framed(g.page.URL()+"first?within", false)
 		within := asked("text once the page navigated within its document", c.apply(t, f, typed("secret")), "first-asecret")
-		// Focus may cross into another process's frame after the key's call
-		// returns, text sent at once landing in the field it left (both pins),
-		// so the text waits for the field's own word of its focus.
+		// A Tab's call returns before the focus has crossed into another
+		// process's frame, whose field hears of it before the browser has
+		// moved its own focus, where text goes: text sent by then lands in the
+		// field the focus left (both pins). The browser tells the page it left
+		// once it has moved, so the text waits for that page's word.
 		ok(t, "the person's word on it, and a Tab into the other site's frame",
 			c.apply(t, f, word(within), pressed(browser.KeyTab)), 2)
-		awaitBeacon(t, g.page, "inner-focus-")
+		awaitBeacon(t, g.page, "first-left")
 		ok(t, "text that sends the frame on", c.apply(t, f, typed("go")), 1)
 		g.framed(other+"inner2", false)
 		awaitBeacon(t, g.page, "inner2-ready")
