@@ -357,8 +357,8 @@ func copilotSignIn() string {
 // could not, why (w), adding `--session-id`, which starts or resumes it. As
 // [claudeSessionGate]: the box's copy is continued unless a carried archive
 // holds what it does not (a digest not in [Paths.SessionDigests]); that archive
-// is restored once it holds an events.jsonl, its digest recorded; neither held
-// nor restored, the minted session starts and says why.
+// is restored once it holds an events.jsonl that is not empty, its digest
+// recorded; neither held nor restored, the minted session starts and says why.
 //
 // NO LINE IS CUT: Copilot repairs a torn last line of events.jsonl itself,
 // keeping a backup (measured on 1.0.129), and `--session-id` resumes in the
@@ -382,7 +382,7 @@ func copilotSessionGate(session Session, paths Paths, rewired bool) string {
 		"rm -rf " + q(staged),
 		"mkdir -p " + q(in) + " " + q(home+"/"+copilotSessionState),
 		"tar -xzf " + carried + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
-		"[ -f " + q(from+"/events.jsonl") + " ]",
+		"[ -s " + q(from+"/events.jsonl") + " ]",
 		"[ ! -L " + q(from+"/events.jsonl") + " ]",
 		"[ ! -L " + q(from) + " ]",
 		// THE BOX'S OWN COPY GOES only now, once the archive is known to hold

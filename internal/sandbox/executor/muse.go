@@ -353,7 +353,7 @@ func museSessionGate(session Session, paths Paths, rewired bool) string {
 		"mkdir -p " + q(in),
 		"tar -xzf " + carried + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
 		// THE ONE SESSION DIRECTORY the archive holds, under its day.
-		`{ y=; for z in ` + q(in) + `/*/*/*/"$s"; do [ -d "$z" ] && [ ! -L "$z" ] && [ -f "$z/session.jsonl" ] && ` +
+		`{ y=; for z in ` + q(in) + `/*/*/*/"$s"; do [ -d "$z" ] && [ ! -L "$z" ] && [ -s "$z/session.jsonl" ] && ` +
 			`[ ! -L "$z/session.jsonl" ] && y=$z; done; [ -n "$y" ]; }`,
 		`e=${y#` + q(in+"/") + `}`,
 		// THE BOX'S OWN COPIES GO only now, once the archive is known to

@@ -114,7 +114,7 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 		`x=$(for y in ` + in + `/*/"$s"; do [ -d "$y" ] && printf '%s\n' "$y"; done)`,
 		`[ -n "$x" ]`,
 		`[ "$(printf '%s\n' "$x" | wc -l | tr -d ' ')" = 1 ]`,
-		`[ ! -L "$x" ]`, `[ -f "$x/state.json" ]`, `[ -f "$x/agents/main/wire.jsonl" ]`,
+		`[ ! -L "$x" ]`, `[ -f "$x/state.json" ]`, `[ -s "$x/agents/main/wire.jsonl" ]`,
 		// NO LINK ANYWHERE IN IT: the session's files are moved into the
 		// home and written by the harness, so one could reach past it.
 		`[ -z "$(find "$x" -type l 2> /dev/null)" ]`,
