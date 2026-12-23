@@ -435,10 +435,10 @@ func (c *Coordinator) hostGivenUp(run PendingRun, since time.Time) bool {
 }
 
 // launchStop is a stop decided on a run of this node's while it was still
-// launching ([Coordinator.LaunchStopped]).
+// launching ([Coordinator.LaunchStopped]). launch is the job it was decided on.
 type launchStop struct {
-	handle string
-	stop   RunStop
+	handle, launch string
+	stop           RunStop
 }
 
 // noteLaunchStop keeps, for the frame launching it, the stop a run was decided
@@ -450,7 +450,8 @@ func (c *Coordinator) noteLaunchStop(decided PendingRun) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.launchStops[decided.TurnID] = launchStop{handle: decided.AgentHandle, stop: *decided.Stop}
+	c.launchStops[decided.TurnID] = launchStop{handle: decided.AgentHandle, launch: decided.LaunchID,
+		stop: *decided.Stop}
 	if stop := c.roomStops[decided.TurnID]; stop != nil {
 		stop()
 	}

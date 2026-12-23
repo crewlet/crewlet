@@ -1140,12 +1140,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if c.wakesEnded != nil && len(opened.Prior.Wakes) > 0 {
 		c.wakesEnded(ctx, opened, opened.Prior.Wakes)
 	}
-	// A STOP OF THE TURN'S LAST LAUNCH IS NOT THIS ONE'S: this job is new.
+	// A STOP OF THE TURN'S LAST LAUNCH IS NOT THIS ONE'S: this job is new. One
+	// decided on this job since its row was written is kept.
 	// Nor is a clock on the store of the last job's host, nor a re-fire's
 	// announcement of it this node still owes: that job's run settled here,
 	// whatever it came to ([hostUnsettled], [refirePublish]).
 	c.mu.Lock()
-	delete(c.launchStops, req.Turn.TurnID)
+	if kept, ok := c.launchStops[req.Turn.TurnID]; ok && kept.launch != opened.LaunchID {
+		delete(c.launchStops, req.Turn.TurnID)
+	}
 	c.runSettledLocked(req.Turn.TurnID)
 	c.mu.Unlock()
 	// THE TURN'S FENCE AGAIN, now that a stop can find the row — see
@@ -1241,6 +1244,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		}
 	}
 	if err != nil {
+		// THE ROOM BEFORE THE ENDING, whose writes may take minutes: no box was
+		// made, and the launches behind need not wait for them.
+		admission.Release()
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, err
 	}
@@ -1286,6 +1292,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// may have waited on a vendor. NEVER AFTER A TAKE, whose refusal would
 	// delete the box it took and what a person's work left in it.
 	if err = c.launchOver(ctx, req); err != nil {
+		admission.Release() // Before the ending, as above.
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, err
 	}

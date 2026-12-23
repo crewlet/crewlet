@@ -34,8 +34,14 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 		had.Release()
 		return nil, err
 	}
+	waitCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	defer c.launchWaits(req.Turn.TurnID, stop)()
 	waited := false
 	waiting := func() {
+		if waitCtx.Err() != nil {
+			return // Over already: it says nothing of a wait it does not make.
+		}
 		waited = true
 		c.roomWaits.add(req.Turn.TurnID, req.Turn.AgentHandle, c.now())
 		log.InfoContext(ctx, "sandbox_launch_waits_for_room", "turn_id", req.Turn.TurnID,
@@ -45,9 +51,6 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 				"turn, and a run gives its room back once its job is over")
 		c.markRoomWait(ctx, req)
 	}
-	waitCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	defer c.launchWaits(req.Turn.TurnID, stop)()
 	admission, err := c.boxBudget.Admit(waitCtx, req.BoxRoom, had, waiting)
 	if waited {
 		c.roomWaits.done(req.Turn.TurnID)
