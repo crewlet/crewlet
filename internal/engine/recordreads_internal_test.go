@@ -107,6 +107,15 @@ func TestALostRecordOfWhatANodeReadsIsWrittenAgainByTheNextBeat(t *testing.T) {
 	}
 	s.publishPositions(ctx)
 	saysThisBuilds(t, e, "a beat whose position row was refused after its record was lost")
+
+	// A RECORD THAT COULD NOT BE READ IS NOT A NODE THAT HAS NOT SAID: both hold
+	// the writer back, and only the second is that node's to repair.
+	// Mutation: read a store that refuses as a node with no record.
+	refused.unread.Store(true)
+	if why := e.followUpReaders(ctx); !strings.Contains(why, "could not be read") ||
+		strings.Contains(why, "has not said") {
+		t.Errorf("with the records unreadable the wait answers %q, want it shut saying so", why)
+	}
 }
 
 // saysThisBuilds holds every log's record of this node to what its build reads.
@@ -490,12 +499,19 @@ func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePositions, err
 }
 
 // refusedReads is a fleet store that refuses to record what a node reads while
-// it is down, counting the asks it refused, and a position row while rows is
-// set, and does everything else.
+// it is down, counting the asks it refused, a position row while rows is set, and
+// to read any node's record while unread is, and does everything else.
 type refusedReads struct {
 	stampedStore
-	down, rows atomic.Bool
-	asks       atomic.Int32
+	down, rows, unread atomic.Bool
+	asks               atomic.Int32
+}
+
+func (f *refusedReads) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+	if f.unread.Load() {
+		return coord.RecordReads{}, false, errReadsRefused
+	}
+	return f.stampedStore.RecordReadsOf(ctx, log, node)
 }
 
 func (f *refusedReads) PutPositions(ctx context.Context, row coord.NodePositions) error {
