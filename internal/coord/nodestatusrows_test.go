@@ -106,6 +106,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		reading.Crewlet.Boxes = append(reading.Crewlet.Boxes, machine.Box{ID: long, Agent: long, TurnID: long,
 			Check: long, Share: share})
 	}
+	taken := &coord.QuotaTaken{Used: widest, Hard: widest}
 	var errs []coord.NodeError
 	for range 4 * coord.MaxNodeErrors {
 		errs = append(errs, coord.NodeError{Name: long, Component: long, Lines: math.MaxInt, Since: widestInstant,
@@ -128,6 +129,9 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 				Since: widestInstant, Owed: long, Needs: math.MaxInt64, Free: math.MaxInt64, Unproven: true},
 			Copies: &coord.BackupCopies{Where: long, Kept: math.MaxInt, Newest: widestInstant, Copying: widestInstant,
 				Since: widestInstant, Failure: long, Overdue: true}},
+		BoxPods: &coord.BoxPods{At: widestInstant, Runs: math.MinInt, Checks: math.MinInt, Measured: math.MinInt,
+			Cores: &widest, Memory: new(int64(math.MinInt64)), Quota: &coord.BoxQuota{Pods: taken, RequestsCores: taken,
+				RequestsMemory: taken, LimitsCores: taken, LimitsMemory: taken}},
 	}
 }
 
@@ -138,8 +142,9 @@ const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyI
 // a node's own row with every runner cell, infra text and server at what its
 // writer keeps, an MCP row with every count, text and note at its most, a
 // model row likewise, a growth row of two full lists, a machine row of every
-// volume holding every thing and every box it may name, and an error row of every
-// name it may hold, every text stored at exactly its bound.
+// volume holding every thing and every box it may name, a row of the boxes on
+// Kubernetes under every bound a quota has, and an error row of every name it may
+// hold, every text stored at exactly its bound.
 // Each row's texts are held to their bounds AS STORED, so the whole row is held
 // to the sum, under coord.MaxNodeStatusRowBytes; an MCP row past it only by its
 // unlisted keys, which are cut by count.
@@ -471,6 +476,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusOwn, Node: "n1"},
 		{Class: coord.NodeStatusGrowth, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMachine, Node: "pod.example.com"},
+		{Class: coord.NodeStatusBoxPods, Node: "pod.example.com"},
 		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},

@@ -36,7 +36,8 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Growth, Machine and Errors are nil where not read.
+// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods and Errors are nil where
+// not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -107,6 +108,12 @@ type NodeStatusRecord struct {
 	// node that has not read it yet, or one that does not say. ON THE RECORD
 	// because a node's kernel answers that node alone.
 	Machine *machine.Reading
+
+	// BoxPods is what the company's boxes on Kubernetes use together, as this node
+	// last counted them, nil on every node but the one that does. ON THE RECORD so
+	// that it goes with the node: one that dies or gives the duty up leaves no
+	// reading behind for a reader to take for now's.
+	BoxPods *BoxPods
 
 	// Errors is what this node logged at error within the last hour, by name
 	// (internal/errorcount), at most [MaxNodeErrors] of them. Nil is a node that logged
@@ -210,18 +217,6 @@ func fitMachine(m machine.Reading) machine.Reading {
 	m.System.OS = fitWithin(m.System.OS, MaxMachineNameBytes)
 	m.System.Kernel = fitWithin(m.System.Kernel, MaxMachineNameBytes)
 	return m
-}
-
-// machineFromRow reads a node's machine row, nil where it holds no reading this
-// build can read.
-func machineFromRow(raw []byte) *machine.Reading {
-	var row struct {
-		Machine *machine.Reading `json:"machine"`
-	}
-	if err := json.Unmarshal(raw, &row); err != nil {
-		return nil
-	}
-	return row.Machine
 }
 
 // GrowthSignals is a node's growth signals as its record carries them, each

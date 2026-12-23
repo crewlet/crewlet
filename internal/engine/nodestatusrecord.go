@@ -165,7 +165,8 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 // data and judge only what it measures of itself ([Engine.executorReading]);
 // what its growth products met at their vendors, which every node's notices
 // read; which harness memory that waits it can open; where its backup schedule
-// stands; what its machine is doing, as its meter last read it; and what it logged at
+// stands; what its machine is doing, as its meter last read it; on the node that
+// counts them, what the boxes on Kubernetes use together; and what it logged at
 // error within the last hour.
 func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
@@ -179,8 +180,8 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 		Infra: NodeInfra(e.boot), ResumesBlocked: e.resumesBlocked(), Growth: e.growthSignalRows(),
 		HarnessReads: e.harnessReads(),
 		Backups:      e.backupStatus(),
-		Machine:      e.machine.latest.Load(),
-		Errors:       e.errorRows(),
+		Machine:      e.machine.latest.Load(), BoxPods: e.boxPods.Load(),
+		Errors: e.errorRows(),
 	}
 }
 

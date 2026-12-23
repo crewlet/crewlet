@@ -482,12 +482,14 @@ is rows now, each a key of its own and each held to
 | one model entry | `model_status.<node>.<entry>` | 16,382 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | the node's growth signals | `growth_status.<node>` | 15,230 bytes |
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
+| what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 664 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
 alone (35 of each would not fit). So are the machine's, which moves with every
 reading, every 15 seconds, and the errors', which moves with every line logged
-at error: the node's own row hardly ever does. Each width is every text at
+at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
+beside the machine's, which has no room for them. Each width is every text at
 exactly its bound as stored, which plain text past it reaches and escaped text
 never passes. Every text is held to its bound as stored, so a byte JSON writes
 as six cannot pass it sixfold, and the harness's words a row names (a route, a
