@@ -395,9 +395,10 @@ nothing of.
 **A part of a Qwen Code session that is missing is told, not refused.** Qwen
 Code names a gap in the history it replays. Where no compaction follows the gap
 the model has lost that part, so the run continues, its prompt saying so and
-handing it the history a fresh session gets before its own brief, and its session
-record says why. A gap before the newest compaction loses nothing, since the
-model is told only what follows.
+handing it the history a fresh session gets before its own brief. It counts as
+continued, and the node logs the loss (`harness_launch_unchecked`) at each such
+run until a compaction follows the gap. A gap before the newest compaction loses
+nothing, since the model is told only what follows.
 
 **What is not seen:** a Kimi Code session it reads nothing of, since it answers
 the same for every session; a last answer that was never written down; a damaged line

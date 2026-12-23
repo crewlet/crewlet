@@ -1234,12 +1234,13 @@ class Host {
   // gapBrief is the prompt of a run whose session lost a part: that it did, the
   // brief a run without the session would have been handed, which tells the
   // conversation, and brief, the run's own, WHOLE AND LAST: the engine takes
-  // the run to have been told what it tells. The run's session record says so too.
+  // the run to have been told what it tells. The run's session record says so too,
+  // on its `unchecked` line: `why` is a run's that did not continue (carry.go).
   gapBrief(brief) {
     process.stderr.write("crewlet: " + gapSaid + "\n")
     try {
       const at = this.config.record
-      const said = fs.readFileSync(at, "utf8").replace(/^why *$/m, () => "why " + gapSaid)
+      const said = fs.readFileSync(at, "utf8").replace(/^why.*$/m, (why) => why + "\nunchecked " + gapSaid)
       fs.writeFileSync(at + ".gap", said, { mode: 0o600 })
       fs.renameSync(at + ".gap", at)
     } catch (err) {

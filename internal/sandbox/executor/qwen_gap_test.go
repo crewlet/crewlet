@@ -3,12 +3,22 @@ package executor_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
+
+// qwenGapSaid is what the record of a run whose session lost a part says of it.
+const qwenGapSaid = "Qwen Code lost part of the session it continues, so the run was also told its history"
 
 // qwenGap is the update Qwen Code replays before record, whose earlier
 // conversation it could not read (0.28.4 and 0.31.0).
@@ -124,11 +134,60 @@ func TestAQwenSessionThatLostAPartIsToldItsHistory(t *testing.T) {
 			if told := strings.Contains(briefs[0], history); told != (c.fresh != "") {
 				t.Errorf("the prompt tells the work so far: %v, want %v: %q", told, c.fresh != "", briefs[0])
 			}
-			want := strings.Replace(record, "why \n", "why Qwen Code lost part of the session it continues, so the run was also told its history\n", 1)
+			want := strings.Replace(record, "why \n", "why \nunchecked "+qwenGapSaid+"\n", 1)
 			if string(got) != want {
 				t.Errorf("the run's session record is %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// A RUN WHOSE SESSION LOST A PART IS COLLECTED AS ONE THAT CONTINUED IT: the record
+// its helper leaves gives no reason for a fresh start, which would count the session
+// as lost, and the node's log says what is missing. No record's `why` is read beside
+// `continued yes`.
+//
+// Mutation: write the loss as the record's `why`, or read one beside `continued yes`,
+// and this goes red.
+func TestAQwenRunWhoseSessionLostAPartIsCollectedAsContinued(t *testing.T) {
+	const record = "id " + qwenCapturedSession + "\ncontinued yes\nwhy \nfrom 1 2 3\nrelease 0.28.4\n"
+	held, ids := qwenChatRecords(t, "chat-note.jsonl")
+	at := filepath.Join(t.TempDir(), "session.txt")
+	if err := os.WriteFile(at, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := startQwenHelperAs(t, "load", held, "", "acp-note.jsonl", map[string]any{"record": at},
+		"QWEN_FAKE_REPLAY="+string(mustJSON(t, []map[string]any{qwenGap(ids[12])})))
+	run.finish(t)
+	left, err := os.ReadFile(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ record, logged string }{
+		"the record the helper left":    {string(left), qwenGapSaid},
+		"a why beside a continued line": {strings.Replace(record, "why ", "why a reason", 1), ""},
+	} {
+		var logs bytes.Buffer
+		logging.Configure(slog.LevelWarn, logging.FormatText, &logs)
+		t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+		runner := executor.NewQwenCode()
+		b := box(t, runner)
+		p := paths(b)
+		b.Put(p.Err(), "the harness ended")
+		b.Put(p.ExitCode(), "1")
+		b.Put(p.SessionRecord(), c.record)
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+		if err != nil {
+			t.Fatalf("%s: Collect: %v", name, err)
+		}
+		if !res.Continued || res.FellBack != "" || res.SessionID != qwenCapturedSession {
+			t.Errorf("%s: collected as continued %v, fallen back %q, in session %q, want its session continued: %q",
+				name, res.Continued, res.FellBack, res.SessionID, c.record)
+		}
+		if got := logs.String(); strings.Contains(got, "harness_launch_unchecked") != (c.logged != "") ||
+			!strings.Contains(got, c.logged) {
+			t.Errorf("%s: logged %q, want %q", name, got, c.logged)
+		}
 	}
 }
 

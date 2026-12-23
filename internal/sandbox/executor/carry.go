@@ -56,7 +56,8 @@ type sessionRecord struct {
 	from string
 	// why is why a run asked to continue a session started a new one
 	// ([sandbox.Result.FellBack]), as the box holds it: bounded by its one
-	// reader, where the result is built ([Runner.Collect]). "" for other runs.
+	// reader, where the result is built ([Runner.Collect]). "" for a run that
+	// continued, whatever the record's line says: a lost session is counted by it.
 	why string
 	// refused is the record's `refused` line, raw: the loss under which the
 	// run's script refused the session and started anew
@@ -76,7 +77,8 @@ type sessionRecord struct {
 	// unchecked is the record's `unchecked` line: what the launch could not
 	// check of its box, or loses, on the harness's release there
 	// ([hermesUnchecked]) or of the session it continues ([piUnchecked],
-	// [piEarlier], [piBehind]); "" where nothing. Hermes's and Pi's write one.
+	// [piEarlier], [piBehind], the Qwen Code helper's gapSaid); "" where nothing.
+	// Hermes's, Pi's and Qwen Code's write one.
 	unchecked string
 }
 
@@ -138,8 +140,11 @@ func parseSessionRecord(text string) sessionRecord {
 			rec.release = value
 		}
 	}
-	if rec.continued && len(from) <= recordFromMax {
-		rec.from = from
+	if rec.continued {
+		rec.why = ""
+		if len(from) <= recordFromMax {
+			rec.from = from
+		}
 	}
 	return rec
 }
