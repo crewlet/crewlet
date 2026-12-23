@@ -916,8 +916,8 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	var find func(to uint64) (time.Time, error)
 	if !running.domain.ClaimsIdentity() {
 		find = func(to uint64) (time.Time, error) {
-			at, _, err := running.log.Before(ctx, to)
-			return at, err
+			at, _, findErr := running.log.Before(ctx, to)
+			return at, findErr
 		}
 	}
 	decision, newest := decideTrim(in, ends, find)
