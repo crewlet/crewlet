@@ -214,7 +214,7 @@ func FromConversationHolds(holds []coord.ConversationHold, handleOf func(uuid.UU
 
 // ClassAPIVersionRetiring is a vendor API version this build calls that its
 // vendor retires within [RetiringWithin], or says is deprecated; its subject is
-// the integration, Name its kind and the version ("metaads/v23.0").
+// the integration, Name its kind and the version ("meta_ads/v23.0").
 const ClassAPIVersionRetiring = "api_version_retiring"
 
 // ClassClockSkew is a vendor refusing the tokens a node signs because the
