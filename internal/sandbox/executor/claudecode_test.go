@@ -266,7 +266,8 @@ func TestEveryClaudeCodeRunStartsOutsideItsHostedMode(t *testing.T) {
 }
 
 // THE SETTINGS FILES ARE THE MEASURED SHAPES, and nothing more. Every run's
-// holds the harness's retention sweep off; a run wired to its notes has that
+// holds the harness's retention sweep off and the place its addresses are written
+// over; a run wired to its notes has that
 // plus one mcp_tool hook each at PostToolBatch and Stop, calling the launch's
 // tool on its server with the event and agent id, under a ten-second timeout.
 // Neither switches hooks on: the box's own `disableAllHooks` stands. No key is
@@ -294,7 +295,7 @@ func TestTheSettingsFilesAreTheMeasuredShapes(t *testing.T) {
 			t.Fatalf("the settings at %s are not the measured shape:\n%s", file, raw)
 		}
 	}
-	const every = `{"cleanupPeriodDays": 36500}`
+	const every = `{"cleanupPeriodDays": 36500, "env": {"@CREWLET_ADDRESSES@": ""}}`
 
 	b := sandbox.NewFakeSandbox("box-1")
 	p := executor.PathsFor(b)
@@ -306,6 +307,7 @@ func TestTheSettingsFilesAreTheMeasuredShapes(t *testing.T) {
 	shape(t, b, p.ClaudeSettings(), every)
 	shape(t, b, p.ClaudeNotesSettings(), `{
 		"cleanupPeriodDays": 36500,
+		"env": {"@CREWLET_ADDRESSES@": ""},
 		"hooks": {
 			"PostToolBatch": [{"hooks": [{"type": "mcp_tool", "server": "crewlet", "tool": "steer_take",
 				"input": {"event": "${hook_event_name}", "agent": "${agent_id}"}, "timeout": 10}]}],
@@ -514,7 +516,7 @@ for a in "$@"; do printf '%s\n' "$a"; done > "$FAKE_DIR/argv"
 	if len(argv) == 0 {
 		argv = []string{"sh"}
 	}
-	cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+	cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), executor.ScriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir, "FAKE_VERSION=" + version}
 	var stderr strings.Builder
 	cmd.Stdin, cmd.Stderr = strings.NewReader("x"), &stderr

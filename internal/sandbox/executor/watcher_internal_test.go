@@ -83,8 +83,8 @@ mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{
 		t.Fatal(err)
 	}
 	defer func() { _ = out.Close() }()
-	cmd := exec.CommandContext(t.Context(), sh, "-c", //nolint:gosec // the script under test
-		claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace))
+	cmd := exec.CommandContext(t.Context(), sh, //nolint:gosec // the script under test
+		ScriptFile(t, claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace)))
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader("x"), out, out
 	runErr := cmd.Run()

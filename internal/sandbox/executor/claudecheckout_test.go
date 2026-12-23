@@ -270,7 +270,7 @@ exec sleep 30
 					argv = []string{"sh"}
 				}
 				script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
-				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), executor.ScriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir, "HOME=" + p.Home}
 				var stderr strings.Builder
 				cmd.Stdin, cmd.Stderr = strings.NewReader("x"), &stderr
@@ -330,7 +330,7 @@ func TestAClaudeCodeRunSaysWhatItsHookLeftOutOnceItStops(t *testing.T) {
 					argv = []string{"sh"}
 				}
 				script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
-				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), executor.ScriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 				var stderr strings.Builder
 				cmd.Stdin, cmd.Stderr = strings.NewReader("x"), &stderr

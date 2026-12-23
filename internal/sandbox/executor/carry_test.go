@@ -412,7 +412,7 @@ printf '%s' "${CLAUDE_CODE_TRANSCRIPT_LOCAL_GC-unset}" > "$FAKE_DIR/gc"
 				if len(argv) == 0 {
 					argv = []string{"sh"}
 				}
-				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), executor.ScriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 				cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir,
 					"FAKE_VERSION=" + tc.version, "CLAUDE_CODE_TRANSCRIPT_LOCAL_GC=1"}
 				var stderr strings.Builder
@@ -1218,7 +1218,7 @@ echo '{"type":"user"}' > "$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_N
 exit 3
 `)
 	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
-	cmd := exec.Command("sh", "-c", script) //nolint:gosec // the script under test
+	cmd := exec.Command("sh", executor.ScriptFile(t, script)) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}
 	var stderr strings.Builder
@@ -1271,7 +1271,7 @@ func TestABoxWithoutFindResumesItsSessionAndSaysItCutNoThread(t *testing.T) {
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit 0; fi
 for a; do printf '%s\n' "$a"; done > `+shellword.Quote(argv)+"\n")
 	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x", Resume: session}, p, "")
-	cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the script under test
+	cmd := exec.CommandContext(t.Context(), "sh", executor.ScriptFile(t, script)) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}
 	var stderr strings.Builder
