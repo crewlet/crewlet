@@ -130,7 +130,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		// status records.
 		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
-			FailuresUnread: true, MarksUnread: true, OwnUnread: true}
+			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true}
 		c.want(&want)
 		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)
@@ -553,6 +553,30 @@ func TestTheAdvisorGoesByEachNodesWordOfItsBackups(t *testing.T) {
 	live("data-0", placement.RoleData, nil)
 	if got, err := s.ownBackups(t.Context()); err == nil {
 		t.Errorf("with a data node that has said nothing yet the word reads %+v, want it unread", got)
+	}
+}
+
+// THE ADVISOR IS HANDED EVERY NODE THE ENGINE CALLS GONE, however short a while, with what
+// still counts it: how long is long is the rule's to say. A read that fails leaves the
+// source unread, so what the last run found of a gone node stands.
+//
+// Mutations: hand over none; take the failed read for nobody gone.
+func TestTheAdvisorIsHandedEveryGoneNode(t *testing.T) {
+	t.Parallel()
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{},
+		GoneNodes: func(context.Context) ([]advisor.GoneNode, error) {
+			return []advisor.GoneNode{{Node: "data-2", Silent: time.Minute, Logs: 14},
+				{Node: "data-3", Silent: 26 * time.Hour, Member: true}}, nil
+		}}
+	want := []advisor.GoneNode{{Node: "data-2", Silent: time.Minute, Logs: 14},
+		{Node: "data-3", Silent: 26 * time.Hour, Member: true}}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.GoneUnread ||
+		!slices.Equal(got.Gone, want) {
+		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Gone, got.GoneUnread, want)
+	}
+	s.GoneNodes = func(context.Context) ([]advisor.GoneNode, error) { return nil, errors.New("no quorum") }
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); !got.GoneUnread {
+		t.Errorf("a read that failed handed the Advisor %+v as read", got.Gone)
 	}
 }
 

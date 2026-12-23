@@ -153,6 +153,10 @@ var stallWords = map[Class]said{
 	ClassBackupNotOffsite: {"Your company's backups are only on its own servers.",
 		"A server that is lost takes the backups on it along. With one server that is the whole company. " +
 			"With several, each holds all of it, so it takes losing every one of them."},
+	ClassNodeGone: {"A server that keeps your company's data is gone.",
+		"Crewlet can't tell a server that is off from one that is lost, so it waits for it. The logs keep " +
+			"every change for it until it's evicted, and a log that fills up refuses more. The message " +
+			"broker works while more than half of its members do, and counts this one until it's removed."},
 	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
 		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
 			"agents' runs, so each launch queued until one ended."},

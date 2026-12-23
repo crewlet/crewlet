@@ -195,6 +195,10 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		log.WarnContext(ctx, "advisor_own_backups_unreadable", "error", err.Error())
 		ev.OwnUnread = true
 	}
+	if ev.Gone, err = s.goneNodes(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_gone_nodes_unreadable", "error", err.Error())
+		ev.GoneUnread = true
+	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
 		ev.PausesUnread = true
@@ -417,6 +421,14 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 		out.Beside = 0
 	}
 	return out, nil
+}
+
+// goneNodes is whom the fleet still counts that is not there, as the engine reads it.
+func (s Sources) goneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
+	if s.GoneNodes == nil {
+		return nil, errors.New("queries: this node can't tell which nodes the fleet still counts are gone")
+	}
+	return s.GoneNodes(ctx)
 }
 
 // AccessFixAnswer is `advisor_access`: the change that grants an agent one

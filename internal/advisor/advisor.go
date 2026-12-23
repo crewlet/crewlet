@@ -377,6 +377,9 @@ const (
 	// UnreadOwnBackups is where the nodes' own backups stand: their test restores and
 	// their copies in a bucket.
 	UnreadOwnBackups = "own_backups"
+	// UnreadGoneNodes is whom the logs and the message broker still count, against who
+	// is there.
+	UnreadGoneNodes = "gone_nodes"
 )
 
 // Inputs is what one answer is read from.

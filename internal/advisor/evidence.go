@@ -83,6 +83,8 @@ type Evidence struct {
 	Backup Backup
 	// Own is what the live nodes say of the backups each takes of itself.
 	Own OwnBackups
+	// Gone is every data node the fleet still counts that is not there.
+	Gone []GoneNode
 	// Paused is every agent seat the engine paused for a failure (ADR-0117).
 	Paused []PausedSeat
 	// Runs is every executor run in the window that ended for memory or on
@@ -128,7 +130,7 @@ type Evidence struct {
 	// classes raise nothing and the answer names it.
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
-	UnlinkedUnread, FailuresUnread, MarksUnread, OwnUnread                             bool
+	UnlinkedUnread, FailuresUnread, MarksUnread, OwnUnread, GoneUnread                 bool
 }
 
 // source is the record a detector reads.
@@ -169,6 +171,8 @@ const (
 	sourceMarks
 	// sourceOwn is what the nodes say of their own backups, [Evidence.Own].
 	sourceOwn
+	// sourceGone is whom the fleet counts against who is there, [Evidence.Gone].
+	sourceGone
 )
 
 // unread reports whether ev could not read src.
@@ -208,6 +212,8 @@ func (ev Evidence) unread(src source) bool {
 		return ev.MarksUnread
 	case sourceOwn:
 		return ev.OwnUnread
+	case sourceGone:
+		return ev.GoneUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -250,6 +256,7 @@ var detectors = []detector{
 	{ClassBackupUnproven, sourceOwn, backupUnproven},
 	{ClassBackupUncopied, sourceOwn, backupUncopied},
 	{ClassBackupNotOffsite, sourceOwn, backupNotOffsite},
+	{ClassNodeGone, sourceGone, nodeGone},
 	{ClassApprovalRubberStamp, sourceWork, approvalRubberStamp},
 	{ClassSandboxOutOfMemory, sourceRuns, sandboxOutOfMemory},
 	{ClassInboundSilent, sourceWork, inboundSilent},
@@ -438,6 +445,9 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	}
 	if ev.OwnUnread {
 		answer.Unread = append(answer.Unread, UnreadOwnBackups)
+	}
+	if ev.GoneUnread {
+		answer.Unread = append(answer.Unread, UnreadGoneNodes)
 	}
 	return answer
 }

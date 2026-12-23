@@ -61,6 +61,8 @@ var factWords = sync.OnceValue(func() map[string]factWord {
 		"failed_tests":      {"Backups in a row that failed their test restore", UnitCount},
 		"uncopied_hours":    {"Hours a backup has waited to be copied to its bucket", UnitHours},
 		"backup_nodes":      {"Servers that keep backups of themselves", UnitCount},
+		"gone_hours":        {"Hours since anything came from the server", UnitHours},
+		"waiting_logs":      {"Logs that keep every change for it", UnitCount},
 		"limit_hits":        {"Times the entry hit its limit", UnitCount},
 		"seats_held":        {"Seats it held", UnitCount},
 		"worst_day_minutes": {"Minutes out on its worst day", UnitMinutes},
