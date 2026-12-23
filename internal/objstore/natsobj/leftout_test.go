@@ -26,12 +26,8 @@ import (
 // A BUCKET THE BROKER CANNOT READ WHOLE IS NOT LISTED SHORT, whichever of its
 // files is the unreadable one: the listing fails, and a pass over the
 // unfinished uploads with it, rather than hand the collector the pieces of
-// finished objects to abandon.
-//
-// The broker says nothing of such a file. It answers a read of the newest
-// metadata "no message found", or makes the listing's consumer at the stream's
-// end, or steps over the name and goes on counting it as still to come. The
-// file is one that opens and fails every read, as a bad disk's does.
+// finished objects to abandon. The broker says nothing of such a file (package
+// doc), which here opens and fails every read, as a bad disk's does.
 //
 // Mutation: drop [natsobj.Backend]'s look at what a listing left out, and this
 // goes red; believe the leader's "no message found" for a name left out, and
@@ -217,15 +213,12 @@ func unreadable(t *testing.T, file string) (mend func()) {
 }
 
 // A NAME A LISTING WAS NOT HANDED IS ASKED ABOUT, and only one the leader
-// still holds as it was fails the listing: one deleted meanwhile is gone, and
-// one put again meanwhile is listed as it is now. The bucket is written while
-// it is listed, so either of those failing it would fail ordinary passes. And
-// one put meanwhile never makes up for one left out, though the listing is then
-// handed as many names as the leader held before it.
+// still holds as it was fails the listing: a delete or another put meanwhile is
+// ordinary traffic. One put meanwhile never makes up for one left out, though
+// the listing is then handed as many names as the leader held before it.
 //
-// The consumer is an [omittingStream]'s, which leaves "asked" out and says
-// nothing about it. What a case writes meanwhile is written once the listing
-// has counted the names and before its consumer is made.
+// The consumer is an [omittingStream]'s, which leaves "asked" out silently. A
+// case writes once the names are counted and before the consumer is made.
 //
 // Mutation: count every name handed over, not only those stored by the count,
 // and "another_put_meanwhile" passes a listing short of "asked".

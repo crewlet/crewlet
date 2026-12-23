@@ -1908,23 +1908,16 @@ func (b *Backend) List(ctx context.Context, visit func(objstore.Info) error) err
 }
 
 // eachMeta hands visit the newest metadata on every name's subject, its
-// ModTime the instant the broker stored it. Every name is visited as it is: a
-// delete marker another client of the bucket's format left is an object of no
-// bytes, which the collector clears with the usual delete ([Backend.Delete]),
-// and metadata that does not decode ([objstore.ErrCorrupt] to a stat or get)
-// is one of no bytes named by its subject; left out, nothing would ever judge
-// or clear it. Only a subject spelling no name is logged and stepped over.
+// ModTime the instant the broker stored it. Every name is visited as it is
+// ([visitMeta]).
 //
-// HELD TO THE LEADER'S SUBJECT INDEX: a broker that cannot read one of its
-// files hands over less and says nothing (package doc). The index is counted
-// before the walk, and a walk handed that many names stored by then left none
-// out. One short of it, because a name was deleted or put again meanwhile or
-// because the broker left it out, reads the index's names after the walk, and
-// each it was not handed is asked about ([Backend.leftOut]).
-//
-// COUNTED FIRST, since the leader sorts every name for each hundred thousand it
-// lists: of a million, the count takes 2.6 s and the names 30 (BenchmarkAListing,
-// two cores), beside the walk's 24.
+// HELD TO THE LEADER'S SUBJECT INDEX (package doc): a walk handed as many names
+// stored by the count as the count found left none out. One that falls short,
+// for a name deleted or put again meanwhile or one the broker left out, reads
+// the names after the walk and asks about each it was not handed
+// ([Backend.leftOut]). Only then, since the leader sorts every name for each
+// hundred thousand it lists: of a million, the count takes 2.6 s and the names
+// 30 (BenchmarkAListing, two cores), beside the walk's 24.
 func (b *Backend) eachMeta(ctx context.Context, visit func(*jetstream.ObjectInfo) error) error {
 	leader := b.leaderFor(metaSubjects)
 	held, since, err := leader.SubjectCount(ctx, metaSubjects)
@@ -2009,14 +2002,19 @@ func (b *Backend) leftOut(ctx context.Context, left []string, since uint64,
 }
 
 // visitMeta hands visit the object that data, stored on subject at stamp,
-// describes: see [Backend.eachMeta] for what each name reads as.
+// describes. Every name is visited as it is: a delete marker another client of
+// the bucket's format left is an object of no bytes, which the collector clears
+// with the usual delete ([Backend.Delete]), and metadata that does not decode
+// ([objstore.ErrCorrupt] to a stat or get) is one of no bytes named by its
+// subject; left out, nothing would ever judge or clear it. Only a subject
+// spelling no name is logged and stepped over.
 func visitMeta(ctx context.Context, subject string, data []byte, stamp time.Time,
 	visit func(*jetstream.ObjectInfo) error) error {
 
 	var info jetstream.ObjectInfo
 	if err := json.Unmarshal(data, &info); err != nil {
 		// NO OBJECT, AND STILL A NAME: what the subject spells, held with
-		// no bytes and no pieces — see [Backend.List].
+		// no bytes and no pieces.
 		name, ok := nameOfMeta(subject)
 		if !ok {
 			log.WarnContext(ctx, "object_metadata_unnamed", "subject", subject,

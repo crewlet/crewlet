@@ -19,8 +19,7 @@ import (
 // given back once the pull has ended: a download's pull is one piece
 // ([pieceBound]), a walk's the window, a listing's the names that fill it, and
 // a message larger than its pull is pulled again alone at the transport's
-// bound. A slow reader holds nothing of the window: what it has not handed over
-// has already crossed.
+// bound. A slow reader holds nothing: what it has not handed over has crossed.
 //
 // THE SILENCE IS THE LINK'S ([reading.judge]), as a put's is ([Backend.held]):
 // the consumer is made again when its heartbeats stop on a still link, or once
