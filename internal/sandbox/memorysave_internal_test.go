@@ -58,7 +58,8 @@ func saveRig(t *testing.T) (*coordRig, *memoryApplies, *savingRunner) {
 // is declined, never failed: its end keeps the notes.
 //
 // Mutations, each red: save a job whose launch is another; save one whose box holds
-// another record of its launch; save once the memory was taken.
+// another record of its launch; save beside the node that drives the box; save once the
+// memory was taken.
 func TestARunningJobsNotesAreSaved(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -102,6 +103,16 @@ func TestARunningJobsNotesAreSaved(t *testing.T) {
 		}
 		declined("a box whose record of its launch is another", job)
 		runner.save = whole
+		here := rig.coordinator.node
+		rig.coordinator.node = "another node"
+		declined("one whose box another node drives", job)
+		rig.coordinator.node = here
+		due, err := rig.coordinator.dueMemory(ctx, rig.get("t1"), nil, runner, nil)
+		if err != nil || due == nil {
+			t.Fatalf("the job's take is due as %+v, %v", due, err)
+		}
+		rig.coordinator.takeMemory(ctx, due, nil, true)
+		declined("one whose memory is taken", job)
 		if n := len(writes.saves); n != 2 {
 			t.Fatalf("%d saves were handed over, want the two", n)
 		}
