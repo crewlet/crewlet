@@ -214,6 +214,8 @@ type Fleet struct {
 	insightRecords entryRecords[coord.InsightRecord, coord.InsightRecord]
 	// platformMail is the queued platform mail, by idempotency key.
 	platformMail entryRecords[coord.PlatformMail, coord.PlatformMail]
+	// pushDevices are the browsers people are told on, by id.
+	pushDevices entryRecords[coord.PushDevice, coord.PushDevice]
 	// companyExports are the company's exports, by sequence number.
 	companyExports entryRecords[coord.CompanyExport, coord.CompanyExport]
 	// accepted are the definitions MCP tools' levels were decided on, by
@@ -375,6 +377,7 @@ func NewFleet() *Fleet {
 		taken:             map[string]coord.Stored[coord.InDeliveries]{},
 		insightRecords:    newInsightRecords(),
 		platformMail:      newPlatformMail(),
+		pushDevices:       newPushDevices(),
 		companyExports:    newCompanyExports(),
 		oauth:             newGrantFamilies(),
 		googleIdentities:  newGoogleIdentityRecords(),

@@ -588,6 +588,41 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	// THE WIDEST DEVICE as it is written after its first revision, carrying both
+	// instants the register stamped; added, it is written with neither.
+	device := coord.PushDevice{ID: strings.Repeat("f", 64), Person: uuid.Max.String(),
+		Session: coord.PushSession{Lineage: uuid.Max.String(), Epoch: math.MaxUint64,
+			Generation: math.MaxUint64, Start: math.MaxUint64},
+		Key: plain(87), Sealed: plain(coord.MaxPushDeviceSealedBytes)}
+	for i := range coord.MaxPushDeviceGroups {
+		device.Groups = append(device.Groups,
+			string(rune('a'+i))+strings.Repeat("g", coord.MaxPushDeviceGroupBytes-1))
+	}
+	widestDevice := device
+	widestDevice.AddedAt = coord.StoredOn[coord.InPositions](widestAt)
+	widestDevice.SeenAt = coord.StoredOn[coord.InPositions](widestAt)
+	add(PositionsWidest{Class: coord.PushDeviceClass, Key: coord.PushDeviceKey(device.ID),
+		Bound: coord.SmallValueBytes, Record: widestDevice,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			if _, err := f.AddPushDevice(ctx, device); err != nil {
+				return err
+			}
+			read, _, err := f.PushDevice(ctx, device.ID)
+			if err != nil {
+				return err
+			}
+			rewrite := widestDevice
+			rewrite.Version = read.Version
+			_, err = f.UpdatePushDevice(ctx, rewrite)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := device
+			past.Sealed += "a"
+			_, err := f.AddPushDevice(ctx, past)
+			return err
+		}})
+
 	// THE WIDEST EXPORT: failed with every part named at its widest, the
 	// longest failure, the sealed recipient at its bound and a person's id.
 	widestExport := coord.CompanyExport{Seq: math.MaxUint64, ID: uuid.Max, State: coord.CompanyExportFailed,
