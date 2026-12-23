@@ -48,7 +48,9 @@ func RuntimePath(contract string) string {
 const runtimeAddressHex = 16
 
 // runtimeAddressed is a content-addressed runtime file: `runtime.<digest>.js`.
-var runtimeAddressed = regexp.MustCompile(`^runtime\.([0-9a-f]{16})\.js$`)
+var runtimeAddressed = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^runtime\.([0-9a-f]{16})\.js$`)
+})
 
 // RuntimeAddress is the runtime of one contract at the name of its BYTES,
 // `/_crewlet/runtime/<contract>/runtime.<sha256 prefix>.js`: what the origin
@@ -128,7 +130,7 @@ func (p *publicFiles) serve(w http.ResponseWriter, r *http.Request, kind, rest s
 	address := ""
 	if kind == destRuntime {
 		cache = cacheRevalidate
-		if m := runtimeAddressed.FindStringSubmatch(file); m != nil {
+		if m := runtimeAddressed().FindStringSubmatch(file); m != nil {
 			file, address, cache = RuntimeScript, m[1], cacheForever
 		}
 	}

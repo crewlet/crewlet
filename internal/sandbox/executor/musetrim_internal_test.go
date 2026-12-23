@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -150,14 +151,15 @@ func musePackRun(t *testing.T, record []byte, release string, at trimPoints) (me
 // beside it byte for byte, and the pack says what it kept beside the archive.
 //
 // Mutation: cut at the newest candidate or at the checkpoint, leave the
-// installed line out, cut a subagent's record too, or leave the files beside
-// the record out, and a case goes red.
+// installed line out, know one order of its keys, cut a subagent's record too,
+// or leave the files beside the record out, and a case goes red.
 func TestATrimmedMusePackKeepsWhatItsResumeLoads(t *testing.T) {
 	t.Parallel()
 	lines := museCompacted(t)
 	for name, record := range map[string][]byte{
 		"a whole record":          museJoined(lines),
 		"a record trimmed before": museJoined(lines[65:]),
+		"1.5.1's order of keys":   museJoined(museKindFirst(t, lines)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -180,6 +182,35 @@ func TestATrimmedMusePackKeepsWhatItsResumeLoads(t *testing.T) {
 			}
 		})
 	}
+}
+
+// museKindFirst is lines with each installed compaction as 1.5.1 orders its
+// keys: the payload's kind and run before its event, the event's kind first.
+func museKindFirst(t *testing.T, lines [][]byte) [][]byte {
+	t.Helper()
+	const kind, event = `"kind":"context_compaction_installed",`, `"payload":{"event":{`
+	run := regexp.MustCompile(`,("kind":"run","run_id":"[^"]*"),("source_run_record_id":"[^"]*","source_run_record_sequence":[0-9]+[}][}]\n)$`)
+	out, moved := slices.Clone(lines), 0
+	for i, line := range lines {
+		if museEventKind(line) != "context_compaction_installed" {
+			continue
+		}
+		m := run.FindSubmatch(line)
+		if m == nil || !bytes.Contains(line, []byte(kind)) || !bytes.Contains(line, []byte(event)) {
+			t.Fatalf("an installed line of another shape: %.300s", line)
+		}
+		line = append(run.ReplaceAll(line, []byte(",")), m[2]...)
+		line = bytes.Replace(line, []byte(kind), nil, 1)
+		line = bytes.Replace(line, []byte(event), []byte(`"payload":{`+string(m[1])+`,"event":{`+kind), 1)
+		if museEventKind(line) != "context_compaction_installed" {
+			t.Fatalf("not an installed line of 1.5.1's: %.300s", line)
+		}
+		out[i], moved = line, moved+1
+	}
+	if moved == 0 {
+		t.Fatal("no installed compaction to reorder")
+	}
+	return out
 }
 
 // museNested is line, an installed compaction's whole record, carried as an

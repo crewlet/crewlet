@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/envref"
 )
@@ -282,17 +283,19 @@ func (s SignIns) awsRegion() string {
 
 // The regions of the partitions whose hosts end as awsAddress writes them.
 var (
-	awsRegions      = regexp.MustCompile(`^((us|eu|ap|sa|ca|me|af|il|mx)|us-gov)-[a-z]+-[0-9]+$`)
-	awsChinaRegions = regexp.MustCompile(`^cn-[a-z]+-[0-9]+$`)
+	awsRegions = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^((us|eu|ap|sa|ca|me|af|il|mx)|us-gov)-[a-z]+-[0-9]+$`)
+	})
+	awsChinaRegions = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^cn-[a-z]+-[0-9]+$`) })
 )
 
 // awsAddress is service's own address in region, "" for a region of a partition
 // whose hosts end otherwise, or for what is no region.
 func awsAddress(service, region string) string {
 	switch {
-	case awsRegions.MatchString(region):
+	case awsRegions().MatchString(region):
 		return "https://" + service + "." + region + ".amazonaws.com"
-	case awsChinaRegions.MatchString(region):
+	case awsChinaRegions().MatchString(region):
 		return "https://" + service + "." + region + ".amazonaws.com.cn"
 	}
 	return ""
