@@ -531,8 +531,8 @@ func (s Sources) feedPages(ctx context.Context, actor, position string, limit in
 		Actor: actor, Limit: limit, Freshness: fresh,
 	}
 	if position != "" {
-		var cursor uint64
-		if _, err := fmt.Sscan(position, &cursor); err != nil || cursor == 0 {
+		cursor, err := parseComposedPosition(position)
+		if err != nil || cursor == 0 {
 			return src, false, "", badParams("cursor", position, nil)
 		}
 		q.Cursor = cursor
