@@ -127,9 +127,8 @@ type WriterDeps struct {
 type Writer struct {
 	publisher *statelog.Publisher
 	db        store.ReplicatedReader
-	now       func() time.Time
-	formats   executorkeep.Formats
 	objects   HarnessObjects
+	harnessPlans
 }
 
 // NewWriter builds the write path.
@@ -142,8 +141,8 @@ func NewWriter(deps WriterDeps) (*Writer, error) {
 		return nil, errors.New("executordomain: the replicated estate is required: " +
 			"a write decides from this node's own applied rows")
 	}
-	w := &Writer{publisher: deps.Publisher, db: deps.DB, now: deps.Now, formats: deps.Formats,
-		objects: deps.Objects}
+	w := &Writer{publisher: deps.Publisher, db: deps.DB, objects: deps.Objects,
+		harnessPlans: harnessPlans{now: deps.Now, formats: deps.Formats}}
 	if w.formats == nil {
 		w.formats = executorkeep.BuiltinFormats()
 	}
