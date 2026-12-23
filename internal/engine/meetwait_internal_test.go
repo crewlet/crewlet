@@ -62,6 +62,20 @@ func (r *meetRig) meetOf(t *testing.T, id uuid.UUID) meet.Meet {
 	return m
 }
 
+// closeRecord closes meet id on its record as the participant by names, with an
+// outcome, its closing word numbered and not yet sent, and answers the closed meet.
+func (r *meetRig) closeRecord(t *testing.T, id uuid.UUID, by string) meet.Meet {
+	t.Helper()
+	closed, err := r.e.meets.Update(t.Context(), id, func(cur meet.Meet) (meet.Meet, error) {
+		next, _, err := closeWithWord(cur, by, meet.CloseOutcome, time.Now().UTC())
+		return next, err
+	})
+	if err != nil {
+		t.Fatalf("closing the record of %s: %v", id, err)
+	}
+	return closed
+}
+
 // waitEnd is one wait in a meet run in the background, and its answer.
 type waitEnd struct {
 	got meetWaited
@@ -201,14 +215,68 @@ func TestAParkedRunIsCarriedOnByItsMeetsNextMessage(t *testing.T) {
 	}
 }
 
+// A HELD WAIT HEARS THE CLOSE FROM THE RECORD, which is written before the closing
+// word is sent: it answers that word as its seat is told it, with nobody owing an
+// answer in a meet that is over, and takes the meet off the run's row, so the
+// word, delivered after it, is settled and does not reach the run a second time.
+//
+// Mutation: end the wait on the closed record without the word, or keep the meet
+// on the row, and this goes red.
+func TestAHeldWaitHearsTheCloseFromTheRecord(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	m := r.quietMeet(t, "swe-work")
+	end := r.waitIn(t, "swe-work", m.ID, false)
+	r.listening(t, m.ID)
+	word := closingWord(r.closeRecord(t, m.ID, "lead"), "swe")
+	got := <-end
+	if got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 || len(got.got.Owed) != 0 ||
+		got.got.Heard[0].Seq != word.Seq || got.got.Heard[0].Text != word.Text || !got.got.Heard[0].Closing {
+		t.Fatalf("the wait answered %+v, %v; want it to hear %q", got.got, got.err, word.Text)
+	}
+	if row := r.row(t, "swe-work"); len(row.Meets) != 0 {
+		t.Errorf("the run that heard the close is still in %v", row.Meets)
+	}
+	ev := events.New(meetFor("swe", word), tracing.TraceOf(t.Context()))
+	if res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided ||
+		res.Outcome != queue.Ack().Outcome || !r.e.meetSettled(t.Context(), "swe", ev) {
+		t.Errorf("the word delivered after it was answered %+v (decided %v), want it settled", res, decided)
+	}
+	if slices.Contains(r.wakesOn(t, "swe-work"), ev.ID.String()) {
+		t.Error("the closing word was heard and filed as a note too")
+	}
+}
+
+// A WAIT IN A CLOSED MEET HEARS ITS CLOSING WORD AT ONCE, held or parked: the word
+// may still be on its way, and nothing else comes there. It parks nothing and
+// takes the meet off the run's row.
+//
+// Mutation: refuse the wait, park it, or keep the meet on the row, and this goes
+// red.
+func TestAWaitInAClosedMeetHearsItsClosingWordAtOnce(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	for turn, park := range map[string]bool{"swe-holds": false, "swe-parks": true} {
+		m := r.quietMeet(t, turn)
+		word := closingWord(r.closeRecord(t, m.ID, "lead"), "swe").Text
+		got, err := r.e.waitInMeet(t.Context(), turn, r.row(t, turn).LaunchID, m.ID, park, waitBound)
+		if err != nil || got.Ended != meetHeard || len(got.Heard) != 1 || got.Heard[0].Text != word {
+			t.Errorf("park %v: the wait answered %+v, %v; want it to hear %q", park, got, err, word)
+		}
+		if row := r.row(t, turn); len(row.Meets) != 0 || row.MeetWait != nil {
+			t.Errorf("park %v: the run is still in %v, waiting %+v", park, row.Meets, row.MeetWait)
+		}
+	}
+}
+
 // A WAIT IS REFUSED WHERE NOTHING WOULD REACH IT: a meet that does not exist, a
 // job that moved on, a run of the seat that is not its run in the meet, a seat
-// out of the meet, a wait that would leave everyone waiting (on the record, or
-// because the only other seat's run is gone), and a closed meet, whose refusal
-// takes it off the run's row. Each refusal leaves no wait on the record.
+// out of the meet, and a wait that would leave everyone waiting (on the record, or
+// because the only other seat's run is gone). Each refusal leaves no wait on the
+// record.
 //
-// Mutation: drop any of the checks, count a gone run as able to speak, or keep
-// a closed meet on the row, and this goes red.
+// Mutation: drop any of the checks, or count a gone run as able to speak, and
+// this goes red.
 func TestAWaitInAMeetIsRefusedWhereNothingWouldReachIt(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
@@ -236,17 +304,6 @@ func TestAWaitInAMeetIsRefusedWhereNothingWouldReachIt(t *testing.T) {
 	refused("everyone else waits", "swe-work", "", m.ID, meet.ErrEveryoneWaits)
 	if p := r.participant(t, m.ID, "swe"); p.Waiting != nil {
 		t.Errorf("a refused wait left swe waiting: %+v", p.Waiting)
-	}
-
-	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := cur.Close("lead", meet.CloseOutcome, now)
-		return next, err
-	}); err != nil {
-		t.Fatalf("lead closes: %v", err)
-	}
-	refused("a closed meet", "swe-work", "", m.ID, meet.ErrClosed)
-	if got := r.row(t, "swe-work").Meets; len(got) != 0 {
-		t.Errorf("a wait refused closed left swe-work in %v", got)
 	}
 
 	gone := r.quietMeet(t, "swe-gone")

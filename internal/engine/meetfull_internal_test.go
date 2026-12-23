@@ -115,7 +115,7 @@ func TestTheEnginesWordInAMeetWaitsForAFullRun(t *testing.T) {
 	ctx := t.Context()
 	r, m, _ := fullMeetRig(t, true)
 	closed, err := r.e.meets.Update(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {
@@ -220,7 +220,7 @@ func TestACloseACutWaitWasHandedEndsTheMeetForItsRun(t *testing.T) {
 func closes(t *testing.T, r *routerRig, m meet.Meet) *events.Event {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {
@@ -379,7 +379,7 @@ func routesMeets(r *routerRig, d *Dispatcher) {
 func (r *routerRig) closes(t *testing.T, m meet.Meet) types.MeetMessage {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
+		next, _, err := closeWithWord(cur, "ops", meet.CloseOutcome, time.Now())
 		return next, err
 	})
 	if err != nil {

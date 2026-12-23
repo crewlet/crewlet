@@ -1,12 +1,20 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -46,12 +54,72 @@ func TestAnIdleMeetIsClosedByTheEnginesWordUnlessASeatWorksOn(t *testing.T) {
 	}
 }
 
+// losingQueue is a queue that refuses the one wake lost names.
+type losingQueue struct {
+	queue.EventQueue
+	lost string
+}
+
+func (q losingQueue) Publish(ctx context.Context, topic string, ev *events.Event) error {
+	if ev.ID.String() == q.lost {
+		return errors.New("the broker refused it")
+	}
+	return q.EventQueue.Publish(ctx, topic, ev)
+}
+
+// A CLOSE IS SAID WHATEVER BECAME OF THE MESSAGE BEFORE IT: one that spends the
+// meet's budget closes it though its own delivery failed, and a run parked there is
+// carried on by the closing word alone.
+//
+// Mutation: answer the message's failure before the closing word is said, and this
+// goes red.
+func TestACloseIsSaidWhateverBecameOfTheMessageBeforeIt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	q := memory.New()
+	if err := q.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
+	now := time.Now().UTC()
+	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "cto", TurnID: "cto-turn"},
+		Summary: "the release"}, []meet.Participant{{Seat: "swe", State: meet.StateCalled}}, now)
+	if err == nil {
+		m, _, err = m.Join("swe", meet.HowRun, "job-swe", "swe-turn", now)
+	}
+	for err == nil && m.Used < m.Budget-1 {
+		m, _, err = m.Send("cto", nil, false, false, now)
+	}
+	if err != nil {
+		t.Fatalf("the meet: %v", err)
+	}
+	meets := meet.NewStore(coordmem.NewFleet())
+	if err := meets.Create(ctx, m); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	last := m.Seq + 1
+	e := &Engine{id: "n1", meets: meets, runSteers: &runSteers{now: time.Now},
+		backends: &Backends{Queue: losingQueue{EventQueue: q, lost: meetWakeID(m, last, "swe")}}}
+	e.epoch.current.Store(&Company{Org: audienceChart(t)})
+
+	sent, err := e.sendMeet(ctx, meetWriter{Seat: "cto", TurnID: "cto-turn"}, m,
+		m.Message(0, "cto", "cto-turn", nil, "one more thing", false, false))
+	if err == nil || sent.Seq != last || !sent.Closed {
+		t.Fatalf("the last message came to %+v, %v; want message %d undelivered and the meet closed", sent, err, last)
+	}
+	word := meetWakeID(m, last+1, "swe")
+	if !slices.ContainsFunc(q.History(), func(ev *events.Event) bool { return ev.ID.String() == word }) {
+		t.Error("the meet closed behind a message swe was not handed, and swe was not told it closed")
+	}
+}
+
 // THE LEAVE THAT LEAVES FEWER THAN TWO SEATS CLOSES THE MEET: the engine tells
 // the rest of each leave, and the leave that leaves one seat closes the meet,
-// everyone_left, its word the closing word, in the same write.
+// everyone_left, its word the closing word, in the same write. That word names the
+// seat whose leave it was, off the record.
 //
-// Mutation: close on a leave that leaves two, or leave the last seat in an
-// open meet, and this goes red.
+// Mutation: close on a leave that leaves two, leave the last seat in an open
+// meet, or name whoever left first, and this goes red.
 func TestTheLeaveThatLeavesFewerThanTwoSeatsClosesTheMeet(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
@@ -66,9 +134,13 @@ func TestTheLeaveThatLeavesFewerThanTwoSeatsClosesTheMeet(t *testing.T) {
 	if !r.e.leaveMeet(t.Context(), m.ID, "swe", meet.ReasonEnded) {
 		t.Fatal("swe's leave was not recorded")
 	}
-	if got := r.meetOf(t, m.ID); got.Open() || got.CloseReason != meet.CloseEveryoneLeft || got.Seq != m.Seq+2 {
+	got := r.meetOf(t, m.ID)
+	if got.Open() || got.CloseReason != meet.CloseEveryoneLeft || got.Seq != m.Seq+2 {
 		t.Errorf("after swe left the meet is open %v, closed %q at seq %d; want closed everyone_left by "+
 			"its closing word", got.Open(), got.CloseReason, got.Seq)
+	}
+	if word, left := closingWord(got, "lead").Text, meetLeftWord("swe", meet.ReasonEnded); !strings.HasPrefix(word, left) {
+		t.Errorf("the closing word is %q, want it to say who closed it by leaving: %q", word, left)
 	}
 }
 

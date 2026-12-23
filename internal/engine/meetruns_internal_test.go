@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,6 +301,57 @@ func TestTheOutcomeIsNotAskedOfARun(t *testing.T) {
 	}
 	if got := outcomeOwed(m, "swe"); !slices.Equal(got, []string{"lead"}) {
 		t.Errorf("closed by swe, the outcome is owed by %v, want lead's seat alone, never its runs", got)
+	}
+}
+
+// A CLOSE ASKS FOR AN ANSWER ONLY OF WHOM ONE IS TAKEN FROM: the other seat is
+// asked to confirm or object, and its answer is taken; the closer's seat in its
+// other place, its own or a run's, is told the meet closed and that it has nothing
+// to answer, and an answer of its is refused. Whichever of the seat's places closed.
+//
+// Mutation: word the close alike for everyone in the meet, and this goes red.
+func TestACloseAsksForAnAnswerOnlyOfWhomOneIsTakenFrom(t *testing.T) {
+	t.Parallel()
+	inMeet := map[string]string{"lead-turn": "lead", "lead-two": "lead/lead-two", "swe-work": "swe"}
+	for _, closer := range []string{"lead-turn", "lead-two"} {
+		t.Run(closer+" closes", func(t *testing.T) {
+			t.Parallel()
+			r := newMeetRig(t)
+			waitHeld(t, r.e, "swe")
+			r.launchLead(t, "lead-two", "chatlet:c7")
+			r.launchSwe(t, "swe-work", "chatlet:c1")
+			called := r.call(t, meetInvite{Seat: "lead", Run: "lead-two", Needed: true},
+				meetInvite{Seat: "swe", Needed: true})
+			if called.Meet == nil {
+				t.Fatalf("the call opened nothing: %+v", called.Seats)
+			}
+			m, desk := *called.Meet, newMeetDesk(r.e)
+			turn, job := r.deskTurn(t, closer)
+			if _, err := desk.Close(t.Context(), turn, job, m.ID, "ship on Friday", 0); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			final := r.meetOf(t, m.ID)
+			for run, key := range inMeet {
+				if run == closer {
+					continue
+				}
+				var word string
+				eventually(t, "the closing word to reach "+run, func() bool {
+					for _, w := range r.wakesOf(t, run) {
+						if w.ID == meetWakeID(m, final.Seq, key) {
+							word = w.Text
+						}
+					}
+					return word != ""
+				})
+				asked := strings.Contains(word, "confirm or object")
+				turn, job := r.deskTurn(t, run)
+				err := desk.Answer(t.Context(), turn, job, m.ID, meet.VerdictConfirm, "")
+				if want := run == "swe-work"; asked != want || (err == nil) != want {
+					t.Errorf("%s was told %q and its answer came to %v; want it asked and taken %v", run, word, err, want)
+				}
+			}
+		})
 	}
 }
 

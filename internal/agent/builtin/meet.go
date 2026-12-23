@@ -163,14 +163,11 @@ type MeetAbsent struct {
 }
 
 // MeetHeard is what a wait came to: the messages heard, how it ended, and at
-// its bound the seats asked and not yet answered. ClosedBy is the seat that
-// closed the meet with its outcome where a message heard is Crewlet's closing
-// word on that close, empty where Crewlet closed it with none.
+// its bound the seats asked and not yet answered.
 type MeetHeard struct {
 	Messages []MeetMessage
 	Ended    MeetWaitEnd
 	Owed     []string
-	ClosedBy string
 }
 
 // MeetWaitEnd is how a wait ended.
@@ -753,7 +750,7 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 	switch {
 	case spoken.Closed:
 		answer.Next = "Your message was delivered, and it spent the meet's budget, so Crewlet closed the " +
-			"meet. Post its outcome where the work lives, citing it, with what is still open."
+			"meet: whoever called it writes the outcome where the work lives, citing it, with what is still open."
 		return answer.render(ctx, turn, SpeakInMeetTool)
 	case !argBool(args, "wait"):
 		answer.Next = "Your message is sent. An answer reaches you as a note at your next step" +
@@ -821,19 +818,16 @@ func owedSaid(owed []string) string {
 	return " Not answered yet: " + words.And(said) + "."
 }
 
-// heardNext is what a run that heard messages does next: answer, or, where
-// one of them is Crewlet's closing word, confirm or object to the outcome the
-// closer gave, which its closer posts; a close with no outcome is the
-// caller's to write up.
+// heardNext is what a run that heard messages does next: answer, or, where one of
+// them is Crewlet's closing word, do what that word asks of it, which alone says
+// how the meet closed and whether this run is asked to answer an outcome: the
+// tools for either are named here.
 func heardNext(ctx context.Context, heard MeetHeard) string {
 	if slices.ContainsFunc(heard.Messages, func(m MeetMessage) bool { return m.Closing }) {
-		if heard.ClosedBy == "" {
-			return "Crewlet closed the meet with no outcome: whoever called it posts what was settled where " +
-				"the work lives."
-		}
-		return heard.ClosedBy + " closed the meet with its outcome, and posts it where the work lives." +
-			ifOffers(ctx, ReadMeetTool, " Read it with `"+ReadMeetTool+"`.") + ifOffers(ctx,
-			AnswerMeetOutcomeTool, " Confirm or object with `"+AnswerMeetOutcomeTool+"`, once.")
+		return "The meet is closed: its last message says how, and what is asked of you." +
+			ifOffers(ctx, ReadMeetTool, " Read the outcome, where it has one, with `"+ReadMeetTool+"`.") +
+			ifOffers(ctx, AnswerMeetOutcomeTool, " Where you are asked to confirm or object, do it with `"+
+				AnswerMeetOutcomeTool+"`.")
 	}
 	return "Weigh what they said against your task and whom you work for, then answer" +
 		ifOffers(ctx, SpeakInMeetTool, " with `"+SpeakInMeetTool+"`") + ", or close the meet once it has " +
@@ -985,8 +979,8 @@ var _ tools.SeatCallable = (*closeMeet)(nil)
 func (t *closeMeet) Name() string { return CloseMeetTool }
 
 func (t *closeMeet) Description() string {
-	return fmt.Sprintf("Close a meet you are in with its outcome. The others confirm or object with `%s`; "+
-		"`wait` waits in this call until each has answered or left, up to %s. Then post the outcome once "+
+	return fmt.Sprintf("Close a meet you are in with its outcome. The other seats confirm or object with `%s`; "+
+		"`wait` waits in this call until each has answered, up to %s. Then post the outcome once "+
 		"where the work lives (its work item, change or page, or chat where it has none), citing the meet "+
 		"and naming who confirmed, who objected and why, and who did not answer.", AnswerMeetOutcomeTool,
 		meetDescriptionBound())
@@ -1062,7 +1056,7 @@ var _ tools.SeatCallable = (*answerMeetOutcome)(nil)
 func (t *answerMeetOutcome) Name() string { return AnswerMeetOutcomeTool }
 
 func (t *answerMeetOutcome) Description() string {
-	return "Confirm or object, once, to the outcome a colleague closed a meet you were in with. An " +
+	return "Confirm or object, once for your seat, to the outcome a colleague closed a meet you were in with. An " +
 		"objection needs its reason, which the closer's post carries; it does not reopen the meet."
 }
 
