@@ -507,20 +507,26 @@ func (pl placer) children(ctx context.Context, h hop, parent string, query url.V
 // placeOwned is the app among the seat's that owned resource r is in:
 // [teamOwned] for one in no app, a refusal for one elsewhere.
 func (pl placer) placeOwned(ctx context.Context, seat *config.RoleAppStoreConnect, r resourceRef) (string, error) {
-	typ, id := r.Type, r.ID
-	app, err := pl.appOf(ctx, typ, id, seat.Apps)
+	app, err := pl.appOf(ctx, r.Type, r.ID, seat.Apps)
 	switch {
-	case errors.Is(err, ErrRole):
-		return "", growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("this agent's key holds the %s role, which "+
-			"may not read %s %s to find its app. No call was made.", roleName(pl.key.role), typ, id))
 	case err != nil && !errors.Is(err, errElsewhere):
-		return "", said(err)
+		return "", pl.unplaced(r, err)
 	case err == nil && (app == teamOwned || slices.Contains(seat.Apps, app)):
 		return app, nil
 	}
 	return "", growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("%s %s is in none of this agent's apps (%s), "+
-		"as far as the engine can find: read it through its app's list first. No call was made.", typ, id,
+		"as far as the engine can find: read it through its app's list first. No call was made.", r.Type, r.ID,
 		words.And(seat.Apps)))
+}
+
+// unplaced is err, a read that failed while r's app was looked for, as the
+// agent is told it.
+func (pl placer) unplaced(r resourceRef, err error) error {
+	if errors.Is(err, ErrRole) {
+		return growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("this agent's key holds the %s role, which "+
+			"may not read %s %s to find its app. No call was made.", roleName(pl.key.role), r.Type, r.ID))
+	}
+	return uncalled(err)
 }
 
 // cutApps removes from an answer every apps resource, and every link to one,

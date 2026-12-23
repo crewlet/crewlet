@@ -3,6 +3,7 @@ package appstoreconnect
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -175,6 +176,7 @@ func (p *Product) replies(ctx context.Context, call growth.Call) (made, []reply,
 		return made{}, nil, invalid("`replies` holds 1 to %d replies.", growth.MaxPublicActs)
 	}
 	seen := map[string]bool{}
+	pl := p.placer(m.key, nil)
 	out := make([]reply, 0, len(raw))
 	for i, r := range raw {
 		obj, _ := r.(map[string]any)
@@ -188,14 +190,18 @@ func (p *Product) replies(ctx context.Context, call growth.Call) (made, []reply,
 			return made{}, nil, invalid("`replies[%d].text` is 1 to %d characters; it is %d.", i, replyLimit, n)
 		}
 		seen[id] = true
-		found, err := p.placer(m.key, nil).appOf(ctx, "customerReviews", id, []string{app})
-		if err != nil || found != app {
+		at := resourceRef{Type: "customerReviews", ID: id}
+		found, err := pl.appOf(ctx, at.Type, at.ID, []string{app})
+		if err != nil && !errors.Is(err, errElsewhere) {
+			return made{}, nil, pl.unplaced(at, err)
+		}
+		if found != app {
 			return made{}, nil, growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("review %s is not a review "+
 				"of app %s. No call was made.", id, app))
 		}
 		rv, rerr := p.readReview(ctx, m, id)
 		if rerr != nil {
-			return made{}, nil, said(rerr)
+			return made{}, nil, uncalled(rerr)
 		}
 		rv.text = text
 		out = append(out, rv)

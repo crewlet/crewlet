@@ -487,7 +487,7 @@ func bodyTarget(body map[string]any) (resourceRef, bool) {
 func (p *Product) holdBundle(ctx context.Context, seat *config.RoleAppStoreConnect, m *made, bundle string) error {
 	apps, err := p.appsOf(ctx, m.team, m.key.client)
 	if err != nil {
-		return said(err)
+		return uncalled(err)
 	}
 	if !slices.ContainsFunc(apps, func(a appInfo) bool {
 		return a.BundleID == bundle && slices.Contains(seat.Apps, a.ID)
@@ -506,7 +506,7 @@ func (p *Product) placeApp(ctx context.Context, seat *config.RoleAppStoreConnect
 	}
 	apps, err := p.appsOf(ctx, m.team, m.key.client)
 	if err != nil {
-		return said(err)
+		return uncalled(err)
 	}
 	if !slices.ContainsFunc(apps, func(a appInfo) bool { return a.ID == app }) {
 		return growth.Refuse(growth.RefusedNotFound, fmt.Sprintf("app %s is not in the %s team, whose key this "+

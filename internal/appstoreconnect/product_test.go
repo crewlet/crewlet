@@ -54,6 +54,8 @@ type store struct {
 	prices []string
 	// answers, where it holds a read's path, is what that read answers.
 	answers map[string]string
+	// refuse, where set, is the status Apple refuses a request with, 0 for none.
+	refuse func(*http.Request) int
 	// tap, where set, sees each request once its answer is read in full, and
 	// fails it with its error as a lost connection would.
 	tap atomic.Pointer[func(*http.Request) error]
@@ -135,6 +137,15 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if refused, ok := shapeRefusal(op, r); ok {
 			w.WriteHeader(refused.status)
 			_, _ = io.WriteString(w, refused.body)
+			return
+		}
+	}
+	if s.refuse != nil {
+		if status := s.refuse(r); status != 0 {
+			// PAST WHAT A CALL WAITS OUT, so a 429 is answered at once.
+			w.Header().Set("Retry-After", "3600")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"errors": [{"code": "REFUSED", "title": "Not now.", "detail": "Ask again later."}]}`)
 			return
 		}
 	}

@@ -135,7 +135,11 @@ func (e *APIError) VendorUnavailable() bool {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("App Store Connect answered %d %s: %s %s", e.Status, e.Code, e.Title, e.Detail)
+	out := strings.TrimSpace(fmt.Sprintf("App Store Connect answered %d %s", e.Status, e.Code))
+	if words := strings.TrimSpace(e.Title + " " + e.Detail); words != "" {
+		out += ": " + words
+	}
+	return out
 }
 
 // ErrReserve is a read refused because the key is down to its reserve.

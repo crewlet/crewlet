@@ -1,6 +1,7 @@
 package appstoreconnect_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -121,4 +122,77 @@ func TestARefusedResourceEndsTheReading(t *testing.T) {
 				"refused after 8", err, g.came.Load())
 		}
 	})
+}
+
+// A CHECK APPLE REFUSES SAYS THAT NO CALL WAS MADE, whichever read before the
+// call it was and however Apple refused it, and gives Apple's own answer once: a
+// review whose app can't be read is never said to be another app's. The call's
+// own refusal doesn't say so.
+//
+// Mutation: answer a check's failure as the call's own, or an unread review as
+// another app's, and this fails.
+func TestARefusedCheckSaysNoCallWasMade(t *testing.T) {
+	t.Parallel()
+	edit := draftEdit()
+	edit.Tool = appstoreconnect.ToolPublish
+	reply := growth.Call{ID: "c2", Handle: "growth", Tool: appstoreconnect.ToolReply, Args: object{"app": "111",
+		"replies": []any{object{"review": "R1", "text": "Fixed in 2.1."}}, "reason": "answer the crash report"}}
+	queue := growth.Call{ID: "c3", Handle: "growth", Tool: appstoreconnect.ToolOperate, Args: object{
+		"operation": "gameCenterMatchmakingQueues_createInstance", "reason": "the next season", "body": object{"data": object{
+			"type": "gameCenterMatchmakingQueues", "attributes": object{"classicMatchmakingBundleIds": []any{"com.example.notes"}}}}}}
+	const text = "/v1/appStoreVersionLocalizations/L1"
+	for name, c := range map[string]struct {
+		call  growth.Call
+		check func(*http.Request) bool
+	}{
+		"finding the app":        {edit, func(r *http.Request) bool { return r.URL.Path == text && r.URL.Query().Has("include") }},
+		"listing the apps":       {edit, func(r *http.Request) bool { return r.URL.Path == "/v1/apps" }},
+		"reading what it edits":  {edit, func(r *http.Request) bool { return r.URL.Path == text && !r.URL.Query().Has("include") }},
+		"holding a bundle ID":    {queue, func(r *http.Request) bool { return r.URL.Path == "/v1/apps" }},
+		"finding a review's app": {reply, func(r *http.Request) bool { return r.URL.Path == "/v1/apps/111/customerReviews" }},
+		"reading a review":       {reply, func(r *http.Request) bool { return r.URL.Path == "/v1/customerReviews/R1" }},
+	} {
+		for status, kind := range map[int]growth.RefusalKind{403: growth.RefusedForbidden, 429: growth.RefusedUnavailable,
+			500: growth.RefusedUnavailable} {
+			s := &store{state: "READY_FOR_SALE", refuse: func(r *http.Request) int {
+				if c.check(r) {
+					return status
+				}
+				return 0
+			}}
+			role := levelRole("operate")
+			if c.call.Tool == appstoreconnect.ToolReply {
+				role = "Customer Support"
+			}
+			approved := c.call
+			if approved.Tool != appstoreconnect.ToolOperate {
+				approved.HeldCall, approved.Approver = "h1", "founder"
+			}
+			p, _, _ := productLeases(t, s, "operate", true, role)
+			_, asked := p.Prepare(t.Context(), c.call)
+			_, applied := p.Apply(t.Context(), approved, "")
+			want := fmt.Sprintf("App Store Connect answered %d REFUSED: Not now. Ask again later. No call was made.", status)
+			for step, err := range map[string]error{"asking": asked, "applying": applied} {
+				if refusal(err) != kind || !strings.HasSuffix(err.Error(), want) ||
+					strings.Count(err.Error(), "App Store Connect answered") != 1 {
+					t.Errorf("%s, %s, refused with %d = %v, want refusal %q saying %q", step, name, status, err, kind, want)
+				}
+			}
+		}
+	}
+	s := &store{state: "PREPARE_FOR_SUBMISSION", refuse: func(r *http.Request) int {
+		if r.Method == "PATCH" {
+			return http.StatusInternalServerError
+		}
+		return 0
+	}}
+	p, _ := product(t, s, "operate", false)
+	hold, err := p.Prepare(t.Context(), draftEdit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Apply(t.Context(), draftEdit(), hold.Binding); refusal(err) != growth.RefusedUnavailable ||
+		strings.Contains(err.Error(), "No call was made") {
+		t.Errorf("an edit Apple answers with 500 = %v, want its answer without a word of no call", err)
+	}
 }
