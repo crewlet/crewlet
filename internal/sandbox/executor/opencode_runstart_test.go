@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -131,7 +132,8 @@ func TestAContinuedRunRecordsWhereItsSessionStoodBeforeItBegan(t *testing.T) {
 }
 
 // A SESSION OPENCODE HOLDS NO MESSAGE OF IS NOT CONTINUED: OpenCode answers in it
-// as if it remembered. The run ends before its client starts, saying so. A list
+// as if it remembered. The run ends before its client starts, saying so, and what it
+// left is collected as a refused resume. A list
 // that could not be asked, an empty page that names another, or an empty list
 // inside a message, says nothing of it.
 //
@@ -164,6 +166,14 @@ func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
 				if started := run.callIndex("run ") >= 0; started == tc.empty || strings.Contains(run.stderr, said) != tc.empty ||
 					(run.code == 1) != tc.empty {
 					t.Errorf("exit %d, run started: %v, want an end before it: %v:\n%s", run.code, started, tc.empty, run.stderr)
+				}
+				if !tc.empty {
+					return
+				}
+				res := collectRecorded(t, executor.NewOpenCode(), executor.OpenCode{}.Output,
+					"id "+carriedOpenCode+"\ncontinued yes\nwhy \nrelease opencode v2.3.2\n", run.stdout, run.stderr, strconv.Itoa(run.code))
+				if !res.ResumeRefused || !res.NotStarted {
+					t.Errorf("collected as a refused resume %v, not started %v (%q), want both", res.ResumeRefused, res.NotStarted, res.Error)
 				}
 			})
 		})
