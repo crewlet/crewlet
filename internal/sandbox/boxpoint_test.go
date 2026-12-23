@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -204,9 +205,15 @@ func TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief(t *testi
 		req.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox, Told: toldBySavePoint,
 			Summarized: summarizedSameBox, SummarizedTold: toldAsSummary,
 			Count: &ResumedCount{Tokens: 100000}, CountAnchor: "stub"}
-		req.Spec.CredentialFiles = map[string]string{loginRel: "/nonexistent/login.json"}
+		shared := filepath.Join(t.TempDir(), "login.json")
+		writeFile(t, shared, "{}")
+		req.Spec.CredentialFiles = map[string]string{loginRel: shared}
+		box := NewFakeSandbox("box-1")
+		if err := box.SeedLogin(t.Context(), req.Spec.CredentialFiles, nil, nil); err != nil {
+			t.Fatal(err)
+		}
 		opened := PendingRun{TurnID: "t1", AgentHandle: "swe", LaunchSeq: 2, Prior: PriorBox{Writer: "2.3.2"}}
-		got := rig.coordinator.continueSession(t.Context(), req, opened, NewFakeSandbox("box-1"), rig.runner,
+		got := rig.coordinator.continueSession(t.Context(), req, opened, box, rig.runner,
 			true, false)
 		t.Cleanup(got.release)
 		if got.brief != summarizedSameBox || !sameTold(got.told, toldAsSummary) || !got.decision().Summarized {

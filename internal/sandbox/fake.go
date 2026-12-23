@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -67,6 +68,9 @@ type FakeSandbox struct {
 	// login is what a relaunch had the box do with its login: see
 	// [FakeSandbox.Login].
 	login FakeLogin
+	// given is whether a login that was there to read was seeded into the box, at
+	// its making or since ([loginHolder.LoginGiven]).
+	given bool
 	// reclaimed is a box its provider killed ([FakeProvider.Kill]): unreadable.
 	reclaimed  bool
 	commands   []string
@@ -810,6 +814,7 @@ func (p *FakeProvider) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	p.next++
 	box := NewFakeSandbox(fmt.Sprintf("box-%d", p.next))
 	box.engineHost = p.HostAlias
+	box.given = anyThere(spec.CredentialFiles)
 	p.boxes[box.id] = box
 	if p.specs == nil {
 		p.specs = map[string]Spec{}
@@ -913,7 +918,7 @@ type FakeLogin struct {
 func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.login.Dropped, s.login.Paths = true, slices.Clone(paths)
+	s.login.Dropped, s.login.Paths, s.given = true, slices.Clone(paths), false
 	delete(s.files, path.Clean(GitAccessFile))
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
 }
@@ -924,7 +929,25 @@ func (s *FakeSandbox) SeedLogin(_ context.Context, files map[string]string,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.login.Seeded, s.login.Files, s.login.Paths = true, maps.Clone(files), slices.Clone(paths)
+	s.given = s.given || anyThere(files)
 	return s.login.Refuse
+}
+
+// LoginGiven implements [loginHolder].
+func (s *FakeSandbox) LoginGiven() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.given
+}
+
+// anyThere reports whether one of a login's files is on the engine host.
+func anyThere(files map[string]string) bool {
+	for _, source := range files {
+		if _, err := os.Stat(source); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Login is what a relaunch had the box do with its login.

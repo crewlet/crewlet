@@ -409,21 +409,27 @@ func loginLaunch(files map[string]string, own bool) LaunchRequest {
 //
 // Mutations, each red: seed the login all the same; take none out; name the paths
 // after a job the agent signed in itself; offer a login to a box whose entry has
-// none; tell a run otherwise than its box was.
+// none; tell a run otherwise than its box was given, or by the files its entry names
+// alone.
 func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 	t.Parallel()
-	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	shared := filepath.Join(t.TempDir(), "login.json")
+	writeFile(t, shared, "{}")
+	entrys := map[string]string{loginRel: shared}
+	absent := map[string]string{loginRel: filepath.Join(t.TempDir(), "login.json")}
 	for name, tc := range map[string]struct {
 		files             map[string]string
 		firstOwn, thenOwn bool
 		dropped, seeded   bool
 		paths             []string
 		newHoldsIt        bool
+		unsigned          bool // nobody is signed in to the entry
 	}{
 		"the entry's, both times":       {files: entrys, seeded: true, paths: []string{loginRel}, newHoldsIt: true},
 		"the entry's, then the agent's": {files: entrys, thenOwn: true, dropped: true, paths: []string{loginRel}, newHoldsIt: true},
 		"the agent's, both times":       {files: entrys, firstOwn: true, thenOwn: true, dropped: true},
 		"the agent's, then the entry's": {files: entrys, firstOwn: true, seeded: true, paths: []string{loginRel}},
+		"an entry nobody signed in to":  {files: absent, seeded: true, paths: []string{loginRel}, newHoldsIt: true, unsigned: true},
 		"an entry's key, both times":    {},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -442,11 +448,39 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 					got, tc.dropped, tc.seeded, tc.paths)
 			}
 			for i, own := range []bool{tc.firstOwn, tc.thenOwn} {
-				if told := rig.runner.Started()[i].SeededLogin; told != (len(tc.files) > 0 && !own) {
+				if told := rig.runner.Started()[i].SeededLogin; told != (len(tc.files) > 0 && !own && !tc.unsigned) {
 					t.Errorf("run %d is told its launch put its entry's login into the home: %v", i+1, told)
 				}
 			}
 		})
+	}
+}
+
+// A BOX WAS GIVEN A LOGIN ONLY WHERE A FILE OF ONE WAS WRITTEN INTO IT, by its record,
+// so a reconnected box says the same: not where nobody is signed in to the entry
+// that names the file, nor once it is taken out.
+//
+// Mutation: go by the files named, or by the record's length.
+func TestABoxWasGivenALoginOnlyWhereOneWasWritten(t *testing.T) {
+	t.Parallel()
+	given := func(box Sandbox) bool { return box.(loginHolder).LoginGiven() }
+	b := newLoginBox(t, newDirect(t), true)
+	if !given(b.Sandbox) {
+		t.Error("a box its entry's login was written into says it was given none")
+	}
+	if _, err := b.drop(t); err != nil {
+		t.Fatal(err)
+	}
+	if given(b.Sandbox) {
+		t.Error("a box whose login was taken out says it was given one")
+	}
+	if err := b.seed(t); err != nil || !given(b.Sandbox) {
+		t.Errorf("a box a login was put into again: %v, given %v", err, given(b.Sandbox))
+	}
+	files := map[string]string{loginRel: filepath.Join(t.TempDir(), "credentials.json")}
+	box := mustCreate(t, newDirect(t), Spec{Placement: Direct, CredentialFiles: files, CredentialRules: testRules(files)})
+	if given(box) {
+		t.Error("a box of an entry nobody signed in to says it was given a login")
 	}
 }
 

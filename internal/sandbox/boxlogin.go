@@ -26,7 +26,35 @@ type loginHolder interface {
 	// record of a login, a file at any of paths or one leading out is left as it is.
 	SeedLogin(ctx context.Context, files map[string]string, rules map[string]harnessprofile.FileRule,
 		paths []string) error
+
+	// LoginGiven reports whether the box was given a login: a file of one was
+	// written into it, not only named, as an entry's nobody signed in to is.
+	LoginGiven() bool
 }
+
+// loginSeeded reports whether req's launch put its entry's login into box, which
+// signs its job in there ([RunRequest.SeededLogin], [PointAsk.SeededLogin]).
+func loginSeeded(req LaunchRequest, box Sandbox) bool {
+	holder, holds := box.(loginHolder)
+	return holds && len(req.Spec.CredentialFiles) > 0 && holder.LoginGiven()
+}
+
+// givenLogin is [loginHolder.LoginGiven] by a box's record: a file that was not
+// there to write has no digest.
+func givenLogin(seeded map[string]seededCredential) bool {
+	for _, rec := range seeded {
+		if rec.Seed != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// LoginGiven implements [loginHolder].
+func (b *directBox) LoginGiven() bool { return givenLogin(b.credentials) }
+
+// LoginGiven implements [loginHolder].
+func (b *containerBox) LoginGiven() bool { return givenLogin(b.credentials) }
 
 // droppedLogin is what a box's logins held as they were taken out of it, for the
 // scrub of the job that continues there ([Coordinator.sealHanded]): the session it
