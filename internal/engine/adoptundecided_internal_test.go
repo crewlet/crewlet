@@ -214,13 +214,13 @@ func raiseAlarmsOn(t *testing.T, e *Engine, node string, n int) {
 	if !ok {
 		t.Fatalf("%s reaches no advisor log", node)
 	}
+	advisor := e.core.Load().log.Domain(advisordomain.Domain{}.Name())
 	for i := range n {
 		name := fmt.Sprintf("raised-on-%s-alone-%d", node, i)
-		if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), name)},
+		res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), name)},
 			advisordomain.AlarmRaise{Node: node, Kind: string(statelog.KindPoolStarved), Instance: name,
-				RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("an alarm of %s: %+v, %v", node, res, err)
-		}
+				RaisedAt: time.Now().UTC()})
+		requireApplied(t, advisor, "an alarm of "+node, res, err)
 	}
 }
 
@@ -246,7 +246,7 @@ func streamDir(t *testing.T, root, stream string) string {
 // as it stays evicted. Even so they stand until a snapshot is there to replace them.
 //
 // Mutations: adopt wherever a peer re-anchored; leave B's standing on the log out; let a
-// readmission give rows up; answer for every copy of the usage days.
+// readmission give rows up; answer for every copy of the usage days; evict B on one log.
 func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
@@ -261,11 +261,13 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	last := ""
 	for i := 0; eb.core.Load().log.Domain(tracker).runner.Committed().Seq < d.checkpoint.at.Seq+4; i++ {
 		last = fmt.Sprintf("on B alone %d", i)
-		mustApply(t, "an edit on B", func() (worklet.WriteResult, error) {
+		mustApply(t, eb, "an edit on B", func() (worklet.WriteResult, error) {
 			return eb.native.Load().writer.UpdateTask(t.Context(), fmt.Sprintf("op-b-%d", i), "t-1", "ENG",
 				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
 		})
 	}
+	// And an alarm, as a node alone for long enough raises by itself.
+	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -317,6 +319,13 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	appendEviction(t, b.Domain(tracker), "op-evict-b-again", d.b.Node.ID)
 	if got := asks(); got != (statelog.AskedRecord{}) {
 		t.Errorf("evicted again, B still asks for %+v", got)
+	}
+	// On every other log too, as the verb evicts: B's alarm is in no other database either.
+	for _, running := range b.running() {
+		if name := running.domain.Name(); name != tracker && running.domain.ClaimsIdentity() {
+			w := evictedWriters[name]
+			appendRecord(t, running, w.evictionSubject(d.b.Node.ID), w.eviction(t, d.b.Node.ID))
+		}
 	}
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
@@ -717,6 +726,16 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{log: {}}}
 				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
 					t.Errorf("A reads as past B's rows of %s: %v, want %v", log, got, past)
+				}
+			}
+			// WHATEVER NUMBER B HAD OF A STREAM THAT WAS DELETED, and by none past a B on
+			// this one that is further. Mutation: compare the numbers alone.
+			live := a.Domain(tracker).runner.StreamCreatedAt()
+			for on, past := range map[time.Time]bool{live.Add(-time.Hour): true, live: false} {
+				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{
+					tracker: {Generation: 9, StreamCreatedAt: on}}}
+				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
+					t.Errorf("A reads as past B at 9 of the stream created %s: %v, want %v", on, got, past)
 				}
 			}
 			a.publishPositions(t.Context())

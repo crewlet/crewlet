@@ -258,7 +258,7 @@ func (p *Product) Apply(ctx context.Context, call growth.Call, approved string) 
 	defer release()
 	// EVERYTHING UNDER THE LEASE IS CUT AT ITS BOUND, so nothing acts once the
 	// lease could lapse; the records take the caller's context.
-	act, cancel := context.WithTimeout(ctx, p.applyBound)
+	act, cancel := context.WithTimeout(ctx, growth.ApplyBound)
 	defer cancel()
 	b, err := p.beforeOf(act, m)
 	if err != nil {

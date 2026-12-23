@@ -1490,12 +1490,16 @@ func harnessSwitches(out Output, pins []Pinned) (string, error) {
 // releaseAsk is h's version command (version) run in a box as h's launch runs
 // h, under [unrequestedSwitches]: a read of the release precedes any run and
 // no pin a request moves picks the release (package doc, "A box's release is
-// pinned"), then what h's every start follows ([startsFrom]). A subshell, so the switches end with the read and a script that
-// goes on sees its own environment.
+// pinned"), then what h's every start follows ([startsFrom]), or as h reads its
+// own ([releaseReader]). A subshell, so the switches end with the read and a
+// script that goes on sees its own environment.
 func releaseAsk(ctx context.Context, h Harness, paths Paths, version string) (string, error) {
 	switches, err := unrequestedSwitches(ctx, h, paths)
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
+	}
+	if r, ok := h.(releaseReader); ok {
+		return "(" + switches + r.releaseShell(paths) + ")", nil
 	}
 	if s, ok := h.(startsFrom); ok {
 		switches += s.startsFrom(paths)

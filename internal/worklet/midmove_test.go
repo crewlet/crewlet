@@ -397,6 +397,11 @@ func TestAReanchorDoneAgainSaysSoInItsRecord(t *testing.T) {
 		strings.Contains(said, "recreated") {
 		t.Errorf("the record says: %s", said)
 	}
+	facts.Case, facts.Discarded, facts.Gone = statelog.ReanchorRestored, nil, &statelog.GoneRecords{From: 31, To: 35}
+	if generation, _, err = (worklet.GenerationRecord{}).GenerationRecord(facts); err != nil ||
+		!strings.Contains(string(generation.Payload), "records from 31 to 35 were gone") {
+		t.Errorf("over a trimmed log the record says %s (%v), want which records were gone", generation.Payload, err)
+	}
 }
 
 // A MOVED TASK IS FOUND BY ITS TAGS IN THE PROJECT IT MOVED TO, AND ONLY THERE.

@@ -255,11 +255,7 @@ func TestAStreamRebuiltUnderARunningNodeRefusesItsWrites(t *testing.T) {
 	// byte to replay onto the rebuilt log where this node's row says it is.
 	anchors := map[string]uint64{}
 	for _, node := range []string{"node-x", "node-y"} {
-		res, err := writer.EvictNode(t.Context(), "op-evict-"+node, node)
-		if err != nil || res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("the write before the rebuild: %+v, %v", res, err)
-		}
-		anchors[node] = res.Position.Seq
+		anchors[node] = mustEvict(t, e, "the write before the rebuild", "op-evict-"+node, node).Position.Seq
 	}
 	subjectX, recordX, _, held, err := running.log.At(t.Context(), anchors["node-x"])
 	if err != nil || !held {
@@ -345,22 +341,9 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 	stream := worklet.Domain{}.Stream().Name
 
 	// FIRST BOOT: an object with history on the log, and the log's end.
-	back, err := OpenBackends(t.Context(), &b, nil)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
-	}
-	e, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg, Backends: back})
-	if err != nil {
-		back.Close(context.Background())
-		t.Fatalf("New: %v", err)
-	}
+	e, back := bootNode(t, &b, cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-evict-x", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		e.Stop(context.Background())
-		back.Close(context.Background())
-		t.Fatalf("the write before the restore: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "the write before the restore", "op-evict-x", "node-x")
 	end := endOf(t, e.core.Load().log.Domain(worklet.Domain{}.Name()))
 	e.Stop(context.Background())
 
@@ -375,7 +358,6 @@ func TestACheckpointPastTheLogsEndRefusesTheNodesWrites(t *testing.T) {
 			`UPDATE statelog_cursor SET seq = ? WHERE stream = ?`, ahead, stream)
 		return err
 	}); err != nil {
-		back.Close(context.Background())
 		t.Fatalf("stage the checkpoint: %v", err)
 	}
 	back.Close(context.Background())

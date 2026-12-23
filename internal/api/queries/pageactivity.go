@@ -76,11 +76,18 @@ func positionParam(p Params, name string) (uint64, error) {
 	if raw == "" {
 		return 0, nil
 	}
-	at, err := strconv.ParseUint(raw, 10, 64)
+	at, err := parseComposedPosition(raw)
 	if err != nil {
 		return 0, badParams(name, raw, nil)
 	}
 	return at, nil
+}
+
+// parseComposedPosition reads a composed log position. 63 BITS, the range of
+// the int64 a composed position is ([statelog.Position.Packed]): a larger
+// number is no position, and the column it is compared with cannot hold it.
+func parseComposedPosition(raw string) (uint64, error) {
+	return strconv.ParseUint(raw, 10, 63)
 }
 
 // pageRevision answers one saved version of one page, body included.

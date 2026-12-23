@@ -251,24 +251,28 @@ func prepareHome(home, cache string) error {
 	return nil
 }
 
-// probeEnv is the child environment for an invocation that belongs to no seat
-// — today the version probe `crewlet llm doctor` runs.
+// probeEnv is the child environment for an invocation that belongs to no seat:
+// the probes `crewlet llm doctor` runs.
 //
 // IT EXISTS BECAUSE A MISSING ENV IS NOT AN EMPTY ONE: a nil Cmd.Env makes
 // os/exec hand the child the ENGINE's own (the chat token, the collector
 // credential, every provider key) which the allowlist [childEnv] starts from
 // keeps out of a harness. [run] refuses a nil environment.
 //
-// It also applies the profile's own env, which muse-code depends on: its binary
-// is a LAUNCHER forking an update download hourly, and MUSE_NO_AUTO_UPDATE=1
-// only works if the child receives it. It gets a home of its own, since a seat
-// home is pruned between calls and a probe has no seat.
+// The profile's own env applies too: muse-code is a LAUNCHER that forks an update
+// download hourly but for MUSE_NO_AUTO_UPDATE=1. The home is the probes' own, a
+// seat's being pruned between calls, with a seat's settings files: Hermes Agent's
+// `--version` waits on an update check that only its settings turn off.
 func (p *Provider) probeEnv() []string {
-	home := filepath.Join(p.ws.Root(), "probe-home")
+	home := p.probeHome()
 	cache := filepath.Join(p.ws.Root(), "probe-cache")
 	// Best effort: a harness that cannot write its config still prints its
 	// version, and a probe that refused to run over a mkdir would report the
 	// drift it exists to detect as an absence.
 	_ = prepareHome(home, cache)
+	_ = p.ws.seedFiles(home, harnessprofile.SeedHome)
 	return buildEnv(p.profile, &Checkout{Home: home, Cache: cache}, p.env, p.auth)
 }
+
+// probeHome is the home [Provider.probeEnv] gives a probe, kept between probes.
+func (p *Provider) probeHome() string { return filepath.Join(p.ws.Root(), "probe-home") }

@@ -67,7 +67,7 @@ func TestANodeStillCountedIsGoneUntilEveryLogEvictsIt(t *testing.T) {
 	}
 	every := len(registeredNames())
 	gone("before any eviction", every)
-	mustApply(t, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(time.Now(), "evict-one"), away)
 	})
 	gone("evicted on one log", every-1)

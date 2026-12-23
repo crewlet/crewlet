@@ -1382,7 +1382,7 @@ the engine reads the objects, the records naming them and the coordination
 record the move ends with.
 
 - `-to s3` names where the files go; an S3-compatible bucket is the one other store.
-- `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
+- `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move: a regular file of at most 1 MiB, or a link to one. One that does not load is refused naming the settings at fault, never their values; `crewlet validate` on that host says what to change. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
 - Either pass is refused on a node whose memory could not keep its floors with both stores' buffers counted, and on a node running seats the seal and restores it keeps on the bucket, naming the shortfall and what to raise.
 - Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node) and one a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) names. Run it as often as you like; it copies only what is missing.
 - `-final` runs the pass that moves the fleet. Every node must be running `crewlet run -mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)): run it from a build that knows every log the fleet runs.
@@ -2533,7 +2533,8 @@ The four cases are where the log is followed **from**:
   verb refuses unless `-force` goes on without them. If any other log
   also holds records the rows do **not** (written after the restore, by a node
   whose rows were the copy's age), they would be applied on no node, so the
-  verb names the newest and refuses unless you pass `-discard`. The
+  verb names the newest and refuses unless you pass `-discard`. It refuses the
+  same way, naming the range, where a trim has already taken some. The
   alternative is to keep them: do not re-anchor this node,
   replace its rows with a peer's instead;
 - **abandoned**: it is the same stream and holds every record the rows are
@@ -2544,7 +2545,7 @@ The four cases are where the log is followed **from**:
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
-  What another node wrote in the generation it opened since is void, so the verb
+  What other nodes wrote in the generations it skips is void, so the verb
   names the newest such record and refuses unless you pass `-discard`. After a
   *restored* reanchor the case is *restored* again.
 
@@ -2567,7 +2568,8 @@ the domain's applier resumes with no restart.
 For every log that keeps a generation record (tracker, knowledge
 base, identity estate, artifacts log, artifact datastore,
 Ask Crewlet, chat, executor log, code log) it refuses while any peer
-has already re-anchored the stream, **naming the peer**: that peer's rows are the fleet's
+has already re-anchored the stream (on a recreated one, whatever this node's own
+generation was), **naming the peer**: that peer's rows are the fleet's
 history in the new generation, and this node adopts its snapshot instead. A
 peer gone for good is released by evicting it first
 ([`crewlet retention evict`](../guides/retention.md#eviction)): an evicted peer counts

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -43,9 +44,13 @@ func TestWhatARunLeftRunningIsEnded(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// The server may still be answering as the step ends.
+			var mu sync.Mutex
 			ended, looks := map[string]int{}, 0
 			parents := map[string]string{"run": "", "child": "run", "grandchild": "child", "other": ""}
 			socket := fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+				mu.Lock()
+				defer mu.Unlock()
 				var asked struct {
 					Thread string `json:"threadId"`
 				}
@@ -94,6 +99,8 @@ func TestWhatARunLeftRunningIsEnded(t *testing.T) {
 				t.Errorf("the step says %q (%v), want %q", got, err, c.want)
 			}
 			a.close()
+			mu.Lock()
+			defer mu.Unlock()
 			for id := range parents {
 				if (ended[id] > 0) != slices.Contains(c.ended, id) {
 					t.Errorf("the commands of %s were ended %d times, want those of %v", id, ended[id], c.ended)

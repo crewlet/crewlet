@@ -527,13 +527,7 @@ func TestANodeBelowTheLogIsRefusedZeroWhateverThePublishedFloorSays(t *testing.T
 
 	// THE CONTROL: at the log, a write at zero goes through. Without it a
 	// fence that refused everything would pass the case below.
-	res, err := writer.EvictNode(t.Context(), "op-control", "node-control")
-	if err != nil {
-		t.Fatalf("a node at the log was refused a write at zero: %v", err)
-	}
-	if res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("the control write answered %q, want applied", res.Outcome)
-	}
+	mustEvict(t, e, "a write at zero from a node at the log", "op-control", "node-control")
 
 	// THE NODE MISSES A RECORD AND THE LOG LOSES IT: appliers halted, one
 	// record appended past this node's checkpoint, and the log purged
@@ -738,9 +732,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 			"identity-claiming one (%d)", len(res.Domains), len(identity))
 	}
 	for _, d := range res.Domains {
-		if d.Err != nil || d.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("the readmission answered %+v on %s, want applied", d, d.Domain)
-		}
+		requireGate(t, s, "the readmission", d)
 	}
 	for _, r := range identity {
 		lister, ok := r.domain.(evictionLister)
@@ -855,7 +847,7 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 	s := e.core.Load().log
 	quietHeartbeat(s)
 	putVector(t, e, "page", "text", 1)
-	mustApply(t, "a record on the tracker's log", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "a record on the tracker's log", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(time.Now(), "evict"), "node-gone")
 	})
 	artefact := statelog.Manifest{Domains: map[string]statelog.DomainPosition{}}

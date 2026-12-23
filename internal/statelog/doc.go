@@ -211,43 +211,44 @@
 // An anchor below the floor names a record the log no longer holds; kept, the table grows by every
 // subject the log carried. The trim removes them (ADR-0080): after each purge it appends a
 // [TrimmedKind] record naming the log's first surviving sequence ([PlanSweep]), and every applier
-// removes that log's anchors below it in the applying transaction, never a sweep beside the
-// applier (replicated state, ADR-0002). A write whose anchor went takes the road to zero an
-// unwritten object takes, which the proof covers. The deferral probe, the per-tick floor check and
-// the per-write fence are LOAD-BEARING: none may be optimised away as a rare case.
+// removes that log's anchors below it in the applying transaction, never a sweep beside the applier
+// (replicated state, ADR-0002). A write whose anchor went goes to zero as an unwritten object's
+// does, which the proof covers. The deferral probe, the per-tick floor check and the per-write
+// fence are LOAD-BEARING.
 //
 // # And the premise under all of it: ONE STREAM
 //
 // C, F, every anchor and every broker answer are sequences compared as numbers in one space. A
 // stream rebuilt under the same name counts from 1 again, so C still clears F and an expectation
-// can match by coincidence. So every write asks the applier's stream identity ([Identity]) before
-// anything and again before every append, and a node whose log is not the one its rows are keyed
-// to refuses every write and read, `wrong_stream`, until an operator re-anchors THAT log
-// ([Reanchor]), moving it alone into a new generation. WHICH instant identifies a stream is
-// ADR-0083: the one its creator stamped into its configuration ([CreatedAtKey]), which a snapshot
-// restore keeps and the broker's own does not, read only through [StreamCreatedAt].
+// can match by coincidence. So every write asks the applier's stream identity ([Identity]) first
+// and before every append, and a node whose log is not the one its rows are keyed to refuses every
+// write and read, `wrong_stream`, until an operator re-anchors it ([Reanchor]), moving that log
+// alone into a new generation. WHICH instant identifies a stream is ADR-0083: the one its creator
+// stamped into its configuration ([CreatedAtKey]), which a snapshot restore keeps and the broker's
+// own does not, read only through [StreamCreatedAt].
 //
 // A broker restored from an older copy keeps stream and instant, and the log ENDS below this node's
-// checkpoint ([ZeroFence] compares that end against the applier's LIVE checkpoint). What still
-// breaks the premise is the RECORD at the checkpoint, which never changes on one stream: the
-// applier verifies it by broker instant before applying past it whenever what follows may be
-// another history ([Runner.VerifyCheckpoint]), first GIVING BACK everything held past it.
-// Another record there is [ErrLogDiverged], kept in the node estate and ended only by a reanchor
-// or adoption; a reanchor leaves every OTHER node of the domain
-// ([ErrGenerationPassed]) to adopt a snapshot of the new generation.
+// checkpoint ([ZeroFence] compares that end against the applier's LIVE checkpoint). What breaks the
+// premise is the RECORD at the checkpoint, fixed on one stream: the applier verifies it by broker
+// instant before applying past it whenever what follows may be another history
+// ([Runner.VerifyCheckpoint]), first GIVING BACK everything held past it. Another record there is
+// [ErrLogDiverged], kept in the node estate and ended only by a reanchor or adoption; a reanchor
+// leaves every OTHER node ([ErrGenerationPassed]) to adopt a snapshot of its generation. An offered
+// copy is judged by its checkpoint alone (its manifest has no [Opener]): the adopter of one whose
+// opener the log lost stops at its start.
 //
 // # A reanchor's generation record skips the publisher
 //
 // It goes straight to the broker ([appendGeneration]): every fence of the write authority is about
-// the stream the rows are keyed to, and this write exists to leave it. Identity is the operator's
-// confirmation of the LIVE creation instant, checked before the append and again after; eviction is
-// asked by [Reanchor]; the floor theorem does not apply, nor [Reservation.Bytes] (a gate record).
+// the stream the rows are keyed to, which this write leaves. Identity is the operator's
+// confirmation of the LIVE creation instant, checked before the append and after; eviction is
+// asked by [Reanchor]; neither the floor theorem nor [Reservation.Bytes] applies (a gate record).
 //
 // # A domain declares its own stream
 //
 // A [Domain] declares its stream ([Domain.Stream]), run at the node's Tier A byte ceiling
-// ([StreamSpec.Instantiates]). A domain is also a site in several per-domain lists across the tree,
-// and a list that misses a new one fails SILENTLY: add it wherever an existing domain appears.
+// ([StreamSpec.Instantiates]). A domain is also a site in several per-domain lists, and one
+// that misses it fails SILENTLY: add it wherever another domain appears.
 //
 // # Recovery is three loops on every data node, and the trim a fourth
 //

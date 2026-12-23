@@ -226,6 +226,24 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 			refused: "tracker", published: true,
 			mentions: []string{"99999 at generation 1", "at generation 2"},
 		},
+		// THE NUMBERS START AGAIN on a log built again, so a higher one there is no
+		// reanchor this node has yet to apply, and an equal one nothing to compare.
+		"a higher number on a stream that was deleted": {
+			register: []coord.NodePositions{peer, row("node-4", map[string]coord.DomainPosition{
+				"tracker": {Generation: 3, Seq: 99_999, StreamCreatedAt: reported.Add(-time.Hour)},
+			})},
+			bounds:  []statelog.ReadmissionBound{{Domain: "tracker", Generation: 1, First: 1, StreamCreatedAt: reported}},
+			refused: "tracker", published: true,
+			mentions: []string{"99999 at generation 3", "a stream that was deleted"},
+		},
+		"the same number on a stream that was deleted": {
+			register: []coord.NodePositions{peer, row("node-4", map[string]coord.DomainPosition{
+				"tracker": {Generation: 1, Seq: 99_999, StreamCreatedAt: reported.Add(-time.Hour)},
+			})},
+			bounds:  []statelog.ReadmissionBound{{Domain: "tracker", Generation: 1, First: 1, StreamCreatedAt: reported}},
+			refused: "tracker", published: true,
+			mentions: []string{"a stream that was deleted"},
+		},
 		"a position from a generation this node has not reached is not judged": {
 			register: []coord.NodePositions{peer, row("node-4", map[string]coord.DomainPosition{
 				"tracker": at(3, 1), "pages": at(2, 900),

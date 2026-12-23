@@ -350,7 +350,7 @@ func launchBase(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLo
 // its launch handed it, and names this node on its end; the next turn's launch
 // takes it, restores the kept session INTO it over the box's own copy, hands
 // the in-place lead and counts `in_place`; a later turn continuing the same
-// session gets a new box, told the box went on with another turn.
+// session gets a new box, told another turn took the box.
 //
 // Mutation: reclaim at the keep, hand Replaced in the kept box, restore without
 // Replace, or take a box another turn took, and this goes red.

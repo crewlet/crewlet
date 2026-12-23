@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -508,6 +509,238 @@ func TestALaunchWaitingForRoomIsCountedUntilItsAdmissionReturns(t *testing.T) {
 	}
 }
 
+// grantedHook is a meter that runs granted as a launch's room is granted, before
+// the launch is told.
+type grantedHook struct{ granted func() }
+
+func (m *grantedHook) BoxWaited(granted bool, _ time.Duration) {
+	if granted && m.granted != nil {
+		m.granted()
+	}
+}
+func (*grantedHook) BoxHeld(BoxRoom)         {}
+func (*grantedHook) PodWaited(time.Duration) {}
+func (*grantedHook) BoxCorrected(int64)      {}
+
+// A PERSON'S STOP ENDS A LAUNCH'S WAIT FOR ROOM with no room coming: the launch
+// returns as stopped and leaves the line, so the one behind it that fits gets in.
+// A stop that lands as its room is granted makes no box either.
+//
+// Mutations, each red: leave the wait to its caller's context; answer the wait's
+// own end in place of the stop; go on without asking after the room is granted.
+func TestAStopEndsALaunchsWaitForRoom(t *testing.T) {
+	t.Parallel()
+	for name, asGranted := range map[string]bool{"with no room coming": false, "as its room is granted": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				hook := &grantedHook{}
+				budget := NewBoxBudget(memoryRoom(4), hook)
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+				held, err := budget.Admit(t.Context(), memoryRoom(3), nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				held.Bind("another-box", "another-job")
+				budget.Recount(budget.Mark(), map[string]BoxHold{"another-box": {Launch: "another-job", Room: memoryRoom(3)}})
+				req := launchReq("t1")
+				req.BoxRoom = memoryRoom(3)
+				ended, behind := make(chan error, 1), make(chan error, 1)
+				go func() {
+					_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+					ended <- err
+				}()
+				synctest.Wait()
+				if rig.coordinator.RoomWaits().Launches != 1 {
+					t.Fatal("the premise: the launch waits for the node's room")
+				}
+				by := RunStop{By: "Ada"}
+				stop := func() {
+					if err := rig.coordinator.StopSeat(t.Context(), "swe", by); err != nil {
+						t.Errorf("StopSeat: %v", err)
+					}
+				}
+				if asGranted {
+					hook.granted = stop
+					budget.Release("another-box")
+				} else {
+					go func() {
+						a, err := budget.Admit(t.Context(), memoryRoom(1), nil, nil)
+						if a != nil {
+							defer a.Release()
+						}
+						behind <- err
+					}()
+					synctest.Wait()
+					if len(behind) != 0 {
+						t.Fatal("the premise: the launch behind it waits its turn")
+					}
+					stop()
+				}
+				synctest.Wait()
+				select {
+				case err := <-ended:
+					if !errors.Is(err, ErrRunEnding) {
+						t.Errorf("the stopped launch ended %v, want ErrRunEnding", err)
+					}
+				default:
+					t.Fatal("the launch still waits for room after its seat's work was stopped")
+				}
+				if !asGranted {
+					select {
+					case err := <-behind:
+						if err != nil {
+							t.Errorf("the launch behind the stopped one ended %v, want it admitted", err)
+						}
+					default:
+						t.Error("the launch behind the stopped one still waits, though its room is free")
+					}
+				}
+				if got := rig.coordinator.RoomWaits(); got != (RoomWaits{}) {
+					t.Errorf("the stopped launch is still counted waiting: %+v", got)
+				}
+				if stop, told := rig.coordinator.LaunchStopped("t1"); !told || stop.By != by.By {
+					t.Errorf("the launching frame is told of %+v, %v; want Ada's stop", stop, told)
+				}
+				if rig.provider.Box("box-1") != nil || len(rig.runner.Started()) != 0 {
+					t.Error("a stopped launch made its box")
+				}
+			})
+		})
+	}
+}
+
+// roomStore is a [PendingStore] that counts the waits for room written and runs
+// ending before each ending is decided.
+type roomStore struct {
+	PendingStore
+	waits  int
+	ending func()
+}
+
+func (s *roomStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {
+	s.waits++
+	return s.PendingStore.MarkRoomWait(ctx, turnID, at)
+}
+
+func (s *roomStore) DecideEnding(ctx context.Context, turnID string, d Decision) (PendingRun, bool, error) {
+	if s.ending != nil {
+		s.ending()
+	}
+	return s.PendingStore.DecideEnding(ctx, turnID, d)
+}
+
+// A STOP IS THE JOB'S IT WAS DECIDED ON. One that lands as the launch's record is
+// opened ends that launch before it waits, and nothing says it waited; one kept
+// from the turn's last launch leaves the next alone.
+//
+// Mutations, each red: drop every kept stop once the record is open; drop none;
+// say the wait of a launch already stopped.
+func TestAStopEndsOnlyTheLaunchItWasDecidedOn(t *testing.T) {
+	t.Parallel()
+	for name, last := range map[string]bool{"as its record opens": false, "of the turn's last launch": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				budget := NewBoxBudget(memoryRoom(4), nil)
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+				c := rig.coordinator
+				store := &roomStore{PendingStore: rig.pending}
+				c.pending = store
+				req := launchReq("t1")
+				req.BoxRoom = memoryRoom(3)
+				if last {
+					c.noteLaunchStop(PendingRun{TurnID: "t1", AgentHandle: "swe", LaunchID: "the-job-before",
+						Status: StatusLaunching, Stop: &RunStop{By: "Ada"}})
+				} else {
+					held, err := budget.Admit(t.Context(), memoryRoom(3), nil, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					held.Bind("another-box", "another-job")
+					budget.Recount(budget.Mark(), map[string]BoxHold{
+						"another-box": {Launch: "another-job", Room: memoryRoom(3)}})
+					req.Recorded = func(string) {
+						if err := c.StopSeat(t.Context(), "swe", RunStop{By: "Ada"}); err != nil {
+							t.Errorf("StopSeat: %v", err)
+						}
+					}
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ended := make(chan error, 1)
+				go func() {
+					_, err := c.Launch(ctx, rig.manager, req)
+					ended <- err
+				}()
+				synctest.Wait()
+				select {
+				case err := <-ended:
+					if stopped := errors.Is(err, ErrRunEnding); stopped == last || last && err != nil {
+						t.Errorf("the launch ended %v; stopped before it: %v", err, last)
+					}
+				default:
+					t.Error("the launch still waits for room after it was stopped")
+				}
+				if _, told := c.LaunchStopped("t1"); told == last {
+					t.Errorf("the launching frame is told of a stop: %v, want %v", told, !last)
+				}
+				if store.waits != 0 {
+					t.Errorf("%d waits for room written, want none", store.waits)
+				}
+			})
+		})
+	}
+}
+
+// A LAUNCH REFUSED BEFORE ITS BOX IS MADE GIVES ITS ROOM BACK FIRST, and only then
+// writes its ending, which may take as long as the store does.
+//
+// Mutations, each red: leave the room to the launch's return at either refusal.
+func TestARefusedLaunchGivesItsRoomBackBeforeItsEndingIsWritten(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("refused")
+	for name, unread := range map[string]bool{"what its box is given is not read": true, "its turn is over once it is": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			budget := NewBoxBudget(memoryRoom(4), nil)
+			rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+			endings := 0
+			rig.coordinator.pending = &roomStore{PendingStore: rig.pending, ending: func() {
+				endings++
+				if held := budget.Held(); held != (BoxRoom{}) {
+					t.Errorf("the refused launch still holds %+v as its ending is written", held)
+				}
+			}}
+			req := launchReq("t1")
+			req.BoxRoom = memoryRoom(3)
+			over := false
+			req.Fence = func() error {
+				if over {
+					return refused
+				}
+				return nil
+			}
+			req.Given = func(context.Context) (Given, error) {
+				if budget.Held() != memoryRoom(3) {
+					t.Errorf("the premise: the launch holds its room as it reads; it holds %+v", budget.Held())
+				}
+				if unread {
+					return Given{}, refused
+				}
+				over = true
+				return Given{}, nil
+			}
+			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, refused) {
+				t.Errorf("the launch ended %v, want its refusal", err)
+			}
+			if endings == 0 {
+				t.Error("the premise: the refused launch's ending is written")
+			}
+		})
+	}
+}
+
 // THE LONGEST WAIT IS THE ONE NAMED, ties to the lower seat, so the alarm
 // names one launch however the turns iterate.
 func TestTheLongestWaitingLaunchIsTheOneNamed(t *testing.T) {
@@ -524,4 +757,71 @@ func TestTheLongestWaitingLaunchIsTheOneNamed(t *testing.T) {
 	if got := w.read(); got.Launches != 2 || got.Seat != "qa" {
 		t.Errorf("once pm's launch is admitted the waits read %+v, want two, qa's the longest", got)
 	}
+}
+
+// A RELAUNCH AND THE BOX BEFORE IT COUNT ONCE at every moment of the launch: a
+// pass that lists the runs finds the relaunch's room and nothing beside it,
+// while its box is readied, as the row comes to name it and once its job runs.
+//
+// Mutations, each red: hold a box a row names beside the admission it is about to
+// be bound to; bind the hold before the row names the box.
+func TestARelaunchCountsOnceAtEveryMomentOfItsLaunch(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		meter := &correctionsSpy{}
+		budget := NewBoxBudget(memoryRoom(10), meter)
+		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+		c := rig.coordinator
+		pass := func(when string, want int64) {
+			t.Helper()
+			mark := budget.Mark()
+			runs, err := rig.pending.ListActive(t.Context())
+			if err != nil {
+				t.Fatalf("ListActive: %v", err)
+			}
+			c.BoxPass(t.Context(), mark, runs)
+			if budget.Held() != memoryRoom(want) || meter.corrected != 0 {
+				t.Errorf("%s the node holds %+v, corrected by %d; want %d and nothing", when, budget.Held(),
+					meter.corrected, want)
+			}
+		}
+		req := launchReq("t1")
+		req.BoxRoom = memoryRoom(6)
+		if _, err := c.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("launch: %v", err)
+		}
+		pass("with the first job at work", 6)
+		first := rig.get("t1")
+		rig.suspend("t1")
+		budget.JobOver(first.SandboxID, first.LaunchID)
+		pass("with that job over", 0)
+		c.pending = attachedHook{PendingStore: rig.pending, before: func() { pass("before the row names the box", 6) },
+			after: func() { pass("as the row names the box", 6) }}
+		req.Decided = func(LaunchDecision) { pass("while the relaunch readies its box", 6) }
+		if _, err := c.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("relaunch: %v", err)
+		}
+		pass("with the relaunch at work", 6)
+	})
+}
+
+// correctionsSpy is a [BoxMeter] that sums what recounts corrected.
+type correctionsSpy struct{ corrected int64 }
+
+func (*correctionsSpy) BoxWaited(bool, time.Duration) {}
+func (*correctionsSpy) PodWaited(time.Duration)       {}
+func (*correctionsSpy) BoxHeld(BoxRoom)               {}
+func (s *correctionsSpy) BoxCorrected(bytes int64)    { s.corrected += bytes }
+
+// attachedHook is a [PendingStore] that runs before and after around each attach.
+type attachedHook struct {
+	PendingStore
+	before, after func()
+}
+
+func (s attachedHook) AttachSandbox(ctx context.Context, turnID string, box BoxRef, fence Fence) error {
+	s.before()
+	err := s.PendingStore.AttachSandbox(ctx, turnID, box, fence)
+	s.after()
+	return err
 }

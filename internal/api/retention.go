@@ -449,8 +449,14 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	} else {
 		answer["nothing_to_reanchor"] = view.Refusal
 	}
+	if view.Discarding != "" {
+		answer["discarding"] = view.Discarding
+	}
 	if view.Discards != nil {
-		answer["discards"], answer["discarding"] = view.Discards, view.Discarding
+		answer["discards"] = view.Discards
+	}
+	if view.Gone != nil {
+		answer["gone"] = view.Gone
 	}
 	if view.Splitting != "" {
 		answer["splitting"] = view.Splitting
@@ -507,7 +513,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
-		"cursor", plan.Cursor, "discarded", plan.Discarded != nil)
+		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "gone", plan.Gone.String())
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
 		"cursor": plan.Cursor,
@@ -517,6 +523,9 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// audit row: the newest record written after the restore that is
 		// now applied on no node.
 		answer["discarded"] = plan.Discarded
+	}
+	if plan.Gone != nil {
+		answer["gone"] = plan.Gone
 	}
 	writeJSON(w, http.StatusOK, answer)
 }

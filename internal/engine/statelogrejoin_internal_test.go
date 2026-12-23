@@ -133,10 +133,8 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 	// past its start check, which a wrong artefact fails, applies this write.
 	// The committed position proves nothing: Rejoined moves it before any
 	// relaunch.
-	res, err := e.native.Load().writer.EvictNode(t.Context(), "op-after", "node-y")
-	if err != nil || res.Outcome != statelog.OutcomeApplied || res.Position.Generation != at.Generation {
-		t.Fatalf("a write after the adoption: %+v, %v (tracker applier stopped: %v) — "+
-			"want it applied in generation %d", res, err, running.runner.Stopped(), at.Generation)
+	if res := mustEvict(t, e, "a write after the adoption", "op-after", "node-y"); res.Position.Generation != at.Generation {
+		t.Fatalf("the write after the adoption landed at %s, want generation %d", res.Position, at.Generation)
 	}
 	waitUntil(t, 30*time.Second, "the node to admit seats again", hydrated(t, e))
 	if ok, domain := e.SeatsServiceable(t.Context()); !ok {
@@ -1314,10 +1312,7 @@ func TestARecreationVerdictItsRowsNoLongerBearOutIsReKeyedByAJoin(t *testing.T) 
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	name := running.domain.Name()
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write for the rows to hold: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write for the rows to hold", "op-before", "node-x")
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the tracker's log: %v", err)
@@ -1346,10 +1341,7 @@ func TestARecreationVerdictItsRowsNoLongerBearOutIsReKeyedByAJoin(t *testing.T) 
 	if got := running.runner.StreamCreatedAt(); statelog.IdentityOf(live, got, true) != statelog.StreamSame {
 		t.Fatalf("the tracker is keyed to %s after the join, want the live %s", got, live)
 	}
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-after", "node-y"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write after the join: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write after the join", "op-after", "node-y")
 }
 
 // A RESTORE WAITS FOR A RECOVERY IN PROGRESS.

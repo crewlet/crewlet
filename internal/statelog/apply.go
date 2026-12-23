@@ -1358,58 +1358,105 @@ func (r *Runner) holderOf(ctx context.Context, writer string) passedHolder {
 	return passedByEvicted
 }
 
-// RecheckPassed re-derives who holds the generation a passed verdict names,
-// given fleet, the generation the un-evicted peers stand at in the register now,
-// and live, whether a node runs; it reports whether that changed the verdict.
-//
-// The remedy moves while the verdict holds. A peer at the generation means
-// adoption; otherwise a record's writer is judged by its eviction, which leaves
-// nothing to adopt, then by whether it runs (one that does is still finishing its
-// reanchor, one that does not left no row to ask by), and a register-only verdict
-// lost its holders to eviction. This node's own attempt stays its own.
-func (r *Runner) RecheckPassed(ctx context.Context, fleet uint32,
-	live func(context.Context, string) (bool, error)) (bool, error) {
+// GenerationHolders is what stands past this node's generation of a log now, as one
+// heartbeat read it. Only what is on the live stream counts.
+type GenerationHolders struct {
+	// Fleet is the highest generation an un-evicted node's row or floor stands at, and
+	// Evicted the highest an evicted one's does.
+	Fleet   uint32
+	Evicted uint32
 
+	// Runs is whether a node runs, and Openers who wrote the records that opened
+	// generations past above, looked for as far as through ([GenerationOpeners]).
+	Runs    func(ctx context.Context, node string) (bool, error)
+	Openers func(ctx context.Context, above, through uint32) (map[uint32]string, error)
+}
+
+// RecheckPassed re-derives who holds the generation a passed verdict names, given who
+// does now; it reports whether that changed the verdict, and whether it lifted it.
+//
+// A peer at the generation means adoption; otherwise a record's writer is judged by its
+// eviction, which leaves nothing to adopt, then by whether it runs (one that does not
+// left no row to ask by). ONE THAT NO ROW AND NO RECORD STATES ANY MORE falls to the
+// newest generation one does, and goes where none is past the rows: called evicted, it
+// would ask for a reanchor that finds nothing to do. This node's own attempt stays its
+// own while the log holds its record. A lifted verdict leaves the stop it caused
+// ([Runner.StopLifted]).
+func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (changed, lifted bool, err error) {
 	r.mu.Lock()
-	held := r.passed
+	held, own := r.passed, r.cursor.Generation
 	r.mu.Unlock()
-	if held == nil || held.holder == passedByOwnAttempt {
-		return false, nil
+	if held == nil {
+		return false, false, nil
 	}
-	holder, vanished := passedByEvicted, false
-	switch {
-	case fleet >= held.fleet:
-		holder = passedByPeer
-	case held.writer != "":
-		if r.evicted == nil {
-			return false, nil
-		}
-		evicted, err := r.evicted(ctx, held.writer)
+	next := *held
+	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
+	attempt := held.holder == passedByOwnAttempt
+	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
+		openers, err := now.Openers(ctx, own, held.fleet)
 		if err != nil {
-			return false, fmt.Errorf("statelog: read whether %s, which opened "+
-				"generation %d of %s, is evicted: %w", held.writer, held.fleet,
+			return false, false, fmt.Errorf("statelog: read who opened the generations of %s past %d: %w",
+				r.spec.Name, own, err)
+		}
+		if writer, opened := openers[held.fleet]; attempt && opened && writer == r.nodeID {
+			return false, false, nil
+		}
+		next.fleet = max(now.Fleet, now.Evicted)
+		for gen := range openers {
+			next.fleet = max(next.fleet, gen)
+		}
+		next.writer = openers[next.fleet]
+		if next.fleet <= own {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.passed != held {
+				return false, false, nil
+			}
+			r.passed = nil
+			return true, true, nil
+		}
+	}
+	switch {
+	case now.Fleet >= next.fleet:
+		next.holder = passedByPeer
+	case next.writer == r.nodeID && next.writer != "":
+		next.holder = passedByOwnAttempt
+	case next.writer != "" && r.evicted == nil:
+		next.holder = passedByPeer // as [Runner.holderOf] answers where it cannot ask
+	case next.writer != "":
+		evicted, err := r.evicted(ctx, next.writer)
+		if err != nil {
+			return false, false, fmt.Errorf("statelog: read whether %s, which opened "+
+				"generation %d of %s, is evicted: %w", next.writer, next.fleet,
 				r.spec.Name, err)
 		}
 		if !evicted {
-			holder = passedByPeer
-			var runs bool
-			if runs, err = live(ctx, held.writer); err != nil {
-				return false, fmt.Errorf("statelog: read whether %s, which opened "+
-					"generation %d of %s, is running: %w", held.writer, held.fleet,
+			next.holder = passedByPeer
+			runs, err := now.Runs(ctx, next.writer)
+			if err != nil {
+				return false, false, fmt.Errorf("statelog: read whether %s, which opened "+
+					"generation %d of %s, is running: %w", next.writer, next.fleet,
 					r.spec.Name, err)
 			}
-			vanished = !runs
+			next.vanished = !runs
 		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	next := *held
-	next.holder, next.vanished, next.unread = holder, vanished, failures{}
 	if r.passed != held || next == *held {
-		return false, nil
+		return false, false, nil
 	}
 	r.passed = &next
-	return next.holder != held.holder || next.vanished != held.vanished, nil
+	return next.holder != held.holder || next.vanished != held.vanished || next.fleet != held.fleet, false, nil
+}
+
+// StopLifted is whether this applier is stopped over a passed generation that no
+// verdict states any more ([Runner.RecheckPassed]): nothing keeps it stopped, and
+// starting it again ends it ([Runner.started]).
+func (r *Runner) StopLifted() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)
 }
 
 // PassedUnread records a heartbeat that could not read who holds the generation a
@@ -2618,7 +2665,17 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				}
 			}
 
+			void, isVoid := r.reanchors.voids(rec.Gen, rec.Position.Seq)
 			switch {
+			case isVoid:
+				// THE REANCHORS' RULES BEFORE EVERY OTHER ARM: a generation one abandoned,
+				// and a record a restored one overtook. Retained unread, it would outlive the
+				// rows that made it void, which the next reanchor that moves the checkpoint
+				// removes, and be applied by the build that reads it. Asked of the record's
+				// OWN generation (the writer's stamp), never the loop's composed position.
+				tally.gated++
+				notes = append(notes, applyNote{rec: rec, kind: noteGated, gate: void})
+
 			case rec.verdict == recordseal.KeyUnknown:
 				// Same disposition as a record from a newer build: "cannot read
 				// this yet". Retained under its own scope, so later records on the
@@ -2837,24 +2894,18 @@ type applyResult struct {
 	reason Reason
 }
 
-// applyOne runs the domain's state machine for one record, unless a gate says
-// it must produce no rows, reporting which. It says NOTHING: it runs inside a
+// applyOne runs the domain's state machine for one record, unless a gate of the domain's
+// says it must produce no rows, reporting which. The reanchors' rules were asked as the
+// record was consumed ([Runner.applyRun]), and one retained then is these rows' history,
+// which no reanchor since makes void. It says NOTHING: it runs inside a
 // body the store may run again, so the caller notes the drop ([applyNote], or
 // the reprocess's answer) for [Runner.gatedRecord] after commit.
 func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts ApplyOptions) (applyResult, error) {
 	started := r.now()
 	opts.StoredAt = rec.StoredAt
-	// The framework's gates first, the reanchors' rules: a generation one
-	// abandoned, and a record a restored one overtook. Asked of
-	// the record's OWN generation (the writer's stamp), never the loop's composed
-	// position, which carries the checkpoint's generation for every record.
-	reason, gated := r.reanchors.voids(rec.Gen, rec.Position.Seq)
-	if !gated {
-		var err error
-		reason, gated, err = r.applier.Gated(ctx, tx, rec)
-		if err != nil {
-			return applyResult{}, fmt.Errorf("statelog: read the apply gates at %s: %w", rec.Position, err)
-		}
+	reason, gated, err := r.applier.Gated(ctx, tx, rec)
+	if err != nil {
+		return applyResult{}, fmt.Errorf("statelog: read the apply gates at %s: %w", rec.Position, err)
 	}
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil

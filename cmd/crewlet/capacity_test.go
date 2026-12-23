@@ -54,6 +54,7 @@ type fakeCapacityNode struct {
 	// restore that the node's rows do not hold, and reanchorDiscard is
 	// whether the transition was asked to discard it.
 	reanchorDiscards bool
+	reanchorGone     bool
 	reanchorDiscard  bool
 
 	// reanchorSplitting is why the status says no reanchor is taken here, and
@@ -155,6 +156,10 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 			body["discarding"] = "statelog: reanchor refused: it holds records this " +
 				"node's rows do not; re-run with the discard flag"
 		}
+		if n.reanchorGone {
+			body["gone"] = map[string]any{"from": 31, "to": 35}
+			body["discarding"] = "its records from 31 to 35 are gone; re-run with the discard flag"
+		}
 		if n.reanchorSplitting != "" {
 			body["splitting"] = n.reanchorSplitting
 		}
@@ -178,7 +183,10 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 			"stream": r.URL.Query().Get("stream"), "generation": 1,
 			"case": which, "cursor": n.reanchorCursor,
 		}
-		if n.reanchorDiscard {
+		switch {
+		case n.reanchorDiscard && n.reanchorGone:
+			answer["gone"] = map[string]any{"from": 31, "to": 35}
+		case n.reanchorDiscard:
 			answer["discarded"] = discardedRecord()
 		}
 		reply(w, answer)
@@ -1152,6 +1160,26 @@ func TestAReanchorThatWouldDiscardSaysSoAndOffersTheFlag(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the report never says %q:\n%s", want, stdout)
 		}
+	}
+}
+
+// RECORDS THE LOG LOST TO THE TRIM ARE SAID WITH NO RECORD TO NAME: the prompt says which
+// are gone and offers the flag, and the answer says what was gone on without.
+//
+// Mutation: offer the flag only where a record is named; answer without the range.
+func TestAReanchorSaysWhichRecordsAreGone(t *testing.T) {
+	t.Parallel()
+	node := newFakeCapacityNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	node.reanchorCase, node.reanchorCursor, node.reanchorGone = "restored", 40, true
+	stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+	if err == nil || !strings.Contains(stdout, "from 31 to 35 are gone") || !strings.Contains(stdout, " -discard\n") {
+		t.Errorf("the prompt answered %v:\n%s", err, stdout)
+	}
+	stdout, _, err = cli(t, "retention", "reanchor", base,
+		"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
+	if err != nil || !strings.Contains(stdout, "from 31 to 35 were gone") {
+		t.Errorf("the reanchor answered %v:\n%s", err, stdout)
 	}
 }
 

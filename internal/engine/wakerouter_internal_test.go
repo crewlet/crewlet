@@ -431,10 +431,10 @@ func TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn(
 	r := newRouterRig(t)
 	followUp := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
 	other := r.post(t, "ceo", "chat:C2", "and fix the logo", 8)
-	memo := newRouteMemo()
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	route := newSeatRoute()
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); !slices.Equal(got, []string{followUp.ID.String()}) {
 		t.Fatalf("the run's record holds wakes %v, want the requester's follow-up once", got)
 	}
@@ -495,7 +495,7 @@ func TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther(t *testing.T) {
 	ctx := t.Context()
 	r := newRouterRig(t)
 	followUp := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")); !got.Equal(turn.NoReply()) {
 		t.Fatalf("a wake no step read binds the turn to %v, want nothing", got)
 	}
@@ -532,7 +532,7 @@ func TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn(t *testing.T) {
 	ctx := t.Context()
 	r := newRouterRig(t)
 	unread := r.post(t, "lead", "chat:C1", "and ping me after", 9)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); !slices.Equal(got, []string{unread.ID.String()}) {
 		t.Fatalf("the record holds wakes %v, want the follow-up", got)
 	}
@@ -667,7 +667,7 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 	r.putHeldQuestion(t, r.store)
 	answer := r.post(t, "lead", "chat:C1", "staging", 7)
 	other := r.post(t, "ceo", "chat:C1", "and fix the logo", 8)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 
 	row := mustRow(t, r.store, "run-1")
 	if row.Status != sandbox.StatusRunning || !row.JobHold().Answered || row.Answer == nil ||
@@ -710,12 +710,12 @@ func TestAHeldRunsAnswerThatWasNotRecordedIsOfferedAgain(t *testing.T) {
 	r := newRouterRig(t)
 	r.putHeldQuestion(t, answerLostOnce{PendingStore: r.store, lost: &atomic.Bool{}})
 	answer := r.post(t, "lead", "chat:C1", "staging", 7)
-	memo := newRouteMemo()
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+	route := newSeatRoute()
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route)
 	if got := r.filed(t); len(got) != 0 || mustRow(t, r.store, "run-1").Answer != nil {
 		t.Fatalf("with the record silent the run holds wakes %v, want none and no answer", got)
 	}
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route)
 	row := mustRow(t, r.store, "run-1")
 	if row.Answer == nil || !slices.Equal(row.Answer.EventIDs, []string{answer.ID.String()}) || len(r.filed(t)) != 0 {
 		t.Errorf("offered again the run holds %v and answer %+v, want the reply its answer alone", r.filed(t), row.Answer)
@@ -734,7 +734,7 @@ func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != routeBackstop {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != routeBackstop {
 		t.Fatalf("no run in a meet: the next read in %v, want %v", got, routeBackstop)
 	}
 
@@ -752,18 +752,18 @@ func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	if err := r.store.MarkAwaiting(ctx, "run-2", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != routeMeetBackstop {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != routeMeetBackstop {
 		t.Fatalf("a parked run in a meet: the next read in %v, want %v", got, routeMeetBackstop)
 	}
 
 	r.e.runSteers.store = unlistedRuns{r.store}
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != 0 {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != 0 {
 		t.Fatalf("a listing that failed answers %v, want 0 (the router keeps its last)", got)
 	}
 	r.e.runSteers.store = r.store
 	r.e.dispatch = &Dispatcher{}
 	r.e.dispatch.enter("swe") // a turn of the seat dispatching: nothing is read
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != 0 {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != 0 {
 		t.Fatalf("an unread listing answers %v, want 0 (the router keeps its last)", got)
 	}
 }

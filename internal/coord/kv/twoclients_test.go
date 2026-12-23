@@ -112,8 +112,8 @@ func TestAHoldRidesTheHoldClientAndEveryFleetReadTheReadClient(t *testing.T) {
 		_, err := s.ListOwned(ctx, owner)
 		return err
 	})
-	sent("PreferredResources", false, true, func() error {
-		_, err := s.PreferredResources(ctx, coord.ClassSeat, "node-a")
+	sent("PreferredNodes", false, true, func() error {
+		_, err := s.PreferredNodes(ctx, coord.ClassSeat)
 		return err
 	})
 	sent("FleetProtocolFloor", false, true, func() error {

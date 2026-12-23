@@ -26,8 +26,8 @@ import (
 // question and not for the run a moment later, which Copilot then holds to a
 // limit it assumes.
 
-// copilotPointWait bounds the question, in the box as well ([boundedInBox]): one
-// start of the harness, on the ground [harnessVersionWait] gives one.
+// copilotPointWait bounds the question, in the box as well ([sandbox.BoundedInBox]):
+// one start of the harness, on the ground [harnessVersionWait] gives one.
 const copilotPointWait = harnessVersionWait
 
 // copilotPointAnswerWait is how long of [copilotPointWait] the answer may take,
@@ -102,7 +102,7 @@ func copilotPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Po
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, boundedInBox("sh -lc "+shellword.Quote(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+shellword.Quote(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: copilotPointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, paths.CopilotPoint())
 	if err != nil {
