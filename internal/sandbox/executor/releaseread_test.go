@@ -19,8 +19,8 @@ type releaseTeller interface {
 
 // releaseReadBox is a real box whose stand-in for h's binary (named binary)
 // answers `--version` with printed, and a point question (Claude Code's `-p`,
-// Qwen Code's `--acp`) with nothing, keeping the environment either was asked
-// in at [releaseReadEnv]; anything else it is asked exits 0 saying nothing. Its
+// Qwen Code's and Copilot's `--acp`) with nothing, keeping the environment either
+// was asked in at [releaseReadEnv]; anything else it is asked exits 0 saying nothing. Its
 // profile sets every name h's launch unsets or pins to a value of its own, as an
 // image or a seat's profile may.
 func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*executor.Runner, sandbox.Sandbox) {
@@ -58,7 +58,7 @@ const releaseReadEnv = "release-read.env"
 // EVERY READ OF A BOX'S RELEASE RUNS UNDER ITS LAUNCH'S SWITCHES, for every
 // runner: the carry check's, the copy-continue check's and, for a harness whose
 // point its box says, the point read's, asked with no release in hand (Claude
-// Code's and Qwen Code's ask for the point itself). Each sees every pin the
+// Code's, Qwen Code's and Copilot's ask for the point itself). Each sees every pin the
 // launch sets at the launch's value and none of the names the launch unsets,
 // over a profile that sets them all; taken from the runner's own Pins and
 // Output, so a switch added to a launch is held here too. A row for a read its
@@ -117,10 +117,16 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 				for _, pin := range h.Pins(t.Context(), sandbox.RunRequest{}, p) {
 					pinned[pin.Name] = true
 					want := pin.Value
-					if pin.Name == "QWEN_SYSTEM_IDENTITY_MD" && read == "point read" {
+					switch {
+					case read != "point read":
+					case pin.Name == "QWEN_SYSTEM_IDENTITY_MD":
 						// Asked before the run's files are written, and a
 						// missing identity file is refused.
 						want = "false"
+					case pin.Name == "COPILOT_HOME":
+						// Asked in a home of the question's own, which holds
+						// its extension beside the person's settings.
+						want = p.CopilotPoint() + "/home"
 					}
 					if got, ok := env[pin.Name]; !ok || got != want {
 						t.Errorf("the %s ran with %s=%q, want the launch's %q", read, pin.Name, got, want)

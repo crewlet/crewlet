@@ -79,6 +79,23 @@ func (m countMarks) first() sandbox.CountMark {
 	return ""
 }
 
+// counted is the count a session's reader makes of tokens under m: tokens where
+// m holds no mark, else m's first, beside restart, the thread's newest, nil
+// where the thread was not read whole by its release's rules
+// ([sandbox.ResumedCount.Restart]).
+func (m countMarks) counted(tokens int64, restart string) *sandbox.ResumedCount {
+	out := &sandbox.ResumedCount{Restart: &restart}
+	switch mark := m.first(); mark {
+	case "":
+		out.Tokens = tokens
+	case sandbox.CountUnread, sandbox.CountRelease:
+		out.Mark, out.Restart = mark, nil
+	default:
+		out.Mark = mark
+	}
+	return out
+}
+
 // The exact bytes, as JSON.stringify writes them, of what the count cannot
 // bound: a block's or attachment's own type (so a call's input naming a key
 // `image` marks nothing); the provisional record the harness never anchors on;
