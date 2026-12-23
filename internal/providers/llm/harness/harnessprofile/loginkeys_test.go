@@ -395,3 +395,51 @@ func testLogins(t *testing.T, path string) map[string]testLogin {
 	}
 	return logins
 }
+
+// A MIXED FILE'S LOGIN IS TAKEN OUT AND PUT IN WITHOUT ITS SETTINGS, in each
+// format it is kept in: what is left holds every setting and no login, and signed
+// in again it holds the new login's fields alone, one the new login lacks gone. A
+// login file has nothing beside its login, and a copy that does not read is
+// refused.
+//
+// Mutations, each red: leave a field the new login lacks; take the shared copy's
+// settings; answer an empty document for nothing left.
+func TestAMixedFilesLoginChangesWithoutItsSettings(t *testing.T) {
+	t.Parallel()
+	keys := []string{"KEY", "auth.token"}
+	for name, tc := range map[string]struct {
+		file, home, shared string
+	}{
+		"JSON": {"config.json", "// kept\n{\"KEY\":\"old\",\"auth\":{\"token\":\"old\"},\"THEME\":\"dark\"}\n",
+			`{"KEY":"new","THEME":"light"}`},
+		"TOML":   {"config.toml", "KEY = \"old\"\nTHEME = \"dark\"\n[auth]\ntoken = \"old\"\n", "KEY = \"new\"\nTHEME = \"light\"\n"},
+		"dotenv": {".env", "KEY=old\nTHEME=dark\n", "KEY=new\nTHEME=light\n"},
+	} {
+		rule := FileRule{Name: tc.file, LoginKeys: keys, CommentLines: tc.file == "config.json"}
+		rest, err := rule.Without([]byte(tc.home))
+		if err != nil || rule.HoldsLogin(rest) || strings.Contains(string(rest), "old") || !strings.Contains(string(rest), "dark") {
+			t.Errorf("%s less its login = %q (%v), want its setting alone", name, rest, err)
+		}
+		for from, home := range map[string][]byte{"its last login": []byte(tc.home), "none": rest} {
+			got, err := rule.Onto(home, []byte(tc.shared))
+			if err != nil || strings.Contains(string(got), "old") || !strings.Contains(string(got), "new") ||
+				!strings.Contains(string(got), "dark") || strings.Contains(string(got), "light") {
+				t.Errorf("%s signed in anew over %s = %q (%v), want the new login beside the home's setting", name, from,
+					got, err)
+			}
+		}
+	}
+	mixed := FileRule{Name: "config.json", LoginKeys: keys}
+	if rest, err := mixed.Without([]byte(`{"KEY":"old","auth":{"token":"old"}}`)); err != nil || rest != nil {
+		t.Errorf("a file that is its login alone leaves %q (%v), want nothing", rest, err)
+	}
+	if rest, err := (FileRule{Name: "auth.json"}).Without([]byte(`{"a":1}`)); err != nil || rest != nil {
+		t.Errorf("a login file leaves %q (%v), want nothing", rest, err)
+	}
+	if _, err := mixed.Without([]byte(`{`)); err == nil {
+		t.Error("a copy that does not read was taken apart")
+	}
+	if _, err := mixed.Onto([]byte(`{`), []byte(`{}`)); err == nil {
+		t.Error("a copy that does not read was signed in")
+	}
+}

@@ -897,19 +897,20 @@ func (p *FakeProvider) Vanish(sandboxID string, gone bool) {
 // FakeLogin is what a relaunch had a [FakeSandbox] do with its login, and what it
 // is scripted to answer.
 type FakeLogin struct {
-	// Dropped and Seeded are whether it was told to, and with what.
-	Dropped, Seeded bool
-	Paths           []string
-	Files           map[string]string
+	// Dropped and Held are which of the two it was told, and the rest with what.
+	Dropped, Held bool
+	Another       bool
+	Paths         []string
+	Files         map[string]string
 
-	// Values and Unread are what a drop answers its files held, and Refuse the
+	// Values and Unread are what either answers a login taken out held, and Refuse the
 	// error either call answers.
 	Values         []string
 	Unread, Refuse error
 }
 
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
-// credential goes with the login, as in a real box ([dropLogins]).
+// credential goes with the login, as in a real box ([dropLogin]).
 func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -918,13 +919,14 @@ func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
 }
 
-// SeedLogin implements [loginHolder]: see [FakeSandbox.Login].
-func (s *FakeSandbox) SeedLogin(_ context.Context, files map[string]string,
-	_ map[string]harnessprofile.FileRule, paths []string) error {
+// HoldLogin implements [loginHolder]: see [FakeSandbox.Login].
+func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,
+	_ map[string]harnessprofile.FileRule, paths []string, another bool) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.login.Seeded, s.login.Files, s.login.Paths = true, maps.Clone(files), slices.Clone(paths)
-	return s.login.Refuse
+	s.login.Held, s.login.Another = true, another
+	s.login.Files, s.login.Paths = maps.Clone(files), slices.Clone(paths)
+	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
 }
 
 // Login is what a relaunch had the box do with its login.

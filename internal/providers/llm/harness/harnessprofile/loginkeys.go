@@ -251,3 +251,19 @@ func setKey(doc map[string]any, path []string, v any) {
 	}
 	doc[path[len(path)-1]] = v
 }
+
+// dropKey takes what is at path out of doc, and with it each object on the way
+// that is left empty.
+func dropKey(doc map[string]any, path []string) {
+	if len(path) == 1 {
+		delete(doc, path[0])
+		return
+	}
+	next, ok := doc[path[0]].(map[string]any)
+	if !ok {
+		return
+	}
+	if dropKey(next, path[1:]); len(next) == 0 {
+		delete(doc, path[0])
+	}
+}

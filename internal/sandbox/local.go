@@ -187,6 +187,9 @@ type boxLayout struct {
 	// in production. On the layout because the layout is the one value every
 	// teardown holds (Close, Kill, the orphan reaper, a reconnected box).
 	credentialSteps hostbox.CredentialSteps
+	// loginStep observes each step of a change of the login the box holds, its
+	// backend's ([Local.loginStep]): nil in production.
+	loginStep func(step string)
 	// statTaken observes each read's open once the one stat that sizes it
 	// and that its change check compares with is taken ([boxLayout.opened]):
 	// nil in production, a test's writer growing the file there.
@@ -358,6 +361,20 @@ func (b boxLogin) names() []string {
 	return names
 }
 
+// stillSeed reports whether shared, what the login's directory holds now, is
+// what a box was seeded with: every file it was given with the login it had, and
+// none it was not given.
+func (b boxLogin) stillSeed(seeded map[string]seededCredential, shared map[string][]byte) bool {
+	for relative, source := range b.files {
+		content, present := shared[filepath.Base(source)]
+		seed := seeded[relative].Seed
+		if (seed == "") == present || (present && seedDigest(seeded[relative].Rule, content) != seed) {
+			return false
+		}
+	}
+	return true
+}
+
 // loginsOf groups a box's credential files into the LOGINS they are: one per
 // shared credential directory, which is the unit every writer of that
 // directory writes and every reader reads ([hostbox.WriteCredentials]). A
@@ -461,6 +478,9 @@ func seedLogin(
 			continue
 		}
 		held, err := rule.Login(content)
+		if err == nil && rule.Mixed() {
+			content = ontoBoxFile(home, targets[relative], rule, content)
+		}
 		if err == nil {
 			err = writeBoxFile(home, targets[relative], content)
 		}
@@ -477,6 +497,21 @@ func seedLogin(
 		seeded[relative] = seededCredential{Source: source, Seed: digestOf(held), Rule: rule}
 	}
 	return seeded, nil
+}
+
+// ontoBoxFile is shared, a mixed file, as the box is given it: its login in the
+// copy the box has at name, whose settings its last job may have written, and
+// shared itself where the box has none that reads.
+func ontoBoxFile(home *os.Root, name string, rule harnessprofile.FileRule, shared []byte) []byte {
+	content, present, err := readBoxFile(home, name)
+	if err != nil || !present {
+		return shared
+	}
+	onto, err := rule.Onto(content, shared)
+	if err != nil {
+		return shared
+	}
+	return onto
 }
 
 // writeBoxFile puts one seeded login file at name in a box's home, its parents
@@ -677,15 +712,11 @@ func writeBackLogin(
 	}
 	// THE SHARED LOGIN STILL THE SEED, judged before anything is carried: a
 	// login another writer moved or removed is newer than any refresh here.
-	for relative, rec := range login.files {
-		shared, present := current[filepath.Base(rec)]
-		seed := seeded[relative].Seed
-		if (seed == "") == present || (present && seedDigest(seeded[relative].Rule, shared) != seed) {
-			if len(current) == 0 {
-				return verdict(writeBackRemoved), nil
-			}
-			return verdict(writeBackChanged), nil
+	if !login.stillSeed(seeded, current) {
+		if len(current) == 0 {
+			return verdict(writeBackRemoved), nil
 		}
+		return verdict(writeBackChanged), nil
 	}
 	// ONLY TOKENS ARE CARRIED ([harnessprofile.FileRule.Carry]): a file's
 	// refresh keys, never an endpoint, a key the run minted or a setting it
@@ -1188,6 +1219,9 @@ type Local struct {
 	// before a box is made (export_test.go's ObserveCredentialWrites), and
 	// carried to each teardown on the box's layout.
 	credentialSteps hostbox.CredentialSteps
+	// loginStep observes each step of a change of the login a box of this backend
+	// holds ([holdLogin]): nil in production, a test's ending the box there.
+	loginStep func(step string)
 	// groups is where this machine counts what each container box uses.
 	groups boxGroups
 }
@@ -1245,7 +1279,7 @@ func (l *Local) layout(id string) (boxLayout, error) {
 		return boxLayout{}, err
 	}
 	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
-		credentialSteps: l.credentialSteps}, nil
+		credentialSteps: l.credentialSteps, loginStep: l.loginStep}, nil
 }
 
 // checkBoxID refuses an id that names no one entry of a directory of boxes, or

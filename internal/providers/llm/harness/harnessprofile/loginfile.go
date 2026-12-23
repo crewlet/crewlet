@@ -95,6 +95,48 @@ func (r FileRule) Login(content []byte) ([]byte, error) {
 	return r.encode(login, nil)
 }
 
+// Without is content, a copy of the file, less the login it holds: a mixed one's
+// settings, in its layout, and nil where nothing is left, as of any login file.
+func (r FileRule) Without(content []byte) ([]byte, error) {
+	if !r.Mixed() {
+		return nil, nil
+	}
+	doc, err := r.decode(content)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s for its settings: %w", r.Name, err)
+	}
+	for _, key := range r.LoginKeys {
+		dropKey(doc, strings.Split(key, "."))
+	}
+	if len(doc) == 0 {
+		return nil, nil
+	}
+	return r.encode(doc, content)
+}
+
+// Onto is home, a home's copy of a mixed file, signed in by shared: each of its
+// login's fields as shared holds it, gone where shared lacks it, and every setting
+// beside them as home has it.
+func (r FileRule) Onto(home, shared []byte) ([]byte, error) {
+	doc, err := r.decode(home)
+	if err != nil {
+		return nil, fmt.Errorf("reading the home's %s: %w", r.Name, err)
+	}
+	from, err := r.decode(shared)
+	if err != nil {
+		return nil, fmt.Errorf("reading the shared %s: %w", r.Name, err)
+	}
+	for _, key := range r.LoginKeys {
+		path := strings.Split(key, ".")
+		if v, held := lookupKey(from, path); held {
+			setKey(doc, path, v)
+		} else {
+			dropKey(doc, path)
+		}
+	}
+	return r.encode(doc, home)
+}
+
 // Carry is what a refresh writes of home, a home's copy, over shared, the
 // shared copy: shared with each of its refresh keys as home holds it, a key home
 // lacks left as shared holds it, and a store's document held to the logins
@@ -293,13 +335,18 @@ func commentHeader(content []byte) []byte {
 }
 
 // HoldsLogin reports whether the credential file named name, holding content,
-// is a login: a login file always, a mixed one ([Profile.LoginKeys]) once any
-// of its login's fields holds something other than null or an empty string,
-// object or array. A mixed file that does not read in its format IS taken for
-// a login: guessing harder means parsing a vendor's format, and the opposite
-// wrong guess is a login the engine would not carry, export or keep.
+// is a login ([FileRule.HoldsLogin]).
 func (p *Profile) HoldsLogin(name string, content []byte) bool {
-	r := p.FileRule(name)
+	return p.FileRule(name).HoldsLogin(content)
+}
+
+// HoldsLogin reports whether content, a copy of the file, is a login: a login
+// file always, a mixed one ([Profile.LoginKeys]) once any of its login's fields
+// holds something other than null or an empty string, object or array. A mixed
+// file that does not read in its format IS taken for a login: guessing harder
+// means parsing a vendor's format, and the opposite wrong guess is a login the
+// engine would not carry, export or keep.
+func (r FileRule) HoldsLogin(content []byte) bool {
 	if !r.Mixed() {
 		return true
 	}
