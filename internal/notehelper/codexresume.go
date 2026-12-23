@@ -79,24 +79,19 @@ func codexResume(ctx context.Context, config string) error {
 // all: it leaves out the lines of a rollout it does not know without a word, and
 // would answer with no memory of the conversation. NONE, NEVER FEWER THAN
 // EXPECTED: a compaction leaves fewer too. One is asked for, so a long history is
-// not sent. Codex's own refusal of the question says nothing of the thread (it
-// answers a session kept in its older form so), nor does an answer that names no
-// list: the run goes on.
+// not sent. A QUESTION THAT FAILS SAYS NOTHING OF THE THREAD, which is loaded by
+// then, so the run goes on: Codex refused it (as for a session kept in its older
+// form), did not answer it, or answered what names no list. A server that is gone
+// fails exec's own resume, in Codex's words. A run told to stop does not go on.
 func holdsItems(ctx context.Context, a *appServer, thread string) error {
 	answer, err := a.call(ctx, "thread/items/list", map[string]any{"threadId": thread, "limit": 1})
-	if refused := (*rpcError)(nil); errors.As(err, &refused) {
-		return nil
-	}
 	if err != nil {
-		return fmt.Errorf("asking what thread %s holds: %w", thread, err)
+		return ctx.Err()
 	}
 	var page struct {
 		Items []json.RawMessage `json:"data"`
 	}
-	if err = json.Unmarshal(answer, &page); err != nil {
-		return fmt.Errorf("the answer to thread/items/list: %w", err)
-	}
-	if page.Items != nil && len(page.Items) == 0 {
+	if json.Unmarshal(answer, &page) == nil && page.Items != nil && len(page.Items) == 0 {
 		return fmt.Errorf("codex reads nothing of thread %s", thread)
 	}
 	return nil

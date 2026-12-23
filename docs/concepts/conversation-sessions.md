@@ -380,13 +380,14 @@ carried on once in a fresh session told its history.
 
 | Harness | What is asked, before the prompt |
 |---|---|
-| Codex | the thread's newest item, once it is resumed. A thread of a kind Codex lists no items of is let be |
+| Codex | one item of the thread, once it is resumed. A thread of a kind Codex lists no items of is let be |
 | Qwen Code | the messages and tool calls it replays as it loads the session |
 | OpenCode | the session's newest message, of the run's own server |
 | Copilot | the session's events, by the run's extension, for a message or a compaction. Not asked where the home or a policy switches extensions off |
 | Pi | the session it opened and its messages, by the run's extension: another session than the one asked for is one it does not hold |
 
-A harness that does not answer the question decides nothing: the run goes on.
+A question that fails, unanswered, refused or answered in a form not known, decides
+nothing: the run goes on.
 
 Claude Code, Grok Build, Muse Code, Hermes Agent and Antigravity CLI are not
 asked. Each refused, in its own words, every session tried that it could read
@@ -396,12 +397,13 @@ nothing of.
 Code names a gap in the history it replays. Where no compaction follows the gap
 the model has lost that part, so the run continues, its prompt saying so and
 handing it the history a fresh session gets before its own brief. It counts as
-continued, and the node logs the loss (`harness_launch_unchecked`) at each such
-run until a compaction follows the gap. A gap before the newest compaction loses
-nothing, since the model is told only what follows.
+continued, and the node logs the loss (`harness_launch_unchecked`). Every later
+run is told all of it again until a compaction follows the gap. A gap before the
+newest compaction loses nothing, since the model is told only what follows.
 
 **What is not seen:** a Kimi Code session it reads nothing of, since it answers
-the same for every session; a last answer that was never written down; a damaged line
+the same for every session; a Codex rollout damaged in the box that ran it, since
+Codex answers there from its own database; a last answer that was never written down; a damaged line
 in the middle of a Claude Code, Codex or Kimi Code session; and entries of a kind
 the harness does not know beside ones it does, unless the harness says so
 (Qwen Code) or the run counts them ([Pi](code-sandbox.md#pi)).
