@@ -2382,6 +2382,11 @@ function RuntimeSection({
   labelsError: string | undefined;
   disabled: boolean;
 }) {
+  // WHAT NO NUMBER OF RUNS MEANS FOLLOWS WHO STARTS THEM ([RUN_CONCURRENCY]).
+  const noCap =
+    form.concurrency === "auto"
+      ? "Empty is no fixed number: the agent decides, while its server has room."
+      : "Empty is 2.";
   return (
     <>
       <EditorSection title="Placement">
@@ -2455,7 +2460,7 @@ function RuntimeSection({
             onChange={(maxRuns) => set({ maxRuns })}
             required={false}
             disabled={disabled}
-            help="How many runs the seat works side by side, never two in one conversation. Empty is 2."
+            help={`How many runs the seat works side by side, never two in one conversation. ${noCap}`}
             error={runCapError(form.maxRuns) ?? errorFor(["sandbox", "max_concurrent_runs"])}
           />
           <ConfigField

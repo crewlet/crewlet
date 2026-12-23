@@ -532,11 +532,11 @@ type RoleSandbox struct {
 
 	// MaxConcurrentRuns caps how many of this seat's executor runs hold it at
 	// once, at most one per conversation; read through
-	// [RoleSandbox.ConcurrentRuns], which answers the default for unset.
+	// [RoleSandbox.ConcurrentRuns], which answers for unset.
 	MaxConcurrentRuns *int `yaml:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty"`
 
-	// Concurrency is how the seat uses the room below that cap; read through
-	// [RoleSandbox.DecidesIntake].
+	// Concurrency is how the seat uses the room it has for another run; read
+	// through [RoleSandbox.DecidesIntake].
 	Concurrency RunConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 
 	MCP RoleSandboxMCP `yaml:"mcp,omitempty" json:"mcp,omitzero"`
@@ -558,26 +558,32 @@ type RoleSandbox struct {
 	Browser bool `yaml:"browser,omitempty" json:"browser,omitempty"`
 }
 
-// DefaultMaxConcurrentRuns is the runs a seat that names no
+// DefaultMaxConcurrentRuns is the runs a [ConcurrencyFixed] seat that names no
 // sandbox.max_concurrent_runs holds at once (ADR-0169). TWO: a second run keeps
 // a busy seat answering an unrelated request without a second seat, while a
 // seat at rest holds no box, so a run that never starts spends nothing; a third
-// would charge a third launch floor against the seat's budget for a gain only a
-// seat's own owner can judge.
+// would charge a third launch floor against the seat's budget, and nothing asks
+// such a seat whether that is worth it.
 const DefaultMaxConcurrentRuns = 2
 
-// ConcurrentRuns is how many of the seat's executor runs may hold it at once:
-// its max_concurrent_runs, or [DefaultMaxConcurrentRuns] where it names none.
-// Nil-safe, so a seat with no sandbox block reads the default.
-func (s *RoleSandbox) ConcurrentRuns() int {
-	if s == nil || s.MaxConcurrentRuns == nil || *s.MaxConcurrentRuns < 1 {
-		return DefaultMaxConcurrentRuns
+// ConcurrentRuns is how many of the seat's executor runs may hold it at once: its
+// max_concurrent_runs, or [DefaultMaxConcurrentRuns] where it names none. limited is
+// false, and runs zero, for a seat that names none and decides for itself what it takes
+// on: its node's room and its own choice hold it back, and no number does. Nil-safe, so
+// a seat with no sandbox block reads the default.
+func (s *RoleSandbox) ConcurrentRuns() (runs int, limited bool) {
+	switch {
+	case s != nil && s.MaxConcurrentRuns != nil && *s.MaxConcurrentRuns >= 1:
+		return *s.MaxConcurrentRuns, true
+	case s.DecidesIntake():
+		return 0, false
 	}
-	return *s.MaxConcurrentRuns
+	return DefaultMaxConcurrentRuns, true
 }
 
-// RunConcurrency is how a seat uses the room below its cap of runs
-// ([RoleSandbox.ConcurrentRuns]) for work related to none of them.
+// RunConcurrency is how a seat uses the room it has for another run, below
+// [RoleSandbox.ConcurrentRuns] where a number limits it, for work related to none of
+// those it has.
 type RunConcurrency string
 
 const (

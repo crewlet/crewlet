@@ -48,6 +48,9 @@
   - `internal/engine.TestAMessageARunHandedBackKeepsItsPlaceAheadOfTheNextOne`
   - `internal/engine.TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt`
   - `internal/engine.TestAWakeScreenedAsItsSeatIsPausedReachesItsRunAtTheResume`
+  - `internal/config.TestASeatThatDecidesForItselfIsHeldToNoNumberButItsOwn`
+  - `internal/engine.TestASeatThatDecidesForItselfIsAdmittedPastEveryDefault`
+  - `internal/engine.TestWorkNobodyDecidedOnGoesByTheCountOfTheSeatsRuns`
 - **Cost-when-tried:** before this record a seat whose executor run held it took no other work for the run's hours, an unrelated person's ask included, and the rule lived in several places (node admission, the coordinator's hold, the owed resume's wait), each assuming one; nothing let an operator give a seat room for two.
 - **Tag-status:** unreleased
 
@@ -124,3 +127,11 @@ A run whose turn ended while its harness runs its own passes after it waits in `
 ## Amendment: every message about a run's work joins it
 
 A message about the work of one of the seat's runs joins that run whoever wrote it ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)). This supersedes "A request another writer left is a turn of its own" above: set aside under the run, such a message is skipped as worked once the run has read it, and runs as a turn of its own where the run never read it, handed it back or ended without answering it. While the seat's mail is held it is deferred rather than set aside, so the lift finds it on the inbox.
+
+## Amendment: a seat that decides needs no number
+
+**With `sandbox.concurrency: auto`, a seat that names no `max_concurrent_runs` is held to none.** The number stood in for two judgments: whether another run fits, which is now its node's to say by the room the run needs ([ADR-3163](3163-a-node-takes-runs-by-the-room-they-need-not-by-a-number.md)), and whether it is worth starting, which such a seat is asked. A number between them only refuses work both would take. One the seat names still holds it, for what neither can see, such as runs that share a test database. This supersedes "the cap stays the ceiling" above for a seat that names none.
+
+**At `fixed` the default stays two, and it stands for a decision nobody made.** Nothing asked whether another run is worth starting, and starting every one that fits would spend a launch on each message a node has room for. So a seat that names no number and whose model is down starts work beside one run. Beside two, the work waits for one of them to stop and is put to the seat again, and a meet's caller is told that Crewlet could not tell whether the seat can join. This supersedes "a decision nobody made starts the work, as `fixed` does" above, and the same of a call, past the seat's count.
+
+**Why not the obvious ways.** A larger default is still a number nobody chose: too few on a large node, and on a small one never the limit, which is room. Dropping the setting leaves nowhere to say "one at a time". Starting whatever nobody decided on was safe only while a number stood behind it.

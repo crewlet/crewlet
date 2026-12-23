@@ -327,7 +327,7 @@ export function holdCheckError(typed: string): string | undefined {
 export function runCapError(typed: string): string | undefined {
   const t = typed.trim();
   if (t === "" || /^0*[1-9]\d*$/.test(t)) return undefined;
-  return "Write a whole number of at least 1, or leave it empty for two.";
+  return "Write a whole number of at least 1, or leave it empty for the default.";
 }
 
 // ---------------------------------------------------------------------------

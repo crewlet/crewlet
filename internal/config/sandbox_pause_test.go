@@ -283,11 +283,11 @@ roles:
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if got := cfg.Roles[0].Seat().Sandbox.ConcurrentRuns(); got != 2 {
-		t.Fatalf("an unset cap reads %d runs at once, want 2", got)
+	if got, limited := cfg.Roles[0].Seat().Sandbox.ConcurrentRuns(); got != 2 || !limited {
+		t.Fatalf("an unset cap reads %d runs at once (limited %v), want 2", got, limited)
 	}
-	if got := (*org.RoleSandbox)(nil).ConcurrentRuns(); got != 2 {
-		t.Fatalf("a seat with no sandbox block reads %d runs at once, want 2", got)
+	if got, limited := (*org.RoleSandbox)(nil).ConcurrentRuns(); got != 2 || !limited {
+		t.Fatalf("a seat with no sandbox block reads %d runs at once (limited %v), want 2", got, limited)
 	}
 	for _, bad := range []string{"0", "-1"} {
 		_, err := config.ParseCompany([]byte(`
@@ -302,6 +302,34 @@ roles:
 		}
 		if !strings.Contains(err.Error(), "max_concurrent_runs") {
 			t.Fatalf("the refusal of %s does not name the field: %v", bad, err)
+		}
+	}
+}
+
+// A SEAT THAT DECIDES WHAT IT TAKES ON IS HELD TO NO NUMBER BUT ONE IT NAMES. Its
+// node's room and its own choice hold it back, so the default of two, which stands
+// where nothing asks whether another run is worth starting, is not its. A number it
+// names holds it as any other seat, one included.
+//
+// Mutation: give it the default, or drop the number it names, and this goes red.
+func TestASeatThatDecidesForItselfIsHeldToNoNumberButItsOwn(t *testing.T) {
+	type answer struct {
+		runs    int
+		limited bool
+	}
+	for sandbox, want := range map[string]answer{
+		"{concurrency: fixed}":                        {2, true},
+		"{concurrency: auto}":                         {0, false},
+		"{concurrency: auto, max_concurrent_runs: 1}": {1, true},
+		"{concurrency: auto, max_concurrent_runs: 6}": {6, true},
+	} {
+		cfg, err := config.ParseCompany([]byte("name: Acme\nroles:\n  - name: SWE\n    sandbox: " + sandbox + "\n"))
+		if err != nil {
+			t.Fatalf("parse %s: %v", sandbox, err)
+		}
+		var got answer
+		if got.runs, got.limited = cfg.Roles[0].Seat().Sandbox.ConcurrentRuns(); got != want {
+			t.Errorf("a seat with %s is held to %+v, want %+v", sandbox, got, want)
 		}
 	}
 }

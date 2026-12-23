@@ -171,7 +171,7 @@ roles:
 	if n := seat.Sandbox.HoldCheckSeconds; n == nil || *n != 900 {
 		t.Fatalf("the runtime seat's hold check = %v, want the 900 the document names", n)
 	}
-	if got := seat.Sandbox.ConcurrentRuns(); got != 3 {
+	if got, limited := seat.Sandbox.ConcurrentRuns(); got != 3 || !limited {
 		t.Fatalf("the seat's run cap = %d, want the 3 it names: the engine reads the runtime seat, "+
 			"so a cap the conversion drops is one no admission enforces", got)
 	}

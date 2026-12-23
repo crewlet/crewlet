@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,9 +43,17 @@ type Seeded interface {
 	Seed(livestate.History) livestate.Change
 }
 
+// seedUnlimitedRuns is how many turns at once a seat no number limits is read for.
+//
+// SIXTEEN: past what one agent takes on beside itself by its own choice, on any
+// machine but one given over to it. Beyond it the seat's oldest parked turns are
+// missing from the screens until each next moves; their runs are listed throughout,
+// which are read from their own records.
+const seedUnlimitedRuns = 16
+
 // SeedTurnsFor is how many of a seat's newest turns the seed reads, for a seat
-// running up to runs turns at once (its sandbox.max_concurrent_runs): enough
-// to hold every turn it left parked and the last one it ENDED.
+// running up to runs turns at once (its sandbox.max_concurrent_runs), 0 for one no
+// number limits: enough to hold every turn it left parked and the last one it ENDED.
 //
 // RUNS AND TWO MORE: up to runs of its newest turns are unended (in flight, or
 // parked on their runs), one more beside them may have died mid-flight, which
@@ -52,7 +61,7 @@ type Seeded interface {
 // those — the three a seat of one has always been read for. Asked per seat,
 // rather than as one company-wide page, because a page of the company's newest
 // turns says nothing about a seat quieter than everyone else's recent work.
-func SeedTurnsFor(runs int) int { return max(runs, 1) + 2 }
+func SeedTurnsFor(runs int) int { return cmp.Or(runs, seedUnlimitedRuns) + 2 }
 
 // seedTurnReads is how many seats' turn reads are in flight at once.
 //
@@ -187,7 +196,8 @@ func agentSeats(organization *org.Organization) []seatRead {
 	var out []seatRead
 	for role := range organization.AllRoles() {
 		if id, ok := organization.AgentIDFor(role); ok {
-			out = append(out, seatRead{id: id.String(), turns: SeedTurnsFor(role.Sandbox.ConcurrentRuns())})
+			runs, _ := role.Sandbox.ConcurrentRuns()
+			out = append(out, seatRead{id: id.String(), turns: SeedTurnsFor(runs)})
 		}
 	}
 	slices.SortFunc(out, func(a, b seatRead) int { return strings.Compare(a.id, b.id) })

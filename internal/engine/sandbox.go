@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -3594,13 +3595,18 @@ func (e *Engine) admitHolding(ctx context.Context, handle, conversation string, 
 // seatRunCap is how many of handle's runs hold its seat at once, and how many
 // of its turns a node admits ([node.Config.SeatTurns], [sandbox.CoordinatorOptions.SeatCap]):
 // the seat's sandbox.max_concurrent_runs in the current epoch, the default for
-// a seat the epoch does not resolve (ADR-0169).
+// a seat the epoch does not resolve (ADR-0169), and math.MaxInt, which no seat
+// reaches, for one that no number limits.
 func (e *Engine) seatRunCap(handle string) int {
 	var box *org.RoleSandbox
 	if role := e.seatRole(handle); role != nil {
 		box = role.Sandbox
 	}
-	return box.ConcurrentRuns()
+	runs, limited := box.ConcurrentRuns()
+	if !limited {
+		return math.MaxInt
+	}
+	return runs
 }
 
 // besideFloor is what handle's other runs holding its seat are counted to

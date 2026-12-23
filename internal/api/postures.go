@@ -26,7 +26,7 @@ func (p postures) SeatPostures() worklet.Posture {
 }
 
 // agentSeats is every agent seat in the company by agent id, with its handle
-// and the runs it holds at once.
+// and the runs it holds at once, 0 for one no number limits.
 func agentSeats(company func() (*config.Company, *org.Organization)) map[string]livestate.PostureSeat {
 	organization := agentOrganization(company)
 	if organization == nil {
@@ -35,7 +35,8 @@ func agentSeats(company func() (*config.Company, *org.Organization)) map[string]
 	out := map[string]livestate.PostureSeat{}
 	for role := range organization.AllRoles() {
 		if id, ok := organization.AgentIDFor(role); ok {
-			out[id.String()] = livestate.PostureSeat{Handle: role.Handle(), Runs: role.Sandbox.ConcurrentRuns()}
+			runs, _ := role.Sandbox.ConcurrentRuns()
+			out[id.String()] = livestate.PostureSeat{Handle: role.Handle(), Runs: runs}
 		}
 	}
 	return out

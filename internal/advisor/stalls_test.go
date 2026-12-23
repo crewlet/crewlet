@@ -204,8 +204,9 @@ func replace(t *testing.T, s, old, new string) string {
 }
 
 // ONE AGENT HOLDING MOST OPEN WORK while another has little is the owner's to share out: 20 items
-// and half of what agents hold, with its queued wakes. Mutation: drop the idle-agent gate or
-// count a person's items, and a row goes red.
+// and half of what agents hold, with its queued wakes, and how much it may run at once as its role
+// says it. Mutation: drop the idle-agent gate, count a person's items, or tell an agent that decides
+// for itself as held to a number, and a row goes red.
 func TestOneAgentHoldingMostOpenWorkIsTheOwnersToShare(t *testing.T) {
 	t.Parallel()
 	holders := []worklet.HeldOpen{{Handle: "dev", Open: 25, Keys: []string{"ENG-1", "ENG-2"}},
@@ -217,6 +218,14 @@ func TestOneAgentHoldingMostOpenWorkIsTheOwnersToShare(t *testing.T) {
 		found[0].Item != "25 of 29 open items agents hold, 363 wakes queued" ||
 		found[0].Fix.Page != advisor.PageSeat || found[0].Fix.Target != "dev" {
 		t.Fatalf("raised %+v, want dev's, naming its wakes, opening its page", found)
+	}
+	for sandbox, why := range map[string]string{"": "at most 2 turns at once",
+		"    sandbox: {max_concurrent_runs: 1}\n": "An agent takes one turn at a time.",
+		"    sandbox: {concurrency: auto}\n":      "This agent decides for itself how many turns it takes at once."} {
+		doc := replace(t, stallShape, "    token_budget: {day: 400000}\n", "    token_budget: {day: 400000}\n"+sandbox)
+		if got := stalls(t, doc, ev, advisor.ClassWorkConcentrated); len(got) != 1 || !strings.Contains(got[0].Why, why) {
+			t.Errorf("with %q dev's work is explained as %+v, want %q", sandbox, got, why)
+		}
 	}
 	ev.Work.Open.Holders[3].Open, ev.Work.Open.Holders[2].Open = 10, 10
 	if got := stalls(t, stallShape, ev, advisor.ClassWorkConcentrated); len(got) != 0 {

@@ -5760,7 +5760,7 @@
           ]
         },
         "concurrency": {
-          "description": "How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision.",
+          "description": "How this seat takes on work beside the runs it has, up to max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision.",
           "enum": [
             "fixed",
             "auto",
@@ -5794,7 +5794,7 @@
           ]
         },
         "max_concurrent_runs": {
-          "description": "How many of this seat's executor runs hold it at once, at most one per conversation. Unset = 2.",
+          "description": "The most of this seat's executor runs that hold it at once, at most one per conversation. Unset = 2 with concurrency fixed, and no fixed limit with auto: its node's room and what the seat decides hold it back.",
           "minimum": 1,
           "type": [
             "integer",

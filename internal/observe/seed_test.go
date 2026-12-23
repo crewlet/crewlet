@@ -454,16 +454,18 @@ func TestSeedReadsEverySeatsNewestTurns(t *testing.T) {
 // A SEAT RUNNING SEVERAL TURNS AT ONCE IS READ DEEP ENOUGH FOR ALL OF THEM: up
 // to its sandbox.max_concurrent_runs turns may be parked, so its read holds
 // that many, one that died mid-flight, and its newest ended turn — a seat at
-// the default of two for four.
+// the default of two for four, and one no number limits for sixteen and two.
 //
 // Mutation: read every seat for a fixed three, and the seat of three loses a
-// parked turn or its last ended one.
+// parked turn or its last ended one; read no number as none, and the seat that
+// decides for itself loses every parked turn but its newest.
 func TestSeedReadsEachSeatDeepEnoughForItsCap(t *testing.T) {
 	t.Parallel()
 	runs := 3
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{
 		{Name: "Engineer", DeclaredHandle: "ada", Sandbox: &org.RoleSandbox{MaxConcurrentRuns: &runs}},
 		{Name: "Engineer", DeclaredHandle: "bob"},
+		{Name: "Engineer", DeclaredHandle: "cleo", Sandbox: &org.RoleSandbox{Concurrency: org.ConcurrencyAuto}},
 	}}
 	o.Normalize()
 	history := &recordingHistory{}
@@ -479,6 +481,9 @@ func TestSeedReadsEachSeatDeepEnoughForItsCap(t *testing.T) {
 	}
 	if got := limits[seatID(t, o, "bob")]; got != 4 {
 		t.Errorf("bob, at the default of two turns at once, is read for %d turns, want 4", got)
+	}
+	if got := limits[seatID(t, o, "cleo")]; got != 18 {
+		t.Errorf("cleo, whom no number limits, is read for %d turns, want 18", got)
 	}
 }
 

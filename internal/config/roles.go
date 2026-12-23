@@ -333,14 +333,15 @@ type RoleSandbox struct {
 
 	// MaxConcurrentRuns caps how many of this seat's executor runs hold it at
 	// once, at most one per conversation (ADR-0169). UNSET is
-	// [org.DefaultMaxConcurrentRuns]; 0 or less is refused, since a seat that
-	// can hold no run could take no turn. A pointer so a seat that names the
-	// default and one that says nothing stay apart on a round trip.
-	MaxConcurrentRuns *int `yaml:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty" js:"min=1" desc:"How many of this seat's executor runs hold it at once, at most one per conversation. Unset = 2."`
+	// [org.DefaultMaxConcurrentRuns], and no cap for a seat on
+	// [org.ConcurrencyAuto]; 0 or less is refused, since a seat that can hold no
+	// run could take no turn. A pointer so a seat that names the default and one
+	// that says nothing stay apart on a round trip.
+	MaxConcurrentRuns *int `yaml:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty" js:"min=1" desc:"The most of this seat's executor runs that hold it at once, at most one per conversation. Unset = 2 with concurrency fixed, and no fixed limit with auto: its node's room and what the seat decides hold it back."`
 
-	// Concurrency is how this seat uses the room below MaxConcurrentRuns.
-	// Empty is [org.ConcurrencyFixed].
-	Concurrency org.RunConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty" js:"enum=fixed|auto" desc:"How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision."`
+	// Concurrency is how this seat takes on work beside the runs it has, up to
+	// MaxConcurrentRuns where that limits it. Empty is [org.ConcurrencyFixed].
+	Concurrency org.RunConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty" js:"enum=fixed|auto" desc:"How this seat takes on work beside the runs it has, up to max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision."`
 
 	// MCP names which of the seat's MCP servers run in its box rather than
 	// reach it over the seat's tool bridge, which every executor box is
@@ -422,7 +423,7 @@ func (s *RoleSandbox) validate(path Path) error {
 	if s.MaxConcurrentRuns != nil && *s.MaxConcurrentRuns < 1 {
 		p.add(at(path, "max_concurrent_runs"), ErrOutOfRange,
 			"%d (a seat holding no run could take no turn; omit the field for "+
-				"the default of two, or set a count of 1 or more)", *s.MaxConcurrentRuns)
+				"the default, or set a count of 1 or more)", *s.MaxConcurrentRuns)
 	}
 	if s.Concurrency != "" && !s.Concurrency.Valid() {
 		p.add(at(path, "concurrency"), ErrUnknownValue, "%q (want %s; omit the field for fixed)",

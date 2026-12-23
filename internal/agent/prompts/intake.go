@@ -62,9 +62,10 @@ const MeetIntakeSystem = "You decide for one seat of a company of AI agents whet
 
 // Intake is what a working seat weighs: new work, or a meet's call.
 type Intake struct {
-	// Seat is the seat's handle, and Room how many runs it may hold at once.
-	Seat string
-	Room int
+	// Seat is the seat's handle, and AtOnce how many runs it may hold at once, 0
+	// where no number limits them.
+	Seat   string
+	AtOnce int
 
 	// Meet is the call, nil where new work is weighed.
 	Meet *IntakeMeet
@@ -182,8 +183,13 @@ func BuildIntake(fence provenance.Boundary, in Intake) string {
 		b.WriteString(intakeWork(fence, w) + "\n")
 	}
 	b.WriteString("\n## What the seat is working on\n")
-	b.WriteString("It may hold " + words.Count(in.Room, "run", "runs") + " at once, and " +
-		strconv.Itoa(len(in.Runs)) + " of them " + plural(len(in.Runs), "works", "work") + " now.\n")
+	working := plural(len(in.Runs), "works", "work") + " now.\n"
+	if in.AtOnce > 0 {
+		b.WriteString("It may hold " + words.Count(in.AtOnce, "run", "runs") + " at once, and " +
+			strconv.Itoa(len(in.Runs)) + " of them " + working)
+	} else {
+		b.WriteString("No fixed number limits its runs, and " + strconv.Itoa(len(in.Runs)) + " of them " + working)
+	}
 	for _, r := range in.Runs {
 		b.WriteString(intakeRun(fence, in.Seat, r) + "\n")
 	}

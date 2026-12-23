@@ -32,7 +32,7 @@ var stopCauses = map[StoppedReason]worklet.FlowCause{
 
 // PostureSeat is one agent seat as [LiveState.Posture] reads it: the handle an
 // item is assigned to, and the runs it holds at once (its
-// sandbox.max_concurrent_runs).
+// sandbox.max_concurrent_runs), 0 for a seat no number limits.
 type PostureSeat struct {
 	Handle string
 	Runs   int
@@ -60,8 +60,8 @@ func (s *LiveState) Posture(seats map[string]PostureSeat) worklet.Posture {
 	return out
 }
 
-// postureOf is one seat's posture, holding runs runs at once, and whether it
-// states anything.
+// postureOf is one seat's posture, holding runs runs at once, 0 for no number, and
+// whether it states anything.
 //
 // Called under s.mu.
 func (s *LiveState) postureOf(agentID string, runs int) (worklet.SeatPosture, bool) {
@@ -82,9 +82,9 @@ func (s *LiveState) postureOf(agentID string, runs int) (worklet.SeatPosture, bo
 	}
 	// EVERY RUN WAITING ON A PERSON, oldest first. It holds the seat's other
 	// items only while the seat's runs fill its cap: a seat with a run's
-	// slot free takes other work beside it.
+	// slot free takes other work beside it, and one no number limits always has.
 	held := s.runsHeldBy(agentID)
-	out.Full = len(held) >= max(runs, 1)
+	out.Full = runs > 0 && len(held) >= runs
 	for _, run := range held {
 		item := worklistItem(run.WorkItem)
 		if item == "" {

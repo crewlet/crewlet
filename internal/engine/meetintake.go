@@ -93,10 +93,11 @@ func (e *Engine) whoStaysOut(ctx context.Context, caller sandbox.PendingRun, q m
 }
 
 // staysOut is why handle's seat, of company, stays out of the call q is about, and
-// the turns it decided beside: "" where it joins, as one that decided nothing does. A
-// SEAT WITH NO RUN, OR THAT SOMETHING ELSE ANSWERS FOR (its cap, a pause, its run on
-// the work), IS NOT ASKED, so nobody can tell whether it joins where it works, and
-// that no longer answers, as the call is claimed.
+// the turns it decided beside: "" where it joins, as one that decided nothing does
+// where another run is within its number ([undecidedFits]). A SEAT WITH NO RUN, OR THAT
+// SOMETHING ELSE ANSWERS FOR (its cap, a pause, its run on the work), IS NOT ASKED, so
+// nobody can tell whether it joins where it works, and that no longer answers, as the
+// call is claimed.
 func (h meetHolder) staysOut(ctx context.Context, company *Company, handle string,
 	q meetClaimAsk) (why meet.Reason, beside []string) {
 
@@ -117,12 +118,15 @@ func (h meetHolder) staysOut(ctx context.Context, company *Company, handle strin
 	if !e.intakes.asks(handle, working) {
 		return meet.ReasonFinishingWork, working
 	}
-	in := e.intakeOf(ctx, company, handle, runs, h.rt.coordinator.SeatCount(handle).Cap)
+	in := e.intakeOf(ctx, company, handle, runs)
 	in.Meet = &prompts.IntakeMeet{Caller: h.caller.AgentHandle, Leads: e.leadsSeat(ctx, h.caller.AgentHandle, handle),
 		Needed: slices.Contains(q.Needed, handle), For: cmp.Or(h.caller.Requester, h.caller.RequesterLogin),
 		Item: itemOf(h.caller), Summary: q.Summary, Label: types.ColleagueLabel(h.caller.AgentHandle)}
 	decision, reason, err := e.askIntake(ctx, handle, in)
 	e.noteIntake(ctx, handle, what, working, decision, reason, err)
+	if err != nil && !undecidedFits(company, handle, len(working)) {
+		return meet.ReasonUnavailable, working
+	}
 	return decision.declines(), working
 }
 
@@ -151,8 +155,8 @@ func (h meetHolder) keptOut(ctx context.Context, seat string, said []meetStaysOu
 	return said[i].Why
 }
 
-// declines is why a called seat that decided d stays out: "" where it joins, as
-// one that decided nothing does.
+// declines is why a called seat that decided d stays out: "" where it joins, or
+// decided nothing.
 func (d intakeDecision) declines() meet.Reason {
 	switch d {
 	case intakeFinishFirst:
