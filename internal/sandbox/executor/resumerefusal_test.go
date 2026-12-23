@@ -57,7 +57,11 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grokSays := func(message string) string { return `{"type":"error","message":"` + message + `"}` + "\n" }
+	// With the lines its script adds once Grok Build has exited, as measured.
+	grokSays := func(message string) string {
+		return `{"type":"crewlet.records_due"}` + "\n" + `{"type":"error","message":"` + message + `"}` + "\n" +
+			`{"type":"crewlet.grok_usage"}` + "\n" + `{"type":"crewlet.records_read"}` + "\n"
+	}
 	hermesSays := func(message string) string {
 		return `{"type": "result", "session_id": "", "exit_code": 1, "text": "", "tokens": {"input": 0, "output": 0, ` +
 			`"total": 0, "cache_read": 0, "cache_write": 0}, "duration_ms": 7479, "error": "` + message + `"}` + "\n"
@@ -117,6 +121,10 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 				t.Fatalf("resume refused %v, success %v, continued %v (%q); want refused %v of a failed run that continued",
 					res.ResumeRefused, res.Success, res.Continued, res.Error, tc.want)
 			}
+			if asked := tc.stream == string(refusedKey); res.NoRequest == asked {
+				t.Errorf("no request known %v of a run that made one %v (gap %q, %q)", res.NoRequest, asked,
+					res.SpendGapWhy, res.Error)
+			}
 			if !tc.want {
 				return
 			}
@@ -138,6 +146,71 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A MODEL THAT WAS NOT REACHED IS READ AS THAT, in the line each harness that
+// gives up by itself was measured to print, and never as a refused resume: such
+// a run says nothing of the session it continued. The same words inside another
+// line are not it.
+//
+// Mutation: drop a harness's line, or match the words anywhere in a line, and a
+// case goes red.
+func TestAModelNotReachedIsNoFaultOfTheSession(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		runner *executor.Runner
+		output func(executor.Paths) executor.Output
+		stream string
+		stderr string
+	}{
+		"Qwen Code": {executor.NewQwenCode(), executor.QwenCode{}.Output, `{"type":"crewlet_qwen_end","error":` +
+			`{"code":-32603,"message":"Connection error. (cause: fetch failed)"}}` + "\n", ""},
+		"Copilot": {executor.NewCopilot(), executor.Copilot{}.Output, "",
+			"Could not connect to local model provider at http://127.0.0.1:9/v1.\n  Check that the service is running and the port is correct.\n"},
+		"Kimi Code": {executor.NewKimi(), executor.Kimi{}.Output, "", "fetch failed\n"},
+		"Muse Code": {executor.NewMuse(), executor.Muse{}.Output, "",
+			"failed to fetch model catalog: transport error: error sending request for url (http://127.0.0.1:9/muse-code/models)\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := collectContinued(t, tc.runner, tc.output, "yes", tc.stream, tc.stderr, "1")
+			if !res.ModelUnreached || !res.NoRequest || res.ResumeRefused || res.Success {
+				t.Fatalf("model unreached %v, no request %v, resume refused %v, success %v (%q); want the first two alone",
+					res.ModelUnreached, res.NoRequest, res.ResumeRefused, res.Success, res.Error)
+			}
+			if tc.stderr == "" {
+				return
+			}
+			if quoted := collectContinued(t, tc.runner, tc.output, "yes", "", "a plugin said: "+tc.stderr, "1"); quoted.ModelUnreached {
+				t.Errorf("the words inside another line read as a model not reached (%q)", quoted.Error)
+			}
+		})
+	}
+}
+
+// A RUN WHOSE RECORDS WERE NOT READ IS NOT KNOWN TO HAVE MADE NO REQUEST, whatever
+// it counted: only a gap that a run ending before its first request leaves by
+// itself is none.
+//
+// Mutation: ask no spend gap, or every one, and a case goes red.
+func TestAnUnreadRecordIsNotAKnownCountOfNone(t *testing.T) {
+	t.Parallel()
+	const failed = `{"type":"error","message":"Something new went wrong"}` + "\n"
+	for name, tc := range map[string]struct {
+		stream string
+		want   bool
+	}{
+		"every record read": {`{"type":"crewlet.records_due"}` + "\n" + failed + `{"type":"crewlet.grok_usage"}` + "\n" +
+			`{"type":"crewlet.records_read"}` + "\n", true},
+		"its records never read": {`{"type":"crewlet.records_due"}` + "\n" + failed, false},
+	} {
+		if res := collectContinued(t, executor.NewGrok(), executor.Grok{}.Output, "yes", tc.stream, "", "1"); res.NoRequest != tc.want {
+			t.Errorf("%s: no request known %v (gap %q), want %v", name, res.NoRequest, res.SpendGapWhy, tc.want)
+		}
+	}
+	if res := collectContinued(t, executor.NewClaudeCode(), executor.ClaudeCode{}.Output, "yes", "", "a new refusal\n", "1"); !res.NoRequest {
+		t.Errorf("a run that printed nothing on its stream is not known to have made no request (gap %q)", res.SpendGapWhy)
 	}
 }
 

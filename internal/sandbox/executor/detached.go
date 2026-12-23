@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2060,6 +2061,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if why := refusedResume(h.resumeRefusals(), result.Error, tail.shown); why != "" {
 				result.ResumeRefused, result.Error = true, why
 			}
+		}
+		// KNOWN TO HAVE MADE NONE: counted whole, off a stream every piece of which
+		// was read ([sandbox.Result.NoRequest]).
+		result.NoRequest = requests+undecided+doubted == 0 && len(refused) == 0 && !cutOff && !stepsUnknown &&
+			(result.SpendGap == "" || slices.Contains(unsaidByNoRequest, result.SpendGapWhy))
+		if h, ok := r.harness.(modelUnreacher); ok && result.NoRequest {
+			result.ModelUnreached = refusedIn(h.unreached(), result.Error) || refusedIn(h.unreached(), tail.shown)
 		}
 		said = append(said, result.Error, tail.note())
 		errStream, unread = strings.TrimSpace(tail.shown), tail.before

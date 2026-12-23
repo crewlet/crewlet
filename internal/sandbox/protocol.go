@@ -816,11 +816,22 @@ type Result struct {
 	// continued, before it made a model request: what every later launch of
 	// that session meets again, so none continues it ([resumeRefused]) and its
 	// record says so (types.ExecutorErrorResumeRefused). Set only by a runner
-	// whose decoder reads the refusal as its release was measured to say it;
-	// today Hermes Agent's (a resume answer past its client's 8 MiB frame) and
-	// Pi's (a session file with no valid header). Read only on a run that did
+	// that reads the refusal as its releases were measured to say it: every one
+	// whose harness refuses rather than start an empty session
+	// (internal/sandbox/executor's resumeRefuser). Read only on a run that did
 	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
+
+	// NoRequest says the run failed and its harness is KNOWN to have made no
+	// model request: its count read whole, none made and none undecided. False
+	// where the count is not known. What tells a run that never started from one
+	// that failed at its work (unstarted.go).
+	NoRequest bool
+
+	// ModelUnreached says a run with NoRequest ended because nothing answered at
+	// its model's address, in its harness's measured words
+	// (internal/sandbox/executor's modelUnreacher): no fault of its session.
+	ModelUnreached bool
 
 	// RoundCapped says the run ended on the round cap its launch handed it
 	// before it finished, within it (types.ExecutorErrorMaxTurns): the

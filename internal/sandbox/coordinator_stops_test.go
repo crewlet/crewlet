@@ -1914,6 +1914,13 @@ func (s *refusingStore) StandDown(ctx context.Context, turnID string, standby Se
 	return s.inner.StandDown(ctx, turnID, standby)
 }
 
+func (s *refusingStore) MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error {
+	if s.called("MarkUnstarted") {
+		return errRefusedCall
+	}
+	return s.inner.MarkUnstarted(ctx, turnID, mark)
+}
+
 func (s *refusingStore) RetireSessions(ctx context.Context, turnID string, loss executorkeep.Loss,
 	sessions []string) error {
 	if s.called("RetireSessions") {

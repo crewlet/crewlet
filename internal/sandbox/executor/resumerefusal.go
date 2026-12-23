@@ -1,6 +1,10 @@
 package executor
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+)
 
 // resumeRefuser is a harness that says so where it refuses a session it is
 // asked to resume, on its stream or its error stream. Asked only of a run that
@@ -13,7 +17,8 @@ type resumeRefuser interface {
 	resumeRefusals() []resumeRefusal
 }
 
-// resumeRefusal is one line a harness refuses a resume in: how it opens and,
+// resumeRefusal is one line a harness refuses a resume in, or says its model
+// was not reached in: how it opens and,
 // where what follows names the session or its file, what else it holds. A LINE'S
 // OPENING, never words anywhere in it, so a line that quotes a refusal is none.
 // Only a refusal every later launch meets again: one that can pass (Grok Build's
@@ -49,8 +54,50 @@ func refusedIn(refusals []resumeRefusal, text string) bool {
 	return false
 }
 
-// None of these is printed for a refused key, a rate limit or an unreachable
-// model. Each was measured with no model request made and exit status 1.
+// unsaidByNoRequest are the spend gaps a run that ended before its first
+// request leaves by itself: its harness never came to state a result, or a
+// usage total its counted requests do not rest on (Qwen Code's). Any other gap
+// says a record of the run was not read, so its count of none is not known.
+var unsaidByNoRequest = []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyNoResult,
+	types.SpendWhyEndedUnsaid, types.SpendWhyUsageLineMissing, types.SpendWhyUsageTotalUnread}
+
+// modelUnreacher is a harness that ends a run by itself where nothing answers at
+// its model's address, for [sandbox.Result.ModelUnreached]. One that retries
+// until it is ended (Claude Code, Codex, OpenCode, Hermes, Antigravity CLI)
+// needs none: a run ended on request already says nothing of its session.
+type modelUnreacher interface {
+	// unreached are the lines it says so in, as its releases were measured to
+	// print them.
+	unreached() []resumeRefusal
+}
+
+var (
+	_ modelUnreacher = QwenCode{}
+	_ modelUnreacher = Copilot{}
+	_ modelUnreacher = Kimi{}
+	_ modelUnreacher = Muse{}
+)
+
+// unreached implements [modelUnreacher] (0.31.0).
+func (QwenCode) unreached() []resumeRefusal {
+	return []resumeRefusal{{opens: "Connection error. (cause: fetch failed)"}}
+}
+
+// unreached implements [modelUnreacher] (1.0.129).
+func (Copilot) unreached() []resumeRefusal {
+	return []resumeRefusal{{opens: "Could not connect to local model provider at "}}
+}
+
+// unreached implements [modelUnreacher] (2.10.2).
+func (Kimi) unreached() []resumeRefusal { return []resumeRefusal{{opens: "fetch failed"}} }
+
+// unreached implements [modelUnreacher] (1.5.1).
+func (Muse) unreached() []resumeRefusal {
+	return []resumeRefusal{{opens: "failed to fetch model catalog: transport error: "}}
+}
+
+// None of the refusals is printed for a refused key, a rate limit or an
+// unreachable model. Each was measured with no model request made and exit status 1.
 var (
 	_ resumeRefuser = Codex{}
 	_ resumeRefuser = QwenCode{}

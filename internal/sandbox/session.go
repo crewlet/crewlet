@@ -1524,6 +1524,9 @@ type capturePoint struct {
 	// spent is how the job spent its session ([sessionSpent]), "" where it did
 	// not: its capture is refused untaken, stamped with that loss.
 	spent executorkeep.Loss
+	// unstarted is whether the job started a session of its own and made no
+	// model request in it ([didNotStart]): nothing of it is kept.
+	unstarted bool
 	// summary is the newest summary the read found, which the take keeps
 	// ([readSummary]); nil for none.
 	summary *readSummary
@@ -1565,6 +1568,8 @@ func spentNotKept(loss executorkeep.Loss) string {
 		return "the provider refused the request the job's session makes" + after
 	case executorkeep.LossResumeRefused:
 		return "the job's harness refused to resume its session" + after
+	case executorkeep.LossResumeUnstarted:
+		return executorkeep.LossResumeUnstarted.Words() + after
 	}
 	return "the job ran out of its model's context" + after
 }
@@ -2002,6 +2007,11 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 			"not be read off the revision the fleet runs: %v", policyErr))
 	}
 	if !policy.Keep {
+		return nil, nil
+	}
+	if at.unstarted {
+		// A SESSION THE JOB STARTED AND NO MODEL READ holds nothing but its brief:
+		// kept, it would be the conversation's head, over the one that holds its work.
 		return nil, nil
 	}
 	keeps = true
@@ -4645,6 +4655,7 @@ func (c *Coordinator) publishEnd(ctx context.Context, run PendingRun) (PendingRu
 		run = c.settleUnresolved(ctx, run, askEvery)
 		ending.Unkept, ending.WentOn, ending.LastWord = unkeptOf(run), wentOnPast(run), lastWordOf(run)
 		ending.SpentSessions, ending.NotContinued = slices.Clone(run.SpentSessions), run.turnVerdicts()
+		ending.Unstarted = run.endUnstarted()
 		ending.Summary, ending.KeptOn = c.summaryOf(ctx, run), c.keptOn(ctx, run)
 		if recordErr := c.recordEnd(ctx, c.turnEndOf(ctx, run, ending)); recordErr != nil {
 			return run, recordErr

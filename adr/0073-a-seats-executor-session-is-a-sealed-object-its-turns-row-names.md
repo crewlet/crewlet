@@ -181,6 +181,12 @@
   - `internal/sandbox.TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused`
   - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
   - `internal/sandbox/executor.TestAResumeItsHarnessRefusesIsARefusedResume`
+  - `internal/sandbox/executor.TestAPiSessionFileItsHarnessRefusesIsARefusedResume`
+  - `internal/sandbox/executor.TestAModelNotReachedIsNoFaultOfTheSession`
+  - `internal/sandbox.TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneThatReachesTheModel`
+  - `internal/sandbox.TestAConversationsSessionIsSetAsideThenRetiredOnlyByAFreshRunThatWorked`
+  - `internal/executordomain.TestAHeadSaysHowManyRunsCouldNotStartInItsSession`
+  - `internal/engine.TestARunNoneStartedInIsRelaunchedFreshOnce`
   - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
   - `internal/agent/runner.TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
@@ -1823,10 +1829,10 @@ refused session gets.
 **A resume its harness refuses is retired the same way.** Hermes Agent 0.23.3's
 client drops the gateway's resume answer past its 8 MiB frame, so a session grown
 past it fails every launch with no model request (measured: exit 1, no request).
-The fact is the runner's, read as its measured release says it, never a string
-match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder sets
-on its `DISCONNECTED` error before any request, and Pi's runner on its error
-stream's refusal of a session file with no valid header. The collection retires the session
+The fact is the runner's, read as its measured releases say it, never a string
+match in shared code: `sandbox.Result.ResumeRefused`, set on the lines each
+harness that refuses one prints (`internal/sandbox/executor`'s `resumeRefuser`),
+before any request. The collection retires the session
 as `resume_refused`, and only where the run continued one (`Result.Continued`,
 since a harness that refused its resume may never dial the bridge whose token
 says so), and never on a run killed for memory or ended on request, which lost
@@ -1838,6 +1844,16 @@ words what happened. That is the backstop: Hermes's script counts the history a
 resume would carry before its client starts, and past the runner's declared
 bound starts a session of its own on the fresh brief, its verdict
 `history_too_large` (`sandbox.Result.FellBackRefusal`), nothing retired.
+
+**A resume refused in words no runner knows is counted.** Words change with a
+release, so a run that failed, is known to have made no model request
+(`sandbox.Result.NoRequest`) and names no cause counts against the session it
+continued, on its turn's end (`executorkeep.Ending.Unstarted`), where every node
+reads it. The second in a row sets the session aside and has the round relaunched
+once in a fresh one, under the guard above. Only a fresh run that reaches the
+model retires the session, as `resume_unstarted`; one that does not starts the
+count again. Retiring on the count alone was rejected: a wrong key or an outage
+no classifier names would cost a conversation.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 

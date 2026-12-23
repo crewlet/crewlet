@@ -179,6 +179,7 @@ older session instead, which ends before that work."
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
 | `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
+| `resume_unstarted` | no | two runs in a row could not start in the session, and one in a fresh session reached the model, so it is [retired](#a-session-no-run-starts-in) |
 | `roots_withheld` | no | the run's script refused to resume the session because its resume would load a repository's config its start does not, and started a session of its own ([Antigravity CLI](code-sandbox.md#antigravity-cli)) |
 | `history_too_large` | no | the run's script refused to resume the session because its history is past what its harness loads on a resume, and started a session of its own ([Hermes Agent](code-sandbox.md#hermes-agent)) |
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
@@ -338,14 +339,16 @@ keeps its own kind.
 ## A session its harness will not resume is retired too
 
 A harness can refuse to resume a session before it makes any request of its
-model: Hermes Agent 0.23.3's client drops a resume answer past 8 MiB
-([Hermes Agent](code-sandbox.md#hermes-agent)), and Pi refuses a session file
-with no valid header ([Pi](code-sandbox.md#pi)). Every later launch of that
-session is refused the same way, so:
+model: an id it does not hold, a file it cannot read, or, for Hermes Agent
+0.23.3's client, a resume answer past 8 MiB
+([Hermes Agent](code-sandbox.md#hermes-agent)). Claude Code, Codex, Qwen Code,
+Copilot, Grok Build, Muse Code, Antigravity CLI, Hermes Agent and Pi each say so
+in words of their own. Every later launch of that session is refused the same
+way, so:
 
 - **The launch failed, with a kind of its own.** Its record says `error_kind`
-  `resume_refused`, read by the harness's runner from what its measured release
-  says on such a refusal, and only where the run continued a session, made
+  `resume_refused`, read by the harness's runner from what its measured releases
+  say on such a refusal, and only where the run continued a session, made
   no model request, and was neither killed for memory nor ended on request.
 - **The session is retired**, as one out of context is: nothing kept, no
   relaunch continues it, and the next launch of the conversation starts a
@@ -365,6 +368,29 @@ Antigravity CLI's run does the same, its verdict `roots_withheld`, where the
 conversation was given a checkout as a root that its start no longer adds,
 since a resume loads every root the conversation was ever given
 ([Antigravity CLI](code-sandbox.md#antigravity-cli)).
+
+## A session no run starts in
+
+A harness may stop on a session in words the engine does not know, above all a
+newer release's. Such a run ends with no model request made and nothing to say
+why, and the conversation would fail that way for good. So the runs are counted,
+per session, on the executor log (`unstarted` on the turn's end), where a restart
+or another node reads it:
+
+- **The first fails its turn**, as any failed run does.
+- **The second in a row is carried on at once, in a fresh session**, once, told
+  that the earlier session could not be opened and handed the conversation's
+  history. The session is set aside, not retired.
+- **What the fresh run does decides.** It reaches the model: the session was at
+  fault, and it is retired, its loss `resume_unstarted`. It does not: the session
+  was not, it stays the conversation's, and the count starts again.
+
+A run that ended on a known cause (a usage limit, a refused sign-in, a model its
+harness says it could not reach) neither counts nor clears the count, and one that reached the
+model in that session clears it. So a wrong key or an outage never costs a
+conversation. A run that started a session of its own and made no model request
+keeps none of it. Each change is logged `executor_session_start`, with
+`unstarted_in_a_row`, `set_aside` and `retired`.
 
 ## Where a session lives
 

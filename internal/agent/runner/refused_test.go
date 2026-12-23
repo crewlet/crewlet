@@ -67,6 +67,7 @@ func TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh(t *testing.T) {
 	t.Parallel()
 	for cause, why := range map[executorkeep.Loss]string{
 		executorkeep.LossResumeRefused:    "its harness could not resume that session",
+		executorkeep.LossResumeUnstarted:  "that session could not be opened, twice in a row",
 		executorkeep.LossContextExhausted: "that session no longer fits its model's context",
 	} {
 		refused := func(r *runner.Resume) { r.Refused = &runner.Refused{Cause: cause, BoxKept: true} }

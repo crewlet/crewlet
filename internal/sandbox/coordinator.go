@@ -311,6 +311,10 @@ type RunEnding struct {
 	// continued ([resumeRefused]): the resume carries its round on once in a
 	// fresh session, as a refused request's.
 	ResumeRefused bool
+	// Unstarted says the run was the second in a row to end in the session it
+	// continued with no model request and nothing to say why ([startMark]): the
+	// resume carries its round on once in a fresh session, this one set aside.
+	Unstarted bool
 	// ContextExhausted says the session the run continued no longer fits its
 	// model's context ([outgrewItsModel]): where the run ended on it before any
 	// work, the resume carries its round on once in a fresh session too.
@@ -461,6 +465,11 @@ type CoordinatorOptions struct {
 	// reads the row again, or makes the write itself, so a run that listed is
 	// never failed as one that never connected. Nil settles none.
 	ConnectSettled func(ctx context.Context, turnID string) (unrecorded bool, err error)
+
+	// EndingKnown reports whether how a failed run said it ended names a cause of
+	// its own (a limit, a refused sign-in, a model it could not reach), which
+	// says nothing of the session it continued (unstarted.go). Nil knows none.
+	EndingKnown func(ctx context.Context, run PendingRun, ended RunEnding) bool
 
 	// Unresumable judges each run parked on a question as its seat is recovered:
 	// non-nil is a run no build will ever resume, ended there rather than left
@@ -859,8 +868,10 @@ type Coordinator struct {
 	recovered func(ctx context.Context, run PendingRun)
 	// connectSettled is [CoordinatorOptions.ConnectSettled].
 	connectSettled func(ctx context.Context, turnID string) (bool, error)
-	stopped        func(ctx context.Context, handle, turnID string)
-	parked         func(ctx context.Context, run PendingRun)
+	// endingKnown is [CoordinatorOptions.EndingKnown].
+	endingKnown func(ctx context.Context, run PendingRun, ended RunEnding) bool
+	stopped     func(ctx context.Context, handle, turnID string)
+	parked      func(ctx context.Context, run PendingRun)
 	// waitedFor is [CoordinatorOptions.WaitedFor].
 	waitedFor func(ctx context.Context, run PendingRun) (types.RunWaited, bool)
 	// unresumable is [CoordinatorOptions.Unresumable].
@@ -1235,6 +1246,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		ended:              opts.Ended,
 		recovered:          opts.Recovered,
 		connectSettled:     opts.ConnectSettled,
+		endingKnown:        opts.EndingKnown,
 		unresumable:        opts.Unresumable,
 		stopped:            opts.Stopped,
 		parked:             opts.Parked,
@@ -1998,12 +2010,18 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
 		SpendGap: result.SpendGap,
-		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
-			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
-			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
-			ContextExhausted: outgrewItsModel(run, result)},
+		Ended:    runEnding(run, result),
 	}, seen)
 	return err
+}
+
+// runEnding is how run's collected job said it ended, as its resume reads it.
+func runEnding(run PendingRun, result Result) RunEnding {
+	return RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
+		Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
+		Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
+		Unstarted:        run.Unstarted != nil && run.Unstarted.Aside && run.Unstarted.Launch == run.LaunchID,
+		ContextExhausted: outgrewItsModel(run, result)}
 }
 
 // settledConnect is run as a collection reads it, where its row holds no
@@ -2091,6 +2109,9 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 			return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
 		}
 		run.SpentSessions = withSpent(run.SpentSessions, spent, sessions)
+	}
+	if run, err = c.markStart(ctx, run, result); err != nil {
+		return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
 	}
 
 	// Carried on the claimed row from here, so a handed-back claim carries every
@@ -2550,7 +2571,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then
 	// retired by the same collection.
-	at.spent = sessionSpent(asCollected(run, result, ended))
+	collected, said := asCollected(run, result, ended)
+	at.spent = sessionSpent(collected, said)
+	at.unstarted = didNotStart(collected, said) && !said.Continued
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
 	// (mainthread.go): the harness's count of the session with its anchor, and
 	// its next-request estimate, kept on the result and written with how the

@@ -324,6 +324,13 @@ func (s *silentStore) Get(ctx context.Context, turnID string) (PendingRun, bool,
 	return s.PendingStore.Get(ctx, turnID)
 }
 
+func (s *silentStore) MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error {
+	if s.isSilent("MarkUnstarted") {
+		return fmt.Errorf("sandbox: recording what run %s says of its session: %w", turnID, errStoreUnanswered)
+	}
+	return s.PendingStore.MarkUnstarted(ctx, turnID, mark)
+}
+
 func (s *silentStore) RetireSessions(ctx context.Context, turnID string, loss executorkeep.Loss,
 	sessions []string) error {
 	if s.isSilent("RetireSessions") {
@@ -565,6 +572,14 @@ func (s *outlastedStore) WatchLog(ctx context.Context, turnID string) (<-chan Lo
 	}
 	<-ctx.Done()
 	return nil, fmt.Errorf("sandbox: watch the log of run %s: %w", turnID, ctx.Err())
+}
+
+func (s *outlastedStore) MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error {
+	if s.at != "MarkUnstarted" {
+		return s.PendingStore.MarkUnstarted(ctx, turnID, mark)
+	}
+	<-ctx.Done()
+	return fmt.Errorf("sandbox: recording what run %s says of its session: %w", turnID, ctx.Err())
 }
 
 func (s *outlastedStore) RetireSessions(ctx context.Context, turnID string, loss executorkeep.Loss,
