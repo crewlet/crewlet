@@ -177,6 +177,9 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"data": [{"type": "users", "id": "U1", "attributes": {"roles": ["MARKETING"]}}]}`)
 	case r.Method == "GET" && r.URL.Path == "/v1/users/U1":
 		_, _ = io.WriteString(w, `{"data": {"type": "users", "id": "U1", "attributes": {"roles": ["MARKETING"]}}}`)
+	case r.Method == "DELETE" && strings.Contains(r.URL.Path, "/relationships/"):
+		s.writes = append(s.writes, "delete "+r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == "DELETE" && r.URL.Path == "/v1/users/U1":
 		s.writes = append(s.writes, "delete U1")
 		w.WriteHeader(http.StatusNoContent)

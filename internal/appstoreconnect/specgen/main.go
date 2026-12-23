@@ -6,10 +6,11 @@
 //	go run ./internal/appstoreconnect/specgen -spec openapi.oas.json shapes > internal/appstoreconnect/shapes_gen.go
 //
 // check lists the operations the document adds to the operation table, which
-// each need a class, and those it no longer has, and the attributes and filters
-// that may name a resource no call is held by; topology prints the resource
-// types an app owns and the reads that place one in its app; shapes prints each
-// read's request shape.
+// each need a class, and those it no longer has, the attributes and filters
+// that may name a resource no call is held by, and the deletes whose list of
+// what they remove isn't the document's; topology prints the resource types an
+// app owns and the reads that place one in its app; shapes prints each read's
+// request shape and the deletes that take a list.
 package main
 
 import (
@@ -116,12 +117,25 @@ func check(s *spec) error {
 	for _, u := range unheld {
 		fmt.Println("unheld:", u)
 	}
+	lists, err := s.removals()
+	if err != nil {
+		return err
+	}
+	stale := 0
+	for _, op := range ops {
+		if has := appstoreconnect.Removes(op.ID); has != lists[op.ID] {
+			stale++
+			fmt.Printf("list: %s removes %q, and this build has %q\n", op.ID, lists[op.ID], has)
+		}
+	}
 	switch {
 	case len(added)+len(gone) > 0:
 		return fmt.Errorf("specgen: the operation table does not match the document")
 	case len(unheld) > 0:
 		return fmt.Errorf("specgen: an ID above is neither held (attributeRefs, filterRefs) nor known to name no " +
 			"resource (notHeld)")
+	case stale > 0:
+		return fmt.Errorf("specgen: a delete above doesn't list what the document says: run specgen shapes again")
 	}
 	return nil
 }
@@ -197,7 +211,7 @@ func quoted(ss []string) string {
 
 // shapes is each read whose request differs from a bare JSON read: it pages
 // with limit, its answer comes in another media type, or it requires query
-// parameters.
+// parameters; and each delete that lists what it removes.
 func shapes(s *spec) (string, error) {
 	paths := sortedKeys(s.Paths)
 	var b strings.Builder
@@ -236,6 +250,17 @@ func shapes(s *spec) (string, error) {
 		if len(fields) > 0 {
 			fmt.Fprintf(&b, "\t\t%q: {%s},\n", o.OperationID, strings.Join(fields, ", "))
 		}
+	}
+	b.WriteString("\t}\n})\n\n")
+	lists, err := s.removals()
+	if err != nil {
+		return "", err
+	}
+	b.WriteString("// removals is, per delete that takes a body, the type of the resources it lists\n")
+	b.WriteString("// there to remove; a delete missing here takes no body.\n")
+	b.WriteString("var removals = sync.OnceValue(func() map[string]string {\n\treturn map[string]string{\n")
+	for _, id := range sortedKeys(lists) {
+		fmt.Fprintf(&b, "\t\t%q: %q,\n", id, lists[id])
 	}
 	b.WriteString("\t}\n})\n")
 	return b.String(), nil
