@@ -1345,8 +1345,9 @@ var table = []rule{
 					spoken(r.BackupMaxAge)),
 				*r.BackupAge > r.BackupMaxAge
 		},
-		remedy: "Run `crewlet backup` against any node, whatever its roles, " +
-			"then find why none ran: a data node backs itself up unless " +
+		remedy: "Run `crewlet backup` against any node, whatever its roles; for a log " +
+			"re-anchored since, against one that stands at the log's present " +
+			"generation. Then find why none ran: a data node backs itself up unless " +
 			"`backup.enabled` is false, and its log says why it did not " +
 			"(`backup_schedule_skipped`, `backup_schedule_failed`), most often a " +
 			"disk without the room. Under `backup_floor: " +
