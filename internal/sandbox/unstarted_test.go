@@ -707,6 +707,64 @@ func TestEveryReadThatEndsARunAsksWhetherItsModelAnswered(t *testing.T) {
 	}
 }
 
+// A LOST RUN WHOSE STREAM COULD NOT BE READ SAYS WHAT THAT LEAVES UNDECIDED: the
+// runs counted against its session stand, and beside a session set aside nothing
+// of the fresh run is kept, neither of which anything else would say.
+//
+// Mutation: drop the warning, or either of its two clauses, and a case goes red.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+func TestALostRunWhoseAnswerCannotBeReadSaysWhatThatLeaves(t *testing.T) {
+	const stand, dropped = "the runs counted against its session stand", "nothing of the fresh run is kept"
+	for name, c := range map[string]struct {
+		mark        UnstartedMark
+		says, never []string
+	}{
+		"in the session counted": {mark: UnstartedMark{Unstarted: executorkeep.Unstarted{Session: "s-1", Times: 1}},
+			says: []string{stand}, never: []string{dropped}},
+		"beside one set aside": {mark: UnstartedMark{Unstarted: executorkeep.Unstarted{Session: "s-base", Times: 2}, Aside: true},
+			says: []string{stand, dropped}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			inBubble(t, func(t *testing.T) {
+				rig, _, _ := keepingRig(t)
+				run := rig.launchKept(t, "t1")
+				run.SessionID, run.Unstarted = "s-1", &c.mark
+				if !run.asksAnswer() {
+					t.Fatal("the premise: the read of this run asks whether its model answered")
+				}
+				rig.runner.CollectErr = errBoxBlip
+				spooled, _, err := rig.coordinator.readLost(t.Context(), run)
+				if err != nil {
+					t.Fatalf("the lost run's read: %v", err)
+				}
+				rig.coordinator.keepLater(t.Context(), spooled)
+				rig.awaitKeeps()
+			})
+			var lines []string
+			for line := range strings.Lines(logs.String()) {
+				if strings.Contains(line, "sandbox_lost_run_unread") {
+					lines = append(lines, line)
+				}
+			}
+			if len(lines) != 1 || !strings.Contains(lines[0], "level=WARN") || !strings.Contains(lines[0], errBoxBlip.Error()) {
+				t.Fatalf("the read logged %q, want one warning naming why the stream could not be read", lines)
+			}
+			for _, words := range c.says {
+				if !strings.Contains(lines[0], words) {
+					t.Errorf("the warning does not say %q: %s", words, lines[0])
+				}
+			}
+			for _, words := range c.never {
+				if strings.Contains(lines[0], words) {
+					t.Errorf("the warning says %q of a run kept as any other: %s", words, lines[0])
+				}
+			}
+		})
+	}
+}
+
 // A ROUND THAT CALLED A TOOL IS NOT COUNTED, whatever its job's stream shows: the
 // bridge's own log says it acted, where a release's events are none this build
 // knows, and carried on afresh it would act twice.
