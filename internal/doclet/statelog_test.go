@@ -34,6 +34,8 @@ func TestThePagesDomainIsACertifiedDomain(t *testing.T) {
 			// the identity claim must still hold. A suite run with a
 			// detector would prove the easy half.
 			Applier: doclet.NewApplier(nil, nil),
+			Record:  doclet.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: these tables ship in the replicated
 			// estate's own migration, so a fresh store already has
 			// them. A domain that created its tables from test code
@@ -347,4 +349,15 @@ func gateSuiteEviction(node string, readmitted bool) doclet.Eviction {
 		NodeID: node, EvictedBy: "suite",
 		EvictedAt: time.Unix(1_700_000_000, 0).UTC(), Readmitted: readmitted,
 	}
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return doclet.DecodeMutation(doclet.MutationRecord{
+		RecordEnvelope: doclet.RecordEnvelope{
+			Subject: doclet.Subject{Kind: doclet.ObjectKind(kind)}, Op: doclet.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

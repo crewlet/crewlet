@@ -24,6 +24,8 @@ func TestTheUsageDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  usage.Domain{},
 			Applier: usage.NewApplier(),
+			// THE RECORD HOLDS EVERYTHING: this domain has no payload beneath it.
+			Record: usage.Record{},
 			// Migrate is nil: the tables ship in the replicated
 			// migration `a_nodes_day_is_replicated`, so a fresh store
 			// already has them — a schema created from test code would

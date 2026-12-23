@@ -27,6 +27,8 @@ func TestTheDatastoreDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  artifactdata.Domain{},
 			Applier: artifactdata.NewApplier("suite-node", nil),
+			Record:  artifactdata.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0044).
 			Encode:     encodeSuiteRecord,
@@ -227,4 +229,15 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	_, err = w.Write(ctx, artifactdata.Call{Authority: suiteAuthority()},
 		artifacts.IDFor("the suite's store"), writePayload("suite").Write)
 	return err
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return artifactdata.DecodeMutation(artifactdata.MutationRecord{
+		RecordEnvelope: artifactdata.RecordEnvelope{
+			Subject: artifactdata.Subject{Kind: artifactdata.ObjectKind(kind)}, Op: artifactdata.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

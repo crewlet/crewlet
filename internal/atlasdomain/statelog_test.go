@@ -23,6 +23,8 @@ func TestTheAtlasDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  atlasdomain.Domain{},
 			Applier: atlasdomain.NewApplier(),
+			Record:  atlasdomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the tables ship in the replicated estate's own
 			// migration (0163).
 			Encode:        encodeSuiteRecord,
@@ -276,4 +278,15 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		OpID: statelog.NewOpID(time.Now(), "suite"),
 	}, claim, atlasdomain.NoIfMatch)
 	return err
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return atlasdomain.DecodeMutation(atlasdomain.MutationRecord{
+		RecordEnvelope: atlasdomain.RecordEnvelope{
+			Subject: atlasdomain.Subject{Kind: atlasdomain.ObjectKind(kind)}, Op: atlasdomain.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

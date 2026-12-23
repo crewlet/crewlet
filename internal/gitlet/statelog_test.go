@@ -33,6 +33,8 @@ func TestTheCodeDomainPassesTheStateLogSuite(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  gitlet.Domain{},
 			Applier: gitlet.NewApplier(nil),
+			Record:  gitlet.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the tables ship in the replicated estate's
 			// own migration, so the suite proves the schema that ships.
 			Encode:        encodeSuiteRecord,
@@ -568,4 +570,15 @@ func gateSuiteEviction(node string, readmitted bool) gitlet.Eviction {
 		NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteAt, Readmitted: readmitted,
 	}
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return gitlet.DecodeMutation(gitlet.MutationRecord{
+		RecordEnvelope: gitlet.RecordEnvelope{
+			Subject: gitlet.Subject{Kind: gitlet.ObjectKind(kind)}, Op: gitlet.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

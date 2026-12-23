@@ -27,6 +27,8 @@ func TestTheAssistantDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  assistantdomain.Domain{},
 			Applier: assistantdomain.NewApplier(),
+			Record:  assistantdomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0048), so a fresh store already has them.
 			Encode:     encodeSuiteRecord,
@@ -275,4 +277,15 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			})
 	}
 	return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return assistantdomain.DecodeMutation(assistantdomain.MutationRecord{
+		RecordEnvelope: assistantdomain.RecordEnvelope{
+			Subject: assistantdomain.Subject{Kind: assistantdomain.ObjectKind(kind)}, Op: assistantdomain.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

@@ -36,6 +36,8 @@ func TestTheChatDomainIsACertifiedDomain(t *testing.T) {
 			// applier — the contract is that nil is a no-op, and this
 			// is the run that holds it to that.
 			Applier: chatlet.NewApplier("suite-node", nil),
+			Record:  chatlet.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: these tables ship in the replicated
 			// estate's own migration
 			// (`replicated/0055_the_chat_domain_lands.sql`), so a fresh
@@ -432,4 +434,15 @@ func gateSuiteEviction(node string, readmitted bool) chatlet.Eviction {
 		NodeID: node, EvictedBy: "suite",
 		EvictedAt: time.Unix(1_700_000_000, 0).UTC(), Readmitted: readmitted,
 	}
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return chatlet.DecodeMutation(chatlet.MutationRecord{
+		RecordEnvelope: chatlet.RecordEnvelope{
+			Subject: chatlet.Subject{Kind: chatlet.ObjectKind(kind)}, Op: chatlet.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

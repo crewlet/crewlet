@@ -13,7 +13,9 @@
 // read, the version a record is stamped at — the lowest that reads what it
 // carries, because an older build decides by it, and for a record that
 // installs a gate exactly what its own changed apply needs, because an older
-// build HALTS at a gate it cannot read rather than retaining it — the record
+// build HALTS at a gate it cannot read rather than retaining it — the key a
+// record may hold that no row names, which an older build would apply the record
+// without — the record
 // no build that read a version number may take for one of its own, because it
 // would apply it by rules its writer no longer keeps — the record
 // that must name the node that wrote it and the generation it was decided in,
@@ -129,6 +131,14 @@ type Candidate struct {
 	// fails nowhere else.
 	Carrying func(field statelog.VersionedField) ([]byte, error)
 
+	// Record is the zero value of the domain's record, envelope and all, and
+	// Payload that of the one a record of (kind, op) carries under "mutation":
+	// nil where it carries none, an error where the domain has no such record.
+	// Together they are every key its records may hold, which [Keys] holds to
+	// the domain's table. A nil Payload says the record holds everything itself.
+	Record  any
+	Payload func(kind, op string) (any, error)
+
 	// Kinds are the subject kinds the suite may publish; the first is used
 	// wherever one is needed.
 	Kinds []string
@@ -182,6 +192,7 @@ func Run(t *testing.T, new Factory) {
 	t.Run("envelope", func(t *testing.T) { runEnvelope(t, new) })
 	t.Run("apply", func(t *testing.T) { runApply(t, new) })
 	t.Run("versions", func(t *testing.T) { runVersions(t, new) })
+	t.Run("keys", func(t *testing.T) { runKeys(t, new) })
 	t.Run("stamp", func(t *testing.T) { runStamp(t, new) })
 	t.Run("numbered builds", func(t *testing.T) { runNumbered(t, new) })
 	t.Run("evictions", func(t *testing.T) { runEvictions(t, new) })

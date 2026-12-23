@@ -33,6 +33,8 @@ func TestTheVectorDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  search.Domain{},
 			Applier: search.NewApplier(),
+			// THE RECORD HOLDS EVERYTHING: this domain has no payload beneath it.
+			Record: search.VectorRecord{},
 			// Migrate is nil: these tables ship in the replicated
 			// estate's own migration, so a fresh store already has
 			// them. A domain that created its tables from test code

@@ -30,6 +30,8 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  executordomain.Domain{},
 			Applier: executordomain.NewApplier(),
+			Record:  executordomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0073), so a fresh store already has them.
 			Encode: encodeSuiteRecord,
@@ -548,4 +550,15 @@ func TestEveryHarnessRecordNamesWhatItsWritersWaitAsks(t *testing.T) {
 				"wait asks", name, env.Needs, asked)
 		}
 	}
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return executordomain.DecodeMutation(executordomain.MutationRecord{
+		RecordEnvelope: executordomain.RecordEnvelope{
+			Subject: executordomain.Subject{Kind: executordomain.ObjectKind(kind)}, Op: executordomain.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

@@ -85,6 +85,7 @@ func control() statelogtest.Candidate {
 	return statelogtest.Candidate{
 		Domain:        controlDomain{},
 		Applier:       controlApplier{},
+		Record:        controlRecord{},
 		Kinds:         []string{"widget"},
 		Rows:          rowsOver(controlDomain{}),
 		Write:         controlWrite(func(s statelog.Stamp) statelog.Stamp { return s }),

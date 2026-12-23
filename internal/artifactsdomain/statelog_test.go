@@ -30,6 +30,8 @@ func TestTheArtifactsDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  artifactsdomain.Domain{},
 			Applier: artifactsdomain.NewApplier("suite-node", nil, nil),
+			Record:  artifactsdomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the replicated estate's migration 0043 ships
 			// these tables.
 			Encode: encodeSuiteRecord,
@@ -494,4 +496,15 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 			},
 		})
 	return err
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return artifactsdomain.DecodeMutation(artifactsdomain.MutationRecord{
+		RecordEnvelope: artifactsdomain.RecordEnvelope{
+			Subject: artifactsdomain.Subject{Kind: artifactsdomain.ObjectKind(kind)}, Op: artifactsdomain.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

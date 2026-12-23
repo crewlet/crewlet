@@ -26,6 +26,8 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 			Domain: iamdomain.Domain{},
 			// NO DIRECTORY SIGNAL: nothing here rebuilds a registry.
 			Applier: iamdomain.NewApplier("suite-node", nil),
+			Record:  iamdomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the tables ship in the replicated estate's
 			// migrations, so the suite proves the schema they create.
 			Encode: encodeSuiteRecord,
@@ -315,4 +317,46 @@ func suitePayload(kind iamdomain.ObjectKind, id string) (
 		return iamdomain.OpTrimmed, "", nil, iamdomain.RootScope()
 	}
 	return iamdomain.OpUpdate, suitePerson, nil, person
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, by the
+// decoder its applier reads the op with. No op is written on two kinds with two
+// payloads, so the kind decides nothing.
+func recordPayload(_, op string) (any, error) {
+	empty := []byte(`{}`)
+	switch iamdomain.OpKind(op) {
+	case iamdomain.OpInvite:
+		return iamdomain.DecodeInvitation(empty)
+	case iamdomain.OpCancel:
+		return iamdomain.DecodeCancellation(empty)
+	case iamdomain.OpEnrol:
+		return iamdomain.DecodeEnrolled(empty)
+	case iamdomain.OpIdentity:
+		return iamdomain.DecodeIdentity(empty)
+	case iamdomain.OpLink:
+		return iamdomain.DecodeIssuerLink(empty)
+	case iamdomain.OpUpdate:
+		return iamdomain.DecodePerson(empty)
+	case iamdomain.OpStatus:
+		return iamdomain.DecodeStatus(empty)
+	case iamdomain.OpRevoke:
+		return iamdomain.DecodeRevocation(empty)
+	case iamdomain.OpPassword:
+		return iamdomain.DecodePasswordChange(empty)
+	case iamdomain.OpRemove:
+		return iamdomain.DecodeRemoval(empty)
+	case iamdomain.OpOpen, iamdomain.OpClose:
+		return iamdomain.DecodeSession(empty)
+	case iamdomain.OpInvalidate:
+		return iamdomain.DecodeInvalidation(empty)
+	case iamdomain.OpSweep:
+		return iamdomain.DecodeSweep(empty)
+	case iamdomain.OpEviction:
+		return iamdomain.DecodeEviction(empty)
+	case iamdomain.OpGeneration:
+		return iamdomain.DecodeGeneration(empty)
+	case iamdomain.OpBarrier, iamdomain.OpTrimmed:
+		return nil, nil
+	}
+	return nil, fmt.Errorf("no payload is stated for %q", op)
 }

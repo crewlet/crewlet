@@ -28,6 +28,8 @@ func TestTheAccessDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  accessdomain.Domain{},
 			Applier: accessdomain.NewApplier(),
+			Record:  accessdomain.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the tables ship in the replicated estate's own
 			// migrations (0151, 0161 for the verdicts, 0203 for growth).
 			Encode:        encodeSuiteRecord,
@@ -278,4 +280,15 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	}, accessdomain.NewTold{Handle: "suite-seat", Turn: uuid.NewString(),
 		Digest: "sha256:" + string(make64('b')), Snapshot: json.RawMessage(`{"v":1}`), Baseline: true})
 	return err
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, off the
+// domain's own decoder.
+func recordPayload(kind, op string) (any, error) {
+	return accessdomain.DecodeMutation(accessdomain.MutationRecord{
+		RecordEnvelope: accessdomain.RecordEnvelope{
+			Subject: accessdomain.Subject{Kind: accessdomain.ObjectKind(kind)}, Op: accessdomain.OpKind(op),
+		},
+		Mutation: []byte(`{}`),
+	})
 }

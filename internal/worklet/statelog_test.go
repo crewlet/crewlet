@@ -30,6 +30,8 @@ func TestTheTrackerIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  worklet.Domain{},
 			Applier: worklet.NewApplier(nil),
+			Record:  worklet.MutationRecord{},
+			Payload: recordPayload,
 			// Migrate is nil: the tracker's tables ship in the replicated
 			// estate's own migration, so the suite proves the migrated schema.
 			Encode: encodeSuiteRecord,
@@ -525,4 +527,44 @@ func gateSuiteEviction(node string, readmitted bool) worklet.Eviction {
 		NodeID: node, EvictedBy: "suite",
 		EvictedAt: time.Unix(1_700_000_000, 0).UTC(), Readmitted: readmitted,
 	}
+}
+
+// recordPayload is the zero value of what a record of (kind, op) carries, as the
+// tracker's applier decodes it.
+func recordPayload(kind, op string) (any, error) {
+	type at struct {
+		kind worklet.ObjectKind
+		op   worklet.OpKind
+	}
+	stated, ok := map[at]any{
+		{worklet.KindTask, worklet.OpCreate}:    worklet.TaskCreate{},
+		{worklet.KindTask, worklet.OpPatch}:     worklet.TaskPatch{},
+		{worklet.KindTask, worklet.OpTombstone}: worklet.TaskPatch{},
+		{worklet.KindTask, worklet.OpRestore}:   worklet.TaskPatch{},
+		{worklet.KindTask, worklet.OpPurge}: struct {
+			Reason string `json:"reason"`
+		}{},
+		{worklet.KindTurn, worklet.OpTurn}:             worklet.TurnRecord{},
+		{worklet.KindFlow, worklet.OpFlow}:             worklet.FlowRecord{},
+		{worklet.KindWatch, worklet.OpWatch}:           worklet.WatchRecord{},
+		{worklet.KindEviction, worklet.OpEviction}:     worklet.Eviction{},
+		{worklet.KindGeneration, worklet.OpGeneration}: worklet.Generation{},
+		{worklet.KindBarrier, worklet.OpBarrier}:       nil,
+		{worklet.KindTrimmed, worklet.OpTrimmed}:       nil,
+		{worklet.KindProject, worklet.OpCreate}:        worklet.Project{},
+		{worklet.KindProject, worklet.OpPatch}:         worklet.Project{},
+		{worklet.KindTags, worklet.OpPatch}:            worklet.TagSet{},
+		{worklet.KindCatalogue, worklet.OpPatch}:       worklet.FieldCatalogue{},
+		{worklet.KindView, worklet.OpPatch}:            worklet.View{},
+		{worklet.KindPerson, worklet.OpPatch}:          worklet.Person{},
+		{worklet.KindFile, worklet.OpPatch}:            worklet.File{},
+		{worklet.KindAlias, worklet.OpCreate}:          worklet.KeyAlias{},
+		{worklet.KindCounter, worklet.OpPatch}:         worklet.Counter{},
+		{worklet.KindRankOrder, worklet.OpPatch}:       worklet.RankOrder{},
+		{worklet.KindRoster, worklet.OpPatch}:          worklet.Roster{},
+	}[at{worklet.ObjectKind(kind), worklet.OpKind(op)}]
+	if !ok {
+		return nil, fmt.Errorf("no payload is stated for (%s, %s)", kind, op)
+	}
+	return stated, nil
 }
