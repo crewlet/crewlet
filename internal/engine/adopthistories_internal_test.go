@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -44,8 +45,8 @@ func keepsATaskAlone(t *testing.T, b *config.Bootstrap, cfg *config.Company, pas
 }
 
 // writesOnEveryLog boots b at generation 1, has it write there, one record on every log among
-// them, and stops it: what evicting a machine that is gone writes. It answers where b stood.
-func writesOnEveryLog(t *testing.T, b *config.Bootstrap, cfg *config.Company) statelog.Position {
+// them, and stops it: what evicting a machine that is gone writes.
+func writesOnEveryLog(t *testing.T, b *config.Bootstrap, cfg *config.Company) {
 	t.Helper()
 	e, back := bootNode(t, b, cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, e))
@@ -58,12 +59,10 @@ func writesOnEveryLog(t *testing.T, b *config.Bootstrap, cfg *config.Company) st
 		t.Fatalf("evict node-old: %v (%+v)", err, res)
 	}
 	e.core.Load().log.publishPositions(t.Context())
-	at := trackerStands(e)
-	if held := taskState(t, e, onlyOnB).title; at.Generation != 1 || held != onlyOnBTitle {
+	if at, held := trackerStands(e), taskState(t, e, onlyOnB).title; at.Generation != 1 || held != onlyOnBTitle {
 		t.Fatalf("B stands at %s and holds its task as %q: the premise fails", at, held)
 	}
 	stopNode(e, back)
-	return at
 }
 
 // THE COPY WAS RESTORED TWICE, and each time another node re-anchored. A discards what the
@@ -109,7 +108,7 @@ func TestRowsThatReplayedAnotherOpenersRecordNeverWentThroughIt(t *testing.T) {
 	empty := filepath.Join(brokertest.TempDir(t), "empty")
 	d.a.Stream.StoreDir, d.b.Stream.StoreDir = empty, empty
 	reanchorsAndOffers(t, &d.b, d.cfg)
-	stoodB := writesOnEveryLog(t, &d.b, d.cfg)
+	writesOnEveryLog(t, &d.b, d.cfg)
 
 	ea, backA := bootNode(t, &d.a, d.cfg)
 	a := ea.core.Load().log
@@ -131,10 +130,20 @@ func TestRowsThatReplayedAnotherOpenersRecordNeverWentThroughIt(t *testing.T) {
 			t.Fatalf("A's reanchor of %s with no flag: %v", running.spec.Name, err)
 		}
 	}
-	waitUntil(t, 20*time.Second, "A to apply all of B's at generation 2", func() bool {
+	waitUntil(t, 20*time.Second, "A to apply the whole log at generation 2", func() bool {
+		stats, err := tracker.log.Stats(t.Context())
 		at := trackerStands(ea)
-		return at.Generation == 2 && at.Seq >= stoodB.Seq
+		return err == nil && at.Generation == 2 && at.Seq >= stats.LastSeq
 	})
+	// WHAT ITS NEXT REANCHOR WOULD SAY: B's opener of 1 was consumed at 2, by rows of A's.
+	enc, err := generationEncoder(tracker.domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	through, err := statelog.WentThrough(t.Context(), a.estate().Reader(), tracker.domain, tracker.spec, enc, tracker.standing(), 2)
+	if err != nil || !slices.Equal(through, []uint32{0, 2}) {
+		t.Errorf("A's rows went through %v (%v), want 0 and its own 2: 1 is B's, which they only replayed", through, err)
+	}
 	a.publishPositions(t.Context())
 	offered := snapshotOf(t, ea, d.a.Node.ID)
 	stopNode(ea, backA)
