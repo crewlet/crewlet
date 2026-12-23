@@ -20,7 +20,7 @@ import (
 // samples are the pass's own; the quota is one read more.
 
 // openBox is whether p is a box still open: not ended, nor being deleted.
-func openBox(p *corev1.Pod) bool { return !podEnded(p) && kubeBoxID.MatchString(p.Name) }
+func openBox(p *corev1.Pod) bool { return !podEnded(p) && kubeBoxID().MatchString(p.Name) }
 
 // usedTogether is what the open boxes of pods, read at the API server's time at,
 // use together by their samples.

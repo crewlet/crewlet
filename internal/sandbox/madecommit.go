@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/gitref"
@@ -37,23 +38,31 @@ const (
 // made elsewhere is worded otherwise: a checkout, a reset, a rebase's start and
 // finish, any fast-forward.
 var (
-	createdLog = regexp.MustCompile(`^(?:commit(?: \((?:initial|amend|merge|cherry-pick|rebase)\))?|am|` +
-		`(?:rebase|pull(?: .*?)?) \((?:pick|reword|edit|squash|fixup|merge|continue)\)):(?: |$)`)
+	createdLog = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:commit(?: \((?:initial|amend|merge|cherry-pick|rebase)\))?|am|` +
+			`(?:rebase|pull(?: .*?)?) \((?:pick|reword|edit|squash|fixup|merge|continue)\)):(?: |$)`)
+	})
 	// pickedLog is a cherry-pick or a revert, whose fast-forward is logged with
 	// that word WHOLE in its subject's place: a subject holding it is a commit's.
-	pickedLog  = regexp.MustCompile(`^(?:cherry-pick|revert):(?: (.*))?$`)
-	mergedLog  = regexp.MustCompile(`^(?:merge|pull)(?: .*)?: (?:Merge made by the '[^']*' strategy\.|In-index merge)$`)
-	rewroteLog = regexp.MustCompile(`^(?:(?:reword|split|fixup): updating .|replay --(?:onto|advance|revert)\b|` +
-		`filter-branch: rewrite$)`)
+	pickedLog = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:cherry-pick|revert):(?: (.*))?$`)
+	})
+	mergedLog = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:merge|pull)(?: .*)?: (?:Merge made by the '[^']*' strategy\.|In-index merge)$`)
+	})
+	rewroteLog = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:(?:reword|split|fixup): updating .|replay --(?:onto|advance|revert)\b|` +
+			`filter-branch: rewrite$)`)
+	})
 )
 
 // createdHere reports whether text, a log entry's, is one git writes for a
 // commit it created.
 func createdHere(text string) bool {
-	if picked := pickedLog.FindStringSubmatch(text); picked != nil {
+	if picked := pickedLog().FindStringSubmatch(text); picked != nil {
 		return picked[1] != "fast-forward"
 	}
-	return createdLog.MatchString(text) || mergedLog.MatchString(text) || rewroteLog.MatchString(text)
+	return createdLog().MatchString(text) || mergedLog().MatchString(text) || rewroteLog().MatchString(text)
 }
 
 // MadeCommits is those of ids, whole commit ids, created in a checkout under
