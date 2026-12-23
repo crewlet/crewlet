@@ -709,9 +709,9 @@ type seatRouters struct {
 	last    map[string]<-chan struct{}
 	routes  map[string]*seatRoute
 	stopped bool
-	// asked is each seat's question of its boxes now out, as its stop, and asking
-	// every one's goroutine ([Engine.askMakers]).
-	asked  map[string]context.CancelFunc
+	// asked is each seat's question of its boxes now out, and asking every one's
+	// goroutine ([Engine.askMakers]).
+	asked  map[string]*boxQuestion
 	asking sync.WaitGroup
 	// marks is the receipts being written off a read's path ([Engine.tookOver]),
 	// waited out as the routers stop.
@@ -781,8 +781,8 @@ func (e *Engine) followSeat(handle string, busy bool) {
 	r, running := routers.running[handle]
 	if !busy {
 		delete(routers.routes, handle)
-		if stop := routers.asked[handle]; stop != nil {
-			stop()
+		if out := routers.asked[handle]; out != nil {
+			out.stop()
 		}
 	}
 	switch {
@@ -844,8 +844,8 @@ func (e *Engine) stopRouters() {
 	for _, r := range routers.running {
 		r.cancel()
 	}
-	for _, stop := range routers.asked {
-		stop()
+	for _, out := range routers.asked {
+		out.stop()
 	}
 	routers.running, routers.routes = nil, nil
 	ends := slices.Collect(maps.Values(routers.last))

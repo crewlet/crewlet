@@ -503,6 +503,51 @@ func TestEveryCheckArrivesOnceBesideTheQuestion(t *testing.T) {
 	}
 }
 
+// WHAT IS ASKED WHILE A QUESTION IS OUT IS ONE QUESTION MORE, however many commits it
+// names: the last of six checks, each on its own commit, waits for two questions, below
+// the cap and at it.
+//
+// Mutation: drop what is asked meanwhile, and each commit is a question of its own, ten
+// seconds each where a box hangs.
+func TestWhatIsAskedMeanwhileIsOneQuestionMore(t *testing.T) {
+	t.Parallel()
+	var commits []string
+	for _, c := range "abcdef" {
+		commits = append(commits, strings.Repeat(string(c), 40))
+	}
+	for _, limit := range []int{2, 3} {
+		t.Run(fmt.Sprintf("two runs of %d", limit), func(t *testing.T) {
+			t.Parallel()
+			hangs, release := make(chan string, 8), make(chan struct{})
+			var left atomic.Bool
+			r := newChartRig(t)
+			boxes, ran := r.live(t, limit, map[string]boxSays{
+				"run-1": hangingBox(hangs, release, &left), "run-2": saysMade(commits...)})
+			r.checkFailed(t, commits[0], "github:run:0")
+			<-hangs
+			for i, commit := range commits[1:] {
+				r.checkFailed(t, commit, fmt.Sprintf("github:run:%d", i+1))
+			}
+			waitFor(t, "the other commits to be the next question", func() bool {
+				routers := &r.e.wakeRouters
+				routers.mu.Lock()
+				defer routers.mu.Unlock()
+				out := routers.asked["swe"]
+				return out != nil && len(slices.DeleteFunc(slices.Clone(out.next["run-1"].commits),
+					func(c string) bool { return c == commits[0] })) == len(commits)-1
+			})
+			close(release)
+			waitFor(t, "every check to reach its maker", func() bool { return r.heldBy(t, "run-2") == len(commits) })
+			if got := [2]int{len(boxes["run-1"].Execs()), len(boxes["run-2"].Execs())}; got != [2]int{2, 2} {
+				t.Errorf("the boxes were asked %v times of %d commits, want twice each", got, len(commits))
+			}
+			if got := ran(); len(got) != 0 {
+				t.Errorf("turns started on %v, want none", got)
+			}
+		})
+	}
+}
+
 // A QUESTION ENDS WITH THE NODE'S ROUTERS, and with the seat's last run. The stop waits for
 // it and hands nothing back: the check set aside is still the broker's, acknowledged to
 // nobody, for the node that takes the seat next. With no run left there is no maker to

@@ -75,7 +75,11 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 		d.noteSkipped(ctx, handle, evs, surviving, skipped)
 		return queue.Ack(), true, false
 	}
-	return d.waitAside(ctx, handle, evs, at, "it waits for the seat's run it relates to"), true, false
+	reason := "it waits for the seat's run it relates to"
+	if at.Key == makerKey {
+		reason = "the seat's boxes are asked which of them made its commit"
+	}
+	return d.waitAside(ctx, handle, evs, at, reason), true, false
 }
 
 // waitAside sets evs aside on handle's inbox under at, for reason, or holds the

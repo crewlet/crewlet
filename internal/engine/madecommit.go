@@ -34,6 +34,18 @@ type boxAsk struct {
 	commits []string
 }
 
+// add puts commits to what run's box is still to be asked.
+func (a boxAsks) add(run sandbox.PendingRun, commits ...string) {
+	ask := a[run.TurnID]
+	ask.run = run
+	for _, commit := range commits {
+		if !slices.Contains(ask.commits, commit) {
+			ask.commits = append(ask.commits, commit)
+		}
+	}
+	a[run.TurnID] = ask
+}
+
 // findMaker adds to work the run whose box made the commit ev names: a check
 // that failed on a branch the run pushed with git names nothing else of the
 // run's. Where a box has yet to say, it adds the question to asks and reports true,
@@ -63,12 +75,8 @@ func (e *Engine) findMaker(handle string, runs []sandbox.PendingRun, ev *events.
 	} else {
 		for _, run := range runs {
 			if memo.owes(o.commit, run) {
-				ask := asks[run.TurnID]
-				ask.run = run
-				if !slices.Contains(ask.commits, o.commit) {
-					ask.commits = append(ask.commits, o.commit)
-				}
-				asks[run.TurnID], waits = ask, true
+				asks.add(run, o.commit)
+				waits = true
 			}
 		}
 		maker = memo.makerOf(o.commit)
@@ -85,12 +93,20 @@ func (e *Engine) findMaker(handle string, runs []sandbox.PendingRun, ev *events.
 // are asked which of them made its commit. No run holds it.
 const makerKey = "commit-maker"
 
+// boxQuestion is a seat's question of its boxes now out, for route's memo: how it is
+// stopped, and what was asked since, which is the next one.
+type boxQuestion struct {
+	stop  context.CancelFunc
+	route *seatRoute
+	next  boxAsks
+}
+
 // askMakers has the boxes of asks asked beside handle's inbox: NEITHER ITS ROUTER NOR
 // ITS DISPATCHER WAITS, since each reads the seat's mail one at a time. ONE QUESTION
-// OF A SEAT IS OUT AT A TIME, with all its own time; as it ends, what waits under
-// [makerKey] is handed back and the router reads again, so what it did not cover is
-// asked then. An end before the event is set aside hands it back too
-// ([queue.EventQueue.Readmit]).
+// OF A SEAT IS OUT AT A TIME, with all its own time, and WHAT IS ASKED MEANWHILE IS THE
+// NEXT ONE, whole, so an event waits for two at most. As each ends, what waits under
+// [makerKey] is handed back and the router reads again. An end before the event is set
+// aside hands it back too ([queue.EventQueue.Readmit]).
 //
 // It ends early as the seat's last run leaves, and with the node's routers
 // ([Engine.stopRouters]), which hands nothing back: the event was acknowledged to
@@ -99,24 +115,39 @@ func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute,
 	routers := &e.wakeRouters
 	routers.mu.Lock()
 	defer routers.mu.Unlock()
-	if routers.stopped || routers.asked[handle] != nil {
+	if routers.stopped {
+		return
+	}
+	if out := routers.asked[handle]; out != nil {
+		if out.route != route {
+			out.route, out.next = route, boxAsks{} // The seat's runs left meanwhile.
+		}
+		for _, ask := range asks {
+			out.next.add(ask.run, ask.commits...)
+		}
 		return
 	}
 	// PAST THE READ THAT ASKED, which waits for no answer.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	if routers.asked == nil {
-		routers.asked = map[string]context.CancelFunc{}
+		routers.asked = map[string]*boxQuestion{}
 	}
-	routers.asked[handle] = cancel
+	out := &boxQuestion{stop: cancel, route: route, next: boxAsks{}}
+	routers.asked[handle] = out
 	routers.asking.Go(func() {
 		defer cancel()
-		e.findOut(ctx, handle, route, asks)
-		routers.mu.Lock()
-		delete(routers.asked, handle)
-		stopped := routers.stopped
-		routers.mu.Unlock()
-		if !stopped {
-			e.handBackAsked(context.WithoutCancel(ctx), handle)
+		for more := true; more; {
+			e.findOut(ctx, handle, route, asks)
+			routers.mu.Lock()
+			route, asks, out.next = out.route, out.next, boxAsks{}
+			if more = len(asks) > 0 && ctx.Err() == nil; !more {
+				delete(routers.asked, handle)
+			}
+			stopped := routers.stopped
+			routers.mu.Unlock()
+			if !stopped {
+				e.handBackAsked(context.WithoutCancel(ctx), handle)
+			}
 		}
 	})
 }
@@ -124,9 +155,12 @@ func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute,
 // handBackAsked hands back what waited on handle's boxes, and has the router read.
 func (e *Engine) handBackAsked(ctx context.Context, handle string) {
 	if rt := e.sandbox.Load(); rt != nil {
-		if _, err := rt.coordinator.HandBack(ctx, handle, makerKey); err != nil {
+		if n, err := rt.coordinator.HandBack(ctx, handle, makerKey); err != nil {
 			log.WarnContext(ctx, "seat_commit_maker_hand_back_failed", "seat", handle, "error", err.Error(),
 				"detail", "a failed check waits on until the next one is asked about, or this node lets the seat go")
+		} else {
+			log.DebugContext(ctx, "seat_commit_maker_handed_back", "seat", handle, "deliveries", n,
+				"detail", "the seat's boxes were asked which of them made the commit")
 		}
 	}
 	e.nudgeRouter(handle)
