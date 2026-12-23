@@ -84,7 +84,7 @@ func (l *Local) recordSetup(ctx context.Context, layout boxLayout, spec Spec, st
 
 // KeepBox keeps box id where it ran, for its conversation's next turn: its job
 // ended (a container stopped, a direct box's job and all it was set up with killed), every login it
-// was seeded with written back ([collectCredentials]) and removed, the run's
+// was seeded with written back ([collectCredentials]) and removed where it lies, the run's
 // Gitlet credential removed, every credential file a link led out of a
 // container's home emptied ([containerBox.emptyLanded]), and every file of its
 // home holding one of secrets (what its launches handed it, at least eight
@@ -131,7 +131,7 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 		endMarked(ctx, layout, JobStopGrace)
 	}
 	// THE VALUES THE LOGINS HELD ARE IN secrets ALREADY, read before the keep.
-	if _, err = dropLogin(ctx, layout, nil); err != nil {
+	if _, err = dropLogin(ctx, layout, nil, false); err != nil {
 		return KeptFacts{}, err
 	}
 	removed, bytes, err := homecache.Scrub(layout.home(), secrets)
@@ -215,18 +215,22 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 }
 
 // removeLoginFiles removes from a box every file the engine wrote into it from a
-// credential that it can name: the login files at names and the run's Gitlet
-// credential ([GitAccessFile]). Every other such file is the scan's
-// ([homecache.Scrub]). Through the home's root, so no link the box made leads a
-// removal elsewhere.
-func removeLoginFiles(layout boxLayout, names []string) error {
+// credential that it can name: the login files at names, the place of each
+// ([boxLayout.loginPlace]), and the run's Gitlet credential ([GitAccessFile]). Every
+// other such file is the scan's ([homecache.Scrub]). Through the home's root, so no
+// link the box made leads a removal elsewhere: a login behind one put there since is
+// an error, but where stepped left ([dropLogin]).
+func removeLoginFiles(layout boxLayout, names []string, stepped bool) error {
 	home, err := layout.openHome()
 	if err != nil {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
 	}
 	defer func() { _ = home.Close() }()
 	for _, rel := range slices.Concat(names, []string{GitAccessFile}) {
-		if err := home.Remove(rel); err != nil && !absent(err) {
+		err = home.Remove(rel)
+		if rel != GitAccessFile && stepped && movedSince(err) {
+			layout.saysUnplaced(rel, loginMoved(rel))
+		} else if err != nil && !absent(err) {
 			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
 		}
 	}

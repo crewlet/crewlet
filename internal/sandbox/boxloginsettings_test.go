@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -452,7 +453,8 @@ func TestTheEntrysOwnAddressStaysWithoutItsKey(t *testing.T) {
 
 // A BOX THAT COULD NOT BE GIVEN ITS LOGIN ANSWERS THAT, a new one and a kept one's
 // next turn, so its job is not recorded as signed in by its entry; one whose entry
-// nobody signed in to left nothing out. A login that does not read ends no launch.
+// nobody signed in to left nothing out. A login that does not read ends no launch. One
+// linked to another file of the box goes in there, beside what it holds.
 //
 // Mutation: answer nothing for a box seeded with none.
 func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
@@ -463,10 +465,11 @@ func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, target := range map[string]string{
-		"linked out of the box":            filepath.Join(t.TempDir(), "env"),
-		"linked to another file inside it": filepath.Join(b.Home(), "own.env"),
+	for name, tc := range map[string]struct{ target, keptOut string }{
+		"linked out of the box":            {filepath.Join(t.TempDir(), "env"), envRel},
+		"linked to another file inside it": {filepath.Join(b.Home(), "own.env"), ""},
 	} {
+		target := tc.target
 		link := filepath.Join(b.Home(), envRel)
 		if err = os.RemoveAll(link); err != nil {
 			t.Fatal(err)
@@ -475,13 +478,19 @@ func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
 		if err = os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		box := &directBox{layout: layout, credentials: seedCredentials(t.Context(), layout, b.files, b.rules)}
-		dropped, err := box.HoldSeeded(t.Context(), b.files, b.rules, nil)
-		if err != nil || dropped.keptOut != envRel {
-			t.Errorf("%s: the login is answered as kept out for %q (%v), want %q", name, dropped.keptOut, err, envRel)
+		seeded := seedCredentials(t.Context(), layout, b.files, b.rules)
+		if err = errors.Join(removeLoginRecord(layout), recordCredentialMap(layout, seeded)); err != nil {
+			t.Fatal(err)
 		}
-		if got := readOr(t, target); got != "TOOL_LIMIT=7\n" {
+		box := &directBox{layout: layout, credentials: seeded}
+		dropped, err := box.HoldSeeded(t.Context(), b.files, b.rules, nil)
+		if err != nil || dropped.keptOut != tc.keptOut {
+			t.Errorf("%s: the login is answered as kept out for %q (%v), want %q", name, dropped.keptOut, err, tc.keptOut)
+		}
+		if got := readOr(t, target); tc.keptOut != "" && got != "TOOL_LIMIT=7\n" {
 			t.Errorf("%s: the link leads to %q, want it as it was", name, got)
+		} else if tc.keptOut == "" && (!strings.Contains(got, "OPENAI_API_KEY") || !strings.Contains(got, "TOOL_LIMIT")) {
+			t.Errorf("%s: the link leads to %q, want the login beside the setting", name, got)
 		}
 	}
 	inTheWay := filepath.Join(t.TempDir(), "auth.json")

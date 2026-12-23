@@ -182,6 +182,9 @@ type boxLayout struct {
 	// fixedHome is the box's home where its backend keeps it at a fixed path
 	// ([LocalOptions.Home]), else empty and the home is under root.
 	fixedHome string
+	// seenHome is the box's home as the box names it, "" where that is the host's
+	// path for it: what an absolute link in the home is judged by ([boxLayout.loginPlace]).
+	seenHome string
 	// credentialSteps observes this box's teardown login write-back
 	// ([hostbox.CredentialSteps]): its backend's ([Local.credentialSteps]), nil
 	// in production. On the layout because the layout is the one value every
@@ -342,10 +345,18 @@ type seededCredential struct {
 	Seed   string                  `json:"seed"`
 	Rule   harnessprofile.FileRule `json:"rule"`
 
+	// At is where in the home the file was last put or seen to lie, its path's links
+	// followed ([boxLayout.loginPlace]); "" is not known.
+	At string `json:"at,omitempty"`
+
 	// Brought is what a mixed file came with, its settings too, which goes out of
 	// the box with the login. NIL IS NOT RECORDED, by a build that does not know the
 	// field: every login key goes then. A build that drops it leaves the settings.
 	Brought *harnessprofile.Brought `json:"brought,omitempty"`
+
+	// unplaced marks one whose path names no file of the engine's any more, for the
+	// drop that found it so ([givenAt]). Never recorded: the next look finds it again.
+	unplaced bool
 }
 
 // brought is Brought, nothing for none recorded.
@@ -419,8 +430,8 @@ func loginsOf(files map[string]string) []boxLogin {
 // ([hostbox.ReadCredentials]), so a seed never straddles a write, and seeded
 // WHOLE OR NOT AT ALL ([seedLogin]): a harness handed half a login fails inside
 // the run in a way nothing outside explains. Keys come from an
-// operator-overridable profile, so they go through hostbox.SafeJoin: a
-// "../../etc/cron.d/x" would otherwise write a host file.
+// operator-overridable profile, so each is placed in the home first
+// ([boxLayout.loginPlace]): a "../../etc/cron.d/x" would otherwise write a host file.
 func seedCredentials(
 	ctx context.Context, l boxLayout, files map[string]string, rules map[string]harnessprofile.FileRule,
 ) map[string]seededCredential {
@@ -468,18 +479,48 @@ func loginsHeld(files map[string]string, rules map[string]harnessprofile.FileRul
 func seedLogin(
 	ctx context.Context, l boxLayout, login boxLogin, rules map[string]harnessprofile.FileRule,
 ) (map[string]seededCredential, error) {
-	// VALIDATED BEFORE ANYTHING IS READ, so a login with one path out of the box is
+	// PLACED BEFORE ANYTHING IS READ, so a login with one path out of the box is
 	// seeded nowhere.
-	for relative := range login.files {
-		if _, err := hostbox.SafeJoin(l.home(), relative); err != nil {
-			return nil, fmt.Errorf("the credential path %q: %w", relative, err)
-		}
+	places, err := l.takesLogin(login.files)
+	if err != nil {
+		return nil, err
 	}
 	seed, err := readLoginSeed(ctx, login, rules)
 	if err != nil {
 		return nil, err
 	}
+	nowAt(seed.record, places)
 	return seed.record, seed.put(ctx, l)
+}
+
+// takesLogin is where each of files, a login's by their paths in the home, lies in the
+// box at l, or why one has no place there.
+func (l boxLayout) takesLogin(files map[string]string) (map[string]string, error) {
+	home, err := l.openHome()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = home.Close() }()
+	places := map[string]string{}
+	for _, relative := range slices.Sorted(maps.Keys(files)) {
+		if places[relative], err = l.loginPlace(home, relative); err != nil {
+			return nil, fmt.Errorf("the credential path %q: %w", relative, err)
+		}
+	}
+	return places, nil
+}
+
+// nowAt sets where each file of seeded lies, by places, and reports whether one lay
+// elsewhere before.
+func nowAt(seeded map[string]seededCredential, places map[string]string) bool {
+	moved := false
+	for rel, rec := range seeded {
+		if at := places[rel]; at != rec.At {
+			moved, rec.At = true, at
+			seeded[rel] = rec
+		}
+	}
+	return moved
 }
 
 // loginSeed is one login read to seed a box with: what the box's record says of
@@ -544,8 +585,9 @@ func (s loginSeed) holds() bool {
 	return false
 }
 
-// put writes s's files into the box at l, every one or none, through the box's
-// home ([boxLayout.openHome]), where no component of a path leads out of it.
+// put writes s's files into the box at l, every one or none, each where its path
+// leads in the box's home ([boxLayout.loginPlace]), its directories made there, so a
+// link to nothing leads to the login then.
 func (s loginSeed) put(ctx context.Context, l boxLayout) error {
 	home, err := l.openHome()
 	if err != nil {
@@ -554,19 +596,32 @@ func (s loginSeed) put(ctx context.Context, l boxLayout) error {
 	defer func() { _ = home.Close() }()
 	var written []string
 	for _, relative := range slices.Sorted(maps.Keys(s.content)) {
-		target, content := filepath.Clean(relative), s.content[relative]
+		content := s.content[relative]
+		target, placeErr := l.loginPlace(home, relative)
+		if placeErr != nil {
+			return errors.Join(fmt.Errorf("seeding %q: %w", relative, placeErr), takeBack(home, written))
+		}
 		if rule := s.record[relative].Rule; rule.Mixed() {
 			content = ontoBoxFile(ctx, l, home, target, rule, content)
 		}
-		if err := writeBoxFile(home, target, content); err != nil {
-			for _, name := range written {
-				_ = home.Remove(name)
-			}
-			return fmt.Errorf("seeding %q: %w", relative, err)
+		if err = writeBoxFile(home, target, content); movedSince(err) {
+			err = loginMoved(relative)
+		}
+		if err != nil {
+			return errors.Join(fmt.Errorf("seeding %q: %w", relative, err), takeBack(home, written))
 		}
 		written = append(written, target)
 	}
 	return nil
+}
+
+// takeBack removes the files of a login that was not written whole.
+func takeBack(home *os.Root, written []string) error {
+	var failed error
+	for _, name := range written {
+		failed = errors.Join(failed, home.Remove(name))
+	}
+	return failed
 }
 
 // ontoBoxFile is shared, a mixed file, as the box l is given it: whole, over what
@@ -626,19 +681,15 @@ func digestOf(content []byte) string {
 // box's RECORD, out of its reach: the operator's profile says where it is written.
 //
 // A TEARDOWN, so it takes [context.WithoutCancel]; its one wait, another
-// writer's lock, is bounded. The error, each login not written back, is logged
+// writer's lock, is bounded. The errors, each a login not written back, are logged
 // already: a box that ends goes on without it, one that lives on keeps its copy.
-func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) error {
+func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) []error {
 	ctx = context.WithoutCancel(ctx)
-	files := map[string]string{}
-	for relative, rec := range seeded {
-		files[relative] = rec.Source
-	}
 	commit := func(dir string, names []string, next map[string][]byte) error {
 		return hostbox.WriteCredentials(dir, names, next, l.credentialSteps)
 	}
 	var failed []error
-	for _, login := range loginsOf(files) {
+	for _, login := range loginsOf(sourcesOf(seeded)) {
 		got, err := writeBackLogin(ctx, l, login, seeded, commit)
 		if err != nil {
 			localLog.Warn("local_sandbox_credential_writeback_failed",
@@ -660,7 +711,7 @@ func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seed
 			}
 		}
 	}
-	return errors.Join(failed...)
+	return failed
 }
 
 // writeBack is what a teardown did with one login file.
@@ -739,22 +790,19 @@ func writeBackLogin(
 		rec := seeded[relative]
 		name := filepath.Base(rec.Source)
 		byName[name] = relative
-		if rec.Seed == "" {
+		if rec.Seed == "" || rec.unplaced {
 			continue
 		}
-		// READ THROUGH THE HOME'S ROOT, after the run that had the home to
-		// itself: whatever it made of the directories on the way, the read
-		// stays in the box ([boxLayout.openHome]). A path that leads out holds
-		// no login of the run's, as one that is gone.
-		content, present, readErr := readBoxFile(home, filepath.Clean(relative))
-		if readErr != nil {
-			if _, check := hostbox.SafeJoin(l.home(), relative); check != nil && !errors.Is(check, hostbox.ErrEscape) {
-				return nil, fmt.Errorf("the credential path %q: %w", relative, check)
-			} else if check == nil {
-				return nil, readErr
-			}
-			localLog.Warn("local_sandbox_credential_linked_out", "sandbox_id", l.id, "file", relative,
-				"detail", "the path leads out of the box, so what is there is no login of its run's and is not written back")
+		// READ WHERE ITS PATH LEADS, after the run that had the home to itself, and
+		// through the home's root, so whatever it made of the way the read stays in
+		// the box. A path that leads out of the home holds no login of the run's, as
+		// one that is gone.
+		content, present, readErr := l.readLogin(home, relative)
+		var unplaced *unplacedLoginError
+		if errors.As(readErr, &unplaced) && !unplaced.inHome {
+			l.saysUnplaced(relative, unplaced)
+		} else if readErr != nil {
+			return nil, readErr
 		}
 		if present {
 			held[relative] = content
@@ -1363,8 +1411,17 @@ func (l *Local) layout(id string) (boxLayout, error) {
 	if err := checkBoxID(id); err != nil {
 		return boxLayout{}, err
 	}
-	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
-		credentialSteps: l.credentialSteps, loginStep: l.loginStep}, nil
+	return l.layoutOf(id), nil
+}
+
+// layoutOf is [Local.layout] of an id known to be a box's.
+func (l *Local) layoutOf(id string) boxLayout {
+	layout := boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
+		credentialSteps: l.credentialSteps, loginStep: l.loginStep}
+	if l.opts.Placement == Container {
+		layout.seenHome = DefaultHome
+	}
+	return layout
 }
 
 // checkBoxID refuses an id that names no one entry of a directory of boxes, or
@@ -1976,10 +2033,7 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if !entry.IsDir() {
 			continue
 		}
-		layout := boxLayout{
-			id: entry.Name(), root: filepath.Join(boxes, entry.Name()), fixedHome: l.opts.Home,
-			credentialSteps: l.credentialSteps,
-		}
+		layout := l.layoutOf(entry.Name())
 		if !lastSeen(layout).Before(cutoff) {
 			continue
 		}
