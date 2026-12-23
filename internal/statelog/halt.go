@@ -116,12 +116,14 @@ const reanchorOwn = "Each data node re-anchors its own copy of this log. Run her
 // rebuiltRemedy is how this node's rows go on where a log was rebuilt under them AND
 // re-anchored by a peer. THE PEER'S EVICTION COMES FROM ELSEWHERE: rows keyed to a deleted
 // stream write none on the new one ([Publisher.checkIdentity]), and the reanchor waits for
-// it ([PermitReanchor]). The peer writes its own, or this node does over empty rows.
-const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, evict the " +
-	"peer, then re-anchor here every log this node refuses. This node can't evict it over these rows, which are " +
-	"keyed to a stream that was deleted. If the peer still runs, evict it there (`crewlet retention evict <peer> " +
-	"-confirm <peer> -force`) and stop it. If it's gone for good, stop this node, " + MoveAside + " and start it. " +
-	"Evict the peer from here, stop this node, put both files back in place of the new ones, and start it"
+// it ([PermitReanchor]). The peer writes its own, or this node does over empty rows, whose
+// `-wal` goes before the old file comes back: that one may have none to replace it with.
+const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, evict " +
+	"every node that stands at the new generation, then re-anchor here every log this node refuses. This node " +
+	"can't evict one over these rows, which are keyed to a stream that was deleted. If a peer still runs, evict " +
+	"it there (`crewlet retention evict <peer> -confirm <peer> -force`) and stop it. If it's gone for good, stop " +
+	"this node, " + MoveAside + " and start it. Evict the peer from here and stop this node. Remove the new " +
+	"database and its `-wal`, put back what was moved aside, and start it"
 
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.

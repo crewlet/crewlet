@@ -231,7 +231,7 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)
 	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "evict it there") ||
-		!strings.Contains(said, "put both files back") || strings.Contains(said, "evict node-2") {
+		!strings.Contains(said, "put back what was moved aside") || strings.Contains(said, "evict node-2") {
 		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot and both ways to evict the peer elsewhere", said)
 	}
 	// ROWS KEYED TO NO STREAM are not held to a deleted one: that eviction goes through.
@@ -1980,12 +1980,19 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		h := passedBy(t, self, nobody)
 		own := []string{"this node's own record", "re-runs the reanchor"}
 		says(t, h.runner.Stopped(), own, []string{"adopts a snapshot", "peer"})
-		// AND ONLY THE REANCHOR ENDS IT: no reading of the register makes
-		// this node's own record somebody else's.
-		if changed, _, err := h.runner.RecheckPassed(t.Context(), holds(5, everyNodeRuns)); err != nil || changed {
+		// AND NO READING OF THE REGISTER makes this node's own record somebody
+		// else's while the log holds it. Mutation: judge it by the register alone.
+		now, openers := holds(5, everyNodeRuns), map[uint32]string{2: self}
+		now.Openers = func(context.Context, uint32, uint32) (map[uint32]string, error) { return openers, nil }
+		if changed, _, err := h.runner.RecheckPassed(t.Context(), now); err != nil || changed {
 			t.Fatalf("RecheckPassed on this node's own attempt = (%v, %v), want nothing", changed, err)
 		}
 		says(t, h.runner.StreamIdentity(), own, []string{"adopts a snapshot"})
+		// A RESTORE THAT TOOK THE RECORD takes the attempt with it. Mutation: keep it.
+		openers, now.Fleet, now.Evicted = nil, 1, 0
+		if _, lifted, err := h.runner.RecheckPassed(t.Context(), now); err != nil || !lifted || !h.runner.StopLifted() {
+			t.Fatalf("RecheckPassed once the log lost that record = lifted %v (%v), want it gone", lifted, err)
+		}
 	})
 
 	t.Run("an eviction after the verdict moves the remedy, and a readmission back", func(t *testing.T) {

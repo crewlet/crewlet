@@ -1380,21 +1380,26 @@ type GenerationHolders struct {
 // left no row to ask by). ONE THAT NO ROW AND NO RECORD STATES ANY MORE falls to the
 // newest generation one does, and goes where none is past the rows: called evicted, it
 // would ask for a reanchor that finds nothing to do. This node's own attempt stays its
-// own. A lifted verdict leaves the stop it caused ([Runner.StopLifted]).
+// own while the log holds its record. A lifted verdict leaves the stop it caused
+// ([Runner.StopLifted]).
 func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (changed, lifted bool, err error) {
 	r.mu.Lock()
 	held, own := r.passed, r.cursor.Generation
 	r.mu.Unlock()
-	if held == nil || held.holder == passedByOwnAttempt {
+	if held == nil {
 		return false, false, nil
 	}
 	next := *held
 	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
-	if now.Fleet < held.fleet && now.Evicted < held.fleet {
+	attempt := held.holder == passedByOwnAttempt
+	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
 		openers, err := now.Openers(ctx, own, held.fleet)
 		if err != nil {
 			return false, false, fmt.Errorf("statelog: read who opened the generations of %s past %d: %w",
 				r.spec.Name, own, err)
+		}
+		if writer, opened := openers[held.fleet]; attempt && opened && writer == r.nodeID {
+			return false, false, nil
 		}
 		next.fleet = max(now.Fleet, now.Evicted)
 		for gen := range openers {

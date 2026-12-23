@@ -686,12 +686,12 @@ crewlet retention reanchor -stream CREWLET_TRACKER_LOG
 
 #### Evicting a peer from a log that was built again
 
-On a log that was deleted and rebuilt, a node left behind can't evict the peer: its rows are keyed to the deleted log, so it writes nothing on the new one, and its reanchor waits for that eviction. Its rows can still be the ones worth keeping (it may have re-anchored the deleted log before), and going on with them gives up what only the peer's rows hold. Evict the peer from elsewhere, then re-anchor every log the node refuses:
+On a log that was deleted and rebuilt, a node left behind can't evict the peer: its rows are keyed to the deleted log, so it writes nothing on the new one, and its reanchor waits for that eviction. Its rows can still be the ones worth keeping (it may have re-anchored the deleted log before), and going on with them gives up what only the peer's rows hold. Evict every node that stands at the new generation from elsewhere, then re-anchor every log the node refuses:
 
 - **The peer still runs.** Evict it on itself, then stop it: `crewlet retention evict node-4 -confirm node-4 -force`.
-- **The peer is gone.** Stop the node left behind, move its replicated database and the `-wal` beside it aside, and start it: it comes up on the new log with no rows of the deleted one. Evict the peer from there, stop the node, put both files back in place of the new ones, and start it.
+- **The peer is gone.** Stop the node left behind, move its replicated database and the `-wal` beside it aside, and start it: it comes up on the new log with no rows of the deleted one. Evict the peer from there and stop the node. Remove the new database **and its `-wal`**, then put back what you moved aside, and start it. The old database may have no `-wal` of its own, and the new one's, left beside it, would corrupt it.
 
-Where two nodes re-anchor one rebuilt log at the same moment, the one whose record lands second refuses, names the other, and commits nothing: evict one of the two as the refusal says.
+Two nodes that re-anchor one rebuilt log at the same moment can open different generations. If the lower one's record stood first, the higher one refuses, names the other, and commits nothing: evict one of the two as the refusal says. If the higher one's stood first, it goes on, and the lower one is passed and adopts from it.
 
 A log built again counts its generations from 1 again. A position from the deleted log is therefore past nothing on the new one, whatever its number: it stops no node there, `crewlet retention status` shows it as `left`, a readmission is refused on it, and a node with such rows neither trims the new log nor publishes a floor for it.
 
