@@ -2168,7 +2168,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	left := map[string]bool{}
 	for _, put := range ranked {
 		if left[put.path] {
-			continue // its room went to a file ranked before it
+			continue // PUSHED OUT by one ranked before it, which gave its room back: once, there
 		}
 		need, store := planned[put.path], put.store != nil
 		taken = taken.plus(holds[put.path], -1)

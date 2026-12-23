@@ -440,10 +440,39 @@ func TestASetsStoresAreBoundedTogetherApartFromItsText(t *testing.T) {
 	}
 }
 
+// setWithinBounds fails t unless handle's set, counted anew from what is stored, is
+// within every bound.
+func setWithinBounds(t *testing.T, n *writeNode, handle string) {
+	t.Helper()
+	read, err := n.reader().HarnessSet(t.Context(), handle, "claude-code", statelog.Freshness{Level: statelog.ReadStale})
+	if err != nil {
+		t.Fatalf("read %s's harness files: %v", handle, err)
+	}
+	text, stores, keyed := int64(0), int64(0), 0
+	for _, f := range read.Set.Files {
+		if f.Binary {
+			stores += f.Size
+			continue
+		}
+		text += f.KeptBytes
+		for _, e := range f.Entries {
+			if e.Key != "" {
+				keyed++
+			}
+		}
+	}
+	if files := len(read.Set.Files); text > executorkeep.HarnessSetMaxBytes || stores > executorkeep.HarnessStoresMaxBytes ||
+		files > executorkeep.HarnessSetMaxFiles || keyed > executorkeep.HarnessSetMaxEntries {
+		t.Errorf("%s's set holds %d bytes of text, %d of databases, %d files and %d entries, past a bound", handle, text, stores,
+			files, keyed)
+	}
+}
+
 // WHAT A TURN FREES IS THERE FOR ALL IT WRITES, whichever comes first: a new file that
 // fits beside the smaller copy of another it changed is kept, at each bound, and one
 // written again beside it is not pushed out. A larger copy has no room before its
-// place: it is the one named where the two do not fit.
+// place: it is the one named where the two do not fit. A changed file pushed out by one
+// ranked before it gives its room back once.
 //
 // Mutations, each red: count a stored copy whole until its change's place; count the
 // change from the start whatever its size.
@@ -478,7 +507,7 @@ func TestWhatATurnFreesIsThereForAllItWrites(t *testing.T) {
 	for name, c := range map[string]struct {
 		holds, turn []executorkeep.FileChange
 		again       []string
-		lost        string
+		lost        []string // each by path and reason, in path order
 	}{
 		"text": {holds: []executorkeep.FileChange{memory("memory/y.md", nil, text(900)), memory("memory/z.md", nil, text(900))},
 			turn: []executorkeep.FileChange{memory("memory/a.md", nil, text(500)), memory("memory/z.md", text(900), text(10))}},
@@ -491,7 +520,12 @@ func TestWhatATurnFreesIsThereForAllItWrites(t *testing.T) {
 			turn: []executorkeep.FileChange{memory("memory/a.md", nil, text(500)), memory("of/z.md", text(900), text(10))}},
 		"a larger copy": {holds: []executorkeep.FileChange{memory("memory/y.md", nil, text(900)), memory("memory/z.md", nil, text(500))},
 			turn: []executorkeep.FileChange{memory("memory/a.md", nil, text(500)), memory("memory/z.md", text(500), text(900))},
-			lost: "memory/z.md"},
+			lost: []string{"memory/z.md over_set"}},
+		"a changed one pushed out": {holds: []executorkeep.FileChange{store("memory/s.sqlite", "b", 1<<10, ""),
+			memory("memory/y.md", nil, text(900)), memory("of/z.md", nil, text(900))}, again: []string{"of"},
+			turn: []executorkeep.FileChange{memory("memory/a.md", nil, text(500)), memory("of/z.md", text(900), text(901)),
+				memory("of/zz.md", nil, text(700))},
+			lost: []string{"of/z.md evicted", "of/zz.md rebuilt"}},
 	} {
 		handle := "seat-" + strings.ReplaceAll(name, " ", "-")
 		of := func(files []executorkeep.FileChange) executordomain.HarnessTurn {
@@ -510,13 +544,10 @@ func TestWhatATurnFreesIsThereForAllItWrites(t *testing.T) {
 		for _, f := range res.LeftOut.Files {
 			named = append(named, f.Path+" "+string(f.Why))
 		}
-		var want []string
-		if c.lost != "" {
-			want = []string{c.lost + " " + string(executorkeep.LeftOverSet)}
+		if slices.Sort(named); !slices.Equal(named, c.lost) {
+			t.Errorf("%s: the turn names %v left out, want %v", name, named, c.lost)
 		}
-		if !slices.Equal(named, want) {
-			t.Errorf("%s: the turn names %v left out, want %v", name, named, want)
-		}
+		setWithinBounds(t, n, handle)
 	}
 }
 

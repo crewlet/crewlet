@@ -284,6 +284,7 @@ func TestTheOverlayIsWhatTheDrainStoresOverRandomHistories(t *testing.T) {
 						t.Fatalf("lay %d: %v", i, err)
 					}
 					applied := applyTurn(t, w, turn)
+					setWithinBounds(t, n, "ana")
 					if !slices.Equal(left.Files, applied.LeftOut.Files) || left.More != applied.LeftOut.More {
 						t.Errorf("capture %d laid leaves out %+v, and applied %+v", i, left, applied.LeftOut)
 					}
