@@ -1758,14 +1758,15 @@ The harness's standing instructions tell it that it is *not* the last step, so i
 The runner also reconstructs an **activity transcript** from each harness's event stream (OpenCode's line-flushed `--format json` events, Claude Code's `stream-json` messages) in one shape, the grammar `internal/activityline` declares:
 
 - what the agent said, untagged;
-- each tool call numbered in its run with its tool and a preview of its subject (`[tool 3] Bash: go test ./...`); where the preview cuts the subject, the whole of it follows a line at a time (`[input 3] ...`, redacted with the preview and held to 8 KiB in whole lines); a tool with no subject field of its own, an MCP server's, is named by its arguments as compact JSON;
+- each tool call numbered in its run with its tool and a preview of its subject (`[tool 3] Bash: go test ./...`); where the preview cuts the subject, the whole of it follows a line at a time (`[input 3] ...`, redacted with the preview and held to 8 KiB in whole lines); a tool with no subject field of its own, an MCP server's, is named by its arguments as compact JSON, and a call that speaks in a [meet](meets.md) by what the run says there, the rest of its arguments after it;
 - its result (`[ok 3 2400ms]`, or `[failed 3 35ms]` with the first line of its error), timed where the harness's stream says when the call began and ended; a shell command the stream says exited with any code but zero failed, whatever the harness calls it, its exit code first (`[failed 3 35ms] exit code 1: --- FAIL: TestRetry (+12 more line(s))`);
 - a command its call left running in the background has its result once it ends (`[failed 3] exit code 1`), read off the harness's own record where its stream leaves that out, and none where the agent stopped it, where it still ran as the run ended, or where nothing told the run how it ended (Hermes Agent says so only to an agent that asks);
-- a person's note as the run's hook handed it over (`[steer]`);
+- whose note or message reached the run as it worked, in the words of what handed it over (`[steer]`);
+- what others said to it in a meet, a line at a time and redacted: each message under its number among those the run heard and its writer's key (`[heard 2 lead] Keep the flag.`; no key for Crewlet's own word). What the launch's prompt tells of a meet opens the transcript, so a run that a call started opens with what it was asked; the rest is read off the answer of the call that waited for it, or off a message handed to the run as it worked where the harness's stream shows one (Claude Code, GitHub Copilot CLI, Kimi Code, Pi and Qwen Code);
 - the engine's own notes (`[note]`, lines not read or a middle left out);
 - how a run that did not succeed ended (`[error]`).
 
-The dashboard draws it as rows of calls, results and narration. It holds **never a tool's output** (a successful result's body is a whole file or everything a command printed; the transcript summarises it), nor the model's thinking, nor a message type the build does not know. The error stream is the transcript only where the event stream says nothing, such as a harness that failed before it could stream.
+The dashboard draws it as rows of calls, results and narration, and a meet as a script, each speaker by name. Beside what was said in a meet it holds **never a tool's output** (a successful result's body is a whole file or everything a command printed; the transcript summarises it), nor the model's thinking, nor a message type the build does not know. The error stream is the transcript, under what the prompt told of a meet, only where the event stream says nothing, such as a harness that failed before it could stream.
 
 **The run's failed and repeated steps go to its reviewer.** From the same stream the runner lists every call that failed and every call made ten times or more, one call being a tool given the same thing again (another edit of a file is another call; a command is the same one run in the same place, whatever the agent called it): the tool, the first line of what it was given, how often it was made and how often it failed, how late in the run the last to fail was made, whether one made after it worked, and the first and last line of why, secrets removed. Of a long output a harness hands over only a part; where that is the start alone, the last line says that the rest was cut. The list is the run's newest 20 within 7 KiB, the older counted, and is read off the whole stream, so the transcript's left-out middle hides no step. The steps of a round's jobs are kept together on the run's record (`round_steps`) until the round is reviewed, and the reviewer reads them under `## Steps that failed or repeated`, [fenced](agent-runtime.md#text-somebody-else-wrote) since a command prints anybody's words. It is told that a failed step is by itself no reason to send the work back, and that a step missing from the list proves nothing.
 
@@ -4154,11 +4155,13 @@ pin of what a resume loads](#a-claude-code-runs-session) in an `env` block. The 
   a system reminder in a user message for all three. Each is headed
   `PostToolBatch hook additional context:` or `Stop hook additional context:`.
   The hook's line never reaches a request: the run's stream shows it live as
-  `[steer] a note from ada reached the run`.
+  `[steer] a note from ada reached the run`. Under it the line carries the words
+  of each message said in a meet, whole within the hook's budget, for the run's
+  transcript (`[heard]`).
 - **How a person's transcript shows it.** Each note, late call or message a hook
   handed the model reads once, off its firing's `hook_additional_context`
-  record, behind the hook's line, read off the firing's `hook_system_message`
-  record in the main thread less its take's token. The copies 2.1.310, 2.1.322
+  record, behind the first of the hook's lines, read off the firing's
+  `hook_system_message` record in the main thread. The copies 2.1.310, 2.1.322
   and 2.1.330 write beside it (the record's rendered form, the request's blob,
   the hook's stdout and, at `Stop`, its summary) read as nothing.
 - **How the session shows a note taken.** The hook's transcript line ends in its

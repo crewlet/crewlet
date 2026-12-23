@@ -1544,6 +1544,10 @@ func (p Paths) FreshBrief() string { return p.WorkDir() + "/brief-fresh.md" }
 // place on that verdict alone.
 func (p Paths) RefusedBrief() string { return p.WorkDir() + "/brief-refused.md" }
 
+// MeetTold is where [Runner.Start] writes what its run's brief tells of a meet
+// ([meetTold]), for the run's transcript to open with ([transcriptLines.opens]).
+func (p Paths) MeetTold() string { return p.WorkDir() + "/meet-told.md" }
+
 // System is where a run's standing instructions ([sandbox.RunRequest.System])
 // are written for its harness to add to its own system prompt: named on Claude
 // Code's command line, listed in the configuration an OpenCode run is handed

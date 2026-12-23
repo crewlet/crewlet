@@ -390,7 +390,7 @@ func (d *piEvents) entry(e piEntry) {
 		if json.Unmarshal(e.Content, &text) != nil {
 			text = piText(e.Content)
 		}
-		d.transcript.add(activityline.Words(activityline.TagSteer, firstLine(text, transcriptDetailLimit)))
+		d.transcript.handed(text)
 	}
 }
 
@@ -428,12 +428,15 @@ func (d *piEvents) completed(ev piLine) {
 		seq = d.seq
 	}
 	code, printed := piExit(ev)
-	if !ev.IsError {
-		d.transcript.exited(seq, code, printed, activityline.Took{})
-		return
-	}
 	var result struct {
 		Content json.RawMessage `json:"content"`
+	}
+	if !ev.IsError {
+		d.transcript.exited(seq, code, printed, activityline.Took{})
+		if meetToolOf(ev.ToolName).hears && json.Unmarshal(ev.Result, &result) == nil {
+			d.transcript.answeredInMeet(piText(result.Content))
+		}
+		return
 	}
 	_ = json.Unmarshal(ev.Result, &result)
 	d.transcript.failed(seq, firstNonBlank(exitFailure(code, printed), piText(result.Content), "failed"),

@@ -30,12 +30,12 @@ func openCodeLines(n int) string {
 // redaction settled, so a password's key a later line may answer is left out,
 // saying the stream was still being written; one cut or written over
 // meanwhile is refused as a piece, the run no success. A local collection
-// under no bound reads it whole.
+// under no bound reads it whole. Each holds what its brief told of a meet, once.
 //
 // Mutations, each red: hand on the unended last line of a stream still being
 // written; end its transcript as though it had ended; leave the note out;
 // show its answer, joined across events, as it stands; take a cut stream for
-// whole.
+// whole; drop what the brief told with a cut stream.
 func TestAnEventStreamIsReadAsOneVersionOfIt(t *testing.T) {
 	t.Parallel()
 	// Its answer's last line a password's key, whose value a line written
@@ -94,6 +94,7 @@ func TestAnEventStreamIsReadAsOneVersionOfIt(t *testing.T) {
 			}
 			b.Put(p.Result(), opened)
 			b.Put(p.ExitCode(), "0")
+			b.Put(p.MeetTold(), leadSaid("Which flag?"))
 			b.Streams = func(path string, r io.Reader) io.Reader {
 				if path == p.Result() {
 					c.edit(b, path)
@@ -103,6 +104,9 @@ func TestAnEventStreamIsReadAsOneVersionOfIt(t *testing.T) {
 			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
 			if err != nil {
 				t.Fatalf("Collect: %v", err)
+			}
+			if strings.Count(res.Transcript, "[heard 1 lead] Which flag?") != 1 {
+				t.Errorf("what the brief told of a meet is not in the transcript once: %.300q", res.Transcript)
 			}
 			c.check(t, res)
 		})

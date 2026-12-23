@@ -26,8 +26,9 @@ import (
 // newest request is measured off the same lines ([claudeEvents.measure]).
 //
 // The transcript is OpenCode's shape ([activityline]), each call timed by the lines'
-// own timestamps. Never a result's body or thinking; unknown types are skipped, and
-// one system line shows, a hook's note ([claudeSteerLine]).
+// own timestamps. Never thinking, nor a result's body but what others said in a meet
+// ([meetTool.hears]); unknown types are skipped, and one system line shows, a hook's
+// note ([claudeSteerSaid]).
 
 // claudeEventWire is the part of one stream line this decoder reads: the
 // result's keys ([claudeResultWire]), a system line's text and a message, each
@@ -40,7 +41,7 @@ import (
 type claudeEventWire struct {
 	claudeResultWire
 	// Content is a system line's text, read only on an informational line
-	// ([claudeSteerLine]); raw, because an unknown subtype may carry anything.
+	// ([claudeSteerSaid]); raw, because an unknown subtype may carry anything.
 	Content json.RawMessage `json:"content"`
 	// Message is an assistant or a user line's message ([claudeMessageWire]).
 	Message json.RawMessage `json:"message"`
@@ -526,8 +527,8 @@ func (d *claudeEvents) Line(line []byte) {
 		if looseString(ev.Subtype) == "api_retry" && string(ev.ErrorStatus) == "null" {
 			d.retried = true
 		}
-		if line, ok := claudeSteerLine(looseString(ev.Subtype), ev.Content); ok {
-			d.transcript.add(line)
+		if said, ok := claudeSteerSaid(looseString(ev.Subtype), ev.Content); ok {
+			d.transcript.handed(said)
 		}
 	case "assistant":
 		message := claudeMessageOf(ev.Message)
@@ -563,7 +564,7 @@ func (d *claudeEvents) Line(line []byte) {
 				d.transcript.call(d.seq, firstNonBlank(block.Name, "tool"), claudeToolSubject(block), block.Input)
 				if block.ID != "" {
 					d.calls.put(block.ID, claudeCall{seq: d.seq, at: claudeStamp(ev.Timestamp),
-						command: claudeShellCommand(block), stops: claudeStops(block)})
+						command: claudeShellCommand(block), stops: claudeStops(block), meet: meetToolOf(block.Name).hears})
 				}
 			}
 			return nil
@@ -592,6 +593,9 @@ func (d *claudeEvents) Line(line []byte) {
 				}
 			default:
 				d.transcript.ok(call.seq, took)
+				if call.meet {
+					d.transcript.answeredInMeet(claudeResultText(block.Content))
+				}
 			}
 			return nil
 		})
@@ -863,24 +867,9 @@ var claudeSteerPrefix = sync.OnceValue(func() *regexp.Regexp {
 // claudeHookOpening opens every line the run's own hook says.
 const claudeHookOpening = "crewlet: "
 
-// claudeSteerLine is a [activityline.TagSteer] line: the first line of what the run's own hook
-// said ([claudeSteerSaid]), redacted and bounded as a live line is
-// ([firstLine]): the one place a person watching sees the note arrive. Nothing
-// for any other system message.
-func claudeSteerLine(subtype string, raw json.RawMessage) (string, bool) {
-	said, ok := claudeSteerSaid(subtype, raw)
-	if !ok {
-		return "", false
-	}
-	line := firstLine(said, transcriptDetailLimit)
-	if line == "" {
-		return "", false
-	}
-	return activityline.Words(activityline.TagSteer, line), true
-}
-
 // claudeSteerSaid is what the run's own hook said as it handed the model a
-// note or a late call, of the stream's `system/informational` line: after the
+// note, a message or a late call, of the stream's `system/informational` line, the
+// one place a person watching sees it arrive ([transcriptLines.handed]): after the
 // event's opening, its system message read as the session's record of it is
 // ([claudeHookSaid]); false for any other system message. Neither redaction
 // nor a bound is here, because each reader applies its own: the live view
@@ -952,6 +941,8 @@ type claudeCall struct {
 	// command is a shell call's, which the task it starts names by the call, and
 	// stops the task a TaskStop call names.
 	command, stops string
+	// meet is whether its answer holds what others said in a meet ([meetTool.hears]).
+	meet bool
 	// over is whether that task was told ended while the call was in flight, and
 	// why how it failed ([claudeEvents.commandEnds]).
 	over bool

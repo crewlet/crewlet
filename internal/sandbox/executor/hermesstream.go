@@ -218,6 +218,9 @@ func (d *hermesEvents) Line(line []byte) {
 			d.transcript.left(call.seq, said.Process)
 		default:
 			d.transcript.ok(call.seq, activityline.Took{})
+			if meetToolOf(ev.Name).hears {
+				d.transcript.answeredInMeet(ev.Output)
+			}
 		}
 	case "result":
 		if strings.TrimSpace(ev.Text) != "" {
