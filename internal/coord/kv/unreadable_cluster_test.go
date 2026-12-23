@@ -44,7 +44,8 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 	const bucket, blind = "unreadable_create", 1
 	const stream = "KV_" + bucket
 	nc, via := client(0)
-	if _, _, err := openBucket(ctx, via, true, jetstream.KeyValueConfig{Bucket: bucket, Replicas: 3}); err != nil {
+	if _, _, err := openBucket(ctx, via, true, jetstream.KeyValueConfig{Bucket: bucket, Replicas: 3,
+		MaxBytes: 100 << 10}); err != nil {
 		t.Fatalf("open a three-replica bucket: %v", err)
 	}
 	kv := bindBucket(ctx, t, via, bucket)
@@ -52,10 +53,21 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create the key: %v", err)
 	}
-	storedEverywhere(t, c, stream, first)
+	// Files of a bucket this small end at 32 KB, so the key's is not the last one,
+	// which a server reads as it starts.
+	last := first
+	for _, key := range []string{"b", "c", "d"} {
+		if last, err = createKey(ctx, via, kv, key, make([]byte, 20<<10), nil); err != nil {
+			t.Fatalf("create %s: %v", key, err)
+		}
+	}
+	storedEverywhere(t, c, stream, last)
 
-	// STARTED AGAIN, so it has nothing of the bucket in memory, and given the lead.
+	// UNOPENABLE BEFORE THE MEMBER STARTS, or it still has the file's subjects in
+	// memory (for two minutes after their last use), and its check of a write sees
+	// the key by them though a read cannot return it. Then it is given the lead.
 	c.StopMember(blind)
+	mend := brokertest.UnopenableBlock(t, c.Configs[blind].StoreDir, stream, 1)
 	c.RestartMember(t, blind)
 	ask := func(v any, subject string) []byte {
 		t.Helper()
@@ -76,7 +88,6 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 		ask(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: leads}}, "$JS.API.STREAM.LEADER.STEPDOWN.")
 		time.Sleep(250 * time.Millisecond) //fixedwait:liveness
 	}
-	mend := brokertest.Unopenable(t, c.Configs[blind].StoreDir, stream)
 	var said server.JSApiMsgGetResponse
 	reply := ask(server.JSApiMsgGetRequest{LastFor: "$KV." + bucket + ".held"}, "$JS.API.STREAM.MSG.GET.")
 	if err := json.Unmarshal(reply, &said); err != nil || said.Error == nil || !server.IsNatsErr(said.Error, server.JSNoMessageFoundErr) {
