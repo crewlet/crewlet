@@ -16,12 +16,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/metaads"
 )
@@ -55,6 +57,8 @@ type meta struct {
 	noRenew  bool
 	noProof  bool
 	nextID   int
+	// hang, where set, holds every write's answer until it is closed.
+	hang chan struct{}
 }
 
 func newMeta(t *testing.T) *meta {
@@ -95,6 +99,10 @@ func proof(token string) string {
 }
 
 func (f *meta) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.hang != nil && r.Method == "POST" {
+		<-f.hang
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
@@ -401,10 +409,16 @@ func newFixture(t *testing.T, level string, caps bool) *fixture {
 	f := newMeta(t)
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
+	return fixtureOver(t, f, srv.Client(), srv.URL, level, caps)
+}
+
+// fixtureOver is newFixture reaching f at base through client.
+func fixtureOver(t *testing.T, f *meta, client *http.Client, base, level string, caps bool) *fixture {
+	t.Helper()
 	fx := &fixture{f: f, audit: &audit{t: t}, ren: &renewals{}, doc: company(level, caps), leases: &leases{}}
 	values := map[string]string{"${S}": appSecret, "${R}": readToken, "${O}": operateToken, "${A}": adminToken}
 	fx.p = metaads.New(metaads.Deps{Company: func() *config.Company { return fx.doc },
-		Resolve: resolver(values), HTTP: srv.Client(), Base: srv.URL, Audit: fx.audit,
+		Resolve: resolver(values), HTTP: client, Base: base, Audit: fx.audit,
 		Leases: fx.leases, Renewals: fx.ren, Now: func() time.Time { return now }})
 	return fx
 }
@@ -935,6 +949,56 @@ func TestThePassRaisesWhatAPersonMustFix(t *testing.T) {
 		!strings.Contains(kinds[integration.FindingGrantShort], "act_333") ||
 		!strings.Contains(kinds[integration.FindingGrantShort], "operate") {
 		t.Errorf("the pass raised %v", kinds)
+	}
+}
+
+// EVERYTHING UNDER A LEASE ENDS WITHIN IT, cut at growth.ApplyBound, which the
+// engine's lease outlives: an act, whose cut write is recorded as an unknown
+// outcome, since Meta may have made it, and a token's renewal.
+//
+// Mutation: apply or renew on the caller's context, and this fails.
+func TestEverythingUnderALeaseEndsWithinIt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		level string
+		act   func(*testing.T, *fixture) time.Duration
+	}{
+		"an act": {"operate", func(t *testing.T, fx *fixture) time.Duration {
+			pause := fx.call(metaads.ToolPause, map[string]any{"level": "campaign", "ids": []any{"501"}})
+			hold, err := fx.p.Prepare(t.Context(), pause)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if _, err := fx.p.Apply(t.Context(), pause, hold.Binding); err == nil {
+				t.Error("a write past the lease's bound answered no error")
+			}
+			took := time.Since(start)
+			if last := fx.audit.last(); last.step != growth.StepFailed || last.rec.Failure != growth.FailureUnknownOutcome {
+				t.Errorf("the cut write is recorded as %+v, want failed with its outcome unknown", last)
+			}
+			return took
+		}},
+		"a renewal": {"read", func(t *testing.T, fx *fixture) time.Duration {
+			fx.f.expires[readToken] = now.Add(5 * 24 * time.Hour).Unix()
+			start := time.Now()
+			if _, err := fx.p.Prove(t.Context()); err != nil {
+				t.Error(err)
+			}
+			return time.Since(start)
+		}},
+	} {
+		// ON THE BUBBLE'S CLOCK, which moves only once the write is held, so the
+		// bound never runs out before the request leaves. Meta answers long after.
+		synctest.Test(t, func(t *testing.T) {
+			f := newMeta(t)
+			f.hang = make(chan struct{})
+			time.AfterFunc(10*growth.ApplyBound, func() { close(f.hang) })
+			fx := fixtureOver(t, f, httpxtest.InProcess(t, f), "https://graph.example.com", c.level, false)
+			if took := c.act(t, fx); took != growth.ApplyBound {
+				t.Errorf("%s ended after %s, want it cut at %s", name, took, growth.ApplyBound)
+			}
+		})
 	}
 }
 
