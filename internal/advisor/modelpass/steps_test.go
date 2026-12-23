@@ -8,14 +8,48 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/tools/toolargs"
 )
+
+// staffed is a company with one agent, sre, whose one schedule is sweep, in a unit whose own is
+// standup.
+func staffed(t *testing.T) *config.Company {
+	t.Helper()
+	c, err := config.ParseCompanyDocument([]byte(`name: Acme
+providers:
+  llm:
+    p: {model: m}
+  sandbox: {fake: true}
+roles:
+  - name: Owner
+    handle: owner
+    kind: human
+    contact: {slack_user_id: U0OWNER}
+units:
+  - name: Engineering
+    id: eng
+    schedules:
+      - {name: standup, cron: "0 9 * * 1", task: Say what is next., target: each}
+    roles:
+      - name: SRE
+        handle: sre
+        llm: p
+        schedules:
+          - {name: sweep, cron: "0 9 * * 1", task: Sweep.}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
 
 // wordsReads names its reads in words, and fails token spend.
 type wordsReads struct{}
 
 func (wordsReads) Questions() []Question {
-	return []Question{{Name: "tokens", Words: "token spend"}, {Name: "work_items", Words: "work items"}}
+	return []Question{{Name: "tokens", Params: "{days: a number, previous}", Words: "token spend"},
+		{Name: "work_items", Params: "{assignee, status_group, limit}", Words: "work items"}}
 }
 
 func (wordsReads) Answer(_ context.Context, name string, _ map[string]any) (any, error) {
@@ -32,7 +66,7 @@ func (wordsReads) Answer(_ context.Context, name string, _ map[string]any) (any,
 func TestADeepRunsStepsSayWhatItReadInWords(t *testing.T) {
 	t.Parallel()
 	var lines []string
-	s := newDeepSurface(DeepData{Reads: wordsReads{}}, newPace(Deps{}, DefaultDeepBounds),
+	s := newDeepSurface(DeepData{Data: Data{Company: staffed(t)}, Reads: wordsReads{}}, newPace(Deps{}, DefaultDeepBounds),
 		func(p Progress) { lines = append(lines, p.Text) }, nil)
 	s.agenda = []AgendaItem{{ID: "A1"}}
 	for _, raw := range []string{
@@ -59,6 +93,72 @@ func TestADeepRunsStepsSayWhatItReadInWords(t *testing.T) {
 	}
 	if !slices.Equal(lines, want) {
 		t.Errorf("steps =\n%q\nwant\n%q", lines, want)
+	}
+}
+
+// spanReads is one read that takes every parameter a step may say, but for the assignee.
+type spanReads struct{}
+
+func (spanReads) Questions() []Question {
+	return []Question{{Name: "history", Words: "the history",
+		Params: "{seat, name, node, status_group: not_started or active, week, days, previous, range, since, until: RFC 3339, limit}"}}
+}
+
+func (spanReads) Answer(context.Context, string, map[string]any) (any, error) { return nil, nil }
+
+// A STEP SAYS ONLY WHAT THE ENGINE KNOWS FOR ITS OWN of what a read was asked with. The
+// parameters are the model's, which read what anybody wrote, and a step is read as the
+// engine's words: so an agent, a schedule or a server the company has, a state of work, and a
+// time, each where the question takes one, and nothing else. Mutations: say whatever the model
+// gave; go by the value and not by what it is given as; say one the question does not take.
+func TestAStepSaysOnlyWhatTheEngineKnowsForItsOwn(t *testing.T) {
+	t.Parallel()
+	r := newReading(spanReads{}, subjectsOf(staffed(t), []string{"data-2"}), func(Progress) {}, func() {})
+	for _, tc := range []struct{ params, want string }{
+		{`{}`, "the history"},
+		{`{"seat":"sre"}`, "the history for sre"},
+		{`{"name":"sweep"}`, "the history for sweep"},
+		{`{"name":"standup"}`, "the history for standup"},
+		{`{"node":"data-2"}`, "the history for data-2"},
+		{`{"seat":"evil.example","name":"evil.example","node":"evil.example"}`, "the history"},
+		{`{"seat":"data-2","name":"sre","node":"sweep"}`, "the history"},
+		{`{"assignee":"sre"}`, "the history"},
+		{`{"seat":["sre"]}`, "the history"},
+		{`{"status_group":"not_started","limit":30}`, "the history, not started"},
+		{`{"status_group":"sign in at evil.example"}`, "the history"},
+		{`{"week":"2030-W01"}`, "the history, 2030-W01"},
+		{`{"week":"2030-W01 at evil.example"}`, "the history"},
+		{`{"days":7}`, "the history, last 7 days"},
+		{`{"days":7,"previous":true}`, "the history, the 7 days before"},
+		{`{"range":"30d"}`, "the history, last 30 days"},
+		{`{"days":"18005550199"}`, "the history"},
+		{`{"range":"7d at evil.example"}`, "the history"},
+		{`{"since":"2030-01-06T12:00:00Z","until":"2030-01-07T12:00:00Z"}`, "the history, 6 Jan 12:00 to 7 Jan 12:00 UTC"},
+		{`{"since":"evil.example","until":"2030-01-07T12:00:00Z"}`, "the history"},
+	} {
+		params, err := toolargs.Decode([]byte(tc.params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.words("history", params); got != tc.want {
+			t.Errorf("asked with %s, its step says %q, want %q", tc.params, got, tc.want)
+		}
+	}
+}
+
+// A LINE IS CUT WITH NO SPACE AT ITS END, since the log takes none that ends in one and a step
+// whose long reason was cut there would be missing from the trail. Mutation: cut it where its
+// bound falls.
+func TestALineIsCutWithNoSpaceAtItsEnd(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		line  string
+		bytes int
+		want  string
+	}{{"ab cd", 5, "ab cd"}, {"ab cd", 4, "ab c"}, {"ab cd", 3, "ab"}, {"a éb", 3, "a"}, {"aé", 2, "a"}} {
+		if got := cut(tc.line, tc.bytes); got != tc.want {
+			t.Errorf("%q within %d bytes is %q, want %q", tc.line, tc.bytes, got, tc.want)
+		}
 	}
 }
 

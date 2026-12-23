@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
 
@@ -38,7 +39,9 @@ type tool struct {
 }
 
 // tools is every read the model pass is offered. Each answers numbers, closed
-// words, times, handles and record ids, never words somebody wrote.
+// words, times, handles and record ids, never words somebody wrote, but for
+// [unexplainedTool]: the findings a model wrote are among those it answers, and what
+// that model read may be anybody's.
 var tools = map[string]tool{
 	"company_outline": {"The company document's shape: every seat (agent or person) with the model " +
 		"entries it runs on, its round cap and token budgets, and its schedules; the model entries; " +
@@ -57,10 +60,13 @@ var tools = map[string]tool{
 	"schedule_fires": {"Each schedule's fires in the last 7 days and how many moved any work.", firesOf},
 	"rule_findings":  {"What the advisor's own rules already list this week. Never repeat one.", rulesOf},
 	"past_answers":   {"How people dismissed earlier findings of yours: wrong or already known.", answersOf},
-	"findings_to_explain": {"The open findings, the rules' and yours, that have no explanation yet: " +
+	unexplainedTool: {"The open findings, the rules' and yours, that have no explanation yet: " +
 		"each one's id, class, severity, title, why, item, facts and records. Explain them with " +
 		"submit_explanations.", unexplainedOf},
 }
+
+// unexplainedTool is the read of [Data.Unexplained].
+const unexplainedTool = "findings_to_explain"
 
 // unexplainedOf is the open findings to explain, with the records they cite.
 func unexplainedOf(d Data) (any, []advisor.Record) {
@@ -84,8 +90,9 @@ func toolNames() []string { return slices.Sorted(maps.Keys(tools)) }
 
 // surface serves the reads and the submission over one run's data.
 type surface struct {
-	data   Data
-	served *advisor.Served
+	data     Data
+	served   *advisor.Served
+	boundary provenance.Boundary
 
 	mu        sync.Mutex
 	submitted []advisor.Submitted
@@ -152,6 +159,9 @@ func (s *surface) Admit(name string, _ map[string]any) toolloop.Admitted {
 		raw, err := json.Marshal(answer)
 		if err != nil {
 			return toolloop.ToolResult{}, err
+		}
+		if name == unexplainedTool {
+			return fenced(s.boundary, string(raw)), nil
 		}
 		return toolloop.ToolResult{Output: string(raw)}, nil
 	}

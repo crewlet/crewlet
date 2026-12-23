@@ -64,8 +64,10 @@ func (o LookOutcome) Valid() bool { return slices.Contains(LookOutcomes(), o) }
 
 // Lookable is a finding as the model that looks into it is handed it: what an explanation
 // may cite, what it is about, what the Advisor offers for it, and since when it stands.
+// Source is whose words it holds, for the engine alone.
 type Lookable struct {
 	Explainable
+	Source  Source    `json:"-"`
 	Subject Subject   `json:"subject"`
 	Offered string    `json:"offered"`
 	Since   time.Time `json:"open_since"`
@@ -198,6 +200,7 @@ func gravest(a, b Stored) int {
 
 // lookable is s as the model is handed it.
 func lookable(s Stored) Lookable {
-	return Lookable{Explainable: explainable(s), Subject: s.Observation.Finding.Subject,
-		Offered: s.Observation.Finding.Fix.Sentence, Since: s.OpenedAt.UTC()}
+	f := s.Observation.Finding
+	return Lookable{Explainable: explainable(s), Source: f.Source, Subject: f.Subject, Offered: f.Fix.Sentence,
+		Since: s.OpenedAt.UTC()}
 }

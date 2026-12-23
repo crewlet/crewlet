@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -66,9 +67,34 @@ func (s Sources) advisorLookData(ask AskQuestion) func(ctx context.Context, now 
 		if company == nil {
 			return modelpass.LookData{}, errNoCompanyYet
 		}
-		return modelpass.LookData{Company: company, Findings: findings, Docs: s.EngineDocs,
-			Reads: advisorAsks{ask: ask, may: lookReads}, First: firstLookReads(findings)}, nil
+		return modelpass.LookData{Company: company, Servers: s.lookServers(ctx, findings), Findings: findings,
+			Docs: s.EngineDocs, Reads: advisorAsks{ask: ask, may: lookReads}, First: firstLookReads(findings)}, nil
 	}
+}
+
+// lookServers is each server a look may name: the live ones, and those its findings are about,
+// which may be gone. A look goes on without the live ones where they cannot be read, since
+// that may be what it looks into.
+func (s Sources) lookServers(ctx context.Context, findings []advisor.Lookable) []string {
+	ids := []string{}
+	for _, f := range findings {
+		if f.Subject.Kind == advisor.SubjectNode {
+			ids = append(ids, f.Subject.Name)
+		}
+	}
+	if s.Coord == nil {
+		return ids
+	}
+	leases, err := s.Coord.ListLive(ctx, coord.ClassNode)
+	if err != nil {
+		log.WarnContext(ctx, "advisor_look_servers_unread", "error", err.Error())
+	}
+	for _, lease := range leases {
+		if id := nameIn(coord.ClassNode, lease.Resource); !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // The parts of an investigation's bounds a look has, and its rounds: it reads for a few

@@ -42,7 +42,7 @@ func TestADeepRunTakenOverMidAgendaResumesWhereItStood(t *testing.T) {
 
 	first := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{
 		{Text: "reading", Calls: []llmtest.Call{{Name: SnapshotTool, Args: `{}`},
-			{Name: ReadTool, Args: `{"name":"work_items","params":{"assignee":"sre","status_group":"todo"}}`}}},
+			{Name: ReadTool, Args: `{"name":"work_items","params":{"assignee":"qa","status_group":"not_started"}}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
 			verdict("A1", "confirmed", "30 items wait against 10", "snapshot.stats[0].value"),
 			verdict("A2", "refuted", "the health finding names no blocked work", "read_1.total")}},
@@ -58,13 +58,13 @@ func TestADeepRunTakenOverMidAgendaResumesWhereItStood(t *testing.T) {
 	mu.Unlock()
 	if len(last.Agenda) != 3 || last.Agenda[0].Verdict != VerdictConfirmed || last.Agenda[1].Verdict != VerdictRefuted ||
 		last.Agenda[2].Verdict != "" || len(last.Reads) != 1 || last.Reads[0].As != "read_1" ||
-		last.Reads[0].Name != "work_items" || last.Reads[0].Params["assignee"] != "sre" {
+		last.Reads[0].Name != "work_items" || last.Reads[0].Params["assignee"] != "qa" {
 		t.Fatalf("checkpoint = %+v, want two items answered and the read asked", last)
 	}
 
 	second := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{
 		{Text: "reading", Calls: []llmtest.Call{
-			{Name: ReadTool, Args: `{"name":"work_items","params":{"assignee":"sre","status_group":"todo"}}`},
+			{Name: ReadTool, Args: `{"name":"work_items","params":{"assignee":"qa","status_group":"not_started"}}`},
 			{Name: ReadTool, Args: `{"name":"advisor_capacity"}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
 			verdict("A3", "unreadable", "the capacity tables could not be read", "advisor_capacity")}},
@@ -85,7 +85,7 @@ func TestADeepRunTakenOverMidAgendaResumesWhereItStood(t *testing.T) {
 	for _, m := range second.Seen()[0].Messages {
 		opening += m.Content
 	}
-	if !strings.Contains(opening, "taken over") || !strings.Contains(opening, "read_1 (work_items assignee=sre status_group=todo)") ||
+	if !strings.Contains(opening, "taken over") || !strings.Contains(opening, "read_1 (work_items assignee=qa status_group=not_started)") ||
 		!strings.Contains(opening, "answered before: confirmed, 30 items wait against 10") {
 		t.Errorf("the resumed run was told %q, want the takeover, the answered items and the reads made before", opening)
 	}

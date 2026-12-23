@@ -2,6 +2,8 @@ package modelpass
 
 import (
 	"slices"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/advisor"
@@ -97,7 +99,8 @@ func knownDrop(d advisor.Drop) bool {
 		advisor.DropExplanation, advisor.DropTooMany}, d)
 }
 
-// cut is s at most n bytes, whole runes.
+// cut is s at most n bytes, whole runes, with no space where it is cut: the log takes no line
+// that ends in one.
 func cut(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -106,5 +109,5 @@ func cut(s string, n int) string {
 	for !utf8.ValidString(s) {
 		s = s[:len(s)-1]
 	}
-	return s
+	return strings.TrimRightFunc(s, unicode.IsSpace)
 }

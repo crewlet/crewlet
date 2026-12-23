@@ -1,7 +1,8 @@
 // Package modelpass runs the Advisor's model pass (ADR-0164): one run on the model the
 // company assigns the Advisor, over tools.go's reads of [Data] (numbers, closed words and
-// record ids, never anyone's words), bounded by [ceilingMeter], whose findings
-// [advisor.Ground] checks before any is kept, as ADR-0157 decided for the analyst it was.
+// record ids, never anyone's words but those of the findings it explains, which it is told as
+// somebody else's), bounded by [ceilingMeter], whose findings [advisor.Ground] checks before
+// any is kept, as ADR-0157 decided for the analyst it was.
 // The duty schedules it (internal/advisor/duty).
 package modelpass
 
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -67,7 +69,7 @@ const Ceiling = 200_000
 func Run(ctx context.Context, deps Deps, d Data, ceiling int) advisor.Pass {
 	out := advisor.Pass{Status: advisor.PassDone, Model: deps.ProviderKey, Ceiling: ceiling,
 		Findings: []advisor.Finding{}, Dropped: map[advisor.Drop]int{}, Unread: append([]string{}, d.Unread...)}
-	surf := &surface{data: d, served: advisor.NewServed()}
+	surf := &surface{data: d, served: advisor.NewServed(), boundary: provenance.NewBoundary()}
 	meter := &ceilingMeter{inner: deps.Budget, ceiling: ceiling}
 	res, err := ran(ctx, toolloop.Config{
 		Provider: deps.Provider, ProviderKey: deps.ProviderKey, Surface: surf, Host: deps.Host,

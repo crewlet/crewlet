@@ -35,7 +35,8 @@ func docsTool(t *testing.T, name string) catalog.Tool {
 }
 
 // The docs tools are offered with no app; a search answers sections by path, a
-// read answers one within a docs answer's bound, and a missing page is refused.
+// read answers one within a docs answer's bound, its title told apart for a run
+// that keeps what it read, and a missing page is refused.
 // A catalogue handed no documentation offers neither, rather than a tool that
 // cannot answer.
 func TestCrewletsOwnDocumentationIsEverybodysToRead(t *testing.T) {
@@ -70,6 +71,11 @@ func TestCrewletsOwnDocumentationIsEverybodysToRead(t *testing.T) {
 	text, err := read.Docs(catalog.Args{"path": first})
 	if err != nil || !strings.HasPrefix(text, first) || len(text) > 15<<10 {
 		t.Errorf("reading %s answered %d bytes beginning %.120q, %v", first, len(text), text, err)
+	}
+	if title, same, err := shippedDocs.Read(first, ""); err != nil || same != text || title == "" ||
+		!strings.HasPrefix(text, first+"\n"+title+"\n") {
+		t.Errorf("read for a run, %s is titled %q (%v), want the title its text begins with and the same text", first,
+			title, err)
 	}
 	if _, err := read.Docs(catalog.Args{"path": "docs/nothing-here.md"}); !errors.Is(err,
 		catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "search") {

@@ -51,11 +51,12 @@ func (lookDocs) Search(query string) (string, error) {
 	return "You asked for " + query + ".\ndocs/guides/backups.md, The bucket: where copies go.", nil
 }
 
-func (lookDocs) Read(path, _ string) (string, error) {
+func (lookDocs) Read(path, _ string) (title, text string, err error) {
 	if path != "docs/guides/backups.md" {
-		return "", fmt.Errorf("there is no page %q", path)
+		return "", "", fmt.Errorf("there is no page %q", path)
 	}
-	return "Set backup.bucket.region to the region of the bucket. A copy waits 45 minutes after a refusal.", nil
+	return "Backups › The bucket",
+		"Set backup.bucket.region to the region of the bucket. A copy waits 45 minutes after a refusal.", nil
 }
 
 // toLookInto is two findings one look takes.
@@ -119,10 +120,10 @@ func TestALookAnswersEachFindingFromWhatItRead(t *testing.T) {
 	}
 	want := []advisor.Looked{{ID: "f-1", Key: "engine.error:company:f-1", VerdictDigest: "v-f-1",
 		Severity: advisor.SeverityCosts, Outcome: advisor.LookSetting, Cause: cause, Advice: advice,
-		Read: []string{"the engine's errors", "Crewlet's documentation: guides/backups, The bucket"}},
+		Read: []string{"the engine's errors", "Crewlet's documentation: Backups › The bucket"}},
 		{ID: "f-2", Key: "engine.error:company:f-2", VerdictDigest: "v-f-2", Severity: advisor.SeverityCosts,
 			Outcome: advisor.LookUnclear, Read: []string{"the engine's errors",
-				"Crewlet's documentation: guides/backups, The bucket"}}}
+				"Crewlet's documentation: Backups › The bucket"}}}
 	if fmt.Sprintf("%+v", told) != fmt.Sprintf("%+v", want) {
 		t.Errorf("told\n%+v\nwant\n%+v", told, want)
 	}
@@ -135,6 +136,28 @@ func TestALookAnswersEachFindingFromWhatItRead(t *testing.T) {
 	}
 }
 
+// asOutsiders reports whether text, what a run was told of where, holds what the vendor said
+// between marks that call it an outsider's.
+func asOutsiders(t *testing.T, where, text string) bool {
+	t.Helper()
+	before, _, found := strings.Cut(text, vendorSaid)
+	if !found {
+		t.Fatalf("premise: %s does not hold the vendor's words: %.300s", where, text)
+	}
+	open, closed := strings.LastIndex(before, "[untrusted:"), strings.LastIndex(before, "[/untrusted:")
+	return open > closed && strings.Contains(before[open:], "trust=external")
+}
+
+// toldAsTheEngines fails where one of answers, the engine's own words, stands between such marks.
+func toldAsTheEngines(t *testing.T, answers ...llmtest.Result) {
+	t.Helper()
+	for _, r := range answers {
+		if strings.Contains(r.Output, "[untrusted:") {
+			t.Errorf("%s hands the engine's own words over as somebody else's: %.200s", r.Name, r.Output)
+		}
+	}
+}
+
 // WHAT A LOOK READS REACHES ITS MODEL AS SOMEBODY ELSE'S WORDS, in the opening and in every
 // answer after it, and the engine's own words do not. Mutation: hand it an answer as it
 // came, and an error quoting a vendor's instruction stands beside the engine's.
@@ -144,26 +167,63 @@ func TestALookReadsEveryAnswerAsSomebodyElsesWords(t *testing.T) {
 		say(llmtest.Call{Name: LookTool, Args: `{"at":"read_1.errors[0].nodes"}`}, llmtest.Call{Name: ListReadsTool},
 			llmtest.Call{Name: ReadDocTool, Args: `{"path":"docs/guides/backups.md"}`}),
 	}})
-	fenced := func(where, text string) {
-		t.Helper()
-		before, _, found := strings.Cut(text, vendorSaid)
-		if !found {
-			t.Fatalf("premise: %s does not hold the vendor's words: %.300s", where, text)
-		}
-		open, closed := strings.LastIndex(before, "[untrusted:"), strings.LastIndex(before, "[/untrusted:")
-		if open < 0 || closed > open || !strings.Contains(before[open:], "trust=external") {
+	opening, results := prov.Seen()[0].Messages, prov.Results()
+	for where, text := range map[string]string{"the opening": opening[len(opening)-1].Content,
+		"a part looked at": results[0].Output} {
+		if !asOutsiders(t, where, text) {
 			t.Errorf("%s hands the vendor's words over as the engine's: %.300s", where, text)
 		}
 	}
-	opening := prov.Seen()[0].Messages
-	fenced("the opening", opening[len(opening)-1].Content)
+	toldAsTheEngines(t, results[1:3]...)
+}
+
+// WHAT AN INVESTIGATION READS REACHES ITS MODEL SO TOO: the company's snapshot, each answer
+// and each part of one, since a task's title is whatever somebody typed and a look's cause
+// what a model made of an error. Mutation: hand an answer over as it came.
+func TestADeepRunReadsEveryAnswerAsSomebodyElsesWords(t *testing.T) {
+	t.Parallel()
+	prov := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{
+		say(llmtest.Call{Name: SnapshotTool}, llmtest.Call{Name: ReadTool, Args: `{"name":"engine_errors"}`},
+			llmtest.Call{Name: LookTool, Args: `{"at":"read_1.errors[0].nodes"}`}, llmtest.Call{Name: ListReadsTool},
+			llmtest.Call{Name: AgendaTool}),
+	}}}}
+	RunDeep(t.Context(), Deps{Provider: prov, ProviderKey: "p", Host: host(t), Now: func() time.Time { return monday }},
+		DeepData{Data: planted(t), Reads: &lookReads{},
+			Snapshot: advisor.Snapshot{Stats: []advisor.Stat{{Key: "waiting_items", Label: vendorSaid}}}},
+		DefaultDeepBounds, nil)
 	results := prov.Results()
-	fenced("a part looked at", results[0].Output)
-	for _, r := range results[1:3] {
-		if strings.Contains(r.Output, "[untrusted:") {
-			t.Errorf("%s hands the engine's own words over as somebody else's: %.200s", r.Name, r.Output)
+	for i, where := range []string{"the snapshot", "an answer", "a part looked at"} {
+		if !asOutsiders(t, where, results[i].Output) {
+			t.Errorf("%s hands the vendor's words over as the engine's: %.300s", where, results[i].Output)
 		}
 	}
+	toldAsTheEngines(t, results[3:5]...)
+}
+
+// A FINDING A MODEL WROTE REACHES THE NEXT RUN AS SOMEBODY ELSE'S WORDS TOO, a look's and the
+// daily pass's, since that model read what anybody wrote. One of the rules' stands as the
+// engine's own in a look. Mutations: hand every finding over as the engine's; or as nobody's.
+func TestThePassReadsAFindingAModelWroteAsSomebodyElsesWords(t *testing.T) {
+	t.Parallel()
+	for source, marked := range map[advisor.Source]bool{advisor.SourceModel: true, advisor.SourceEvidence: false} {
+		findings := toLookInto()[:1]
+		findings[0].Why, findings[0].Source = vendorSaid, source
+		s := newLookSurface(LookData{Findings: findings, Reads: seatReads{}}, newPace(Deps{}, DefaultDeepBounds), nil)
+		opening := s.opening(t.Context(), DefaultDeepBounds)
+		if got := asOutsiders(t, "a look's opening", opening[len(opening)-1].Content); got != marked {
+			t.Errorf("a look is told a finding by %s as an outsider's: %t, want %t", source, got, marked)
+		}
+	}
+	d := planted(t)
+	d.Unexplained = []advisor.Explainable{{ID: "f-1", Class: advisor.ClassModel, Title: "A sign-in ends.", Why: vendorSaid}}
+	prov := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{
+		say(llmtest.Call{Name: unexplainedTool}, llmtest.Call{Name: "open_work"}, llmtest.Call{Name: "rule_findings"})}}}}
+	Run(t.Context(), Deps{Provider: prov, ProviderKey: "p", Host: host(t), Now: func() time.Time { return monday }}, d, Ceiling)
+	results := prov.Results()
+	if !asOutsiders(t, "the findings to explain", results[0].Output) {
+		t.Errorf("the pass is told a model's finding as the engine's: %.300s", results[0].Output)
+	}
+	toldAsTheEngines(t, results[1:3]...)
 }
 
 // AN ANSWER IS KEPT IN THE LOOK'S OWN WORDS OR WITHOUT ANY: one that names an address, a
@@ -287,29 +347,40 @@ func TestALookIsToldTheBoundsItIsHeldTo(t *testing.T) {
 	}
 }
 
-// WHAT A LOOK KEEPS OF ITS READS fits the log, each read once, and one whose parameters would
-// say something no answer may is named without them. Mutations: keep every read as it was
-// asked; keep them all.
+// longTitle is documentation whose one page's title is cut where it has a space.
+type longTitle struct{ lookDocs }
+
+func (longTitle) Read(string, string) (title, text string, err error) {
+	return strings.Repeat("a", advisordomain.MaxLookReadBytes-len("Crewlet's documentation: ")-1) + " title", "Its text.", nil
+}
+
+// WHAT A LOOK KEEPS OF ITS READS fits the log, which takes no line past its bound, none that
+// ends in a space, and no more than so many: each read once, in the engine's words. A line it
+// would not take loses the look's whole answer. Mutations: keep every read as it was asked;
+// keep them all; cut a line and leave the space it ends in.
 func TestWhatALookReadIsKeptInWordsTheLogTakes(t *testing.T) {
 	t.Parallel()
-	s := newLookSurface(LookData{Findings: toLookInto(), Reads: seatReads{}}, newPace(Deps{}, DefaultDeepBounds), nil)
-	for i, params := range []map[string]any{
-		{"seat": "sre"}, {"seat": "sre", "limit": 5}, {"seat": "see evil.example.com"},
-		{"seat": strings.Repeat("long ", 200)},
-	} {
+	s := newLookSurface(LookData{Company: staffed(t), Findings: toLookInto(), Reads: seatReads{}, Docs: longTitle{}},
+		newPace(Deps{}, DefaultDeepBounds), nil)
+	read := func(params map[string]any) {
+		t.Helper()
 		if _, err := s.read(t.Context(), map[string]any{"name": "tokens", "params": params}); err != nil {
-			t.Fatalf("read %d: %v", i, err)
+			t.Fatalf("read %v: %v", params, err)
 		}
+	}
+	for _, params := range []map[string]any{{"seat": "sre"}, {"seat": "sre", "limit": 5}, {"seat": "see evil.example"}} {
+		read(params)
+	}
+	if r := s.docs(ReadDocTool, map[string]any{"path": "docs/guides/backups.md"}); r.Failed {
+		t.Fatalf("premise: the page was not read: %+v", r)
 	}
 	got := s.said()
 	if len(got) != 3 || got[0] != "token spend for sre" || got[1] != "token spend" ||
-		len(got[2]) > advisordomain.MaxLookReadBytes {
-		t.Errorf("kept %q, want the seat's once, the one that names a host without it, and the long one cut", got)
+		len(got[2]) != advisordomain.MaxLookReadBytes-1 || strings.TrimSpace(got[2]) != got[2] {
+		t.Errorf("kept %q, want the agent's once, the one that names a host without it, and the page's cut at its space", got)
 	}
 	for i := range 2 * advisordomain.MaxLookReads {
-		if _, err := s.read(t.Context(), map[string]any{"name": "tokens", "params": map[string]any{"seat": "s" + strconv.Itoa(i)}}); err != nil {
-			t.Fatal(err)
-		}
+		read(map[string]any{"seat": "sre", "days": i + 1})
 	}
 	if n := len(s.said()); n != advisordomain.MaxLookReads {
 		t.Errorf("kept %d reads, want the %d the log takes", n, advisordomain.MaxLookReads)
@@ -320,7 +391,7 @@ func TestWhatALookReadIsKeptInWordsTheLogTakes(t *testing.T) {
 type seatReads struct{}
 
 func (seatReads) Questions() []Question {
-	return []Question{{Name: "tokens", Params: "{seat}", About: "token spend", Words: "token spend"}}
+	return []Question{{Name: "tokens", Params: "{seat, days}", About: "token spend", Words: "token spend"}}
 }
 
 func (seatReads) Answer(context.Context, string, map[string]any) (any, error) {
