@@ -266,14 +266,13 @@ func appendMsg(subject, msgID string, expect *uint64, body []byte) *nats.Msg {
 // error when the subject holds no message.
 //
 // "No message here" is a FACT, not a failure: it tells a trimmed anchor from a
-// lost race, and as an error a caller that forgot to check would take the
-// trimmed-anchor branch on a broker merely unreachable. Asked as a read, for
-// [DomainLog.stateInfo]'s reasons, and at the read term even where its reply
-// (the subject's newest record) crosses a slow link, unlike [DomainLog.At]:
-// every create and every rejected append waits on it, and a request dropped
-// across an election must be re-asked in seconds, a second reply on a slow
-// link the price. Across a leaf's link (package doc, "A message too large for
-// a leader's reply is read raw") it reads the newest's headers ([copyRead.last]).
+// lost race. So the leader's index must agree ([jsapi.Leader.Confirm]): a record
+// the server could not read is an error, or a write would go at zero over it.
+// Asked as a read, for [DomainLog.stateInfo]'s reasons, and at the read term even
+// where its reply crosses a slow link, unlike [DomainLog.At]: every create and
+// every rejected append waits on it, and a request dropped across an election must
+// be re-asked in seconds. Across a leaf's link (package doc, "A message too large
+// for a leader's reply is read raw") it reads headers ([copyRead.last]).
 func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
 	if l.copies != nil {
 		seq, found, err := l.copies.last(ctx, subject)
@@ -282,15 +281,33 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 		}
 		return seq, found, nil
 	}
+	// ONE READ'S CEILING for both questions, as for [DomainLog.At]'s.
+	timing := l.q.provisioning()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
+	var seq uint64
+	found, err := l.leader.Confirm(func() (found bool, err error) {
+		seq, found, err = l.newest(ctx, subject)
+		return found, err
+	}, func() (bool, error) { return l.leader.Names(ctx, subject) })
+	if err != nil {
+		return 0, false, fmt.Errorf("jetstream: last message on %q: %w", subject, err)
+	}
+	return seq, found, nil
+}
+
+// newest is [DomainLog.LastSeq] on the word of one read, which finds nothing where
+// the server could not read the message too.
+func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
 	msg, err := jsprovision.ReadWith(ctx, l.q.provisioning(),
 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
 			return l.stream.GetLastMsgForSubject(ctx, subject)
 		}, nil)
-	if err != nil {
-		if errors.Is(err, jetstream.ErrMsgNotFound) {
-			return 0, false, nil
-		}
-		return 0, false, fmt.Errorf("jetstream: last message on %q: %w", subject, err)
+	switch {
+	case errors.Is(err, jetstream.ErrMsgNotFound):
+		return 0, false, nil
+	case err != nil:
+		return 0, false, err
 	}
 	return msg.Sequence, true, nil
 }
@@ -321,17 +338,16 @@ func (l *DomainLog) Bounds(ctx context.Context) (first, last uint64, err error) 
 }
 
 // At reads one record back by sequence, reporting (false, nil) for one the
-// stream no longer holds: a trim is the retention gate's ordinary work, and
-// "gone" must not read as "the broker is unreachable".
+// stream no longer holds, a trim being the retention gate's ordinary work, and only
+// where what follows it says so too ([jsapi.Leader.At]): a record the server could
+// not read is an error, never a hole a reanchor steps over.
 //
 // The leader's read is given its reply's ARRIVAL beyond the read term and the
 // lookup ceiling (jsprovision.Timing.Arriving): the record's own where
-// [copyRead.at] sized it, else [DomainLog.arrival], whose handling
-// BenchmarkADomainLogReadOfItsLargestRecord measured. So a reply still being
-// built or crossing is never re-asked into a second one queued ahead of the
-// node's lease renewals; its callers can afford a slower re-ask after an
-// election, where [DomainLog.LastSeq] cannot. Across a leaf's link: package
-// doc, "A message too large for a leader's reply is read raw".
+// [copyRead.at] sized it, else [DomainLog.arrival]. So a reply still being built or
+// crossing is never re-asked into a second one queued ahead of the node's lease
+// renewals; its callers can afford a slower re-ask after an election. Across a
+// leaf's link: package doc, "A message too large for a leader's reply is read raw".
 func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	payload []byte, storedAt time.Time, ok bool, err error) {
 
@@ -353,14 +369,20 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 		arrival = l.replyArrival(at.bytes)
 	}
 	timing := l.q.provisioning().Arriving(arrival)
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
 	msg, err := jsprovision.ReadWith(ctx, timing,
 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
 			return l.stream.GetMsg(ctx, seq)
 		}, nil)
-	switch {
-	case errors.Is(err, jetstream.ErrMsgNotFound):
-		return "", nil, time.Time{}, false, nil
-	case err != nil:
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		held, heldErr := l.leader.At(ctx, ">", seq)
+		if errors.Is(heldErr, jsapi.ErrNoMessage) {
+			return "", nil, time.Time{}, false, nil
+		}
+		msg, err = &jetstream.RawStreamMsg{Subject: held.Subject, Data: held.Data, Time: held.Time}, heldErr
+	}
+	if err != nil {
 		return "", nil, time.Time{}, false,
 			fmt.Errorf("jetstream: read %q at %d: %w", l.name, seq, err)
 	}
