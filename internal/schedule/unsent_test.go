@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -82,8 +83,10 @@ func TestAFireWhosePublishFailedIsSentAgainUnderOneEventID(t *testing.T) {
 }
 
 // A CLAIMED FIRE THAT IS NOT SENT AFTER ALL IS RECORDED AS WHAT IT CAME TO, though
-// its claim is spent. Mutation: ask for the claim's answer again and take a
-// refusal for somebody else's fire, and the history never hears of it.
+// its claim is spent, and under the trace of the wake the seat may hold all the
+// same. Mutation: ask for the claim's answer again and take a refusal for somebody
+// else's fire, and the history never hears of it; leave the trace out, and a turn
+// that ran is one no row leads to.
 func TestAFireClaimedAndNeverSentIsRecorded(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -96,31 +99,39 @@ func TestAFireClaimedAndNeverSentIsRecorded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			paused := false
+			paused, q := false, &lossyQueue{fakeQueue: newQueue(), lost: true}
 			h, history := onFleet(t, &silentFleet{Fleet: memory.NewFleet()}, roleOrg(), func(o *Options) {
+				o.Publisher = q
 				o.Paused = func(uuid.UUID) (bool, error) { return paused, nil }
 			})
-			h.q.refuse[seatInbox("qa")] = errors.New("the broker is unreachable")
 			h.seed(tickAt(8, 59, 30))
 			h.tick(tickAt(9, 0, 10))
 			paused = c.paused
 			h.tick(c.at)
-			if rows := history.Rows(); len(rows) != 1 || rows[0].Outcome != c.want || h.waiting() != 0 {
+			rows, landed := history.Rows(), q.inboxTasks()
+			if len(rows) != 1 || rows[0].Outcome != c.want || h.waiting() != 0 {
 				t.Fatalf("the history holds %v with %d waiting, want one %s", rows, h.waiting(), c.want)
+			}
+			if len(landed) != 1 || rows[0].TraceID != landed[0].ev.TraceID {
+				t.Fatalf("the row names trace %q of %d wakes, want the one that landed", rows[0].TraceID, len(landed))
 			}
 		})
 	}
 }
 
-// strictHistory is a history that writes only on a live context, or not at all.
+// strictHistory is a history that writes only on a live context, or not at all:
+// at once where it is broken, and never answering where it hangs.
 type strictHistory struct {
 	*MemoryLedger
-	broken bool
+	broken, hangs bool
 }
 
 func (l *strictHistory) Record(ctx context.Context, run Run) error {
 	if l.broken {
 		return errors.New("no space left on device")
+	}
+	if l.hangs {
+		<-ctx.Done()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -155,4 +166,32 @@ func TestAFiresRowOutlivesItsTickAndNeverUndoesIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A HISTORY THAT HANGS costs a tick its budget and one row's bound, never the
+// scheduler: the fires go out, the rest on the next tick, and the duty outlasts a
+// tick on which the follow-ups' rows hang too. Mutation: write the row with no
+// bound of its own, and the first one is the last thing this node does.
+func TestAHistoryThatHangsDoesNotHoldTheScheduler(t *testing.T) {
+	t.Parallel()
+	if longest := 2 * (claimBudget + recordBudget); longest >= DutyTTL(DefaultTick) {
+		t.Fatalf("a tick may take %v, past the duty's %v", longest, DutyTTL(DefaultTick))
+	}
+	synctest.Test(t, func(t *testing.T) {
+		claimer, err := NewSharedClaimer(memory.NewFleet(), &strictHistory{MemoryLedger: NewMemoryLedger(), hangs: true})
+		if err != nil {
+			t.Fatalf("NewSharedClaimer: %v", err)
+		}
+		h := build(t, seatsOrg(1, manySchedules(5)...), func(o *Options) { o.Ledger = claimer })
+		h.seed(tickAt(8, 59, 30))
+		start := time.Now()
+		first := h.tick(tickAt(9, 0, 10))
+		if took := time.Since(start); first == 0 || took > claimBudget+recordBudget {
+			t.Fatalf("the tick sent %d fires in %v, want some within %v", first, took, claimBudget+recordBudget)
+		}
+		h.tick(tickAt(9, 0, 20))
+		if got := len(h.q.inboxTasks()); got != 5 || h.waiting() != 0 {
+			t.Fatalf("%d fires sent and %d waiting after two ticks, want all five sent once", got, h.waiting())
+		}
+	})
 }

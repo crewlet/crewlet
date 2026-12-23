@@ -159,6 +159,9 @@ func TestAnOutagePastTheCatchupCeilingAccountsForEveryFire(t *testing.T) {
 			got := map[string]Outcome{}
 			for _, row := range history.Rows() {
 				got[row.FireLabel[9:]] = row.Outcome
+				if (row.TraceID != "") != (row.Outcome == OutcomeFired) {
+					t.Fatalf("%v names a trace, or lacks one, though only what was published has a turn", row)
+				}
 			}
 			want := map[string]Outcome{"0900": OutcomeSkippedCatchup, "1000": OutcomeSkippedCatchup,
 				"1100": OutcomeSkippedCatchup, "1200": OutcomeFired, "1300": OutcomeFired}

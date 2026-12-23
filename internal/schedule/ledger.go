@@ -26,9 +26,9 @@ const (
 	// OutcomeFired is a run that was dispatched to a runner.
 	OutcomeFired Outcome = "fired"
 
-	// OutcomeSkippedCatchup is a missed run that fell outside the catchup
-	// window and was deliberately not backfilled. Recorded rather than
-	// dropped so an operator asking "why did the 09:00 standup not run
+	// OutcomeSkippedCatchup is a missed run that was too late to send: it
+	// fell outside the catchup window, or waited past the ceiling. Recorded
+	// rather than dropped so an operator asking "why did the 09:00 standup not run
 	// after the restart" gets an answer instead of a silence.
 	OutcomeSkippedCatchup Outcome = "skipped_catchup"
 
@@ -139,7 +139,8 @@ type Run struct {
 
 	// TraceID links the row to the turn the fire caused. Each fire gets its
 	// own trace, so the schedule's history can go from a fire to exactly
-	// that turn's calls, and find a fire its seat did not run.
+	// that turn's calls, and find a fire its seat did not run. A skip has one
+	// only where a publish of the fire got no answer, so it may have run.
 	TraceID string
 }
 

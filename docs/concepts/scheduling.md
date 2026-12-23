@@ -452,11 +452,15 @@ runner once the store can record it, so a fire missed in an outage is sent or
 shown as missed. The same bound holds for the fires a node finds after it could
 not tick for a while, and for a schedule with `catchup: false`, which switches off
 the run after a restart, not the wait: its fire can go out up to two hours late.
+A skipped fire whose publish got no answer may have run all the same, so its row
+keeps the trace of that turn (`trace_id`).
 
 The wait is in one node's memory. A restart forgets it, and a node that takes the
 scheduler duty over after an outage has not seen the fires that came due in it:
 beyond what [catchup](#missed-tick-catchup) finds, those are neither sent nor in
-the history.
+the history. Catchup looks for no fire of a schedule with `catchup: false`, so one
+that comes due as the duty leaves a node is lost even if the duty comes straight
+back.
 
 ### A paused seat's fires are skipped
 

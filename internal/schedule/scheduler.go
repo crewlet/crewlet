@@ -175,6 +175,12 @@ const (
 	// once and on every tick, and must not stand in front of every other.
 	claimBudget = DefaultTick
 
+	// recordBudget is how long a settled fire's history row is waited for. The
+	// write is to this node's own file and takes milliseconds, so three seconds
+	// rides out a slow disk; and as a tick's budget ends inside one such write
+	// at most, both budgets with one each stay within [dutyTTLFloor].
+	recordBudget = 3 * time.Second
+
 	// DutyName is the singleton duty the fleet claims through
 	// coord.WorkerResource.
 	DutyName = "scheduler"
@@ -1040,10 +1046,12 @@ func (d dispatcher) run(f dispatch) Run {
 }
 
 // record writes what became of a claimed fire to this node's history: once it is
-// so, and whatever has ended the tick since. A row that cannot be written costs
-// the history that row and the fire nothing.
+// so, and whatever has ended the tick since, within [recordBudget]. A row that
+// cannot be written costs the history that row and the fire nothing.
 func record(ctx context.Context, ledger Claimer, run Run) {
-	if err := ledger.Record(context.WithoutCancel(ctx), run); err != nil {
+	writing, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+	defer cancel()
+	if err := ledger.Record(writing, run); err != nil {
 		log.WarnContext(ctx, "scheduled_run_not_recorded", "schedule", run.ScheduleName,
 			"scope_id", run.ScopeID, "handle", run.TargetHandle, "fire_label", run.FireLabel,
 			"outcome", string(run.Outcome), "error", err,
@@ -1219,12 +1227,17 @@ func companyHeld(ctx context.Context, held func() (bool, error), schedule, handl
 // it at-most-once on both sides: a peer's tick that reaches the same minute
 // finds the claim and does not fire it either, and the ledger answers "why did
 // this not run" for exactly that seat.
+//
+// A FIRE CLAIMED ALREADY MAY HAVE RUN: its publish got no answer, and the seat may
+// hold the wake. The row keeps the trace of it, by which the history finds the turn.
 func (s *Scheduler) recordSkipped(ctx context.Context, f dueFire, outcome Outcome,
 	event, detail string) fireOutcome {
 	key := f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)
 	run := Run{FireKey: key, ClaimID: f.claim, ScheduledAt: f.at, FiredAt: s.fleet.Started(), Outcome: outcome}
 	claimed := f.claimed
-	if !claimed {
+	if claimed {
+		run.TraceID = f.trace.TraceID
+	} else {
 		var err error
 		if claimed, err = s.ledger.Claim(ctx, run); err != nil {
 			log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", key.ScheduleName,
