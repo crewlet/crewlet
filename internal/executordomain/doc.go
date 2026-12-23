@@ -123,8 +123,8 @@
 // parked on a person's answer, beside which a later turn read the conversation
 // and ended, ends after that turn, and is told and offered to the turn after
 // both beside the head the later one left. A read bounded at [MaxEndings]
-// leaves the oldest out, never absorbed by an end not shown them. How an
-// absorbed turn ended is kept apart ([keepEnded]).
+// leaves the oldest out, never absorbed by an end not shown them. How one
+// absorbed ended is kept ([keepEnded]).
 //
 // # The head is the turn that read the conversation last
 //
