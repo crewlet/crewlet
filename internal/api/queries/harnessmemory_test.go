@@ -425,7 +425,7 @@ func TestATextNoRunHasMergedIsListedAndRead(t *testing.T) {
 	digest := executorkeep.FileDigest(lost)
 	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: turn, Handle: "ana",
 		Harness: "claude-code", Unmerged: []executordomain.HarnessUnmerged{{Path: "memory/a.md",
-			Kind: executorkeep.FileMemory, Digest: digest, Size: int64(len(lost)), Content: lost}}})
+			Kind: executorkeep.FileMemory, Digest: digest, Size: int64(len(lost)), Turn: turn.Turn, Content: lost}}})
 	s := harnessSources(t, h)
 	listed, err := askHolding(t, s, "ana", "seat_harness_memory", nil)
 	if err != nil {
