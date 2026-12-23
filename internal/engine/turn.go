@@ -1836,8 +1836,9 @@ func (d *Dispatcher) givenBackBy(ctx context.Context, handle, trigger string,
 
 // deliveryKeys is every completion-ledger key that drops ev's delivery
 // ([Dispatcher.dropWorked]): its own, and a chat message's identity on its
-// backend, answered or, where it asks nothing, shown. ONE FUNCTION, so a wake the router hands a running run is claimed by
-// exactly the keys its delivery is dropped by (wakerouter.go).
+// backend, answered or, where it asks nothing, shown. ONE FUNCTION, so a wake
+// the router hands a running run is claimed by exactly the keys its delivery is
+// dropped by (wakerouter.go).
 func deliveryKeys(ev *events.Event) []string {
 	keys := []string{workkey.Derive([]string{ev.ID.String()})}
 	if chat, _, ok := chatKeyOf(ev); ok {
