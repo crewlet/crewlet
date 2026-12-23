@@ -152,34 +152,8 @@ const opLandedStatement = `SELECT 1 FROM executor_ops WHERE op_id = ?`
 // store does not hold, [ErrUploadStale] where it would name an object too old to
 // name, and [ErrSeatRemoved] for a late one of a seat removed since.
 func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (HarnessResult, error) {
-	// FIRST: a newer build's file may break any check below that this build makes.
-	if err := w.checkKnown(t); err != nil {
+	if err := w.checkTurn(t); err != nil {
 		return HarnessResult{}, err
-	}
-	if err := t.Provenance.Validate(); err != nil {
-		return HarnessResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if !t.LeftOut.Within() {
-		return HarnessResult{}, invalid("the capture's left-out files are past their bounds: at most %d "+
-			"named, the rest counted", executorkeep.LeftOutNamedMax)
-	}
-	if err := checkBeside(t); err != nil {
-		return HarnessResult{}, err
-	}
-	if n := len(t.Together); n > executorkeep.TogetherMax {
-		return HarnessResult{}, invalid("the capture is kept with %d stores, past the %d a harness may name", n,
-			executorkeep.TogetherMax)
-	}
-	for _, at := range t.Together {
-		if !at.Valid() {
-			return HarnessResult{}, invalid("the capture keeps the store %q, of digest %q, together with %s: that is "+
-				"no store with files of its own", at.Path, at.Digest, words.And(at.With))
-		}
-	}
-	for _, f := range t.Files {
-		if err := checkChange(f); err != nil {
-			return HarnessResult{}, err
-		}
 	}
 	turn := t.Provenance
 	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, harnessWrite{op: OpHarnessApply, turn: &turn,
@@ -288,10 +262,52 @@ func (w *Writer) takeLeftOut(ctx context.Context, handle, harness, opID string) 
 	return left, kept, nil
 }
 
+// harnessPlans is what a change to a set is planned by, on whichever copy of the
+// set: the log's own rows ([Writer.writeHarness]) or one in memory
+// ([HarnessOverlay]).
+type harnessPlans struct {
+	now     func() time.Time
+	formats executorkeep.Formats
+}
+
+// checkTurn refuses a capture no take makes, or one of a newer build.
+func (w harnessPlans) checkTurn(t HarnessTurn) error {
+	// FIRST: a newer build's file may break any check below that this build makes.
+	if err := w.checkKnown(t); err != nil {
+		return err
+	}
+	if err := t.Provenance.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if !t.LeftOut.Within() {
+		return invalid("the capture's left-out files are past their bounds: at most %d "+
+			"named, the rest counted", executorkeep.LeftOutNamedMax)
+	}
+	if err := checkBeside(t); err != nil {
+		return err
+	}
+	if n := len(t.Together); n > executorkeep.TogetherMax {
+		return invalid("the capture is kept with %d stores, past the %d a harness may name", n,
+			executorkeep.TogetherMax)
+	}
+	for _, at := range t.Together {
+		if !at.Valid() {
+			return invalid("the capture keeps the store %q, of digest %q, together with %s: that is no store with "+
+				"files of its own", at.Path, at.Digest, words.And(at.With))
+		}
+	}
+	for _, f := range t.Files {
+		if err := checkChange(f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // checkKnown refuses [ErrUnknownFormat] a capture naming a file's kind or
 // format, or an author's kind, this build does not know. One of no file is not
 // judged: nothing of it is lost by a refusal for good, so nothing waits for it.
-func (w *Writer) checkKnown(t HarnessTurn) error {
+func (w harnessPlans) checkKnown(t HarnessTurn) error {
 	for _, f := range t.Files {
 		if !f.Kind.Valid() {
 			return fmt.Errorf("%w: file %q is of kind %q, not one of %s", ErrUnknownFormat, f.Path, f.Kind,
@@ -363,8 +379,8 @@ func checkChange(f executorkeep.FileChange) error {
 }
 
 // capturedObjects is what a turn's capture sealed, by the key the writer keeps
-// uploads under ([Writer.packHarness]): a merge that keeps the turn's file as it
-// left it names that object rather than seal it again.
+// uploads under ([harnessPlans.packHarness]): a merge that keeps the turn's file as
+// it left it names that object rather than seal it again.
 func capturedObjects(t HarnessTurn) harnessUploads {
 	out := harnessUploads{sealed: map[string]executorkeep.SealedObject{}}
 	for _, f := range t.Files {
@@ -624,7 +640,7 @@ func freshUploads(record HarnessFiles, uploaded map[string]executorkeep.SealedOb
 
 // planHarness is a write's plan over the snapshot from holds, and the record it
 // comes to, packed.
-func (w *Writer) planHarness(ctx context.Context, c Call, from harnessPlanner, edit func(*harnessPlanner) error,
+func (w harnessPlans) planHarness(ctx context.Context, c Call, from harnessPlanner, edit func(*harnessPlanner) error,
 	uploaded *harnessUploads) (*harnessPlanner, HarnessFiles, error) {
 	// A CROWDED CHANGE IS PLANNED AGAIN WITHOUT IT, from the snapshot,
 	// so nothing the plan did for it stays: a file it evicted or an
@@ -889,7 +905,7 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 //
 // CROWDED NAMES THAT CHANGE, not an error: the caller plans the change again
 // without it ([harnessPlanner.noRoom]), so it never leaves the writer.
-func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects, p *harnessPlanner,
+func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessObjects, p *harnessPlanner,
 	uploaded *harnessUploads) (record HarnessFiles, crowded string, err error) {
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
@@ -990,7 +1006,7 @@ func largestPut(puts []HarnessPut) int {
 
 // harnessRecordSize is what record encodes to as the log would take it, under
 // the longest writer and generation a stamp names.
-func (w *Writer) harnessRecordSize(c Call, op OpKind, record HarnessFiles) (int, error) {
+func (w harnessPlans) harnessRecordSize(c Call, op OpKind, record HarnessFiles) (int, error) {
 	stamp := statelog.Stamp{Writer: strings.Repeat("n", 128), Gen: math.MaxUint32}
 	decided, err := decision(stamp, c.By, HarnessSubject(record.Handle, record.Harness), op,
 		harnessScope(record.Handle), c.OpID, record, w.now())

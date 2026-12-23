@@ -83,6 +83,7 @@ type harnessSeals struct {
 	refuse error
 	lost   error            // answers every store opened
 	silent string           // the path of a store that does not answer
+	unheld bool             // holds no object it is asked for
 	now    func() time.Time // mints a store's key, at random where nil
 }
 
@@ -121,6 +122,12 @@ func (s *harnessSeals) PutHarnessFile(_ context.Context, _, _, path, content str
 	s.sealed = append(s.sealed, path)
 	return executorkeep.SealedObject{Object: objstore.Object{Key: objstore.Key(uuid.New()),
 		Size: int64(len(content))}, ContentKey: "k1"}, nil
+}
+
+func (*harnessSeals) HarnessFileSealed(size int64) (string, int64) { return "k1", size }
+
+func (s *harnessSeals) HoldsHarnessObject(context.Context, objstore.Key) (bool, error) {
+	return !s.unheld, nil
 }
 
 func (s *harnessSeals) OpenHarnessFile(context.Context, executordomain.HarnessFile) (string, error) {
@@ -382,6 +389,11 @@ func TestATakeThatIsNotFinalYieldsToTheFinalOne(t *testing.T) {
 // harnessReads answers every read of a set with files.
 type harnessReads struct{ files []executordomain.HarnessFile }
 
+func (harnessReads) HarnessInstants(context.Context, string, string, statelog.Freshness) (
+	executordomain.HarnessInstants, error) {
+	return executordomain.HarnessInstants{}, errors.New("no launch asks when nothing waits")
+}
+
 func (r harnessReads) HarnessSet(_ context.Context, handle, harness string,
 	_ statelog.Freshness) (executordomain.HarnessRead, error) {
 	return executordomain.HarnessRead{Set: executordomain.HarnessSet{Handle: handle, Harness: harness,
@@ -393,7 +405,7 @@ func (r harnessReads) HarnessSet(_ context.Context, handle, harness string,
 // bit off the file handed over.
 func TestALaunchHandsItsBoxEachFilesExecutableBit(t *testing.T) {
 	t.Parallel()
-	mem, err := readMemory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
+	mem, err := harnessLaying{}.memory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
 		{Path: "skills/deploy/SKILL.md", Inline: true, Content: "a"},
 		{Path: "skills/deploy/run.sh", Inline: true, Content: "b", Executable: true},
 	}}, &harnessSeals{}, "swe", "hermes")
@@ -506,7 +518,7 @@ func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 // open it as a text file.
 func TestALaunchHandsItsBoxAStoreToStream(t *testing.T) {
 	t.Parallel()
-	mem, err := readMemory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
+	mem, err := harnessLaying{}.memory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
 		{Path: "db/state.sqlite", Binary: true, Size: 30, Digest: "d"}}}, &harnessSeals{}, "swe", "codex")
 	if err != nil || len(mem.Files) != 1 || mem.Files[0].Store == nil {
 		t.Fatalf("the box is handed %+v, %v, want one store", mem, err)

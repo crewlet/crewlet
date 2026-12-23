@@ -134,6 +134,11 @@
   - `internal/api/queries.TestLeftOutsAnOlderNodeDoesNotSayAreNull`
   - `internal/api/queries.TestWhatEveryTakeLeavesOutIsOneLine`
   - `internal/api/queries.TestMemoryThatWaitsIsSaidOnItsSeatsPage`
+  - `internal/executordomain.TestTheOverlayIsWhatTheDrainStores`
+  - `internal/executordomain.TestAnOverlayRefusesASetWrittenBetweenItsReads`
+  - `internal/engine.TestALaunchIsGivenWhatStillWaits`
+  - `internal/engine.TestALaunchThatCannotLayStartsFromTheStoredSet`
+  - `internal/estate.TestASetsInstantsAtTheirCapsCrossTheEstateRouter`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -585,6 +590,18 @@ finding it so is asked beside a day's age, since an upgrade or an outage may hav
 held everything for that day. An entry
 whose take has not yet marked the run stays, ended, until it has, or that mark
 would say for good that something waits.
+
+**A launch lays what still waits over the set it restores**, on the box's copy
+alone, by the planner its drain will apply it by, so the seat's next run knows
+what its last ones learned and its own changes rest on that. A capture that does
+not open there is passed and the rest are laid: what it and a later run both
+changed is named for the later one, as it is where nothing is laid, so passing
+one costs nothing that laying nothing keeps. The price is a laid capture that
+never lands (it expired, or its object is gone): a whole file or database the run
+changed on top of it is then named as changed meanwhile, where over the stored
+one it would have been kept. The set and the instants it is judged by are two
+reads, since the set's answer has no room for both, and an overlay is made only
+where they show one state.
 
 **Past a bound the newest is refused**, named on its own run as it ends, except
 behind its seat's own that no live node opens.

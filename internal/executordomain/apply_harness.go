@@ -328,19 +328,27 @@ func (w *harnessApply) forgetRemovals() error {
 	if err != nil {
 		return err
 	}
-	oldest := slices.SortedFunc(maps.Keys(removals), func(a, b string) int {
-		return cmp.Or(cmp.Compare(removals[a], removals[b]), cmp.Compare(a, b))
-	})
-	horizon := store.EncodeTime(store.DecodeTime(w.c.at()).Add(-statelog.MintHorizon))
-	for i, path := range oldest {
-		if removals[path] >= horizon && len(oldest)-i <= executorkeep.HarnessSetMaxRemovals {
-			return nil
-		}
+	for _, path := range removalsPast(removals, w.c.at()) {
 		if err = w.exec(dropHarnessRemovalStatement, w.p.Handle, w.p.Harness, path); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// removalsPast is each of removals a record at the instant at forgets
+// ([harnessApply.forgetRemovals]).
+func removalsPast(removals map[string]int64, at int64) []string {
+	oldest := slices.SortedFunc(maps.Keys(removals), func(a, b string) int {
+		return cmp.Or(cmp.Compare(removals[a], removals[b]), cmp.Compare(a, b))
+	})
+	horizon := store.EncodeTime(store.DecodeTime(at).Add(-statelog.MintHorizon))
+	for i, path := range oldest {
+		if removals[path] >= horizon && len(oldest)-i <= executorkeep.HarnessSetMaxRemovals {
+			return oldest[:i]
+		}
+	}
+	return oldest
 }
 
 // madeAgain is the instant a file the set does not hold was last changed as of,

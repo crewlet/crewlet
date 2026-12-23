@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"reflect"
 	"strings"
@@ -119,7 +120,8 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 		f.Entries = append(f.Entries, HarnessEntry{Key: fmt.Sprintf("%064d", i), Turn: turn.Turn,
 			Provenance: &turn})
 	}
-	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files}
+	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files,
+		Version: fmt.Sprintf("%d.%d", len(files), int64(math.MaxInt64))}
 	for _, of := range [][]any{{files[0], files[len(files)-1]}, {files[0].Entries[1]}, {turn}, {turn.Authors[0]}} {
 		if unset := unsetFields(of...); len(unset) > 0 {
 			t.Errorf("the worst set leaves %v of a %T unset: give each its most here, so its room in one read "+
@@ -167,7 +169,7 @@ func unsetFields(vs ...any) (names []string) {
 // Mutation, red: size a put by its content's length.
 func TestAMovedFileIsSizedByItsOwnPut(t *testing.T) {
 	t.Parallel()
-	w := &Writer{now: func() time.Time { return time.Unix(1796112000, 0).UTC() }}
+	w := harnessPlans{now: func() time.Time { return time.Unix(1796112000, 0).UTC() }}
 	record := HarnessFiles{V: baseRecordVersion, Handle: "swe", Harness: "claude-code", Put: []HarnessPut{
 		{Path: "memory/a.md", Kind: executorkeep.FileMemory, Content: "a"},
 		{Path: "memory/<b>.md", Kind: executorkeep.FileMemory, Content: strings.Repeat("<\"\n\u2028é", 100),
