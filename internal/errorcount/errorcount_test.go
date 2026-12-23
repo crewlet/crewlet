@@ -127,6 +127,34 @@ func TestANameKeepsComingBackUntilAnHourWithoutIt(t *testing.T) {
 	}
 }
 
+// A CLOCK THAT READS EARLIER THAN IT DID COSTS NO LINE, and brings nothing down: a line is
+// counted on the goroutine that logs it. It counts in the minute already reached, and
+// leaves the hour with that minute's others.
+//
+// Mutation: go by the clock's reading as it stands, or by the count's beginning where the
+// reading is before it.
+func TestAClockThatGoesBackCostsNoLine(t *testing.T) {
+	t.Parallel()
+	c, at, logs := on(t)
+	for _, since := range []time.Duration{10 * time.Minute, 5 * time.Minute, -26*365*24*time.Hour - 13*time.Minute} {
+		at(since)
+		logs("code_repos_not_applied", "gitlet", "")
+	}
+	for _, step := range []struct {
+		at    time.Duration
+		lines int
+	}{{69 * time.Minute, 3}, {70 * time.Minute, 0}} {
+		at(step.at)
+		lines := 0
+		for _, n := range c.Counts() {
+			lines += n.Lines
+		}
+		if lines != step.lines {
+			t.Errorf("%s after it began, %d lines are counted, want %d", step.at, lines, step.lines)
+		}
+	}
+}
+
 // WHAT KEEPS COMING BACK IS FIRST, IN THE ORDER IT BEGAN, and the rest by how often it
 // came. A node says only so many of its errors (coord.MaxNodeErrors), and one broken thing
 // sets off many names at once: by how often each came, the ones it says would change with

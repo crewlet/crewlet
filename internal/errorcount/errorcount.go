@@ -85,8 +85,10 @@ type Counter struct {
 	now   func() time.Time
 	began time.Time
 
-	mu    sync.Mutex
-	names map[string]*counted
+	mu sync.Mutex
+	// minute is the newest one the clock has reached ([Counter.minuteLocked]).
+	minute int64
+	names  map[string]*counted
 }
 
 // counted is one name's lines, by the minute they came in.
@@ -158,14 +160,21 @@ func (c *Counter) Counts() []Count {
 	return out
 }
 
-func (c *Counter) minuteLocked() int64 { return int64(c.now().Sub(c.began) / time.Minute) }
+// minuteLocked is the minute the clock has reached since the count began. An earlier
+// reading takes nothing back: a line is counted on the goroutine that logs it, so one the
+// count could not place would bring down whoever logs. The process's own clock only goes
+// on; a test's bubble reads the year 2000 beside an engine that counts outside it.
+func (c *Counter) minuteLocked() int64 {
+	c.minute = max(c.minute, int64(c.now().Sub(c.began)/time.Minute))
+	return c.minute
+}
 
 // reach moves n on to minute, emptying each part of the hour that has passed.
 func (n *counted) reach(minute int64) {
 	for m := max(n.minute+1, minute-minutes+1); m <= minute; m++ {
 		n.perMinute[m%minutes] = 0
 	}
-	n.minute = max(n.minute, minute)
+	n.minute = minute
 }
 
 // lines is how many of n's came within the hour it has reached.
