@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsinflight"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -192,6 +194,9 @@ type put struct {
 	// is not held a purge's [purgeWait] on a connection that answers
 	// nothing.
 	metaOut, piecesOut bool
+	// refused is why the leader did not store the metadata it was last sent,
+	// where the name held something else ([put.publishMeta]).
+	refused error
 }
 
 // run publishes r's pieces and then the metadata naming them, and answers once
@@ -252,19 +257,64 @@ func (p *put) run(ctx context.Context, r io.Reader, m objstore.PutMeta) error {
 	if err != nil {
 		return fmt.Errorf("encode its metadata: %w", err)
 	}
-	msg := nats.NewMsg(metaSubject(p.name))
-	msg.Header.Set(jetstream.MsgRollup, jetstream.MsgRollupSubject)
-	msg.Data = data
-	if err := p.publish(ctx, msg, true); err != nil {
-		return err
-	}
-	if err := p.wait(ctx, func() bool { return p.out == 0 }); err != nil {
+	if err := p.nameObject(ctx, data); err != nil {
 		return err
 	}
 	p.mu.Lock()
 	p.timer.Stop()
 	p.mu.Unlock()
 	return nil
+}
+
+// nameObject publishes meta, the put's metadata, OVER WHAT THE NAME HOLDS NOW
+// and never over what comes after: over nothing first, all a key put once ever
+// needs, and over what the leader holds where that is refused, an earlier put's.
+//
+// Sent with the rollup alone, the metadata of a put that failed on a link that
+// stopped carrying replaced a later put's once the link moved again, and the
+// file then named the failed put's pieces, already purged.
+func (p *put) nameObject(ctx context.Context, meta []byte) error {
+	err := p.publishMeta(ctx, meta, 0)
+	if !outOfDate(err) {
+		return err
+	}
+	_, over, err := p.b.metaAt(ctx, p.name)
+	if err != nil && !errors.Is(err, objstore.ErrNotFound) && !errors.Is(err, objstore.ErrCorrupt) {
+		return fmt.Errorf("read what the name holds: %w", err)
+	}
+	return p.publishMeta(ctx, meta, over)
+}
+
+// publishMeta publishes meta where the newest message under the name is at the
+// stream sequence over, none for zero, and answers the leader's refusal where
+// it is not. A refusal while another write to the name is in flight compared
+// nothing and is waited out ([jsinflight.Decide]).
+func (p *put) publishMeta(ctx context.Context, meta []byte, over uint64) error {
+	return jsinflight.Decide(ctx, jsapi.Budget(p.b.js, 0), func(ctx context.Context) error {
+		msg := nats.NewMsg(metaSubject(p.name))
+		msg.Header.Set(jetstream.MsgRollup, jetstream.MsgRollupSubject)
+		msg.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(over, 10))
+		msg.Data = meta
+		p.mu.Lock()
+		p.refused = nil
+		p.mu.Unlock()
+		if err := p.publish(ctx, msg, true); err != nil {
+			return err
+		}
+		if err := p.wait(ctx, func() bool { return p.out == 0 }); err != nil {
+			return err
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.refused
+	})
+}
+
+// outOfDate is whether err is the leader's answer to metadata sent over
+// another message than the name's newest.
+func outOfDate(err error) bool {
+	var api *jetstream.APIError
+	return errors.As(err, &api) && api.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence
 }
 
 // publish sends msg — the put's metadata where meta — once its share is taken
@@ -306,10 +356,16 @@ func (p *put) publish(ctx context.Context, msg *nats.Msg, meta bool) error {
 
 // answered is the broker's answer to one message: its acknowledgement, or err
 // — the stream refused it, the connection lost it, or the put gave up on it
-// ([jetstream.JetStream.CleanupPublisher]) — which fails the put at once.
+// ([jetstream.JetStream.CleanupPublisher]) — which fails the put at once, but
+// for metadata refused over what the name holds, which [put.publishMeta] reads.
 // Called once for each message the publish sent, msg, so its take of the
 // window comes back exactly once.
 func (p *put) answered(msg *nats.Msg, err error) {
+	if outOfDate(err) || jsinflight.InFlight(err) {
+		p.mu.Lock()
+		p.refused, err = err, nil
+		p.mu.Unlock()
+	}
 	p.settle(msg)
 	if err != nil {
 		p.cancel(err)

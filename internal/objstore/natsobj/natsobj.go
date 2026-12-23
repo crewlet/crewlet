@@ -93,9 +93,12 @@
 // fails, the caller giving up among the ways, drains what is out and purges
 // what it stored under a context that does not end with the caller's
 // ([objstore.ContextReader]) — the metadata
-// first, so an object never names pieces that are gone. A piece the stream
-// refuses because the bucket holds its whole reservation fails the put as
-// [objstore.ErrFull].
+// first, so an object never names pieces that are gone. NOTHING OF A FAILED PUT
+// REACHES A LATER ONE'S OBJECT, however late a link delivers it: the metadata is
+// stored only over what its put found under the name ([put.nameObject]), and
+// purged only up to the message its clean-up read there ([put.unname]). A piece
+// the stream refuses because the bucket holds its whole reservation fails the
+// put as [objstore.ErrFull].
 //
 // EVERYTHING ELSE IS READ AND REMOVED THROUGH THE STREAM ITSELF, because the
 // library's other verbs cannot be made safe:

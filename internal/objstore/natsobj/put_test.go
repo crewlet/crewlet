@@ -234,33 +234,138 @@ func TestAPutGivenUpAsItsMetadataIsSentLeavesNoObject(t *testing.T) {
 	}
 }
 
-// A FAILED PUT'S CLEAN-UP TAKES NOTHING A LATER PUT OF THE NAME STORED. A purge
-// sent on a link that stopped carrying is applied whenever the link moves
-// again; here the later put finishes just before the purge is.
+// A FAILED PUT'S CLEAN-UP TAKES NOTHING A LATER PUT OF THE NAME STORED, finished
+// before the clean-up looks at the name or between its look and its purge: a
+// purge sent on a link that stopped is applied whenever the link moves again.
 //
-// Mutation: purge the metadata by the name alone, and the later put's file is
-// gone on every member.
+// Mutation: purge the metadata by the name alone, or whosever the name holds,
+// and the later put's file is gone on every member.
 func TestAFailedPutsCleanUpTakesNoLaterPut(t *testing.T) {
+	t.Parallel()
+	for _, looked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("looked=%v", looked), func(t *testing.T) {
+			t.Parallel()
+			ns := tcpMember(t)
+			l := relay(t, ns.Addr().String())
+			b, direct := open(t, dialThrough(t, l)), openDirect(t, ns)
+			later := &puttingStream{put: func(ctx context.Context) error {
+				return direct.Put(ctx, "tried-twice", strings.NewReader("the second"), objstore.PutMeta{})
+			}}
+			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { later.Stream = s; return later })
+			ctx, giveUp := context.WithCancel(t.Context())
+			defer giveUp()
+			l.onUp("$O."+natsobj.Bucket+".M.", func() {
+				giveUp()
+				if !looked && later.done.CompareAndSwap(false, true) {
+					later.err = later.put(t.Context())
+				}
+			})
+			if err := b.Put(ctx, "tried-twice", strings.NewReader("the first"), objstore.PutMeta{}); !errors.Is(err, context.Canceled) {
+				t.Fatalf("a put given up as its metadata was sent = %v; want context.Canceled", err)
+			}
+			if !later.done.Load() || later.err != nil {
+				t.Fatalf("the later put ran: %v, %v", later.done.Load(), later.err)
+			}
+			readBack(t, direct, "tried-twice", []byte("the second"))
+		})
+	}
+}
+
+// A FAILED PUT'S METADATA REPLACES NO LATER PUT'S, however late its link
+// delivers it: held on a link that stopped, it lands once another node has
+// stored the object, and names pieces the failed put's clean-up may purge.
+//
+// Mutation: send the metadata with no word of what it replaces, and the name
+// answers the failed put's object.
+func TestAFailedPutsLateMetadataReplacesNoLaterPut(t *testing.T) {
 	t.Parallel()
 	ns := tcpMember(t)
 	l := relay(t, ns.Addr().String())
 	b := open(t, dialThrough(t, l))
-	direct := openDirect(t, ns)
-	between := &puttingStream{put: func(ctx context.Context) error {
-		return direct.Put(ctx, "tried-twice", strings.NewReader("the second"), objstore.PutMeta{})
-	}}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { between.Stream = s; return between })
-	ctx, giveUp := context.WithCancel(t.Context())
-	defer giveUp()
-	l.onUp("$O."+natsobj.Bucket+".M.", giveUp)
-	if err := b.Put(ctx, "tried-twice", strings.NewReader("the first"), objstore.PutMeta{}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a put given up as its metadata was sent = %v; want context.Canceled", err)
+	natsobj.SetStall(b, 2*time.Second)
+	// FROZEN AS THE ONLY PIECE CROSSES, whose acknowledgement comes back: the
+	// metadata is sent behind it, and held.
+	l.onUp("$O."+natsobj.Bucket+".C.", l.up.freeze)
+	if err := b.Put(t.Context(), "tried-twice", strings.NewReader("the first"), objstore.PutMeta{}); !errors.Is(err, objstore.ErrStalled) {
+		t.Fatalf("a put whose metadata the link holds = %v; want objstore.ErrStalled", err)
 	}
-	if !between.done.Load() || between.err != nil {
-		t.Fatalf("the later put ran before the clean-up's purge: %v, %v", between.done.Load(), between.err)
+	direct := openDirect(t, ns)
+	if err := direct.Put(t.Context(), "tried-twice", strings.NewReader("the second"), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	crossed := l.carried(natsobj.MetaSubject("tried-twice"))
+	l.thaw()
+	// A PUT BEHIND IT ON THE SAME CONNECTION is stored after the stream took
+	// what the link held.
+	if err := b.Put(t.Context(), "behind", strings.NewReader("whole"), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-crossed:
+	default:
+		t.Fatal("the link never carried the failed put's metadata")
 	}
 	readBack(t, direct, "tried-twice", []byte("the second"))
 }
+
+// A PUT OF A NAME AN EARLIER ONE'S METADATA HOLDS REPLACES IT, as a put after a
+// failed one must: an object, or one nobody can read.
+//
+// Mutation: send the metadata over nothing alone, and no name is put twice.
+func TestAPutReplacesWhatItsNameHolds(t *testing.T) {
+	t.Parallel()
+	b := open(t, memberClient(t))
+	for _, held := range []string{"nothing", "an object", "metadata nobody can read"} {
+		if held == "metadata nobody can read" {
+			spoil(t, b, "held")
+		}
+		if err := b.Put(t.Context(), "held", strings.NewReader("put over "+held), objstore.PutMeta{}); err != nil {
+			t.Fatalf("a put over %s: %v", held, err)
+		}
+		readBack(t, b, "held", []byte("put over "+held))
+	}
+}
+
+// METADATA REFUSED WHILE ANOTHER WRITE TO THE NAME IS IN FLIGHT IS SENT AGAIN AS
+// IT WAS: the leader compared nothing, so nothing is known to have come under
+// the name, and the put is not over (internal/jsinflight). The case answers as
+// the leader, which gives that answer only in a race.
+//
+// Mutation: read the answer as a refusal and the put fails, or as another
+// object under the name and the leader is asked what that is.
+func TestAPutWaitsOutAnotherWriteToItsName(t *testing.T) {
+	t.Parallel()
+	b := open(t, memberClient(t))
+	leader := directClient(t, tcpMember(t))
+	var over []string
+	if _, err := leader.Subscribe("$O."+natsobj.Bucket+".>", func(m *nats.Msg) {
+		answer := `{"stream":"` + natsobj.Stream + `","seq":1}`
+		if m.Subject == natsobj.MetaSubject("raced") {
+			if over = append(over, m.Header.Get(jetstream.ExpectedLastSubjSeqHeader)); len(over) < 3 {
+				answer = fmt.Sprintf(`{"error":{"code":400,"err_code":%d,"description":"wrong last sequence"}}`,
+					jetstream.JSErrCodeStreamWrongLastSequenceConstant)
+			}
+		}
+		_ = m.Respond([]byte(answer))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	natsobj.SwapClient(b, func(c jetstream.JetStream) jetstream.JetStream { return publishingOn{c, leader} })
+	if err := b.Put(t.Context(), "raced", strings.NewReader("whole"), objstore.PutMeta{}); err != nil {
+		t.Fatalf("a put whose name another write was in flight to: %v", err)
+	}
+	if want := []string{"0", "0", "0"}; !slices.Equal(over, want) {
+		t.Errorf("the metadata was sent over %q, want %q: the same until the leader compared it", over, want)
+	}
+}
+
+// publishingOn is a client whose puts publish on conn.
+type publishingOn struct {
+	jetstream.JetStream
+	conn *nats.Conn
+}
+
+func (c publishingOn) Conn() *nats.Conn { return c.conn }
 
 // A FAILED PUT PURGES ONLY ONCE WHAT IT SENT IS ACKNOWLEDGED — or its drain
 // runs out. The stream takes a piece on one queue and a purge on another, and
