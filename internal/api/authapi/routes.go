@@ -87,6 +87,10 @@ func (s *Service) Routes(mux auth.Mux) {
 	// end the one they left open somewhere else without ending the one
 	// they are using to do it.
 	mux.HandleFunc("POST /auth/logout/{lineage}", s.LogoutOne)
+	// THE BROWSERS A PERSON IS TOLD ON, their own alone (devices.go).
+	mux.HandleFunc("GET "+PathAuthPush, s.ListDevices)
+	mux.HandleFunc("POST "+PathAuthPush, s.StateDevice)
+	mux.HandleFunc("DELETE "+PathAuthPush+"/{id}", s.RemoveDevice)
 	// LINKING ONE'S OWN ACCOUNT at the issuer: guarded and stepped up.
 	mux.HandleFunc("POST "+PathAuthOIDCLink, s.LinkIssuer)
 }
@@ -349,7 +353,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		defer s.rehashPassword(r, held.ID, verifier, in.Password)
 	}
 
-	replaced, ok := s.replacedSession(w, r, held)
+	replaced, ok := s.ownSession(w, r, held.ID)
 	if !ok {
 		return
 	}
@@ -392,7 +396,7 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	if !factored {
 		return
 	}
-	replaced, ok := s.replacedSession(w, r, held)
+	replaced, ok := s.ownSession(w, r, held.ID)
 	if !ok {
 		return
 	}
@@ -407,8 +411,9 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	})
 }
 
-// replacedSession is the session a step-up confirms, validated here, or false
-// once it has written the refusal.
+// ownSession is the session person made this request through, validated here,
+// or false once it has written the refusal: what a step-up confirms, and what a
+// device is filed under ([Service.StateDevice]).
 //
 // Read under the signature AND the rows, never the bare cookie: the signature
 // decides the lineage, this node's rows that it is live, as the guard read it.
@@ -416,13 +421,13 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 // or choose their deadline. THE PERSON MUST BE THE ONE WHO PROVED: a mismatch
 // is a session that changed hands, answered as the guard now would. A node
 // that cannot say is the unknown arm, as everywhere.
-func (s *Service) replacedSession(w http.ResponseWriter, r *http.Request,
-	held iamdomain.Sighting) (session.Validation, bool) {
+func (s *Service) ownSession(w http.ResponseWriter, r *http.Request,
+	person string) (session.Validation, bool) {
 
 	v := s.signer.Validate(r.Context(), s.directoryFor(),
 		session.Presented(r, s.boot.API.ExternalBase()))
 	switch {
-	case v.Row == session.RowValid && v.Bearer.Person == held.ID:
+	case v.Row == session.RowValid && v.Bearer.Person == person:
 		return v, true
 	case v.Row == session.RowBehind || v.Row == session.RowStalled:
 		auth.UnavailableIdentity(w, nil)

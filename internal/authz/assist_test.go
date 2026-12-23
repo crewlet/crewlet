@@ -283,7 +283,7 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 	want := []authz.Action{
 		// sign-in and session ceremonies
 		authz.ActionCredentialWrite, authz.ActionCredentialProof, authz.ActionSignInWrite,
-		authz.ActionSessionEnd, authz.ActionSessionInvalidate,
+		authz.ActionSessionEnd, authz.ActionSessionInvalidate, authz.ActionDeviceWrite,
 		// a credential or a secret in clear
 		authz.ActionSecretReveal, authz.ActionSecretWrite, authz.ActionSetupConnect,
 		authz.ActionArtifactTicket, authz.ActionSSHAuditRead, authz.ActionBrowserWatch,

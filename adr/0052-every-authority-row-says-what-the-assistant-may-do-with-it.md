@@ -56,8 +56,9 @@ verb and no other:
 - **Sign-in and session ceremonies:** minting or revoking a machine token
   (`iam.credential.write`, whose mint answers the token in clear), changing how
   somebody proves who they are (`iam.credential.proof`), issuing a password or
-  invitation link or clearing a second factor (`iam.signin.write`), and ending
-  sessions (`iam.session.end`, `iam.invalidate`). Signing in, stepping up and
+  invitation link or clearing a second factor (`iam.signin.write`), turning
+  notifications on in a browser (`iam.device.write`), and ending sessions
+  (`iam.session.end`, `iam.invalidate`). Signing in, stepping up and
   enrolling are `/auth/`'s, which the request guard refuses a grant before
   routing.
 - **A credential or a secret in clear,** in the answer or in the request body,
