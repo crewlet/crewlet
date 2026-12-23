@@ -372,6 +372,8 @@ var categories = map[string]placement{
 	"iam_stepup_completed":   {"auth", RateAuthenticated},
 	"iam_credential_minted":  {"auth", RateAuthenticated},
 	"iam_credential_revoked": {"auth", RateAuthenticated},
+	"iam_device_added":       {"auth", RateAuthenticated},
+	"iam_device_removed":     {"auth", RateAuthenticated},
 	"iam_grants_changed":     {"auth", RateAuthenticated},
 	"iam_recovery_code_used": {"auth", RateAuthenticated},
 	// AUTHENTICATED because only a caller the password admitted can

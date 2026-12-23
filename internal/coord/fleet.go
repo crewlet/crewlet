@@ -1701,6 +1701,7 @@ type Fleet interface {
 	IssueReports
 	InsightRecords
 	PlatformMails
+	PushDevices
 	CompanyExports
 	OAuthGrants
 	OAuthSignIns

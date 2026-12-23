@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"reflect"
 	"slices"
@@ -450,18 +451,16 @@ func TestPiecesNoMetadataNamesArePending(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ids := make([]string, 0, len(got))
+	named := map[string]string{}
 	for _, p := range got {
-		if p.Name != "" || p.Started.IsZero() {
-			t.Errorf("pending pieces answered as %+v, want no name and when they began", p)
+		if p.Leftover || p.Started.IsZero() {
+			t.Errorf("pending pieces answered as %+v, want no leftover and when they began", p)
 		}
-		ids = append(ids, p.ID)
+		named[p.ID] = p.Name
 	}
-	slices.Sort(ids)
-	want := []string{interrupted, survived}
-	slices.Sort(want)
-	if !slices.Equal(ids, want) {
-		t.Fatalf("Pending = %q, want the interrupted delete's and the marker's pieces %q", ids, want)
+	want := map[string]string{interrupted: "files/interrupted", survived: marker}
+	if len(got) != len(want) || !maps.Equal(named, want) {
+		t.Fatalf("Pending = %q, want the interrupted delete's and the marker's pieces %q", named, want)
 	}
 	for _, p := range got {
 		if err := b.Abandon(t.Context(), p); err != nil {

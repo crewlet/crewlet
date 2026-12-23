@@ -418,7 +418,7 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	// AND ONLY THEN THE ROWS. Nothing above this line reads anything, so
 	// an unauthenticated caller cannot price a request by sending rubbish.
 	identity, err := directory.Resolve(ctx, b.Lineage.String(), b.Person)
-	v := standing(b, identity, err)
+	v := Standing(b, identity, err)
 	v.Ends = ends
 	switch {
 	case v.Row != RowValid && v.Row != RowBehind:
@@ -434,13 +434,15 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	return s.served(v, identity, limits)
 }
 
-// standing is the row one read of the estate puts a bearer on — the half of
-// the table that is about the ROWS.
+// Standing is the row one read of the estate puts a bearer on — the half of
+// the table that is about the ROWS, for a caller that keeps what a bearer
+// stated: a browser a person is told on after its session has run out
+// (internal/pushdevice), whose deadlines are then no question.
 //
 // A SERVING ROW comes back bare, for [Signer.validate] to finish: a request's
 // re-issues through [Signer.served], and an open connection's is filled in and
 // re-issues nothing; [StandingByName] fills it in as an open connection's is.
-func standing(b Bearer, identity Identity, err error) Validation {
+func Standing(b Bearer, identity Identity, err error) Validation {
 	if err != nil {
 		return Validation{Row: RowStalled, Bearer: b, Err: err,
 			Detail: "this node couldn't read its identity data"}
@@ -529,7 +531,7 @@ func StandingByName(lineage uuid.UUID, person string, identity Identity, err err
 	}
 	b := Bearer{Lineage: lineage, Person: person, Epoch: epoch,
 		Generation: identity.Generation}
-	v := standing(b, identity, err)
+	v := Standing(b, identity, err)
 	if v.Row == RowValid {
 		v.Person, v.Session = identity.Person, identity.Session
 	}

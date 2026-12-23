@@ -1573,6 +1573,9 @@ func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 				Name:    strings.TrimPrefix(aws.ToString(u.Key), b.prefix),
 				ID:      aws.ToString(u.UploadId),
 				Started: u.Initiated.UTC(),
+				// THE BUCKET'S OWN WORD: a completed upload is an object and
+				// no upload any more, so what this lists is no object's.
+				Leftover: true,
 			}); err != nil {
 				return err
 			}

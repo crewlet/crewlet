@@ -133,6 +133,18 @@ describe("file storage", () => {
     expect(screen.getByText("Not run yet")).toBeTruthy();
   });
 
+  test("uploads the fleet's own bucket kept are said without what an S3 identity lacks", () => {
+    const own = reported("missing");
+    if (!own.collect) throw new Error("the golden's report has no collection");
+    own.collect.sweep_error = "kept 1 whose objects are still named";
+    renderCard(own);
+    const said = screen
+      .getAllByRole("status")
+      .find((s) => s.textContent?.includes("kept 1 whose objects are still named"));
+    expect(said).toBeTruthy();
+    expect(said?.textContent).not.toContain("s3:");
+  });
+
   test("a record the store would not give up is not a fleet with no collection", () => {
     renderCard(block("unavailable"));
     expect(screen.getByRole("alert").textContent).toBe(

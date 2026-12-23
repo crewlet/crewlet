@@ -100,6 +100,7 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		Sessions:  stubSessions{},
 		Clients:   auth.NewClients(&b),
 		Audit:     &recordingAudit{},
+		Devices:   noDevices{},
 		Now:       func() time.Time { return clock },
 	}
 	if replace != nil {

@@ -266,7 +266,8 @@ func TestEveryClaudeCodeRunStartsOutsideItsHostedMode(t *testing.T) {
 }
 
 // THE SETTINGS FILES ARE THE MEASURED SHAPES, and nothing more. Every run's
-// holds the harness's retention sweep off; a run wired to its notes has that
+// holds the harness's retention sweep off and the place its addresses are written
+// over; a run wired to its notes has that
 // plus one mcp_tool hook each at PostToolBatch and Stop, calling the launch's
 // tool on its server with the event and agent id, under a ten-second timeout.
 // Neither switches hooks on: the box's own `disableAllHooks` stands. No key is
@@ -294,7 +295,7 @@ func TestTheSettingsFilesAreTheMeasuredShapes(t *testing.T) {
 			t.Fatalf("the settings at %s are not the measured shape:\n%s", file, raw)
 		}
 	}
-	const every = `{"cleanupPeriodDays": 36500}`
+	const every = `{"cleanupPeriodDays": 36500, "env": {"@CREWLET_ADDRESSES@": ""}}`
 
 	b := sandbox.NewFakeSandbox("box-1")
 	p := executor.PathsFor(b)
@@ -306,6 +307,7 @@ func TestTheSettingsFilesAreTheMeasuredShapes(t *testing.T) {
 	shape(t, b, p.ClaudeSettings(), every)
 	shape(t, b, p.ClaudeNotesSettings(), `{
 		"cleanupPeriodDays": 36500,
+		"env": {"@CREWLET_ADDRESSES@": ""},
 		"hooks": {
 			"PostToolBatch": [{"hooks": [{"type": "mcp_tool", "server": "crewlet", "tool": "steer_take",
 				"input": {"event": "${hook_event_name}", "agent": "${agent_id}"}, "timeout": 10}]}],
@@ -825,10 +827,9 @@ var claudeSettingsSince = map[string]string{
 	// (held below), which 2.1.118 first runs (its changelog:
 	// "Hooks can now invoke MCP tools directly via `type: \"mcp_tool\"`").
 	"hooks": "2.1.118",
-	// In the schemas of 2.1.310, the oldest read for it, and 2.1.322. Only the
-	// pinned copies hold it, handed from 2.1.310 alone
-	// (executor.ClaudeSettingsPinFloor).
-	"env": "2.1.310",
+	// In the schema of 1.0.61, the oldest read for it, which assigns it over
+	// the process's environment as every later release does.
+	"env": "1.0.61",
 }
 
 // NO SETTINGS FILE HOLDS A KEY NEWER THAN THE OLDEST RELEASE IT IS HANDED:
@@ -839,8 +840,7 @@ var claudeSettingsSince = map[string]string{
 // copy from the later of its file's floor and the pin's. A key or file this
 // case knows no release of goes red too.
 //
-// Mutation: write the hooks or the pin's env block into every run's settings,
-// or lower the pin's floor below 2.1.310, and this goes red.
+// Mutation: write the hooks into every run's settings, and this goes red.
 func TestNoSettingsFileHoldsAKeyNewerThanTheOldestReleaseItIsHanded(t *testing.T) {
 	t.Parallel()
 	b := &writesRecorded{FakeSandbox: sandbox.NewFakeSandbox("box-1")}
@@ -987,7 +987,8 @@ func pinnedOf(p executor.Paths, file string) string {
 // copy with the same settings and an `env` of exactly the pin: the resume's two
 // switches blank (the next case's), DISABLE_AUTOUPDATER 1, workflows off and no
 // ceiling on the background wait. Nothing of where the harness compacts.
-// The file itself holds no `env`, since a release below the floor gets it.
+// The file itself, which a release below the floor gets, holds none of them. Both
+// hold the place the run's addresses are written over, and no other name.
 //
 // Mutation: drop or change a pinned copy's block, leave a name out rather than
 // blank, or write the block into the file itself, and this goes red.
@@ -1000,6 +1001,7 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheRunsSwitches(t *testing.T) {
 		t.Fatalf("WriteConfig: %v", err)
 	}
 	pin := map[string]any{
+		executor.ClaudeAddressHolder:           "",
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
 		"DISABLE_AUTOUPDATER":                  "1",
@@ -1019,9 +1021,10 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheRunsSwitches(t *testing.T) {
 	}
 	for _, file := range []string{p.ClaudeSettings(), p.ClaudeNotesSettings()} {
 		plain, pinned := read(file), read(pinnedOf(p, file))
-		if _, set := plain["env"]; set {
-			t.Errorf("%s holds an env block, which a release older than the pin's floor may not know", file)
+		if env := plain["env"]; !reflect.DeepEqual(env, map[string]any{executor.ClaudeAddressHolder: ""}) {
+			t.Errorf("%s holds env %v, want the addresses' place alone", file, env)
 		}
+		delete(plain, "env")
 		if env := pinned["env"]; !reflect.DeepEqual(env, pin) {
 			got, _ := json.Marshal(env)
 			want, _ := json.Marshal(pin)
