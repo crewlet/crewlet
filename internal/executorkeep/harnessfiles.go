@@ -233,11 +233,10 @@ var HarnessSealedMaxBytes = secrets.SealedStreamSize(HarnessFileMaxBytes,
 	strings.Repeat("k", secrets.MaxStreamKeyIDBytes))
 
 // HarnessStoresMaxBytes bounds the stores a set keeps, together, each as big
-// as its file ([FileChange]'s Binary): 128 MiB, what the collector's grace
-// leaves beside the text a write uploads (executordomain's
-// HarnessWriteSealedMaxBytes, about 150 MiB at the store's pacing floor),
-// rounded down to a power of two, as a capture uploads each store once and
-// every plan reuses it. It holds Codex's memories_v2_1.sqlite at its
+// as its file ([FileChange]'s Binary): 128 MiB, which a capture uploads once,
+// about an hour at the store's pacing floor, beside the eight its write's text
+// may take of the twelve a record may name an upload in (executordomain's
+// HarnessWriteSealedMaxBytes). It holds Codex's memories_v2_1.sqlite at its
 // 4,096-row clamp (about 38 MB) and its state_5 at about 1.75 KB a thread.
 // The take holds the copies in one take's room, so a set at it is kept where
 // it packs past 1.36 times.

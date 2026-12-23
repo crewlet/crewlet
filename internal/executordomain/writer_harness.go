@@ -38,6 +38,11 @@ type HarnessObjects interface {
 	PutHarnessFile(ctx context.Context, handle, harness, path, content string) (executorkeep.SealedObject, error)
 	OpenHarnessFile(ctx context.Context, f HarnessFile) (string, error)
 	HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error)
+
+	// HarnessFileSealed is the content key a text of size bytes is sealed under
+	// now, and how many bytes it is then: what a record names it by is counted
+	// before anything is uploaded.
+	HarnessFileSealed(size int64) (contentKey string, sealed int64)
 }
 
 // HarnessTurn is one turn's capture of a seat's harness files: what the turn
@@ -178,7 +183,7 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	turn := t.Provenance
 	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, harnessWrite{op: OpHarnessApply, turn: &turn,
 		unless: t.Unless, filedAt: t.FiledAt, plan: func(p *harnessPlanner) error { return p.applyTurn(t) },
-		sealed: capturedObjects(t)})
+		uploads: capturedObjects(t)})
 	switch {
 	case errors.Is(err, errHarnessYields):
 		return w.yielded(ctx, c, t)
@@ -356,14 +361,18 @@ func checkChange(f executorkeep.FileChange) error {
 	return nil
 }
 
-// capturedObjects is each object a turn's capture sealed, by the key the
-// writer keeps uploads under ([Writer.packHarness]): a merge that keeps the
-// turn's file as it left it names that object rather than seal it again.
-func capturedObjects(t HarnessTurn) map[string]executorkeep.SealedObject {
-	out := map[string]executorkeep.SealedObject{}
+// capturedObjects is what a turn's capture sealed, by the key the writer keeps
+// uploads under ([Writer.packHarness]): a merge that keeps the turn's file as it
+// left it names that object rather than seal it again.
+func capturedObjects(t HarnessTurn) harnessUploads {
+	out := harnessUploads{sealed: map[string]executorkeep.SealedObject{}}
 	for _, f := range t.Files {
-		if f.Object != nil {
-			out[uploadKey(f.Path, f.Digest)] = *f.Object
+		if f.Object == nil {
+			continue
+		}
+		out.sealed[uploadKey(f.Path, f.Digest)] = *f.Object
+		if !f.Binary {
+			out.text += f.Object.Object.Size
 		}
 	}
 	return out
@@ -407,14 +416,39 @@ func (w *Writer) RemoveHarnessEntry(ctx context.Context, c Call,
 // harnessWrite is one write of a set: what it does and how it plans that from a
 // snapshot, and of an apply its turn, the operation it yields to
 // ([HarnessTurn.Unless]), when a late one was filed ([HarnessTurn.FiledAt]) and
-// the objects its capture uploaded, by [uploadKey].
+// what its capture uploaded.
 type harnessWrite struct {
 	op      OpKind
 	plan    func(*harnessPlanner) error
 	turn    *executorkeep.TurnProvenance
 	unless  string
 	filedAt time.Time
-	sealed  map[string]executorkeep.SealedObject
+	uploads harnessUploads
+}
+
+// harnessUploads is what one write of a set has uploaded: each object by
+// [uploadKey], its capture's among them, and the sealed bytes of all but the
+// stores, which the capture alone seals.
+type harnessUploads struct {
+	sealed map[string]executorkeep.SealedObject
+	text   int64
+}
+
+// room refuses [ErrConflict] n objects more, of size sealed bytes, where the
+// write would pass what its window holds ([HarnessWriteMaxObjects]). THE FIRST
+// PLAN ALWAYS FITS, one set beside its capture's: only a write that others kept
+// landing before, each time with much of the set to merge and seal again, gets
+// here, and its capture waits whole as after [harnessRounds] plans.
+func (u *harnessUploads) room(ctx context.Context, handle, harness string, n int, size int64) error {
+	if n == 0 || len(u.sealed)+n <= HarnessWriteMaxObjects && u.text+size <= harnessWriteTextMaxBytes {
+		return nil
+	}
+	log.WarnContext(ctx, "executor_harness_uploads_spent", "handle", handle, "harness", harness,
+		"objects", len(u.sealed), "bytes", u.text, "more_objects", n, "more_bytes", size)
+	return fmt.Errorf("%w: %s's %s files, with %d objects uploaded over its plans, %d bytes of text, and %d more "+
+		"to upload, %d bytes: one write uploads at most %d objects and %d bytes, so that its record lands while it "+
+		"may still name the first; write again from a fresh read of the set", ErrConflict, handle, harness,
+		len(u.sealed), u.text, n, size, HarnessWriteMaxObjects, harnessWriteTextMaxBytes)
 }
 
 // writeHarness is every harness write: plan from a snapshot, keep what the
@@ -440,8 +474,8 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		return HarnessResult{}, ErrNoObjects
 	}
 	subject, scope := HarnessSubject(handle, harness), harnessScope(handle)
-	uploaded := map[string]executorkeep.SealedObject{}
-	maps.Copy(uploaded, write.sealed)
+	uploaded := &harnessUploads{sealed: map[string]executorkeep.SealedObject{}, text: write.uploads.text}
+	maps.Copy(uploaded.sealed, write.uploads.sealed)
 	turnID := ""
 	if turn != nil {
 		turnID = turn.Turn
@@ -474,7 +508,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			return out, nil
 		}
 		// BEFORE THE DECISION, which holds the write authority and asks no store.
-		if err = storesHeld(ctx, objects, record, write.sealed, held); err != nil {
+		if err = storesHeld(ctx, objects, record, write.uploads.sealed, held); err != nil {
 			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
 		// THE APPLY'S OWN TEST, here: a record it would refuse lands as a
@@ -506,7 +540,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 					return statelog.Decision{}, errHarnessReplan
 				}
 				at := w.now()
-				if staleErr := freshUploads(record, uploaded, at); staleErr != nil {
+				if staleErr := freshUploads(record, uploaded.sealed, at); staleErr != nil {
 					return statelog.Decision{}, staleErr
 				}
 				return decision(stamp, c.By, subject, op, scope, c.OpID, record, at)
@@ -590,7 +624,7 @@ func freshUploads(record HarnessFiles, uploaded map[string]executorkeep.SealedOb
 // planHarness is a write's plan over the snapshot from holds, and the record it
 // comes to, packed.
 func (w *Writer) planHarness(ctx context.Context, c Call, from harnessPlanner, edit func(*harnessPlanner) error,
-	uploaded map[string]executorkeep.SealedObject) (*harnessPlanner, HarnessFiles, error) {
+	uploaded *harnessUploads) (*harnessPlanner, HarnessFiles, error) {
 	// A CROWDED CHANGE IS PLANNED AGAIN WITHOUT IT, from the snapshot,
 	// so nothing the plan did for it stays: a file it evicted or an
 	// index entry it unlinked. Each round marks a file no earlier one
@@ -849,29 +883,33 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 // every content is in one and it is still past, the largest change left out
 // ([executorkeep.LeftNoRoom]), or the write refused when it is no apply.
 //
+// SIZED BEFORE ANYTHING IS UPLOADED, so a plan uploads what its record names and
+// no more: one planned again without a crowded change has other index texts.
+//
 // CROWDED NAMES THAT CHANGE, not an error: the caller plans the change again
 // without it ([harnessPlanner.noRoom]), so it never leaves the writer.
 func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects, p *harnessPlanner,
-	uploaded map[string]executorkeep.SealedObject) (record HarnessFiles, crowded string, err error) {
+	uploaded *harnessUploads) (record HarnessFiles, crowded string, err error) {
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
 		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.filedAt,
 		SeenRemoval: p.snap.basis.removal}
-	putObject := func(i int) error {
-		put := &record.Put[i]
-		key := uploadKey(put.Path, put.Digest)
-		sealed, ok := uploaded[key]
-		if !ok {
-			var putErr error
-			if sealed, putErr = objects.PutHarnessFile(ctx, record.Handle, record.Harness, put.Path,
-				put.Content); putErr != nil {
-				return putErr
-			}
-			uploaded[key] = sealed
-		}
+	names := func(put *HarnessPut, sealed executorkeep.SealedObject) {
 		put.Content, put.Object, put.ObjectHash = "", sealed.Object.Key.String(), string(sealed.Object.Hash)
 		put.ObjectSize, put.ContentKey = sealed.Object.Size, sealed.ContentKey
-		return nil
+	}
+	// toUpload is each content the record names in an object not uploaded yet, by
+	// its put's index: named meanwhile by a key and a hash as long as its own.
+	toUpload := map[int]string{}
+	putObject := func(i int) {
+		put := &record.Put[i]
+		sealed, ok := uploaded.sealed[uploadKey(put.Path, put.Digest)]
+		if !ok {
+			toUpload[i] = put.Content
+			sealed.Object = objstore.Object{Key: objstore.KeyAt(w.now()), Hash: objstore.Hash(put.Digest)}
+			sealed.ContentKey, sealed.Object.Size = objects.HarnessFileSealed(put.Size)
+		}
+		names(put, sealed)
 	}
 	for _, planned := range p.puts {
 		if st := planned.store; st != nil {
@@ -887,9 +925,7 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 			Executable: planned.executable, Unloaded: planned.unloaded, Content: planned.content,
 			Entries: planned.entries})
 		if encodedLen(planned.content) > HarnessInlineMaxBytes {
-			if err = putObject(len(record.Put) - 1); err != nil {
-				return HarnessFiles{}, "", err
-			}
+			putObject(len(record.Put) - 1)
 		}
 	}
 	for {
@@ -898,12 +934,10 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 			return HarnessFiles{}, "", err
 		}
 		if size <= MaxRecordBytes {
-			return record, "", nil
+			break
 		}
 		if i := largestInline(record.Put); i >= 0 {
-			if err = putObject(i); err != nil {
-				return HarnessFiles{}, "", err
-			}
+			putObject(i)
 			continue
 		}
 		if p.op != OpHarnessApply || len(record.Put) == 0 {
@@ -913,6 +947,24 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 		}
 		return HarnessFiles{}, record.Put[largestPut(record.Put)].Path, nil
 	}
+	var text int64
+	for i := range toUpload {
+		text += record.Put[i].ObjectSize
+	}
+	if err = uploaded.room(ctx, record.Handle, record.Harness, len(toUpload), text); err != nil {
+		return HarnessFiles{}, "", err
+	}
+	for _, i := range slices.Sorted(maps.Keys(toUpload)) {
+		put := &record.Put[i]
+		sealed, putErr := objects.PutHarnessFile(ctx, record.Handle, record.Harness, put.Path, toUpload[i])
+		if putErr != nil {
+			return HarnessFiles{}, "", putErr
+		}
+		uploaded.sealed[uploadKey(put.Path, put.Digest)] = sealed
+		uploaded.text += sealed.Object.Size
+		names(put, sealed)
+	}
+	return record, "", nil
 }
 
 // largestPut is the put whose path and entries take most of a record.
