@@ -54,6 +54,8 @@ var servedAs = map[string]string{
 	".png":   "image/png",
 	".ico":   "image/x-icon",
 	".woff2": "font/woff2",
+
+	".webmanifest": "application/manifest+json",
 }
 
 // route is how one file came to be asked for. It is what a failure names,
@@ -68,6 +70,8 @@ const (
 	fromPreload route = "the preload list (__vite__mapDeps)"
 	fromSheet   route = "a stylesheet's url()"
 	fromLiteral route = "a /static/ path in a module"
+
+	fromManifest route = "a picture the manifest names"
 )
 
 // The references a built module carries, in the forms Rolldown writes them.
@@ -281,6 +285,10 @@ func crawl(a *api.App) crawled {
 			for _, m := range staticRef.FindAllStringSubmatch(text, -1) {
 				follow(m[1], next.url, fromLiteral)
 			}
+		case ".webmanifest":
+			for _, m := range staticRef.FindAllStringSubmatch(string(body), -1) {
+				follow(m[1], next.url, fromManifest)
+			}
 		case ".css":
 			for _, m := range cssURL.FindAllStringSubmatch(string(body), -1) {
 				ref := strings.Trim(m[1], `"' `)
@@ -329,12 +337,17 @@ func crawlFixture() fstest.MapFS {
 	return fstest.MapFS{
 		"dashboard/index.html": {Data: []byte(`<!doctype html>
 <link rel="icon" type="image/svg+xml" href="/static/dashboard/crewlet-icon.svg" />
+<link rel="manifest" href="/static/dashboard/manifest.webmanifest" />
 <script type="module" crossorigin src="/static/dashboard/assets/index-Bmgzty1J.js"></script>
 <link rel="modulepreload" crossorigin href="/static/dashboard/assets/rolldown-runtime-hePW80VL.js">
 <link rel="modulepreload" crossorigin href="/static/dashboard/assets/react-wiHys0m2.js">
 <link rel="stylesheet" crossorigin href="/static/dashboard/assets/index-BS_xpF9S.css">
 <div id="root"></div>`)},
 		"dashboard/crewlet-icon.svg": {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
+		"dashboard/manifest.webmanifest": {Data: []byte(
+			`{"start_url":"/dashboard","icons":[{"src":"/static/dashboard/icons/app-192.png"}]}`,
+		)},
+		"dashboard/icons/app-192.png": {Data: []byte("a picture")},
 
 		// The entry: two static imports, the preload helper and its list, two
 		// lazy screens, an imported asset, and one of the sentences ending in
@@ -407,6 +420,8 @@ func TestTheCrawlFollowsEveryReferenceTheBuildWrites(t *testing.T) {
 	const assets = dashboardBase + "assets/"
 	want := map[string]route{
 		dashboardBase + "crewlet-icon.svg":        fromShell,
+		dashboardBase + "manifest.webmanifest":    fromShell,
+		dashboardBase + "icons/app-192.png":       fromManifest,
 		assets + "index-Bmgzty1J.js":              fromShell,
 		assets + "rolldown-runtime-hePW80VL.js":   fromShell,
 		assets + "react-wiHys0m2.js":              fromShell,
@@ -438,8 +453,8 @@ func TestTheCrawlFollowsEveryReferenceTheBuildWrites(t *testing.T) {
 			t.Errorf("the crawl asked for %s through %s, which no browser would", u, how)
 		}
 	}
-	if c.named != 5 {
-		t.Errorf("the shell named %d files under /static/, want 5", c.named)
+	if c.named != 6 {
+		t.Errorf("the shell named %d files under /static/, want 6", c.named)
 	}
 }
 
@@ -467,6 +482,7 @@ func TestTheCrawlNamesEveryFileABrowserWouldMiss(t *testing.T) {
 		{"a re-export", "dashboard/assets/leaf-Zx12Cv34.js", assets + "shared-Qw12Er34.js"},
 		{"an asset a module imports", "dashboard/assets/brand-Kj12Hg34.svg", assets + "index-Bmgzty1J.js"},
 		{"a face a lazy stylesheet asks for", "dashboard/fonts/mono-latin.woff2", assets + "Budgets-DEpC4reb.css"},
+		{"a picture of the home screen's", "dashboard/icons/app-192.png", dashboardBase + "manifest.webmanifest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -37,6 +37,15 @@ const (
 	// are not.
 	firstTTL = 10 * time.Minute
 
+	// knownWithin is how long after a browser subscribed its push service may
+	// still say it has no such browser, and askAgain how long apart
+	// [Devices.TurnOn] asks it meanwhile. Google's says so of two in five at
+	// first, whose servers then disagree for up to ten seconds: the last of 424
+	// was known after 10.4 (Chrome 158, 2026-12-23). Half as long again, and half
+	// of the 30 s a dashboard waits for its answer.
+	knownWithin = 15 * time.Second
+	askAgain    = 500 * time.Millisecond
+
 	// tries bounds the writes of one record that lose their race to another:
 	// two of a browser's own tabs loading at once, at most.
 	tries = 5
@@ -275,17 +284,38 @@ func (d *Devices) TurnOn(ctx context.Context, c Caller, s Stated) (Kept, error) 
 	if err != nil || kept.Off != "" {
 		return kept, err
 	}
-	answer := d.send(ctx, sending, s.Subscription, first)
+	answer := d.introduce(ctx, sending, s.Subscription, first)
 	log.InfoContext(ctx, "push_device_added", "device", kept.ID, "person", c.Person,
 		"service", s.Subscription.Service(), "answer", answer.Outcome, "status", answer.Status, "reason", answer.Reason)
-	switch answer.Outcome {
-	case webpush.Gone, webpush.Refused:
-		// NOTHING WILL EVER ARRIVE, so nothing is kept, and a caller who has
-		// left by now must not leave a device on that is not.
+	switch {
+	case ctx.Err() != nil && kept.Added:
+		// THE PAGE THAT ASKED HAS LEFT, and shows it off when it is next opened:
+		// so it is.
+		return Kept{}, errors.Join(ctx.Err(), d.drop(context.WithoutCancel(ctx), c, kept.ID))
+	case answer.Outcome == webpush.Gone, answer.Outcome == webpush.Refused:
+		// NOTHING WILL EVER ARRIVE, so nothing is kept.
 		return Kept{Off: OffRefused}, d.drop(context.WithoutCancel(ctx), c, kept.ID)
 	}
 	kept.Reached = answer.Outcome == webpush.Delivered
 	return kept, nil
+}
+
+// introduce sends a browser its first message, and sends it again while its push
+// service has no such browser yet ([knownWithin]).
+func (d *Devices) introduce(ctx context.Context, s *sending, sub webpush.Subscription, m webpush.Message) webpush.Answer {
+	for began := time.Now(); ; {
+		answer := d.send(ctx, s, sub, m)
+		if answer.Outcome != webpush.Gone || time.Since(began) >= knownWithin {
+			return answer
+		}
+		select {
+		case <-ctx.Done():
+			// CUT SHORT, SO NOT BELIEVED: a browser that was on already stays so.
+			answer.Outcome = webpush.Retry
+			return answer
+		case <-time.After(askAgain):
+		}
+	}
 }
 
 // Keep is what a browser with notifications on states at every load: that it

@@ -78,7 +78,7 @@ export function SessionReading({ children }: { children: ReactNode }) {
       // read by here, since no sign-in in it ever said (`lib/reader.ts`) —
       // and a tab whose cookie somebody else's sign-in moved is handed to
       // them, with nothing of its last reader kept (`lib/session.ts`).
-      takeSession(session.person);
+      takeSession(session);
       return session;
     },
     { refetchOnFocus: true },
