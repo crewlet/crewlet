@@ -216,9 +216,9 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 	})
 	encoded, size := 0, int64(0)
 	for _, f := range files {
-		lost, whole := p.losses.files[f.Path]
-		if !(whole && lost.Why == executorkeep.LeftChangedMeanwhile || p.lostText[f.Path]) || f.Removed() ||
-			f.Binary || slices.ContainsFunc(t.Together, func(at executorkeep.Together) bool { return at.Holds(f.Path) }) {
+		overtaken := p.lostText[f.Path] || p.losses.files[f.Path].Why == executorkeep.LeftChangedMeanwhile
+		if !overtaken || f.Removed() || f.Binary ||
+			slices.ContainsFunc(t.Together, func(at executorkeep.Together) bool { return at.Holds(f.Path) }) {
 			continue
 		}
 		u := HarnessUnmerged{Path: f.Path, Kind: f.Kind, Digest: f.Digest, Size: f.Size}
