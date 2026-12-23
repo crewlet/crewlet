@@ -734,7 +734,7 @@ func (r *Runner) packCapture(ctx context.Context, box sandbox.Sandbox, working b
 	// harness outlived still writes. An OpenCode export leaves out the message
 	// still being written, either way. The pack runs in a login shell with the
 	// box's bin first on PATH, not the run's environment, which no row keeps.
-	rec, packed, err := r.packNow(ctx, box, bound, func(paths Paths, rec sessionRecord) (string, error) {
+	rec, packed, err := r.packNow(ctx, box, bound, paths.SessionPackScript(pack), func(paths Paths, rec sessionRecord) (string, error) {
 		return carries.Pack(paths, rec.id, staged, dest, working), nil
 	})
 	if err != nil || !packed {
@@ -774,8 +774,8 @@ func (r *Runner) dropPack(ctx context.Context, box sandbox.Sandbox, files ...str
 	}
 	if err != nil {
 		log.WarnContext(ctx, "harness_pack_not_removed", "harness", r.harness.Name(), "path", files[len(files)-1],
-			"error", err.Error(), "detail", "the archive a pack made for its read was not removed once "+
-				"read; the clear before the box's next run removes it")
+			"error", err.Error(), "detail", "a file of a pack's was not removed once done with; "+
+				"the clear before the box's next run removes it")
 	}
 }
 
@@ -840,12 +840,12 @@ func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, sessi
 	// saves at once (the drain's and the waiter's) move over each other and
 	// refuse a Claude Code take, which reopens its archive by path ([scrubTar]).
 	// Held to the rule for a pack beside a working harness ([claudeHeldTar]); a
-	// failed save leaves nothing, and an untaken one is removed by
+	// failed save removes what it made, and one cut short or untaken is removed by
 	// [Runner.ReleaseSave] or the clear before the next run.
 	pack := uuid.NewString()
 	paths := PathsFor(box)
 	staged, dest := paths.SessionSaveStaging(taker, pack), paths.SessionSave(taker, pack)
-	rec, packed, err := r.packNow(ctx, box, session, func(paths Paths, rec sessionRecord) (string, error) {
+	rec, packed, err := r.packNow(ctx, box, session, paths.SessionSaveScript(taker, pack), func(paths Paths, rec sessionRecord) (string, error) {
 		return saves.PackSave(paths, rec, staged, dest)
 	})
 	if err != nil || !packed {
@@ -859,6 +859,7 @@ func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, sessi
 		r.dropPack(ctx, box, append([]string{staged}, packFiles(dest)...)...)
 		return sandbox.SessionArchive{}, err
 	}
+	described.Unchecked = rec.unchecked
 	return *described, nil
 }
 
@@ -955,19 +956,19 @@ func savePath(paths Paths, path string) bool {
 	return err == nil
 }
 
-// packNow runs pack — a harness's script that packs a session now, beside or
-// after its harness — for the session the box's record names, handed that
-// record as the box holds it, in a login shell with the box's bin directory
-// first on its PATH as the run's wrapper runs it, within
-// [sandbox.SessionPackWait]: packed, where the pack made its archive; not, with
-// no error, where there is nothing to pack — a record that names no session, a
-// harness that wrote no transcript ([packNothing]); and an error where no box
-// of this build continues the session the record names
-// ([sandbox.UnrestorableError]) or pack refused the record, each before any
-// script ran, saying why, where the pack failed,
-// with what it said ([packFailed]), or where a save's box lacked the room to
-// pack it, wrapping [sandbox.ErrSaveNoRoom] ([packNoRoom]).
-func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound string,
+// packNow runs pack, a harness's script that packs a session now, for the session the
+// box's record names, in a login shell with the box's bin directory first on PATH,
+// within [sandbox.SessionPackWait]. Packed says it made its archive (what it could not
+// check in the record, [packUnchecked]); not packed and no error, that there is nothing
+// to pack ([packNothing]); an error is a refused record or session
+// ([sandbox.UnrestorableError]), a failed pack, or no room ([sandbox.ErrSaveNoRoom]).
+//
+// ITS SCRIPT IS A FILE, at at, for [Paths.Launch]'s reason (Qwen Code's passes one
+// argument under a home of 1,000 bytes). It removes itself first, IN ONE GROUP the shell
+// reads whole before: dash reads a sourced file as it goes, and a home mounted from
+// another machine may not give the rest of one removed. One that may never have run is
+// removed here, and by the clear.
+func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at string,
 	pack func(paths Paths, rec sessionRecord) (string, error)) (sessionRecord, bool, error) {
 
 	paths := PathsFor(box)
@@ -989,17 +990,24 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound string,
 	// THE RELEASE THAT WROTE THE SESSION, off the record the engine read, which
 	// a pack trims by alone ([trimRelVar]), and its run's start, which no trim
 	// cuts past ([trimStartVar]).
-	script := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
+	script := "{ rm -f " + shellword.Quote(at) + "\nPATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
 		trimRelVar + "=" + shellword.Quote(releaseOf(rec.release)) + "\n" + trimStartVar + "=" +
-		trimStartOf(rec, r.harness) + "\n" + packs
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(script),
+		trimStartOf(rec, r.harness) + "\n" + packs + "\n}\n"
+	if err = box.WriteFile(ctx, at, []byte(script)); err != nil {
+		r.dropPack(ctx, box, at)
+		return sessionRecord{}, false, fmt.Errorf("executor: writing the script that packs %s's session %s: %w",
+			r.harness.Name(), rec.id, err)
+	}
+	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(at)),
 		sandbox.ExecOptions{TimeoutSec: sandbox.SessionPackWait.Seconds()})
 	if err != nil {
+		r.dropPack(ctx, box, at)
 		return sessionRecord{}, false, fmt.Errorf("executor: packing %s's session %s: %w",
 			r.harness.Name(), rec.id, err)
 	}
 	switch res.ExitCode {
 	case 0:
+		rec.unchecked = packUnchecked(res.Stdout)
 		return rec, true, nil
 	case packNothing:
 		return sessionRecord{}, false, nil
@@ -1007,6 +1015,7 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound string,
 		return sessionRecord{}, false, fmt.Errorf("%w: %s", sandbox.ErrSaveNoRoom,
 			firstLine(strings.TrimSpace(res.Stderr), packDetailLimit))
 	}
+	r.dropPack(ctx, box, at) // a box that ran out of time says so by its exit, not by an error
 	return sessionRecord{}, false, fmt.Errorf("executor: %s's session %s could not be packed (exit %d): %s",
 		r.harness.Name(), rec.id, res.ExitCode, firstLine(strings.TrimSpace(res.Stderr), packDetailLimit))
 }
@@ -1054,12 +1063,27 @@ const packDetailLimit = 512
 // session packed: packNothing, a session there is nothing of to pack (no
 // transcript its harness wrote, no session its harness holds); packFailed,
 // one there is and the pack could not make, its error stream saying why; and
-// packNoRoom, a save its box lacks the memory to pack now ([openCodeSaveRoom]).
+// packNoRoom, a save its box lacks the memory to pack now ([saveRoom]).
 const (
 	packFailed  = 2
 	packNothing = 3
 	packNoRoom  = 4
 )
+
+// packUncheckedMark begins the line of a made pack's stdout that says what the pack
+// could not check of the session, and why: a session it packed all the same.
+const packUncheckedMark = "crewlet-unchecked "
+
+// packUnchecked is that line's words in a pack's stdout, which a login shell's own
+// words may stand before, "" where it checked all it does.
+func packUnchecked(stdout string) string {
+	for line := range strings.Lines(stdout) {
+		if why, ok := strings.CutPrefix(line, packUncheckedMark); ok {
+			return sandbox.BoundFellBack(strings.TrimSpace(why))
+		}
+	}
+	return ""
+}
 
 // packDigest is the part of every pack (the run's own, on demand, a save) that
 // records the digest of the archive at staged/capture as one of the session the

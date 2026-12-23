@@ -119,6 +119,7 @@ func openCodePointScript(paths Paths, dir, version string) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`PATH=%s:"$PATH"; export PATH; unset OPENCODE_CONFIG_CONTENT`, q(paths.BinDir()))
+	b.WriteString(openCodeOwnData(paths))
 	line(`d=%s; ( %s ) && mkdir -p "$d" || exit 70`, q(dir), clearLaunchFiles(paths.WorkDir(), dir))
 	line(`if [ -s %s ]; then opencode auth import --standalone < %s > /dev/null 2>&1; echo "status import $?"; fi`,
 		doc, doc)

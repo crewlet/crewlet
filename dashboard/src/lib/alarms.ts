@@ -102,7 +102,7 @@ export interface AlarmLogLine {
  * under a held trim only once it keeps records past its replay window, and how
  * many is a fact about that log that the earliest `since` cannot carry, so
  * every log rides on the line in `logs` with its own sentence. A measurement
- * no term holds (a log nearing its ceiling, a young fleet's missing backup) is
+ * no term holds (a log nearing its ceiling, a missing backup) is
  * a line of its own, naming the logs the engine took it on: the engine carries
  * a sentence measured alike on several logs once, so this draws what it is
  * given rather than folding repeats of its own.

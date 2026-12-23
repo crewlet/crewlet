@@ -11,7 +11,7 @@ import (
 
 // writtenCases hold the records a run's calls wrote ([sandbox.BridgeLog.Wrote])
 // to the contract: what a busy seat's router reads to hand a wake about one of
-// them to the running run (internal/engine, ADR-0167).
+// them to the running run (internal/engine, ADR-3065).
 var writtenCases = []struct {
 	name string
 	fn   func(*testing.T, sandbox.PendingStore)

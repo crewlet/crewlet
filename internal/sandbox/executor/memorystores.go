@@ -57,9 +57,24 @@ type storeTake struct {
 	scrub   scrubber
 	room    sandbox.MemoryRoom
 
+	// releases are the holds each store's rebuild ends ([memoryStore.Releases]).
+	releases []storeRelease
+
 	// kept is what the stores kept so far hold, together held to
 	// [executorkeep.HarnessStoresMaxBytes].
 	kept int64
+
+	// came is what became of each store it was asked to keep and did not: why,
+	// "" for one that stands as the launch restored it.
+	came map[string]executorkeep.LeftOutReason
+}
+
+// became notes that the store p was not kept, for why ([storeTake.came]).
+func (t *storeTake) became(p string, why executorkeep.LeftOutReason) {
+	if t.came == nil {
+		t.came = map[string]executorkeep.LeftOutReason{}
+	}
+	t.came[p] = why
 }
 
 // errStoreUnchanged is a store whose bytes are its base's, with no log to
@@ -78,18 +93,21 @@ func (t *storeTake) keep(ctx context.Context, take *sandbox.MemoryTake, change e
 	size, store, err := t.rebuilt(ctx, change, at)
 	switch {
 	case errors.Is(err, errStoreMeasured) && ctx.Err() == nil:
-		take.LeftOut.AddSized(change.Path, executorkeep.LeftStillRunning, size)
+		take.LeftOut.AddStore(change.Path, executorkeep.LeftStillRunning, size)
 		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("executor: taking the seat's store %q: %w", change.Path, ctx.Err())
 	case errors.Is(err, errStoreUnchanged):
+		t.became(change.Path, "")
 		return nil
 	case err != nil:
 		log.WarnContext(ctx, "harness_store_refused", "harness", t.harness, "store", change.Path, "bytes", size,
 			"detail", err.Error())
-		take.LeftOut.AddSized(change.Path, executorkeep.LeftStoreRefused, size)
+		take.LeftOut.AddStore(change.Path, executorkeep.LeftStoreRefused, size)
+		t.became(change.Path, executorkeep.LeftStoreRefused)
 		return nil
 	case change.Base != nil && change.Base.Digest == store.Digest:
+		t.became(change.Path, "")
 		return nil // what the run wrote, the scrub took out again
 	}
 	t.kept += store.Size
@@ -138,6 +156,7 @@ func (t *storeTake) rebuilt(ctx context.Context, change executorkeep.FileChange,
 	case n.log == 0 && change.Base != nil && change.Base.Digest == was:
 		return size, nil, errStoreUnchanged
 	}
+	aside.stores[0].releases = t.releases
 	var large passBudget
 	defer large.release()
 	kept, err := newKeptStore(place)

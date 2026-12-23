@@ -7,7 +7,7 @@
 import type { ServicesRun } from "~/lib/services.ts";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import { PERIOD_WORDS } from "~/lib/budget.ts";
-import { fmtCount, fmtSetting, tsKey } from "~/lib/format.ts";
+import { fmtBytes, fmtCores, fmtCount, fmtSetting, plural, tsKey } from "~/lib/format.ts";
 import { callWords } from "~/lib/turnsteps.ts";
 import { callOf, callOfTurn } from "~/lib/seatturn.ts";
 import { isOwnSeat, leadsInLine, roundOf, type OrgIndex, type Seat } from "~/lib/seats.ts";
@@ -19,6 +19,7 @@ import type {
   SeatActivityDay,
   ScheduleRow,
   SeatActivityRow,
+  SeatLastRuns,
   TokenBudget,
   TurnRow,
 } from "~/protocol/index.ts";
@@ -472,6 +473,19 @@ export function sandboxWords(role: ConfigRole): string {
   if (parts.length === 0) return "The catalogue's defaults";
   const [first, ...rest] = parts;
   return [first!.charAt(0).toUpperCase() + first!.slice(1), ...rest].join(" · ");
+}
+
+/** What the seat's last runs used at most, and how many they are. */
+export function lastRunsWords(used: SeatLastRuns): { most: string; over: string } {
+  const { count, cores, most_cores: mostCores, most_memory_bytes: memory } = used;
+  const most = [
+    memory && fmtBytes(memory),
+    mostCores && `${fmtCores(mostCores)} ${fmtCores(mostCores) === "1" ? "core" : "cores"}`,
+  ].filter(Boolean);
+  return {
+    most: `Up to ${most.join(" and ")}${cores ? `, ${fmtCores(cores)} on average` : ""}`,
+    over: count === 1 ? "its last run" : `its last ${plural(count, "run", "runs")}`,
+  };
 }
 
 /**

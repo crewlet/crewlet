@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -73,6 +74,23 @@ type MemoryTake struct {
 	// take is applied.
 	Stores map[string]*HarnessStore
 
+	// Together is each store other files of the take mean nothing without: where
+	// the seat's set would not hold it as the run left it, no change of those is
+	// kept (internal/executordomain's HarnessTurn).
+	Together []executorkeep.Together
+
+	// Unheard is what of the memory the harness did not read and may have
+	// dropped, or why nothing kept with a store is ([MemoryTake.Asked]), in
+	// words for the log, though the take keeps the rest: empty for nothing.
+	Unheard string
+
+	// Check asks what the harness itself left whether the take's stores may be
+	// kept, with what is kept with them (Together), nil for one with nothing to
+	// ask: words for the log (Unheard), or why none of that is. CALLED BY THE
+	// TAKE'S READER ([MemoryTake.Asked]), once the box's record is known for the
+	// launch's own (Launch), which the asking goes by.
+	Check func(ctx context.Context) (string, error)
+
 	// Web says the run's stream shows the harness's own web tool, which reads
 	// words nobody in the company wrote and no fence names.
 	Web bool
@@ -80,6 +98,48 @@ type MemoryTake struct {
 
 // Empty reports whether the take carries nothing to apply or name.
 func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty() }
+
+// Asked is t once its harness was asked (Check): where that refuses it, less each
+// change of a store other files are kept with and of those, each named for what
+// became of the store, else [executorkeep.LeftUntaken]. THE REST STAYS: a note a
+// person asked for is in no store, and the run's copy is the only one. An error is
+// ctx's end, before there was an answer.
+func (t MemoryTake) Asked(ctx context.Context) (MemoryTake, error) {
+	if t.Check == nil {
+		return t, nil
+	}
+	said, err := t.Check(ctx)
+	switch {
+	case err == nil:
+		t.Unheard = said
+		return t, nil
+	case ctx.Err() != nil:
+		return MemoryTake{}, err
+	}
+	t.Unheard = err.Error()
+	left := executorkeep.LeftOuts{}
+	left.Join(t.LeftOut)
+	kept, stores := make([]executorkeep.FileChange, 0, len(t.Changes)), maps.Clone(t.Stores)
+	for _, f := range t.Changes {
+		of := slices.IndexFunc(t.Together, func(at executorkeep.Together) bool {
+			return f.Path == at.Path || at.Holds(f.Path)
+		})
+		if of < 0 {
+			kept = append(kept, f)
+			continue
+		}
+		why := executorkeep.LeftUntaken
+		for _, l := range t.LeftOut.Files {
+			if l.Path == t.Together[of].Path {
+				why = l.Why.ForWith()
+			}
+		}
+		LeaveOut(&left, f, why, nil)
+		delete(stores, f.Path)
+	}
+	t.Changes, t.LeftOut, t.Stores = kept, left, stores
+	return t, nil
+}
 
 // MemoryOutcome is what came of a take, as the run's record keeps it
 // ([PendingStore.RecordMemoryTake]).
@@ -135,6 +195,9 @@ type MemoryCapture struct {
 	// Beside is [MemoryTake]'s, and Stores, read before the apply returns.
 	Beside map[string]string
 	Stores map[string]*HarnessStore
+
+	// Together is [MemoryTake]'s.
+	Together []executorkeep.Together
 
 	// Launch is the job's launch, State what the take found the job in and
 	// MintedAt the instant [MemoryWrites.MintedAt] answered: with the seat, the
@@ -214,8 +277,8 @@ func (c *Coordinator) dueMemory(ctx context.Context, run PendingRun, box Sandbox
 		return nil, storeSilent(ctx, fmt.Errorf("sandbox: reading run %s to take its harness's memory: %w",
 			run.TurnID, err))
 	case !found || row.LaunchID != run.LaunchID:
-		log.InfoContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "launch_id", run.LaunchID,
-			"detail", "the run's record is gone or another job's")
+		log.InfoContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID,
+			"launch_id", run.LaunchID, "detail", "the run's record is gone or another job's")
 		return nil, nil
 	case row.Launch.MemoryTaken:
 		return nil, nil
@@ -223,7 +286,8 @@ func (c *Coordinator) dueMemory(ctx context.Context, run PendingRun, box Sandbox
 		// A JOB THAT NEVER STARTED CHANGED NOTHING, and the box the row names is
 		// the turn's earlier job's, taken at its own end. One whose node died
 		// before its start was recorded reads the same, so it is only logged.
-		log.InfoContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "launch_id", run.LaunchID,
+		log.InfoContext(ctx, "harness_memory_not_kept", "seat", run.AgentHandle, "run", run.TurnID,
+			"launch_id", run.LaunchID,
 			"detail", "the run's record holds no start of its job, so nothing of its harness's memory is due; "+
 				"what a job whose start was not recorded changed of it is not kept")
 		return nil, nil
@@ -324,12 +388,17 @@ func (c *Coordinator) takeMemory(ctx context.Context, due *memoryDue, box Sandbo
 	room := memorySpool{c: c}
 	defer room.release()
 	take, state, err := c.readMemory(taking, due, box, over, &room)
+	if take.Unheard != "" && state == executorkeep.TakeFinal {
+		log.WarnContext(ctx, "harness_memory_partly_kept", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+			"harness", take.Harness, "detail", take.Unheard)
+	}
 	switch {
 	case err != nil:
 		if errors.Is(taking.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("it was not taken within the time a box's read gives it: %w", err)
 		}
-		log.WarnContext(ctx, "harness_memory_not_kept", "run", due.row.TurnID, "detail", err.Error())
+		log.WarnContext(ctx, "harness_memory_not_kept", "seat", due.row.AgentHandle, "run", due.row.TurnID,
+			"detail", err.Error())
 		take = MemoryTake{Harness: due.row.Harness}
 		for _, p := range due.taker.MemoryPlaces() {
 			take.LeftOut.Add(p, executorkeep.LeftUntaken)
@@ -405,6 +474,9 @@ func (c *Coordinator) readMemory(ctx context.Context, due *memoryDue, box Sandbo
 	case !over:
 		return take.leftAll(executorkeep.LeftStillRunning), executorkeep.TakeStillRunning, nil
 	}
+	if take, err = take.Asked(ctx); err != nil {
+		return MemoryTake{}, "", err
+	}
 	return take, executorkeep.TakeFinal, nil
 }
 
@@ -415,8 +487,8 @@ func (d *memoryDue) capture(take MemoryTake, state executorkeep.TakeState) Memor
 	prov := d.row.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = d.row.TurnID, prov.Web || take.Web
 	return MemoryCapture{Handle: d.row.AgentHandle, Harness: take.Harness, Provenance: prov, Changes: take.Changes,
-		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Launch: d.row.LaunchID, State: state,
-		MintedAt: d.mintedAt}
+		LeftOut: take.LeftOut, Beside: take.Beside, Stores: take.Stores, Together: take.Together,
+		Launch: d.row.LaunchID, State: state, MintedAt: d.mintedAt}
 }
 
 // memoryUnread names run's harness memory untaken where its box was read by
@@ -534,20 +606,24 @@ func (c *Coordinator) sessionTakeBegins(ctx context.Context) time.Time {
 func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 	var left executorkeep.LeftOuts
 	for _, f := range t.Changes {
-		LeaveOut(&left, f, why)
+		LeaveOut(&left, f, why, t.Together)
 	}
 	left.Join(t.LeftOut)
-	t.Changes, t.Beside, t.Stores, t.LeftOut = nil, nil, nil, left
+	t.Changes, t.Beside, t.Stores, t.Together, t.LeftOut = nil, nil, nil, nil, left
 	return t
 }
 
-// LeaveOut names change f left out for why in left, a store with its size.
-func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason) {
+// LeaveOut names change f, of a take kept with kept ([MemoryTake.Together]), left
+// out for why in left, a store with its size.
+func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason,
+	kept []executorkeep.Together) {
+
+	why = f.LeftFor(why, executorkeep.WrittenAgain(kept, f.Path))
 	if f.Binary {
-		left.AddSized(f.Path, f.LeftFor(why), f.Size)
+		left.AddStore(f.Path, why, f.Size)
 		return
 	}
-	left.Add(f.Path, f.LeftFor(why))
+	left.Add(f.Path, why)
 }
 
 // recordMemoryTake puts came on due's run's record in one write

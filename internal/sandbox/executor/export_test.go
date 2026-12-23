@@ -51,16 +51,23 @@ func ClearedPaths(cmd string) ([]string, bool) {
 // GoneFunction is the script text defining `gone` ([goneFunction]).
 const GoneFunction = goneFunction
 
-// CodexStartHelper is the script text starting a Codex run's note helper and
-// the guard beside it ([codexStartHelper]).
+// CodexStartHelper is the script text starting the note helper of a Codex run in
+// a session of its own, and the guard beside it ([codexStartHelper]).
 func CodexStartHelper(req sandbox.RunRequest, paths Paths) string {
-	return codexStartHelper(req, paths)
+	return codexStartHelper(req, Session{}, paths)
 }
 
 // WriteHostProgram is [writeHostProgram] at 0700, for the stand-ins the
 // external cases write.
 func WriteHostProgram(t *testing.T, path, script string) {
 	writeHostProgram(t, path, []byte(script), 0o700)
+}
+
+// Watcher is a loop beside a run's harness ([watcher]) that only polls, by
+// [watcherPoll], and the end it is stopped with ([endFunction]) at stop.
+func Watcher(pid string, stop time.Duration) string {
+	start, _ := watcher(pid, "while :; do "+watcherPoll+"; done")
+	return endFunction(stop) + start
 }
 
 // Bounded holds r's failure — the end of the error stream it shows, and the
@@ -128,13 +135,18 @@ type OpenCodeTimes struct {
 // for the cases about a wait running out, a sync coming round or a stop that
 // must not wait, at lengths a test can tell apart.
 func OpenCodeScriptTimed(req sandbox.RunRequest, session Session, paths Paths, times OpenCodeTimes) string {
+	return openCodeScript(req, session, paths, times.orRun())
+}
+
+// orRun is t with a run's own value for each it leaves unset.
+func (t OpenCodeTimes) orRun() openCodeTimes {
 	run := openCodeRunTimes()
-	return openCodeScript(req, session, paths, openCodeTimes{
-		listen: cmp.Or(times.Listen, run.listen), mcp: cmp.Or(times.MCP, run.mcp),
-		sync: cmp.Or(times.Sync, run.sync), stop: cmp.Or(times.Stop, run.stop),
-		call: cmp.Or(times.Call, run.call), sessionCall: cmp.Or(times.SessionCall, run.sessionCall),
-		clock: cmp.Or(times.Clock, run.clock),
-	})
+	return openCodeTimes{
+		listen: cmp.Or(t.Listen, run.listen), mcp: cmp.Or(t.MCP, run.mcp),
+		sync: cmp.Or(t.Sync, run.sync), stop: cmp.Or(t.Stop, run.stop),
+		call: cmp.Or(t.Call, run.call), sessionCall: cmp.Or(t.SessionCall, run.sessionCall),
+		clock: cmp.Or(t.Clock, run.clock),
+	}
 }
 
 // RecordStart is where the run a session record names began in its session,
@@ -213,6 +225,7 @@ const (
 	ClaudeArchiveFormat   = claudeArchiveFormat
 	OpenCodeArchiveFormat = openCodeArchiveFormat
 	QwenArchiveFormat     = qwenArchiveFormat
+	CodexArchiveFormat    = codexArchiveFormat
 )
 
 // HeldPlainMax is the most plaintext a pack beside a working harness packs
@@ -233,6 +246,12 @@ func OpenCodeStops(stop time.Duration) string { return endFunction(stop) + openC
 // OpenCodeExporter is [OpenCodeStops]' other half.
 func OpenCodeExporter(sync time.Duration, file string) string {
 	return openCodeExporter(sync, file)
+}
+
+// OpenCodeBounded is a run's script's calls to its own server
+// ([openCodeBounded]) at times, for a case that runs an exporter's.
+func OpenCodeBounded(paths Paths, times OpenCodeTimes) string {
+	return openCodeBounded(paths, times.orRun())
 }
 
 // JSONStringify is how a run's script spells a server name it looks for in an
@@ -408,8 +427,6 @@ func MeterCount(h Harness, release string, archive io.Reader) *sandbox.ResumedCo
 	read, _ := h.(carrier).meter(context.Background(), archive, "", release, new(passBudget))
 	return read.count
 }
-
-func QwenPoint(model string) int64 { return qwenPoint(model) }
 
 // ClaudeBoxBytes is the most a resumed Claude Code run adds to its session
 // beside its brief before its first request ([claudeBoxBytes]).
@@ -847,4 +864,29 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
 	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
+}
+
+// AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
+func AgyScript(p Paths) string { return agyScript(sandbox.RunRequest{}, Session{}, p) }
+
+// QwenScript is the whole script of a Qwen Code run that starts session
+// ([qwenScript]).
+func QwenScript(p Paths, session string) string {
+	return qwenScript(sandbox.RunRequest{Brief: "x"}, Session{ID: session}, p, sandbox.JobStopGrace)
+}
+
+// ClaudeThreads is the parts of a Claude Code run's script that name session's
+// sub-agents for the live count: its `crthreads` ([claudeThreads]), and the
+// watcher that keeps them named ([threadsWatch]), start and stop.
+func ClaudeThreads(p Paths, session string) (define, start, stop string) {
+	start, stop = threadsWatch()
+	return "s=" + session + "\n" + claudeThreads(p), start, stop
+}
+
+// MuseThreads is the part of a Muse Code run's script that names the subagents
+// of session, which it continues, for the live count: its `musechildren`
+// ([museChildrenNamed]), after the lines each held already ([museChildUsage]).
+func MuseThreads(p Paths, session string) string {
+	before, _ := museChildUsage(p)
+	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
 }

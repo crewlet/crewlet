@@ -116,7 +116,7 @@ type Reader interface {
 	// Observe reads the company once at now: every finding the rule groups
 	// observe, the sources it could not read, and the subjects the company has.
 	Observe(ctx context.Context, now time.Time) (Observed, error)
-	// Signature is a cheap read of everything the setup group reads, which
+	// Signature is a cheap read of what a run is worth starting early for, which
 	// changes when any of it does.
 	Signature(ctx context.Context) (string, error)
 	// Holds asks a finding's premise again: whether it holds now.
@@ -358,9 +358,9 @@ func (d *Duty) Step(ctx context.Context) error {
 			return fmt.Errorf("claim the advisor's lease: %w", err)
 		}
 		if !held {
-			// A peer runs it, and this node's setup signature would be
-			// stale when it next takes over: forget it. A deep run in
-			// flight here is the new holder's to run again.
+			// A peer runs it, and this node's signature would be stale when
+			// it next takes over: forget it. A deep run in flight here is
+			// the new holder's to run again.
 			d.signature = ""
 			d.claimed(time.Time{})
 			d.cancelDeep()
@@ -392,7 +392,7 @@ func (d *Duty) Step(ctx context.Context) error {
 	kept = errors.Join(kept, unowned)
 	signature, err := d.Read.Signature(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_setup_signature_unread", "error", err.Error())
+		log.WarnContext(ctx, "advisor_signature_unread", "error", err.Error())
 	}
 	trigger := TriggerSchedule
 	rules := last.due(string(advisor.GroupEvidence), RulePassEvery) ||

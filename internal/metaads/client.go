@@ -170,12 +170,7 @@ func (c *Client) Mask(text string) string {
 	c.mu.Lock()
 	held := append([]string{c.secret}, c.secrets...)
 	c.mu.Unlock()
-	for _, s := range held {
-		if s != "" {
-			text = strings.ReplaceAll(text, s, tokenMarker)
-		}
-	}
-	return redact.Secrets(text)
+	return redact.Secrets(redact.Withhold(text, tokenMarker, held...))
 }
 
 // proof is appsecret_proof for token: HMAC-SHA256 of the token keyed by the

@@ -100,8 +100,9 @@ func servingInstruments() []Instrument {
 			Name: HarnessMemoryWaitingAge, Kind: KindGauge, Unit: UnitSeconds,
 			Shows: "How long the oldest harness memory that waits has " +
 				"waited, zero where none does. At a day " +
-				"`harness_memory_held_up` fires; at 29 days it is dropped and " +
-				"its run says so.",
+				"`harness_memory_held_up` fires; at 29 days, or sooner where no " +
+				"live node can open it and its seat needs the room, it is " +
+				"dropped and its run says so.",
 		},
 		// ---- artifact uploads and the publish pipeline -------------------
 		{

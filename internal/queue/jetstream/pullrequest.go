@@ -14,6 +14,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
@@ -95,6 +96,15 @@ type puller struct {
 	// fetch will run again, and a record the inbox still hands over is
 	// handed back rather than buffered.
 	released bool
+	// counting is a domain consumer's pull, whose every delivery is checked against
+	// the consumer's own count: arrived is that count at the newest one, or at the
+	// open. A step past it is a delivery that never reached this client
+	// ([jsapi.ErrDeliveryLost]), as a reconnect loses what was on the wire, which the
+	// broker sends again only once its ack window ends, behind everything newer. A
+	// step back is a consumer made anew, or an older copy of it, standing elsewhere.
+	// begun is one having arrived, or been in flight at the open ([puller.outOfStep]).
+	counting, begun bool
+	arrived         uint64
 	// owner hands back the records of an attachment's pull (mailbox.go): those
 	// past room while lent, every one once given back. Nil for a domain
 	// consumer's, whose buffer is bounded by its own fetches.
@@ -149,6 +159,30 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 		return nil, fmt.Errorf("jetstream: subscribe the pulls on %s: %w", consumer, err)
 	}
 	return p, nil
+}
+
+// countFrom has every delivery checked against the consumer's own count, from what info
+// says it had delivered: read before the pull's first request, so no delivery races it.
+// Once: a pull already counting goes on from its newest delivery.
+func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.counting || info == nil || p.sent > 0 {
+		return
+	}
+	p.counting, p.arrived = true, info.Delivered.Consumer
+	// A record in flight already was delivered before the count, so its earlier
+	// deliveries would explain a gap they are not in.
+	p.begun = info.NumAckPending > 0
+}
+
+// outOfStep is a delivery the consumer did not count next: what lies between never
+// arrived. NOT where all it missed is this record's own, on the first to arrive: the
+// handle closed before this one was handed it and gave it back, and nothing else is
+// missing. A count gone back is never that. Held under p.mu.
+func (p *puller) outOfStep(meta *nats.MsgMetadata) bool {
+	handedOver := !p.begun && meta.Sequence.Consumer == p.arrived+meta.NumDelivered
+	return meta.Sequence.Consumer != p.arrived+1 && !handedOver
 }
 
 // close ends the standing inbox. What it had buffered is dropped with it,
@@ -276,6 +310,13 @@ func (p *puller) deliver(msg *nats.Msg) {
 		p.behind, p.counted = 0, unreadable == nil
 		if p.counted {
 			p.behind = meta.NumPending
+			if p.counting {
+				if p.outOfStep(meta) && p.failure == nil {
+					p.failure = fmt.Errorf("%w: %s counted delivery %d after %d",
+						jsapi.ErrDeliveryLost, p.key.consumer, meta.Sequence.Consumer, p.arrived)
+				}
+				p.begun, p.arrived = true, meta.Sequence.Consumer
+			}
 		}
 		if len(p.requests) > 0 {
 			// A record names no request, and the server fills the

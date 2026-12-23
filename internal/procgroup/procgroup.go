@@ -102,6 +102,16 @@
 // read from the same process records, because a group signalled as one dies
 // without its leader reaping the rest, and the leader's own usage then counts
 // none of them.
+//
+// # What a tree uses
+//
+// A [Tally] says what everything started for one thing uses, by the environment
+// it was started with as [WithEnv] finds it, and so whatever became of its group,
+// its session or its parent. CPU is counted since each process began, with what
+// each has waited for, so a tree's grows for as long as what ends in it is waited
+// for in it. Memory is what the kernel cannot have back by dropping a copy of a
+// file, by each process's share of what several hold, so a tree's is what ending
+// it would give back.
 package procgroup
 
 import (

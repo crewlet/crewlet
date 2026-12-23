@@ -1131,7 +1131,16 @@ func TestAReanchorOfTheCodeLogIsGitletsOwn(t *testing.T) {
 // frame is signed and stamped as every record on this log is.
 func publishTurns(t *testing.T, running *runningLog, node, day string, turns int) statelog.Result {
 	t.Helper()
-	opID := fmt.Sprintf("usage-test-%d", turns)
+	res, err := askTurns(t.Context(), running, node, day, turns)
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("publish the seat-day at %d turn(s): %+v, %v", turns, res, err)
+	}
+	return res
+}
+
+// askTurns is [publishTurns] answering whatever the publisher did.
+func askTurns(ctx context.Context, running *runningLog, node, day string, turns int) (statelog.Result, error) {
+	opID := fmt.Sprintf("usage-test-%s-%s-%d", node, day, turns)
 	rec := usage.Record{
 		RecordEnvelope: usage.RecordEnvelope{OpID: opID, Writer: node,
 			Subject: usage.Subject{Kind: usage.KindSeat, Node: node, Day: day, Seat: "seat-1"}},
@@ -1140,13 +1149,13 @@ func publishTurns(t *testing.T, running *runningLog, node, day string, turns int
 	}
 	body, err := rec.Encode()
 	if err != nil {
-		t.Fatalf("encode the seat-day: %v", err)
+		return statelog.Result{}, fmt.Errorf("encode the seat-day: %w", err)
 	}
 	env, err := usage.Domain{}.Envelope(body)
 	if err != nil {
-		t.Fatalf("read the seat-day's envelope: %v", err)
+		return statelog.Result{}, fmt.Errorf("read the seat-day's envelope: %w", err)
 	}
-	res, err := running.publisher.Publish(t.Context(), statelog.Request{
+	return running.publisher.Publish(ctx, statelog.Request{
 		Subject: env.Subject, Scope: env.Scope,
 		OpID:    opID,
 		Pattern: statelog.PatternAdditive,
@@ -1157,10 +1166,6 @@ func publishTurns(t *testing.T, running *runningLog, node, day string, turns int
 			return statelog.Decision{Payload: payload}, err
 		},
 	})
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("publish the seat-day at %d turn(s): %+v, %v", turns, res, err)
-	}
-	return res
 }
 
 // A REANCHOR OF THE USAGE LOG LETS TODAY'S SPEND MOVE AGAIN.
@@ -1225,8 +1230,8 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 // A REANCHOR OF THE USAGE LOG ENDS BY PUBLISHING EVERY DAY AGAIN.
 //
-// A restored usage log is followed from its end, so the re-anchoring node
-// misses what data nodes published since and a day unmoved after stays stale.
+// What a node published into the records a restored usage log lost is in its own
+// rows alone, and a day unmoved after stays stale on every other node.
 // Its reanchor is a rise in its generation, which every data node's publisher
 // answers by republishing every day its event log holds (internal/usage's
 // republish.go). The heartbeat hands the publisher each data node's generation
@@ -1492,11 +1497,12 @@ func notReanchored(t *testing.T, e *Engine, domain string, before cursorRow, dur
 }
 
 // takenOfItsOwn reports a record a log takes on a booting node whatever a
-// reanchor does: every alarm the node raises (a fresh node's backup_age among
-// them) is kept as an episode on the Advisor's log ([advisordomain.KindAlarm]),
-// a write no reanchor of another log makes.
+// reanchor does: every alarm the node raises is kept as an episode on the
+// Advisor's log ([advisordomain.KindAlarm]), and so is each minute of its machine
+// ([advisordomain.KindMachines]), writes no reanchor of another log makes.
 func takenOfItsOwn(domain string, env statelog.Envelope) bool {
-	return domain == (advisordomain.Domain{}).Name() && env.Kind == string(advisordomain.KindAlarm)
+	own := []string{string(advisordomain.KindAlarm), string(advisordomain.KindMachines)}
+	return domain == (advisordomain.Domain{}).Name() && slices.Contains(own, env.Kind)
 }
 
 // testActivation is the activation an internal test's direct container writes

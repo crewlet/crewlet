@@ -232,6 +232,9 @@ func openCodeGlob(pattern string) *regexp.Regexp {
 const (
 	openCodeDocMark = "crewlet-config-get"
 	openCodeDocEnd  = "crewlet-config-get-exit "
+	// openCodeDBLeft opens the line naming an OPENCODE_DB the run does not get
+	// ([openCodeOwnData]).
+	openCodeDBLeft = "crewlet-database-left "
 )
 
 // openCodeDocs is the configuration documents the box's OpenCode, asked in
@@ -244,13 +247,19 @@ func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 	paths Paths) ([]openCodePolicyDoc, error) {
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
 		`unset OPENCODE_CONFIG_CONTENT; command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
+		openCodeOwnData(paths)+`[ -z "$croleft" ] || printf '\n%s%s\n' '`+openCodeDBLeft+`' "$croleft"; `+
 		`echo `+openCodeDocMark+`; opencode api --standalone config.get < /dev/null 2> "$e"; c=$?; `+
 		`echo; echo "`+openCodeDocEnd+`$c"; head -c 400 "$e"; rm -f "$e"`),
 		sandbox.ExecOptions{Env: req.Env, TimeoutSec: openCodePointWait.Seconds()})
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's OpenCode for its configuration's policies: %w", err)
 	}
-	_, out, marked := strings.Cut(res.Stdout, openCodeDocMark+"\n")
+	before, out, marked := strings.Cut(res.Stdout, openCodeDocMark+"\n")
+	if _, left, said := strings.Cut(before, "\n"+openCodeDBLeft); said {
+		log.WarnContext(ctx, "opencode_database_left_alone", "sandbox_id", box.ID(),
+			"opencode_db", firstLine(left, transcriptDetailLimit), "why", "OPENCODE_DB leads out of the box's home, "+
+				"or through a link the box cannot follow, so the run does not use it")
+	}
 	if !marked {
 		if res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "" {
 			return nil, nil
@@ -292,6 +301,7 @@ func openCodeAgentRules(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	env["OPENCODE_CONFIG_CONTENT"] = string(content)
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
 		`command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
+		openCodeOwnData(paths)+
 		`echo `+openCodeDocMark+`; opencode debug agents --standalone < /dev/null 2> "$e"; c=$?; `+
 		`echo; echo "`+openCodeDocEnd+`$c"; head -c 400 "$e"; rm -f "$e"`),
 		sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()})

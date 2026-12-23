@@ -3339,7 +3339,7 @@
       "additionalProperties": false,
       "properties": {
         "members": {
-          "description": "providers.llm keys of one model class on one harness, each once; the order is the sequential order. Empty is valid: a seat on the fleet waits until one joins.",
+          "description": "providers.llm keys on one harness, each once; the order is the sequential order. A seat's work may run on any of them, so list models you would let it run on. Empty is valid: a seat on the fleet waits until one joins.",
           "items": {
             "type": [
               "string",
@@ -4237,7 +4237,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/LLMFleet"
           },
-          "description": "Named sets of providers.llm entries of one model class; a seat job or helper set to fleet:<key> runs on whichever member has room. default-fleet always exists, empty until written.",
+          "description": "Named sets of providers.llm entries on one harness; a seat job or helper set to fleet:<key> runs on whichever member has room. default-fleet always exists, empty until written.",
           "type": [
             "object",
             "null"
@@ -4517,7 +4517,7 @@
               "type": "array"
             }
           ],
-          "description": "Cheap model that triages a wake from somebody other than the requester while the seat's run works, and with sandbox.concurrency auto decides whether new work starts beside its runs."
+          "description": "Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs or waits for one to finish."
         },
         "manages": {
           "description": "Seat handles or unit keys this seat manages; a unit key expands to its seats.",

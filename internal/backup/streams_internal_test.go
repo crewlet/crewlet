@@ -98,7 +98,7 @@ func TestAConsumerEndingUnderASnapshotIsTakenAgain(t *testing.T) {
 		if attempts == 1 {
 			return StreamArtifact{}, loseTheRace(ctx, t, nc, js, api, stream, last, root)
 		}
-		return snapshotOnce(ctx, nc, api, soloTiming, stream, root)
+		return snapshotOnce(ctx, nc, api, soloTiming, stream, &disk{dir: root})
 	})
 	if err != nil {
 		t.Fatalf("a snapshot whose consumer ended under it failed the backup "+
@@ -186,7 +186,7 @@ func loseTheRace(ctx context.Context, t *testing.T, nc *nats.Conn, js jetstream.
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "lost.snapshot")
-	_, _, err = receiveSnapshot(ctx, sub, path, stream)
+	_, _, err = receiveSnapshot(ctx, sub, &disk{dir: root}, path, stream)
 	var abandoned *abandonedSnapshot
 	if !errors.As(err, &abandoned) {
 		t.Fatalf("the server did not abandon a snapshot whose consumer ended under "+

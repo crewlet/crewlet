@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/issuereport"
 )
 
 // THE ADVISOR'S DUTY OVER THIS NODE'S SOURCES (ADR-0164): what a run reads is
@@ -73,17 +75,18 @@ func (o advisorObserver) Observe(ctx context.Context, now time.Time) (duty.Obser
 	return out, nil
 }
 
-// setupSignature is everything the setup group reads that a change moves.
-type setupSignature struct {
+// eventSignature is what a run is worth starting early for.
+type eventSignature struct {
 	Revision     string            `json:"revision"`
 	Integrations map[string]string `json:"integrations"`
 	Paused       []string          `json:"paused"`
+	Defects      []string          `json:"defects"`
 }
 
 // Signature is a digest of the company's revision, each integration's last
-// reconcile and every paused seat: a change to any is a change to the setup.
-// An integration's findings are read by the digest its status names, never
-// themselves: the signature is read every duty tick.
+// reconcile, every paused seat and every defect of the engine's own the project has
+// not been told of. An integration's findings are read by the digest its status
+// names, never themselves: the signature is read every duty tick.
 func (o advisorObserver) Signature(ctx context.Context) (string, error) {
 	if o.s.Config == nil {
 		return "", nil
@@ -92,7 +95,8 @@ func (o advisorObserver) Signature(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sig := setupSignature{Revision: revision, Integrations: map[string]string{}, Paused: []string{}}
+	sig := eventSignature{Revision: revision, Integrations: map[string]string{}, Paused: []string{},
+		Defects: []string{}}
 	if states, known := o.s.reconcileStatuses(ctx); known {
 		for kind, state := range states {
 			sig.Integrations[kind] = state.FindingsRecord.SHA256
@@ -107,6 +111,16 @@ func (o advisorObserver) Signature(ctx context.Context) (string, error) {
 			sig.Paused = append(sig.Paused, p.Seat.String())
 		}
 		slices.Sort(sig.Paused)
+	}
+	if o.s.IssueReports != nil {
+		var defects []issuereport.Defect
+		if defects, err = o.s.IssueReports.Untold(ctx); err != nil {
+			return "", err
+		}
+		for _, d := range defects {
+			sig.Defects = append(sig.Defects, fmt.Sprintf("%s held=%t", d.Fingerprint, d.Held))
+		}
+		slices.Sort(sig.Defects)
 	}
 	raw, err := json.Marshal(sig)
 	if err != nil {

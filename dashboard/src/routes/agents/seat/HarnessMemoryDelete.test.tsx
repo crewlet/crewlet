@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
-import { DeleteMemoryButton, deleteMemoryWords, recordsKeptWords } from "./HarnessMemoryDelete.tsx";
+import { DeleteMemoryButton, deleteMemoryWords, alsoLandedWords } from "./HarnessMemoryDelete.tsx";
 import { useConnection, useOrg } from "~/lib/store-hooks.ts";
 import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import { withDerived } from "~/test/org.ts";
@@ -156,8 +156,8 @@ test("deleting a skill sends its directory as the path and says every file in it
 // says still holds the record, with the engine's why, and an answer naming none
 // adds nothing.
 test("a skill's delete names a record file the engine could not take its record out of", async () => {
-  expect(recordsKeptWords({ outcome: "applied" })).toBeUndefined();
-  expect(recordsKeptWords({ records_kept: [] })).toBeUndefined();
+  expect(alsoLandedWords({ outcome: "applied" })).toBeUndefined();
+  expect(alsoLandedWords({ records_kept: [] })).toBeUndefined();
   const why = "The skill is deleted; these files still hold its record.";
   answer = { ...answer, receipt: { records_kept: ["skills/.usage.json"], records_kept_why: why } };
   const records = ["skills/.usage.json"];
@@ -173,6 +173,15 @@ test("a skill's delete names a record file the engine could not take its record 
   expect(
     (await screen.findAllByText(/still in skills\/\.usage\.json\. The skill is deleted/)).length,
   ).toBeGreaterThan(0);
+});
+
+// A FILE'S DELETE THAT TOOK OTHERS WITH IT NAMES EACH, with the engine's why, and
+// one that took none adds nothing.
+test("a delete that took other files with it names each", () => {
+  expect(alsoLandedWords({ with: [] })).toBeUndefined();
+  expect(alsoLandedWords({ with: ["memories", "marks"], with_why: "Each is of it." })).toBe(
+    "Deleted with it: memories, marks. Each is of it.",
+  );
 });
 
 // AN ARCHIVED SKILL'S DELETE PROMISES NO RECORD: its harness does not load it,

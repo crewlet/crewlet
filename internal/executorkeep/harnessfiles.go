@@ -62,6 +62,48 @@ func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	return "", false
 }
 
+// Together is a store files of a turn's memory mean nothing without: its path,
+// the digest of it as the turn left it, "" for none there, and With, those
+// files, each a file's path or a directory's for all under it. They name what
+// the store holds, so without it, or beside another copy of it, they say nothing.
+//
+// Again is what of With the harness writes again from the store: one not kept for
+// a reason of its own is [LeftRebuilt], and a stored one gives its room to a file
+// nothing writes again.
+type Together struct {
+	Path   string   `json:"path" untrusted:"name"`
+	Digest string   `json:"digest,omitempty"`
+	With   []string `json:"with" untrusted:"name"`
+	Again  []string `json:"again,omitempty" untrusted:"name"`
+}
+
+// TogetherMax bounds how many a turn names: a harness keeps one a format of its
+// memory, and none kept more than two.
+const TogetherMax = 8
+
+// Holds reports whether the file at path means nothing without t's store.
+func (t Together) Holds(path string) bool { return atOrUnder(t.With, path) }
+
+// WrittenAgain reports whether the harness writes the file at path again from a
+// store of kept ([Together]'s Again).
+func WrittenAgain(kept []Together, path string) bool {
+	return slices.ContainsFunc(kept, func(t Together) bool { return atOrUnder(t.Again, path) })
+}
+
+// atOrUnder reports whether path is one of places or lies under one.
+func atOrUnder(places []string, path string) bool {
+	return slices.ContainsFunc(places, func(at string) bool { return path == at || strings.HasPrefix(path, at+"/") })
+}
+
+// Valid reports whether t names a store and what is kept with it, itself not
+// among them, and what the harness writes again among those.
+func (t Together) Valid() bool {
+	return ValidHarnessPath(t.Path) && (t.Digest == "" || FileBase{Digest: t.Digest}.Within()) && !t.Holds(t.Path) &&
+		len(t.With) > 0 && len(t.With) <= TogetherMax && len(t.Again) <= TogetherMax &&
+		!slices.ContainsFunc(t.With, func(at string) bool { return !ValidHarnessPath(at) }) &&
+		!slices.ContainsFunc(t.Again, func(at string) bool { return !ValidHarnessPath(at) || !t.Holds(at) })
+}
+
 // SkillFilesBeside is each file of given, what a turn's box was given by path
 // and digest, in a skill changes changes and that changes does not name: with
 // changes, all the turn knew of those skills, so an apply judges each whole. Nil
@@ -273,7 +315,7 @@ func FileDigest(content string) string {
 // is a file its harness keeps and never loads (Hermes's archived skills,
 // Grok's observations): the writer gives the set's room to every loaded file
 // of the turn first, and a full set's to a newer file over the oldest stored
-// unloaded one ([LeftEvicted]).
+// unloaded one, then over the oldest its harness writes again ([LeftEvicted]).
 type FileChange struct {
 	Path       string
 	Kind       FileKind
@@ -426,7 +468,9 @@ const (
 	LeftNoRoom LeftOutReason = "no_room"
 
 	// LeftEvicted is a stored file its harness never loads, the oldest
-	// written, taken out of a full set for a newer file of the turn.
+	// written, taken out of a full set for a newer file of the turn; or, once
+	// none of those is left, one it writes again ([Together]'s Again), for a
+	// file nothing does.
 	LeftEvicted LeftOutReason = "evicted"
 
 	// LeftDelivered is a file the harness wrote at a path its launch
@@ -567,11 +611,19 @@ const (
 	// removed waits for it.
 	LeftStateFile LeftOutReason = "state_file"
 
+	// LeftRebuilt is a file its harness writes again from the store it is kept
+	// with ([Together]'s Again), which itself had no room or was no text the set
+	// holds: the stored copy stands until then, and nothing the turn removed
+	// waits for it, or a set filled by such files could never let one go. Said
+	// only where the store is kept: else it is named for the store's reason.
+	LeftRebuilt LeftOutReason = "rebuilt"
+
 	// LeftUntaken is a memory directory no read took anything of: the take
 	// failed or ran out of its time, what to scrub it of was not known, or the
 	// box or its record of its launch was gone. So is what the seat held at a
 	// link the run made below a memory directory, or the skill it lies in, which
-	// no take follows. What the run changed there is not known, and the stored
+	// no take follows; and a store the harness may have dropped threads from,
+	// with what is kept with it ([LeftOutReason.ForWith]). What the run changed there is not known, and the stored
 	// copy stands.
 	LeftUntaken LeftOutReason = "untaken"
 )
@@ -601,6 +653,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
 	LeftStateFile:         false, // no note's text could have moved into it
+	LeftRebuilt:           false, // its text is in the store
 	LeftNeverCarried:      false, // in the box at every take
 	LeftStoreRefused:      false, // refused at every take, and never restored
 	LeftNotRestored:       false, // the stored copy, which the run never saw
@@ -616,13 +669,44 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftPlaceUntimed:      false,
 }
 
+// FileRank is a file's place among a set's as the set's bounds are filled: a
+// store first, since it names what other files are of, then what its harness
+// loads, what it writes again from a store last of that ([WrittenAgain]), then
+// what it only keeps ([FileChange]'s Binary and Unloaded).
+func FileRank(store, again, unloaded bool) int {
+	switch {
+	case store:
+		return 0
+	case unloaded:
+		return 3
+	case again:
+		return 2
+	}
+	return 1
+}
+
 // LeftFor is why c, not kept for why, is named: a state file for being one,
-// whatever for, since nothing the turn removed waits for it.
-func (c FileChange) LeftFor(why LeftOutReason) LeftOutReason {
-	if c.StateFile {
+// whatever for, and one its harness writes again ([WrittenAgain]) for that where
+// why is the file's own, since nothing the turn removed waits for either.
+func (c FileChange) LeftFor(why LeftOutReason, again bool) LeftOutReason {
+	switch {
+	case c.StateFile:
 		return LeftStateFile
+	case again && slices.Contains([]LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom}, why):
+		return LeftRebuilt
 	}
 	return why
+}
+
+// ForWith is why a file kept with a store ([Together]) left out for r is named: a
+// reason that speaks of the store alone holds none of the turn's removals, and the
+// turn may have moved a text into that file.
+func (r LeftOutReason) ForWith() LeftOutReason {
+	switch r {
+	case LeftStoreRefused, LeftNotRestored, LeftStateFile:
+		return LeftUntaken
+	}
+	return r
 }
 
 // HoldsRemovals reports whether a turn that left a file out for r keeps, as
@@ -639,7 +723,7 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
-	LeftUntaken}
+	LeftRebuilt, LeftUntaken}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
@@ -661,7 +745,7 @@ type LeftOut struct {
 }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
-// the order it met them, and how many more, past that bound or a reason's
+// the order it met them, a take's stores before the rest, and how many more, past that bound or a reason's
 // own ([LeftOuts.Count]), sent even at none so a reader never guesses at a
 // missing count.
 type LeftOuts struct {
@@ -678,6 +762,20 @@ func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why
 // AddSized names p left out for why, of size bytes, 0 for not sized ([LeftOut.Size]).
 func (l *LeftOuts) AddSized(p string, why LeftOutReason, size int64) {
 	l.add(LeftOut{Path: p, Why: why, Size: size})
+}
+
+// AddStore names the store p left out for why, of size bytes, BEFORE THE REST, so
+// a reader of the named ones alone knows it: what is kept with it ([Together])
+// goes by what became of it.
+func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
+	var named LeftOuts
+	named.AddSized(p, why, size)
+	l.Files = append(named.Files, l.Files...)
+	if len(l.Files) > LeftOutNamedMax {
+		last := l.Files[LeftOutNamedMax]
+		l.Files = l.Files[:LeftOutNamedMax]
+		l.add(last)
+	}
 }
 
 func (l *LeftOuts) add(f LeftOut) {

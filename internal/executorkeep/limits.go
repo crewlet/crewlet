@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -61,7 +62,7 @@ const (
 	// ([Ending.DeliveredTo] and [Ending.DeliveredAlso] together): the answers a
 	// turn can owe, internal/sandbox's MaxOwedAnswers, which a test there
 	// holds it to, so an ending names every one.
-	DeliveredMaxSurfaces = 43
+	DeliveredMaxSurfaces = 33
 
 	// NodeIDMaxBytes bounds the node an ending names as keeping its turn's
 	// box ([Ending.KeptOn]): the longest id a node runs under (config's
@@ -340,4 +341,24 @@ type SealedSpool struct {
 	Key        objstore.Key
 	ContentKey string
 	Size       int64
+}
+
+// SearchedKept is when one of the seat's other sessions must have been kept
+// for a harness to be handed it: after After, and at Before or earlier, each
+// zero for no bound. KEPT is the later of the session's capture and its turn's
+// end. A harness that learns from sessions once they have been idle for a while
+// is handed none too fresh for it, which on a busy seat would be every one
+// [SearchedMaxSessions] leaves room for.
+type SearchedKept struct {
+	After  time.Time `json:"after,omitzero"`
+	Before time.Time `json:"before,omitzero"`
+}
+
+// Holds reports whether a session captured and ended then is one.
+func (k SearchedKept) Holds(captured, ended time.Time) bool {
+	at := captured
+	if ended.After(at) {
+		at = ended
+	}
+	return (k.After.IsZero() || at.After(k.After)) && (k.Before.IsZero() || !at.After(k.Before))
 }

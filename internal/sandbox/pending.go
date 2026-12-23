@@ -2027,7 +2027,7 @@ type BridgeLog struct {
 	// Wrote is every record the TURN'S calls created or wrote, each once, in
 	// the order the logs took them, named as a wake about it is
 	// ([types.WrittenRecord]): what a busy seat's router hands a wake about to
-	// the running run (internal/engine, ADR-0167). Folded in by the append
+	// the running run (internal/engine, ADR-3065). Folded in by the append
 	// taking a call's record ([BridgeAppend.Wrote]; late, abandoned and an
 	// earlier round's alike, as each ran), and KEPT BY EVERY OPENING as
 	// [BridgeLog.Committed] is, so it lives as long as the log through a park,
@@ -3108,11 +3108,11 @@ type PendingStore interface {
 	// ([RunNote.Wake]), the store's alone to file, and answers the item holding
 	// it: only while the record names that job, launching or running, its
 	// ending undecided, else [ErrWakeClosed]. It joins the job's newest item
-	// while that waits served to nobody, within [MaxItemWakes] and
-	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
-	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
-	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// while that waits served to nobody, within [MaxItemWakes],
+	// [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one, past what its
+	// [WakeRoom] may fill of [MaxJobWakes] or [MaxTurnWakes] [ErrWakesSpent]; one
+	// past [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is
+	// [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
 	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)

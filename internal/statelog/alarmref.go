@@ -91,8 +91,8 @@ var alarmMeaning = map[Kind]string{
 		"artifact datastore's, Ask Crewlet's, Chatlet's, the executor log's and " +
 		"the code log's) an eviction still lands in the gate reserve above that " +
 		"ceiling.",
-	KindBackupAge: "No verified backup of a log has been recorded, or the " +
-		"newest one covering it is older than the policy asks for. The trim " +
+	KindBackupAge: "The newest verified backup covering a log is older than " +
+		"the policy asks for, or the log is and none covers it. The trim " +
 		"does not advance that log either way. One alarm names every such " +
 		"log, leading with the one whose backup is missing or oldest, and a " +
 		"log it names whose trim the backup term is holding past its replay " +

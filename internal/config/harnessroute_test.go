@@ -48,28 +48,78 @@ func TestARouteVariableWhoseValueIsNoRouteIsRefused(t *testing.T) {
 	}
 }
 
+// A NAME SOMEBODY CHOSE IS TAKEN AS THEY SPELL IT, for every harness reading it
+// as a route: an AWS profile with a space, a domain-scoped Google project, a
+// provider Hermes's configuration defines. One shaped like a key is refused
+// without it, and so is a region that is none.
+//
+// Mutation: judge the variable's value without its name, and a row goes red.
+func TestANameSomebodyChoseIsNotRefusedForItsSpelling(t *testing.T) {
+	t.Parallel()
+	const key = "sk-planted4plantedplantedplantedplanted"
+	for _, tc := range []struct {
+		harness, variable, value string
+		refused                  bool
+	}{
+		{"claude-code", "AWS_PROFILE", "Prod Team", false},
+		{"claude-code", "ANTHROPIC_VERTEX_PROJECT_ID", "example.com:my-project", false},
+		{"antigravity-cli", "GOOGLE_CLOUD_PROJECT", "example.com:my-project", false},
+		{"hermes", "AWS_PROFILE", "Prod Team", false},
+		{"hermes", "VERTEX_PROJECT_ID", "example.com:my-project", false},
+		{"hermes", "HERMES_INFERENCE_PROVIDER", "custom:local", false},
+		{"claude-code", "AWS_PROFILE", "team " + key, true},
+		{"hermes", "HERMES_INFERENCE_PROVIDER", "custom:" + key, true},
+		{"claude-code", "AWS_REGION", "us planted 1", true},
+		{"hermes", "AWS_REGION", "us planted 1", true},
+	} {
+		doc := harnessEntry("harness: "+tc.harness, "env: {"+tc.variable+": \""+tc.value+"\"}")
+		cfg, err := ParseCompanyDocument([]byte(doc))
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		var found *Problem
+		for _, p := range Problems(cfg.Validate()) {
+			if strings.Contains(p.Message, "planted") {
+				t.Errorf("%s %s: a problem holds the value: %s", tc.harness, tc.variable, p.Message)
+			}
+			if p.Path == "providers.llm.sub.env."+tc.variable {
+				found = &p
+			}
+		}
+		if (found != nil) != tc.refused {
+			t.Errorf("%s %s %q: problem %+v, want it refused: %v", tc.harness, tc.variable, tc.value, found, tc.refused)
+		}
+	}
+}
+
 // AN IDENTITY VARIABLE THAT IS A CREDENTIAL IS REFUSED, overrides included,
 // naming the entry and the variable: an entry's identity is built from its
 // profile's identity_env, so a credential there would put the key in it. A
 // credential is what the profile signs in by (token_env, api_key_env, a
 // credential of sign_in_env, any credential-named variable under env_sign_in),
 // so an OAuth host stays an identity variable where only listed names sign in.
+// Several variables named by how they begin are held to it too, and never to a
+// bare *, which would take in the whole env.
 //
-// Mutation: drop the refusal, judge identity_env by its names' words, or skip
-// env_sign_in, and a row goes red.
+// Mutation: drop the refusal, judge identity_env by its names' words, skip
+// env_sign_in or admit a bare *, and a row goes red.
 func TestAnIdentityVariableThatIsACredentialIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		harness, name string
-		refused       bool
+		refused       string // why, as it says so, or "" for not
 	}{
-		{"claude-code", "ANTHROPIC_AUTH_TOKEN", true},
-		{"claude-code", "ANTHROPIC_API_KEY", true},
-		{"claude-code", "KIMI_OAUTH_HOST", false},
-		{"opencode", "OPENROUTER_API_KEY", true},
-		{"opencode", "OPENROUTER_REGION", false},
+		{"claude-code", "ANTHROPIC_AUTH_TOKEN", "a credential"},
+		{"claude-code", "ANTHROPIC_API_KEY", "a credential"},
+		{"claude-code", "KIMI_OAUTH_HOST", ""},
+		{"opencode", "OPENROUTER_API_KEY", "a credential"},
+		{"opencode", "OPENROUTER_REGION", ""},
+		{"claude-code", "VERTEX_REGION_*", ""},
+		{"opencode", "OPENROUTER_KEY_*", "a credential"},
+		{"claude-code", "*", "not an environment variable name"},
+		{"claude-code", "CLAUDE_CONFIG_*", "sets to isolate"},
 	} {
-		doc := harnessEntry("harness: "+tc.harness, "overrides: {identity_env: ["+tc.name+"]}")
+		doc := harnessEntry("harness: "+tc.harness, `overrides: {identity_env: ["`+tc.name+`"]}`)
 		cfg, err := ParseCompanyDocument([]byte(doc))
 		if err != nil {
 			t.Fatalf("parse: %v", err)
@@ -81,10 +131,10 @@ func TestAnIdentityVariableThatIsACredentialIsRefused(t *testing.T) {
 			}
 		}
 		switch {
-		case tc.refused && found == nil:
-			t.Errorf("%s overrides.identity_env [%s] was admitted, want it refused naming it", tc.harness, tc.name)
-		case !tc.refused && found != nil:
-			t.Errorf("%s overrides.identity_env [%s] was refused: %v", tc.harness, tc.name, found)
+		case tc.refused != "" && (found == nil || !strings.Contains(found.Message, tc.refused)):
+			t.Errorf("%s overrides.identity_env [%s]: problem %+v, want it refused as %s", tc.harness, tc.name, found, tc.refused)
+		case tc.refused == "" && found != nil:
+			t.Errorf("%s overrides.identity_env [%s] was refused: %+v", tc.harness, tc.name, found)
 		}
 	}
 }

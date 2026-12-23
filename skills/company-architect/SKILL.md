@@ -237,8 +237,8 @@ live-editable, so the first version does not need to be the last.
    on `llm: fleet:<key>`), which spreads the seats across them. A seat on a
    fleet with no members waits until one joins, so list the members before
    pointing seats at it. A cheap, fast entry
-   for `llm_triage` is worth suggesting once the company grows: every triage,
-   and every decision of a seat set to `sandbox.concurrency: auto`, pays a
+   for `llm_triage` is worth suggesting for a seat set to
+   `sandbox.concurrency: auto`: each decision on what it takes on pays a
    harness launch under a fixed deadline. See
    [LLM Backends](https://docs.crewlet.com/engine/latest/concepts/llm-backends/).
 

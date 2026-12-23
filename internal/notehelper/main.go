@@ -91,7 +91,8 @@
 // whatever happened, so a firing never stops the harness; a take the harness
 // never got is told again. A run continuing a Codex session runs it as
 // codex-renew (codexrenew.go; below), then codex-resume (codexresume.go); a
-// Codex run on an API key runs it as codex-sign-in first (codexsignin.go).
+// Codex run on an API key runs it as codex-sign-in first (codexsignin.go), and
+// codex-memories waits for Codex's memory (codexmemories.go).
 //
 // # Checkouts below the working directory
 //
@@ -289,8 +290,8 @@
 // when the harness cannot be reached; 2 for a command line or environment it
 // cannot run with; checkout-launch exits 1 where it wrote no instructions,
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
-// codex-resume where the run may not start or it cannot tell, codex-settle
-// where it cannot read the threads,
+// codex-resume where the run may not start or it cannot tell, codex-settle,
+// codex-end-work and codex-memories where they cannot tell what still runs,
 // codex-hold 3 where the harness's server is gone with the work the run held
 // or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
 // the run ends, codex-materialize where a compressed rollout is left, agy-save
@@ -366,6 +367,11 @@ type flags struct {
 	interruptOnce                         bool
 	skillsEnv, skillsDir                  string
 	digests                               digestFlag
+	// joined is the file written once the helper has joined the harness's
+	// session, for a script that starts the turn after it: a turn started then
+	// is learnt from its own notice, one under way only from the harness's
+	// list of turns, which for Codex can lack it ([appServer.listed]).
+	joined string
 	// skills is the run's skills as -skills-dir and -skill-digest name them,
 	// set before the adapter opens: no flag of its own.
 	skills skillSet
@@ -384,7 +390,8 @@ type flags struct {
 	// codex-renew's: the rollout of the session the run continues.
 	rollout string
 	// codex-materialize's: Codex's sessions directory, and the thread whose
-	// compressed rollouts it writes plain.
+	// compressed rollouts it writes plain. thread is codex-memories' too: the
+	// run's.
 	sessions, thread string
 	// copilot-launch's: how many launch sets it keeps (-1, all), or the file
 	// naming those it keeps.
@@ -397,7 +404,8 @@ type flags struct {
 	harness, dir string
 	// codex-settle's: read the run's sub-agents once rather than until none
 	// works, the lines of -rollout an earlier run wrote, and the file holding
-	// the threads it last found undelivered.
+	// the threads it last found undelivered. once is codex-memories' too: look
+	// once rather than until the memory is written.
 	once        bool
 	after       int
 	undelivered string
@@ -450,6 +458,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	set.StringVar(&f.notesEnv, "notes-env", "", "the environment variable holding the bridge's notes route")
 	set.IntVar(&f.stepCap, "step-cap", 0, "end the run at this many model responses, over all its turns (0: no cap)")
 	set.StringVar(&f.capMarker, "cap-marker", "", "the file written, before the interrupt, when the step cap ends a turn")
+	set.StringVar(&f.joined, "joined", "", "the file written once the helper has joined the harness's session")
 	set.BoolVar(&f.interruptOnce, "interrupt-once", false, "interrupt the turn in flight, if any, and exit")
 	set.StringVar(&f.skillsEnv, "skills-env", "", "the environment variable holding the bridge's skill route")
 	set.StringVar(&f.skillsDir, "skills-dir", "", "the directory of the run's skills, one directory per skill holding its SKILL.md")
@@ -530,6 +539,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		return exitError
 	}
 	defer h.close()
+	if f.joined != "" {
+		if err = os.WriteFile(f.joined, nil, 0o600); err != nil {
+			logger.Printf("saying the helper has joined, at -joined %s: %v", f.joined, err)
+			return exitError
+		}
+	}
 	work, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	if capped != nil {

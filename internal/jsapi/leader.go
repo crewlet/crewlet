@@ -360,6 +360,26 @@ func (l *Leader) At(ctx context.Context, seq uint64) (Message, error) {
 	return l.get(ctx, server.JSApiMsgGetRequest{Seq: seq})
 }
 
+// Since answers the oldest message stored at or after the instant at, on whatever
+// subject, or [ErrNoMessage] where the leader holds none.
+//
+// THE NEXT ON ANY SUBJECT, never the instant alone: asked by instant alone the server
+// loads exactly the sequence its search ends on, which on a stream with holes can
+// hold nothing, and answers "none" over the messages after it (nats-server v2.15.3,
+// jsMsgGetRequest).
+func (l *Leader) Since(ctx context.Context, at time.Time) (Message, error) {
+	msg, err := l.get(ctx, server.JSApiMsgGetRequest{StartTime: &at, NextFor: ">"})
+	if err != nil {
+		return Message{}, err
+	}
+	if msg.Time.Before(at) {
+		return Message{}, fmt.Errorf("jsapi: the leader of %s answered with sequence %d, stored at %s, "+
+			"for the oldest message since %s", l.stream, msg.Sequence,
+			msg.Time.UTC().Format(time.RFC3339Nano), at.UTC().Format(time.RFC3339Nano))
+	}
+	return msg, nil
+}
+
 // Leading is the server that leads the stream, by its name, and how many
 // replicas it keeps, as the LEADER states them: one `STREAM.INFO` naming no
 // subjects (a few kibibytes, read at the read term), asked again while nobody

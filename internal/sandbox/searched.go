@@ -21,12 +21,13 @@ import (
 
 // SessionSearches answers the seat's other sessions a harness searching its
 // own store is handed beside the one a launch of conversationKey continues:
-// the heads of its other conversations harness kept after after, zero for any
+// the heads of its other conversations harness kept within kept
 // (executordomain.Reader.Searched, through the estate router's reads, at
 // executordomain.SearchedRead's level), newest end first, each the sandbox's
 // view of its row, with the turns its bound cut.
 type SessionSearches interface {
-	Searched(ctx context.Context, handle, conversationKey, harness string, after time.Time) (SearchedRows, error)
+	Searched(ctx context.Context, handle, conversationKey, harness string,
+		kept executorkeep.SearchedKept) (SearchedRows, error)
 }
 
 // SearchedRows is [SessionSearches]' answer: the rows, the turns of the heads
@@ -84,7 +85,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	if c.searches == nil || !ok || req.Turn.ConversationKey == "" {
 		return set
 	}
-	search, searches := searcher.SessionSearch(memory, continuing, c.now())
+	search, searches := searcher.SessionSearch(memory, req.Spec.Env, continuing, c.now())
 	if !searches {
 		return set
 	}
@@ -97,21 +98,16 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		set.record.Unsearched = why
 		return set
 	}
-	read, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), search.After)
+	first, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), search.Kept)
 	if err != nil {
 		set.record.Unsearched = unkeptReason("the executor log could not be read: " +
 			redact.Secrets(err.Error()))
 		return set
 	}
-	// JUDGED HERE TOO: a data node of an older build answers whenever kept, and
-	// then what it cut, each ended before those, is no session asked for.
-	rows := slices.DeleteFunc(slices.Clone(read.Rows), func(row executorkeep.TurnRow) bool {
-		if !search.After.IsZero() && !keptAt(row).After(search.After) {
-			read.Cut, read.CutUnread = nil, 0
-			return true
-		}
-		return row.Object.Key.IsZero() || row.SessionID == continuing
-	})
+	waiting, stop := context.WithTimeout(ctx, searchedReadWait)
+	defer stop()
+	read := c.unusedSessions(ctx, waiting, req.Turn, searcher, runner.Name(), search.Kept, first, memory, continuing)
+	rows := read.Rows
 	if n := searchable(searcher, rows); n < search.Fewest {
 		set.record.Unsearched = tooFew(runner, search, n)
 		return set
@@ -120,8 +116,6 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		set.leaveOut(executorkeep.SearchedLeftOut{Turn: turn, Why: executorkeep.SearchedPastBound})
 	}
 	set.record.CutUnread = read.CutUnread
-	waiting, stop := context.WithTimeout(ctx, searchedReadWait)
-	defer stop()
 	left := int64(executorkeep.SearchedPlainMaxBytes)
 	for _, row := range rows {
 		out := executorkeep.SearchedLeftOut{Turn: row.Turn, Session: row.SessionID}
@@ -167,6 +161,86 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	return set
 }
 
+// unusedSessions is the seat's other sessions the log holds within kept, the
+// newest [executorkeep.SearchedMaxSessions] of them, but the one continuing
+// names and ONES THEIR HARNESS HAS USED as they were kept
+// ([SessionSearcher].LearnedSessions): it would skip each, and the launch would
+// wait on its read. The log bounds what it answers before it knows of those, so
+// where a read cut some it is asked again for what was kept before, as far as
+// waiting lasts: else a seat with that many used would be handed none older.
+// Where the used cannot be told each is handed.
+func (c *Coordinator) unusedSessions(ctx, waiting context.Context, turn TurnRef, searcher SessionSearcher, harness string,
+	kept executorkeep.SearchedKept, read SearchedRows, memory *HarnessMemory, continuing string) SearchedRows {
+
+	room := memorySpool{c: c}
+	learned, err := searcher.LearnedSessions(waiting, memory, room.spool, kept.After)
+	room.release() // before the sessions' own reads ask for room
+	if err != nil {
+		log.InfoContext(ctx, "executor_learned_sessions_unread", "turn_id", turn.TurnID,
+			"agent", turn.AgentHandle, "error", redact.Secrets(err.Error()))
+	}
+	var out SearchedRows
+	seen := map[string]bool{}
+	for {
+		used, fresh, oldest := 0, 0, time.Time{}
+		for _, row := range read.Rows {
+			at := keptAt(row)
+			// JUDGED HERE TOO: a data node of an older build answers whenever kept,
+			// and then what it cut, each ended before one too old, is no session
+			// asked for.
+			if !kept.After.IsZero() && !at.After(kept.After) {
+				read.Cut, read.CutUnread = nil, 0
+				continue
+			}
+			if seen[row.Turn] {
+				used++ // the one the page before ended at
+				continue
+			}
+			if !kept.Holds(row.CapturedAt, row.EndedAt) || row.Object.Key.IsZero() ||
+				row.SessionID == continuing {
+				continue
+			}
+			seen[row.Turn] = true
+			fresh++
+			if oldest.IsZero() || at.Before(oldest) {
+				oldest = at
+			}
+			if last, is := learned[row.SessionID]; is && !at.Truncate(time.Second).After(last) {
+				used++
+				continue
+			}
+			out.Rows = append(out.Rows, row)
+		}
+		out.Cut, out.CutUnread = read.Cut, read.CutUnread
+		if used == 0 || fresh == 0 || len(read.Cut) == 0 || len(out.Rows) >= executorkeep.SearchedMaxSessions {
+			return out.bounded()
+		}
+		older := executorkeep.SearchedKept{After: kept.After, Before: oldest}
+		if read, err = c.searches.Searched(waiting, turn.AgentHandle, turn.ConversationKey, harness, older); err != nil {
+			log.InfoContext(ctx, "executor_older_sessions_unread", "turn_id", turn.TurnID,
+				"agent", turn.AgentHandle, "error", redact.Secrets(err.Error()))
+			return out.bounded()
+		}
+	}
+}
+
+// bounded is r at one read's bounds, the turns past them cut, then unread.
+func (r SearchedRows) bounded() SearchedRows {
+	const most = executorkeep.SearchedMaxSessions
+	if len(r.Rows) > most {
+		var past []string
+		for _, row := range r.Rows[most:] {
+			past = append(past, row.Turn)
+		}
+		r.Rows, r.Cut = r.Rows[:most], append(past, r.Cut...)
+	}
+	if len(r.Cut) > most {
+		r.CutUnread += len(r.Cut) - most
+		r.Cut = r.Cut[:most]
+	}
+	return r
+}
+
 // keptAt is when row's session was kept for a search: the later of its capture
 // and its turn's end (executordomain's Reader.Searched).
 func keptAt(row executorkeep.TurnRow) time.Time {
@@ -202,8 +276,8 @@ func searchable(searcher SessionSearcher, rows []executorkeep.TurnRow) (n int) {
 // tooFew is why a launch hands none of n sessions, below search's fewest.
 func tooFew(runner Runner, search SessionSearch, n int) string {
 	since := ""
-	if !search.After.IsZero() {
-		since = " kept since " + search.After.UTC().Format(time.RFC3339)
+	if !search.Kept.After.IsZero() {
+		since = " kept since " + search.Kept.After.UTC().Format(time.RFC3339)
 	}
 	return fmt.Sprintf("%s searches the seat's earlier sessions once %d%s can be handed to it, and %d can",
 		runner.Name(), search.Fewest, since, n)
@@ -230,8 +304,8 @@ func (s searchedSet) started(handle RunHandle) *executorkeep.SessionsSearched {
 // sessionsRead is who req's run reads the words of from its start, for its
 // memory's provenance: the senders that woke its turn, and, where it was handed
 // any session, the seat, as read_session names what one holds
-// ([provenance.ExecutorSession], at the least trust: a session holds the words
-// of whoever wrote to its turn). Its harness's search answers inside the
+// ([provenance.ExecutorSession], whose trust the memory's record does not
+// keep). Its harness's search answers inside the
 // harness, so no bridge sees what the run read of one.
 func sessionsRead(req LaunchRequest, searched *executorkeep.SessionsSearched) []provenance.Author {
 	if searched == nil || searched.Handed == 0 {

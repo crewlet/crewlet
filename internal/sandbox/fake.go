@@ -1065,6 +1065,9 @@ type FakeRunner struct {
 	Searches bool
 	Search   SessionSearch
 
+	// Learned is what [FakeRunner.LearnedSessions] answers.
+	Learned map[string]time.Time
+
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
 	// Set it before the first launch.
@@ -2546,11 +2549,19 @@ func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 }
 
 // SessionSearch implements [SessionSearcher].
-func (r *FakeRunner) SessionSearch(memory *HarnessMemory, _ string, _ time.Time) (SessionSearch, bool) {
+func (r *FakeRunner) SessionSearch(memory *HarnessMemory, _ map[string]string, _ string, _ time.Time) (SessionSearch, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.searchedOn = append(r.searchedOn, memory)
 	return r.Search, r.Searches
+}
+
+// LearnedSessions implements [SessionSearcher].
+func (r *FakeRunner) LearnedSessions(context.Context, *HarnessMemory, MemoryRoom, time.Time) (map[string]time.Time,
+	error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Learned, nil
 }
 
 // SearchedOn is the memory each launch asked [FakeRunner.SessionSearch] of, in

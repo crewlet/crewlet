@@ -973,7 +973,7 @@
   - `internal/agent/runner.TestAQwenContinuationIsJudgedAtItsFirstRequest`
   - `internal/sandbox/executor.TestAQwenCountIsItsNewestReplysUsageAndAllAfter`
   - `internal/sandbox/executor.TestAQwenPointIsMarkedWhereABoxSettingMovesIt`
-  - `internal/sandbox/executor.TestTheChatPointIsTheThresholdOfItsWindow`
+  - `internal/sandbox/executor.TestAQwenPointIsTheBoxsOwnWord`
   - `internal/sandbox.TestAnUnanchoredPointIgnoresTheCountsAnchor`
   - `internal/sandbox/executor.TestARunStartIsKeptAsTheLinesItNamed`
   - `internal/sandbox/executor.TestAChangedPrefixLeavesTheCaptureNoStart`
@@ -1302,8 +1302,8 @@ the runner's own (internal/sandbox/executor), the same pack the run's script
 makes, so every pack keeps its archive's digest in the box.
 
 **Scrubbed on its way out**, file by file, each read and written as what it is:
-every secret the engine itself put in the box, by value, raw and as a JSON
-string escapes it, then the redaction every text leaving a box passes — a
+every secret the engine itself put in the box, by value, as it is and as any
+JSON encoder writes it, then the redaction every text leaving a box passes — a
 transcript line string by string, a document a token at a time, anything else
 as text as the redaction settles it.
 The scrub changes the archive's bytes, so the box records the kept archive's
@@ -1825,7 +1825,8 @@ client drops the gateway's resume answer past its 8 MiB frame, so a session grow
 past it fails every launch with no model request (measured: exit 1, no request).
 The fact is the runner's, read as its measured release says it, never a string
 match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder sets
-on its `DISCONNECTED` error before any request. The collection retires the session
+on its `DISCONNECTED` error before any request, and Pi's runner on its error
+stream's refusal of a session file with no valid header. The collection retires the session
 as `resume_refused`, and only where the run continued one (`Result.Continued`,
 since a harness that refused its resume may never dial the bridge whose token
 says so), and never on a run killed for memory or ended on request, which lost
@@ -6100,8 +6101,8 @@ spools in the node's directory are not swept by this one.
 
 ## Amendment: a turn serves every conversation its run read
 
-A run reads a wake of another conversation when it matched by work item
-(ADR-0167), so its session holds that conversation's context; that
+A run reads a wake of another conversation when it is about the run's work, or
+a lead's (ADR-3065), so its session holds that conversation's context; that
 conversation's next turn read its own older head and started without it.
 
 **A turn's `end` names every other conversation whose wake a step of its run
@@ -6151,10 +6152,10 @@ once its harness ended its run (the job's `resumed_count`), so a copy
 continued there, and a capture taken whole in it, are judged by the worse of
 the two.
 
-**The launch reads the box's point** in one exec: the threshold of the window
-its release states for the model, and Qwen Code's reminder beside the brief; a
-knob's name found in any source it loads, or Qwen Code's subscription login,
-is `settings`. Its point names no anchor (`BoxPoint.Anchor`), so no count is
+**The launch reads the box's point** in one exec: the threshold the box's own
+Qwen Code states for the launch's model (ADR-2950), and its reminder beside the
+brief; the name, in any source it loads, of a setting that has the first
+request drop images or not go out is `settings`. Its point names no anchor (`BoxPoint.Anchor`), so no count is
 held to one: Qwen Code counts no provider.
 
 **What the scrub took out is counted back.** The meter reads the scrub's
@@ -6180,10 +6181,9 @@ session is spooled) only where it matches, so a file rewritten, cut or rewound
 keeps no start and a reading of it is never asked.
 
 **Measured** (MEASURE-P2): Qwen Code's rule to the token at 167,000, 98,072
-and 850,000, its window table, sources and image trigger, and 94 runs
-append-only. Not measured, and told as a summary where met: Qwen Code's
-subscription login, and a provider refusing a Qwen Code first request over its
-window.
+and 850,000, its settings' sources and image trigger, and 94 runs append-only.
+Not measured, and told as a summary where met: a provider refusing a Qwen Code
+first request over its window.
 
 **Mid-upgrade.** No record version moves. An older build carries
 `run_after_lines` among a capture's unknown keys, reads no start from it, and

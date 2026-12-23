@@ -439,7 +439,41 @@ func (d *DB) vacuumInto(ctx context.Context, part string) (held int64, err error
 	_, err = conn.ExecContext(ctx, "VACUUM INTO "+sqlStringLiteral(part))
 	// MEASURED HERE, before the deferred release ends the hold and lets a
 	// checkpoint fold the log back in ([copies.end]).
-	return d.copies.end(d.path, copying, err == nil), err
+	return d.copies.end(d.path, copying, err == nil), copyRefused(err, part)
+}
+
+// CopyRefusedError is a copy one of the volumes it WRITES refused: its own, or
+// its temporary files', which the driver does not tell apart.
+type CopyRefusedError struct {
+	// Dir is the copy's directory, and Temporary the ones the driver puts a
+	// copy's temporary files in.
+	Dir       string
+	Temporary []string
+
+	// Err says which volumes those are and what one refused, and is the
+	// refusal's errno to every caller that asks.
+	Err error
+}
+
+func (e *CopyRefusedError) Error() string { return e.Err.Error() }
+
+func (e *CopyRefusedError) Unwrap() error { return e.Err }
+
+// copyRefused is a copy's failure, told as [CopyRefusedError] where a volume
+// refused it. The driver's failure is marked as the volume of the file its
+// connection is on ([volumeMark]), which a copy only reads, and an operator sent
+// there frees space on the wrong disk.
+func copyRefused(err error, part string) error {
+	var refused *volumeError
+	if !errors.As(err, &refused) {
+		return err
+	}
+	database, _, spill := temporaryPlaces()
+	dir, temporary := filepath.Dir(part), slices.Compact([]string{database, spill})
+	return &CopyRefusedError{Dir: dir, Temporary: temporary, Err: &volumeError{
+		kind: refused.kind, err: refused.err,
+		dir: fmt.Sprintf("the copy (%s) or its temporary files (%s)", dir, words.And(temporary)),
+	}}
 }
 
 // holdViewFor holds a view for a copy conn is about to take, and returns what
@@ -506,32 +540,39 @@ func tempDirRefused(err error) bool {
 	return errors.Is(err, turso.ErrTursoGeneric) && strings.Contains(err.Error(), "(tempdir)")
 }
 
-// temporaryDirectories says where the driver puts a copy's temporary files,
-// resolved the way the driver resolves them: the temporary database under the
-// first of TURSO_TMPDIR and SQLITE_TMPDIR that is set, else TMPDIR, and a
-// large sort under TMPDIR whatever the others say.
+// temporaryDirectories says where the driver puts a copy's temporary files.
 //
 // RESOLVED, NEVER TMPDIR ALONE: the driver labels both directories
 // "(tempdir)", so the error cannot say which one refused, and naming TMPDIR's
 // directory where TURSO_TMPDIR's was the missing one pointed an operator at a
 // directory that was fine. So both are named when they differ.
 func temporaryDirectories() string {
-	spill := os.TempDir()
-	for _, name := range []string{"TURSO_TMPDIR", "SQLITE_TMPDIR"} {
-		dir, set := os.LookupEnv(name)
-		if !set {
-			continue
-		}
-		if dir == spill {
-			return fmt.Sprintf("They go under %s and TMPDIR (%s). Make sure "+
-				"the engine's user can write there", name, dir)
-		}
-		return fmt.Sprintf("The temporary database goes under %s (%s) and a "+
-			"large sort under TMPDIR (%s). Make sure the engine's user can "+
-			"write to both", name, dir, spill)
+	database, variable, spill := temporaryPlaces()
+	switch {
+	case variable == "TMPDIR":
+		return fmt.Sprintf("They go under TMPDIR (%s). Make sure the engine's "+
+			"user can write there", spill)
+	case database == spill:
+		return fmt.Sprintf("They go under %s and TMPDIR (%s). Make sure "+
+			"the engine's user can write there", variable, spill)
 	}
-	return fmt.Sprintf("They go under TMPDIR (%s). Make sure the engine's "+
-		"user can write there", spill)
+	return fmt.Sprintf("The temporary database goes under %s (%s) and a "+
+		"large sort under TMPDIR (%s). Make sure the engine's user can "+
+		"write to both", variable, database, spill)
+}
+
+// temporaryPlaces is where the driver puts a copy's temporary files, resolved
+// the way the driver resolves them: the temporary database under database, the
+// first of TURSO_TMPDIR and SQLITE_TMPDIR that is set, else TMPDIR (variable
+// says which), and a large sort under spill, TMPDIR's whatever the others say.
+func temporaryPlaces() (database, variable, spill string) {
+	spill = os.TempDir()
+	for _, name := range []string{"TURSO_TMPDIR", "SQLITE_TMPDIR"} {
+		if dir, set := os.LookupEnv(name); set {
+			return dir, name, spill
+		}
+	}
+	return spill, "TMPDIR", spill
 }
 
 // sqlStringLiteral renders s as a SQL string literal.

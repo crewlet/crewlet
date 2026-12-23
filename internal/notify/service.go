@@ -758,6 +758,7 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		SubjectIsLabel:     prompt.SubjectIsLabel(r.Inbound),
 		Addressed:          prompt.Addressed(r.Inbound),
 		Owes:               r.Owes,
+		Comment:            r.Comment,
 		Origin:             r.Origin,
 	}
 	// BOTH KEYS ride on the event: the partition key so the inbox coalescer

@@ -8,15 +8,16 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // A node's status record is filed as ROWS, each a key of its own in the node
 // status bucket (ADR-0175, "The node status bucket declares its classes"): the
-// node's own row (its epoch, instant, runner cells, infra summary and runs
-// waiting for an operator), one row per configured MCP server, one per model
-// entry, and one of its growth signals. One record per node had no bound but
-// the configuration's size, and every reader of one part read every part.
+// node's own row (what [NodeStatusRecord] holds beside its lists and the parts other
+// classes name), one per configured MCP server, one per model entry, and one for
+// each part another class names. One record per node had no bound but the
+// configuration's size, and every reader of one part read them all.
 //
 // EVERY ROW CARRIES ITS EPOCH, and a reader counts a node's rows only at the
 // epoch of its own row ([AssembleNodeStatusRecords]) and of its live presence
@@ -41,10 +42,19 @@ const (
 	// a row of their own, since two lists of [MaxGrowthSignals] at their
 	// widest take most of [MaxNodeStatusRowBytes] alone.
 	NodeStatusGrowth NodeStatusClass = "growth_status"
+	// NodeStatusMachine keys what a node's machine is doing,
+	// `machine_status.<node>`: a row of its own, since it moves with every
+	// reading and the rest of a node's own row hardly ever does.
+	NodeStatusMachine NodeStatusClass = "machine_status"
+	// NodeStatusBoxPods keys what the company's boxes on Kubernetes use together,
+	// `box_pods_status.<node>`: a row of its own, since one node of the fleet
+	// writes it, and that node's machine row is near its bound already.
+	NodeStatusBoxPods NodeStatusClass = "box_pods_status"
 )
 
 // NodeStatusClasses is every class, the node's own first.
-var NodeStatusClasses = []NodeStatusClass{NodeStatusOwn, NodeStatusMCP, NodeStatusModel, NodeStatusGrowth}
+var NodeStatusClasses = []NodeStatusClass{NodeStatusOwn, NodeStatusMCP, NodeStatusModel, NodeStatusGrowth,
+	NodeStatusMachine, NodeStatusBoxPods}
 
 // Valid reports whether c is a class this build names.
 func (c NodeStatusClass) Valid() bool { return slices.Contains(NodeStatusClasses, c) }
@@ -145,7 +155,7 @@ func NodeStatusRowEpoch(value []byte) (int64, bool) {
 // NodeStatusRead is which classes a listing reads beside every node's own row,
 // which it always reads: a reader of one part pays for that part alone.
 type NodeStatusRead struct {
-	MCP, Models, Growth bool
+	MCP, Models, Growth, Machine, BoxPods bool
 }
 
 // Classes is the classes the listing reads, the node's own first: read
@@ -161,13 +171,21 @@ func (r NodeStatusRead) Classes() []NodeStatusClass {
 	if r.Growth {
 		out = append(out, NodeStatusGrowth)
 	}
+	if r.Machine {
+		out = append(out, NodeStatusMachine)
+	}
+	if r.BoxPods {
+		out = append(out, NodeStatusBoxPods)
+	}
 	return out
 }
 
 // Rows is the record as its rows, in the order a writer writes them: every
-// MCP, model and growth row, then the node's own LAST. A row naming no server
-// or entry is left out, as a reader would drop it, and so is the growth row of
-// a node that met nothing. Each row is within [MaxNodeStatusRowBytes].
+// MCP, model, growth, machine and box-pods row, then the node's own LAST. A row
+// naming no server or entry is left out, as a reader would drop it, and so are the
+// growth row of a node that met nothing, the machine row of one that has read none
+// and the box-pods row of one that does not count them. Each row is within
+// [MaxNodeStatusRowBytes].
 func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 	if err := r.Check(); err != nil {
 		return nil, err
@@ -205,6 +223,16 @@ func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 			return nil, err
 		}
 	}
+	if r.Machine != nil {
+		if err := add(NodeStatusMachine, "", map[string]any{"machine": fitMachine(*r.Machine)}); err != nil {
+			return nil, err
+		}
+	}
+	if r.BoxPods != nil {
+		if err := add(NodeStatusBoxPods, "", map[string]any{"box_pods": r.BoxPods}); err != nil {
+			return nil, err
+		}
+	}
 	if err := add(NodeStatusOwn, "", r.ownMeta()); err != nil {
 		return nil, err
 	}
@@ -235,6 +263,12 @@ func (r NodeStatusRecord) ownMeta() map[string]any {
 			"kind":  fitWithin(b.Kind, MaxResumeBlockedKindBytes),
 			"since": stamp(b.Since),
 		}
+	}
+	if reads := r.HarnessReads.meta(); reads != nil {
+		out["harness_reads"] = reads
+	}
+	if backups := r.Backups.meta(); backups != nil {
+		out["backups"] = backups
 	}
 	return out
 }
@@ -281,6 +315,10 @@ func AssembleNodeStatusRecords(rows []NodeStatusRow) []NodeStatusRecord {
 			r.Models = append(r.Models, m)
 		case NodeStatusGrowth:
 			r.Growth = growthFromMeta(meta)
+		case NodeStatusMachine:
+			r.Machine = partOf[machine.Reading](row.Value, "machine")
+		case NodeStatusBoxPods:
+			r.BoxPods = partOf[BoxPods](row.Value, "box_pods")
 		}
 	}
 	out := make([]NodeStatusRecord, 0, len(byNode))
@@ -311,6 +349,17 @@ func rowMeta(raw []byte) (map[string]any, bool) {
 	return meta, true
 }
 
+// partOf reads what a row holds under name, nil where it holds none this build can
+// read.
+func partOf[T any](raw []byte, name string) *T {
+	var row map[string]json.RawMessage
+	var part *T
+	if json.Unmarshal(raw, &row) != nil || json.Unmarshal(row[name], &part) != nil {
+		return nil
+	}
+	return part
+}
+
 // decodeOwnRow reads a node's own row, false for one that is not an object.
 func decodeOwnRow(node string, raw []byte) (NodeStatusRecord, bool) {
 	meta, ok := rowMeta(raw)
@@ -330,6 +379,8 @@ func decodeOwnRow(node string, raw []byte) (NodeStatusRecord, bool) {
 		r.Infra = infraFromMeta(infra)
 	}
 	r.ResumesBlocked = resumesBlockedFromMeta(meta["resumes_blocked"])
+	r.HarnessReads = harnessReadsFromMeta(meta["harness_reads"])
+	r.Backups = backupsFromMeta(meta["backups"])
 	return r, true
 }
 

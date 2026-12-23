@@ -82,9 +82,11 @@ func TestALimitIsDatedAndNamedByTheHarnessEvent(t *testing.T) {
 			hit.Reset, hit.Window, want, llm.LimitSession)
 	}
 
-	opus := strings.Join([]string{rejected("seven_day_opus", weekly), spent}, "\n")
-	if hit, _ = classifyMarkers(p, harnessOutput{stdout: opus, failed: true, at: reportedAt}); hit.Window != llm.LimitModel {
-		t.Errorf("an Opus window reads %q, want %q", hit.Window, llm.LimitModel)
+	for _, name := range []string{"seven_day_opus", "seven_day_zephyr"} {
+		ofModels := strings.Join([]string{rejected(name, weekly), spent}, "\n")
+		if hit, _ = classifyMarkers(p, harnessOutput{stdout: ofModels, failed: true, at: reportedAt}); hit.Window != llm.LimitModel {
+			t.Errorf("the window %s reads %q, want %q", name, hit.Window, llm.LimitModel)
+		}
 	}
 	unmapped := strings.Join([]string{rejected("ninety_day", weekly), spent}, "\n")
 	if hit, _ = classifyMarkers(p, harnessOutput{stdout: unmapped, failed: true, at: reportedAt}); hit.Window != llm.LimitSession {

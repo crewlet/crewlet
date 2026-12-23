@@ -53,6 +53,9 @@ type SeatMemoryRemoved struct {
 	// RecordsKept are the files still holding a deleted skill's record, which
 	// the delete could not read or key; the skill went all the same.
 	RecordsKept []string
+	// With is each file and directory deleted with the file named, since they
+	// mean nothing without it.
+	With []string
 }
 
 // SeatMemoryPart is which part of a delete's target its seat does not hold.
@@ -218,6 +221,11 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	if entry != "" {
 		answer["entry"] = entry
+	}
+	if len(done.With) > 0 {
+		answer["with"] = done.With
+		answer["with_why"] = "These are deleted too, a directory with every file in it: they were made from the " +
+			"deleted database, and would tell the next run what it held."
 	}
 	if len(done.RecordsKept) > 0 {
 		answer["records_kept"] = done.RecordsKept

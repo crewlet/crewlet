@@ -788,6 +788,10 @@ func (nothingOnLog) At(context.Context, uint64) (string, []byte, time.Time, bool
 
 func (nothingOnLog) Bounds(context.Context) (uint64, uint64, error) { return 0, 0, nil }
 
+func (nothingOnLog) Since(context.Context, time.Time) (uint64, time.Time, bool, error) {
+	return 0, time.Time{}, false, nil
+}
+
 // nothingToFetch is a consumer with nothing waiting: the runner is built, and
 // never run.
 type nothingToFetch struct{}
@@ -797,6 +801,8 @@ func (nothingToFetch) Fetch(context.Context, int, int, time.Duration) ([]statelo
 }
 
 func (nothingToFetch) Pending(context.Context) (uint64, error) { return 0, nil }
+
+func (nothingToFetch) ResumeAt(context.Context, uint64) error { return nil }
 
 // THE IDENTITY LEDGER'S SESSION ROWS GO IN AN HOUR, and only a SHORTER kind
 // horizon is a declaration the boot accepts.

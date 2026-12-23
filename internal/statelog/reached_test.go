@@ -450,3 +450,158 @@ func TestAReadPastAnotherNodesBarrierIsServed(t *testing.T) {
 			"commit of B's barrier is held", got, written.Position)
 	}
 }
+
+// AN APPLIER THAT ENDS HANDS BACK WHAT IT HELD. A rejoin that finds no donor runs the
+// same runner again on the same consumer: a record the first loop kept is in flight to
+// the broker until its ack window ends, so the next one reads drained, stands behind,
+// and admits no seat for half a minute.
+func TestAnApplierThatEndsHandsBackWhatItHeld(t *testing.T) {
+	t.Parallel()
+	for name, stage := range map[string]func(t *testing.T, h *applyHarness, hold *storetest.CommitHold) (held []uint64){
+		"the run in its own transaction": func(t *testing.T, h *applyHarness, hold *storetest.CommitHold) []uint64 {
+			hold.Arm()
+			h.fetch.offer(2, env(2, "edit", "o2", "op-2", 1))
+			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+				t.Fatalf("the write never reached its commit: %v", err)
+			}
+			return []uint64{2}
+		},
+		"the barriers beside it": func(t *testing.T, h *applyHarness, hold *storetest.CommitHold) []uint64 {
+			hold.Arm()
+			h.fetch.offer(2, barrierEnv())
+			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+				t.Fatalf("the barrier's checkpoint never reached its commit: %v", err)
+			}
+			h.fetch.offer(3, barrierEnv())
+			until(t, "the loop reaching the barrier behind the held one", func() bool {
+				return h.runner.Reached().Seq == 3
+			})
+			return []uint64{2, 3}
+		},
+		"a record above a hole": func(t *testing.T, h *applyHarness, _ *storetest.CommitHold) []uint64 {
+			h.fetch.offer(3, env(3, "edit", "o3", "op-3", 1))
+			h.fetch.awaitAnswered(t, 2, "the loop to take the record above the hole")
+			return []uint64{3}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hold := storetest.HoldCommits(t)
+			h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
+			h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+			loop := h.looping(t)
+			until(t, "the write before", func() bool { return h.fetch.ackCount(1) >= 1 })
+			defer hold.Release()
+			held := stage(t, h, hold)
+
+			loop.cancel()
+			hold.ReleaseFailing(errors.New("the loop ended before the commit returned"))
+			if err := loop.stop(); err != nil {
+				t.Fatalf("the applier stopped with %v", err)
+			}
+			for _, seq := range held {
+				if released, acked := h.fetch.releaseCount(seq), h.fetch.ackCount(seq); released != 1 || acked != 0 {
+					t.Errorf("the record at %d was handed back %d time(s) and acknowledged %d, want 1 and 0",
+						seq, released, acked)
+				}
+			}
+
+			// THE SAME RUNNER AGAIN, over a broker that delivers only what it was handed.
+			if name == "a record above a hole" {
+				h.fetch.offer(2, env(2, "edit", "o2", "op-2", 1))
+			}
+			h.looping(t)
+			last := held[len(held)-1]
+			until(t, "the next loop applying what the first one held", func() bool {
+				return h.runner.Committed().Seq == last
+			})
+		})
+	}
+}
+
+// A BATCH THAT STOPS THE LOOP GOES BACK WHOLE, the records it could read beside the one
+// it could not: none is in the loop's hand yet.
+func TestABatchThatStopsTheLoopIsHandedBack(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, probeDomain{})
+	scopeless := env(2, "edit", "b", "op-2", 1)
+	scopeless.Scope = statelog.ScopeSet{}
+	h.fetch.offerTogether(1, env(1, "edit", "a", "op-1", 1), scopeless, env(3, "edit", "c", "op-3", 1))
+	halted(t, h, statelog.ErrStopped)
+	for _, seq := range []uint64{1, 2, 3} {
+		if released, acked := h.fetch.releaseCount(seq), h.fetch.ackCount(seq); released != 1 || acked != 0 {
+			t.Errorf("the record at %d was handed back %d time(s) and acknowledged %d, want 1 and 0",
+				seq, released, acked)
+		}
+	}
+}
+
+// A LOG WITH GAPS LOSES NO RECORD TO A RESTART. Records a loop held come back from the
+// broker behind the newer ones a request had already taken, and a compacted log's loop
+// has no hole to wait at: it applied the newer ones, its checkpoint passed the others,
+// and it acknowledged them as copies, their rows missing for good.
+//
+// Mutations: the records handed back in place of the consumer, and every case lacks 2
+// and 3; a placement that failed taken for one that didn't, and the last case does.
+func TestACompactedLogLosesNoRecordToARestart(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		loopEnds bool
+		unplaced int
+	}{
+		"the loop ends and runs again":           {loopEnds: true},
+		"a fetch fails under what it holds":      {},
+		"the broker places the consumer the 3rd": {loopEnds: true, unplaced: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hold := storetest.HoldCommits(t)
+			h := newApplyHarnessOn(t, compactedDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
+			h.fetch.behind = true
+			h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+			loop := h.looping(t)
+			until(t, "the write before", func() bool { return h.fetch.ackCount(1) >= 1 })
+			defer hold.Release()
+
+			// HELD: 2 and 3, their transaction at its commit, with 5 and 6 behind them.
+			hold.Arm()
+			h.fetch.offerTogether(2, env(2, "edit", "o2", "op-2", 1), env(3, "edit", "o3", "op-3", 1))
+			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+				t.Fatalf("the write never reached its commit: %v", err)
+			}
+			if tc.loopEnds {
+				loop.cancel()
+				hold.ReleaseFailing(errors.New("the loop ended before the commit returned"))
+				if err := loop.stop(); err != nil {
+					t.Fatalf("the applier stopped with %v", err)
+				}
+			}
+			h.fetch.mu.Lock()
+			h.fetch.unplaced = tc.unplaced
+			h.fetch.mu.Unlock()
+			h.fetch.offerTogether(5, env(5, "edit", "o5", "op-5", 1), env(6, "edit", "o6", "op-6", 1))
+			if tc.loopEnds {
+				h.looping(t)
+			} else {
+				// The run is held for its retry, and the fetch that would fill it fails.
+				h.fetch.fail(1)
+				hold.ReleaseFailing(errors.New("the commit failed"))
+			}
+			until(t, "the loop to stand at the log's end", func() bool { return h.runner.Committed().Seq == 6 })
+			// THE ROWS, not the applies: a transaction that never committed applied too.
+			for _, seq := range []uint64{1, 2, 3, 5, 6} {
+				at := statelog.Position{Stream: probeStream, Generation: 1, Seq: seq}
+				var rows int
+				if err := h.estate.Read(t.Context(), func(tx *sql.Tx) error {
+					return tx.QueryRowContext(t.Context(),
+						`SELECT COUNT(*) FROM probe_rows WHERE position = ?`, at.Packed()).Scan(&rows)
+				}); err != nil {
+					t.Fatalf("read the row of %d: %v", seq, err)
+				}
+				if rows != 1 {
+					t.Errorf("the checkpoint passed %d, which is on the log and has no row", seq)
+				}
+			}
+		})
+	}
+}

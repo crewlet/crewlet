@@ -635,6 +635,80 @@ func TestUploadsShareTheNodesSpareParts(t *testing.T) {
 	}
 }
 
+// A CLIENT OF ONE UPLOAD HOLDS ONE UPLOAD'S BUFFERS, however many run: a large one has
+// its parts in flight together as on the node's own client, and the next waits until
+// it is done. So what the node's memory counts for it, [s3obj.OneUploadBytes], is those
+// parts and the connections it is capped at.
+//
+// Mutation: open it as any other, and the parts of all four are there at once.
+func TestAClientOfOneUploadHoldsOnesBuffers(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	srv.Latency = 100 * time.Millisecond
+	cfg := fakeConfig(srv, "")
+	cfg.OneUpload = true
+	b, err := s3obj.Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3obj.CutParts(b, part)
+	body := bytes.Repeat([]byte("one "), 2*s3obj.PartsInFlight*part/4)
+	errs := make([]error, 4)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() {
+			errs[i] = b.Put(t.Context(), fmt.Sprintf("one-%d", i), bytes.NewReader(body), objstore.PutMeta{})
+		})
+	}
+	wg.Wait()
+	if err = errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	if most := srv.MostPartsAtOnce(); most != s3obj.PartsInFlight {
+		t.Errorf("four uploads had %d parts in flight at once, want one's %d", most, s3obj.PartsInFlight)
+	}
+	engine, _, err := s3obj.Transports(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if engine.MaxConnsPerHost != s3obj.OneUploadConns {
+		t.Errorf("it is capped at %d connections, want %d", engine.MaxConnsPerHost, s3obj.OneUploadConns)
+	}
+	if want := s3obj.PartsInFlight*s3obj.PartHeldBytes + engine.MaxConnsPerHost*s3obj.ConnectionHeldBytes; s3obj.OneUploadBytes != want {
+		t.Errorf("OneUploadBytes is %d, and its parts and connections hold %d", s3obj.OneUploadBytes, want)
+	}
+}
+
+// A BUCKET OPENED TO READ IS READ WITH A CREDENTIAL THAT MAY NOT WRITE, which refuses
+// every other opening.
+//
+// Mutation: probe it anyway.
+func TestABucketOpenedToReadNeedsNoRightToWrite(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	srv.Put("kept", []byte("bytes"))
+	srv.Fill(http.StatusForbidden, "AccessDenied")
+	cfg := fakeConfig(srv, "")
+	if _, err := s3obj.Open(t.Context(), cfg); err == nil {
+		t.Fatal("a credential that may not write opened a bucket to write to")
+	}
+	cfg.ReadOnly = true
+	b, err := s3obj.Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("a bucket opened to read: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	r, err := b.Get(ctx, "kept", 0, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if got, err := io.ReadAll(r); err != nil || string(got) != "bytes" {
+		t.Errorf("read %q (%v)", got, err)
+	}
+}
+
 // THE MEDIA TYPE IS STORED WITH THE OBJECT, whichever way it went up, so an
 // operator reading the bucket with their own tools sees what the bytes are.
 func TestTheContentTypeIsStored(t *testing.T) {

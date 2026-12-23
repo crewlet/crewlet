@@ -490,11 +490,7 @@ func hermesTitleOf(t *testing.T, dump []byte) string {
 func hermesTrimBox(t *testing.T, dump []byte) (Paths, string) {
 	t.Helper()
 	p := Paths{Home: t.TempDir()}
-	for _, dir := range []string{p.WorkDir(), p.HermesHome()} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	HermesHomeInBox(t, p)
 	src := filepath.Join(t.TempDir(), hermesArchiveMember)
 	for path, body := range map[string][]byte{p.HermesCarry(): hermesCarryScript, src: dump} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {
@@ -687,9 +683,8 @@ func TestEveryHermesPackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewHermes().PackSave(t.Context(), box, "node:1", hermesFixtureTitle); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.ReplaceAll(trimRelVar+"="+shellword.Quote(hermesFloor())+"\n", "'", `'\''`)
-	if execs := box.Execs(); len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, want) {
-		t.Errorf("a save names no release off its record to trim by: %+v", execs)
+	if script, want := packedBy(t.Context(), t, box), trimRelVar+"="+shellword.Quote(hermesFloor())+"\n"; !strings.Contains(script, want) {
+		t.Errorf("a save names no release off its record to trim by: %.400s", script)
 	}
 }
 

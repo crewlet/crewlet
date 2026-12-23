@@ -331,9 +331,8 @@ attributed on its events and adds to no row here.
 
 **What a turn's tokens include.** Its own phases and executor launches (its
 harness's own sub-agents included), in input and output with the prompt
-cache's share beside them. No **auxiliary** model call is charged to the task: a wake's
-triage runs while the turn is parked, and is in the turn's cost on the Turn page
-and the turn list only. `spend_sent_back` (reviews that returned the work) says
+cache's share beside them. No **auxiliary** model call is charged to the task,
+and none is part of a turn's cost. `spend_sent_back` (reviews that returned the work) says
 *why* a task was expensive.
 
 **A turn that parks is charged per segment.** A turn launching its executor

@@ -181,24 +181,23 @@ func serviceInstruments() []Instrument {
 			Attributes: []string{"outcome", "rule"},
 			Shows: "What the router of a seat whose executor run holds it " +
 				"decided for each wake reaching the seat, once per wake and job " +
-				"(ADR-0167, ADR-0168, ADR-0169): `joined` when it handed the " +
-				"wake to the run (a lead's steer as their note), `absorbed` when " +
-				"its triage found it noise owing nothing in the run's own " +
-				"conversation, `refused` when the " +
-				"run's record took no more, and `left_queued` when it waits for " +
-				"a turn of its own; and below the seat's cap, `waited` for each " +
-				"wake set aside until the run it relates to leaves, or by a " +
+				"(ADR-3065, ADR-0169): `joined` when it handed the " +
+				"wake to the run, `refused` when the run's record took no " +
+				"more, and `left_queued` when it waits on the inbox; and " +
+				"below the seat's cap, `waited` for each " +
+				"wake set aside behind the run it relates to, or by a " +
 				"seat that decides what it takes on (whatever else was counted " +
 				"of it, and again each time the seat weighs it and lets it wait), " +
 				"and `started` for each related to no " +
 				"run, which starts a turn beside them. `rule` names what decided: " +
-				"the requester rule's `conversation`, `work_item` or `wrote` (a " +
-				"record the run created or wrote); the triage's " +
-				"`triage_input`, `triage_steer`, `triage_request`, " +
-				"`triage_noise`, or `triage_failed` for a triage that decided " +
-				"nothing; `another_writer` for a wake from neither the run's " +
-				"requester nor a lead of the seat, left for a turn of " +
-				"its own untriaged; `run` for a wake waiting on a run other than " +
+				"for a comment on the run's work, whoever wrote it, its " +
+				"`conversation`, `work_item` or `wrote` (a " +
+				"record the run created or wrote); `lead` for a message a lead of " +
+				"the seat put to it about none of its runs' work; what kept such a " +
+				"comment from the run: `paused` while the seat or its " +
+				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
+				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
+				"for a wake waiting on a run other than " +
 				"by its conversation; for a seat set to `sandbox.concurrency: " +
 				"auto`, its decision on new work, `intake_now`, " +
 				"`intake_finish_first` or `intake_save_usage`, `intake_failed` for " +
@@ -206,10 +205,10 @@ func serviceInstruments() []Instrument {
 				"started because every run it waited on has stopped, or that " +
 				"came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
-				"decisions beside the same runs; or `none`. `triage_failed` or " +
-				"`intake_failed` climbing is a " +
-				"seat whose triage chain is failing. The `seat_wake_left_queued`, " +
-				"`seat_wake_triaged`, `seat_wake_aside` and `seat_intake_decided` " +
+				"decisions beside the same runs; or `none`. `wakes_spent` climbing " +
+				"is a seat whose runs are written to faster than they read, and " +
+				"`intake_failed` climbing one whose `triage` chain is failing. The " +
+				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +
 				"lines name the reason.",
 		},
 		{

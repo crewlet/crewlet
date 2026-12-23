@@ -215,7 +215,7 @@ func turnsOf(runs []sandbox.PendingRun) []string {
 // home. Its spend is recorded as [types.AuxIntake], of no turn: what it weighs
 // has none yet, and may wait hours for one.
 func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake) (intakeDecision, string, error) {
-	deps, err := e.decisionDepsFor(ctx, handle, auxspend.Use{Stage: types.AuxStageBackground,
+	deps, err := e.decisionDepsFor(handle, auxspend.Use{Stage: types.AuxStageBackground,
 		Purpose: types.AuxIntake})
 	if err != nil {
 		return "", "", err
@@ -353,7 +353,7 @@ func intakeLimits(state harness.PlanState, now time.Time) []prompts.IntakeLimit 
 	}
 	for _, s := range state.SittingOut {
 		i := slices.IndexFunc(out, func(l prompts.IntakeLimit) bool {
-			return l.Window == string(s.Window) && l.Model == s.Model
+			return llm.LimitReading{Window: llm.LimitWindow(l.Window), Model: l.Model}.SitsOut(s.Window, s.Of, s.Model)
 		})
 		if i >= 0 {
 			out[i].Reached = true

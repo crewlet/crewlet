@@ -41,7 +41,7 @@ func intakeRigWith(t *testing.T, with func(*routerRig, *Dispatcher),
 
 	t.Helper()
 	r, coordinator := besideRigCapped(t, 3)
-	newTriageRigFor(t, r, runs...)
+	chartRigFor(t, r, runs...)
 	setConcurrency(r, org.ConcurrencyAuto)
 	return r, coordinator, subscribeBeside(t, r, with)
 }
@@ -454,7 +454,7 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	}
 	from := func(who string) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-			Sender: who, Body: "please look", Addressed: true,
+			Sender: who, Body: "please look", Addressed: true, Comment: &types.NotificationComment{},
 			Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: who}}, events.TraceContext{})
 	}
 	in := r.e.workIntake(ctx, company, "swe", []*events.Event{from("boss"), from("ceo"),
@@ -515,8 +515,8 @@ func TestABudgetThatCouldNotBeReadIsSaidSo(t *testing.T) {
 // over and its use is unknown, one the sign-in sits out is reached whatever its
 // last reading said, and one nobody ever read is told by the sit-out alone.
 //
-// Mutation: hand a reading on as it was read, or leave the sit-outs out, and
-// this goes red.
+// Mutation: hand a reading on as it was read, leave the sit-outs out, or tell
+// which window one is by the model it holds alone, and this goes red.
 func TestAPlansLimitsAreToldAsTheyStandNow(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
@@ -527,15 +527,21 @@ func TestAPlansLimitsAreToldAsTheyStandNow(t *testing.T) {
 				ResetsAt: now.Add(-time.Minute)}, Seen: now.Add(-time.Hour)},
 			{LimitReading: llm.LimitReading{Window: llm.LimitWeekly, State: llm.LimitOK, Used: &used,
 				ResetsAt: now.Add(26 * time.Hour)}, Seen: now.Add(-3 * time.Minute)},
+			{LimitReading: llm.LimitReading{Window: llm.LimitModel, Model: "overage included", State: llm.LimitOK},
+				Seen: now.Add(-2 * time.Minute)},
 		},
 		SittingOut: []harness.SitOut{
 			{Window: llm.LimitWeekly, Until: now.Add(time.Hour)},
 			{Window: llm.LimitModel, Model: "opus", Until: now.Add(90 * time.Minute), Since: now.Add(-time.Minute)},
+			{Window: llm.LimitModel, Model: "claude-fable-5-2", Of: "overage included", Until: now.Add(time.Hour)},
 		},
 	}
 	got := intakeLimits(state, now)
-	if len(got) != 3 {
-		t.Fatalf("the plan's limits are %+v, want its two readings and the model's sit-out", got)
+	if len(got) != 4 {
+		t.Fatalf("the plan's limits are %+v, want its three readings and the one sit-out none of them names", got)
+	}
+	if f := got[2]; !f.Reached || f.Model != "overage included" || f.Seen != "2m" {
+		t.Errorf("the window a sit-out's report named reads %+v, want that reading, reached", f)
 	}
 	if s := got[0]; s.Reached || s.Used != nil || s.Left != "" || s.Hours != 5 || s.Seen != "1h" {
 		t.Errorf("a window past its reset reads %+v, want not reached, its use unknown", s)
@@ -543,7 +549,7 @@ func TestAPlansLimitsAreToldAsTheyStandNow(t *testing.T) {
 	if w := got[1]; !w.Reached || w.Left != "1d 2h" || w.Seen != "3m" {
 		t.Errorf("a window the sign-in sits out reads %+v, want reached, turning over in 1d 2h", w)
 	}
-	if m := got[2]; !m.Reached || m.Model != "opus" || m.Left != "1h 30m" || m.Seen != "1m" {
+	if m := got[3]; !m.Reached || m.Model != "opus" || m.Left != "1h 30m" || m.Seen != "1m" {
 		t.Errorf("a sit-out no reading names reads %+v, want opus's, reached, for 1h 30m", m)
 	}
 }

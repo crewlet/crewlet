@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -300,10 +301,10 @@ type saver interface {
 	// digest kept as every pack's is. It ends as [carrier.Pack] does
 	// ([packNothing] where the harness holds none of the session, [packFailed]
 	// where no save was made, its error stream saying why), or [packNoRoom]
-	// where its box lacks the memory to pack it now, and runs as it does. An
-	// error, and no script, where the record alone refuses the save: handed
-	// the record as the box holds it ([Runner.packNow]), a saver judges it
-	// before any script runs.
+	// where its box lacks the memory to pack it now, and runs as it does; one
+	// that could not check the session says so ([packUnchecked]). An error, and
+	// no script, where the record alone refuses the save, which a saver judges
+	// as the box holds it ([Runner.packNow]) before any script runs.
 	PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error)
 }
 
@@ -375,6 +376,16 @@ type limitReporter interface {
 // out.
 type limitGate interface {
 	limitExit(code int) bool
+}
+
+// resumeRefuser is a harness that refuses a session it is asked to resume on its
+// error stream, where no decoder reads it ([Pi.refusedResume]). Asked only of a
+// run that exited on a failure having shown no request and no words, for
+// [sandbox.Result.ResumeRefused].
+type resumeRefuser interface {
+	// refusedResume is what the run's failure says where the stream's end holds
+	// that refusal as its release was measured to print it, "" where it does not.
+	refusedResume(stderr string) string
 }
 
 // windowReporter is a decoder that reads off its run's stream the context
@@ -652,12 +663,21 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	// What the clear keeps is left as its readers take it ([keptInShape]).
 	// Each listed file goes whatever a run left at it or above it
 	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
-	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
-	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
+	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging]), an
+	// end mark's leftovers ([holdEndedTemps]) and a killed write's
+	// ([sandbox.StagedWrites]) are named per taker, pack
 	// or write, so are matched by a glob outside the quotes, else one whose
 	// writer stopped part way would stay for the box's life.
+	// What a run staged in the home goes first, by its record ([homeStager]).
 	work := shellword.Quote(p.WorkDir())
-	cmd := "(" + keptInShape(keptRecords(p)) + "); (" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + ")"
+	cmd := "(" + keptInShape(keptRecords(p)) + "); "
+	for _, h := range Registered() {
+		if s, ok := h.(homeStager); ok {
+			cmd += "(" + s.stagedGone(p) + "); "
+		}
+	}
+	cmd += "(" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + "); {\n" +
+		clearHomeDirs(p) + "}"
 	for _, glob := range clearGlobs {
 		cmd += "; rm -rf " + work + "/" + glob
 	}
@@ -665,6 +685,24 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}
 	return left, nil
+}
+
+// clearHomeDirs is the shell removing every harness's [homeArtifactDirHolder]
+// directories, each judged by where the directory it stands in really lies
+// ([homeInsideShell]), so a link a run left in its place goes as one. NOT KNOWN TO
+// BE INSIDE COUNTS AS OUTSIDE: what stands there may be a person's.
+// One that stays fails no clear, as no listed file does.
+func clearHomeDirs(p Paths) string {
+	var b strings.Builder
+	b.WriteString(homeInsideShell(p.Home))
+	for _, h := range Registered() {
+		if a, ok := h.(homeArtifactDirHolder); ok {
+			for _, dir := range a.homeArtifactDirs(p) {
+				b.WriteString("if crinhome " + shellword.Quote(path.Dir(dir)) + "; then (" + clearLaunchFiles(p.WorkDir(), dir) + "); fi\n")
+			}
+		}
+	}
+	return b.String()
 }
 
 // sourced runs script by the box's shell sourcing it from [Paths.ClearScript],
@@ -684,7 +722,7 @@ func sourced(ctx context.Context, box sandbox.Sandbox, p Paths, script string) (
 
 // clearGlobs is what the clear removes by a glob in the work directory, each
 // named per taker, pack or write ([Runner.ClearArtifacts]).
-var clearGlobs = []string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}
+var clearGlobs = append([]string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}, sandbox.StagedWrites...)
 
 // launchClears is every file and directory the clear before a launch removes
 // by name ([Runner.ClearArtifacts]): a job's own, and each harness's, whichever
@@ -822,6 +860,11 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if f := req.FreshWiring; f != nil && f.Browser.Set() != req.Browser.Set() {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: this run was handed a browser relay's wiring under " +
 			"one of its two bridge tokens alone, and is handed one under both or neither")
+	}
+	// A HOME THE HARNESS DOES NOT RUN OVER REFUSED FIRST, before the clear
+	// writes in it.
+	if err = r.refuseHome(ctx, box); err != nil {
+		return sandbox.RunHandle{}, err
 	}
 	paths := PathsFor(box)
 	// What the session had spent ([sessionTotals]), read before the clear
@@ -1457,12 +1500,15 @@ func harnessSwitches(out Output, pins []Pinned) (string, error) {
 // releaseAsk is h's version command (version) run in a box as h's launch runs
 // h, under [unrequestedSwitches]: a read of the release precedes any run and
 // no pin a request moves picks the release (package doc, "A box's release is
-// pinned"). A subshell, so the switches end with the read and a script that
+// pinned"), then what h's every start follows ([startsFrom]). A subshell, so the switches end with the read and a script that
 // goes on sees its own environment.
 func releaseAsk(ctx context.Context, h Harness, paths Paths, version string) (string, error) {
 	switches, err := unrequestedSwitches(ctx, h, paths)
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
+	}
+	if s, ok := h.(startsFrom); ok {
+		switches += s.startsFrom(paths)
 	}
 	return "(" + switches + "exec " + version + " < /dev/null)", nil
 }
@@ -2020,16 +2066,21 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if tailErr != nil {
 			return sandbox.Result{}, tailErr
 		}
+		if h, ok := r.harness.(resumeRefuser); ok && crashed && !cutOff && requests+undecided == 0 {
+			if why := h.refusedResume(tail.shown); why != "" {
+				result.ResumeRefused, result.Error = true, why
+			}
+		}
 		said = append(said, result.Error, tail.note())
 		errStream, unread = strings.TrimSpace(tail.shown), tail.before
 	default:
 		said = append(said, result.Error)
 	}
 
-	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
-	// node: the run started all the same, and one that succeeds shows its error
-	// stream to nobody. After the last read a collection can fail in: one that
-	// fails is made again, and would say it twice.
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, or may have lost, logged for
+	// whoever runs the node: the run started all the same, and one that succeeds
+	// shows its error stream to nobody. After the last read a collection can fail
+	// in: one that fails is made again, and would say it twice.
 	if rec.unchecked != "" {
 		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
 			"detail", sandbox.BoundFellBack(rec.unchecked))

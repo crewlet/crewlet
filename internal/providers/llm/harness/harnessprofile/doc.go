@@ -28,6 +28,16 @@
 // and a vendor renaming --output-format must be an operator's config edit
 // rather than a Crewlet release.
 //
+// # Models
+//
+// NO PROFILE NAMES A MODEL. What a harness's own name for one runs, the effort
+// levels one takes, its limits and its variables move with the vendor's
+// releases, so a list of them is wrong from the next release until somebody
+// edits it, and says so nowhere. The harness ships with its models and knows: a
+// profile says how to ask it (`model_read`), or reads the name the vendor wrote
+// (`model_separator` and `{model}` in a limit, a name of `identity_env` ending
+// in `*`).
+//
 // # Admission and apply
 //
 // A credential no variable of the harness carries, or one handed over in a

@@ -237,8 +237,9 @@ func TestABackupThatCannotPinTheLogIsRefused(t *testing.T) {
 // replicated estate's last copy was held while its applier wrote beside it, so
 // its handle measured what a copy of it holds back. The backup then finds the
 // estate's volume a byte short of that and is refused, naming the file and the
-// log, with no hold put and nothing in the directory; and with exactly that
-// room it runs, and pins the log as every backup does.
+// log, with no hold put and no directory left; and with exactly that room it
+// runs, and pins the log as every backup does. Going to that same disk, a backup
+// needs the log's room beside its own there.
 func TestABackupIsRefusedWhereTheLogItsCopyHoldsBackHasNoRoom(t *testing.T) {
 	t.Parallel()
 	hold := storetest.NewCopyHold()
@@ -286,11 +287,14 @@ func TestABackupIsRefusedWhereTheLogItsCopyHoldsBackHasNoRoom(t *testing.T) {
 		if dir == live {
 			return holds - 1, nil
 		}
-		return 1 << 40, nil
+		return plenty, nil
 	})
+	backup.SetSameVolume(s, func(string, string) bool { return false })
 	dir := filepath.Join(t.TempDir(), "b")
 	_, err = s.Take(ctx, dir)
-	if err == nil || !strings.Contains(err.Error(), replicated.Path()) ||
+	var room *backup.NoRoomError
+	if !errors.As(err, &room) || room.Database != replicated.Path() || room.Needs != holds ||
+		!strings.Contains(err.Error(), replicated.Path()) ||
 		!strings.Contains(err.Error(), "write-ahead log") {
 		t.Fatalf("a backup whose estate's volume is a byte short of the log its copy holds "+
 			"back answered %v, want a refusal naming the estate and its log", err)
@@ -298,13 +302,27 @@ func TestABackupIsRefusedWhereTheLogItsCopyHoldsBackHasNoRoom(t *testing.T) {
 	if len(held.put) != 0 {
 		t.Errorf("a backup refused for room pinned the log %d time(s) first", len(held.put))
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
-		t.Errorf("a backup refused for room left %d entries in its directory (%v)",
-			len(entries), err)
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a backup refused for room left its directory behind (%v)", err)
+	}
+
+	// ON ONE DISK WITH THE BACKUP the log is part of what that disk must hold.
+	backup.SetSameVolume(s, func(string, string) bool { return true })
+	backup.SetVolumeFree(s, func(string) (int64, error) { return backup.NodeReserve, nil })
+	_, err = s.Take(ctx, dir)
+	if want := filesOf(t, db) + holds + backup.NodeReserve; !errors.As(err, &room) || room.Needs != want {
+		t.Errorf("a backup going to the estate's own disk answered %v, want one needing %d with the "+
+			"log its copy holds back", err, want)
 	}
 
 	// AND EXACTLY THAT ROOM IS ROOM.
-	backup.SetVolumeFree(s, func(string) (int64, error) { return holds, nil })
+	backup.SetSameVolume(s, func(string, string) bool { return false })
+	backup.SetVolumeFree(s, func(dir string) (int64, error) {
+		if dir == live {
+			return holds, nil
+		}
+		return plenty, nil
+	})
 	if _, err := s.Take(ctx, filepath.Join(t.TempDir(), "b2")); err != nil {
 		t.Fatalf("a backup with room for the log its copy holds back was refused: %v", err)
 	}
