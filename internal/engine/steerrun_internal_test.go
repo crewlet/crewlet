@@ -1514,8 +1514,8 @@ func (unservingStore) ServeNotes(context.Context, string, sandbox.NoteServe) ([]
 // job is owed past it, as in a long meet, is the next poll's, whose cursor asks for
 // it, so everything is answered, once and in order.
 //
-// Mutation: answer all that is due at once, or stop at the bound without leaving the
-// rest to the cursor, and this goes red.
+// Mutation: answer all that is due at once, or pass over what the poll has no room for
+// and answer a shorter one after it, and this goes red.
 func TestAPollIsAnsweredNoMoreThanItsPollerReads(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1523,7 +1523,7 @@ func TestAPollIsAnsweredNoMoreThanItsPollerReads(t *testing.T) {
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRunOn(t, store, runs, "run-1", executor.OpenCodeName)
 	widest := func(runes int) string { return strings.Repeat("\U0001F680", runes) }
-	for i := range steer.MaxPendingNotes {
+	for i := range steer.MaxPendingNotes - 1 {
 		fileSealed(t, runs, "run-1", steer.Note{ID: fmt.Sprintf("n-%d", i), By: "founder",
 			Text: widest(steer.MaxNoteRunes)})
 	}
@@ -1538,6 +1538,9 @@ func TestAPollIsAnsweredNoMoreThanItsPollerReads(t *testing.T) {
 			t.Fatalf("filing a meet's message %d: %v", i+1, err)
 		}
 	}
+	// A SHORT ONE LAST, which the room the first poll has left would still take: answered
+	// there, it moves the cursor past everything before it.
+	fileSealed(t, runs, "run-1", steer.Note{ID: "n-last", By: "founder", Text: "Go on."})
 	row, _, err := store.Get(ctx, "run-1")
 	if err != nil {
 		t.Fatal(err)
