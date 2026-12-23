@@ -14,6 +14,8 @@
 //     a settings file's codemode mode leaves its tools out of the request;
 //   - adds the seat's standing instructions as a prompt section of its own,
 //     after pi's own prompt;
+//   - ends a run that continues a session before its first request where pi
+//     holds no message of it, which pi would answer in without a word;
 //   - holds the run to its turn cap: every turn_start is one model request,
 //     and the one past the cap is aborted before its request is sent;
 //   - polls the notes route while the agent works and hands every note it
@@ -73,7 +75,7 @@ export default function (pi) {
   arm(pi, config)
 }
 
-function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts }) {
+function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts, record }) {
   let batch = null // the tool calls in flight, as the tool_result handler says
   for (const s of Array.isArray(servers) ? servers : []) pi.registerMcpServer(s.name, s.config)
   const polling = typeof notes === "string" && notes !== ""
@@ -174,6 +176,19 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     ctx.abort()
   }
 
+  // PI STARTS AN EMPTY SESSION FROM A FILE THAT IS GONE OR EMPTY, under an id of
+  // its own, and leaves out entries of a kind it does not know (1.6.0 and
+  // 1.11.0). Asked as pi starts, before it prints a line, and once: a session
+  // opened later is the run's own doing. A pi that does not answer is let be.
+  let asked = false
+  pi.on("session_start", (_event, ctx) => {
+    if (asked) return
+    asked = true
+    const continues = continued(record)
+    if (continues === "" || !holdsNothing(ctx.sessionManager, continues)) return
+    process.stderr.write("crewlet: Pi holds no message of the session this run continues: " + continues + "\n")
+    process.exit(1)
+  })
   pi.on("before_agent_start", (event) => {
     if (typeof system === "string" && system !== "") event.systemPromptOptions.sections[section] = system
     if (!armed) {
@@ -517,6 +532,27 @@ async function call(method, target, body, ms, ...signals) {
   } finally {
     done()
   }
+}
+
+// continued is the session the run continues, as its script recorded before it
+// started pi, "" for one it began anew or a record that cannot be read.
+function continued(record) {
+  try {
+    const said = readFileSync(record, "utf8")
+    return /^continued yes$/m.test(said) ? (/^id (.+)$/m.exec(said)?.[1] ?? "") : ""
+  } catch {
+    return ""
+  }
+}
+
+// holdsNothing reports whether pi opened another session than id, or one with
+// no message but its own system text.
+function holdsNothing(session, id) {
+  const open = session?.getSessionId?.()
+  if (typeof open !== "string") return false
+  if (open !== id) return true
+  const messages = session.buildSessionContext?.()?.messages
+  return Array.isArray(messages) && messages.every((message) => message?.role === "system")
 }
 
 function sleep(ms, ...signals) {

@@ -733,7 +733,7 @@ func (p Pi) writeExtension(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	settings := piExtensionSettings{System: system, Cap: max(req.Limits.MaxTurns, 0),
 		Required: piRequired(servers), MCPFiles: piMCPFiles(paths), SettingsFiles: piSettingsFiles(paths),
-		Listed: len(skills) > 0, Checkouts: nested}
+		Listed: len(skills) > 0, Checkouts: nested, Record: paths.SessionRecord()}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		settings.Servers = append(settings.Servers, piServer{Name: name, Config: piMCP(servers[name])})
 	}

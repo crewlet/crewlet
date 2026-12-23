@@ -179,9 +179,11 @@ func (Hermes) resumeRefusals() []resumeRefusal {
 }
 
 // resumeRefusals implements [resumeRefuser]: the backstop of [piWholeProgram],
-// for a session file it could not check (1.6.0 and 1.11.0). A missing key exits
+// for a session file it could not check, and what the run's extension says of
+// one pi holds no message of (1.6.0 and 1.11.0). A missing key exits
 // 1 in other words, and a refused key, a rate limit and an unreachable provider
 // exit 0 with the error in the stream (1.11.0).
 func (Pi) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{opens: "Error: Session file is not a valid pi session: "}}
+	return []resumeRefusal{{opens: "Error: Session file is not a valid pi session: "},
+		{opens: "crewlet: Pi holds no message of the session this run continues: "}}
 }

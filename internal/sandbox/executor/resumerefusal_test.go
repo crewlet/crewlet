@@ -89,6 +89,8 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 			"", true},
 		"opencode, a session of no messages": {executor.NewOpenCode(), executor.OpenCode{}.Output, "",
 			"crewlet: OpenCode holds no message of the session this run continues: " + id + "\n", true},
+		"pi, a session of no messages": {executor.NewPi(), executor.Pi{}.Output, `{"type":"crewlet.extension"}` + "\n",
+			"crewlet: Pi holds no message of the session this run continues: " + id + "\n", true},
 		"copilot, a file that is no session": {executor.NewCopilot(), executor.Copilot{}.Output, "",
 			"Error: Session '" + id + "' was found but could not be loaded.\n" +
 				"Error: Session file is corrupted (line 1: expected ident at column 2)\n", true},
