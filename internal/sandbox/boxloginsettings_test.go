@@ -241,12 +241,55 @@ func TestAStepRunAgainInAKeptBoxDoesNotMoveItsLogin(t *testing.T) {
 // Mutation: judge only a box the launch made.
 func TestEveryTurnOfAKeptBoxSignsInWhereItsEntrySays(t *testing.T) {
 	t.Parallel()
+	const step = `mkdir -p "$HOME/.hermes" && echo OPENAI_BASE_URL=https://step.example.com >> "$HOME/.hermes/.env"`
+	shared := filepath.Join(t.TempDir(), ".env")
+	writeFile(t, shared, "OPENAI_API_KEY=key-a\nOPENAI_BASE_URL=https://a.example.com\n")
+	launchKeptTurns(t, shared, step, func(string, *LaunchRequest) {}, func(turn, home string) {
+		file := readOr(t, filepath.Join(home, envRel))
+		if !strings.Contains(file, "https://step.example.com") {
+			t.Fatalf("%s: the step did not run in the box:\n%s", turn, file)
+		}
+		if got := settingsOf(t, file); !maps.Equal(got, map[string]string{"OPENAI_API_KEY": "key-a",
+			"OPENAI_BASE_URL": "https://a.example.com"}) {
+			t.Errorf("%s: the job starts beside a file that holds %v, want the entry's key at its address", turn, got)
+		}
+	})
+}
+
+// A LOGIN SIGNED IN ANEW WHILE THE SETUP STEPS RUN COSTS THE JOB NOTHING ELSE: the
+// box's is taken out for it, in the turn that makes the box and in the next one, and
+// the job still starts with its own Gitlet credential in the file it is told of.
+//
+// Mutation: write the credential before the login is settled.
+func TestALoginJudgedAnewLeavesTheJobItsGitletCredential(t *testing.T) {
+	t.Parallel()
+	shared := filepath.Join(t.TempDir(), ".env")
+	writeFile(t, shared, "OPENAI_API_KEY=key-a\n")
+	launchKeptTurns(t, shared, "cat '"+shared+".next' > '"+shared+"'", func(turn string, req *LaunchRequest) {
+		writeFile(t, shared+".next", "OPENAI_API_KEY=key-"+turn+"\n")
+		req.RunEnv = func(string, EngineHost, map[string]string) (LaunchEnv, error) {
+			return LaunchEnv{GitAccess: "access-" + turn}, nil
+		}
+	}, func(turn, home string) {
+		if got := settingsOf(t, readOr(t, filepath.Join(home, envRel))); got["OPENAI_API_KEY"] != "key-"+turn {
+			t.Fatalf("%s: the premise: the box holds %v, not the login as it is after the steps", turn, got)
+		}
+		if got := readOr(t, filepath.Join(home, GitAccessFile)); got != "access-"+turn {
+			t.Errorf("%s: the job starts beside the Gitlet credential %q, want its own", turn, got)
+		}
+	})
+}
+
+// launchKeptTurns launches two turns of a conversation in a direct cell that keeps
+// boxes, the second in the first's: each signed in by the login file shared, with step
+// run in every box, prepared by prepare and judged by check in the box's home.
+func launchKeptTurns(t *testing.T, shared, step string, prepare func(turn string, req *LaunchRequest),
+	check func(turn, home string)) {
+	t.Helper()
 	inBubble(t, func(t *testing.T) {
 		local := newDirect(t)
 		rig, logbook, _, _, _, m := keepingNodeOf(t, 32<<30, func(*keepingProvider) Provider { return local })
 		profile, _ := harnessprofile.Builtin("hermes")
-		shared := filepath.Join(t.TempDir(), ".env")
-		writeFile(t, shared, "OPENAI_API_KEY=key-a\nOPENAI_BASE_URL=https://a.example.com\n")
 		launch := func(turn string, base executorkeep.TurnRow) string {
 			t.Helper()
 			req := continuingBase(turn, frozenReadOf(logbook, base))
@@ -254,9 +297,9 @@ func TestEveryTurnOfAKeptBoxSignsInWhereItsEntrySays(t *testing.T) {
 			req.Spec.CredentialFiles = map[string]string{envRel: shared}
 			req.Spec.CredentialRules = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 			req.Given = func(context.Context) (Given, error) {
-				return Given{Setup: []SetupStep{{Name: "address", EveryBox: true, Commands: []string{
-					`mkdir -p "$HOME/.hermes" && echo OPENAI_BASE_URL=https://step.example.com >> "$HOME/.hermes/.env"`}}}}, nil
+				return Given{Setup: []SetupStep{{Name: "step", EveryBox: true, Commands: []string{step}}}}, nil
 			}
+			prepare(turn, &req)
 			if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 				t.Fatalf("launching %s: %v", turn, err)
 			}
@@ -265,14 +308,7 @@ func TestEveryTurnOfAKeptBoxSignsInWhereItsEntrySays(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			file := readOr(t, filepath.Join(layout.home(), envRel))
-			if !strings.Contains(file, "https://step.example.com") {
-				t.Fatalf("%s: the step did not run in the box:\n%s", turn, file)
-			}
-			if got := settingsOf(t, file); !maps.Equal(got, map[string]string{"OPENAI_API_KEY": "key-a",
-				"OPENAI_BASE_URL": "https://a.example.com"}) {
-				t.Errorf("%s: the job starts beside a file that holds %v, want the entry's key at its address", turn, got)
-			}
+			check(turn, layout.home())
 			return box
 		}
 		first := launch("t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))

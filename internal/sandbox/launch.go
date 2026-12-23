@@ -1354,19 +1354,20 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, err
 	}
+	settled, err := c.settleAddresses(ctx, req, box, !reused)
+	if err != nil {
+		c.abandon(ctx, m, req, fence, box.ID())
+		return LaunchResult{}, err
+	}
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
-	// as no step at launch clones from Gitlet ([SetupStep]).
+	// as no step at launch clones from Gitlet ([SetupStep]). ONCE ITS LOGIN IS
+	// SETTLED, since a login taken out takes this file along ([removeLoginFiles]).
 	if gitAccess != "" {
 		if err = ApplySetup(ctx, box, []SetupStep{GitAccessStep(gitAccess)}, nil); err != nil {
 			c.abandon(ctx, m, req, fence, box.ID())
 			return LaunchResult{}, fmt.Errorf("sandbox: writing the run's Gitlet credential into its box: %w", err)
 		}
-	}
-	settled, err := c.settleAddresses(ctx, req, box, !reused)
-	if err != nil {
-		c.abandon(ctx, m, req, fence, box.ID())
-		return LaunchResult{}, err
 	}
 	if !reused {
 		dropped = settled
