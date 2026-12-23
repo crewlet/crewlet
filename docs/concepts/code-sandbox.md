@@ -3828,7 +3828,8 @@ without asking, and at its cap it is asked nothing. A parked run going on takes 
 free slot unasked.
 
 The question holds what the seat needs to weigh it, and no threshold or
-default: the new work and who wants it; what each of its runs works on, for
+default: the new work and who wants it, or, of an event, what happened, what it
+names and who did it; what each of its runs works on, for
 whom and since when; what is used of each token budget that caps the seat or
 the company, and when it turns over; and each limit the harnesses its runs sign
 in with last reported. The answer is one of three:
