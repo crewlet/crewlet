@@ -1120,16 +1120,16 @@ func TestTheBacklogAlarmBorrowsEachChecksTimeout(t *testing.T) {
 		name    string
 		timeout int
 	}{{"lint", 60}, {"unit", 600}} {
+		opID := statelog.NewOpID(time.Now(), "code_check_dispatch")
 		res, err := seam.Checks(t.Context(), gitlet.ChecksRequest{
-			OpID: statelog.NewOpID(time.Now(), "code_check_dispatch"),
+			OpID: opID,
 			Queued: &gitlet.CheckQueued{CheckKey: gitlet.CheckKey{RepoID: web,
 				OID: "1111111111111111111111111111111111111111", Target: "refs/heads/main", Name: c.name, Attempt: 1},
 				Purpose: gitlet.PurposeTip,
 				Def:     &gitlet.CheckDef{Name: c.name, Run: "make " + c.name, TimeoutSeconds: c.timeout},
 				Reason:  gitlet.QueueDispatch, QueuedAt: queued}})
-		if err != nil || res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("queue %s: (%+v, %v), want applied", c.name, res, err)
-		}
+		engine.RequireAppliedForTest(t, e, gitlet.Domain{}.Name(), "queue "+c.name,
+			statelog.Result{Outcome: res.Outcome, Position: res.Position, OpID: opID}, err)
 	}
 	const lint = "web@111111111111 for main: lint (attempt 1)"
 	reading := engine.CodeReadingForTest(t.Context(), e)

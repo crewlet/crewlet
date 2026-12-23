@@ -456,7 +456,7 @@ func TestTheLogsWithoutEvictionsLetGoOfANodeEvictedOnEveryOther(t *testing.T) {
 	now := time.Now().UTC()
 	past := now.Add(statelog.EvictionFenceWindow + time.Minute)
 	check("before any eviction", past, true)
-	mustApply(t, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(now, "evict-one"), away)
 	})
 	check("evicted on one log", past, true)

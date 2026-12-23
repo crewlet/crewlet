@@ -30,10 +30,7 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	if _, _, err := e.native.Load().pages.EnsureContainer(t.Context(), testActivation, "ENG", "Engineering", "here"); err != nil {
 		t.Fatalf("a page write: %v", err)
 	}
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-1", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a tracker write: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a tracker write", "op-1", "node-x")
 	stats, err := pages.log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the pages log: %v", err)
