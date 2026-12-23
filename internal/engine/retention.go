@@ -161,6 +161,10 @@ type retention struct {
 	// reads as nothing to report.
 	objects func(now time.Time, out *statelog.Reading)
 
+	// shortCopies fills the streams this node's embedded broker holds a short
+	// copy of ([Engine.shortCopiesReading]). Nil reads as nothing to report.
+	shortCopies func(now time.Time, out *statelog.Reading)
+
 	// waiting fills the harness memory that waits to be applied, on the node
 	// holding the maintenance duty ([Engine.harnessPendingReading]).
 	waiting func(now time.Time, out *statelog.Reading)
@@ -334,6 +338,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		index:       e.indexReading,
 		objects:     e.objectsReading,
 		waiting:     e.harnessPendingReading,
+		shortCopies: e.shortCopiesReading,
 		code:        e.codeReading,
 		refs:        e.refsNearLimit,
 		entries:     e.entriesReading,
