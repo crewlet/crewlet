@@ -92,10 +92,9 @@ func (d *Duty) WaitLook() {
 
 // lookInto starts a look where a finding is due one, which flies beside the tick under
 // flights. No look starts while one flies, while a deep run does, which reads more than it
-// would, while the log has not taken what the last came to, or once the claim may have run
-// out.
+// would, while the log has not taken what the last came to, or once the claim may have run out.
 func (d *Duty) lookInto(ctx, flights context.Context, now time.Time) error {
-	if d.Look == nil || !d.Look.Assigned() || d.deepFlying() || d.lookFlight() != nil || !d.holds(now) {
+	if d.Look == nil || !d.Look.Assigned() || d.deepFlying() || d.lookFlight() != nil || !d.holds() {
 		return nil
 	}
 	d.look.mu.Lock()
@@ -154,8 +153,10 @@ func (d *Duty) looksSoFar(ctx context.Context) ([]advisor.LookRun, bool, error) 
 	return looks, false, nil
 }
 
-// LookInterruptedSaid is what a look recorded interrupted says of why.
-const LookInterruptedSaid = "The engine stopped during this look. What it had not answered is looked into again."
+// LookInterruptedSaid is what a look recorded interrupted says of why. A look keeps no measure of
+// what it spends as it goes.
+const LookInterruptedSaid = "The engine stopped during this look, so what it spent is not known. What it had not " +
+	"answered is looked into again."
 
 // keeps reports whether this holder ran run and the log has not taken its record yet.
 func (d *Duty) keeps(run string) bool {
@@ -195,15 +196,9 @@ func (d *Duty) startLook(ctx, flights context.Context, now time.Time, findings [
 		defer close(f.done)
 		defer cancel()
 		run := d.runLook(runCtx, now, started, id, findings)
-		switch {
-		case runCtx.Err() != nil:
-			// STOPPED: the lease was lost or the duty stops, and the next holder closes it.
-		case !d.holds(d.Now().UTC()):
-			log.WarnContext(flights, "advisor_look_not_recorded", "run", id, "error", leaseUnrenewed)
-		default:
-			if err := d.conclude(flights, run); err != nil {
-				log.WarnContext(flights, "advisor_look_not_recorded", "run", id, "error", err.Error())
-			}
+		// STOPPED, the lease lost or the duty's end, is no fault: the next holder closes it.
+		if err := d.conclude(runCtx, run); err != nil && runCtx.Err() == nil {
+			log.WarnContext(flights, "advisor_look_not_recorded", "run", id, "error", err.Error())
 		}
 		d.look.mu.Lock()
 		d.look.flying, d.look.asked = nil, time.Time{}
@@ -212,23 +207,14 @@ func (d *Duty) startLook(ctx, flights context.Context, now time.Time, findings [
 	return nil
 }
 
-// leaseUnrenewed is why a look past its claim's TTL says nothing more.
-const leaseUnrenewed = "the advisor's lease went unrenewed past its TTL during the look, so the next holder closes it"
-
 // runLook is one look, each answer kept as it is given.
 func (d *Duty) runLook(ctx context.Context, now time.Time, started fleettime.Started, id string,
 	findings []advisor.Lookable) Run {
 
 	run := Run{ID: id, Trigger: TriggerEvent, StartedAt: started, Status: RunDone, Kind: advisordomain.RunKindLook}
 	summary, err := d.Look.Look(ctx, now, findings, func(l advisor.Looked) {
-		given := d.Now().UTC()
-		// NONE ONCE THE LEASE MAY BE A PEER'S, which closes this look and starts another.
-		if !d.holds(given) {
-			log.WarnContext(ctx, "advisor_look_answer_not_recorded", "finding", l.ID, "error", leaseUnrenewed)
-			return
-		}
 		l.Run = id
-		if kerr := d.keepLook(ctx, answer{given: given, looked: l}); kerr != nil {
+		if kerr := d.keepLook(ctx, answer{given: d.Now().UTC(), looked: l}); kerr != nil {
 			log.WarnContext(ctx, "advisor_look_answer_not_recorded", "finding", l.ID, "error", kerr.Error())
 		}
 	})
@@ -241,15 +227,20 @@ func (d *Duty) runLook(ctx context.Context, now time.Time, started fleettime.Sta
 	return run
 }
 
-// keepLook writes what a look came to. An answer that is not kept is paid for again, so where
-// the log refuses its words its outcome alone is written, and one the log did not say it took
-// waits as it is for the next tick.
+// keepLook writes what a look came to while this holder's claim stands. An answer that is not
+// kept is paid for again, so where the log refuses its words its outcome alone is written, and
+// one the log did not say it took waits as it is for the next tick that holds the lease.
 func (d *Duty) keepLook(ctx context.Context, a answer) error {
-	err := d.Log.KeepLook(ctx, a.given, a.looked)
+	writes, done := d.leased(ctx)
+	defer done()
+	err := context.Cause(writes)
+	if err == nil {
+		err = d.Log.KeepLook(writes, a.given, a.looked)
+	}
 	if errors.Is(err, advisordomain.ErrInvalid) {
 		log.WarnContext(ctx, "advisor_look_words_refused", "finding", a.looked.ID, "error", err.Error())
 		a.looked.Cause, a.looked.Advice, a.looked.Read = "", "", nil
-		err = d.Log.KeepLook(ctx, a.given, a.looked)
+		err = d.Log.KeepLook(writes, a.given, a.looked)
 	}
 	if err != nil && !errors.Is(err, advisordomain.ErrInvalid) && ctx.Err() == nil {
 		d.look.mu.Lock()

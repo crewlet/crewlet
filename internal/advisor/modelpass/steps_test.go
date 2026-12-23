@@ -207,6 +207,34 @@ func TestWhatAnInvestigationSaysAsItGoesLeadsNowhere(t *testing.T) {
 	}
 }
 
+// A LINE CUT SHORT LEADS NOWHERE: a file's name cut to its bound may be a host's, so what does
+// not fit goes by whole words, in whatever a step says and however many bytes a character
+// takes. Mutation: cut the text, or its detail and why, where the bound falls.
+func TestALineCutShortLeadsNowhere(t *testing.T) {
+	t.Parallel()
+	s := newDeepSurface(DeepData{Data: Data{Company: staffed(t)}, Reads: echoReads{}}, newPace(Deps{}, DefaultDeepBounds),
+		nil, nil)
+	const file = " evil.example.txt"
+	// Cut where its bound falls, each of these ends in the host.
+	at := func(bound int) string { return strings.Repeat("a", bound-len(" evil.example")) + file }
+	for _, text := range []string{at(maxProgressRunes - 1), at(advisordomain.MaxProgressBytes),
+		strings.Repeat("é", advisordomain.MaxProgressBytes/2) + file} {
+		s.line(Progress{Step: advisordomain.ProgressNote, Text: text, Detail: text, Why: text})
+	}
+	lines := s.lines()
+	if len(lines) != 3 {
+		t.Fatalf("premise: wrote %d lines, want three", len(lines))
+	}
+	for _, line := range lines {
+		for said, bound := range map[string]int{line.Text: 4 * maxProgressRunes, line.Detail: advisordomain.MaxProgressBytes,
+			line.Why: advisordomain.MaxProgressBytes} {
+			if problem := s.wording.Problem(said, bound); problem != "" || said == "" || len(said) > bound {
+				t.Errorf("%q of %d bytes %s; want at most %d that lead nowhere", said, len(said), problem, bound)
+			}
+		}
+	}
+}
+
 // A LINE IS CUT WITH NO SPACE AT ITS END, since the log takes none that ends in one and a step
 // whose long reason was cut there would be missing from the trail. Mutation: cut it where its
 // bound falls.

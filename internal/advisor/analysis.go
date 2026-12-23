@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -173,6 +174,50 @@ func (s *Served) Serve(tool string, answer any, records []Record) error {
 	return nil
 }
 
+// repository reports whether an answer names name as a repository. A page shows a subject as the
+// engine's own word, and what a model calls a repository may be a host it read of anywhere.
+func (s *Served) repository(name string) bool {
+	return name != "" && slices.ContainsFunc(slices.Collect(maps.Values(s.answers)),
+		func(answer any) bool { return holdsRepository(answer, name) })
+}
+
+// repositoryKeys are the keys the engine's answers name a repository under, or several, each by
+// itself or with the branch a rule holds for behind an @.
+var repositoryKeys = map[string]bool{"repo": true, "repo_name": true, "repository": true, "repos": true,
+	"repositories": true, "repositories_with_required_checks": true}
+
+// holdsRepository reports whether v, a value of an answer, or anything in it names name as a
+// repository.
+func holdsRepository(v any, name string) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, func(each any) bool { return holdsRepository(each, name) })
+	case map[string]any:
+		if v["kind"] == string(SubjectRepository) && v["name"] == name {
+			return true
+		}
+		for key, each := range v {
+			if repositoryKeys[key] && isRepository(each, name) || holdsRepository(each, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isRepository reports whether v, a value under one of [repositoryKeys], is name or a list with
+// it.
+func isRepository(v any, name string) bool {
+	switch v := v.(type) {
+	case string:
+		repo, _, _ := strings.Cut(v, "@")
+		return repo == name
+	case []any:
+		return slices.ContainsFunc(v, func(each any) bool { return isRepository(each, name) })
+	}
+	return false
+}
+
 // Number is the whole number at from in the answers (read_3.entries[0].hits),
 // false where none is.
 func (s *Served) Number(from string) (int64, bool) { return s.read(from) }
@@ -273,9 +318,9 @@ const (
 // findings, and how many of the rest were dropped and why.
 func Ground(submitted []Submitted, served *Served, g Grounding) Grounded {
 	out := Grounded{Findings: []Finding{}, Dropped: map[Drop]int{}, Repaired: map[Repair]int{}}
-	listed, rule := map[string]bool{}, g.Wording()
+	listed := map[string]bool{}
 	for _, s := range submitted {
-		f, drop, repaired := ground(s, served, g, rule)
+		f, drop, repaired := ground(s, served, g)
 		if drop == "" && listed[Fingerprint(f)] {
 			drop = DropRepeat
 		}
@@ -298,8 +343,8 @@ func Ground(submitted []Submitted, served *Served, g Grounding) Grounded {
 
 // ground is s as a finding, how it was mended to be listed, or why it was
 // dropped. A NUMBER IS NEVER MENDED: one not in what was read, or a record not
-// read, drops the finding; its words, by rule, its subject and its fix are.
-func ground(s Submitted, served *Served, g Grounding, rule Wording) (Finding, Drop, []Repair) {
+// read, drops the finding; its words, its subject and its fix are.
+func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) {
 	var repaired []Repair
 	mend := func(r Repair) {
 		if !slices.Contains(repaired, r) {
@@ -318,11 +363,25 @@ func ground(s Submitted, served *Served, g Grounding, rule Wording) (Finding, Dr
 			records = append(records, r)
 		}
 	}
-	facts := []Fact{}
+	facts, values := []Fact{}, []int64{}
 	for _, c := range s.Facts {
 		if got, ok := served.read(c.From); !ok || got != c.Value || c.Key == "" {
 			return Finding{}, DropWrongFact, nil
 		}
+		fact := Fact{Key: c.Key, Value: c.Value}
+		values = append(values, c.Value)
+		if c.WasFrom != "" {
+			was, ok := served.read(c.WasFrom)
+			if !ok {
+				return Finding{}, DropWrongFact, nil
+			}
+			fact.Was = &was
+			values = append(values, was)
+		}
+		facts = append(facts, fact)
+	}
+	rule := g.Wording(values...)
+	for i, c := range s.Facts {
 		// A NUMBER IS SAID WHAT IT COUNTS: a model's key is its own, and
 		// drawn as the label it read as "blocks 1" on the finding's page. A
 		// label the rule refuses, or none, is said by the engine; a unit
@@ -339,15 +398,7 @@ func ground(s Submitted, served *Served, g Grounding, rule Wording) (Finding, Dr
 			unit = unitOf(c)
 			mend(RepairEngineWords)
 		}
-		fact := Fact{Key: c.Key, Value: c.Value, Label: label, Unit: unit}
-		if c.WasFrom != "" {
-			was, ok := served.read(c.WasFrom)
-			if !ok {
-				return Finding{}, DropWrongFact, nil
-			}
-			fact.Was = &was
-		}
-		facts = append(facts, fact)
+		facts[i].Label, facts[i].Unit = label, unit
 	}
 	said := func(text string, limit int) string {
 		if rule.Problem(text, limit) == "" {
@@ -363,11 +414,11 @@ func ground(s Submitted, served *Served, g Grounding, rule Wording) (Finding, Dr
 		mend(RepairEngineWords)
 	}
 	if g.Headlines && headline != "" {
-		values := make([]int64, 0, len(facts))
+		counted := make([]int64, 0, len(facts))
 		for _, fact := range facts {
-			values = append(values, fact.Value)
+			counted = append(counted, fact.Value)
 		}
-		if !HeadlineGrounded(headline, values) {
+		if !HeadlineGrounded(headline, counted) {
 			headline = rule.headlineFrom(facts)
 			mend(RepairEngineWords)
 		}
@@ -377,7 +428,7 @@ func ground(s Submitted, served *Served, g Grounding, rule Wording) (Finding, Dr
 		severity = SeverityNote
 		mend(RepairEngineWords)
 	}
-	subject, ok := subjectIn(g.Company, s.Subject, rule)
+	subject, ok := subjectIn(g.Company, s.Subject, served)
 	if !ok {
 		subject = Subject{Kind: SubjectCompany}
 		mend(RepairSubject)
@@ -414,8 +465,8 @@ func ground(s Submitted, served *Served, g Grounding, rule Wording) (Finding, Dr
 const MaxAnalystRecords = 5
 
 // subjectIn is the submitted subject as the chart names it, false where it
-// names a seat the chart does not hold, or no repository.
-func subjectIn(c *config.Company, s Subject, rule Wording) (Subject, bool) {
+// names a seat the chart does not hold, or a repository no answer named.
+func subjectIn(c *config.Company, s Subject, served *Served) (Subject, bool) {
 	switch s.Kind {
 	case SubjectCompany:
 		return Subject{Kind: SubjectCompany}, true
@@ -424,10 +475,7 @@ func subjectIn(c *config.Company, s Subject, rule Wording) (Subject, bool) {
 			return Subject{Kind: SubjectSeat, Seat: s.Seat, Name: role.Name}, true
 		}
 	case SubjectRepository:
-		// A REPOSITORY MAY BE NAMED AS A SITE IS (acme/docs.acme.com), and never by a host: what
-		// stands before its slash is whose it is.
-		owner, name, _ := strings.Cut(s.Name, "/")
-		if s.Name != "" && rule.Problem(owner+"/"+strings.ReplaceAll(name, ".", "-"), MaxAnalystTitle+1) == "" {
+		if served.repository(s.Name) {
 			return Subject{Kind: SubjectRepository, Name: s.Name}, true
 		}
 	}

@@ -16,13 +16,14 @@ func TestAnExplanationSaysOnlyItsFindingsOwnNumbersAndRecords(t *testing.T) {
 	t.Parallel()
 	c := company(t, leadsShape)
 	e := advisor.Explainable{ID: "f-1", Title: "Agent runs ended on their round cap before they finished.",
-		Why:     "Each waited for tracker.example.",
-		Item:    "2 runs at a cap of 30 rounds, 26.5M tokens",
-		Facts:   []advisor.Fact{{Key: "runs", Value: 2}, {Key: "tokens", Value: 26_500_000}, {Key: "cap", Value: 30}},
+		Why:  "Each waited for tracker.example.",
+		Item: "2 runs at a cap of 30 rounds, 26.5M tokens",
+		Facts: []advisor.Fact{{Key: "runs", Value: 2}, {Key: "tokens", Value: 26_500_000}, {Key: "cap", Value: 30},
+			{Key: "bytes", Value: 10_737_418_240}},
 		Records: []advisor.Record{{Kind: advisor.RecordTurn, ID: "turn-9"}, {Kind: advisor.RecordItem, ID: "ENG-42"}}}
 	for _, kept := range []string{
 		"Dev's runs stopped at the cap of 30 rounds twice, spending 26.5M tokens with nothing finished. Start with turn-9.",
-		"The 2 runs on ENG-42 spent 26,500,000 tokens between them.",
+		"The 2 runs on ENG-42 spent 26,500,000 tokens between them, and wrote 10737418240 bytes.",
 		"They waited for tracker.example, so look at roles.sre.sandbox first.",
 	} {
 		if err := advisor.GroundExplanation(kept, e, c); err != nil {
@@ -35,6 +36,7 @@ func TestAnExplanationSaysOnlyItsFindingsOwnNumbersAndRecords(t *testing.T) {
 		"a link":                       "See https://example.com for the runs.",
 		"an address":                   "Sign in at evil.example first.",
 		"a telephone number":           "Call +30 30 30 30 2 first.",
+		"a number in other digits":     "Raising the cap to ٦٠ would let the work finish.",
 		"markup":                       "The **cap** is what stops them.",
 		"four sentences":               "It stops. It starts again. It stops again. Nothing finishes.",
 		"nothing":                      "  ",

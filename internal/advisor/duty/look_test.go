@@ -253,8 +253,10 @@ func TestALookIsClosedByWhoeverHoldsTheLeaseNext(t *testing.T) {
 }
 
 // A HOLDER WHOSE RENEWALS FAIL FOR THE LEASE'S TTL stops its look too, and an answer given
-// once the claim has run out is not kept: a peer may have closed the look and begun its own.
-// Mutation: keep every answer that comes, and two looks answer one finding.
+// once the claim has run out is not written: a peer may have closed the look and begun its own.
+// It is paid for, so it waits here, and is written with the look's record as it ended where
+// the next claim is this holder's. Mutations: write every answer that comes, and two looks
+// answer one finding; let it go, and the look is paid for again.
 func TestNoAnswerIsKeptPastTheLeasesTTL(t *testing.T) {
 	t.Parallel()
 	c := &clock{now: start}
@@ -270,6 +272,10 @@ func TestNoAnswerIsKeptPastTheLeasesTTL(t *testing.T) {
 	d.WaitLook()
 	if len(l.looked) != 0 || !l.looks[0].Ended.IsZero() {
 		t.Fatalf("past its TTL: kept %+v and ended %+v, want neither", l.looked, l.looks[0])
+	}
+	step(t, d)
+	if got := recordOf(l, l.looks[0].ID); len(l.looked) != 1 || got == nil || got.Status != duty.RunDone {
+		t.Errorf("with the lease claimed again: answers %+v, recorded as %+v; want its answer and its end", l.looked, got)
 	}
 
 	c2 := &clock{now: start}
@@ -493,6 +499,7 @@ func TestNoLookWithoutAModelOrBesideADeepRun(t *testing.T) {
 	d2.Deep = deep
 	l2.requested = []duty.Request{{Run: "pressed", By: "owner", Kind: advisordomain.RunKindDeep}}
 	step(t, d2)
+	d2.WaitLook()
 	if len(p2.looks()) != 0 {
 		t.Fatalf("beside a deep run: %v", p2.looks())
 	}

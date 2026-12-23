@@ -143,10 +143,13 @@ func grounded(text string, maxBytes, maxSentences int, allowed, records []string
 	if err := plain(text, maxBytes, maxSentences); err != nil {
 		return err
 	}
+	for _, n := range allowed {
+		rule.shown.says(n, true)
+	}
 	if at := rule.leadsTo(text); at != "" {
 		return fmt.Errorf("%w: it names %s, which reads as an address or a telephone number", ErrUngrounded, at)
 	}
-	return citesOnly(text, func(n string) bool { return slices.Contains(allowed, n) },
+	return citesOnly(asRead(text), func(n string) bool { return slices.Contains(allowed, n) },
 		func(id string) bool { return slices.Contains(records, id) })
 }
 

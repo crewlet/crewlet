@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
@@ -51,13 +52,11 @@ type DeepRun struct {
 	advisor.Pass
 	Progress  []Progress `json:"progress"`
 	StoppedBy string     `json:"stopped_by"`
-	// Minutes is the wall time it took.
-	Minutes float64 `json:"minutes"`
-	Bounds  struct {
-		Tokens  int `json:"tokens"`
-		Minutes int `json:"minutes"`
-		Rounds  int `json:"rounds"`
-	} `json:"bounds"`
+	// TokensBefore is what the runs it went on from had spent, beside its own input and output;
+	// Minutes is the wall time of them all, and Bounds is what they were held to together.
+	TokensBefore int        `json:"tokens_before,omitempty"`
+	Minutes      float64    `json:"minutes"`
+	Bounds       DeepBounds `json:"bounds"`
 	// Agenda is what the run had to answer and its verdict on each, as the
 	// run answers it; its record keeps it as a tally ([DeepRun.Kept]).
 	Agenda []AgendaItem `json:"agenda,omitempty"`
@@ -98,21 +97,23 @@ func RunDeepFrom(ctx context.Context, deps Deps, d DeepData, b DeepBounds, progr
 	resume *Checkpoint, checkpoint func(Checkpoint)) DeepRun {
 	out := DeepRun{Pass: advisor.Pass{Status: advisor.PassDone, Model: deps.ProviderKey, Ceiling: b.Tokens,
 		Findings: []advisor.Finding{}, Dropped: map[advisor.Drop]int{}, Unread: append([]string{}, d.Unread...)},
-		Progress: []Progress{}}
-	out.Bounds.Tokens, out.Bounds.Minutes, out.Bounds.Rounds = b.Tokens, b.Minutes, b.Rounds
+		Progress: []Progress{}, Bounds: b}
 	surf := newDeepSurface(d, newPace(deps, b), progress, checkpoint)
 	if resume != nil {
 		surf.agenda, out.Resumed = resumedAgenda(surf.agenda, resume.Agenda)
 		surf.reading.resume(resume.Reads)
+		surf.pace.resume(resume.SoFar)
+		out.TokensBefore = resume.SoFar.Tokens
 		surf.line(Progress{Step: advisordomain.ProgressNote, Text: fmt.Sprintf(
 			"Picked up where it stopped: %d of %d questions already answered", out.Resumed, len(surf.agenda))})
 	}
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(b.Minutes)*time.Minute)
+	left, within := surf.pace.left()
+	runCtx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	res, err := ran(runCtx, toolloop.Config{
 		Provider: deps.Provider, ProviderKey: deps.ProviderKey, Surface: surf, Host: deps.Host,
-		ServerTitle: "advisor", Messages: deepOpening(b, surf.agenda, resumedSaid(resume, out.Resumed)),
-		MaxRounds: b.Rounds, OwnPrompt: true,
+		ServerTitle: "advisor", Messages: surf.opening(left, resume, out.Resumed),
+		MaxRounds: left.Rounds, OwnPrompt: true, Progress: surf.pace.progress,
 		TerminateAfter: []string{SubmitTool}, Budget: surf.pace.meter, Now: deps.Now,
 		LastRoundNote: "This is your last round: call submit_findings now with what you have found.",
 		// NO SEAT TO FENCE: it reads only through Reads, as the Advisor, and
@@ -311,7 +312,8 @@ func (s *deepSurface) Admit(name string, _ map[string]any) toolloop.Admitted {
 		case AddTool:
 			return s.add(call.Arguments), nil
 		case AgendaTool:
-			return answered(map[string]any{"agenda": s.agendaNow()})
+			items := s.agendaNow()
+			return toolloop.ToolResult{Output: agendaSaid(items) + wroteSaid(s.reading.boundary, items, nil)}, nil
 		}
 		if why := s.pace.winding(); why != "" {
 			return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalNotRunning,
@@ -379,12 +381,11 @@ func (s *deepSurface) line(p Progress) {
 		p.Detail, p.Why = said, s.wording.Said(p.Why, advisordomain.MaxProgressBytes)
 	}
 	text := strings.Join(strings.Fields(p.Text), " ")
-	if r := []rune(text); len(r) > maxProgressRunes {
-		text = string(r[:maxProgressRunes-1]) + "…"
+	if utf8.RuneCountInString(text) > maxProgressRunes {
+		text = s.wording.Said(text, maxProgressRunes)
 	}
 	line := Progress{At: s.pace.now().UTC(), Text: text, Step: p.Step, Failed: p.Failed,
-		Detail: cut(strings.Join(strings.Fields(p.Detail), " "), advisordomain.MaxProgressBytes),
-		Why:    cut(strings.Join(strings.Fields(p.Why), " "), advisordomain.MaxProgressBytes)}
+		Detail: s.fitted(p.Detail), Why: s.fitted(p.Why)}
 	s.mu.Lock()
 	if len(s.lineList) >= maxRunLines {
 		s.mu.Unlock()
@@ -395,6 +396,18 @@ func (s *deepSurface) line(p Progress) {
 	if s.progress != nil {
 		s.progress(line)
 	}
+}
+
+// fitted is text as one line within the log's bound: as it is where it fits, and where it is
+// cut as the wording rule cuts it, since a name cut short may be a host's.
+func (s *deepSurface) fitted(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	// THE BOUND IS IN BYTES and a character has up to four, so it is halved until they fit; the
+	// ellipsis has two more than the character it is counted as.
+	for limit := advisordomain.MaxProgressBytes - 2; len(text) > advisordomain.MaxProgressBytes; limit /= 2 {
+		text = s.wording.Said(text, limit)
+	}
+	return text
 }
 
 // problem is why text is no plain line of at most n characters as the administrator may
@@ -494,7 +507,7 @@ func (s *deepSurface) keep() {
 	if s.checkpoint == nil {
 		return
 	}
-	s.checkpoint(Checkpoint{Agenda: s.agendaNow(), Reads: s.reading.keeps()})
+	s.checkpoint(Checkpoint{Agenda: s.agendaNow(), Reads: s.reading.keeps(), SoFar: s.pace.spent()})
 }
 
 // agendaNow is the agenda as it stands.
@@ -657,12 +670,13 @@ How each finding is checked before anyone sees it:
   key you cite, open_seat with an agent's handle, or none.
 ` + wordsRule
 
-// deepOpening is a deep run's first messages: its bounds and its agenda,
-// said once, and where a run taken over stands.
-func deepOpening(b DeepBounds, agenda []AgendaItem, resumed string) []llm.Message {
+// opening is the run's first messages: what it may spend and its agenda, said once, and where
+// the run it goes on from stood, nil where it starts fresh.
+func (s *deepSurface) opening(left DeepBounds, from *Checkpoint, carried int) []llm.Message {
 	return []llm.Message{
 		{Role: llm.RoleSystem, Content: deepSystem},
 		{Role: llm.RoleUser, Content: fmt.Sprintf("Investigate the company now. You have up to %d minutes, %d "+
-			"rounds and %d tokens.\n\n%s%s", b.Minutes, b.Rounds, b.Tokens, agendaSaid(agenda), resumed)},
+			"rounds and %d tokens.\n\n%s%s", left.Minutes, left.Rounds, left.Tokens, agendaSaid(s.agenda),
+			s.resumedSaid(from, carried))},
 	}
 }

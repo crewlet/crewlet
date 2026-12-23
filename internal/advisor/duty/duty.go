@@ -11,9 +11,11 @@
 // integration's reconcile), and within [EngineEvery] of what the engine says of
 // itself changing: a defect of its own, an error that keeps coming back, an alarm
 // that stays. The model pass runs once a day at [ModelPassHour]
-// on the company clock where the company assigns the Advisor a model. A
-// person's Run is a request on the log, which the holder takes on its next
-// tick, so a press on any node runs on the one that holds the duty.
+// on the company clock where the company assigns the Advisor a model, whatever
+// comes of it: only one that failed is tried again, the more rarely the longer
+// that lasts ([PassRetry]). A person's Run is a request on the log, which the
+// holder takes on its next tick, so a press on any node runs on the one that
+// holds the duty.
 //
 // That model also looks into the findings no rule can fix, beside the tick: the
 // holder asks which are due once a run ends, and every [LookEvery] (look.go,
@@ -32,22 +34,27 @@
 // that holds the lease and runs no deep run closes each run that wrote progress
 // and has no row ([Log.Unowned]): a run this holder keeps for its record is
 // recorded again; the newest begun within the current slot, while a deep run is
-// still due, is taken over under its own id and resumes from its checkpoint;
-// any other is recorded interrupted, from the start its lines carry, minted on
-// the fleet's time once before it ran, to this holder's reading as it closes
-// it, whatever its own clock reads of the start. Lines carrying no start (an
-// older build's) make a run of no length at the close. A person's press keeps
-// its request, which the next holder runs (ADR-0166).
+// still due, is taken over under its own id and resumes from its checkpoint,
+// within what that says is left of its bounds; any other is recorded
+// interrupted, with what its checkpoint says it spent, from the start its lines
+// carry, minted on the fleet's time once before it ran, to this holder's reading
+// as it closes it, whatever its own clock reads of the start. Lines carrying no
+// start (an older build's) make a run of no length at the close. A person's press
+// keeps its request, which the next holder runs (ADR-0166).
 //
 // A holder writes only what it provably owns: its last successful claim is
 // younger than [LeaseTTL]. The claim is renewed every [Tick], beside a step that
 // runs for longer (a model pass has [ModelPassFor]). Where a peer has the lease,
 // or no renewal has succeeded for its TTL, the step, the deep run and the look in
-// flight all end, and record nothing, for the next holder.
+// flight all end, and record nothing, for the next holder. A run whose model was
+// done by then is paid for, so it is kept here (found.go) and recorded should the
+// lease come back, what it found only where no newer reading stands.
 //
 // What the log refuses is written again without what it refused. Any other failure
-// says nothing of whether the log took the write, so the same record, and the same
-// answer of a look, is written at every tick until it does, and is kept once.
+// says nothing of whether the log took the write, so what a model was paid for (what
+// it found, a run's record, an answer of a look, a week's report) is written at every
+// tick until the log takes it, and is kept once: nothing is paid for again because the
+// log was away.
 //
 // # Every step has a deadline
 //
@@ -71,6 +78,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -204,6 +212,10 @@ type ModelRun struct {
 	// Partial reports a pass its bound cut short that listed what it had:
 	// its findings open or refresh, and nothing it did not list closes.
 	Partial bool
+	// Failed reports a pass that came to no end of its own: its model did not answer,
+	// or the company's budget was spent. It is worth trying again, where another after
+	// one that reached its ceiling costs as much and comes to the same.
+	Failed bool
 }
 
 // Log is the advisor log as the duty reads and writes it.
@@ -305,6 +317,9 @@ type Run struct {
 	Model any
 	// Kind is what the run did: the rules (the empty kind), or a deep run.
 	Kind advisordomain.RunKind
+	// found is what its model found, which the log is given before the record: nil where
+	// no model ran, or came to no end of its own.
+	found *found
 }
 
 // Count is how many findings of the run took step, every scope together.
@@ -364,8 +379,10 @@ type Duty struct {
 	Fleet fleettime.Clock
 
 	signature Signature
-	// reported is the week whose report this holder saw written.
+	// reported is the week whose report this holder saw written, and composed the report
+	// the log has not said it took, whose summary is paid for.
 	reported string
+	composed *advisor.Report
 	// deep is the deep run in flight on this holder, and look the look.
 	deep deepState
 	look lookState
@@ -414,11 +431,11 @@ func (d *Duty) renew(ctx context.Context) (bool, error) {
 	if d.Claim == nil {
 		return true, nil
 	}
-	at := d.Now().UTC()
+	at := d.Now()
 	held, err := d.Claim(ctx)
 	switch {
 	case err != nil:
-		return d.holds(d.Now().UTC()), err
+		return d.holds(), err
 	case held:
 		d.claimed(at)
 	default:
@@ -479,8 +496,8 @@ func (d *Duty) keepRenewing(step context.Context, stop context.CancelFunc) bool 
 	}
 }
 
-// writeKept writes again what the log did not say it took: a look's answers, then how each
-// run ended.
+// writeKept writes again what the log did not say it took: a look's answers, then what each
+// run's model found and how the run ended.
 func (d *Duty) writeKept(ctx context.Context) error {
 	return errors.Join(d.keepWaiting(ctx), d.recordKept(ctx))
 }
@@ -518,7 +535,7 @@ func (d *Duty) runDue(ctx, flights context.Context, now time.Time) error {
 		d.startDeep(flights, now, TriggerSchedule, "", []string{d.NewID()}, nil)
 		return unowned
 	}
-	model := d.Model != nil && d.Model.Assigned() && last.before(string(advisor.GroupModel), d.slot(last.at()))
+	model := d.passDue(last)
 	if !rules && !model {
 		return errors.Join(unowned, d.report(ctx, now))
 	}
@@ -538,13 +555,37 @@ func (d *Duty) report(ctx context.Context, now time.Time) error {
 	if now.Before(due) || d.reported == week {
 		return nil
 	}
+	// COMPOSED ONCE, however often the log is away as it is written: its summary is paid for.
+	if d.composed == nil || d.composed.Week != week {
+		r, err := d.compose(ctx, now, week, from, to)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			d.reported = week
+			return nil
+		}
+		d.composed = r
+	}
+	err := d.Log.WriteReport(ctx, *d.composed)
+	if err != nil {
+		err = fmt.Errorf("write the report of %s: %w", week, err)
+	}
+	if err == nil || refused(err) {
+		// ONE THE LOG REFUSES is given up on this holder: composed again it would say the same.
+		d.reported, d.composed = week, nil
+	}
+	return err
+}
+
+// compose is the report of the week [from, to), nil where it has one or can have none.
+func (d *Duty) compose(ctx context.Context, now time.Time, week string, from, to time.Time) (*advisor.Report, error) {
 	written, err := d.Log.Report(ctx, week)
 	if err != nil {
-		return fmt.Errorf("read the report of %s: %w", week, err)
+		return nil, fmt.Errorf("read the report of %s: %w", week, err)
 	}
 	if written != nil {
-		d.reported = week
-		return nil
+		return nil, nil
 	}
 	metrics, unread, err := d.Read.Week(ctx, from, to)
 	switch {
@@ -552,23 +593,22 @@ func (d *Duty) report(ctx context.Context, now time.Time) error {
 		// A WEEK BEFORE THE COMPANY, or one it began within: its numbers
 		// would read as a measured week, so it has no report.
 		log.InfoContext(ctx, "advisor_report_week_unmeasured", "week", week)
-		d.reported = week
-		return nil
+		return nil, nil
 	case err != nil:
-		return fmt.Errorf("read the week %s: %w", week, err)
+		return nil, fmt.Errorf("read the week %s: %w", week, err)
 	}
 	tally, err := d.Log.Tally(ctx, from, to)
 	if err != nil {
-		return fmt.Errorf("count the findings of %s: %w", week, err)
+		return nil, fmt.Errorf("count the findings of %s: %w", week, err)
 	}
 	live, err := d.Log.Live(ctx)
 	if err != nil {
-		return fmt.Errorf("read the open findings for %s: %w", week, err)
+		return nil, fmt.Errorf("read the open findings for %s: %w", week, err)
 	}
 	before, _, _, _ := advisor.ReportWeek(from, d.Zone())
 	last, err := d.Log.Report(ctx, before)
 	if err != nil {
-		return fmt.Errorf("read the report of %s: %w", before, err)
+		return nil, fmt.Errorf("read the report of %s: %w", before, err)
 	}
 	r := advisor.Report{Week: week, From: from, To: to, Metrics: advisor.Against(metrics, last),
 		Unread: unread, Tally: tally, Top: advisor.TopOf(live, to), Days: d.days(ctx, week, from, to)}
@@ -583,11 +623,7 @@ func (d *Duty) report(ctx context.Context, now time.Time) error {
 		}
 		r.Summary = summary
 	}
-	if err := d.Log.WriteReport(ctx, r); err != nil {
-		return fmt.Errorf("write the report of %s: %w", week, err)
-	}
-	d.reported = week
-	return nil
+	return &r, nil
 }
 
 // days is the week [from, to) day by day, where the reader reads days: a
@@ -604,6 +640,35 @@ func (d *Duty) days(ctx context.Context, week string, from, to time.Time) []advi
 		return nil
 	}
 	return days
+}
+
+// PassRetry is how soon at the soonest a daily pass that failed is tried again. The wait is as
+// long as the day has gone without one where that is longer, so it doubles: a model that is away
+// all day is asked six times, and one back within the hour is asked at its end.
+const PassRetry = time.Hour
+
+// passOwed reports whether the day's pass is still to be made: since its slot none is over, and
+// no investigation concluded, which reads more than it does.
+func (d *Duty) passOwed(last cadence) bool {
+	if d.Model == nil || !d.Model.Assigned() {
+		return false
+	}
+	slot := d.slot(last.at())
+	return last.before(string(advisor.GroupModel), slot) && last.before(PassScope, slot)
+}
+
+// passDue reports whether the day's pass is to be made now: at its slot, and again where it
+// failed once its wait is over ([PassRetry]).
+func (d *Duty) passDue(last cadence) bool {
+	if !d.passOwed(last) {
+		return false
+	}
+	slot := d.slot(last.at())
+	if last.before(PassTriedScope, slot) {
+		return true
+	}
+	ago := last.last[PassTriedScope].Age(last.fleet)
+	return ago >= PassRetry && ago >= last.at().Sub(slot)-ago
 }
 
 // slot is the latest model pass start at or before now, on the company clock.
@@ -634,10 +699,27 @@ type cadence struct {
 }
 
 // cadence reads when each scope and group last concluded, on a reading of the
-// fleet's time pinned now.
+// fleet's time pinned now. A pass whose record waits for the log was made all the
+// same; what the rules concluded is the log's alone to say, since a run of theirs
+// costs nothing to make again.
 func (d *Duty) cadence(ctx context.Context) (cadence, error) {
 	last, err := d.Log.LastDone(ctx)
-	return cadence{last: last, fleet: advisor.FleetReading(d.Fleet)}, err
+	if err != nil {
+		return cadence{}, err
+	}
+	out := cadence{last: map[string]fleettime.Started{}, fleet: advisor.FleetReading(d.Fleet)}
+	maps.Copy(out.last, last)
+	d.deep.mu.Lock()
+	defer d.deep.mu.Unlock()
+	for _, run := range d.deep.unrecorded {
+		for _, s := range run.Scopes {
+			paid := MarksAPass(s.Scope) || s.Scope == DeepScope || s.Scope == string(advisor.GroupModel)
+			if paid && run.EndedAt.After(out.last[s.Scope]) {
+				out.last[s.Scope] = run.EndedAt
+			}
+		}
+	}
+	return out, nil
 }
 
 // due reports whether scope last concluded at least every ago, or never: its
@@ -691,7 +773,10 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 		}
 	}
 	if model {
-		observed = append(observed, d.modelPass(ctx, now, &reading, &run)...)
+		// WRITTEN BEFORE THE RULES' STEPS, which close what a rule says of the same.
+		if err := d.modelPass(ctx, now, reading.Fleet, &run); err != nil {
+			log.WarnContext(ctx, "advisor_findings_wait_for_the_log", "run", id, "error", err.Error())
+		}
 	}
 	if len(reading.Groups) == 0 {
 		return run
@@ -705,7 +790,7 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 		run.Status = RunFailed
 		return run
 	}
-	run.Scopes = scopesOf(reading)
+	run.Scopes = append(run.Scopes, scopesOf(reading)...)
 	moved := map[string]bool{}
 	for _, t := range advisor.Reconcile(live, observed, reading) {
 		if err := d.Log.Record(ctx, t, now); err != nil {
@@ -715,11 +800,7 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 		if t.Stored != nil {
 			moved[t.Stored.ID] = true
 		}
-		f := t.Observed
-		if f == nil {
-			f = &t.Stored.Observation
-		}
-		scope := advisor.ScopeOf(f.Finding)
+		scope := advisor.ScopeOf(about(t).Finding)
 		for i := range run.Scopes {
 			if run.Scopes[i].Scope == scope {
 				run.Scopes[i].Steps[t.Step]++
@@ -803,8 +884,9 @@ func (d *Duty) recheckPremises(ctx context.Context, now time.Time, live []adviso
 	return scope
 }
 
-// modelPass runs the model, adding its group to reading where it concluded.
-func (d *Duty) modelPass(ctx context.Context, now time.Time, reading *advisor.Reading, run *Run) []advisor.Observation {
+// modelPass makes the day's pass for run and writes what it found, answering why not where the
+// log has yet to take it. One whose findings so far cannot be read is not made, at no cost.
+func (d *Duty) modelPass(ctx context.Context, now time.Time, fleet fleettime.Clock, run *Run) error {
 	dismissed, err := d.Log.Dismissed(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "advisor_dismissed_unread", "error", err.Error())
@@ -819,19 +901,20 @@ func (d *Duty) modelPass(ctx context.Context, now time.Time, reading *advisor.Re
 	defer cancel()
 	pass, err := d.Model.Run(passCtx, now, dismissed, live)
 	run.Model = pass.Summary
+	run.Scopes = append(run.Scopes, marked(PassTriedScope))
 	if err != nil {
 		log.WarnContext(ctx, "advisor_model_pass_failed", "error", err.Error())
 		return nil
 	}
-	for _, e := range pass.Explained {
-		if err := d.Log.Explain(ctx, e); err != nil {
-			log.WarnContext(ctx, "advisor_explanation_not_recorded", "finding", e.ID, "error", err.Error())
-		}
+	if !pass.Failed {
+		run.Scopes = append(run.Scopes, marked(PassScope))
 	}
+	reading := advisor.Reading{At: now, Fleet: fleet}
 	if pass.Concluded {
-		reading.Groups = append(reading.Groups, advisor.GroupModel)
+		reading.Groups = []advisor.Group{advisor.GroupModel}
 	}
-	return pass.Observations
+	d.finds(run, reading, pass)
+	return d.settle(ctx, run.found)
 }
 
 // scopesOf is every scope of every group r ran, done or unread.

@@ -39,17 +39,29 @@ func (w *untold) Look(_ context.Context, c advisordomain.Call, _ string, _ advis
 	return w.answer(c)
 }
 
-// A WRITE NOBODY CAN TELL OF IS NOT TAKEN FOR DONE: a run's record, a week's report, a look's
-// begin and its answer each say so, so whoever wrote it writes it again rather than lose what
-// may stand nowhere. Mutation: read the write's error alone, for any one of them.
+func (w *untold) Move(_ context.Context, c advisordomain.Call, _ string, _ advisordomain.Move, _ uint64) (statelog.Result, error) {
+	return w.answer(c)
+}
+
+func (w *untold) Explain(_ context.Context, c advisordomain.Call, _ string, _ advisordomain.Explanation) (statelog.Result, error) {
+	return w.answer(c)
+}
+
+// A WRITE NOBODY CAN TELL OF IS NOT TAKEN FOR DONE: a finding's step, its explanation, a run's
+// record, a week's report, a look's begin and its answer each say so, so whoever wrote it
+// writes it again rather than lose what may stand nowhere. Mutation: read the write's error
+// alone, for any one of them.
 func TestAWriteNobodyCanTellOfIsNotTakenForDone(t *testing.T) {
 	t.Parallel()
 	log := duty.LogOf(nil, &untold{}, func() time.Time { return start })
+	closes := advisor.Transition{Step: advisor.StepClose, Stored: &advisor.Stored{ID: "f"}, State: advisor.StateResolved}
 	for name, write := range map[string]func(context.Context) error{
-		"a run's record":  func(ctx context.Context) error { return log.RecordRun(ctx, duty.Run{ID: "r"}) },
-		"a week's report": func(ctx context.Context) error { return log.WriteReport(ctx, advisor.Report{Week: "2030-W01"}) },
-		"a look's begin":  func(ctx context.Context) error { return log.BeginLook(ctx, "r", []string{"f"}) },
-		"a look's answer": func(ctx context.Context) error { return log.KeepLook(ctx, start, advisor.Looked{ID: "f", Run: "r"}) },
+		"a finding's step": func(ctx context.Context) error { return log.Record(ctx, closes, start) },
+		"an explanation":   func(ctx context.Context) error { return log.Explain(ctx, advisor.Explained{ID: "f"}) },
+		"a run's record":   func(ctx context.Context) error { return log.RecordRun(ctx, duty.Run{ID: "r"}) },
+		"a week's report":  func(ctx context.Context) error { return log.WriteReport(ctx, advisor.Report{Week: "2030-W01"}) },
+		"a look's begin":   func(ctx context.Context) error { return log.BeginLook(ctx, "r", []string{"f"}) },
+		"a look's answer":  func(ctx context.Context) error { return log.KeepLook(ctx, start, advisor.Looked{ID: "f", Run: "r"}) },
 	} {
 		if err := write(t.Context()); err == nil {
 			t.Errorf("%s nobody can tell of was taken for written", name)
