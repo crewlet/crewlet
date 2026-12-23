@@ -73,6 +73,34 @@ func loginsBelow(files []string, paths Paths, dir string) []string {
 		func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, dir+"/") })
 }
 
+// loginLinksSaid is the shell that says ([uncheckedShell], [homeFileShell]), where a
+// file of the company's login whose place is below dir is a link there, each login
+// file the run was not given, what is there, and what harness makes of it. All are
+// written or none, so it names those the box lacks too, and a link that is a
+// settings file alone ([sandbox.RunRequest.LoginFiles]) as the reason. A FILE THAT
+// IS THERE IS NOT NAMED: the seed may have written it before a setup step made the
+// link. NEVER WHOSE SIGN-IN WINS, which the files decide.
+func loginLinksSaid(req sandbox.RunRequest, paths Paths, dir, harness string) string {
+	logins, beside := loginsBelow(req.Logins, paths, dir), ""
+	if settings := slices.DeleteFunc(loginsBelow(req.LoginFiles, paths, dir), func(rel string) bool {
+		return slices.Contains(logins, rel)
+	}); len(settings) > 0 {
+		beside = strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%SETTINGS%", shellQuoteAll(settings)).Replace(
+			`  [ -n "$lgl" ] || [ -z "$lgk" ] || for lgf in %SETTINGS%; do
+    if [ -L %BOX%/"$lgf" ] || ! crocin %BOX%/"$lgf"; then lgl="${lgk#, }, since $lgf is a link that leads elsewhere and a login's files are given whole or not at all" lgk=; break; fi
+  done
+`)
+	}
+	return strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins), "%HARNESS%", harness,
+		"%BESIDE%", beside).Replace(`lgl= lgk=
+  for lgf in %LOGINS%; do
+    if [ -L %BOX%/"$lgf" ] || ! crocin %BOX%/"$lgf"; then lgl="$lgl${lgl:+, }$lgf (a link there leads elsewhere, and %HARNESS% finds what stands where it leads)"
+    elif [ ! -e %BOX%/"$lgf" ]; then lgk="$lgk, $lgf (not in this box)"; fi
+  done
+%BESIDE%  [ -z "$lgl" ] || unchecked "not given to the run, of the login the company set for the seat: $lgl$lgk"
+`)
+}
+
 // homeSides is the [homeSide] of each of dirs, a directory of box by a name the
 // caller gives it ([homeInsideShell]); one inside is not named.
 func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string) (map[string]homeSide, error) {

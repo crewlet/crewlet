@@ -131,27 +131,28 @@ var claudeSignInNames = sync.OnceValue(func() []string {
 })
 
 // claudeSignInSaid is the part of a run's script that says whose sign-in the run
-// uses ([signInKept]), after [claudeHome]: where the company set a Claude Code
-// login for the seat and the harness is started on the linked directory's, by the
-// one look that decided it (chout). The engine's own log can't say it to the run: a
-// setup step may have made the link once the login was there.
+// uses, where the company set a Claude Code login for the seat and the run was not
+// given it: the linked directory's ([signInKept]), by the one look that started the
+// harness on it (chout, [claudeHome]), or, in a directory of the home, what a link
+// at the login's file leads to ([loginLinksSaid]).
 //
 // ONLY WHERE A LOGIN FILE CAN SIGN THE RUN IN: a key, a token or a cloud goes
-// before one, so where the environment, the start directory's settings or the
-// managed ones hold any ([claudeSignInNames], apiKeyHelper) it says nothing. The
-// home's own settings are the linked directory's, whose sign-in it then is.
+// before one, so where the environment, the start directory's settings, the managed
+// ones or those of the home's own directory hold any ([claudeSignInNames],
+// apiKeyHelper) it says nothing. One in the linked directory's is kept there too.
 func claudeSignInSaid(req sandbox.RunRequest, paths Paths) string {
 	if len(loginsBelow(req.Logins, paths, paths.ClaudeConfigDir())) == 0 {
 		return ""
 	}
 	names := claudeSignInNames()
-	return `if [ -n "$chout" ]; then chk=
-  for chn in ` + strings.Join(names, " ") + `; do eval "chv=\${$chn:-}"
-    case $chv in '' | 0 | [Nn][Oo] | [Oo][Ff][Ff] | [Ff][Aa][Ll][Ss][Ee]) ;; *) chk=1 ;; esac; done
-  for chf in ` + strings.Join(claudeManagedSettings, " ") + ` "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json"; do
-    ! grep -qE '"(apiKeyHelper|` + strings.Join(names, "|") + `)"[[:space:]]*:' "$chf" 2> /dev/null || chk=1; done
-  [ -n "$chk" ] || unchecked ` + shellword.Quote(signInKept("Claude Code directory")) + `
-fi
+	return `chk= chg=$chd/settings.json; [ -z "$chout" ] || chg=
+for chn in ` + strings.Join(names, " ") + `; do eval "chv=\${$chn:-}"
+  case $chv in '' | 0 | [Nn][Oo] | [Oo][Ff][Ff] | [Ff][Aa][Ll][Ss][Ee]) ;; *) chk=1 ;; esac; done
+for chf in ` + strings.Join(claudeManagedSettings, " ") + ` "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json" "$chg"; do
+  ! grep -qE '"(apiKeyHelper|` + strings.Join(names, "|") + `)"[[:space:]]*:' "$chf" 2> /dev/null || chk=1; done
+if [ -n "$chk" ]; then :
+elif [ -n "$chout" ]; then unchecked ` + shellword.Quote(signInKept("Claude Code directory")) + `
+else ` + loginLinksSaid(req, paths, paths.ClaudeConfigDir(), "Claude Code") + `fi
 `
 }
 

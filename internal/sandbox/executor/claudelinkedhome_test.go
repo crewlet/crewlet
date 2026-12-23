@@ -153,34 +153,52 @@ exit 1
 // seat. Its error stream says it once and its record holds that alone. It says
 // nothing where the company set none, where the directory lies in the home, or where
 // a key, a token or a cloud goes before any login file, from the environment or a
-// settings file of the start directory; what signs nothing in is none of those.
+// settings file of the start directory. A directory in the home whose sign-in file
+// is a link was not given the company's login either: the run names that file alike.
 //
 // Mutations, each red: say it of every linked directory, of any login handed, or of
-// a directory in the home; pass over the environment, the settings or a switch
-// that is off; write the record before it.
+// a directory in the home; pass over the environment, any settings or a switch
+// that is off; write the record before it; say nothing of a link at the file.
 func TestAClaudeRunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 	t.Parallel()
 	const says = "this box's Claude Code directory is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+	const file = "not given to the run, of the login the company set for the seat: .claude/.credentials.json " +
+		"(a link there leads elsewhere, and Claude Code finds what stands where it leads)"
 	login := []string{".claude/.credentials.json"}
 	settings := sandbox.WorkspaceSubdir + "/.claude/settings"
 	for name, tc := range map[string]struct {
 		in     bool // `.claude` lies in the home, a directory or a link that stays in it
 		link   bool
+		file   string // the sign-in file: "" for none, "link", "nowhere" for a link to nothing, "own"
 		logins []string
 		env    map[string]string
 		plant  map[string]string
 		says   string
 	}{
-		"a linked directory and a company login": {logins: login, says: says},
-		"a linked directory and no login":        {},
-		"a linked directory, another's login":    {logins: []string{".codex/auth.json"}},
-		"a directory in the home":                {in: true, logins: login},
-		"a link that stays in the home":          {in: true, link: true, logins: login},
-		"a token beside the login":               {logins: login, env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "placeholder"}},
-		"a key beside the login":                 {logins: login, env: map[string]string{"ANTHROPIC_API_KEY": "placeholder"}},
-		"a gateway's token beside the login":     {logins: login, env: map[string]string{"ANTHROPIC_AUTH_TOKEN": "placeholder"}},
-		"an identity beside the login":           {logins: login, env: map[string]string{"ANTHROPIC_IDENTITY_TOKEN_FILE": "/placeholder"}},
-		"a cloud beside the login":               {logins: login, env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}},
+		"a linked directory and a company login":          {logins: login, says: says},
+		"a linked directory and no login":                 {},
+		"a linked directory, another's login":             {logins: []string{".codex/auth.json"}},
+		"a directory in the home":                         {in: true, logins: login},
+		"a link that stays in the home":                   {in: true, link: true, logins: login},
+		"its sign-in file a link":                         {in: true, file: "link", logins: login, says: file},
+		"its sign-in file a link to nothing":              {in: true, file: "nowhere", logins: login, says: file},
+		"its sign-in file a link, no login set":           {in: true, file: "link"},
+		"its sign-in file a link, another's login":        {in: true, file: "link", logins: []string{".codex/auth.json"}},
+		"its sign-in file in the box":                     {in: true, file: "own", logins: login},
+		"a linked directory whose sign-in file is a link": {file: "link", logins: login, says: says},
+		"its sign-in file a link beside a token": {in: true, file: "link", logins: login,
+			env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "placeholder"}},
+		"its sign-in file a link beside a key": {in: true, file: "link", logins: login,
+			env: map[string]string{"ANTHROPIC_API_KEY": "placeholder"}},
+		"its sign-in file a link, a key its settings fetch": {in: true, file: "link", logins: login,
+			plant: map[string]string{".claude/settings.json": `{"apiKeyHelper": "true"}`}},
+		"a linked directory whose settings fetch a key": {logins: login, says: says,
+			plant: map[string]string{".claude/settings.json": `{"apiKeyHelper": "true"}`}},
+		"a token beside the login":           {logins: login, env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "placeholder"}},
+		"a key beside the login":             {logins: login, env: map[string]string{"ANTHROPIC_API_KEY": "placeholder"}},
+		"a gateway's token beside the login": {logins: login, env: map[string]string{"ANTHROPIC_AUTH_TOKEN": "placeholder"}},
+		"an identity beside the login":       {logins: login, env: map[string]string{"ANTHROPIC_IDENTITY_TOKEN_FILE": "/placeholder"}},
+		"a cloud beside the login":           {logins: login, env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}},
 		"a cloud that is off, a tool's key": {logins: login, says: says,
 			env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "False", "CLAUDE_CODE_USE_VERTEX": "0", "AWS_ACCESS_KEY_ID": "placeholder"}},
 		"a key a checkout's settings fetch": {logins: login,
@@ -211,6 +229,23 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 				}
 			}
 			plant(t, box, tc.plant)
+			if at := filepath.Join(p.ClaudeConfigDir(), ".credentials.json"); tc.file != "" {
+				if err := os.MkdirAll(p.ClaudeConfigDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				kept := filepath.Join(t.TempDir(), "login.json")
+				if tc.file == "own" {
+					kept = at
+				}
+				if tc.file != "nowhere" {
+					plantFile(t, kept, `{"claudeAiOauth":{"accessToken":"sk-ant-placeholder"}}`)
+				}
+				if tc.file != "own" {
+					if err := os.Symlink(kept, at); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Logins: tc.logins, Env: tc.env})
 			errs, record := boxFile(t, box, p.Err()), boxFile(t, box, p.SessionRecord())
 			if !res.Success {
@@ -219,9 +254,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 			if !strings.Contains(record, "\nunchecked "+tc.says+"\nrelease ") {
 				t.Errorf("the run's record is\n%s\nwant its unchecked line to be %q", record, tc.says)
 			}
-			var got []string // each line of the error stream that speaks of a sign-in, whole
+			var got []string // each line of the error stream that speaks of a login, whole
 			for line := range strings.Lines(errs) {
-				if strings.Contains(line, "sign-in") {
+				if strings.Contains(line, "sign-in") || strings.Contains(line, "login") {
 					got = append(got, strings.TrimSuffix(line, "\n"))
 				}
 			}
@@ -230,7 +265,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 				want = []string{"crewlet: " + tc.says}
 			}
 			if !slices.Equal(got, want) {
-				t.Errorf("the run's error stream says %q of a sign-in, want %q", got, want)
+				t.Errorf("the run's error stream says %q of a login, want %q", got, want)
 			}
 		})
 	}
