@@ -113,6 +113,8 @@ func (c *countingLedger) Claim(ctx context.Context, run Run) (bool, error) {
 	return c.inner.Claim(ctx, run)
 }
 
+func (c *countingLedger) Record(ctx context.Context, run Run) error { return c.inner.Record(ctx, run) }
+
 func (c *countingLedger) MinuteClaimed(ctx context.Context, minute FireMinute) (bool, error) {
 	c.mu.Lock()
 	c.reads++
@@ -334,6 +336,30 @@ func TestAnInvertedCatchupWindowCollapsesToItsFloor(t *testing.T) {
 	}
 }
 
+// A CEILING UNDER THE TICK STOPS NO ORDINARY FIRE: a tick finds each one up to an
+// interval late, and one that had to wait for a tick or two is not a missed one.
+// Mutation: judge a fire by the setting alone, and none of these runs.
+func TestACeilingUnderTheTickStopsNoOrdinaryFire(t *testing.T) {
+	t.Parallel()
+	boxes := refuseMailboxes("qa")
+	short := func(o *Options) { o.Tick, o.CatchupMin, o.CatchupMax = 50*time.Second, time.Second, time.Second }
+	h := build(t, roleOrg(), short, func(o *Options) { o.Mailboxes = boxes })
+	h.seed(tickAt(8, 59, 50))
+	h.tick(tickAt(9, 0, 40))
+	boxes.admit()
+	if got := h.tick(tickAt(9, 1, 30)); got != 1 {
+		t.Fatalf("a fire found 40s late that waited one tick more: Tick = %d, want 1", got)
+	}
+	if got := h.s.RetentionFloor(); got != DutyTTL(50*time.Second) {
+		t.Fatalf("RetentionFloor = %v, want how late a fire may still be sent", got)
+	}
+	late := build(t, roleOrg(), short)
+	late.seed(tickAt(8, 59, 50))
+	if got := late.tick(tickAt(9, 2, 31)); got != 0 || late.ledger.rows(t)[0].Outcome != OutcomeSkippedCatchup {
+		t.Fatalf("a fire three ticks late: Tick = %d with %v, want it recorded as missed", got, late.ledger.rows(t))
+	}
+}
+
 // --- role schedule --------------------------------------------------------
 
 func TestARoleScheduleFiresToItsOwnInbox(t *testing.T) {
@@ -505,30 +531,6 @@ func TestOneMembersPublishFailureDoesNotBlockItsSiblings(t *testing.T) {
 	requireTopics(t, h.q.inboxTopics(), seatInbox("qa-lead"))
 }
 
-func TestAFailedPublishKeepsItsClaim(t *testing.T) {
-	t.Parallel()
-	// The at-most-once side of the trade, asserted rather than assumed. A
-	// publish failure is AMBIGUOUS — the broker may have persisted the event
-	// and lost the acknowledgement — so releasing the claim to retry would
-	// risk waking the seat twice. The fire is dropped and the row stands.
-	h := build(t, roleOrg())
-	h.q.refuse[seatInbox("qa")] = errors.New("broker refused the publish")
-	h.seed(tickAt(8, 59, 30))
-	if got := h.tick(tickAt(9, 0, 30)); got != 0 {
-		t.Fatalf("Tick = %d, want 0", got)
-	}
-	rows := h.ledger.rows(t)
-	if len(rows) != 1 || rows[0].Outcome != OutcomeFired {
-		t.Fatalf("ledger rows = %v, want one 'fired' row — the claim is spent", rows)
-	}
-	// And a later tick does not re-fire it.
-	h.q.refuse = map[string]error{}
-	h.seed(tickAt(8, 59, 30))
-	if got := h.tick(tickAt(9, 0, 30)); got != 0 {
-		t.Fatalf("re-tick = %d, want 0", got)
-	}
-}
-
 func TestAHandleNamingNoSeatDoesNotBurnTheClaim(t *testing.T) {
 	t.Parallel()
 	// A decommissioned role, or a config edit landing between runner
@@ -537,7 +539,7 @@ func TestAHandleNamingNoSeatDoesNotBurnTheClaim(t *testing.T) {
 	h := build(t, roleOrg())
 	entry := Entries(h.currentOrg())[0]
 	ghost := dueFire{entry: entry, handle: "ghost", at: tickAt(9, 0, 0), loc: time.UTC, claim: uuid.New()}
-	if h.s.fire(t.Context(), h.currentOrg(), ghost, now().Add(claimBudget)) != fireNotSent {
+	if h.s.fire(t.Context(), h.currentOrg(), &ghost) != fireNotSent {
 		t.Fatal("fire to an unknown handle reported success")
 	}
 	if got := h.ledger.count(); got != 0 {
@@ -1133,6 +1135,24 @@ func TestJitterDelaysFiringDeterministically(t *testing.T) {
 	}
 }
 
+// A JITTER IS NOT LATENESS: a fire goes out on its offset however far past the
+// ceiling that is. Mutation: measure a fire's age from its minute, and it is
+// recorded as missed the moment it is due.
+func TestAJitterPastTheCeilingIsNotLateness(t *testing.T) {
+	t.Parallel()
+	h := build(t, roleOrg(), func(o *Options) {
+		o.Jitter, o.CatchupMin, o.CatchupMax = time.Hour, time.Minute, time.Minute
+	})
+	due := tickAt(9, 0, 0).Add(h.s.jitterFor(seatScopeID("qa"), "smoke"))
+	if early := tickAt(9, 0, 0).Add(2 * h.s.RetentionFloor()); !due.After(early) { //fixedwait:stated instants the case names
+		t.Fatalf("the fixture's offset puts the fire at %v, want it past the ceiling", due)
+	}
+	h.seed(due.Add(-10 * time.Second))
+	if got := h.tick(due.Add(5 * time.Second)); got != 1 {
+		t.Fatalf("Tick = %d on the schedule's own offset, want its fire", got)
+	}
+}
+
 func TestJitterIsStableAcrossNodesAndDistinctBetweenSchedules(t *testing.T) {
 	t.Parallel()
 	// Deterministic, because two nodes computing different offsets would put
@@ -1231,19 +1251,27 @@ func TestANodeWithoutTheDutyFiresNothing(t *testing.T) {
 	}
 }
 
-func TestANodeWithoutTheDutyLeavesItsWindowOpen(t *testing.T) {
+// A NODE THAT WINS THE DUTY BACK STARTS ON A FIRST TICK, as one that never held
+// it: the holder between judged those days, and this node knows its schedules
+// only as they are now. Mutation: keep the window, and a schedule added an hour
+// ago is recorded as missed all through them.
+func TestANodeThatWinsTheDutyBackJudgesNothingItDidNotHold(t *testing.T) {
 	t.Parallel()
-	h := build(t, roleOrg(), func(o *Options) {
-		o.Duty = func(context.Context) (bool, error) { return false, nil }
+	holds := false
+	h := build(t, roleOrg(org.Schedule{Name: "new", Cron: "*/30 * * * *", Task: "x"}), func(o *Options) {
+		o.Duty = func(context.Context) (bool, error) { return holds, nil }
 	})
-	if !h.lastTick().IsZero() {
-		t.Fatal("a fresh scheduler already has a window behind it")
+	back := tickAt(9, 0, 5)
+	h.seed(back.Add(-72 * time.Hour))
+	if got := h.tick(back.Add(-71 * time.Hour)); got != 0 || !h.lastTick().IsZero() {
+		t.Fatalf("a tick a peer's duty refused sent %d and left a window from %v", got, h.lastTick())
 	}
-	h.tick(tickAt(9, 0, 0))
-	if !h.lastTick().IsZero() {
-		t.Fatalf("lastTick moved to %v — a node that never wins the duty must stay on its "+
-			"first tick, so that winning one later evaluates the catchup window rather than "+
-			"a window stretching back to boot", h.lastTick())
+	holds = true
+	if got := h.tick(back); got != 1 {
+		t.Fatalf("Tick = %d on the duty won back, want the 09:00 fire", got)
+	}
+	if rows := h.ledger.rows(t); len(rows) != 1 || rows[0].Outcome != OutcomeFired {
+		t.Fatalf("the history holds %v, want the 09:00 fire alone", rows)
 	}
 }
 

@@ -32,10 +32,10 @@ type silentFleet struct {
 	// unread loses the answer of every read of a minute.
 	unread bool
 
-	// stall is the wait for an answer that is lost, where it takes any.
+	// stall is the wait for an answer that never comes, where it takes any.
 	stall func(context.Context)
 
-	// unreadable is one schedule whose claims alone fail, at once.
+	// unreadable is one schedule or follow-up whose claims alone fail.
 	unreadable string
 
 	asked int
@@ -44,6 +44,9 @@ type silentFleet struct {
 func (f *silentFleet) ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error) {
 	f.asked++
 	if f.unreadable != "" && strings.Contains(minute, f.unreadable) {
+		if f.stall != nil {
+			f.stall(ctx)
+		}
 		return false, errSilent
 	}
 	if !f.silent {
@@ -62,10 +65,16 @@ func (f *silentFleet) ClaimFire(ctx context.Context, minute, runner string, clai
 
 func (f *silentFleet) FireMinuteClaimed(ctx context.Context, minute string) (bool, error) {
 	if f.unread {
+		if f.stall != nil {
+			f.stall(ctx)
+		}
 		return false, errSilent
 	}
 	return f.Fleet.FireMinuteClaimed(ctx, minute)
 }
+
+// deaf is a store that answers nothing for as long as it is waited for.
+func deaf(ctx context.Context) { <-ctx.Done() }
 
 // onFleet is a harness whose claims the fleet decides, and what this node's own
 // history recorded of them.
@@ -231,29 +240,30 @@ func TestAMissWhoseSkipLandedUnansweredIsRecorded(t *testing.T) {
 	}
 }
 
-// A NODE THAT LOST THE DUTY STILL SENDS WHAT IT CLAIMED. An outage outlasts the
-// duty's lease, so the next holder may be a peer, and the peer is refused the
-// claim that landed. Mutation: settle on the duty alone, and nobody sends it.
+// A NODE THAT LOST THE DUTY STILL SENDS WHAT IT CLAIMED, and nothing else. An
+// outage outlasts the duty's lease, so the next holder may be a peer, and the
+// peer is refused the claim that landed; the follow-ups are the peer's. Mutation:
+// settle on the duty alone, and nobody sends the fire; send the follow-ups too,
+// and each goes out on both nodes.
 func TestAClaimThatLandedIsSentAfterTheDutyMoved(t *testing.T) {
 	t.Parallel()
 	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true}
 	holds := true
-	h, _ := onFleet(t, fleet, roleOrg(), func(o *Options) {
+	book := &followUpBook{}
+	h, _ := onFleet(t, fleet, roleOrg(), withBook(book), func(o *Options) {
 		o.Duty = func(context.Context) (bool, error) { return holds, nil }
 	})
 	h.seed(tickAt(8, 59, 30))
 	h.tick(tickAt(9, 0, 10))
 	fleet.silent, holds = false, false
+	book.put(followUpOf("qa", tickAt(9, 0, 30), ""))
 
 	peer, _ := onFleet(t, fleet, roleOrg())
 	if got := peer.tick(tickAt(9, 1, 0)); got != 0 {
 		t.Fatalf("the next holder sent %d fires another node had claimed", got)
 	}
 	if got := h.tick(tickAt(9, 1, 10)); got != 1 {
-		t.Fatalf("the node whose claim landed sent %d fires, want 1", got)
-	}
-	if got := h.lastTick(); !got.Equal(tickAt(9, 0, 10)) {
-		t.Fatalf("a node without the duty moved its window to %v", got)
+		t.Fatalf("the node whose claim landed sent %d fires, want its own alone", got)
 	}
 }
 
@@ -280,18 +290,22 @@ func TestAWaitingFireFollowsTheLiveSchedule(t *testing.T) {
 	edited := org.Schedule{Name: "daily", Cron: "0 9 * * *", Task: "the new task"}
 	off := edited
 	off.Enabled = org.Off()
+	old := roleOrg(org.Schedule{Name: "daily", Cron: "0 9 * * *", Task: "the old task"})
+	moved := unitOrg(org.TargetLead)
+	moved.Units[0].Lead = "qa-dev"
 	for name, c := range map[string]struct {
-		now  *org.Organization
-		want int
+		was, now *org.Organization
+		want     int
 	}{
-		"removed":      {roleOrg(org.Schedule{Name: "other", Cron: "0 1 * * *", Task: "x"}), 0},
-		"switched off": {roleOrg(off), 0},
-		"edited":       {roleOrg(edited), 1},
+		"removed":       {old, roleOrg(org.Schedule{Name: "other", Cron: "0 1 * * *", Task: "x"}), 0},
+		"switched off":  {old, roleOrg(off), 0},
+		"another's now": {unitOrg(org.TargetLead), moved, 0},
+		"edited":        {old, roleOrg(edited), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
-			h, _ := onFleet(t, fleet, roleOrg(org.Schedule{Name: "daily", Cron: "0 9 * * *", Task: "the old task"}))
+			h, _ := onFleet(t, fleet, c.was)
 			h.seed(tickAt(8, 59, 30))
 			h.tick(tickAt(9, 0, 10))
 			fleet.silent = false
@@ -349,8 +363,22 @@ func TestAClaimThatKeepsFailingHoldsUpNoOther(t *testing.T) {
 	}
 }
 
-// A FIRE OLDER THAN THE CLAIMS ARE KEPT IS NOT JUDGED. A node that wins the duty
-// again after ten days has a window three days longer than the ledger's memory,
+// A MINUTE NOBODY ANSWERS FOR COSTS A TICK ITS BUDGET TOO. Mutation: read it
+// without one, and the tick waits for as long as the store is silent.
+func TestAnUnansweredMinuteEndsTheTick(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h, _ := onFleet(t, &silentFleet{Fleet: memory.NewFleet(), unread: true, stall: deaf}, roleOrg())
+		start := time.Now()
+		h.tick(tickAt(17, 0, 0))
+		if took := time.Since(start); took != claimBudget || h.waiting() != 1 {
+			t.Fatalf("the tick took %v with %d waiting, want %v and the miss still to ask", took, h.waiting(), claimBudget)
+		}
+	})
+}
+
+// A FIRE OLDER THAN THE CLAIMS ARE KEPT IS NOT JUDGED. A node that evaluated
+// nothing for ten days has a window three days longer than the ledger's memory,
 // and those days read unclaimed whoever ran them. Inside the ceiling it still
 // fires, and in between it asks and records.
 func TestAWindowOlderThanTheClaimsIsNotJudged(t *testing.T) {

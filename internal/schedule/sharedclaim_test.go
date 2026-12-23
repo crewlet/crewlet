@@ -209,28 +209,23 @@ func TestAnUnreachableFleetIsAnUnknownMinuteNotAnUnclaimedOne(t *testing.T) {
 	}
 }
 
-// A local audit row is a dashboard row. Losing one must not un-fire anything:
-// the fleet has already granted the claim, and refusing here would turn a full
-// disk into a company whose crons stop.
-func TestALostAuditRowDoesNotUnfireTheClaim(t *testing.T) {
+// A CLAIM IS NOT YET A FIRE, so the history says nothing of it until the fire is
+// recorded. Mutation: write the row at the claim, and a fire whose publish then
+// fails reads as fired.
+func TestAClaimPutsNothingInTheHistory(t *testing.T) {
 	t.Parallel()
-	claimer, err := schedule.NewSharedClaimer(memory.NewFleet(), brokenLedger{})
+	history := schedule.NewMemoryLedger()
+	claimer, err := schedule.NewSharedClaimer(memory.NewFleet(), history)
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	won, err := claimer.Claim(context.Background(), fire("cto", "standup", "20260314T0900", "cto"))
-	if err != nil {
-		t.Fatalf("Claim: %v", err)
+	run := fire("cto", "standup", "20260314T0900", "cto")
+	if won, err := claimer.Claim(t.Context(), run); err != nil || !won || len(history.Rows()) != 0 {
+		t.Fatalf("Claim = %v, %v with %v in the history, want it granted and none", won, err, history.Rows())
 	}
-	if !won {
-		t.Error("a granted fire was dropped because its audit row failed")
+	if err := claimer.Record(t.Context(), run); err != nil || len(history.Rows()) != 1 {
+		t.Fatalf("Record = %v with %v in the history, want its row", err, history.Rows())
 	}
-}
-
-type brokenLedger struct{ schedule.Ledger }
-
-func (brokenLedger) Claim(context.Context, schedule.Run) (bool, error) {
-	return false, errors.New("no space left on device")
 }
 
 func TestASharedClaimerWithoutTheFleetIsRefused(t *testing.T) {

@@ -184,7 +184,7 @@ type ScheduleRun struct {
 	ScopeType, ScopeID string
 	Name               string
 
-	// FiredAt is when the scheduler claimed the fire, on the fleet's time
+	// FiredAt is when the scheduler sent or skipped the fire, on the fleet's time
 	// (schedule.Run.FiredAt), so its age reads alike on every node.
 	FiredAt fleettime.Started
 

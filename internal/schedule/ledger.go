@@ -120,10 +120,11 @@ type Run struct {
 	// the tick being made up rather than the moment it ran.
 	ScheduledAt time.Time
 
-	// FiredAt is when the fire was claimed, stamped by the claimer on the
-	// fleet's time ([Options.Fleet]), so a reader on any node never ages it
-	// early: whether its turn has had time to finish is judged on it
-	// (internal/api/queries). A ledger refuses a zero one ([Unstamped]).
+	// FiredAt is when the fire was claimed and, in the history, sent or
+	// skipped, stamped on the fleet's time ([Options.Fleet]), so a reader on
+	// any node never ages it early: whether its turn has had time to finish is
+	// judged on it (internal/api/queries). A ledger refuses a zero one
+	// ([Unstamped]).
 	FiredAt fleettime.Started
 
 	// Outcome is [OutcomeFired], [OutcomeFiredManually],
@@ -143,8 +144,8 @@ type Run struct {
 }
 
 // Claimer is the ledger surface the [Scheduler] itself needs: the claim made
-// before every publish, and the one read the first tick after a restart makes
-// before it records a missed fire.
+// before every publish, the record made after it, and the one read the first
+// tick after a restart makes before it records a missed fire.
 //
 // Declared separately from [Ledger] because that is all the scheduler uses,
 // and a dispatcher that could also delete rows is a dispatcher whose blast
@@ -162,6 +163,12 @@ type Claimer interface {
 	// [Run.ClaimID]. An answered claim is never asked again: its id would be
 	// granted a second time. A [Ledger] keeps no id and answers false there.
 	Claim(ctx context.Context, run Run) (bool, error)
+
+	// Record keeps what became of a fire this caller claimed, for this node's
+	// history: APART FROM THE CLAIM, which comes before the publish, so that
+	// no history says fired of a fire that reached nobody. A row the history
+	// has already stays as it is.
+	Record(ctx context.Context, run Run) error
 
 	// MinuteClaimed reports whether ANY identity of this minute is claimed:
 	// a fire or a paused record for any runner, or a catchup skip.
@@ -181,13 +188,12 @@ type Claimer interface {
 // Ledger is the full contract a scheduled-run store must satisfy, and the one
 // certified by internal/schedule/scheduletest.
 //
-// It is wider than [Claimer] by one call, for the one other caller: the
-// retention sweep calls Purge. Nothing reads a schedule's HISTORY through this
-// contract: [Claimer.MinuteClaimed] answers one yes or no for the catchup
-// pass, and the history is the usage domain's fires (internal/usage), every
-// data node's, derived from this node's `scheduled_runs` rows by the store and
-// joined there with what became of each fire, which this ledger cannot know:
-// it records `fired` when the scheduler sends a fire, and the seat's node
+// Wider than [Claimer] by Purge, for the retention sweep. Its claim IS its row, so
+// Record adds one only where the claim was another store's ([SharedClaimer]).
+// Nothing reads a schedule's HISTORY through it: that is the usage domain's fires
+// (internal/usage), every data node's, derived from this node's `scheduled_runs`
+// rows and joined there with what became of each fire, which this ledger cannot
+// know: it records `fired` when the scheduler sends a fire, and the seat's node
 // decides later whether a later fire runs in its place. A backend the contract
 // suite has not certified does not exist as far as the engine is concerned.
 type Ledger interface {

@@ -247,15 +247,15 @@ surface that shows a scope shows `scope_name` beside it (the handle, or the
 unit's key, resolved through the running company).
 
 The claim **fails closed**: a coordination store that does not answer yields no
-dispatch, and [the fire waits](#fires-that-wait-to-be-claimed) for a later tick.
+dispatch, and [the fire waits](#fires-that-wait-to-be-sent) for a later tick.
 This is the opposite polarity to the
 [completion ledger](seat-ownership.md#the-completion-ledger), deliberately: that
 one asks "has this work been done" (safe answer: re-run), this one "may I start"
 (safe answer: wait).
 
 `scheduled_runs` (the node's own table) is **this node's audit record** of what
-it dispatched, purged after a week, each row's `fired_at` the instant the claim
-was made on the [fleet's time](../guides/deployment.md#signed-on-one-node-judged-on-another),
+it dispatched, purged after a week, each row's `fired_at` the instant the fire was
+sent or skipped on the [fleet's time](../guides/deployment.md#signed-on-one-node-judged-on-another),
 so a fire's age reads alike on every node; the fleet agrees only on "may I start" and
 whether a minute was started, as the token counter's shared `budgets` slot does.
 The node derives every fire in it into the replicated usage history
@@ -281,12 +281,15 @@ the settings it failed on change
 
 ### Missed-tick catchup
 
-Catchup runs only on the **first tick after (re)start**. If the engine was down
-across a fire, the **single most-recent** missed fire runs if it falls inside
-the catchup window: *half the schedule's period, clamped to
-`[catchup_min_seconds, catchup_max_seconds]`* (default 120s–7200s). Older misses
-are never backfilled; a missed fire outside the window is recorded as
-`skipped_catchup`. `catchup: false` opts a schedule out entirely.
+Catchup runs only on a node's **first tick after a (re)start or after winning the
+scheduler duty**. If nothing ticked across a fire, the **single most-recent**
+missed fire runs if it falls inside the catchup window: *half the schedule's
+period, clamped to `[catchup_min_seconds, catchup_max_seconds]`* (default
+120s–7200s). Older misses are never backfilled; a missed fire outside the window
+is recorded as `skipped_catchup`. `catchup: false` opts a schedule out of it.
+
+`catchup_max_seconds` is also how late **any** fire goes out: one that
+[had to wait](#fires-that-wait-to-be-sent) longer is recorded as missed.
 
 The most recent fire is usually one the engine ran before going down, so it is
 recorded as missed only when **nobody holds its minute** in the `fires` slot:
@@ -420,11 +423,11 @@ The schedule never waits for the answer: it fires whatever its last run is
 doing, as a failing or timed-out run never blocks its next tick
 ([Hard wall-clock timeout](#hard-wall-clock-timeout)).
 
-### Fires that wait to be claimed
+### Fires that wait to be sent
 
-A due fire that cannot be claimed yet waits on the node that found it, and every
+A due fire that cannot be sent yet waits on the node that found it, and every
 later tick tries it again, as its schedule then stands in the organization. It
-waits for one of two things:
+waits for one of three things:
 
 - **Its runner seat's mailbox** (inbox and priority lane). A fire is claimed only
   once that is confirmed, because the claim is spent when written and a seat's
@@ -433,18 +436,27 @@ waits for one of two things:
   landed all the same, so its record names it: asked again, the node that made it
   finds its own claim and sends the fire, and every other node is refused. It does
   so even if the scheduler duty has moved to another node meanwhile.
+- **The seat's inbox**, when the publish gets no answer. The wake may have landed
+  all the same, so every send of a fire carries one event id, which the seat works
+  once, and one trace. The history says `fired` once a publish is answered.
 
-One tick waits at most ten seconds in all for a store that does not answer, then
-leaves the rest of its fires waiting.
+One tick waits at most ten seconds in all for its schedules' fires, and ten more
+for the seats' follow-ups, then leaves the rest waiting. It asks each seat's
+mailbox once, and takes the seats whose fires had to wait after the others, so a
+seat whose check hangs holds the others up for that one tick only.
 
 Fires of one schedule that waited reach the seat together and run once, as above.
-A fire waits at most `catchup_max_seconds` (two hours by default). Older, it is
-recorded `skipped_catchup` under its runner once the store can record it, so a
-fire missed in an outage is sent or shown as missed, never both. The same bound
-holds for the fires a node finds after it could not tick for a while. The wait is in
-the node's memory: a restart leaves only what
-[catchup](#missed-tick-catchup) finds, and a fire whose claim had landed
-unanswered is then neither sent nor in the history.
+A fire waits at most `catchup_max_seconds` (two hours by default; never less than
+three ticks or thirty seconds). Older, it is recorded `skipped_catchup` under its
+runner once the store can record it, so a fire missed in an outage is sent or
+shown as missed. The same bound holds for the fires a node finds after it could
+not tick for a while, and for a schedule with `catchup: false`, which switches off
+the run after a restart, not the wait: its fire can go out up to two hours late.
+
+The wait is in one node's memory. A restart forgets it, and a node that takes the
+scheduler duty over after an outage has not seen the fires that came due in it:
+beyond what [catchup](#missed-tick-catchup) finds, those are neither sent nor in
+the history.
 
 ### A paused seat's fires are skipped
 
@@ -605,7 +617,7 @@ outlives the node and the turn that set it
   schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
   follow-up's id as its scope id and name, the fire's local minute as its label,
   `once` for a one-shot), held while the seat's
-  [mailbox](#fires-that-wait-to-be-claimed) is unconfirmed, and run under
+  [mailbox](#fires-that-wait-to-be-sent) is unconfirmed, and run under
   the default [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
   ends a fire, recorded on the log: a one-shot is done, a recurrence moves to its
   next fire. Until then it stays due: while its seat is
@@ -651,7 +663,7 @@ scheduling:
   tick_seconds: 10           # scheduler poll interval
   jitter_seconds: 0          # max per-schedule deterministic spread (see below)
   catchup_min_seconds: 120   # lower clamp on the catchup window (at least 1)
-  catchup_max_seconds: 7200  # upper clamp on the catchup window
+  catchup_max_seconds: 7200  # upper clamp on the catchup window, and how late any fire may go out
   work_pickup:
     enabled: true            # hand an idle agent seat its next ready item
     cooldown_seconds: 600    # least time between two pickups of one seat, 60..1800
@@ -751,7 +763,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 - **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`), as it does a follow-up's own (`followup/<seat>/<id>`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry carries the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
 - **`ScheduledTaskFired`** event (`crewlet.events.scheduled_task_fired`) is emitted per dispatch with `scope_type`, `scope_id`, `scope_name`, `schedule_name`, `target_handle`, `scheduled_at`, and `requested_by` for a run a person asked for now; it surfaces in the dashboard and event store.
 - The coordination store's `fires` slot is the at-most-once claim; the node's `scheduled_runs` table records what it dispatched, kept a week, and its usage day derives from it.
-- Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_no_runners`, `schedule_parse_failed`, `schedule_claim_failed` and `schedule_publish_failed` (a claimed fire whose publish failed is not retried, because the broker may already hold it).
+- Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_no_runners`, `schedule_parse_failed`, `schedule_claim_failed`, `schedule_publish_failed` (a claimed fire whose publish failed: the next tick sends it again under the same event id, since the broker may already hold it; a run a person asked for is not sent again) and `schedule_fires_wait` (how many fires a tick left to the next).
 
 ---
 

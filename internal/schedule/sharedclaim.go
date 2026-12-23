@@ -66,18 +66,7 @@ func NewSharedClaimer(fires FireClaims, history Ledger) (*SharedClaimer, error) 
 	return &SharedClaimer{fires: fires, history: history}, nil
 }
 
-// Claim takes the fire on the fleet, then records it locally.
-//
-// THE ORDER CARRIES THE GUARANTEE. The fleet's answer decides, and the local
-// write happens only after it says yes — the other order would record a
-// dispatch this node is about to be refused, and an operator reading the
-// dashboard would see a fire that never happened.
-//
-// The local write is BEST EFFORT and its own answer is discarded. It is an
-// audit row: failing the claim because the row could not be written would turn
-// a full disk into a company whose crons stop, and a `false` from it means the
-// row is already there, which is not a reason to skip a fire the fleet has
-// just granted.
+// Claim takes the fire on the fleet, which alone decides it.
 func (c *SharedClaimer) Claim(ctx context.Context, run Run) (bool, error) {
 	// The instant on the shared record is the fire's DUE time, never the
 	// wall clock: this package has exactly one clock and it is not here
@@ -96,18 +85,15 @@ func (c *SharedClaimer) Claim(ctx context.Context, run Run) (bool, error) {
 		return false, fmt.Errorf("schedule: claim %s for runner %q on the fleet: %w",
 			minute, run.TargetHandle, err)
 	}
-	if !won {
-		return false, nil
+	return won, nil
+}
+
+// Record writes the fire to this node's audit ledger, where it has one.
+func (c *SharedClaimer) Record(ctx context.Context, run Run) error {
+	if c.history == nil {
+		return nil
 	}
-	if c.history != nil {
-		if _, err := c.history.Claim(ctx, run); err != nil {
-			log.WarnContext(ctx, "scheduled_run_not_recorded", "error", err,
-				"schedule", run.ScheduleName, "scope_id", run.ScopeID,
-				"fire", run.FireLabel,
-				"detail", "the fire was claimed and dispatched; only this node's audit row is missing")
-		}
-	}
-	return true, nil
+	return c.history.Record(ctx, run)
 }
 
 // MinuteClaimed asks the FLEET whether any claim holds the minute, and never
