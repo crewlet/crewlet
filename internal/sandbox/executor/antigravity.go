@@ -85,12 +85,11 @@ func (AntigravityCLI) resumeRefusal() executorkeep.Loss { return executorkeep.Lo
 // (measured on 1.5.30), so a run's id is the one its stream's `init` names.
 func (AntigravityCLI) mintsSession() bool { return true }
 
-// agySupported is the one Antigravity CLI release this runner is written for,
-// its profile's executor floor ([runnerFloor]), every behaviour here measured
-// on it. Any other release, or one whose release cannot be read, is refused
-// before anything runs: the binary updates itself unless told not to
-// ([AntigravityCLI.Pins]), and nothing here was read for another.
-func agySupported() string { return runnerFloor(AntigravityCLIName) }
+// agyFloor is the oldest Antigravity CLI release this runner drives, its
+// profile's executor floor ([runnerFloor]), every behaviour here measured on
+// it. An older one, or one whose release cannot be read, is refused before
+// anything runs.
+func agyFloor() string { return runnerFloor(AntigravityCLIName) }
 
 // Session is the session an Antigravity CLI run works in ([Harness.Session]):
 // the one it continues, or a fresh one with no id, which the harness mints and
@@ -144,7 +143,7 @@ var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 
 // agyScript is a run's script, giving its harness the job's grace
 // ([sandbox.JobStopGrace]) to go once asked to end: the end protocol
-// (end.go); the release held to [agySupported]; the session settled and
+// (end.go); the release held to [agyFloor]; the session settled and
 // restored where carried ([agySessionGate]); the home judged and the roots
 // ([agyRoots]); the agent ([Paths.AgyAgent]); a resume refused for a root it
 // no longer adds ([agyGiven], [agyFallBack]); the session recorded
@@ -161,8 +160,9 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	b.WriteString(endPrologue(paths, sandbox.JobStopGrace))
 	b.WriteString(endHarness(""))
 	b.WriteString(agyRelease)
-	line(`if [ "$rv" != %s ]; then printf 'crewlet: this box runs Antigravity CLI %%s, and this runner runs Antigravity CLI %s alone: install Antigravity CLI %s\n' "${rv:-that prints no release}" >&2; exit 1; fi`,
-		q(agySupported()), agySupported(), agySupported())
+	line(`%s
+if %s || %s; then printf 'crewlet: this box runs Antigravity CLI %%s, and this runner runs Antigravity CLI %s or newer (a release it cannot read counts as older): install Antigravity CLI %s or newer\n' "${rv:-that prints no release}" >&2; exit 1; fi`,
+		releaseSplit, releaseUnread(), releaseBelow(agyFloor()), agyFloor(), agyFloor())
 	line(`p=%s`, q(paths.AgyBrief()))
 	line(`st=%s`, q(paths.AgyStage()))
 	b.WriteString(agySessionGate(session, paths))
@@ -241,6 +241,9 @@ const (
 // from the brief, the sign-in's settings ([agySettings]), the run's agent
 // ([agyAgent], an as [agyScript] reads it), the model and
 // effort, the session it continues where its gate kept one, and the roots.
+// --no-server, since a run needs a process of its own, whatever the home's
+// setting: its key, environment, directory and tools are that run's (1.5.30
+// and 1.6.2 take the flag, and it costs a run no tool: measured).
 // NO --print-timeout: its default waits for the turn, which the turn's own cap
 // bounds, and 1.5.30 exits 0.15 to 0.55 s after its result, a 429 it gave up
 // on included, once it has checkpointed its conversation (measured); a
@@ -248,7 +251,7 @@ const (
 func agyCommand(req sandbox.RunRequest) string {
 	q := shellword.Quote
 	parts := []string{"agy", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--dangerously-skip-permissions", "--disable-slash-commands", `--settings "$ag"`, `--agent "$an"`}
+		"--no-server", "--dangerously-skip-permissions", "--disable-slash-commands", `--settings "$ag"`, `--agent "$an"`}
 	if req.Model != "" {
 		parts = append(parts, "--model", q(req.Model))
 	}

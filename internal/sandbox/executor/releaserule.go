@@ -25,10 +25,6 @@ type releaseRule struct {
 
 	// floor is the oldest release whose sessions the runner continues.
 	floor string
-
-	// exact says floor alone continues, a newer release's box and session neither:
-	// the engine's side alone, for a script that refuses every other release itself.
-	exact bool
 }
 
 // ruleReleaseDigits is the most digits of one of a release's numbers the rule
@@ -71,8 +67,6 @@ func (r releaseRule) inPlace(box string) (bool, string) {
 		return false, r.boxUnread()
 	case !releaseAtLeast(box, r.floor):
 		return false, r.boxBelow(box)
-	case r.exact && box != r.floor:
-		return false, fmt.Sprintf("this build continues %s sessions only on %s, and this box runs %s", r.harness, r.floor, box)
 	}
 	return true, ""
 }
@@ -85,9 +79,6 @@ func (r releaseRule) writer(writer string) (bool, string) {
 	case !releaseAtLeast(writer, r.floor):
 		return false, fmt.Sprintf("the session was written by %s %s, older than %s, the oldest whose sessions "+
 			"are continued", r.harness, writer, r.floor)
-	case r.exact && writer != r.floor:
-		return false, fmt.Sprintf("this build continues %s sessions only on %s, and the session was written by %s",
-			r.harness, r.floor, writer)
 	}
 	return true, ""
 }
@@ -129,11 +120,20 @@ func (r releaseRule) judge(writer string) string {
 		before, after, _ := strings.Cut(why, mark)
 		return q(before) + `"$rv"` + q(after)
 	}
-	return `rvx=${rv%%.*} rvz=${rv#*.}; rvy=${rvz%%.*} rvz=${rvz#*.}` + "\n" +
-		fmt.Sprintf(`if [ -z "$rv" ] || [ ${#rvx} -gt %[1]d ] || [ ${#rvy} -gt %[1]d ] || [ ${#rvz} -gt %[1]d ]; then w=%[2]s`+"\n",
-			ruleReleaseDigits, q(r.boxUnread())) +
+	return releaseSplit + "\n" +
+		fmt.Sprintf("if %s; then w=%s\n", releaseUnread(), q(r.boxUnread())) +
 		fmt.Sprintf("elif %s; then w=%s\n", releaseBelow(r.floor), said(r.boxBelow(mark))) +
 		fmt.Sprintf("elif %s; then w=%s; fi\n", releaseBelow(writer), said(r.boxOlder(mark, writer)))
+}
+
+// releaseSplit reads the box's release rv ([bareReleaseShell]) into its three
+// numbers rvx, rvy and rvz.
+const releaseSplit = `rvx=${rv%%.*} rvz=${rv#*.}; rvy=${rvz%%.*} rvz=${rvz#*.}`
+
+// releaseUnread is the shell condition that the rule cannot place the release
+// [releaseSplit] read ([ruleReads]).
+func releaseUnread() string {
+	return fmt.Sprintf(`[ -z "$rv" ] || [ ${#rvx} -gt %[1]d ] || [ ${#rvy} -gt %[1]d ] || [ ${#rvz} -gt %[1]d ]`, ruleReleaseDigits)
 }
 
 // releaseBelow is the shell condition that the release rvx.rvy.rvz is older than

@@ -4905,6 +4905,9 @@ antigravity-cli:
   complete_args:
     - "--output-format"
     - "stream-json"
+    # A call needs a process of its own, never agy's shared server: its key,
+    # environment, directory and tools are that call's.
+    - "--no-server"
     - "--dangerously-skip-permissions"
     - "--disable-slash-commands"
     - "--agent"
