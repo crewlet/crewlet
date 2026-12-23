@@ -121,9 +121,12 @@ const reanchorOwn = "Each data node re-anchors its own copy of this log. Run her
 const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, evict " +
 	"every node that stands at the new generation, then re-anchor here every log this node refuses. This node " +
 	"can't evict one over these rows, which are keyed to a stream that was deleted. If a peer still runs, evict " +
-	"it there (`crewlet retention evict <peer> -confirm <peer> -force`) and stop it. If it's gone for good, stop " +
-	"this node, " + MoveAside + " and start it. Evict the peer from here and stop this node. Remove the new " +
-	"database and its `-wal`, put back what was moved aside, and start it"
+	"it there (`crewlet retention evict <peer> -confirm <peer> -force`) and stop it. If it's gone for good, " +
+	evictFromEmpty
+
+// evictFromEmpty is how a node whose rows are of a deleted stream evicts a peer that is gone.
+const evictFromEmpty = "stop this node, " + MoveAside + " and start it. Evict the peer from here and stop this " +
+	"node. Remove the new database and its `-wal`, put back what was moved aside, and start it"
 
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.

@@ -243,6 +243,25 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		t.Errorf("over rows keyed to no stream the refusal says %q, want the eviction", said)
 	}
 
+	// A PEER FURTHER ON THE DELETED LOG re-anchored nothing on this one: it has no snapshot
+	// to adopt yet, and evicting it over its own rows would be refused as well.
+	// Mutation: count it among those that re-anchored the log and this fails.
+	in = reanchorInputs()
+	for want, peers := range map[string][]string{
+		`"node-2" stands at a later generation than this node's 1`:                  {"node-2"},
+		"Re-anchor " + probeStream + " on node-2 first":                             {"node-2"},
+		`"node-2" and "node-3" stand at a later generation`:                         {"node-2", "node-3"},
+		"on the one of them at the highest generation first. This node then adopts": {"node-2", "node-3"},
+	} {
+		in.FurtherOnDeleted = peers
+		_, err = statelog.PermitReanchor(in, confirmed())
+		said, _ = statelog.Tell(err)
+		if !strings.Contains(said, want) || !strings.Contains(said, string(statelog.StopUndecidedRebuilt)) ||
+			!strings.Contains(said, "put back what was moved aside") || strings.Contains(said, "evict it there") {
+			t.Errorf("over %v further on the deleted log the refusal says %q, want %q", peers, said, want)
+		}
+	}
+
 	// AND A LOG THAT STILL HOLDS WHAT THE ROWS ARE MISSING names them too:
 	// it is what a node a peer re-anchored past reads, stopped on the
 	// peer's generation, and the case is decided before the fleet is.
@@ -351,6 +370,20 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	rebuilt.Elsewhere, rebuilt.Node = []statelog.ReanchoredElsewhere{both}, "node-1"
 	if said := says(rebuilt); !strings.Contains(said, itself) || !strings.Contains(said, peerItself) || strings.Contains(said, peerHere) {
 		t.Errorf("and over a rebuilt log %q, want no eviction of the peer from here", said)
+	}
+	// WHERE THE PEER'S ROWS OF THAT LOG ARE OF A DELETED STREAM neither can be evicted over
+	// its own: the peer re-anchors first, or, each past the other, one of the two is emptied.
+	gone := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Deleted: true}
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
+	if said := says(rebuilt); !strings.Contains(said, "Re-anchor OTHER and every other log it names on node-2 first") ||
+		strings.Contains(said, "evict it there") {
+		t.Errorf("over a peer's rows of a deleted log the refusal says %q, want it to re-anchor first", said)
+	}
+	gone.Behind = true
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{gone}
+	if said := says(rebuilt); !strings.Contains(said, "one of the two has to give up what only its rows hold") ||
+		strings.Contains(said, " -force`") {
+		t.Errorf("where each is past the other on deleted logs the refusal says %q, want one emptied", said)
 	}
 	// EACH NODE'S OWN COPY splits nothing, and nor does a fleet where nobody did.
 	own := restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"})
