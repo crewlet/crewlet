@@ -452,8 +452,8 @@ moved while it was on its way, and sends it again only after the ack window. Unt
 the node's rows would stand still; on the vector and usage logs, which keep one record a
 subject and so have gaps, it would arrive behind newer ones, be taken for a copy, and its
 row never be written. A reader standing at the checkpoint with nothing in flight is left
-alone; any other, and one the broker no longer holds, is made anew there, retried until
-the broker answers.
+alone; any other is moved back there, and one the broker no longer holds is made anew.
+While the broker does not say which it is, the node changes nothing and asks again.
 
 A fetch also fails at a delivery that is not the next the reader counted: one before it
 never arrived, or the reader was made anew behind the node. `statelog_apply_retrying`

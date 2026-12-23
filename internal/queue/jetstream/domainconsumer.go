@@ -79,6 +79,17 @@ const domainConsumerMaxAckPending = statelog.FetchMessages
 // exists to release the broker's redelivery state, not to protect the applier.
 const domainConsumerAckWait = 30 * time.Second
 
+// resumeBound is how long one [DomainConsumer.ResumeAt] waits on the broker before its
+// loop is told, and asks again: until then the node's rows stand still.
+//
+// THREE SECONDS, a tenth of the ack window it exists to undercut. The consumer's own leader
+// has up to half of it to move the reader, which takes milliseconds, and a rebuild, a third
+// of a second on a loaded fleet of three, has the rest. What it cuts short is a write sent
+// while its group had no leader, dropped and not delayed, which the provisioning's own term
+// ([jsprovision.AskTerm]) would wait out for fifteen seconds with a leader long elected.
+// On a broker slower than this the next call goes on from what the last one's requests did.
+const resumeBound = 3 * time.Second
+
 // DomainConsumer opens (or creates) this node's durable reader of a domain's
 // log, resuming at `after + 1`, past the SQL checkpoint (the beginning when
 // `after` is zero): never the head, which skips what was published before the
@@ -330,16 +341,16 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 }
 
 // ResumeAt implements [statelog.Fetcher]: the next fetch begins with the first record
-// after `after`. A consumer placed there and never pulled from since is there already,
-// as every open and every reset leaves one. Any other is looked up, and rebuilt
-// ([DomainConsumer.Reset]) unless it stands there ([DomainConsumer.standsAt]): what it
-// delivered and nobody consumed comes back an ack window later, behind newer records.
-//
-// LOOKED UP, never told from the pull: a pull nobody served (`503`) is refused alike by a
-// consumer not reachable yet, which stays, and by one the broker no longer holds. A lookup
-// nobody answers rebuilds too, which is always correct and all that brings back a consumer
-// whose own group has no leader.
+// after `after`. A consumer placed there and never pulled from since is there already, as
+// every open and every reset leaves one. Of any other THE BROKER IS ASKED, never the pull,
+// which ends alike for a consumer that stays and for one the broker lost: one that stands
+// there is kept ([DomainConsumer.standsAt]); one that stands elsewhere is moved there
+// ([DomainConsumer.putBack]), as what it delivered and nobody consumed comes back an ack
+// window later, behind newer records; one that is gone is rebuilt ([DomainConsumer.Reset]);
+// and no answer within [resumeBound] is an error, to be asked again.
 func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
+	ctx, cancel := context.WithTimeout(ctx, resumeBound)
+	defer cancel()
 	config := domainConsumerConfig(c.name, after)
 	c.mu.Lock()
 	closed, p := c.closed, c.pull
@@ -352,28 +363,87 @@ func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
 	case there:
 		return nil
 	}
-	if cons, err := c.lookup(ctx); err == nil && c.standsAt(ctx, cons.CachedInfo(), p, after) {
-		c.mu.Lock()
-		c.cons, c.want = cons, config
-		c.mu.Unlock()
+	cons, err := c.lookup(ctx)
+	stands := false
+	if err == nil {
+		stands, err = c.standsAt(ctx, cons.CachedInfo(), p, after)
+	}
+	switch {
+	case errors.Is(err, jetstream.ErrConsumerNotFound):
+		return c.Reset(ctx, after)
+	case err != nil:
+		return fmt.Errorf("jetstream: ask where the domain consumer %s on %s "+
+			"stands: %w", c.name, c.stream, err)
+	case !stands:
+		return c.putBack(ctx, cons, after)
+	}
+	c.mu.Lock()
+	c.cons, c.want = cons, config
+	c.mu.Unlock()
+	return nil
+}
+
+// putBack moves cons, which the broker holds, to the first record after `after` by asking
+// ITS OWN GROUP'S leader: a delete and a create both wait on the metadata group, and drop
+// while that has no leader. The rebuild ([DomainConsumer.Reset]) is for what this leaves:
+// a place before the consumer's first start, which the broker refuses, and a server that
+// does not know the request (nats-server before 2.14), which answers nothing.
+//
+// THE STANDING PULL GOES FIRST: the broker serves a request it left standing before the next
+// reader's, so the records put back would go to an inbox nobody reads. The handle then holds
+// no consumer, so after a failure the next call looks it up, and keeps one this did move.
+func (c *DomainConsumer) putBack(ctx context.Context, cons jetstream.Consumer, after uint64) error {
+	c.mu.Lock()
+	c.cons = nil
+	if c.pull != nil {
+		c.pull.close()
+		c.pull = nil
+	}
+	c.mu.Unlock()
+	askCtx, cancel := context.WithTimeout(ctx, resumeBound/2)
+	defer cancel()
+	//metaterm:bound the consumer's own group answers it, never the metadata group; a rebuild follows (resumeBound)
+	moved, err := c.q.js.ResetConsumerToSequence(askCtx, c.stream, c.name, after+1)
+	if err != nil {
+		if resetErr := c.Reset(ctx, after); resetErr != nil {
+			return fmt.Errorf("%w (its own leader did not move it there: %w)", resetErr, err)
+		}
 		return nil
 	}
-	return c.Reset(ctx, after)
+	c.mu.Lock()
+	c.cons = movedConsumer{Consumer: cons, info: moved.ConsumerInfo}
+	c.want = domainConsumerConfig(c.name, after)
+	c.mu.Unlock()
+	return nil
 }
+
+// movedConsumer is a consumer as its move left it: the handle it was looked up as still
+// says what it had delivered before, which the next pull would count from
+// ([puller.countFrom]).
+type movedConsumer struct {
+	jetstream.Consumer
+	info *jetstream.ConsumerInfo
+}
+
+// CachedInfo implements [jetstream.Consumer].
+func (m movedConsumer) CachedInfo() *jetstream.ConsumerInfo { return m.info }
 
 // standsAt reports whether the consumer info describes hands over the first record after
 // `after` next, to the reader p (nil for one that has not pulled yet): it agrees with that
 // position ([driftOf]), and has delivered exactly what p counted. A higher count is a
 // delivery p never had, and a lower one an answer from a member behind the leader that
 // served p, which would call a consumer in place that is past it.
+//
+// AN ANSWER THAT WAS OLD KEEPS NO READER STUCK: what the consumer then delivers is not what
+// p counts next ([puller.outOfStep]), or the broker refuses the fetch, and it is asked anew.
 func (c *DomainConsumer) standsAt(ctx context.Context, info *jetstream.ConsumerInfo,
-	p *puller, after uint64) bool {
+	p *puller, after uint64) (bool, error) {
 
 	if info == nil || p != nil && !p.countsWith(info) {
-		return false
+		return false, nil
 	}
-	drift, _, _ := c.driftFrom(ctx, info, after)
-	return drift == driftNone
+	drift, _, err := c.driftFrom(ctx, info, after)
+	return drift == driftNone, err
 }
 
 // consumerFor is the current broker-side consumer, created if a failed reset
