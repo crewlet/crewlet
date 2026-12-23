@@ -1,0 +1,150 @@
+package engine
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// A PEER THAT RE-ANCHORED A REBUILT LOG AND IS GONE IS EVICTED FROM THE NODE IT LEFT
+// BEHIND, over that node's own rows, which are keyed to the stream that was deleted. The
+// node then re-anchors past the peer's generation and writes again, with every row it had.
+func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testing.T) {
+	t.Parallel()
+	for name, published := range map[string]bool{
+		"its row names the generation it opened": true,
+		"it died before its row said so":         false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, cfg := leftOnARebuiltLog(t)
+			e, _ := bootNode(t, &b, cfg)
+			running := opensAsALostPeer(t, e, published)
+			res := evictsTheLostPeer(t, e)
+			if !res.Complete() {
+				t.Fatalf("the eviction over the rows left behind = %+v, want every log to hold it", res)
+			}
+			goesOnPastTheLostPeer(t, e, running)
+		})
+	}
+}
+
+// THE LONG WAY ROUND, over a database the node starts empty and puts away again.
+func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedFromAnEmptyDatabase(t *testing.T) {
+	t.Parallel()
+	b, cfg := leftOnARebuiltLog(t)
+	e, back := bootNode(t, &b, cfg)
+	opensAsALostPeer(t, e, true)
+	file := back.Store.ReplicatedFile()
+	stopNode(e, back)
+	movesRows(t, file, file+".aside")
+	e, back = bootNode(t, &b, cfg)
+	if res := evictsTheLostPeer(t, e); !res.Complete() {
+		t.Fatalf("the eviction from an empty database = %+v, want every log to hold it", res)
+	}
+	stopNode(e, back)
+	movesRows(t, file, file+".taken")
+	movesRows(t, file+".aside", file)
+	e, _ = bootNode(t, &b, cfg)
+	goesOnPastTheLostPeer(t, e, e.core.Load().log.Domain(worklet.Domain{}.Name()))
+}
+
+// leftOnARebuiltLog is a stopped node with a row of the tracker's, whose log was deleted since.
+func leftOnARebuiltLog(t *testing.T) (config.Bootstrap, *config.Company) {
+	t.Helper()
+	base := brokertest.TempDir(t)
+	b := testBootstrap(t)
+	b.Node.ID = "node-b"
+	b.Store.Path = filepath.Join(base, "b", "crewlet.db")
+	brokertest.StoreIn(&b.Stream, filepath.Join(base, "stream"))
+	SeedStore(t, &b)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	e, back := bootNode(t, &b, cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	mustEvict(t, e, "a write before the log is rebuilt", "op-before", "node-before")
+	js := jetStreamOn(t, back)
+	e.Stop(context.Background())
+	if err := js.DeleteStream(t.Context(), worklet.Domain{}.Stream().Name); err != nil {
+		t.Fatalf("delete the tracker's log: %v", err)
+	}
+	back.Close(context.Background())
+	return b, cfg
+}
+
+// opensAsALostPeer puts node-x's record opening generation 1 on the rebuilt log and, where
+// published, its row on the register.
+func opensAsALostPeer(t *testing.T, e *Engine, published bool) *runningLog {
+	t.Helper()
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
+		Generation: 1, Case: statelog.ReanchorRecreated, By: "ops-x", Writer: "node-x", At: time.Now().UTC(),
+		Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt},
+	})
+	if err != nil {
+		t.Fatalf("encode node-x's generation record: %v", err)
+	}
+	zero := uint64(0)
+	seq, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+record.Subject.String(),
+		record.OpID, &zero, running.signer.Seal(record.Payload))
+	if err != nil {
+		t.Fatalf("append node-x's generation record: %v", err)
+	}
+	if published {
+		if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: 1, Seq: seq,
+				AppliedThrough: seq, StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+			t.Fatalf("publish node-x's row: %v", err)
+		}
+	}
+	if _, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator, Force: true,
+		Confirm: statelog.ConfirmationOf(stats.CreatedAt)}); err == nil {
+		t.Fatal("the log was re-anchored while node-x still counts")
+	} else {
+		t.Logf("a forced reanchor while node-x counts: %s", toldOrError(err))
+	}
+	return running
+}
+
+func evictsTheLostPeer(t *testing.T, e *Engine) GateResult {
+	t.Helper()
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x",
+		OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
+	if err != nil {
+		t.Fatalf("evict node-x: %v", err)
+	}
+	return res
+}
+
+func goesOnPastTheLostPeer(t *testing.T, e *Engine, running *runningLog) {
+	t.Helper()
+	view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
+	if err != nil {
+		t.Fatalf("ReanchorStatus: %v", err)
+	}
+	plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	if err != nil || plan.Generation != 2 || plan.Case != statelog.ReanchorRecreated {
+		t.Fatalf("the reanchor once node-x is evicted = %+v, %v, want the rebuilt log's into generation 2", plan, err)
+	}
+	mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
+	for _, node := range []string{"node-before", "node-x", "node-after"} {
+		if got := countRows(t, e, `SELECT COUNT(*) FROM tracker_evictions
+			WHERE node_id = ? AND readmitted_position IS NULL`, node); got != 1 {
+			t.Errorf("%d eviction row(s) of %s, want 1", got, node)
+		}
+	}
+}
