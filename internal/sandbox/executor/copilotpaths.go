@@ -149,6 +149,10 @@ func (p Paths) CopilotSettingsAside() string { return p.WorkDir() + "/copilot-se
 // ([copilotAttempts]).
 func (p Paths) CopilotArmed() string { return p.WorkDir() + "/copilot-armed" }
 
+// CopilotUnheld is the mark the run's extension leaves where Copilot holds
+// nothing of the session the run continues ([copilotUnheldEvent]).
+func (p Paths) CopilotUnheld() string { return p.WorkDir() + "/copilot-unheld" }
+
 // CopilotEnding is the mark the run's script writes as the engine ends the
 // run, before it signals Copilot ([copilotEndHarness]): the extension stays
 // past Copilot's SIGTERM to refuse the main agent's every prompt.

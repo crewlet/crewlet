@@ -66,6 +66,9 @@ type piExtensionSettings struct {
 	// Checkouts is how the extension hands a checkout cloned during the run
 	// its instructions and skills, nil where the box has no note helper.
 	Checkouts *piNestedHand `json:"checkouts,omitempty"`
+	// Record is where the script says which session the run continues
+	// ([Paths.SessionRecord]), which the extension holds pi to.
+	Record string `json:"record,omitempty"`
 }
 
 // piServer is one MCP server the extension registers: its name and the

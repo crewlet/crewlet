@@ -582,7 +582,7 @@ func TestEveryOpenCodePackTrimsAtTheTakesBounds(t *testing.T) {
 	cursor := ocStartCursor("msg_1d8699fae001Qp6E4C1MPr6kP4")
 	for page, want := range map[string]string{
 		`{"data":[],"cursor":{"previous":"cHJl","next":"` + cursor + `"}}`: cursor,
-		`{"data":[]}`: "",
+		`{"data":[{"id":"msg_1d8699fae001Qp6E4C1MPr6kP4"}]}`:               "",
 	} {
 		stub := filepath.Join(t.TempDir(), "opencode")
 		writeHostProgram(t, stub, []byte("#!/bin/sh\nprintf '%s' "+shellword.Quote(page)+"\n"), 0o700)

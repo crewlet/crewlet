@@ -259,6 +259,10 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	b.WriteString(recordsDue())
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
 	b.WriteString(copilotUsage())
+	// THE FIRST PROMPT REFUSED (copilot_steer.js), so nothing ran: the run ends
+	// here, its usage stated as none and nothing packed.
+	line(`if [ -f %s ]; then printf '{"type":"%s","data":{"session":"%%s"}}\n' "$s"; cput; trap - EXIT TERM INT HUP; exit 1; fi`,
+		q(paths.CopilotUnheld()), copilotUnheldEvent)
 	b.WriteString(copilotCapture(paths))
 	// THE HOME'S BACK BEFORE THE SCRIPT EXITS, not by its EXIT trap: in one,
 	// busybox runs no trap of the put-back's own ([heldFree]).
@@ -808,7 +812,8 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		// its id across runs, and a state an earlier run left must count nothing.
 		settings := copilotExtensionSettings{Cap: req.Limits.MaxTurns, Bridges: bridges,
 			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt(),
-			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds()}
+			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds(),
+			Record: paths.SessionRecord(), Unheld: paths.CopilotUnheld()}
 		if extended {
 			settings.Helper, settings.Nested = paths.CopilotNoteHelper(), paths.CopilotRepo()+"/nested.json"
 			settings.Kept = paths.CopilotRepo() + "/kept"
@@ -914,7 +919,8 @@ func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp", p.CopilotTrustAdded() + ".next",
 		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
-		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen()}
+		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen(),
+		p.CopilotUnheld()}
 }
 
 // copilotEndHarness is the script's `endharness` ([endHarness]) with the

@@ -15,9 +15,20 @@ import (
 const refusedID = "22222222-2222-4222-8222-222222222222"
 
 // collectContinued is what runner's collection makes of a job that continued
-// refusedID, left stream and stderr and exited with exit.
+// refusedID or, continued `no`, began a session of its own, left stream and stderr
+// and exited with exit.
 func collectContinued(t *testing.T, runner *executor.Runner, output func(executor.Paths) executor.Output,
 	continued, stream, stderr, exit string,
+) sandbox.Result {
+	t.Helper()
+	return collectRecorded(t, runner, output, "id "+refusedID+"\ncontinued "+continued+"\nwhy \nrelease 1.6.0\n",
+		stream, stderr, exit)
+}
+
+// collectRecorded is what runner's collection makes of a job that left record as its
+// session's, stream and stderr, and exited with exit.
+func collectRecorded(t *testing.T, runner *executor.Runner, output func(executor.Paths) executor.Output,
+	record, stream, stderr, exit string,
 ) sandbox.Result {
 	t.Helper()
 	b := box(t, runner)
@@ -25,7 +36,7 @@ func collectContinued(t *testing.T, runner *executor.Runner, output func(executo
 	b.Put(output(p).Stdout, stream)
 	b.Put(p.Err(), stderr)
 	b.Put(p.ExitCode(), exit)
-	b.Put(p.SessionRecord(), "id "+refusedID+"\ncontinued "+continued+"\nwhy \nrelease 1.6.0\n")
+	b.Put(p.SessionRecord(), record)
 	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
@@ -77,11 +88,22 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 		"codex, a rollout with no header": {executor.NewCodex(), executor.Codex{}.Output, "",
 			codexSaid + "-32603 failed to read thread: thread-store internal error: failed to read session metadata " +
 				"/w/r.jsonl: rollout /w/r.jsonl does not start with session metadata" + codexEnds, true},
+		"codex, a rollout it reads nothing of": {executor.NewCodex(), executor.Codex{}.Output, "",
+			"notehelper: resuming the Codex session on this launch's model: codex reads nothing of thread " + id + codexEnds, true},
 		"codex, another error of its server": {executor.NewCodex(), executor.Codex{}.Output, "",
 			codexSaid + "-32603 internal error" + codexEnds, false},
 		"qwen code, an unknown id": {executor.NewQwenCode(), executor.QwenCode{}.Output,
 			`{"type":"crewlet_qwen_end","error":{"message":"session/load: Resource not found: session:` + id + `"}}` + "\n",
 			"Error handling request {\n  method: 'session/load',\n}\n", true},
+		"qwen code, a session it reads nothing of": {executor.NewQwenCode(), executor.QwenCode{}.Output,
+			`{"type":"crewlet_qwen_end","error":{"message":"session/load: Qwen Code reads nothing of session:` + id + `"}}` + "\n" +
+				`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + id +
+				`","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}` + "\n",
+			"", true},
+		"opencode, a session of no messages": {executor.NewOpenCode(), executor.OpenCode{}.Output, "",
+			"crewlet: OpenCode holds no message of the session this run continues: " + id + "\n", true},
+		"pi, a session of no messages": {executor.NewPi(), executor.Pi{}.Output, `{"type":"crewlet.extension"}` + "\n",
+			"crewlet: Pi holds no message of the session this run continues: " + id + "\n", true},
 		"copilot, a file that is no session": {executor.NewCopilot(), executor.Copilot{}.Output, "",
 			"Error: Session '" + id + "' was found but could not be loaded.\n" +
 				"Error: Session file is corrupted (line 1: expected ident at column 2)\n", true},
@@ -133,12 +155,16 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 			if !strings.Contains(res.Error, "refused to resume the session") {
 				t.Errorf("the failure says %q, want that its harness refused the resume", res.Error)
 			}
+			began := `{"type":"an.event.no.release.has"}`
+			if strings.HasPrefix(name, "qwen code") {
+				began = `{"type":"crewlet_qwen_session","session_id":"` + id + `"}`
+			}
 			for what, other := range map[string]sandbox.Result{
 				"a run that started its own session": collectContinued(t, tc.runner, tc.output, "no", tc.stream, tc.stderr, "1"),
 				"a run that exited 0":                collectContinued(t, tc.runner, tc.output, "yes", tc.stream, tc.stderr, "0"),
 				"a run killed from outside":          collectContinued(t, tc.runner, tc.output, "yes", tc.stream, tc.stderr, "137"),
 				"a run whose turn may have begun": collectContinued(t, tc.runner, tc.output, "yes",
-					`{"type":"an.event.no.release.has"}`+"\n"+tc.stream, tc.stderr, "1"),
+					began+"\n"+tc.stream, tc.stderr, "1"),
 			} {
 				if other.ResumeRefused {
 					t.Errorf("%s reads as a refused resume (%q)", what, other.Error)
