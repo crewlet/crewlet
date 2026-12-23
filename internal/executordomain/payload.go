@@ -257,10 +257,14 @@ type HarnessFiles struct {
 	// Unmerged is each text an apply left out that is kept beside the set, for a
 	// run to merge or a person to read, UnmergedAgain each one kept already that it
 	// lost again, and UnmergedGone each the record drops: for newer ones, since the
-	// file says the same, or for a person.
+	// file says the same, or for a person. UnmergedYielded is each of those that went for
+	// a newer one, merged by nobody and deleted by nobody: a job that still has it leaves
+	// it again ([HarnessSavedFile]'s Unkept).
 	Unmerged      []HarnessUnmerged     `json:"unmerged,omitempty"`
 	UnmergedAgain []HarnessUnmergedText `json:"unmerged_again,omitempty"`
 	UnmergedGone  []HarnessUnmergedText `json:"unmerged_gone,omitempty"`
+
+	UnmergedYielded []HarnessUnmergedText `json:"unmerged_yielded,omitempty"`
 
 	// Saved is what the record says of its job's saved copies, nil for a job that
 	// saves nothing while it runs.

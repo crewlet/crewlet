@@ -274,6 +274,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.HarnessFiles{Handle: id, Harness: "claude-code",
 			UnmergedGone: []executordomain.HarnessUnmergedText{{Path: "memory/" + id + ".md",
 				Digest: executorkeep.FileDigest(id)}}}
+	case "HarnessFiles.UnmergedYielded":
+		h := harnessOf(id)
+		h.UnmergedGone = []executordomain.HarnessUnmergedText{{Path: "memory/" + id + ".md",
+			Digest: executorkeep.FileDigest(id)}}
+		h.UnmergedYielded = h.UnmergedGone
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.Wide":
 		// ONE FILE MORE than a build before it applies, each removed.
 		wide := executordomain.HarnessFiles{Handle: id, Harness: "claude-code", Wide: true}

@@ -119,13 +119,15 @@ type HarnessShown struct {
 //
 // Refused is the digest of the job's text another's stands in the place of, Base and
 // Stored then being what they were before: a text kept beside the set, or refused for
-// a person's delete, once. Gone from there since, it is not left there again.
+// a person's delete, once. Gone from there since, it is not left there again, but where
+// Unkept says it is kept nowhere for want of room alone.
 type HarnessSavedFile struct {
 	Path   string                 `json:"path"`
 	Base   *executorkeep.FileBase `json:"base,omitempty"`
 	Stored string                 `json:"stored,omitempty"`
 
 	Refused string `json:"refused,omitempty"`
+	Unkept  bool   `json:"unkept,omitempty"`
 }
 
 // savedRow is a saved copy's row and the position that wrote it.
@@ -138,7 +140,7 @@ type savedRow struct {
 const (
 	harnessSavedKey = "sqlite_autoindex_executor_harness_saved_1"
 
-	harnessSavedStatement = `SELECT path, base, stored, refused, version FROM executor_harness_saved INDEXED BY ` +
+	harnessSavedStatement = `SELECT path, base, stored, refused, unkept, version FROM executor_harness_saved INDEXED BY ` +
 		harnessSavedKey + ` WHERE agent_handle = ? AND harness = ? AND launch = ? ORDER BY path`
 )
 
@@ -155,7 +157,7 @@ func readHarnessSaved(ctx context.Context, tx *sql.Tx, handle, harness, launch s
 	for rows.Next() {
 		var r savedRow
 		var base string
-		err = rows.Scan(&r.Path, &base, &r.Stored, &r.Refused, &r.version)
+		err = rows.Scan(&r.Path, &base, &r.Stored, &r.Refused, &r.Unkept, &r.version)
 		if err == nil && base != "" {
 			err = json.Unmarshal([]byte(base), &r.Base)
 		}
@@ -311,7 +313,8 @@ func asSavedLast(f executorkeep.FileChange, base *executorkeep.FileBase) bool {
 
 // savedNow is what the record says of the job's copies: each file of t the plan
 // kept, as the box holds it. One it left out keeps the copy before, so the job's
-// next save offers it again, and says which text of it was refused.
+// next save offers it again, and says which text of it was refused; where that has no
+// room and an older one of the job's is still kept, the older one.
 func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 	if t.Job == nil {
 		return nil, nil
@@ -334,9 +337,12 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 			if row.Path != "" {
 				base = row.Base
 			}
-			if _, index := p.format(f.Format).(executorkeep.Index); !index && p.isOvertaken(path) && !f.Removed() &&
-				row.Refused != f.Digest && !slices.ContainsFunc(p.unkept, func(u HarnessUnmerged) bool { return u.Path == path }) {
-				out.Files = append(out.Files, HarnessSavedFile{Path: path, Base: base, Stored: row.Stored, Refused: f.Digest})
+			unkept := slices.ContainsFunc(p.unkept, func(u HarnessUnmerged) bool { return u.Path == path })
+			_, draft := p.drafts[path]
+			if p.isOvertaken(path) && !f.Removed() && (row.Refused != f.Digest || row.Unkept != unkept) &&
+				(!unkept || !draft) {
+				out.Files = append(out.Files, HarnessSavedFile{Path: path, Base: base, Stored: row.Stored,
+					Refused: f.Digest, Unkept: unkept})
 			}
 			continue
 		}
@@ -368,16 +374,23 @@ func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
 }
 
 // savedWith is what the record that carries of the turn's new texts says of the job's
-// copies: a text it has no room for was not refused, and is offered again.
+// copies: a text it has no room for is kept nowhere ([harnessPlanner.savedNow]).
 func (p *harnessPlanner) savedWith(carries []HarnessUnmerged) *HarnessSaved {
 	if p.saved == nil || len(carries) == len(p.unmerged) {
 		return p.saved
 	}
 	out := *p.saved
-	out.Files = slices.DeleteFunc(slices.Clone(out.Files), func(f HarnessSavedFile) bool {
+	out.Files = nil
+	for _, f := range p.saved.Files {
 		of := func(u HarnessUnmerged) bool { return u.Path == f.Path && u.Digest == f.Refused }
-		return slices.ContainsFunc(p.unmerged, of) && !slices.ContainsFunc(carries, of)
-	})
+		if slices.ContainsFunc(p.unmerged, of) && !slices.ContainsFunc(carries, of) {
+			f.Unkept = true
+			if _, draft := p.drafts[f.Path]; draft || reflect.DeepEqual(p.snap.saved[f.Path].HarnessSavedFile, f) {
+				continue
+			}
+		}
+		out.Files = append(out.Files, f)
+	}
 	return &out
 }
 

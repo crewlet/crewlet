@@ -9,7 +9,8 @@
 -- (executorkeep.FileBase), empty for a file the box no longer holds; `stored` the
 -- digest the set's file had once the save landed, empty for none; `refused` the
 -- digest of a text of the job's another's stood in the place of, which is left
--- beside the set once and never again; `saved_at` the
+-- beside the set once and never again, but where `unkept` is 1, for a text kept
+-- nowhere for want of room alone; `saved_at` the
 -- record's broker instant and `version` its packed position. A job's rows go with
 -- its final take, or once they are past the operation ledger's horizon, and with
 -- the seat.
@@ -21,6 +22,7 @@ CREATE TABLE executor_harness_saved (
     base         TEXT    NOT NULL,
     stored       TEXT    NOT NULL,
     refused      TEXT    NOT NULL,
+    unkept       INTEGER NOT NULL,
     saved_at     INTEGER NOT NULL,
     version      INTEGER NOT NULL,
     PRIMARY KEY (agent_handle, harness, launch, path)

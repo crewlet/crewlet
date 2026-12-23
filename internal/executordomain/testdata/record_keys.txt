@@ -121,6 +121,7 @@ executordomain.HarnessSavedFile.base
 executordomain.HarnessSavedFile.path
 executordomain.HarnessSavedFile.refused
 executordomain.HarnessSavedFile.stored
+executordomain.HarnessSavedFile.unkept
 executordomain.HarnessShown.runs
 executordomain.HarnessUnmerged.content
 executordomain.HarnessUnmerged.digest

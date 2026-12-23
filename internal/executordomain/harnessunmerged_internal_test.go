@@ -55,7 +55,8 @@ func TestAMalformedUnmergedTextIsRefused(t *testing.T) {
 			p.Turn, p.Unmerged, p.Remove = nil, nil, []string{"memory/b.md"}
 			p.UnmergedAgain = []HarnessUnmergedText{good.key()}
 		}},
-		"more than a set's": {OpHarnessApply, func(p *HarnessFiles) { p.UnmergedGone = make([]HarnessUnmergedText, executorkeep.HarnessUnmergedMax+1) }},
+		"yielded, not dropped": {OpHarnessApply, func(p *HarnessFiles) { p.UnmergedYielded = []HarnessUnmergedText{good.key()} }},
+		"more than a set's":    {OpHarnessApply, func(p *HarnessFiles) { p.UnmergedGone = make([]HarnessUnmergedText, executorkeep.HarnessUnmergedMax+1) }},
 	} {
 		if err := harnessWellFormed(tc.op, record(tc.change)); !errors.Is(err, ErrInvalid) {
 			t.Errorf("a text %s: %v; want it refused", name, err)

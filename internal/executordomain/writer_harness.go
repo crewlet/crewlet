@@ -1008,7 +1008,7 @@ func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessOb
 	}
 	record.Wide = record.isWide()
 	for {
-		record.UnmergedGone, record.LeftOut = p.roomForUnmerged(record.Unmerged)
+		record.UnmergedGone, record.UnmergedYielded, record.LeftOut = p.roomForUnmerged(record.Unmerged)
 		record.Saved = p.savedWith(record.Unmerged)
 		var size int
 		if size, err = w.harnessRecordSize(c, p.op, record); err != nil {
@@ -1173,11 +1173,13 @@ type harnessPlanner struct {
 	// unmerged is each text of the turn's to keep beside the set, unkept each that
 	// has no room there, unmergedAgain each the set keeps already, unmergedGone each
 	// kept one that goes whatever the record carries, and unmergedStay the rest,
-	// oldest first ([harnessPlanner.roomForUnmerged]). lostText is each file merged
+	// oldest first ([harnessPlanner.roomForUnmerged]), drafts of them each older text of
+	// the job's that one of its texts here replaces, by path. lostText is each file merged
 	// by entry of which a text the turn wrote is not kept ([harnessPlanner.overtaken]).
 	unmerged, unkept            []HarnessUnmerged
 	unmergedAgain, unmergedGone []HarnessUnmergedText
 	unmergedStay                []unmergedRow
+	drafts                      map[string]unmergedRow
 	lostText                    map[string]bool
 
 	// saved is what the record says of its job's copies, and replaced each stored

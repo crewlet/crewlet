@@ -244,6 +244,7 @@ func (r *Reader) HarnessOpen(ctx context.Context, handle, harness string, fresh 
 // kept ([executorkeep.LeftChangedUnkept]): a turn past a bound loses those texts
 // and never its other changes.
 func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
+	p.drafts = map[string]unmergedRow{}
 	held := map[HarnessUnmergedText]unmergedRow{}
 	for _, u := range p.snap.unmerged {
 		// SAID BY THE FILE ITSELF NOW: nothing of it is left to merge.
@@ -262,7 +263,13 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 			continue
 		}
 		u := HarnessUnmerged{Path: f.Path, Kind: f.Kind, Digest: f.Digest, Size: f.Size, Turn: t.Provenance.Turn}
-		if _, ok := held[u.key()]; ok {
+		// A JOB'S TEXT TAKES THE PLACE OF ITS OLDER ONE, or its drafts of one note would
+		// take the room of every other run's. One another turn lost first is that one's.
+		draft, ok := held[HarnessUnmergedText{Path: f.Path, Digest: p.snap.saved[f.Path].Refused}]
+		if ok && draft.Digest != f.Digest && draft.Turn == u.Turn {
+			p.drafts[f.Path] = draft
+		}
+		if _, ok = held[u.key()]; ok {
 			p.unmergedAgain, size = append(p.unmergedAgain, u.key()), size+u.Size
 			delete(held, u.key())
 			continue
@@ -342,9 +349,11 @@ func (p *harnessPlanner) deletedByPerson(path string) bool {
 }
 
 // refused reports whether f's text is not to be kept beside the set, for a person
-// deleted its file, or for its job's text was kept there once and is gone since.
+// deleted its file, or for its job's text was kept there once and is gone since, merged
+// or deleted: one that went for room is kept again.
 func (p *harnessPlanner) refused(f executorkeep.FileChange) bool {
-	return p.deletedByPerson(f.Path) || p.snap.saved[f.Path].Refused == f.Digest
+	row := p.snap.saved[f.Path]
+	return p.deletedByPerson(f.Path) || row.Refused == f.Digest && !row.Unkept
 }
 
 // refusedStill reports whether f is the text its job was refused last and a person
@@ -372,16 +381,32 @@ func (t HarnessTurn) mayLack(path string) bool {
 }
 
 // roomForUnmerged is what the record that carries of the turn's new texts drops of
-// those the set keeps, and what it left out: the oldest of them give their room to
-// THE TEXTS THE RECORD REALLY CARRIES, each named [executorkeep.LeftUnmergedEvicted],
-// and a text of the turn's it does not carry is named one kept nowhere, before those
-// that are, whose text a reader finds beside the set.
-func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) ([]HarnessUnmergedText, executorkeep.LeftOuts) {
-	gone, left, stay := slices.Clone(p.unmergedGone), p.leftOut, p.unmergedStay
+// those the set keeps, which of them yielded ([HarnessFiles.UnmergedYielded]), and what
+// it left out: the oldest give their room to THE TEXTS THE RECORD REALLY CARRIES, each
+// named [executorkeep.LeftUnmergedEvicted], after the older drafts of those, and a text
+// of the turn's it does not carry is named one kept nowhere, before those that are,
+// whose text a reader finds beside the set.
+func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) (gone, yielded []HarnessUnmergedText,
+	left executorkeep.LeftOuts) {
+
+	left = p.leftOut
 	left.Files = slices.Clone(left.Files)
 	kept, size := map[string]bool{}, int64(0)
 	for _, u := range carries {
 		kept[u.Path], size = true, size+u.Size
+	}
+	replaced := func(u unmergedRow) bool {
+		draft, ok := p.drafts[u.Path]
+		return ok && draft.key() == u.key() && (kept[u.Path] || slices.ContainsFunc(p.unmergedAgain,
+			func(k HarnessUnmergedText) bool { return k.Path == u.Path }))
+	}
+	var stay []unmergedRow
+	for _, u := range p.unmergedStay {
+		if replaced(u) {
+			yielded, size = append(yielded, u.key()), size-u.Size
+			continue
+		}
+		stay = append(stay, u)
 	}
 	for _, u := range p.snap.unmerged {
 		if !slices.Contains(p.unmergedGone, u.key()) {
@@ -407,11 +432,11 @@ func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) ([]HarnessUn
 	}
 	for len(stay) > 0 && (len(stay)+len(p.unmergedAgain)+len(carries) > executorkeep.HarnessUnmergedMax ||
 		size > executorkeep.HarnessUnmergedMaxBytes) {
-		gone = append(gone, stay[0].key())
+		yielded = append(yielded, stay[0].key())
 		left.AddSized(stay[0].Path, executorkeep.LeftUnmergedEvicted, stay[0].Size)
 		size, stay = size-stay[0].Size, stay[1:]
 	}
-	return gone, left
+	return slices.Concat(p.unmergedGone, yielded), yielded, left
 }
 
 // dropUnmerged plans the going of every unmerged text whose path at answers true
@@ -468,6 +493,11 @@ func (p HarnessFiles) unmergedWellFormed(op OpKind) error {
 		len(p.UnmergedGone) > executorkeep.HarnessUnmergedMax {
 		return invalid("the record keeps %d unmerged texts and drops %d, past the %d a set holds", n,
 			len(p.UnmergedGone), executorkeep.HarnessUnmergedMax)
+	}
+	if op != OpHarnessApply && len(p.UnmergedYielded) > 0 || len(p.UnmergedYielded) > len(p.UnmergedGone) ||
+		slices.ContainsFunc(p.UnmergedYielded, func(k HarnessUnmergedText) bool { return !slices.Contains(p.UnmergedGone, k) }) {
+		return invalid("the record says %d unmerged texts gave their room, which only an apply that drops them says",
+			len(p.UnmergedYielded))
 	}
 	named := map[HarnessUnmergedText]bool{}
 	check := func(k HarnessUnmergedText) error {

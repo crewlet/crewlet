@@ -2,6 +2,7 @@ package executordomain_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -69,8 +70,8 @@ func TestATextTheAgentWasHandedGivesWayToItsOwn(t *testing.T) {
 	}{
 		"not merged yet": {handed: "theirs", stored: "both", beside: []string{"theirs"}},
 		"merged":         {handed: "theirs", merged: true, stored: "both"},
-		"written since":  {handed: "an older one", merged: true, stored: "theirs", beside: []string{"both", "ours"}},
-		"handed nothing": {stored: "theirs", beside: []string{"both", "ours"}},
+		"written since":  {handed: "an older one", merged: true, stored: "theirs", beside: []string{"both"}},
+		"handed nothing": {stored: "theirs", beside: []string{"both"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -573,4 +574,192 @@ func TestAMergedTextStaysUntilItsNoteIsKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A JOB KEEPS ONE TEXT OF A NOTE BESIDE THE SET, its newest there was room for: its
+// drafts take no other run's room, and one the set has no room for costs no older one.
+//
+// Mutations, each red: keep every draft; drop the older for one with no room, by size or
+// by its record; forget the older once a newer had no room.
+func TestAJobsNewerTextTakesThePlaceOfItsOlder(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	paths := []string{"memory/a.md", "memory/m.md", "memory/x.md"}
+	for _, path := range paths {
+		applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+		applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), some("stands"))))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory(paths[1], some("given"), some("an earlier run's"))))
+	applyTurn(t, w, savedBy("l2", newTurnID(), true, memory(paths[2], some("given"), some("a running job's"))))
+	turn := newTurnID()
+	keeps := func(when, draft string) {
+		t.Helper()
+		want := map[string][]string{paths[0]: {draft}, paths[1]: {"an earlier run's"}, paths[2]: {"a running job's"}}
+		if got := unmergedTexts(t, n); !maps.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("%s the set keeps %.60q beside it; want %.60q", when, got, want)
+		}
+	}
+	save := func(says string, more ...executorkeep.FileChange) {
+		t.Helper()
+		res := applyTurn(t, w, savedBy("l1", turn, true, append(more, memory(paths[0], some("given"), &says))...))
+		for _, f := range res.LeftOut.Files {
+			if f.Why == executorkeep.LeftUnmergedEvicted {
+				t.Fatalf("the save of %.20q dropped %+v", says, f)
+			}
+		}
+	}
+	for i := range executorkeep.HarnessUnmergedMax + 8 {
+		save(fmt.Sprint("draft ", i))
+	}
+	last := fmt.Sprint("draft ", executorkeep.HarnessUnmergedMax+7)
+	keeps("after the drafts", last)
+	save(strings.Repeat("b", executordomain.HarnessInlineMaxBytes+1))
+	keeps("after a draft past a record", last)
+	var notes []executorkeep.FileChange
+	for i := range 240 {
+		notes = append(notes, memory(fmt.Sprintf("memory/%s-%03d.md", strings.Repeat("n", 60), i), nil, some(fmt.Sprint(i))))
+	}
+	save(strings.Repeat("c", 90<<10), notes...)
+	keeps("after a draft its record had no room for", last)
+	save("the next draft")
+	keeps("after the next one", "the next draft")
+}
+
+// WHY A TEXT WENT DECIDES WHETHER ITS JOB'S END LEAVES IT AGAIN: one that gave its room
+// to newer ones, or to a draft of another job that wrote the same, was read by nobody;
+// one merged or deleted is done with.
+//
+// Mutations, each red: put none back; put each back; say nothing to the other jobs.
+func TestOnlyATextThatWentForRoomIsLeftAgain(t *testing.T) {
+	t.Parallel()
+	const path = "memory/x.md"
+	left := executordomain.HarnessUnmergedText{Path: path, Digest: executorkeep.FileDigest("left")}
+	crowd := func(t *testing.T, w *executordomain.Writer) {
+		for i := range executorkeep.HarnessUnmergedMax {
+			applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", some("given"), some(fmt.Sprint("other ", i)))))
+		}
+	}
+	merge := func(t *testing.T, w *executordomain.Writer) {
+		other := savedBy("l3", newTurnID(), false, memory(path, some("stands"), some("merged")))
+		other.Job.Past = []executordomain.HarnessUnmergedText{left}
+		applyTurn(t, w, other)
+	}
+	for name, tc := range map[string]struct {
+		before, after func(*testing.T, *executordomain.Writer)
+		again         bool
+	}{
+		"for room": {after: crowd, again: true},
+		"merged":   {after: merge},
+		"deleted": {after: func(t *testing.T, w *executordomain.Writer) {
+			if err := removeUnmerged(t, w, path, left.Digest); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"for room, left by another, merged": {after: func(t *testing.T, w *executordomain.Writer) {
+			crowd(t, w)
+			applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), some("left"))))
+			merge(t, w)
+		}},
+		"for another job's draft": {before: func(t *testing.T, w *executordomain.Writer) {
+			applyTurn(t, w, savedBy("l1", "00000000-0000-4000-8000-000000000001", true, memory(path, some("given"), some("left"))))
+		}, after: func(t *testing.T, w *executordomain.Writer) {
+			applyTurn(t, w, savedBy("l1", "00000000-0000-4000-8000-000000000001", true, memory(path, some("given"), some("draft"))))
+		}, again: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			for _, at := range []string{path, "memory/b.md"} {
+				applyTurn(t, w, turnOf(newTurnID(), memory(at, nil, some("given"))))
+				applyTurn(t, w, turnOf(newTurnID(), memory(at, some("given"), some("stands"))))
+			}
+			if tc.before != nil {
+				tc.before(t, w)
+			}
+			turn, change := newTurnID(), memory(path, some("given"), some("left"))
+			applyTurn(t, w, savedBy("l2", turn, true, change))
+			tc.after(t, w)
+			if got := unmergedTexts(t, n)[path]; slices.Contains(got, "left") {
+				t.Fatalf("the premise: the text is still kept: %q", got)
+			}
+			applyTurn(t, w, savedBy("l2", turn, false, change))
+			if got := unmergedTexts(t, n)[path]; slices.Contains(got, "left") != tc.again {
+				t.Errorf("after the job's end the set keeps %q; want the text again: %t", got, tc.again)
+			}
+		})
+	}
+}
+
+// A TEXT MERGED IS THE ONE MERGED, not the draft in its place by then: a run that merged
+// the older leaves the newer to the next run; and a text two jobs wrote stays while the
+// one that left it first has it. A newer draft waits for its own note as any text does.
+//
+// Mutations, each red: take a merge of the file's any text for this one's; let a job's
+// draft replace a text another turn left; take a draft for landed with its note left out.
+func TestAReplacedDraftIsNotTheOneMerged(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	key := func(text string) []executordomain.HarnessUnmergedText {
+		return []executordomain.HarnessUnmergedText{{Path: path, Digest: executorkeep.FileDigest(text)}}
+	}
+	rig := func(t *testing.T) (*writeNode, *executordomain.Writer, func(string, bool, string)) {
+		n := newWriteNode(t, openExecutorLog(t), "node-a")
+		objects, _ := sessionStore(t, "k1")
+		w := harnessWriter(t, n, objects)
+		applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("given"))))
+		applyTurn(t, w, turnOf(newTurnID(), memory(path, some("given"), some("stands"))))
+		turns := map[string]string{"l1": newTurnID(), "l2": newTurnID()}
+		return n, w, func(launch string, running bool, says string) {
+			t.Helper()
+			applyTurn(t, w, savedBy(launch, turns[launch], running, memory(path, some("given"), &says)))
+		}
+	}
+	keeps := func(t *testing.T, n *writeNode, want ...string) {
+		t.Helper()
+		if got := unmergedTexts(t, n)[path]; !slices.Equal(got, want) {
+			t.Errorf("the set keeps %q beside it; want %q", got, want)
+		}
+	}
+	t.Run("merged by another run", func(t *testing.T) {
+		t.Parallel()
+		n, w, save := rig(t)
+		save("l1", true, "draft 1")
+		save("l1", true, "draft 2")
+		merged := savedBy("l3", newTurnID(), false, memory(path, some("stands"), some("stands and draft 1")))
+		merged.Job.Past = key("draft 1")
+		applyTurn(t, w, merged)
+		keeps(t, n, "draft 2")
+		open, err := n.reader().HarnessOpen(t.Context(), "ana", "claude-code", stale)
+		if err != nil || len(open.Texts) != 1 || open.Texts[0].Content != "draft 2" || open.Texts[0].Shown != 0 {
+			t.Errorf("the next launch shows %+v, %v; want the newer draft", open.Texts, err)
+		}
+	})
+	t.Run("another turn's", func(t *testing.T) {
+		t.Parallel()
+		n, _, save := rig(t)
+		save("l2", true, "same")
+		save("l2", false, "same")
+		save("l1", true, "same")
+		save("l1", true, "a draft")
+		got := unmergedTexts(t, n)[path]
+		slices.Sort(got)
+		if !slices.Equal(got, []string{"a draft", "same"}) {
+			t.Errorf("the set keeps %q beside it; want the ended run's text too", got)
+		}
+	})
+	t.Run("waits for its note", func(t *testing.T) {
+		t.Parallel()
+		n, w, save := rig(t)
+		save("l1", true, "draft 1")
+		save("l1", true, "draft 2")
+		end := savedBy("l1", newTurnID(), false)
+		end.LeftOut = executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: path, Why: executorkeep.LeftTooLarge}}}
+		end.Job.Past = append(key("draft 1"), key("draft 2")...)
+		applyTurn(t, w, end)
+		keeps(t, n, "draft 2")
+	})
 }

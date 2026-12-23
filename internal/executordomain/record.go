@@ -35,6 +35,7 @@ const (
 	fieldUnmerged          = "HarnessFiles.Unmerged"
 	fieldUnmergedAgain     = "HarnessFiles.UnmergedAgain"
 	fieldUnmergedGone      = "HarnessFiles.UnmergedGone"
+	fieldUnmergedYielded   = "HarnessFiles.UnmergedYielded"
 	fieldSaved             = "HarnessFiles.Saved"
 	fieldByPerson          = "HarnessFiles.ByPerson"
 	opBoxArchiveField      = "RecordEnvelope.Op box_archive"
@@ -70,7 +71,7 @@ func HarnessRecordNeeds() []string {
 	return []string{opHarnessApplyField, opHarnessRemoveField, opHarnessRemoveEntry,
 		fieldHarnessExecutable, fieldHarnessUnloaded, fieldHarnessBinary, fieldHarnessLeftSize,
 		fieldHarnessWide, fieldUnmerged, fieldUnmergedAgain, fieldUnmergedGone,
-		fieldSaved, fieldByPerson}
+		fieldUnmergedYielded, fieldSaved, fieldByPerson}
 }
 
 // HarnessLateRecordNeeds is what a late apply's record may need: any other's, since
@@ -173,6 +174,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: fieldUnmerged, Path: []string{"mutation", "unmerged"}},
 	{Name: fieldUnmergedAgain, Path: []string{"mutation", "unmerged_again"}},
 	{Name: fieldUnmergedGone, Path: []string{"mutation", "unmerged_gone"}},
+	{Name: fieldUnmergedYielded, Path: []string{"mutation", "unmerged_yielded"}},
 	{Name: fieldSaved, Path: []string{"mutation", "saved"}},
 	{Name: fieldByPerson, Path: []string{"mutation", "by_person"}},
 	{Name: fieldBoxArchiveMemory, Op: string(OpBoxArchive),
