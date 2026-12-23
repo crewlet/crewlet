@@ -355,7 +355,12 @@ A pause taken *during* collection (`PauseDelivery`, or a hold on this seat's inb
 
 **And the failed one is not answered twice.** In a chat thread the newer message's turn sees the failed message waiting and answers the thread as it stands. So the turn reports the waiting messages its thread block showed it (its own writer's, after the seat's last reply, before the message that woke it; never one a bound dropped, never another writer's, which is owed its own turn, below), and on completion they are written to the [completion ledger](seat-ownership.md#the-completion-ledger) beside its triggers, keyed on each message's identity on its chat backend. When the failed message comes round it is dropped as worked (`TurnTriggerSkipped`: a later turn answered it in its thread), on whichever node the redelivery reaches. A message no later turn was shown (a top-level message has no thread block) still gets its turn.
 
-**And a wake a completed turn already read past starts no turn** ([ADR-0120](../../adr/0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). A first-party wake carries the log position of its source record (`trigger_position`). When a turn completes, the newest such position among its triggers becomes its seat's seen-through mark for the conversation on that log: keyed on the thread's stamped partition key (never split by writer) and the log, stored in the completion ledger's bucket and aged with it, moved forward only by compare-and-set. A later wake in that conversation at or below the mark that asks the seat for nothing (not addressed to it, owing no chat surface, no question put to the room) is dropped before coalescing with a `TurnTriggerSkipped` whose disposition is `absorbed`. An obligation is never absorbed; a vendor's wake, carrying no position, never is. Reads during a turn do not move the mark.
+**And a wake that asks nothing starts no turn where a completed turn was shown what it says** ([ADR-0120](../../adr/0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). It is dropped before coalescing with a `TurnTriggerSkipped` whose disposition is `absorbed`. Two things show it:
+
+- **The work item itself**, for a Worklet change that moved only the task's title, project, status or assignee, with nobody's words beside it: the prompt of every turn on the task holds those. A first-party wake carries the log position of its source record (`trigger_position`). As a turn completes its first segment (a run in a box, its launch), the newest such position among its triggers becomes its seat's seen-through mark for the conversation on that log: keyed on the thread's stamped partition key (never split by writer) and the log, stored in the completion ledger's bucket and aged with it, moved forward only by compare-and-set. Such a change at or below the mark is dropped. Reads during a turn do not move the mark.
+- **The turn's thread block**, for a chat message: a completed turn records every message of another's the block held, whoever wrote it, and an edited one at the version shown. A message a bound left out was shown to nobody and still runs.
+
+A comment, a review, a check's result and every other wake runs, even when a later message of its conversation went first. So does whatever asks something of the seat (addressed to it, owing a chat surface, a question put to the room), whoever was shown it.
 
 A Worklet **state notice** (a wake under `assignee`, `blocking`, `unblocked` or `flow` whose change is no comment) is absorbed too even if addressed: it asks only for its item, work [the pickup](scheduling.md#the-work-pickup) owns, so a completed turn on the item discharges it ([ADR-0162](../../adr/0162-an-item-in-progress-says-why-it-is-not-moving.md); `worklet.Reason.Absorbable`; `Reason.Addressed` keeps its meaning for the prompt and working indicator). A pickup is filed under the item's conversation (`work:task:<id>`) with the position of the change its key names, so a pickup's turn moves the same mark. Words are never absorbed by state.
 
@@ -694,8 +699,8 @@ turn_trigger_skipped       # a redelivery the completion ledger had already
                            # or a trigger whose turn was ABANDONED rather than
                            # redelivered (it panicked, or wrote outside the
                            # engine before breaking), with the reason. A wake
-                           # a completed turn already read past carries the
-                           # disposition `absorbed`, and one a held
+                           # that asks nothing and tells what a completed
+                           # turn was shown carries the disposition `absorbed`, and one a held
                            # conversation settled unrun `breaker_held`, and one
                            # a running turn's run read as a wake `joined`
                            # (naming that turn), each with its wake, which the

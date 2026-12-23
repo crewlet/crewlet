@@ -3930,6 +3930,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// wake made for the same whom.
 	res.WorkedThrough = workedThroughKeys(threadOf(req.Ask()), blocks.ThreadContextAnswered,
 		tel.workingFor)
+	res.ShownThrough = shownThroughKeys(threadOf(req.Ask()), blocks.ThreadContextShown, blocks.ThreadContextAnswered)
 	// The box closes the moment the turn returns: no later step reads a note, and
 	// one offered from here on is answered `closed`, or filed on the run's record
 	// where the turn launched one.

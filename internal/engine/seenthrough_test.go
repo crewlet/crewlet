@@ -13,14 +13,20 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// itemWake is a tracker notice on item at position seq of its log, addressed
-// to the seat or not.
+// itemWake is a status move on item at seq, which every later turn on it is shown.
 func itemWake(item string, seq uint64, addressed bool) *events.Event {
-	e := events.New(types.ExternalNotification{NotificationSource: "worklet", SourceEventType: "comment",
-		Sender: "ana", Subject: item, Body: "a comment", Addressed: addressed}, events.TraceContext{})
-	e.Source, e.Timestamp = "notify.worklet", clock
+	return sourceWake(item, seq, types.ExternalNotification{NotificationSource: worklet.Source,
+		SourceEventType: "status", Sender: "ana", Subject: item, Addressed: addressed,
+		Metadata: map[string]string{worklet.MetaHeaderShows: "true"}})
+}
+
+// sourceWake is n in item's conversation, from the record at seq of the tracker's log.
+func sourceWake(item string, seq uint64, n types.ExternalNotification) *events.Event {
+	e := events.New(n, events.TraceContext{})
+	e.Source, e.Timestamp = "notify."+n.NotificationSource, clock
 	e.Payload = map[string]any{notify.PartitionField: "worklet:" + item,
 		notify.TriggerField: statelog.Position{Stream: "worklet", Generation: 1, Seq: seq}.String()}
 	return e
@@ -28,9 +34,13 @@ func itemWake(item string, seq uint64, addressed bool) *events.Event {
 
 // A WAKE A COMPLETED TURN ALREADY READ PAST, WHICH ASKS NOTHING, IS ABSORBED
 // (ADR-0120): a turn woken at position 40 of an item's conversation marks it,
-// a later notice there at 38 starts no turn and is counted absorbed, while one
-// that is addressed, one past the mark, one in another conversation and a
-// vendor's notice with no position all run.
+// a later notice of the item's state at 38 starts no turn and is counted absorbed,
+// while one that is addressed, one past the mark, one in another conversation and
+// a vendor's notice with no position all run. SO DOES ANYTHING THE TURN WAS NOT
+// SHOWN, whichever source it is from: a comment, a reply, a review, a check's
+// result, a change the item's header does not hold.
+//
+// Mutation: absorb whatever asks the seat for nothing, and each of those is lost.
 func TestAWakeACompletedTurnReadPastIsAbsorbed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -91,6 +101,18 @@ func TestAWakeACompletedTurnReadPastIsAbsorbed(t *testing.T) {
 		"an addressed notice the turn read past": itemWake("W-1", 39, true),
 		"a notice in another conversation":       itemWake("W-2", 12, false),
 		"a vendor's notice with no position":     ev("notification"),
+		"a comment on the item": sourceWake("W-1", 38, types.ExternalNotification{
+			NotificationSource: worklet.Source, SourceEventType: "comment", Sender: "ana", Body: "keep eu-west-1"}),
+		"a change the item's header does not show": sourceWake("W-1", 38, types.ExternalNotification{
+			NotificationSource: worklet.Source, SourceEventType: "fields", Sender: "ana"}),
+		"a reply on a code review": sourceWake("W-1", 38, types.ExternalNotification{
+			NotificationSource: "gitlet", SourceEventType: "comment", Sender: "qa", Body: "the lock is held twice"}),
+		"a check's result": sourceWake("W-1", 38, types.ExternalNotification{
+			NotificationSource: "gitlet", SourceEventType: "checks", Sender: "ci"}),
+		"a comment on a page": sourceWake("W-1", 38, types.ExternalNotification{
+			NotificationSource: "doclet", SourceEventType: "comment", Sender: "ana", Body: "this is out of date"}),
+		"a chat message no turn was shown": sourceWake("W-1", 38, types.ExternalNotification{
+			NotificationSource: "chatlet", SourceEventType: "post", Sender: "qa", Body: "the key was rotated"}),
 	} {
 		if got := ran(wake); len(got) != 1 {
 			t.Errorf("%s ran %v, want a turn", name, got)

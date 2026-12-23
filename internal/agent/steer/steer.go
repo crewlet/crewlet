@@ -470,8 +470,8 @@ type Wake struct {
 	// Owes is the delivery obligation its delivery would have put on a turn
 	// of its own (turn.Reply's wire value), "" for none: what the turn whose
 	// run reads it is held to as well. Seen is the log position of the record
-	// it was derived from (notify.TriggerField), "" for a vendor's wake: what
-	// its conversation's seen-through mark is held to (ADR-0120).
+	// it was derived from (notify.TriggerField), "" for one no position may
+	// drop: what its conversation's seen-through mark is held to (ADR-0120).
 	Owes, Seen string
 
 	// Title is its item's title, and On the part of the item it was written on,

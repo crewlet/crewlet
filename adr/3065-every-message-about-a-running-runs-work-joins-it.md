@@ -130,7 +130,6 @@
   - `internal/github.TestAnEventStatesWhatHappened`
   - `internal/gitlet.TestEveryReasonStatesWhatHappenedToItsChange`
   - `internal/artifactsdomain.TestAThreadsEndIsStatedAndItsRemarksAreNot`
-  - `internal/engine.TestWhatARunsRecordRefusedRunsThoughTheRunReadsALaterWake`
   - `internal/engine.TestAnEventRefusedForRoomRunsThoughALaterWordWasRead`
   - `internal/engine.TestAFiledEventNobodyReadRunsThoughALaterMessageWasRead`
   - `internal/engine.TestARunIsToldWhatItsTurnOwes`

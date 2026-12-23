@@ -17,7 +17,7 @@ func msg(id, who, what string) notify.Message {
 }
 
 // idsOf is the ids of the messages a block reported as answered.
-func idsOf(answered []prefetch.Answered) []string {
+func idsOf(answered []prefetch.ShownMessage) []string {
 	ids := make([]string, 0, len(answered))
 	for _, a := range answered {
 		ids = append(ids, a.ID)
@@ -152,7 +152,7 @@ func TestAWaitingMessageIsReportedAtTheEditTheBlockShowed(t *testing.T) {
 	r := threadRequest(t)
 	r.Message = "104"
 	got := fetch(t, prefetch.Sources{Threads: source}, r).ThreadContextAnswered
-	want := []prefetch.Answered{{ID: "102", Version: "chat@1:41"}, {ID: "103"}}
+	want := []prefetch.ShownMessage{{ID: "102", Version: "chat@1:41"}, {ID: "103"}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("answered = %+v, want %+v: each waiting message at the version it was shown at, "+
 			"and an unedited one at none", got, want)
@@ -292,5 +292,41 @@ func TestACredentialsWaitingMessageMatchesOnlyItsOwnApps(t *testing.T) {
 		if marked := slices.Equal(got, []string{"102"}); marked != tc.marked {
 			t.Errorf("%s: answered = %v, marked want %v", tc.name, got, tc.marked)
 		}
+	}
+}
+
+// EVERY MESSAGE THE BLOCK HOLDS IS NAMED AS SHOWN, whoever wrote it and wherever it
+// stands: before the seat's reply, by another writer, after the trigger, and where
+// the read stopped short of the newest. Never the seat's own, and never one a bound
+// left out, which no turn was shown.
+//
+// Mutation: name what was read and not what was rendered, and the left-out one is
+// dropped unseen.
+func TestTheThreadBlockNamesEveryMessageItShowed(t *testing.T) {
+	t.Parallel()
+	source := &threads{messages: []notify.Message{
+		msg("100", "UA", "root"),
+		{ID: "101", Text: "on it", Own: true},
+		msg("102", "US", "the key was rotated"),
+		{ID: "103", SenderID: "UA", Text: "what woke this turn", Version: "chat@1:41"},
+		msg("104", "US", "and again"),
+	}}
+	r := threadRequest(t)
+	r.Message = "103"
+	want := []prefetch.ShownMessage{{ID: "100"}, {ID: "102"}, {ID: "103", Version: "chat@1:41"}, {ID: "104"}}
+	if got := fetch(t, prefetch.Sources{Threads: source}, r).ThreadContextShown; !slices.Equal(got, want) {
+		t.Errorf("shown = %v, want %v", got, want)
+	}
+	source.stoppedShort = true
+	if got := fetch(t, prefetch.Sources{Threads: source}, r).ThreadContextShown; !slices.Equal(got, want) {
+		t.Errorf("shown = %v from a read that stopped short, want what it rendered %v", got, want)
+	}
+	long := strings.Repeat("x", 3000)
+	bounded := &threads{messages: []notify.Message{msg("100", "UA", "root"), msg("101", "US", long),
+		msg("102", "US", long), msg("103", "UA", long)}}
+	blocks := fetch(t, prefetch.Sources{Threads: bounded}, r)
+	if got := idsOf(blocks.ThreadContextShown); !strings.Contains(blocks.ThreadContext, "not shown") ||
+		slices.Contains(got, "101") || !slices.Contains(got, "103") {
+		t.Errorf("shown = %v of a block that left messages out, want none of those", got)
 	}
 }
