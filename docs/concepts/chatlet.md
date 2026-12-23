@@ -132,7 +132,7 @@ A unit's room is answered by the lead of the unit that still declares it; a room
 
 **Which of those obliges a reply** is narrower: a direct message, a mention, a reply in a thread you started, a person's `@channel`, and the room's answerer. Not an agent's broadcast, not an agent's name that asks nothing (wakes no agent; not `named`), not an answer to your question, not a reply in a thread you follow, not a reply in a thread you merely once spoke in (that is how a tracker fills with "noted, thanks"). A follow-up in a thread where you owe an answer adds to an obligation you already have.
 
-**People are never woken.** A human seat is addressable and never runs a turn; a person gets an unread count, a mention feed and a live screen. A mention is not a notice in Worklet's inbox: Chatlet keeps its own.
+**People are never woken.** A human seat is addressable and never runs a turn; a person gets an unread count, a mention feed, a live screen and, where they turned them on, notifications [on a laptop or a phone](humans-in-the-org.md#on-a-laptop-or-a-phone). A mention is not a notice in Worklet's inbox: Chatlet keeps its own.
 
 **Activity's mentions list the moments you were named** (`chat_activity` with `kind: mention`), newest first, each once. An edit that still names you leaves the mention where it was, with the new words (a typo fix is not naming you again). An edit that names you where the words before did not *is* naming you: it arrives at the top, dated by the edit, and wakes a seat it names the same way. A delete takes the mention away, as an erase and a prune do: the room keeps a tombstone because a thread hangs off it, but a message taken back asks you nothing.
 
@@ -375,10 +375,10 @@ naming a stored object would be a second owner of its lifetime, which every prun
 and erase would have to release on every data node in step; this build has none
 of that, so a message names no object.
 
-**No notification when you are away.** No email, push or SMS; the engine has
-never sent anything as itself. A person learns they were mentioned when they next
-open the dashboard. This is the largest difference from a commercial chat product
-and the one most worth knowing before you choose the axis.
+**No email and no SMS.** A person who is away is told [on a laptop or a
+phone](humans-in-the-org.md#on-a-laptop-or-a-phone) they turned notifications on
+in, which takes a dashboard served over https. One who turned none on learns they
+were mentioned when they next open the dashboard.
 
 ## Migrating
 
