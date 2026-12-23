@@ -154,3 +154,20 @@ func TestAQwenSessionReadAsEmptyIsNotPrompted(t *testing.T) {
 		t.Error("the run says it began in the session")
 	}
 }
+
+// A SESSION OF A COMPACTION ALONE IS NOT EMPTY: Qwen Code replays the compaction
+// as a line of its own (0.28.4 and 0.31.0), and the model is told its summary.
+//
+// Mutation: count only the messages a person or the model wrote, and this goes
+// red.
+func TestAQwenSessionOfACompactionAloneIsPrompted(t *testing.T) {
+	t.Parallel()
+	held, _ := qwenChatRecords(t, "chat-note.jsonl")
+	replay := mustJSON(t, []any{map[string]any{"sessionUpdate": "agent_message_chunk",
+		"content": map[string]any{"type": "text", "text": "Compressing context...  \nContext compressed (13135 -> ~9986)"},
+		"_meta":   map[string]any{"source": "slash_command", "contextCompression": map[string]any{"phase": "done"}}}})
+	run := startQwenHelperAs(t, "load", held, "", "acp-note.jsonl", nil, "QWEN_FAKE_REPLAY="+string(replay))
+	if _, code := run.finish(t); code != 0 || len(run.qwenBriefs(t)) == 0 {
+		t.Errorf("the helper exited %d after the briefs %q, want the session taken up", code, run.qwenBriefs(t))
+	}
+}

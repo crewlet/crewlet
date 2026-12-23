@@ -146,6 +146,7 @@ func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
 		"no message":                    {page: `{"data":[],"cursor":{"previous":null,"next":null}}`, empty: true},
 		"no message, spaced":            {page: "{\n  \"data\": [],\n  \"cursor\": {}\n}", empty: true},
 		"a message holding a list":      {page: `{"data":[{"id":"msg_1","type":"user","text":"{\"data\":[]}"}],"cursor":{}}`},
+		"a compaction alone":            {page: `{"data":[{"id":"msg_1","type":"compaction","status":"completed","summary":"so far"}],"cursor":{}}`},
 		"a list that could not be read": {page: `{"_tag":"UnknownError","message":"Unexpected server error."}`},
 		"no answer":                     {},
 	} {
