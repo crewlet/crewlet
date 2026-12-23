@@ -121,7 +121,7 @@ function Findings({ days }: { days: RangeDays }) {
   const reload = useCallback(() => refetch(), [refetch]);
   const row = useRowActions(reload);
   const all = ranked(open.data?.findings ?? []);
-  const { snapshot, loading } = useSnapshot(days);
+  const { snapshot, loading, answer: numbers } = useSnapshot(days);
   // THE LISTS WAIT FOR THE NUMBERS' FIRST ANSWER: drawn under charts still
   // loading, they would move when the charts land. A new range keeps them.
   const [numbered, setNumbered] = useState(false);
@@ -139,8 +139,22 @@ function Findings({ days }: { days: RangeDays }) {
     listItems(list, now, row.actions, row.open, row.applyFor);
   return (
     <>
-      <StatsStrip snapshot={snapshot} findings={all} loading={loading} />
-      <Charts snapshot={snapshot} findings={all} now={now} loading={loading} />
+      <QueryState
+        error={numbers.error}
+        detail={numbers.detail}
+        refusal={numbers.refusal}
+        loading={false}
+        held={numbers.data !== null}
+      >
+        {snapshot.unread.length > 0 ? (
+          <Callout variant="warning" title="Some numbers couldn't be read">
+            Charts drawn from the same records are missing too. The page reads them again every
+            minute.
+          </Callout>
+        ) : null}
+        <StatsStrip snapshot={snapshot} findings={all} loading={loading} />
+        <Charts snapshot={snapshot} findings={all} now={now} loading={loading} />
+      </QueryState>
       <QueryState
         error={open.error}
         detail={open.detail}

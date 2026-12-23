@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { AssistantControlContext, type AssistantControl } from "~/app/assistant/control.ts";
 import { Router } from "~/app/router.tsx";
+import { STORAGE_KEYS } from "~/lib/storage.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { AdvisorPage, type AdvisorSection, pagedOn } from "./AdvisorPage.tsx";
@@ -214,6 +215,7 @@ function mount(
 }
 
 beforeEach(() => {
+  localStorage.clear();
   serial = 0;
   vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
 });
@@ -849,6 +851,70 @@ test("the lists wait for the numbers, which hold their room while they are read"
   });
   expect(await screen.findByText("Work waits on one seat")).toBeDefined();
   expect(document.querySelector(".advisor-charts[aria-busy='true']")).toBeNull();
+});
+
+/** The strip's tile of `key`, as the page draws it now. */
+const tile = (key: string) => document.querySelector<HTMLElement>(`[data-stat="${key}"]`);
+
+/** The next load's room for charts, as the last whole answer left it. */
+const keptCharts = () => localStorage.getItem(STORAGE_KEYS.advisorCharts);
+
+// A READ THAT FAILED IS NO MEASUREMENT: the page says the numbers did not load, as it
+// says it of its lists, which still follow, and holds the room of the last charts
+// drawn. Mutations: drop the read's error, and four figures say "Not measured yet"
+// with nothing to press; keep the chart count of a failed read, and it is 0.
+test("numbers that cannot be read are said, and asked again, never as not measured", async () => {
+  localStorage.setItem(STORAGE_KEYS.advisorCharts, "5");
+  const { answer } = engine([finding({ title: "Work waits on one seat" })]);
+  let failing = true;
+  mount((name, params) =>
+    name === "advisor_snapshot" && failing
+      ? Promise.reject(new Error("query_failed"))
+      : answer(name, params),
+  );
+  expect(await screen.findByText(/This didn’t load/)).toBeDefined();
+  expect(await screen.findByText("Work waits on one seat")).toBeDefined();
+  expect(screen.queryByText(/Not measured yet/)).toBeNull();
+  expect(keptCharts()).toBe("5");
+  failing = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(tile("wasted_turns_percent")?.textContent).toContain("75%"));
+  expect(screen.queryByText(/This didn’t load/)).toBeNull();
+  expect(keptCharts()).toBe("1");
+});
+
+// THE LAST NUMBERS STAY under a failed read's notice, as the range they were read
+// over: the reader has picked another. Mutation: name them by the range picked, and
+// a week's change is said against the previous 30 days.
+test("numbers read before stay when another range cannot be read, under their own range", async () => {
+  const { answer } = engine([]);
+  mount((name, params) =>
+    name === "advisor_snapshot" && params.range === "30d"
+      ? Promise.reject(new Error("timeout"))
+      : answer(name, params),
+  );
+  await waitFor(() => expect(tile("open_items")?.textContent).toContain("vs previous 7 days"));
+  fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+  expect(await screen.findByText(/the engine didn’t answer in time/)).toBeDefined();
+  expect(tile("open_items")!.textContent).toContain("15");
+  expect(tile("open_items")!.textContent).toContain("vs previous 7 days");
+  expect(screen.getByLabelText("The last 7 days in charts")).toBeDefined();
+});
+
+// ONE SOURCE THE ENGINE COULD NOT READ is said on the figure drawn from it, apart
+// from one nothing measured, and its missing charts are not taken for the page's
+// usual number. Mutations: say every absent figure alike; keep the count.
+test("a figure whose source could not be read says so, and one not measured says that", async () => {
+  localStorage.setItem(STORAGE_KEYS.advisorCharts, "5");
+  const { answer } = engine([]);
+  mount((name, params) =>
+    name === "advisor_snapshot" ? { ...SNAPSHOT, unread: ["capacity"] } : answer(name, params),
+  );
+  expect(await screen.findByText("Some numbers couldn't be read")).toBeDefined();
+  expect(tile("capacity_lost_hours")!.textContent).toContain("Couldn't be read");
+  expect(tile("flow_hours")!.textContent).toContain("Not measured yet");
+  expect(tile("open_items")!.textContent).toContain("15");
+  expect(keptCharts()).toBe("5");
 });
 
 // HISTORY READS BY DAY, ONE ROW A FINDING: the time, the title on a line of
