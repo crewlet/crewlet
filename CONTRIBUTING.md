@@ -250,6 +250,7 @@ scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own s
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
 scripts/sherpa-pin_test.sh     # the sherpa-onnx pin check's own suite (speech-pin-test)
 scripts/docs-changed_test.sh   # the docs site comparison's own suite (docs-changed-test)
+node --test scripts/keep-issue_test.mjs  # the scheduled checks' issue script's own suite (keep-issue-test)
 scripts/playwright-tree_test.sh  # the Playwright tree's recipe's own suite (playwright-tree-test)
 go vet ./...
 golangci-lint run        # what CI's lint job runs
@@ -1282,7 +1283,9 @@ the engine *does*, not merely that it parses.
 Dependabot watches every dependency manifest and opens a pull request for a
 newer release. The git, Chromium, floor Node and sherpa-onnx pins are no manifest, so a
 workflow of this repository's own watches them; the tool servers the docs and
-examples launch are held by a test (see below).
+examples launch are held by a test (see below). The harnesses are pinned
+nowhere: a box runs the newest release, and [a check drives each one every
+day](#every-harnesss-newest-release-is-checked-every-day).
 
 | Surface | Watched by | What it covers |
 |---|---|---|
@@ -1891,6 +1894,65 @@ the next even major, keep no npm) that fails it, and like the git suite it runs
 itself a second time under a hostile `CDPATH` environment. Nothing holds the
 workflow file itself: on any diff that touches it, read its `permissions:`, each
 leg's issue title and the key step of the git and floor Node legs.
+
+### Every harness's newest release is checked every day
+
+A box runs whatever release its harness updated itself to, and a harness ships
+one every few days, so what the engine reads of it (its events, its session's
+files, its token counts, its hooks) is held to the newest release of each every
+day, never left for a seat's run to find.
+[`harnesses.yml`](.github/workflows/harnesses.yml) runs at 04:43 UTC, on
+**Actions → harnesses → Run workflow**, and on a pull request that changes the
+check itself. One leg per harness installs its newest release by the vendor's
+own one line and runs `internal/harnesscheck` on it: the vendor's binary, driven
+by the runner and the profile the engine drives it with, against a stand-in
+model on the same machine. No vendor is asked and there is no key. It is never a
+required check: a vendor's release is no fault of a pull request's.
+
+A leg reports each fact it holds (`go doc ./internal/harnesscheck`) as one of
+three things:
+
+- **It holds**, and the leg passes.
+- **This build declines it on that release**, by a rule of its own (a session it
+  continues only on the releases it was measured on). The report lists it and
+  nothing fails, because a run says so too.
+- **It is broken**: the harness no longer does what the engine reads. The leg
+  fails with exit 1 and ONE issue, `<harness>: its newest release fails the
+  daily check` (labelled `bug`, found by that exact title), says what broke. A
+  later run rewrites it with what it found, comments only when other facts broke,
+  and closes it once the newest release holds. Any other exit (an installer that
+  failed, a check that never ended) is a leg that could not tell, and leaves the
+  issue as it was.
+
+**To work on one**, install the newest release in a throwaway container by the
+leg's own `install:` line, never on your machine, and run there:
+
+```bash
+CREWLET_CHECK_HARNESS=codex CREWLET_CHECK_KEEP=/tmp/k \
+  go test -count=1 -v -run TheHarnessOnPath ./internal/harnesscheck
+```
+
+`CREWLET_CHECK_KEEP` keeps the boxes, with every file the harness wrote. Then run
+the workflow on your branch: its leg proves the fix.
+
+**Fix the read by what a file holds, never by the release that wrote it.** A
+runner that asks which release it is on is wrong again at the next one, and a
+box may hold either. A profile's `floor` moves only when what an older release
+does can no longer be read, and pinning a harness is never the fix.
+
+**A harness that gets a runner or a profile gets a leg**:
+`TestEveryHarnessHasALegThatInstallsIt` fails until the workflow installs it,
+and the check fails until `internal/harnesscheck` says how it is pointed at the
+stand-in.
+
+What the vendor shipped that day is untrusted code. Each leg runs it as a user
+of its own, in a job whose token reads nothing and which restores no cache; only
+the last job may write issues, on another machine, running this repository's
+script alone. Nothing holds the workflow file itself: on any diff that touches
+it, read its `permissions:`, each `install:` line and the `issues` job's `if:`.
+[`scripts/keep-issue_test.mjs`](scripts/keep-issue_test.mjs) (`make
+keep-issue-test`, in `make check` and ci.yml's `build + vet`) is the suite of
+the one script every scheduled check keeps its issue with.
 
 ## Releasing
 

@@ -573,6 +573,14 @@ doing the thing, or does more), so read the file when you touch it:
   a tag, `scripts/git-pin-check.sh` (step 3 above) asks the git leg's question
   by hand; the Chromium and floor Node pins ship in no release, so no tag
   waits on them.
+- **`.github/workflows/harnesses.yml` drives every harness's newest release every
+  day**, and is the only thing that meets a vendor's release before a
+  deployment does: a box runs whatever release its harness updated itself to.
+  Its `issues` job alone may write, and only issues. It is disabled after 60
+  quiet days as `pins.yml` is. An open issue titled `<harness>: its newest
+  release fails the daily check` is a harness this engine drives wrongly today,
+  so read them before a tag, which ships that; [CONTRIBUTING.md](CONTRIBUTING.md#every-harnesss-newest-release-is-checked-every-day)
+  says how to work on one.
 
 ---
 

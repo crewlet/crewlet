@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -333,42 +332,4 @@ func assertHermesSeedKeepsACallToItself(t *testing.T, p harnessprofile.Profile) 
 			t.Errorf("the seeded config.yaml sets %q, which is not the seed's to decide", forbidden)
 		}
 	}
-}
-
-// THE HERMES PROFILE'S ARGV MUST PARSE, and only the real binary can say so.
-//
-// Its per-run overrides are documented AFTER the prompt (`hermes -z "…"
-// --model X`) while this backend puts every flag BEFORE it, because `-z`
-// takes the prompt as its value and nothing may come between them. Whether
-// that order parses is a fact about the vendor's parser, not about this
-// profile, and only the installed harness can answer it.
-//
-// Skipped unless a `hermes` is on PATH.
-func TestTheHermesProfileArgvParsesAgainstTheRealHarness(t *testing.T) {
-	t.Parallel()
-	binary, err := exec.LookPath("hermes")
-	if err != nil {
-		t.Skip("no hermes on PATH")
-	}
-	p, ok := harnessprofile.Builtin("hermes")
-	if !ok {
-		t.Fatal("no built-in hermes profile")
-	}
-	dir := t.TempDir()
-	args := append([]string(nil), p.CompleteArgs...)
-	for _, a := range p.ModelArgs {
-		args = append(args, strings.ReplaceAll(a, "{model}", "openrouter/auto"))
-	}
-	for _, a := range p.UsageFileArgs {
-		args = append(args, strings.ReplaceAll(a, "{usage_file}", dir+"/usage.json"))
-	}
-	args = append(args, p.PromptArgs...)
-	args = append(args, "say hello")
-
-	cmd := exec.Command(binary, args...)
-	cmd.Dir = dir
-	// HERMES_HOME is the profile's config_env; see vendorHarnessEnv.
-	cmd.Env = vendorHarnessEnv(p, dir, nil)
-	combined, _ := cmd.CombinedOutput()
-	assertArgvReachedAuth(t, args, string(combined))
 }

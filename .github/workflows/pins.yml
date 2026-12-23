@@ -29,9 +29,8 @@ name: pins
 # scripts/node-pin_test.sh, in ci.yml's `build + vet`); this file decides only
 # what a person sees. Exit 1, a pin behind: ONE issue per leg, titled `git pin
 # behind upstream`, `chromium pin behind upstream` or `node pin behind
-# upstream` — found by that exact title among the open issues, opened with the
-# `dependencies` label Dependabot's pull requests carry, and rewritten in place
-# (with a comment, so its watchers hear it) only when what it says changes —
+# upstream`, kept by scripts/keep-issue.cjs under the `dependencies` label
+# Dependabot's pull requests carry,
 # whose body is the script's report: each stale pin's new lines, every SHA-256
 # that of a tarball whose signature verified against the git maintainer's pinned
 # key, of a Node tarball the SHASUMS256.txt a pinned releaser signed names, or
@@ -42,13 +41,10 @@ name: pins
 # fails and its issue is left as it was, since nothing new is known. Exit 0: an
 # open issue is closed, because it no longer says anything true.
 #
-# ONE FILE, ONE ISSUE-KEEPING SCRIPT, rather than a workflow per pin: a second
-# file would copy the script below — the create that is verified before it is
-# asked again, the retries, the comment before the rewrite — and two copies
-# nothing compares drift (ADR-0008). YAML anchors reach only within one file,
-# and a composite action would be a dependency surface of its own. So each
-# leg's differences are the matrix's values, and they reach the steps through
-# `env:`, never spliced into a script.
+# ONE FILE, rather than a workflow per pin: a second would copy these steps, and
+# two copies nothing compares drift (ADR-0008). So each leg's differences are
+# the matrix's values, and they reach the steps through `env:`, never spliced
+# into a script.
 #
 # An issue rather than a pull request: a pull request opened with GITHUB_TOKEN
 # leaves its checks waiting for someone to click "Approve workflows to run", and
@@ -166,114 +162,28 @@ jobs:
           TITLE: ${{ matrix.title }}
           CURRENT: ${{ matrix.current }}
         with:
-          # Three retries, with the retry plugin's own waits of 1, 4 and 9
-          # seconds between them, for the calls a retry cannot double: the
-          # listing and the two updates (a body, a closed state), each of which
-          # sets a value rather than adds one — so a server error GitHub
-          # answers one of them with does not fail a run that found nothing
-          # wrong, and fourteen seconds of waiting fits the job's ten minutes.
-          # The calls that ADD — an issue, a comment — are made once each
-          # (`request: { retries: 0 }`, which the plugin reads per request):
-          # it retries a POST answered with a server error as readily as a
-          # GET, and one GitHub had in fact served would leave a second issue
-          # that no later run updates, or a second comment notifying every
-          # watcher twice. A create that fails is asked again only once the
-          # listing says it did not land (openIssue, below); a comment that
-          # fails fails this run, and the next week's run makes it again.
+          # For the calls a retry cannot double; keep-issue.cjs makes each that
+          # adds once. The plugin waits 1, 4 and 9 seconds between them, which
+          # fits the job's ten minutes.
           retries: 3
           script: |
             const fs = require('fs');
-            const { owner, repo } = context.repo;
-            // The leg's own issue, by the matrix's exact title.
-            const TITLE = process.env.TITLE;
-            const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
-            // A fresh request option for each call made once: the retry plugin
-            // writes its count of attempts into a call's request options, and
-            // one object shared by every call would carry one's count into the
-            // next.
-            const once = () => ({ retries: 0 });
-
-            // Every open issue, a page at a time, the one title matched exactly:
-            // a search is ranked and lags, and a title carrying the versions
-            // would change whenever upstream moved, so "the one issue" could
-            // never be found again.
-            const openIssues = async () => (await github.paginate(github.rest.issues.listForRepo, {
-              owner, repo, state: 'open', per_page: 100,
-            }))
-              .filter((issue) => !issue.pull_request && issue.title === TITLE)
-              .sort((a, b) => a.number - b.number);
-
-            // A create made safe to ask again: an attempt the server answered
-            // with an error (or never answered) may have landed, so before each
-            // further attempt the listing is read, after the plugin's own wait,
-            // and an issue found there is the one this run opened. An error the
-            // request itself caused (a 4xx other than a rate limit) is final.
-            const openIssue = async (body) => {
-              for (let attempt = 1; ; attempt++) {
-                try {
-                  const { data } = await github.rest.issues.create({
-                    owner, repo, title: TITLE, body, labels: ['dependencies'], request: once(),
-                  });
-                  return data.number;
-                } catch (error) {
-                  const status = error.status || 0;
-                  if (attempt > 3 || (status >= 400 && status < 500 && status !== 429)) throw error;
-                  core.warning(`creating the issue failed (${status || error.message}); reading the open issues before asking again`);
-                  await new Promise((resolve) => setTimeout(resolve, attempt * attempt * 1000));
-                  const landed = (await openIssues())[0];
-                  if (landed) return landed.number;
-                }
-              }
-            };
-
-            const open = await openIssues();
-
-            if (process.env.STATUS === '0') {
-              // The comment first and once: if it fails, the issue stays open
-              // and the next run with every pin current comments and closes it.
-              for (const issue of open) {
-                await github.rest.issues.createComment({
-                  owner, repo, issue_number: issue.number, request: once(),
-                  body: `${process.env.CURRENT} ([run](${run})).`,
-                });
-                await github.rest.issues.update({
-                  owner, repo, issue_number: issue.number, state: 'closed', state_reason: 'completed',
-                });
-                core.info(`closed #${issue.number}`);
-              }
-              return;
-            }
-
-            // The body is the report alone, with no run link in it, so an
-            // unchanged report is an unchanged issue and a week that learns
-            // nothing new notifies nobody.
-            const report = fs.readFileSync(process.env.REPORT, 'utf8').trimEnd();
-            const body = [
-              `The weekly check, \`.github/workflows/pins.yml\`, found the pinned ${process.env.WHAT} behind upstream:`,
-              '',
-              '```',
-              report,
-              '```',
-            ].join('\n');
-            if (open.length === 0) {
-              core.info(`opened #${await openIssue(body)}`);
-              return;
-            }
-            const issue = open[0];
-            if ((issue.body || '').replace(/\r\n/g, '\n') === body) {
-              core.info(`#${issue.number} already says this`);
-              return;
-            }
-            // The comment before the rewrite: a comment that fails leaves the
-            // old body, so the next run finds the change again and makes both;
-            // made after, it would leave the new body and a next run that sees
-            // nothing to say, the watchers never told.
-            await github.rest.issues.createComment({
-              owner, repo, issue_number: issue.number, request: once(),
-              body: `Upstream moved: this [run](${run}) rewrites the description with what it found.`,
+            const keepIssue = require('./scripts/keep-issue.cjs');
+            const { STATUS, REPORT, WHAT, TITLE, CURRENT } = process.env;
+            const run = `[run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
+            await keepIssue({ github, context, core }, {
+              title: TITLE,
+              labels: ['dependencies'],
+              body: STATUS === '0' ? '' : [
+                `The weekly check, \`.github/workflows/pins.yml\`, found the pinned ${WHAT} behind upstream:`,
+                '',
+                '```',
+                fs.readFileSync(REPORT, 'utf8').trimEnd(),
+                '```',
+              ].join('\n'),
+              moved: `Upstream moved: this ${run} rewrites the description with what it found.`,
+              closed: `${CURRENT} (${run}).`,
             });
-            await github.rest.issues.update({ owner, repo, issue_number: issue.number, body });
-            core.info(`updated #${issue.number}`);
 
       - name: fail the leg while a pin is behind
         if: steps.pins.outputs.status == '1'

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -139,47 +138,6 @@ func TestThePiProfileAdmitsNothingFromTheHost(t *testing.T) {
 	if p.EffectivePromptMode() != harnessprofile.PromptStdin || len(p.PromptArgs) > 0 {
 		t.Errorf("prompt_mode = %q, prompt_args = %v, want the transcript on stdin "+
 			"and nothing on argv to introduce it", p.EffectivePromptMode(), p.PromptArgs)
-	}
-}
-
-// THE PI PROFILE'S ARGV MUST PARSE, and only the real binary can say so.
-//
-// Nine flags of a vendor's own spelling, on each system-prompt channel, with
-// the transcript on stdin as a call hands it over. Skipped unless a `pi` is on
-// PATH; it stops at the harness's own missing-credential failure, which is far
-// enough to prove the flags were understood.
-func TestThePiProfileArgvParsesAgainstTheRealHarness(t *testing.T) {
-	t.Parallel()
-	binary, err := exec.LookPath("pi")
-	if err != nil {
-		t.Skip("no pi on PATH")
-	}
-	p, _ := harnessprofile.Builtin("pi")
-	for field, ch := range map[string]harnessprofile.Channel{
-		"system_prompt":        p.SystemPrompt,
-		"append_system_prompt": p.AppendSystemPrompt,
-	} {
-		dir := t.TempDir()
-		system := filepath.Join(dir, harnessprofile.DefaultSystemPromptFile)
-		if err := os.WriteFile(system, []byte("You are Agent CTO."), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		args := append([]string(nil), p.CompleteArgs...)
-		for _, a := range p.ModelArgs {
-			args = append(args, strings.ReplaceAll(a, "{model}", "anthropic/claude-sonnet-4.6"))
-		}
-		for _, a := range ch.Args {
-			args = append(args, strings.ReplaceAll(a, "{file}", system))
-		}
-
-		cmd := exec.Command(binary, args...)
-		cmd.Dir = dir
-		cmd.Stdin = strings.NewReader("say hello")
-		// PI_CODING_AGENT_DIR and PI_OFFLINE are both the profile's own; see
-		// vendorHarnessEnv.
-		cmd.Env = vendorHarnessEnv(p, dir, nil)
-		combined, _ := cmd.CombinedOutput()
-		t.Run(field, func(t *testing.T) { assertArgvReachedAuth(t, args, string(combined)) })
 	}
 }
 

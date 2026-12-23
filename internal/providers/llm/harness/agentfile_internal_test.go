@@ -2,8 +2,6 @@ package harness
 
 import (
 	"encoding/base64"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -316,102 +314,6 @@ func holdsKimiAllowlist(t *testing.T, field, front string) {
 			"less reach than the same harness at a terminal, and anything else reaches the "+
 			"filesystem, the shell or another agent — a harness acting on its own is invisible "+
 			"to the tool registry and the permission model", field, meta.Tools, want)
-	}
-}
-
-// THE KIMI PROFILE'S ARGV MUST PARSE, and only the real binary can say so.
-//
-// Two things here cannot be checked any other way. `--prompt` takes the
-// prompt as its VALUE, so it lives in prompt_args and a build that moved it
-// into complete_args would make the next flag the prompt — the failure the
-// grok profile already records. And `--output-format` is refused unless
-// `--prompt` is present, so the two have to arrive together.
-//
-// Skipped unless a `kimi` is on PATH, and it asserts on ARGUMENT PARSING
-// alone: without a credential the harness stops at its own auth failure, which is
-// exactly far enough to prove the flags were understood.
-func TestTheKimiProfileArgvParsesAgainstTheRealHarness(t *testing.T) {
-	t.Parallel()
-	binary, err := exec.LookPath("kimi")
-	if err != nil {
-		t.Skip("no kimi on PATH")
-	}
-	p, ok := harnessprofile.Builtin("kimi-code")
-	if !ok {
-		t.Fatal("no built-in kimi-code profile")
-	}
-	// THE SAME FILTERED ENVIRONMENT AND DIRECTORY as the invocation below.
-	// A bare exec.Command leaves cmd.Env nil, which hands the child this
-	// process's WHOLE environment — so the step that decides whether the
-	// binary on PATH is even the right program would give an unidentified
-	// executable every key the environment carries, before any identity check
-	// has run. Same repair as the grok case.
-	probeDir := t.TempDir()
-	probe := exec.CommandContext(t.Context(), binary, "--version")
-	probe.Dir = probeDir
-	probe.Env = vendorHarnessEnv(p, probeDir, nil)
-	out, _ := probe.Output()
-	version := strings.TrimSpace(string(out))
-	if strings.HasPrefix(version, "1.") {
-		// The unscoped `kimi-code` package on npm is a Claude Code
-		// wrapper that also installs a `kimi`, and checking it answers
-		// the wrong question. Its versions are 1.0.x; Moonshot's own went
-		// from 0.43 to 2.0 without one.
-		t.Skipf("this is not MoonshotAI's own kimi (%q) — the unscoped npm package "+
-			"of the same name is a different program", version)
-	}
-
-	// Both channels, because each is an agent file the harness parses before
-	// anything else: a frontmatter or a body it refused would stop it short
-	// of the auth failure this asserts on.
-	for field, ch := range map[string]harnessprofile.Channel{
-		"system_prompt":        p.SystemPrompt,
-		"append_system_prompt": p.AppendSystemPrompt,
-	} {
-		dir := t.TempDir()
-		// A MODEL THE HARNESS KNOWS, ON A PROVIDER WITH NO CREDENTIAL. With no
-		// config.toml at all, 2.7.2 stops at "Model … is not configured in
-		// config.toml" (measured), before the credential, so the case proved
-		// nothing. Declared with no key, the model takes them on to
-		// "provider … has no credential configured", which is past every
-		// flag and the agent file. The base URL is a closed local port: a
-		// build that tried the network anyway would fail there, not reach
-		// anyone.
-		if err := os.MkdirAll(filepath.Join(dir, ".kimi-code"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, ".kimi-code", "config.toml"), []byte(
-			"default_model = \"kimi-code/k3\"\n\n"+
-				"[providers.probe]\ntype = \"kimi\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\n"+
-				"[models.\"kimi-code/k3\"]\nprovider = \"probe\"\nmodel = \"k3\"\nmax_context_size = 131072\n",
-		), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		agentFile := filepath.Join(dir, ch.File.FileName())
-		if err := os.WriteFile( //nolint:gosec // a test's own temp dir
-			agentFile, []byte(ch.File.Render("You are Agent CTO.")), 0o600,
-		); err != nil {
-			t.Fatal(err)
-		}
-
-		args := append([]string(nil), p.CompleteArgs...)
-		for _, a := range p.ModelArgs {
-			args = append(args, strings.ReplaceAll(a, "{model}", "kimi-code/k3"))
-		}
-		for _, a := range ch.Args {
-			args = append(args, strings.ReplaceAll(a, "{file}", agentFile))
-		}
-		args = append(args, p.PromptArgs...)
-		args = append(args, "say hello")
-
-		cmd := exec.Command(binary, args...)
-		cmd.Dir = dir
-		// No KIMI_CODE_HOME here: the profile declares it in config_env and
-		// vendorHarnessEnv derives it, which is the point of deriving rather than
-		// re-stating what profiles.yaml already says.
-		cmd.Env = vendorHarnessEnv(p, dir, nil)
-		combined, _ := cmd.CombinedOutput()
-		t.Run(field, func(t *testing.T) { assertArgvReachedAuth(t, args, string(combined)) })
 	}
 }
 
