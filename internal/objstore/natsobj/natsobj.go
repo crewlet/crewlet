@@ -2001,15 +2001,12 @@ func (b *Backend) leftOut(ctx context.Context, left []string, since uint64,
 				return err
 			}
 		case held > 0:
-			return fmt.Errorf("natsobj: list the bucket: %w: %s; where the broker could not "+
-				"read a file, its log names it", errLeftOut, name)
+			return fmt.Errorf("natsobj: list the bucket: the broker left out %s, whose metadata "+
+				"the stream's leader holds; where it could not read a file, its log names it", name)
 		}
 	}
 	return nil
 }
-
-// errLeftOut is a listing the broker ended without a name its leader holds.
-var errLeftOut = errors.New("natsobj: the broker left out metadata the stream's leader holds")
 
 // visitMeta hands visit the object that data, stored on subject at stamp,
 // describes: see [Backend.eachMeta] for what each name reads as.
