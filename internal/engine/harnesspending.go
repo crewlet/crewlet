@@ -401,7 +401,7 @@ type pendingEnd struct {
 // taken, and answers the operation of each it ended. IT STOPS AT THE FIRST THAT
 // CANNOT BE ENDED, answering why, EXCEPT THAT IT PASSES A LOST ONE
 // ([harnessPending.lostNow]), which goes on waiting for its key: applied after a
-// later one it takes nothing from it (internal/executordomain's
+// later one it takes no change from it (internal/executordomain's
 // TestATurnLosesNothingToAnEarlierOneAppliedAfterIt), only its own changes of what
 // both changed. One that some node may still apply is waited for, so that those are
 // kept. An ended one still filed, its run's row not marked yet
