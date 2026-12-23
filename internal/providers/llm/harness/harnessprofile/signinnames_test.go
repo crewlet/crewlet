@@ -10,9 +10,9 @@ import (
 // namedRoute is one route as its harness's release has it, each field its names
 // apart by a space: where its calls go, the places and endpoints other programs
 // read too, what signs them in by itself, and what only an address or the agent's
-// switch makes a sign-in. Its regional service is its variable, name and what it
-// goes before.
-type namedRoute struct{ address, endpoint, regional, place, signs, maySign string }
+// switch makes a sign-in, with the one of them that skips signing. Its regional
+// service is its variable, name and what it goes before.
+type namedRoute struct{ address, endpoint, regional, place, signs, maySign, skip string }
 
 // namedRoutes is every name of every route, KEPT BY HAND as read from each
 // harness's release, under the route it belongs to there. It is no copy to
@@ -33,40 +33,46 @@ var namedRoutes = map[string]map[string]namedRoute{
 			place:    "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE ANTHROPIC_BEDROCK_REGION ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
 			signs:    "AWS_BEARER_TOKEN_BEDROCK",
 			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN CLAUDE_CODE_SKIP_BEDROCK_AUTH ANTHROPIC_CUSTOM_HEADERS",
+			skip:     "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
 		},
 		"mantle": {
 			address: "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
 			place:   "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE ANTHROPIC_BEDROCK_REGION ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION",
 			signs:   "AWS_BEARER_TOKEN_BEDROCK",
 			maySign: "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN CLAUDE_CODE_SKIP_MANTLE_AUTH ANTHROPIC_CUSTOM_HEADERS",
+			skip:    "CLAUDE_CODE_SKIP_MANTLE_AUTH",
 		},
 		"aws": {
 			address: "ANTHROPIC_AWS_BASE_URL",
 			place:   "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE ANTHROPIC_AWS_WORKSPACE_ID",
 			signs:   "ANTHROPIC_AWS_API_KEY",
 			maySign: "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH ANTHROPIC_CUSTOM_HEADERS",
+			skip:    "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH",
 		},
 		"vertex": {
 			address: "ANTHROPIC_VERTEX_BASE_URL",
 			place:   "ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION VERTEX_REGION_CLAUDE_*",
 			maySign: "GOOGLE_APPLICATION_CREDENTIALS CLAUDE_CODE_SKIP_VERTEX_AUTH ANTHROPIC_CUSTOM_HEADERS",
+			skip:    "CLAUDE_CODE_SKIP_VERTEX_AUTH",
 		},
 		"google-cloud": {
 			address: "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
 			place:   "ANTHROPIC_GOOGLE_CLOUD_PROJECT ANTHROPIC_GOOGLE_CLOUD_LOCATION ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID",
 			maySign: "GOOGLE_APPLICATION_CREDENTIALS CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH ANTHROPIC_CUSTOM_HEADERS",
+			skip:    "CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH",
 		},
 		"foundry": {
 			address: "ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_FOUNDRY_RESOURCE",
 			signs:   "ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN",
 			maySign: "CLAUDE_CODE_SKIP_FOUNDRY_AUTH ANTHROPIC_CUSTOM_HEADERS",
+			skip:    "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
 		},
 	},
 	// 0.180.0's binary.
 	"codex": {
 		"openai": {
 			address: "CODEX_REFRESH_TOKEN_URL_OVERRIDE CODEX_REVOKE_TOKEN_URL_OVERRIDE CODEX_AUTHAPI_BASE_URL CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL",
-			signs:   "CODEX_API_KEY CODEX_ACCESS_TOKEN",
+			signs:   "CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_IDENTITY_TOKEN_SOURCE OPENAI_SPIFFE_AUDIENCE OPENAI_SPIFFE_ID",
 		},
 	},
 	// 0.28.4's bundle.
@@ -230,7 +236,10 @@ var namedRoutes = map[string]map[string]namedRoute{
 	},
 	// 1.6.0's getApiKeyEnvVars and provider modules.
 	"pi": {
-		"anthropic":  {signs: "ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN"},
+		"anthropic": {
+			signs:   "ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN_FILE",
+			maySign: "ANTHROPIC_ORGANIZATION_ID ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID",
+		},
 		"openai":     {signs: "OPENAI_API_KEY"},
 		"google":     {signs: "GEMINI_API_KEY"},
 		"openrouter": {signs: "OPENROUTER_API_KEY"},
@@ -239,7 +248,8 @@ var namedRoutes = map[string]map[string]namedRoute{
 			endpoint: "AWS_ENDPOINT_URL AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
 			place:    "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE",
 			signs:    "AWS_BEARER_TOKEN_BEDROCK",
-			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN",
+			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEDROCK_SKIP_AUTH",
+			skip:     "AWS_BEDROCK_SKIP_AUTH",
 		},
 		"google-vertex": {
 			endpoint: "GOOGLE_VERTEX_BASE_URL",
@@ -310,7 +320,7 @@ func TestEveryRouteHoldsTheNamesItsReleaseReads(t *testing.T) {
 				regional = strings.Join(append([]string{at.Variable, at.Service}, at.Over...), " ")
 			}
 			held[r.ID] = namedRoute{address: strings.Join(r.Address, " "), endpoint: strings.Join(r.Endpoint, " "),
-				regional: regional, place: strings.Join(r.Place, " "), signs: strings.Join(r.Signs, " "), maySign: strings.Join(r.MaySign, " ")}
+				regional: regional, place: strings.Join(r.Place, " "), signs: strings.Join(r.Signs, " "), maySign: strings.Join(r.MaySign, " "), skip: r.Skip}
 		}
 		for id := range maps.Keys(held) {
 			if _, named := routes[id]; !named {

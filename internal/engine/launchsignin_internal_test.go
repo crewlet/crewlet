@@ -279,16 +279,16 @@ func TestNothingAnEntrySignsInByIsLeftBesideAnAgentsOwn(t *testing.T) {
 }
 
 // WHAT COUNTS AS AN AGENT'S ADDRESS OR SIGN-IN: a cloud's region or endpoint, set
-// for its own tools, only where that cloud is on; a provider's own key, whichever
-// other sign-in the harness has; and, on a harness of many providers, an absent key
-// for the model's provider alone, and a key two of them share only where the agent
-// sets an address it serves. Mutations, each red: count a region wherever it is set,
-// or beside keys that only displace the entry's; hold an AWS endpoint as a region, or
-// as an address off its cloud; leave out the region's own address, or set it on the
-// agent's sign-in; judge an absent key whatever the model's provider; leave the
-// login's switch beside a key; take a shared key wherever a route of it is the
-// agent's; count an off switch, or one whose keys are absent, or a header beside an
-// absent key; record a run whose model's key was taken as the entry's.
+// for its own tools, only where that cloud is on; a provider's own key; and, on a
+// harness of many providers, an absent key for the model's provider alone, and one two
+// of them share only where the agent sets an address it serves. Mutations, each red:
+// count a region wherever it is set, or beside keys that only displace the entry's;
+// hold an AWS endpoint as a region, or as an address off its cloud; leave out the
+// region's own address, set it on the agent's sign-in, or take one the entry sets for
+// another service; judge an absent key whatever the model's provider; leave the login's
+// switch beside a key; take a shared key wherever a route of it is the agent's; count
+// an off switch, one whose keys are absent, or a header beside an absent key; let keys
+// displace a header where the entry skips signing; record a run as the entry's whose key was taken.
 func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 	t.Parallel()
 	bedrock := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
@@ -296,6 +296,8 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 	tool := map[string]string{"AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "tools-id", "AWS_SECRET_ACCESS_KEY": "tools-secret"}
 	awsKeys := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-west-1", "AWS_ACCESS_KEY_ID": "company-id",
 		"AWS_SECRET_ACCESS_KEY": "company-secret"}
+	skips := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_SKIP_BEDROCK_AUTH": "1", "ANTHROPIC_BEDROCK_BASE_URL": entryURL,
+		"ANTHROPIC_CUSTOM_HEADERS": "x-gateway: company", "AWS_ACCESS_KEY_ID": "company-id", "AWS_SECRET_ACCESS_KEY": "company-secret"}
 	regional := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-west-1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
 	endpoint := map[string]string{"AWS_ENDPOINT_URL": agentURL, "AWS_ACCESS_KEY_ID": "agents-id", "AWS_SECRET_ACCESS_KEY": "agents-secret"}
 	openai := map[string]string{"HERMES_INFERENCE_PROVIDER": "openai-api", "OPENAI_API_KEY": "company-key",
@@ -346,6 +348,12 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 				"AWS_SECRET_ACCESS_KEY": "company-secret", "AWS_SESSION_TOKEN": "company-session"},
 			values: tool, want: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ACCESS_KEY_ID": "tools-id"},
 			gone: []string{"AWS_SESSION_TOKEN"}},
+		"a tool's keys beside an entry that skips signing": {harness: "claude-code", entry: skips,
+			auth: harness.Auth{Mode: harness.AuthEnv}, values: tool, entrys: true, login: true,
+			want: map[string]string{"ANTHROPIC_CUSTOM_HEADERS": "x-gateway: company", "AWS_ACCESS_KEY_ID": "tools-id"}},
+		"the same, signing turned on again": {harness: "claude-code", entry: skips, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"CLAUDE_CODE_SKIP_BEDROCK_AUTH": "0", "AWS_ACCESS_KEY_ID": "agents-id"},
+			want:   map[string]string{"AWS_ACCESS_KEY_ID": "agents-id"}, gone: []string{"ANTHROPIC_CUSTOM_HEADERS"}},
 		"keys of its tools that may be absent, and their region": {harness: "claude-code", entry: awsKeys,
 			auth: harness.Auth{Mode: harness.AuthEnv}, values: map[string]string{"AWS_REGION": "us-east-1"},
 			mayBeAbsent: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, entrys: true, login: true,
@@ -379,6 +387,10 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 			entry: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key",
 				"AWS_ENDPOINT_URL": entryURL}, values: endpoint, entrys: true, login: true,
 			want: map[string]string{"AWS_ENDPOINT_URL": agentURL, "AWS_ENDPOINT_URL_BEDROCK": entryURL}},
+		"the same, the entry's own for another service": {harness: "claude-code", auth: harness.Auth{Mode: harness.AuthEnv},
+			entry: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key",
+				"AWS_REGION": "eu-west-1", "AWS_ENDPOINT_URL_STS": entryURL}, values: endpoint, entrys: true, login: true,
+			want: map[string]string{"AWS_ENDPOINT_URL_BEDROCK": "https://bedrock.eu-west-1.amazonaws.com"}},
 		"an AWS endpoint and keys, no region known": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: endpoint, want: endpoint, gone: []string{"AWS_BEARER_TOKEN_BEDROCK", "AWS_ENDPOINT_URL_BEDROCK"}},
 		"the same, a region whose hosts are unknown": {harness: "claude-code", entry: regional, auth: harness.Auth{Mode: harness.AuthEnv},
@@ -456,6 +468,20 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 		"Codex by a token of its own": {harness: "codex", auth: harness.Auth{Mode: harness.AuthAPIKey, APIKey: "company-key"},
 			values: map[string]string{"CODEX_ACCESS_TOKEN": "agents-key"}, want: map[string]string{"CODEX_ACCESS_TOKEN": "agents-key"},
 			gone: []string{"CODEX_API_KEY"}},
+		"Codex by a workload's identity of its own": {harness: "codex", auth: harness.Auth{Mode: harness.AuthAPIKey, APIKey: "company-key"},
+			values: map[string]string{"OPENAI_FEDERATION_RULE_ID": "agents-rule", "OPENAI_IDENTITY_TOKEN_FILE": "/home/agent/token"},
+			want:   map[string]string{"OPENAI_FEDERATION_RULE_ID": "agents-rule"}, gone: []string{"CODEX_API_KEY"}},
+		"pi by a workload's identity of its own": {harness: "pi", model: "anthropic/some-model", login: true,
+			entry: map[string]string{"ANTHROPIC_API_KEY": "company-key", "ANTHROPIC_WORKSPACE_ID": "company"},
+			values: map[string]string{"ANTHROPIC_FEDERATION_RULE_ID": "agents-rule", "ANTHROPIC_ORGANIZATION_ID": "agents",
+				"ANTHROPIC_IDENTITY_TOKEN_FILE": "/home/agent/token"},
+			want: map[string]string{"ANTHROPIC_ORGANIZATION_ID": "agents"}, gone: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_WORKSPACE_ID"}},
+		"an organization's id for a tool": {harness: "pi", model: "anthropic/some-model", entrys: true, login: true,
+			entry:  map[string]string{"ANTHROPIC_API_KEY": "company-key"},
+			values: map[string]string{"ANTHROPIC_ORGANIZATION_ID": "tools"}, want: map[string]string{"ANTHROPIC_API_KEY": "company-key"}},
+		"an AWS endpoint that takes no signing": {harness: "pi", model: "amazon-bedrock/some-model", entry: bearer,
+			values: map[string]string{"AWS_ENDPOINT_URL": agentURL, "AWS_BEDROCK_SKIP_AUTH": "1"},
+			want:   map[string]string{"AWS_BEDROCK_SKIP_AUTH": "1"}, gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
 		"its own keys on the entry's cloud": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: map[string]string{"ANTHROPIC_BEDROCK_BASE_URL": agentURL, "AWS_ACCESS_KEY_ID": "agents-key"},
 			want:   map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ACCESS_KEY_ID": "agents-key"},

@@ -520,30 +520,32 @@ claude-code:
          ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_BEDROCK_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS]}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_BEDROCK_AUTH}
     - {id: mantle, switch: CLAUDE_CODE_USE_MANTLE, address: [ANTHROPIC_BEDROCK_MANTLE_BASE_URL],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
          ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_MANTLE_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS]}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_MANTLE_AUTH}
     - {id: aws, switch: CLAUDE_CODE_USE_ANTHROPIC_AWS, address: [ANTHROPIC_AWS_BASE_URL],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_AWS_WORKSPACE_ID],
        signs: [ANTHROPIC_AWS_API_KEY],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN,
-         CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH, ANTHROPIC_CUSTOM_HEADERS]}
+         CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH, ANTHROPIC_CUSTOM_HEADERS],
+       skip: CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH}
     - {id: vertex, switch: CLAUDE_CODE_USE_VERTEX, address: [ANTHROPIC_VERTEX_BASE_URL],
        place: [ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION, "VERTEX_REGION_CLAUDE_*"],
-       may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_VERTEX_AUTH, ANTHROPIC_CUSTOM_HEADERS]}
+       may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_VERTEX_AUTH, ANTHROPIC_CUSTOM_HEADERS],
+       skip: CLAUDE_CODE_SKIP_VERTEX_AUTH}
     - {id: google-cloud, switch: CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD,
        address: [ANTHROPIC_GOOGLE_CLOUD_BASE_URL],
        place: [ANTHROPIC_GOOGLE_CLOUD_PROJECT, ANTHROPIC_GOOGLE_CLOUD_LOCATION, ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID],
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS]}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH}
     - {id: foundry, switch: CLAUDE_CODE_USE_FOUNDRY,
        address: [ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_FOUNDRY_RESOURCE],
        signs: [ANTHROPIC_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_AUTH_TOKEN],
-       may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS]}
+       may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_FOUNDRY_AUTH}
   # `auth login`, NOT `/login`. `claude` takes a bare argument as the PROMPT
   # ("Usage: claude [options] [command] [prompt]"), so `claude /login` never ran
   # a login command at all: it opened an INTERACTIVE SESSION carrying `/login`
@@ -1188,14 +1190,17 @@ codex:
   # Where a login's refresh and its sign-out are sent, and where an access token
   # is asked whose it is before a run's first call (0.180.0), or an
   # agent identity's run is registered. No variable moves a model call (measured on
-  # 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too.
+  # 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too, as does a workload's
+  # identity: any one of its five selects it over every other sign-in (0.180.0's
+  # login crate).
   identity_env: ["CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_AUTHAPI_BASE_URL",
     "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"]
   sign_in_routes:
     - {id: openai,
        address: [CODEX_REFRESH_TOKEN_URL_OVERRIDE, CODEX_REVOKE_TOKEN_URL_OVERRIDE, CODEX_AUTHAPI_BASE_URL,
          CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL],
-       signs: [CODEX_API_KEY, CODEX_ACCESS_TOKEN]}
+       signs: [CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID, OPENAI_IDENTITY_TOKEN_FILE,
+         OPENAI_IDENTITY_TOKEN_SOURCE, OPENAI_SPIFFE_AUDIENCE, OPENAI_SPIFFE_ID]}
   api_key_prefix: "sk-"
   login_args: ["login"]
   status_args: ["login", "status"]
@@ -4710,7 +4715,12 @@ pi:
   # Which key is which provider's, 1.6.0's getApiKeyEnvVars, with those.
   provider_named_by: model
   sign_in_routes:
-    - {id: anthropic, signs: [ANTHROPIC_API_KEY, ANTHROPIC_OAUTH_TOKEN, ANTHROPIC_AUTH_TOKEN]}
+    # A workload's identity signs in too, beneath the keys. Its organization's,
+    # account's and workspace's ids are a tool's as well, so none counts alone.
+    - {id: anthropic,
+       signs: [ANTHROPIC_API_KEY, ANTHROPIC_OAUTH_TOKEN, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_FEDERATION_RULE_ID,
+         ANTHROPIC_IDENTITY_TOKEN_FILE],
+       may_sign: [ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID, ANTHROPIC_WORKSPACE_ID]}
     - {id: openai, signs: [OPENAI_API_KEY]}
     - {id: google, signs: [GEMINI_API_KEY]}
     - {id: openrouter, signs: [OPENROUTER_API_KEY]}
@@ -4718,7 +4728,8 @@ pi:
     - {id: amazon-bedrock, endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
-       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN]}
+       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, AWS_BEDROCK_SKIP_AUTH],
+       skip: AWS_BEDROCK_SKIP_AUTH}
     - {id: llama.cpp, address: [LLAMA_BASE_URL], signs: [LLAMA_API_KEY]}
     - {id: google-vertex, endpoint: [GOOGLE_VERTEX_BASE_URL],
        place: [GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],

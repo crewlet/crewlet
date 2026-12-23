@@ -44,6 +44,10 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 				"regional": map[string]any{"variable": "AWS_ENDPOINT_URL_S3", "service": "s3", "over": []any{"AWS_ENDPOINT_URL"}}}}},
 			want: "sign_in_routes[0] regional needs a service",
 		},
+		"a switch that skips signing and may not sign its route in": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip": "SKIP_AUTH"}}},
+			want:      `sign_in_routes[0] skip "SKIP_AUTH"`,
+		},
 		"a provider named on a harness of one": {
 			overrides: map[string]any{"provider_named_by": "model"},
 			want:      "provider_named_by is set without env_sign_in",

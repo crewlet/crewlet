@@ -50,6 +50,10 @@ type SignInRoute struct {
 	// keys): a sign-in only beside an address of the route, under a switch the
 	// agent itself turns on, or in place of the entry's own ([SignIns.displaces]).
 	MaySign []string `yaml:"may_sign,omitempty"`
+
+	// Skip is the one of MaySign that turns off the signing of the route's calls by
+	// a cloud's keys (CLAUDE_CODE_SKIP_BEDROCK_AUTH); empty for none.
+	Skip string `yaml:"skip,omitempty"`
 }
 
 // RegionalService is a service of AWS a harness signs in to beside its model's.
@@ -238,7 +242,7 @@ func (s SignIns) regional(r SignInRoute) string {
 		}) {
 		return ""
 	}
-	for _, name := range slices.Concat([]string{r.Regional.Variable}, r.Endpoint) {
+	for _, name := range []string{r.Regional.Variable, "AWS_ENDPOINT_URL"} {
 		if at := strings.TrimSpace(s.entry[name]); at != "" {
 			return at
 		}
@@ -306,11 +310,21 @@ func (s SignIns) claims(r SignInRoute) bool {
 
 // displaces reports whether name, which may sign r in, takes the place of the
 // entry's own sign-in there: the entry sets the credential too, to another value,
-// and signs r's calls in by nothing that ranks above it.
+// and signs r's calls in by nothing that ranks above it, nor skips signing them,
+// when its keys sign nothing and what does (a header) would be lost to a tool's.
 func (s SignIns) displaces(r SignInRoute, name string) bool {
-	return s.on(r) && slices.Contains(r.MaySign, name) && IsCredentialName(name) &&
+	return s.on(r) && !s.entrySkips(r) && slices.Contains(r.MaySign, name) && IsCredentialName(name) &&
 		strings.TrimSpace(s.entry[name]) != "" && s.entry[name] != s.own[name] &&
 		!slices.ContainsFunc(r.Signs, func(certain string) bool { return strings.TrimSpace(s.entry[certain]) != "" })
+}
+
+// entrySkips reports whether the entry turns off the signing of r's calls, and the
+// agent does not turn it on again.
+func (s SignIns) entrySkips(r SignInRoute) bool {
+	if value, set := s.own[r.Skip]; set && !switchedOn(value) {
+		return false
+	}
+	return r.Skip != "" && switchedOn(s.entry[r.Skip])
 }
 
 // signsIn reports whether name, one of the agent's, would sign r's calls in as
@@ -451,6 +465,9 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		}
 		if at := r.Regional; at != nil && (at.Service == "" || len(at.Over) == 0 || !slices.Contains(r.Endpoint, at.Variable)) {
 			add("sign_in_routes[%d] regional needs a service, what it goes over, and one of the route's endpoint variables", i)
+		}
+		if r.Skip != "" && !slices.Contains(r.MaySign, r.Skip) {
+			add("sign_in_routes[%d] skip %q is not one of the route's may_sign", i, r.Skip)
 		}
 		if r.Switch != "" && !envref.ValidName(r.Switch) {
 			add("sign_in_routes[%d] %q is not an environment variable name", i, r.Switch)
