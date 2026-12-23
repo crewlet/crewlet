@@ -260,6 +260,10 @@ type ReadmissionBound struct {
 	// log's own first surviving sequence.
 	Floor uint64
 	First uint64
+
+	// StreamCreatedAt is the creation instant of the log's stream: a position counted on
+	// one it had before names nothing here, at whatever generation.
+	StreamCreatedAt time.Time
 }
 
 // Held is the higher of the two: every record below it may already be gone
@@ -291,6 +295,10 @@ type ReadmissionRefusal struct {
 	Seq        uint64
 	ReportedAt time.Time
 
+	// OtherStream is whether that position was counted on a stream the log had before
+	// it was built again.
+	OtherStream bool
+
 	// Bound is the domain as the asking node read it.
 	Bound ReadmissionBound
 }
@@ -314,6 +322,11 @@ func (e *ReadmissionRefusal) Tell() string {
 		return fmt.Sprintf("%s may not be readmitted: it has never "+
 			"published a position, so as far as the fleet knows it holds "+
 			"nothing, and %s", e.NodeID, gone)
+	case e.OtherStream:
+		return fmt.Sprintf("%s may not be readmitted: its last position "+
+			"in %s%s is %d at generation %d of a stream that was deleted, and the log was "+
+			"built again since, so nothing it holds can be compared with anything the log has",
+			e.NodeID, e.Domain, reported, e.Seq, e.Generation)
 	case e.Generation < e.Bound.Generation:
 		return fmt.Sprintf("%s may not be readmitted: its last position "+
 			"in %s%s is %d at generation %d and the log is at generation %d, a "+
@@ -407,7 +420,10 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 		}
 		refusal.Published = true
 		refusal.Generation, refusal.Seq, refusal.ReportedAt = at.Generation, at.Seq, row.At
+		refusal.OtherStream = IdentityOf(at.StreamCreatedAt, b.StreamCreatedAt, true) == StreamRecreated
 		switch {
+		case refusal.OtherStream:
+			return refusal
 		case at.Generation > b.Generation:
 			return &ReanchorNotApplied{Node: nodeID, Domain: b.Domain,
 				Reported: at.Generation, Runs: b.Generation}

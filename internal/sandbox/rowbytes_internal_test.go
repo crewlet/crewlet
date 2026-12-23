@@ -946,7 +946,8 @@ func worstRow(t *testing.T) PendingRun {
 		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
-		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
+		// Seen over beside the failures, one of which marks it ([Release.SeenOver]).
+		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(), SeenOver: true,
 		ResumeFailures: math.MaxInt, ResumeFailingSince: worstAt, ResumeFailingOn: worstWindow(),
 		Collected: true, CollectedAt: worstAt,
 		// THE WIDEST WINDOW A RELEASE COUNTS ONTO THE RECORD, a day's: a
@@ -1098,8 +1099,14 @@ func worstRow(t *testing.T) PendingRun {
 	for i := range wroteKeys {
 		wroteKeys[i] = writtenKey(types.ConversationWritten(fmt.Sprintf("chatlet:room:%d", i)))
 	}
+	// A FULL INBOX BATCH: internal/config's bound on turn_engine's
+	// notification_coalesce_max_batch.
+	wakeIDs := make([]string, 100)
+	for i := range wakeIDs {
+		wakeIDs[i] = uuid.NewString()
+	}
 	run := PendingRun{
-		TurnID: plain(64), WorkKey: plain(64), WorkSince: worstAt,
+		TurnID: plain(64), WorkKey: plain(64), WorkSince: worstAt, WakeIDs: wakeIDs,
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,
@@ -1230,10 +1237,16 @@ func worstLog(t *testing.T) BridgeLog {
 		bridged.InFlight = append(bridged.InFlight, worstEntry(t, i))
 	}
 	// THE WRITTEN SET AT ITS BOUND, each id at its own in the bytes that escape
-	// the most, and one record more, refused, which marks it ([BridgeLog.wrote]).
-	for i := range types.MaxWrittenRecords + 1 {
+	// the most, and one record more, refused, which marks it ([BridgeLog.wrote]):
+	// the first an item, kept whole beside the set with its key and project at
+	// theirs.
+	widest := strings.Repeat("<", types.MaxWrittenIDBytes)
+	item := types.WorkItem{Backend: types.WorkWorklet, Key: widest, Project: widest}
+	item.ID = widest[len(item.Ref()):]
+	bridged.wrote([]types.WrittenRecord{types.ItemWritten(item)}, &item)
+	for i := range types.MaxWrittenRecords {
 		bridged.wrote([]types.WrittenRecord{{Kind: types.WrittenConversation,
-			ID: fmt.Sprintf("%04d", i) + strings.Repeat("<", types.MaxWrittenIDBytes-4)}})
+			ID: fmt.Sprintf("%04d", i) + strings.Repeat("<", types.MaxWrittenIDBytes-4)}}, nil)
 	}
 	return bridged
 }

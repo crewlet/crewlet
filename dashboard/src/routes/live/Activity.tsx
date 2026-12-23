@@ -65,6 +65,7 @@ import { useStableList } from "~/lib/useStableList.ts";
 import { useTimeRange } from "~/lib/useTimeRange.ts";
 import { spanWords, stepOf, windowEdges, windowLabel, windowParam } from "~/lib/range.ts";
 import type { Offer } from "~/lib/range.ts";
+import { LOG_RANGES } from "~/lib/eventLog.ts";
 import { rangePickerProps } from "~/lib/rangePicker.ts";
 import { Histogram } from "~/ui/Histogram.tsx";
 import { FacetRail } from "~/ui/FacetRail.tsx";
@@ -80,19 +81,14 @@ const eventId = (e: FeedRow) => e.id;
 /**
  * WHICH WINDOWS THE LOG HAS.
  *
- * The whole vocabulary bar the two shortest, and a custom interval: an event
- * log is asked "what just happened" and "what happened last Tuesday" in the
- * same breath, and both are questions about the store rather than about what
- * this tab is holding. `1h` is the short end because that is where the minute
- * bucket stops being drawable — sixty bars — and the long end is `30d` because
- * that is `store.EventHistory`'s own default: a `90d` offer would be a window
- * two thirds of which can never have rows in it. The engine reports its actual
- * floor (`event_history_seconds`) and the footer says what it reported; this
- * offer is a fixed vocabulary of windows rather than a claim about retention.
+ * The named ones (`lib/eventLog.ts`) and a custom interval: an event log is
+ * asked "what just happened" and "what happened last Tuesday" in the same
+ * breath, and both are questions about the store rather than about what this
+ * tab is holding.
  */
 const LOG_OFFER: Offer = {
   screen: "live.activity",
-  ranges: ["1h", "6h", "1d", "7d", "30d"],
+  ranges: LOG_RANGES,
   custom: true,
   fallback: "1d",
   // ALL THREE, which is why `event_series` has a bucket the spend series does

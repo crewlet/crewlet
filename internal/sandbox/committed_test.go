@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // A RUN'S LOG KEEPS WHAT ITS CALLS COMMITTED, each kind once, after the bound
@@ -57,5 +59,38 @@ func TestALogReadsTheKindsItsListedCallsCarry(t *testing.T) {
 	}
 	if got := (BridgeLog{}).Changes(); len(got) != 0 {
 		t.Errorf("an empty log committed %v", got)
+	}
+}
+
+// THE ITEMS A RUN'S CALLS WROTE ARE READ OFF ITS LOG AS FAR AS IT NAMES THEM
+// WHOLE, and more says there was another, or may have been: a record refused for
+// room, or an item whose append kept its record alone, as an older build's does.
+//
+// Mutation: count no records beside the whole item, and a log that lost one
+// reads as a turn that wrote exactly one.
+func TestTheItemsARunsCallsWroteAreReadOffItsLog(t *testing.T) {
+	t.Parallel()
+	one := types.WorkItem{Backend: types.WorkWorklet, ID: "task-1", Key: "ENG-1", Project: "ENG"}
+	two := types.ItemWritten(types.WorkItem{Backend: types.WorkWorklet, ID: "task-2"})
+	thread := types.ConversationWritten("chatlet:room-1:msg-0")
+	for name, tc := range map[string]struct {
+		log   BridgeLog
+		items []types.WorkItem
+		more  bool
+	}{
+		"nothing": {},
+		"words":   {log: BridgeLog{Wrote: []types.WrittenRecord{thread}}},
+		"one item": {log: BridgeLog{Wrote: []types.WrittenRecord{thread, types.ItemWritten(one)}, WroteItem: &one},
+			items: []types.WorkItem{one}},
+		"two items": {log: BridgeLog{Wrote: []types.WrittenRecord{types.ItemWritten(one), two}, WroteItem: &one},
+			items: []types.WorkItem{one}, more: true},
+		"one item by its record alone": {log: BridgeLog{Wrote: []types.WrittenRecord{two}}, more: true},
+		"one item past a full set": {log: BridgeLog{Wrote: []types.WrittenRecord{types.ItemWritten(one)},
+			WroteItem: &one, WroteMore: true}, items: []types.WorkItem{one}, more: true},
+	} {
+		if items, more := tc.log.WrittenItems(); !slices.Equal(items, tc.items) || more != tc.more {
+			t.Errorf("%s: the log reads as writing %+v (more %v), want %+v (more %v)", name, items, more,
+				tc.items, tc.more)
+		}
 	}
 }

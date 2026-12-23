@@ -16,12 +16,12 @@ import (
 // the box holds resolves here (internal/api/mcpbridge), its surface rebuilt by
 // [runner.Runner.ReopenAgentRun] on a runner built as the resume builds one
 // ([Engine.parkedTurnRunner]) and fenced on the seat as THIS node holds it.
-// Not reopened: a run with an ending decided ([sandbox.PendingRun.Ending]) or
-// on a seat whose pause asks its work to stop ([Engine.prepareSeatSandbox]),
-// whose steps close the session (an unread pause is no stop); nor a lost job
-// ([sandbox.PendingRun.Lost]). NEVER AN ERROR: what failed to open is said.
+// Not reopened: a run whose row says its job is over, lost or its ending decided
+// ([sandbox.PendingRun.ToolsOver]), though it reads running; nor one on a seat whose
+// pause asks its work to stop ([Engine.prepareSeatSandbox]), whose steps close the
+// session (an unread pause is no stop). NEVER AN ERROR: what failed to open is said.
 func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
-	if run.Ending != nil || run.Lost != nil {
+	if run.ToolsOver() {
 		return
 	}
 	if seat, err := e.seatID(run.AgentHandle); err == nil && e.stopFor(seat, run.AgentHandle) != nil {

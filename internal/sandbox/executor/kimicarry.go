@@ -29,6 +29,10 @@ func (Kimi) VersionCommand() string { return "kimi --version" }
 // layout is a Kimi archive's: a gzipped tar of the session's files.
 func (Kimi) layout() archiveLayout { return archiveTar }
 
+// ownFields are Kimi Code's: a `tools.update_store` record names the store it
+// writes as its `key`, and only the one named `todo` is read as the to-do list.
+func (Kimi) ownFields() ownFields { return ownFields{record: []string{"key"}} }
+
 // charges is false: its meter counts nothing ([carrier.charges]).
 func (Kimi) charges(string, string) bool { return false }
 

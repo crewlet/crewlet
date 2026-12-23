@@ -159,6 +159,10 @@ type bridgeLedger struct {
 	// of its own in place of the one its launch continued
 	// ([Engine.sayFreshSession]): once, by the write recording the start.
 	fellBack func(ctx context.Context, runID, launch string)
+	// posted tells of a recorded call that put words people read somewhere,
+	// which may be a closed meet's outcome ([Engine.outcomePosted]). It
+	// answers nothing: the call ran and is recorded.
+	posted func(ctx context.Context, runID string, post tools.Posted)
 
 	// log is where the ledger says what it could not record; nil is the
 	// engine's own ([bridgeLedger.logger]).
@@ -374,8 +378,10 @@ func (l *bridgeLedger) Record(ctx context.Context, runID string, call mcpbridge.
 			Abandoned: call.Abandoned,
 		},
 		// The records its writes created or wrote, which the run's router
-		// hands a wake about to the run ([Engine.routeSeat]).
-		Wrote: call.Wrote,
+		// hands a wake about to the run ([Engine.routeSeat]), and the first
+		// work item among them, which may name the turn's
+		// ([completedWorkItem]).
+		Wrote: call.Wrote, WroteItem: call.WroteItem,
 	}
 	recorded, err := l.appendRetrying(ctx, runID, a)
 	if err != nil && !recorded {
@@ -421,6 +427,11 @@ func (l *bridgeLedger) Record(ctx context.Context, runID string, call mcpbridge.
 			l.logger().WarnContext(ctx, "bridge_call_authors_unrecorded", "run_id", runID, "tool", call.Name,
 				"error", addErr.Error())
 		}
+	}
+	// AND WHERE IT PUT WORDS PEOPLE READ: a meet its seat closed may be what
+	// they are the outcome of.
+	if l.posted != nil && call.Posted.On.Valid() {
+		l.posted(ctx, runID, call.Posted)
 	}
 	return err
 }

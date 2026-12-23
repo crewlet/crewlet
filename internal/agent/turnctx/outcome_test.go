@@ -64,3 +64,34 @@ func TestATurnsRecordsAreWhatItsWritesWroteEachOnce(t *testing.T) {
 		t.Errorf("a nil set wrote %v", got)
 	}
 }
+
+// THE ITEM AMONG A CALL'S RECORDS IS THE FIRST OF THEM, WHOLE, whatever else the
+// turn had written before: its key and project with it, which a record lacks.
+//
+// Mutation: answer the turn's first item instead, and a later call names an item
+// it did not write.
+func TestTheItemAmongRecordsIsTheirFirstWhole(t *testing.T) {
+	t.Parallel()
+	first := types.WorkItem{Backend: "worklet", ID: "task-1", Key: "ENG-1", Project: "ENG"}
+	second := types.WorkItem{Backend: "worklet", ID: "task-2", Key: "OPS-2", Project: "OPS"}
+	thread := types.ConversationWritten("chatlet:room:root")
+	w := &turnctx.Written{}
+	w.Add(first)
+	w.Add(second)
+	for name, tc := range map[string]struct {
+		records []types.WrittenRecord
+		want    *types.WorkItem
+	}{
+		"the second alone": {[]types.WrittenRecord{thread, types.ItemWritten(second)}, &second},
+		"both":             {[]types.WrittenRecord{types.ItemWritten(first), types.ItemWritten(second)}, &first},
+		"no item":          {[]types.WrittenRecord{thread}, nil},
+	} {
+		if got := w.ItemAmong(tc.records); (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Errorf("%s: the item is %+v, want %+v", name, got, tc.want)
+		}
+	}
+	var none *turnctx.Written
+	if got := none.ItemAmong([]types.WrittenRecord{types.ItemWritten(first)}); got != nil {
+		t.Errorf("a nil set wrote %+v", got)
+	}
+}

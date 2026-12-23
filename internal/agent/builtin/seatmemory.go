@@ -36,6 +36,9 @@ type SeatMemoryTarget struct {
 	Handle, Harness, Path string
 	// Entry is the entry's key in the file's format; "" deletes the file.
 	Entry string
+	// Unmerged is the digest of a text of the file no run has merged yet, which
+	// alone is deleted; "" for the file or Entry.
+	Unmerged string
 	// Ask is the request's operation key as its transport sent it, scoped by
 	// who sent it, and AskedAt the instant it was minted: the same request
 	// sent again is the same delete. "" where the call named none.
@@ -66,11 +69,13 @@ const (
 	SeatMemoryHarness SeatMemoryPart = "harness"
 	SeatMemoryFile    SeatMemoryPart = "file"
 	SeatMemoryEntry   SeatMemoryPart = "entry"
+
+	SeatMemoryUnmerged SeatMemoryPart = "unmerged text"
 )
 
-// Valid reports whether p is one of the three parts.
+// Valid reports whether p is one of the four parts.
 func (p SeatMemoryPart) Valid() bool {
-	return p == SeatMemoryHarness || p == SeatMemoryFile || p == SeatMemoryEntry
+	return p == SeatMemoryHarness || p == SeatMemoryFile || p == SeatMemoryEntry || p == SeatMemoryUnmerged
 }
 
 // SeatMemoryNotHeld is a delete of what the seat's harness does not hold: a
@@ -126,7 +131,8 @@ func (t *deleteSeatMemory) Name() string { return DeleteSeatMemoryTool }
 func (t *deleteSeatMemory) Description() string {
 	return "Delete a file an agent seat's harness keeps between launches (its memory notes, " +
 		"skills or instructions), or one entry of it. Deleting a file also takes every index " +
-		"line naming it; deleting a file's last entry deletes the file. The seat's next launch " +
+		"line naming it and every text of it no run has merged yet; deleting a file's last entry " +
+		"deletes the file. The seat's next launch " +
 		"starts without it; a job running now keeps what its harness loaded until it ends."
 }
 
@@ -152,6 +158,11 @@ func (t *deleteSeatMemory) Parameters() map[string]any {
 				"description": "One entry's key, as the seat's memory lists the file's entries, to " +
 					"delete that entry alone. Omit it to delete the whole file.",
 			},
+			"unmerged": map[string]any{
+				"type": "string",
+				"description": "The digest of a text of the file that is not merged yet, as the seat's memory " +
+					"lists it, to delete that text alone and keep the file. Never with `entry`.",
+			},
 		},
 		"required": []any{"handle", "harness", "path"},
 	}
@@ -175,7 +186,7 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	handle := strings.TrimPrefix(strings.TrimSpace(argString(args, "handle")), "@")
 	harness := strings.TrimSpace(argString(args, "harness"))
 	path := argString(args, "path")
-	entry := argString(args, "entry")
+	entry, unmerged := argString(args, "entry"), strings.TrimSpace(argString(args, "unmerged"))
 	switch {
 	case handle == "":
 		return failedArg("handle", DeleteSeatMemoryTool+" needs a `handle` — the agent seat's handle."), nil
@@ -185,6 +196,9 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	case !executorkeep.ValidHarnessPath(path):
 		return failedArg("path", fmt.Sprintf("%s needs a `path` as the seat's memory lists it "+
 			"(`memory/notes.md`); %q is not a harness file's path.", DeleteSeatMemoryTool, clip(path))), nil
+	case entry != "" && unmerged != "":
+		return failedArg("unmerged", DeleteSeatMemoryTool+" deletes one entry or one text that is not merged "+
+			"yet, never both: send `entry` or `unmerged`."), nil
 	}
 	// DECIDED ON THE SEAT'S RESOLVED HANDLE, a handle naming none as typed,
 	// which nobody leads, so the refusal never says whether the seat exists.
@@ -204,7 +218,7 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotFound, fmt.Sprintf("No agent seat has the handle %q, so it has "+
 			"no harness memory to delete.", clip(handle))), nil
 	}
-	target := SeatMemoryTarget{Handle: seat.Handle(), Harness: harness, Path: path, Entry: entry}
+	target := SeatMemoryTarget{Handle: seat.Handle(), Harness: harness, Path: path, Entry: entry, Unmerged: unmerged}
 	if actor.WorkKey != "" {
 		target.Ask, target.AskedAt = actor.WorkKey, actor.WorkSince
 	}
@@ -221,6 +235,10 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	if entry != "" {
 		answer["entry"] = entry
+	}
+	if unmerged != "" {
+		answer["unmerged"] = unmerged
+		answer["applies"] = "The file itself stands as it is."
 	}
 	if len(done.With) > 0 {
 		answer["with"] = done.With
@@ -284,6 +302,9 @@ func notHeldWords(t SeatMemoryTarget, part SeatMemoryPart) string {
 	case SeatMemoryHarness:
 		return fmt.Sprintf("%s keeps no files of a harness %q: check the harness's name as the seat's "+
 			"memory lists it.", t.Handle, clip(t.Harness)) + already
+	case SeatMemoryUnmerged:
+		return fmt.Sprintf("%s's %s memory keeps no text %q of %q that is not merged yet: check the digest as "+
+			"the seat's memory lists it.", t.Handle, t.Harness, clip(t.Unmerged), clip(t.Path)) + already
 	case SeatMemoryEntry:
 		return fmt.Sprintf("%s's %s file %q holds no entry %q: check the entry's key as the seat's "+
 			"memory lists the file's entries.", t.Handle, t.Harness, clip(t.Path), clip(t.Entry)) + already

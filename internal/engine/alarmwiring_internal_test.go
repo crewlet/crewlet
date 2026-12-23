@@ -394,7 +394,7 @@ func TestTheFloorUnknownAlarmFiresOnARunningNode(t *testing.T) {
 	name := worklet.Domain{}.Name()
 	generation := r.state.Domain(name).runner.Committed().Generation
 	ahead := coord.TrimFloor{Domain: name, Generation: generation + 1,
-		At: time.Now().UTC(), By: "node-b"}
+		RemovedFrom: r.state.Domain(name).runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-b"}
 	if err := r.fleet.PutFloor(ctx, ahead); err != nil {
 		t.Fatalf("publish a floor ahead of this node: %v", err)
 	}
@@ -536,8 +536,9 @@ func TestATrimWithAnUnreadAgeIsJudgedByTheLogsFirstRecord(t *testing.T) {
 	if err := r.fleet.PutFloor(ctx, coord.TrimFloor{
 		Domain: name, Generation: r.state.Domain(name).runner.Committed().Generation, Floor: 1,
 		BlockedBy: string(statelog.TermAgeFloor), BlockedSince: time.Now().UTC().Add(-60 * 24 * time.Hour),
-		Terms: []coord.TrimTerm{{Name: string(statelog.TermAgeFloor), Detail: "the leader did not answer"}},
-		At:    time.Now().UTC(), By: "node-a",
+		Terms:       []coord.TrimTerm{{Name: string(statelog.TermAgeFloor), Detail: "the leader did not answer"}},
+		RemovedFrom: r.state.Domain(name).runner.StreamCreatedAt(),
+		At:          time.Now().UTC(), By: "node-a",
 	}); err != nil {
 		t.Fatalf("publish the blocked floor: %v", err)
 	}

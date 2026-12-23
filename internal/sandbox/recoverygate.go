@@ -28,11 +28,14 @@ var ErrSeatRecovering = errors.New("sandbox: the seat's recovery pass is under w
 
 // seatRecovery is a recovery pass of one seat under way on this node: how many
 // are (one per holding; counted rather than flagged, so a second pass, which
-// nothing makes, cannot end the first one's mark), and the claims the gate
-// refused meanwhile that the pass carries at its end ([passCarry]). Under mu.
+// nothing makes, cannot end the first one's mark), the claims the gate refused
+// meanwhile that the pass carries at its end ([passCarry]), and over, the job
+// each run's completion heard meanwhile said is over, by turn id
+// ([Coordinator.sayOver]). Under mu.
 type seatRecovery struct {
 	passes  int
 	carried []passCarry
+	over    map[string]string
 }
 
 // passCarry is one claim the recovery gate refused that the pass carries once
@@ -43,10 +46,13 @@ type passCarry struct {
 }
 
 // liveAttempt counts the claims of one run the recovery gate let through and
-// whose attempts have not returned, and names the seat they are of. Under mu.
+// whose attempts have not returned, and names the seat they are of; stops is how
+// many stops of the seat this node had made as the first of them began
+// ([Coordinator.stopMissedLocked]). Under mu.
 type liveAttempt struct {
 	handle string
 	n      int
+	stops  uint64
 }
 
 // beginRecovery marks handle's seat as recovering on this node: from here every
@@ -95,6 +101,41 @@ func (c *Coordinator) endRecovery(ctx context.Context, handle string) {
 	}
 }
 
+// sayOver says that a completion's job is over ([CoordinatorOptions.JobOver]).
+// Heard while a recovery pass of the seat serves the run's box its calls again,
+// it is kept for the pass to say once more ([Coordinator.sayOverAgain]), KEPT
+// BEFORE IT IS SAID: whichever of the two follows the opening closes it.
+func (c *Coordinator) sayOver(handle, turnID, launch string) {
+	if c.jobOver == nil {
+		return
+	}
+	c.mu.Lock()
+	if r := c.recovering[handle]; r != nil {
+		if r.over == nil {
+			r.over = map[string]string{}
+		}
+		r.over[turnID] = launch
+	}
+	c.mu.Unlock()
+	c.jobOver(turnID, launch)
+}
+
+// sayOverAgain says once more that run's job is over, where a completion said so
+// since the seat's recovery pass began: asked once the pass has served the run's
+// box its calls ([CoordinatorOptions.Recovered]), which it decided on a row read
+// before that completion was heard.
+func (c *Coordinator) sayOverAgain(run PendingRun) {
+	var launch string
+	c.mu.Lock()
+	if r := c.recovering[run.AgentHandle]; r != nil {
+		launch = r.over[run.TurnID]
+	}
+	c.mu.Unlock()
+	if launch != "" && launch == run.LaunchID {
+		c.jobOver(run.TurnID, run.LaunchID)
+	}
+}
+
 // claimGateLocked is the one gate every claim of a seat's run on this node
 // passes before the store is asked: refused with [ErrSeatRecovering] while a
 // recovery pass of handle's seat runs here, and otherwise counted as this
@@ -105,12 +146,21 @@ func (c *Coordinator) claimGateLocked(handle, turnID string) (done func(), err e
 	if c.recovering[handle] != nil {
 		return nil, fmt.Errorf("sandbox: claiming run %s of seat %q: %w", turnID, handle, ErrSeatRecovering)
 	}
+	return c.attemptLocked(handle, turnID, c.stopsMadeLocked(handle)), nil
+}
+
+// attemptLocked counts an attempt of this node's on turnID's run as live until
+// the attempt calls the done it returns, once. stops is what it counts the
+// seat's stops from; attempts live together count from the earliest of theirs.
+// The caller holds c.mu.
+func (c *Coordinator) attemptLocked(handle, turnID string, stops uint64) (done func()) {
 	a := c.live[turnID]
 	if a == nil {
-		a = &liveAttempt{handle: handle}
+		a = &liveAttempt{handle: handle, stops: stops}
 		c.live[turnID] = a
 	}
 	a.n++
+	a.stops = min(a.stops, stops)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -120,7 +170,7 @@ func (c *Coordinator) claimGateLocked(handle, turnID string) (done func(), err e
 				delete(c.live, turnID)
 			}
 		})
-	}, nil
+	}
 }
 
 // liveHereLocked reports whether an attempt of this node's that the recovery

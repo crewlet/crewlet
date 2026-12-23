@@ -20,8 +20,8 @@ import (
 // record), costing a refusal the operator overrides ([ReanchorGuard.Discard]). A
 // record that cannot be read ends the walk in an error, never in a "yes".
 
-// TailRecord is one record on a log, as a restored reanchor names it: the
-// newest record that writes rows and that this node's rows do not hold.
+// TailRecord is one record on a log, as a reanchor names it: the newest that writes
+// rows this node's do not hold, or that it makes void ([VoidedTail]).
 type TailRecord struct {
 	Seq      uint64    `json:"seq"`
 	Kind     string    `json:"kind"`
@@ -113,6 +113,67 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 			Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,
 			OpID: env.OpID, StoredAt: storedAt.UTC(), LedgerLostBefore: lostBefore,
 		}, nil
+	}
+	return nil, nil
+}
+
+// RepeatVoids is which records of a log a reanchor done again makes void: those of a generation
+// strictly between From and Opens ([reanchorRow]) standing past After, up to Last.
+type RepeatVoids struct {
+	From, Opens uint32
+	After, Last uint64
+
+	// Node is the node re-anchoring, and Evicted whether the fleet evicted a peer, nil
+	// where the domain evicts nobody.
+	Node    string
+	Evicted func(ctx context.Context, node string) (bool, error)
+}
+
+// VoidedTail walks a log back over v and answers the newest record a reanchor done again
+// ([Repeat]) would make void with nobody asked, nil where it holds none.
+//
+// EVERY GENERATION THE REANCHOR'S ROW VOIDS, not the lost numbers alone, whether or not
+// its opener is on the log: another node may have opened one in between, and works in it
+// over a restore that took the later one. By what a record SAYS, never its place: one in
+// a lower generation is history these rows go on along. Two kinds go unnamed: an evicted
+// node's, whose generation is abandoned ([ReanchorInputs.Abandoned]), and an opener of
+// this node's own, which no other node's rows rest on.
+func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
+	v RepeatVoids) (*TailRecord, error) {
+
+	evicted := map[string]bool{}
+	for seq := v.Last; seq > v.After; seq-- {
+		subject, payload, storedAt, ok, err := log.At(ctx, seq)
+		if err != nil {
+			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, err)
+		}
+		if !ok {
+			continue
+		}
+		env, err := d.Envelope(payload)
+		if err != nil {
+			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so which "+
+				"generation it was written in cannot be told: %w", spec.Name, seq, err)
+		}
+		if frameworkRecord(env.Subject.Kind) || env.Gen <= v.From || env.Gen >= v.Opens {
+			continue
+		}
+		if opener, _ := enc.GenerationSubject(env.Gen); env.Writer == v.Node && subject == wireSubject(spec.SubjectPrefix, opener) {
+			continue
+		}
+		gone, asked := evicted[env.Writer]
+		if !asked && env.Writer != "" && v.Evicted != nil {
+			if gone, err = v.Evicted(ctx, env.Writer); err != nil {
+				return nil, fmt.Errorf("statelog: read whether %s, which wrote %s's record at %d, is evicted: %w",
+					env.Writer, spec.Name, seq, err)
+			}
+			evicted[env.Writer] = gone
+		}
+		if gone {
+			continue
+		}
+		return &TailRecord{Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,
+			OpID: env.OpID, StoredAt: storedAt.UTC()}, nil
 	}
 	return nil, nil
 }

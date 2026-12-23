@@ -389,6 +389,28 @@ func (l *Leader) stated(ctx context.Context, filter string) (*server.JSApiStream
 	})
 }
 
+// SubjectCount is how many subjects under filter the stream's LEADER holds a
+// message on, and the stream's last sequence as it stated it in the same
+// answer. The sequence is stated before the subjects are counted
+// (jsStreamInfoRequest), so every subject whose newest message is at or before
+// it, and still held, is one of those counted.
+//
+// ONE PAGE WHATEVER THE SUBJECTS, asked past their end, where [Leader.Subjects]
+// asks one per hundred thousand and the leader sorts them all for each. It is
+// given a page's term, and what it took counts for the next page's.
+func (l *Leader) SubjectCount(ctx context.Context, filter string) (held int, last uint64, err error) {
+	info, took, heard, err := l.subjectsPage(ctx, filter, math.MaxInt32,
+		jsprovision.ReadTerm+time.Duration(l.paged.Load()))
+	if err != nil {
+		if !heard && !errors.Is(err, nats.ErrNoResponders) {
+			l.outlasted(took)
+		}
+		return 0, 0, err
+	}
+	l.paged.Store(int64(took))
+	return info.Total, info.State.LastSeq, nil
+}
+
 // Meta reads the listings only the METADATA leader answers (the stream names,
 // a stream's consumers), each page its own read.
 //

@@ -192,6 +192,9 @@ func TestAMovedFileIsSizedByItsOwnPut(t *testing.T) {
 // name it and no number: it is written once, where it is declared.
 const HarnessWideVersion = harnessWideVersion
 
+// HarnessUnmergedVersion is [harnessUnmergedVersion], likewise.
+const HarnessUnmergedVersion = harnessUnmergedVersion
+
 // A RECORD PAST WHAT AN EARLIER BUILD HOLDS SAYS SO, AND IS STAMPED ABOVE THAT BUILD:
 // one file written or removed past 256, or one keyed entry past 512, takes the version
 // such a build retains, and one at those counts does not. The apply writes no row for

@@ -111,6 +111,15 @@ func TestSummaries(t *testing.T) {
 		payload: AgentTurnStarted{RoleName: "CTO", WorkItem: &WorkItem{Backend: WorkJira, ID: "10042"}},
 		want:    "CTO started a turn on jira:10042",
 	}, {
+		name:    "a job that finished says so of its seat's executor",
+		payload: ExecutorFinished{RoleName: "Dev"},
+		want:    "Dev's executor finished",
+	}, {
+		// It may still be at work, so nothing says that it finished.
+		name:    "a job given up with its box out of reach is not said to have finished",
+		payload: ExecutorFinished{RoleName: "Dev", Unreached: true},
+		want:    "Dev's executor could not be reached",
+	}, {
 		name:    "a turn on no item claims none",
 		payload: AgentTurnStarted{RoleName: "CTO"},
 		want:    "CTO started a turn",

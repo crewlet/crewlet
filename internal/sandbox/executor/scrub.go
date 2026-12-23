@@ -425,6 +425,11 @@ type scrubber struct {
 	// definitions says a transcript line's loaded tool definitions the
 	// rewrite renamed are cut out of it ([scrubber.cuttingDefinitions]).
 	definitions bool
+	// own are the session's harness's own fields ([scrubber.keeping]), and
+	// ownMax the most of a name read for one: a byte past the longest, so a
+	// longer name reads as none of them.
+	own    ownFields
+	ownMax int
 }
 
 // cuttingDefinitions is s cutting, where on says so, every loaded tool
@@ -432,6 +437,15 @@ type scrubber struct {
 // ([loadedToolsRecord]).
 func (s scrubber) cuttingDefinitions(on bool) scrubber {
 	s.definitions = on
+	return s
+}
+
+// keeping is s keeping own, whatever its fields are named.
+func (s scrubber) keeping(own ownFields) scrubber {
+	s.own, s.ownMax = own, 0
+	for _, name := range slices.Concat(own.anywhere, own.record) {
+		s.ownMax = max(s.ownMax, len(name)+1)
+	}
 	return s
 }
 
@@ -1766,7 +1780,7 @@ type lineReader struct {
 // newLineReader reads src's lines, rewriting them with s's values.
 func newLineReader(src io.Reader, s scrubber) *lineReader {
 	l := &lineReader{r: bufio.NewReaderSize(src, 64<<10), j: newJSONRewrite(s), drain: make([]byte, 32<<10)}
-	l.sc = jsonscan.New(l)
+	l.sc, l.j.record = jsonscan.New(l), true
 	return l
 }
 
@@ -2007,12 +2021,34 @@ const loadedToolsRecord = "deferred_tools_record"
 // would be no lower bound ([mediaLowAwk]).
 type definitionsSender interface{ sendsDefinitions() }
 
+// ownFields are the fields of a harness's own record that are named as a
+// credential's is and hold none. Its harness reads each back, so one taken out
+// loses what it said, or the session: it is kept as any field is, what stands
+// below it read by its own names and every text in it by value and by shape.
+type ownFields struct {
+	// anywhere are read at any depth: names only the harness writes.
+	anywhere []string
+	// record are read only as a member of a transcript line's own object,
+	// which its harness alone writes: below it, and in a document, a tool's
+	// words spell such a name too.
+	record []string
+}
+
+// ownFieldsNamer is a [carrier] whose harness has such fields: what the daily
+// check (internal/harnesscheck) finds a take lost of a newer release's record
+// is declared here, never by narrowing [credentialKey] for every session.
+type ownFieldsNamer interface{ ownFields() ownFields }
+
 // takeScrubber is what a take of c's session scrubs it with: values taken
-// out, and the loaded definitions the rewrite renamed cut where c's harness
-// sends them again ([definitionsSender]).
+// out, the loaded definitions the rewrite renamed cut where c's harness sends
+// them again ([definitionsSender]), and its own fields kept ([ownFieldsNamer]).
 func takeScrubber(c carrier, values []string) scrubber {
 	_, sends := c.(definitionsSender)
-	return newScrubber(values).cuttingDefinitions(sends)
+	s := newScrubber(values).cuttingDefinitions(sends)
+	if named, ok := c.(ownFieldsNamer); ok {
+		s = s.keeping(named.ownFields())
+	}
+	return s
 }
 
 // providerToolNameMax is the longest name the provider takes for a tool.

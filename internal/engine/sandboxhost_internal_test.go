@@ -213,7 +213,8 @@ func runOnHost(t *testing.T, store sandbox.PendingStore, host *hostNode, turnID 
 // account crosses back.
 //
 // Mutation: let any node answer, or none, and the read comes back from the
-// asker's own backend, which holds no such box, or not at all.
+// asker's own backend, which holds no such box, or not at all; leave out that the
+// job was given up unreached, and the host ends it unasked.
 func TestABoxOnAnotherHostIsReadBackByThatHost(t *testing.T) {
 	t.Parallel()
 	store, a, b := hostFleet(t)
@@ -226,9 +227,21 @@ func TestABoxOnAnotherHostIsReadBackByThatHost(t *testing.T) {
 		t.Fatalf("ClaimForResume = %v, %v", won, err)
 	}
 
+	// GIVEN UP WITH ITS BOX OUT OF REACH, the job is asked first and found over:
+	// what the claim knows of it crosses with the read.
+	claimed.ClaimedUnreached = true
+	polled := 0
+	a.runner.PollFunc = func(context.Context, sandbox.Sandbox) (sandbox.JobState, error) {
+		polled++
+		return sandbox.JobEnded, nil
+	}
+
 	result, ended, err := b.reads.ReadBox(t.Context(), claimed, sandbox.BoxReadCollect)
 	if err != nil {
 		t.Fatalf("ReadBox: %v", err)
+	}
+	if polled != 1 {
+		t.Errorf("node-a asked %d times whether the job given up unreached is at work, want once", polled)
 	}
 	if result.Text != "fixed on node-a's host" || result.InputTokens != 900 || ended {
 		t.Errorf("read back %+v (ended %v); want node-a's account of its box", result, ended)

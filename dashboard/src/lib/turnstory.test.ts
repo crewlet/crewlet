@@ -240,6 +240,7 @@ describe("a band entry is a query predicate", () => {
       "meet_message_sent",
       "meet_closed",
       "meet_confirmed",
+      "meet_outcome_posted",
     ]) {
       expect(bandOf(event(type)), type).toBe("did");
     }

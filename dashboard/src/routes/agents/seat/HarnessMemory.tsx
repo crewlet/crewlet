@@ -18,6 +18,8 @@
  * bound, one the harness was still writing) heads its panel, a line a file and
  * reason, read off the log, so each outlives the run whose take it was. It is a
  * warning only while the newest take left something out.
+ * A text a run left that another change stands in the place of is listed under
+ * that, to read beside the file and to delete once it is merged or not wanted.
  * Memory that waits for a node to apply it is in no panel yet, so it is said
  * above them all.
  * The seat's lead deletes a file, or one keyed entry of it, from here, asked
@@ -67,6 +69,7 @@ import type {
   HarnessMemoryFile,
   HarnessMemoryLeftOut,
   HarnessMemorySet,
+  HarnessMemoryUnmerged,
   HarnessMemoryWaiting,
   HarnessTurnRead,
 } from "~/contract/harnessMemory.ts";
@@ -243,6 +246,7 @@ export function HarnessSets({
             <span className="t-caption">{plural(set.files.length, "file")}</span>
           </div>
           <SetLeftOuts lines={set.left_outs} now={now} />
+          <SetUnmerged handle={handle} harness={set.harness} texts={set.unmerged} now={now} />
           <div className="list">
             {bySkill(set.files).map((item) =>
               "skill" in item ? (
@@ -320,6 +324,95 @@ export function SetLeftOuts({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The texts of a set no run has merged yet: what a run wrote where another run or a
+ * person had changed or deleted the file first. Each is read beside the file below,
+ * where there is one still. Not known is said once, by {@link SetLeftOuts}.
+ */
+export function SetUnmerged({
+  handle,
+  harness,
+  texts,
+  now,
+}: {
+  handle: string;
+  harness: string;
+  texts: readonly HarnessMemoryUnmerged[] | null;
+  now: number;
+}) {
+  if (!texts?.length) return null;
+  return (
+    <Callout variant="warning" title="Not merged yet">
+      <div className="col gap-2">
+        <span className="t-caption">
+          Another run or a person changed or deleted these files first, so what these runs wrote is
+          kept here instead of in the file.
+        </span>
+        <div className="list">
+          {texts.map((text) => (
+            <UnmergedRow
+              key={`${text.digest} ${text.path}`}
+              handle={handle}
+              harness={harness}
+              text={text}
+              now={now}
+            />
+          ))}
+        </div>
+      </div>
+    </Callout>
+  );
+}
+
+/** One text not merged yet, opening into itself at a press, with its own delete. */
+function UnmergedRow({
+  handle,
+  harness,
+  text,
+  now,
+}: {
+  handle: string;
+  harness: string;
+  text: HarnessMemoryUnmerged;
+  now: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const textId = useId();
+  return (
+    <div className="thread-entry">
+      <div className="row gap-1">
+        <button
+          type="button"
+          className="as-row row gap-1 wrap spacer"
+          aria-expanded={open}
+          aria-controls={textId}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="mono t-cell">{text.path}</span>
+          <span className="t-caption">{fmtBytes(text.size)}</span>
+          <span className="spacer" />
+          <span className="t-caption" title={fmtDateTime(text.at)}>
+            left out {ago(text.at, now)}
+          </span>
+        </button>
+        <DeleteMemoryButton
+          target={{ handle, harness, path: text.path, unmerged: text.digest, turn: text.turn_id }}
+        />
+      </div>
+      <div id={textId}>
+        {open && (
+          <HarnessFileText
+            handle={handle}
+            harness={harness}
+            path={text.path}
+            unmerged={text.digest}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -463,19 +556,23 @@ export function HarnessFileRow({
   );
 }
 
-/** One file's text, asked for once it is opened. */
+/** One file's text, or one text of it not merged yet, asked for once it is
+ *  opened. */
 function HarnessFileText({
   handle,
   harness,
   path,
   skill,
+  unmerged,
 }: {
   handle: string;
   harness: string;
   path: string;
   skill?: string;
+  unmerged?: string;
 }) {
-  const text = useQuery("seat_harness_file", { id: handle, harness, path });
+  const asked = { id: handle, harness, path };
+  const text = useQuery("seat_harness_file", unmerged ? { ...asked, unmerged } : asked);
   return (
     <>
       {text.loading && !text.data && <Skeleton variant="text" rows={3} label={`Loading ${path}`} />}
