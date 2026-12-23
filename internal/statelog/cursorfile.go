@@ -159,9 +159,9 @@ type Checkpoint struct {
 	NewestAt time.Time
 
 	// FollowedFrom is the first sequence read after a reanchor, or an adoption, last
-	// placed the checkpoint, zero for unknown. On a log each node re-anchors for itself,
-	// which alone reads it, these rows consumed every record below it; on one that claims
-	// an identity a reanchor may have discarded some of them.
+	// placed the checkpoint, zero for unknown. Only the vectors' log reads it, and there
+	// these rows consumed or retained every record below it. On a log that claims an
+	// identity a reanchor may have discarded some of them.
 	FollowedFrom uint64
 }
 

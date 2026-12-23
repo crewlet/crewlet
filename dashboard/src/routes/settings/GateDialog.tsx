@@ -398,7 +398,12 @@ export function GateDialog({
                   tone: "danger",
                   text: "Records it never applied become deletable.",
                 },
-                { kind: "fact", key: "own", tone: "kept", text: "Its own data is untouched." },
+                {
+                  kind: "fact",
+                  key: "own",
+                  tone: "danger",
+                  text: "Rows only it holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.",
+                },
               ]}
             />
           )}

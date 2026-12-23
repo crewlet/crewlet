@@ -33,3 +33,8 @@ func (GenerationRecord) GenerationRecord(statelog.GenerationFacts) (statelog.Gen
 func (GenerationRecord) GenerationSubject(uint32) (statelog.Subject, bool) {
 	return statelog.Subject{}, false
 }
+
+// GenerationDecided is nobody's rows, since this log keeps no generation record.
+func (GenerationRecord) GenerationDecided([]byte) (statelog.Decided, error) {
+	return statelog.Decided{}, nil
+}

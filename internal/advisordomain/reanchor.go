@@ -21,6 +21,16 @@ func (GenerationRecord) GenerationSubject(gen uint32) (statelog.Subject, bool) {
 	return GenerationSubject(gen).framework(), true
 }
 
+// GenerationDecided is whose rows a generation record decided about.
+func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, error) {
+	rec, err := Decode(payload)
+	if err != nil {
+		return statelog.Decided{}, err
+	}
+	body, err := decodePayload[Generation](rec)
+	return statelog.Decided{From: body.From, GivenUp: body.GivenUp}, err
+}
+
 // GenerationRecord encodes the reanchor's record for the new generation:
 // create-only on its own subject, under [statelog.GenerationFacts.OpID], and
 // authored by the operator who ran it.
@@ -29,7 +39,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	actor := generationActor(f)
 	body, err := json.Marshal(Generation{
 		V: GateRecordVersion, Generation: f.Generation, By: actor.Name,
-		PrevHighest: f.Inputs.Highest, StreamAt: f.Inputs.StreamCreatedAt.UTC(),
+		PrevHighest: f.Inputs.Highest, From: f.Inputs.Through, GivenUp: f.GivenUp, StreamAt: f.Inputs.StreamCreatedAt.UTC(),
 	})
 	if err != nil {
 		return statelog.GenerationRecord{}, false, fmt.Errorf("advisordomain: "+

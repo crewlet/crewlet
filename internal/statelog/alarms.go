@@ -433,9 +433,12 @@ type Reading struct {
 	// HeadroomFraction's reason: zero is reassuring (verified this second), nil
 	// is "none ever recorded", and the condition says so in words. LogAge is how
 	// long the log has existed, nil where unknown: what "none" is judged by.
-	BackupAge    *time.Duration
-	BackupMaxAge time.Duration
-	LogAge       *time.Duration
+	// BackupEarlier is that the newest is of the log before it was re-anchored, which
+	// no age excuses: BackupAge is nil beside it.
+	BackupAge     *time.Duration
+	BackupEarlier bool
+	BackupMaxAge  time.Duration
+	LogAge        *time.Duration
 
 	// TrimBlockedFor is how long the trim has been unable to advance, and
 	// TrimBlockedBy names the term holding it. Per DOMAIN.
@@ -1241,8 +1244,8 @@ var table = []rule{
 			return r.Rewound.said(), r.Rewound.For > StallGrace
 		},
 		remedy: "First start every data node, and evict one that is gone for good: one " +
-			"that has not reported since the restore is not counted, and what only it " +
-			"holds is lost. Then choose ONE node for the whole restore and run every " +
+			"that has not reported since the restore is not counted, and if it holds " +
+			"what no other node does, it waits for a decision when it is back. Then choose ONE node for the whole restore and run every " +
 			"line's command on it before anything else writes to the logs. A log that " +
 			"`log_stopped` names over the same restore counts too: re-anchor it on the " +
 			"same node. Every other data node then replaces its whole database with that " +
@@ -1251,12 +1254,12 @@ var table = []rule{
 			"from neither. `crewlet retention status` shows which node is ahead on which " +
 			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
 			"if its own rows end within that log and `log_stopped` does not name that log " +
-			"there: stop the other node, move its replicated database aside and start it " +
+			"there: stop the other node, " + MoveAside + " and start it " +
 			"again. Otherwise the command refuses there, and `-force` gives up what only " +
 			"the other node holds. Only the vectors and the usage days are re-anchored on " +
 			"each data node, as their lines say. To give up a node's newer rows, while " +
-			"another data node still serves the log, move its replicated database aside " +
-			"and start it again, or evict it with `crewlet retention evict`. Where none " +
+			"another data node still serves the log, stop it, " + MoveAside +
+			" and start it again, or evict it with `crewlet retention evict`. Where none " +
 			"does, bring the rows and the broker back from one backup with `crewlet " +
 			"restore`. See docs/guides/retention.md, \"Re-anchoring a recreated or " +
 			"restored log\".",
@@ -1361,6 +1364,10 @@ var table = []rule{
 				return "", false
 			}
 			// Worded for one log or many: carried once after all their names.
+			if r.BackupEarlier {
+				return fmt.Sprintf("no verified backup has been recorded since the log was "+
+					"re-anchored, and the policy asks for one every %s", spoken(r.BackupMaxAge)), true
+			}
 			if r.BackupAge == nil {
 				if r.LogAge != nil && *r.LogAge <= r.BackupMaxAge {
 					return "", false
@@ -1374,8 +1381,9 @@ var table = []rule{
 					spoken(r.BackupMaxAge)),
 				*r.BackupAge > r.BackupMaxAge
 		},
-		remedy: "Run `crewlet backup` against any node, whatever its roles, " +
-			"then find why none ran: a data node backs itself up unless " +
+		remedy: "Run `crewlet backup` against any node, whatever its roles; for a log " +
+			"re-anchored since, against one that stands at the log's present " +
+			"generation. Then find why none ran: a data node backs itself up unless " +
 			"`backup.enabled` is false, and its log says why it did not " +
 			"(`backup_schedule_skipped`, `backup_schedule_failed`), most often a " +
 			"disk without the room. Under `backup_floor: " +
