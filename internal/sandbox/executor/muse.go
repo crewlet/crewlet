@@ -166,6 +166,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	b.WriteString(putOnSignal("museput"))
 	// THE HOME'S OWN SETTINGS AND RULES FILE BACK, the checkouts' copies gone
 	// and what a firing left out said, however the script exits, each step
 	// whatever came of the others ([everyStep]); a run killed outright leaves

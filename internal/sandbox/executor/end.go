@@ -98,6 +98,15 @@ trap endask USR1
 		heldRefresh(paths) + heldStands(paths)
 }
 
+// putOnSignal is the shell by which a teardown's signal runs put, a function the
+// script's EXIT trap runs, until the script traps signals to end its harness
+// first. BY NAME, never through that trap: dash and busybox, killed by a signal,
+// run no EXIT trap, and mksh, exiting on one, runs it and exits 0.
+func putOnSignal(put string) string {
+	return fmt.Sprintf("trap 'trap - EXIT; %[1]s; exit 143' TERM; trap 'trap - EXIT; %[1]s; exit 130' INT; "+
+		"trap 'trap - EXIT; %[1]s; exit 129' HUP\n", put)
+}
+
 // startRefused is the shell ending a script whose start failed and put the
 // home back meanwhile ([Paths.JobRefused]), read only once the script is
 // published. With no exit trap: that put-back is the start's, and two of one

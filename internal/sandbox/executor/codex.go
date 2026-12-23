@@ -158,6 +158,10 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
+	// THE HOME'S OWN CONFIGURATION, held before the script began, back on an exit
+	// or a signal ahead of the traps below that end the server first.
+	line(`cxput() { %s; }; trap cxput EXIT`, codexRestoreHome(paths))
+	b.WriteString(putOnSignal("cxput"))
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(endHarness(""))
 	line(`command -v codex > /dev/null || { echo 'crewlet: no codex on the box PATH' >&2; exit 127; }`)

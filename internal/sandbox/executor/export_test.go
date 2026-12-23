@@ -793,6 +793,10 @@ func GrokCaptureJob(t *testing.T, p Paths, runtime, status string) {
 			"from_turn, through_turn, status) VALUES ('cap_1', 's', 0, 0, '"+status+"')")
 }
 
+// PutOnSignal is a script's traps for a signal before its harness's
+// ([putOnSignal]).
+func PutOnSignal(put string) string { return putOnSignal(put) }
+
 // OverScript is a script that runs harness as a runner's does, ended under
 // [overWatch] once over holds, its status and what the watch made of it printed.
 func OverScript(p Paths, harness, over string) string {
