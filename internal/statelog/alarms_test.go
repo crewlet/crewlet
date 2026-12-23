@@ -1565,6 +1565,37 @@ func TestAFiringAlarmIsMarkedSinceItWasRaised(t *testing.T) {
 		coord.AlarmLapse{Kind: string(statelog.KindWALLarge)})
 }
 
+// WHOEVER ASKS WHAT STANDS READS NO CLOCK: it is as the latest evaluation judged it, one
+// verdict for the heartbeat, the health card and the atlas, which ask on goroutines of their
+// own while a case drives the evaluations on its clock. Mutation: judge it where it is
+// asked for, and an alarm settles between two evaluations.
+func TestAskingWhatStandsReadsNoClock(t *testing.T) {
+	t.Parallel()
+	reads, clock := 0, time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	tracker := statelog.NewTracker(nil, func() time.Time { reads++; return clock })
+	low := []statelog.Alarm{{Kind: statelog.KindVolumeLow, Detail: "1.0 GiB free"}}
+	settled := func() bool {
+		t.Helper()
+		before := reads
+		marks, _, known := tracker.Marks()
+		up, _ := tracker.Standing()
+		if !known || len(marks) != 1 || len(up) != 1 || reads != before {
+			t.Fatalf("it says %v and %v, known %v, on %d readings of the clock, want one alarm on none",
+				marks, up, known, reads-before)
+		}
+		return marks[0].Settled
+	}
+	tracker.Observe(t.Context(), low)
+	clock = clock.Add(statelog.SettledAfter)
+	if settled() {
+		t.Error("an alarm settled with no evaluation finding it still up")
+	}
+	tracker.Observe(t.Context(), low)
+	if !settled() {
+		t.Error("an alarm the evaluation found up for as long as it takes has not settled")
+	}
+}
+
 func find(alarms []statelog.Alarm, kind statelog.Kind) (statelog.Alarm, bool) {
 	for _, a := range alarms {
 		if a.Kind == kind {

@@ -48,10 +48,10 @@ type Tracker struct {
 	node   string
 	handOn func(AlarmTransition)
 
-	// order is the kinds the latest evaluation reported, in the table's
-	// order, and observed whether any evaluation has run; both for
-	// [Tracker.Standing].
-	order    []Kind
+	// said is what the latest evaluation left standing, replaced whole by the
+	// next, and observed whether any has run; both for [Tracker.Standing] and
+	// [Tracker.Marks].
+	said     stood
 	observed bool
 
 	// latest is the latest evaluation's alarms, for [Tracker.Latest].
@@ -215,10 +215,10 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 	moved := false
 	t.observed = true
 	t.latest = slices.Clone(alarms)
-	t.order = t.order[:0]
+	order := make([]Kind, 0, len(alarms))
 	for _, a := range alarms {
-		if !slices.Contains(t.order, a.Kind) {
-			t.order = append(t.order, a.Kind)
+		if !slices.Contains(order, a.Kind) {
+			order = append(order, a.Kind)
 		}
 	}
 	for key, l := range t.lapsed {
@@ -256,8 +256,8 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 		}
 		if judgedNot(key, unjudged) {
 			kinds[key.kind] = true
-			if !slices.Contains(t.order, key.kind) {
-				t.order = append(t.order, key.kind)
+			if !slices.Contains(order, key.kind) {
+				order = append(order, key.kind)
 			}
 			continue
 		}
@@ -271,6 +271,7 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 			made = append(made, t.transition(key, TransitionCleared, was.detail, was.since, now))
 		}
 	}
+	t.said = t.stands(order, now)
 	for _, tr := range made {
 		t.handOn(tr)
 	}
@@ -444,8 +445,9 @@ func (t *Tracker) Latest() []Alarm {
 // FALSE IS NOT "NONE FIRING": before the table is evaluated (mid-boot, or no
 // state log), an empty list would tell a health card it is healthy.
 func (t *Tracker) Standing() ([]Kind, bool) {
-	said, observed := t.standing()
-	return said.kinds, observed
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.said.kinds), t.observed
 }
 
 // Marks is [Tracker.Standing] with each kind's start (its oldest instance's
@@ -455,7 +457,9 @@ func (t *Tracker) Standing() ([]Kind, bool) {
 // heartbeat cannot name a different set, or a different longest-standing alarm,
 // from the same node's health card.
 func (t *Tracker) Marks() (marks []coord.AlarmMark, lapsed []coord.AlarmLapse, evaluated bool) {
-	said, observed := t.standing()
+	t.mu.Lock()
+	said, observed := t.said, t.observed
+	t.mu.Unlock()
 	if !observed {
 		return nil, nil, false
 	}
@@ -486,16 +490,14 @@ type stood struct {
 	settled map[Kind]bool
 }
 
-// standing is what stands, and whether any evaluation has run.
-func (t *Tracker) standing() (stood, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !t.observed {
-		return stood{}, false
-	}
-	now := t.now()
-	out := stood{since: make(map[Kind]time.Time, len(t.order)), settled: map[Kind]bool{},
-		kinds: append(make([]Kind, 0, len(t.order)), t.order...)}
+// stands is what an evaluation at now leaves standing, order being the kinds it
+// found up, in the table's order.
+//
+// JUDGED BY THE EVALUATION AND NEVER BY WHOEVER ASKS: the heartbeat, the health card
+// and the atlas ask at any moment and from any goroutine, and all of them read one
+// verdict. It is at most an [AlarmInterval] old, short beside [SettledAfter].
+func (t *Tracker) stands(order []Kind, now time.Time) stood {
+	out := stood{since: make(map[Kind]time.Time, len(order)), settled: map[Kind]bool{}, kinds: order}
 	for key, f := range t.firing {
 		if at, seen := out.since[key.kind]; !seen || f.run.Before(at) {
 			out.since[key.kind] = f.run
@@ -509,7 +511,7 @@ func (t *Tracker) standing() (stood, bool) {
 		if ago < RelapseWindow && lasted(key.kind, l.run, l.cleared) {
 			out.settled[key.kind] = true
 		}
-		if ago < ExplainsFor && !slices.Contains(t.order, key.kind) && !slices.Contains(out.lapsed, key.kind) {
+		if ago < ExplainsFor && !slices.Contains(order, key.kind) && !slices.Contains(out.lapsed, key.kind) {
 			out.lapsed = append(out.lapsed, key.kind)
 		}
 	}
@@ -517,7 +519,7 @@ func (t *Tracker) standing() (stood, bool) {
 	slices.SortStableFunc(out.kinds, func(a, b Kind) int {
 		return out.since[a].Compare(out.since[b])
 	})
-	return out, true
+	return out
 }
 
 // lasted reports whether a run of kind from from until until is a condition that
