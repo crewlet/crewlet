@@ -13,8 +13,8 @@ import (
 
 // subscriptions answers a read of app 111's subscriptions, "" for any other:
 // SUB1, whose price points are one page in the USA and one in France, SUB2 and
-// SUB1's promotional offer PO1. No subscription has a retention message, and
-// version V2 is app 222's.
+// SUB1's promotional offer PO1. No subscription has a retention message, bundle
+// ID B1 is app 111's, and version V2 is app 222's.
 func (s *store) subscriptions(r *http.Request) string {
 	if r.Method != "GET" {
 		return ""
@@ -52,6 +52,8 @@ func (s *store) subscriptions(r *http.Request) string {
 			{"type": "subscriptionGroups", "id": "SG1"}}}}}`,
 		"/v1/subscriptionPromotionalOffers/PO1": `{"data": {"type": "subscriptionPromotionalOffers", "id": "PO1",
 			"relationships": {"subscription": {"data": {"type": "subscriptions", "id": "SUB1"}}}}}`,
+		"/v1/bundleIds/B1": `{"data": {"type": "bundleIds", "id": "B1", "relationships": {"app": {"data":
+			{"type": "apps", "id": "111"}}}}}`,
 		"/v1/subscriptionPricePoints/P-USA/equalizations": `{"data": [{"type": "subscriptionPricePoints", "id": "P-FRA"}]}`,
 		"/v1/appStoreVersions/V2": `{"data": {"type": "appStoreVersions", "id": "V2", "relationships": {"app": {"data":
 			{"type": "apps", "id": "222"}}}}}`,
@@ -198,37 +200,39 @@ func offerPrices(territories ...string) object {
 }
 
 // AN ATTRIBUTE THAT NAMES A RESOURCE IS HELD AS A RELATIONSHIP IS: a price
-// point's ID, and an app's bundle ID, which is also what an app is given.
+// point's ID, and an app's bundle ID, which is also what an app is given and
+// what a relationship to one is called. One that is not text is refused.
 //
-// Mutation: drop an entry of attributeRefs, or hold the bundle ID an app is
-// given, and this fails.
+// Mutation: drop an entry of attributeRefs, hold the bundle ID an app is given,
+// read a relationship as an attribute, or pass over an ID that is not text, and
+// this fails.
 func TestAnAttributeNamingAResourceIsHeld(t *testing.T) {
 	t.Parallel()
-	tiers := func(point string) object {
+	tiers := func(point any) object {
 		return object{"data": object{"type": "subscriptionPriceTierEqualizations",
 			"attributes":    object{"additionalPriceTiers": []any{object{"subscriptionPricePointId": point}}},
 			"relationships": object{"subscription": related(named("subscriptions", "SUB1"))}}}
 	}
-	changes := func(point string) object {
+	changes := func(point any) object {
 		return object{"data": object{"type": "subscriptionPriceChangePreviews",
 			"attributes":    object{"proposedChanges": []any{object{"basePricePointId": point, "territoryId": "USA"}}},
 			"relationships": object{"subscription": related(named("subscriptions", "SUB1"))}}}
 	}
-	test := func(bundle string) object {
+	test := func(bundle any) object {
 		return object{"data": object{"type": "gameCenterMatchmakingRuleSetTests", "relationships": object{
 			"matchmakingRuleSet":  related(named("gameCenterMatchmakingRuleSets", "RS1")),
 			"matchmakingRequests": related([]any{named("gameCenterMatchmakingTestRequests", "${r1}")})}},
 			"included": []any{object{"type": "gameCenterMatchmakingTestRequests", "id": "${r1}",
 				"attributes": object{"requestName": "one", "bundleId": bundle}}}}
 	}
-	queue := func(bundle string) object {
+	queue := func(bundle any) object {
 		return object{"data": object{"type": "gameCenterMatchmakingQueues",
 			"attributes":    object{"referenceName": "duels", "classicMatchmakingBundleIds": []any{"com.example.notes", bundle}},
 			"relationships": object{"ruleSet": related(named("gameCenterMatchmakingRuleSets", "RS1"))}}}
 	}
 	for _, c := range []struct {
 		operation, own, other, at string
-		body                      func(string) object
+		body                      func(any) object
 	}{
 		{"subscriptionPriceTierEqualizations_createInstance", "P-USA", "P-SUB2",
 			"data.attributes.additionalPriceTiers[0].subscriptionPricePointId", tiers},
@@ -246,10 +250,28 @@ func TestAnAttributeNamingAResourceIsHeld(t *testing.T) {
 		if refusal(err) != growth.RefusedForbidden || !strings.Contains(err.Error(), "`body."+c.at+"`") {
 			t.Errorf("%s naming %s = %v, want it refused at %s", c.operation, c.other, err, c.at)
 		}
+		for _, unread := range []any{800.0, true, "", object{"value": c.other}, []any{[]any{c.other}}, []any{c.own, nil}} {
+			s := &store{}
+			err := prepare(t, s, true, appstoreconnect.ToolOperate, c.operation, "", c.body(unread))
+			if refusal(err) != growth.RefusedInvalid || !strings.Contains(err.Error(), "`body."+c.at+"`") || len(s.kids) != 0 {
+				t.Errorf("%s with %v for an ID = %v after the requests %v, want it refused at %s before any",
+					c.operation, unread, err, s.kids, c.at)
+			}
+		}
+		// NULL NAMES NOTHING, but not as one of a list.
+		err = prepare(t, &store{}, true, appstoreconnect.ToolOperate, c.operation, "", c.body(nil))
+		if listed := strings.HasSuffix(c.at, "Ids"); (refusal(err) == growth.RefusedInvalid) != listed || (err != nil) != listed {
+			t.Errorf("%s with null for an ID = %v, want it refused: %t", c.operation, err, listed)
+		}
 	}
 	if err := prepare(t, &store{}, false, appstoreconnect.ToolAdmin, "apps_updateInstance", "111", object{"data": object{
 		"type": "apps", "id": "111", "attributes": object{"bundleId": "com.example.new"}}}); err != nil {
 		t.Errorf("giving the agent's own app a new bundle ID = %v, want it taken", err)
+	}
+	if err := prepare(t, &store{}, true, appstoreconnect.ToolAdmin, "bundleIdCapabilities_createInstance", "", object{
+		"data": object{"type": "bundleIdCapabilities", "attributes": object{"capabilityType": "ICLOUD"},
+			"relationships": object{"bundleId": related(named("bundleIds", "B1"))}}}); err != nil {
+		t.Errorf("a capability of the bundle ID its relationship names = %v, want it taken", err)
 	}
 }
 

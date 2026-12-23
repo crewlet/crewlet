@@ -378,8 +378,8 @@ var attributeRefs = map[string]string{
 // bodyRefs are the resources the body of a write to path names, WHEREVER ONE
 // STANDS: its data, an included item, the relationships of either, to-one and
 // to-many alike, and the attributes attributeRefs lists. Any other object with
-// an ID is a resource in Apple's document, never an attribute; one whose type
-// or ID is not text can't be placed.
+// an ID is a resource in Apple's document, never an attribute. One whose type,
+// ID or attribute is not text can't be placed, and is refused.
 func bodyRefs(path string, body map[string]any) ([]namedRef, error) {
 	var out []namedRef
 	var walk func(at string, v any) error
@@ -402,8 +402,15 @@ func bodyRefs(path string, body map[string]any) ([]namedRef, error) {
 			}
 			for _, k := range slices.Sorted(maps.Keys(x)) {
 				in := strings.TrimPrefix(at+"."+k, ".")
-				if typ := attributeRefs[k]; typ != "" && (typ != appBundle || path != "/v1/apps/{id}") {
-					for _, id := range textsOf(x[k]) {
+				// A RELATIONSHIP MAY SHARE AN ATTRIBUTE'S NAME: a profile's bundleId.
+				_, related := x[k].(map[string]any)
+				related = related && strings.HasSuffix(at, ".relationships")
+				if typ := attributeRefs[k]; typ != "" && !related && (typ != appBundle || path != "/v1/apps/{id}") {
+					ids, ok := textsOf(x[k])
+					if !ok {
+						return standing(in, invalid("a resource's ID is text, or a list of texts."))
+					}
+					for _, id := range ids {
 						out = append(out, namedRef{resourceRef: resourceRef{Type: typ, ID: id}, at: in})
 					}
 				}
@@ -420,21 +427,24 @@ func bodyRefs(path string, body map[string]any) ([]namedRef, error) {
 	return out, walk("", body)
 }
 
-// textsOf is v when it is text, or the texts of a list.
-func textsOf(v any) []string {
+// textsOf is v as its texts, one or a list of them and none for null, and
+// whether it is that: an empty text, or a list holding anything else, is not.
+func textsOf(v any) ([]string, bool) {
 	switch x := v.(type) {
+	case nil:
+		return nil, true
 	case string:
-		return []string{x}
+		return []string{x}, x != ""
 	case []any:
-		var out []string
-		for _, item := range x {
-			if s, ok := item.(string); ok {
-				out = append(out, s)
+		out := make([]string, len(x))
+		for i, item := range x {
+			if out[i], _ = item.(string); out[i] == "" {
+				return nil, false
 			}
 		}
-		return out
+		return out, true
 	}
-	return nil
+	return nil, false
 }
 
 // bodyTarget is the first resource a POST body's relationships name.
