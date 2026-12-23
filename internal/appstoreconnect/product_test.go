@@ -951,6 +951,37 @@ func TestAnIDIsNeverDotsAlone(t *testing.T) {
 	}
 }
 
+// A BODY'S TYPE IS ONE WORD: a relationship whose type is not letters and
+// digits is refused as invalid before a request is made, for a resource Apple
+// holds and for one the body creates alike.
+//
+// Mutation: take a type as the body wrote it, and this fails.
+func TestABodysTypeIsOneWord(t *testing.T) {
+	t.Parallel()
+	create := func(typ, id string) (*store, error) {
+		s := &store{state: "PREPARE_FOR_SUBMISSION"}
+		p, _ := product(t, s, "operate", true)
+		_, err := p.Prepare(t.Context(), growth.Call{ID: "c1", Handle: "growth", Tool: appstoreconnect.ToolOperate,
+			Args: map[string]any{"operation": "appStoreVersionLocalizations_createInstance",
+				"body": map[string]any{"data": map[string]any{"type": "appStoreVersionLocalizations",
+					"attributes": map[string]any{"locale": "de-DE"},
+					"relationships": map[string]any{"appStoreVersion": map[string]any{
+						"data": map[string]any{"type": typ, "id": id}}}}}, "reason": "add German"}})
+		return s, err
+	}
+	for _, typ := range []string{"appStoreVersions/V1", "appStoreVersions?limit=1", "app-store-versions", ".."} {
+		for _, id := range []string{"V1", "${version}"} {
+			if s, err := create(typ, id); refusal(err) != growth.RefusedInvalid || len(s.kids) != 0 {
+				t.Errorf("a version of type %q and ID %q = %v after the requests %v, want it refused as invalid "+
+					"before any", typ, id, err, s.kids)
+			}
+		}
+	}
+	if s, err := create("appStoreVersions", "V1"); err != nil || !s.asked("V1") {
+		t.Errorf("a version of Apple's own type = %v after the requests %v, want it read", err, s.kids)
+	}
+}
+
 // AN APPLY ENDS WITHIN ITS LEASE: everything an act does under its lease is
 // cut at its bound, which the engine's lease outlives, and a write cut there
 // is recorded as an unknown outcome, since Apple may have made it.

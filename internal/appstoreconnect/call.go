@@ -26,6 +26,7 @@ const (
 
 var (
 	pathValue = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._~:-]{1,128}$`) })
+	typeName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9]{1,128}$`) })
 	queryKey  = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,40}(\[[A-Za-z0-9_.]{1,60}\])?$`)
 	})
@@ -258,8 +259,15 @@ func (p *Product) place(ctx context.Context, seat *config.RoleAppStoreConnect, m
 func namedBy(m *made) ([]resourceRef, error) {
 	var out []resourceRef
 	add := func(typ, id string) error {
+		if typ == "" || id == "" {
+			return nil
+		}
+		// A TYPE IS ONE WORD of letters and digits, as every one of Apple's is.
+		if !typeName().MatchString(typ) {
+			return invalid("%q is not an App Store Connect resource type.", typ)
+		}
 		// A LOCAL ID names a resource the body itself creates (`${...}`).
-		if typ == "" || id == "" || strings.HasPrefix(id, "${") {
+		if strings.HasPrefix(id, "${") {
 			return nil
 		}
 		if !isID(id) {
