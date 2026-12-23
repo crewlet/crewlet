@@ -457,7 +457,7 @@ func TestAFileARunChangedIsSetAsideAndTheRepositorysOwnUsedAgain(t *testing.T) {
 				}
 				for i := range 3 {
 					said := runs[1].start(t)
-					if i == 0 && (strings.Count(said, "\n") != 1 || !strings.Contains(said, copied+"/"+file+" was changed since it was copied") ||
+					if i == 0 && (strings.Count(said, "\n") != 1 || !strings.Contains(said, copied+"/"+file+" is not as the repository has it") ||
 						!strings.Contains(said, " set aside as "+filepath.Base(aside)+" ")) || i > 0 && said != "" {
 						t.Errorf("launch %d said %q, want the file set aside said by the first alone", i, said)
 					}
@@ -863,25 +863,62 @@ func TestASharedDirectoryStillLockedAfterTheWaitIsLeftAsItWas(t *testing.T) {
 	}
 }
 
-// A FILE OF A PERSON'S WHERE ONE WOULD LAND LEAVES THE SKILL OUT, said, with
-// nothing of it landed beside theirs.
+// A DIRECTORY OF A PERSON'S WHERE A FILE WOULD LAND LEAVES THE SKILL OUT, said,
+// with nothing of it landed beside theirs.
 //
 // Mutation: take the place for landed already, and it goes red.
-func TestAPersonsFileWhereASharedCopyWouldLandLeavesItOut(t *testing.T) {
+func TestAPersonsDirectoryWhereASharedCopysFileWouldLandLeavesItOut(t *testing.T) {
 	t.Parallel()
 	shared, runs := copyRuns(t, "ONE")
 	copied := shared + "/repo:s"
-	want := map[string]string{"sub/data": "MINE"}
-	putAt(t, copied+"/sub/data", "MINE")
+	want := map[string]string{"sub/data/mine": "MINE"}
+	putAt(t, copied+"/sub/data/mine", "MINE")
 	putAt(t, shared+copyLists+"/repo:s", copyRest())
 	if said := runs[0].start(t); !strings.Contains(said, "hold repo:s/sub/data, which no run copied there") {
-		t.Errorf("the launch said %q, want the skill left out naming the file", said)
+		t.Errorf("the launch said %q, want the skill left out naming the directory", said)
 	}
 	if got := copyTree(t, copied); !maps.Equal(got, want) {
 		t.Errorf("the directory holds %q, want it as it was", got)
 	}
-	if runs[0].end(t); readAt(copied+"/sub/data") != "MINE" {
+	if runs[0].end(t); readAt(copied+"/sub/data/mine") != "MINE" {
 		t.Error("the run's end took the person's file")
+	}
+}
+
+// A FILE A SKILL'S SCRIPT MADE THAT THE REPOSITORY TRACKS SINCE KEEPS NO SKILL OUT:
+// the same text is the copy's own, and goes with it; another is set aside, said
+// once, and the repository's own is used.
+//
+// Mutations, each red: leave the skill out for a file no list names; set the same
+// text aside.
+func TestAFileTheRepositoryTracksSinceKeepsNoSkillOut(t *testing.T) {
+	t.Parallel()
+	for _, tracked := range []string{"LEARNT", "LEARNT, AND MORE"} {
+		shared, runs := copyRuns(t, "ONE")
+		r, copied, want := runs[0], shared+"/repo:s", map[string]string{}
+		if tracked != "LEARNT" {
+			want[asideName("lessons.md", "LEARNT")] = "LEARNT"
+		}
+		r.start(t)
+		putAt(t, copied+"/lessons.md", "LEARNT")
+		r.end(t)
+		putAt(t, r.work+"/repo/.codex/skills/s/lessons.md", tracked)
+		for i := range 2 {
+			if said := r.start(t); strings.Count(said, " set aside as ") != max(len(want)-i, 0) || strings.Contains(said, "left out") {
+				t.Errorf("%s: launch %d said %q", tracked, i, said)
+			}
+			if md, own := readAt(copied+"/SKILL.md"), readAt(copied+"/lessons.md"); !strings.HasSuffix(md, "ONE\n") || own != tracked {
+				t.Errorf("%s: launch %d: the copy holds %q and %q, want it whole", tracked, i, md, own)
+			}
+			r.end(t)
+			if len(want) == 0 {
+				if left := sharedCopiesLeft(t, shared); len(left) != 0 {
+					t.Fatalf("%s: after run %d %q are left, want nothing", tracked, i, left)
+				}
+			} else if got := copyTree(t, copied); !maps.Equal(got, want) {
+				t.Errorf("%s: after run %d the directory holds %q, want %q", tracked, i, got, want)
+			}
+		}
 	}
 }
 
