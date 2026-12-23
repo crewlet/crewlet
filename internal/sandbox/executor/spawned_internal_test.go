@@ -21,7 +21,7 @@ import (
 // runs after before, and answers what answer makes of its answer, where set.
 // A read of fail fails.
 type readsBox struct {
-	sandbox.Sandbox
+	homeBox
 	reads, commands atomic.Int64
 	before          string
 	answer          func(string) string
@@ -61,7 +61,7 @@ func (b *readsBox) OpenRange(ctx context.Context, path string, off, n int64) (io
 	if path == b.fail || once {
 		return nil, 0, errors.New("the box could not be read")
 	}
-	return b.Sandbox.OpenRange(ctx, path, off, n)
+	return b.homeBox.OpenRange(ctx, path, off, n)
 }
 
 // records is how many records the reads since reset read.
@@ -82,7 +82,7 @@ func (b *readsBox) reset() {
 
 func (b *readsBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	b.commands.Add(1)
-	res, err := b.Sandbox.Exec(ctx, b.before+cmd, opts)
+	res, err := b.homeBox.Exec(ctx, b.before+cmd, opts)
 	if b.answer != nil {
 		res.Stdout = b.answer(res.Stdout)
 	}
@@ -115,7 +115,7 @@ func newSpawnedRunReading(t *testing.T, readBytes int64) *spawnedRun {
 		t.Fatal(err)
 	}
 	counter := NewClaudeCode().childCounter(ClaudeCode{}, readBytes)
-	return &spawnedRun{t: t, box: &readsBox{Sandbox: box}, dir: dir, counter: counter, count: counter.children}
+	return &spawnedRun{t: t, box: &readsBox{homeBox: asHomeBox(box)}, dir: dir, counter: counter, count: counter.children}
 }
 
 // agent is the transcript of the run's i-th sub-agent.

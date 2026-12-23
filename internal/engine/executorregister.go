@@ -239,6 +239,12 @@ func (m SeatHarnessMemory) HarnessFile(ctx context.Context, handle, harness, pat
 	return m.reads.HarnessFile(ctx, handle, harness, path, fresh)
 }
 
+// HarnessUnmerged answers one text of a seat's harness file no run has merged yet.
+func (m SeatHarnessMemory) HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+	fresh statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	return m.reads.HarnessUnmerged(ctx, handle, harness, path, digest, fresh)
+}
+
 // OpenHarnessFile answers a harness file's content: inline as its row holds
 // it, else out of its sealed object. A node that opens no object answers
 // [executordomain.ErrNoObjects] for one kept in an object, with its keyring's

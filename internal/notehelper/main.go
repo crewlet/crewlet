@@ -176,10 +176,11 @@
 //     directory, and moved into place by one rename replacing nothing;
 //     `copied`: the file each copy is listed in before it is written, and off
 //     again where it never lands, for the runner's next launch to remove
-//     (checkoutcopy.go); `reserved`: the tags no checkout takes (the seats'
-//     namespace; Muse's `bundled`, `plugin`: rows p2, p5). A tag is the
-//     checkout's name lower-cased, a byte outside [a-z0-9] a hyphen, `-2`,
-//     `-3`... where taken.
+//     (checkoutcopy.go); `share`: how a copy is held beside a directory
+//     other runs use (copyshare.go); `reserved`: the tags no checkout takes
+//     (the seats' namespace; Muse's `bundled`, `plugin`: rows p2, p5). A tag
+//     is the checkout's name lower-cased, a byte outside [a-z0-9] a hyphen,
+//     `-2`, `-3`... where taken.
 //
 // checkout-launch runs once, before the harness: its -config is the spec with
 // `workdir` (W), `state` (the run's checkout state, remade per run), `agents`
@@ -191,7 +192,9 @@
 // Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
 // `skipped` lines go to the skip log; `repoConfig` gates roots
 // (checkoutrepoconfig.go), or sets the folders a harness that starts in a
-// checkout trusts (copilotstart.go; checkout-start prints it where its config loads). It
+// checkout trusts (copilotstart.go; checkout-start prints it where its config
+// loads, and copilot-untrust, at the run's end, takes out the folder its start
+// added to a file that is not the box's own). It
 // keeps what it handed in state/launched.json, for copilot-launch
 // (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
@@ -265,15 +268,10 @@
 // the working directory the thread starts in) and every server's tools as the
 // server names them (mcpServerStatus/list, which starts each server once, as
 // the thread does again), names them as Codex does, and refuses, naming the
-// server and the layer that declares it: a server whose namespace is the
-// bridge's; one of whose tools joins to a bridge tool's name; one it could
-// not list whose namespace opens one; the bridge served other than at the
-// run's own address (its SHA-256 on the config, since the address carries the
-// job's token) or turned off, as a managed layer above the run's own can do;
-// and a feature that renames the tools or lets a server change them after the
-// check (non_prefixed_mcp_tool_names, multi_environment_mcp,
-// mcp_tool_list_changed), which the run pins off on its command line where no
-// managed layer turns them on.
+// server and the layer that declares it, whatever would hide or rename a
+// bridge's tool ([bridgeRefusals], [placeRefusals]) and each feature that could
+// ([codexRenamingFeatures]), which the run pins off on its command line where
+// no managed layer turns it on.
 //
 // # A rollout a person's Codex compressed
 //
@@ -293,6 +291,7 @@
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
 // codex-resume where the run may not start or it cannot tell, codex-settle,
 // codex-end-work and codex-memories where they cannot tell what still runs,
+// copies-retake where it could not look,
 // codex-hold 3 where the harness's server is gone with the work the run held
 // or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
 // the run ends, codex-materialize where a compressed rollout is left, agy-save
@@ -385,7 +384,7 @@ type flags struct {
 	slot                  int
 	// pi-nested's and hermes-nested's: the characters the answer, or the
 	// tool's result, has left; hermes-peek's: the skip log's line for each
-	// checkout a launch left with no firing to come.
+	// checkout still waiting as the run ends.
 	room int
 	left bool
 	// codex-renew's: the rollout of the session the run continues.
@@ -425,7 +424,7 @@ type flags struct {
 	// naming the main record and its lines at the launch; the file marked
 	// while a Stop is in flight; the nonces the beat and the hook are named by
 	// ([procMark]); and where the run's requests are counted ([hookLeft]),
-	// agy's PreInvocation firings among them ([agyFired]).
+	// agy's PreInvocation firings among them ([agyFired]), home the box's own.
 	holdFile                string
 	hookSeconds             int
 	beat, ended, report     string
@@ -433,6 +432,7 @@ type flags struct {
 	beatNonce, askingNonce  string
 	stream, children, fired string
 	daemonStart, daemonLogs string
+	home                    string
 }
 
 // run is the whole program: the exit status for args, the environment

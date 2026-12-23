@@ -112,6 +112,7 @@ func (h hostAnswers) ReadBox(ctx context.Context, run PendingRun, read BoxRead) 
 	reply, err := crossed(AnswerBoxRead(ctx, h.host, BoxReadRequest{
 		Version: BoxReadWireVersion, ID: "read-1", Deadline: time.Now().Add(time.Minute), Node: run.LaunchNode,
 		TurnID: run.TurnID, LaunchID: run.LaunchID, SandboxID: run.SandboxID, Read: read,
+		Unreached: run.ClaimedUnreached,
 	}))
 	if err != nil {
 		return Result{}, false, err
@@ -442,6 +443,48 @@ func TestAHostsSilentStoreCrossesTheWireAsOne(t *testing.T) {
 		!strings.Contains(err.Error(), errBoxBlip.Error()) {
 		t.Fatalf("the asker reads the box's own failure as %v (unsettled %v); want the box's, counted",
 			err, got.Unsettled)
+	}
+}
+
+// A HOST LEAVES A JOB GIVEN UP UNREACHED AT WORK, where the seat's holder is
+// another node: the holder says how the job was given up, the host asks the job
+// before it ends anything, and the holder hears that it is at work, not that its
+// box failed or its host is silent.
+//
+// Mutation: ask the host as for any collection, and it kills the job at work;
+// answer the job at work as a failure of the box, and a failed collection is
+// counted against it.
+func TestAHostLeavesAJobGivenUpUnreachedAtWork(t *testing.T) {
+	t.Parallel()
+	for name, unreached := range map[string]bool{"given up unreached": true, "the control: seen over": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			killed := rig.killed()
+			run := rig.launchedBy("t1", "node-a")
+			rig.onNode(t, "node-b", hostAnswers{rig.hostOn(t, "node-a", rig.pending)}, nil)
+			completion, ev := announcementOf(run, rig.now, unreached)
+
+			if err := rig.coordinator.OnCompleted(t.Context(), completion, ev); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			resumed := len(rig.resumer.calls())
+			if !unreached {
+				if *killed == 0 || resumed != 1 {
+					t.Fatalf("the job was killed %d times and its turn resumed %d times, want it collected",
+						*killed, resumed)
+				}
+				return
+			}
+			if *killed != 0 || resumed != 0 {
+				t.Fatalf("the job at work was killed %d times and its turn resumed %d times, want neither",
+					*killed, resumed)
+			}
+			if row := rig.get("t1"); row.Status != StatusRunning || row.Launch.CollectFailures != 0 {
+				t.Errorf("the row is %s with %d failed collections, want it running with none", row.Status,
+					row.Launch.CollectFailures)
+			}
+		})
 	}
 }
 
@@ -780,7 +823,7 @@ func TestAHostReadsABoxOnlyWhereTheRowLicensesIt(t *testing.T) {
 			run := rig.launchedBy("t1", "node-a")
 			launch, box, read := tc.arrange(t, rig, run)
 
-			_, _, err := rig.coordinator.ReadHostedBox(t.Context(), "t1", launch, box, read)
+			_, _, err := rig.coordinator.ReadHostedBox(t.Context(), "t1", launch, box, read, false)
 			switch {
 			case tc.read && (err != nil || *local != 1):
 				t.Errorf("ReadHostedBox = %v after %d read(s); want the box read once", err, *local)
@@ -803,7 +846,7 @@ func TestAHostReadsABoxOnlyWhereTheRowLicensesIt(t *testing.T) {
 		t.Fatalf("ClaimForResume = %v, %v", won, err)
 	}
 	if _, _, err := rig.coordinator.ReadHostedBox(t.Context(), "t1", run.LaunchID, run.SandboxID,
-		BoxReadCollect); !errors.Is(err, ErrBoxNotHosted) {
+		BoxReadCollect, false); !errors.Is(err, ErrBoxNotHosted) {
 		t.Errorf("a node read a box another node launched: %v", err)
 	}
 }

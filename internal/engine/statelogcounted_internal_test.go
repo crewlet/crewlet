@@ -66,7 +66,8 @@ func TestTheSnapshotLoopCountsWhatTheTrimCounts(t *testing.T) {
 
 	if err := s.fleet.PutPositions(ctx, coord.NodePositions{
 		NodeID: "node-gone", At: now.UTC(),
-		Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): {Seq: 1}},
+		Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): {Seq: 1,
+			StreamCreatedAt: s.Domain(worklet.Domain{}.Name()).runner.KeyedTo()}},
 	}); err != nil {
 		t.Fatalf("publish node-gone's row: %v", err)
 	}

@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -22,7 +23,7 @@ import (
 // the helper's sections (sections); the skills directory copies go into, each
 // built in state/staging ([checkoutHome.staging]), with the list the run's end
 // removes; for a gated spec, gateCmd, writing what checkout-launch reads, and
-// afterLaunch, run once it has claimed.
+// sayWaits, adding to the skip log what still waits as the run ends.
 type checkoutHome struct {
 	state, helper, launch string
 	agents                []string
@@ -30,11 +31,16 @@ type checkoutHome struct {
 	held, sections        string
 	box                   string // [Paths.Box]
 	skills, copied        string
-	gateCmd, afterLaunch  string
+	skillsOwn             bool // skills is the run's own, never a directory of the home's others may link to
+	gateCmd, sayWaits     string
 	// fallback lists, a path a line, the files a harness loads in the home
 	// file's absence (Muse's foreign rules), the first opening the file the
 	// run makes; homeText keeps the text that file opens with.
 	fallback, homeText string
+	// listFrom is the shell writing agentsFrom, run by the script before the
+	// gate and by the launch's check ([checkoutHome.homeFile]); holdsFrom the
+	// oldest release whose script holds the home file, "" for every one.
+	listFrom, holdsFrom string
 	// own is the run's own instructions, written ahead of the home's
 	// (Copilot's share its one file), "" for none.
 	own string
@@ -56,6 +62,72 @@ func (h checkoutHome) gateFile() string { return h.state + "/gate.json" }
 // decides: Qwen Code's context.fileName).
 func (h checkoutHome) holdsHome() bool { return len(h.agents) > 0 || h.agentsFrom != "" }
 
+// homeHoldable refuses a launch whose script would hold a home instruction
+// file ([checkoutHome.holdHome]) no run could, before it starts, nothing of it
+// held ([sandbox.HomeFiles.Holdable]). One closed to writes is no reason: a run
+// that adds nothing to it leaves it as it is ([heldBack]), and one that would
+// says so itself ([checkoutHome.compose]). Nothing is refused where the box's
+// release holds no home file.
+func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths) error {
+	c, ok := r.harness.(checkoutHolder)
+	if !ok {
+		return nil
+	}
+	h := c.checkoutHome(paths)
+	live, err := h.homeFile(ctx, box, req, paths)
+	if err != nil || live == "" {
+		return err
+	}
+	refused := sandbox.HomeHoldable(ctx, box, live)
+	if refused == nil {
+		return nil
+	}
+	if carries, ok := r.harness.(carrier); ok && h.holdsFrom != "" {
+		release, silent, err := r.boxRelease(ctx, box, carries)
+		if err == nil && silent == "" && !releaseAtLeast(release, h.holdsFrom) {
+			return nil
+		}
+	}
+	return fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, refused)
+}
+
+// homeFile is the home instruction file the run's script will hold
+// ([checkoutHome.holdHome]): its first candidate that exists, else its first;
+// "" for none, or for a list the box cannot write, which the script then says
+// in its own words.
+func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
+	paths Paths) (string, error) {
+	var candidates string
+	switch {
+	case h.agentsFrom != "":
+		candidates = `PATH=` + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; { ` + h.listFrom +
+			`; } > /dev/null 2>&1 || exit 0; cat ` + shellword.Quote(h.agentsFrom)
+	case len(h.agents) == 0:
+		return "", nil
+	case len(h.agents) == 1:
+		return h.agents[0], nil
+	default:
+		candidates = `printf '%s\n' ` + shellQuoteAll(h.agents)
+	}
+	// A LOGIN SHELL WITH THE RUN'S ENVIRONMENT, as the run's wrapper starts it
+	// ([codexGuard]).
+	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
+		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s%s\n' `+homeHoldMark+` "$rf"; }`),
+		sandbox.ExecOptions{Env: req.Env, TimeoutSec: harnessVersionWait.Seconds()})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return "", fmt.Errorf("executor: asking the box which home instruction file the run holds: %w", err)
+	}
+	// AFTER THE MARK, as a login shell's profile may print too.
+	_, live, _ := strings.Cut(res.Stdout, homeHoldMark)
+	return strings.TrimSuffix(live, "\n"), nil
+}
+
+// homeHoldMark comes before the file [checkoutHome.homeFile]'s ask names.
+const homeHoldMark = "crewlet-home-hold:"
+
 // heldLive marks which of several home instruction files a run holds
 // (held+heldLive names it), so the put-back restores the one that existed,
 // or removes the one the run made, whichever the next run would choose.
@@ -74,14 +146,37 @@ const heldMade = ".made"
 // state, and restore after the harness stops, whatever a killed firing left.
 func (h checkoutHome) staging() string { return h.state + "/staging" }
 
-// removeSiblingStaging is the shell removing what a firing left in the
-// staging beside the skills directory's real path, where the helper builds
-// copies when the state is on another filesystem than the skills
-// (internal/notehelper's siblingStaging); nothing where the skills directory
-// is not there.
+// siblingStagings begins the name of the staging beside the skills
+// directory's real path a box's helper builds copies in when the state is on
+// another filesystem than the skills (internal/notehelper's
+// checkoutSpec.Staging), the box's id after it: several boxes' homes may link
+// their skills to one directory, so no two build in one place.
+const siblingStagings = ".crewlet-staging-skills."
+
+// stagingRecord, after the state's path, names the file holding the path of
+// the sibling staging the run builds in (internal/notehelper's stagingRecord),
+// which the run's script keeps live ([heldRefresh]).
+const stagingRecord = ".staging"
+
+// removeSiblingStaging is the shell removing what a firing of this box left
+// in its sibling staging ([siblingStagings]) and its record, and every other
+// box's whose lease lapsed: its script touches it as it does a shared hold's
+// entry ([heldRefresh], [heldLapseSeconds]), so one touched since is being
+// built in. Now is the directory's own time ([heldNow]), and a time that
+// cannot be read removes nothing. A lapsed one is
+// renamed before it is removed, so a run that only stalled past its lease
+// finds its copy gone and moves no half of it into place. Nothing where the
+// skills directory is not there.
 func (h checkoutHome) removeSiblingStaging() string {
-	return fmt.Sprintf(`{ rs=$(cd -P %s 2> /dev/null && cd .. && pwd -P) && rm -rf "$rs/.crewlet-staging-skills"; } || :`,
-		shellword.Quote(h.skills))
+	if h.skills == "" {
+		return ":"
+	}
+	return fmt.Sprintf(`{ rm -rf %[1]s; rs=$(cd -P %[2]s 2> /dev/null && cd .. && pwd -P) && { rm -rf "$rs"/%[3]s; %[8]s; `+
+		`for rsf in "$rs"/%[4]s*; do [ -d "$rsf" ] && [ ! -L "$rsf" ] || continue; %[5]s; `+
+		`%[6]s; [ "$hrg" -ge %[7]d ] || continue; `+
+		`mv "$rsf" "$rsf.gone" 2> /dev/null && rm -rf "$rsf.gone"; done; }; } || :`,
+		shellword.Quote(h.state+stagingRecord), shellword.Quote(h.skills), shellword.Quote(siblingStagings+h.box),
+		siblingStagings, heldTime(`"$rsf"`), heldAge, heldLapseSeconds, heldNow(`"$rs"/`+shellword.Quote(siblingStagings+h.box+".now")))
 }
 
 // checkoutSpec is what a runner's harness reads from a checkout's root, for
@@ -165,10 +260,16 @@ func repoConfigInstruction(h repoconfig.Harness, helper, kinds, until string) st
 
 // checkoutRepoTrusts is the helper's launchTrusts: File, where the harness
 // keeps the folders it trusts; Person, whether the file is a person's own, so
-// that what it lists outside the workspace stays ([sandbox.RunRequest.Placement]).
+// that what it lists outside the workspace stays ([sandbox.RunRequest.Placement]);
+// Home, the box's, outside which the file may be anybody's; Added, where a start
+// records the folder it adds to such a file ([Paths.CopilotTrustAdded]); and Lock,
+// the shell that holds the file's lock ([copilotTrustLock]).
 type checkoutRepoTrusts struct {
 	File   string `json:"file"`
 	Person bool   `json:"person,omitempty"`
+	Home   string `json:"home"`
+	Added  string `json:"added"`
+	Lock   string `json:"lock"`
 }
 
 // read fills rc's trusts from the launch's, unread where it handed none or
@@ -329,10 +430,16 @@ var checkoutUnlimited *int
 func (h checkoutHome) launchConfig(paths Paths, spec checkoutSpec, repos []string) []byte {
 	config := map[string]any{"workdir": sandbox.Workspace(paths.Home), "state": h.state, "agents": h.sections, "first": repos,
 		"instructions": spec.Instructions, "limit": spec.Limit, "firingLimit": spec.FiringLimit,
-		"skillDirs": spec.SkillDirs, "skills": h.skills, "copied": h.copied,
+		"skillDirs": spec.SkillDirs, "skills": h.skills, "copied": h.copied, "staging": siblingStagings + h.box,
 		"reserved":         append([]string{sandbox.SkillNamespace}, spec.Reserved...),
 		"nestedSkillsOnly": spec.NestedSkillsOnly, "importInstructions": spec.ImportInstructions,
 		"skillSep": spec.SkillSep}
+	if h.shares() {
+		// THE LOCK AND THE REMOVAL ARE THIS PACKAGE'S SHELL, which the run's end
+		// and the clear run too, so the helper holds a copy by one protocol.
+		config["share"] = map[string]string{"held": h.copied, "box": h.box, "lock": copyLockShell(),
+			"gone": copyGoneShell()}
+	}
 	if spec.ListedAs != "" {
 		config["listedAs"] = spec.ListedAs
 	}
@@ -396,9 +503,6 @@ func (h checkoutHome) prepare() string {
 	} else {
 		line(`  %s`, h.gateCmd) // which writes the gate, an empty one where the harness cannot answer
 		line(`  %s`, fmt.Sprintf(launch, q(h.gateFile())))
-		if h.afterLaunch != "" {
-			line(`  %s`, h.afterLaunch)
-		}
 	}
 	line(`  hk=1`)
 	line(`else`)
@@ -411,11 +515,14 @@ func (h checkoutHome) prepare() string {
 // and holding the home's own afresh ([checkoutHome.gate]).
 func (h checkoutHome) holdHome(line func(string, ...any)) {
 	q := shellword.Quote
-	line(`%s || exit 1`, h.putBack())
+	line(`crkp=; %s || exit 1`, h.putBack())
+	// ONE A RUN LEFT CHANGED AND CLOSED IS STILL HELD ([heldKeeps]), so it stays
+	// the file of the home this run holds, whichever would be chosen now: the
+	// copy held is that file's.
 	if h.agentsFrom != "" {
 		// NO CANDIDATE where the setting names no file: the harness reads no
 		// home file, so none is held or written.
-		line(`ra= rf=; while IFS= read -r rc; do [ -n "$rf" ] || rf=$rc; if [ -e "$rc" ]; then ra=$rc; break; fi; done < %s; [ -n "$ra" ] || ra=$rf`,
+		line(`if [ -n "$crkp" ]; then ra=$rhl; else ra= rf=; while IFS= read -r rc; do [ -n "$rf" ] || rf=$rc; if [ -e "$rc" ]; then ra=$rc; break; fi; done < %s; [ -n "$ra" ] || ra=$rf; fi`,
 			q(h.agentsFrom))
 		line(`[ -z "$ra" ] || printf '%%s\n' "$ra" > "$rha%s" || exit 1`, heldLive)
 	} else if len(h.agents) > 1 {
@@ -425,7 +532,7 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 		for i, a := range h.agents {
 			words[i] = q(a)
 		}
-		line(`for rc in %s; do if [ -e "$rc" ]; then ra=$rc; break; fi; done; [ -n "$ra" ] || ra=%s`,
+		line(`if [ -n "$crkp" ]; then ra=$rhl; else for rc in %s; do if [ -e "$rc" ]; then ra=$rc; break; fi; done; [ -n "$ra" ] || ra=%s; fi`,
 			strings.Join(words, " "), q(h.agents[0]))
 		line(`printf '%%s\n' "$ra" > "$rha%s" || exit 1`, heldLive)
 	}
@@ -443,8 +550,10 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 // [checkoutHome.prepare] held and the launch wrote: the run's own (where h has
 // a file of them), the home's own, then the sections, through a link as the
 // home keeps it, its directory made where there is none ([heldMade]); left
-// untouched where the run adds nothing or the harness reads no home file. A
-// Copilot run composes again for each launch attempt (copilotAttempts).
+// untouched where the run adds nothing or the harness reads no home file. One
+// closed to writes fails the run before its harness, naming the file and the
+// way out. A Copilot run composes again for each launch attempt
+// (copilotAttempts).
 func (h checkoutHome) compose() string {
 	if !h.holdsHome() {
 		return ""
@@ -460,7 +569,10 @@ func (h checkoutHome) compose() string {
 		text = `{ rs=; for rf in ` + o + ` ` + home + ` "$rq"; do if [ -s "$rf" ]; then printf "$rs"; cat "$rf"; rs='\n\n'; fi; done; }`
 	}
 	return fmt.Sprintf(`if %s && [ -n "$ra" ]; then %s > "$rq.all" && `+
-		`{ rmd=$(dirname "$ra"); rmt=; while [ ! -e "$rmd" ]; do rmt=$rmd; rmd=$(dirname "$rmd"); done; `+
+		`{ rmd=$(dirname "$ra"); rmt=; while [ ! -e "$rmd" ]; do rmt=$rmd; rmd=$(dirname "$rmd"); done; rmw=; `+
+		`if [ -e "$ra" ]; then [ -w "$ra" ] || rmw="it is read-only: make it writable (chmod u+w), or point a link at a writable copy"; `+
+		`elif [ ! -w "$rmd" ]; then rmw="its directory $rmd cannot be written by the box's user: make the directory writable"; fi; `+
+		`[ -z "$rmw" ] || { echo "crewlet: the run was not started: its instructions could not be added to the box home's $ra: $rmw" >&2; exit 1; }; `+
 		`[ -z "$rmt" ] || { printf '%%s\n' "$rmt" > "$rha%s" && mkdir -p "$(dirname "$ra")"; }; } && `+
 		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", has, text, heldMade)
 }
@@ -489,11 +601,20 @@ func (h checkoutHome) restore() string {
 		h.removeSiblingStaging())
 }
 
-// removeCopies is the shell removing from the skills directory every copy
-// the run listed in copied, a line naming no single entry (empty, holding a
+// shares reports whether the skills directory is the home's, which other
+// boxes' homes may lead to as well, so its copies are held ([releaseCopies])
+// rather than listed.
+func (h checkoutHome) shares() bool { return h.skills != "" && !h.skillsOwn }
+
+// removeCopies is the shell giving up the run's copies in a directory of the
+// home's ([releaseCopies]); of one of the run's own it removes every copy the
+// run listed in copied, a line naming no single entry (empty, holding a
 // slash, `.` or `..`) refused, and then the list.
 func (h checkoutHome) removeCopies() string {
 	q := shellword.Quote
+	if h.shares() {
+		return releaseCopies(h.skills, h.copied, h.box)
+	}
 	if h.skills == "" { // a home its harness's roots load their skills in place of: nothing is copied
 		return removeAny(q(h.copied))
 	}
@@ -508,22 +629,24 @@ func (h checkoutHome) removeCopies() string {
 // given up on it. A box without flock(1) marks it at once, as before.
 const checkoutEndedWait = codexNestedTimeout
 
-// dropSkipped is the shell removing a skip log no script printed
-// ([checkoutHome.saySkipped]), a killed run's: run by the clear before every
-// run, so the next run's script, ended before its gate remakes the state,
-// prints no line of another run's as its own.
-func (h checkoutHome) dropSkipped() string {
-	return removeAny(shellword.Quote(h.state + "/skipped"))
-}
+// ended is the shell a run's script puts its home back with once its harness
+// has stopped, however it exits: restore, the harness's own
+// ([homeKeeper]), then what the firings left out
+// ([checkoutHome.saySkipped]), LAST, since the restore waits for a firing still
+// running ([checkoutHome.restore]), whose line would otherwise be written after
+// the log was printed and never read. Each step whatever came of the other
+// ([everyStep]). A log no script printed, a killed run's, goes with the
+// checkout state at the next launch's clear ([Runner.launchClears]).
+func (h checkoutHome) ended(restore string) string { return everyStep(restore, h.saySkipped()) }
 
 // saySkipped is the shell printing what the run's nested hook left out
-// (internal/notehelper's skippedLog) to the run's error stream once the
-// harness has stopped, and removing it, so a second run of it, or of the
+// (internal/notehelper's skippedLog), and what still waited for it (sayWaits), to
+// the run's error stream once the harness has stopped, and removing it, so a second run of it, or of the
 // script's end, says no line twice: no harness shows a hook's stderr in the
 // run's output (measured: Codex 0.171.0, and 0.172.0, keep it nowhere; Claude
 // Code 2.1.330 only in its session transcript).
 func (h checkoutHome) saySkipped() string {
-	return fmt.Sprintf(`if [ -f %[1]s ] && [ ! -L %[1]s ] && [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`,
+	return h.sayWaits + fmt.Sprintf(`if [ -f %[1]s ] && [ ! -L %[1]s ] && [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`,
 		shellword.Quote(h.skipped()))
 }
 
@@ -533,7 +656,8 @@ func (h checkoutHome) skipped() string { return h.state + "/skipped" }
 
 // putBack is the shell putting the home's own instruction file back
 // ([putBackHome]): of several candidates, the one the run held, named at
-// held+[heldLive], which goes last, so it runs any number of times. One
+// held+[heldLive], which goes last, so it runs any number of times, and stays
+// while the person's own is still held ([heldKeeps]). One
 // candidate is the only file the run can hold, so nothing names it.
 func (h checkoutHome) putBack() string {
 	if !h.holdsHome() {
@@ -541,7 +665,8 @@ func (h checkoutHome) putBack() string {
 	}
 	if len(h.agents) == 1 {
 		live := shellword.Quote(h.agents[0])
-		return "{ " + putBackHomeAt(live, h.held, h.box, sandbox.HomeLeftInstructions) + " && " + h.removeMade(live) + "; }"
+		return "{ " + putBackHomeAt(live, h.held, h.box, sandbox.HomeLeftInstructions) + ` && { [ -n "$crkp" ] || { ` +
+			h.removeMade(live) + "; }; }; }"
 	}
 	q := shellword.Quote
 	at := q(h.held + heldLive)
@@ -551,7 +676,7 @@ func (h checkoutHome) putBack() string {
 	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink),
 		q(h.held + heldMade), q(h.held + heldTarget), q(h.held + heldToken)}, " "),
 		sandbox.HomeLeftInstructions, at)
-	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && %[3]s && rm -f %[1]s; `+
+	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && { [ -n "$crkp" ] || { %[3]s && rm -f %[1]s; }; }; `+
 		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, h.box, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),
 		lostFile(at), lost, h.candidate(`"$rhl"`))
 }

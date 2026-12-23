@@ -419,7 +419,7 @@ const scenarioRun = "sh \"$HOME/scenario.sh\" > \"$HOME/observed\" 2> \"$HOME/ob
 // on the box's own PATH under its name.
 func standInBox(t *testing.T, runner *executor.Runner, standIns map[string]string) (*executor.Runner, sandbox.Sandbox) {
 	t.Helper()
-	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: shortDir(t)})
 	if err != nil {
 		t.Fatalf("NewLocal: %v", err)
 	}

@@ -1204,14 +1204,15 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 // takes a message now and holds it not yet: it wants no answer, so no two runs give one,
 // and each works on what is over. NONE IS WAITED FOR: a run that takes none now is told as
 // it is carried on ([Engine.taskLeftFor]). Nor is one told whose work began with the end or
-// after it ([takenUpAt]), as that reads it: it took the task up as it was then. It answers
-// false where a record did not.
+// after it ([takenUpAt]), as that reads it: it took the task up as it was then; nor the run
+// whose turn made it ([endedIn]). It answers false where a record did not.
 func (e *Engine) tellEnd(ctx context.Context, handle string, runs []sandbox.PendingRun, to []routed,
 	ev *events.Event, wake steer.Wake, o wakeOrigin, capped bool, memo *routeMemo) (answered bool) {
 
 	id := ev.ID.String()
 	to = slices.DeleteFunc(slices.Clone(to), func(at routed) bool {
-		return !takesNow(at.run) || at.run.HoldsWake(id) || memo.done(at.run.LaunchID, id) ||
+		return !takesNow(at.run) || at.run.TurnID == endedIn(ev) || at.run.HoldsWake(id) ||
+			memo.done(at.run.LaunchID, id) ||
 			!ev.Timestamp.IsZero() && !ev.Timestamp.After(takenUpAt(at.run))
 	})
 	if len(to) == 0 {

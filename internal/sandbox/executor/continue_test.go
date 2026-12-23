@@ -170,7 +170,7 @@ func TestARunIsWiredToTheSessionItsBoxStarted(t *testing.T) {
 // strippedBox is a box from which path is gone by the time the run's script
 // starts: a run whose start wrote less than it should have.
 type strippedBox struct {
-	sandbox.Sandbox
+	homeBox
 	path string
 }
 
@@ -178,7 +178,7 @@ func (b strippedBox) StartBackground(ctx context.Context, cmd string, opts sandb
 	if _, err := b.Exec(ctx, "rm -f "+shellword.Quote(b.path), sandbox.ExecOptions{}); err != nil {
 		return "", err
 	}
-	return b.Sandbox.StartBackground(ctx, cmd, opts)
+	return b.homeBox.StartBackground(ctx, cmd, opts)
 }
 
 // A CLAUDE CODE RUN WHOSE FRESH WIRING IS MISSING DOES NOT START. A continuing
@@ -194,7 +194,7 @@ func TestAClaudeCodeRunWhoseFreshWiringIsMissingDoesNotStart(t *testing.T) {
 	t.Parallel()
 	runner, box := realBox(t)
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", wiredHarness("2.1.310"))
-	stripped := strippedBox{Sandbox: box, path: executor.PathsFor(box).MCPConfigFresh()}
+	stripped := strippedBox{homeBox: asHomeBox(box), path: executor.PathsFor(box).MCPConfigFresh()}
 	_, res := runToEnd(t, runner, stripped, sandbox.RunRequest{Brief: "carry on where you stopped",
 		FreshBrief: "the task, from the top", Resume: uuid.NewString(), MCPServers: bridgeAt("continued-token"),
 		FreshWiring: &sandbox.Wiring{MCPServers: bridgeAt("fresh-token")}})

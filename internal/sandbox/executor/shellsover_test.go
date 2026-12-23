@@ -19,7 +19,7 @@ func shellRun(t *testing.T, sh boxShell, script string) string {
 	if len(argv) == 0 {
 		argv = []string{"sh"}
 	}
-	cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", sh.prelude+script)...) //nolint:gosec // the script under test
+	cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], scriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("the script: %v\n%s", err, out)

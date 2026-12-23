@@ -146,7 +146,7 @@ func TestARecheckSaysWhyItCameBack(t *testing.T) {
 func TestAPickupEventNamesItsItem(t *testing.T) {
 	t.Parallel()
 	it := item("a", worklet.StatusInProgress, 40)
-	it.Why = types.PickupInProgress
+	it.Why, it.Project = types.PickupInProgress, "WRK"
 	it.For = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 	key := pickup.KeyOf(seat, it, at)
 	ev := pickup.Event(seat, "engineer", it, key, 3, false, events.TraceContext{})
@@ -163,6 +163,10 @@ func TestAPickupEventNamesItsItem(t *testing.T) {
 	assigned, ok := events.DataAs[*types.WorkPickup](ev)
 	if !ok || ev.Type != types.WorkPickupType || assigned.Key != "WRK-a" || assigned.Ready != 3 {
 		t.Fatalf("%s payload = %+v, want a pickup of WRK-a among 3 ready", ev.Type, assigned)
+	}
+	// WHAT ITS TURN IS CHARGED TO, whole (ADR-0022).
+	if assigned.Item != "a" || assigned.Project != "WRK" {
+		t.Errorf("the pickup names item %q in project %q, want a in WRK", assigned.Item, assigned.Project)
 	}
 	if w := assigned.WorkingFor; w == nil || w.Seat != "ada" {
 		t.Errorf("the pickup is worked for %+v, want ada, whom the item is for", w)

@@ -61,6 +61,9 @@ func TestAGrokHomeSkillMayNotHideASeatSkillUnseen(t *testing.T) {
 			plant: map[string]string{".grok/skills/github/SKILL.md": skill("crewlet-github")}},
 		"an earlier run's own copy": {skills: true,
 			plant: map[string]string{".grok/skills/crewlet:mcp-github/SKILL.md": skill("crewlet:mcp-github")}},
+		"another box's skill under a name that rewrites alike": {skills: true,
+			plant:   map[string]string{".grok/skills/crewlet:mcp:github/SKILL.md": skill("crewlet:mcp-github")},
+			refused: []string{"/.grok/skills/crewlet:mcp:github/SKILL.md, listed as crewlet-mcp-github"}},
 		"a run without skills": {plant: map[string]string{hidden: skill("crewlet-mcp-github")}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -606,6 +606,7 @@ func (r *Runner) noteInstruction() string {
 // auth, registry credentials, toolchains) is the launch's setup steps, which
 // the manager applies after this returns.
 func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	return execOK(ctx, box, "mkdir -p "+shellword.Quote(paths.BinDir())+" && chmod go-w "+shellword.Quote(paths.WorkDir()),
 		"preparing "+paths.BinDir())
@@ -624,6 +625,14 @@ func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 // (across a VM mount a host-replaced file reads as missing for ~1 s). Never
 // the session store a run continues, nor its [Paths.SessionDigests].
 func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]sandbox.HomeLeft, error) {
+	box = homeFiles(box)
+	return r.clear(ctx, box, false)
+}
+
+// clear is [Runner.ClearArtifacts], before a launch where launch is set: that
+// clear alone removes what a home write killed between its stage and its
+// rename left ([clearStaged]), every wrapper of the box done by then.
+func (r *Runner) clear(ctx context.Context, box sandbox.Sandbox, launch bool) ([]sandbox.HomeLeft, error) {
 	p := PathsFor(box)
 	// The work directory is opened first, a run having perhaps locked it, ahead
 	// of every step that reads or writes in it (a mend's record, a held home
@@ -634,22 +643,21 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p)+heldRefreshStop(p), sandbox.ExecOptions{}); err != nil {
 		return nil, fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
 	}
+	if launch {
+		if err := clearStaged(ctx, box); err != nil {
+			return nil, err
+		}
+	}
 	var left []sandbox.HomeLeft
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token
-	// among them, is put back first ([homeMender], [homeKeeper]).
+	// among them, is put back first ([homeKeeper]).
 	for _, h := range Registered() {
-		if m, ok := h.(homeMender); ok {
-			mended, err := m.mendHome(ctx, box, p)
-			if err != nil {
-				return nil, fmt.Errorf("executor: taking a killed %s run's entries out of the box home: %w", h.Name(), err)
-			}
-			left = append(left, mended...)
-		}
 		if k, ok := h.(homeKeeper); ok {
 			// A PUT-BACK THAT FAILS FAILS THE CLEAR: the home file would keep the
 			// killed run's settings, its bridge token among them, for this run.
-			kept, err := homeRestored(ctx, box, h.Name(), k.homeRestore(p))
+			// `che`: a file changed since that run died is said to have been ([heldEdited]).
+			kept, err := homeRestored(ctx, box, h.Name(), "che=1; "+k.homeRestore(p))
 			if err != nil {
 				return nil, err
 			}
@@ -727,11 +735,11 @@ func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
 		p.BaseResult(),
-		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(),
-		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
+		p.CountRecord(), p.CountRecord() + ".next", p.Over(), p.RunSkillsUnchanged(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
 		// under a read of it still under way, which then joins two jobs'
@@ -743,7 +751,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	for i := range executorkeep.SearchedMaxSessions {
 		files = append(files, p.SessionSearched(i))
 	}
-	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
+	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging(), p.RunSkillsStaged()}
 	for _, h := range Registered() {
 		if a, ok := h.(artifactHolder); ok {
 			files = append(files, a.artifactFiles(p)...)
@@ -774,6 +782,7 @@ func (r *Runner) launchClears(p Paths) []string {
 // the box holds no record of a session of its own; and the capture, an
 // archive no credential scan reads into, goes with the rest.
 func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error {
+	box = homeFiles(box)
 	left, err := r.ClearArtifacts(ctx, box)
 	if err != nil {
 		return err
@@ -823,6 +832,7 @@ func shellQuoteAll(paths []string) string {
 // stdin is closed, or is the brief's file, which ends: with no timer, a
 // headless agent blocked on input would hang forever.
 func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (_ sandbox.RunHandle, err error) {
+	box = homeFiles(box)
 	if c, ok := r.harness.(resumer); req.Resume != "" && (!ok || !c.Resumes()) {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: %s cannot continue an earlier "+
 			"session, and this run asks it to", r.harness.Name())
@@ -885,7 +895,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// The artefacts are cleared unconditionally rather than only on a reuse
 	// path: the runner cannot tell a fresh box from a reused one, and
 	// clearing a fresh box's absent files costs one exec.
-	homeLeft, err := r.ClearArtifacts(ctx, box)
+	homeLeft, err := r.clear(ctx, box, true)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -923,45 +933,9 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// system text from; the notes instruction is the harness's to add
 	// ([noteReader]).
 	req.System = finalSystem(req.System, paths, req.ReportedRepos)
-	// And the servers as this box dials them: their URLs, the tool bridge's
-	// included, are in the engine host's network, and a loopback one reaches
-	// nothing from inside a container ([sandbox.EngineAddress]). Here, because
-	// every run reaches its harness's config through this one call.
-	req.MCPServers = sandbox.EngineServers(box, req.MCPServers)
-	// The notes route too, which a harness may poll by URL from inside the box
-	// (OpenCode's plugin, [OpenCode.WriteConfig]). A copy, as req is this
-	// call's own.
-	if req.Steer.Set() {
-		req.Steer.URL = sandbox.EngineAddress(box, req.Steer.URL)
-	}
-	// And its skill route, which OpenCode's plugin posts each load to
-	// ([OpenCode.WriteConfig]), for the same reason.
-	if req.SkillLoads.Set() {
-		req.SkillLoads.URL = sandbox.EngineAddress(box, req.SkillLoads.URL)
-	}
-	// And where its browser's relay posts, which the relay dials from inside
-	// the box as the harness dials the bridge ([relayStep]): a container box's
-	// alias for the host, or a kubernetes box's published address as written.
-	if req.Browser.Set() {
-		req.Browser.URL = sandbox.EngineAddress(box, req.Browser.URL)
-	}
-	// AND THE SAME UNDER THE JOB'S OTHER TOKEN, for a session the run's script
-	// starts of its own ([sandbox.RunRequest.FreshWiring]): dialled from the
-	// same box, so held to the same addresses. A copy, as req is.
-	if f := req.FreshWiring; f != nil {
-		wired := sandbox.Wiring{MCPServers: sandbox.EngineServers(box, f.MCPServers), Steer: f.Steer,
-			SkillLoads: f.SkillLoads, Browser: f.Browser}
-		if wired.Steer.Set() {
-			wired.Steer.URL = sandbox.EngineAddress(box, wired.Steer.URL)
-		}
-		if wired.SkillLoads.Set() {
-			wired.SkillLoads.URL = sandbox.EngineAddress(box, wired.SkillLoads.URL)
-		}
-		if wired.Browser.Set() {
-			wired.Browser.URL = sandbox.EngineAddress(box, wired.Browser.URL)
-		}
-		req.FreshWiring = &wired
-	}
+	// Every address of the job's as this box dials it, under either of its tokens.
+	// Here, because every run reaches its harness's config through this one call.
+	req = req.DialledFrom(box)
 	// THE SEAT'S MEMORY SCOPE EMPTIED BEFORE THE CONFIG IS WRITTEN, so what the
 	// config delivers into it is all it holds when the launch lists it, and is
 	// never taken for the seat's ([Runner.restoreMemory]); what the box's setup
@@ -982,6 +956,11 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}()
 	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
 	if err != nil {
+		return sandbox.RunHandle{}, err
+	}
+	// AND WHAT ITS SCRIPT WILL HOLD OF THE HOME JUDGED NOW, WriteConfig having
+	// written what names it, while a refusal still fails the launch.
+	if err = r.homeHoldable(ctx, box, req, paths); err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
@@ -1067,9 +1046,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 // ([Runner.endBegun]): its caller abandons the box, killing it with no trap
 // run and no clear to follow.
 func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, paths Paths, err error) error {
-	_, mends := r.harness.(homeMender)
-	_, keeps := r.harness.(homeKeeper)
-	if !mends && !keeps {
+	if _, keeps := r.harness.(homeKeeper); !keeps {
 		return err
 	}
 	claim, claimErr := box.Exec(ctx, jobClaim(paths), sandbox.ExecOptions{})
@@ -1087,35 +1064,20 @@ func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, path
 	return errors.Join(err, r.putBackRun(ctx, box, paths))
 }
 
-// putBackRun takes what the harness's run wrote into the box home's own
-// settings out of them ([homeMender]) and puts back the files it held
+// putBackRun puts back the files of the box home the harness's run held
 // ([homeKeeper]), as the clear does for every harness
-// ([Runner.ClearArtifacts]), one whatever came of the other. What a lost
-// record leaves of the run's is logged: the launch that failed has no
-// transcript to say it.
+// ([Runner.ClearArtifacts]). What a lost record leaves of the run's is logged:
+// the launch that failed has no transcript to say it.
 func (r *Runner) putBackRun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
-	var mendErr, putErr error
-	if m, ok := r.harness.(homeMender); ok {
-		var left []sandbox.HomeLeft
-		if left, mendErr = m.mendHome(ctx, box, paths); mendErr != nil {
-			mendErr = fmt.Errorf("executor: taking the run's entries out of the box home: %w", mendErr)
-		}
-		for _, l := range left {
-			log.WarnContext(ctx, "executor_home_left", "harness", l.Harness, "what", l.What)
-		}
+	k, ok := r.harness.(homeKeeper)
+	if !ok {
+		return nil
 	}
-	if k, ok := r.harness.(homeKeeper); ok {
-		var res sandbox.ExecResult
-		if res, putErr = sourced(ctx, box, paths, k.homeRestore(paths)); putErr == nil && res.ExitCode != 0 {
-			putErr = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-		}
-		if putErr != nil {
-			putErr = fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr)
-		} else {
-			logHoldSaid(ctx, "harness", r.harness.Name(), res.Stderr)
-		}
+	left, err := homeRestored(ctx, box, r.harness.Name(), k.homeRestore(paths))
+	for _, l := range left {
+		log.WarnContext(ctx, "executor_home_left", "harness", l.Harness, "what", l.What)
 	}
-	return errors.Join(mendErr, putErr)
+	return err
 }
 
 // endBegunPoll is how often [Runner.endBegun] reads a begun job's end: each
@@ -1580,6 +1542,7 @@ func withBoxBin(cmd string, paths Paths) string {
 // its harness is over ([harnessOver]): the engine times a script, never a
 // harness.
 func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.JobState, error) {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	marker, readErr := box.ReadFile(ctx, paths.Done())
 	if readErr == nil && isDone(marker) {
@@ -1631,6 +1594,7 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 // in one place.
 func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle,
 	answers *queue.AnswerBudget) (collected sandbox.Result, _ error) {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	out := r.harness.Output(paths)
 	// EVERY PIECE OPENED, WEIGHED AND HELD before any is read (collectpieces.go),
@@ -1676,6 +1640,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
+		// uncounted is a store that gave no count, which leaves the stream's:
+		// requests, a session's title among them, and no agents' steps.
+		uncounted bool
+		// tally is the store's count where a log of its could not be told to
+		// be the run's ([storeTally]).
+		tally storeTally
 		// recordUnheld is unheld set by a record the stream could not read
 		// alone, which a store's count of the steps answers ([storeCounted]).
 		recordUnheld bool
@@ -1745,7 +1715,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
 	// asks it.
 	if sc, ok := r.harness.(storeCounted); ok {
-		n, began, err := sc.storeRequests(ctx, box, paths)
+		held, began, err := sc.storeRequests(ctx, box, paths)
 		reason := unreadStore(err)
 		switch {
 		case errors.Is(err, errGrokUnmarked):
@@ -1760,24 +1730,42 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		case err == nil && began:
 			// THE STORE COUNTED THE STEPS, so a record the stream could not read
 			// leaves the spend short and withheld, never the cap unheld.
-			requests, undecided = n, 0
+			requests, undecided = held.requests, 0
 			if recordUnheld {
 				unheld = ""
 			}
+			// A LOG THAT DOES NOT SAY WHOSE IT IS fails no run by itself: the cap is
+			// judged by the steps known to be the run's, as the launching node's
+			// watch judges it ([storeCount]), and the transcript names the log.
+			if held.unplaced > 0 {
+				tally = held
+				kept := sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: sandbox.WithheldRefused}
+				if !slices.Contains(pieces.withheld, kept) {
+					pieces.withheld = append(pieces.withheld, kept)
+				}
+			}
 		case err == nil:
 			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
-			// stream's count stands, a lower bound, never none.
+			// stream's count stands, never none, and no cap is judged by it.
+			uncounted = true
 			if handle.TurnCap > 0 && unheld == "" {
 				unheld = uncountedCap(handle.TurnCap, sandbox.WithheldRefused)
 			}
 		case reason == "":
 			return sandbox.Result{}, err
 		default:
-			// THE STREAM'S COUNT STANDS, a lower bound no cap is judged by.
+			// THE STREAM'S COUNT STANDS, which no cap is judged by.
+			uncounted = true
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: reason})
-			if handle.TurnCap > 0 && unheld == "" {
+			// ITS OWN WORD REPLACES what the stream's unread record said of the cap:
+			// both are of the one record, and this names what could not be read.
+			if handle.TurnCap > 0 && (unheld == "" || recordUnheld) {
 				unheld = uncountedCap(handle.TurnCap, reason)
+				var named *uncountedStore
+				if errors.As(err, &named) {
+					unheld = uncountedCapWhat(handle.TurnCap, named.what)
+				}
 			}
 			if spent == nil && !gap.Gapped() {
 				gap, gapWhy = types.SpendUnknown, types.SpendWhyRecordRefused
@@ -2151,9 +2139,16 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
 	// not held (unheld, above), and the transcript says the count is unknown.
 	judged := handle.TurnCap
+	if uncounted {
+		judged = 0
+	}
 	if stepsUnknown && judged > 0 {
 		judged = 0
 		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnmarkedNote) + "\n" +
+			result.Transcript)
+	}
+	if tally.unplaced > 0 && handle.TurnCap > 0 {
+		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnplacedNote(tally)) + "\n" +
 			result.Transcript)
 	}
 	if verdict, past := capVerdict(judged, count, result.StoppedAtCap); past {
@@ -2321,6 +2316,7 @@ func endedSentence(ended sandbox.JobEnd, code string) string {
 // [sandbox.EndGone]: the read kills such a job instead. The record is parsed,
 // never handed on as text.
 func (r *Runner) AskEnd(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.EndAsk, error) {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	recorded, refusal, err := readWhole(ctx, box, paths.JobScript(), "the end protocol its script recorded")
 	if err != nil {
@@ -2780,11 +2776,23 @@ func refusedPiecePath(err error, path, what string) (string, sandbox.WithheldRea
 	var refused *sandbox.PathRefusedError
 	switch {
 	case errors.As(err, &notRegular):
-		return fmt.Sprintf("%s (%s) %s", what, path, notRegular.Reason()), sandbox.WithheldNotRegular
+		return fmt.Sprintf("%s (%s) %s", what, refusedAt(path, notRegular.Path), notRegular.Reason()),
+			sandbox.WithheldNotRegular
 	case errors.As(err, &refused):
-		return fmt.Sprintf("%s (%s) %s", what, path, refused.Reason()), sandbox.WithheldUnreachable
+		return fmt.Sprintf("%s (%s) %s", what, refusedAt(path, refused.Path), refused.Reason()),
+			sandbox.WithheldUnreachable
 	}
 	return "", ""
+}
+
+// refusedAt is path as its refusal names it: through a link out of the home
+// the refusal is the target's, its Path the target, so both are named, the
+// path asked first, never the target alone.
+func refusedAt(path, target string) string {
+	if path == "" || target == "" || target == path {
+		return path
+	}
+	return path + ", a link to " + target
 }
 
 // refusedRecord is why a count's or a total's read failed where the box

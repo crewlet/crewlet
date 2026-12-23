@@ -71,7 +71,7 @@ has the mechanism):
   ([Code Sandbox](code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
   Otherwise its box is new: the lead says it is a fresh checkout, that what the
   session had not committed and pushed went with its old box, and that absolute
-  paths under the base's home were that box's, first saying where another turn
+  paths under the base's home were that box's, first saying where another run
   took the old box or it is kept on another node. A run
   offered `code_checkout` is told that only a repository the box's setup clones
   is a fresh checkout: one the session checked out of Gitlet is absent until
@@ -146,7 +146,10 @@ Sandbox](code-sandbox.md#a-conversations-next-turn-continues-its-last-turns-sess
 **A turn's end absorbs what its brief told.** Once a turn that kept a session of
 its own ends, the turns its brief told (the head it was handed, whether or not it
 could continue it, and the endings it was told) are gone from the log, their
-sessions released: the new session holds the head's transcript and its own. A turn
+sessions released: the new session holds the head's transcript and its own. How each
+ended is kept until the retention, for [a run of the seat that waited
+meanwhile](code-sandbox.md#a-seats-runs-see-each-other), and `read_session` on one
+names the turn that carries its conversation on. A turn
 the bound left out is not absorbed, and the next turn is told it. Siblings are
 told and absorbed, never continued or held.
 
@@ -599,7 +602,8 @@ existing turn-engine diff handler with no extra apply-config wiring.
 **`enabled: false`** keeps no executor launch's session — nothing is captured
 or stamped ([Code Sandbox](code-sandbox.md#each-launchs-session-kept)) —
 continues none, reads no conversation's head, tells no turn how its
-conversation's earlier turns ended, and offers no seat a tool to read its
+conversation's earlier turns ended nor a run carried on which ended while it
+waited, and offers no seat a tool to read its
 sessions ([A seat reads its own](code-sandbox.md#a-seat-reads-its-own)): one
 switch for everything a conversation carries between turns. The sessions kept
 before it went off are read by no model — a launch already running when its

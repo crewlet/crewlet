@@ -248,8 +248,8 @@ func (t *waitForRun) Description() string {
 		"on a person), when its work and yours would collide: the same branch, the same work item, or work " +
 		"that has to come after it. Before you call it, commit and push your work in progress and name the " +
 		"branch. After it is recorded, END YOUR TURN at once: do not call `" + toolname.SubmitWork + "`. How " +
-		"the other run went (how it ended, what it pushed and, for a run working for the same requester, what " +
-		"its reviewer said landed) arrives as your next prompt. Another seat's run is waited for only where it " +
+		"the other run went (how it ended, what it pushed and what its reviewer said " +
+		"landed) arrives as your next prompt. Another seat's run is waited for only where it " +
 		"works for the same requester and your seat may ask that seat as a colleague. A wait that would close " +
 		"a cycle of runs waiting on each other is refused."
 }

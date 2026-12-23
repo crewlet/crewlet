@@ -1131,6 +1131,7 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 		ProviderKey:   run.Launch.ProviderKey,
 		Model:         run.Launch.Model,
 		LaunchID:      run.LaunchID,
+		LaunchSeq:     run.LaunchSeq,
 		DeliveredRefs: account.DeliveredRefs,
 		RefsElided:    account.RefsElided,
 		Pushed:        account.Pushed,
@@ -1180,7 +1181,7 @@ func refusedRepliesOf(refusals []sandbox.RoundRefusal) []turn.RefusedReply {
 func resumedTurn(run sandbox.PendingRun, seat *org.Role, organization *org.Organization,
 	holds *turnctx.Holds) *turnctx.Turn {
 	return &turnctx.Turn{
-		RunID: run.TurnID, WorkKey: run.WorkKey, WorkSince: run.WorkSince,
+		RunID: run.TurnID, WorkKey: run.WorkKey, WorkSince: run.WorkSince, WakeIDs: run.WakeIDs,
 		Seat: seat, Org: organization,
 		Depth: run.DelegationDepth, Chain: run.DelegationChain,
 		Holds: holds,
@@ -1247,8 +1248,8 @@ type resumeInput struct {
 	Company *Company
 	Run     sandbox.PendingRun
 	// Bridged is the run's bridged tool log as the resume read it
-	// ([sandbox.ResumeRequest.Bridged]); empty on a close that judges no
-	// calls.
+	// ([sandbox.ResumeRequest.Bridged]), or as its ending did on a stopped
+	// turn's close ([sandbox.RunCalls]); empty on a reopening.
 	Bridged sandbox.BridgeLog
 	// BridgedRead is that read ([sandbox.ResumeRequest.BridgedRead]).
 	BridgedRead sandbox.LogRead
@@ -1728,7 +1729,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
-		TaskLeft:     e.taskLeftFor(in.Run),
+		TaskLeft:     e.taskLeftFor(in.Run.AgentHandle, in.Run.TurnID, in.Run.WorkItem, takenUpAt(in.Run), in.Run.WakeIDs),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
 		Sessions:     e.sessions,
@@ -1741,7 +1742,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
-			nil, notes, &refusedIn),
+			nil, false, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
@@ -2586,7 +2587,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 		// other fact about the seat here. The engine's current company is
 		// the next epoch once an apply lands mid-turn, and a renamed
 		// company derives a different id for the same seat.
-		TurnID: t.RunID, WorkKey: t.WorkKey, WorkSince: t.WorkSince,
+		TurnID: t.RunID, WorkKey: t.WorkKey, WorkSince: t.WorkSince, WakeIDs: t.WakeIDs,
 		AgentID: t.AgentID(), AgentHandle: t.Handle(), Role: role,
 		Depth: t.Depth, Chain: t.Chain,
 		TraceID: runTrace.TraceID, SpanID: runTrace.SpanID,
@@ -3038,6 +3039,10 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// from every settle path, so a run that failed before it ever
 		// had a box closes its session too.
 		Ended: e.bridge.Close,
+		// AND A JOB'S WITH THE JOB, its completion waiting for its turn or not:
+		// by the job, so an earlier one's late completion leaves the tools of
+		// the job working now alone. See [sandbox.CoordinatorOptions.JobOver].
+		JobOver: e.bridge.CloseJob,
 		// AND IS SERVED AGAIN wherever the run is taken over while its box
 		// works: this node after a restart, or the seat's next holder —
 		// see [sandbox.CoordinatorOptions.Recovered].
@@ -3310,6 +3315,8 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// job's sealed set beside its row, which every capture of the job's
 		// session is scrubbed by (issued.go, "Recorded before it is written").
 		Record: rt.coordinator.RecordHanded,
+		// AND THE BOX HELD WHILE IT DOES, so the next launch in it waits.
+		Hold: rt.coordinator.HoldBox,
 		// AND EVERY BOX IT FINDS RUNNING IS OFFERED FOR A SAVE of its job's
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).

@@ -151,11 +151,12 @@ func (b *boxesLeftOf) SealedBoxOf(_ context.Context, handle, turn string) (execu
 // neither; kept nowhere here, the sealed box the log
 // names for the seat's turn, read once; and a read of the log that fails,
 // neither, so the launch takes no box. A read of the kept boxes that fails
-// costs no sealed box its lead, and with none is said lost.
+// costs no sealed box its lead, and with none is said lost, to a launch handed
+// the home its cluster did not answer for.
 //
 // Mutation: read the sealed box under another seat, beside a kept one, or keep
-// it on a failed read, or return on a failed read of the kept boxes, and this
-// goes red.
+// it on a failed read, return on a failed read of the kept boxes, or hand the
+// unread home beside a sealed box or not at all, and this goes red.
 func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 	t.Parallel()
 	at := time.Now().UTC()
@@ -179,6 +180,10 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 		"kept boxes unread, sealed": {left: boxesLeftOf{keptErr: errors.New("no API server"), sealed: sealed},
 			seals: true, reads: 1},
 		"kept boxes unread, none sealed": {left: boxesLeftOf{keptErr: errors.New("no API server")}, lost: true, reads: 1},
+		"a home its cluster did not answer for": {left: boxesLeftOf{keptErr: &sandbox.HomeUnread{Waited: true}},
+			lost: true, reads: 1},
+		"a home its cluster did not answer for, sealed": {left: boxesLeftOf{keptErr: &sandbox.HomeUnread{Waited: true},
+			sealed: sealed}, seals: true, reads: 1},
 		"neither read": {left: boxesLeftOf{keptErr: errors.New("no API server"),
 			sealedErr: errors.New("no quorum")}, lost: true, reads: 1},
 	} {
@@ -193,6 +198,10 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 			}
 			if got.Base.BoxLost != tc.lost {
 				t.Errorf("the basis says its box was taken or is gone %v, want %v", got.Base.BoxLost, tc.lost)
+			}
+			var unread *sandbox.HomeUnread
+			if want := tc.lost && errors.As(left.keptErr, &unread); (got.Base.HomeUnread != nil) != want {
+				t.Errorf("the basis hands the launch an unread home %v, want %v", got.Base.HomeUnread, want)
 			}
 			if basis.Base.Box != nil || basis.Base.Sealed != nil {
 				t.Error("the caller's basis was written through")

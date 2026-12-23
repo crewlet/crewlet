@@ -516,7 +516,7 @@ for a in "$@"; do printf '%s\n' "$a"; done > "$FAKE_DIR/argv"
 	if len(argv) == 0 {
 		argv = []string{"sh"}
 	}
-	cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), executor.ScriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
+	cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), scriptFile(t, sh.prelude+script))...) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir, "FAKE_VERSION=" + version}
 	var stderr strings.Builder
 	cmd.Stdin, cmd.Stderr = strings.NewReader("x"), &stderr
@@ -801,6 +801,12 @@ func (b *writesRecorded) WriteFile(ctx context.Context, path string, content []b
 func (b *writesRecorded) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
 	b.written = append(b.written, path)
 	return b.FakeSandbox.WriteFileStaged(ctx, path, content, stage)
+}
+
+// ReplaceFileStaged records as WriteFile does: a setup step's file takes it.
+func (b *writesRecorded) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	b.written = append(b.written, path)
+	return b.FakeSandbox.ReplaceFileStaged(ctx, path, content, stage)
 }
 
 // WriteOutsideStaged records as WriteFile does: a home file's write out of

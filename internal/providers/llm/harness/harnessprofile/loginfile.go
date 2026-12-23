@@ -299,20 +299,26 @@ func commentHeader(content []byte) []byte {
 // a login: guessing harder means parsing a vendor's format, and the opposite
 // wrong guess is a login the engine would not carry, export or keep.
 func (p *Profile) HoldsLogin(name string, content []byte) bool {
-	r := p.FileRule(name)
+	held, err := p.FileRule(name).HoldsLogin(content)
+	return held || err != nil
+}
+
+// HoldsLogin is [Profile.HoldsLogin] of r's file, one that does not read in its
+// format the error: whether that is a login is then its caller's to say.
+func (r FileRule) HoldsLogin(content []byte) (bool, error) {
 	if !r.Mixed() {
-		return true
+		return true, nil
 	}
 	doc, err := r.decode(content)
 	if err != nil {
-		return true
+		return false, err
 	}
 	for _, key := range r.LoginKeys {
 		if v, held := lookupKey(doc, strings.Split(key, ".")); held && heldValue(v) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // heldValue reports whether value, one value of a login file, holds

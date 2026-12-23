@@ -73,7 +73,7 @@ type droppedLogin struct {
 // harness's own paths are left where the job before was not signed in by the
 // entry either, since they are the agent's then.
 func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior PriorBox, box Sandbox) (droppedLogin, error) {
-	holder, holds := box.(loginHolder)
+	holder, holds := Inner(box).(loginHolder)
 	switch {
 	case !holds:
 		return droppedLogin{}, nil

@@ -75,7 +75,7 @@ func (r repoRun) launchHome(t *testing.T, rc *launchRepoConfig, env map[string]s
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	err = checkoutLaunch(config, strings.NewReader(""), &errs, func(k string) string { return env[k] })
+	err = checkoutLaunch(t.Context(), config, strings.NewReader(""), &errs, func(k string) string { return env[k] })
 	return errs.String(), err
 }
 

@@ -32,6 +32,10 @@ type claimRelease struct {
 	release Release
 	detail  string
 
+	// stops is how many stops of the run's seat this node had made as the
+	// claim's attempt began ([Coordinator.stopMissedLocked]).
+	stops uint64
+
 	// write is the release's move in its run's entry (countwrite.go):
 	// recorded with the release, from the claim to the status it returns the
 	// run to, and answered in the step that drops the release from the
@@ -48,6 +52,7 @@ func releaseFor(run PendingRun, failed failure, hold *Refusal) Release {
 	return Release{
 		Launch: run.LaunchID, To: claimedFrom(run), Charge: run.Charge,
 		Published: run.Launch.Published, CollectFailedAt: failed.collectFailed, ResumeFailedAt: failed.resumeFailed,
+		SeenOver:  !failed.collectFailed.IsZero() && !run.ClaimedUnreached,
 		Clock:     failed.clock,
 		Collected: run.Collected, CollectedAt: run.Launch.CollectedAt, BoxAnswered: run.BoxAnswered,
 		HarnessEnd: run.BoxHarnessEnd, Fence: fenceOf(run), Hold: hold,
@@ -84,6 +89,7 @@ func (c *Coordinator) unclaimOwing(ctx context.Context, cr *claimRelease) error 
 	answered = true
 	unanswered := errors.Is(err, coord.ErrUnavailable)
 	moved := func() {}
+	var stopMissed func()
 	c.mu.Lock()
 	out := c.releases[turnID] == cr
 	owed := false
@@ -109,9 +115,13 @@ func (c *Coordinator) unclaimOwing(ctx context.Context, cr *claimRelease) error 
 		if r := c.retries[turnID]; r != nil && r.release == cr {
 			r.release, owed = nil, true
 		}
+		stopMissed = c.stopMissedLocked(ctx, cr)
 	}
 	c.mu.Unlock()
 	moved()
+	if stopMissed != nil {
+		defer stopMissed()
+	}
 	switch {
 	case unanswered && out:
 		c.oweRelease(ctx, cr, err)
@@ -279,6 +289,7 @@ func (c *Coordinator) claimCompletion(ctx context.Context, ev types.ExecutorFini
 		}
 	}()
 	run, won, err = c.pending.ClaimForResume(ctx, turnID, CompletionTail(launch), fence)
+	run.ClaimedUnreached = ev.Unreached
 	answered = true
 	c.mu.Lock()
 	c.claimDoneLocked(turnID)

@@ -591,3 +591,39 @@ func TestThePublishedChildEnvironmentIsHostboxsOwn(t *testing.T) {
 }
 
 var backticked = regexp.MustCompile("`([^`]+)`")
+
+// A FAILED REPLACEMENT NAMES THE FILE IT WAS OF, never the staged file, whose
+// random name would make each try of one failure read as a new one to
+// whatever tells it once.
+//
+// Mutation: hand back the system's own words, and two tries differ.
+func TestAFailedReplacementNamesItsFileAndReadsAlikeEachTime(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if err := os.MkdirAll(filepath.Join(dir, "d", "token", "sub"), DirMode); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		filepath.Join("d", "token"),   // a directory, which the rename refuses
+		filepath.Join("gone", "file"), // no directory to stage in, which the open refuses
+	} {
+		first := ReplaceFileIn(root, name, strings.NewReader("new"))
+		again := ReplaceFileIn(root, name, strings.NewReader("new"))
+		if first == nil || again == nil {
+			t.Errorf("replacing %s = %v, %v; want both refused", name, first, again)
+			continue
+		}
+		if first.Error() != again.Error() || !strings.Contains(first.Error(), name) ||
+			strings.Contains(first.Error(), StagedPrefix) {
+			t.Errorf("replacing %s refused twice reads:\n%v\n%v\nwant one refusal, naming the file", name, first, again)
+		}
+	}
+	if err := ReplaceFileIn(root, filepath.Join("gone", "file"), strings.NewReader("")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a replacement in no directory = %v, want it still told as nothing there", err)
+	}
+}

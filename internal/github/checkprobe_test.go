@@ -597,6 +597,7 @@ func TestAProbeOutsideItsDeclarationIsRefused(t *testing.T) {
 			check.ErrInvalid},
 		{"checks", map[string]string{"repo": "acme/web", "ref": "main..HEAD"}, check.ErrInvalid},
 		{"checks", map[string]string{"repo": "web", "ref": "main"}, check.ErrInvalid},
+		{"checks", map[string]string{"repo": "acme/..", "ref": "main"}, check.ErrInvalid},
 		{"checks", map[string]string{"repo": "other/web", "ref": "main"}, check.ErrNotBound},
 	} {
 		if _, err := p.Run(t.Context(), c.probe, c.target); !errors.Is(err, c.want) {

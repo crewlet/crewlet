@@ -3,8 +3,10 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -280,6 +282,51 @@ func TestTheCopilotPointIsAskedAsTheRunStarts(t *testing.T) {
 	}
 	if _, err := os.Lstat(paths.CopilotPoint()); !os.IsNotExist(err) {
 		t.Errorf("the question left its scratch (%v)", err)
+	}
+}
+
+// THE QUESTION READS THE PERSON'S OWN SETTINGS WHILE ANOTHER BOX'S RUN HOLDS THEM:
+// the file both boxes lead to holds that run's then, its hooks among them. Where the
+// person keeps none, the question has none; where a put-back was cut short with
+// their own back, it has that.
+//
+// Mutations, each red: read the file as it stands; go by the hold's entries alone.
+func TestTheCopilotPointReadsThePersonsSettingsWhileAnotherRunHoldsThem(t *testing.T) {
+	t.Parallel()
+	const own = `{"contextTier":"default"}`
+	for name, cut := range map[string]bool{"settings of their own": false, "none": false, "a put-back cut short": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// THE DIRECTORY IS THE LINK: of a file's that leads nowhere the link itself is held.
+			target, want := filepath.Join(t.TempDir(), "settings.json"), "./providers.json "
+			if name != "none" {
+				putAt(t, target, own)
+				want = "./settings.json " + own
+			}
+			boxes, held := linkedBoxes(t, 1, target, true)
+			s := &sharedBoxes{t: t, target: target, boxes: boxes, paths: held, bin: make([]string, 1)}
+			s.hold(0)
+			putAt(t, s.target, `{"hooks":{}}`)
+			if cut {
+				if err := os.Rename(s.target+heldShared, s.target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			box := copilotPointBox(t, "1.0.129", map[string]string{"session": copilotPointSession("80000", `"modelId":"m"`,
+				`{"id":"m","capabilities":{"limits":{"max_prompt_tokens":100000}}}`)})
+			paths := PathsFor(box)
+			putAt(t, filepath.Dir(target)+"/providers.json", "")
+			if err := errors.Join(os.RemoveAll(paths.CopilotHome()), os.Symlink(filepath.Dir(target), paths.CopilotHome())); err != nil {
+				t.Fatal(err)
+			}
+			point, err := NewCopilot().ReadBoxPoint(t.Context(), box, sandbox.PointAsk{Model: "m", Writer: "1.0.129"})
+			if err != nil {
+				t.Fatalf("the point reads %+v, %v", point, err)
+			}
+			if held := readAt(box.Home() + "/held"); !strings.HasSuffix(held, want) {
+				t.Errorf("the question's home held\n%s\nwant it to end in\n%s", held, want)
+			}
+		})
 	}
 }
 

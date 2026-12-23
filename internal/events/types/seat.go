@@ -33,8 +33,8 @@ func init() {
 }
 
 // SeatMemoryDeleted records that a person deleted a file a seat's harness
-// keeps between launches, or one entry of it: the seat's next launch, on any
-// node, starts without it. Published once the executor log's record lands, by
+// keeps between launches, one entry of it, or a text of it no run had merged:
+// the seat's next launch, on any node, starts without it. Published once the executor log's record lands, by
 // the node that wrote it.
 type SeatMemoryDeleted struct {
 	Agent       string `json:"agent_id"`
@@ -47,6 +47,10 @@ type SeatMemoryDeleted struct {
 	Harness string `json:"harness"`
 	Path    string `json:"path" untrusted:"name"`
 	Entry   string `json:"entry,omitempty" untrusted:"name"`
+
+	// Unmerged is the digest of the text no run had merged, where that alone
+	// went and the file stands.
+	Unmerged string `json:"unmerged,omitempty"`
 
 	// By, ByKind and OperatorID are who deleted it — see the file's doc for
 	// the three halves.
@@ -77,6 +81,9 @@ func (e SeatMemoryDeleted) SummaryFor(actor string) string {
 	what := "a file of its " + e.Harness + " memory"
 	if e.Entry != "" {
 		what = "an entry of its " + e.Harness + " memory"
+	}
+	if e.Unmerged != "" {
+		what = "a text of its " + e.Harness + " memory not merged yet"
 	}
 	return lead(actor, "had "+what+" deleted by "+e.By)
 }

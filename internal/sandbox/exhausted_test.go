@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain/executordomaintest"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -461,6 +464,45 @@ func TestATurnsEndNamesTheSessionsItSpentAndHow(t *testing.T) {
 			})
 		})
 	}
+}
+
+// AN ID NO SESSION HAS NEVER COSTS A TURN ITS END: a row that names one, as another
+// build's may, has its end on the log all the same, without that id and with the rest.
+//
+// Mutation: record the end as the row has it, and the log refuses it whole.
+func TestAnOddSessionIDLeavesTheTurnItsEnd(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		ctx := t.Context()
+		rig, _, _ := keepingRig(t)
+		applied := &appliedLog{log: executordomaintest.Open(t)}
+		rig.coordinator.sessions, rig.coordinator.recordBudget = applied, sessionRecordBudget
+		turn := uuid.NewString()
+		run := rig.launchKept(t, turn)
+		if err := rig.pending.RetireSessions(ctx, turn, executorkeep.LossContextExhausted,
+			[]string{"s<1", "s-9"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := rig.pending.MarkUnstarted(ctx, turn, UnstartedMark{
+			Unstarted: executorkeep.Unstarted{Session: "s<2", Times: 1}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rig.coordinator.OweEnd(ctx, turn,
+			executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, EndFacts{}); err != nil {
+			t.Fatalf("OweEnd: %v", err)
+		}
+		if _, err := rig.coordinator.publishEnd(ctx, rig.get(turn)); err != nil {
+			t.Fatalf("publishEnd: %v", err)
+		}
+		row, err := applied.log.Session(ctx, run.AgentHandle, turn)
+		if err != nil {
+			t.Fatalf("the turn's row on the log: %v", err)
+		}
+		if e := row.Session.Ending; e == nil || e.Outcome != executorkeep.OutcomeCompleted || e.Unstarted != nil ||
+			!slices.Equal(e.SpentSessions, spentAs("s-9", executorkeep.LossContextExhausted)) {
+			t.Errorf("the log has the end %+v, want it whole but for the two ids", e)
+		}
+	})
 }
 
 // Which sessions a job ran out in is the row's word, and both where the box never said which.

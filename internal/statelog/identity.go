@@ -237,21 +237,36 @@ var ErrLogDiverged = errors.New("statelog: the log's record at this node's check
 // newer one below it ([writtenSince]). The consumed
 // instant is never zero: a checkpoint that names no record is compared with
 // nothing ([Runner.VerifyCheckpoint]).
+//
+// Where opener is set, the rows had not consumed the record at it: it is the generation
+// record of the reanchor that placed their checkpoint ([Opener]).
 type divergedLog struct {
 	at             Position
+	opener         bool
 	consumed, held time.Time
 }
 
-// about reports whether d was found against the rows at checkpoint at, which
-// consumed the record stored at consumed. Any other is about rows a reanchor or an
-// adoption replaced.
-func (d divergedLog) about(at Position, consumed time.Time) bool {
-	return d.at == at && !consumed.IsZero() && SameRecord(d.consumed, consumed)
+// about reports whether d was found against the rows at checkpoint cp, by the record it
+// is judged by. Any other is about rows a reanchor or an adoption replaced.
+func (d divergedLog) about(cp Checkpoint) bool {
+	cp = cp.Judged()
+	return d.at == cp.At && !cp.StoredAt.IsZero() && SameRecord(d.consumed, cp.StoredAt)
 }
 
 // err is the one sentence every refusal over a diverged log carries — the
 // applier's stop, a read's `wrong_stream` and a write's.
 func (d divergedLog) err(stream string) error {
+	if d.opener {
+		return fmt.Errorf("%w: this node re-anchored %s at generation %d, the broker stored the "+
+			"record of that at sequence %d at %s, and before this node's rows had read it the broker "+
+			"was restored from a copy older than that. The log holds, or held until it was trimmed, at "+
+			"or below %d, one stored at %s instead, so it continues a history these rows are not; "+
+			"nothing past their checkpoint is applied, neither a read nor a write can be answered from "+
+			"them, and an operator re-anchors them with `crewlet retention reanchor -stream %s` or "+
+			"replaces them with a peer's",
+			ErrLogDiverged, stream, d.at.Generation, d.at.Seq, d.consumed.UTC().Format(time.RFC3339Nano),
+			d.at.Seq, d.held.UTC().Format(time.RFC3339Nano), stream)
+	}
 	// "AT OR BELOW", NEVER "PAST": a log written exactly to the checkpoint's
 	// sequence holds nothing past it.
 	return fmt.Errorf("%w: this node's checkpoint on %s is at sequence %d, on the "+
@@ -347,8 +362,9 @@ type passedGeneration struct {
 	waits StopCause
 
 	// kept is what [StopUndecided] waits over, as an operator reads it
-	// ([Runner.SnapshotKeptOut]). Said already, so two verdicts stay comparable.
-	kept string
+	// ([Runner.SnapshotKeptOut]), and besides which logs could not be asked. Said
+	// already, so two verdicts stay comparable.
+	kept, besides string
 
 	// vanished is a writer that opened the generation and is gone, with nobody in
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
@@ -457,8 +473,7 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		// BOTH ARE WRAPPED: this node's expectations are sequences on another
 		// stream, so the one write a passed generation excuses is still refused
 		// ([Publisher.checkIdentity]).
-		return fmt.Errorf("%w — and if no live node holds that generation, %s (%w)",
-			adopts, rebuiltRemedy, ErrStreamRecreated)
+		return fmt.Errorf("%w. %s (%w)", adopts, rebuiltRemedy, ErrStreamRecreated)
 	}
 	return fmt.Errorf("%w — and if no live node holds that generation because the peer "+
 		"that opened it is gone for good, an operator evicts that peer (`crewlet "+
@@ -511,10 +526,17 @@ type aheadOfLog struct {
 	at   Position
 	last uint64
 
+	// opener is the sequence of the generation record above at that the rows follow the
+	// log to ([Opener]), zero for none.
+	opener uint64
+
 	// since is when an applier's verdict of it began ([Runner.Rewound]), zero
 	// on a fence's own reading.
 	since time.Time
 }
+
+// reach is how far on the log the rows stand, the record they follow it to included.
+func (a aheadOfLog) reach() uint64 { return max(a.at.Seq, a.opener) }
 
 // err is the one sentence every refusal over a checkpoint past the log's end
 // carries, a write's at fence 0 and at the zero fence alike. It names why no
@@ -524,6 +546,14 @@ type aheadOfLog struct {
 // applied), yet one on the log for every other node. The remedy is the
 // operator's ([foreignStream.err]).
 func (a aheadOfLog) err(stream string) error {
+	if a.opener > a.at.Seq && !pastEnd(a.at.Seq, a.last) {
+		return fmt.Errorf("%w: this node re-anchored %s at generation %d, which it recorded at sequence %d, "+
+			"and the log ends at %d. The broker was restored from a copy older than that before this "+
+			"node's rows had read the record, so the next one in its place is another history's; neither "+
+			"a read nor a write can be answered from these rows, and an operator re-anchors them with "+
+			"`crewlet retention reanchor -stream %s`", ErrAheadOfLog, stream, a.at.Generation, a.opener,
+			a.last, stream)
+	}
 	return fmt.Errorf("%w: this node's checkpoint on %s is at sequence %d and the "+
 		"log ends at %d, so its rows hold records at sequences the log has never "+
 		"issued — the stream was rebuilt under it, or the broker was restored from "+

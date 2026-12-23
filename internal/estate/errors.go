@@ -431,6 +431,7 @@ var typedKinds = []typedKind{
 	{"advisordomain.ErrFutureVersion", reflect.TypeFor[*advisordomain.ErrFutureVersion]()},
 	{"executordomain.ErrFutureVersion", reflect.TypeFor[*executordomain.ErrFutureVersion]()},
 	{"executordomain.PartOfSkillError", reflect.TypeFor[*executordomain.PartOfSkillError]()},
+	{"executordomain.TakenError", reflect.TypeFor[*executordomain.TakenError]()},
 
 	{"estate.ErrUnserved", reflect.TypeFor[*ErrUnserved]()},
 

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -441,6 +442,11 @@ func TestCommentOnPageEditsWhenGivenACommentID(t *testing.T) {
 	}
 	if !strings.Contains(out.Output, `"edited"`) || !strings.Contains(out.Output, "true") {
 		t.Errorf("the result does not say it edited: %s", out.Output)
+	}
+	// AND IT SAYS WHERE ITS WORDS WENT, as a new comment does.
+	want := tools.Posted{On: named.PageRef("p1", "Deploy Runbook"), Words: "a better thought"}
+	if out.Posted != want {
+		t.Errorf("the edit says it posted %+v, want %+v", out.Posted, want)
 	}
 }
 

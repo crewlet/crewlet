@@ -282,7 +282,9 @@ func (p *puller) release() {
 }
 
 // handBack negatively acknowledges records no reader will take, which the
-// broker redelivers at once to whichever request of the consumer is waiting.
+// broker redelivers at once to whichever request of the consumer is waiting. A
+// bare Nak, which a restarted broker forgets ([inboxMail.Nak]), is enough: a
+// state log's reader is moved back to its checkpoint whenever its applier starts.
 //
 // A failed hand-back leaves the record in flight until the ack window, so it is
 // logged: ONCE FOR THE CALL, naming how many and the first, since a handle closed

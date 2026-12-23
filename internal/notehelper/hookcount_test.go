@@ -71,6 +71,7 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 				earlier+usage+step+"INFO unrelated Running step\n"+usage+compacting+usage+subagentStep)
 			write(t, filepath.Join(logs, "daemon-2.log"), step)
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			b.f.home = logs
 			write(t, b.f.daemonStart, strconv.Itoa(len(earlier))+" daemon-1.log\n")
 			b.fire(t.Context(), ask, b.stop)
 		}},
@@ -82,6 +83,7 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			b.f.home = logs
 			write(t, b.f.daemonStart, "")
 			b.fire(t.Context(), ask, b.stop)
 		}},
@@ -90,6 +92,7 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 			logs := t.TempDir()
 			write(t, filepath.Join(logs, "daemon-1.log"), usage+compacting+usage)
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			b.f.home = logs
 			write(t, b.f.daemonStart, "")
 			b.fire(t.Context(), ask, b.stop)
 		}},
@@ -98,6 +101,7 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 			logs := t.TempDir()
 			write(t, filepath.Join(logs, "daemon-1.log"), "")
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			b.f.home = logs
 			write(t, b.f.daemonStart, "")
 			b.fire(t.Context(), ask, b.stop)
 		}},
@@ -196,7 +200,7 @@ func TestTheHookCountsEveryRecordedGrokLogsStepsAsTheEngineDoes(t *testing.T) {
 		logs, start := t.TempDir(), filepath.Join(t.TempDir(), "daemon-start")
 		write(t, filepath.Join(logs, "daemon-1.log"), string(log))
 		write(t, start, "")
-		if n, err := newGrokDaemonCount(start, logs).count(); n != want || err != nil {
+		if n, err := newGrokDaemonCount(start, logs, logs, "s").count(); n != want || err != nil {
 			t.Errorf("%s: the hook counted %d (%v), want its %d steps", name, n, err, want)
 		}
 	}
@@ -321,4 +325,72 @@ func agyStreamLine(typ, state, text string) string {
 	line, _ := json.Marshal(map[string]any{"event": "step_update", "step_update": map[string]any{
 		"conversation_id": "c0ffee00", "state": state, "step_type": typ, "text_delta": text}})
 	return string(line) + "\n"
+}
+
+// THE HOOK COUNTS THE GROK LOGS THE ENGINE CHARGES, where ~/.grok leads out of the
+// box's home, itself reached through a link: its session's, and those whose Grok
+// started in the home by the line above their first answer; another box's not;
+// and a log that shows a request and says neither is left out, the count unknown
+// only where none is known to be the run's.
+//
+// Mutations, each red: count every log; judge by the session alone; take the home
+// as spelled alone; call the count unknown for an unsaid log; count none known as
+// no step; read past the first answer; judge one that gained nothing.
+func TestTheHookCountsTheGrokLogsOfItsBoxsHome(t *testing.T) {
+	t.Parallel()
+	const step, answer = grokStepPrefix + "{}\n", grokUsagePrefix + "{}\n"
+	turnOf := func(session string) string { return grokTurnPrefix + `{"conversationId":"` + session + `"}` + "\n" }
+	serving := func(dir string) string { return "[mcp x] serving " + dir + grokServingEnd + "\n" }
+	asked := turnOf("another") + step + answer + step
+	for name, tc := range map[string]struct {
+		log     func(home, others string) string
+		listed  bool // as large at the launch
+		alone   bool // no log of its session's beside it
+		want    int
+		unknown bool
+	}{
+		"its session's":                   {log: func(_, _ string) string { return serving("/tmp") + turnOf("s") + step + answer }, want: 2},
+		"one its shell started":           {log: func(home, _ string) string { return serving(home+"/workspace") + asked }, want: 3},
+		"another box's":                   {log: func(_, others string) string { return serving(others) + asked }, want: 1},
+		"another box's, this home later":  {log: func(home, others string) string { return serving(others) + asked + serving(home) }, want: 1},
+		"one started elsewhere":           {log: func(_, _ string) string { return serving("/tmp") + asked }, want: 1},
+		"one that names no directory":     {log: func(_, _ string) string { return asked }, want: 1},
+		"one that names it too late":      {log: func(home, _ string) string { return asked + serving(home) }, want: 1},
+		"two that differ":                 {log: func(home, _ string) string { return serving("/tmp") + serving(home) + asked }, want: 1},
+		"one in another form":             {log: func(home, _ string) string { return "[mcp x] serving " + home + "\n" + asked }, want: 1},
+		"none known to be the run's":      {log: func(_, _ string) string { return serving("/tmp") + asked }, alone: true, unknown: true},
+		"elsewhere, nothing asked yet":    {log: func(_, _ string) string { return serving("/tmp") }, want: 1},
+		"elsewhere, nothing gained since": {log: func(_, _ string) string { return serving("/tmp") + asked }, listed: true, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			boxes, logs, start := filepath.Join(root, "boxes"), filepath.Join(root, "shared"), filepath.Join(root, "daemon-start")
+			for _, dir := range []string{logs, filepath.Join(boxes, "h1", "home")} {
+				if err = os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = os.Symlink(boxes, filepath.Join(root, "linked")); err != nil {
+				t.Fatal(err)
+			}
+			log := tc.log(filepath.Join(boxes, "h1", "home"), filepath.Join(boxes, "h2", "home"))
+			if !tc.alone {
+				write(t, filepath.Join(logs, "daemon-1.log"), turnOf("s")+step)
+			}
+			write(t, filepath.Join(logs, "daemon-2.log"), log)
+			sizes := ""
+			if tc.listed {
+				sizes = strconv.Itoa(len(log)) + " daemon-2.log\n"
+			}
+			write(t, start, sizes)
+			n, err := newGrokDaemonCount(start, logs, filepath.Join(root, "linked", "h1", "home"), "s").count()
+			if errors.Is(err, errCountUnknown) != tc.unknown || !tc.unknown && (n != tc.want || err != nil) {
+				t.Errorf("the hook counted %d (%v), want %d, unknown: %v", n, err, tc.want, tc.unknown)
+			}
+		})
+	}
 }

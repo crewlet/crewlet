@@ -39,13 +39,13 @@ var kimiListing = listingRule{harness: "Kimi Code", walk: skillWalkOptions{Every
 // stdout in Kimi's own shape ([kimiNestedText]) for the driver to steer into
 // the session, with what it left out. It reads no input. Exit 0 whatever
 // happened, as [runCodexNested], its trouble on stderr.
-func runKimiNested(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+func runKimiNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	c, err := readNested(f.config)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
 		return exitDone
 	}
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's instructions: %v\n", err)
 	}

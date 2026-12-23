@@ -322,12 +322,13 @@ month.
 
 **One turn, one task.** A turn is charged to the one work item it is on, or to
 nothing, never split. The item is the one its wake was about (a task
-notification, or a Jira, GitHub or GitLab event about one issue), the one the
-colleague who asked for help was on, or the one its executor was launched on
-when it resumes from it; failing all three, the one task its own writes
-touched, if exactly one. A chat message leading to no task write is charged to
-nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
-attributed on its events and adds to no row here.
+notification, a ready task the engine handed the seat, a follow-up the seat
+scheduled while on the task, or a Jira, GitHub or GitLab event about one issue),
+the one the colleague who called it into a meet was on, or the one its executor
+was launched on when it resumes from it; failing all three, the one task its own
+writes touched, if exactly one. A chat message leading to no task write is
+charged to nothing. Only the engine's own tasks carry counters: a turn on a Jira
+issue is attributed on its events and adds to no row here.
 
 **What a turn's tokens include.** Its own phases and executor launches (its
 harness's own sub-agents included), in input and output with the prompt

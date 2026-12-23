@@ -31,6 +31,14 @@ type stubRows struct {
 	asked []statelog.Freshness
 }
 
+// takenRows is a log on which the end of t-later took every other turn's row.
+type takenRows struct{}
+
+func (takenRows) Session(_ context.Context, handle, turn string,
+	_ statelog.Freshness) (executordomain.SessionRead, error) {
+	return executordomain.SessionRead{}, &executordomain.TakenError{Handle: handle, Turn: turn, CarriedIn: "t-later"}
+}
+
 // at is where the stub's reads are served.
 var at = statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: 9}
 
@@ -252,6 +260,12 @@ func TestEveryReaderOfASessionSaysItsStateInOneSetOfWords(t *testing.T) {
 	if !errors.Is(err, executorread.ErrNoSession) ||
 		!strings.Contains(err.Error(), "ana keeps no executor session of the turn "+turn) {
 		t.Errorf("a turn the seat keeps no row of: %v, want no session, saying so", err)
+	}
+	// ONE A LATER TURN'S END TOOK names the turn to read in its place.
+	_, err = read(t, takenRows{}, store, turn)
+	if !errors.Is(err, executorread.ErrNoSession) ||
+		!strings.Contains(err.Error(), "the turn t-later carries on from: read that turn's session") {
+		t.Errorf("a turn whose row a later one's end took: %v, want no session, naming t-later", err)
 	}
 }
 

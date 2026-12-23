@@ -78,6 +78,11 @@ const (
 	// other notice.
 	MetaSeatEnd = "seat_end"
 
+	// MetaEndedIn is the turn of the seat itself that ended the task, on the notice for
+	// the seat's OTHER runs on it ([ownEnd]): never for that turn's run. Absent on every
+	// other notice.
+	MetaEndedIn = "ended_in"
+
 	// MetaCommentID is the comment the change carried: for an ask, the id an
 	// answer names in `answers`, so the prompt writes the answering call out
 	// whole rather than leaving the seat to find it in a thread read.
@@ -169,6 +174,15 @@ const (
 // Valid reports whether an end off the wire is one this build knows.
 func (e SeatEnd) Valid() bool { return e == SeatEndTold || e == SeatEndWakes }
 
+// EndedIn is the turn of n's own seat that ended the task n tells of, "" for a change
+// somebody else made ([MetaEndedIn]).
+func EndedIn(n *types.ExternalNotification) string {
+	if SeatEndOf(n) == "" {
+		return ""
+	}
+	return n.Metadata[MetaEndedIn]
+}
+
 // SeatEndOf is the end n tells its seat of, "" for a notice that tells none.
 func SeatEndOf(n *types.ExternalNotification) SeatEnd {
 	if n == nil || n.NotificationSource != Source {
@@ -245,7 +259,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	heard := Heard(candidates, registryHas(reg), record.Actor)
 	routed := routing.Waking(heard)
 	held := routing.Held(heard, routed)
-	handed := handedOn(candidates, reg, record.Actor)
+	handed := append(handedOn(candidates, reg, record.Actor), ownEnd(record, candidates, reg)...)
 	if len(routed) == 0 && len(held) == 0 && len(handed) == 0 {
 		p.logger.DebugContext(ctx, "tracker_change_reaches_nobody",
 			"task", record.Notify.Snapshot.Key, "kind", string(record.Notify.Kind))
@@ -267,6 +281,11 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		inbound.Metadata = withVia(base.Metadata, string(c.Reason))
 		if end := seatEnd(record.Notify, c); end != "" {
 			inbound.Metadata[MetaSeatEnd] = string(end)
+		}
+		if c.Handle == record.Actor && !c.Hears(record.Actor, Reason.WakesActor) {
+			// THE SEAT'S OWN END ([ownEnd]), which starts no turn whatever else the
+			// seat is to the task: it made the change.
+			inbound.Metadata[MetaSeatEnd], inbound.Metadata[MetaEndedIn] = string(SeatEndTold), record.TurnID
 		}
 		// WHAT STARTS THE TURN THIS WAKES: the item, under this
 		// recipient's own reason.
@@ -314,6 +333,38 @@ func handedOn(candidates []routing.Candidate[Reason], reg *notify.Registry,
 	return out
 }
 
+// ownEnd is the agent seat one of whose own turns ended the task for it, whose queue gets
+// the notice for the seat's OTHER runs on the task, who should stop as they do when
+// somebody else ends it. It wakes nobody and is no inbox row; the engine leaves out the
+// run that made it ([MetaEndedIn]). A person has no run to tell, and a change no turn
+// made names no run to leave out.
+func ownEnd(record MutationRecord, candidates []routing.Candidate[Reason],
+	reg *notify.Registry) []routing.Candidate[Reason] {
+
+	if record.TurnID == "" {
+		return nil
+	}
+	for _, c := range candidates {
+		if c.Handle != record.Actor || c.Hears(record.Actor, Reason.WakesActor) || !endsFor(record.Notify, c) {
+			continue
+		}
+		if reg != nil {
+			if party, ok := reg.ByHandle(c.Handle); !ok || party.Human {
+				return nil
+			}
+		}
+		return []routing.Candidate[Reason]{c}
+	}
+	return nil
+}
+
+// endsFor reports whether n ended the task for c, which held it: finished or removed it,
+// or took it from c.
+func endsFor(n *Notify, c routing.Candidate[Reason]) bool {
+	return c.Reason == ReasonUnassigned || c.Reason.Held() &&
+		(n.Kind == ChangeRemoved || n.moved("status") && n.Snapshot.Status.Group().Finished())
+}
+
 // startsTurn reports whether c's own notice wakes it, a fallback's apart, whose
 // wake turns on who else hears.
 func startsTurn(c routing.Candidate[Reason]) bool {
@@ -326,19 +377,19 @@ func startsTurn(c routing.Candidate[Reason]) bool {
 func seatEnd(n *Notify, c routing.Candidate[Reason]) SeatEnd {
 	wakes := false
 	switch {
+	case !endsFor(n, c):
+		return ""
 	case c.Reason == ReasonUnassigned:
 		// No turn of its own, so a wake is another role's.
 		wakes = startsTurn(c)
-	case !c.Reason.Held() || n.Kind.Conversation() || n.CommentID != "":
+	case n.Kind.Conversation() || n.CommentID != "":
 		return ""
-	case n.Kind == ChangeRemoved || n.moved("status") && n.Snapshot.Status.Group().Finished():
+	default:
 		// ITS HOLDER'S NOTICE WAKES BY THE RULE OF EVERY CHANGE, so ask what the
 		// seat would hear were it not the holder.
 		for _, other := range candidatesBut(n, Reason.Held) {
 			wakes = wakes || other.Handle == c.Handle && startsTurn(other)
 		}
-	default:
-		return ""
 	}
 	if wakes {
 		return SeatEndWakes

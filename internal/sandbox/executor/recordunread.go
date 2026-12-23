@@ -7,17 +7,18 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// A RECORD THE RUN'S SCRIPT CANNOT READ IS SAID, NEVER PASSED OVER. A box's own
-// shell has no refusal of its own, as a box read does ([refusedRecord]), so each
-// read of a record there goes through [unreadRecordShell], whose one line
-// leaves the spend marked short, the piece named and a cap unheld
-// ([recordMarks]). A LINK IS REFUSED from the harness's own directory of records
-// down, since none makes one and `find` enters none; above it, one is followed.
-// ONLY WHAT MAY HOLD THE RUN'S RECORD IS JUDGED: one found, by itself and the
-// directories down to it, and the whole tree only where none is, or a link an
-// earlier run left elsewhere would mark every run after it. A LENGTH the launch
-// could not count is none saved, and what it bounds is said unread: an earlier
-// run's spend would be charged as this one's.
+// A RECORD THE RUN'S SCRIPT CANNOT READ IS SAID, NEVER PASSED OVER: a box's
+// shell refuses none of its own, as a box read does ([refusedRecord]), so each
+// read of one there goes through [unreadRecordShell], whose one line leaves the
+// spend marked short, the piece named and a cap unheld ([recordMarks]). A LINK
+// BELOW THE HARNESS'S OWN DIRECTORY OF RECORDS IS REFUSED, since no harness
+// makes one. That directory itself, or one above it, may be a person's link and
+// is followed, in the box: a run already writes its own records in place, so
+// following it hands the run nothing new. ONLY WHAT MAY HOLD THE RUN'S RECORD
+// IS JUDGED: one found, by itself and the directories down to it, and the whole
+// tree only where none is, or a link an earlier run left elsewhere would mark
+// every run after it. A LENGTH the launch could not count is none saved, and
+// what it bounds is said unread: an earlier run's spend would be charged here.
 
 // unreadRecordMark is the line a script writes for a record it could not read.
 const unreadRecordMark = `{"type":"crewlet.record_unread"}`
@@ -33,18 +34,18 @@ func wrapRecordLines(head string) string {
 	return `sed -e '/^` + unreadRecordMark + `$/b' -e 's/^/` + head + `/' -e 's/$/}/'`
 }
 
-// unreadRecordShell defines, for a script's parts that read a record:
-// crunread, which says one unread; crplain, whether $1 is a plain file the box
-// may read, never a link, nor a pipe an open would wait on; crthere, whether
-// something stands at $1 or its absence cannot be told, a directory above it
-// being closed; and crrecord and crrecords, whether the record $1, or the
-// directory of them, may be read, saying it unread where it is there and may
-// not. One that is not there is no record, and says nothing. crdirect says $1
-// unread where it is a link; crunder, whether $2 is under $1 by no link;
-// crwhole, whether the tree $1, where there is one, can be listed whole, every
-// directory in it open; and crlisted says a record of it unread where it
-// cannot, or holds a link. crpast writes the lines of $2 past the first $1, as
-// [linesPast] does, and says a read that failed.
+// unreadRecordShell defines, for a script's parts that read a record: crunread,
+// which says one unread; crplain, whether $1 is a plain file the box may read,
+// no link nor a pipe an open would wait on; crthere, whether something stands at
+// $1 or its absence cannot be told, a directory above it closed; and crrecord,
+// crrecords and crroot, whether the record $1, a directory of them, or the
+// harness's own of all, which may be a link, may be read, saying one that is
+// there and may not. crdirect says $1 unread where it is a link; crunder,
+// whether $2 is under $1 by no link; crwhole and crrootwhole, whether the tree
+// $1, or the harness's own, can be listed whole where it is there; crlisted says
+// the harness's own $1 unread where it cannot, or holds a link; and crpast
+// writes the lines of $2 past the first $1, as [linesPast] does, and says a
+// read that failed.
 const unreadRecordShell = `crunread() { printf '\n%s\n' '` + unreadRecordMark + `'; }
 crplain() { [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]; }
 crthere() { crp=$1; while [ ! -e "$crp" ] && [ ! -L "$crp" ]; do case $crp in /*/*) crp=${crp%/*};; *) return 1;; esac; done; [ "$crp" = "$1" ] || [ ! -x "$crp" ]; }
@@ -52,8 +53,10 @@ crrecord() { if crplain "$1"; then return 0; fi; if crthere "$1"; then crunread;
 crdirect() { [ ! -L "$1" ] || { crunread; return 1; }; }
 crunder() { crp=$2; while [ "$crp" != "$1" ]; do case $crp in "$1"/*) ;; *) return 1 ;; esac; [ ! -L "$crp" ] || return 1; crp=${crp%/*}; done; }
 crwhole() { ! crthere "$1" || find "$1" > /dev/null 2>&1; }
-crlisted() { if crp=$(find "$1" -type l 2> /dev/null) && [ -z "$crp" ]; then return 0; fi; crunread; }
+crrootwhole() { ! crthere "$1" || { [ -d "$1" ] && find -H "$1" > /dev/null 2>&1; }; }
+crlisted() { if crp=$(find -H "$1" -type l 2> /dev/null) && [ -z "$crp" ]; then return 0; fi; crunread; }
 crpast() { if [ "$1" = 0 ]; then cat "$2" || crunread; else { tail -n +"$1" "$2" || crunread; } | tail -n +2; fi; }
+crroot() { if [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ]; then return 0; fi; if crthere "$1"; then crunread; fi; return 1; }
 crrecords() { if [ -d "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && [ -x "$1" ]; then return 0; fi; if crthere "$1"; then crunread; fi; return 1; }
 `
 

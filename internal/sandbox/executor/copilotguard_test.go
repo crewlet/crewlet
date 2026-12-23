@@ -621,13 +621,13 @@ func TestACopilotRunIsAskedAboutThePersonsOwnWhileAnotherRunHoldsThem(t *testing
 // failsToStart is a box whose run's script is written but never starts: as
 // it fails, the run has saved its own settings over the person's.
 type failsToStart struct {
-	sandbox.Sandbox
+	homeBox
 
 	t *testing.T
 }
 
 func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptions) (string, error) {
-	if err := os.WriteFile(executor.PathsFor(b.Sandbox).CopilotSettings(), []byte(`{"experimental":true}`), 0o600); err != nil {
+	if err := os.WriteFile(executor.PathsFor(b.homeBox).CopilotSettings(), []byte(`{"experimental":true}`), 0o600); err != nil {
 		b.t.Fatal(err)
 	}
 	return "", errors.New("the box would not start the job")
@@ -639,7 +639,7 @@ func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptio
 // recorded of its end protocol, over a harness of it over and marked so, and
 // end answers an end request.
 type beganThenFailed struct {
-	sandbox.Sandbox
+	homeBox
 
 	t      *testing.T
 	script string
@@ -649,8 +649,8 @@ type beganThenFailed struct {
 }
 
 func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbox.ExecOptions) (string, error) {
-	p := executor.PathsFor(b.Sandbox)
-	takeJobClaim(ctx, b.t, b.Sandbox)
+	p := executor.PathsFor(b.homeBox)
+	takeJobClaim(ctx, b.t, b.homeBox)
 	if b.over {
 		if err := os.WriteFile(p.Done(), []byte("harness-over\n"), 0o600); err != nil {
 			b.t.Fatal(err)
@@ -708,7 +708,7 @@ func TestAStartThatFailsAfterItsJobBeganEndsTheJobThenPutsBack(t *testing.T) {
 			paths := executor.PathsFor(box)
 			plant(t, box, map[string]string{".copilot/settings.json": person})
 			var ended []string
-			failing := beganThenFailed{Sandbox: box, t: t, script: c.script, over: c.over, ended: &ended,
+			failing := beganThenFailed{homeBox: asHomeBox(box), t: t, script: c.script, over: c.over, ended: &ended,
 				end: func(int) error { return c.end(paths.Done()) }}
 			_, err := runner.Start(t.Context(), failing, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
 				Steer: loadsSteer})
@@ -768,7 +768,7 @@ func TestARunThatFailsToStartGivesThePersonsOwnSettingsBack(t *testing.T) {
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
 	paths := executor.PathsFor(box)
 	plant(t, box, map[string]string{".copilot/settings.json": person})
-	_, err := runner.Start(t.Context(), failsToStart{Sandbox: box, t: t}, sandbox.RunRequest{Brief: "go",
+	_, err := runner.Start(t.Context(), failsToStart{homeBox: asHomeBox(box), t: t}, sandbox.RunRequest{Brief: "go",
 		MCPServers: loadsBridge, Steer: loadsSteer})
 	if err == nil || !strings.Contains(err.Error(), "the box would not start the job") {
 		t.Fatalf("the start answered %v, want its failure", err)

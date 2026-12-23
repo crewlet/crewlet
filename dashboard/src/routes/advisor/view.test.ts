@@ -136,6 +136,18 @@ test("the strip is four figures from the snapshot, flow hours summed with their 
   expect(stripOf(null).map((s) => s.value)).toEqual([null, null, null, null]);
 });
 
+// EACH FIGURE FOLLOWS ITS OWN SOURCE, as the engine names it in `unread`: a figure of
+// a source that was read is not called unread for another's failure.
+test("a figure is unread where its own source is", () => {
+  const unreadOf = (unread: string[]) =>
+    stripOf({ ...snapshot([]), unread }).flatMap((s) => (s.unread ? [s.key] : []));
+  expect(unreadOf([])).toEqual([]);
+  expect(unreadOf(["work"])).toEqual(["open_items"]);
+  expect(unreadOf(["flow"])).toEqual(["flow_hours"]);
+  expect(unreadOf(["capacity"])).toEqual(["capacity_lost_hours"]);
+  expect(unreadOf(["ledger"])).toEqual(["wasted_turns_percent"]);
+});
+
 // NAMES GO DOWN A LIST, DAYS GO ACROSS: a chart over seats, entries or reasons
 // is a list of named bars (each split by its series where there are several),
 // so every name is read in full on its own row; only a chart over days is

@@ -99,8 +99,9 @@ func (p pathFleet) bulkUp(t *testing.T, n int, probing bool) <-chan struct{} {
 }
 
 // readings calls f after each of the meter's readings, with how many it has
-// taken since the call, until f answers true. A reading is the case's only
-// clock: the bounds are counted in them.
+// taken since the call, until f answers true. A loaded runner takes them late,
+// so the count says how long has passed at the least, never at the most: it can
+// show a refusal come too late, and only [pathFleet.held] one come too soon.
 func readings(t *testing.T, m *LinkMeter, what string, f func(n int) bool) {
 	t.Helper()
 	bound := time.NewTimer(2 * time.Minute) //fixedwait:liveness
@@ -118,31 +119,46 @@ func readings(t *testing.T, m *LinkMeter, what string, f func(n int) bool) {
 	}
 }
 
-// boundReadings is how many of the meter's readings a bound spans.
+// boundReadings is how many of the meter's readings, on time, a bound spans.
 const boundReadings = int(pathBound / meterPeriod)
 
-// refusedMoving reads path once, between two of the meter's readings, and
-// reports whether it refused while the meter read the link moving over a
-// bound, and its answer: the one refusal for silence the code never makes. A
-// reading landing between the two leaves the case undecided, read as not.
-// Judged by the meter, not by a count of readings, which a loaded runner's
-// late ticks spread over a bound in fewer than its eight.
-func refusedMoving(m *LinkMeter, path func() error) (bool, error) {
+// whileMoving reads path once, between two of the meter's readings, and
+// reports whether the meter read the link moving over a bound as it did, when
+// the code refuses nothing for silence, and path's answer. A reading landing
+// between the two leaves the case undecided, read as not moving. Judged by the
+// meter, not by a count of readings, which a loaded runner's late ticks spread
+// over a bound in fewer than its eight.
+func whileMoving(m *LinkMeter, path func() error) (moving bool, err error) {
 	next := m.nextReading()
-	err := path()
-	moving := m.Moving(pathBound)
+	err = path()
+	moving = m.Moving(pathBound)
 	select {
 	case <-next:
 		return false, err
 	default:
 	}
-	return err != nil && moving, err
+	return moving, err
+}
+
+// held is what the path answers had its probe now out been out for age, and
+// whether its link read moving as it did ([whileMoving]): not moving, and nil,
+// where none is out. The case names the age, so a bound is judged to the
+// instant however late a loaded runner's readings come.
+func (p pathFleet) held(age time.Duration) (moving bool, err error) {
+	d := p.q.path
+	d.mu.Lock()
+	asked := d.asked
+	d.mu.Unlock()
+	if asked.IsZero() {
+		return false, nil
+	}
+	return whileMoving(p.meter, func() error { return d.verdict(asked.Add(age)) })
 }
 
 // THE DATA PATH IS PROVEN END TO END through a leaf's client and data link,
-// counted in the meter's readings: (a) blackholed idle, refused within a probe
-// period and a bound, never before a bound, the lease link standing; (b) a
-// mebibyte crossing four bounds ahead of the probe, never refused while the
+// read at each of the meter's readings: (a) blackholed idle, refused within a
+// probe period and a bound, never before a bound, the lease link standing; (b)
+// a mebibyte crossing four bounds ahead of the probe, never refused while the
 // link reads moving (a relay a loaded runner stalls is still, rightly
 // refused); (c) two mebibytes blackholed six seconds in, refused once the link
 // reads still over a bound, never while moving, and within two bounds; (d) a
@@ -162,13 +178,13 @@ func TestTheDataPathIsProvenEndToEnd(t *testing.T) {
 		p.link.Blackhole(server.DEFAULT_GLOBAL_ACCOUNT)
 		t.Cleanup(func() { p.link.Mend(server.DEFAULT_GLOBAL_ACCOUNT) })
 		readings(t, p.meter, "the blackholed path refused", func(n int) bool {
+			if _, err := p.held(pathBound - 1); err != nil {
+				t.Fatalf("a path whose probe has been out for less than its bound is refused: %v", err)
+			}
 			err := path()
 			switch {
 			case err == nil:
 				return false
-			case n < boundReadings-1:
-				t.Fatalf("the path was refused %d readings after the blackhole, under a bound's %d: %v",
-					n, boundReadings, err)
 			case n > boundReadings+2*int(pathEvery/meterPeriod)+4:
 				t.Fatalf("the path was refused only %d readings after the blackhole: %v", n, err)
 			case !errors.Is(err, ErrDataPathUnproven) || !strings.Contains(err.Error(), "carried nothing"):
@@ -186,23 +202,28 @@ func TestTheDataPathIsProvenEndToEnd(t *testing.T) {
 		p := newPathFleet(t)
 		path := p.q.ProveDataPath()
 		arrived := p.bulkUp(t, 1<<20, true)
-		crossed := 0
-		readings(t, p.meter, "the mebibyte across", func(int) bool {
+		judged := false
+		readings(t, p.meter, "the mebibyte across", func(n int) bool {
 			select {
 			case <-arrived:
 				return true
 			default:
 			}
-			crossed++
-			if moving, err := refusedMoving(p.meter, path); moving {
+			if moving, err := whileMoving(p.meter, path); moving && err != nil {
 				t.Fatalf("%d readings into a crossing, the path is refused while its link reads "+
-					"moving: %v", crossed, err)
+					"moving: %v", n, err)
 			}
+			moving, err := p.held(4 * pathBound)
+			if moving && err != nil {
+				t.Fatalf("a path whose probe has been out for four bounds is refused while its "+
+					"link reads moving: %v", err)
+			}
+			judged = judged || moving
 			return false
 		})
-		if crossed < 3*boundReadings {
-			t.Fatalf("the mebibyte crossed in %d readings, under three bounds' %d: the probe was "+
-				"never held past its bound", crossed, 3*boundReadings)
+		if !judged {
+			t.Fatal("no reading found the probe out while the mebibyte moved the link, so nothing " +
+				"judged it past its bound")
 		}
 	})
 
@@ -213,7 +234,7 @@ func TestTheDataPathIsProvenEndToEnd(t *testing.T) {
 		p.bulkUp(t, 2<<20, true)
 		const before = 3 * boundReadings
 		readings(t, p.meter, "six seconds of the crossing", func(n int) bool {
-			if moving, err := refusedMoving(p.meter, path); moving {
+			if moving, err := whileMoving(p.meter, path); moving && err != nil {
 				t.Fatalf("%d readings into a crossing, the path is refused while its link reads "+
 					"moving: %v", n, err)
 			}
@@ -222,7 +243,7 @@ func TestTheDataPathIsProvenEndToEnd(t *testing.T) {
 		p.link.Blackhole(server.DEFAULT_GLOBAL_ACCOUNT)
 		t.Cleanup(func() { p.link.Mend(server.DEFAULT_GLOBAL_ACCOUNT) })
 		readings(t, p.meter, "the path refused after its last byte", func(n int) bool {
-			moving, err := refusedMoving(p.meter, path)
+			moving, err := whileMoving(p.meter, path)
 			switch {
 			case err == nil:
 				if n > 2*boundReadings {
@@ -242,10 +263,10 @@ func TestTheDataPathIsProvenEndToEnd(t *testing.T) {
 	t.Run("(d) never answered while bulk moves", func(t *testing.T) {
 		t.Parallel()
 		p := newPathFleet(t)
-		const capReadings = 2 * boundReadings
+		const pathCap = 2 * pathBound
 		arrived := p.bulkUp(t, 2<<20, false)
 		until(t, "the bulk moving the link", func() bool { return p.meter.Moving(pathBound) })
-		p.q.pathTiming.cap = 2 * pathBound
+		p.q.pathTiming.cap = pathCap
 		p.q.pathTiming.probe = func(ctx context.Context) error {
 			<-ctx.Done()
 			return ctx.Err()
@@ -257,7 +278,14 @@ func TestTheDataPathIsProvenEndToEnd(t *testing.T) {
 				t.Fatalf("the bulk crossed before the path was refused (%d readings)", n)
 			default:
 			}
-			moving, err := refusedMoving(p.meter, path)
+			if moving, err := p.held(pathCap - 1); moving && err != nil {
+				t.Fatalf("a path whose link moves is refused with its probe out for less than its "+
+					"cap: %v", err)
+			}
+			if moving, err := p.held(pathCap); moving && err == nil {
+				t.Fatal("a path whose link moves reads proven with its probe out for its whole cap")
+			}
+			moving, err := whileMoving(p.meter, path)
 			switch {
 			case err == nil:
 				return false
@@ -266,14 +294,8 @@ func TestTheDataPathIsProvenEndToEnd(t *testing.T) {
 					return false // a reading fell between: judge the next one
 				}
 				// A starved runner stalled the relay over a bound: the refusal
-				// for silence is right, and this run leaves the cap unjudged.
+				// for silence is right, and this run never reaches the cap.
 				t.Logf("the link stalled %d readings in, refused for its silence: %v", n, err)
-			case n < capReadings-1:
-				if moving {
-					t.Fatalf("a path whose link moves was refused %d readings in, under the cap's "+
-						"%d: %v", n, capReadings, err)
-				}
-				return false
 			case !strings.Contains(err.Error(), "moves"):
 				t.Fatalf("a path whose link moves was refused for %v, want the cap", err)
 			}
