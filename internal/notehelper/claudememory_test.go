@@ -1,0 +1,481 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// memoryRig is a run's memory directory and saves, over an engine that answers each
+// save as answer says.
+type memoryRig struct {
+	t      *testing.T
+	dir    string
+	m      memorySaver
+	at     time.Time
+	asked  []memorySave
+	answer func(memorySave) memorySaved
+	hold   chan struct{} // an engine that answers only once it closes
+}
+
+func newMemoryRig(t *testing.T) *memoryRig {
+	t.Helper()
+	root := t.TempDir()
+	r := &memoryRig{t: t, dir: filepath.Join(root, "memory"), at: time.Unix(1_800_000_000, 0)}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var in memorySave
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			t.Errorf("the save does not read: %v", err)
+		}
+		r.asked = append(r.asked, in)
+		if r.hold != nil {
+			<-r.hold
+		}
+		out := memorySaved{}
+		if r.answer != nil {
+			out = r.answer(in)
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(server.Close)
+	r.m = memorySaver{c: memoryConfig{Route: filepath.Join(root, "route"), Dir: filepath.Join(root, "dir"),
+		State: filepath.Join(root, "state"), Merge: filepath.Join(root, "state", "merge")},
+		now: func() time.Time { return r.at }, wait: memoryAnswerWait, short: memoryShort}
+	r.file(r.m.c.Route, server.URL)
+	r.file(r.m.c.Dir, r.dir+"\n")
+	r.file(filepath.Join(r.m.c.State, "open.json"), "[]")
+	return r
+}
+
+func (r *memoryRig) file(p, content string) {
+	r.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// note writes one note, never at the instant of an earlier write of it.
+func (r *memoryRig) note(name, content string) {
+	r.t.Helper()
+	p := filepath.Join(r.dir, name)
+	r.file(p, content)
+	r.at = r.at.Add(time.Millisecond)
+	if err := os.Chtimes(p, r.at, r.at); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *memoryRig) begin() {
+	r.t.Helper()
+	if err := r.m.start(); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// batch fires after a batch long enough after the last save, and is what the agent is told.
+func (r *memoryRig) batch() string {
+	r.t.Helper()
+	r.at = r.at.Add(time.Hour)
+	told, err := r.m.fire(r.t.Context(), "PostToolBatch", true)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return told
+}
+
+func (r *memoryRig) state() memoryState {
+	r.t.Helper()
+	raw, err := os.ReadFile(r.m.statePath())
+	var s memoryState
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return s
+}
+
+func paths(save memorySave) []string {
+	out := make([]string, len(save.Files))
+	for i, f := range save.Files {
+		out[i] = f.Path
+	}
+	return out
+}
+
+// A NOTE IS SENT ONCE, WHEN IT CHANGED: nothing where nothing did, a removed one as
+// removed, the index after the notes it names, and nothing before the pause is over
+// but at the run's finish.
+func TestARunsNotesAreSavedAsItWritesThem(t *testing.T) {
+	r := newMemoryRig(t)
+	r.note("kept.md", "as restored")
+	r.note("old.md", "as restored")
+	r.begin()
+	if r.batch(); len(r.asked) != 0 {
+		t.Fatalf("a batch that changed nothing saved %v", r.asked)
+	}
+	r.note("MEMORY.md", "- [New](new.md)")
+	r.note("new.md", "new")
+	if err := os.Remove(filepath.Join(r.dir, "old.md")); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	if len(r.asked) != 1 || !slices.Equal(paths(r.asked[0]), []string{"new.md", "old.md", "MEMORY.md"}) ||
+		r.asked[0].Files[0].Content != "new" || !r.asked[0].Files[1].Removed {
+		t.Fatalf("the save was %+v, want the new note, the removed one and the index last", r.asked)
+	}
+	if r.batch(); len(r.asked) != 1 {
+		t.Fatalf("what was saved was sent again: %+v", r.asked[1:])
+	}
+	r.note("new.md", "new again")
+	r.batch()
+	r.note("new.md", "and again")
+	r.at = r.at.Add(time.Second)
+	if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err != nil || len(r.asked) != 2 {
+		t.Fatalf("a batch a second after a save saved (%d saves, %v)", len(r.asked), err)
+	}
+	if _, err := r.m.fire(t.Context(), claudeFinishEvent, true); err != nil || len(r.asked) != 3 {
+		t.Fatalf("the finish saved nothing (%d saves, %v)", len(r.asked), err)
+	}
+}
+
+// THE PAUSE GROWS WITH THE SAVES, so a run that always writes makes about 240 records
+// a day.
+func TestTheSavesOfADayStayFew(t *testing.T) {
+	r := newMemoryRig(t)
+	r.begin()
+	for range 24 * 60 * 60 / 5 {
+		r.at = r.at.Add(5 * time.Second)
+		r.note("busy.md", r.at.String())
+		if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(r.asked); n < 200 || n > 340 {
+		t.Errorf("a day of writing made %d saves", n)
+	}
+}
+
+// standsOnce answers the first save of path with text in its place, and takes every
+// later one.
+func standsOnce(path, digest, text string) func(memorySave) memorySaved {
+	done := false
+	return func(in memorySave) memorySaved {
+		if done || !slices.Contains(paths(in), path) {
+			return memorySaved{}
+		}
+		done = true
+		return memorySaved{Standing: []memoryStanding{{Path: path, Wrote: "mine", Stored: digest, Content: text}}}
+	}
+}
+
+// ANOTHER RUN'S TEXT IS HANDED ONCE, in a file whose removal ends the merge: the next
+// save says the agent merged it, and that its own earlier text is in the note.
+func TestAnotherRunsTextIsMergedOnceItsFileIsRemoved(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("deploy.md", "abcdef0123", "theirs")
+	r.begin()
+	r.note("deploy.md", "ours")
+	told := r.batch()
+	file := filepath.Join(r.m.c.Merge, "deploy.abcdef01.md")
+	if !strings.Contains(told, "`deploy.md`") || !strings.Contains(told, file) || !strings.Contains(told, "theirs") {
+		t.Fatalf("the agent was told %q, want the note, the file %s and its text", told, file)
+	}
+	if strings.HasPrefix(file, r.dir) {
+		t.Fatal("the text to merge lies in the memory directory, where it would be a note")
+	}
+	if again := r.batch(); again != "" || len(r.asked) != 1 {
+		t.Fatalf("the agent was told again: %q, after %d saves", again, len(r.asked))
+	}
+	r.note("deploy.md", "ours and theirs")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	last := r.asked[len(r.asked)-1]
+	if last.Handed["deploy.md"] != (memoryHanded{Digest: "abcdef0123", Merged: true}) ||
+		!slices.Equal(last.Past, []memoryPast{{Path: "deploy.md", Digest: "mine"}}) {
+		t.Fatalf("the merge was sent as %+v", last)
+	}
+	if left := r.state().Texts; len(left) != 0 {
+		t.Errorf("a merged text is still open: %+v", left)
+	}
+}
+
+// REMOVING THE FILE ALONE says the text adds nothing: the note is sent again though it
+// did not change, or the other text would stand for good.
+func TestATextThatAddsNothingIsAnswered(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("deploy.md", "abcdef0123", "theirs")
+	r.begin()
+	r.note("deploy.md", "ours")
+	r.batch()
+	if err := os.RemoveAll(r.m.c.Merge); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	last := r.asked[len(r.asked)-1]
+	if len(r.asked) != 2 || last.Files[0].Content != "ours" || !last.Handed["deploy.md"].Merged {
+		t.Fatalf("the saves were %+v", r.asked)
+	}
+}
+
+// A NOTE WRITTEN ON WITHOUT A MERGE is sent as unmerged, so the engine keeps the text
+// it replaces, until its file goes.
+func TestAnUnmergedTextStaysOpen(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("deploy.md", "abcdef0123", "theirs")
+	r.begin()
+	r.note("deploy.md", "ours")
+	r.batch()
+	r.note("deploy.md", "ours, longer")
+	r.batch()
+	if h := r.asked[1].Handed["deploy.md"]; h != (memoryHanded{Digest: "abcdef0123"}) {
+		t.Fatalf("a note written on was sent as %+v", h)
+	}
+	if err := os.RemoveAll(r.m.c.Merge); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	if last := r.asked[len(r.asked)-1]; len(last.Files) != 0 ||
+		!slices.Equal(last.Past, []memoryPast{{Path: "deploy.md", Digest: "abcdef0123"}}) {
+		t.Fatalf("the merge was sent as %+v", last)
+	}
+	if left := r.state().Texts; len(left) != 0 {
+		t.Errorf("a merged text is still open: %+v", left)
+	}
+}
+
+// ONE NOTE IS ASKED FOR AT MOST THREE TIMES A RUN, however often others write it.
+func TestANoteIsAskedForAtMostThreeTimes(t *testing.T) {
+	r := newMemoryRig(t)
+	n := 0
+	r.answer = func(memorySave) memorySaved {
+		n++
+		return memorySaved{Standing: []memoryStanding{{Path: "deploy.md", Wrote: "mine",
+			Stored: strings.Repeat(string(rune('a'+n)), 8), Content: "theirs"}}}
+	}
+	r.begin()
+	asked := 0
+	for i := range 6 {
+		r.note("deploy.md", strings.Repeat("x", i+1))
+		if r.batch() != "" {
+			asked++
+		}
+	}
+	if asked != memoryAsks {
+		t.Errorf("the agent was asked %d times, want %d", asked, memoryAsks)
+	}
+}
+
+// A NOTE A PERSON DELETED may be written again, once the agent was told.
+func TestADeletedNoteMayBeWrittenAgain(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("deploy.md", "", "")
+	r.begin()
+	r.note("deploy.md", "ours")
+	if told := r.batch(); !strings.Contains(told, "deleted") {
+		t.Fatalf("the agent was told %q", told)
+	}
+	if r.batch(); len(r.asked) != 1 {
+		t.Fatalf("a deleted note was sent again unwritten: %+v", r.asked[1:])
+	}
+	r.note("deploy.md", "ours, still needed")
+	r.batch()
+	if h, handed := r.asked[1].Handed["deploy.md"]; !handed || h != (memoryHanded{Merged: true}) {
+		t.Fatalf("the note written again was sent as %+v (%t)", h, handed)
+	}
+}
+
+// A SUB-AGENT'S BATCH SAVES AND IS TOLD NOTHING; the main agent's next is.
+func TestASubAgentIsHandedNoText(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("deploy.md", "abcdef0123", "theirs")
+	r.begin()
+	r.note("deploy.md", "ours")
+	told, err := r.m.fire(t.Context(), "PostToolBatch", false)
+	if err != nil || told != "" || len(r.asked) != 1 {
+		t.Fatalf("a sub-agent's batch = (%q, %v) after %d saves", told, err, len(r.asked))
+	}
+	if told = r.batch(); !strings.Contains(told, "theirs") {
+		t.Errorf("the main agent was told %q", told)
+	}
+}
+
+// AN EARLIER RUN'S TEXT the launch wrote is handed at the first batch, and its file's
+// removal says it is merged.
+func TestAnEarlierRunsTextIsHandedAtTheFirstBatch(t *testing.T) {
+	r := newMemoryRig(t)
+	file := filepath.Join(r.m.c.Merge, "1-deploy.md")
+	r.file(file, "left behind")
+	open, _ := json.Marshal([]memoryText{{Path: "deploy.md", Digest: "abcdef0123", File: file, Kept: true}})
+	r.file(filepath.Join(r.m.c.State, "open.json"), string(open))
+	r.begin()
+	if told := r.batch(); !strings.Contains(told, "earlier run") || !strings.Contains(told, "left behind") {
+		t.Fatalf("the agent was told %q", told)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	if len(r.asked) != 1 || !slices.Equal(r.asked[0].Past, []memoryPast{{Path: "deploy.md", Digest: "abcdef0123"}}) {
+		t.Fatalf("the merge was sent as %+v", r.asked)
+	}
+}
+
+// AN ENGINE SLOW TIME AFTER TIME IS WAITED FOR NO LONGER: the files are still handed
+// to it, once each.
+func TestASlowEngineStopsBeingWaitedFor(t *testing.T) {
+	r := newMemoryRig(t)
+	r.hold = make(chan struct{})
+	defer close(r.hold)
+	r.m.wait, r.m.short = 100*time.Millisecond, 100*time.Millisecond
+	r.begin()
+	fire := func() error {
+		r.at = r.at.Add(time.Hour)
+		_, err := r.m.fire(context.WithoutCancel(t.Context()), "PostToolBatch", true)
+		return err
+	}
+	r.note("a.md", "a")
+	for range memorySlow {
+		if err := fire(); err == nil {
+			t.Fatal("a late answer was read as one")
+		}
+	}
+	if err := fire(); err != nil {
+		t.Fatalf("a save nobody waits for failed: %v", err)
+	}
+	if err := fire(); err != nil || r.state().Slow != memorySlow {
+		t.Fatalf("after it: %v, state %+v", err, r.state())
+	}
+	if n := len(r.state().Files); n != 1 {
+		t.Errorf("the state holds %d files sent, want the one", n)
+	}
+}
+
+// A FILE LEFT FOR THE NEXT SAVE is sent with it, and one too large to save while the
+// run works never is.
+func TestAFileWithoutRoomWaits(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = func(in memorySave) memorySaved {
+		if len(in.Files) > 1 {
+			return memorySaved{Later: []string{"b.md"}}
+		}
+		return memorySaved{}
+	}
+	r.begin()
+	r.note("a.md", "a")
+	r.note("b.md", "b")
+	r.note("huge.md", strings.Repeat("x", memoryFileBytes+1))
+	r.batch()
+	r.batch()
+	r.batch()
+	if len(r.asked) != 2 || !slices.Equal(paths(r.asked[0]), []string{"a.md", "b.md"}) ||
+		!slices.Equal(paths(r.asked[1]), []string{"b.md"}) {
+		t.Errorf("the saves were %v", r.asked)
+	}
+}
+
+// A DIRECTORY THE RUN MADE A LINK IS NEVER READ AS EMPTY, which would remove every note.
+func TestALinkedMemoryDirectoryIsNotEmpty(t *testing.T) {
+	r := newMemoryRig(t)
+	r.note("a.md", "a")
+	r.begin()
+	if err := os.Rename(r.dir, r.dir+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(r.dir+"-moved", r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.at = r.at.Add(time.Hour)
+	if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err == nil || len(r.asked) != 0 {
+		t.Errorf("a linked directory was saved: %v, %+v", err, r.asked)
+	}
+}
+
+// THE HOOK ANSWERS IN ITS HARNESS'S SHAPE, and fails no step whatever happens.
+func TestTheMemoryHookAnswersItsHarness(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("deploy.md", "abcdef0123", "theirs")
+	config := filepath.Join(r.m.c.State, "config.json")
+	raw, _ := json.Marshal(r.m.c)
+	r.file(config, string(raw))
+	args := []string{"-adapter", "claude-memory", "-config", config}
+	fire := func(stdin string, more ...string) (int, string, string) {
+		var out, errs bytes.Buffer
+		code, once := runOnce(t.Context(), append(slices.Clone(args), more...), os.Getenv, strings.NewReader(stdin),
+			&out, &errs)
+		if !once {
+			t.Fatal("claude-memory is no one-shot adapter")
+		}
+		return code, out.String(), errs.String()
+	}
+	if code, _, errs := fire(`{}`, "-event", claudeFinishEvent); code != exitDone || errs == "" {
+		t.Errorf("a firing with no look before it = %d, %q", code, errs)
+	}
+	if code, _, errs := fire("", "-left"); code != exitDone || errs != "" {
+		t.Fatalf("the look before the run = %d, %q", code, errs)
+	}
+	r.note("deploy.md", "ours")
+	code, out, errs := fire(`{"hook_event_name":"Stop"}`, "-event", claudeFinishEvent)
+	var answer struct {
+		Out struct {
+			Event   string `json:"hookEventName"`
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(out), &answer); err != nil || code != exitDone || errs != "" ||
+		answer.Out.Event != claudeFinishEvent || !strings.Contains(answer.Out.Context, "theirs") {
+		t.Errorf("the hook = %d, %q, %q (%v)", code, out, errs, err)
+	}
+}
+
+// AN INDEX IN TWO FILES IS SAVED WHOLE OR NOT AT ALL: a save of one half alone would
+// say the other is gone. So a change to either sends both, one waiting has both wait,
+// and one past a save's room holds the other back.
+//
+// Mutations, each red: send the half that changed alone; call the rest saved where the
+// index waits; send one half beside one with no room.
+func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
+	t.Parallel()
+	r := newMemoryRig(t)
+	r.note(memoryIndexName, "- [A](a.md)\n")
+	r.note(memoryIndexMore, "- [B](b.md)\n")
+	r.begin()
+	last := func(when string, want ...string) {
+		t.Helper()
+		r.at = r.at.Add(time.Hour)
+		r.batch()
+		if got := paths(r.asked[len(r.asked)-1]); !slices.Equal(got, want) {
+			t.Errorf("%s: the save held %v, want %v", when, got, want)
+		}
+	}
+	r.answer = func(memorySave) memorySaved { return memorySaved{Later: []string{memoryIndexName}} }
+	r.note(memoryIndexMore, "- [B](b.md)\n- [C](c.md)\n")
+	last("the second changed", memoryIndexMore, memoryIndexName)
+	r.answer = nil
+	last("the index waited", memoryIndexMore, memoryIndexName)
+	r.note(memoryIndexMore, strings.Repeat("x", memoryFileBytes+1))
+	r.note(memoryIndexName, "- [A](a.md)\n- [D](d.md)\n")
+	r.note("d.md", "d")
+	last("the second has no room", "d.md")
+	if err := os.Remove(filepath.Join(r.dir, memoryIndexMore)); err != nil {
+		t.Fatal(err)
+	}
+	last("the second is gone", memoryIndexMore, memoryIndexName)
+	if f := r.asked[len(r.asked)-1].Files; !f[0].Removed || f[1].Removed {
+		t.Errorf("the index was saved as %+v", f)
+	}
+}
