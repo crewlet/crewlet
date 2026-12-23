@@ -57,6 +57,8 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.HarnessFile, error)
 	HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
 		fresh statelog.Freshness) (executordomain.HarnessUnmerged, error)
+	HarnessSaved(ctx context.Context, handle, harness, launch string,
+		fresh statelog.Freshness) (executordomain.HarnessSavedCopies, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
@@ -363,6 +365,24 @@ var opExecutorHarnessFile = define("executor.harness_file", opRead, executorDoma
 		}
 		return r.HarnessFile(ctx, a.Handle, a.Harness, a.Path, a.Fresh)
 	}).oneAnswer()
+
+type executorHarnessSavedArgs struct {
+	Handle  string
+	Harness string
+	Launch  string
+	Fresh   statelog.Freshness
+}
+
+// What a job saved last of each file of a set, no contents: a digest a file and
+// one an entry, as a set's listing holds at its caps.
+var opExecutorHarnessSaved = define("executor.harness_saved", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessSavedArgs) (executordomain.HarnessSavedCopies, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessSavedCopies{}, err
+		}
+		return r.HarnessSaved(ctx, a.Handle, a.Harness, a.Launch, a.Fresh)
+	}).ownBound(statelog.AnswerBytes)
 
 type executorHarnessUnmergedArgs struct {
 	Handle  string
@@ -888,6 +908,13 @@ func (x ExecutorReads) HarnessFile(ctx context.Context, handle, harness, path st
 	fresh statelog.Freshness) (executordomain.HarnessFile, error) {
 	return call(ctx, x.r, opExecutorHarnessFile, nil,
 		executorHarnessFileArgs{Handle: handle, Harness: harness, Path: path, Fresh: fresh})
+}
+
+// HarnessSaved answers what the job of launch saved last of a seat's harness files.
+func (x ExecutorReads) HarnessSaved(ctx context.Context, handle, harness, launch string,
+	fresh statelog.Freshness) (executordomain.HarnessSavedCopies, error) {
+	return call(ctx, x.r, opExecutorHarnessSaved, nil, executorHarnessSavedArgs{Handle: handle, Harness: harness,
+		Launch: launch, Fresh: fresh})
 }
 
 // HarnessUnmerged answers one text of a seat's harness file no run has merged yet.

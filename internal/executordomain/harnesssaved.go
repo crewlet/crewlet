@@ -142,33 +142,44 @@ func readHarnessSaved(ctx context.Context, tx *sql.Tx, handle, harness, launch s
 		}
 		if err != nil {
 			_ = rows.Close()
-			return nil, fmt.Errorf("executordomain: read what launch %s saved of %s's %s files: %w", launch, handle,
-				harness, err)
+			return nil, err
 		}
 		out[r.Path] = r
 	}
 	return out, errors.Join(rows.Err(), rows.Close())
 }
 
-// HarnessSaved reads what the job of launch saved last of each of a seat's harness
-// files, by path, at the level fresh asks for: what its final take compares its box
-// with ([HarnessJob]).
+// HarnessSavedCopies is what a job saved last of each of a seat's harness files, by
+// path. Complete is false where a record this node cannot read may have saved more.
+type HarnessSavedCopies struct {
+	Files    map[string]HarnessSavedFile
+	Complete bool
+}
+
+// HarnessSaved reads the copies the job of launch saved of a seat's harness files,
+// at the level fresh asks for: what its final take compares its box with
+// ([HarnessJob]).
 func (r *Reader) HarnessSaved(ctx context.Context, handle, harness, launch string,
-	fresh statelog.Freshness) (map[string]HarnessSavedFile, error) {
+	fresh statelog.Freshness) (HarnessSavedCopies, error) {
 
 	if err := checkHarness(handle, harness); err != nil {
-		return nil, err
+		return HarnessSavedCopies{}, err
 	}
-	var out map[string]HarnessSavedFile
-	_, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), false), func(tx *sql.Tx) error {
+	var out HarnessSavedCopies
+	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		rows, err := readHarnessSaved(ctx, tx, handle, harness, launch)
-		out = make(map[string]HarnessSavedFile, len(rows))
+		out.Files = make(map[string]HarnessSavedFile, len(rows))
 		for path, row := range rows {
-			out[path] = row.HarnessSavedFile
+			out.Files[path] = row.HarnessSavedFile
 		}
 		return err
 	})
-	return out, err
+	if err != nil {
+		return HarnessSavedCopies{}, fmt.Errorf("executordomain: read what launch %s saved of %s's %s files: %w", launch,
+			handle, harness, err)
+	}
+	out.Complete = answer.Complete
+	return out, nil
 }
 
 // asSaved is t judged against what its job saved last: each change's base the

@@ -602,6 +602,14 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 	return harnessFileOf(handle, harness, path), nil
 }
 
+func (l *logbook) HarnessSaved(_ context.Context, _, _, launch string, fresh statelog.Freshness) (
+	executordomain.HarnessSavedCopies, error) {
+	l.asked("harness_saved", fresh)
+	base := *harnessTurnOf("claude-code").Files[0].Base
+	return executordomain.HarnessSavedCopies{Files: map[string]executordomain.HarnessSavedFile{
+		launch + ".md": {Path: launch + ".md", Base: &base, Stored: "d1"}}, Complete: true}, nil
+}
+
 func (l *logbook) HarnessUnmerged(_ context.Context, handle, harness, path, digest string,
 	fresh statelog.Freshness) (executordomain.HarnessUnmerged, error) {
 	l.asked("harness_unmerged", fresh)
@@ -842,6 +850,15 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNotFound) {
 		t.Errorf("a harness file the set does not hold crossed as %v", err)
 	}
+
+	saved, err := reads.HarnessSaved(ctx, "swe", "claude-code", "l1", linearizable)
+	if err != nil || saved.Files["l1.md"].Base == nil {
+		t.Errorf("a job's saved copies = (%+v, %v)", saved, err)
+	}
+	whole(t, "a job's saved copies", saved)
+	whole(t, "a saved copy", saved.Files["l1.md"])
+	hereSaved, err := here.HarnessSaved(ctx, "swe", "claude-code", "l1", linearizable)
+	sameHere(t, "a job's saved copies", saved, hereSaved, err)
 
 	unmerged, err := reads.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "d1", linearizable)
 	if err != nil || !reflect.DeepEqual(unmerged, unmergedOf("memory/a.md", "d1")) {
