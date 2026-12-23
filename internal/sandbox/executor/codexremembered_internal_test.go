@@ -310,7 +310,7 @@ func TestASessionOpensWhereALaunchHadItsThreadRead(t *testing.T) {
 				if err := os.WriteFile(p.CodexConfig(), []byte("the run's\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+				if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "yes" {
 					t.Fatalf("%s launch: continued %q because %q", launch, k, w)
 				}
 				if to, err := os.Readlink(link); err != nil || to != at {

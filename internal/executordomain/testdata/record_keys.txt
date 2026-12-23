@@ -113,6 +113,16 @@ executordomain.HarnessPut.object_hash
 executordomain.HarnessPut.object_size
 executordomain.HarnessPut.path
 executordomain.HarnessPut.size
+executordomain.HarnessUnmerged.content
+executordomain.HarnessUnmerged.digest
+executordomain.HarnessUnmerged.kept_at
+executordomain.HarnessUnmerged.kind
+executordomain.HarnessUnmerged.path
+executordomain.HarnessUnmerged.provenance
+executordomain.HarnessUnmerged.size
+executordomain.HarnessUnmerged.turn
+executordomain.HarnessUnmergedText.digest
+executordomain.HarnessUnmergedText.path
 executordomain.MutationRecord.actor
 executordomain.MutationRecord.actor_kind
 executordomain.MutationRecord.mutation

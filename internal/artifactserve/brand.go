@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
@@ -35,7 +36,7 @@ const brandPrefix = brandformat.BrandRoute
 
 // brandLinkHash is the only value the origin writes into a page's link: a
 // stylesheet's SHA-256, in hex, as the version recorded it.
-var brandLinkHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var brandLinkHash = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{64}$`) })
 
 // brandFile answers one file an adoption serves, named `<sha256>.<ext>`.
 func (h *Handler) brandFile(w http.ResponseWriter, r *http.Request, name string) {
@@ -149,7 +150,7 @@ func withBrand(page []byte, css string) []byte {
 	if css == "" {
 		return page
 	}
-	if !brandLinkHash.MatchString(css) {
+	if !brandLinkHash().MatchString(css) {
 		log.Warn("artifacts_serve_brand_unreadable", "brand", css)
 		return page
 	}

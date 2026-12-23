@@ -34,8 +34,9 @@ var _ builtin.SeatMemoryRemover = (*Engine)(nil)
 // RemoveSeatMemory deletes, as by, the harness file or entry t names: the
 // executor log's record the engine writes for the person, who rides as its
 // actor and is kept on the row (ADR-0073's amendment). The ops stay the
-// engine's (estate's `executor.remove_harness_file` and
-// `executor.remove_harness_entry`). Announced once it lands.
+// engine's (estate's `executor.remove_harness_file`,
+// `executor.remove_harness_entry` and `executor.remove_harness_unmerged`).
+// Announced once it lands.
 func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 	t builtin.SeatMemoryTarget) (builtin.SeatMemoryRemoved, error) {
 
@@ -52,12 +53,14 @@ func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 	}.remove(ctx, by, t)
 }
 
-// seatMemoryWrites is the executor log's two deletes: the estate router's.
+// seatMemoryWrites is the executor log's three deletes: the estate router's.
 type seatMemoryWrites interface {
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
 		handle, harness, path string, with []string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
+	RemoveHarnessUnmerged(ctx context.Context, c executordomain.Call,
+		handle, harness, path, digest string) (executordomain.HarnessResult, error)
 }
 
 // seatMemoryReads is the read a refused delete names what it missed by.
@@ -104,11 +107,15 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 	var res executordomain.HarnessResult
 	var err error
 	var with []string
-	if t.Entry == "" {
+	switch {
+	case t.Unmerged != "":
+		call.OpID = executordomain.HarnessRemoveUnmergedOpID(asked, ask, by, t.Handle, t.Harness, t.Path, t.Unmerged)
+		res, err = d.writes.RemoveHarnessUnmerged(ctx, call, t.Handle, t.Harness, t.Path, t.Unmerged)
+	case t.Entry != "":
+		res, err = d.writes.RemoveHarnessEntry(ctx, call, t.Handle, t.Harness, t.Path, t.Entry)
+	default:
 		with = d.with(t.Harness, t.Path)
 		res, err = d.writes.RemoveHarnessFile(ctx, call, t.Handle, t.Harness, t.Path, with)
-	} else {
-		res, err = d.writes.RemoveHarnessEntry(ctx, call, t.Handle, t.Harness, t.Path, t.Entry)
 	}
 	out := builtin.SeatMemoryRemoved{Outcome: res.Outcome, Position: res.Position, Recorded: res.Recorded,
 		RecordsKept: res.RecordsKept, With: with}
@@ -120,7 +127,7 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 	}
 	if res.Outcome == statelog.OutcomeApplied {
 		d.announce(ctx, types.SeatMemoryDeleted{AgentHandle: t.Handle, Harness: t.Harness, Path: t.Path,
-			Entry: t.Entry, By: by.Name, ByKind: string(by.Kind), OperatorID: by.OperatorID,
+			Entry: t.Entry, Unmerged: t.Unmerged, By: by.Name, ByKind: string(by.Kind), OperatorID: by.OperatorID,
 			Position: res.Position.String(), RecordsKept: res.RecordsKept})
 	}
 	return out, nil
@@ -131,6 +138,9 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 // part the writer's own refusal implies: the entry where one was named.
 func (d seatMemoryDelete) notHeld(ctx context.Context, t builtin.SeatMemoryTarget, writeErr error) error {
 	part := builtin.SeatMemoryFile
+	if t.Unmerged != "" { // of a file the harness may hold, or no longer does
+		return &builtin.SeatMemoryNotHeld{Part: builtin.SeatMemoryUnmerged}
+	}
 	if t.Entry != "" {
 		part = builtin.SeatMemoryEntry
 	}

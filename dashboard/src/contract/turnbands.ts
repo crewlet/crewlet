@@ -175,4 +175,5 @@ export const DID: ReadonlySet<string> = new Set([
   "meet_message_sent",
   "meet_closed",
   "meet_confirmed",
+  "meet_outcome_posted",
 ]);

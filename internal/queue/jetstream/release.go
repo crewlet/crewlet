@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"sync"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -43,12 +44,14 @@ type release struct {
 
 // announcedRelease is the version an INFO carries: a semantic version, whose
 // build metadata ("+...") says nothing about its order.
-var announcedRelease = regexp.MustCompile(
-	`^([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+var announcedRelease = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(
+		`^([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+})
 
 // parseRelease reads an announced version, and reports whether it is one.
 func parseRelease(announced string) (release, bool) {
-	m := announcedRelease.FindStringSubmatch(announced)
+	m := announcedRelease().FindStringSubmatch(announced)
 	if m == nil {
 		return release{}, false
 	}

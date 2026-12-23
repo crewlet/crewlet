@@ -122,7 +122,7 @@ func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 		Version: sandbox.BoxReadWireVersion, ID: signedask.NewID(),
 		Deadline: b.now().Add(wait), BudgetMS: wait.Milliseconds(),
 		Node: run.LaunchNode, TurnID: run.TurnID, LaunchID: run.LaunchID,
-		SandboxID: run.SandboxID, Read: read,
+		SandboxID: run.SandboxID, Read: read, Unreached: run.ClaimedUnreached,
 	}
 	sealed, err := b.wire.SealRequest(req)
 	if err != nil {

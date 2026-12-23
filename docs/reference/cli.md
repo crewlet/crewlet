@@ -3134,7 +3134,7 @@ every launch on that entry would be refused
 Where its runner names a release floor (Codex's 0.171.0), a `direct` cell's
 harness, this host's own, below it, naming no release (a pre-release, which a
 run refuses too), or failing its runner's probe (`codex app-server --help`), is
-a problem, and a newer one a line saying its runs start fresh sessions; any other cell's box holds its own harness to the floor at each
+a problem, and a newer one a line saying it runs; any other cell's box holds its own harness to the floor at each
 run, which is a line.
 
 Both commands answer "signed in" the same way, from the environment the harness is

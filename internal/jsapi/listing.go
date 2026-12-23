@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -343,6 +344,40 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 		return 0, err
 	}
 	return last, nil
+}
+
+// SubjectCount is how many subjects under filter the stream's LEADER holds a
+// message on, and the stream's last sequence as it stated it in the same
+// answer. The sequence is stated before the subjects are counted
+// (jsStreamInfoRequest), so every subject whose newest message is at or before
+// it, and still held, is one of those counted.
+//
+// ONE PAGE WHATEVER THE SUBJECTS, asked past their end, where [Leader.Subjects]
+// asks one per hundred thousand and the leader sorts them all for each. It is
+// given a page's term, and what it took counts for the next page's.
+func (l *Leader) SubjectCount(ctx context.Context, filter string) (held int, last uint64, err error) {
+	refused := func(err error) (int, uint64, error) {
+		return 0, 0, fmt.Errorf("jsapi: count %s's subjects under %q at its leader: %w", l.stream, filter, err)
+	}
+	var resp server.JSApiStreamInfoResponse
+	took, heard, err := page(ctx, l.conn, l.info,
+		server.JSApiStreamInfoRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: math.MaxInt32},
+			SubjectsFilter: filter}, jsprovision.ReadTerm+time.Duration(l.paged.Load()), l.timeout, &resp)
+	switch {
+	case err != nil:
+		if !heard && !errors.Is(err, nats.ErrNoResponders) {
+			l.outlasted(took)
+		}
+		return refused(err)
+	case resp.Error != nil:
+		return refused(resp.Error)
+	case resp.StreamInfo == nil:
+		return refused(errors.New("it answered neither a stream nor an error"))
+	case resp.Cluster != nil && resp.Cluster.Leader == "":
+		return refused(ErrLeaderless)
+	}
+	l.paged.Store(int64(took))
+	return resp.Total, resp.State.LastSeq, nil
 }
 
 // Meta reads the listings only the METADATA leader answers (the stream names,

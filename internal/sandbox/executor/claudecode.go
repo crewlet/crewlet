@@ -1292,6 +1292,12 @@ func (ClaudeCode) layout() archiveLayout { return archiveTar }
 // definition its transcript keeps again ([definitionsSender]).
 func (ClaudeCode) sendsDefinitions() {}
 
+// ownFields are Claude Code's: an `api-request-route` record says which kind of
+// sign-in the session's requests used (`login`, `key`) as its `credential`, and
+// a workflow's journal which call a line is of as its `key` (a digest), by which
+// a workflow started again takes up the answers it already has.
+func (ClaudeCode) ownFields() ownFields { return ownFields{record: []string{"credential", "key"}} }
+
 // charges reports whether member is session's main thread, whose lines after
 // the counted reply the count charges ([carrier.charges], [meterArchive]).
 func (ClaudeCode) charges(session, member string) bool {

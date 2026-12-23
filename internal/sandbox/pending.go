@@ -164,6 +164,11 @@ type Release struct {
 	// the run of failures from the first. Zero otherwise.
 	CollectFailedAt time.Time
 
+	// SeenOver, beside CollectFailedAt, is whether the completion the claim was
+	// taken for said its job was over ([PendingRun.ClaimedUnreached] is false):
+	// recorded on [LaunchRecord.SeenOver], since the count alone does not say it.
+	SeenOver bool
+
 	// ResumeFailedAt, when set, is when the job's resume failed: counted onto
 	// [LaunchRecord.ResumeFailures] the same way. Zero for any other release,
 	// a resume held on a condition included, which is a wait.
@@ -460,10 +465,11 @@ type RunStop struct {
 // the engine driving it, launching or running.
 //
 // NOT THE OTHERS. A RESUMED run's turn is running or about to: its own fence
-// stops it at the next round ([Coordinator.StopSeat]). A running run whose job a
-// collection read ([LaunchRecord.Collected]) is the same turn one step later,
-// and the store refuses a stop ([PendingStore.DecideEnding]). A PARKED run does
-// no work, and its answer waits behind the pause like any delivery.
+// stops it at the next round ([Coordinator.StopSeat]), and a claim that goes back
+// to a job at work instead makes the stop then (stopmissed.go). A running run
+// whose job a collection read ([LaunchRecord.Collected]) is the same turn one step
+// later, and the store refuses a stop ([PendingStore.DecideEnding]). A PARKED run
+// does no work, and its answer waits behind the pause like any delivery.
 var Stoppable = []string{StatusLaunching, StatusRunning}
 
 // StopCollection is what a stop's ending read of its run's box before
@@ -877,8 +883,10 @@ type BridgeAppend struct {
 	Call BridgeCall
 
 	// Wrote is the records Call's committed writes created or wrote, folded
-	// into the log's set ([BridgeLog.Wrote]). A record's alone.
-	Wrote []types.WrittenRecord
+	// into the log's set ([BridgeLog.Wrote]), and WroteItem the first work item
+	// among them, whole ([BridgeLog.WroteItem]). A record's alone.
+	Wrote     []types.WrittenRecord
+	WroteItem *types.WorkItem
 }
 
 // AppendStep is which step of a bridged call one append is
@@ -1692,6 +1700,13 @@ type PendingRun struct {
 	// keeps its old question.
 	ClaimedFrom string `json:"-"`
 
+	// ClaimedUnreached is TRANSIENT, never persisted: whether the completion THIS
+	// claim was taken for had given its job up with its box out of reach
+	// ([types.ExecutorFinished.Unreached]), so the job may be at work: its
+	// collection asks before it ends anything of it ([errJobAtWork]), and a
+	// failed one says nothing of it ([Release.SeenOver]).
+	ClaimedUnreached bool `json:"-"`
+
 	// Collected is TRANSIENT: set on a claimed row by the completion tail once
 	// THIS claim's collection read the box back, so whichever hand-back follows
 	// (a failed park or resume) ends the run of failed collections
@@ -2042,6 +2057,13 @@ type BridgeLog struct {
 	Wrote     []types.WrittenRecord `json:"wrote,omitempty"`
 	WroteMore bool                  `json:"wrote_more,omitempty"`
 
+	// WroteItem is the FIRST work item in Wrote, whole, with the key and the
+	// project its record lacks: a turn nothing at dispatch named an item for is
+	// charged to the one item it wrote (ADR-0022, [BridgeLog.WrittenItems]).
+	// ONLY THE FIRST, since a second charges the turn to neither and every
+	// append writes the log again. Kept as Wrote is.
+	WroteItem *types.WorkItem `json:"wrote_item,omitempty"`
+
 	// InFlight are the round's calls that have BEGUN AND NOT FINISHED: each entry,
 	// written by the bridge before its tool runs ([AppendBegin]), carries the call's
 	// identity beside the harness's id (no part of it). The one update takes it out and
@@ -2214,6 +2236,23 @@ func (l BridgeLog) Changes() []string {
 		out = committedOnce(out, call.Committed)
 	}
 	return out
+}
+
+// WrittenItems is the work items the turn's calls wrote, as far as the log names
+// them whole: the first ([BridgeLog.WroteItem]), and in more whether they wrote
+// another, or may have: a record refused for room ([BridgeLog.WroteMore]), or an
+// item the log holds by its record alone, as an older build's append leaves it.
+func (l BridgeLog) WrittenItems() (items []types.WorkItem, more bool) {
+	written := 0
+	for _, r := range l.Wrote {
+		if r.Kind == types.WrittenItem {
+			written++
+		}
+	}
+	if l.WroteItem != nil {
+		items = []types.WorkItem{*l.WroteItem}
+	}
+	return items, l.WroteMore || written != len(items)
 }
 
 // Told is the tellings among tellings ([RunSteer.Tellings]) of the log's own
@@ -4220,6 +4259,14 @@ type LaunchRecord struct {
 	CollectFailures     int        `json:"collect_failures,omitempty"`
 	CollectFailingSince time.Time  `json:"collect_failing_since,omitzero"`
 	CollectFailingOn    *RowWindow `json:"collect_failing_on,omitempty"`
+
+	// SeenOver is whether a completion claimed for this job said the job was over, rather
+	// than given up with its box out of reach ([types.ExecutorFinished.Unreached]), and its
+	// collection could not read the box. ON THE JOB'S RECORD because nothing else on it
+	// says so then: CollectFailures counts the failed collections of a job at work behind
+	// an outage too, whose next holder must serve it its tools again
+	// ([PendingRun.ToolsOver]). WRITTEN BY THE RELEASE ([Release.SeenOver]).
+	SeenOver bool `json:"seen_over,omitempty"`
 
 	// ResumeFailures is how many resumes of this job's turn failed, and
 	// ResumeFailingSince when the first failed: the run [Coordinator.resumeAndSettle]

@@ -70,7 +70,7 @@ func TestADirectBoxsCodexIsHeldToItsRunnersFloorAndProbe(t *testing.T) {
 		problem string
 	}{
 		"at the floor, with an app-server": {0, "codex-cli 0.171.0", direct, ""},
-		"newer, fresh sessions only":       {0, "codex-cli 0.172.0", direct, ""},
+		"newer":                            {0, "codex-cli 0.172.0", direct, ""},
 		"below the floor":                  {0, "codex-cli 0.170.2", direct, "drives 0.171.0 or later"},
 		"a pre-release":                    {0, "codex-cli 0.172.0-alpha.1", direct, "names no release"},
 		"a pre-release of three parts":     {0, "codex-cli 0.172.0-rc", direct, "names no release"},
@@ -84,8 +84,8 @@ func TestADirectBoxsCodexIsHeldToItsRunnersFloorAndProbe(t *testing.T) {
 			if line == "" {
 				t.Error("the executor check says nothing of the release")
 			}
-			if fresh := strings.Contains(line, "fresh session"); fresh != (name == "newer, fresh sessions only") {
-				t.Errorf("the line %q says fresh sessions: %v", line, fresh)
+			if newer := strings.Contains(line, "newer than the runner's 0.171.0: it runs"); newer != (name == "newer") {
+				t.Errorf("the line %q says the release is newer: %v", line, newer)
 			}
 			if (tc.problem == "" && problem != "") || (tc.problem != "" && !strings.Contains(problem, tc.problem)) {
 				t.Errorf("the problem is %q, want one saying %q", problem, tc.problem)

@@ -48,10 +48,8 @@ type chatGate struct {
 	// continued) back to what the harness may load, run once it is whole and
 	// before anything counts its lines: "" for no cut.
 	cut string
-	// release is the one release of the harness this build continues a
-	// carried session on, which the box's ($v, as `--version` printed it)
-	// must be exactly ([exactCarry]).
-	release string
+	// releases is which releases of the harness continue a session.
+	releases releaseRule
 	// fresh are the files a run writes twice where it may start a session of
 	// its own ([sandbox.RunRequest.FreshWiring]): each copy, under the job's
 	// other bridge token, beside the file it replaces.
@@ -96,14 +94,9 @@ func chatSessionGate(session Session, paths Paths, g chatGate) string {
 	} else {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`, digests)
 	}
-	// ONLY THE ONE RELEASE CONTINUES, its own copy as much as a carried one,
-	// read bare as the engine reads it ([bareReleaseShell], [exactInPlace]): a
-	// newer release runs on sessions of its own.
-	line(`%sif [ "$rv" != %s ]; then w=%s"${rv:-${v:-a release it could not read}}"`, bareReleaseShell("rv"), q(g.release),
-		q("this build continues "+g.harness+" sessions only on "+g.release+", and this box runs "))
-	line(`elif [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
+	b.WriteString(g.releases.gate(session, paths))
+	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
+	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! { in=%s && rm -rf %s && mkdir -p "$in" && tar -xzf %s -C "$in" < /dev/null > /dev/null 2>&1 && %s; }; then w='its archive could not be restored'`,
 		q(staged+"/in"), q(staged), carried, g.restore)
 	// A RESTORE IS CONTINUED ONLY ONCE ITS DIGEST IS RECORDED, and read back
@@ -248,51 +241,6 @@ func (b *transcriptBuilder) chatArchive(ctx context.Context, archive io.Reader, 
 	}
 }
 
-// exactCarry reports whether harness continues, in a box of release box, a
-// session release writer wrote in another box, and if not, why in a person's
-// words: only where both are supported, the one release this build drives the
-// harness at, whose session layout and resume were read ([carrier.Continues]).
-// A newer box runs on sessions of its own, an older one not at all
-// ([releaseGate]); a box or a writer that named no release this build reads
-// continues nothing.
-func exactCarry(harness, supported, box, writer string) (bool, string) {
-	if box == "" {
-		return false, boxNamedNoRelease(harness)
-	}
-	if ok, why := exactInPlace(harness, supported, box); !ok {
-		return false, why
-	}
-	return exactWriter(harness, supported, writer)
-}
-
-// exactWriter is [exactCarry] judged of the writer alone
-// ([carrier.ContinuesWriter]).
-func exactWriter(harness, supported, writer string) (bool, string) {
-	switch writer {
-	case supported:
-		return true, ""
-	case "":
-		return false, writerNamedNoRelease(harness)
-	}
-	return false, fmt.Sprintf("this build continues %s sessions only on %s, and the session was written by %s",
-		harness, supported, writer)
-}
-
-// exactInPlace is [exactCarry] judged of the box alone: whether a box of
-// release box continues any session, the copy it holds as much as a carried
-// one ([inPlaceGate]), as the run's session gate holds it ([chatSessionGate]).
-func exactInPlace(harness, supported, box string) (bool, string) {
-	switch box {
-	case supported:
-		return true, ""
-	case "":
-		return false, fmt.Sprintf("this box's %s named no release this build reads, so it continues no "+
-			"session, its own copy nor one carried from another box", harness)
-	}
-	return false, fmt.Sprintf("this build continues %s sessions only on %s, and this box runs %s",
-		harness, supported, box)
-}
-
 // releaseRead is the shell reading into v what command prints, whole, as one
 // line: line ends and tabs as spaces, its ends trimmed, as the engine reads
 // the same output ([releaseOf]), so a release printed on a CRLF line reads as
@@ -310,7 +258,7 @@ func releaseRead(command string) string {
 // is refused too, as it cannot be shown not to be older. What follows the
 // numbers is a pre-release's suffix, which comes before its release: so a
 // suffixed supported release is older and refused, and a suffixed later one
-// is newer and runs, on sessions of its own like every newer one ([exactCarry]).
+// is newer and runs.
 func releaseGate(harness, supported string) string {
 	n, _ := releaseNumbers(supported)
 	say := shellword.Quote("crewlet: this box runs "+harness+" ") + `"${v:-that prints no release}"` +

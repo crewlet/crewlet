@@ -130,9 +130,7 @@ func TestAnOpenCodeRunOutsideTheHomeKeepsADatabaseOfItsOwn(t *testing.T) {
 				t.Errorf("the check of its release had OpenCode keep its data in %q, want %q", got, sent)
 			}
 			_, first := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go", Env: env})
-			if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
-				t.Fatal(err)
-			}
+			// The launch itself clears the box, once it has read who wrote the session.
 			_, second := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "go on", Resume: first.SessionID, Env: env})
 			if said := boxFile(t, b, p.Err()); second.SessionID != first.SessionID || strings.Contains(said, "starts a new session") {
 				t.Errorf("the second launch works in %q, want the first's %q continued:\n%s", second.SessionID, first.SessionID, said)

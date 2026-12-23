@@ -136,11 +136,16 @@ jobs:
             npm_config_prefix=/home/vendor/.local npm_config_update_notifier=false npm_config_fund=false "\$@"
           EOF
           chmod +x "$RUNNER_TEMP/as-vendor"
+      # Three tries a minute apart: a vendor's site has turned a leg away with a
+      # 429, which says nothing of its harness and would leave it unchecked until
+      # the next day. Each installer runs over whatever the try before it left.
       - name: install the newest release
         shell: bash # for its pipefail: an installer that failed ends the leg here
         env:
           INSTALL: ${{ matrix.install }}
-        run: '"$RUNNER_TEMP/as-vendor" bash -o pipefail -c "$INSTALL" </dev/null 2>&1 | sed "$AS_TEXT"'
+        run: |
+          install() { "$RUNNER_TEMP/as-vendor" bash -o pipefail -c "$INSTALL" </dev/null 2>&1 | sed "$AS_TEXT"; }
+          install || { sleep 60; install; } || { sleep 60; install; }
       # Forty minutes is every bound of the check's own, spent: a harness that
       # hangs is told as broken, never as a check that could not tell. Its log and
       # report are read as the vendor's user, so a link left in their place

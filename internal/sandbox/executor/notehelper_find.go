@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
@@ -125,7 +126,9 @@ const digestLen = len(helpersource.Prefix) + 64
 
 // sourceDigest is the whole of a source digest, so a stamp cut short, which
 // would be found inside any helper's, is never required.
-var sourceDigest = regexp.MustCompile(`^` + regexp.QuoteMeta(helpersource.Prefix) + `[0-9a-f]{64}$`)
+var sourceDigest = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(helpersource.Prefix) + `[0-9a-f]{64}$`)
+})
 
 // stampRequirement is the stamp a helper must carry, and how a refusal names
 // it.
@@ -140,8 +143,10 @@ type engineBuild struct {
 
 // releaseTag matches a release tag, and pseudoVersion the commit a pseudo-version names.
 var (
-	releaseTag    = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
-	pseudoVersion = regexp.MustCompile(`\d{14}-[0-9a-f]{12}$`)
+	releaseTag = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
+	})
+	pseudoVersion = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d{14}-[0-9a-f]{12}$`) })
 )
 
 // requiredStamp is what this engine requires of a helper: the source digest
@@ -151,12 +156,12 @@ var (
 // since no release was built from it, and is refused.
 func requiredStamp(digest string, b engineBuild) (stampRequirement, error) {
 	switch {
-	case digest != "" && !sourceDigest.MatchString(digest):
+	case digest != "" && !sourceDigest().MatchString(digest):
 		return stampRequirement{}, fmt.Errorf("executor: this engine was stamped with %q, which is not a "+
 			"note helper source digest, so it launches no executor: build it with `make crewlet`", digest)
 	case digest != "":
 		return stampRequirement{stamp: digest, says: "from " + digest}, nil
-	case !b.fromVCS && releaseTag.MatchString(b.version) && !pseudoVersion.MatchString(b.version):
+	case !b.fromVCS && releaseTag().MatchString(b.version) && !pseudoVersion().MatchString(b.version):
 		return stampRequirement{stamp: helpersource.ReleaseStamp(b.version),
 			says: "carries no source digest, so it takes only the helpers of its release, " + b.version}, nil
 	}

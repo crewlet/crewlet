@@ -31,10 +31,10 @@ type Executor struct {
 	// TempEnv is the variable the harness roots its own temporary directory
 	// at beside the standard ones, pointed at a host box's own; "" for none.
 	TempEnv string `yaml:"temp_env,omitempty"`
-	// Floor is the one release of the harness its runner drives, as
+	// Floor is the oldest release of the harness its runner drives, as
 	// MAJOR.MINOR.PATCH: every behaviour of the runner was measured on it, an
-	// older one is refused, a newer one runs sessions of its own, and only it
-	// continues one. A block states it or [Executor.Series], never both.
+	// older one is refused, a newer one runs, and it is the oldest whose
+	// sessions are continued. A block states it or [Executor.Series], never both.
 	Floor string `yaml:"floor,omitempty"`
 	// Series is the MAJOR.MINOR whose every release a runner drives, each
 	// behaviour gated in its own code at the release that brought it (Claude
