@@ -82,6 +82,9 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 	late := everyFieldOf[HarnessFiles](t)
 	harness := late
 	harness.AsOf = time.Time{}
+	onWork := everyFieldOf[FollowUpSet](t)
+	onNone := onWork
+	onNone.WorkItem = nil
 
 	for name, c := range map[string]struct {
 		asked  []string
@@ -113,7 +116,12 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		"a plan reset": {PlanResetNeeds(), [][]string{
 			whole(about, OpPlansReset, everyFieldOf[PlansReset](t))}},
 		"a seat's follow-ups": {FollowUpNeeds(), [][]string{
-			whole(SeatSubject(seat), OpFollowUpSet, everyFieldOf[FollowUpSet](t)),
+			whole(SeatSubject(seat), OpFollowUpSet, onNone),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up naming its work item": {FollowUpItemNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, onWork),
 			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
 			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
 		}},
