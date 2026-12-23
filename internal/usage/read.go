@@ -184,7 +184,7 @@ type ScheduleRun struct {
 	ScopeType, ScopeID string
 	Name               string
 
-	// FiredAt is when the scheduler claimed the fire, on the fleet's time
+	// FiredAt is when the scheduler sent or skipped the fire, on the fleet's time
 	// (schedule.Run.FiredAt), so its age reads alike on every node.
 	FiredAt fleettime.Started
 
@@ -257,7 +257,8 @@ const (
 // back. The two are usually different nodes, so they are joined here by the
 // fire's trace at read time, the one place both halves are. Only a SENT row can
 // be superseded: sends wait in the seat's inbox under the schedule's one
-// partition, and the seat runs the latest. A skip was never sent.
+// partition, and the seat runs the latest. A skip keeps its word: it was not sent,
+// or as far as its scheduler could tell (schedule.Run.TraceID).
 const fireOutcomeSQL = `CASE WHEN r.outcome IN (?, ?) AND r.trace_id != '' AND EXISTS (
 		SELECT 1 FROM usage_schedule_superseded AS s WHERE s.trace_id = r.trace_id)
 	THEN ? ELSE r.outcome END`
