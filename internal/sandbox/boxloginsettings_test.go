@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/envfile"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -55,7 +57,13 @@ func newEnvBox(t *testing.T, local *Local, shared string) envBox {
 // holds is the variables of the box's file.
 func (b envBox) holds(t *testing.T) map[string]string {
 	t.Helper()
-	vars, err := envfile.ReadFile([]byte(readOr(t, filepath.Join(b.Home(), envRel))))
+	return settingsOf(t, readOr(t, filepath.Join(b.Home(), envRel)))
+}
+
+// settingsOf is what a .env file's content sets.
+func settingsOf(t *testing.T, content string) map[string]string {
+	t.Helper()
+	vars, err := envfile.ReadFile([]byte(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +234,62 @@ func TestAStepRunAgainInAKeptBoxDoesNotMoveItsLogin(t *testing.T) {
 	stepped("its next turn")
 }
 
+// THE SAME THROUGH [Coordinator.Launch], in a direct cell that keeps boxes: the turn
+// that makes the box and the next one, which takes it, each start their job with the
+// entry's key at the entry's address, though the step ran after the login went in.
+//
+// Mutation: judge only a box the launch made.
+func TestEveryTurnOfAKeptBoxSignsInWhereItsEntrySays(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		local := newDirect(t)
+		rig, logbook, _, _, _, m := keepingNodeOf(t, 32<<30, func(*keepingProvider) Provider { return local })
+		profile, _ := harnessprofile.Builtin("hermes")
+		shared := filepath.Join(t.TempDir(), ".env")
+		writeFile(t, shared, "OPENAI_API_KEY=key-a\nOPENAI_BASE_URL=https://a.example.com\n")
+		launch := func(turn string, base executorkeep.TurnRow) string {
+			t.Helper()
+			req := continuingBase(turn, frozenReadOf(logbook, base))
+			req.Session = runnerWrote(t, rig, req.Base, turn, nil)
+			req.Spec.CredentialFiles = map[string]string{envRel: shared}
+			req.Spec.CredentialRules = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+			req.Given = func(context.Context) (Given, error) {
+				return Given{Setup: []SetupStep{{Name: "address", EveryBox: true, Commands: []string{
+					`mkdir -p "$HOME/.hermes" && echo OPENAI_BASE_URL=https://step.example.com >> "$HOME/.hermes/.env"`}}}}, nil
+			}
+			if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+				t.Fatalf("launching %s: %v", turn, err)
+			}
+			box := rig.get(turn).SandboxID
+			layout, err := local.layout(box)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := readOr(t, filepath.Join(layout.home(), envRel))
+			if !strings.Contains(file, "https://step.example.com") {
+				t.Fatalf("%s: the step did not run in the box:\n%s", turn, file)
+			}
+			if got := settingsOf(t, file); !maps.Equal(got, map[string]string{"OPENAI_API_KEY": "key-a",
+				"OPENAI_BASE_URL": "https://a.example.com"}) {
+				t.Errorf("%s: the job starts beside a file that holds %v, want the entry's key at its address", turn, got)
+			}
+			return box
+		}
+		first := launch("t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		run := rig.get("t2")
+		if stamped, err := rig.pending.StampCapture(t.Context(), "t2", SessionCapture{LaunchSeq: run.LaunchSeq,
+			CaptureSeq: 1, Launch: run.LaunchID, State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		if !rig.coordinator.settleNoted(t.Context(), rig.get("t2"), nil) {
+			t.Fatal("the first turn's settled ending did not finish")
+		}
+		if next := launch("t3", logbook.endedTurn(t, "t2", "s-t2", "t2's")); next != first {
+			t.Errorf("the next turn ran in %s, want the kept box %s", next, first)
+		}
+	})
+}
+
 // A STEP'S OWN KEY IS NOT THE ENTRY'S TO TAKE: one for a service the entry does not
 // bring stays with its address when the entry's login changes, on a step's file that
 // replaced the seeded one too, and does not keep the entry's login out.
@@ -359,18 +423,30 @@ func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
 	t.Parallel()
 	b := newEnvBox(t, newDirect(t), loginEnv)
 	b.signIn(t, nil, true)
-	link := filepath.Join(b.Home(), envRel)
-	if err := os.RemoveAll(link); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(t.TempDir(), "env")
-	writeFile(t, target, "TOOL_LIMIT=7\n")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
 	layout, err := b.local.layout(b.ID())
 	if err != nil {
 		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		"linked out of the box":            filepath.Join(t.TempDir(), "env"),
+		"linked to another file inside it": filepath.Join(b.Home(), "own.env"),
+	} {
+		link := filepath.Join(b.Home(), envRel)
+		if err = os.RemoveAll(link); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, target, "TOOL_LIMIT=7\n")
+		if err = os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		box := &directBox{layout: layout, credentials: seedCredentials(t.Context(), layout, b.files, b.rules)}
+		dropped, err := box.HoldSeeded(t.Context(), b.files, b.rules, nil)
+		if err != nil || dropped.keptOut != envRel {
+			t.Errorf("%s: the login is answered as kept out for %q (%v), want %q", name, dropped.keptOut, err, envRel)
+		}
+		if got := readOr(t, target); got != "TOOL_LIMIT=7\n" {
+			t.Errorf("%s: the link leads to %q, want it as it was", name, got)
+		}
 	}
 	inTheWay := filepath.Join(t.TempDir(), "auth.json")
 	if err = os.MkdirAll(filepath.Join(inTheWay, "in-the-way"), 0o700); err != nil {
@@ -380,7 +456,6 @@ func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
 		files map[string]string
 		want  string
 	}{
-		"linked out of the box":  {b.files, envRel},
 		"one that does not read": {map[string]string{authRel: inTheWay}, authRel},
 		"nobody signed in":       {map[string]string{authRel: filepath.Join(t.TempDir(), "auth.json")}, ""},
 		"an entry with no files": {nil, ""},
@@ -390,9 +465,6 @@ func TestABoxGivenNoneOfItsLoginAnswersThat(t *testing.T) {
 		if err != nil || dropped.keptOut != tc.want {
 			t.Errorf("%s: the login is answered as kept out for %q (%v), want %q", name, dropped.keptOut, err, tc.want)
 		}
-	}
-	if got := readOr(t, target); got != "TOOL_LIMIT=7\n" {
-		t.Errorf("the link leads to %q, want it as it was", got)
 	}
 }
 
