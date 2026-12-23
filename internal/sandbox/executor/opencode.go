@@ -65,7 +65,10 @@ const openCodeUsageBefore = "crewlet.usage_before"
 const openCodeUsageBeforeUnread = "crewlet.usage_before_unread"
 
 // openCodeNothingHeld is what a run's script says, before the session, where the
-// one the run continues holds no message ([openCodeRunStart]).
+// one the run continues holds no message ([openCodeRunStart]): OpenCode would
+// answer in it as if it remembered. Only an answer of none, never a call that
+// failed (2.3.2 and 2.6.6), read off its first bytes, since a message can run to
+// tens of mebibytes.
 const openCodeNothingHeld = "crewlet: OpenCode holds no message of the session this run continues: "
 
 // openCodeBeganEvent is the type of the line a run's script writes just before
@@ -746,11 +749,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 // anew, `from` before `release`, and moved over the old whole, since its
 // reader stops at the release; the end's pack trims by it ([trimStartVar]).
 // Anything that fails writes no `from`: "not known", never "the whole session".
-//
-// A SESSION OF NO MESSAGES ENDS THE RUN HERE ([openCodeNothingHeld]): OpenCode
-// would answer in it as if it remembered. An answer of none, never a call that
-// failed (2.3.2 and 2.6.6). Read off the answer's first bytes, since a message
-// can run to tens of mebibytes.
+// An answer of no message ends the run ([openCodeNothingHeld]).
 func openCodeRunStart(paths Paths, times openCodeTimes, ans string) string {
 	rec := shellword.Quote(paths.SessionRecord())
 	next := shellword.Quote(paths.SessionRecord() + ".next")

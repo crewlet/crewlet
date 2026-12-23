@@ -106,9 +106,8 @@ func serveCodexStandIn(socket, record string) int {
 // turn/interrupt, recorded to record/interrupted. Where record/server-dies exists,
 // the first thread/backgroundTerminals/list ends the server, as a crash would.
 // Where record/idle exists no turn is in flight, where record/final does the turn
-// ended before the interrupt reached it: either way it is refused as Codex refuses
-// one of no turn, to record/interrupt-refused. A thread's commands left running are
-// record/shells-<id>'s `<item> <command>` lines.
+// ended before the interrupt reached it: either way it is refused as of no turn, to
+// record/interrupt-refused. record/shells-<id> is a thread's commands left running.
 func answerCodexStandIn(ws *websocket.Conn, record string) {
 	dec := json.NewDecoder(ws)
 	thread := ""
