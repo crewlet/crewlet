@@ -109,9 +109,9 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			false, stayScheduled},
 		{"a wake the ledger worked", woken, wake, here, true, stayWorked},
 		{"an event that is no comment", woken, events.New(types.ExternalNotification{Body: "closed"},
-			events.TraceContext{}), here, false, stayNoComment},
+			events.TraceContext{}), here, false, stayUnsaid},
 		{"an assignment", woken, events.New(types.TaskAssigned{TaskID: "t-1"}, events.TraceContext{}), here, false,
-			stayNoComment},
+			stayUnsaid},
 		{"no item on either side", bare, wake, wakeOrigin{conversation: "chat:C2"}, false, stayOtherWork},
 		{"an empty item on either side", sandbox.PendingRun{TurnID: "run-1", WorkItem: &types.WorkItem{}}, wake,
 			wakeOrigin{conversation: "chat:C2", item: &types.WorkItem{}}, false, stayOtherWork},
@@ -182,7 +182,7 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 	} {
 		stays := stayOtherWork
 		if tc.ev == assigned {
-			stays = stayNoComment
+			stays = stayUnsaid
 		}
 		to, why := routeOf(tc.runs, tc.ev, tc.o, false, false, nil, tc.lead)
 		switch {
@@ -216,7 +216,7 @@ func TestTheRoutersOutcomesAndRulesAreClosed(t *testing.T) {
 }
 
 // A WAKE IS CLAIMED BY EXACTLY THE KEYS ITS DELIVERY IS DROPPED BY. Its own, and
-// a chat message's in a thread: a claim missing one leaves the delivery to run
+// a chat message's in a thread, answered or only shown: a claim missing one leaves the delivery to run
 // again after the run read it. The drop's read asks one more, whether an ended
 // run gave the message back, which drops nothing.
 //
@@ -250,8 +250,8 @@ func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 			t.Errorf("%s: the router claims %v, the delivery is dropped by %v", name, got, drops)
 		}
 	}
-	if len(deliveryKeys(inThread)) != 2 {
-		t.Error("a chat message in a thread is claimed without its message key")
+	if len(deliveryKeys(inThread)) != 3 {
+		t.Error("a chat message in a thread that asks nothing is claimed without its message's keys")
 	}
 }
 
@@ -481,17 +481,16 @@ func TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn(
 	}
 }
 
-// A WAKE THE RUN READ BINDS ITS TURN AS ITS OWN TRIGGER WOULD, AND READS ITS
-// CONVERSATION THROUGH IT. The resumed turn owes the answer the read wake
-// owes (its delivery check and review hold it to it), and the seat's
-// seen-through mark for the wake's conversation moves to the wake's record at
-// the claim, so a later message there at or below it that asks nothing is
-// absorbed (ADR-0120). A wake the run never read owes the turn nothing and
-// moves no mark.
+// A WAKE THE RUN READ BINDS ITS TURN AS ITS OWN TRIGGER WOULD, AND SPEAKS FOR NO
+// OTHER. The resumed turn owes the answer the read wake owes (its delivery check
+// and review hold it to it); the seat's seen-through mark for the conversation
+// stays a completed turn's to move (ADR-0120), so an earlier message there that
+// asks nothing, and that the run was never handed, runs as a turn of its own. A
+// wake the run never read owes the turn nothing.
 //
 // Mutation: drop the read wakes' obligations from turnReply (what the resume
-// asks), or the claim's seeThrough, and this goes red.
-func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T) {
+// asks), or move the mark at the claim, and this goes red.
+func TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
@@ -499,9 +498,6 @@ func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	if got := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")); !got.Equal(turn.NoReply()) {
 		t.Fatalf("a wake no step read binds the turn to %v, want nothing", got)
-	}
-	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
-		t.Fatalf("a wake no step read moved the conversation's mark to %v", mark)
 	}
 	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
 	viewHolds(t, box, 1)
@@ -515,15 +511,13 @@ func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T)
 		ReplyFor([]*events.Event{followUp}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn whose run read the follow-up owes %v, want the follow-up's own %v", got, want)
 	}
-	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); mark.Seq != 7 {
-		t.Fatalf("the conversation's mark is %v after the run read the record at 7", mark)
+	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
+		t.Errorf("the run's read of the record at 7 moved the conversation's mark to %v", mark)
 	}
-	older := r.publish(t, "lead", "chat:C1", "fyi, the build is green", 6, false)
+	older := r.stateMoveAt(t, 6)
 	d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
-	if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{older}); len(surviving) != 0 ||
-		skipped[older.ID] != skipAbsorbed {
-		t.Errorf("a message asking nothing below the read wake's record runs (%d left, cause %v)",
-			len(surviving), skipped[older.ID])
+	if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{older}); len(surviving) != 1 {
+		t.Errorf("a change the run was never handed is dropped (%v) for a message it read after it", skipped[older.ID])
 	}
 }
 

@@ -133,6 +133,14 @@ does one sealed under a key the node does not hold, whose wait for the key runs
 from the passes' end. The passes a
 relaunch waits on are shortened the same way, from when its frame starts to wait.
 
+**A launch waiting for their room does too, only where the answer is held up.**
+The passes hold the run's room on its node, and a launch waiting for room holds
+the turn slot and the control topic the answer is claimed through, so the two
+could wait for each other until the passes' bound. An answer still unclaimed a
+poll's interval after they began, with a launch waiting, leaves them 30 seconds.
+One claimed in time leaves them whole, or a seat on a full node would never
+finish writing down what it learned.
+
 **How a pause and its kin end them.** A pause that stops running work stops
 them; a pause that does not lets them run to their bound. Retiring the seat,
 the turn's cap and its deadline cut them. A seat moving to another node goes

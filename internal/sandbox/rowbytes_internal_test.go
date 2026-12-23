@@ -1157,7 +1157,7 @@ func worstRow(t *testing.T) PendingRun {
 		// failure at its bound.
 		Passes: &RunPasses{Launch: uuid.NewString(), Passes: worstPasses(),
 			Since: coord.StoredOn[coord.InRuns](worstAt), Until: coord.StoredOn[coord.InRuns](worstAt),
-			ForMail: true, Over: PassStopped, Why: markup(PassWhyMax), Collected: true, CollectedAt: worstAt,
+			Hastened: HasteForMail, Over: PassStopped, Why: markup(PassWhyMax), Collected: true, CollectedAt: worstAt,
 			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
 				Epoch: math.MaxInt64},
 			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,

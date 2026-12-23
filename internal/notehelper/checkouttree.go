@@ -19,7 +19,7 @@ import (
 // frontmatter scopes it to the paths its harness loads it for itself
 // (Copilot 1.0.129's and Claude Code 2.1.310's .claude/rules, Qwen Code
 // 0.28.4's .qwen/rules), walked and read as the slot's form, its harness,
-// does. The package doc's "Checkouts below the working directory" has each
+// does. The package doc's "Checkouts in the workspace" has each
 // form's rules and the measurements they match.
 
 // instructionSlot is one slot of [checkoutSpec.Instructions]: Names, of which

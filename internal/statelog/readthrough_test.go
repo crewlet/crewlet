@@ -65,7 +65,7 @@ func TestAStampedReadIsNeverBelowOneAnotherNodeAnsweredBeforeIt(t *testing.T) {
 	t.Parallel()
 	q := soloBroker(t, js.Config{SyncAlways: true})
 	hold := storetest.HoldCommits(t)
-	a := running(newWiredNodeWith(t, q, "node-a", store.Options{WrapDriver: hold.Wrap}))
+	a := running(newWiredNodeWith(t, q, "node-a", wiredOptions{store: store.Options{WrapDriver: hold.Wrap}}))
 	b := running(newWiredNode(t, q, "node-b"))
 	ctx, cancel := context.WithTimeout(t.Context(), heldBudget)
 	defer cancel()

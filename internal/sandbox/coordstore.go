@@ -1942,9 +1942,14 @@ func (s *CoordStore) MoveToFinishing(ctx context.Context, turnID, ending string)
 	return won, err
 }
 
-// HastenPasses brings the bound of passes a run waits on forward for a waiting
-// message. See the contract on [PendingStore].
-func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error) {
+// HastenPasses brings the bound of a run's passes forward for what waits on
+// them. See the contract on [PendingStore].
+func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, why PassHaste,
+	within time.Duration) (bool, error) {
+	if !why.Valid() {
+		return false, fmt.Errorf("sandbox: run %s's passes cannot be hastened for %q: want %q or %q",
+			turnID, why, HasteForMail, HasteForRoom)
+	}
 	now, err := s.RunsNow(ctx)
 	if err != nil {
 		return false, fmt.Errorf("sandbox: reading the clock run %s's passes are hastened by: %w", turnID, err)
@@ -1952,13 +1957,12 @@ func (s *CoordStore) HastenPasses(ctx context.Context, turnID, launch string, wi
 	until := coord.StoredOn[coord.InRuns](now.Shown().Add(within))
 	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
 		p := run.JobPasses()
-		waits := run.Status == StatusFinishing || run.Status == StatusResumed
-		if p == nil || run.LaunchID != launch || !waits || p.ForMail ||
+		if p == nil || run.LaunchID != launch || !why.hastens(run) || p.Hastened != "" ||
 			p.Over != "" || p.Collected || !until.Before(p.Until) {
 			return false
 		}
 		next := *p
-		next.Until, next.ForMail = until, true
+		next.Until, next.Hastened = until, why
 		run.Passes = &next
 		return true
 	})

@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/workkey"
 )
 
@@ -88,6 +87,8 @@ type wakeSealBody struct {
 	Earlier      []steer.EarlierRun `json:"earlier"`
 	Meet         string             `json:"meet"`
 	Seq          int                `json:"seq"`
+
+	Happened *types.NotificationEvent `json:"happened,omitempty"`
 }
 
 // errNoWakeSeal is a wake sealed by run steers built with no wake seal.
@@ -120,7 +121,7 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
-			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq,
+			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, Happened: w.Happened,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
@@ -176,7 +177,7 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq,
+		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, Happened: body.Happened,
 		HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
 }
 
@@ -245,9 +246,10 @@ func roomOfWake(w steer.Wake) sandbox.WakeRoom {
 }
 
 // redirects reports whether w is the word of whom its run works for or of who
-// leads its seat, which is shown before anybody else's.
+// leads its seat, which is shown before anybody else's. AN EVENT NEVER IS, whoever
+// caused it: one push can fail ten checks.
 func redirects(w steer.Wake) bool {
-	return w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead
+	return w.Happened == nil && (w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead)
 }
 
 // maxWakeItemUnits is the most UTF-16 units one wake item's message may take
@@ -373,9 +375,10 @@ func handedBackWorkedKey(trigger string) string {
 // every key its deliveries are dropped by ([steer.Wake.Keys]). Record is a
 // create, so a claim made again changes nothing. A key the ledger does not
 // take is said (steer_wake_unclaimed): that delivery runs as a turn of its
-// own, the safe direction, and the ending claims it again. Then its
-// conversation is read through its position ([runSteers.seeThrough]). One
-// another run handed back still runs its own turn, until this run's turn ends
+// own, the safe direction, and the ending claims it again. IT MOVES NO
+// SEEN-THROUGH MARK (ADR-0120), a completed turn's alone to move: a wake the run's
+// record refused can stand below one it took, and the mark would drop it unread.
+// One another run handed back still runs its own turn, until this run's turn ends
 // with it answered ([runSteers.takenOver]).
 func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.Wake) {
 	if s.completions == nil {
@@ -384,8 +387,8 @@ func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.
 	at := s.now().UTC()
 	for _, w := range wakes {
 		if w.HandedBack {
-			// ITS OWN TURN'S TO WORK, and its conversation is read through
-			// by that turn: a claim landing after the hand-back marks nothing.
+			// ITS OWN TURN'S TO WORK: a claim landing after the hand-back marks
+			// nothing.
 			continue
 		}
 		keys := make([]string, 0, len(w.Triggers)+len(w.Keys))
@@ -401,27 +404,6 @@ func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.
 				break
 			}
 		}
-		s.seeThrough(ctx, ident.turn.AgentHandle, w)
-	}
-}
-
-// seeThrough moves the seat's seen-through mark for w's conversation to the
-// record w was derived from, as a completed turn's own triggers move it
-// ([Dispatcher.advanceSeen], ADR-0120): AT THE CLAIM, the moment the run read
-// it, since a joined wake's delivery is never a turn's to record, and a later
-// wake there at or below it that asks nothing was read with it. Forward only;
-// a mark not taken is said, and that later wake runs, the safe direction.
-func (s *runSteers) seeThrough(ctx context.Context, handle string, w steer.Wake) {
-	if s.seen == nil || w.Seen == "" || w.Partition == "" {
-		return
-	}
-	at, err := statelog.ParsePosition(w.Seen)
-	if err != nil {
-		return
-	}
-	if err := s.seen.Advance(ctx, handle, w.Partition, at); err != nil {
-		log.WarnContext(ctx, "seen_through_not_recorded", "seat", handle, "wake_id", w.ID, "error", err,
-			"detail", "a later message in the wake's conversation that asks nothing may run as a turn of its own")
 	}
 }
 

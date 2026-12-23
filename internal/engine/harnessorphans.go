@@ -121,10 +121,28 @@ func orphaned(h coord.HarnessPendingHead, nodes map[string]*coord.HarnessReads) 
 		func(r *coord.HarnessReads) bool { return r.MayOpen(h) })
 }
 
+// lostNow answers, for one drain or one take, whether a capture is LOST: past
+// [harnessPendingOrphan], opened by no live node, and found so by this node's turns
+// for [harnessPendingOrphanStood]. The nodes are read at most once, for the first
+// that all else holds of; an error is that they could not be.
+func (p harnessPending) lostNow(ctx context.Context) func(coord.HarnessPendingHead) (bool, error) {
+	nodes := sync.OnceValues(func() (map[string]*coord.HarnessReads, error) { return p.nodes(ctx) })
+	return func(h coord.HarnessPendingHead) (bool, error) {
+		now := p.writes.now()
+		if now.Sub(h.ID.TakenAt) <= harnessPendingOrphan || opensHere(p.cipher(), h) == nil ||
+			p.orphans.stood(h.ID.OpID, now) < harnessPendingOrphanStood {
+			return false, nil
+		}
+		live, err := nodes()
+		return err == nil && orphaned(h, live), err
+	}
+}
+
 // turn is this node's own at what waits, whoever holds the maintenance duty: it
-// keeps which captures no live node opens, then drains each set whose oldest has
-// waited [harnessPendingTurnAge] and opens here, the one its turns have left
-// longest first ([harnessPending.drainSets]). Bounded as the duty's sweep is.
+// keeps which captures no live node opens, then drains each set whose oldest, less
+// the lost, has waited [harnessPendingTurnAge] and opens here, the one its turns
+// have left longest first ([harnessPending.drainSets]). Bounded as the duty's sweep
+// is.
 func (p harnessPending) turn(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, harnessPendingSweep)
 	defer cancel()
@@ -147,8 +165,12 @@ func (p harnessPending) turn(ctx context.Context) error {
 			old = append(old, h)
 		}
 	}
-	failed := []error{p.findOrphans(ctx, old, now)}
-	return errors.Join(append(failed, p.drainSets(ctx, p.turned, listing.Heads,
+	failed, lost := []error{p.findOrphans(ctx, old, now)}, p.lostNow(ctx)
+	heads := slices.DeleteFunc(listing.Heads, func(h coord.HarnessPendingHead) bool {
+		gone, err := lost(h)
+		return err == nil && gone
+	})
+	return errors.Join(append(failed, p.drainSets(ctx, p.turned, heads,
 		func(oldest coord.HarnessPendingHead) bool {
 			return now.Sub(oldest.ID.TakenAt) > harnessPendingTurnAge && opensHere(cipher, oldest) == nil
 		})...)...)
@@ -172,39 +194,32 @@ func (p harnessPending) findOrphans(ctx context.Context, old []coord.HarnessPend
 	return err
 }
 
-// errNoRoomToMake is that none of what waits may end, or that ending it would let
-// nothing in.
-var errNoRoomToMake = errors.New("engine: no more of the seat's waiting harness memory may end for it")
+// errNoRoomToMake is that ending all that may end of what waits would not let the
+// new one in.
+var errNoRoomToMake = errors.New("engine: what may end of the seat's waiting harness memory makes no room for it")
 
-// makeRoom ends what holds up c's own seat and harness ([harnessPending.inTheWay]),
-// where file refused c as full says, and answers how many it ended: its caller then
-// drains again. EACH IS ASKED ABOUT AGAIN BEFORE IT ENDS, and the rest left where
-// one no longer may: a node holding its key may have come back since. None ends for
-// a c that changes nothing. Asked only where a drain has found that every node reads
-// what an end writes.
-func (p harnessPending) makeRoom(ctx context.Context, c sandbox.MemoryCapture, full *pendingFull) (int, error) {
+// makeRoom ends as many of c's own seat and harness as let c wait, where file
+// refused c as full says ([harnessPending.mayEnd]). EACH IS ASKED ABOUT AGAIN BEFORE
+// IT ENDS, and the rest left where one no longer may: a node holding its key may
+// have come back since. None ends for a c that changes nothing. Asked only where a
+// drain has found that every node reads what an end writes.
+func (p harnessPending) makeRoom(ctx context.Context, c sandbox.MemoryCapture, full *pendingFull) error {
 	if len(c.Changes) == 0 {
-		return 0, errNoRoomToMake
+		return errNoRoomToMake
 	}
 	ctx, cancel := context.WithTimeout(ctx, harnessPendingWait)
 	defer cancel()
 	heads, err := p.waiting(ctx, c.Handle, c.Harness)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	nodes, err := p.nodes(ctx)
+	ends, err := p.mayEnd(ctx, heads, full)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	lost, err := p.inTheWay(ctx, heads, nodes, full)
-	if err != nil || len(lost) == 0 {
-		return 0, cmp.Or(err, errNoRoomToMake)
-	}
-	for i, h := range lost {
-		if i > 0 {
-			if nodes, err = p.nodes(ctx); err != nil || !orphaned(h, nodes) {
-				return i, cmp.Or(err, errNoRoomToMake)
-			}
+	for _, h := range ends {
+		if gone, err := p.lostNow(ctx)(h); err != nil || !gone {
+			return cmp.Or(err, errNoRoomToMake)
 		}
 		ended, err := p.drop(ctx, h, nil, fmt.Sprintf("a bound on what waits is reached and no live node opens it: %v",
 			opensHere(p.cipher(), h)))
@@ -212,54 +227,43 @@ func (p harnessPending) makeRoom(ctx context.Context, c sandbox.MemoryCapture, f
 			err = p.settle(ctx, h, ended)
 		}
 		if err != nil {
-			return i, err
+			return err
 		}
 	}
-	return len(lost), nil
+	return nil
 }
 
-// inTheWay is which of heads, a seat's captures of one harness oldest first, end so
-// that something gets in: the capture full refused, or what waits behind them. From
-// the oldest, one that opens here is out of the way without an end, the next drain's
-// to apply; one that is lost ends; any other stops the count. AS FEW AS LET THE NEW
-// ONE IN, which it is with all of them out of the way, whatever its size: nothing is
-// ahead of it then. Where the count stops short of that, those end that one a node
-// opens waits behind, here or elsewhere, and none for the sake of one nobody opens.
-//
-// LOST is past [harnessPendingOrphan], opened by none of nodes, found so by this
-// node's turns for [harnessPendingOrphanStood], and its run marked by its take: one
-// that is not stays filed once ended ([harnessPending.settle]), and so does one that
-// opens here, whose bytes then free nothing yet.
-func (p harnessPending) inTheWay(ctx context.Context, heads []coord.HarnessPendingHead,
-	nodes map[string]*coord.HarnessReads, full *pendingFull) ([]coord.HarnessPendingHead, error) {
+// mayEnd is which of heads, a seat's captures of one harness oldest first, end so
+// that the capture full refused may wait: from the oldest, as few of the lost as
+// make its room at both bounds, and NONE WHERE ALL OF THEM WOULD NOT. A lost one
+// holds up nothing ([harnessPending.drain]), so it ends for its room alone, and
+// where its take has not marked its run it has none to give: ended, it stays filed
+// until that has ([harnessPending.settle]).
+func (p harnessPending) mayEnd(ctx context.Context, heads []coord.HarnessPendingHead, full *pendingFull) (
+	[]coord.HarnessPendingHead, error) {
 
-	now, cipher := p.writes.now(), p.cipher()
-	var lost, gone []coord.HarnessPendingHead
-	release := 0 // how many of lost hold up one that a node opens
+	lost := p.lostNow(ctx)
+	var ends []coord.HarnessPendingHead
 	for _, h := range heads {
-		here := opensHere(cipher, h) == nil
-		if !here && !orphaned(h, nodes) {
-			return lost, nil
+		gone, err := lost(h)
+		if err != nil {
+			return nil, err
+		}
+		if !gone {
+			continue
 		}
 		_, marked, err := p.row(ctx, h)
-		switch {
-		case err != nil:
+		if err != nil {
 			return nil, err
-		case here:
-			if release = len(lost); !marked {
-				continue
-			}
-		case !marked || now.Sub(h.ID.TakenAt) <= harnessPendingOrphan ||
-			p.orphans.stood(h.ID.OpID, now) < harnessPendingOrphanStood:
-			return lost[:release], nil
-		default:
-			lost = append(lost, h)
 		}
-		if gone = append(gone, h); full.freed(gone) {
-			return lost, nil
+		if !marked {
+			continue
+		}
+		if ends = append(ends, h); full.freed(ends) {
+			return ends, nil
 		}
 	}
-	return lost, nil
+	return nil, errNoRoomToMake
 }
 
 // missingKey is the first key, the oldest capture's first, that a waiting

@@ -142,7 +142,17 @@ type threadBlock struct {
 	// answered are the messages the block showed that were waiting for this
 	// turn, each at the version it was shown at. See
 	// [Blocks.ThreadContextAnswered].
-	answered []Answered
+	answered []ShownMessage
+	// shown is every message the block showed but the seat's own. See
+	// [Blocks.ThreadContextShown].
+	shown []ShownMessage
+}
+
+// lineMessage is the message a rendered line shows, zero for a line that shows
+// none of another's, and whether it was waiting for this turn.
+type lineMessage struct {
+	ShownMessage
+	waiting bool
 }
 
 // threadContext renders the block.
@@ -179,15 +189,14 @@ func (f *Fetcher) threadContext(ctx context.Context, r Request) threadBlock {
 // exempt from every bound. The root is the first message, never "the first
 // line that rendered" ([notify.ThreadReader]'s answer): one with nothing
 // renderable keeps its slot as [UnrenderableRootLine], else the oldest reply
-// would be promoted. It records which waiting messages it showed
-// ([Blocks.ThreadContextAnswered]): only those rendered, since a recorded one
-// has later deliveries dropped.
+// would be promoted. It records which messages it showed, and which of them were
+// waiting ([Blocks.ThreadContextShown], [Blocks.ThreadContextAnswered]): only those
+// rendered, since a recorded one has later deliveries dropped.
 func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string) threadBlock {
 	lines := make([]string, 0, len(read.Messages))
-	// waiting runs beside lines: the message a line rendered, by its id and
-	// the version it was shown at, when that message was waiting for this
-	// turn, and the zero Answered for every other line.
-	waiting := make([]Answered, 0, len(read.Messages))
+	// messages runs beside lines: the message each rendered, by its id and the
+	// version it was shown at.
+	messages := make([]lineMessage, 0, len(read.Messages))
 	// authors runs beside them too: who said each line, so the fence names
 	// the speakers of what it holds and nobody whose message was left out.
 	authors := make([]provenance.Author, 0, len(read.Messages))
@@ -204,7 +213,7 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 				// THE ENGINE'S WORDS in the root's slot, so the engine is
 				// their author.
 				lines = append(lines, UnrenderableRootLine)
-				waiting = append(waiting, Answered{})
+				messages = append(messages, lineMessage{})
 				authors = append(authors, provenance.Author{Kind: iam.ActorSystem})
 				continue
 			}
@@ -213,7 +222,11 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 			continue
 		}
 		lines = append(lines, line)
-		waiting = append(waiting, waitingFor[i])
+		message := lineMessage{waiting: waitingFor[i]}
+		if !m.Own {
+			message.ShownMessage = ShownMessage{ID: m.ID, Version: m.Version}
+		}
+		messages = append(messages, message)
 		authors = append(authors, f.author(r, m, backend))
 	}
 	posts := len(lines)
@@ -246,11 +259,11 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 	lines, middle := splitThread(lines)
 	// The same split, beside the lines: splitThread keeps the root's slot
 	// and the newest, so a middle is lines[1 : 1+len(middle)].
-	var waitingMiddle []Answered
+	var messagesMiddle []lineMessage
 	var authorsMiddle []provenance.Author
 	if len(middle) > 0 {
-		waitingMiddle = waiting[1 : 1+len(middle)]
-		waiting = append(append([]Answered{}, waiting[0]), waiting[1+len(middle):]...)
+		messagesMiddle = messages[1 : 1+len(middle)]
+		messages = append(append([]lineMessage{}, messages[0]), messages[1+len(middle):]...)
 		authorsMiddle = authors[1 : 1+len(middle)]
 		authors = append(append([]provenance.Author{}, authors[0]), authors[1+len(middle):]...)
 	}
@@ -267,7 +280,7 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 	if len(middle) > 0 {
 		if len(strings.Join(middle, "\n")) <= threadMaxChars/threadEarlierShare {
 			lines = append(append(append([]string{}, lines[0]), middle...), lines[1:]...)
-			waiting = append(append(append([]Answered{}, waiting[0]), waitingMiddle...), waiting[1:]...)
+			messages = append(append(append([]lineMessage{}, messages[0]), messagesMiddle...), messages[1:]...)
 			authors = append(append(append([]provenance.Author{}, authors[0]), authorsMiddle...), authors[1:]...)
 			posts += len(middle)
 		} else {
@@ -302,24 +315,26 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 			"thread are not shown; read the thread itself with your chat tools if " +
 			"you need them.)_")
 	}
-	var answered []Answered
-	for _, a := range waiting {
-		if a.ID != "" {
-			answered = append(answered, a)
+	var answered, shown []ShownMessage
+	for _, m := range messages {
+		if m.ID == "" {
+			continue
+		}
+		shown = append(shown, m.ShownMessage)
+		if m.waiting {
+			answered = append(answered, m.ShownMessage)
 		}
 	}
 	return threadBlock{
 		text: b.String(), posts: posts,
 		read: true, stoppedShort: read.StoppedShort,
-		answered: answered,
+		answered: answered, shown: shown,
 	}
 }
 
 // waitingMessages marks, by position, the messages waiting for the turn the
 // trigger woke: the trigger writer's, written for whom the turn works for
-// (workingFor), after this seat's last reply and before the trigger. Each is
-// named by id and version read ([notify.Message.Version]), so its mark drops
-// the wake of the edit shown, never a later one.
+// (workingFor), after this seat's last reply and before the trigger.
 //
 // Nothing unless the read reached the trigger. Only the trigger writer's
 // (ADR-0109): another's is owed a turn of its own and would be dropped when it
@@ -327,7 +342,7 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 // the trigger document's, which keeps its post's carrier across an edit made
 // for somebody else; nothing if the read could not say
 // ([notify.Transcript.WorkingForUnread]).
-func waitingMessages(read notify.Transcript, trigger string, workingFor *types.WorkingFor) map[int]Answered {
+func waitingMessages(read notify.Transcript, trigger string, workingFor *types.WorkingFor) map[int]bool {
 	if trigger == "" || read.StoppedShort || read.WorkingForUnread {
 		return nil
 	}
@@ -345,7 +360,7 @@ func waitingMessages(read notify.Transcript, trigger string, workingFor *types.W
 		return nil
 	}
 	whom := notify.WorkingForKey(workingFor)
-	out := map[int]Answered{}
+	out := map[int]bool{}
 	for i := at - 1; i >= 0; i-- {
 		m := read.Messages[i]
 		if m.Own {
@@ -353,7 +368,7 @@ func waitingMessages(read notify.Transcript, trigger string, workingFor *types.W
 		}
 		if m.ID != "" && m.ID != trigger && m.SenderID == writer &&
 			notify.WorkingForKey(m.WorkingFor) == whom {
-			out[i] = Answered{ID: m.ID, Version: m.Version}
+			out[i] = true
 		}
 	}
 	return out

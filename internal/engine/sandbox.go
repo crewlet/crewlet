@@ -3347,6 +3347,13 @@ func (e *Engine) sandboxSeatRuns(handle string) (atCap, awaitsAnswer bool) {
 	return count.AtCap(), count.Awaiting > 0
 }
 
+// startsBeside reports whether handle's seat has a slot for a turn beside its
+// runs, below its cap: never on a node with no runtime.
+func (e *Engine) startsBeside(handle string) bool {
+	rt := e.sandbox.Load()
+	return rt != nil && !rt.coordinator.SeatCount(handle).AtCap()
+}
+
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
 // seat, and the deferral alone stands.

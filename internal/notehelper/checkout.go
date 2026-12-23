@@ -19,14 +19,14 @@ import (
 )
 
 // THE CHECKOUT CORE hands a run the instructions and skills of each repository
-// checked out directly under its working directory, which a harness started
-// there does not load as a session started in the checkout would. It names no
+// checked out directly in its workspace, which a harness does not load as a
+// session started in the checkout would. It names no
 // harness: a [checkoutSpec] says what one reads from a checkout's root and
 // where the run's copies go, checkout-launch runs it once before the harness
 // starts, and a harness's nested adapter (codex-nested, pi-nested) runs it
 // after each of the main loop's tool calls and writes what it claimed in its
 // harness's shape.
-// The package doc's "Checkouts below the working directory" has the contract.
+// The package doc's "Checkouts in the workspace" has the contract.
 
 // checkoutSpec is what a harness reads from a checkout's root and where a run
 // puts its copies: Instructions, the slots ([instructionSlot]), every slot's
@@ -94,9 +94,11 @@ func (s skillSep) String() string {
 // nested adapter that hands skills alone (its spec then names no instruction
 // file); Budget, the bound the sections share with what loads beside them (nil
 // for none); Skipped, lines for the run's skip log ([skippedLog]); RepoConfig,
-// for a harness that loads a checkout's own config only as a root it adds. The
-// working directory is the adapter's own.
+// for a harness that loads a checkout's own config only as a root it adds.
+// Workdir is the box's workspace, which every clone goes into: named, since a
+// harness may start elsewhere and its script with it ([workdir]).
 type launchConfig struct {
+	Workdir          string            `json:"workdir"`
 	State            string            `json:"state"`
 	Agents           string            `json:"agents"`
 	First            []string          `json:"first"`
@@ -108,8 +110,8 @@ type launchConfig struct {
 }
 
 // nestedConfig is what -config names for a nested adapter, written by
-// checkout-launch: the state directory, the working directory its checkouts
-// sit directly under, and the launch's spec; firing, not on the wire, is the
+// checkout-launch: the state directory, the launch's Workdir, links followed,
+// and the launch's spec; firing, not on the wire, is the
 // firing's own bound where its adapter takes -room, in place of FiringLimit.
 type nestedConfig struct {
 	State   string `json:"state"`
@@ -122,7 +124,7 @@ type nestedConfig struct {
 // listing carries: the Agent Skills specification's bound on the field.
 const maxSkillDescription = 1024
 
-// handedCheckout is a checkout claimed: its name under the working directory,
+// handedCheckout is a checkout claimed: its name in the workspace,
 // its root, its instructions ("" for none), the files they were read from
 // (parts, as the core read them; files, as a gate names them), and the skills
 // copied for it.
@@ -147,16 +149,13 @@ type handedSkill struct {
 	name, description, path string
 }
 
-// runCheckoutLaunch hands the checkouts under its working directory their
+// runCheckoutLaunch hands the checkouts in the run's workspace their
 // instructions and skills as the run starts, and writes the state a nested
 // adapter reads. Exit 0 once written, 1 where it could not write them or the
 // home refused the start ([homeRefusal]).
 func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io.Writer,
 	getenv func(string) string) int {
-	cwd, err := os.Getwd()
-	if err == nil {
-		err = checkoutLaunch(f.config, cwd, stdin, stderr, getenv)
-	}
+	err := checkoutLaunch(f.config, stdin, stderr, getenv)
 	var refused *homeRefusal
 	switch {
 	case errors.As(err, &refused):
@@ -169,10 +168,20 @@ func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io
 	return exitDone
 }
 
-// checkoutLaunch is checkout-launch run in the working directory cwd, a
-// gated spec's gate read from stdin, and the base Gitlet's clones come from
-// read from getenv ([gitURLVar]).
-func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, getenv func(string) string) error {
+// workdir is dir, a launch's or its nested adapter's Workdir, its links
+// followed, as a checkout's root is named. NEVER THE ADAPTER'S OWN DIRECTORY in
+// its place: a script that stands elsewhere would find no checkout and say
+// nothing.
+func workdir(dir string) (string, error) {
+	if dir == "" {
+		return "", errors.New("the config names no workdir")
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// checkoutLaunch is checkout-launch, a gated spec's gate read from stdin, and
+// the base Gitlet's clones come from read from getenv ([gitURLVar]).
+func checkoutLaunch(config string, stdin io.Reader, stderr io.Writer, getenv func(string) string) error {
 	raw, err := readBounded(config, maxConfig)
 	if err != nil {
 		return err
@@ -215,7 +224,7 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, geten
 			return err
 		}
 	}
-	work, err := filepath.EvalSymlinks(cwd)
+	work, err := workdir(c.Workdir)
 	if err != nil {
 		return err
 	}
@@ -604,7 +613,7 @@ func skippedListing(lines []string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "# Left out of the repositories below the working directory\n\n- " + strings.Join(lines, "\n- ")
+	return "# Left out of the repositories in the workspace\n\n- " + strings.Join(lines, "\n- ")
 }
 
 // maxListing bounds what one firing lists for the model, the skills it copied
@@ -690,7 +699,7 @@ func (b *listingBudget) listings(handed []handedCheckout, skipped []string) (ski
 }
 
 // readNested is a nested adapter's config, refused where it names no state or
-// working directory.
+// workdir.
 func readNested(path string) (nestedConfig, error) {
 	var c nestedConfig
 	raw, err := readBounded(path, maxConfig)
@@ -701,7 +710,7 @@ func readNested(path string) (nestedConfig, error) {
 		return c, err
 	}
 	if c.State == "" || c.Workdir == "" {
-		return c, errors.New("it names no state and working directory")
+		return c, errors.New("it names no state and workdir")
 	}
 	return c, nil
 }

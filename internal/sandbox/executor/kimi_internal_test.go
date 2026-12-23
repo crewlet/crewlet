@@ -158,21 +158,24 @@ func TestAKimiNoteAtIdleKeepsTheRunGoing(t *testing.T) {
 	}
 }
 
-// A KIMI RUN THAT MET A RATE LIMIT FAILS AND REPORTS IT as the record's own
-// turn end, the line the kimi-code profile's limit events read (`in: record`).
+// A KIMI RUN THAT MET A RATE LIMIT OR SPENT ITS QUOTA FAILS AND REPORTS IT as the
+// record's own turn end, the line the kimi-code profile's limit events read (`in:
+// record`). 2.10.2 tells a used-up quota by the error's name alone.
 //
-// Mutation: report KAP's frame instead of the record's line — the profile's
-// matcher misses it and the case fails.
-func TestAKimiRateLimitIsReportedAsTheRecordsLine(t *testing.T) {
-	for _, release := range kimiReleases {
-		res, _ := kimiRead(t, release, "ratelimit.stream.jsonl")
-		if res.Success || !strings.Contains(res.Error, "5-hour usage limit") {
-			t.Fatalf("%s: result = %+v, want the provider's words as the failure", release, res)
+// Mutation: report KAP's frame instead of the record's line, or read the quota by
+// its code, and a case fails.
+func TestAKimiLimitIsReportedAsTheRecordsLine(t *testing.T) {
+	for _, tc := range []struct{ release, stream, words, named string }{
+		{kimiSupported(), "ratelimit.stream.jsonl", "5-hour usage limit", `"code":"provider.rate_limit"`},
+		{"2.10.2", "quota.stream.jsonl", "exceeded your current token quota", `"name":"APIProviderQuotaExhaustedError"`},
+	} {
+		res, _ := kimiRead(t, tc.release, tc.stream)
+		if res.Success || !strings.Contains(res.Error, tc.words) {
+			t.Fatalf("%s: result = %+v, want the provider's words as the failure", tc.stream, res)
 		}
 		for _, line := range []string{res.Limits, res.Event} {
-			if !strings.HasPrefix(line, `{"type":"turn.ended","agentId":"main"`) ||
-				!strings.Contains(line, `"code":"provider.rate_limit"`) {
-				t.Errorf("%s: line = %s, want the record's turn end naming the rate limit", release, line)
+			if !strings.HasPrefix(line, `{"type":"turn.ended","agentId":"main"`) || !strings.Contains(line, tc.named) {
+				t.Errorf("%s: line = %s, want the record's turn end naming the limit", tc.stream, line)
 			}
 		}
 	}

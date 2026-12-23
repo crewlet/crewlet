@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// WHAT A LOOP HOLDS PAST ITS CHECKPOINT WHEN ITS LOG MAY HAVE MOVED IS GIVEN
-// BACK, NEVER MIXED IN.
+// WHAT A LOOP HOLDS PAST ITS CHECKPOINT WHEN ITS LOG MAY HAVE MOVED IS DROPPED
+// AND READ AGAIN, NEVER MIXED IN.
 //
 // A broker restored under a running node (a crashed R1 log on interval fsync,
 // a copy brought back) ends below what the node was handed, and its next
@@ -168,15 +169,15 @@ func TestBarriersReachedPastTheCheckpointAreNotTheBaseARestoredLogIsAdmittedAgai
 	}
 }
 
-// A TAIL THE BUDGET SPLIT IS GIVEN BACK AT A FAILED FETCH.
+// A TAIL THE BUDGET SPLIT IS DROPPED AT A FAILED FETCH.
 //
 // Each record writes a whole transaction's rows, so a run of three commits one
 // and keeps two in hand. The broker is restored while the first commits: the
 // next fetch fails, and the log holds its own edits at the two and past them.
-// The tail goes back with the doubt, so only the restored log's records are
+// The tail goes with the doubt, so only the restored log's records are
 // applied past the checkpoint; a kept tail was applied before the restored
 // log's next edit, its own at those sequences skipped as redeliveries.
-func TestATailTheBudgetSplitIsGivenBackAtAFailedFetch(t *testing.T) {
+func TestATailTheBudgetSplitIsDroppedAtAFailedFetch(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
@@ -193,7 +194,7 @@ func TestATailTheBudgetSplitIsGivenBackAtAFailedFetch(t *testing.T) {
 	defer hold.Release()
 	// ONE ARRIVAL: offered one at a time, a fetch between two offers splits
 	// them, and what it leaves waits in the probe's queue, out of the loop's
-	// hand, so the restore finds no tail to give back and it is applied.
+	// hand, so the restore finds no tail to drop and it is applied.
 	run := make([]statelog.Envelope, 0, 3)
 	for seq := uint64(4); seq <= 6; seq++ {
 		run = append(run, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
@@ -222,22 +223,20 @@ func TestATailTheBudgetSplitIsGivenBackAtAFailedFetch(t *testing.T) {
 				seq, got[seq], want, got)
 		}
 	}
-	for _, seq := range []uint64{5, 6} {
-		if h.fetch.releaseCount(seq) == 0 {
-			t.Errorf("the old history's record at %d was never handed back — it waits "+
-				"out an ack window on a healthy broker", seq)
-		}
+	if got := h.fetch.placements(); !slices.Equal(got, []uint64{4}) {
+		t.Errorf("the reader was put back at %v, want at the checkpoint, 4, once — the two "+
+			"the loop dropped wait out an ack window on a healthy broker", got)
 	}
 }
 
-// WHAT THE REORDER BUFFER HOLDS ABOVE A HOLE IS GIVEN BACK AT A FAILED FETCH.
+// WHAT THE REORDER BUFFER HOLDS ABOVE A HOLE IS DROPPED AT A FAILED FETCH.
 //
 // Two records wait in the reorder buffer above a hole when the broker is
 // restored: a fetch fails, and the log holds its own edits from the hole up.
 // The buffer empties with the doubt, so only the restored log's records are
 // applied; kept, the buffer's one-record-per-sequence held the old two, and
 // the restored record at the hole was applied under them.
-func TestWhatTheReorderBufferHoldsIsGivenBackAtAFailedFetch(t *testing.T) {
+func TestWhatTheReorderBufferHoldsIsDroppedAtAFailedFetch(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= 3; seq++ {
@@ -326,16 +325,16 @@ func TestAnEndReadBelowTheReachedPositionOwesAVerification(t *testing.T) {
 	}
 }
 
-// A BARRIER WAITING BESIDE THE LOOP AT A DOUBT IS GIVEN BACK, NOT COMMITTED.
+// A BARRIER WAITING BESIDE THE LOOP AT A DOUBT IS DROPPED, NOT COMMITTED.
 //
 // Two barriers are held at the checkpoint transaction's commit and a third
 // waits for the next when the broker is restored with its end at the second
 // and a fetch fails. The held commit is in both histories, so its checkpoint
-// is one the restored log holds; the third is given back, and the loop
+// is one the restored log holds; the third is dropped, and the loop
 // follows the restored log without a stop. Committed under the doubt, it
 // named a record the restored log lacks, and the node stopped on a divergence
 // its rows never had.
-func TestABarrierWaitingBesideTheLoopAtADoubtIsGivenBack(t *testing.T) {
+func TestABarrierWaitingBesideTheLoopAtADoubtIsDropped(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
@@ -374,8 +373,9 @@ func TestABarrierWaitingBesideTheLoopAtADoubtIsGivenBack(t *testing.T) {
 	if got := rowsByHistory(t, h, 7); got[6] != "restored" || got[7] != "restored" {
 		t.Errorf("the rows at 6 and 7 are %v, want the restored log's", got)
 	}
-	if h.fetch.releaseCount(6) == 0 {
-		t.Error("the old history's barrier at 6 was never handed back")
+	if got := h.fetch.placements(); !slices.Equal(got, []uint64{5}) {
+		t.Errorf("the reader was put back at %v, want once, at 5, the checkpoint the held "+
+			"commit left", got)
 	}
 }
 

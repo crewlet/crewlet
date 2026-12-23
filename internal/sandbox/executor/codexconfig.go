@@ -325,7 +325,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = box.WriteFile(ctx, paths.CodexGuardSaid(), []byte(guarded.said)); err != nil {
 		return "", fmt.Errorf("executor: writing what the launch's guard has the run say: %w", err)
 	}
-	launch := c.checkoutHome(paths).launchConfig(codexCheckouts(guarded.docLimit), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(paths, codexCheckouts(guarded.docLimit), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CodexCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

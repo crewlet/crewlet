@@ -3688,12 +3688,21 @@ kimi-code:
   # ends an executor run's record, which the in-box runner adds to its stream
   # from the session's wire.jsonl once the run is over (kimi.go, kimiUsage).
   # Measured against a stand-in model, NOT Moonshot's service: a 429 ends the
-  # turn on `provider.rate_limit` with the body's words.
+  # turn on `provider.rate_limit` with the body's words. On 2.10.2 one whose body
+  # names a used-up quota (`insufficient_quota`, or Moonshot's
+  # `exceeded_current_quota_error`) is a class of its own, asked once and never
+  # again: it ends the turn on `provider.api_error`, a 500's code, and the
+  # error's name alone tells it.
   limit_events:
     - in: record
       match:
         - {path: ["type"], equals: "turn.ended"}
         - {path: ["error", "code"], equals: "provider.rate_limit"}
+      said_path: ["error", "message"]
+    - in: record
+      match:
+        - {path: ["type"], equals: "turn.ended"}
+        - {path: ["error", "name"], equals: "APIProviderQuotaExhaustedError"}
       said_path: ["error", "message"]
   auth_events:
     - in: record

@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -40,18 +41,19 @@ func TestAJiraWakeFencesWhatSomebodyWrote(t *testing.T) {
 		fields map[string]any
 		extra  map[string]any
 		label  string
-		// comment is whether the source declares it one ([types.ExternalNotification.Comment]).
-		comment bool
+		// comment is whether the source declares it one ([types.ExternalNotification.Comment]),
+		// states whether it states what happened ([types.ExternalNotification.Happened]).
+		comment, states bool
 	}{
 		"a colleague's comment": {"comment_created", acctLead, assigned,
-			comment(acctLead, ""), "source=work_comment trust=colleague authors=agent:lead]", true},
+			comment(acctLead, ""), "source=work_comment trust=colleague authors=agent:lead]", true, false},
 		"a stranger's comment": {"comment_created", acctStranger, assigned,
-			comment(acctStranger, ""), "source=work_comment trust=external authors=external]", true},
+			comment(acctStranger, ""), "source=work_comment trust=external authors=external]", true, false},
 		"a comment somebody else edited": {"comment_updated", acctLead, assigned,
-			comment(acctStranger, acctLead), "source=work_comment trust=external authors=unknown]", false},
+			comment(acctStranger, acctLead), "source=work_comment trust=external authors=unknown]", false, true},
 		"an issue's description": {"jira:issue_updated", acctLead,
 			map[string]any{"assignee": person(acctSWE), "description": attack}, nil,
-			"source=work_description trust=external authors=unknown]", false},
+			"source=work_description trust=external authors=unknown]", false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -72,6 +74,7 @@ func TestAJiraWakeFencesWhatSomebodyWrote(t *testing.T) {
 			n.Fence = b
 			n.Metadata[notify.RecipientField] = "swe"
 			got := notify.Render(jira.Prompt{}, *n, reg)
+			notifytest.States(t, *n, got, c.states, probe, n.Subject)
 			fences := provenance.Fences(got, b)
 			if len(fences) != 1 {
 				t.Fatalf("the wake carries %d fences of its token, want the body's:\n%s",
