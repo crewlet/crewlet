@@ -231,6 +231,13 @@ type Log interface {
 	// Explain writes the model's explanation of a finding's verdict; one
 	// whose verdict moved since is left for the next pass.
 	Explain(ctx context.Context, e advisor.Explained) error
+	// Looks is the newest looks, each with the findings it was begun for.
+	Looks(ctx context.Context) ([]advisor.LookRun, error)
+	// BeginLook writes that run begins to look into findings.
+	BeginLook(ctx context.Context, run string, findings []string) error
+	// KeepLook writes what a look into one finding came to; one the log no
+	// longer holds is let go.
+	KeepLook(ctx context.Context, l advisor.Looked) error
 }
 
 // Line is one line of a deep run's progress: when, what it says, what step it
@@ -330,6 +337,8 @@ type Duty struct {
 	Model ModelPass
 	// Deep is the Advisor's investigation, nil where none runs (ADR-0166).
 	Deep DeepPass
+	// Look looks into what the rules offer no change for, nil where nothing does.
+	Look LookPass
 	// Claim claims or renews the lease, nil on a node with no fleet.
 	Claim func(ctx context.Context) (bool, error)
 	// NewID mints a run's id.
@@ -343,14 +352,17 @@ type Duty struct {
 	signature Signature
 	// reported is the week whose report this holder saw written.
 	reported string
-	// deep is the deep run in flight on this holder.
+	// deep is the deep run in flight on this holder, and look the look.
 	deep deepState
+	look lookState
 }
 
-// Serve runs the duty until ctx ends.
+// Serve runs the duty until ctx ends, and returns once nothing it started runs on.
 func (d *Duty) Serve(ctx context.Context) {
 	t := time.NewTicker(Tick)
 	defer t.Stop()
+	defer d.cancelLook()
+	defer d.cancelDeep()
 	for {
 		if err := d.Step(ctx); err != nil && ctx.Err() == nil {
 			log.WarnContext(ctx, "advisor_duty_step_failed", "error", err.Error())
@@ -363,35 +375,44 @@ func (d *Duty) Serve(ctx context.Context) {
 	}
 }
 
-// Step is one tick: claim the lease, then run what is due.
+// Step is one tick: claim the lease, run what is due, then look into what has come of age.
 func (d *Duty) Step(ctx context.Context) error {
 	if d.Claim != nil {
 		at := d.Now().UTC()
 		held, err := d.Claim(ctx)
 		if err != nil {
 			// UNRENEWED FOR ITS TTL the lease may be a peer's, which closes
-			// or resumes the deep run here: it stops.
+			// or resumes what flies here: it stops.
 			if !d.holds(d.Now().UTC()) {
 				d.cancelDeep()
+				d.cancelLook()
 			}
 			return fmt.Errorf("claim the advisor's lease: %w", err)
 		}
 		if !held {
 			// A peer runs it, and this node's signature would be stale when
-			// it next takes over: forget it. A deep run in flight here is
-			// the new holder's to run again.
+			// it next takes over: forget it. What flies here is the new
+			// holder's to run again.
 			d.signature = Signature{}
 			d.claimed(time.Time{})
 			d.cancelDeep()
+			d.cancelLook()
 			return nil
 		}
 		d.claimed(at)
 	}
 	if d.deepFlying() {
-		// THE LEASE IS RENEWED, and nothing else runs beside the deep run.
+		// THE LEASE IS RENEWED, and nothing else starts beside the deep run.
 		return nil
 	}
-	now := d.Now().UTC()
+	ran := d.runDue(ctx, d.Now().UTC())
+	// WHAT RAN TOOK ITS TIME, minutes where the model passed, so the look reads the clock anew.
+	return errors.Join(ran, d.lookInto(ctx, d.Now().UTC()))
+}
+
+// runDue runs what is due at now: what people pressed, else the rules, the model pass and the
+// deep run, each by its cadence.
+func (d *Duty) runDue(ctx context.Context, now time.Time) error {
 	kept := d.recordKept(ctx)
 	all, err := d.Log.Requested(ctx)
 	if err != nil {
@@ -572,6 +593,8 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 	reading := advisor.Reading{At: now, Fleet: advisor.FleetReading(d.Fleet)}
 	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: reading.Fleet.Started(), Status: RunDone}
 	defer func() { run.EndedAt = d.ended(run.StartedAt) }()
+	// WHAT IT OPENS is asked about at once ([Duty.lookInto]).
+	defer d.askLook()
 	var observed []advisor.Observation
 	if rules {
 		observeCtx, cancel := deadline(ctx, ObserveFor, "the rule pass's reading")

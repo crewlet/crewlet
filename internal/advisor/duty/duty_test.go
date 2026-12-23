@@ -41,6 +41,12 @@ type fakeLog struct {
 	lines []duty.Line
 	// started is the start each run's lines carry.
 	started map[string]fleettime.Started
+	// looks is every look begun, ended by its run's record, and looked every answer kept.
+	looks  []advisor.LookRun
+	looked []advisor.Looked
+	// keepErr is why the log refuses an answer, and clock what it stamps a look's begin with.
+	keepErr func(advisor.Looked) error
+	clock   *clock
 }
 
 func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error)      { return l.live, nil }
@@ -116,7 +122,15 @@ func (l *fakeLog) Record(_ context.Context, t advisor.Transition, _ time.Time) e
 }
 
 func (l *fakeLog) RecordRun(_ context.Context, r duty.Run) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.runs = append(l.runs, r)
+	if i := slices.IndexFunc(l.looks, func(k advisor.LookRun) bool { return k.ID == r.ID }); i >= 0 {
+		summary, said := r.Model.(lookSummary)
+		l.looks[i].Ended, l.looks[i].Failed = r.EndedAt.Shown(), r.Status != duty.RunDone
+		l.looks[i].Spent = !said || summary.spent
+		return nil
+	}
 	l.requested = nil
 	l.order = append(l.order, "run")
 	return nil
@@ -132,6 +146,31 @@ func (l *fakeLog) Report(_ context.Context, week string) (*advisor.Report, error
 
 func (l *fakeLog) Explain(_ context.Context, e advisor.Explained) error {
 	l.explained = append(l.explained, e)
+	return nil
+}
+
+func (l *fakeLog) Looks(context.Context) ([]advisor.LookRun, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.looks), nil
+}
+
+func (l *fakeLog) BeginLook(_ context.Context, run string, findings []string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.looks = append(l.looks, advisor.LookRun{ID: run, Findings: findings, Began: l.lookClock()})
+	return nil
+}
+
+func (l *fakeLog) KeepLook(_ context.Context, k advisor.Looked) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.keepErr != nil {
+		if err := l.keepErr(k); err != nil {
+			return err
+		}
+	}
+	l.looked = append(l.looked, k)
 	return nil
 }
 

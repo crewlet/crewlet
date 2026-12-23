@@ -25,6 +25,7 @@ type LogReads interface {
 	Key(ctx context.Context, key string, fresh statelog.Freshness) (advisordomain.KeyRow, bool, error)
 	Report(ctx context.Context, week string, fresh statelog.Freshness) (advisordomain.ReportRow, bool, error)
 	Tally(ctx context.Context, from, to time.Time, fresh statelog.Freshness) (advisordomain.Tally, error)
+	Looks(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
 	Checkpoint(ctx context.Context, run string, fresh statelog.Freshness) (json.RawMessage, bool, error)
 }
 
@@ -39,6 +40,8 @@ type LogWrites interface {
 	Expire(ctx context.Context, c advisordomain.Call, day time.Time, e advisordomain.Expiry) (statelog.Result, error)
 	WriteReport(ctx context.Context, c advisordomain.Call, r advisordomain.Report) (statelog.Result, error)
 	Explain(ctx context.Context, c advisordomain.Call, key string, e advisordomain.Explanation) (statelog.Result, error)
+	Look(ctx context.Context, c advisordomain.Call, key string, l advisordomain.Look) (statelog.Result, error)
+	BeginRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunBegun) (statelog.Result, error)
 }
 
 // Engine is who the duty writes as: the engine itself, never a person.
@@ -384,6 +387,50 @@ func (l advisorLog) Explain(ctx context.Context, e advisor.Explained) error {
 	return err
 }
 
+// Looks is the newest looks, each with how it ended and whether it spent anything.
+func (l advisorLog) Looks(ctx context.Context) ([]advisor.LookRun, error) {
+	rows, err := l.reads.Looks(ctx, fresh)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]advisor.LookRun, len(rows))
+	for i, r := range rows {
+		out[i] = advisor.LookRun{ID: r.ID, Findings: r.Findings, Began: r.RequestedAt, Ended: r.RecordedAt,
+			Failed: r.Status == advisordomain.RunFailed || r.Status == advisordomain.RunInterrupted, Spent: spent(r.Model)}
+	}
+	return out, nil
+}
+
+// spent reports whether a look cost anything: each but one whose record says it used no
+// token. One that does not say, interrupted or its own record refused, may have.
+func spent(model json.RawMessage) bool {
+	var s struct {
+		In  *int `json:"input_tokens"`
+		Out *int `json:"output_tokens"`
+	}
+	return json.Unmarshal(model, &s) != nil || s.In == nil || s.Out == nil || *s.In+*s.Out > 0
+}
+
+// BeginLook writes that run begins to look into findings.
+func (l advisorLog) BeginLook(ctx context.Context, run string, findings []string) error {
+	_, err := l.writes.BeginRun(ctx, l.call("advisor_look_begin"), advisordomain.RunBegun{Run: run,
+		Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook, Findings: findings})
+	return err
+}
+
+// KeepLook writes what a look into one finding came to. A finding that closed meanwhile
+// keeps it for the next episode of its key; one the log holds no more is let go.
+func (l advisorLog) KeepLook(ctx context.Context, k advisor.Looked) error {
+	_, err := l.writes.Look(ctx, l.call("advisor_look"), k.Key, advisordomain.Look{Episode: k.ID, Run: k.Run,
+		Severity: advisordomain.Severity(k.Severity), VerdictDigest: k.VerdictDigest,
+		Outcome: advisordomain.LookOutcome(k.Outcome), Cause: k.Cause, Advice: k.Advice, Read: k.Read,
+		For: advisor.LookStands})
+	if errors.Is(err, advisordomain.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // StoredOf is rows as Reconcile reads them, each body decoded.
 func StoredOf(rows []advisordomain.FindingRow) ([]advisor.Stored, error) {
 	out := make([]advisor.Stored, 0, len(rows))
@@ -396,11 +443,16 @@ func StoredOf(rows []advisordomain.FindingRow) ([]advisor.Stored, error) {
 		if r.IneffectiveFix != "" {
 			ineffective = []string{r.IneffectiveFix}
 		}
-		out = append(out, advisor.Stored{ID: r.ID, Version: r.KeyVersion, State: advisor.State(r.State),
+		stored := advisor.Stored{ID: r.ID, Version: r.KeyVersion, State: advisor.State(r.State),
 			Revision: r.Revision, EffectDueAt: r.EffectDueAt, AppliedFix: r.AppliedFix, Ineffective: ineffective,
 			Reason: advisor.CloseReason(r.CloseReason), ClosedAt: r.ClosedAt, OpenedAt: r.OpenedAt,
-			VerdictDigest: r.VerdictDigest, ExplainedDigest: r.ExplainedDigest,
-			Observation: o, Body: r.Body})
+			SnoozedUntil: r.SnoozedUntil, VerdictDigest: r.VerdictDigest, ExplainedDigest: r.ExplainedDigest,
+			Observation: o, Body: r.Body}
+		if r.Look != nil {
+			stored.Look = &advisor.PastLook{Severity: advisor.Severity(r.Look.Severity),
+				Outcome: advisor.LookOutcome(r.Look.Outcome), Cause: r.Look.Cause, At: r.LookedAt}
+		}
+		out = append(out, stored)
 	}
 	return out, nil
 }
