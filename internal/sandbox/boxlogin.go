@@ -183,7 +183,7 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
 	layout.loginStepped(loginWrittenBack)
-	whole, err := takeOutMixed(layout, names, seeded, by)
+	whole, err := takeOutMixed(ctx, layout, names, seeded, by)
 	if err != nil {
 		return droppedLogin{}, err
 	}
@@ -226,7 +226,7 @@ func lessSettingsAlone(layout boxLayout, names []string, seeded map[string]seede
 // takeOutMixed takes the login, and the settings it came with, out of each file at
 // names that holds more ([harnessprofile.FileRule.Without]), and answers the names
 // that are to go whole: every other, and one that does not read in its format.
-func takeOutMixed(layout boxLayout, names []string, seeded map[string]seededCredential,
+func takeOutMixed(ctx context.Context, layout boxLayout, names []string, seeded map[string]seededCredential,
 	rules map[string]harnessprofile.FileRule) ([]string, error) {
 
 	home, err := layout.openHome()
@@ -241,7 +241,7 @@ func takeOutMixed(layout boxLayout, names []string, seeded map[string]seededCred
 		if err == nil && present {
 			rest, _, err = rules[rel].Without(content, seeded[rel].Settings)
 			if rec, recorded := seeded[rel]; recorded {
-				addressTakenOut(context.Background(), localLog, layout.id, rel, rec.otherAddresses(content))
+				addressTakenOut(ctx, localLog, layout.id, rel, rec.otherAddresses(content))
 			}
 		}
 		if err != nil || rest == nil {
@@ -470,7 +470,7 @@ func seedLoginless(ctx context.Context, layout boxLayout, files map[string]strin
 	}
 	layout.loginStepped(loginRecorded)
 	for _, seed := range seeds {
-		if err = seed.put(layout); err != nil {
+		if err = seed.put(ctx, layout); err != nil {
 			return seeded, "", fmt.Errorf("sandbox: seeding box %s: %w", layout.id, err)
 		}
 	}

@@ -453,7 +453,7 @@ func seedLogin(
 	if err != nil {
 		return nil, err
 	}
-	return seed.record, seed.put(l)
+	return seed.record, seed.put(ctx, l)
 }
 
 // loginSeed is one login read to seed a box with: what the box's record says of
@@ -524,7 +524,7 @@ func (s loginSeed) holds() bool {
 
 // put writes s's files into the box at l, every one or none, through the box's
 // home ([boxLayout.openHome]), where no component of a path leads out of it.
-func (s loginSeed) put(l boxLayout) error {
+func (s loginSeed) put(ctx context.Context, l boxLayout) error {
 	home, err := l.openHome()
 	if err != nil {
 		return err
@@ -534,7 +534,7 @@ func (s loginSeed) put(l boxLayout) error {
 	for _, relative := range slices.Sorted(maps.Keys(s.content)) {
 		target, content := filepath.Clean(relative), s.content[relative]
 		if rule := s.record[relative].Rule; rule.Mixed() {
-			content = ontoBoxFile(l, home, target, rule, content)
+			content = ontoBoxFile(ctx, l, home, target, rule, content)
 		}
 		if err := writeBoxFile(home, target, content); err != nil {
 			for _, name := range written {
@@ -551,7 +551,9 @@ func (s loginSeed) put(l boxLayout) error {
 // the copy the box has at name holds beside it, as a setup step or the last job
 // wrote it ([harnessprofile.FileRule.Onto]), an address of a key it brings said;
 // shared itself where none there reads.
-func ontoBoxFile(l boxLayout, home *os.Root, name string, rule harnessprofile.FileRule, shared []byte) []byte {
+func ontoBoxFile(
+	ctx context.Context, l boxLayout, home *os.Root, name string, rule harnessprofile.FileRule, shared []byte,
+) []byte {
 	content, present, err := readBoxFile(home, name)
 	if err != nil || !present {
 		return shared
@@ -560,7 +562,7 @@ func ontoBoxFile(l boxLayout, home *os.Root, name string, rule harnessprofile.Fi
 	if err != nil {
 		return shared
 	}
-	addressTakenOut(context.Background(), localLog, l.id, name, dropped)
+	addressTakenOut(ctx, localLog, l.id, name, dropped)
 	return onto
 }
 
