@@ -161,6 +161,12 @@ func (r Reason) WakesActor() bool { return r == ReasonUnblocked }
 // step: the translator acks a quiet commit unrouted, and the applier calling
 // this same function writes no notification row for it either.
 func Candidates(n *Notify) []routing.Candidate[Reason] {
+	return candidatesBut(n, func(Reason) bool { return false })
+}
+
+// candidatesBut is [Candidates] with no offer made under a reason left names: who
+// hears, and who is woken, for what else they are on the task.
+func candidatesBut(n *Notify, left func(Reason) bool) []routing.Candidate[Reason] {
 	if n == nil || n.reassertsHolder() {
 		return nil
 	}
@@ -176,7 +182,9 @@ func Candidates(n *Notify) []routing.Candidate[Reason] {
 		StartsTurn: func(reason Reason) bool { return reason.StartsTurn(n.asks(reason)) },
 	}
 	add := func(handle string, reason Reason, addressed bool) {
-		b.Add(handle, reason, addressed)
+		if !left(reason) {
+			b.Add(handle, reason, addressed)
+		}
 	}
 	addAll := func(handles []string, reason Reason, addressed bool) {
 		b.AddAll(handles, reason, addressed)

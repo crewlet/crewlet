@@ -24,14 +24,21 @@ import (
 // endedItem is swe's item t-1 as a person's change ended it for swe, with the
 // notice of that change and the tracker that reads it so.
 func endedItem(end ending) (*worklet.Notify, *staleTasks) {
-	before := itemTask("t-1", worklet.StatusInProgress)
+	return taskAfter(end, itemTask("t-1", worklet.StatusInProgress))
+}
+
+// ended is [endedItem] for the task before.
+func taskAfter(end ending, before worklet.Task) (*worklet.Notify, *staleTasks) {
 	after := before
 	end.change(&after)
 	tasks := &staleTasks{tasks: map[string]worklet.Task{"t-1": after}}
 	if end.kind == worklet.ChangeRemoved {
 		delete(tasks.tasks, "t-1")
 	}
-	return worklet.Wake{Kind: end.kind, Before: before, After: after}.Notify(nil), tasks
+	notice := worklet.Wake{Kind: end.kind, Before: before, After: after}.Notify(nil)
+	// AS THE TRACKER'S WRITER STATES IT.
+	notice.Snapshot.LeftUnassigned = after.Assignee == ""
+	return notice, tasks
 }
 
 // ending is one way a task ends for the seat that held it.
@@ -221,33 +228,137 @@ func TestTheNoticeOfAnEndIsNobodysAnswer(t *testing.T) {
 	}
 }
 
-// A TASK THAT IS THE SEAT'S AGAIN ENDED FOR NOBODY. The notice that it went to
-// somebody else, read once the seat holds it again, tells a run nothing and starts no
-// turn; read while nobody can say who holds it, it is told, and still starts none.
+// A TASK THAT IS THE SEAT'S AGAIN ENDED FOR NOBODY, however it had ended. The notice, read
+// once the task is open and the seat's, tells a run nothing and starts no turn; read while
+// nobody can say, on a failed read or a node that reads no tracker, it is told as it was
+// written, and still starts none.
 //
-// Mutations: tell the end whoever holds the task now, and the run stops work that is
-// its own; keep the notice a read could not settle for a turn, and one starts on a
-// colleague's task.
-func TestAHandOffTakenBackIsNoEnd(t *testing.T) {
+// Mutations: tell the end whatever became of the task, and the run stops work that is its
+// own; judge a hand-off alone so, and a reopened or restored task does; keep the notice a
+// read could not settle for a turn, and one starts on a task that is over.
+func TestAnEndTakenBackIsNoEnd(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ failing, told bool }{
-		"the seat holds it again": {false, false}, "could not be read": {true, true},
-	} {
+	open := map[string]worklet.Task{"t-1": itemTask("t-1", worklet.StatusInProgress)}
+	for name, how := range endings {
+		for now, c := range map[string]struct {
+			tasks taskReader
+			told  bool
+		}{
+			"the seat's again":  {&staleTasks{tasks: open}, false},
+			"could not be read": {&staleTasks{failing: map[string]bool{"t-1": true}, tasks: open}, true},
+			"no tracker read":   {nil, true},
+		} {
+			t.Run(name+", "+now, func(t *testing.T) {
+				t.Parallel()
+				r := newItemRig(t)
+				notice, _ := endedItem(how)
+				r.e.wakeTasks = c.tasks
+				ev := r.tracked(t, "op", "ceo", notice, 40)
+				r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
+				if told := slices.Contains(r.filed(t), ev.ID.String()); told != c.told {
+					t.Errorf("the run is told of the end: %v, want %v", told, c.told)
+				}
+				left, ends := r.e.dropStaleWakes(t.Context(), "swe", []*events.Event{ev})
+				if (len(ends) == 1) != c.told || len(left) != len(ends) {
+					t.Errorf("dispatch leaves %d, %d of them an end's; want an end: %v, and nothing for a turn",
+						len(left), len(ends), c.told)
+				}
+			})
+		}
+	}
+}
+
+// A SEAT THAT ALSO FILED THE TASK VERIFIES ITS OUTCOME, though it held it: with no run of
+// the seat on the task its end starts the turn a reporter's notice starts, whether or not
+// the task is the seat's again. Every run at work on it hears the end first, and what a run
+// read starts no turn after. Nor does an end that a completed turn read past.
+//
+// Mutations: judge the notice by the reason it is told under, and nobody checks what the
+// seat filed; tell the first run alone, and the second works on; let the mark start the
+// turn, and one runs on what a turn has read.
+func TestTheEndOfATaskTheSeatFiledStartsItsReportersTurn(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		if name == "left to nobody" {
+			continue // Read in the inbox alone, whoever filed the task.
+		}
+		before := itemTask("t-1", worklet.StatusInProgress)
+		before.Reporter = "swe"
+		notice, over := taskAfter(how, before)
+		open := &staleTasks{tasks: map[string]worklet.Task{"t-1": itemTask("t-1", worklet.StatusInProgress)}}
+		for now, c := range map[string]struct {
+			tasks *staleTasks
+			read  bool
+		}{"over": {over, false}, "the seat's again": {open, false}, "read by a turn": {over, true}} {
+			t.Run(name+", no run on it, "+now, func(t *testing.T) {
+				t.Parallel()
+				r := chartRigFor(t, newRouterRigFor(t, "lead", "chat:C1"))
+				besideRigOf(t, r, 3)
+				r.e.wakeTasks = c.tasks
+				ev := trackerNotice(t, r.e.notify.registry, "op", "t-1", "ceo", worklet.AuthorHuman, notice, 40, "swe")
+				var ran, want [][]string
+				d := endDispatcher(r, &ran)
+				d.SeenThrough = r.seen
+				if c.read {
+					at, conversation := seenAt(ev)
+					if err := r.seen.Advance(t.Context(), "swe", conversation, at); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					want = [][]string{{ev.ID.String()}}
+				}
+				d.Dispatch(t.Context(), "swe", []*events.Event{ev})
+				if !slices.EqualFunc(ran, want, slices.Equal) {
+					t.Errorf("turns ran on %v, want %v", ran, want)
+				}
+			})
+		}
+		t.Run(name+", two runs on it", func(t *testing.T) {
+			t.Parallel()
+			r := newItemRig(t)
+			coordinator := besideRigOf(t, r, 4)
+			r.startRunOn(t, "run-2", "t-1")
+			if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-2"}); err != nil {
+				t.Fatal(err)
+			}
+			r.e.wakeTasks = over
+			ran := subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) { d.StaleWakes = r.e.dropStaleWakes })
+			r.tracked(t, "op", "ceo", notice, 40)
+			for _, turn := range []string{"run-1", "run-2"} {
+				if got := r.heldBy(t, turn); got != 1 {
+					t.Errorf("%s holds %d messages, want the end", turn, got)
+				}
+			}
+			r.readWakes(t, 1)
+			parks(t, r, coordinator, "run-2")
+			runLeaves(t, r, coordinator)
+			if got := ran(); len(got) != 0 {
+				t.Errorf("turns ran on %v, want none on what a run read", got)
+			}
+		})
+	}
+}
+
+// AN END OLDER THAN A RUN IS NO NEWS TO IT: it took the task up as it was by then, on a
+// person's words that waited with the notice, and is not told to stop before it answers
+// them. The run that was at work as the task ended is told.
+//
+// Mutation: tell whichever run is on the task, and the one that began on it over stops.
+func TestARunThatBeganAfterAnEndIsNotToldOfIt(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newItemRig(t)
-			notice, _ := endedItem(endings["handed to somebody"])
-			r.e.wakeTasks = &staleTasks{failing: map[string]bool{"t-1": c.failing},
-				tasks: map[string]worklet.Task{"t-1": itemTask("t-1", worklet.StatusInProgress)}}
-			ev := r.tracked(t, "op", "ceo", notice, 40)
+			notice, tasks := endedItem(how)
+			r.e.wakeTasks = tasks
+			r.tracked(t, "op", "ceo", notice, 40)
+			r.startRunOn(t, "run-2", "t-1")
 			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
-			if told := slices.Contains(r.filed(t), ev.ID.String()); told != c.told {
-				t.Errorf("the run is told of the hand-off: %v, want %v", told, c.told)
-			}
-			left, ends := r.e.dropStaleWakes(t.Context(), "swe", []*events.Event{ev})
-			if (len(ends) == 1) != c.told || len(left) != len(ends) {
-				t.Errorf("dispatch leaves %d, %d of them an end's; want an end: %v, and nothing for a turn",
-					len(left), len(ends), c.told)
+			for turn, want := range map[string]int{"run-1": 1, "run-2": 0} {
+				if got := r.heldBy(t, turn); got != want {
+					t.Errorf("%s holds %d messages, want %d", turn, got, want)
+				}
 			}
 		})
 	}

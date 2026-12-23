@@ -146,7 +146,12 @@
   - `internal/events/types.TestAJoinedEventsRecordSaysWhatHappened`
   - `internal/engine.TestBelowTheCapARunHearsThatItsTaskEnded`
   - `internal/engine.TestTheNoticeOfAnEndIsNobodysAnswer`
-  - `internal/engine.TestAHandOffTakenBackIsNoEnd`
+  - `internal/engine.TestAnEndTakenBackIsNoEnd`
+  - `internal/engine.TestTheEndOfATaskTheSeatFiledStartsItsReportersTurn`
+  - `internal/engine.TestARunThatBeganAfterAnEndIsNotToldOfIt`
+  - `internal/worklet.TestTheNoticeOfAnEndStartsATurnForTheSeatsOtherRole`
+  - `internal/worklet.TestAnEndBehindTheHistoryReadNamesNobody`
+  - `internal/worklet.TestASubtaskRestoredWithItsParentWakesItsHolder`
   - `internal/worklet.TestAHandOffReachesTheQueueOfTheSeatItLeft`
   - `internal/engine.TestEveryRunOnATaskHearsThatItEnded`
   - `internal/engine.TestACarriedOnRunReadsWhatBecameOfItsTask`
@@ -176,7 +181,7 @@
 
 **Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), part of that room being kept for the words of the run's requester and the seat's leads, never for an event (one push can fail ten checks), and, while the run is in a meet, one item more for the meet's messages, which never take the last kept one, or the wake is too large (`wake_too_large`); it then runs as a turn of its own. A meet's message runs none: its writer is told it was not delivered, and one with nobody to tell, the engine's own word or a member's last before the close, waits for the run's next job or its next wait in a meet. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
 
-**What stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, one with no words, and a state notice of a task that asks nothing of the seat any more ([ADR-0162](0162-an-item-in-progress-says-why-it-is-not-moving.md)), except the one that tells its end or that it was taken from the seat, which every run of the seat on the task is told, and which asks for no answer and starts no turn. The seat's own comments wake nobody.
+**What stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, one with no words, and a state notice of a task that asks nothing of the seat any more ([ADR-0162](0162-an-item-in-progress-says-why-it-is-not-moving.md)), except the one that tells its end or that it was taken from the seat, which every run of the seat on the task is told, and which asks for no answer and starts no turn but for another role of the seat, such as the task's reporter. The seat's own comments wake nobody.
 
 **No model is asked.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_intake` chain.
 
@@ -202,7 +207,7 @@ Below the cap a message waits aside for the run it is for, though another keeps 
 
 **Where every run a message is about is left to a person, none takes it**: below the cap it starts a turn of its own at once, and at the cap it waits on the inbox for the parked run's next job or a free slot, whichever is first.
 
-Of several equally close, the first listed takes it, and the next only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. The notice that a task is over for the seat asks for no answer, so every run on the task gets it, and none is waited for: one that takes nothing now reads what became of its task as it is carried on. Nor does a completed turn that read past the notice hide it from a run at work ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
+Of several equally close, the first listed takes it, and the next only where the first's record refused it: two runs would each act on it and answer it, so one any run's record holds is handed to no other. The notice that a task is over for the seat asks for no answer, so every run that was on the task as it ended gets it, unless the task is open and the seat's again, and none is waited for: one that takes nothing now reads what became of its task as it is carried on. Nor does a completed turn that read past the notice hide it from a run at work ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). Below the cap, what is about a run's work waits aside, joined or not, until the run's next job opens or the run leaves, and a comment the record did not answer for is offered again.
 
 **A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice. A read claims every wake of its item, so wakes share one only while all of them can be shown together, and an item with the requester's or a lead's word is handed over before the others.
 

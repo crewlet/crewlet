@@ -1,6 +1,7 @@
 package worklet_test
 
 import (
+	"cmp"
 	"testing"
 	"time"
 
@@ -16,12 +17,14 @@ import (
 // Mutations: leave out the turn, and a run is told its own hand-over as somebody's;
 // leave out the instant, and one started on a finished task is told it just ended;
 // judge the holder alone, and a run a mention started is told it lost a task it never
-// had.
+// had; name who took the task from the seat, and a colleague is told to have given it to
+// somebody they never named.
 func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 	t.Parallel()
 	to := func(handle string) worklet.TaskPatch { return worklet.TaskPatch{Assignee: &handle} }
 	set := func(status worklet.Status) worklet.TaskPatch { return worklet.TaskPatch{Status: &status} }
 	type step struct {
+		by     string
 		turn   string
 		patch  worklet.TaskPatch
 		kind   worklet.ChangeKind
@@ -40,6 +43,7 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 		"handed to somebody":     {holder: "swe", steps: []step{handOver("", "qa")}, want: &worklet.TaskLeft{Holder: "qa"}},
 		"taken away":             {holder: "swe", steps: []step{handOver("", "")}, want: &worklet.TaskLeft{}},
 		"handed on twice":        {holder: "swe", steps: []step{handOver("", "qa"), handOver("", "ops")}, want: &worklet.TaskLeft{Holder: "ops"}},
+		"handed on by its next":  {holder: "swe", steps: []step{handOver("", "qa"), {by: "qa", patch: to("ops"), kind: worklet.ChangeAssignee}}, want: &worklet.TaskLeft{Holder: "ops", By: "qa"}},
 		"handed over and back":   {holder: "swe", steps: []step{handOver("", "qa"), handOver("", "swe")}},
 		"handed on by the turn":  {holder: "swe", steps: []step{handOver("turn-1", "qa")}},
 		"by the seat's other":    {holder: "swe", steps: []step{handOver("turn-2", "qa")}, want: &worklet.TaskLeft{Holder: "qa"}},
@@ -65,7 +69,7 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 			r.drain()
 			for i, s := range c.steps {
 				w, op := *r.writer, "op-"+string(rune('a'+i))
-				w.TurnID = s.turn
+				w.TurnID, w.Actor = s.turn, cmp.Or(s.by, w.Actor)
 				var err error
 				if s.remove {
 					_, err = w.RemoveTask(t.Context(), op, "t-1", "ENG", false, nil)
@@ -94,7 +98,7 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 				return
 			}
 			want := *c.want
-			want.Key, want.By = detail.Task.Key, r.writer.Actor
+			want.Key, want.By = detail.Task.Key, cmp.Or(want.By, r.writer.Actor)
 			if got != want {
 				t.Errorf("the task left as %+v, want %+v", got, want)
 			}
@@ -144,6 +148,91 @@ func TestASubtaskRemovedWithItsParentTellsItsHolder(t *testing.T) {
 			}
 			if len(told) != len(c.told) || len(told) == 1 && told[0] != c.told[0] {
 				t.Errorf("the removal of a subtask tells %v, want %v", told, c.told)
+			}
+		})
+	}
+}
+
+// AN END BEHIND THE HISTORY READ IS TOLD NAMING NOBODY: the change is not there to say
+// whose it was, and it may be the turn's own.
+//
+// Mutation: name who the task itself says removed it, and a run is told its own removal
+// as a colleague's.
+func TestAnEndBehindTheHistoryReadNamesNobody(t *testing.T) {
+	t.Parallel()
+	began := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	task := newTask("t-1")
+	task.Key, task.Assignee = "ENG-1", "swe"
+	removed, finished := task, task
+	removed.Removed = &worklet.Tombstone{By: "swe", At: began.Add(time.Minute)}
+	finished.Status, finished.StatusGroup = worklet.StatusDone, worklet.GroupDone
+	finished.StatusEnteredAt = began.Add(time.Minute)
+	for name, c := range map[string]struct {
+		task worklet.Task
+		want worklet.TaskLeft
+	}{
+		"removed":  {removed, worklet.TaskLeft{Key: "ENG-1", Removed: true}},
+		"finished": {finished, worklet.TaskLeft{Key: "ENG-1", Status: worklet.StatusDone}},
+	} {
+		got, left := worklet.LeftSeat(worklet.TaskDetail{Task: c.task}, "swe", "turn-1", began)
+		if !left || got != c.want {
+			t.Errorf("a task %s behind the history read left its seat: %v as %+v, want %+v", name, left, got, c.want)
+		}
+	}
+}
+
+// A SUBTASK THAT COMES BACK WITH ITS PARENT IS TAKEN UP AGAIN: its holder, who was told it
+// went, gets a turn on it, and nobody else hears of it but by the parent. One nobody holds,
+// or finished before it went, tells nobody.
+//
+// Mutations: restore the descendant without a notice, and nobody takes the work up again;
+// announce it as the parent is announced, and its reporter is woken once a subtask.
+func TestASubtaskRestoredWithItsParentWakesItsHolder(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		holder string
+		status worklet.Status
+		wakes  bool
+	}{
+		"held":     {"swe", worklet.StatusInProgress, true},
+		"unheld":   {"", worklet.StatusTodo, false},
+		"finished": {"swe", worklet.StatusDone, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRoundTrip(t)
+			filedTask(t, r, "root")
+			under, kid := "root", newTask("kid")
+			kid.Parent, kid.Assignee, kid.Reporter, kid.Watchers = &under, c.holder, "pm", []string{"cy"}
+			kid.Status, kid.StatusGroup = c.status, c.status.Group()
+			if _, err := r.writer.CreateTask(t.Context(), "op-kid", kid, nil); err != nil {
+				t.Fatal(err)
+			}
+			r.drain()
+			if _, err := r.writer.RemoveTask(t.Context(), "op-remove", "root", "ENG", true, nil); err != nil {
+				t.Fatal(err)
+			}
+			r.drain()
+			if _, err := r.writer.RestoreTask(t.Context(), "op-restore", "root", "ENG", false, nil); err != nil {
+				t.Fatal(err)
+			}
+			r.drain()
+			if back := oneTask(t, r, "kid"); back.Removed != nil || back.Assignee != c.holder {
+				t.Fatalf("the subtask came back as %+v", back)
+			}
+			n := r.lastWake()
+			if !c.wakes {
+				if n != nil {
+					t.Errorf("its restore tells %v, want nobody", handles(worklet.Candidates(n)))
+				}
+				return
+			}
+			if n == nil {
+				t.Fatal("its restore tells nobody")
+			}
+			heard := worklet.Candidates(n)
+			if len(heard) != 1 || heard[0].Handle != c.holder || !heard[0].Wakes || n.Kind != worklet.ChangeRestored {
+				t.Errorf("its restore, a %q, is told to %+v, want its holder alone, woken", n.Kind, heard)
 			}
 		})
 	}

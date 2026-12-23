@@ -245,6 +245,8 @@ func happened(kind ChangeKind, meta map[string]string, reason Reason) (did strin
 			return "A new task was filed with you as its assignee.", false
 		case ChangeRemoved:
 			return "A task you were assigned to was removed.", false
+		case ChangeRestored:
+			return "A task you are assigned to was restored from the trash.", false
 		default:
 			// Read off [MetaMoved], not the record's kind: a hand-off written
 			// with a status is a `status` record, and a reassertion to the
