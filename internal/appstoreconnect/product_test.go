@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
@@ -32,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -44,8 +46,8 @@ type store struct {
 	writes   []string
 	// kids is each request's key, "METHOD path kid", from its token's header.
 	kids []string
-	// hang holds every write until its caller gives up.
-	hang bool
+	// hang, where set, holds every write's answer until it is closed.
+	hang chan struct{}
 	// vendor is the vendor number the last sales read named.
 	vendor string
 	// tap, where set, sees each request once its answer is read in full, and
@@ -107,8 +109,8 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	s.kids = append(s.kids, r.Method+" "+r.URL.Path+" "+kidOf(r))
-	if s.hang && r.Method != "GET" {
-		<-r.Context().Done()
+	if s.hang != nil && r.Method != "GET" {
+		<-s.hang
 		return
 	}
 	w.Header().Set("X-Rate-Limit", "user-hour-lim:3500;user-hour-rem:3400;")
@@ -385,6 +387,13 @@ func productLeases(t *testing.T, s *store, level string, team bool, role string)
 	t.Helper()
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
+	return productOver(t, s, srv.Client().Transport, srv.URL, level, team, role)
+}
+
+// productOver is productLeases reaching s at base over transport.
+func productOver(t *testing.T, s *store, transport http.RoundTripper, base, level string, team bool, role string) (
+	*appstoreconnect.Product, *audit, *leases) {
+	t.Helper()
 	on := true
 	key := p8(t)
 	company := &config.Company{
@@ -403,7 +412,7 @@ func productLeases(t *testing.T, s *store, level string, team bool, role string)
 			}
 			return v
 		},
-		HTTP: &http.Client{Transport: tapped{base: srv.Client().Transport, s: s}}, Base: srv.URL,
+		HTTP: &http.Client{Transport: tapped{base: transport, s: s}}, Base: base,
 		Audit: a, Leases: l, Identity: ownKey(role),
 		Now: func() time.Time { return time.Date(2026, 11, 21, 18, 0, 0, 0, time.UTC) },
 	})
@@ -983,32 +992,37 @@ func TestABodysTypeIsOneWord(t *testing.T) {
 }
 
 // AN APPLY ENDS WITHIN ITS LEASE: everything an act does under its lease is
-// cut at its bound, which the engine's lease outlives, and a write cut there
-// is recorded as an unknown outcome, since Apple may have made it.
+// cut at growth.ApplyBound, which the engine's lease outlives, and a write
+// cut there is recorded as an unknown outcome, since Apple may have made it.
 //
 // Mutation: apply on the caller's context, or record a cut write as timed
 // out, and a write runs on after the lease could lapse or claims an outcome
 // nobody knows.
 func TestAnApplyEndsWithinItsLease(t *testing.T) {
 	t.Parallel()
-	s := &store{state: "PREPARE_FOR_SUBMISSION", hang: true}
-	p, a := product(t, s, "operate", false)
-	appstoreconnect.SetApplyBound(p, 50*time.Millisecond)
-	ctx := context.Background()
-	edit := growth.Call{ID: "c1", Handle: "growth", Tool: appstoreconnect.ToolOperate, Args: map[string]any{
-		"operation": "appStoreVersionLocalizations_updateInstance", "path": map[string]any{"id": "L1"},
-		"body": map[string]any{"data": map[string]any{"type": "appStoreVersionLocalizations", "id": "L1",
-			"attributes": map[string]any{"description": "New"}}}, "reason": "fix the description"}}
-	hold, err := p.Prepare(ctx, edit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.Apply(ctx, edit, hold.Binding); err == nil {
-		t.Fatal("a write past the lease's bound answered no error")
-	}
-	if last := a.steps[len(a.steps)-1]; last.step != growth.StepFailed || last.rec.Failure != growth.FailureUnknownOutcome {
-		t.Errorf("the cut write is recorded as %+v", last)
-	}
+	// ON THE BUBBLE'S CLOCK, which moves only once the write is held, so the
+	// bound never runs out before the request leaves. Apple answers long after.
+	synctest.Test(t, func(t *testing.T) {
+		s := &store{state: "PREPARE_FOR_SUBMISSION", hang: make(chan struct{})}
+		time.AfterFunc(10*growth.ApplyBound, func() { close(s.hang) })
+		p, a, _ := productOver(t, s, httpxtest.InProcess(t, s).Transport, "https://api.example.com", "operate", false,
+			levelRole("operate"))
+		call := draftEdit()
+		hold, err := p.Prepare(t.Context(), call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := p.Apply(t.Context(), call, hold.Binding); err == nil {
+			t.Fatal("a write past the lease's bound answered no error")
+		}
+		if took := time.Since(start); took != growth.ApplyBound {
+			t.Errorf("the act ended after %s, want it cut at %s", took, growth.ApplyBound)
+		}
+		if f := failedAs(t, a); f != growth.FailureUnknownOutcome {
+			t.Errorf("the cut write is recorded as %q, want %q", f, growth.FailureUnknownOutcome)
+		}
+	})
 }
 
 // AN APP STORE CONNECT ACT IS NOT SENT UNTIL ITS REQUEST LEAVES: a draft edit
