@@ -331,8 +331,8 @@ func (p *harnessPlanner) lostHere(path string) bool {
 // one is another, whether the set holds it or the turn made it.
 func (p *harnessPlanner) deletedByPerson(path string) bool {
 	deleted := func(q string) bool { _, ok := p.snap.basis.refused[q]; return ok && p.stored(q) == nil }
-	if p.stored(path) != nil || deleted(path) || executorkeep.IsSkillFile(path) {
-		return p.stored(path) == nil && deleted(path)
+	if deleted(path) || p.stored(path) != nil {
+		return p.stored(path) == nil
 	}
 	dir, ok := executorkeep.SkillDir(path, func(q string) bool {
 		f, made := p.changes[q]
