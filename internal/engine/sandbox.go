@@ -1728,6 +1728,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
+		TaskLeft:     e.taskLeftFor(in.Run),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
 		Sessions:     e.sessions,

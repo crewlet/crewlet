@@ -334,6 +334,9 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped
 		}
 		out = append(out, at)
 	}
+	if tellsOwnEnd(ev) {
+		return withItemsRuns(out, runs, o)
+	}
 	if len(out) > 0 || !comments(ev) || !addressesSeat(ev) {
 		return out
 	}
@@ -341,6 +344,19 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped
 		return []routed{{run, ruleLead}}
 	}
 	return nil
+}
+
+// withItemsRuns is out, and every other run of runs that works on o's item: the end
+// of a task is for each run whose task it is, however far, since each should stop.
+func withItemsRuns(out []routed, runs []sandbox.PendingRun, o wakeOrigin) []routed {
+	for _, run := range runs {
+		if sameItem(run.WorkItem, o.item) && !slices.ContainsFunc(out, func(at routed) bool {
+			return at.run.TurnID == run.TurnID
+		}) {
+			out = append(out, routed{run, ruleWorkItem})
+		}
+	}
+	return out
 }
 
 // farther is how far at's run is from what it is related to, on a seat at its cap
@@ -626,7 +642,7 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 		owes = reply.String()
 	}
 	seen := ""
-	if byPosition(ev) {
+	if byPosition(ev) && !tellsOwnEnd(ev) {
 		seen = notify.TriggerOf(ev)
 	}
 	// WHAT IT WAS WRITTEN ON IS NOT ITS WRITER'S WORDS, so neither the item's title
@@ -1091,6 +1107,9 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		e.leaveQueued(ctx, handle, runs, ev, o, why, capped, memo)
 		return true, false
 	}
+	if tellsOwnEnd(ev) {
+		return e.tellEnd(ctx, handle, runs, to, ev, wake, o, capped, memo), false
+	}
 	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
 	// move of the seat does not forget, and memo for one filed since they were
 	// read. A run being collected holds what it read before the ledger says so.
@@ -1130,6 +1149,35 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		e.explainWait(ctx, handle, ev, id, e.writesAsPerson(o, handle), takesNoMoreLine, e.waitsTold.tell)
 	}
 	return true, waits && !refused && parkedRun(to[0].run)
+}
+
+// tellEnd files ev, the notice that a task is over for the seat, on EVERY run of to that
+// takes a message now and holds it not yet: it wants no answer, so no two runs give one,
+// and each works on what is over. NONE IS WAITED FOR: a run that takes none now is told as
+// it is carried on ([Engine.taskLeftFor]). Nor is one told whose work began with the end or
+// after it ([takenUpAt]), as that reads it: it took the task up as it was then. It answers
+// false where a record did not.
+func (e *Engine) tellEnd(ctx context.Context, handle string, runs []sandbox.PendingRun, to []routed,
+	ev *events.Event, wake steer.Wake, o wakeOrigin, capped bool, memo *routeMemo) (answered bool) {
+
+	id := ev.ID.String()
+	to = slices.DeleteFunc(slices.Clone(to), func(at routed) bool {
+		return !takesNow(at.run) || at.run.HoldsWake(id) || memo.done(at.run.LaunchID, id) ||
+			!ev.Timestamp.IsZero() && !ev.Timestamp.After(takenUpAt(at.run))
+	})
+	if len(to) == 0 {
+		return true
+	}
+	if e.endTakenBack(ctx, handle, ev) {
+		e.leaveQueued(ctx, handle, runs, ev, o, stayMoot, capped, memo)
+		return true
+	}
+	answered = true
+	for _, at := range to {
+		_, ok := e.joinRun(ctx, handle, at, id, wake, o, memo)
+		answered = answered && ok
+	}
+	return answered
 }
 
 // parkedRun reports whether run is parked, on a person, another run or a meet, or

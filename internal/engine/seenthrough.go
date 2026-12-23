@@ -65,6 +65,31 @@ func (d *Dispatcher) absorbed(ctx context.Context, handle string, ev *events.Eve
 	return !mark.IsZero() && !ledgerstore.Past(at, mark)
 }
 
+// tellsEnd reports whether ev tells the seat that a task it held is over, news to every
+// run at work on it: a completed turn that read past it told none of them, so its mark
+// drops no such notice before the runs are asked ([Dispatcher.StaleWakes]). It starts no
+// turn past that mark either ([Dispatcher.readPastEnds]).
+func (d *Dispatcher) tellsEnd(ctx context.Context, handle string, ev *events.Event) bool {
+	if d.StaleWakes == nil || !tellsOwnEnd(ev) {
+		return false
+	}
+	left, _ := d.StaleWakes(ctx, handle, []*events.Event{ev})
+	return len(left) > 0
+}
+
+// readPastEnds is those of evs that tell of an end a completed turn read past: kept for
+// the runs alone, whatever else they would start a turn for.
+func (d *Dispatcher) readPastEnds(ctx context.Context, handle string, evs []*events.Event) []*events.Event {
+	var out []*events.Event
+	marks := map[string]statelog.Position{}
+	for _, ev := range evs {
+		if seatEndOf(ev) == worklet.SeatEndWakes && d.absorbed(ctx, handle, ev, marks) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
 // advanceSeen moves the seat's marks for a completed turn's conversation to the
 // newest record it was woken for on each log.
 func (d *Dispatcher) advanceSeen(ctx context.Context, handle string, evs []*events.Event) {
