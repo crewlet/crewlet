@@ -90,6 +90,17 @@ func withNoteHelper(t *testing.T, p Paths) {
 	writeHostProgram(t, p.CodexNoteHelper(), bin, 0o600)
 }
 
+// scriptFile is script in a file of its own, which a case has its shell run as a
+// box's does: one argument holds 128 KiB at most, less than some.
+func scriptFile(t *testing.T, script string) string {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "script.sh")
+	if err := os.WriteFile(at, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
 // runCodexRepoGate runs the gate in work with PATH set to path ("" for the
 // suite's own), and is what it said on stderr and whether it set hk.
 func runCodexRepoGate(t *testing.T, p Paths, work, path string, repos ...string) (string, bool) {
@@ -98,7 +109,7 @@ func runCodexRepoGate(t *testing.T, p Paths, work, path string, repos ...string)
 		prereqtest.OnPath(t, tool, "the case runs the box's script", "install "+tool)
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	cmd := exec.Command(sh, "-c", codexRepoGateScript(t, p, work, repos...))
+	cmd := exec.Command(sh, scriptFile(t, codexRepoGateScript(t, p, work, repos...)))
 	if path != "" {
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PATH=") }),
 			"PATH="+path)
@@ -359,7 +370,7 @@ func TestTheHomesOwnInstructionsAndSkillsStayBesideItsRepositories(t *testing.T)
 		t.Errorf("the run's Codex skills are %q, want the home's and the repository's own", got)
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	if err := os.RemoveAll(filepath.Join(work, "repo")); err != nil {
@@ -539,7 +550,7 @@ func TestAFiringKilledMidCopyLeavesNothingTheNextLaunchKeeps(t *testing.T) {
 		}
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	for _, staging := range stagings {
@@ -587,7 +598,7 @@ func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 	if got := readHome(t, dotfile); !strings.HasPrefix(got, "HOME\n\n\nfor `repo`") {
 		t.Errorf("the run's instructions through the link read %q, want the home's then the repository's", got)
 	}
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	if fi, err := os.Lstat(agents); err != nil || fi.Mode()&os.ModeSymlink == 0 || readHome(t, dotfile) != "HOME\n" {
@@ -690,7 +701,7 @@ func TestADanglingHomeLinkComesBackAsItWas(t *testing.T) {
 	if fi, err := os.Lstat(agents); err != nil || !fi.Mode().IsRegular() || !strings.Contains(readHome(t, agents), "REPO") {
 		t.Errorf("CODEX_HOME/AGENTS.md is no file of the run's while it runs (%v): %q", err, readHome(t, agents))
 	}
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	for live, target := range links {
@@ -723,7 +734,7 @@ func TestNoRepositorysSkillOutlivesItsRun(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	shell := func(t *testing.T, what, script string) {
 		t.Helper()
-		if out, err := exec.Command(sh, "-c", script).CombinedOutput(); err != nil {
+		if out, err := exec.Command(sh, scriptFile(t, script)).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", what, err, out)
 		}
 	}
@@ -869,7 +880,7 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(p.CodexHome(), 0o700) })
 			sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-			out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput()
+			out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput()
 			if err == nil || !strings.Contains(string(out), "was not put back") {
 				t.Errorf("the restore exited %v saying %q, want a failure naming the file", err, out)
 			}
@@ -882,7 +893,7 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 			if err = os.Chmod(p.CodexHome(), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if out, err = exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+			if out, err = exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 				t.Errorf("the next restore: %v, saying %q", err, out)
 			}
 			if got := skillsIn(t, p); len(got) != 0 || readHome(t, agents) != "PERSON\n" {
@@ -904,7 +915,7 @@ func TestTheRestoreEndsTheRunsFirings(t *testing.T) {
 	withNoteHelper(t, p)
 	runCodexRepoGate(t, p, work, "")
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	finishedClone(t, filepath.Join(work, "late", ".git"))

@@ -30,14 +30,16 @@ func (p Paths) CodexHomeInstructions() string { return p.WorkDir() + "/codex-hom
 // the next run's start puts the held copies back ([codexRestoreHome]) before
 // anything else: no home file keeps an earlier run's entries. The caller puts
 // it back where the run does not start. A configuration it could not put
-// back is refused first, nothing held ([homeHeldWritable]).
+// back is refused first, nothing held ([homeHeldWritable]). Both steps go to
+// the box as one file ([sourced]): together they name the home's paths too often
+// for one argument.
 func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
 	if err := homeHeldWritable(ctx, box, paths.CodexLiveConfig()); err != nil {
 		return "", fmt.Errorf("executor: the box home's %s cannot be held and put back: %w",
 			paths.CodexLiveConfig(), err)
 	}
 	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box)
-	res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
+	res, err := sourced(ctx, box, paths, read)
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
