@@ -67,8 +67,8 @@ func watchDelivers(t *testing.T, w *waitsRig) <-chan sandbox.PendingRun {
 // Unheard, its wait is no watch's to keep or deliver; a message of another
 // meet passes it by to the next rule; its own meet's message is written on its
 // row, sealed to its job, and the seat's watch delivers the carrying on; the
-// same delivery offered again is heard by it again; a second message waits
-// for its next job, undecided.
+// same delivery offered again is heard by it again; a second message is not
+// heard, and names the run whose next job it waits for.
 //
 // Mutation: count an unheard meet wait as waiting or deliver it, hear another
 // meet's message, or leave the watch asleep after the write, and this goes

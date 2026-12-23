@@ -23,8 +23,8 @@ import (
 )
 
 // A meet's message reaching a run: the node holding the recipient seat decides
-// each meet_message wake, first match, and every answer but "undecided"
-// settles the delivery. A message waits, for its run's next job, only where that job
+// each meet_message wake, first match, and an answer that is a decision settles
+// the delivery. A message waits, for its run's next job, only where that job
 // is sure to open (another message carries the run on, or it waits on its own
 // calls), or nobody can be told the run missed it
 // ([meetWaits]): the engine's own, and a member's in a meet that is over.
