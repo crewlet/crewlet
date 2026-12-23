@@ -70,6 +70,12 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
+# Who is using the dashboard now, on whichever node serves it (ADR-0038): one
+# fleet-wide subject every node tells the others on, at most every fifteen
+# seconds per person. Ephemeral, sealed and outside every log's wildcard, as the
+# rooms are
+crewlet.people.using
+
 # A seat's browser, watched (ADR-0182) and handed back (ADR-0191): two
 # subjects per node, on which a person's node asks the node holding the seat,
 # SIGNED, to watch or read a job's browser, or to carry out their input to it,

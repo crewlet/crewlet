@@ -8,7 +8,7 @@
  */
 
 import { withDerived } from "~/test/org.ts";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Shell } from "./Shell.tsx";
 import { Router } from "./router.tsx";
@@ -89,7 +89,7 @@ function shellAs(grants: string[], services?: Record<string, string>) {
       </Router>
     </ClientContext.Provider>,
   );
-  return { store, view, watched, asks };
+  return { store, socket, view, watched, asks };
 }
 
 test("the shell watches the viewer's seat and asks what waits on them again when it moves", async () => {
@@ -113,6 +113,19 @@ test("the shell watches the viewer's seat and asks what waits on them again when
   // engine routing nothing to a socket nobody reads.
   view.unmount();
   expect(watched).toEqual(["ana", ""]);
+});
+
+// THE SHELL SAYS ITS READER IS USING IT, whatever screen they are on, for as
+// long as it is mounted: what the engine leaves their devices alone by.
+// Mutation: take `useInUse` out of the shell and nobody is ever at a dashboard.
+test("the shell says its reader is using it, on any screen", () => {
+  const { view, socket } = shellAs(["worklet"]);
+  const said = vi.spyOn(socket, "inUse");
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(said).toHaveBeenCalledTimes(1);
+  view.unmount();
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(said).toHaveBeenCalledTimes(1);
 });
 
 // THE INBOX IS EVERY SIGNED-IN PERSON'S: it is composed from every native

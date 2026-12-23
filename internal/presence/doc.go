@@ -97,6 +97,25 @@
 // are agents does not listen on it: an agent has no screen to show the room
 // on.
 //
+// # Who is using the dashboard is told the same way
+//
+// [People] answers when each person last used a dashboard, on whichever node
+// serves it, so that whichever node sends what waits on people leaves alone the
+// ones who have it in front of them. It is no room: nobody looks at it, so it has
+// no roster, and a frame only names people ([PeopleFrame]), sealed in
+// [PeopleChannel].
+//
+// A TAB SAYS IT WHEN ITS READER DOES SOMETHING, never for being open: one stays
+// open all night, and a person counted as using it would be told nothing until
+// morning. Each node stamps what it hears with its OWN clock, so no comparison
+// here spans two. That is why a frame is believed only when it is newer than the
+// last from the same process: by its own instant a copy is harmless, but stamped
+// anew it would say its people never left.
+//
+// NOT HEARD OF IS NOT AWAY until a node has listened for [InUseFor]: before that
+// somebody at another node's dashboard may not have been told of yet, and
+// [People.LastUse] says so ([ErrNotHeardYet]) rather than guess.
+//
 // # Who may be in a room is not decided here
 //
 // The socket decides a join (reading the artifact is an artifact room's rule)

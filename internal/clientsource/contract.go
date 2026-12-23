@@ -194,6 +194,7 @@ var contract = []Entry{
 	{"PRESENCE_ROOMS", ReadLiteral, "internal/presence.TestTheDashboardSpeaksThePresenceVocabulary"},
 	{"PRESENCE_ACTIVITIES", ReadLiteral, "internal/presence.TestTheDashboardSpeaksThePresenceVocabulary"},
 	{"PRESENCE_FRAMES_PER_SECOND", ReadScalar, "internal/presence.TestTheDashboardSpeaksThePresenceVocabulary"},
+	{"IN_USE_EVERY_MS", ReadScalar, "internal/presence.TestTheDashboardSaysItIsInUseInsideTheEnginesMinute"},
 
 	// audit.ts
 	{"OPERATOR_SOURCE", ReadScalar, "internal/events/types.TestTheAuditLogReadsEveryRuntimeAuditType"},

@@ -572,6 +572,10 @@ type Options struct {
 	// else leaves out; `crewlet run` always wires it.
 	Rooms *Rooms
 
+	// People is told whom this node's sockets say is using the dashboard
+	// ([presence.People]). Nil tells nobody, which is a node with no broker.
+	People stream.People
+
 	// Objectives is the node's service objective meter, which every
 	// committed change the socket pushes is timed into (change visibility,
 	// [stream.Objectives]). Nil records nothing; `crewlet run` always wires
@@ -819,6 +823,7 @@ func New(opts Options) (*App, error) {
 
 		// THE ARTIFACT ROOMS, every half or none ([Rooms]).
 		Rooms:   opts.Rooms.streamRooms(),
+		People:  opts.People,
 		Metrics: opts.Rooms.metrics(),
 		// THE NODE'S OBJECTIVE METER, whatever the company keeps: every
 		// committed change the socket pushes is timed into it, an inbox

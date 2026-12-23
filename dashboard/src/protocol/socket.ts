@@ -47,6 +47,7 @@
 // alone as `protocol.js`, where the `~` alias does not exist.
 import { CLOSE_FORBIDDEN, CLOSE_UNAUTHENTICATED } from "../contract/closecodes.ts";
 import type { QueryErrorCode } from "../contract/errors.ts";
+import { IN_USE_EVERY_MS } from "../contract/presence.ts";
 import { UNAVAILABLE_RETRY_MS } from "../contract/retry.ts";
 import { MAX_ARTIFACT_ROOMS, QUERY_TIMEOUT_MS } from "../contract/wire.ts";
 import { api } from "./api.ts";
@@ -438,6 +439,8 @@ export class LiveSocket {
   private typing = false;
   /** The thread of the focused room being typed in, or "" for the room itself. */
   private typingIn = "";
+  /** When this socket last said its reader is using the tab, by `performance.now()`. */
+  private saidInUse = -Infinity;
   /** Seats, by AGENT ID, whose live call is being fetched whole, each with
    *  whether a push found the call behind again while the fetch was out — see
    *  `fetchCalls`. */
@@ -682,6 +685,26 @@ export class LiveSocket {
       this.sock.send(JSON.stringify({ kind: "watch", seat: this.watched }));
     } catch {
       // The close handler owns recovery, and the next open re-sends it.
+    }
+  }
+
+  /**
+   * Say that this tab's reader is using it, so the engine leaves their devices
+   * alone while what is new for them is in front of them.
+   *
+   * CALLED FOR EVERYTHING THEY DO (`app/inUse.ts`) and sent at most every
+   * `IN_USE_EVERY_MS`. Not kept for a socket that is down: by the time one is up
+   * they may have gone, and if they have not, the next thing they do says so.
+   */
+  inUse(): void {
+    if (!this.connected || !this.sock) return;
+    const now = performance.now();
+    if (now - this.saidInUse < IN_USE_EVERY_MS) return;
+    this.saidInUse = now;
+    try {
+      this.sock.send(JSON.stringify({ kind: "in_use" }));
+    } catch {
+      // The close handler owns recovery, and their next move says it again.
     }
   }
 
@@ -1014,6 +1037,8 @@ export class LiveSocket {
       // either: a reader who sat in a room through a reconnect would otherwise
       // be invisible to everybody else in it until they clicked something.
       if (this.focused !== "") this.sendFocus();
+      // WHAT THE LAST SOCKET SAID OF ITS READER may be what was lost with it.
+      this.saidInUse = -Infinity;
     };
     sock.onmessage = (e: MessageEvent) => this.onMessage(String(e.data));
     sock.onclose = (e: CloseEvent) => {
