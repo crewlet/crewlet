@@ -638,7 +638,8 @@ func isReader(c *ast.CallExpr, locals, readers map[string]bool) bool {
 // packageReaders is the names of the package's functions that read a file of
 // the box, by a box's ReadFile or OpenFile or by another such function: a
 // name whose every declaration reads, so a method that reads lends its name
-// to no other of that name that does not.
+// to no other of that name that does not. [holdHomeBytes] is none: what it
+// reads is the copy its own hold has just made.
 func packageReaders(funcs map[string]*ast.FuncDecl) map[string]bool {
 	byName := map[string][]*ast.FuncDecl{}
 	for _, fd := range funcs {
@@ -648,7 +649,7 @@ func packageReaders(funcs map[string]*ast.FuncDecl) map[string]bool {
 	for grown := true; grown; {
 		grown = false
 		for name, decls := range byName {
-			if readers[name] {
+			if readers[name] || name == "holdHomeBytes" {
 				continue
 			}
 			all := true

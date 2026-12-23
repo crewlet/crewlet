@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -212,14 +213,16 @@ func lapse(t *testing.T, glob string) {
 	}
 }
 
-// A LOOK FOR DEAD RUNS' SKILLS TAKES WHAT NO LIVE RUN HOLDS AND WAITS ON NOBODY:
+// A LOOK FOR DEAD RUNS' SKILLS TAKES WHAT NO LIVE RUN HOLDS AND WAITS ON NO LIVE ONE:
 // a skill whose one holder's lease lapsed goes, what stood there back; one a
 // live run holds stays beside a dead run's of it, and so does a `crewlet:` skill
-// nobody holds. A hold whose lock another has is left at once, one whose lock's
-// holder was killed is not.
+// nobody holds. A hold whose lock another has is left at once; one whose lock's
+// holder was killed is taken once the look has seen that lock stand for the last
+// of the break itself ([heldLockSeen]).
 //
 // Mutations, each red: look over none; count a live holder as dead; take a
-// skill no hold stands beside; wait for a lock; break none; break any.
+// skill no hold stands beside; wait for a lock; break none; break any; wait a
+// dead one's whole break out.
 func TestALookForDeadRunsSkillsTakesOnlyThose(t *testing.T) {
 	t.Parallel()
 	const name, text, own = "crewlet:deploy", "deploy\n", "a person's own\n"
@@ -260,11 +263,15 @@ func TestALookForDeadRunsSkillsTakesOnlyThose(t *testing.T) {
 			if tc.lock == "left" {
 				lapse(t, lock)
 			}
-			res, err := boxes[1].Exec(t.Context(), `sleep() { echo waited; exit 9; }; `+dropDeadSkills(paths[1].MuseSkills()),
-				sandbox.ExecOptions{})
+			polls := 0
+			if tc.lock == "left" {
+				polls = heldLockBreak - heldLockSeen
+			}
+			res, err := boxes[1].Exec(t.Context(), fmt.Sprintf(`zzp=0; sleep() { [ "$zzp" -lt %d ] || { echo waited; exit 9; }; `+
+				`zzp=$((zzp+1)); }; `, polls)+dropDeadSkills(paths[1].MuseSkills()), sandbox.ExecOptions{})
 			if err != nil || res.ExitCode != 0 || res.Stdout+res.Stderr != "" {
-				t.Errorf("the look ended %d (%v), saying %q, want 0 and nothing said or waited for", res.ExitCode, err,
-					res.Stdout+res.Stderr)
+				t.Errorf("the look ended %d (%v), saying %q, want 0, nothing said and at most %d polls", res.ExitCode, err,
+					res.Stdout+res.Stderr, polls)
 			}
 			want := tc.own
 			if tc.stands {
