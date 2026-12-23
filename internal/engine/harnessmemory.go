@@ -341,7 +341,7 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 		return executordomain.HarnessResult{}, err
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, FiledAt: filedAt}
+		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt}
 	if c.State != executorkeep.TakeFinal {
 		final := c
 		final.State = executorkeep.TakeFinal
@@ -363,10 +363,10 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 // cannot be is left out as [executorkeep.LeftNoRoom], since a store without its
 // object would read as one the run removed; one whose path an earlier capture
 // among ahead still changes is left out as [executorkeep.LeftChangedMeanwhile]:
-// kept whole, it was made on a copy that one replaces. WHERE THAT IS THE STORE THE
-// REST MEANS NOTHING WITHOUT ([sandbox.MemoryTake]'s Together), every other change
-// is left out with it, for its reason. Beside then holds the base of each left
-// out, the copy the box was given and so no other's change.
+// kept whole, it was made on a copy that one replaces. What means nothing without
+// it goes on, and is judged where the set is ([executordomain.HarnessTurn]'s
+// Together). Beside then holds the base of each left out, the copy the box was
+// given and so no other's change.
 func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCapture,
 	ahead []coord.HarnessPendingHead) sandbox.MemoryCapture {
 
@@ -385,16 +385,8 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 	left := executorkeep.LeftOuts{}
 	left.Join(c.LeftOut)
 	kept := make([]executorkeep.FileChange, 0, len(c.Changes))
-	without := executorkeep.LeftOutReason("") // why the store Together names is left out
-	if waiting[c.Together] && slices.ContainsFunc(c.Changes,
-		func(f executorkeep.FileChange) bool { return f.Path == c.Together }) {
-		without = executorkeep.LeftChangedMeanwhile // known before anything is sealed for nothing
-	}
 	leave := func(f executorkeep.FileChange, why executorkeep.LeftOutReason) {
-		if f.Path == c.Together {
-			without = why
-		}
-		sandbox.LeaveOut(&left, f, why)
+		sandbox.LeaveOut(&left, f, why, c.Together)
 		if f.Base != nil && given != nil {
 			given[f.Path] = f.Base.Digest
 		}
@@ -404,7 +396,7 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 		case f.Binary && waiting[f.Path]:
 			leave(f, executorkeep.LeftChangedMeanwhile)
 			continue
-		case f.Binary && f.Digest != "" && f.Object == nil && without == "":
+		case f.Binary && f.Digest != "" && f.Object == nil:
 			obj, err := sealStore(ctx, objects, objectsErr, c, f)
 			if err != nil {
 				log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
@@ -415,12 +407,6 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 			f.Object = &obj
 		}
 		kept = append(kept, f)
-	}
-	if without != "" {
-		for _, f := range kept {
-			leave(f, without)
-		}
-		kept = nil
 	}
 	if given != nil {
 		given = executorkeep.SkillFilesBeside(given, kept)
@@ -442,7 +428,7 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 		bare[i] = f
 	}
 	raw, err := json.Marshal(executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness,
-		Provenance: c.Provenance, Files: bare, LeftOut: c.LeftOut, Beside: c.Beside})
+		Provenance: c.Provenance, Files: bare, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together})
 	if err != nil {
 		return nil, fmt.Errorf("measuring the turn's harness memory request: %w", err)
 	}

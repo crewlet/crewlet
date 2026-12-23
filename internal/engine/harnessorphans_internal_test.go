@@ -143,12 +143,13 @@ func fullOfKeyGone(t *testing.T) *pendingRig {
 // the take is not a day in which it could be applied.
 //
 // Mutations, each red: end it by its age alone; take a silent node as one that
-// cannot; end it at the first turn; count from the first finding to now; keep a
-// finding across a turn that failed; trust one however long ago; end it where the
-// nodes are not read; do not ask them again as it ends.
+// cannot, or one of an older build that holds its key as one that can; end it at
+// the first turn; count from the first finding to now; keep a finding across a turn
+// that failed; trust one however long ago; end it where the nodes are not read; do
+// not ask them again as it ends.
 func TestWhatNoLiveNodeOpensEndsAtTheSeatsBound(t *testing.T) {
 	t.Parallel()
-	lacks := map[string]*coord.HarnessReads{"n2": {Version: 1, Keys: []string{"k2"}}}
+	lacks := map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion, Keys: []string{"k2"}}}
 	stands := (*pendingRig).stands
 	for name, c := range map[string]struct {
 		arrange func(*pendingRig)
@@ -157,9 +158,15 @@ func TestWhatNoLiveNodeOpensEndsAtTheSeatsBound(t *testing.T) {
 		"no live node holds its key": {func(r *pendingRig) { r.others(lacks); stands(r) }, true},
 		"this node is alone":         {stands, true},
 		"another holds its key": {func(r *pendingRig) {
-			r.others(map[string]*coord.HarnessReads{"n2": {Version: 1, Keys: []string{"k1"}}})
+			r.others(map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion, Keys: []string{"k1"}}})
 			stands(r)
 		}, false},
+		// NOBODY APPLIES IT UNTIL THAT NODE IS UPGRADED: past the day, each new take
+		// refused behind it would be lost in its place.
+		"another holds its key, its build a version older": {func(r *pendingRig) {
+			r.others(map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion - 1, Keys: []string{"k1"}}})
+			stands(r)
+		}, true},
 		"another is too old to say": {func(r *pendingRig) {
 			r.others(map[string]*coord.HarnessReads{"n2": lacks["n2"], "n3": nil})
 			stands(r)
@@ -202,7 +209,7 @@ func TestWhatNoLiveNodeOpensEndsAtTheSeatsBound(t *testing.T) {
 		"its key back as it ends": {func(r *pendingRig) {
 			r.others(lacks)
 			stands(r)
-			r.others(map[string]*coord.HarnessReads{"n2": {Version: 1, Keys: []string{"k1"}}})
+			r.others(map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion, Keys: []string{"k1"}}})
 		}, false},
 		"the nodes not read as it ends": {func(r *pendingRig) {
 			r.others(lacks)
@@ -306,7 +313,7 @@ func (r *pendingRig) waiting() []string {
 // under k1 opened by no live node and found so by its turns, and one under k3 by n2.
 func (r *pendingRig) lostAhead() {
 	r.t.Helper()
-	r.others(map[string]*coord.HarnessReads{"n2": {Version: 1, Keys: []string{"k3"}}})
+	r.others(map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion, Keys: []string{"k3"}}})
 	r.ring("k2")
 	r.now = r.now.Add(harnessPendingOrphan + time.Hour)
 	r.stands()
@@ -453,7 +460,7 @@ func TestAnEndLetsSomethingIn(t *testing.T) {
 			crowd.ended = func() { key = "k1" }
 			r.store = crowd
 			r.nodes = func(context.Context) (map[string]*coord.HarnessReads, error) {
-				return map[string]*coord.HarnessReads{"n2": {Version: 1, Keys: []string{key}}}, nil
+				return map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion, Keys: []string{key}}}, nil
 			}
 		}, as: sized(8 << 10), ended: []string{"o00"}, left: coord.MaxHarnessPendingCaptures - 1, came: refused},
 	} {
@@ -561,8 +568,7 @@ func TestNothingEndsBesideANodeThatWouldNotReadIt(t *testing.T) {
 // nothing ahead of the take does.
 //
 // Mutations, each red: judge room by what is left of the take; go on with what was
-// sealed behind the lost one; seal again what is sealed, or what goes with the one
-// left out.
+// sealed behind the lost one; seal again what is sealed.
 func TestADatabaseBehindALostOneIsTakenOnceThatEnds(t *testing.T) {
 	t.Parallel()
 	const at, other, content = "db/state.sqlite", "db/logs.sqlite", "a store's bytes"
@@ -570,7 +576,8 @@ func TestADatabaseBehindALostOneIsTakenOnceThatEnds(t *testing.T) {
 		return executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
 			Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Binary: true}
 	}
-	for name, together := range map[string]string{"alone": "", "with all that rests on it": at} {
+	for name, together := range map[string][]executorkeep.Together{"alone": nil, "with all that rests on it": {
+		{Path: at, Digest: executorkeep.FileDigest(content), With: []string{"of"}}}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newPendingRig(t)
@@ -810,7 +817,7 @@ func TestTheLiveNodesSayWhatTheyOpen(t *testing.T) {
 			continue
 		}
 		if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: node, Epoch: lease.Epoch,
-			At: time.Now(), HarnessReads: &coord.HarnessReads{Version: 1, Keys: keys}}); err != nil {
+			At: time.Now(), HarnessReads: &coord.HarnessReads{Version: coord.HarnessPendingVersion, Keys: keys}}); err != nil {
 			t.Fatal(err)
 		}
 	}
