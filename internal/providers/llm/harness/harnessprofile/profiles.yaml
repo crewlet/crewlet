@@ -4226,8 +4226,9 @@ hermes:
   # harnessprofile/testdata/hermes/refresh.measured.txt). Which account: the
   # Nous login's user_id where it has one, and its access token's subject, a JWT.
   # .env is a MIXED FILE: it is every variable the harness
-  # starts with, base URLs and tool settings beside the keys, so a home is
-  # seeded with, and a refresh carries back, only the provider API keys: each
+  # starts with, base URLs and tool settings beside the keys, so a seat's
+  # home is seeded with only the provider API keys, each with the addresses its
+  # sign_in_routes name, and a refresh carries back only the keys. They are each
   # provider's api_key_env_vars in 0.23.3's PROVIDER_REGISTRY, enumerated with
   # its own interpreter, and OPENROUTER_API_KEY, which it reads apart. A key
   # names whose account it is and never refreshes, so the same keys are its

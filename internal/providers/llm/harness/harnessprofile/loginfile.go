@@ -22,7 +22,7 @@ import (
 //
 // A box is seeded with a file whole, a MIXED one's settings with its login, as
 // a person's own home holds it; a seat home on the engine host, which nothing
-// sandboxes, with its login alone, a MIXED file's LoginKeys' fields. A refresh
+// sandboxes, with its login and where that goes ([FileRule.SeatLogin]). A refresh
 // carries back the fields it rewrites alone (RefreshKeys); every other byte, an
 // endpoint, a provider choice or a setting, stays as the shared copy holds it.
 // A zero FileRule's login is the whole file, and it carries nothing back.
@@ -113,11 +113,23 @@ func (r FileRule) Mixed() bool { return len(r.LoginKeys) > 0 }
 
 // Login is the login content holds, a copy of the file: a login file whole, a
 // mixed one only its login's fields (content as it stands where it holds
-// nothing else). A seat home on the engine host is seeded with it; a box with
-// the copy whole, held to its login alone, so two copies whose login is one are
-// one seed whatever settings beside it differ. A mixed file that does not read
-// in its format is refused: its login cannot be told apart.
+// nothing else). A box is seeded with the copy whole and held to its login alone,
+// so two copies whose login is one are one seed whatever settings beside it
+// differ. A mixed file that does not read in its format is refused: its login
+// cannot be told apart.
 func (r FileRule) Login(content []byte) ([]byte, error) {
+	return r.login(content, false)
+}
+
+// SeatLogin is what a seat home on the engine host is seeded with of content, a
+// copy of the file: its login ([FileRule.Login]) with each address of a key it so
+// takes, since a key without its address goes to its vendor's own. No other
+// setting: nothing sandboxes that home.
+func (r FileRule) SeatLogin(content []byte) ([]byte, error) {
+	return r.login(content, true)
+}
+
+func (r FileRule) login(content []byte, addressed bool) ([]byte, error) {
 	if !r.Mixed() {
 		return content, nil
 	}
@@ -130,6 +142,16 @@ func (r FileRule) Login(content []byte) ([]byte, error) {
 		path := strings.Split(key, ".")
 		if v, held := lookupKey(doc, path); held {
 			setKey(login, path, v)
+		}
+	}
+	if addressed {
+		// BY THE KEYS TAKEN ALONE: another of the file's that signs in there too stays
+		// out, and would keep the address from the one that goes.
+		keys := maps.Clone(login)
+		for name, value := range doc {
+			if r.goesWith(name, keys, keys) {
+				login[name] = value
+			}
 		}
 	}
 	if reflect.DeepEqual(login, doc) {

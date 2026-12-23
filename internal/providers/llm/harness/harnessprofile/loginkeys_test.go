@@ -603,18 +603,19 @@ func sets(content []byte, name string) bool {
 // AN ADDRESS GOES WITH ITS KEY, in every harness whose login file holds settings
 // beside the keys. In a `.env` file, for each address or endpoint of each route:
 // one of the home's is gone once a login brings a key of that route, and goes out
-// with the key. Any other mixed file is decided here: its addresses are among the
-// login's own fields, or it names none.
+// with the key, and a seat's home gets it only with its key. Any other mixed file is
+// decided here: its addresses are among the login's own fields, or it names none.
 //
 // Mutations, each red: leave a route's may_sign names or its endpoints out of the
-// rule; give a profile a mixed file not decided here.
+// rule; seed a seat's home with its keys alone, or with every address; give a
+// profile a mixed file not decided here.
 func TestAnAddressGoesWithItsKeyInEveryMixedFile(t *testing.T) {
 	t.Parallel()
 	decided := map[string]string{
 		"kimi-code config.toml": "providers", // each provider's and service's address is in its login's tables
 		"copilot config.json":   "",          // its tokens are kept by their host, and it names no address
 	}
-	routed := 0
+	routed, seated := 0, 0
 	for _, name := range BuiltinNames() {
 		p, _ := Builtin(name)
 		for file := range p.LoginKeys {
@@ -645,12 +646,23 @@ func TestAnAddressGoesWithItsKeyInEveryMixedFile(t *testing.T) {
 						if err != nil || !slices.Equal(dropped, []string{address}) || sets(out, address) || !sets(out, "OWN") {
 							t.Errorf("%s: with %s taken out the file holds %q (%v), want no %s", name, key, out, err, address)
 						}
+						if !slices.Contains(rule.LoginKeys, key) {
+							continue
+						}
+						seated++
+						seat, err := rule.SeatLogin([]byte(home + key + "=old\n"))
+						if err != nil || !strings.Contains(string(seat), address) || strings.Contains(string(seat), "OWN") {
+							t.Errorf("%s: a seat's home gets %q of %s (%v), want it with %s alone", name, seat, key, err, address)
+						}
+						if seat, err = rule.SeatLogin([]byte(home)); err != nil || strings.Contains(string(seat), address) {
+							t.Errorf("%s: without %s a seat's home gets %q (%v), want no %s", name, key, seat, err, address)
+						}
 					}
 				}
 			}
 		}
 	}
-	if routed == 0 {
+	if routed == 0 || seated == 0 {
 		t.Error("no harness's .env file names an address of a key")
 	}
 }
@@ -805,6 +817,42 @@ func TestAnotherServicesKeyStaysBesideALogin(t *testing.T) {
 	}
 	if rest, _, _, err = rule.Without([]byte(shared+steps), nil); err != nil || sets(rest, "GEMINI_API_KEY") {
 		t.Errorf("a file nobody recorded holds %q (%v), want no key", rest, err)
+	}
+}
+
+// AN ADDRESS TWO KEYS SIGN IN AT, of which a login has one, goes by which of them the
+// file at hand keeps. A box's keeps the other, so the address stays with that one as
+// the login goes in or out. A seat's home never gets it, so there the address comes
+// with the login's.
+//
+// Mutations, each red: in a box, take the address with the login's key; in a seat's
+// home, leave it with the key that stays out.
+func TestAnAddressTwoKeysSignInAtStaysWithTheOneThatIsKept(t *testing.T) {
+	t.Parallel()
+	hermes, ok := Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	rule := hermes.FileRule(".env")
+	const login, other, address = "AZURE_FOUNDRY_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_FOUNDRY_BASE_URL"
+	if !slices.Contains(rule.LoginKeys, login) || slices.Contains(rule.LoginKeys, other) {
+		t.Fatalf("the premise: %s is a login key of the file's and %s is none", login, other)
+	}
+	const file = other + "=own\n" + address + "=https://a.example.com\n"
+	if rest, names := rule.LessAddresses([]byte(file), []string{login}, nil); !sets(rest, address) || len(names) > 0 {
+		t.Errorf("with %s in the environment a box's file holds %q less %q, want %s there", login, rest, names, address)
+	}
+	in, dropped, err := rule.Onto([]byte(file), []byte(login+"=new\n"))
+	if err != nil || !sets(in, address) || !sets(in, login) || len(dropped) > 0 {
+		t.Errorf("with %s put in a box's file holds %q less %q (%v), want %s there", login, in, dropped, err, address)
+	}
+	out, _, _, err := rule.Without([]byte(file+login+"=old\n"), &Brought{Keys: []string{login}})
+	if err != nil || !sets(out, address) || !sets(out, other) || sets(out, login) {
+		t.Errorf("with %s taken out a box's file holds %q (%v), want %s beside %s", login, out, err, address, other)
+	}
+	seat, err := rule.SeatLogin([]byte(file + login + "=new\n"))
+	if err != nil || !sets(seat, address) || !sets(seat, login) || sets(seat, other) {
+		t.Errorf("a seat's home gets %q (%v), want %s with %s and no %s", seat, err, login, address, other)
 	}
 }
 
