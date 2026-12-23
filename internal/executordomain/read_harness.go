@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -213,18 +213,17 @@ func (s HarnessSet) StoreBytes() int64 {
 // at dir: the files a delete of dir takes its record out of, unless another
 // skill the set holds carries its name.
 func (s HarnessSet) SkillRecords(formats executorkeep.Formats, dir string) []HarnessFile {
-	isSkill := func(d string) bool {
-		for _, f := range s.Files {
-			if f.Kind == executorkeep.FileSkill && f.Path == d+"/"+executorkeep.SkillFile {
-				return true
-			}
-		}
-		return false
+	holds := func(path string) bool {
+		return slices.ContainsFunc(s.Files, func(f HarnessFile) bool {
+			return f.Kind == executorkeep.FileSkill && f.Path == path
+		})
 	}
+	isSkill := func(d string) bool { return holds(d + "/" + executorkeep.SkillFile) }
 	var out []HarnessFile
 	for _, f := range s.Files {
 		records, ok := formats[f.Format].(executorkeep.SkillRecords)
-		if ok && !strings.HasPrefix(f.Path, dir+"/") && records.Loads(f.Path, dir, isSkill) {
+		in, _ := executorkeep.SkillDir(f.Path, holds)
+		if ok && in != dir && records.Loads(f.Path, dir, isSkill) {
 			out = append(out, f)
 		}
 	}

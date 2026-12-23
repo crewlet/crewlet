@@ -49,13 +49,26 @@ func (k FileKind) Valid() bool { return slices.Contains(FileKinds, k) }
 // file under it are one entry, kept and deleted whole ([SkillDir]).
 const SkillFile = "SKILL.md"
 
+// SkillsFolder is the name of the folder every harness keeps its skills in, each a
+// directory of it.
+const SkillsFolder = "skills"
+
+// IsSkillFile reports whether a file at p makes its directory a skill. A SKILL.md
+// straight in the outermost [SkillsFolder] does not: no skill is the folder all of
+// them stand in, or deleting that one would delete every skill the seat has.
+func IsSkillFile(p string) bool {
+	dir := path.Dir(p)
+	return path.Base(p) == SkillFile &&
+		(path.Base(dir) != SkillsFolder || strings.Contains("/"+path.Dir(dir)+"/", "/"+SkillsFolder+"/"))
+}
+
 // SkillDir is the skill directory a skill file at p belongs to: the nearest
 // ancestor directory d for which holds reports `d/SKILL.md` kept, so a skill
 // nested in a category (`skills/<cat>/<name>/SKILL.md`) is its own. ok is
 // false for a file under no such directory, which is its own entry.
 func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
 	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
-		if holds(d + "/" + SkillFile) {
+		if at := d + "/" + SkillFile; IsSkillFile(at) && holds(at) {
 			return d, true
 		}
 	}

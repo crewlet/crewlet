@@ -1972,22 +1972,30 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 	p.puts = append(p.puts, put)
 }
 
-// removeFile plans one file's removal, or a skill directory's: every file
-// under it, in the one record ([executorkeep.SkillDir]), and with a file every
-// file at or under with. A file of a skill
+// removeFile plans one file's removal, or a skill directory's: every file of that
+// skill, in the one record ([executorkeep.SkillDir]; a skill nested below it is
+// another, and stays), and with a file every file at or under with. A file of a skill
 // alone is refused ([PartOfSkillError]). It meets no pins: a delete never
 // crowds a record, so no index is left as stored ([harnessPlanner.pins]). EVERY
 // UNMERGED TEXT of what goes goes too, or a run would be handed what a person
 // deleted; one whose file is gone already is deleted by its path alike, a skill's by
 // the skill's. No other directory names what is below it.
 func (p *harnessPlanner) removeFile(path string, with []string) error {
-	f, skill := p.stored(path), p.storedSkill(path+"/"+executorkeep.SkillFile)
-	isSkill := skill != nil || slices.ContainsFunc(p.snap.unmerged, func(u unmergedRow) bool {
-		return u.Kind == executorkeep.FileSkill && u.Path == path+"/"+executorkeep.SkillFile
-	})
+	inSkill := func(q string) bool {
+		dir, ok := executorkeep.SkillDir(q, func(at string) bool {
+			return p.storedSkill(at) != nil || slices.ContainsFunc(p.snap.unmerged, func(u unmergedRow) bool {
+				return u.Kind == executorkeep.FileSkill && u.Path == at
+			})
+		})
+		return ok && dir == path
+	}
+	f, skill := p.stored(path), (*HarnessFile)(nil)
+	if at := path + "/" + executorkeep.SkillFile; inSkill(at) {
+		skill = p.storedSkill(at)
+	}
 	unmerged := func() bool {
 		return p.dropUnmerged(func(u unmergedRow) bool {
-			return u.Path == path || isSkill && strings.HasPrefix(u.Path, path+"/") ||
+			return u.Path == path || inSkill(u.Path) ||
 				(executorkeep.Together{With: with}).Holds(u.Path)
 		})
 	}
@@ -2006,7 +2014,7 @@ func (p *harnessPlanner) removeFile(path string, with []string) error {
 			return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
 		}
 		for _, g := range p.snap.set.Files {
-			if strings.HasPrefix(g.Path, path+"/") {
+			if inSkill(g.Path) {
 				p.removes = append(p.removes, g.Path)
 				p.goneMark(g.Path)
 			}
@@ -2084,7 +2092,7 @@ func (p *harnessPlanner) nameShared(records executorkeep.SkillRecords, dir, name
 	for i := range p.snap.set.Files {
 		g := &p.snap.set.Files[i]
 		if g.Kind != executorkeep.FileSkill || path.Base(g.Path) != executorkeep.SkillFile ||
-			strings.HasPrefix(g.Path, dir+"/") {
+			g.Path == dir+"/"+executorkeep.SkillFile {
 			continue
 		}
 		other, ok := p.skillName(records, g)

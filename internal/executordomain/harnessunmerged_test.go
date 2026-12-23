@@ -3,6 +3,7 @@ package executordomain_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -432,6 +433,28 @@ func TestOnlyASkillsDirectoryNamesTheTextsBelowIt(t *testing.T) {
 			applyTurn(t, w, turnOf(newTurnID(), skillFile(md, some("stands"), nil), skillFile(script, some("stands"), nil)))
 			lose()
 		}
+	}
+}
+
+// A SKILL BELOW ONE A PERSON DELETED IS ANOTHER, whether the set holds it or the turn made
+// it: what a run loses of either is kept, and of the deleted one nothing is.
+//
+// Mutations, each red: judge a file by the nearest deleted skill above it; leave out the
+// skills the set holds, or those the turn made.
+func TestASkillBelowADeletedOneKeepsItsTexts(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	lost := func(path string) executorkeep.FileChange { return skillFile(path, some("never given"), some("lost")) }
+	applyTurn(t, w, turnOf(newTurnID(), skillFile("skills/ops/SKILL.md", nil, some("s")),
+		skillFile("skills/ops/release/SKILL.md", nil, some("s"))))
+	deletes(t, w, "skills/ops")
+	applyTurn(t, w, turnOf(newTurnID(), lost("skills/ops/a.md"), lost("skills/ops/release/a.md"),
+		skillFile("skills/ops/made/SKILL.md", nil, some("s")), lost("skills/ops/made/a.md")))
+	if got := slices.Sorted(maps.Keys(unmergedTexts(t, n))); !slices.Equal(got,
+		[]string{"skills/ops/made/a.md", "skills/ops/release/a.md"}) {
+		t.Errorf("the set keeps the texts of %q; want those of the two skills that stand", got)
 	}
 }
 

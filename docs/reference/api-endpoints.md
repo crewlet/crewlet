@@ -5114,7 +5114,7 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 ### Deleting a seat's harness memory
 
-`delete_seat_memory` deletes a file a seat's harness keeps between launches, one entry of it, or one text of it [not merged yet](../concepts/code-sandbox.md#a-text-two-runs-changed): the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it and every text of it not merged yet; deleting a file's last entry deletes the file, and deleting a database deletes the files its harness made from it, never a note a person asked for. A skill is one entry: its directory's `path` deletes it with every file in it, and a file inside it is refused alone, naming the directory. Deleting a skill its harness loads also deletes its curation record (Hermes Agent's `.usage.json` member) unless another kept skill carries its name; an archived skill's delete keeps it, as does a delete under a skill's support directory (`references/`, `templates/`, `assets/`, `scripts/`). See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
+`delete_seat_memory` deletes a file a seat's harness keeps between launches, one entry of it, or one text of it [not merged yet](../concepts/code-sandbox.md#a-text-two-runs-changed): the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it and every text of it not merged yet; deleting a file's last entry deletes the file, and deleting a database deletes the files its harness made from it, never a note a person asked for. A skill is one entry: its directory's `path` deletes it with every file in it, but for a skill nested below it, which is another, and a file inside it is refused alone, naming the directory. The folder the skills stand in is no skill, even with a `SKILL.md` in it: it is `not_found`, and that file is deleted by its own `path`. Deleting a skill its harness loads also deletes its curation record (Hermes Agent's `.usage.json` member) unless another kept skill carries its name; an archived skill's delete keeps it, as does a delete under a skill's support directory (`references/`, `templates/`, `assets/`, `scripts/`). See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
 
 | Tool | Arguments |
 |---|---|
@@ -7537,7 +7537,8 @@ A page holds whole harnesses, in name order, as many as one answer of the
 estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
 next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
 how its harness's entries are split; `binary` marks a
-database its harness keeps, carried whole and never shown as text. A skill's file names its directory
+database its harness keeps, carried whole and never shown as text. A skill's file names the
+nearest directory above it with a `SKILL.md`, never the folder all the skills stand in,
 (`skill`) and the files a delete of that skill takes its record out of
 (`skill_records`, unless another kept skill carries its name; absent for a
 skill its harness does not load, such as an archived one). Each entry names its `key` in that format

@@ -286,9 +286,10 @@ func TestAPersonSeesEverySeatHarnessFileAndItsEntries(t *testing.T) {
 // A SKILL'S FILES ARE LISTED UNDER THEIR SKILL: each file of a skill names the
 // nearest directory above it holding a SKILL.md, which a delete takes whole,
 // and a file of no skill names none, so the listing offers one delete per
-// skill and none on a file inside it.
+// skill and none on a file inside it. A SKILL.md straight in the folder of the skills
+// is a file of no skill, so no delete is offered of the whole folder.
 //
-// Mutation: name the farthest skill, or a memory file's directory.
+// Mutation: name the farthest skill, or a memory file's directory, or the folder.
 func TestASkillsFilesAreListedUnderTheirSkill(t *testing.T) {
 	t.Parallel()
 	h := newHarnessLog(t)
@@ -301,7 +302,7 @@ func TestASkillsFilesAreListedUnderTheirSkill(t *testing.T) {
 	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana",
 		Harness: "claude-code", Put: []executordomain.HarnessPut{skill("skills/ops/SKILL.md"),
 			skill("skills/ops/release/SKILL.md"), skill("skills/ops/release/go.sh"), skill("skills/ops/a.md"),
-			skill("skills/loose/b.md"), inline("memory/SKILL.md", whole, "x", wholeBy("")),
+			skill("skills/loose/b.md"), skill("skills/SKILL.md"), inline("memory/SKILL.md", whole, "x", wholeBy("")),
 			inline("memory/c.md", whole, "c", wholeBy(""))}})
 
 	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
@@ -313,7 +314,7 @@ func TestASkillsFilesAreListedUnderTheirSkill(t *testing.T) {
 		skills[f.Path] = f.Skill
 	}
 	want := map[string]string{"skills/ops/SKILL.md": "skills/ops", "skills/ops/release/SKILL.md": "skills/ops/release",
-		"skills/ops/release/go.sh": "skills/ops/release", "skills/ops/a.md": "skills/ops", "skills/loose/b.md": "",
+		"skills/ops/release/go.sh": "skills/ops/release", "skills/ops/a.md": "skills/ops", "skills/loose/b.md": "", "skills/SKILL.md": "",
 		"memory/SKILL.md": "", "memory/c.md": ""}
 	if !maps.Equal(skills, want) {
 		t.Errorf("the files are listed under skills %v, want %v", skills, want)

@@ -807,6 +807,60 @@ func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
 	}
 }
 
+// A SKILL'S DELETE TAKES NO OTHER SKILL, stored or with only texts not merged: not one
+// nested below it, nor every skill of the seat where a run wrote a SKILL.md straight
+// into the folder they stand in. The folder is not found; that file goes by itself.
+//
+// Mutations, each red: take every file below the path; take every text below it; let the
+// folder be a skill.
+func TestASkillsDeleteTakesNoOtherSkill(t *testing.T) {
+	t.Parallel()
+	const stray, md, script, nested = "skills/SKILL.md", "skills/ops/SKILL.md", "skills/ops/run.sh",
+		"skills/ops/release/SKILL.md"
+	paths := []string{stray, md, nested, script}
+	for name, stands := range map[string]bool{"stored": true, "only as texts": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			var first, lost, gone []executorkeep.FileChange
+			for _, p := range paths {
+				first = append(first, skillFile(p, nil, some("stands")))
+				lost = append(lost, skillFile(p, some("never given"), some("lost")))
+				gone = append(gone, skillFile(p, some("stands"), nil))
+			}
+			applyTurn(t, w, turnOf(newTurnID(), first...))
+			applyTurn(t, w, turnOf(newTurnID(), lost...))
+			if !stands {
+				applyTurn(t, w, turnOf(newTurnID(), gone...))
+			}
+			holds := func(what string, want ...string) {
+				t.Helper()
+				var files []string
+				for _, f := range harnessSet(t, n).Files {
+					files = append(files, f.Path)
+				}
+				slices.Sort(files)
+				texts := slices.Sorted(maps.Keys(unmergedTexts(t, n)))
+				if stands && !slices.Equal(files, want) || !stands && len(files) != 0 || !slices.Equal(texts, want) {
+					t.Errorf("%s: the set holds %q and the texts of %q; want both of %q", what, files, texts, want)
+				}
+			}
+			holds("the premise", slices.Sorted(slices.Values(paths))...)
+			if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills", ""), "ana", "claude-code", "skills",
+				nil); !errors.Is(err, executordomain.ErrNotFound) {
+				t.Errorf("a delete of the folder the skills stand in: %v; want not found", err)
+			}
+			holds("after the folder's", slices.Sorted(slices.Values(paths))...)
+			deletes(t, w, "skills/ops")
+			holds("after the outer skill's", stray, nested)
+			deletes(t, w, stray)
+			holds("after the stray file's own", nested)
+		})
+	}
+}
+
 // A PERSON'S DELETE OF A SKILL FORGETS ITS RECORD, as the harness's own delete
 // does: Hermes's .usage.json loses the member named as Hermes names the skill
 // (its frontmatter's name, not its directory), and keeps every other skill's.

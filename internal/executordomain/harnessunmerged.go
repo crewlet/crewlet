@@ -327,11 +327,18 @@ func (p *harnessPlanner) lostHere(path string) bool {
 }
 
 // deletedByPerson reports whether the set holds no file at path since a person deleted
-// it, or the skill it was in, by what the set still says of it.
+// it, or the skill it is in, by what the set still says of it. A skill below a deleted
+// one is another, whether the set holds it or the turn made it.
 func (p *harnessPlanner) deletedByPerson(path string) bool {
 	deleted := func(q string) bool { _, ok := p.snap.basis.refused[q]; return ok && p.stored(q) == nil }
-	_, skill := executorkeep.SkillDir(path, deleted)
-	return p.stored(path) == nil && (deleted(path) || skill)
+	if p.stored(path) != nil || deleted(path) || executorkeep.IsSkillFile(path) {
+		return p.stored(path) == nil && deleted(path)
+	}
+	dir, ok := executorkeep.SkillDir(path, func(q string) bool {
+		f, made := p.changes[q]
+		return deleted(q) || p.storedSkill(q) != nil || made && !f.Removed()
+	})
+	return ok && deleted(dir+"/"+executorkeep.SkillFile)
 }
 
 // refused reports whether f's text is not to be kept beside the set, for a person

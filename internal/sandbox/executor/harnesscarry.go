@@ -1551,7 +1551,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 		}
 	}
 	for p := range listed {
-		if dir := path.Dir(p); path.Base(p) == executorkeep.SkillFile && !kept[p] &&
+		if dir := path.Dir(p); executorkeep.IsSkillFile(p) && !kept[p] &&
 			!slices.ContainsFunc(keptPaths, func(k string) bool { return within(k, dir) }) {
 			whole = append(whole, dir)
 		}

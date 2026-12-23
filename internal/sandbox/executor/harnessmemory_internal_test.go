@@ -1045,6 +1045,31 @@ func TestEveryRunnerThatKeepsMemoryFitsThePromptsRoom(t *testing.T) {
 	}
 }
 
+// EVERY RUNNER KEEPS ITS SKILLS IN A FOLDER OF ONE NAME, which is how the log, the page and
+// a delete tell that folder from a skill ([executorkeep.IsSkillFile]): under another, a
+// SKILL.md straight in it would be a skill whose delete takes that folder's loose files.
+//
+// Mutation, red: keep a runner's skills in a folder of another name.
+func TestEveryRunnerKeepsItsSkillsInTheOneFolder(t *testing.T) {
+	t.Parallel()
+	seen := 0
+	for name, row := range harnessMemory {
+		for _, sc := range row.Scopes {
+			if sc.Kind != executorkeep.FileSkill {
+				continue
+			}
+			seen++
+			if executorkeep.IsSkillFile(sc.Dir+"/"+executorkeep.SkillFile) ||
+				!executorkeep.IsSkillFile(sc.Dir+"/deploy/"+executorkeep.SkillFile) {
+				t.Errorf("%s keeps its skills in %q: a skill's directory cannot be told from it", name, sc.Dir)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no runner's memory holds skills: the test reads nothing")
+	}
+}
+
 // AGY CARRIES THE RULES AND SKILLS IT WRITES FOR ITSELF, AND NOTHING ELSE IT
 // LOADS: a rule file and every file of a skill's directory under
 // ~/.gemini/config are the seat's; a hook or server file, a discovery index
