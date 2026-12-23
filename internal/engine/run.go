@@ -725,7 +725,7 @@ type Engine struct {
 
 	// storeCopies is every loop that copies this node's databases, which the teardown
 	// joins last ([Engine.waitCopies]): the snapshot loop ([Engine.startSnapshots]),
-	// ended by the state log's stop, and the backup schedule's. On the engine, not
+	// ended by the state log's stop, and the backup schedule's two. On the engine, not
 	// the core, so a boot that failed before publishing its core joins them too.
 	storeCopies sync.WaitGroup
 
@@ -735,6 +735,11 @@ type Engine struct {
 	backups    *backup.Service
 	ownBackups atomic.Pointer[backupschedule.Schedule]
 	backupLoop *loop
+
+	// ownCopies is what copies those backups to a bucket and copyLoop its loop, nil on
+	// a node told of none (backupcopies.go).
+	ownCopies atomic.Pointer[backupschedule.Copier]
+	copyLoop  *loop
 
 	// native is the half of this node's durable state only a company can say
 	// anything about: the tracker's and knowledge base's read and write sides
@@ -3226,10 +3231,13 @@ func (e *Engine) teardown(ctx context.Context) {
 	// ([Engine.stopping]), and from here the one a hold given back by a loop
 	// stopped below is charged to ([Engine.tearingDown]).
 	ctx = seat.WithStopBudget(ctx, e.tearingDown(ctx))
-	// The backup schedule told at once and joined last ([Engine.waitCopies]), so
-	// a copy it is in ends beside the rest of the stop rather than after it.
-	if e.backupLoop != nil {
-		e.backupLoop.cancel()
+	// The backup schedule and its copies' loop told at once and joined last
+	// ([Engine.waitCopies]), so a copy either is in ends beside the rest of the stop
+	// rather than after it.
+	for _, l := range []*loop{e.backupLoop, e.copyLoop} {
+		if l != nil {
+			l.cancel()
+		}
 	}
 	// First, the claim gate's watch, which reads the logs, router and fleet view
 	// everything below takes down, and whose one gesture (asking the host for a

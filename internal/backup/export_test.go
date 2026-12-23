@@ -50,3 +50,6 @@ const FetchAttempts = fetchAttempts
 // Unverified is the backup in dir as m describes it, without [Verify]: for the
 // cases about the stream protocol alone, whose backups carry no store estate.
 func Unverified(dir string, m Manifest) Verified { return Verified{dir: dir, manifest: m} }
+
+// PieceBytes has o cut a file into pieces of n bytes, a size a case can afford.
+func PieceBytes(o *Offsite, n int64) { o.piece = n }
