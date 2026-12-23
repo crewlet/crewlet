@@ -1,9 +1,11 @@
 package appstoreconnect_test
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,7 +14,8 @@ import (
 )
 
 // subscriptions answers a read of app 111's subscriptions, "" for any other:
-// SUB1, whose price points are one page in the USA and one in France, SUB2 and
+// SUB1, whose price points are one page in the USA and one in France, SUB2, SUB3,
+// whose price points P-1, P-2 and on are a page each and never end, and
 // SUB1's promotional offer PO1. No subscription has a retention message, bundle
 // ID B1 is app 111's, and version V2 is app 222's.
 func (s *store) subscriptions(r *http.Request) string {
@@ -33,6 +36,9 @@ func (s *store) subscriptions(r *http.Request) string {
 		switch {
 		case in == "" && q.Get("limit") != "8000":
 			return ""
+		case id == "SUB3":
+			n, _ := strconv.Atoi(cmp.Or(cursor, "1"))
+			return page(fmt.Sprintf("https://api.example.com%s?cursor=%d", r.URL.Path, n+1), strconv.Itoa(n))
 		case id != "SUB1":
 			return page("", id)
 		case in != "":
@@ -49,6 +55,8 @@ func (s *store) subscriptions(r *http.Request) string {
 		"/v1/subscriptionGroups/SG1/subscriptions": `{"data": [{"type": "subscriptions", "id": "SUB1"},
 			{"type": "subscriptions", "id": "SUB2"}]}`,
 		"/v1/subscriptions/SUB1": `{"data": {"type": "subscriptions", "id": "SUB1", "relationships": {"group": {"data":
+			{"type": "subscriptionGroups", "id": "SG1"}}}}}`,
+		"/v1/subscriptions/SUB3": `{"data": {"type": "subscriptions", "id": "SUB3", "relationships": {"group": {"data":
 			{"type": "subscriptionGroups", "id": "SG1"}}}}}`,
 		"/v1/subscriptionPromotionalOffers/PO1": `{"data": {"type": "subscriptionPromotionalOffers", "id": "PO1",
 			"relationships": {"subscription": {"data": {"type": "subscriptions", "id": "SUB1"}}}}}`,
@@ -74,6 +82,12 @@ func prepare(t *testing.T, s *store, team bool, tool, operation, id string, body
 		level = "administer"
 	}
 	p, _ := product(t, s, level, team)
+	return prepareWith(t, p, tool, operation, id, body)
+}
+
+// prepareWith is prepare over p, which remembers what an earlier call placed.
+func prepareWith(t *testing.T, p *appstoreconnect.Product, tool, operation, id string, body object) error {
+	t.Helper()
 	args := object{"operation": operation, "body": body, "reason": "the next release"}
 	if id != "" {
 		args["path"] = object{"id": id}
@@ -199,6 +213,13 @@ func offerPrices(territories ...string) object {
 		"relationships": object{"prices": related(prices)}}, "included": included}
 }
 
+// preview is the body that previews SUB1's price at point in a territory.
+func preview(point any, territory string) object {
+	return object{"data": object{"type": "subscriptionPriceChangePreviews",
+		"attributes":    object{"proposedChanges": []any{object{"basePricePointId": point, "territoryId": territory}}},
+		"relationships": object{"subscription": related(named("subscriptions", "SUB1"))}}}
+}
+
 // AN ATTRIBUTE THAT NAMES A RESOURCE IS HELD AS A RELATIONSHIP IS: a price
 // point's ID, and an app's bundle ID, which is also what an app is given and
 // what a relationship to one is called. One that is not text is refused.
@@ -213,11 +234,7 @@ func TestAnAttributeNamingAResourceIsHeld(t *testing.T) {
 			"attributes":    object{"additionalPriceTiers": []any{object{"subscriptionPricePointId": point}}},
 			"relationships": object{"subscription": related(named("subscriptions", "SUB1"))}}}
 	}
-	changes := func(point any) object {
-		return object{"data": object{"type": "subscriptionPriceChangePreviews",
-			"attributes":    object{"proposedChanges": []any{object{"basePricePointId": point, "territoryId": "USA"}}},
-			"relationships": object{"subscription": related(named("subscriptions", "SUB1"))}}}
-	}
+	changes := func(point any) object { return preview(point, "USA") }
 	test := func(bundle any) object {
 		return object{"data": object{"type": "gameCenterMatchmakingRuleSetTests", "relationships": object{
 			"matchmakingRuleSet":  related(named("gameCenterMatchmakingRuleSets", "RS1")),
@@ -275,6 +292,17 @@ func TestAnAttributeNamingAResourceIsHeld(t *testing.T) {
 	}
 }
 
+// priceOf is the body that prices a subscription at point, in the territory or
+// "" for none named.
+func priceOf(subscription, point, territory string) object {
+	rels := object{"subscription": related(named("subscriptions", subscription)),
+		"subscriptionPricePoint": related(named("subscriptionPricePoints", point))}
+	if territory != "" {
+		rels["territory"] = related(named("territories", territory))
+	}
+	return object{"data": object{"type": "subscriptionPrices", "relationships": rels}}
+}
+
 // A PRICE POINT IS LOOKED FOR BELOW ITS OWN PRODUCT: the subscription the call
 // names, or the one the offer it changes is of, at Apple's own page and first
 // in the territories the call names. A price that product does not have is
@@ -284,14 +312,7 @@ func TestAnAttributeNamingAResourceIsHeld(t *testing.T) {
 // first page, or read the list again for each price, and this fails.
 func TestAPricePointIsLookedForBelowItsProduct(t *testing.T) {
 	t.Parallel()
-	price := func(point, territory string) object {
-		rels := object{"subscription": related(named("subscriptions", "SUB1")),
-			"subscriptionPricePoint": related(named("subscriptionPricePoints", point))}
-		if territory != "" {
-			rels["territory"] = related(named("territories", territory))
-		}
-		return object{"data": object{"type": "subscriptionPrices", "relationships": rels}}
-	}
+	price := func(point, territory string) object { return priceOf("SUB1", point, territory) }
 	const create, update = "subscriptionPrices_createInstance", "subscriptionPromotionalOffers_updateInstance"
 	for name, c := range map[string]struct {
 		operation, id string
@@ -380,6 +401,56 @@ func TestAFilterNamingAResourceIsHeld(t *testing.T) {
 		_, err := p.Run(t.Context(), growth.Call{ID: "r1", Handle: "growth", Tool: appstoreconnect.ToolRead, Args: args})
 		if refusal(err) != c.want || (err != nil) != (c.want != "") {
 			t.Errorf("a filter naming %s = %v, want refusal %q", name, err, c.want)
+		}
+	}
+}
+
+// THE TERRITORY AN ATTRIBUTE NAMES IS READ FIRST, as one a relationship names
+// is: a previewed price is found in its territory's price points.
+//
+// Mutation: drop territoryId from attributeRefs, and this fails.
+func TestAPreviewedPriceIsLookedForInItsTerritory(t *testing.T) {
+	t.Parallel()
+	s := &store{}
+	err := prepare(t, s, false, appstoreconnect.ToolOperate, "subscriptionPriceChangePreviews_createInstance", "",
+		preview("P-FRA", "FRA"))
+	if err != nil || !slices.Equal(s.prices, []string{"SUB1 FRA"}) {
+		t.Errorf("a preview in France = %v after reading the price points %q, want France's alone", err, s.prices)
+	}
+}
+
+// ONLY THE PRICE POINTS A CALL NAMES ARE REMEMBERED: the same price is placed
+// again with no read, and another the search passed over is read for.
+//
+// Mutation: remember every price point read, and this fails.
+func TestOnlyThePricePointsACallNamesAreRemembered(t *testing.T) {
+	t.Parallel()
+	s := &store{}
+	p, _ := product(t, s, "operate", false)
+	list := []string{"SUB1", "SUB1  2"}
+	for _, c := range []struct {
+		point string
+		reads []string
+	}{{"P-FRA", list}, {"P-FRA", nil}, {"P-USA", list}} {
+		s.prices = nil
+		err := prepareWith(t, p, appstoreconnect.ToolPublish, "subscriptionPrices_createInstance", "", priceOf("SUB1", c.point, ""))
+		if err != nil || !slices.Equal(s.prices, c.reads) {
+			t.Errorf("a price at %s = %v after reading the price points %q, want them read as %q", c.point, err, s.prices, c.reads)
+		}
+	}
+}
+
+// A PRODUCT'S PRICE POINTS ARE READ TWENTY PAGES DEEP: one on the twentieth is
+// found, and one past it is refused without another read.
+//
+// Mutation: read fewer pages, or more, and this fails.
+func TestAProductsPricePointsAreReadTwentyPagesDeep(t *testing.T) {
+	t.Parallel()
+	for point, want := range map[string]growth.RefusalKind{"P-20": "", "P-21": growth.RefusedForbidden} {
+		s := &store{}
+		err := prepare(t, s, false, appstoreconnect.ToolPublish, "subscriptionPrices_createInstance", "", priceOf("SUB3", point, ""))
+		if refusal(err) != want || (err != nil) != (want != "") || len(s.prices) != 20 {
+			t.Errorf("price point %s = %v after %d pages, want refusal %q after 20", point, err, len(s.prices), want)
 		}
 	}
 }
