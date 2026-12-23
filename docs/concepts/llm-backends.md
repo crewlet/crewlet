@@ -2881,8 +2881,11 @@ The published container image ships none of them; see
 
 ### Harness flags drift — and that's a config edit, not a release
 
-Every field of every profile is replaceable from YAML. When a vendor renames a
-flag or changes its JSON shape, fix it in place:
+Every harness's newest release is run each day against its built-in profile and
+its in-box runner, on a stand-in model (`internal/harnesscheck`), so drift is met
+within a day of the release that brings it. You need not wait for the fix: every
+field of every profile is replaceable from YAML. When a vendor renames a flag or
+changes its JSON shape, fix it in place:
 
 ```yaml
 providers:

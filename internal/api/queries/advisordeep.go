@@ -51,14 +51,17 @@ func advisorPrincipal() iam.Principal {
 		Kind: iam.KindEngine, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}}
 }
 
-// deepReads is the allowlist answered through ask as the Advisor.
-type deepReads struct{ ask AskQuestion }
+// advisorAsks is the questions it may ask answered through ask as the Advisor.
+type advisorAsks struct {
+	ask AskQuestion
+	may []modelpass.Question
+}
 
-var _ modelpass.Reads = deepReads{}
+var _ modelpass.Reads = advisorAsks{}
 
-func (deepReads) Questions() []modelpass.Question { return advisorReads }
+func (r advisorAsks) Questions() []modelpass.Question { return r.may }
 
-func (r deepReads) Answer(ctx context.Context, name string, params map[string]any) (any, error) {
+func (r advisorAsks) Answer(ctx context.Context, name string, params map[string]any) (any, error) {
 	if r.ask == nil {
 		return nil, errors.New("queries: this node asks no questions for the Advisor")
 	}
@@ -79,7 +82,7 @@ func (s Sources) advisorDeepData(ask AskQuestion) func(ctx context.Context, now 
 		if err != nil {
 			return modelpass.DeepData{}, err
 		}
-		return modelpass.DeepData{Data: d, Snapshot: s.AdvisorSnapshot(ctx, now, 7), Reads: deepReads{ask: ask}}, nil
+		return modelpass.DeepData{Data: d, Snapshot: s.AdvisorSnapshot(ctx, now, 7), Reads: advisorAsks{ask: ask, may: advisorReads}}, nil
 	}
 }
 

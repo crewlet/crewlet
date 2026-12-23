@@ -246,6 +246,9 @@ func (noticeLog) RunProgress(context.Context, string, statelog.Freshness) ([]adv
 func (noticeLog) PendingRequests(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
 	return nil, nil
 }
+func (noticeLog) Looks(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return nil, nil
+}
 func (noticeLog) LastRunOfClasses(context.Context, statelog.Freshness) (map[string]time.Time, error) {
 	return map[string]time.Time{}, nil
 }
@@ -711,9 +714,10 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
 	t.Parallel()
 	elsewhere := map[statelog.Kind]advisor.Class{
-		statelog.KindBackupAge:   advisor.ClassNoVerifiedBackup,
-		statelog.KindPoolStarved: advisor.ClassPoolWaits,
-		statelog.KindBoxRoomHeld: advisor.ClassBoxRoomHeld,
+		statelog.KindBackupAge:    advisor.ClassNoVerifiedBackup,
+		statelog.KindPoolStarved:  advisor.ClassPoolWaits,
+		statelog.KindBoxRoomHeld:  advisor.ClassBoxRoomHeld,
+		statelog.KindBoxQuotaHeld: advisor.ClassBoxQuotaHeld,
 	}
 	for _, kind := range statelog.Kinds() {
 		alarms := standing([]nodeAlarms{{node: "data-0", said: true,

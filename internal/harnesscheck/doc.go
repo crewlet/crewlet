@@ -1,0 +1,31 @@
+// Package harnesscheck holds a REAL harness on this machine to what this build
+// reads of it, against a stand-in model (wiretest), so no vendor is asked and
+// no key is needed: the vendor's own binary is driven by the runner and the
+// profile the engine drives it with, never by a copy of either.
+//
+// A harness ships a release every few days, and the engine reads what it
+// writes: its events, its session's files, its token counts, its hooks. So
+// `.github/workflows/harnesses.yml` runs this every day on each harness's
+// newest release, and opens an issue naming what a release stopped doing
+// (CONTRIBUTING.md, "Every harness's newest release is checked every day").
+// Nothing here names a release: the check is of whichever one is on PATH.
+//
+// WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
+// that is handed its repository's instructions, and those of one it clones,
+// reaches its shell and the seat's tools, takes a person's note, is charged what
+// it spent and is held to its cap; its session, taken and carried into another
+// box, remembered there; an account its provider says is spent, read as one; and
+// the doctor's own probes on the engine's host. What one harness alone does is
+// its runner's suite's. What a runner reads of its harness's own code is held by
+// a run that says it went without nothing: each says what it did without on its
+// error stream, a name gone from that code among it.
+//
+// A HARNESS IS SET UP AS ITS VENDOR'S OWN SERVICE HAS IT where a stand-in would
+// have it do less: its tool search on, a model of its own list named. What keeps
+// a seat's tools in its model's sight has nothing to hold against otherwise.
+//
+// A FACT IS BROKEN OR DECLINED, never quietly skipped: declined is this build
+// saying of itself that it does not do that on this release (a session it
+// continues on the releases it was measured on alone), which the report lists
+// and which fails nothing.
+package harnesscheck

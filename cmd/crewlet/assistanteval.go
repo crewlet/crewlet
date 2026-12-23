@@ -98,7 +98,7 @@ func runAssistantEval(environ config.Source, args []string, stdout, stderr io.Wr
 		return err
 	}
 	defer closeModel()
-	opts := evals.Options{Trials: *trials, Docs: assistantDocs()}
+	opts := evals.Options{Trials: *trials, Docs: engineDocs()}
 	if provider != nil {
 		fmt.Fprintf(stderr, "crewlet assistant eval: asking %s (%s), a paid model: %d "+
 			"cases, %d trials each\n", *model, provider.Model(), len(cases), *trials)

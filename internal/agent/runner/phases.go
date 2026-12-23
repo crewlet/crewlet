@@ -112,6 +112,11 @@ type Config struct {
 	// item; read by the submission check and after every phase.
 	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
 
+	// TaskLeft reads how the task the turn works on ended for its seat since the
+	// turn began, nil where it did not or the read does not show it. Asked as each
+	// relaunch's brief is written. Nil is a turn on no task of the engine's tracker.
+	TaskLeft func(ctx context.Context) (*prompts.TaskLeft, error)
+
 	// Context is what this seat remembers, its company has written down, it has
 	// done before, and who it is talking to, rendered by the caller BEFORE the turn.
 	//
@@ -850,6 +855,36 @@ func (r *Runner) Execute(ctx context.Context, round int, notes string, history [
 		work.Answer = r.pickupAnswer(ctx)
 	}
 	return work, surface, ran
+}
+
+// taskLeft is the section that tells a relaunched run its task is over or no longer
+// its seat's ([Config.TaskLeft]), "" where neither shows: SILENCE IS NOT "STILL
+// YOURS", since the read may be behind. One that fails is logged and holds nothing
+// up. Told again by every later brief, for as long as it is true.
+func (r *Runner) taskLeft(ctx context.Context) string {
+	if r.cfg.TaskLeft == nil {
+		return ""
+	}
+	left, err := r.cfg.TaskLeft(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "executor_task_unread", "turn_id", r.cfg.Turn.RunID, "error", err.Error(),
+			"detail", "whether the turn's task is still open and its seat's could not be read, so the run's "+
+				"brief says nothing of it")
+		return ""
+	}
+	if left == nil {
+		return ""
+	}
+	return left.Section(r.cfg.Turn.Context.FenceBoundary())
+}
+
+// withTaskLeft is lead, what carries a session on, and after it what became of the
+// turn's task ([Runner.taskLeft]).
+func withTaskLeft(lead, left string) string {
+	if left == "" {
+		return lead
+	}
+	return lead + "\n\n" + left
 }
 
 // pickupAnswer reads how the turn has left the item its reply names

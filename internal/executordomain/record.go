@@ -230,7 +230,7 @@ const unstartedVersion = 28
 // written only once every node applying the log reads them (internal/sandbox's
 // SessionPolicy.WorkedForRead, from statelog.Readers), and a rolling upgrade
 // defers no end.
-const workedForVersion = 29
+const workedForVersion = 30
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.

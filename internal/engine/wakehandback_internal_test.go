@@ -39,7 +39,7 @@ import (
 func (r *routerRig) readWakes(t *testing.T, items int) tookWakes {
 	t.Helper()
 	ctx := t.Context()
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	settled := r.serveWakes(t, items)
 	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 	select {
@@ -235,7 +235,7 @@ func TestAClaimAfterAHandBackDropsNothing(t *testing.T) {
 	ctx := t.Context()
 	r := newRouterRig(t)
 	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
 	viewHolds(t, box, 1)
 	read := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
@@ -303,7 +303,7 @@ func TestHandBackRefusesAMessageTheJobWasNeverHanded(t *testing.T) {
 	read := r.post(t, "lead", "chat:C1", "use staging", 7)
 	r.readWakes(t, 1)
 	unread := r.post(t, "lead", "chat:C1", "and ping me", 8)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	var refused *sandbox.WakeRefused
 	if err := r.runs.handBack(ctx, "run-1", r.job, []string{unread.ID.String()}); !errors.As(err, &refused) {
 		t.Errorf("a hand-back of a wake nothing served = %v, want it refused", err)
@@ -1146,7 +1146,7 @@ func TestARunsEndReportsNothingOfAWakeItHandedBack(t *testing.T) {
 	ctx := t.Context()
 	r := newRouterRig(t)
 	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
 	viewHolds(t, box, 1)
 	box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())

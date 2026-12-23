@@ -202,7 +202,7 @@ type End struct {
 	// WorkItem is the reference of the work item the turn was charged to, ""
 	// for none, and WorkedFor whom it worked for, nil where its end could not
 	// say. A run of the seat carried on later is told of the turn by either
-	// ([Reader.EndedSince]). Record version 29 ([workedForVersion]).
+	// ([Reader.EndedSince]). Record version 30 ([workedForVersion]).
 	WorkItem  string                  `json:"work_item,omitempty"`
 	WorkedFor *executorkeep.WorkedFor `json:"worked_for,omitempty"`
 
