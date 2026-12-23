@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/crewlet/crewlet/internal/events"
 )
@@ -328,4 +329,50 @@ func TestAStoppedJobIsEndedWhereItsClaimsNodeIsGone(t *testing.T) {
 	if landed, err := rig.pending.ReleaseClaim(t.Context(), "t1", back); err != nil || landed {
 		t.Errorf("the lost node's late hand-back = %v, %v, want it refused", landed, err)
 	}
+}
+
+// NOR WHERE MESSAGES WAIT FOR THE ROOM THE JOB HOLDS. The stop is made as the
+// claim goes back, and the room of the job it ends calls the agent that waited for
+// it. The stopped agent's own message stays on its inbox, held by its pause.
+//
+// Mutations, each red: make no stop as a claim goes back; call an agent that
+// something else holds.
+func TestAStopDuringACollectionGivesTheJobsRoomToTheMessageWaitingForIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig, holds := lineRig(t, 8, map[string]SeatStart{"swe": {}, "qa": {}})
+		rig.waiter.boxes = rig.coordinator
+		watchStops(rig)
+		silent := rig.silencer()
+		run := holdsMemory(t, rig, rig.launch("t1"), 6)
+		ev, _ := rig.givenUp(t, silent)
+		silent.Store(false)
+		rig.now = rig.now.Add(DefaultPollInterval)
+		rig.tick()
+		if held := rig.coordinator.boxBudget.Held(); held != memoryRoom(6) {
+			t.Fatalf("the control: %+v is held for the job seen at work, want its 6", held)
+		}
+		for handle, wake := range map[string]string{"qa": "w1", "swe": "w2"} {
+			if claim, _ := asksRoom(t, rig, handle, wake, 3); claim != nil {
+				t.Fatalf("the control: %s was given room beside the job at work", handle)
+			}
+		}
+
+		finish := rig.collecting(t, ev, JobRunning, nil)
+		rig.line.changes("swe", SeatStart{Needs: hostRoom(3), Held: true})
+		rig.stop(t)
+		if got := calledSeats(holds); len(got) != 0 {
+			t.Fatalf("%v called with the job's claim still out, want nobody", got)
+		}
+		if err := finish(); err != nil {
+			t.Fatalf("the collection answered %v", err)
+		}
+		rig.stoppedAtWork(t, run.SandboxID)
+		if got := calledSeats(holds); !slices.Equal(got, []string{"qa"}) {
+			t.Errorf("%v called once the stopped job's room came back, want qa", got)
+		}
+		if held := rig.coordinator.boxBudget.Held(); held != (BoxRoom{}) {
+			t.Errorf("%+v is held with the job stopped, want nothing", held)
+		}
+	})
 }
