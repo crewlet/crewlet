@@ -27,7 +27,7 @@ import (
 //
 // Mutations: agy's or Muse's line past the bound uncounted, one within it skipped,
 // or Muse's showing no trace counted as none; agy's checkpoints counted, or a
-// step not done; a long line read off its head; Grok's requests counted, a
+// step not done, past the bound too; a long line read off its head; Grok's requests counted, a
 // subagent's not, no step as 0, a log read whole or one gone failing; Muse's
 // earlier lines or summaries counted, its child not.
 func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
@@ -57,6 +57,7 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("checkpoint", "DONE", ""),
 				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", engineLineBytes)),
 				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", engineLineBytes*2/3)),
+				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", engineLineBytes)),
 				`{"event":"step_update","step_update":{"text_delta":"` + strings.Repeat("x", engineLineBytes) +
 					`","step_type":"agent_response"}}` + "\n",
 				agyStreamLine("agent_response", "DONE", ""), `{"event":"result","result":{"status":"SUCCESS"}}` + "\n"},
