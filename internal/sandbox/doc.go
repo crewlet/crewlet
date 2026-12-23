@@ -368,9 +368,8 @@
 //
 // # Owed refusals
 //
-// Every refusal the control topic acknowledges is owed on the job's record
-// ([LaunchRecord.RefusalOwed]) first, but an unreached job's; one not recorded
-// is not acknowledged. [Draining] and [SeatLost] are handed on.
+// On the job's record ([LaunchRecord.RefusalOwed]) before it is acknowledged,
+// but an unreached job's, which may still be at work.
 //
 // # Re-arming owed refusals and holds
 //
