@@ -147,11 +147,26 @@ func said(err error) error {
 		case 429, 500, 502, 503, 504:
 			kind = growth.RefusedUnavailable
 		}
-		return growth.Refuse(kind, "App Store Connect answered: "+e.Error())
+		return growth.Refuse(kind, e.Error())
 	}
 	if errors.Is(err, ErrReserve) {
 		return growth.Refuse(growth.RefusedUnavailable, "this key's calls for the hour are down to the ones kept "+
 			"for approved acts; try again later in the hour.")
+	}
+	return err
+}
+
+// uncalled is [said] of a check that failed before the call was made: what
+// Apple refused there reads as a refusal of the call, so it says that none was
+// made, as the engine's own refusals do.
+func uncalled(err error) error {
+	var r *growth.Refusal
+	if errors.As(err, &r) {
+		return r
+	}
+	err = said(err)
+	if errors.As(err, &r) {
+		return growth.Refuse(r.Kind, strings.TrimRight(r.Said, ". ")+". No call was made.")
 	}
 	return err
 }

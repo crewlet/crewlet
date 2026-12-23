@@ -138,7 +138,7 @@ func (p *Product) Prepare(ctx context.Context, call growth.Call) (growth.Hold, e
 	}
 	b, err := p.beforeOf(ctx, m)
 	if err != nil {
-		return growth.Hold{}, said(err)
+		return growth.Hold{}, uncalled(err)
 	}
 	if !m.class.Held() {
 		return growth.Hold{Class: m.class, Binding: binding(m, b)}, nil
@@ -264,7 +264,7 @@ func (p *Product) Apply(ctx context.Context, call growth.Call, approved string) 
 	if err != nil {
 		rec.Failure = earlyFailure(err)
 		p.note(ctx, growth.StepFailed, rec)
-		return nil, growth.NotSent(said(err))
+		return nil, growth.NotSent(uncalled(err))
 	}
 	rec.Before = b.digest
 	if !growth.BindingHolds(approved, binding(m, b)) {
