@@ -8,7 +8,7 @@
 // device ([personpush]), read as they would read it, and tells them what is new.
 // So a thing settled before its person was told of it is never told, whoever
 // writes a comment or raises an alarm knows nothing of phones, and a node that
-// stops loses nothing: the next holder reads the same rows.
+// stops loses nothing: the next holder reads the same rows (ADR-3320).
 //
 // # What is news
 //
