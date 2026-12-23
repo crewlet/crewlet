@@ -80,7 +80,7 @@ type MemorySaved struct {
 
 	// Declined says nothing was saved, nor will be by asking again at once: the run's
 	// end keeps it.
-	Declined bool `json:"declined,omitempty"`
+	Declined bool `json:"declined"`
 }
 
 // MemoryStanding is a file the save changed that stands as stored: Stored is that
@@ -93,8 +93,8 @@ type MemoryStanding struct {
 	Stored  string `json:"stored,omitempty"`
 	Content string `json:"content,omitempty" untrusted:"fence"`
 
-	ByPerson bool `json:"by_person,omitempty"`
-	Lines    bool `json:"lines,omitempty"`
+	ByPerson bool `json:"by_person"`
+	Lines    bool `json:"lines"`
 }
 
 // MemoryHandler serves the memory route ([MemoryPattern]).
