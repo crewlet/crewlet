@@ -70,7 +70,9 @@ const killedWait = time.Second
 // hostProc runs cmd on the engine host, its output to stdout and stderr, and
 // answers how it exited, once everything it started has let go of that output.
 // Where ctx ends first its whole session is killed, and it answers no state and
-// ctx's error within [killedWait]. A process that left the session lives on.
+// ctx's error within [killedWait], or once stdout and stderr have taken what they
+// were being given: a Write of the caller's is never cut. A process that left the
+// session lives on.
 //
 // The command gets its own session, as a launched job does, so a kill takes
 // the whole tree: a stuck child of `docker run` outlives a kill of the process

@@ -266,9 +266,8 @@ func (s *kubeStream) Read(p []byte) (int, error) { return s.r.Read(p) }
 
 func (s *kubeStream) Close() error {
 	s.once.Do(func() {
-		// Its stdin ends first: a script run on the engine host is reaped
-		// only once its input is copied out (os/exec), and a read refused
-		// before its range was sent would otherwise wait on it for ever.
+		// Its stdin ends first, so that a script still waiting for its range
+		// reads that there is none, and ends itself ([kubeSought]).
 		if s.seek != nil {
 			_ = s.seek.Close()
 		}
