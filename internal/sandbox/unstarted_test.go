@@ -563,10 +563,14 @@ func TestAKnownCauseBetweenTwoTurnsKeepsTheCountOnTheLog(t *testing.T) {
 				continuingBase(step.turn, logbook.readOf("chat:D1"))); err != nil {
 				t.Fatalf("%s: %v", step.turn, err)
 			}
+			if ran := rig.get(step.turn).startedIn(); ran != "s-base" {
+				t.Fatalf("the premise: %s ran in session %s, want s-base continued", step.turn, ran)
+			}
 			jobOf(t, rig, step.turn, nil, step.result, "")
 			endedOnLog(t, rig, step.turn)
 			finish(t, rig, step.turn)
 			rig.coordinator.syncSeat(t.Context(), "swe")
+			logbook.holdsArchive(step.turn, "the transcript of "+step.turn)
 			head := logbook.readOf("chat:D1")
 			if got := logbook.head("chat:D1"); got != step.turn || head.Session.SessionID != "s-base" ||
 				head.Session.Unstarted != step.times {

@@ -263,6 +263,15 @@ func (l *conversationLog) says(turn string, learned executorkeep.Unstarted) {
 	l.rows[turn].Ending.Unstarted = &learned
 }
 
+// holdsArchive gives the capture turn landed the bytes its object names, which a
+// capture alone leaves with the rig's keep, so that a later turn can restore it.
+func (l *conversationLog) holdsArchive(turn, body string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	row := l.rows[turn]
+	l.archives[row.Object.Key.String()] = []byte(body)
+}
+
 // readOf is a dispatch's read of the conversation now: its head, every ended
 // row it holds to absorb, and the head's session's count as the newest end that
 // says of it leaves it, as internal/executordomain's Head reads it
