@@ -513,8 +513,8 @@ type Engine struct {
 	// the lines sized from them are ([Engine.holdHostRuns]).
 	hostRuns atomic.Pointer[[]config.HostRun]
 
-	// boxMemory is what the node sized its box line by ([Engine.limitMemory]),
-	// nil until its first company's lines are sized.
+	// boxMemory is the room the node has for its boxes and what it sized it by
+	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
 	// readingsBudget is the most bytes the readings of its runs hold at
 	// once, sized with its lines ([Engine.limitMemory]); zero until they are.

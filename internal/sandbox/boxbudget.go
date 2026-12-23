@@ -4,39 +4,78 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
 
-// THE NODE'S BOX BUDGET (#1771): the line of the node's memory its boxes'
-// harness runs are admitted against (internal/nodebudget's Lines.Boxes). A launch
-// that does not fit waits in arrival order, so a heavy one is never passed by
-// lighter ones behind it. NOTHING IT WAITS FOR MAY WAIT ON IT: it holds its turn's
-// slot and its seat's control topic, both of which a finished run's collection
-// takes, and that run's next launch queues behind it. So a run holds its weight
-// while its job is at work, and gives it back on the poll that finds the job over
-// ([BoxBudget.JobOver]). What the runs hold is DERIVED, not only kept by events:
-// every pass that lists them hands the budget what their rows say
-// ([BoxBudget.Recount]), so a release missed heals at the next, counted. Keyed by
-// box, not turn: a host's sweep kills a turn's old box while its new one runs.
+// THE NODE'S BOX BUDGET (#1771, #3093): the room on the node's machine its boxes'
+// runs are admitted against, in memory (internal/nodebudget's Lines.Boxes) and
+// processors. A launch that does not fit waits in arrival order, so a heavy one is
+// never passed by lighter ones behind it. NOTHING IT WAITS FOR MAY WAIT ON IT: it
+// holds its turn's slot and its seat's control topic, both of which a finished run's
+// collection takes, and that run's next launch queues behind it. So a run holds its
+// room while its job is at work, and gives it back on the poll that finds the job over
+// ([BoxBudget.JobOver]). What the runs hold is DERIVED, not only kept by events: every
+// pass that lists them hands the budget what their rows say ([BoxBudget.Recount]), so
+// a release missed heals at the next, counted. Keyed by box, not turn: a host's sweep
+// kills a turn's old box while its new one runs.
 
-// ErrBoxTooHeavy is a launch weighing more than the whole line: no release
-// lets it in, so the caller weighs it lighter (the session not continued) or
-// refuses it.
-var ErrBoxTooHeavy = errors.New("sandbox: the run weighs more than the node keeps for its boxes' harness runs")
+// BoxRoom is what a run at work holds of its node's machine, or a node has for its
+// runs.
+//
+// THE TWO ARE NOT ALIKE. Running out of memory kills a run, so a run holds the most
+// it may need. Running short of processors only slows runs down, so it holds what it
+// uses on average.
+type BoxRoom struct {
+	// Memory is in bytes and CPU in thousandths of a core.
+	Memory int64 `json:"memory_bytes,omitempty"`
+	CPU    int64 `json:"cpu_millicores,omitempty"`
+}
 
-// BoxMeter is told what the budget measures: each wait and how it ended, the
-// bytes held whenever they move, and each correction a recount made.
+func (r BoxRoom) plus(o BoxRoom) BoxRoom {
+	return BoxRoom{Memory: r.Memory + o.Memory, CPU: r.CPU + o.CPU}
+}
+func (r BoxRoom) minus(o BoxRoom) BoxRoom {
+	return BoxRoom{Memory: r.Memory - o.Memory, CPU: r.CPU - o.CPU}
+}
+
+// past is how far r goes past room, each nothing where it does not. Room for no
+// processors is a machine whose cores were not read, which hold nothing back.
+func (r BoxRoom) past(room BoxRoom) BoxRoom {
+	over := BoxRoom{Memory: max(0, r.Memory-room.Memory)}
+	if room.CPU > 0 {
+		over.CPU = max(0, r.CPU-room.CPU)
+	}
+	return over
+}
+
+// Within is r held to room: a run that may need more than the whole of it is given
+// the whole of it, and so runs alone rather than never.
+func (r BoxRoom) Within(room BoxRoom) BoxRoom { return r.minus(r.past(room)) }
+
+// LogValue is r on a log line.
+func (r BoxRoom) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int64("memory_mib", r.Memory>>20), slog.Int64("cpu_millicores", r.CPU))
+}
+
+// ErrBoxTooHeavy is a launch holding more than the node has for all its boxes: no
+// release lets it in, so the caller weighs it lighter ([BoxRoom.Within]) or refuses
+// it.
+var ErrBoxTooHeavy = errors.New("sandbox: the run needs more room than the node has for its boxes")
+
+// BoxMeter is told what the budget measures: each wait and how it ended, what is
+// held whenever it moves, and the bytes each correction a recount made moved.
 type BoxMeter interface {
 	BoxWaited(granted bool, waited time.Duration)
-	BoxHeld(bytes int64)
+	BoxHeld(held BoxRoom)
 	BoxCorrected(bytes int64)
 }
 
-// BoxBudget is one node's box budget. The zero line admits everything and
-// holds nothing: a node keeping no line for its boxes.
+// BoxBudget is one node's box budget. The zero room admits everything and holds
+// nothing: a node keeping no memory for its boxes.
 type BoxBudget struct {
-	line  int64
+	room  BoxRoom
 	meter BoxMeter
 	now   func() time.Time
 
@@ -45,7 +84,7 @@ type BoxBudget struct {
 	bound map[string]BoxHold
 	// over is the job each box was last in, where this node knows it is over and
 	// the box's row may not say so yet ([BoxBudget.JobOver]): no recount gives the
-	// box that job's weight back.
+	// box that job's room back.
 	over map[string]string
 	// counted is whether a recount has read what the node's runs hold since this
 	// budget was made ([BoxBudget.Counted]).
@@ -56,68 +95,72 @@ type BoxBudget struct {
 	gen     uint64
 	changed map[string]uint64
 	// granted is what admissions not yet bound to a run hold.
-	granted map[*BoxAdmission]int64
+	granted map[*BoxAdmission]BoxRoom
 	// queue is the waiting admissions, in arrival order.
 	queue []*boxWaiter
 }
 
-// BoxHold is what a box holds of the line: the weight of the job in it, by the
-// launch that started that job; no weight once the job is over.
+// BoxHold is what a box holds of its node's machine: the room of the job in it, by
+// the launch that started that job; no room once the job is over.
 type BoxHold struct {
 	Launch string
-	Weight int64
+	Room   BoxRoom
 }
 
 // boxWaiter is one admission waiting for room, handed its grant on ready.
 type boxWaiter struct {
-	weight int64
-	ready  chan *BoxAdmission
+	needs BoxRoom
+	ready chan *BoxAdmission
 }
 
 // BoxAdmission is one launch's hold: given back by [BoxAdmission.Release] where
 // the launch opens no box, or moved onto the run by [BoxAdmission.Bind].
 type BoxAdmission struct {
-	b      *BoxBudget
-	weight int64
+	b     *BoxBudget
+	holds BoxRoom
 }
 
-// NewBoxBudget is a budget of line bytes told to meter (nil measures nothing).
-func NewBoxBudget(line int64, meter BoxMeter) *BoxBudget {
-	b := &BoxBudget{line: line, meter: meter, now: time.Now, bound: map[string]BoxHold{},
-		over: map[string]string{}, changed: map[string]uint64{}, granted: map[*BoxAdmission]int64{}}
+// NewBoxBudget is a budget of room told to meter (nil measures nothing).
+func NewBoxBudget(room BoxRoom, meter BoxMeter) *BoxBudget {
+	b := &BoxBudget{room: room, meter: meter, now: time.Now, bound: map[string]BoxHold{},
+		over: map[string]string{}, changed: map[string]uint64{}, granted: map[*BoxAdmission]BoxRoom{}}
 	if meter != nil {
-		meter.BoxHeld(0)
+		meter.BoxHeld(BoxRoom{})
 	}
 	return b
 }
 
-// Line is the bytes the budget admits against; zero where it keeps none.
-func (b *BoxBudget) Line() int64 {
+// Room is what the budget admits against; the zero room where it keeps none.
+func (b *BoxBudget) Room() BoxRoom {
 	if b == nil {
-		return 0
+		return BoxRoom{}
 	}
-	return b.line
+	return b.room
 }
 
-// Admit waits, within ctx and in arrival order, for weight bytes of the line,
-// calling waiting once where it has to wait. A budget with no line admits at
-// once and holds nothing.
-func (b *BoxBudget) Admit(ctx context.Context, weight int64, waiting func()) (*BoxAdmission, error) {
-	if b == nil || b.line == 0 {
+// keeps reports whether the budget holds anything back.
+func (b *BoxBudget) keeps() bool { return b.Room().Memory > 0 }
+
+// Admit waits, within ctx and in arrival order, for the room needs asks,
+// calling waiting once where it has to wait. A budget with no room of its own
+// admits at once and holds nothing.
+func (b *BoxBudget) Admit(ctx context.Context, needs BoxRoom, waiting func()) (*BoxAdmission, error) {
+	if !b.keeps() {
 		return &BoxAdmission{}, nil
 	}
-	if weight <= 0 || weight > b.line {
-		return nil, fmt.Errorf("%w: %d bytes of a line of %d", ErrBoxTooHeavy, weight, b.line)
+	if needs.Memory <= 0 || needs.CPU < 0 || needs.past(b.room) != (BoxRoom{}) {
+		return nil, fmt.Errorf("%w: %d bytes and %d millicores of %d and %d", ErrBoxTooHeavy, needs.Memory,
+			needs.CPU, b.room.Memory, b.room.CPU)
 	}
 	began := b.now()
 	b.mu.Lock()
-	if len(b.queue) == 0 && b.fitsLocked(weight) {
-		a := b.grantLocked(weight)
+	if len(b.queue) == 0 && b.fitsLocked(needs) {
+		a := b.grantLocked(needs)
 		b.mu.Unlock()
 		b.waited(true, began)
 		return a, nil
 	}
-	w := &boxWaiter{weight: weight, ready: make(chan *BoxAdmission, 1)}
+	w := &boxWaiter{needs: needs, ready: make(chan *BoxAdmission, 1)}
 	b.queue = append(b.queue, w)
 	b.mu.Unlock()
 	if waiting != nil {
@@ -144,14 +187,28 @@ func (b *BoxBudget) Admit(ctx context.Context, weight int64, waiting func()) (*B
 	}
 }
 
-// Holds reports the weight box holds; zero where it holds none.
-func (b *BoxBudget) Holds(box string) int64 {
+// Short is how much more room the admission at the head of the queue needs
+// beside what is held; nothing where none waits.
+func (b *BoxBudget) Short() BoxRoom {
 	if b == nil {
-		return 0
+		return BoxRoom{}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.bound[box].Weight
+	if len(b.queue) == 0 {
+		return BoxRoom{}
+	}
+	return b.heldLocked().plus(b.queue[0].needs).past(b.room)
+}
+
+// Holds reports the room box holds; nothing where it holds none.
+func (b *BoxBudget) Holds(box string) BoxRoom {
+	if b == nil {
+		return BoxRoom{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.bound[box].Room
 }
 
 // Bind moves a's hold onto box for launch, whose job is started in it. The box
@@ -169,7 +226,7 @@ func (a *BoxAdmission) Bind(box, launch string) {
 		return
 	}
 	delete(b.granted, a)
-	b.bound[box] = BoxHold{Launch: launch, Weight: w}
+	b.bound[box] = BoxHold{Launch: launch, Room: w}
 	delete(b.over, box)
 	b.movedLocked(box)
 	b.dispatchLocked()
@@ -193,19 +250,19 @@ func (a *BoxAdmission) Release() {
 	b.heldChangedLocked()
 }
 
-// Weight is a's hold in bytes.
-func (a *BoxAdmission) Weight() int64 {
+// Holds is the room a holds.
+func (a *BoxAdmission) Holds() BoxRoom {
 	if a == nil {
-		return 0
+		return BoxRoom{}
 	}
-	return a.weight
+	return a.holds
 }
 
 // JobOver gives back what box holds for launch, whose job is over or was ended
 // by its node: its harness is gone or about to be, whatever the box is kept for.
 // A box at work on a later launch keeps what it holds for that one.
 func (b *BoxBudget) JobOver(box, launch string) {
-	if b == nil || b.line == 0 || box == "" {
+	if !b.keeps() || box == "" {
 		return
 	}
 	b.mu.Lock()
@@ -220,9 +277,9 @@ func (b *BoxBudget) JobOver(box, launch string) {
 	}
 }
 
-// Release gives back the weight box holds, the box gone and its job with it.
+// Release gives back the room box holds, the box gone and its job with it.
 func (b *BoxBudget) Release(box string) {
-	if b == nil || b.line == 0 || box == "" {
+	if !b.keeps() || box == "" {
 		return
 	}
 	b.mu.Lock()
@@ -245,14 +302,14 @@ func (b *BoxBudget) Mark() uint64 {
 
 // Recount sets what boxes hold to held, each box on this node's host a row
 // names by its id, as the listing of the runs found them, returning the bytes
-// it corrected: a weight held for a job no row names (a release missed), or one
+// it corrected: room held for a job no row names (a release missed), or one
 // missing for a job at work. No correction are a row saying the job it names is
 // over, and what the node's first count finds at work from before it started.
 // Metered here, logged by the caller. A box that moved since mark is the
 // budget's word, not the listing's, which may predate the move; so is a job the
 // budget knows is over, whatever its row says.
 func (b *BoxBudget) Recount(mark uint64, held map[string]BoxHold) int64 {
-	if b == nil || b.line == 0 {
+	if !b.keeps() {
 		return 0
 	}
 	b.mu.Lock()
@@ -265,10 +322,10 @@ func (b *BoxBudget) Recount(mark uint64, held map[string]BoxHold) int64 {
 			continue
 		}
 		now := b.atWorkLocked(box, held)
-		if now.Weight != 0 || held[box].Launch != was.Launch {
-			corrected += abs(was.Weight - now.Weight)
+		if now.Room != (BoxRoom{}) || held[box].Launch != was.Launch {
+			corrected += abs(was.Room.Memory - now.Room.Memory)
 		}
-		if now.Weight == 0 {
+		if now.Room == (BoxRoom{}) {
 			delete(b.bound, box)
 		} else {
 			b.bound[box] = now
@@ -278,9 +335,9 @@ func (b *BoxBudget) Recount(mark uint64, held map[string]BoxHold) int64 {
 		if _, bound := b.bound[box]; bound || b.changed[box] > mark {
 			continue
 		}
-		if now := b.atWorkLocked(box, held); now.Weight != 0 {
+		if now := b.atWorkLocked(box, held); now.Room != (BoxRoom{}) {
 			if !first {
-				corrected += now.Weight
+				corrected += now.Room.Memory
 			}
 			b.bound[box] = now
 		}
@@ -310,7 +367,7 @@ func (b *BoxBudget) Recount(mark uint64, held map[string]BoxHold) int64 {
 // this budget was made: before one, it holds nothing for the jobs at work from
 // before the node started.
 func (b *BoxBudget) Counted() bool {
-	if b == nil || b.line == 0 {
+	if !b.keeps() {
 		return true
 	}
 	b.mu.Lock()
@@ -327,28 +384,30 @@ func (b *BoxBudget) atWorkLocked(box string, held map[string]BoxHold) BoxHold {
 	return hold
 }
 
-// Held is the bytes the budget holds now: every run's and every admission's.
-func (b *BoxBudget) Held() int64 {
+// Held is what the budget holds now: every run's and every admission's.
+func (b *BoxBudget) Held() BoxRoom {
 	if b == nil {
-		return 0
+		return BoxRoom{}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.heldLocked()
 }
 
-// fitsLocked reports whether weight fits beside what is held.
-func (b *BoxBudget) fitsLocked(weight int64) bool { return b.heldLocked()+weight <= b.line }
+// fitsLocked reports whether needs fits beside what is held.
+func (b *BoxBudget) fitsLocked(needs BoxRoom) bool {
+	return b.heldLocked().plus(needs).past(b.room) == (BoxRoom{})
+}
 
-func (b *BoxBudget) heldLocked() int64 {
-	var n int64
+func (b *BoxBudget) heldLocked() BoxRoom {
+	var all BoxRoom
 	for _, hold := range b.bound {
-		n += hold.Weight
+		all = all.plus(hold.Room)
 	}
-	for _, w := range b.granted {
-		n += w
+	for _, r := range b.granted {
+		all = all.plus(r)
 	}
-	return n
+	return all
 }
 
 // giveBackLocked frees what box holds for launch, whose job is over, and lets
@@ -367,10 +426,10 @@ func (b *BoxBudget) movedLocked(box string) {
 	b.changed[box] = b.gen
 }
 
-// grantLocked holds weight for a new admission.
-func (b *BoxBudget) grantLocked(weight int64) *BoxAdmission {
-	a := &BoxAdmission{b: b, weight: weight}
-	b.granted[a] = weight
+// grantLocked holds needs for a new admission.
+func (b *BoxBudget) grantLocked(needs BoxRoom) *BoxAdmission {
+	a := &BoxAdmission{b: b, holds: needs}
+	b.granted[a] = needs
 	b.heldChangedLocked()
 	return a
 }
@@ -382,11 +441,11 @@ func (b *BoxBudget) grantLocked(weight int64) *BoxAdmission {
 func (b *BoxBudget) dispatchLocked() {
 	for len(b.queue) > 0 {
 		w := b.queue[0]
-		if !b.fitsLocked(w.weight) {
+		if !b.fitsLocked(w.needs) {
 			return
 		}
 		b.queue = b.queue[1:]
-		w.ready <- b.grantLocked(w.weight)
+		w.ready <- b.grantLocked(w.needs)
 	}
 }
 

@@ -56,6 +56,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"sync"
@@ -96,6 +97,16 @@ type CPU struct {
 	// LoadAverage is how much work was running or waiting to, averaged over
 	// 1, 5 and 15 minutes. The machine's alone: absent where Limited.
 	LoadAverage *[3]float64 `json:"load_average,omitempty"`
+}
+
+// Cores is how many processors this node may use, as a reading says them
+// ([CPU.Cores]), for what has to know before the first one.
+func Cores() (float64, error) {
+	now, err := newLook()(nil)
+	if now.stands.CPU == nil {
+		return 0, fmt.Errorf("machine: counting the processors this node may use: %w", err)
+	}
+	return now.stands.CPU.Cores, nil
 }
 
 // Memory is the memory the node may use, in bytes.

@@ -817,12 +817,12 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	w.keepReading(run, state)
 	switch state {
 	case pollAnswered:
-		// ITS MEMORY STAYS: its harness works on ([Waiter.pollPasses] gives it back).
+		// ITS ROOM STAYS: its harness works on ([Waiter.pollPasses] gives it back).
 		return w.announce(ctx, run, read)
 	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
-		// ITS MEMORY GOES BACK ON THE VERDICT, never on the collection: that
+		// ITS ROOM GOES BACK ON THE VERDICT, never on the collection: that
 		// takes a turn's slot and the seat's control topic, both of which a
-		// launch waiting for this very memory may hold (boxbudget.go).
+		// launch waiting for this very room may hold (boxbudget.go).
 		w.budget().JobOver(run.SandboxID, run.LaunchID)
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
 		// so the coordinator frees the seat and settles the run (its

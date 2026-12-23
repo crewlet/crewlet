@@ -7,13 +7,16 @@ import (
 	"time"
 )
 
-// A LAUNCH HOLDS ITS WEIGHT ON THE BOX IT GETS from its admission: the row names
-// the weight beside the box, and the node's budget holds it for the launch's own job
-// until that job is over or the box is gone, whichever is first.
+// memoryRoom is room of n bytes and no processors.
+func memoryRoom(n int64) BoxRoom { return BoxRoom{Memory: n} }
+
+// A LAUNCH HOLDS ITS ROOM ON THE BOX IT GETS from its admission: the row names the
+// room beside the box, and the node's budget holds it for the launch's own job until
+// that job is over or the box is gone, whichever is first.
 //
-// Mutations, each red: bind no weight at the attach, bind it for no job, write
-// none on the row, or give none back at the reclaim.
-func TestALaunchHoldsItsWeightOnItsBoxUntilTheBoxIsGone(t *testing.T) {
+// Mutations, each red: bind no room at the attach, bind it for no job, write none
+// on the row, or give none back at the reclaim.
+func TestALaunchHoldsItsRoomOnItsBoxUntilTheBoxIsGone(t *testing.T) {
 	t.Parallel()
 	for name, ends := range map[string]func(*coordRig, PendingRun) error{
 		"its job is over": func(rig *coordRig, run PendingRun) error {
@@ -26,51 +29,51 @@ func TestALaunchHoldsItsWeightOnItsBoxUntilTheBoxIsGone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			budget := NewBoxBudget(1<<30, nil)
+			budget := NewBoxBudget(BoxRoom{Memory: 1 << 30, CPU: 4000}, nil)
 			rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-			req := launchReq("t1")
-			req.BoxWeight = 300 << 20
+			req, needs := launchReq("t1"), BoxRoom{Memory: 300 << 20, CPU: 750}
+			req.BoxRoom = needs
 			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
 				t.Fatalf("launch: %v", err)
 			}
 			run := rig.get("t1")
-			if run.BoxWeight != 300<<20 || budget.Holds(run.SandboxID) != 300<<20 || budget.Held() != 300<<20 {
-				t.Fatalf("the launched box's row weighs %d and the budget holds %d of %d for it; want 300 MiB each",
-					run.BoxWeight, budget.Holds(run.SandboxID), budget.Held())
+			if run.BoxRoom != needs || budget.Holds(run.SandboxID) != needs || budget.Held() != needs {
+				t.Fatalf("the launched box's row holds %+v and the budget %+v of %+v for it; want %+v each",
+					run.BoxRoom, budget.Holds(run.SandboxID), budget.Held(), needs)
 			}
 			budget.JobOver(run.SandboxID, "an-earlier-job")
-			if budget.Holds(run.SandboxID) != 300<<20 {
-				t.Fatal("the box's weight is not held for the launch's own job")
+			if budget.Holds(run.SandboxID) != needs {
+				t.Fatal("the box's room is not held for the launch's own job")
 			}
 			if err := ends(rig, run); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if budget.Held() != 0 {
-				t.Errorf("the budget holds %d once %s, want nothing", budget.Held(), name)
+			if budget.Held() != (BoxRoom{}) {
+				t.Errorf("the budget holds %+v once %s, want nothing", budget.Held(), name)
 			}
 		})
 	}
 }
 
-// budgeted is a rig whose node keeps a box line of ten, its waiter recounting it.
+// budgeted is a rig whose node has room for ten, its waiter recounting it.
 func budgeted(t *testing.T) *coordRig {
 	t.Helper()
-	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = NewBoxBudget(10, nil) })
+	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = NewBoxBudget(memoryRoom(10), nil) })
 	rig.waiter.boxes = rig.coordinator
 	return rig
 }
 
-// weighed is run, launched on rig, holding weight of the box line on its row and
-// in the node's budget, as its launch's attach leaves both.
-func weighed(t *testing.T, rig *coordRig, run PendingRun, weight int64) PendingRun {
+// holdsMemory is run, launched on rig, holding memory of the node on its row and in
+// the node's budget, as its launch's attach leaves both.
+func holdsMemory(t *testing.T, rig *coordRig, run PendingRun, memory int64) PendingRun {
 	t.Helper()
 	if err := rig.pending.AttachSandbox(t.Context(), run.TurnID, BoxRef{
 		SandboxID: run.SandboxID, CommandID: run.CommandID, Placement: run.Placement, Node: run.LaunchNode,
-		Harness: run.Harness, SessionID: run.SessionID, PauseTTLSec: run.PauseTTLSeconds, BoxWeight: weight,
+		Harness: run.Harness, SessionID: run.SessionID, PauseTTLSec: run.PauseTTLSeconds, BoxRoom: memoryRoom(memory),
 	}, Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}); err != nil {
-		t.Fatalf("attach the weight: %v", err)
+		t.Fatalf("attach the room: %v", err)
 	}
-	a, err := rig.coordinator.boxBudget.Admit(t.Context(), weight, nil)
+	a, err := rig.coordinator.boxBudget.Admit(t.Context(), memoryRoom(memory), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,18 +81,18 @@ func weighed(t *testing.T, rig *coordRig, run PendingRun, weight int64) PendingR
 	return rig.get(run.TurnID)
 }
 
-// waiting is an admission of weight that has to wait, handed over once let in.
-func waiting(t *testing.T, budget *BoxBudget, weight int64) <-chan *BoxAdmission {
+// waiting is an admission of memory that has to wait, handed over once let in.
+func waiting(t *testing.T, budget *BoxBudget, memory int64) <-chan *BoxAdmission {
 	t.Helper()
 	queued, granted := make(chan struct{}), make(chan *BoxAdmission, 1)
 	go func() {
-		a, _ := budget.Admit(t.Context(), weight, func() { close(queued) })
+		a, _ := budget.Admit(t.Context(), memoryRoom(memory), func() { close(queued) })
 		granted <- a
 	}()
 	select {
 	case <-queued:
 	case a := <-granted:
-		t.Fatalf("an admission of %d was let in at once (%v), want it to wait", weight, a)
+		t.Fatalf("an admission of %d was let in at once (%v), want it to wait", memory, a)
 	}
 	return granted
 }
@@ -140,41 +143,41 @@ func TestAJobsMemoryGoesToAWaitingLaunchOnceItsNodeKnowsItIsOver(t *testing.T) {
 			if launch == nil {
 				launch = func(_ *testing.T, rig *coordRig) PendingRun { return rig.launch("t1") }
 			}
-			run := weighed(t, rig, launch(t, rig), 7)
+			run := holdsMemory(t, rig, launch(t, rig), 7)
 			next := waiting(t, budget, 7)
-			if rig.tick(); budget.Holds(run.SandboxID) != 7 || budget.Held() != 7 {
-				t.Fatalf("the premise: with its job at work the run holds %d of the %d held, want its 7 alone",
+			if rig.tick(); budget.Holds(run.SandboxID) != memoryRoom(7) || budget.Held() != memoryRoom(7) {
+				t.Fatalf("the premise: with its job at work the run holds %+v of the %+v held, want its 7 alone",
 					budget.Holds(run.SandboxID), budget.Held())
 			}
-			if tc.ends(rig); budget.Holds(run.SandboxID) != 0 || budget.Held() != 7 {
-				t.Fatalf("once its job is over the run holds %d of the %d held, want the waiting launch's 7 alone",
+			if tc.ends(rig); budget.Holds(run.SandboxID) != memoryRoom(0) || budget.Held() != memoryRoom(7) {
+				t.Fatalf("once its job is over the run holds %+v of the %+v held, want the waiting launch's 7 alone",
 					budget.Holds(run.SandboxID), budget.Held())
 			}
-			if a := <-next; a == nil || a.Weight() != 7 {
+			if a := <-next; a == nil || a.Holds() != memoryRoom(7) {
 				t.Fatalf("the waiting launch was handed %v, want its 7", a)
 			}
 			if got := rig.get("t1"); got.Status != StatusRunning || len(rig.runner.Collected()) != 0 {
 				t.Fatalf("the premise: the run reads %q, read %d times; want it uncollected", got.Status,
 					len(rig.runner.Collected()))
 			}
-			if rig.tick(); budget.Holds(run.SandboxID) != 0 {
-				t.Errorf("a later pass gave the finished job its %d back", budget.Holds(run.SandboxID))
+			if rig.tick(); budget.Holds(run.SandboxID) != memoryRoom(0) {
+				t.Errorf("a later pass gave the finished job its %+v back", budget.Holds(run.SandboxID))
 			}
 		})
 	}
 }
 
-// A JOB ENTERING ITS HARNESS'S PASSES KEEPS ITS MEMORY, though the poll that finds
+// A JOB ENTERING ITS HARNESS'S PASSES KEEPS ITS ROOM, though the poll that finds
 // it there announces its turn's answer: its harness works on until the passes are
-// over, and then the launch waiting for that memory gets it with no collection.
+// over, and then the launch waiting for that room gets it with no collection.
 //
-// Mutation: give a job's memory back with every answer a poll announces, and it
+// Mutation: give a job's room back with every answer a poll announces, and it
 // goes red.
-func TestAJobEnteringItsPassesKeepsItsMemoryUntilTheyAreOver(t *testing.T) {
+func TestAJobEnteringItsPassesKeepsItsRoomUntilTheyAreOver(t *testing.T) {
 	t.Parallel()
 	rig := budgeted(t)
 	budget := rig.coordinator.boxBudget
-	run := weighed(t, rig, rig.launch("t1"), 7)
+	run := holdsMemory(t, rig, rig.launch("t1"), 7)
 	next := waiting(t, budget, 7)
 	state := JobFinishing
 	rig.polls(&state)
@@ -186,21 +189,21 @@ func TestAJobEnteringItsPassesKeepsItsMemoryUntilTheyAreOver(t *testing.T) {
 	}
 	// THE POLL THAT FOUND THEM, then one whose recount reads the row in them.
 	for _, when := range []string{"entering its passes", "in its passes"} {
-		if budget.Holds(run.SandboxID) != 7 || budget.Held() != 7 {
-			t.Fatalf("%s the job holds %d of the %d held, want its 7 alone", when,
+		if budget.Holds(run.SandboxID) != memoryRoom(7) || budget.Held() != memoryRoom(7) {
+			t.Fatalf("%s the job holds %+v of the %+v held, want its 7 alone", when,
 				budget.Holds(run.SandboxID), budget.Held())
 		}
 		rig.tick()
 	}
 	state = JobEnded
-	if rig.tick(); budget.Holds(run.SandboxID) != 0 {
-		t.Fatalf("its passes over, the job holds %d still", budget.Holds(run.SandboxID))
+	if rig.tick(); budget.Holds(run.SandboxID) != memoryRoom(0) {
+		t.Fatalf("its passes over, the job holds %+v still", budget.Holds(run.SandboxID))
 	}
-	if a := <-next; a == nil || a.Weight() != 7 {
+	if a := <-next; a == nil || a.Holds() != memoryRoom(7) {
 		t.Fatalf("the waiting launch was handed %v, want its 7", a)
 	}
 	if n := len(rig.runner.Collected()); n != 0 {
-		t.Fatalf("the premise: the box was read %d times; want the memory given back with no collection", n)
+		t.Fatalf("the premise: the box was read %d times; want the room given back with no collection", n)
 	}
 }
 
@@ -240,10 +243,10 @@ func TestOnlyAJobAtWorkHoldsItsNodesMemory(t *testing.T) {
 			t.Parallel()
 			rig := budgeted(t)
 			budget := rig.coordinator.boxBudget
-			tc.run.TurnID, tc.run.LaunchID, tc.run.SandboxID, tc.run.BoxWeight = "t1", "job", "box", 4
+			tc.run.TurnID, tc.run.LaunchID, tc.run.SandboxID, tc.run.BoxRoom = "t1", "job", "box", memoryRoom(4)
 			rig.coordinator.BoxPass(t.Context(), budget.Mark(), []PendingRun{tc.run})
-			if budget.Holds("box") != tc.want {
-				t.Errorf("the box holds %d, want %d", budget.Holds("box"), tc.want)
+			if budget.Holds("box") != memoryRoom(tc.want) {
+				t.Errorf("the box holds %+v, want %d", budget.Holds("box"), tc.want)
 			}
 		})
 	}
@@ -267,29 +270,29 @@ func TestAReadThatEndsAJobGivesItsMemoryBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rig := budgeted(t)
-			run := weighed(t, rig, inItsPasses(t, rig), 7)
+			run := holdsMemory(t, rig, inItsPasses(t, rig), 7)
 			rig.runner.Answers(Result{Success: true, Text: "fixed it"})
 			if _, _, err := rig.coordinator.readBox(t.Context(), run, tc.read); err != nil {
 				t.Fatalf("read the box: %v", err)
 			}
-			if got := rig.coordinator.boxBudget.Held(); got != tc.want {
-				t.Errorf("%d is held after the read, want %d", got, tc.want)
+			if got := rig.coordinator.boxBudget.Held(); got != memoryRoom(tc.want) {
+				t.Errorf("%+v is held after the read, want %d", got, tc.want)
 			}
 		})
 	}
 }
 
 // A PASS HEALS A BOX TORN DOWN WITHOUT ITS RELEASE: the budget is
-// recounted from the runs the pass listed, so a weight no row names is given
-// back and a waiting launch let in, rather than the line held for good.
+// recounted from the runs the pass listed, so room no row names is given
+// back and a waiting launch let in, rather than held for good.
 //
 // Mutation: recount nothing in the pass, and it goes red.
 func TestAPassHealsABoxTornDownWithoutItsRelease(t *testing.T) {
 	t.Parallel()
 	rig := budgeted(t)
 	budget := rig.coordinator.boxBudget
-	run := weighed(t, rig, rig.launch("t1"), 3)
-	gone, err := budget.Admit(t.Context(), 7, nil)
+	run := holdsMemory(t, rig, rig.launch("t1"), 3)
+	gone, err := budget.Admit(t.Context(), memoryRoom(7), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,36 +307,36 @@ func TestAPassHealsABoxTornDownWithoutItsRelease(t *testing.T) {
 	if a := <-granted; a == nil {
 		t.Fatal("the launch waiting on a box nothing names was not let in")
 	}
-	if budget.Holds("box-gone") != 0 || budget.Holds(run.SandboxID) != 3 {
-		t.Errorf("after the pass the budget holds %d for the gone box and %d for the run's, want 0 and 3",
+	if budget.Holds("box-gone") != (BoxRoom{}) || budget.Holds(run.SandboxID) != memoryRoom(3) {
+		t.Errorf("after the pass the budget holds %+v for the gone box and %+v for the run's, want nothing and 3",
 			budget.Holds("box-gone"), budget.Holds(run.SandboxID))
 	}
 }
 
-// A LAUNCH WAITING FOR THE BOX LINE IS COUNTED UNTIL ITS ADMISSION RETURNS,
-// granted or given up: `box_memory_held` reads the count and the longest wait
+// A LAUNCH WAITING FOR ROOM IS COUNTED UNTIL ITS ADMISSION RETURNS,
+// granted or given up: `box_room_held` reads the count and the longest wait
 // off it, so a launch left counted once admitted or abandoned would hold the
 // alarm up for good, and one never counted would leave it down.
 //
 // Mutations, each red: count none at the wait, or forget none when the
 // admission returns.
-func TestALaunchWaitingForTheBoxLineIsCountedUntilItsAdmissionReturns(t *testing.T) {
+func TestALaunchWaitingForRoomIsCountedUntilItsAdmissionReturns(t *testing.T) {
 	t.Parallel()
 	for name, admitted := range map[string]bool{"admitted": true, "given up": false} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				budget := NewBoxBudget(4, nil)
+				budget := NewBoxBudget(memoryRoom(4), nil)
 				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-				held, err := budget.Admit(t.Context(), 4, nil)
+				held, err := budget.Admit(t.Context(), memoryRoom(4), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				held.Bind("box-1", "job-1")
-				budget.Recount(budget.Mark(), map[string]BoxHold{"box-1": {Launch: "job-1", Weight: 4}})
+				budget.Recount(budget.Mark(), map[string]BoxHold{"box-1": {Launch: "job-1", Room: memoryRoom(4)}})
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				req := launchReq("t2")
-				req.BoxWeight, req.Turn.AgentHandle = 4, "qa"
+				req.BoxRoom, req.Turn.AgentHandle = memoryRoom(3), "qa"
 				done := make(chan error, 1)
 				go func() {
 					a, err := rig.coordinator.admitBox(ctx, req)
@@ -343,9 +346,9 @@ func TestALaunchWaitingForTheBoxLineIsCountedUntilItsAdmissionReturns(t *testing
 					done <- err
 				}()
 				synctest.Wait()
-				if got := rig.coordinator.MemoryWaits(); got.Launches != 1 || got.Seat != "qa" ||
-					!got.Since.Equal(rig.now) {
-					t.Fatalf("a launch queued behind a full line reads %+v, want qa's one wait since %s",
+				if got := rig.coordinator.RoomWaits(); got.Launches != 1 || got.Seat != "qa" ||
+					!got.Since.Equal(rig.now) || got.Short != memoryRoom(3) {
+					t.Fatalf("a launch queued on a full node reads %+v, want qa's one wait since %s, short of 3",
 						got, rig.now)
 				}
 				if admitted {
@@ -356,7 +359,7 @@ func TestALaunchWaitingForTheBoxLineIsCountedUntilItsAdmissionReturns(t *testing
 				if err := <-done; (err == nil) != admitted {
 					t.Fatalf("the admission returned %v", err)
 				}
-				if got := rig.coordinator.MemoryWaits(); got != (MemoryWaits{}) {
+				if got := rig.coordinator.RoomWaits(); got != (RoomWaits{}) {
 					t.Errorf("the launch is still counted waiting once its admission returned: %+v", got)
 				}
 			})
@@ -369,7 +372,7 @@ func TestALaunchWaitingForTheBoxLineIsCountedUntilItsAdmissionReturns(t *testing
 func TestTheLongestWaitingLaunchIsTheOneNamed(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	var w memoryWaits
+	var w roomWaits
 	w.add("t1", "swe", base.Add(time.Minute))
 	w.add("t2", "qa", base)
 	w.add("t3", "pm", base)

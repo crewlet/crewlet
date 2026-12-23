@@ -290,7 +290,7 @@ var detectors = []detector{
 	{ClassWorkHeldByPerson, sourceWork, workHeldByPerson},
 	{ClassMergeNoChecks, sourceMerges, mergeNoChecks},
 	{ClassPoolWaits, sourceEpisodes, poolWaits},
-	{ClassBoxMemoryHeld, sourceEpisodes, boxMemoryHeld},
+	{ClassBoxRoomHeld, sourceEpisodes, boxRoomHeld},
 	{ClassFalseAlarm, sourceEpisodes, falseAlarm},
 	{ClassOutsideUnlinked, sourceUnlinked, outsideUnlinked},
 }
