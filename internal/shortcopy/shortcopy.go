@@ -68,10 +68,11 @@
 // moved no consumer in five minutes at 2 letters a second, 3 in five minutes at 50 and
 // 3 in two minutes at 1,000, where one letter in 98,577 waited out its AckWait.
 //
-// The member looks again whenever it wins a consumer back. A look can't undo what came
-// before it: a consumer somebody reads from steps over messages in the milliseconds
-// it is led here, and one nothing was read from yet is placed at the first message
-// this copy has by its very election.
+// The member looks again whenever it wins a consumer of a stream it is short of, or
+// was never compared on with a member that is there ([record.suspect]). A look can't
+// undo what came before it: a consumer somebody reads from steps over messages in the
+// milliseconds it is led here, and one nothing was read from yet is placed at the
+// first message this copy has by its very election.
 //
 // # What it does not cover
 //
@@ -317,6 +318,10 @@ type record struct {
 	// look; heard whose copies were compared since everyone was last asked.
 	groups map[string][]string
 	heard  map[pair]bool
+	// judged is whose copies this one was found whole or short against since this
+	// member started, and answered when each member last did.
+	judged   map[pair]bool
+	answered map[string]time.Time
 	// fresh is when a stream's lead was won, or a member of it was last away, this
 	// one's own start included: for a lookEvery after, a copy may still be catching
 	// up, its counts open.
@@ -331,6 +336,7 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: self, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
+		judged: map[pair]bool{}, answered: map[string]time.Time{},
 		moved: map[consumer]time.Time{}}
 }
 
@@ -355,6 +361,9 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 			continue
 		}
 		r.heard[p] = true
+		if !v.open {
+			r.judged[p] = true
+		}
 		switch {
 		case v.open:
 			if mine.leads && r.asks[stream] > 0 {
@@ -383,6 +392,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		hand = append(hand, handOver{p, mine.msgs, theirs.msgs, v.missing})
 	}
 	for stream, theirs := range others {
+		r.answered[theirs.member] = now
 		// Counted in the group and not reported yet: this server is still starting.
 		if _, held := own[stream]; !held && slices.Contains(theirs.members, r.self) {
 			r.groups[stream] = theirs.members
@@ -400,6 +410,7 @@ func (r *record) forget(own map[string]streamCopy) {
 		return gone(p.stream) || (len(members) > 0 && !slices.Contains(members, p.member))
 	})
 	maps.DeleteFunc(r.handed, func(p pair, _ handed) bool { return gone(p.stream) })
+	maps.DeleteFunc(r.judged, func(p pair, _ bool) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.asks, func(stream string, _ int) bool { return gone(stream) })
 	maps.DeleteFunc(r.fresh, func(stream string, _ time.Time) bool { return gone(stream) })
 }
@@ -430,14 +441,19 @@ func (r *record) moves(stream string, led []string, now time.Time) (names []stri
 	return names
 }
 
-// suspect is whether this member's copy of stream is known to be short, or hasn't been
-// compared with every other member's since they were last asked.
-func (r *record) suspect(stream string) bool {
+// suspect is whether this member's copy of stream is known to be short, or may be and
+// asking can tell: no look has held it yet, or a member that is there was never compared
+// with it. One that is away can't answer, its consumers are won by the hundred just
+// then, and everyone is asked when it is back ([Watch.announced]).
+func (r *record) suspect(stream string, now time.Time) bool {
 	members, held := r.groups[stream]
 	return !held || slices.ContainsFunc(members, func(member string) bool {
 		p := pair{stream, member}
-		_, short := r.differs[p]
-		return member != r.self && (short || !r.heard[p])
+		if _, short := r.differs[p]; short {
+			return true
+		}
+		at, there := r.answered[member]
+		return member != r.self && !r.judged[p] && there && now.Sub(at) < maxUnseen
 	})
 }
 

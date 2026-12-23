@@ -41,13 +41,46 @@ func TestAShortCopysConsumersAreGivenUp(t *testing.T) {
 		if got := r.giveUp(now); !slices.Equal(got, c.want) {
 			t.Errorf("after %s, against %s with %d: gives up %q, want %q", c.after, c.member, c.msgs, got, c.want)
 		}
-		// A consumer won on a stream not compared with every member's may be on a short copy.
-		if whole := c.after > 0; !r.suspect("BUCKET") || r.suspect("WHOLE") == whole || !r.suspect("NEW") {
-			t.Errorf("after %s: the short copy suspect %t, the whole one %t, one not seen yet %t; want true, %t, true", c.after,
-				r.suspect("BUCKET"), r.suspect("WHOLE"), r.suspect("NEW"), !whole)
+		if !r.suspect("BUCKET", now) || r.suspect("WHOLE", now) || !r.suspect("NEW", now) {
+			t.Errorf("after %s: the short copy suspect %t, the whole one %t, one not seen yet %t; want true, false, true", c.after,
+				r.suspect("BUCKET", now), r.suspect("WHOLE", now), r.suspect("NEW", now))
 		}
 		if !r.unsettled(now) {
 			t.Errorf("after %s: a short copy may wait a minute for the next look", c.after)
+		}
+	}
+}
+
+// A MEMBER THAT WINS A CONSUMER ASKS ONLY WHERE AN ANSWER CAN TELL IT SOMETHING. Members that
+// are there and whose copy this one was never compared with can; one that stopped can't, and the
+// others win its consumers by the hundred then.
+func TestAConsumerWonIsAReasonToAskWhereSomebodyCanAnswer(t *testing.T) {
+	t.Parallel()
+	own := map[string]streamCopy{"S": held("a", 266, 1, 266)}
+	answer := func(c streamCopy) map[string]streamCopy { return map[string]streamCopy{"S": c} }
+	whole, behind := answer(held("c", 266, 1, 266)), answer(held("c", 270, 1, 300))
+	elsewhere := answer(with(held("c", 266, 1, 266), func(c *streamCopy) { c.group = "another" }))
+	for name, c := range map[string]struct {
+		answers []map[string]streamCopy
+		later   time.Duration
+		want    bool
+	}{
+		"the other never answered":             {nil, 0, false},
+		"compared":                             {[]map[string]streamCopy{whole}, 0, false},
+		"compared, and stopped since":          {[]map[string]streamCopy{whole}, time.Hour, false},
+		"there, and not compared":              {[]map[string]streamCopy{elsewhere}, 0, true},
+		"there, and the counts tell nothing":   {[]map[string]streamCopy{behind}, 0, true},
+		"compared, and its counts moved since": {[]map[string]streamCopy{whole, behind}, 0, false},
+		"stopped before it was compared":       {[]map[string]streamCopy{elsewhere}, maxUnseen, false},
+	} {
+		r := newRecord("a")
+		r.look(own, answer(held("b", 266, 1, 266)), noon)
+		for _, a := range c.answers {
+			r.look(own, a, noon)
+		}
+		clear(r.heard) // a question since then that nobody answered yet
+		if got := r.suspect("S", noon.Add(c.later)); got != c.want {
+			t.Errorf("%s: asks %t, want %t", name, got, c.want)
 		}
 	}
 }
