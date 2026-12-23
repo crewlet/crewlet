@@ -256,10 +256,12 @@ func TestAJobsEndIsRememberedPastAListingOlderThanTheJob(t *testing.T) {
 
 // A JOB SEEN AT WORK HOLDS ITS ROOM AGAIN, whatever was let in since it was said to
 // be over, unless it was said so once more after the poll that saw it began: that
-// poll's word is the older one. Nothing is let in beside it until all of it fits.
+// poll's word is the older one. A listing asked for while the job read as over does
+// not take the room back, and nothing is let in beside it until all of it fits.
 //
 // Mutations, each red: hold the room only where it fits, take the word of a poll
-// older than the job's end, or not count an end said again as one.
+// older than the job's end, not count an end said again as one, or not count the
+// job's return as a move of its box.
 func TestAJobSeenAtWorkHoldsItsRoomAgain(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
@@ -274,9 +276,14 @@ func TestAJobSeenAtWorkHoldsItsRoomAgain(t *testing.T) {
 		t.Fatalf("a poll begun before the job was said over has %+v held, want the other job's 6", held)
 	}
 
-	b.JobAtWork(b.Mark(), "box-1", job)
+	listing := b.Mark()
+	b.JobAtWork(listing, "box-1", job)
 	if held := b.Held(); held != memoryRoom(13) {
 		t.Fatalf("%+v is held with the job seen at work beside the other, want 13", held)
+	}
+	got := b.Recount(listing, says("box-2", "job-2", 6))
+	if held := b.Held(); got != 0 || held != memoryRoom(13) {
+		t.Fatalf("a listing older than the job's return corrected %d and has %+v held, want the 13 kept", got, held)
 	}
 	next := admitting(t.Context(), t, b, memoryRoom(4))
 	b.Recount(b.Mark(), map[string]sandbox.BoxHold{"box-1": job, "box-2": {Launch: "job-2", Room: memoryRoom(6)}})
