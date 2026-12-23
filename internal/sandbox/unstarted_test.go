@@ -651,7 +651,13 @@ func TestEveryReadThatEndsARunAsksWhetherItsModelAnswered(t *testing.T) {
 		"lost, its round carried on": func(t *testing.T, rig *coordRig, _ *conversationLog, shown Result) *executorkeep.Unstarted {
 			lose(t, rig, shown)
 			var row *executorkeep.Unstarted
-			rig.resumer.during = func(context.Context, PendingRun) { row = rig.get("t2").endUnstarted() }
+			rig.resumer.during = func(ctx context.Context, _ PendingRun) {
+				if run, ok, err := rig.pending.Get(ctx, "t2"); err != nil || !ok {
+					t.Errorf("the row as its round goes on: %v, %v", ok, err)
+				} else {
+					row = run.endUnstarted()
+				}
+			}
 			payload, ev := rig.completion("t2")
 			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 				t.Fatalf("OnCompleted: %v", err)
