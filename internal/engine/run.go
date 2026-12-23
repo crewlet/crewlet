@@ -439,6 +439,10 @@ type Engine struct {
 	// published on its status record.
 	machine machineMeter
 
+	// errorCounts is what this node logged at error, by name, over the last hour
+	// (errorcounts.go), published on its status record.
+	errorCounts errorCounts
+
 	// reviews is this node's watched copy of the definitions the fleet's MCP
 	// tools' levels were decided on ([mcpReviews]).
 	reviews mcpReviews
@@ -2098,6 +2102,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}()
 	// The sessions are the engine's from here: the failure path removes them.
 	sessionsHanded = true
+	// What this node logs at error from here on is counted, whatever fails next.
+	e.startErrorCount()
 
 	// The first thing that outlives this call, so the failure path stops it if
 	// the boot goes no further.
@@ -3498,6 +3504,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Last, once nothing can run a phase: a phase still serving from the
 	// directory would find its socket removed under its harness.
 	e.closeSessions(ctx)
+	e.stopErrorCount()
 }
 
 // closeSessions removes this process's tool-session directory. Nil-safe: a

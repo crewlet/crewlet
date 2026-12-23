@@ -156,6 +156,10 @@ func headlines() map[Class]headlineFunc {
 			}
 			return fmt.Sprintf("Crewlet first met this bug of its own %s: %s.", first, f.Item)
 		},
+		ClassEngineError: func(f Finding, _ string, n func(string) int64) string {
+			return fmt.Sprintf("Crewlet logged %s %s in the last hour, on %s.", f.Item,
+				countSaid(int(n("error_lines")), "time", "times"), countSaid(int(n("error_nodes")), "server", "servers"))
+		},
 		ClassSandboxOutOfMemory: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%s's sandbox ran out of memory in %s this week.", who,
 				countSaid(int(n("runs")), "run", "runs"))

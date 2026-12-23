@@ -131,7 +131,8 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		// status records.
 		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
-			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true, DefectsUnread: true}
+			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true, DefectsUnread: true,
+			ErrorsUnread: true}
 		c.want(&want)
 		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)
@@ -545,15 +546,15 @@ func TestTheAdvisorGoesByEachNodesWordOfItsBackups(t *testing.T) {
 	live("data-4", placement.RoleData, &coord.BackupSchedule{Kept: 5, Copies: &coord.BackupCopies{Since: due, Overdue: true}})
 	live("seats-1", placement.RoleSeats, nil)
 	s := Sources{FleetTime: fleettime.New(nil, nil), Coord: fleet, NodeStatuses: records}
-	got, err := s.ownBackups(t.Context())
-	if want := (advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-2", Failed: 2, Due: due},
-		{Node: "data-3", Due: due, NoRoom: true}}, Uncopied: []advisor.UncopiedBackups{{Node: "data-4", Since: due}},
-	}); err != nil || !reflect.DeepEqual(got, want) {
+	want := advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-2", Failed: 2, Due: due},
+		{Node: "data-3", Due: due, NoRoom: true}}, Uncopied: []advisor.UncopiedBackups{{Node: "data-4", Since: due}}}
+	if got, err := s.ownBackups(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the nodes' word reads %+v (%v), want %+v", got, err, want)
 	}
 	live("data-0", placement.RoleData, nil)
-	if got, err := s.ownBackups(t.Context()); err == nil {
-		t.Errorf("with a data node that has said nothing yet the word reads %+v, want it unread", got)
+	want.Silent = []string{"data-0"}
+	if got, err := s.ownBackups(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("with a data node that has said nothing yet the word reads %+v (%v), want %+v", got, err, want)
 	}
 }
 
@@ -608,16 +609,60 @@ type untoldDefects struct {
 
 func (r untoldDefects) Untold(context.Context) ([]issuereport.Defect, error) { return r.defects, r.err }
 
+// THE ADVISOR IS HANDED THE ERRORS THAT KEEP COMING BACK and no other: one that came up
+// once is a moment that passed. A live node that has not said what it logged is named
+// beside them, so what the last run found on it stands while it starts.
+//
+// Mutations: hand over every error; pass over the silent node.
+func TestTheAdvisorIsHandedTheErrorsThatKeepComingBack(t *testing.T) {
+	t.Parallel()
+	fleet, records := coordmemory.New(), coordmemory.NewFleet()
+	live := func(node string, record *coord.NodeStatusRecord) {
+		t.Helper()
+		lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+			Owner: node + ":1", TTL: time.Minute, Meta: map[string]any{"roles": []string{"seats"}}})
+		if err != nil || lease == nil {
+			t.Fatalf("claim %s's presence: %v, %v", node, lease, err)
+		}
+		if record == nil {
+			return
+		}
+		record.Node, record.Epoch = node, lease.Epoch
+		if err := coordtest.PutNodeStatus(t.Context(), records, *record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live("node-a", &coord.NodeStatusRecord{Errors: []coord.NodeError{
+		{Name: "code_repos_not_applied", Lines: 7, Recurring: true, Said: "no space left"},
+		{Name: "schedule_claim_failed", Lines: 1}}})
+	live("node-b", &coord.NodeStatusRecord{Errors: []coord.NodeError{{Name: "code_repos_not_applied", Lines: 2}}})
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Coord: fleet, NodeStatuses: records}
+	want := []advisor.EngineError{{Name: "code_repos_not_applied", Lines: 9, Nodes: 2}}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.ErrorsUnread ||
+		!slices.Equal(got.Errors, want) {
+		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Errors, got.ErrorsUnread, want)
+	}
+	live("node-c", nil)
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.ErrorsUnread ||
+		!slices.Equal(got.Errors, want) || !slices.Equal(got.ErrorsSilent, []string{"node-c"}) {
+		t.Errorf("with a node that has said nothing yet the Advisor is handed %+v, silent %q (unread %t), want %+v "+
+			"and node-c silent", got.Errors, got.ErrorsSilent, got.ErrorsUnread, want)
+	}
+}
+
 // BACKUPS ARE BESIDE THEIR DATA ONLY WHERE NO NODE COPIES ANY: one that does holds the
 // whole company, whatever the others do, and an operator whose word the company goes by
-// takes them off themselves. A node with none yet has nothing beside anything.
+// takes them off themselves. A node with none yet has nothing beside anything, and one
+// that has not said may be the one that copies.
 //
-// Mutations: ask it of every node; count a node that has taken none.
+// Mutations: ask it of every node; count a node that has taken none; count beside a
+// silent one.
 func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 	t.Parallel()
 	off := (*coord.BackupSchedule)(nil)
 	none, held := &coord.BackupSchedule{}, &coord.BackupSchedule{Kept: 5}
 	copied := &coord.BackupSchedule{Kept: 5, Copies: &coord.BackupCopies{Where: "s3://acme-backups/data-1/"}}
+	silent := &coord.BackupSchedule{}
 	for name, tc := range map[string]struct {
 		nodes []*coord.BackupSchedule
 		floor config.BackupFloor
@@ -628,6 +673,7 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 		"no schedule anywhere":       {[]*coord.BackupSchedule{off, off}, "", 0},
 		"some of three":              {[]*coord.BackupSchedule{held, off, held}, config.BackupFloorEngine, 2},
 		"one of two copies its own":  {[]*coord.BackupSchedule{held, copied}, "", 0},
+		"one of two has not said":    {[]*coord.BackupSchedule{held, silent}, "", 0},
 		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, 0},
 	} {
 		fleet, records := coordmemory.New(), coordmemory.NewFleet()
@@ -638,6 +684,9 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 				Meta: map[string]any{"roles": []string{string(placement.RoleData)}}})
 			if err != nil || lease == nil {
 				t.Fatalf("%s: claim %s's presence: %v, %v", name, node, lease, err)
+			}
+			if backups == silent {
+				continue
 			}
 			if err := coordtest.PutNodeStatus(t.Context(), records, coord.NodeStatusRecord{Node: node,
 				Epoch: lease.Epoch, At: time.Now(), Backups: backups}); err != nil {

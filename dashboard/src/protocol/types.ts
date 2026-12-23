@@ -148,6 +148,7 @@ import type {
 } from "../contract/integrations.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
   ExecutorSessionAnswer,
@@ -9406,6 +9407,7 @@ export interface QueryMap {
   machine_histories: MachineHistoriesAnswer;
   machine_history: MachineHistoryAnswer;
   issue_reports: IssueReportsAnswer;
+  engine_errors: EngineErrorsAnswer;
   go_live_review: GoLiveReviewAnswer;
   turn_outcomes: TurnOutcomesAnswer;
   diagnostics_insights: InsightsAnswer;

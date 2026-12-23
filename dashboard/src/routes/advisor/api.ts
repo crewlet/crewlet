@@ -54,6 +54,11 @@ export function useIssueReports() {
   return useQuery("issue_reports", undefined, { pollMs: FINDINGS_POLL_MS });
 }
 
+/** What the live nodes logged at error in the last hour, where a finding rests on one. */
+export function useEngineErrors() {
+  return useQuery("engine_errors", undefined, { pollMs: FINDINGS_POLL_MS });
+}
+
 /** Weeks a page of the Reports tab asks for. */
 export const REPORTS_PAGE = 26;
 

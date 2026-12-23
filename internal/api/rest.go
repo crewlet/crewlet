@@ -96,6 +96,8 @@ var namedRoutes = []struct {
 	// WHAT THE COMPANY REPORTED AND WHAT A REPORT WOULD SAY. The write is the
 	// setting's own, `diagnostics.issue_reports.enabled` under /config.
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},
+	// WHAT THE NODES LOGGED AT ERROR in the last hour, by name.
+	{method: "GET", pattern: "/diagnostics/errors", what: "engine_errors"},
 	// THE OPERATING INSIGHTS: the consent, the catalogue and every record kept;
 	// the consent is the setting's own, `diagnostics.insights` under /config.
 	{method: "GET", pattern: "/diagnostics/insights", what: "diagnostics_insights"},
