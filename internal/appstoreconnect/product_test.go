@@ -93,6 +93,15 @@ func kidOf(r *http.Request) string {
 	return h.Kid
 }
 
+// asked reports whether a request's path held segment.
+func (s *store) asked(segment string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.kids, func(k string) bool {
+		return slices.Contains(strings.Split(strings.Fields(k)[1], "/"), segment)
+	})
+}
+
 func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -899,6 +908,46 @@ func TestASeatReachesOnlyItsOwnApps(t *testing.T) {
 	}
 	if len(s.writes) != 0 {
 		t.Errorf("wrote %v", s.writes)
+	}
+}
+
+// AN ID IS NEVER DOTS ALONE: a value of dots as a path parameter, an ID
+// filter, a body's ID or a review to answer is refused as invalid, before a
+// request names it.
+//
+// Mutation: hold an ID to its letters alone, and this fails.
+func TestAnIDIsNeverDotsAlone(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{".", "..", "..."} {
+		for name, c := range map[string]struct {
+			tool, role string
+			args       map[string]any
+		}{
+			"a path parameter": {appstoreconnect.ToolRead, "App Manager", map[string]any{
+				"operation": "appStoreVersionLocalizations_getInstance", "path": map[string]any{"id": id}}},
+			"an ID filter": {appstoreconnect.ToolRead, "App Manager", map[string]any{
+				"operation": "builds_getCollection", "query": map[string]any{"filter[app]": id}}},
+			"a body's ID": {appstoreconnect.ToolOperate, "App Manager", map[string]any{
+				"operation": "appStoreVersionLocalizations_updateInstance", "path": map[string]any{"id": "L1"},
+				"body": map[string]any{"data": map[string]any{"type": "appStoreVersionLocalizations", "id": id,
+					"attributes": map[string]any{"description": "New"}}}, "reason": "fix the description"}},
+			"a review's ID": {appstoreconnect.ToolReply, "Customer Support", map[string]any{"app": "111",
+				"replies": []any{map[string]any{"review": id, "text": "Thank you."}}, "reason": "answer"}},
+		} {
+			s := &store{state: "PREPARE_FOR_SUBMISSION"}
+			p, _, _ := productLeases(t, s, "operate", true, c.role)
+			call := growth.Call{ID: "c1", Handle: "growth", Tool: c.tool, Args: c.args}
+			var err error
+			if c.tool == appstoreconnect.ToolRead {
+				_, err = p.Run(t.Context(), call)
+			} else {
+				_, err = p.Prepare(t.Context(), call)
+			}
+			if refusal(err) != growth.RefusedInvalid || s.asked(id) {
+				t.Errorf("%s of %q = %v after the requests %v, want it refused as invalid before one names it",
+					name, id, err, s.kids)
+			}
+		}
 	}
 }
 

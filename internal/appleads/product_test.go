@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -244,6 +245,16 @@ func parseForm(s string) (map[string]string, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// asked reports whether a request's path begins with prefix.
+func (a *apple) asked(prefix string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(a.requests, func(r string) bool {
+		_, path, _ := strings.Cut(r, " ")
+		return strings.HasPrefix(path, prefix)
+	})
 }
 
 func (a *apple) wrote() []string {
@@ -680,6 +691,24 @@ func TestAnAllowedSpendIsMadeOnlyOnWhatWasApproved(t *testing.T) {
 	}
 	if appliedAt <= allowedAt {
 		t.Errorf("the allow was not recorded before the apply: %+v", au.steps)
+	}
+}
+
+// AN ID IS NEVER DOTS ALONE: a path parameter of dots is refused as invalid,
+// and no campaign is asked for.
+//
+// Mutation: hold an ID to its letters alone, and this fails.
+func TestAnIDIsNeverDotsAlone(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{".", "..", "..."} {
+		a := newApple()
+		p, _ := product(t, a, company("read", false))
+		_, err := p.Run(t.Context(), call("r1", appleads.ToolRead, map[string]any{"operation": "campaignsIdGet",
+			"path": map[string]any{"id": id}}))
+		if refusal(err) != growth.RefusedInvalid || a.asked("/v1/campaigns/") {
+			t.Errorf("the campaign %q = %v after the requests %v, want it refused as invalid before one", id, err,
+				a.requests)
+		}
 	}
 }
 

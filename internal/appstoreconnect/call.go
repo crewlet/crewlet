@@ -32,6 +32,9 @@ var (
 	placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([A-Za-z]+)\}`) })
 )
 
+// isID reports whether v has the shape of a resource's ID, never dots alone.
+func isID(v string) bool { return !growth.DotsOnly(v) && pathValue().MatchString(v) }
+
 // made is one call made concrete.
 type made struct {
 	op    growth.Operation
@@ -137,8 +140,8 @@ func fillPath(template string, raw any) (string, error) {
 	out := placeholder().ReplaceAllStringFunc(template, func(ph string) string {
 		name := strings.Trim(ph, "{}")
 		v, _ := vals[name].(string)
-		if !pathValue().MatchString(v) {
-			bad = invalid("`path.%s` is the resource's ID: letters, digits and . _ ~ : - only.", name)
+		if !isID(v) {
+			bad = invalid("`path.%s` is the resource's ID: letters, digits and . _ ~ : - only, and never dots alone.", name)
 			return ph
 		}
 		used++
@@ -259,7 +262,7 @@ func namedBy(m *made) ([]resourceRef, error) {
 		if typ == "" || id == "" || strings.HasPrefix(id, "${") {
 			return nil
 		}
-		if !pathValue().MatchString(id) {
+		if !isID(id) {
 			return invalid("%s ID %q is not an App Store Connect ID.", typ, id)
 		}
 		if !slices.Contains(out, resourceRef{Type: typ, ID: id}) {
