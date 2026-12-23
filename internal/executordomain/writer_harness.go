@@ -1791,12 +1791,6 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	if err != nil {
 		return err
 	}
-	return p.planTurn(t)
-}
-
-// planTurn is [harnessPlanner.applyTurn] of a capture judged against what its job
-// saved last.
-func (p *harnessPlanner) planTurn(t HarnessTurn) error {
 	p.stand(t)
 	split := p.splitSkills(t)
 	p.leftOut.Join(t.LeftOut)
@@ -1897,6 +1891,12 @@ func (p *harnessPlanner) planTurn(t HarnessTurn) error {
 	if p.together(t); p.losses.grew {
 		return nil
 	}
+	return p.keepBeside(t)
+}
+
+// keepBeside plans what the set keeps beside the files t's plan writes: the texts not
+// merged yet, what its job saved, and the answer to the job.
+func (p *harnessPlanner) keepBeside(t HarnessTurn) error {
 	if err := p.keepUnmerged(t); err != nil {
 		return err
 	}

@@ -788,10 +788,11 @@ type LeftOut struct {
 	// Size is how big what was not kept is, by why: a store's own bytes in its
 	// box with its write-ahead log's ([LeftStoreRefused], [LeftStillRunning]);
 	// its stored copy's ([LeftNotRestored]); its rebuilt copy's for every other
-	// reason. Two size more than a store: [LeftChangedMeanwhile] a text file
-	// too, the turn's copy, or for a removal the copy that stands; and
-	// [LeftOtherKey] its directory, the space all in it takes on the box's
-	// disk. 0 is one not sized, or a file the run emptied.
+	// reason. Four size more than a store: [LeftChangedMeanwhile] a text file
+	// too, the turn's copy, or for a removal the copy that stands;
+	// [LeftChangedUnkept] the turn's copy; [LeftUnmergedEvicted] the text that
+	// went; and [LeftOtherKey] its directory, the space all in it takes on the
+	// box's disk. 0 is one not sized, or a file the run emptied.
 	Size int64 `json:"size,omitempty"`
 }
 

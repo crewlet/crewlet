@@ -178,9 +178,17 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 	if removal > p.SeenRemoval {
 		return 0, nil
 	}
-	named, err := harnessTurnsStand(ctx, tx, p)
-	if err != nil || !named {
+	unknown, err := harnessUnknownTurn(ctx, tx, p)
+	if err != nil {
 		return 0, err
+	}
+	if unknown != "" {
+		// AS LOUD AS THE TWO ABOVE: the whole record goes with it, the run's other notes too.
+		log.WarnContext(ctx, "executor_harness_record_skipped",
+			"position", c.position.String(), "op", string(c.record.Op), "handle", p.Handle,
+			"harness", p.Harness, "turn", unknown, "detail", "the record names a turn the seat's files say nothing "+
+				"of and writes no rows; find the writer that recorded it at this position")
+		return 0, nil
 	}
 	w := harnessApply{ctx: ctx, tx: tx, c: c, p: p, unnamed: map[string]bool{}}
 	for _, path := range p.Remove {
@@ -533,10 +541,10 @@ func sameJob(a, b string) bool {
 	return xOK && yOK && x.Equal(y)
 }
 
-// harnessTurnsStand reports whether every turn the record's entries and unmerged
-// texts name is its own or one the set keeps the provenance of, so none names a turn
-// nobody can read.
-func harnessTurnsStand(ctx context.Context, tx *sql.Tx, p HarnessFiles) (bool, error) {
+// harnessUnknownTurn is a turn the record's entries or unmerged texts name that is
+// neither its own nor one the set keeps the provenance of, "" for none: what it read
+// nobody could say.
+func harnessUnknownTurn(ctx context.Context, tx *sql.Tx, p HarnessFiles) (string, error) {
 	named := map[string]bool{}
 	for _, put := range p.Put {
 		for _, group := range put.Entries {
@@ -553,12 +561,12 @@ func harnessTurnsStand(ctx context.Context, tx *sql.Tx, p HarnessFiles) (bool, e
 		if _, err := scanHarnessTurn(tx.QueryRowContext(ctx, harnessTurnStatement, p.Handle, p.Harness,
 			turn)); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return false, nil
+				return turn, nil
 			}
-			return false, err
+			return "", err
 		}
 	}
-	return true, nil
+	return "", nil
 }
 
 // harnessRefused is why the apply writes nothing for a record, by rule 2 of the

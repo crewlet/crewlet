@@ -114,8 +114,9 @@ export type HarnessLeftOutWhy =
   | "changed_unkept";
 
 /** One file a set's takes left out, by why, however many of them did: `size` is
- *  a store's bytes, those of any file `changed_meanwhile`, or the disk space of
- *  an `other_key` directory, null for one nobody sized or the run emptied. With
+ *  a store's bytes, those of any file `changed_meanwhile`, of a text
+ *  `changed_unkept` or `unmerged_evicted`, or the disk space of an `other_key`
+ *  directory, null for one nobody sized or the run emptied. With
  *  no `path` it is the files no take could name, `files` of them as the last
  *  such take counted. */
 export interface HarnessMemoryLeftOut {

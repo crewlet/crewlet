@@ -7562,11 +7562,13 @@ long after its run. `newest` says the set's newest take is one of them, so where
 it is false of every line, the newest take left nothing out. A line with an
 empty `path` and `why` is the files its takes could not name, `files` of them in
 the last such take; on every other line `files` is 1. `size` is in bytes for a
-database, a file `changed_meanwhile` or an `other_key` directory (null for any
-other, and for a file the run emptied): the file's in the box, with its
+database, a file `changed_meanwhile`, a text `changed_unkept` or
+`unmerged_evicted`, or an `other_key` directory (null for any other, and for a
+file the run emptied): the file's in the box, with its
 write-ahead log's, for `store_refused` and `still_running`; the stored copy's
 for `not_restored`; the turn's copy for `changed_meanwhile`, or the copy that
-stands where the turn removed it; the disk space all in the directory takes for
+stands where the turn removed it, and for `changed_unkept`; the text's that went
+for `unmerged_evicted`; the disk space all in the directory takes for
 `other_key`; and the rebuilt copy's for any other reason. A harness's `unmerged`
 is each text [a run left that another change stands in the place
 of](../concepts/code-sandbox.md#a-text-two-runs-changed), in path order: the

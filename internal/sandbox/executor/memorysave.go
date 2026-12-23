@@ -46,8 +46,8 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		return sandbox.MemoryTake{}, fmt.Errorf("executor: reading the box's record of its memory restore: %w", err)
 	}
 	var rec memoryLaunch
-	if len(raw) == 0 || json.Unmarshal(raw, &rec) != nil || rec.Unread {
-		return sandbox.MemoryTake{}, nil
+	if unread := json.Unmarshal(raw, &rec) != nil; unread || rec.Unread {
+		return sandbox.MemoryTake{}, nil // none, or one that does not read, as a take reads it
 	}
 	take := sandbox.MemoryTake{Harness: r.harness.Name(), Launch: memoryLaunchDigest(raw)}
 	row = row.recorded(rec)
