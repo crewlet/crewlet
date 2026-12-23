@@ -176,15 +176,12 @@ func floorStands(floor coord.TrimFloor) coord.DomainPosition {
 // beat read the register ([stateLog.fleetGenerations]).
 func (s *stateLog) passedHolders(running *runningLog, newest, given uint32) statelog.GenerationHolders {
 	return statelog.GenerationHolders{Fleet: newest, Evicted: given, Runs: s.runs,
-		Opener: func(ctx context.Context, gen uint32) (string, bool, error) {
+		Openers: func(ctx context.Context, above, through uint32) (map[uint32]string, error) {
 			enc, err := generationEncoder(running.domain)
 			if err != nil {
-				return "", false, err
+				return nil, err
 			}
-			openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc,
-				running.standing(), gen-1, gen)
-			writer, opened := openers[gen]
-			return writer, opened, err
+			return statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(), above, through)
 		}}
 }
 

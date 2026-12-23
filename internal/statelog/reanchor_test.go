@@ -2040,31 +2040,29 @@ func holds(fleet uint32, runs func(context.Context, string) (bool, error)) state
 
 // A VERDICT NOTHING STATES ANY MORE GOES. The register's row was the one thing that showed
 // a later generation, and it's gone: no snapshot is coming, and the reanchor an evicted
-// holder's verdict asks for would find nothing to do. Where the log holds the record that
-// opened it, its writer is who the verdict is about, this node's own attempt included.
+// holder's verdict asks for would find nothing to do. It falls to the newest generation a
+// row or a record still states, and to who that is: this node's own attempt included.
 //
-// Mutations: call it evicted; lift it without asking the log; lift one an evicted node
-// still holds; lift one over an unread log.
+// Mutations: call it evicted; lift it without asking the log, or over an unread one; lift
+// one an evicted node still holds; lift it past a lower generation that stands.
 func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
 	t.Parallel()
 	unread := errors.New("no answer")
 	for name, tc := range map[string]struct {
-		evicted uint32
-		opener  func(context.Context, uint32) (string, bool, error)
-		lifted  bool
-		says    string
-		err     error
+		fleet, evicted uint32
+		openers        map[uint32]string
+		says           []string
+		err            error
 	}{
-		"neither row nor record": {0, func(context.Context, uint32) (string, bool, error) { return "", false, nil }, true, "", nil},
-		"a peer's record": {0, func(context.Context, uint32) (string, bool, error) { return "node-peer", true, nil }, false,
-			"node-peer", nil},
-		"this node's own record": {0, func(context.Context, uint32) (string, bool, error) { return "node-a", true, nil }, false,
-			"this node's own record", nil},
-		"an evicted node's row": {2, func(context.Context, uint32) (string, bool, error) {
-			return "", false, errors.New("asked over a row that says it")
-		}, false, "only nodes the fleet has evicted", nil},
-		"the log unread": {0, func(context.Context, uint32) (string, bool, error) { return "", false, unread }, false,
-			"adopts a snapshot", unread},
+		"neither row nor record":           {},
+		"rows at this node's own alone":    {fleet: 1, evicted: 1},
+		"a peer's record":                  {openers: map[uint32]string{3: "node-peer"}, says: []string{"generation 3", "node-peer"}},
+		"this node's own record":           {openers: map[uint32]string{3: "node-a"}, says: []string{"this node's own record"}},
+		"an evicted node's row":            {evicted: 3, err: nil, says: []string{"generation 3", "only nodes the fleet has evicted"}},
+		"a peer's row at a lower one":      {fleet: 2, says: []string{"generation 2", "adopts a snapshot"}},
+		"an evicted node's at a lower one": {evicted: 2, says: []string{"generation 2", "only nodes the fleet has evicted"}},
+		"a peer's record of a lower one":   {fleet: 1, openers: map[uint32]string{2: "node-peer"}, says: []string{"generation 2", "node-peer"}},
+		"the log unread":                   {err: unread, says: []string{"generation 3", "adopts a snapshot"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2073,17 +2071,55 @@ func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
 			if err := h.run(1); err != nil {
 				t.Fatalf("run: %v", err)
 			}
-			passByPeer(t, h)
-			_, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{Fleet: 1, Evicted: tc.evicted,
-				Runs: everyNodeRuns, Opener: tc.opener})
-			if !errors.Is(err, tc.err) || lifted != tc.lifted {
-				t.Fatalf("RecheckPassed = lifted %v (%v), want %v (%v)", lifted, err, tc.lifted, tc.err)
+			if !h.runner.ObserveFleetGeneration(3) {
+				t.Fatal("a later generation in the register is no verdict")
+			}
+			_, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{
+				Fleet: tc.fleet, Evicted: tc.evicted, Runs: everyNodeRuns,
+				Openers: func(_ context.Context, above, through uint32) (map[uint32]string, error) {
+					if tc.evicted >= 3 || above != 1 || through != 3 {
+						t.Errorf("asked who opened %d to %d", above+1, through)
+					}
+					return tc.openers, tc.err
+				}})
+			if !errors.Is(err, tc.err) || lifted != (tc.says == nil) {
+				t.Fatalf("RecheckPassed = lifted %v (%v), want %v (%v)", lifted, err, tc.says == nil, tc.err)
 			}
 			verdict := h.runner.StreamIdentity()
-			if tc.lifted != (verdict == nil) || verdict != nil && !strings.Contains(verdict.Error(), tc.says) {
-				t.Errorf("the verdict left is %v, want one that says %q (none where lifted)", verdict, tc.says)
+			if lifted != (verdict == nil) {
+				t.Fatalf("the verdict left is %v, lifted: %v", verdict, lifted)
+			}
+			for _, want := range tc.says {
+				if !strings.Contains(verdict.Error(), want) {
+					t.Errorf("the verdict says %q, want %q in it", verdict, want)
+				}
 			}
 		})
+	}
+}
+
+// A STOP OVER A RECORD IS LIFTED WITH ITS VERDICT, where a restore took the record and no
+// row says it: started again, the loop applies what the log holds instead.
+//
+// Mutations: keep a verdict that names a writer; call the stop lifted while one stands.
+func TestAStopOverAGenerationTheLogNoLongerHoldsIsLifted(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, probeDomain{})
+	h.fetch.offer(1, env(1, "edit", "a", "op-a", 1))
+	opened := env(2, "edit", "b", "op-b", 1)
+	opened.Gen, opened.Writer = 2, "node-gone"
+	h.fetch.offer(2, opened)
+	if err := h.run(2); !errors.Is(err, statelog.ErrGenerationPassed) {
+		t.Fatalf("run = %v, want the stop over the passed generation", err)
+	}
+	if h.runner.StopLifted() {
+		t.Fatal("a stop its verdict still stands over reads as lifted")
+	}
+	_, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{Runs: everyNodeRuns,
+		Openers: func(context.Context, uint32, uint32) (map[uint32]string, error) { return nil, nil }})
+	if err != nil || !lifted || !h.runner.StopLifted() || h.runner.StreamIdentity() != nil {
+		t.Fatalf("RecheckPassed = lifted %v (%v), stop lifted %v, verdict %v: want both gone", lifted, err,
+			h.runner.StopLifted(), h.runner.StreamIdentity())
 	}
 }
 

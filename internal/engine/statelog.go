@@ -893,6 +893,27 @@ func (s *stateLog) resumeApplier(ctx context.Context, name string) {
 	s.launchApplier(name)
 }
 
+// restartLifted starts running's loop again once the verdict it stopped over is gone
+// ([statelog.Runner.StopLifted]). Beside the heartbeat, whose row must not wait for a
+// reader's reset; where a recovery is under way, which starts the loop itself or leaves
+// it stopped, the next beat asks again.
+func (s *stateLog) restartLifted(running *runningLog) {
+	if !s.recovering.TryLock() {
+		return
+	}
+	s.done.Add(1)
+	go func() {
+		defer s.done.Done()
+		defer s.recovering.Unlock()
+		if !s.estateOpen() || !running.runner.StopLifted() {
+			return
+		}
+		name := running.domain.Name()
+		s.haltApplier(name)
+		s.resumeApplier(s.run, name)
+	}()
+}
+
 // launchApplier starts one log's loop again under the set's context. A no-op
 // while the set is halted (the launch that ends the halt starts every log) and
 // while the log already has a loop running.
@@ -3972,8 +3993,11 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 					"detail", "no node's row stands past this node's generation of this log any more, "+
 						"and the log holds no record that opened a later one: this node goes on "+
 						"from its own rows")
-				// The join finds nothing to adopt and starts the applier again.
-				below = true
+			}
+			// ON EVERY BEAT until it runs, and not through the join: that asks the
+			// fleet for a snapshot nobody needs here, and waits out its pause first.
+			if running.runner.StopLifted() {
+				s.restartLifted(running)
 			}
 			if err != nil && ctx.Err() == nil {
 				log.WarnContext(ctx, "statelog_generation_holder_unread",
