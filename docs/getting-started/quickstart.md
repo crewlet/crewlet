@@ -720,8 +720,8 @@ or assign in Worklet, a page in Doclet and a post in a Chatlet room each wake
 the seats they reach. External surfaces put the company to work where your
 people already are, and add what those three do not: a code host for its
 code (Gitlet, the engine's own git host, can also be one:
-[Hosting Code on Gitlet](../guides/gitlet.md)) and a chat that reaches you when
-you are not looking. Pick yours in
+[Hosting Code on Gitlet](../guides/gitlet.md)) and a chat with an app for your
+phone. Pick yours in
 **[Choosing your stack](choosing-your-stack.md)** (LLM, tracker + knowledge
 base, code host, chat, sandbox, with the hosted vs self-hosted options for
 each), then wire them in:
@@ -748,11 +748,13 @@ each), then wire them in:
   the units you gave a `channel` above have rooms in the dashboard right now,
   with their seats in them, and you are in them as your own seat once signed in
   (above): post in one and its team's agents wake to answer.
-  It does not reach you when you are not looking: the engine
-  sends no email, no push and no SMS, so a mention becomes an unread count
-  and a mention feed. See [Chatlet](../concepts/chatlet.md).
+  When you are not looking, a mention becomes an unread count, and reaches
+  you on a laptop or a phone once you [turn notifications
+  on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) there, which
+  needs the engine at an https address. See
+  [Chatlet](../concepts/chatlet.md).
 - Connect a **vendor** chat instead, [Slack](../integrations/slack.md), if
-  your people already live there or if being notified while away matters:
+  your people already live there or want an app on their phone:
   the agents land where the conversations already happen, under the
   workspace admin and compliance setup you already have. It is exclusive
   with the engine's own (one live chat home, or a person answers in the
