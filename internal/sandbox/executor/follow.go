@@ -674,7 +674,7 @@ func (e *eventReading) feed(br *bufio.Reader, end bool) error {
 			if e.last != nil {
 				e.last.skip(n, e.bound)
 			}
-			e.turn.begun = true // whatever it was, it is not known to come before a turn
+			e.turn.skipped()
 			e.dec.Skipped(LongLine{Size: n, Bound: e.bound, Head: head, Tail: tail})
 			return nil
 		})

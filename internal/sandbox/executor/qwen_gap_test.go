@@ -8,12 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/logging"
-	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
@@ -170,16 +169,7 @@ func TestAQwenRunWhoseSessionLostAPartIsCollectedAsContinued(t *testing.T) {
 		var logs bytes.Buffer
 		logging.Configure(slog.LevelWarn, logging.FormatText, &logs)
 		t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
-		runner := executor.NewQwenCode()
-		b := box(t, runner)
-		p := paths(b)
-		b.Put(p.Err(), "the harness ended")
-		b.Put(p.ExitCode(), "1")
-		b.Put(p.SessionRecord(), c.record)
-		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
-		if err != nil {
-			t.Fatalf("%s: Collect: %v", name, err)
-		}
+		res := collectRecorded(t, executor.NewQwenCode(), executor.QwenCode{}.Output, c.record, "", "the harness ended", "1")
 		if !res.Continued || res.FellBack != "" || res.SessionID != qwenCapturedSession {
 			t.Errorf("%s: collected as continued %v, fallen back %q, in session %q, want its session continued: %q",
 				name, res.Continued, res.FellBack, res.SessionID, c.record)
@@ -193,9 +183,12 @@ func TestAQwenRunWhoseSessionLostAPartIsCollectedAsContinued(t *testing.T) {
 
 // A QWEN CODE SESSION IT READS NOTHING OF IS NOT CONTINUED: Qwen Code leaves out
 // the lines it does not know without a word, and would answer with no memory of
-// the conversation. The run ends before its prompt, saying so.
+// the conversation. The run ends before its prompt, saying so, and is COLLECTED AS A
+// REFUSED RESUME, so its session is retired and its round carried on: the commands
+// Qwen Code lists behind that end are no turn begun.
 //
-// Mutation: prompt it all the same, and this goes red.
+// Mutation: prompt it all the same, or begin its turn at any event but the helper's
+// session line, and this goes red.
 func TestAQwenSessionReadAsEmptyIsNotPrompted(t *testing.T) {
 	t.Parallel()
 	held, _ := qwenChatRecords(t, "chat-note.jsonl")
@@ -211,6 +204,19 @@ func TestAQwenSessionReadAsEmptyIsNotPrompted(t *testing.T) {
 	}
 	if slices.ContainsFunc(lines, func(l map[string]any) bool { return l["type"] == "crewlet_qwen_session" }) {
 		t.Error("the run says it began in the session")
+	}
+	var stream strings.Builder
+	for _, line := range lines {
+		stream.Write(append(mustJSON(t, line), '\n'))
+	}
+	if !strings.Contains(stream.String(), "available_commands_update") {
+		t.Fatalf("the stand-in listed no commands, as Qwen Code does after a load: %s", stream.String())
+	}
+	res := collectRecorded(t, executor.NewQwenCode(), executor.QwenCode{}.Output,
+		"id "+qwenCapturedSession+"\ncontinued yes\nwhy \nfrom 1 2 3\nrelease 0.28.4\n", stream.String(), "", strconv.Itoa(code))
+	if !res.ResumeRefused || !res.NotStarted || !res.Continued || res.Success {
+		t.Errorf("resume refused %v, not started %v, continued %v, success %v (%q), want a refused resume", res.ResumeRefused,
+			res.NotStarted, res.Continued, res.Success, res.Error)
 	}
 }
 

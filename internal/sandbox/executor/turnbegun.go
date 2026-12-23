@@ -16,7 +16,16 @@ type turnOpener interface {
 	beforeTurn() []string
 }
 
+// turnNamer is a harness whose stream has one event its turn begins at, printed by
+// the run's own helper, so nothing the harness prints of its own is taken for one.
+type turnNamer interface {
+	// turnBegins is that event, by the name the stream gives it.
+	turnBegins() string
+}
+
 var (
+	_ turnNamer = QwenCode{}
+
 	_ turnOpener = Codex{}
 	_ turnOpener = AntigravityCLI{}
 	_ turnOpener = Grok{}
@@ -42,12 +51,20 @@ func (Hermes) beforeTurn() []string { return []string{"system", "result"} }
 // beforeTurn implements [turnOpener]: its turn begins at `agent_start`.
 func (Pi) beforeTurn() []string { return []string{"session"} }
 
+// turnBegins implements [turnNamer]: the helper prints it once Qwen Code opened or
+// loaded the session, and the prompt is next. QWEN CODE NOTIFIES OF ITS SESSION
+// WHENEVER IT LIKES: it lists its commands after its answer to the load (0.28.4 and
+// 0.31.0), behind the end of a run that read nothing of its session.
+func (QwenCode) turnBegins() string { return qwenSessionEvent }
+
 // turnWatch is whether an event stream shows its harness's turn begun, for
 // [sandbox.Result.NotStarted]. BEGUN AT THE FIRST EVENT NOT KNOWN TO COME BEFORE
 // ONE, so a release that renames its events reads as one whose turn began, never
-// as a run that did not start. Text that is no event says nothing.
+// as a run that did not start, or at the one event the run's own helper names
+// ([turnNamer]). Text that is no event says nothing.
 type turnWatch struct {
 	before []string
+	at     string // the event a [turnNamer]'s turn begins at, "" for any other
 	begun  bool
 	// none is the run's script saying no turn began ([copilotUnheldEvent]).
 	none bool
@@ -55,6 +72,9 @@ type turnWatch struct {
 
 // newTurnWatch is the watch of h's stream.
 func newTurnWatch(h Harness) turnWatch {
+	if n, ok := h.(turnNamer); ok {
+		return turnWatch{at: n.turnBegins()}
+	}
 	if o, ok := h.(turnOpener); ok {
 		return turnWatch{before: o.beforeTurn()}
 	}
@@ -90,13 +110,19 @@ func (w *turnWatch) line(line []byte) {
 	}
 	name := firstNonBlank(looseString(ev.Type), looseString(ev.Event), looseString(ev.Method), looseString(ev.Payload))
 	switch {
-	case name == qwenSessionEvent:
-		// THE HELPER'S, printed once Qwen Code opened or loaded the session: the
-		// prompt is next.
-		w.begun = true
+	case w.at != "":
+		w.begun = name == w.at
 	case strings.HasPrefix(name, "crewlet"):
 		// The run's own script's, never the harness's.
 	default:
 		w.begun = !slices.Contains(w.before, name)
+	}
+}
+
+// skipped takes a line past the stream's bound, never read whole: whatever it was, it
+// is not known to come before a turn, but it is no helper's line, each a few fields.
+func (w *turnWatch) skipped() {
+	if w.at == "" {
+		w.begun = true
 	}
 }

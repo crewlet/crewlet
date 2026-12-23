@@ -144,7 +144,9 @@
 // session/load answers the load of a session the helper continues as ACP's
 // loadSession does: the session's history replayed first as session/update
 // (one agent message here, its text replayedHistory), then the load's answer;
-// the load's parameters are logged.
+// the load's parameters are logged. The session's commands are listed after that
+// answer, as 0.28.4 and 0.31.0 list them: at the helper's next message, so never
+// while it still takes updates for the replay.
 //   QWEN_FAKE_REPLAY  the updates a load replays, as JSON, in place of the one
 //                     of an earlier answer
 //   QWEN_FAKE_MODELS  what that answer says of models, as JSON: current, the id
@@ -680,6 +682,8 @@ async function tasks(id) {
   }
 }
 
+// commandsOwed says a load was answered and its session's commands not yet listed.
+let commandsOwed = false
 let buf = ""
 process.stdin.setEncoding("utf8")
 process.stdin.on("data", (chunk) => {
@@ -694,6 +698,11 @@ process.stdin.on("data", (chunk) => {
       continue
     }
     log({ method: m.method })
+    if (commandsOwed) {
+      commandsOwed = false
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: {
+        sessionUpdate: "available_commands_update", availableCommands: [{ name: "init", description: "Analyzes the project" }] } } })
+    }
     switch (m.method) {
       case "initialize":
         answer(m.id, answersTo(start, "initialize")[0], "")
@@ -713,6 +722,7 @@ process.stdin.on("data", (chunk) => {
         send({ jsonrpc: "2.0", id: m.id, result: models === null ? {} : { models: { currentModelId: models.current,
           availableModels: models.offered.map(([modelId, baseModelId, authType]) => ({ modelId, name: baseModelId,
             description: null, _meta: { contextLimit: 200000, authType, baseModelId, isRuntime: modelId.startsWith("$runtime|") } })) } } })
+        commandsOwed = true
         break
       case "session/set_config_option":
         log({ set: m.params })
