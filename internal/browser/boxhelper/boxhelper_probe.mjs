@@ -543,9 +543,16 @@
 //                                          with G true once none is, as
 //                                          Playwright tells the page, and the
 //                                          browser has it there too
-//   {"op":"asking","url":U,"n":N}          answer once that supervisor's guard
+//   {"op":"asking","url":U,"n":N,"found":F}
+//                                          answer once that supervisor's guard
 //                                          waits for N answers of the page in
-//                                          view's frame at U
+//                                          view's frame at U, or has made more
+//                                          than F findings, with how many it
+//                                          has made (found)
+//   {"op":"keep_finding"}                  keep the guard's next finding, once
+//                                          made, from what asked for it until
+//                                          give_finding
+//   {"op":"give_finding"}                  give it
 //   {"op":"focus_passes"}                  what the guard finds on stand-in
 //                                          pages whose frames each have a
 //                                          process of their own, and how often
@@ -822,10 +829,13 @@ let controlling
 let inputting
 let attachedControl
 // asks is each frame the attached control's guard asked where the focus is
-// and has no answer from, one entry an ask, and looks the asking ops that
-// wait on it.
+// and has no answer from, one entry an ask, looks the asking ops that wait on
+// it, made how many findings that guard made, and keeping what keeps its next
+// one, {given, give}, a promise and what settles it.
 const asks = []
 const looks = new Set()
+let made = 0
+let keeping
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
@@ -914,14 +924,25 @@ const attachments = {
           attachedControl = control(supervisor, view)
           const { guard: g } = attachedControl
           const ask = g.ask.bind(g)
+          const check = g.check.bind(g)
+          const tell = () => {
+            for (const look of [...looks]) look()
+          }
           g.ask = async (record, kept, frame) => {
             asks.push(frame)
-            for (const look of [...looks]) look()
+            tell()
             try {
               return await ask(record, kept, frame)
             } finally {
               asks.splice(asks.indexOf(frame), 1)
             }
+          }
+          g.check = async (...args) => {
+            const finding = await check(...args)
+            made++
+            tell()
+            await keeping?.given
+            return finding
           }
           return attachedControl
         },
@@ -2440,18 +2461,30 @@ const commands = {
     if (!gone) await browserAt(page, url)
     return { url }
   },
-  // asking answers once the guard waits for n answers of the frame at url.
-  async asking({ url, n }) {
+  // asking answers once the guard waits for n answers of the frame at url, or
+  // has made more than past findings.
+  async asking({ url, n, found: past }) {
     await new Promise((resolve) => {
       const look = () => {
-        if (asks.filter((frame) => frame.url() === url).length < n) return
+        if (made <= past && asks.filter((frame) => frame.url() === url).length < n) return
         looks.delete(look)
         resolve()
       }
       looks.add(look)
       look()
     })
-    return { url }
+    return { found: made }
+  },
+  // keep_finding keeps the guard's next finding until give_finding gives it.
+  async keep_finding() {
+    let give
+    keeping = { given: new Promise((resolve) => (give = resolve)), give }
+    return { found: made }
+  },
+  async give_finding() {
+    keeping.give()
+    keeping = undefined
+    return { found: made }
   },
   // focus_passes is what guards of their own find on stand-in pages whose
   // frames each hold a process of their own, as the header says. Such a page
@@ -2469,6 +2502,7 @@ const commands = {
       const logged = []
       let at = 0
       let passed = false
+      let looked = 0
       const hears = (who) => {
         if (path[at] === who && (who === "page" || !passed)) {
           at++
@@ -2507,7 +2541,7 @@ const commands = {
           detach: async () => {},
         }
       }
-      let looked = 0
+      const ended = () => new Error("the probe's session is closed")
       const main = { parentFrame: () => null }
       const frames = {}
       for (const name of Object.keys(inside)) {
@@ -2543,13 +2577,13 @@ const commands = {
     const beside = { A: null, B: null, C: null }
     const through = await passing(beside, ["page", "A", "page", "B", "page", "C"]).check()
     const nested = await passing({ A: null, D: "A", B: null }, ["page", "A", "D", "A", "page", "B"]).check()
+    const late = await passing(beside, ["page", "A", "page", "B", "page", "C"], { late: "C" }).check()
     const quiet = passing(beside, ["page"])
     const still = [await quiet.check(), await quiet.check()]
     quiet.g.tabbed()
     still.push(await quiet.check())
     const ways = {
       shared: () => {
-      const ended = () => new Error("the probe's session is closed")
         throw new Error("This frame does not have a separate CDP session, it is a part of the parent frame's session")
       },
       unopened: () => {
@@ -2576,7 +2610,6 @@ const commands = {
     const boots = ["00000000000000a1", "00000000000000b2"]
     const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log: () => {}, onChange: () => {} })
     const log = (kind, fields) => logged.push({ kind, ...fields })
-    const late = await passing(beside, ["page", "A", "page", "B", "page", "C"], { late: "C" }).check()
     const g = new guard.Guard({ pages, log, bounds: (await readConfig(folder)).control })
     g.restart()
     g.next = next

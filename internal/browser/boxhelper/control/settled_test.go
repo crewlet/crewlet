@@ -31,6 +31,17 @@ func eventMS(t *testing.T, g *guarding) int {
 	return launch.Control.EventMS
 }
 
+// asking waits until g's guard waits for n answers of the page's frame at url,
+// or has made more than past findings, and is how many it has made.
+func (g *guarding) asking(t *testing.T, url string, n, past int) int {
+	t.Helper()
+	var got struct {
+		Found int `json:"found"`
+	}
+	g.probe.Do(map[string]any{"op": "asking", "url": url, "n": n, "found": past}, &got)
+	return got.Found
+}
+
 // A KEY IS JUDGED ONCE THE BROWSER HAS SETTLED WHERE THE FOCUS IS: a person's
 // word on a page lets their text into the page; with a Tab on its way into
 // another site's frame whose process the case holds, text, a named key and a
@@ -99,9 +110,12 @@ fetch('/beacon/frame-ready')
 			{"a chord", pressed(browser.KeyEnd, browser.ModifierControl)},
 		}
 		bound := eventMS(t, g)
+		made := g.asking(t, frame, 0, 0)
 		for i, w := range waiting {
 			send(w.event)
-			g.probe.Do(map[string]any{"op": "asking", "url": frame, "n": i + 1}, &struct{}{})
+			if g.asking(t, frame, i+1, made) > made {
+				t.Fatalf("%s was judged while the frame did not answer: %+v", w.what, c.outcome(t, c.seq))
+			}
 			g.probe.Do(map[string]any{"op": "advance", "ms": bound}, &struct{}{})
 			refusedAt(t, w.what+" while the frame does not answer", c.outcome(t, c.seq), 0, browser.RefusedPageUnresponsive)
 		}
@@ -115,6 +129,70 @@ fetch('/beacon/frame-ready')
 			t.Errorf("the page and its frame heard %q, want %q alone", heard, want)
 		}
 	})
+}
+
+// TEXT SENT AS KEYS STOPS AT THE FIRST READ OF A FIELD IT MAY NOT ENTER: where
+// the page's own script moves the focus into a password field after the guard
+// read the page for a key and before that key goes, the read before the next
+// key refuses the rest sensitive_field, one character typed, and the field
+// hears no more than that one, in another site's frame and in the page alike.
+// On each pin, the finding kept until the browser has moved the focus.
+//
+// Mutations, each red: read the guard once a text.
+func TestTextSentAsKeysStopsAtTheFirstReadOfAFieldItMayNotEnter(t *testing.T) {
+	const field = `<input id=f type=password><script>
+f.addEventListener('input', () => fetch('/beacon/field-' + f.value))
+f.addEventListener('focus', () => fetch('/beacon/field-focus'))
+</script>`
+	for _, where := range []struct{ what, moves string }{
+		{"another site's frame", "document.querySelector('iframe').focus()"},
+		{"the page itself", "f.focus()"},
+	} {
+		t.Run(where.what, func(t *testing.T) {
+			boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+				g := guardOn(t, env)
+				html := field
+				if where.what != "the page itself" {
+					html = `<iframe src="` + g.page.Other() + `moving-field"></iframe>`
+				}
+				g.page.Serve("/moving", `<!doctype html><button id=b>b</button>`+html+`<script>
+fetch('/held/move').then(() => `+where.moves+`)
+b.focus()
+onload = () => fetch('/beacon/ready')
+</script>`)
+				g.page.Serve("/moving-field", `<!doctype html>`+field+`<script>
+addEventListener('focus', () => f.focus())
+</script>`)
+				g.open(t, "moving")
+				awaitBeacon(t, g.page, "ready")
+				c := g.panel(t)
+				c.take(t, 30_000)
+				f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+				id := askedFor(t, "text on the button", c.apply(t, f, typed("x")), 0, docID)
+				// Chromium gives its window the focus at the first key it is sent.
+				ok(t, "the person's word on it, and text", c.apply(t, f, word(id), typed("x")), 2)
+
+				made := g.asking(t, "", 0, 0)
+				g.probe.Do(map[string]any{"op": "keep_finding"}, &struct{}{})
+				c.seq++
+				c.relay.Send(batchOf(c.epoch, c.seq, f.Boot, typed("abc")))
+				g.asking(t, "", 1, made)
+				g.page.Release("move")
+				awaitBeacon(t, g.page, "field-focus")
+				g.probe.Do(map[string]any{"op": "give_finding"}, &struct{}{})
+				o := c.outcome(t, c.seq)
+				refusedAt(t, "text as the focus moves", o, 0, browser.RefusedSensitiveField)
+				if o.Typed != 1 {
+					t.Errorf("text as the focus moves: %d characters went, want 1", o.Typed)
+				}
+				for _, b := range g.page.Beacons(0) {
+					if heard, is := strings.CutPrefix(b, "field-"); is && heard != "focus" && heard != "a" {
+						t.Errorf("text as the focus moved reached the field as %q, want its first character at most", heard)
+					}
+				}
+			})
+		})
+	}
 }
 
 // passed is what the guard found on a stand-in page, and how often it asked
