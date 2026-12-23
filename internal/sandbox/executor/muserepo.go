@@ -74,13 +74,15 @@ func (Muse) checkoutHome(paths Paths) checkoutHome {
 
 var _ homeKeeper = Muse{}
 
-// homeRestore puts the home's rules file back and removes the copies where a
-// killed Muse Code run left them ([checkoutHome.restore]) and drops the skip
-// log it left ([checkoutHome.dropSkipped]), run by the clear before every
+// homeRestore puts the home's own settings back over the run's
+// ([musePutBack]) and its rules file, removing the checkouts' copies
+// ([checkoutHome.restore]), and gives up the run's own skills
+// ([releaseRunSkills]), each whatever came of the others
+// ([everyStep]), run by the script as it exits and by the clear before every
 // run, whichever harness it runs.
 func (m Muse) homeRestore(p Paths) string {
-	h := m.checkoutHome(p)
-	return everyStep(h.restore(), h.dropSkipped())
+	return everyStep(musePutBack(p), m.checkoutHome(p).restore(),
+		releaseRunSkills(p.MuseSkills(), p.MuseSkillHeld, p))
 }
 
 // museForeignRules is the foreign personal rules files Muse Code 1.4.25

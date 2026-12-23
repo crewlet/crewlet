@@ -583,7 +583,7 @@ func serviceInstruments() []Instrument {
 				"stream refused the text; `changed`, the file was cut or written over " +
 				"while it was read, or read short; `grown`, a file read whole grew " +
 				"meanwhile; `too_large`, past the whole-read cap; `not_regular`; " +
-				"`unreachable`, a path that leads out of the box, loops or is closed by its permissions; " +
+				"`unreachable`, a path that leads out of the box or into the engine's own directory, loops or is closed by its permissions; " +
 				"`unsettled`, a stream still being written whose redaction had settled " +
 				"too little to show its end; `unreached`, a record the run's own script " +
 				"ended before reading). The " +

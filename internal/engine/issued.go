@@ -358,12 +358,12 @@ func (e *Engine) seatResolver(
 // "Token files in a running box"): the poll's [sandbox.RefreshFunc] on the
 // waiter of the node that launched the box, and the launch's for a job
 // continuing in a kept box ([sandbox.CoordinatorOptions.Refresh]), which no
-// poll reached while it was paused. A file whose whole body is `${VAR}` is rewritten with the
-// renewed token, REPLACED whole ([sandbox.Sandbox.WriteFile]) so no helper
-// reads it half written, and only where the box's copy differs: asked of the
-// box, never remembered. Each token is handed to record BEFORE any file holds
-// it and written nowhere when record refuses, so every capture of the job's
-// sessions is scrubbed of it; the next poll, fifteen seconds on, asks again,
+// poll reached while it was paused. A file whose whole body is `${VAR}` is
+// rewritten with the renewed token, REPLACED whole, through a link the person
+// keeps it by ([sandbox.ReplaceCredentialFile]), and only where the box's copy
+// differs: asked of the box, never remembered. Each token is handed to record
+// BEFORE any file holds it and written nowhere when record refuses, so every
+// capture of the job's sessions is scrubbed of it; the next poll asks again,
 // inside the five minutes an AWS session's renewal leaves. NEVER LOGGED.
 func (e *Engine) refreshRunTokens(
 	ctx context.Context, manager *sandbox.Manager, run sandbox.PendingRun, box sandbox.Sandbox,
@@ -476,7 +476,7 @@ func (e *Engine) writeTokenFiles(
 	recorded := false
 	for _, path := range paths {
 		file := tokenFileJob(job, path)
-		held, err := box.ReadFile(ctx, path)
+		held, err := sandbox.ReadHomeFile(ctx, box, path)
 		if err == nil && subtle.ConstantTimeCompare(held, []byte(value)) == 1 {
 			e.tokenWaits.settle(file)
 			continue
@@ -487,10 +487,10 @@ func (e *Engine) writeTokenFiles(
 			}
 			recorded = true
 		}
-		if err := box.WriteFile(ctx, path, []byte(value)); err != nil {
-			// Told ONCE FOR THE FILE: a link or a directory in its place, a
-			// read-only directory or a full disk fails the same way on every
-			// poll and nudge for the life of the job.
+		if err := sandbox.ReplaceCredentialFile(ctx, box, path, []byte(value)); err != nil {
+			// Told ONCE FOR THE FILE: a directory in its place, a link whose
+			// target cannot be written, a read-only directory or a full disk
+			// fails the same way on every poll and nudge for the job's life.
 			story := tokenWait{held: len(held) > 0, unwritable: err.Error()}
 			e.tokenWaits.tell(ctx, file, story, e.tokenWaitForget(),
 				[]any{"seat", seat, "turn_id", run.TurnID, "variable", t.name, "file", path})
@@ -545,13 +545,13 @@ func tokenRecordJob(job, name string) string { return job + "\x01" + name }
 // could not be issued now, read off whether the job's files hold a token and
 // why the issues failed (four stories, each a different thing to say:
 // [tokenWait.detail]); a token file the poll could not write (one the job
-// replaced with a link or a directory, a read-only directory around it, a
-// full disk; a read-only file is no obstacle, since it is replaced by one
-// written beside it); or a token it could not record for the scrub
-// ([Engine.recordToken]), so none of the variable's files is written.
-// Comparable, so a story is told again only when an answer, the refusal's
-// reason included, changes; its words are kind-agnostic, the variables
-// beside them in the line.
+// replaced with a directory, a link whose target cannot be written, a
+// read-only directory around it, a full disk; a read-only file is no
+// obstacle, since it is replaced by one written beside it); or a token it
+// could not record for the scrub ([Engine.recordToken]), so none of the
+// variable's files is written. Comparable, so a story is told again only when
+// an answer, the refusal's reason included, changes; its words are
+// kind-agnostic, the variables beside them in the line.
 type tokenWait struct {
 	// held is whether any of the job's files for the tokens not issued holds
 	// a token; for a file the poll cannot write, whether that file does.
@@ -573,7 +573,7 @@ type tokenWait struct {
 // file the launch could not write reads back as.
 func tokenFilesHold(ctx context.Context, box sandbox.Sandbox, paths []string) bool {
 	for _, path := range paths {
-		if held, err := box.ReadFile(ctx, path); err == nil && len(held) > 0 {
+		if held, err := sandbox.ReadHomeFile(ctx, box, path); err == nil && len(held) > 0 {
 			return true
 		}
 	}
@@ -594,9 +594,9 @@ func (w tokenWait) detail() string {
 	case w.unwritable != "" && w.held:
 		return "the seat's issued token was renewed and could not be written into this " +
 			"file: " + w.unwritable + "; the token the file holds is no longer renewed, and " +
-			"its vendor refuses it once it expires. A file the job replaced with a link or a " +
-			"directory, or whose directory it made read-only, is never rewritten; the first " +
-			"poll whose write succeeds puts the current token there"
+			"its vendor refuses it once it expires. A file the job replaced with a directory, or " +
+			"with a link to a file nobody may write, or whose directory it made read-only, is " +
+			"never rewritten; the first poll whose write succeeds puts the current token there"
 	case w.unwritable != "":
 		return "the seat's issued token could not be written into this file, so the run " +
 			"has no token there: " + w.unwritable + "; the first poll whose write succeeds " +

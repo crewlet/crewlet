@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -24,35 +25,36 @@ import (
 
 // pathBox is a box whose commands find the programs in bin first.
 type pathBox struct {
-	sandbox.Sandbox
+	homeBox
 	bin string
 }
 
 func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	return b.Sandbox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+":$PATH\n"+cmd, opts)
+	return b.homeBox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+":$PATH\n"+cmd, opts)
 }
 
 // A RECORD OF WHAT A RUN SPENT THAT ITS SCRIPT CANNOT READ IS NEVER A LOWER
 // FIGURE CALLED WHOLE: for every runner whose script, or whose count asked of
 // the box, reads the harness's own files, one of them a pipe, a directory, a
-// link or closed leaves the run collected, its spend marked short by a record
-// refused and the record named withheld, its cap unheld unless a store count
-// reading none of it counted its steps, and a live count that reads it an
-// error, never a lower count; the records as the harness left them mark
-// nothing. Each runs the runner's own script parts in a real box.
+// link or closed leaves the run collected, its spend marked short, the record
+// named withheld, its cap unheld unless a store count reading none of it
+// counted its steps, and a live count that reads it an error, never a lower
+// count. The records as the harness left them mark nothing, nor does its own
+// directory of them kept as a link. Each runs the runner's own script parts.
 //
 // Mutation: skip what is no plain file, let a failed read or sort pass, drop the
-// collection's reading of the line, have Hermes's count read its record again,
-// or keep a cap unheld its store counted, and a runner's rows go red.
+// collection's reading, refuse a link at the harness's directory or follow one
+// below it, have Hermes's count read again, or keep a cap unheld its store counted.
 func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	prereqtest.OnPath(t, "mkfifo", "the case stands a pipe for a record", "install coreutils")
 	python := prereqtest.OnPath(t, "python3", "Hermes's count runs on it", "install python3")
-	// GROK'S LOGS AS 2.0.15 WRITES THEM: each request's agent step, then its usage.
+	// GROK'S LOGS AS 2.0.15 WRITES THEM: each request's agent step, then its usage,
+	// its session named, by which a log kept outside the home is the run's.
 	grokLine := func(id string) string {
 		return `@anysphere/agent: Running step {"loop":"local_loop"}` + "\n" +
-			`xai-grok-agent-host usage {"usage":{"invocationId":"` + id +
+			`xai-grok-agent-host usage {"conversationId":"` + fixtureSession + `","usage":{"invocationId":"` + id +
 			`","usage":{"inputTokens":10,"outputTokens":1,"inputTokensDetails":{"cachedTokens":0}}}}` + "\n"
 	}
 	rollout := `{"timestamp":"t","ordinal":5,"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_5",` +
@@ -121,7 +123,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				dir + "/subagent/t1/session.jsonl": child}
 		}, func(p executor.Paths) map[string]string {
 			dir := p.MuseSessions() + "/2026/11/25/" + fixtureSession
-			return map[string]string{"its thread": dir + "/session.jsonl", "its day/": p.MuseSessions() + "/2026/11/25",
+			return map[string]string{"its thread": dir + "/session.jsonl", "its sessions/": p.MuseSessions(), "its day/": p.MuseSessions() + "/2026/11/25",
 				"its year/": p.MuseSessions() + "/2026", "its session/": dir, "its task/": dir + "/subagent/t1", "a subagent's record": dir + "/subagent/t1/session.jsonl",
 				"its subagents/": dir + "/subagent", "the lines before": p.MuseChildLines()}
 		}, nil},
@@ -140,7 +142,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = real.Close(t.Context()) })
-			box := pathBox{real, t.TempDir()}
+			box := pathBox{asHomeBox(real), t.TempDir()}
 			p := executor.PathsFor(box)
 			session := fixtureSession
 			if c.harness.Name() == executor.KimiName {
@@ -155,7 +157,10 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.harness.Name() == executor.HermesName {
-				executor.WriteHostProgram(t, filepath.Join(box.bin, "hermes"), "#!/bin/sh\nshift 4\nexec "+python+" \"$@\"\n")
+				if err := os.MkdirAll(p.BinDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				executor.WriteHostProgram(t, p.BinDir()+"/hermes", "#!/bin/sh\nshift 4\nexec "+python+" \"$@\"\n")
 				executor.HermesHomeInBox(t, p)
 				if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesStore, p.HermesStateDB()).CombinedOutput(); err != nil {
 					t.Fatalf("writing the store: %v: %s", err, out)
@@ -298,6 +303,33 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 		}
 		for what := range c.refused(executor.Paths{}) {
 			dir := strings.HasSuffix(what, "/")
+			root := slices.Contains(ownRecords, what)
+			if root {
+				// THE HARNESS'S OWN DIRECTORY, A LINK THE PERSON KEEPS: read
+				// where it leads, an earlier run's told from this one's, and one
+				// that leads to no directory said unread.
+				for how, target := range map[string]string{"nothing": `mv "$1" "$2"; ln -s "$2.gone" "$1"`,
+					"a file": `mv "$1" "$2"; : > "$2.file"; ln -s "$2.file" "$1"`} {
+					t.Run(c.harness.Name()+"/"+strings.TrimSuffix(what, "/")+"/a link to "+how, func(t *testing.T) {
+						t.Parallel()
+						aside := filepath.Join(t.TempDir(), "aside")
+						short(t, collect(t, false, what, func(p executor.Paths, _ string) string {
+							return "set -- " + shellword.Quote(c.refused(p)[what]) + " " + shellword.Quote(aside) + "\n" + target
+						}), what)
+					})
+				}
+				t.Run(c.harness.Name()+"/"+strings.TrimSuffix(what, "/")+"/a link at the launch", func(t *testing.T) {
+					t.Parallel()
+					aside := filepath.Join(t.TempDir(), "aside")
+					res := collect(t, true, "", func(p executor.Paths, _ string) string {
+						return "set -- " + shellword.Quote(c.refused(p)[what]) + " " + shellword.Quote(aside) + "\n" + unreadableBy["a link"]
+					})
+					if res.InputTokens+res.OutputTokens != 0 || len(res.Withheld) > 0 {
+						t.Errorf("charged %d in, %d out, withheld %v; want none of an earlier run's, and nothing withheld",
+							res.InputTokens, res.OutputTokens, res.Withheld)
+					}
+				})
+			}
 			for how, command := range unreadableBy {
 				// WHAT REPLACES A DIRECTORY ABOVE THE RECORD'S OWN leaves the record
 				// gone, which is none refused; closed or a link, it still holds it.
@@ -308,12 +340,16 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Run(c.harness.Name()+"/"+strings.TrimSuffix(what, "/")+"/"+how, func(t *testing.T) {
 					t.Parallel()
 					aside := filepath.Join(t.TempDir(), "aside")
-					res := collect(t, false, what, func(p executor.Paths, _ string) string {
+					refused := what
+					if root && how == "a link" {
+						refused = ""
+					}
+					res := collect(t, false, refused, func(p executor.Paths, _ string) string {
 						at := c.refused(p)[what]
 						t.Cleanup(func() { _ = os.Chmod(at, 0o700) })
 						return "set -- " + shellword.Quote(at) + " " + shellword.Quote(aside) + "\n" + command
 					})
-					if how == "closed" && os.Geteuid() == 0 {
+					if refused == "" || how == "closed" && os.Geteuid() == 0 {
 						whole(t, res) // permissions close nothing to root.
 						return
 					}
@@ -367,6 +403,82 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Errorf("success %v (%q), marked %q; want its cap not held and its spend marked", res.Success, res.Error, res.SpendGap)
 			}
 		})
+	}
+}
+
+// EVERY FIND CODEX'S SCRIPTS RUN OVER A DIRECTORY THEY ARE BUILT WITH ENTERS IT
+// THROUGH A LINK, its sessions and its skills being ones a person may keep as
+// links: a find given one without -H lists nothing and says nothing, which the
+// scripts read as no such session.
+//
+// Mutation: drop one find's -H.
+func TestEveryFindOfCodexsDirectoriesEntersALink(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("codex*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, entered := regexp.MustCompile("\\bfind (-H )?(%|[`\"] *\\+)"), 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, line := range strings.Split(string(src), "\n") {
+			for _, m := range built.FindAllStringSubmatch(line, -1) {
+				if entered++; m[1] == "" {
+					t.Errorf("%s:%d: %q enters no link at the directory it is given; want find -H", file, n+1, m[0])
+				}
+			}
+		}
+	}
+	if entered == 0 {
+		t.Error("no find was read, so nothing was held")
+	}
+}
+
+// ownRecords is what a row names each harness's own directory of records, which
+// may be a person's link where nothing below it may.
+var ownRecords = []string{"its sessions/", "every session/", "its logs/"}
+
+// EVERY SHELL AND FIND A BOX MAY RUN reads the harness's own directory of
+// records through a link and refuses one below it: whether the directory may be
+// read (crroot), be listed whole (crrootwhole) and holds no link (crlisted),
+// BusyBox's own find among them.
+//
+// Mutation: drop find's -H, or a check of what the link leads to, and a row
+// goes red.
+func TestAHarnesssOwnDirectoryOfRecordsIsReadThroughItsLink(t *testing.T) {
+	t.Parallel()
+	for _, sh := range selectorShells(t) {
+		for _, c := range []struct {
+			name, plant string
+			want        string // of crroot, crrootwhole and crlisted, a crroot that says one unread `u`
+		}{
+			{"a directory", `mkdir "$r"`, "yyy"},
+			{"a link to one", `mkdir "$d"; ln -s "$d" "$r"`, "yyy"},
+			{"a link by another", `mkdir "$d"; ln -s "$d" "$d.by"; ln -s "$d.by" "$r"`, "yyy"},
+			{"a link to one that holds a link", `mkdir "$d"; ln -s "$d" "$d/in"; ln -s "$d" "$r"`, "yyn"},
+			{"a link to nothing", `ln -s "$d" "$r"`, "unn"},
+			{"a link to a file", `: > "$d"; ln -s "$d" "$r"`, "uny"},
+			{"none", ``, "ny-"},
+		} {
+			t.Run(sh.name+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				out, err := sh.command(t, "r="+shellword.Quote(dir+"/records")+" d="+shellword.Quote(dir+"/dotfiles")+"\n"+c.plant+"\n"+
+					executor.UnreadRecordShell+`if said=$(crroot "$r"); then printf y; elif [ -n "$said" ]; then printf u; else printf n; fi
+crrootwhole "$r" && printf y || printf n
+[ -e "$r" ] || [ -L "$r" ] || { printf -- -; exit 0; }
+[ -z "$(crlisted "$r")" ] && printf y || printf n`).Output()
+				if err != nil || string(out) != c.want {
+					t.Errorf("read, listed whole and free of links: %q (%v), want %q", out, err, c.want)
+				}
+			})
+		}
 	}
 }
 

@@ -22,9 +22,11 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/words"
@@ -844,12 +846,18 @@ func abandonedEnding(res turn.Result, reply turn.Reply, reason string, err error
 // abandoned after its run's record was written ended: failed, saying why — the
 // launch's error redacted, since it can quote what a box or a store said, and
 // fit as the log keeps it ([executorkeep.Excerpt]) — beside whatever its loop
-// had decided and answered by then.
+// had decided and answered by then. One its node's drain or its seat's move ended
+// is told as let go, since nothing of it broke and its messages are handed on;
+// whether its job had started by then it doesn't say, since either can be.
 func launchAbandonedEnding(res turn.Result, reply turn.Reply, err error) executorkeep.Ending {
 	ending := endingOf(res, reply)
 	ending.Outcome = executorkeep.OutcomeFailed
-	ending.Failure = executorkeep.Excerpt(fmt.Sprintf("the turn's executor launch was abandoned after its run "+
-		"was recorded: %v", err), executorkeep.FailureMaxBytes)
+	how := "abandoned after its run was recorded"
+	if errors.Is(err, node.ErrDraining) || errors.Is(err, seat.ErrSeatMoved) {
+		how = "let go before it was done"
+	}
+	ending.Failure = executorkeep.Excerpt(fmt.Sprintf("the turn's executor launch was %s: %v", how, err),
+		executorkeep.FailureMaxBytes)
 	return ending
 }
 

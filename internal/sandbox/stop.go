@@ -441,8 +441,7 @@ type launchStop struct {
 }
 
 // noteLaunchStop keeps, for the frame launching it, the stop a run was decided
-// to end on while it was still LAUNCHING ([Coordinator.LaunchStopped]), and ends
-// the wait for room its launch may be in ([Coordinator.launchWaits]).
+// to end on while it was still LAUNCHING ([Coordinator.LaunchStopped]).
 func (c *Coordinator) noteLaunchStop(decided PendingRun) {
 	if decided.Stop == nil || decided.Status != StatusLaunching {
 		return
@@ -451,9 +450,6 @@ func (c *Coordinator) noteLaunchStop(decided PendingRun) {
 	defer c.mu.Unlock()
 	c.launchStops[decided.TurnID] = launchStop{handle: decided.AgentHandle, launch: decided.LaunchID,
 		stop: *decided.Stop}
-	if stop := c.roomStops[decided.TurnID]; stop != nil {
-		stop()
-	}
 }
 
 // LaunchStopped TAKES the stop a person's pause decided on the turn's run while

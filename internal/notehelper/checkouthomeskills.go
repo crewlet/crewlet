@@ -52,11 +52,11 @@ func homeHolds(spec checkoutSpec, name string) string {
 		if held == nil {
 			held = &homeNames{}
 		}
-		if why := held.holds(spec, rule, rule.key(name)); why != "" {
+		if why := held.holds(spec, rule, rule.key(name), name); why != "" {
 			return why
 		}
 	}
-	if held, ok := spec.gate.taken(name); ok {
+	if held, ok := spec.gate.taken(name); ok && !spec.sharedCopy(name) {
 		return "the home's skill " + held + " is found by its name " + name
 	}
 	return skillsHold(spec, name)
@@ -70,12 +70,29 @@ func homeHolds(spec checkoutSpec, name string) string {
 func skillsHold(spec checkoutSpec, name string) string {
 	_, err := os.Lstat(filepath.Join(spec.Skills, name))
 	switch {
+	case err == nil && spec.sharedCopy(name):
+		return "" // for [heldCopies.land] to judge
 	case err == nil:
 		return "the home's skills hold " + name + " already"
 	case !errors.Is(err, fs.ErrNotExist):
 		return "the home's skills could not be read for " + name + ": " + err.Error()
 	}
 	return ""
+}
+
+// sharedCopy reports whether what stands at name in the run's skills is a
+// copy, another run's or this one's, in a directory runs share: one with a
+// list ([copyList]).
+func (spec checkoutSpec) sharedCopy(name string) bool {
+	if spec.Share == nil {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(spec.Skills)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(dir+copyLists, name))
+	return err == nil
 }
 
 // homeNames is the keys the home's skills take by a listing rule, read once
@@ -85,16 +102,21 @@ type homeNames struct {
 	read   bool
 	unread string
 	taken  map[string]string
+	copies map[string]string
 }
 
-// holds is why the key want is taken, "" where it is free.
-func (h *homeNames) holds(spec checkoutSpec, rule listingRule, want string) string {
+// holds is why the key want is taken for the copy name, "" where it is free:
+// a run's copy at that very name takes nothing from it ([heldCopies.land]).
+func (h *homeNames) holds(spec checkoutSpec, rule listingRule, want, name string) string {
 	if !h.read {
-		h.read, h.taken = true, map[string]string{}
+		h.read, h.taken, h.copies = true, map[string]string{}, map[string]string{}
 		h.unread = h.readHome(spec, rule)
 	}
 	if h.unread != "" { // unread, the home may hold the name: the copy waits on no guess
 		return h.unread
+	}
+	if other, ok := h.copies[want]; ok && other != name && h.taken[want] == "" {
+		return "a run's copy " + filepath.Join(spec.Skills, other) + " takes the name " + want
 	}
 	return h.taken[want]
 }
@@ -131,6 +153,12 @@ func (h *homeNames) readHome(spec checkoutSpec, rule listingRule) string {
 			if !plain {
 				return "the home's " + d.src + " names its skill in a form the helper does not read plainly, so " +
 					rule.harness + " may list it under any copy's name"
+			}
+			if name := filepath.Base(d.src); filepath.Dir(d.src) == filepath.Clean(spec.Skills) && spec.sharedCopy(name) {
+				for _, key := range keys {
+					h.copies[key] = name
+				}
+				continue
 			}
 			for _, key := range keys {
 				if _, ok := h.taken[key]; key != "" && !ok {

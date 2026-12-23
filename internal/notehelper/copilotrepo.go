@@ -292,13 +292,13 @@ func writeNames(path string, names []string) error {
 // instructions: Copilot loads a checkout's itself on the first view of a file
 // in it (measured, section 10). It reads no stdin and exits 0 whatever
 // happened, its trouble on stderr.
-func runCopilotNested(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+func runCopilotNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	c, err := readNested(f.config)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
 		return exitDone
 	}
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout's skills: %v\n", err)
 	}

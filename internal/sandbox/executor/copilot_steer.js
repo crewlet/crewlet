@@ -103,6 +103,14 @@
 // is keyed by the attempt the script names, so a refused attempt's count, cursor
 // and sent notes count nothing, and a note it sent is sent again.
 //
+// A SESSION COPILOT HOLDS NOTHING OF. Copilot starts an empty session, and says
+// nothing of it, where a session's journal is gone or holds only kinds of event
+// it does not know (measured on 1.0.129). So a run that continues one asks, at
+// its first prompt, for the events Copilot holds: with no message and no
+// compaction among them the prompt is refused, so no request is made, and the
+// run's script says it from the mark left here (`unheld`). A Copilot that does
+// not answer in heldAskMs is let be.
+//
 // THE MIRROR'S CONFIGURATION SEEN. A run whose first checkout is mirrored on
 // GitHub hands Copilot alone a variable naming a git configuration
 // (copilotmirror.go), which Copilot keeps from its shell and from this process
@@ -152,6 +160,12 @@ const spentMessage = "crewlet: this run has made every model request its turn ca
 // has ended the run.
 const endingMessage = "crewlet: this run was ended"
 
+// unheldMessage is the reason the first prompt is refused with where Copilot
+// holds nothing of the session the run continues, and heldAskMs what it has to
+// say so: Copilot holds the prompt for the hook, so the ask needs a bound.
+const unheldMessage = "crewlet: Copilot holds no message of the session this run continues"
+const heldAskMs = 5_000
+
 // unkeptMessage is the log line written as a capped run is stopped because
 // its count cannot be kept or read back: the abort, without the cap's line, is
 // collected as a failure (copilotevents.go).
@@ -197,8 +211,21 @@ const armedMessage = "crewlet: the run's extension is running"
 const unbridgedMessage =
   "crewlet: a repository's or home's MCP server may not take a name inside Crewlet's own server's tool names, or its place"
 
+// heldKinds are the events a session with a conversation holds one of.
+const heldKinds = ["user.message", "assistant.message", "session.compaction_complete"]
+
 if (config !== null && typeof config === "object") {
   await arm(config)
+}
+
+// continued is whether the run continues a session, as its script recorded
+// before it started Copilot; false for a record that cannot be read.
+function continued(record) {
+  try {
+    return /^continued yes$/m.test(readFileSync(record, "utf8"))
+  } catch {
+    return false
+  }
 }
 
 async function arm({
@@ -216,6 +243,8 @@ async function arm({
   mapping,
   ending: endMark,
   graceMs: grace,
+  record,
+  unheld,
 }) {
   // kept is what an earlier process of this launch left (A RESTART RESUMES THE
   // RUN, above): the requests counted, the cursor, and the inbox ids sent; or
@@ -227,7 +256,8 @@ async function arm({
   const capped = Number.isSafeInteger(cap) && cap > 0
   const handing = typeof helper === "string" && helper !== "" && typeof nested === "string" && nested !== ""
   const guarded = Array.isArray(bridges) ? bridges.filter((b) => typeof b === "string" && b !== "") : []
-  if (!polling && !capped && !handing && guarded.length === 0) return
+  const continues = continued(record)
+  if (!polling && !capped && !handing && guarded.length === 0 && !continues) return
 
   // life is the extension's whole run; a refusal of the route ends its polling.
   const life = new AbortController()
@@ -492,6 +522,22 @@ async function arm({
     end("SIGKILL")
   }
 
+  // holdsNothing is whether Copilot holds nothing of the session the run
+  // continues, its mark left for the script: asked once, at the first prompt.
+  let asked = !continues
+  const holdsNothing = async () => {
+    if (asked) return false
+    asked = true
+    try {
+      const events = await Promise.race([session.getEvents(), new Promise((resolve) => setTimeout(resolve, heldAskMs))])
+      if (!Array.isArray(events) || events.some((event) => heldKinds.includes(event?.type))) return false
+      writeFileSync(unheld, "")
+      return true
+    } catch {
+      return false
+    }
+  }
+
   // unbridged stops the run once for the agent agentId's server under a
   // bridge's name: the error that fails it, then the abort.
   const unbridged = async (agentId, server) => {
@@ -533,6 +579,7 @@ async function arm({
         if (mainAgent(input) === false) return
         if (ended || marked()) return { decision: "block", reason: endingMessage }
         if (spent()) return { decision: "block", reason: spentMessage }
+        if (await holdsNothing()) return { decision: "block", reason: unheldMessage }
       },
       onPreToolUse: async (input) => {
         if (mainAgent(input) !== false && stopped) {

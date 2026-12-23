@@ -71,7 +71,7 @@ has the mechanism):
   ([Code Sandbox](code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
   Otherwise its box is new: the lead says it is a fresh checkout, that what the
   session had not committed and pushed went with its old box, and that absolute
-  paths under the base's home were that box's, first saying where another turn
+  paths under the base's home were that box's, first saying where another run
   took the old box or it is kept on another node. A run
   offered `code_checkout` is told that only a repository the box's setup clones
   is a fresh checkout: one the session checked out of Gitlet is absent until
@@ -181,7 +181,7 @@ older session instead, which ends before that work."
 | `unstated` | yes | the session was not kept and nothing recorded why, which is a bug: the turn still ends |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
-| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
+| `resume_refused` | no | the harness refused to resume the session before any model request, or [read nothing of it](#a-session-its-harness-reads-as-empty), and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
 | `resume_unstarted` | no | two runs in a row could not start in the session, and the model of one in a fresh session answered, so it is [retired](#a-session-no-run-starts-in) |
 | `roots_withheld` | no | the run's script refused to resume the session because its resume would load a repository's config its start does not, and started a session of its own ([Antigravity CLI](code-sandbox.md#antigravity-cli)) |
 | `history_too_large` | no | the run's script refused to resume the session because its history is past what its harness loads on a resume, and started a session of its own ([Hermes Agent](code-sandbox.md#hermes-agent)) |
@@ -371,6 +371,45 @@ Antigravity CLI's run does the same, its verdict `roots_withheld`, where the
 conversation was given a checkout as a root that its start no longer adds,
 since a resume loads every root the conversation was ever given
 ([Antigravity CLI](code-sandbox.md#antigravity-cli)).
+
+### A session its harness reads as empty
+
+Some harnesses open a session they can read nothing of as an empty one, exit 0
+and say nothing, so the run would answer with no memory of its conversation. The
+run asks its harness what it read before it hands it the prompt, and one that
+read no message ends there, before any request of its model. That is a refused
+resume, with everything above: `resume_refused`, the session retired, the round
+carried on once in a fresh session told its history.
+
+| Harness | What is asked, before the prompt |
+|---|---|
+| Codex | one item of the thread, once it is resumed. A thread of a kind Codex lists no items of is let be |
+| Qwen Code | the messages and tool calls it replays as it loads the session |
+| OpenCode | the session's newest message, of the run's own server |
+| Copilot | the session's events, by the run's extension, for a message or a compaction. Not asked where the home or a policy switches extensions off |
+| Pi | the session it opened and its messages, by the run's extension: another session than the one asked for is one it does not hold |
+
+A question that fails, unanswered, refused or answered in a form not known, decides
+nothing: the run goes on.
+
+Claude Code, Grok Build, Muse Code, Hermes Agent and Antigravity CLI are not
+asked. Each refused, in its own words, every session tried that it could read
+nothing of.
+
+**A part of a Qwen Code session that is missing is told, not refused.** Qwen
+Code names a gap in the history it replays. Where no compaction follows the gap
+the model has lost that part, so the run continues, its prompt saying so and
+handing it the history a fresh session gets before its own brief. It counts as
+continued, and the node logs the loss (`harness_launch_unchecked`). Every later
+run is told all of it again until a compaction follows the gap. A gap before the
+newest compaction loses nothing, since the model is told only what follows.
+
+**What is not seen:** a Kimi Code session it reads nothing of, since it answers
+the same for every session; a Codex rollout damaged in the box that ran it, since
+Codex answers there from its own database; a last answer that was never written down; a damaged line
+in the middle of a Claude Code, Codex or Kimi Code session; and entries of a kind
+the harness does not know beside ones it does, unless the harness says so
+(Qwen Code) or the run counts them ([Pi](code-sandbox.md#pi)).
 
 ## A session no run starts in
 

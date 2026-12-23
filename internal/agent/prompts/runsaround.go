@@ -10,11 +10,11 @@ import (
 )
 
 // RunAround is one run in flight around an executor's run, as `list_runs`
-// answers it and a launch's brief lists it ([RunsAround], ADR-0176). Whom it
-// works for decides what is shown: a run for the same requester shows its
-// title; another requester's shows its stage, its item and whether it is in the
-// caller's conversation alone, since its task's words carry its requester's
-// data (ADR-0109).
+// answers it and a launch's brief lists it ([RunsAround], ADR-0176). One of the
+// caller's own seat, or for the caller's requester, is shown whole
+// ([RunAround.Whole]); another seat's for another requester shows its stage, its
+// item and whether it is in the caller's conversation alone, since its task's
+// words carry its requester's data (ADR-0109).
 type RunAround struct {
 	// Turn is its turn id, which `wait_for_run` names.
 	Turn string
@@ -35,9 +35,13 @@ type RunAround struct {
 	// ([RunRelation]); "" for a run of the caller's own seat.
 	Relation RunRelation
 
-	// SameRequester says it works for whom the caller works for. Only then
-	// are its conversation's kind, branch and title shown.
+	// SameRequester says it works for whom the caller works for.
 	SameRequester bool
+
+	// ForKind is the kind of whom it works for (internal/executorkeep's
+	// WorkedForKind) and For their name, of a run shown whole.
+	ForKind string
+	For     string `untrusted:"name"`
 
 	// Conversation is the kind of its conversation (a chat surface, a
 	// tracker, a schedule), never its key, and SameConversation whether it
@@ -49,7 +53,7 @@ type RunAround struct {
 	Branch string
 
 	// Title is the first line of what its turn was asked, in the words of
-	// whom it works for, read under Label; "" for another requester's run.
+	// whom it works for, read under Label; "" for a run not shown whole.
 	Title string `untrusted:"fence"`
 	Label provenance.Label
 
@@ -57,6 +61,10 @@ type RunAround struct {
 	// so a meet's message reaches it.
 	TakesMessages bool
 }
+
+// Whole reports whether the caller is shown r's conversation, branch, start and
+// title: A SEAT'S OWN WORK IS NEVER WITHHELD FROM IT, whoever asked for it.
+func (r RunAround) Whole() bool { return r.OwnSeat || r.SameRequester }
 
 // RunRelation is how another seat's run bears on a run's work: the same work
 // item, the same conversation, a work item the tracker links to the caller's,
@@ -116,6 +124,10 @@ func RunsAround(runs []RunAround, b provenance.Boundary, meet RunsMeet) string {
 		"with its work. " +
 		"A run on unrelated work is unrelated: leave it be.")
 	w.WriteString(meetAround(runs, meet))
+	if slices.ContainsFunc(runs, func(r RunAround) bool { return r.Whole() && !r.SameRequester }) {
+		w.WriteString(" You are shown your own seat's runs whole, whoever asked for each: what of one to pass on " +
+			"to whom is yours to judge.")
+	}
 	w.WriteString("\n")
 	for _, r := range runs {
 		w.WriteString("\n- " + RunLine(r, b))
@@ -151,15 +163,19 @@ func meetAround(runs []RunAround, meet RunsMeet) string {
 
 // RunLine is one run as [RunsAround] lists it, under b: its turn and seat,
 // stage and item, whether it is in the caller's conversation, and for a run
-// working for the same requester its conversation, branch and title, the title
-// inside its fence.
+// shown whole its conversation, branch and title, the title inside its fence,
+// and whom it works for where that is not the caller's requester.
 func RunLine(r RunAround, b provenance.Boundary) string {
 	seat := "this seat"
 	if !r.OwnSeat {
 		seat = "seat " + wakeName(b, r.Seat, "unnamed")
 	}
 	parts := []string{"turn `" + wakeName(b, r.Turn, "unnamed") + "` (" + seat + ")"}
-	if !r.SameRequester {
+	switch {
+	case r.SameRequester:
+	case r.Whole():
+		parts = append(parts, runFor(b, r))
+	default:
 		parts = append(parts, "a run for another requester")
 	}
 	parts = append(parts, strings.ReplaceAll(r.Stage, "_", " "))
@@ -169,7 +185,7 @@ func RunLine(r RunAround, b provenance.Boundary) string {
 	if r.Item != "" {
 		parts = append(parts, "on work item "+wakeName(b, r.Item, "unnamed"))
 	}
-	if !r.SameRequester {
+	if !r.Whole() {
 		if r.SameConversation {
 			parts = append(parts, "in this conversation")
 		}
@@ -195,6 +211,19 @@ func RunLine(r RunAround, b provenance.Boundary) string {
 		line += ":\n" + r.Label.Fence(b, r.Title)
 	}
 	return line
+}
+
+// runFor is whom r works for, in the engine's words.
+func runFor(b provenance.Boundary, r RunAround) string {
+	switch r.ForKind {
+	case "":
+		return "a run for another requester"
+	case "own":
+		return "your seat's own work"
+	case "stranger":
+		return "a run for somebody the company does not know"
+	}
+	return "a run for `" + wakeName(b, r.For, "unnamed") + "`"
 }
 
 // relationSaid is each relation as a run's line says it.

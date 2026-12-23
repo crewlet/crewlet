@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,18 +15,17 @@ import (
 	"syscall"
 )
 
-// THE SKILL COPY: a checkout's skill is the checkout's own content, copied
-// whole into the run's skills directory within one firing's bound
-// ([copyRoom]), never through a link that leads out of the checkout, and
-// crash-safe: its name is listed for removal (spec.Copied) before anything is
-// written, the copy is built outside the skills directory ([stagingFor]), its
-// SKILL.md renamed last, and the whole moved into place by one rename that
-// replaces nothing ([renameNoReplace]); one that never lands comes off the
-// list. A firing killed at any point leaves the final name absent or
-// complete, and nothing the next launch does not remove (its gate removes
-// every listed name, the state and the sibling staging). A checkout's skills
-// are planned before it is claimed, and one whose skills do not fit what is
-// left waits for a firing with room ([handCheckouts]).
+// THE SKILL COPY: a checkout's skill is the checkout's own content, copied whole
+// into the run's skills directory within one firing's bound ([copyRoom]), never
+// through a link that leads out of the checkout, and crash-safe: its name is
+// listed for removal (spec.Copied) before anything is written, the copy is built
+// outside the skills directory ([copyStaging]) and moved into place by one rename
+// that replaces nothing ([renameNoReplace]; [landEach] where none is known); one
+// that never lands comes off the list. A firing killed at any point leaves the
+// final name absent, complete or without its SKILL.md, which no harness lists, and
+// nothing the next launch's gate does not remove (every listed name, the state,
+// the sibling staging). In a directory other runs may share a copy is held, not
+// listed (copyshare.go). A checkout's skills are planned before its claim.
 
 // stagingDir is the directory under a run's checkout state a copy is built
 // in, outside every skills directory and every harness's own: Grok Build
@@ -34,46 +34,70 @@ import (
 // or Hermes 0.23.4) lists or loads one here (measured). The state and the
 // skills directory are both under the box's one home (a host directory, or one
 // bind mount in a container), so the one rename stays on one filesystem;
-// where they are not, [siblingStaging].
+// where they are not, a sibling staging.
 const stagingDir = "staging"
 
-// siblingStaging is the directory beside the skills directory's real path a
-// copy is built in where the run's state is on another filesystem than the
-// skills (a skills directory, or its harness's home, mounted or linked onto
-// another one): outside the skills directory, so on its filesystem but where
-// none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and Claude
-// Code 2.1.310 lists or loads it (measured). Only a skills directory that is
-// a mount point of its own is then on another filesystem than its parent:
-// [otherFilesystemError].
-const siblingStaging = ".crewlet-staging-skills"
+// A SIBLING STAGING (checkoutSpec.Staging) is the directory beside the skills
+// directory's real path a copy is built in where no rename leads from the run's
+// state to the skills (a skills directory, or its harness's home, on another
+// filesystem or another mount of the same one): on the skills' filesystem but outside
+// them, where none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and
+// Claude Code 2.1.310 lists or loads it (measured). Runs of several boxes may
+// share the skills directory, so each builds in one named for its own box.
+// Only into a skills directory that is a mount point of its own does no rename
+// lead from beside it either: [otherFilesystemError].
 
-// onOneFilesystem reports whether a and b are on one filesystem, by their
-// devices; a test stands in for it to build in [siblingStaging].
-var onOneFilesystem = func(a, b os.FileInfo) bool {
-	as, aok := a.Sys().(*syscall.Stat_t)
-	bs, bok := b.Sys().(*syscall.Stat_t)
-	return aok && bok && as.Dev == bs.Dev
+// stagingRecord, after the state's path, names the file holding the sibling
+// staging's path, which the run's script touches while it lives
+// (internal/sandbox/executor's heldRefresh), so no other run takes it for a
+// dead one's.
+const stagingRecord = ".staging"
+
+// copyStaging is where a firing of the run whose state is at state builds its
+// copies for spec's skills, dir: the state's own [stagingDir] until a rename out
+// of it crosses a filesystem, then the sibling staging. THE RENAME ITSELF SAYS SO:
+// two mounts of one disk have one device number, and no rename crosses them.
+type copyStaging struct {
+	state string
+	spec  checkoutSpec
+	dir   string
 }
 
-// stagingFor is where a firing under state builds its copies for the skills
-// directory skills, made where the home has none: state/[stagingDir], or
-// [siblingStaging] where the state is on another filesystem than the skills.
-func stagingFor(state, skills string) string {
-	inState := filepath.Join(state, stagingDir)
-	if err := os.MkdirAll(skills, 0o700); err != nil {
-		return inState
+func newCopyStaging(state string, spec checkoutSpec) *copyStaging {
+	return &copyStaging{state: state, spec: spec, dir: filepath.Join(state, stagingDir)}
+}
+
+// with runs made, which builds a copy in the directory it is given and moves it
+// into place, and again from beside the skills where that crossed a filesystem;
+// the firing's later copies are built there at once.
+func (s *copyStaging) with(made func(staging string) error) error {
+	err := made(s.dir)
+	if !errors.Is(err, syscall.EXDEV) || s.spec.Staging == "" || s.dir != filepath.Join(s.state, stagingDir) {
+		return err
 	}
-	real, err := filepath.EvalSymlinks(skills)
+	if s.dir, err = s.beside(); err != nil {
+		return err
+	}
+	return made(s.dir)
+}
+
+// beside is the sibling staging, recorded ([stagingRecord]) before anything is
+// built in it.
+func (s *copyStaging) beside() (string, error) {
+	real, err := filepath.EvalSymlinks(s.spec.Skills)
 	if err != nil {
-		return inState
+		return "", err
 	}
-	ri, rerr := os.Stat(real)
-	si, serr := os.Stat(state)
-	if rerr != nil || serr != nil || onOneFilesystem(ri, si) {
-		return inState
+	beside := filepath.Join(filepath.Dir(real), s.spec.Staging)
+	if err = os.WriteFile(s.state+stagingRecord, []byte(beside+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("recording %s, where its copy would be built: %w", beside, err)
 	}
-	return filepath.Join(filepath.Dir(real), siblingStaging)
+	return beside, nil
 }
+
+// dropStaging removes a staging directory once it is empty, so never one holding
+// another firing's copy, nor a file that stands in its place.
+func dropStaging(staging string) { _ = syscall.Rmdir(staging) }
 
 // otherFilesystemError is a copy no one rename can move into place: the
 // run's skills directory is on another filesystem than its staging directory
@@ -93,6 +117,59 @@ func (e *otherFilesystemError) Unwrap() error { return syscall.EXDEV }
 // ([renameNoReplace]); a test stands in for it to see the skills directory as
 // the copy lands, or a rename across filesystems.
 var renameCopy = renameNoReplace
+
+// landEntry moves the file from to to, or makes the directory it is there, over
+// nothing. A FILESYSTEM MAY KNOW NO RENAME THAT REPLACES NOTHING (NFS, CephFS and
+// 9p answer its flag with EINVAL), and a plain one is never used instead: there a
+// file goes by a link, which replaces nothing either.
+func landEntry(from, to string) error {
+	info, err := os.Lstat(from)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return os.Mkdir(to, info.Mode().Perm())
+	}
+	if err = renameCopy(from, to); !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	if err = os.Link(from, to); err != nil {
+		return err
+	}
+	if err = os.Remove(from); err != nil {
+		return errors.Join(err, os.Remove(to))
+	}
+	return nil
+}
+
+// landEach is the landing of the copy built at final where no rename moves it
+// there whole ([landEntry]): into a directory it makes, so none that is there, its
+// SKILL.md last, so no harness lists half of it. One that fails takes it out.
+func landEach(built, final string) error {
+	if err := os.Mkdir(final, 0o700); err != nil {
+		return err
+	}
+	var rels []string
+	err := filepath.WalkDir(built, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil || path == built {
+			return err
+		}
+		rel, err := filepath.Rel(built, path)
+		if rel != "SKILL.md" {
+			rels = append(rels, rel)
+		}
+		return err
+	})
+	for _, rel := range append(rels, "SKILL.md") {
+		if err == nil {
+			err = landEntry(filepath.Join(built, rel), filepath.Join(final, rel))
+		}
+	}
+	if err != nil {
+		return errors.Join(err, os.RemoveAll(final))
+	}
+	return os.RemoveAll(built)
+}
 
 // The bounds of one firing's copies (a launch is one firing): bytes, entries
 // (files and directories) and depth, well past the largest skill directory
@@ -166,13 +243,14 @@ func skillName(tag, dir string, sep skillSep) string {
 
 // plannedSkill is a checkout's skill as planned: its directory, the name it is
 // listed under, its renamed SKILL.md and description, its entries and their
-// bytes, and the entries left out of it.
+// bytes, the entries left out of it, and whether it is a command file.
 type plannedSkill struct {
 	src, name, description string
 	renamed                []byte
 	items                  []copyItem
 	bytes                  int64
 	notes                  []string
+	command                bool
 }
 
 // skillDir is a directory under one of a checkout's skill directories that
@@ -367,7 +445,7 @@ func planEntry(d skillDir, realRoot, name string, bare, unnamed bool) (plannedSk
 	if !ok {
 		return plannedSkill{}, cost, errNoFrontmatter
 	}
-	p := plannedSkill{src: src, name: name, description: description, renamed: renamed}
+	p := plannedSkill{src: src, name: name, description: description, renamed: renamed, command: d.command}
 	if d.command {
 		p.bytes, cost.entries = int64(len(raw)), 1
 		return p, cost, nil
@@ -378,9 +456,18 @@ func planEntry(d skillDir, realRoot, name string, bare, unnamed bool) (plannedSk
 	return p, cost, err
 }
 
+// listed is p as the run lists its copy in spec.Skills.
+func (p plannedSkill) listed(spec checkoutSpec) handedSkill {
+	name := p.name
+	if rule, ok := listingRules[spec.ListedAs]; ok {
+		name = rule.shown(p.name)
+	}
+	return handedSkill{name: name, description: p.description, path: filepath.Join(spec.Skills, p.name, "SKILL.md")}
+}
+
 // copyPlanned copies p to spec.Skills, built in staging, crash-safe (the
 // file's header), saying each entry left out of it, and is it as listed.
-func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips) (handedSkill, error) {
+func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging string, said *skips) (handedSkill, error) {
 	// ONE FIRING PLANS EVERY CHECKOUT BEFORE IT COPIES ANY, so another
 	// checkout's copy this firing made can take the name only now; and
 	// NOTHING THE RUN DID NOT MAKE IS LISTED AS ITS COPY, as the run's end
@@ -388,11 +475,11 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 	if why := homeHolds(spec, p.name); why != "" {
 		return handedSkill{}, errors.New(why)
 	}
-	listed, key := p.name, p.name
+	key := p.name
 	if rule, ok := listingRules[spec.ListedAs]; ok {
-		listed, key = rule.shown(p.name), rule.key(p.name)
+		key = rule.key(p.name)
 	}
-	if spec.Copied != "" {
+	if spec.Copied != "" && spec.copies == nil {
 		if err := appendLines(spec.Copied, []string{p.name}); err != nil {
 			return handedSkill{}, fmt.Errorf("listing it for removal: %w", err)
 		}
@@ -402,8 +489,18 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 	if err == nil {
 		err = os.MkdirAll(spec.Skills, 0o700)
 	}
+	var list copyList
+	if err == nil && spec.copies != nil {
+		list, err = markCopy(built)
+	}
 	if err == nil {
-		err = renameCopy(built, final)
+		if spec.copies != nil {
+			err = spec.copies.land(ctx, built, p.name, list)
+		} else {
+			if err = renameCopy(built, final); errors.Is(err, syscall.EINVAL) {
+				err = landEach(built, final)
+			}
+		}
 		switch {
 		case errors.Is(err, syscall.EXDEV):
 			err = &otherFilesystemError{skills: spec.Skills, staging: staging}
@@ -415,22 +512,25 @@ func copyPlanned(p plannedSkill, spec checkoutSpec, staging string, said *skips)
 		_ = os.RemoveAll(built)
 		// A COPY THAT NEVER LANDED IS NOT THE RUN'S: its name comes off the
 		// list, or the run's end would remove whatever is put there later.
-		if spec.Copied != "" {
+		if spec.Copied != "" && spec.copies == nil {
 			if uerr := unlistCopy(spec.Copied, p.name); uerr != nil {
 				err = fmt.Errorf("%w; and its name could not be taken off %s, whose entry the run's end removes: %w",
 					err, spec.Copied, uerr)
 			}
 		}
+		dropStaging(staging)
 		return handedSkill{}, err
 	}
-	_ = os.Remove(staging) // emptied; never one holding another firing's copy
+	dropStaging(staging)
 	if spec.held != nil {
 		spec.held.add(key, final)
 	}
 	for _, note := range p.notes {
 		said.say("the skill %s is copied without %s", p.src, note)
 	}
-	return handedSkill{name: listed, description: p.description, path: filepath.Join(final, "SKILL.md")}, nil
+	skill := p.listed(spec)
+	skill.lines = list.lines
+	return skill, nil
 }
 
 // copyItem is one entry of a skill's copy: its path relative to the skill,
@@ -505,6 +605,10 @@ func (w *copyWalk) plan(dir, rel string, depth int, on []os.FileInfo) ([]copyIte
 	for _, e := range entries {
 		w.entries++
 		path, at := filepath.Join(dir, e.Name()), filepath.Join(rel, e.Name())
+		if at == copyMark || strings.Contains(e.Name(), "\n") {
+			w.notes = append(w.notes, fmt.Sprintf("%q, a name no copy keeps", at))
+			continue
+		}
 		real, err := filepath.EvalSymlinks(path)
 		switch {
 		case err != nil:

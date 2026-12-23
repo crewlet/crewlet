@@ -52,7 +52,8 @@ func hermesCuratorCarried() []string {
 // launch. A skill under a delivered skill's name is the take's to refuse
 // ([memoryStore.shadowing]).
 // The curator's files are the seat's, an archived built-in too
-// ([hermesCuratorFiles]).
+// ([hermesCuratorFiles]). What lies beside a skill a run holds is not
+// Hermes's, though that skill's own file is in no listing ([memoryRead.held]).
 func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool,
 	memoryEdited, error) {
 	theirs := map[string]hermesWrote{} // by name
@@ -100,7 +101,7 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 	seeded := map[string]bool{}
 	for p := range listed {
 		if !strings.HasPrefix(p, hermesSkillsDir+"/") ||
-			slices.ContainsFunc(hermesCuratorFiles, func(f string) bool { return within(p, f) }) {
+			slices.ContainsFunc(hermesCuratorFiles, func(f string) bool { return within(p, f) }) || inHeld(read.held, p) {
 			continue
 		}
 		dir, ok := hermesSkillOf(p, names)
@@ -270,16 +271,16 @@ func hermesSkillOf(p string, names map[string]string) (string, bool) {
 }
 
 // hermesInstalls implements [memoryStore.Installs] for Hermes: each of the
-// run's skills, which its script copies into `skills/<listed name>/` after
-// the restore ([hermesInstall]).
+// run's skills, which its launch writes as `skills/<listed name>/SKILL.md`
+// ([writeRunSkills]).
 func hermesInstalls(req sandbox.RunRequest) (map[string]string, error) {
-	out := map[string]string{}
-	for _, sk := range req.Skills {
-		file, err := skillFile(sk.Listed(), sk.Description, sk.Body)
-		if err != nil {
-			return nil, err
-		}
-		out[path.Join(hermesSkillsDir, hermesSkillDir(sk), "SKILL.md")] = string(file)
+	skills, err := runSkillFiles(req.Skills)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(skills))
+	for _, s := range skills {
+		out[path.Join(hermesSkillsDir, s.name, executorkeep.SkillFile)] = string(s.file)
 	}
 	return out, nil
 }

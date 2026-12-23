@@ -83,10 +83,10 @@ const (
 	// homeLeftRowBytes is the figure of what the clear before the job's launch
 	// could not take out of its harness's home ([LaunchRecord.HomeLeft]),
 	// moved out of the room a later build adds keys in: every kind this build
-	// names for [HomeLeftHarnessesMax] runners, each name at its bound, 5,166
-	// bytes with the field's name, which 5.5 KiB leaves a little over
+	// names for [HomeLeftHarnessesMax] runners, each name at its bound, 3,166
+	// bytes with the field's name, which 3.5 KiB leaves a little over
 	// (TestWhatAClearLeftInAHomeFitsItsFigure weighs it).
-	homeLeftRowBytes = 5<<10 + 512
+	homeLeftRowBytes = 3<<10 + 512
 
 	// meetsRowBytes is the figure of the meets the run is in
 	// ([PendingRun.Meets]), moved out of the room a later build adds keys in:

@@ -64,7 +64,7 @@ func codexRolloutPath(p Paths, threadID string) string {
 	if !sandbox.ValidSessionID(threadID) {
 		return ""
 	}
-	return `find ` + shellword.Quote(p.CodexSessions()) + ` -type f -name ` +
+	return `find -H ` + shellword.Quote(p.CodexSessions()) + ` -type f -name ` +
 		shellword.Quote("rollout-*-"+threadID+".jsonl") + ` 2>/dev/null | LC_ALL=C sort | head -n 1`
 }
 
@@ -77,7 +77,7 @@ func codexCompressedRollout(p Paths, threadID string) string {
 	if !sandbox.ValidSessionID(threadID) {
 		return ""
 	}
-	return `find ` + shellword.Quote(p.CodexSessions()) + ` -type f -name ` +
+	return `find -H ` + shellword.Quote(p.CodexSessions()) + ` -type f -name ` +
 		shellword.Quote("rollout-*-"+threadID+".jsonl.zst") + ` 2>/dev/null | LC_ALL=C sort | head -n 1`
 }
 

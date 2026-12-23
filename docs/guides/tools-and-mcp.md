@@ -539,9 +539,10 @@ including work one of the two filed or wrote
 ([A seat's runs see each other](../concepts/code-sandbox.md#a-seats-runs-see-each-other)).
 `list_runs` takes nothing and answers each run's `turn_id`, `seat`, `this_seat`, `relation` (`same_item`,
 `same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
-`work_item`, `same_requester` and `takes_messages`, and for a run working for
-the same requester its `conversation` kind, `this_conversation`, `branch`,
-`started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
+`work_item`, `same_requester`, `this_conversation` and `takes_messages`, and for
+a run of the seat itself or one working for the same requester its `works_for_kind`
+(`own`, `seat`, `credential` or `stranger`), `works_for`, `conversation` kind,
+`branch`, `started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
 

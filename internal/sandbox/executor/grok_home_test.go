@@ -18,19 +18,18 @@ import (
 // grokLoads, Grok Build's row: A GROK RUN LOADS WHAT A PERSON'S GROK LOADS.
 // A real box whose home holds what Grok Build 1.0 loads from a home that is
 // its working directory: as `grok` starts, every such file is whole, logins and
-// sessions too, and only a skill an earlier run wrote (`crewlet:*`) is gone;
+// sessions too, and a `crewlet:` skill this box never wrote;
 // nothing above the home is touched; each compatibility switch reaches it as
 // set, and only the variables that move what the runner writes and reads, or
 // who decides a call, do not; the box's settings stand beside the run's
 // server, on a second run too, and alone once Grok exits; and a brief
 // beginning with `/` is words.
-// Mutations, each red: remove the home's skills whole; keep an earlier run's
-// skill; unset a compatibility switch; drop a name from grokSwitchesOff; write
+// Mutations, each red: remove the home's skills whole, or every `crewlet:` one;
+// unset a compatibility switch; drop a name from grokSwitchesOff; write
 // the run's settings alone or into the last run's; write the brief as it came.
 func grokLoads(t *testing.T) {
 	c := homeCase{
-		left: []string{".grok/skills/crewlet:earlier/SKILL.md"},
-		kept: []string{".grok/AGENTS.md", ".grok/CLAUDE.md", ".grok/rules/kept.md", ".grok/skills/kept/SKILL.md",
+		kept: []string{".grok/skills/crewlet:earlier/SKILL.md", ".grok/AGENTS.md", ".grok/CLAUDE.md", ".grok/rules/kept.md", ".grok/skills/kept/SKILL.md",
 			".grok/commands/kept.md", ".grok/agents/kept.md", ".grok/workflows/kept.rhai", ".grok/hooks/hooks.json",
 			".grok/plugins/kept/plugin.json", ".grok/memory/MEMORY.md", ".grok/requirements.toml", "AGENTS.md",
 			"CLAUDE.md", ".mcp.json", "workspace/.grok/rules/kept.md",
@@ -159,12 +158,12 @@ func TestAGrokRunsRequestsGoWhereAPersonsWould(t *testing.T) {
 // A GROK RUN CUT OFF LEAVES NO TABLE OF ITS OWN IN THE BOX'S SETTINGS PAST
 // THE NEXT RUN. The box's settings hold a key, a server and a hook of its
 // own; the first run's script is killed as Grok starts, so its servers and
-// note hooks stand in the file. A person then adds a server. The next run
-// starts from the settings as they stand less the cut-off run's tables, its
-// own beside them, and once it ends the file holds the box's key, server and
-// hook and the person's server, with no run's server, token or hook in it.
-// Mutations, each red: start from the kept copy as before (the person's
-// server is lost); take no server out by the record; keep the note hooks.
+// note hooks stand in the file. The next run's clear puts the box's own back
+// whole ([holdHomeAt]), the next run starts from it with its own tables
+// beside them, and once it ends the file is the box's own again, byte for
+// byte, with nothing held left.
+// Mutations, each red: leave Grok's put-back out of the clear; lay the run's
+// tables into the settings as they stand rather than the held bytes.
 func TestAGrokRunCutOffLeavesNoTableOfItsOwnInTheBoxsSettings(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": "#!/bin/sh\n" +
@@ -218,28 +217,66 @@ func TestAGrokRunCutOffLeavesNoTableOfItsOwnInTheBoxsSettings(t *testing.T) {
 	if _, raw := read(t, p.GrokConfig()); !strings.Contains(raw, "TOKEN-CUT-TOOLS") {
 		t.Fatalf("the box's settings after the cut-off run are %q, want the run's tables left in them", raw)
 	}
-	plantFile(t, p.GrokConfig(), boxFile(t, box, p.GrokConfig())+"\n[mcp_servers.added]\ncommand = \"added\"\n")
 
 	run(map[string]sandbox.MCPServer{"crewlet": bridge("TOKEN-NEXT")})
 	t.Run("the next run starts without the cut-off run's tables", func(t *testing.T) {
 		seen, raw := read(t, box.Home()+"/seen.toml")
 		ours, home := helpers(seen, "Stop")
-		if strings.Contains(raw, "TOKEN-CUT") || !strings.Contains(raw, "TOKEN-NEXT") || seen.Servers["added"] == nil ||
+		if strings.Contains(raw, "TOKEN-CUT") || !strings.Contains(raw, "TOKEN-NEXT") ||
 			seen.Servers["homesrv"] == nil || ours != 1 || !home {
-			t.Errorf("the next run's Grok started on %s, want the box's and the person's tables and its own once", raw)
+			t.Errorf("the next run's Grok started on %s, want the box's tables and its own once", raw)
 		}
 	})
-	t.Run("after it the box's settings hold the box's and the person's alone", func(t *testing.T) {
-		after, raw := read(t, p.GrokConfig())
-		ours, home := helpers(after, "Stop")
-		if strings.Contains(raw, "TOKEN") || strings.Contains(raw, p.GrokNoteHelper()) || ours != 0 || !home ||
-			len(after.Servers) != 2 || after.Servers["added"] == nil || after.Servers["homesrv"] == nil {
-			t.Errorf("after the next run the box's settings are %s, want the box's own tables and the person's", raw)
+	t.Run("after it the box's settings are the box's own", func(t *testing.T) {
+		if got := boxFile(t, box, p.GrokConfig()); got != own {
+			t.Errorf("after the next run the box's settings are %s, want the box's own %s", got, own)
 		}
-		for _, f := range []string{p.GrokConfigBox(), p.GrokConfigOurs()} {
-			if got := boxFile(t, box, f); got != "" {
-				t.Errorf("%s is left after the run: %q", f, got)
+		if left, _ := filepath.Glob(p.GrokConfigBox() + "*"); len(left) != 0 {
+			t.Errorf("held records are left after the run: %q", left)
+		}
+	})
+}
+
+// A CUT-OFF GROK RUN'S MEMORY SWITCH GOES BACK WITH THE BOX'S SETTINGS: the
+// run turns memory_v2.enabled on only where the box's own settings set no
+// memory key, and lays its tables in; cut off, it leaves them in the file,
+// and the next run's clear, whichever harness it drives, puts the box's own
+// settings back as the hold took them: the box's memory keys as they were,
+// the run's switch and tables gone, no file where the box had none.
+//
+// Mutation: leave Grok's put-back out of the clear, and every row goes red.
+func TestACutOffGrokRunsMemorySwitchGoesBackWithTheBoxsSettings(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]string{
+		"the run's alone":            "",
+		"beside the box's other key": "[memory_v2]\nbatch_dream_enabled = true\n",
+		"the box's own":              "[memory_v2]\nenabled = false\n",
+		"the box's memory key":       "[memory]\nenabled = true\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": "#!/bin/sh\n" +
+				"case \"$1\" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; " +
+				"inspect) exit 1;; esac\nkill -KILL \"$PPID\"; exit 1\n"})
+			p := executor.PathsFor(box)
+			if own != "" {
+				plantFile(t, p.GrokConfig(), own)
 			}
-		}
-	})
+			handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge,
+				Steer: loadsSteer})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			awaitOver(t, runner, box, handle, time.Minute, "the stand-in kills its script")
+			if boxFile(t, box, p.GrokConfig()) == own {
+				t.Fatal("the cut-off run left the box's settings as they were, so this row shows nothing")
+			}
+			if _, err = executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+				t.Fatalf("the next run's clear: %v", err)
+			}
+			if got := boxFile(t, box, p.GrokConfig()); got != own {
+				t.Errorf("after the next run's clear the box's settings are %q, want its own %q", got, own)
+			}
+		})
+	}
 }

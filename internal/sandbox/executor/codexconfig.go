@@ -208,13 +208,13 @@ func tomlTable(m map[string]string) string {
 // ([withNoteInstruction]), and a run that continues a session has them in its
 // renew config too ([Paths.CodexRenew]).
 func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
-	paths Paths) (_ string, err error) {
+	paths Paths) (string, error) {
+	box = homeFiles(box)
 	// EVERY REFUSAL BEFORE THE RUN WRITES ITS OWN, a home configuration that
-	// does not read and the guard's included: a refused launch puts the home's
-	// configuration back at once, leaving the box as it found it, less an
-	// earlier run's leftovers ([codexHomeConfig]) and with what Codex itself
-	// keeps in a home it is started in ([codexGuardCommand]), and keeping no
-	// other run's put-back waiting on it.
+	// does not read and the guard's included: the launch then puts the home's
+	// configuration back ([Runner.putBackUnstarted]), leaving the box as it
+	// found it, less an earlier run's leftovers ([codexHomeConfig]) and with
+	// what Codex itself keeps in a home it is started in ([codexGuardCommand]).
 	if n := len(paths.CodexSocket()); n > maxCodexSocketPath {
 		return "", fmt.Errorf("executor: a Codex run's socket, %s, is %d bytes, past the %d a unix socket's "+
 			"path holds; a local box's home is under providers.sandbox.local.state_dir, which needs a "+
@@ -226,7 +226,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 			"one of its own, do not reach the same routes, so the run cannot be wired to whichever " +
 			"session its box starts")
 	}
-	skills, err := codexSkillFiles(req.Skills)
+	skills, err := runSkillFiles(req.Skills)
 	if err != nil {
 		return "", err
 	}
@@ -234,13 +234,6 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if err == nil {
-			return
-		}
-		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CodexLiveConfig(),
-			paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CodexLiveConfig()+" for a run that did not start"))
-	}()
 	// THE RUN'S SKILLS FIRST, so the home's switches are held to their files
 	// as Codex resolves a path ([codexSkillPathsSame]).
 	if err = writeCodexSkills(ctx, box, skills, paths); err != nil {
@@ -356,27 +349,6 @@ func writeCodexRoutes(ctx context.Context, box sandbox.Sandbox, req sandbox.RunR
 	return nil
 }
 
-// codexSkill is one of the run's skills as [writeCodexSkills] writes it: its
-// listed name and its rendered SKILL.md.
-type codexSkill struct {
-	name string
-	file []byte
-}
-
-// codexSkillFiles renders the run's skills, refusing one that does not render
-// before anything is written ([skillFile]).
-func codexSkillFiles(skills []sandbox.Skill) ([]codexSkill, error) {
-	out := make([]codexSkill, 0, len(skills))
-	for _, s := range skills {
-		file, err := skillFile(s.Listed(), s.Description, s.Body)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, codexSkill{name: s.Listed(), file: file})
-	}
-	return out, nil
-}
-
 // codexSkillsTable is a layer's `skills` table as Codex 0.171.0 types it
 // (codex-rs/config/src/skills_config.rs SkillsConfig). One that does not fit,
 // an entry without `enabled` or `max_context_tokens = 0`, switches nothing
@@ -452,7 +424,7 @@ func codexSkillEntries(home string) []codexSkillEntry {
 // Codex home each hid the skill): made absolute and cleaned here, then held
 // to the file by `test -ef` in the box, which follows links as Codex's
 // canonicalization does. A path naming nothing there names no skill.
-func codexSkillPathsSame(ctx context.Context, box sandbox.Sandbox, entries []codexSkillEntry, skills []codexSkill,
+func codexSkillPathsSame(ctx context.Context, box sandbox.Sandbox, entries []codexSkillEntry, skills []runSkill,
 	paths Paths) (func(entry int, skill string) bool, error) {
 	var b strings.Builder
 	for i, c := range entries {
@@ -474,7 +446,8 @@ func codexSkillPathsSame(ctx context.Context, box sandbox.Sandbox, entries []cod
 	same := map[[2]int]bool{}
 	if b.Len() > 0 {
 		b.WriteString("exit 0\n")
-		res, err := box.Exec(ctx, b.String(), sandbox.ExecOptions{})
+		// A FILE, since it has a line for each entry and each of the run's skills.
+		res, err := sourced(ctx, box, paths, b.String())
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 		}
@@ -489,7 +462,7 @@ func codexSkillPathsSame(ctx context.Context, box sandbox.Sandbox, entries []cod
 		}
 	}
 	return func(entry int, skill string) bool {
-		j := slices.IndexFunc(skills, func(s codexSkill) bool { return s.name == skill })
+		j := slices.IndexFunc(skills, func(s runSkill) bool { return s.name == skill })
 		return same[[2]int{entry, j}]
 	}, nil
 }
@@ -502,7 +475,7 @@ const codexSameMark = "crewlet-same "
 // switch one of skills off ([codexSkillsSettled], its paths resolved by
 // same), which Codex leaves unlisted with no word; the run never switches it
 // back on.
-func codexSkillsOff(entries []codexSkillEntry, skills []codexSkill, same func(entry int, skill string) bool) error {
+func codexSkillsOff(entries []codexSkillEntry, skills []runSkill, same func(entry int, skill string) bool) error {
 	names := make([]string, 0, len(skills))
 	for _, s := range skills {
 		names = append(names, s.name)
@@ -577,26 +550,11 @@ func codexServersOff(home string, servers map[string]sandbox.MCPServer) error {
 }
 
 // writeCodexSkills writes each of a run's rendered skills as
-// `<skills>/<listed name>/SKILL.md` ([Paths.CodexSkills]), after removing an
-// earlier run's, the `crewlet:` ones, so a run lists its own beside the
-// home's. The note helper reports each load ([codexStartHelper]): Codex reads
-// a skill's file through its shell, which the helper sees off the app-server
-// and holds to the digest of the file as written ([skillDigests]).
-func writeCodexSkills(ctx context.Context, box sandbox.Sandbox, skills []codexSkill, paths Paths) error {
-	skillsDir := shellword.Quote(paths.CodexSkills())
-	clear := "[ ! -d " + skillsDir + " ] || " + shellword.OverFound("find "+skillsDir+" -mindepth 1 -maxdepth 1 -name "+
-		shellword.Quote(sandbox.SkillNamespace+":*")+" -print0", "rm -rf")
-	res, err := box.Exec(ctx, clear, sandbox.ExecOptions{})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-	}
-	if err != nil {
-		return fmt.Errorf("executor: clearing the skills an earlier run left in the Codex home: %w", err)
-	}
-	for _, s := range skills {
-		if err = box.WriteFile(ctx, paths.CodexSkills()+"/"+s.name+"/SKILL.md", s.file); err != nil {
-			return fmt.Errorf("executor: writing the run's skill %q: %w", s.name, err)
-		}
-	}
-	return nil
+// `<skills>/<listed name>/SKILL.md` ([Paths.CodexSkills]), beside the home's
+// own ([writeRunSkills]). The note helper reports each load
+// ([codexStartHelper]): Codex reads a skill's file through its shell, which the
+// helper sees off the app-server and holds to the digest of the file as written
+// ([skillDigests]).
+func writeCodexSkills(ctx context.Context, box sandbox.Sandbox, skills []runSkill, paths Paths) error {
+	return writeRunSkills(ctx, box, paths, skills, paths.CodexSkills(), paths.CodexSkillHeld)
 }

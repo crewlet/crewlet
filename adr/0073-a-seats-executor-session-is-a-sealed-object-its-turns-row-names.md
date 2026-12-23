@@ -260,7 +260,7 @@
   - `internal/sandbox.TestARenewalPastTheSetsBoundIsWrittenAndRefusesEveryLaterCapture`
   - `internal/sandbox.TestARenewalTheStoreDidNotAnswerIsKeptOutOfTheBox`
   - `internal/sandbox.TestALaterBuildsKeysInTheHandedSetSurviveARenewal`
-  - `internal/sandbox.TestAWaiterThatRefreshesIsRefusedWithoutARecorder`
+  - `internal/sandbox.TestAWaiterThatRefreshesIsRefusedWithoutARecorderOrAHold`
   - `internal/engine.TestTheWaiterKeepsARunsTokenFileCurrent`
   - `internal/executordomain.TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt`
   - `internal/executordomain.TestARowKeptUpToASessionItsTurnWentPastSaysSo`

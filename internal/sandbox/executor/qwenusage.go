@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/boxhome"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -64,6 +65,9 @@ type usageTotal struct {
 	unwritten, own   bool
 }
 
+// qwenUsageUnwritten is the total of a run that wrote no usage line.
+var qwenUsageUnwritten = usageTotal{why: "the harness wrote no usage line (it did not exit cleanly)", unwritten: true}
+
 // usageTotalled is a harness that keeps a total of each run's usage beside
 // the record its requests are counted off, which counts some calls that
 // record has no line for ([chargedTotal]). earlier is what that record says the
@@ -74,7 +78,9 @@ type usageTotalled interface {
 
 // usageTotal implements [usageTotalled]: the usage file's lines past its size
 // at the launch, read as hostile input. THE HOME MAY OUTLIVE THE TURN, so the
-// launch's size is what keeps an earlier run's lines out, never a fresh home.
+// launch's size is what keeps an earlier run's lines out, never a fresh home; and
+// ANOTHER BOX'S MAY LEAD TO THE SAME ~/.qwen, whose lines are told by the
+// directory each names ([recordHomes]).
 // A file the box refuses ([refusedRecord]) or that is not there is a total
 // unread, the run charged its record; only a box that did not answer is an error.
 // The total is the run's own: as the lines say, or past the session's earlier
@@ -108,11 +114,15 @@ func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths
 	case size < before:
 		return usageTotal{why: "the usage file shrank since the launch"}, nil
 	case size == before:
-		return usageTotal{why: "the harness wrote no usage line (it did not exit cleanly)", unwritten: true}, nil
+		return qwenUsageUnwritten, nil
 	case len(body) > qwenUsageMaxBytes:
 		return usageTotal{why: fmt.Sprintf("the run's usage lines pass %d bytes", qwenUsageMaxBytes)}, nil
 	}
-	total := qwenUsageLines(body)
+	homes, err := recordHomesOf(ctx, box, paths, paths.QwenDir())
+	if err != nil {
+		return usageTotal{}, err
+	}
+	total := qwenUsageLines(body, homes)
 	if total.why != "" || total.own {
 		return total, nil
 	}
@@ -179,21 +189,21 @@ func (t usageTotal) answered(record *recordSpend) usageTotal {
 	return t
 }
 
-// qwenUsageLines totals a run's usage lines, its own where every one says it is.
-// A line that does not read, a line the file has not ended, or more lines than a
-// run writes leave no total: a total missing a process's counters is no total.
-func qwenUsageLines(body []byte) usageTotal {
+// qwenUsageLines totals the usage lines of body that are the run's, by homes,
+// its own alone where every one of them says it is. A line that does not read or
+// that nothing shows to be the run's or another box's, a line the file has not
+// ended, or more of the run's than a run writes leave no total: a total missing a
+// process's counters is no total.
+func qwenUsageLines(body []byte, homes recordHomes) usageTotal {
 	if !bytes.HasSuffix(body, []byte("\n")) {
 		return usageTotal{why: "the usage file ends inside a line"}
 	}
-	lines := bytes.Split(bytes.TrimSuffix(body, []byte("\n")), []byte("\n"))
-	if len(lines) > qwenUsageMaxLines {
-		return usageTotal{why: fmt.Sprintf("the run's part of the usage file holds more than %d lines", qwenUsageMaxLines)}
-	}
 	total := usageTotal{own: true}
-	for _, line := range lines {
+	ran := 0
+	for line := range bytes.SplitSeq(bytes.TrimSuffix(body, []byte("\n")), []byte("\n")) {
 		var rec struct {
-			RunScoped bool `json:"runScoped"`
+			Project   string `json:"project"` // the directory its process worked in
+			RunScoped bool   `json:"runScoped"`
 			Models    map[string]struct {
 				Requests     json.Number `json:"requests"`
 				Errors       json.Number `json:"errors"`
@@ -204,6 +214,16 @@ func qwenUsageLines(body []byte) usageTotal {
 		}
 		if json.Unmarshal(line, &rec) != nil || rec.Models == nil {
 			return usageTotal{why: "a usage line does not read"}
+		}
+		switch homes.of(rec.Project) {
+		case boxhome.Another:
+			continue
+		case boxhome.Unsaid:
+			return usageTotal{why: "a usage line in a directory shared with other homes names none of them"}
+		case boxhome.Own:
+		}
+		if ran++; ran > qwenUsageMaxLines {
+			return usageTotal{why: fmt.Sprintf("the run's part of the usage file holds more than %d lines", qwenUsageMaxLines)}
 		}
 		total.own = total.own && rec.RunScoped
 		for _, m := range rec.Models {
@@ -226,6 +246,9 @@ func qwenUsageLines(body []byte) usageTotal {
 			total.spend.cacheRead += cached
 			total.spend.output += out
 		}
+	}
+	if ran == 0 {
+		return qwenUsageUnwritten
 	}
 	return total
 }

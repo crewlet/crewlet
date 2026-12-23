@@ -469,7 +469,7 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 	for _, sh := range boxShellsAndTools(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			r, plain, _ := memoryBox(t)
-			box := underShellBox{Sandbox: plain, argv: sh.argv}
+			box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
 			paths := PathsFor(box)
 			settings := func(dir string) {
 				put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"~/`+dir+`"}`)
@@ -869,7 +869,7 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 				t.Run(sh.name+"/"+big+"/"+tree, func(t *testing.T) {
 					t.Parallel()
 					r, plain, _ := memoryBox(t)
-					box := underShellBox{Sandbox: plain, argv: sh.argv}
+					box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
 					paths := PathsFor(box)
 					launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: notes, Content: "a\n"},
 						sandbox.HarnessMemoryFile{Path: agents, Content: "r\n"}))
@@ -1081,7 +1081,7 @@ func TestAListingReadsNoMoreFilesThanItsBound(t *testing.T) {
 				}
 				scopes := []memoryListScope{{dir: "a", stored: "a", enter: true, above: true},
 					{dir: "b", stored: "b", enter: true, above: true}}
-				read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil, scopes,
+				read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil, scopes,
 					memoryListEach(bounds), bounds)
 				if err != nil {
 					t.Fatal(err)
@@ -1149,7 +1149,7 @@ func TestAListingReadsOnlySoManyFilesAlone(t *testing.T) {
 				put(t, filepath.Join(paths.Home, "a"), "n"+strconv.Itoa(i)+".md", "n\n")
 			}
 			each := withWc(t, sh, memoryListEach(bounds), "sized \"$@\"\nfor a; do case $a in a/*) printf m >> \"$a\"; break ;; esac; done\n")
-			read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil,
+			read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil,
 				[]memoryListScope{{dir: "a", stored: "a"}}, each, bounds)
 			if err != nil || len(read.unlisted) != 0 {
 				t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)
@@ -1179,7 +1179,7 @@ func TestAListingHoldsEveryFileOfALargeDirectory(t *testing.T) {
 		Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
 	for _, sh := range boxShellsAndTools(t) {
 		argv := append([]string{"sh", "-c", `ulimit -s 512; exec "$@"`, "_"}, sh.argv...)
-		read, err := listMemory(t.Context(), underShellBox{Sandbox: box, argv: argv}, paths, row, nil, nil)
+		read, err := listMemory(t.Context(), underShellBox{homeBox: asHomeBox(box), argv: argv}, paths, row, nil, nil)
 		if err != nil || len(read.files) != files && len(read.unlisted) == 0 {
 			t.Errorf("%s: the listing ended whole with %d files of %d (%v)", sh.name, len(read.files), files, err)
 		}
@@ -1226,7 +1226,7 @@ func TestAListingWhoseNamesDoNotAllArriveIsNotWhole(t *testing.T) {
 					put(t, filepath.Join(paths.Home, "notes"), "n"+strconv.Itoa(i)+".md", "n\n")
 				}
 				argv := append(slices.Clone(sh.argv), "-c", tc.stand+`; eval "$2"`, "sh")
-				read, err := listMemory(t.Context(), underShellBox{Sandbox: plain, argv: argv}, paths, row, nil, nil)
+				read, err := listMemory(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: argv}, paths, row, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1264,7 +1264,7 @@ func TestABoxWithNoXargsLosesNothingOfTheSeats(t *testing.T) {
 			t.Parallel()
 			box, mem := storesBox(t), s.memory()
 			first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
-			without := underShellBox{Sandbox: box, argv: []string{"sh", "-c", `xargs() { return 127; }; eval "$2"`, "sh"}}
+			without := underShellBox{homeBox: asHomeBox(box), argv: []string{"sh", "-c", `xargs() { return 127; }; eval "$2"`, "sh"}}
 			take, err := s.runner.TakeMemory(t.Context(), without, nil, nil)
 			if why := leftByPath(take)[s.scope.stored()]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftUnlisted {
 				t.Errorf("the take changes %v and names the scope %q (%v), want none and %q", keysOf(changesByPath(take)), why, err,
@@ -1377,7 +1377,7 @@ func TestAListingReadsAChunkOfFilesAsEachAlone(t *testing.T) {
 						"set -- $(for a; do case $a in notes/n??.md) echo \"$a\" ;; esac; done)\n"+
 						"[ $# -gt 1 ] || exit $c\n: > moved\n"+does+"\nexit $c\n")
 				}
-				read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil,
+				read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil,
 					[]memoryListScope{{dir: "notes", stored: "notes", above: true}}, each, memoryListBounds)
 				if err != nil || len(read.unlisted) != 0 {
 					t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)

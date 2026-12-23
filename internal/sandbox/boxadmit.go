@@ -21,9 +21,9 @@ func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
 // admitBox holds the room req's run needs on the node, waiting in arrival order
 // where it does not fit, the row marked as waiting meanwhile. The admission is
 // given back unbound by its caller's release where the launch gets no box
-// ([BoxAdmission.Release]). A PERSON'S STOP OF THE RUN ENDS THE WAIT, as its
-// caller's end does, and is its error: the launch would else hold its turn and
-// its place in the line for as long as other runs hold the room.
+// ([BoxAdmission.Release]). The wait ends with the launch, which is asked after only
+// once it waits ([Coordinator.endOnceOver]), and its context with it: it would else
+// hold its turn and its place in the line for as long as other runs hold the room.
 func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmission, error) {
 	had := c.roomGiven(req.Turn.TurnID, req.Spec.Placement)
 	if req.BoxRoom.Memory <= 0 || !c.boxBudget.keeps() {
@@ -34,15 +34,16 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 		had.Release()
 		return nil, err
 	}
-	waitCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	defer c.launchWaits(req.Turn.TurnID, stop)()
+	waitCtx, end := context.WithCancelCause(ctx)
+	defer end(context.Canceled)
 	waited := false
 	waiting := func() {
-		if waitCtx.Err() != nil {
-			return // Over already: it says nothing of a wait it does not make.
+		if over := c.waitOver(waitCtx, req); over != nil {
+			end(over) // Over already: it says nothing of a wait it does not make.
+			return
 		}
 		waited = true
+		go c.endOnceOver(waitCtx, req, end)
 		c.roomWaits.add(req.Turn.TurnID, req.Turn.AgentHandle, c.now())
 		log.InfoContext(ctx, "sandbox_launch_waits_for_room", "turn_id", req.Turn.TurnID,
 			"agent", req.Turn.AgentHandle, "harness", req.Spec.Harness, "needs", req.BoxRoom,
@@ -59,30 +60,10 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 		}
 	}
 	if err != nil {
-		if over := c.launchOver(ctx, req); over != nil {
-			return nil, over
-		}
-		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", err)
+		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", waitedUntil(waitCtx, err))
 	}
 	admission.For(req.Turn.TurnID)
 	return admission, nil
-}
-
-// launchWaits lets a person's stop of turn's run end its launch's wait through
-// stop ([Coordinator.noteLaunchStop]), one kept already at once, until the func
-// it answers is called.
-func (c *Coordinator) launchWaits(turn string, stop context.CancelFunc) func() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.roomStops[turn] = stop
-	if _, stopped := c.launchStops[turn]; stopped {
-		stop()
-	}
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		delete(c.roomStops, turn)
-	}
 }
 
 // RoomWaits is what this node says of the launches and the agents waiting for room on

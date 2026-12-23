@@ -9,6 +9,7 @@
 // Commands, one JSON object a line on stdin:
 //   {"op":"event","event":E}            a session event to every handler
 //   {"op":"hook","name":N,"input":I}    call the extension's hook N
+//   {"op":"held","kinds":[...]}         the events session.getEvents answers from now on
 //   {"op":"hold-sends"}                 sends wait, once reported, for…
 //   {"op":"release-sends","fail":F}     …this, failing where F is true
 //
@@ -22,6 +23,7 @@ const report = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
 const handlers = []
 let hooks = {}
 let held = null
+let kinds = null // null: a Copilot that does not answer what it holds
 
 const session = {
   on(handler) {
@@ -32,6 +34,10 @@ const session = {
     report({ op: "send", input: options })
     if (held !== null && !(await held.promise)) throw new Error("the probe failed this send")
     return "message-" + handlers.length
+  },
+  async getEvents() {
+    if (kinds === null) throw new Error("the probe holds no answer")
+    return kinds.map((type) => ({ type }))
   },
   async abort() {
     report({ op: "abort" })
@@ -67,6 +73,7 @@ function listen() {
       try {
         const command = JSON.parse(line)
         if (command.op === "event") for (const h of handlers) h(command.event)
+        if (command.op === "held") kinds = command.kinds
         if (command.op === "hold-sends") {
           let open
           held = { promise: new Promise((resolve) => (open = resolve)), open: (pass) => open(pass) }

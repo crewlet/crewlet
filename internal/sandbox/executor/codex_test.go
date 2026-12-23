@@ -234,7 +234,8 @@ func TestACodexRunThatContinuesItsSessionIsChargedOnlyItsOwnTurns(t *testing.T) 
 // last turn recorded, which Codex resumes a thread on whatever its command line
 // names (measured on 0.171.0): the thread is loaded once, naming the provider in
 // force, before exec resumes it. A thread Codex refuses starts nothing, saying
-// so; a run in a session of its own loads none.
+// so, and one it reads nothing of is not continued by a later run either; a run
+// in a session of its own loads none.
 //
 // Mutation: drop the script's codex-resume step, go on where it failed, or run
 // it where the gate started a new session, and this goes red.
@@ -244,11 +245,13 @@ func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 	for name, c := range map[string]struct {
 		held    bool   // the box holds the session
 		refused string // what Codex refuses the thread with
+		nothing bool   // Codex reads nothing of the thread
 		loads   int
 		runs    bool
 	}{
 		"loaded before exec resumes it": {held: true, loads: 1, runs: true},
 		"refused":                       {held: true, refused: "the provider is not configured", loads: 1},
+		"read as empty":                 {held: true, nothing: true, loads: 1},
 		"in a session of its own":       {runs: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -263,11 +266,19 @@ func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if c.nothing {
+				if err := os.WriteFile(filepath.Join(record, "reads-nothing"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
 				Resume: thread, Model: "gpt-launch"})
 			errs := boxFile(t, box, p.Err())
 			if ran := recordedFile(t, record, "exec-argv") != ""; ran != c.runs || res.Success != c.runs {
 				t.Fatalf("exec ran %v and the run succeeded %v, want both %v:\n%s", ran, res.Success, c.runs, errs)
+			}
+			if res.ResumeRefused != c.nothing {
+				t.Errorf("its session was refused for good: %v (%s), want %v", res.ResumeRefused, res.Error, c.nothing)
 			}
 			if server := recorded(t, record, "server-argv"); !slices.Contains(server, `model="gpt-launch"`) {
 				t.Errorf("the server is not on the launch's model: %q", server)
@@ -1014,7 +1025,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	// the digest of the file as written, on the helper's command line, which
 	// the runner fixes before the model runs, never in a file the model can
 	// write.
-	skill := boxFile(t, box, p.CodexSkills()+"/crewlet:deploy/SKILL.md")
+	skill := hostFile(t, filepath.Join(record, "skills", "crewlet:deploy", "SKILL.md"))
 	if !strings.Contains(skill, "Run make deploy.") {
 		t.Errorf("the run's skill was not written: %q", skill)
 	}

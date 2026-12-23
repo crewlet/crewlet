@@ -220,8 +220,9 @@ func qwenLoads(t *testing.T) {
 // and `.env`, the home's `.agents/skills` and the working directory's
 // AGENTS.md and `.codex/` stay; Codex starts on the home's config.toml with
 // the run's over it, the home's MCP server beside the run's, and the home's
-// file is back after; the run's skills sit beside the home's, an earlier
-// run's gone; and no posture switches off plugins or skills.
+// file is back after; the run's skills sit beside the home's, a `crewlet:`
+// one this box never wrote among them, and are gone after; and no posture
+// switches off plugins or skills.
 //
 // Mutations, each red: install the run's configuration alone; clear every
 // skill but `.system`; restore features.plugins=false or
@@ -229,8 +230,7 @@ func qwenLoads(t *testing.T) {
 // to the files.
 func codexLoads(t *testing.T) {
 	c := homeCase{
-		left: []string{".codex/skills/crewlet:old/SKILL.md"},
-		kept: []string{".codex/AGENTS.md", ".codex/AGENTS.override.md", ".codex/rules/home.rules",
+		kept: []string{".codex/skills/crewlet:old/SKILL.md", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".codex/rules/home.rules",
 			".codex/hooks.json", ".codex/.env", ".codex/skills/home/SKILL.md", ".codex/skills/.system/kept/SKILL.md",
 			".agents/skills/home/SKILL.md", "workspace/AGENTS.md", "workspace/.codex/config.toml",
 			"workspace/.agents/skills/repo/SKILL.md"},
@@ -258,8 +258,13 @@ func codexLoads(t *testing.T) {
 			t.Errorf("Codex started on a configuration without %q:\n%s", want, cfg)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(p.CodexSkills(), "crewlet:deploy", "SKILL.md")); err != nil {
-		t.Errorf("the run's skill is not beside the home's: %v", err)
+	for _, name := range []string{"crewlet:deploy", "crewlet:old", "home"} {
+		if _, err := os.Stat(filepath.Join(record, "skills", name, "SKILL.md")); err != nil {
+			t.Errorf("Codex started without %s among its skills: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(p.CodexSkills(), "crewlet:deploy")); !os.IsNotExist(err) {
+		t.Errorf("the run's skill is still in the home after the run (%v)", err)
 	}
 	argv := strings.Join(recorded(t, record, "server-argv"), "\n")
 	for _, limit := range []string{"features.plugins", "features.remote_plugin", "skills.bundled"} {

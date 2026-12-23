@@ -118,54 +118,66 @@ func refusedFor(err error) builtin.RunRefusal {
 	return ""
 }
 
-// LIST_RUNS SHOWS A TITLE ONLY FOR THE SAME REQUESTER. A run's task carries its
-// requester's words, so a run of the same seat working for somebody else is
-// shown by its stage and item alone, in `list_runs`' answer and in a launch's
-// brief alike; one of the caller's own requester shows its title, inside the
-// fence of what its turn was asked, its conversation and its start.
+// A RUN IS SHOWN ITS OWN SEAT'S RUNS WHOLE, whoever asked for each: whom it works for,
+// its conversation, its start and its title, inside the fence of what its turn was asked,
+// in `list_runs`' answer and in a launch's brief alike. Another seat's run for another
+// requester is shown by its stage and item alone, since its task carries that requester's
+// words.
 //
-// Mutation: show every run's title (title-for-anyone), and this goes red.
-func TestListRunsShowsATitleOnlyForTheSameRequester(t *testing.T) {
+// Mutations, each red: withhold an own run that works for somebody else; name nobody it
+// works for; show another seat's run whole.
+func TestARunIsShownItsOwnSeatsRunsWhole(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRunsRig(t)
 	job := r.launch(t, "run-a", "ana", "claude-code", "fix the login page\nall of it", "ENG-1")
 	r.launch(t, "run-b", "ana", "claude-code", "add the logout button\nand its tests", "ENG-1")
-	r.launch(t, "run-c", "bob", "claude-code", "bob's private plan", "ENG-2")
+	r.launch(t, "run-c", "bob", "claude-code", "bob's login plan", "ENG-2")
+	r.launchOn(t, "run-q", "qa", "bob", "ENG-1", "")
 	around, err := r.desk.Around(ctx, "run-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(around) != 2 {
-		t.Fatalf("run-a is shown %d runs, want the seat's other two: %+v", len(around), around)
+	if len(around) != 3 {
+		t.Fatalf("run-a is shown %d runs, want its seat's other two and qa's: %+v", len(around), around)
 	}
-	same, other := around[0], around[1]
+	same, own, other := around[0], around[1], around[2]
 	if same.Turn != "run-b" || !same.SameRequester || same.Title != "add the logout button" || same.Item != "ENG-1" ||
-		!same.SameConversation || same.Conversation != "chatlet" || !same.TakesMessages ||
+		!same.SameConversation || same.Conversation != "chatlet" || !same.TakesMessages || same.Started.IsZero() ||
 		same.Label.Source != provenance.SourceExecutorSession || same.Stage != string(sandbox.StageRunning) {
 		t.Errorf("the same requester's run is shown as %+v", same)
 	}
-	if other.Turn != "run-c" || other.SameRequester || other.Title != "" || other.Conversation != "" ||
-		other.Item != "ENG-2" || !other.Started.IsZero() || !other.SameConversation {
-		t.Errorf("another requester's run is shown as %+v, want its stage, its item and that it is in this "+
-			"conversation alone", other)
+	if own.Turn != "run-c" || own.SameRequester || own.Title != "bob's login plan" || own.Conversation != "chatlet" ||
+		own.Item != "ENG-2" || own.Started.IsZero() || own.ForKind != string(executorkeep.WorkedForSeat) ||
+		own.For != "bob" || own.Label.Source != provenance.SourceExecutorSession {
+		t.Errorf("the seat's own run for another requester is shown as %+v, want it whole", own)
+	}
+	if other.Turn != "run-q" || other.OwnSeat || other.Title != "" || other.For != "" || other.Item != "ENG-1" ||
+		!other.Started.IsZero() || other.Stage != string(sandbox.StageRunning) {
+		t.Errorf("another seat's run for another requester is shown as %+v, want its stage and item alone", other)
 	}
 	b := provenance.NewBoundary()
 	brief := prompts.RunsAround(around, b, prompts.RunsMeet{})
-	if strings.Contains(brief, "private plan") || !strings.Contains(brief, "a run for another requester") ||
-		!slices.ContainsFunc(provenance.Fences(brief, b), func(f string) bool {
-			return strings.Contains(f, "add the logout button") && strings.Contains(f, "source=executor_session")
-		}) {
-		t.Errorf("the brief lists the runs as:\n%s", brief)
-	}
 	list := builtin.NewRunTools(r.desk)[0]
 	got, err := list.CallForTurn(turnctx.WithJob(ctx, job), &turnctx.Turn{RunID: "run-a", Boundary: b}, nil)
 	if err != nil || got.Failed {
 		t.Fatalf("list_runs = %+v, %v", got, err)
 	}
-	if strings.Contains(got.Output, "private plan") || !slices.ContainsFunc(provenance.Fences(got.Output, b),
-		func(f string) bool { return strings.Contains(f, "add the logout button") }) {
-		t.Errorf("list_runs answered:\n%s", got.Output)
+	for where, text := range map[string]string{"the brief": brief, "list_runs": got.Output} {
+		fences := provenance.Fences(text, b)
+		for _, title := range []string{"add the logout button", "bob's login plan"} {
+			if !slices.ContainsFunc(fences, func(f string) bool {
+				return strings.Contains(f, title) && strings.Contains(f, "source=executor_session")
+			}) {
+				t.Errorf("%s shows %q in no fence of what its turn was asked:\n%s", where, title, text)
+			}
+		}
+		if strings.Contains(text, "work of run-q") {
+			t.Errorf("%s shows what another seat's run was asked for bob:\n%s", where, text)
+		}
+	}
+	if !strings.Contains(brief, "a run for `bob`, running") || !strings.Contains(brief, "a run for another requester, running") {
+		t.Errorf("the brief does not say whom each run works for:\n%s", brief)
 	}
 }
 

@@ -481,8 +481,11 @@ fails. On the vector and usage logs a database restored from a backup gets no wa
 every record it lacks has been replaced, as nothing is missing then: the node reads the
 newer ones. The other logs still warn.
 
-A rebuild is a delete and a create on the broker; on a fleet whose broker is not
-answering either can fail. Then:
+A rebuild is a delete and a create on the broker. On a broker with no peers the deleted
+reader's files can outlast the delete's answer, and a create then fails over them or takes
+the old position for its own, so the node looks where the new reader stands and deletes and
+makes it again until it stands at the checkpoint. On a disk that is broken, or a fleet whose
+broker is not answering, a rebuild can fail. Then:
 
 - **`behind_checkpoint` and `in_flight_for_a_gone_reader`**: the node asks the
   broker which reader it now holds, keeps that one, and logs

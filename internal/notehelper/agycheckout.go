@@ -17,7 +17,7 @@ import (
 // run started with (the runner's script writes them into the state's
 // handed file), so a firing hands only what was cloned since. Every failure
 // exits 0 with nothing on stdout, its trouble on stderr.
-func runAgyNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+func runAgyNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
 	var in agyHookInput
 	raw, err := io.ReadAll(io.LimitReader(stdin, agyInputBytes))
@@ -33,7 +33,7 @@ func runAgyNested(_ context.Context, f flags, stdin io.Reader, stdout, stderr io
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
 		return exitDone
 	}
-	handed, skipped, err := handNested(c, stderr)
+	handed, skipped, err := handNested(ctx, c, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing a checkout: %v\n", err)
 	}

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,10 +22,12 @@ var passesWait = codexMemoryWait{bound: time.Hour, settle: time.Second, quiet: t
 // helper's steps say of the run's own work (work, "" for over), of the wait
 // (says, "" to wait until ended) and of one look (once); whether the run hit its
 // cap, its end is asked as it waits, its server is gone by its end, or its turn's
-// end comes into its rollout late, behind more lines than a short tail holds.
+// end comes into its rollout late, behind more lines than a short tail holds; or
+// its sessions directory is a person's link.
 type passesCase struct {
 	code, work, says, once  string
 	capped, ask, gone, late bool
+	linked                  bool
 }
 
 // passesRun is one run of [codexRun] and [codexFinish] over a stand-in Codex,
@@ -64,6 +67,12 @@ esac
 `)
 	for _, p := range []string{filepath.Join(bin, "codex"), filepath.Join(bin, "sleep"), paths.CodexNoteHelper()} {
 		if err := os.Chmod(p, 0o700); err != nil { //nolint:gosec // a stand-in the case runs
+			t.Fatal(err)
+		}
+	}
+	if c.linked {
+		kept := t.TempDir()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(paths.CodexSessions()), 0o700), os.Symlink(kept, paths.CodexSessions())); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -108,7 +117,7 @@ esac
 //
 // Mutations, each red: mark before the records are read; read them again after, or
 // look for the turn's end in the rollout's last lines; hold a failed or a capped
-// run, or one with work left; call an unsure or an ended wait done; leave any of
+// run, or one with work left; look for its rollout through no link; call an unsure or an ended wait done; leave any of
 // them unmarked, or a memory that was done marked; ask a server that is gone.
 func TestARunIsHeldUntilCodexsMemoryIsWritten(t *testing.T) {
 	t.Parallel()
@@ -120,6 +129,7 @@ func TestARunIsHeldUntilCodexsMemoryIsWritten(t *testing.T) {
 	}{
 		"done":                      {passesCase{code: "0", says: "done"}, done, false},
 		"done, its turn's end late": {passesCase{code: "0", says: "done", late: true}, done, false},
+		"done, its sessions a link": {passesCase{code: "0", says: "done", linked: true}, done, false},
 		"unsure":                    {passesCase{code: "0", says: "unsure", once: "cut"}, cut, true},
 		"the bound":                 {passesCase{code: "0", says: "cut", once: "cut"}, cut, true},
 		"its server gone":           {passesCase{code: "0", says: "crashed", once: "done", gone: true}, crashed, true},

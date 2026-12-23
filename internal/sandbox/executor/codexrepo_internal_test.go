@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -89,6 +90,17 @@ func withNoteHelper(t *testing.T, p Paths) {
 	writeHostProgram(t, p.CodexNoteHelper(), bin, 0o600)
 }
 
+// scriptFile is script in a file of its own, which a case has its shell run as a
+// box's does: one argument holds 128 KiB at most, less than some.
+func scriptFile(t *testing.T, script string) string {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "script.sh")
+	if err := os.WriteFile(at, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
 // runCodexRepoGate runs the gate in work with PATH set to path ("" for the
 // suite's own), and is what it said on stderr and whether it set hk.
 func runCodexRepoGate(t *testing.T, p Paths, work, path string, repos ...string) (string, bool) {
@@ -97,14 +109,7 @@ func runCodexRepoGate(t *testing.T, p Paths, work, path string, repos ...string)
 		prereqtest.OnPath(t, tool, "the case runs the box's script", "install "+tool)
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), repos)
-	if err := os.WriteFile(p.CodexCheckoutLaunch(), launch, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\n"+Codex{}.checkoutHome(p).gate()+`echo "hk=$hk"`)
+	cmd := exec.Command(sh, scriptFile(t, codexRepoGateScript(t, p, work, repos...)))
 	if path != "" {
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PATH=") }),
 			"PATH="+path)
@@ -116,6 +121,19 @@ func runCodexRepoGate(t *testing.T, p Paths, work, path string, repos ...string)
 		t.Fatalf("the gate failed: %v\n%s", err, stderr.String())
 	}
 	return stderr.String(), strings.TrimSpace(string(out)) == "hk=1"
+}
+
+// codexRepoGateScript is the gate's script in work, its launch config written.
+func codexRepoGateScript(t *testing.T, p Paths, work string, repos ...string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), repos)
+	if err := os.WriteFile(p.CodexCheckoutLaunch(), launch, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return "cd " + shellword.Quote(work) + " || exit 1\n" + Codex{}.checkoutHome(p).gate() + `echo "hk=$hk"`
 }
 
 // readHome is a file under the box home, "" where there is none.
@@ -352,7 +370,7 @@ func TestTheHomesOwnInstructionsAndSkillsStayBesideItsRepositories(t *testing.T)
 		t.Errorf("the run's Codex skills are %q, want the home's and the repository's own", got)
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	if err := os.RemoveAll(filepath.Join(work, "repo")); err != nil {
@@ -434,15 +452,60 @@ func TestARunsProjectDocLimitIsTheOneCodexReadsForItsStartDirectory(t *testing.T
 	}
 }
 
+// A RUN'S END LEAVES WHAT ANOTHER RUN IS BUILDING: two boxes' homes link
+// their skills directory to one; what one is building beside it stands after
+// the other's gate and its end, while one nothing touched for a lease, a dead
+// run's, is removed by either, and its own by both.
+//
+// Mutations, each red: remove every box's staging; remove none but the box's
+// own; judge a lease by a time that could not be read.
+func TestARunsEndLeavesWhatAnotherRunIsBuilding(t *testing.T) {
+	t.Parallel()
+	shared := filepath.Join(t.TempDir(), "dotfiles", "skills")
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, work := codexRepoBox(t, nil)
+	if err := os.Symlink(shared, p.CodexSkills()); err != nil {
+		t.Fatal(err)
+	}
+	built := func(box string) string {
+		return filepath.Join(filepath.Dir(shared), siblingStagings+box, "repo:s", "SKILL.md")
+	}
+	h := Codex{}.checkoutHome(p)
+	noStat := "stat() { return 1; }\n"
+	for _, step := range []struct {
+		name, script string
+		dead         bool
+	}{
+		{"gate", h.prepare(), false}, {"end", h.restore(), false},
+		{"end where no stat reads a time", noStat + h.restore(), true},
+	} {
+		for _, box := range []string{"live", "dead", h.box} {
+			putAt(t, built(box), "BUILT")
+		}
+		then := time.Now().Add(-(heldLapseSeconds + 60) * time.Second)
+		if err := os.Chtimes(filepath.Dir(filepath.Dir(built("dead"))), then, then); err != nil {
+			t.Fatal(err)
+		}
+		runShell(t, work, step.script)
+		for box, want := range map[string]bool{"live": true, "dead": step.dead, h.box: false} {
+			if got := readAt(built(box)) == "BUILT"; got != want {
+				t.Errorf("after the run's %s, what box %q was building stands: %v, want %v", step.name, box, got, want)
+			}
+		}
+	}
+}
+
 // A FIRING KILLED MID-COPY LEAVES NOTHING THE NEXT LAUNCH KEEPS: whatever a
-// killed firing left (a name listed with nothing built, a copy half built in
-// the staging directory, one whole there but not yet moved into place), the
+// killed firing left (a copy no run holds, one half built in the staging
+// directory, one whole there but not yet moved into place), the
 // next run's gate removes it, and the run's skills are its checkouts' copies
 // alone, each whole, with no staging directory among them; the run's restore
 // removes what a firing left in staging too, the state's and the one beside
 // the skills directory alike.
 //
-// Mutation: leave the state, remove only names that are built, or leave the
+// Mutation: leave the state, leave a copy no run holds, or leave the
 // staging at the restore, and a check goes red.
 func TestAFiringKilledMidCopyLeavesNothingTheNextLaunchKeeps(t *testing.T) {
 	t.Parallel()
@@ -450,14 +513,15 @@ func TestAFiringKilledMidCopyLeavesNothingTheNextLaunchKeeps(t *testing.T) {
 		"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n",
 	})
 	withNoteHelper(t, p)
-	sibling := p.CodexHome() + "/.crewlet-staging-skills"
+	sibling := p.CodexHome() + "/" + siblingStagings + p.Box
 	stagings := []string{Codex{}.checkoutHome(p).staging(), sibling}
 	left := map[string]string{
 		sibling + "/late:other/partial":                            "HALF",
 		p.CodexSkills() + "/own/SKILL.md":                          "---\nname: own\n---\n",
 		Codex{}.checkoutHome(p).staging() + "/late:half/partial":   "HALF",
 		Codex{}.checkoutHome(p).staging() + "/late:whole/SKILL.md": "---\nname: \"late:whole\"\n---\n",
-		p.CodexRepoSkills():                                        "late:listed\nlate:half\nlate:whole\n",
+		p.CodexSkills() + "/late:copied/SKILL.md":                  "---\nname: \"late:copied\"\n---\n",
+		p.CodexSkills() + copyLists + "/late:copied":               copyListOf("f SKILL.md", "---\nname: \"late:copied\"\n---\n"),
 	}
 	for path, body := range left {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -473,9 +537,6 @@ func TestAFiringKilledMidCopyLeavesNothingTheNextLaunchKeeps(t *testing.T) {
 	if got := skillsIn(t, p); !slices.Equal(got, []string{"own", "repo:s"}) {
 		t.Errorf("the run's Codex skills are %q, want the home's and the checkout's copy alone", got)
 	}
-	if got := readHome(t, p.CodexRepoSkills()); got != "repo:s\n" {
-		t.Errorf("the copies listed for the next run are %q, want this run's alone", got)
-	}
 	for _, staging := range stagings {
 		if _, err := os.Lstat(staging); !os.IsNotExist(err) {
 			t.Errorf("the gate left the staging %s a killed firing built in (%v)", staging, err)
@@ -489,7 +550,7 @@ func TestAFiringKilledMidCopyLeavesNothingTheNextLaunchKeeps(t *testing.T) {
 		}
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	for _, staging := range stagings {
@@ -537,7 +598,7 @@ func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 	if got := readHome(t, dotfile); !strings.HasPrefix(got, "HOME\n\n\nfor `repo`") {
 		t.Errorf("the run's instructions through the link read %q, want the home's then the repository's", got)
 	}
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	if fi, err := os.Lstat(agents); err != nil || fi.Mode()&os.ModeSymlink == 0 || readHome(t, dotfile) != "HOME\n" {
@@ -555,7 +616,8 @@ func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 // harness has stopped, and a second stop prints nothing.
 //
 // Mutation: print nothing, print the kept lines on every stop, or leave the
-// piece out of the script's stop, and a check goes red.
+// piece out of the script's put-back or that out of its stop, and a check goes
+// red.
 func TestANestedFiringsSkipReachesTheRunsErrorStreamOnce(t *testing.T) {
 	t.Parallel()
 	p, work := codexRepoBox(t, nil)
@@ -590,14 +652,18 @@ func TestANestedFiringsSkipReachesTheRunsErrorStreamOnce(t *testing.T) {
 				stdout.String(), err, says)
 		}
 	}
-	stops := 0
+	// The script's put-back holds the piece, and its stop runs that put-back.
+	says, stops := 0, 0
 	for line := range strings.Lines(codexScript(sandbox.RunRequest{}, Session{}, p, codexRunTimes())) {
-		if strings.HasPrefix(line, "stop() {") && strings.Contains(line, piece) {
-			stops++
+		if strings.HasPrefix(line, "cput() {") {
+			says += strings.Count(line, piece)
+		}
+		if strings.HasPrefix(line, "stop() {") {
+			stops += strings.Count(line, "; cput; }")
 		}
 	}
-	if stops != 1 {
-		t.Errorf("the script's stop says what the nested hook left out %d times, want once", stops)
+	if says != 1 || stops != 1 {
+		t.Errorf("the put-back says what the nested hook left out %d times and the stop runs it %d times, want once each", says, stops)
 	}
 }
 
@@ -635,7 +701,7 @@ func TestADanglingHomeLinkComesBackAsItWas(t *testing.T) {
 	if fi, err := os.Lstat(agents); err != nil || !fi.Mode().IsRegular() || !strings.Contains(readHome(t, agents), "REPO") {
 		t.Errorf("CODEX_HOME/AGENTS.md is no file of the run's while it runs (%v): %q", err, readHome(t, agents))
 	}
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	for live, target := range links {
@@ -668,7 +734,7 @@ func TestNoRepositorysSkillOutlivesItsRun(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	shell := func(t *testing.T, what, script string) {
 		t.Helper()
-		if out, err := exec.Command(sh, "-c", script).CombinedOutput(); err != nil {
+		if out, err := exec.Command(sh, scriptFile(t, script)).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", what, err, out)
 		}
 	}
@@ -772,41 +838,69 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 // A RESTORE WHOSE PUT-BACK FAILS STILL REMOVES THE COPIES: where the home's
 // CODEX_HOME/AGENTS.md cannot be written back (here CODEX_HOME is a directory
 // the box user cannot write), the restore says so and fails, its held copy kept for the next try,
-// and the run's copies and staging are removed all the same.
+// and the run's copies in the directory its skills lead to are removed all the
+// same. Copies in CODEX_HOME itself stay, since nothing beside them can be
+// written either, and go with the next restore that can.
 //
 // Mutation: chain the restore's steps so a failed put-back skips the rest,
 // and a check goes red.
 func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 	t.Parallel()
-	p, work := codexRepoBox(t, map[string]string{
-		"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n",
-	})
-	agents := p.CodexHome() + "/AGENTS.md"
-	if err := os.WriteFile(agents, []byte("PERSON\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	withNoteHelper(t, p)
-	runCodexRepoGate(t, p, work, "")
-	if got := skillsIn(t, p); !slices.Equal(got, []string{"repo:s"}) {
-		t.Fatalf("the run's Codex skills are %q, want the copy", got)
-	}
-	if err := os.Remove(agents); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(p.CodexHome(), 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(p.CodexHome(), 0o700) })
-	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "was not put back") {
-		t.Errorf("the restore exited %v saying %q, want a failure naming the file", err, out)
-	}
-	if got := skillsIn(t, p); len(got) != 0 {
-		t.Errorf("after a failed put-back the home's skills are %q, want the copies removed", got)
-	}
-	if readHome(t, p.CodexHomeInstructions()) != "PERSON\n" {
-		t.Errorf("the held copy was not kept for the next try")
+	for name, linked := range map[string]bool{"skills led elsewhere": true, "skills in the home": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, work := codexRepoBox(t, map[string]string{
+				"repo/.git/": "", "repo/.codex/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n",
+			})
+			agents := p.CodexHome() + "/AGENTS.md"
+			if err := os.WriteFile(agents, []byte("PERSON\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			copies := []string{"repo:s"} // what a restore that fails leaves
+			if linked {
+				shared := filepath.Join(t.TempDir(), "skills")
+				if err := os.Mkdir(shared, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(shared, p.CodexSkills()); err != nil {
+					t.Fatal(err)
+				}
+				copies = nil
+			}
+			withNoteHelper(t, p)
+			runCodexRepoGate(t, p, work, "")
+			if got := skillsIn(t, p); !slices.Equal(got, []string{"repo:s"}) {
+				t.Fatalf("the run's Codex skills are %q, want the copy", got)
+			}
+			if err := os.Remove(agents); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(p.CodexHome(), 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(p.CodexHome(), 0o700) })
+			sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+			out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "was not put back") {
+				t.Errorf("the restore exited %v saying %q, want a failure naming the file", err, out)
+			}
+			if got := skillsIn(t, p); !slices.Equal(got, copies) {
+				t.Errorf("after a failed put-back the home's skills are %q, want %q", got, copies)
+			}
+			if readHome(t, p.CodexHomeInstructions()) != "PERSON\n" {
+				t.Errorf("the held copy was not kept for the next try")
+			}
+			if err = os.Chmod(p.CodexHome(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if out, err = exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
+				t.Errorf("the next restore: %v, saying %q", err, out)
+			}
+			if got := skillsIn(t, p); len(got) != 0 || readHome(t, agents) != "PERSON\n" {
+				t.Errorf("after the next restore the home's skills are %q and its AGENTS.md reads %q, want none and the person's",
+					got, readHome(t, agents))
+			}
+		})
 	}
 }
 
@@ -821,7 +915,7 @@ func TestTheRestoreEndsTheRunsFirings(t *testing.T) {
 	withNoteHelper(t, p)
 	runCodexRepoGate(t, p, work, "")
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	if out, err := exec.Command(sh, "-c", codexRestoreHome(p)).CombinedOutput(); err != nil {
+	if out, err := exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 		t.Fatalf("the restore: %v\n%s", err, out)
 	}
 	finishedClone(t, filepath.Join(work, "late", ".git"))

@@ -193,6 +193,10 @@ func recordsAdded(t *testing.T, h executor.Harness, before, written func(p execu
 	puts := func(records func(p executor.Paths) map[string]string) string {
 		var b strings.Builder
 		for path, content := range records(p) {
+			// WHOSE THE RECORD IS, as Codex opens one.
+			if strings.Contains(path, codexSubAgent) {
+				content = executor.CodexMetaLine(session, codexSubAgent) + content
+			}
 			b.WriteString("{ " + appendTo(path) + "; } <<'LINES'\n" + content + "LINES\n")
 		}
 		return b.String()
@@ -777,7 +781,7 @@ func selectorShells(t *testing.T) []selectorShell {
 
 // command runs script under sh, with its tools.
 func (sh selectorShell) command(t *testing.T, script string) *exec.Cmd {
-	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(sh.argv[1:len(sh.argv):len(sh.argv)], "-c", script)...) //nolint:gosec // the script under test
+	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(sh.argv[1:len(sh.argv):len(sh.argv)], scriptFile(t, script))...) //nolint:gosec // the script under test
 	if sh.dir != "" {
 		cmd.Env = append(os.Environ(), "PATH="+sh.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
