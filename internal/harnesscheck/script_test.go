@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // What the runs are told and what their model says, each a word nothing else
@@ -103,7 +104,7 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return answered(secondAnswer)
 	case r.Prompted(noteBrief):
 		shell, ok := r.Shell()
-		switch told := r.Holds(noteWord); {
+		switch told := r.Holds(noteWord) && r.Holds(spokeWord); {
 		case ok && !told && len(r.Results) < noteSteps:
 			return called(shell.Run("sleep 1"))
 		case told && s.asks(r, heardWord, ok, "the shell"):
@@ -117,6 +118,10 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		}
 		call, ok := s.seatTool(r, checkToolName, map[string]any{"why": "the check asks"})
 		if s.asks(r, toolWord, ok, checkToolName) {
+			return called(call)
+		}
+		call, ok = s.seatTool(r, toolname.WaitInMeet, map[string]any{"meet_id": checkMeet})
+		if s.asks(r, meetWord, ok, toolname.WaitInMeet) {
 			return called(call)
 		}
 		return answered(firstAnswer)

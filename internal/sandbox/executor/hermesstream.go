@@ -207,7 +207,7 @@ func (d *hermesEvents) Line(line []byte) {
 		case ev.Name == hermesTerminal && !whole && strings.HasPrefix(ev.Output, "{"):
 			why := ""
 			if ev.IsError {
-				why = cutShort(hermesPrinted(ev.Output))
+				why = cutShort(hermesShown(ev.Output, "output"))
 			}
 			d.transcript.unfinished(call.seq, ev.CallID, why)
 		case ev.IsError || ev.Name == hermesTerminal && said.Code != 0:
@@ -218,6 +218,9 @@ func (d *hermesEvents) Line(line []byte) {
 			d.transcript.left(call.seq, said.Process)
 		default:
 			d.transcript.ok(call.seq, activityline.Took{})
+			if meetToolOf(ev.Name).hears {
+				d.transcript.answeredInMeet(hermesServerSaid(ev.Output))
+			}
 		}
 	case "result":
 		if strings.TrimSpace(ev.Text) != "" {
@@ -320,18 +323,31 @@ func hermesSays(answer string, said any) (whole bool) {
 	return json.NewDecoder(strings.NewReader(answer)).Decode(said) == nil
 }
 
-// hermesPrinted is what a command printed as far as its cut answer goes, which
-// opens on it: up to the last whole escape before the `...` Hermes ends on.
-func hermesPrinted(cut string) string {
-	printed, _ := strings.CutPrefix(strings.TrimSuffix(cut, "..."), `{"output": "`)
+// hermesShown is the text under key as far as a cut answer goes, which opens on
+// it, as on what a command printed: up to the last whole escape before the `...`
+// Hermes ends on.
+func hermesShown(cut, key string) string {
+	shown, _ := strings.CutPrefix(strings.TrimSuffix(cut, "..."), `{"`+key+`": "`)
 	for range len(`\u001b`) {
 		var said string
-		if json.Unmarshal([]byte(`"`+printed+`"`), &said) == nil {
+		if json.Unmarshal([]byte(`"`+shown+`"`), &said) == nil {
 			return said
 		}
-		printed = printed[:max(len(printed)-1, 0)]
+		shown = shown[:max(len(shown)-1, 0)]
 	}
 	return cut
+}
+
+// hermesServerSaid is what a tool server answered, which Hermes hands on as text
+// under `result` (tools/mcp/handlers.py on 1.1.0), as far as the stream shows it.
+func hermesServerSaid(answer string) string {
+	var said struct {
+		Result string `json:"result"`
+	}
+	if hermesSays(answer, &said) {
+		return said.Result
+	}
+	return hermesShown(answer, "result")
 }
 
 // hermesCommand is how a command ended, as the plugin records it: its exit code

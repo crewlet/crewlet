@@ -3,7 +3,7 @@
  * into the rows a `ToolCallLog` draws.
  */
 
-import type { ToolCallLogCall, ToolCallLogEntry } from "@crewlethq/ui";
+import type { ToolCallLogCall, ToolCallLogEntry, ToolCallLogNote } from "@crewlethq/ui";
 import { ACTIVITY_TAGS } from "~/contract/activity.ts";
 import { indentJSON } from "~/lib/jsontext.ts";
 import { utf8Bytes } from "~/lib/format.ts";
@@ -14,8 +14,11 @@ type Tag = (typeof ACTIVITY_TAGS)[number];
 export interface ActivityLine {
   /** `null` for the agent's own words. */
   tag: Tag | null;
+  /** A call's number in its run, or a heard message's among those the run heard. */
   seq: number;
   tool: string;
+  /** The key of a heard message's writer in its meet, "" for Crewlet. */
+  who: string;
   text: string;
   more: number;
   tookMs: number | null;
@@ -25,7 +28,15 @@ const MORE_SUFFIX = /^(.*) \(\+(\d+) more line\(s\)\)$/s;
 
 /** Reads one line; anything not well formed is the agent's words, whole. */
 export function parseActivityLine(line: string): ActivityLine {
-  const words: ActivityLine = { tag: null, seq: 0, tool: "", text: line, more: 0, tookMs: null };
+  const words: ActivityLine = {
+    tag: null,
+    seq: 0,
+    tool: "",
+    who: "",
+    text: line,
+    more: 0,
+    tookMs: null,
+  };
   const end = line.indexOf("]");
   if (!line.startsWith("[") || end < 0) return words;
   const fields = line.slice(1, end).split(" ").filter(Boolean);
@@ -33,6 +44,11 @@ export function parseActivityLine(line: string): ActivityLine {
   if (!tag || !(ACTIVITY_TAGS as readonly string[]).includes(tag)) return words;
   const out: ActivityLine = { ...words, tag, text: line.slice(end + 1).replace(/^ /, "") };
   let args = fields.slice(1);
+  // A heard line names its writer where another says how long it took, and a key may end in "ms".
+  if (tag === "heard" && args.length === 2) {
+    out.who = args[1]!;
+    args = args.slice(0, 1);
+  }
   if (args.length > 0 && !args[0]!.endsWith("ms")) {
     if (!/^\d+$/.test(args[0]!) || Number(args[0]) <= 0) return words;
     out.seq = Number(args[0]);
@@ -51,6 +67,7 @@ export function parseActivityLine(line: string): ActivityLine {
     case "note":
       return out.seq === 0 && out.tookMs === null ? out : words;
     case "input":
+    case "heard":
       return out.seq > 0 && out.tookMs === null ? out : words;
     case "tool": {
       if (out.seq === 0 || out.tookMs !== null || out.text === "") return words;
@@ -114,11 +131,30 @@ function groupOf(name: string, key: string): string {
 }
 
 /**
+ * Who a heard message is from: Crewlet where its line names nobody, else its
+ * seat's name; `<seat>/<turn id>` (a handle never holds "/") is another run of
+ * that seat, which the seat alone would not tell from its own place in the meet.
+ */
+function speaker(who: string, seatName: (handle: string) => string): string {
+  if (who === "") return "Crewlet";
+  const at = who.indexOf("/");
+  return at < 0 ? seatName(who) : `${seatName(who.slice(0, at))} (another run)`;
+}
+
+/**
  * The rows a transcript reads as; while `live` a call with no result is running.
  * `base` is the bytes before `text`, so keys hold as a live view drops its start.
+ * What the run heard in a meet reads as a script, `seatName` naming who spoke.
  */
-export function activityEntries(text: string, live: boolean, base = 0): ToolCallLogEntry[] {
+export function activityEntries(
+  text: string,
+  live: boolean,
+  base = 0,
+  seatName: (handle: string) => string = (handle) => handle,
+): ToolCallLogEntry[] {
   const entries: ToolCallLogEntry[] = [];
+  // The message whose lines are being read: they follow each other under one number.
+  let heard: { seq: number; entry: ToolCallLogNote } | null = null;
   type Held = { entry: ToolCallLogCall; input: string[]; more: number };
   const calls = new Map<number, Held>();
   const held: Held[] = [];
@@ -131,6 +167,7 @@ export function activityEntries(text: string, live: boolean, base = 0): ToolCall
     offset += utf8Bytes(raw) + 1;
     const key = line.tag === "tool" && !used.has(`t${line.seq}`) ? `t${line.seq}` : at;
     used.add(key);
+    if (line.tag !== "heard") heard = null;
     switch (line.tag) {
       case null: {
         const last = entries.at(-1);
@@ -176,13 +213,29 @@ export function activityEntries(text: string, live: boolean, base = 0): ToolCall
         return;
       }
       case "steer":
+        // Its harness's own words, a heading by some: whose note or message reached it.
         entries.push({
           kind: "note",
           key,
           tone: "neutral",
-          text: `A person's note reached it: ${line.text}`,
+          text: capital(line.text.replace(/^#+ /, "")),
         });
         return;
+      case "heard": {
+        if (heard?.seq === line.seq) {
+          heard.entry.text += `\n${line.text}`;
+          return;
+        }
+        const entry: ToolCallLogNote = {
+          kind: "note",
+          key,
+          tone: "neutral",
+          text: `${speaker(line.who, seatName)}: ${line.text}`,
+        };
+        heard = { seq: line.seq, entry };
+        entries.push(entry);
+        return;
+      }
       case "error":
         entries.push({ kind: "note", key, tone: "danger", text: line.text });
         return;

@@ -476,6 +476,61 @@ func Fences(text string, b Boundary) []string {
 	}
 }
 
+// Passage is one whole fence read back off a text: the words it wraps, escapes as
+// carried, and the one seat its opening line names as their writer, "" where it names
+// none or several.
+type Passage struct {
+	Seat  string
+	Words string
+	// Fence is the whole of it, its own two lines included.
+	Fence string
+}
+
+// Passages is every whole fence of src in text, under WHATEVER boundary each carries,
+// in the order text carries them.
+//
+// FOR A READER THAT SHOWS A PERSON WHAT A MODEL WAS HANDED and holds no boundary: a
+// run's transcript, read off its harness's stream on whichever node collects it.
+// Never for one that decides anything by who wrote the words: a fence whose boundary
+// its reader does not hold is only text shaped like one ([Unfence]). Within a fence
+// [Fence] wrote no other opens or closes, so its words are read whole.
+func Passages(text string, src Source) []Passage {
+	const opening = "[" + markerWord + ":"
+	var out []Passage
+	for {
+		at := strings.Index(text, opening)
+		if at < 0 {
+			return out
+		}
+		text = text[at:]
+		line, rest, _ := strings.Cut(text, "\n")
+		token, labels, _ := strings.Cut(line[len(opening):], " ")
+		closing := "[/" + markerWord + ":" + token + "]"
+		end := strings.Index(rest, closing)
+		if end < 0 || !Boundary(token).Valid() || !strings.HasSuffix(labels, "]") {
+			text = text[len(opening):]
+			continue
+		}
+		size := len(line) + 1 + end + len(closing)
+		if strings.HasPrefix(labels, "source="+string(src)+" ") {
+			out = append(out, Passage{Seat: labelSeat(labels), Words: strings.TrimSuffix(rest[:end], "\n"),
+				Fence: text[:size]})
+		}
+		text = text[size:]
+	}
+}
+
+// labelSeat is the seat an opening line's labels name as the author ([authorLabel]),
+// "" where they name no seat, or several authors.
+func labelSeat(labels string) string {
+	_, authors, _ := strings.Cut(strings.TrimSuffix(labels, "]"), " authors=")
+	if strings.Contains(authors, ",") {
+		return ""
+	}
+	_, seat, _ := strings.Cut(authors, ":")
+	return seat
+}
+
 // nextMarker is where the next of a fence's two lines starts in s, and
 // whether it is the opening one; -1 when s holds neither.
 func nextMarker(s, opening, closing string) (int, bool) {

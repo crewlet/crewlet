@@ -129,7 +129,7 @@ func TestTheStreamsLastLineIsKeptOnlyWhereItStandsInForTheResultFile(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		read, _, err := runner.decodeStream(t.Context(), &collectionPieces{stream: stream}, keep)
+		read, _, err := runner.decodeStream(t.Context(), &collectionPieces{stream: stream, told: &piece{}}, keep)
 		stream.close()
 		if err != nil {
 			t.Fatalf("decodeStream: %v", err)
