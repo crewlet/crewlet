@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -161,6 +162,45 @@ func TestTheSweepKeepsTheNewestRecordAtItsBound(t *testing.T) {
 		return found, err
 	}(); err != nil || !found {
 		t.Errorf("the other log's name is gone (%v, %v)", found, err)
+	}
+}
+
+// WHAT A NAME TAKES is what docs/guides/retention.md prices the code log's at: the table
+// travels in every snapshot, a row a record. Most of it is the log's name, once in the row
+// and once in the key. Rows of a log written alone, from a million on.
+//
+// Mutation: give the table one more index.
+func TestANameTakesItsMeasuredBytes(t *testing.T) {
+	t.Parallel()
+	const stream, names, batch = "CREWLET_CODE_LOG", 20_000, 200
+	db, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() { _ = db.Close() })
+	file := storetest.ReplicatedDB(t, estate)
+	size := func() int64 {
+		if err := store.Checkpoint(t.Context(), file.SQL(), file.Path()); err != nil {
+			t.Fatal(err)
+		}
+		held, err := os.Stat(file.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held.Size()
+	}
+	before := size()
+	for from := uint64(1_000_000); from < 1_000_000+names; from += batch {
+		records := make([]Record, batch)
+		for i := range records {
+			seq := from + uint64(i)
+			records[i] = Record{Position: Position{Stream: stream, Generation: 1, Seq: seq}, StoredAt: consumedInstant(seq)}
+		}
+		if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
+			return tables{stream: stream}.writeConsumed(t.Context(), tx, records, db.Caps().MaxVariables)
+		}); err != nil {
+			t.Fatalf("name the records: %v", err)
+		}
+	}
+	if each := float64(size()-before) / names; each < 73 || each > 81 {
+		t.Errorf("a name takes %.1f bytes, where docs/guides/retention.md says about 77", each)
 	}
 }
 
