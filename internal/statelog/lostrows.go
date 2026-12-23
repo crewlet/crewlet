@@ -44,6 +44,19 @@ func LostRowsSaid(lost []LostRows) string {
 	return words.And(said)
 }
 
+// UnreadSaid is what follows [LostRowsSaid] where the logs streams could not be asked, so
+// that a list somebody decides by never reads as whole when it is not; empty for none.
+func UnreadSaid(streams []string) string {
+	if len(streams) == 0 {
+		return ""
+	}
+	said := make([]words.Said, len(streams))
+	for i, stream := range streams {
+		said[i] = words.Said(stream)
+	}
+	return ". Whether this node's rows also hold records that " + words.And(said) + " lost couldn't be read yet"
+}
+
 // RowsTheLogLost is what the rows at checkpoint cp hold of its log that the log,
 // whose stream was created at created, does not; nil where it holds them all, or
 // where nothing can be compared ([CheckpointDiverged]).

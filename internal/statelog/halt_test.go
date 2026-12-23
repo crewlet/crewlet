@@ -130,9 +130,10 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
 			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9},
-				{Stream: "CREWLET_THIRD", To: 2}})
+				{Stream: "CREWLET_THIRD", To: 2}}, []string{"CREWLET_FOURTH", "CREWLET_FIFTH"})
 			return halted(t, h, statelog.ErrGenerationPassed)
-		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which no other node is known to hold and nobody has given up"},
+		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which no other node is known to hold and nobody has given up. " +
+			"Whether this node's rows also hold records that CREWLET_FOURTH and CREWLET_FIFTH lost couldn't be read yet. Decide whose"},
 		{statelog.StopUndecidedRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -140,7 +141,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Fatal("a stream created an hour later established no rebuild")
 			}
 			passByPeer(t, h)
-			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}})
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil)
 			return h
 		}, "with the records 4 to 9 of CREWLET_OTHER, which no other node is known to hold and nobody has given up"},
 	} {

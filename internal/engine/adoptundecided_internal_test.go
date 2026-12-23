@@ -872,7 +872,7 @@ func TestTheLogsAnswerWhatTheRowsHoldInsideOneBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		domains, began := registeredDomains(), time.Now()
 		answered := make([]bool, len(domains))
-		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
+		_, err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
 			if i != 1 && i != 3 {
 				answered[i] = true
 				return false, nil
@@ -903,14 +903,16 @@ func TestTheLogsAnswerWhatTheRowsHoldInsideOneBudget(t *testing.T) {
 
 // ONE LOG THAT SETTLES IT NEEDS NO OTHER. The node stays out over what that one lost, so a
 // log still silent once they are called late is waited for no longer, and refuses nothing.
-// Until then the others may add theirs, which the operator reads.
+// Until then the others may add theirs, which the operator reads. One that gave no answer,
+// cut off or failed at once, is handed back by name, for that list may lack what it lost.
 //
-// Mutations: wait for every log; cut the others off at once; refuse over the silent one.
+// Mutations: wait for every log; cut the others off at once; refuse over the silent one;
+// hand back the late one alone, or none.
 func TestALogThatLostTheRowsEndsTheWaitForASilentOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		domains, began := registeredDomains(), time.Now()
 		answered := make([]bool, len(domains))
-		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
+		unanswered, err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
 			switch i {
 			case 0:
 				return true, nil
@@ -923,12 +925,17 @@ func TestALogThatLostTheRowsEndsTheWaitForASilentOne(t *testing.T) {
 					return false, ctx.Err()
 				case <-time.After(logLateAfter - time.Second):
 				}
+			case 3:
+				return false, errors.New("the broker refused the read")
 			}
 			answered[i] = true
 			return false, nil
 		})
 		if err != nil {
 			t.Errorf("with one log's word that settles it the logs said %v, want nothing refused", err)
+		}
+		if got, want := namesOf(unanswered), namesOf([]statelog.Domain{domains[1], domains[3]}); !slices.Equal(got, want) {
+			t.Errorf("the logs handed back as unanswered are %v, want %v", got, want)
 		}
 		if took := time.Since(began); took != logLateAfter {
 			t.Errorf("the logs were waited for %s, want %s", took, logLateAfter)

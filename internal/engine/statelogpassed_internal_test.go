@@ -400,8 +400,8 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	}
 	// A DONOR THAT IS NOT READY ENDS NO FAULT OF THIS NODE'S OWN, a full volume say:
 	// the alarm would clear at one ask and fire again at the next.
-	s.snapshotAsked(joinUnable, nil)
-	s.snapshotAsked(joinDonorUnready, nil)
+	s.snapshotAsked(joinUnable, joinNeed{})
+	s.snapshotAsked(joinDonorUnready, joinNeed{})
 	if halt, stands := running.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopNotInstalled {
 		t.Fatalf("Halted = %+v (%v) once a busy donor answered, want %s", halt, stands, statelog.StopNotInstalled)
 	}

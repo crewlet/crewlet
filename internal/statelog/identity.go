@@ -362,8 +362,9 @@ type passedGeneration struct {
 	waits StopCause
 
 	// kept is what [StopUndecided] waits over, as an operator reads it
-	// ([Runner.SnapshotKeptOut]). Said already, so two verdicts stay comparable.
-	kept string
+	// ([Runner.SnapshotKeptOut]), and besides which logs could not be asked. Said
+	// already, so two verdicts stay comparable.
+	kept, besides string
 
 	// vanished is a writer that opened the generation and is gone, with nobody in
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).

@@ -123,7 +123,7 @@ const rebuiltRemedy = "bring back one that does, with its database: this node ca
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
-	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up"
+	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up{besides}"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
 	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then evict it, start " +
 	"it, wait until it has taken the snapshot, and readmit it; or " + MoveAside + " and start it. "
@@ -225,8 +225,9 @@ type Halt struct {
 	Cause StopCause
 	At    Position
 
-	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over.
-	Kept string
+	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over, and Besides
+	// what is said of the logs that could not be asked ([UnreadSaid]).
+	Kept, Besides string
 
 	// EachOwn is a log every data node keeps its own copy of, so each
 	// re-anchors it ([Domain.ClaimsIdentity] false).
@@ -245,7 +246,7 @@ func (h Halt) said() string {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
 	}
 	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At,
-		strings.ReplaceAll(words[0], "{kept}", h.Kept),
+		strings.NewReplacer("{kept}", h.Kept, "{besides}", h.Besides).Replace(words[0]),
 		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
 
@@ -278,7 +279,7 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 			cause = rebuilt
 		}
 		waiting := halt(cause)
-		waiting.Kept = r.passed.kept
+		waiting.Kept, waiting.Besides = r.passed.kept, r.passed.besides
 		return waiting, cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true

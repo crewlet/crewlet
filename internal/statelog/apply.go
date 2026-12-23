@@ -1434,14 +1434,17 @@ func (r *Runner) PassedUnread() {
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
-	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = waits, "", failures{} })
+	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.besides, p.unasked = waits, "", "", failures{} })
 }
 
 // SnapshotKeptOut records that this node adopts no snapshot, since one replaces
-// every row and only an operator can give up kept ([RowsTheLogLost]).
-func (r *Runner) SnapshotKeptOut(kept []LostRows) {
-	said := LostRowsSaid(kept)
-	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = StopUndecided, said, failures{} })
+// every row and only an operator can give up kept ([RowsTheLogLost]). unread is the
+// streams that could not be asked, which may have lost more of them.
+func (r *Runner) SnapshotKeptOut(kept []LostRows, unread []string) {
+	said, besides := LostRowsSaid(kept), UnreadSaid(unread)
+	r.updatePassed(func(p *passedGeneration) {
+		p.waits, p.kept, p.besides, p.unasked = StopUndecided, said, besides, failures{}
+	})
 }
 
 // SnapshotUnasked records an ask that failed before anybody answered it, so it
@@ -1459,7 +1462,7 @@ func (r *Runner) SnapshotFound() {
 	r.updatePassed(func(p *passedGeneration) {
 		p.unasked = failures{}
 		if p.waits == StopNoDonor || p.waits == StopUndecided {
-			p.waits, p.kept = "", ""
+			p.waits, p.kept, p.besides = "", "", ""
 		}
 	})
 }

@@ -2418,10 +2418,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	outcome, need, err := e.join(ctx, s, s.openLogs())
 	switch {
 	case outcome != "":
-		s.snapshotAsked(outcome, need.kept)
+		s.snapshotAsked(outcome, need)
 	case errors.Is(err, statelog.ErrEstateNotRestored):
 		// Fetched, and no database left open: this node's own fault too.
-		s.snapshotAsked(joinUnable, nil)
+		s.snapshotAsked(joinUnable, joinNeed{})
 	case err != nil && ctx.Err() == nil:
 		// Nobody answered: no log was asked for a snapshot, whichever read failed.
 		for _, running := range s.running() {
@@ -2465,10 +2465,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 // ([statelog.Runner.SnapshotAsked]): an artefact covers every log, so its absence
 // keeps every passed one waiting. A donor that is not ready says nothing of a
 // fault of this node's own, which only an install ends.
-func (s *stateLog) snapshotAsked(outcome joinOutcome, kept []statelog.LostRows) {
+func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
 	for _, running := range s.running() {
 		if outcome == joinKeptOut {
-			running.runner.SnapshotKeptOut(kept)
+			running.runner.SnapshotKeptOut(need.kept, need.unread)
 			continue
 		}
 		if outcome == joinDonorUnready {
@@ -2654,8 +2654,10 @@ type joinNeed struct {
 
 	// kept is what keeps this node from adopting: what its rows hold that a log lost and
 	// no peer has re-anchored past ([stateLog.undecided]), or, once donors have answered,
-	// what none of them is shown to hold ([joinNeed.notHeld]).
-	kept []statelog.LostRows
+	// what none of them is shown to hold ([joinNeed.notHeld]). unread is the streams that
+	// gave no answer to the first, so kept may lack what they lost.
+	kept   []statelog.LostRows
+	unread []string
 }
 
 // replayable answers, for every registered domain, whether this node can reach
@@ -2785,11 +2787,11 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows}
 	if len(behind)+len(passed) > 0 {
-		kept, holding, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
+		kept, holding, unread, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
 		if err != nil {
 			return joinNeed{}, err
 		}
-		need.kept, need.want.Holding = kept, holding
+		need.kept, need.want.Holding, need.unread = kept, holding, unread
 	}
 	return need, nil
 }
