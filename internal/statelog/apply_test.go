@@ -2496,6 +2496,11 @@ func TestACheckpointPastTheEndIsTheRunnersVerdictWhileTheEndStaysBelow(t *testin
 	}); err != nil {
 		t.Fatalf("rewrite the checkpoint: %v", err)
 	}
+	// NOTHING PAST IT YET, as from a member that is catching up: the loop reads
+	// on from what it loaded, and past it before the poll below looks.
+	h.fetch.mu.Lock()
+	h.fetch.withhold = len(h.fetch.log)
+	h.fetch.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	errs := make(chan error, 1)
