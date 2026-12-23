@@ -209,7 +209,7 @@ func TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief(t *testi
 		writeFile(t, shared, "{}")
 		req.Spec.CredentialFiles = map[string]string{loginRel: shared}
 		box := NewFakeSandbox("box-1")
-		if err := box.SeedLogin(t.Context(), req.Spec.CredentialFiles, nil, nil); err != nil {
+		if _, err := box.HoldLogin(t.Context(), req.Spec.CredentialFiles, nil, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		opened := PendingRun{TurnID: "t1", AgentHandle: "swe", LaunchSeq: 2, Prior: PriorBox{Writer: "2.3.2"}}

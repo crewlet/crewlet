@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 )
 
@@ -59,6 +60,27 @@ func identityAt(doc any, path []string) (any, bool) {
 	return each, true
 }
 
+// entriesAt is the path of each object of doc that pattern names, a `*` part standing
+// for every key there; doc's own, empty, for no pattern.
+func entriesAt(doc map[string]any, pattern []string) [][]string {
+	if len(pattern) == 0 {
+		return [][]string{{}}
+	}
+	keys := pattern[:1]
+	if pattern[0] == "*" {
+		keys = slices.Sorted(maps.Keys(doc))
+	}
+	var out [][]string
+	for _, key := range keys {
+		if below, ok := doc[key].(map[string]any); ok {
+			for _, rest := range entriesAt(below, pattern[1:]) {
+				out = append(out, append([]string{key}, rest...))
+			}
+		}
+	}
+	return out
+}
+
 // absentIdentity stands, under a `*` part, for an entry holding no value at
 // the rest of the path ([identityAt]).
 type absentIdentity struct{}
@@ -67,7 +89,7 @@ type absentIdentity struct{}
 // a `*` part walks every key of an object, or index of an array, that both
 // hold, so an entry the home added is never carried. Only a leaf dst already
 // holds takes a value, and only one of its kind ([sameLeaf]): a value the home
-// lacks, or of another kind, leaves dst's. A path ending at an object, or at an
+// lacks or emptied, or of another kind, leaves dst's. A path ending at an object, or at an
 // array holding anything but strings or numbers, carries nothing.
 func carryKey(dst, src any, path []string) {
 	if len(path) == 0 {
@@ -100,7 +122,9 @@ func carryKey(dst, src any, path []string) {
 		return
 	}
 	if len(path) == 1 {
-		if current, present := d[path[0]]; present && sameLeaf(current, from) {
+		// AN EMPTIED STRING IS NO REFRESH: a harness empties the tokens of a
+		// refused one, and the shared login may still sign in.
+		if current, present := d[path[0]]; present && from != "" && sameLeaf(current, from) {
 			d[path[0]] = from
 		}
 		return
@@ -250,4 +274,59 @@ func setKey(doc map[string]any, path []string, v any) {
 		doc = next
 	}
 	doc[path[len(path)-1]] = v
+}
+
+// dropKey takes what is at path out of doc, and with it each object on the way
+// that is left empty.
+func dropKey(doc map[string]any, path []string) {
+	if len(path) == 1 {
+		delete(doc, path[0])
+		return
+	}
+	next, ok := doc[path[0]].(map[string]any)
+	if !ok {
+		return
+	}
+	if dropKey(next, path[1:]); len(next) == 0 {
+		delete(doc, path[0])
+	}
+}
+
+// moveKey moves what is at path in from to into, nil to keep none.
+func moveKey(into, from map[string]any, path []string) {
+	value, held := lookupKey(from, path)
+	if !held {
+		return
+	}
+	if into != nil {
+		setKey(into, path, value)
+	}
+	dropKey(from, path)
+}
+
+// settingPaths is the path to each value of doc that is no object, or an empty
+// one, below prefix, sorted.
+func settingPaths(doc map[string]any, prefix []string) [][]string {
+	var paths [][]string
+	for _, key := range slices.Sorted(maps.Keys(doc)) {
+		path := append(slices.Clone(prefix), key)
+		if below, ok := doc[key].(map[string]any); ok && len(below) > 0 {
+			paths = append(paths, settingPaths(below, path)...)
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+// overlay puts every value of src into dst, an object both hold merged.
+func overlay(dst, src map[string]any) {
+	for key, value := range src {
+		from, isObject := value.(map[string]any)
+		if into, both := dst[key].(map[string]any); isObject && both {
+			overlay(into, from)
+			continue
+		}
+		dst[key] = value
+	}
 }

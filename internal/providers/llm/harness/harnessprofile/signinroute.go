@@ -55,6 +55,10 @@ type SignInRoute struct {
 	// Skip is the one of MaySign that turns off the signing of the route's calls by
 	// a cloud's keys (CLAUDE_CODE_SKIP_BEDROCK_AUTH); empty for none.
 	Skip string `yaml:"skip,omitempty"`
+
+	// SkipValue is the one value of Skip the harness takes as on, where it takes
+	// one (pi's 1); empty for one that takes any but an off ([switchedOn]).
+	SkipValue string `yaml:"skip_value,omitempty"`
 }
 
 // RegionalService is a service of AWS a harness signs in to beside its model's.
@@ -341,10 +345,18 @@ func (s SignIns) displaces(r SignInRoute, name string) bool {
 // entrySkips reports whether the entry turns off the signing of r's calls, and the
 // agent does not turn it on again.
 func (s SignIns) entrySkips(r SignInRoute) bool {
-	if value, set := s.own[r.Skip]; set && !switchedOn(value) {
+	if value, set := s.own[r.Skip]; set && !r.skips(value) {
 		return false
 	}
-	return r.Skip != "" && switchedOn(s.entry[r.Skip])
+	return r.Skip != "" && r.skips(s.entry[r.Skip])
+}
+
+// skips reports whether value, of r's Skip, turns the signing off.
+func (r SignInRoute) skips(value string) bool {
+	if r.SkipValue != "" {
+		return value == r.SkipValue
+	}
+	return switchedOn(value)
 }
 
 // signsIn reports whether name, one of the agent's, would sign r's calls in as
@@ -488,6 +500,9 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		}
 		if r.Skip != "" && !slices.Contains(r.MaySign, r.Skip) {
 			add("sign_in_routes[%d] skip %q is not one of the route's may_sign", i, r.Skip)
+		}
+		if r.SkipValue != "" && r.Skip == "" {
+			add("sign_in_routes[%d] skip_value is set without skip", i)
 		}
 		if r.Switch != "" && !envref.ValidName(r.Switch) {
 			add("sign_in_routes[%d] %q is not an environment variable name", i, r.Switch)

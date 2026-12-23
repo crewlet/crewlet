@@ -144,16 +144,16 @@ func unquote(value string) string {
 }
 
 // ReadFile is the variables a whole .env assigns, read as a dotenv tool reads
-// them (Hermes Agent 0.23.3's tokenizer): a byte-order mark set aside, blank
+// them (python-dotenv, which Hermes Agent 0.23.3 and 1.0.8 load it by): a byte-order mark set aside, blank
 // lines and lines opening with `#` skipped, an `export` prefix, a value in
 // double quotes taking `\"` and `\\` escapes, one in single quotes taken as
 // written, and a `#` comment after a quoted value's closing quote, or after a
 // space in a bare one, dropped.
 //
 // A name is what comes before the line's first `=`, its spaces trimmed, as
-// that reader takes it, so `MY-KEY=x` is MY-KEY. What two readers could take
-// two ways is refused: a line holding no `=` or no name, or a name assigned
-// twice, which one reader takes the first of and another the last.
+// that reader takes it, so `MY-KEY=x` is MY-KEY, and of a name assigned twice the
+// last holds, as a file something appended to. A line holding no `=` or no name is
+// refused: two readers could take it two ways.
 func ReadFile(content []byte) (map[string]string, error) {
 	vars := map[string]string{}
 	text := strings.TrimPrefix(string(content), "\ufeff")
@@ -168,9 +168,6 @@ func ReadFile(content []byte) (map[string]string, error) {
 		name, value, found := strings.Cut(line, "=")
 		if name = strings.TrimSpace(name); !found || name == "" {
 			return nil, fmt.Errorf("envfile: line %d is no assignment", n+1)
-		}
-		if _, set := vars[name]; set {
-			return nil, fmt.Errorf("envfile: %s is assigned twice", name)
 		}
 		vars[name] = dotenvValue(withoutComment(value))
 	}
