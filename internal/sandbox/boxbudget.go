@@ -118,6 +118,8 @@ type boxWaiter struct {
 type BoxAdmission struct {
 	b     *BoxBudget
 	holds BoxRoom
+	// launch is the launch it stands for ([BoxAdmission.For]).
+	launch string
 }
 
 // NewBoxBudget is a budget of room told to meter (nil measures nothing).
@@ -209,6 +211,17 @@ func (b *BoxBudget) Holds(box string) BoxRoom {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.bound[box].Room
+}
+
+// For says which launch a stands for, whose row names its box a moment before the
+// hold moves onto it ([BoxAdmission.Bind]): a recount in between counts a alone.
+func (a *BoxAdmission) For(launch string) {
+	if a == nil || a.b == nil {
+		return
+	}
+	a.b.mu.Lock()
+	defer a.b.mu.Unlock()
+	a.launch = launch
 }
 
 // Bind moves a's hold onto box for launch, whose job is started in it. The box
@@ -375,10 +388,21 @@ func (b *BoxBudget) Counted() bool {
 	return b.counted
 }
 
-// atWorkLocked is what held has box holding, nothing for a job known over.
+// admittedLocked reports whether an admission not bound yet stands for launch.
+func (b *BoxBudget) admittedLocked(launch string) bool {
+	for a := range b.granted {
+		if launch != "" && a.launch == launch {
+			return true
+		}
+	}
+	return false
+}
+
+// atWorkLocked is what held has box holding, nothing for a job known over or one
+// whose launch's admission holds its room still ([BoxAdmission.For]).
 func (b *BoxBudget) atWorkLocked(box string, held map[string]BoxHold) BoxHold {
 	hold := held[box]
-	if over, known := b.over[box]; known && over == hold.Launch {
+	if over, known := b.over[box]; known && over == hold.Launch || b.admittedLocked(hold.Launch) {
 		return BoxHold{}
 	}
 	return hold
