@@ -475,18 +475,17 @@ func TestACodexRunStartsUnderAUmaskThatLetsAGroupWrite(t *testing.T) {
 	}
 }
 
-// A CODEX BOX CONTINUES ITS OWN COPY OF A SESSION ONLY ON THE ONE SUPPORTED
-// RELEASE, as the engine asks it before a relaunch in the box hands the brief
-// that continues the copy: exactly 0.171.0 does; a newer, older or pre-release
-// Codex does not, naming what it found. A runner whose harness holds no
-// release to its own copy answers yes without asking the box.
+// A CODEX BOX TAKES UP ITS OWN COPY OF A SESSION ON THE RELEASE THAT WROTE IT OR A
+// NEWER ONE, as the engine asks it before a relaunch in the box hands the brief that
+// continues the copy: an older or pre-release Codex does not, naming what it found. A
+// runner whose harness holds no release to its own copy answers yes without asking.
 //
-// Mutation: answer yes for every Codex, compare releases by order, or read a
-// pre-release as its numbers, and a row goes red.
-func TestACodexBoxTakesUpItsOwnCopyOnlyOnTheOneSupportedRelease(t *testing.T) {
+// Mutation: answer yes for every Codex, or read a pre-release as its numbers, and a
+// row goes red.
+func TestACodexBoxTakesUpItsOwnCopyOnlyWhereItReadsIt(t *testing.T) {
 	t.Parallel()
 	for release, want := range map[string]string{
-		"0.171.0": "", "0.172.0": "Codex 0.172.0", "0.170.9": "Codex 0.170.9",
+		"0.171.0": "", "0.172.0": "", "0.170.9": "Codex 0.170.9",
 		"0.171.0-alpha.1": "named no release",
 	} {
 		runner, box, _ := codexBox(t, release)

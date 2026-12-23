@@ -74,7 +74,7 @@ func TestACodexSessionItsHomeCompressedContinues(t *testing.T) {
 			t.Parallel()
 			p := codexCompressedBox(t, whole, c.helper)
 			out, errText, code := codexShell(t, p.Home, codexPrinted("codex-cli "+codexCarryRelease)+
-				codexSessionGate(Session{ID: codexThread, Continues: true}, p, false)+"before=0\n"+
+				codexSessionGate(Session{ID: codexThread, Continues: true}.by(codexCarryRelease), p, false)+"before=0\n"+
 				codexRunStart(p, codexThread)+`printf '%s\n%s\n%s\n' "$k" "$w" "$before"`)
 			if code != 0 {
 				t.Fatalf("the gate exited %d: %s", code, errText)
@@ -149,7 +149,7 @@ func TestAMovedCodexSessionCompressedBetweenTwoMovesContinues(t *testing.T) {
 		if err := errors.Join(turn.move(), os.WriteFile(p.CodexConfig(), []byte("continued\n"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		if _, k, w, said := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+		if _, k, w, said := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "yes" {
 			left, _, _ := codexShell(t, p.Home, "find "+shellword.Quote(p.CodexSessions())+" -type f")
 			t.Fatalf("%s: continued %q because %q (%s); the copies left are %q", turn.name, k, w, said, left)
 		}
@@ -183,7 +183,7 @@ func TestAStaleCompressedCodexCopyDoesNotDefeatACarriedArchive(t *testing.T) {
 	if err := os.WriteFile(p.SessionCarried(), codexFile(t, packed.SessionCapture()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false)
+	s, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false)
 	if s != codexThread || k != "yes" || w != "" {
 		t.Fatalf("the gate named %q continued %q why %q, want the carried thread continued", s, k, w)
 	}

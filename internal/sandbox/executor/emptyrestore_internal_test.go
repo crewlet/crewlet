@@ -33,16 +33,16 @@ func TestAnArchiveWithAnEmptyConversationIsNotRestored(t *testing.T) {
 		brief   string // the shell printing the brief the run was left to read
 	}{
 		"Copilot": {"session-state/" + id + "/events.jsonl", nil, "GitHub Copilot CLI " + copilotFloor() + ".",
-			func(p Paths) string { return copilotSessionGate(session, p, false) }, "cat"},
+			func(p Paths) string { return copilotSessionGate(session.by(copilotFloor()), p, false) }, "cat"},
 		"Kimi Code": {"wd_work_0123456789ab/" + id + "/agents/main/wire.jsonl",
 			map[string]string{"wd_work_0123456789ab/" + id + "/state.json": `{"cwd":"/w"}`}, kimiSupported(),
 			// In the directory its driver files a session under.
 			func(p Paths) string {
 				return "cd " + shellword.Quote(p.WorkDir()) + "; export KIMI_CODE_HOME=" + shellword.Quote(p.KimiHome()) + "\n" +
-					kimiSessionGate(session, p, false)
+					kimiSessionGate(session.by(kimiSupported()), p, false)
 			}, "cat"},
 		"Muse Code": {"2026/11/22/" + id + "/session.jsonl", nil, "Muse Code " + museSupported(),
-			func(p Paths) string { return museSessionGate(session, p, false) }, `cat "${p:-/dev/null}"`},
+			func(p Paths) string { return museSessionGate(session.by(museSupported()), p, false) }, `cat "${p:-/dev/null}"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			paths := museScriptHome(t, nil)

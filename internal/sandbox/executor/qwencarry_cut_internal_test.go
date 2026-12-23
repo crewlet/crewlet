@@ -84,7 +84,7 @@ func TestAQwenNoteNoReplyFollowedIsCutBeforeTheLoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			script := "v=" + qwenRelease() + "\n" +
-				chatSessionGate(Session{ID: session, Continues: true, Fresh: fresh}, paths, qwenGate(paths, nil)) +
+				chatSessionGate(Session{ID: session, Continues: true, Fresh: fresh}.by(qwenRelease()), paths, qwenGate(paths, nil)) +
 				`printf '%s %s' "$k" "$cf"`
 			cmd := exec.CommandContext(t.Context(), sh, "-c", script) //nolint:gosec // the script under test
 			cmd.Dir = work
@@ -110,7 +110,7 @@ func TestAQwenNoteNoReplyFollowedIsCutBeforeTheLoad(t *testing.T) {
 	t.Run("before the start mark", func(t *testing.T) {
 		t.Parallel()
 		script := qwenScript(sandbox.RunRequest{Brief: "x", Resume: session},
-			Session{ID: session, Continues: true, Fresh: fresh}, Paths{Home: "/home/crewlet"}, time.Second)
+			Session{ID: session, Continues: true, Fresh: fresh}.by(qwenRelease()), Paths{Home: "/home/crewlet"}, time.Second)
 		cut, mark := strings.Index(script, qwenUnansweredCut()), strings.Index(script, `n=$(wc -l < "$cf"`)
 		if cut < 0 || mark < 0 || cut > mark {
 			t.Errorf("the cut is at %d of the script and the start mark at %d; want the cut first", cut, mark)

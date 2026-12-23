@@ -37,7 +37,7 @@ func TestAContinuedCodexRunsWaitForItsHelpersJoinEndsOnItsOwn(t *testing.T) {
 				c.helper+"\n"), 0o700)
 			script := goneFunction + "k=yes sid=" + codexThread + " apid= endasked=" + c.asked + "\nend() { :; }\nendbefore() { : > " +
 				helper + ".stop; exit 143; }\n" + codexStartHelper(sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 1}},
-				Session{ID: codexThread, Continues: true}, p) + "echo past\n: > " + helper + ".stop\nwait\n"
+				Session{ID: codexThread, Continues: true}.by(codexCarryRelease), p) + "echo past\n: > " + helper + ".stop\nwait\n"
 			out, stderr, code := codexShell(t, p.Home, script)
 			if out != c.out || code != c.code {
 				t.Fatalf("the script printed %q and exited %d (%s), want %q and %d", out, code, stderr, c.out, c.code)

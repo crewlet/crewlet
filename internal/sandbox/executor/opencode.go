@@ -214,8 +214,7 @@ func (OpenCode) ResidentPeak() ResidentPeak {
 	return measuredPeak("2.3.2", 626, 688, 996, 1529, 2232)
 }
 
-// resumesOnLaunchRoute: measured on 2.3.2, the one release supported
-// ([launchRouted]): created on a
+// resumesOnLaunchRoute: measured on 2.3.2 ([launchRouted]): created on a
 // provider whose baseURL was stub A, `run --session` with it at stub B, with
 // another provider id at B, and with both configured and `--model` naming B's;
 // each resumed request (25187 bytes, the first run's prompt in it) reached B.
@@ -451,34 +450,18 @@ func (OpenCode) layout() archiveLayout { return archiveDocument }
 // ([carrier.charges]).
 func (OpenCode) charges(string, string) bool { return true }
 
-// Continues reports whether a session written by OpenCode release writer can
-// be continued in a box whose OpenCode is release box ([carrier]): only where
-// both are exactly [openCodeRelease]; a box whose release does not read
-// refuses ([boxNamedNoRelease]), and any other pair starts fresh.
-func (o OpenCode) Continues(box, writer string) (bool, string) {
-	switch {
-	case !releaseReads(box):
-		return false, boxNamedNoRelease("OpenCode")
-	case box != openCodeRelease():
-		return false, fmt.Sprintf("this box runs OpenCode %s, and a carried session continues only on "+
-			"OpenCode %s", box, openCodeRelease())
-	}
-	return o.ContinuesWriter(writer)
+// releases is which releases of OpenCode continue a session ([releaseRule]).
+func (OpenCode) releases() releaseRule {
+	return releaseRule{harness: "OpenCode", floor: openCodeRelease()}
 }
 
-// ContinuesWriter reports whether a session OpenCode release writer wrote can
-// be continued at all ([carrier]): exactly [openCodeRelease]. A writer that
-// does not read continues nowhere ([writerNamedNoRelease]).
-func (OpenCode) ContinuesWriter(writer string) (bool, string) {
-	if !releaseReads(writer) {
-		return false, writerNamedNoRelease("OpenCode")
-	}
-	if writer != openCodeRelease() {
-		return false, fmt.Sprintf("the session was written by OpenCode %s, and only a session %s wrote "+
-			"continues in another box", writer, openCodeRelease())
-	}
-	return true, ""
+// Continues is the rule of [OpenCode.releases] on a session carried to box ([carrier]).
+func (h OpenCode) Continues(box, writer string) (bool, string) {
+	return h.releases().continues(box, writer)
 }
+
+// ContinuesWriter is [OpenCode.Continues] judged of the writer alone ([carrier]).
+func (h OpenCode) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
 
 // openCodeOlderCheck is the script's refusal of a box whose OpenCode 2 is
 // older than [openCodeRelease], its release read off `$v` as [releaseOf]
@@ -849,13 +832,9 @@ func openCodeSessionGate(session Session, paths Paths, rewired bool) string {
 	} else {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$sid $d" %s 2> /dev/null; then h= own=1; fi`, digests)
 	}
-	line(`if [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ]; then w='it is not in this box, and no export of it was carried here'`, carried)
-	// A BOX RELEASE THAT DOES NOT READ continues nothing carried, as the
-	// engine's check holds it ([boxNamedNoRelease]): no bare MAJOR.MINOR.PATCH
-	// in what `--version` printed, as [releaseOf] reads one.
-	line(`  elif ! { %s[ -n "$rv" ]; }; then w=%s`, bareReleaseShell("rv"), q(boxNamedNoRelease("OpenCode")))
-	line(`  elif ! command -v gzip > /dev/null 2>&1; then w='this box has no gzip to unpack its export with'`)
+	b.WriteString(OpenCode{}.releases().gate(session, paths))
+	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
+	line(`  if ! command -v gzip > /dev/null 2>&1; then w='this box has no gzip to unpack its export with'`)
 	line(`  else`)
 	line(`    rm -rf %s`, q(staged))
 	line(`    if ! { mkdir -p %s && gzip -dc < %s > %s 2> /dev/null; }; then w='its export could not be unpacked'`,

@@ -234,7 +234,7 @@ func TestAHermesHistoryIsCountedByHermesOwnFunctionsWhereItCanBe(t *testing.T) {
 // session ([Paths.SessionRecord]), for a box at home.
 func hermesRecordLine(t *testing.T, home string) string {
 	t.Helper()
-	session := Session{ID: hermesFixtureTitle, Continues: true, Fresh: "22222222-0000-4000-8000-000000000002"}
+	session := Session{ID: hermesFixtureTitle, Continues: true, Fresh: "22222222-0000-4000-8000-000000000002"}.by(hermesFloor())
 	for line := range strings.Lines(hermesScript(sandbox.RunRequest{}, session, Paths{Home: home}, hermesRunTimes())) {
 		if strings.HasPrefix(line, "printf 'id %s\\ncontinued") {
 			return line
@@ -306,7 +306,7 @@ func TestAHermesSessionWhoseHistoryItsClientCannotLoadStartsFresh(t *testing.T) 
 // bound on Grok, whose script holds none, and it goes red.
 func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 	t.Parallel()
-	session := Session{ID: hermesFixtureTitle, Continues: true, Fresh: "22222222-0000-4000-8000-000000000002"}
+	session := Session{ID: hermesFixtureTitle, Continues: true, Fresh: "22222222-0000-4000-8000-000000000002"}.by(hermesFloor())
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	for _, name := range Names() {
 		h := harnessNamed(name)

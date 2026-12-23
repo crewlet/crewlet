@@ -182,9 +182,6 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 		if h["id"] != id || h["cwd"] != cwd || h["type"] != "session" || h["version"] != 3.0 || len(rest) != 0 {
 			t.Fatalf("the new session's file opens %v and holds %d lines more", h, len(rest))
 		}
-		if wrote, _ := os.ReadFile(file + ".release"); string(wrote) != "1.6.0\n" { //nolint:gosec // the gate's own file
-			t.Fatalf("the session's release is recorded as %q", wrote)
-		}
 	})
 	t.Run("carried", func(t *testing.T) {
 		home := t.TempDir()
@@ -196,7 +193,7 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 		if err := os.WriteFile(paths.SessionCarried(), piArchive(t, id, carried), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got := piGate(t, home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"})
+		got := piGate(t, home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}.by(piSupported()))
 		if !slices.Equal(got, []string{id, "yes", "", "--session", paths.PiSessionFile(id)}) {
 			t.Fatalf("the gate settled %q", got)
 		}
@@ -225,13 +222,12 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 		}
 		return paths
 	}
-	held := func(t *testing.T, writer string) Paths {
+	held := func(t *testing.T) Paths {
 		t.Helper()
 		paths := Paths{Home: t.TempDir()}
 		for path, body := range map[string]string{
-			paths.PiSessionFile(id):              string(piFixture(t, "steered.session.jsonl")),
-			paths.PiSessionFile(id) + ".release": writer + "\n",
-			paths.WorkDir() + "/.keep":           "",
+			paths.PiSessionFile(id):    string(piFixture(t, "steered.session.jsonl")),
+			paths.WorkDir() + "/.keep": "",
 		} {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
@@ -248,36 +244,34 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 			t.Fatalf("the gate settled %q, want the fresh session", got)
 		}
 		for _, r := range releases {
-			if !strings.Contains(got[2], "Pi "+r) {
-				t.Errorf("why %q does not name Pi %s", got[2], r)
+			if !strings.Contains(got[2], r) {
+				t.Errorf("why %q does not name %s", got[2], r)
 			}
 		}
 	}
-	t.Run("a newer box starts fresh", func(t *testing.T) {
+	t.Run("a newer box continues", func(t *testing.T) {
 		paths := carried(t)
-		fresh(t, piGate(t, paths.Home, cwd, "1.7.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}), paths,
-			"1.7.0", "1.6.0")
+		got := piGate(t, paths.Home, cwd, "1.7.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}.by("1.6.0"))
+		if !slices.Equal(got, []string{id, "yes", "", "--session", paths.PiSessionFile(id)}) {
+			t.Fatalf("the gate settled %q", got)
+		}
 	})
-	t.Run("a copy another release wrote starts fresh", func(t *testing.T) {
-		paths := held(t, "1.7.0")
-		fresh(t, piGate(t, paths.Home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}), paths,
-			"1.7.0", "1.6.0")
+	t.Run("a copy a newer release wrote starts fresh", func(t *testing.T) {
+		paths := held(t)
+		fresh(t, piGate(t, paths.Home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}.by("1.7.0")), paths,
+			"1.6.0", "1.7.0")
 	})
 	t.Run("a pre-release box starts fresh", func(t *testing.T) {
 		paths := carried(t)
-		fresh(t, piGate(t, paths.Home, cwd, "1.6.0-rc.1", Session{ID: id, Continues: true, Fresh: "fresh-1"}), paths,
-			"1.6.0-rc.1", "1.6.0")
+		fresh(t, piGate(t, paths.Home, cwd, "1.6.0-rc.1", Session{ID: id, Continues: true, Fresh: "fresh-1"}.by(piSupported())), paths)
 	})
 	t.Run("a copy with no release recorded starts fresh", func(t *testing.T) {
-		paths := held(t, "1.6.0")
-		if err := os.Remove(paths.PiSessionFile(id) + ".release"); err != nil {
-			t.Fatal(err)
-		}
+		paths := held(t)
 		fresh(t, piGate(t, paths.Home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}), paths)
 	})
 	t.Run("the box's own copy on the release continues", func(t *testing.T) {
-		paths := held(t, "1.6.0")
-		got := piGate(t, paths.Home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"})
+		paths := held(t)
+		got := piGate(t, paths.Home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}.by(piSupported()))
 		if !slices.Equal(got, []string{id, "yes", "", "--session", paths.PiSessionFile(id)}) {
 			t.Fatalf("the gate settled %q", got)
 		}
@@ -287,7 +281,7 @@ func TestAPiSessionOpensInTheBoxsWorkingDirectory(t *testing.T) {
 		if err := os.MkdirAll(Paths{Home: home}.WorkDir(), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		got := piGate(t, home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"})
+		got := piGate(t, home, cwd, "1.6.0", Session{ID: id, Continues: true, Fresh: "fresh-1"}.by(piSupported()))
 		if len(got) != 5 || got[0] != "fresh-1" || got[1] != "no" || !strings.Contains(got[2], "not in this box") ||
 			got[4] != (Paths{Home: home}).PiSessionFile("fresh-1") {
 			t.Fatalf("the gate settled %q", got)
@@ -311,7 +305,7 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 	t.Parallel()
 	piGateTools(t)
 	const id = "22222222-2222-4222-8222-222222222222"
-	cwd, session := t.TempDir(), Session{ID: id, Continues: true, Fresh: "fresh-1"}
+	cwd, session := t.TempDir(), Session{ID: id, Continues: true, Fresh: "fresh-1"}.by(piSupported())
 	whole := piFixture(t, "steered.session.jsonl")
 	// The fixture's lines with the one numbered n, from 1, put as edit says;
 	// "" leaves it out.
@@ -359,7 +353,6 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		}
 		if own != nil {
 			write(paths.PiSessionFile(id), own)
-			write(paths.PiSessionFile(id)+".release", []byte(piSupported()+"\n"))
 		}
 		return paths
 	}
@@ -409,6 +402,7 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		// The file's first message is a system message here, a later one's.
 		"every line up to a later system message missing": slices.Concat(whole[:bytes.IndexByte(whole, '\n')+1],
 			piTreeLine("message", "cccc0001", "deadbeef", `"message":{"role":"system","content":"","sections":{"cwd":"c"}}`)),
+		"every entry but the prompt of a kind pi does not know": piOtherKinds(whole, 6, 1000),
 		"tools pi cannot be named": slices.Concat(edited(twice, 7, gone), piTreeLine("message", "cccc0001", "6e891265",
 			`"message":{"role":"system","content":"","toolsAdded":[{"name":"a,b"}]}`)),
 	} {
@@ -436,7 +430,6 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 		"compacted twice":           twice,
 		"a torn last line":          whole[:len(whole)-100],
 		"a torn line, ended":        edited(whole, 15, half),
-		"an entry of unknown type":  edited(whole, 7, replaced(`{"type":"message"`, `{"type":"later"`)),
 		"a message of a role alone": edited(whole, 7, replaced(`"message":{`, `"message":{"role":"assistant"},"was":{`)),
 		"a header of version 99":    edited(whole, 1, replaced(`"version":3`, `"version":99`)),
 		"a tree moved back":         piMovedTree(twice, "c4c6fcf4"),
@@ -446,6 +439,27 @@ func TestAPiSessionIsContinuedOnlyWhereItIsWhole(t *testing.T) {
 			t.Parallel()
 			continues(t, box(t, read, nil, false), read, "")
 			continues(t, box(t, nil, read, false), read, "")
+		})
+	}
+	// ENTRIES PI LEAVES OUT ARE COUNTED, those the model would be told: never one
+	// a compaction summarized, nor one of a kind pi knows and tells nobody of.
+	for name, c := range map[string]struct {
+		read  []byte
+		count int
+	}{
+		"an entry of unknown type":           {piOtherKinds(whole, 7, 7), 1},
+		"three of them":                      {piOtherKinds(whole, 7, 9), 3},
+		"one a compaction summarized":        {piOtherKinds(twice, 7, 7), 0},
+		"an entry of a kind that tells none": {slices.Concat(whole, piTreeLine("usage", "cccc0003", "01011f0d", `"kind":"cache_warm"`)), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			says := ""
+			if c.count > 0 {
+				says = piUnknownKinds + strconv.Itoa(c.count)
+			}
+			continues(t, box(t, c.read, nil, false), c.read, says)
+			continues(t, box(t, nil, c.read, false), c.read, says)
 		})
 	}
 	// compactedTo is twice with its newest compaction's tools, its session's then,
@@ -852,35 +866,6 @@ func TestAPiRunsExtensionCarriesItsOwnWiring(t *testing.T) {
 	}
 }
 
-// A PI SESSION CONTINUES ONLY BETWEEN BOXES ON EXACTLY THE SUPPORTED RELEASE,
-// writer and box both 1.6.0; any other pair is refused, the reason naming the
-// release it refuses and the supported one. A release that does not read, the
-// box's or the writer's, is no release and continues nothing.
-//
-// Mutation: compare releases by order rather than equality, take an unread
-// release for the supported one, or drop either side's check: this goes red.
-func TestAPiSessionContinuesOnlyBetweenBoxesOnTheSupportedRelease(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		box, writer string
-		ok          bool
-	}{
-		{"1.6.0", "1.6.0", true}, {"", "1.6.0", false}, {"1.7.0", "1.6.0", false}, {"1.6.0", "1.7.0", false},
-		{"1.5.2", "1.5.2", false}, {"1.6.0", "1.5.2", false}, {"", "1.7.0", false}, {"1.6.0", "", false},
-		{"", "", false},
-	} {
-		ok, why := (Pi{}).Continues(tc.box, tc.writer)
-		if ok != tc.ok || ok == (why != "") {
-			t.Errorf("Continues(%q, %q) = %v, %q", tc.box, tc.writer, ok, why)
-		}
-		for _, r := range []string{tc.box, tc.writer, piSupported()} {
-			if !ok && r != "" && !strings.Contains(why, "Pi "+r) {
-				t.Errorf("Continues(%q, %q): %q does not name Pi %s", tc.box, tc.writer, why, r)
-			}
-		}
-	}
-}
-
 // A BOX ON A PI OLDER THAN THE SUPPORTED RELEASE, OR ON A PRE-RELEASE, IS
 // REFUSED AT THE RUN'S START, naming what it printed and the release this
 // build supports; a newer one runs. The script's own check, against what a
@@ -1192,4 +1177,15 @@ func TestARecordedPiRunIsChargedEveryRequestOnce(t *testing.T) {
 	if got := dec.request().measure.Tokens; got != 80 {
 		t.Errorf("the newest prompt measures %d tokens, want the last answer's 80", got)
 	}
+}
+
+// piOtherKinds is record with the entries on its lines from through to, the
+// header its first, made of a kind pi does not know, their ids kept.
+func piOtherKinds(record []byte, from, to int) []byte {
+	kind := regexp.MustCompile(`^\{"type":"[a-z_]+"`)
+	lines := bytes.SplitAfter(record, []byte("\n"))
+	for i := from - 1; i < min(to, len(lines)); i++ {
+		lines[i] = kind.ReplaceAll(lines[i], []byte(`{"type":"later"`))
+	}
+	return bytes.Join(lines, nil)
 }

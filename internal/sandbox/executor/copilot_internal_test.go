@@ -1700,31 +1700,6 @@ func TestACopilotExtensionWithoutItsStateOrGraceIsRefused(t *testing.T) {
 	}
 }
 
-// A session carried from another box continues only between boxes on the one
-// release supported, 1.0.129: a newer or older box or writer, or a release
-// that cannot be read, starts it fresh.
-//
-// Mutation: take the floor as a minimum, as a run's start does — the newer
-// cases continue; read an unreadable release as matching — its case does.
-func TestACopilotSessionContinuesOnlyOnTheReleaseSupported(t *testing.T) {
-	cases := []struct {
-		box, writer string
-		ok          bool
-	}{
-		{"1.0.129", "1.0.129", true},
-		{"1.0.135", "1.0.129", false},
-		{"1.0.129", "1.0.135", false},
-		{"1.0.103", "1.0.129", false},
-		{"1.0.129", "1.0.103", false},
-		{"", "1.0.129", false},
-	}
-	for _, c := range cases {
-		if ok, why := (Copilot{}).Continues(c.box, c.writer); ok != c.ok {
-			t.Errorf("Continues(%s, %s) = %v (%s), want %v", c.box, c.writer, ok, why, c.ok)
-		}
-	}
-}
-
 // A pack carries the conversation and what a resume lists of its checkpoints:
 // events.jsonl, workspace.yaml and checkpoints/, never session.db or its
 // journal, a binary file the archive's text scrub would corrupt, nor the login,
@@ -1802,7 +1777,7 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 	if err := os.WriteFile(to.SessionCarried(), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gate := copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}, to, false) +
+	gate := copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}.by(copilotFloor()), to, false) +
 		`printf '%s\n' "$s" "$k" "$w" "$@"`
 	out, err := exec.Command(sh, "-c", "set --\nv='GitHub Copilot CLI 1.0.129.'\n"+gate).CombinedOutput()
 	if err != nil {
@@ -1818,20 +1793,19 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 	}
 }
 
-// A COPILOT BOX CONTINUES EVEN ITS OWN COPY ONLY ON THE RELEASE SUPPORTED:
-// a box that holds the session, nothing carried, continues it only where its
-// Copilot is exactly the profile's executor floor (1.0.129); a newer,
-// older, pre-release or unreadable one starts the fresh session, saying why,
-// and the engine's own check answers the same.
+// A COPILOT BOX IS HELD TO THE RULE FOR ITS OWN COPY: with nothing carried, one at
+// least as new as the release that wrote it (1.0.129) continues it; an older,
+// pre-release or unreadable one starts the fresh session, saying why, and the
+// engine's own check answers the same.
 //
-// Mutation: drop the release check on the path where the box holds its copy,
-// or answer yes in continuesInPlace, and a row goes red.
-func TestACopilotBoxContinuesItsOwnCopyOnlyOnTheReleaseSupported(t *testing.T) {
+// Mutation: drop the release check on the path where the box holds its copy, and a
+// row goes red.
+func TestACopilotBoxHoldsItsOwnCopyToTheRule(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's session gate", "install a POSIX shell")
 	const id = "66666666-6666-4666-8666-666666666666"
 	for printed, want := range map[string]bool{
-		"GitHub Copilot CLI 1.0.129.": true, "GitHub Copilot CLI 1.0.135.": false,
+		"GitHub Copilot CLI 1.0.129.": true, "GitHub Copilot CLI 1.0.135.": true,
 		"GitHub Copilot CLI 1.0.103.": false, "GitHub Copilot CLI 1.0.129-beta.1.": false, "": false,
 	} {
 		p := Paths{Home: t.TempDir()}
@@ -1843,18 +1817,17 @@ func TestACopilotBoxContinuesItsOwnCopyOnlyOnTheReleaseSupported(t *testing.T) {
 			t.Fatal(err)
 		}
 		gate := "set --\nv=" + shellword.Quote(printed) + "\n" +
-			copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}, p, false) +
+			copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}.by(copilotFloor()), p, false) +
 			`printf '%s\n' "$k" "$w"`
-		out, err := exec.Command(sh, "-c", gate).CombinedOutput()
+		out, err := exec.Command(sh, "-c", gate).Output()
 		if err != nil {
 			t.Fatalf("%q: gate: %v\n%s", printed, err, out)
 		}
 		k, w, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
-		if (k == "yes") != want || (!want && !strings.Contains(w, "continues only on "+copilotFloor())) {
-			t.Errorf("%q: the box's own copy continued %q because %q, want continued %v", printed, k, w, want)
-		}
-		if ok, _ := (Copilot{}).continuesInPlace(releaseOf(printed)); ok != want {
-			t.Errorf("%q: the engine's check answers %v, want %v", printed, ok, want)
+		ok, why := (Copilot{}).Continues(releaseOf(printed), copilotFloor())
+		if (k == "yes") != want || ok != want || w != why {
+			t.Errorf("%q: the box's own copy continued %q because %q, the engine's check %v because %q, want continued %v",
+				printed, k, w, ok, why, want)
 		}
 	}
 	if copilotFloor() == "" {

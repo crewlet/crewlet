@@ -406,14 +406,9 @@ func copilotSessionGate(session Session, paths Paths, rewired bool) string {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`,
 			q(paths.SessionDigests()))
 	}
-	// THE BOX'S RELEASE, for the copy it holds as for an archive, held as the
-	// engine's check holds it ([Copilot.continuesInPlace]): the bare release
-	// (rv, [bareReleaseShell]) exactly [copilotFloor], else nothing continues.
-	line(`%s[ "$rv" = %s ] || w="this box runs GitHub Copilot CLI ${rv:-a release it could not read}, and a session continues only on %s, the release supported, the box's own copy included"`,
-		bareReleaseShell("rv"), copilotFloor(), copilotFloor())
+	b.WriteString(Copilot{}.releases().gate(session, paths))
 	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
+	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! { %s; }; then w='its archive could not be restored'`, restore)
 	// Continued only once its digest is recorded and read back, for
 	// [claudeSessionGate]'s reason.
@@ -535,52 +530,18 @@ func (Copilot) VersionCommand() string { return "copilot --version" }
 // layout is a Copilot archive's: a gzipped tar of the session's files.
 func (Copilot) layout() archiveLayout { return archiveTar }
 
-// Continues reports whether a session written by Copilot release writer can be
-// continued in a box whose Copilot is release box ([carrier]): only where both
-// are [copilotFloor], the one release supported. Any other pair, a release
-// that cannot be read included, starts the session fresh.
-func (c Copilot) Continues(box, writer string) (bool, string) {
-	if !sameRelease(box, copilotFloor()) {
-		return false, fmt.Sprintf("this box runs GitHub Copilot CLI %q, and a session carried from another "+
-			"box continues only on %s, the release supported", box, copilotFloor())
-	}
-	return c.ContinuesWriter(writer)
+// releases is which releases of GitHub Copilot CLI continue a session ([releaseRule]).
+func (Copilot) releases() releaseRule {
+	return releaseRule{harness: "GitHub Copilot CLI", floor: copilotFloor()}
 }
 
-// continuesInPlace reports whether a box whose Copilot is release box
-// continues a session at all, the copy it holds as much as one carried to it
-// ([inPlaceGate]): only on [copilotFloor], as the run's own gate holds it
-// ([copilotSessionGate]), so the engine asks before a relaunch hands the
-// brief that continues the box's copy.
-func (Copilot) continuesInPlace(box string) (bool, string) {
-	if !sameRelease(box, copilotFloor()) {
-		return false, fmt.Sprintf(copilotBoxRefused, box, copilotFloor())
-	}
-	return true, ""
+// Continues is the rule of [Copilot.releases] on a session carried to box ([carrier]).
+func (h Copilot) Continues(box, writer string) (bool, string) {
+	return h.releases().continues(box, writer)
 }
 
-// copilotBoxRefused is why a box whose Copilot is not [copilotFloor]
-// continues no session, its own copy nor a carried one: the engine's check and
-// the run's gate say it alike.
-const copilotBoxRefused = "this box runs GitHub Copilot CLI %q, and a session continues only on %s, the " +
-	"release supported, the box's own copy included"
-
-// ContinuesWriter is [Copilot.Continues] judged of the writer alone
-// ([carrier]): only a session [copilotFloor] wrote.
-func (Copilot) ContinuesWriter(writer string) (bool, string) {
-	if !sameRelease(writer, copilotFloor()) {
-		return false, fmt.Sprintf("the session was written by GitHub Copilot CLI %q, and only a session "+
-			"%s wrote continues, the release supported", writer, copilotFloor())
-	}
-	return true, ""
-}
-
-// sameRelease reports whether version is release, false where it cannot be read.
-func sameRelease(version, release string) bool {
-	have, ok := releaseNumbers(version)
-	want, _ := releaseNumbers(release)
-	return ok && have == want
-}
+// ContinuesWriter is [Copilot.Continues] judged of the writer alone ([carrier]).
+func (h Copilot) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
 
 // copilotCapture is the part of a run's script that packs its session once its
 // harness has exited ([copilotPack]), trimmed by the box's bare release

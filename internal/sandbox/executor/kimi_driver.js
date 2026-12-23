@@ -780,9 +780,14 @@ async function renew(session, config) {
 // as Kimi files a session it creates there (`wd_<name>_<hash>`, workDirKey),
 // and records that directory as its cwd: a continued session works in the cwd
 // its state.json names, and a box's path differs from the one it was written in
-// (measured on 2.7.2). 0 once filed, else 1, saying why.
+// (measured on 2.7.2). ONLY A STORE OF THE SHAPE WRITTEN HERE: one that names its
+// directory otherwise, or whose record binds no profile the way renew binds one,
+// would be written into without effect. 0 once filed, else 1, saying why.
 function rekey(session, dir) {
   try {
+    const kept = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"))
+    if (typeof kept?.cwd !== "string") throw new Error("its state.json names no working directory")
+    if (!binds(path.join(dir, "agents", "main", "wire.jsonl"))) throw new Error("its record binds no profile")
     const dest = sessionDir(session)
     if (path.resolve(dir) !== dest) {
       fs.mkdirSync(path.dirname(dest), { recursive: true })
@@ -799,6 +804,25 @@ function rekey(session, dir) {
   } catch (error) {
     process.stderr.write("crewlet: the session could not be filed under this run's directory: " + error.message + "\n")
     return 1
+  }
+}
+
+// binds reports whether the record at file holds a line renew's bind is written
+// as, read a piece at a time: a long session's record is past what a string holds.
+function binds(file) {
+  const line = Buffer.from('\n{"type":"profile.bind"')
+  const fd = fs.openSync(file, "r")
+  try {
+    const piece = Buffer.alloc(1 << 20)
+    let rest = Buffer.from("\n")
+    for (let n; (n = fs.readSync(fd, piece, 0, piece.length, null)) > 0; ) {
+      const read = Buffer.concat([rest, piece.subarray(0, n)])
+      if (read.includes(line)) return true
+      rest = read.subarray(Math.max(0, read.length - line.length))
+    }
+    return false
+  } finally {
+    fs.closeSync(fd)
   }
 }
 

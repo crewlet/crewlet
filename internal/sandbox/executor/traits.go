@@ -177,7 +177,7 @@ func (r *Runner) DefersMCPAt() int {
 	return 0
 }
 
-// runnerFloor is the one release the runner of the harness named name drives,
+// runnerFloor is the oldest release the runner of the harness named name drives,
 // its built-in profile's executor floor (harnessprofile.Executor.Floor), which
 // the doctor reads too: every behaviour of the runner, and its declared peak
 // ([Harness.ResidentPeak]), was measured on it. "" for Claude Code, whose

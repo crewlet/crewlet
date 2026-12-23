@@ -170,7 +170,7 @@ func TestACodexSessionPackedInOneBoxIsResumedFromAFreshCodexHome(t *testing.T) {
 	if err := os.WriteFile(to.SessionCarried(), archive, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, k, w, _ := codexGate(t, to, t.TempDir(), Session{ID: codexThread, Continues: true}, false)
+	s, k, w, _ := codexGate(t, to, t.TempDir(), Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false)
 	if s != codexThread || k != "yes" || w != "" {
 		t.Fatalf("the gate named %q continued %q why %q, want the carried thread continued", s, k, w)
 	}
@@ -269,7 +269,7 @@ func TestABoxsOwnCodexCopyIsKeptOnlyWhereItHoldsTheCarriedArchive(t *testing.T) 
 		if err := os.WriteFile(p.SessionCarried(), archive, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		s, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true, Replaces: c.replaces}, false)
+		s, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true, Replaces: c.replaces}.by(codexCarryRelease), false)
 		if s != codexThread || k != "yes" || w != "" {
 			t.Fatalf("%s: the gate named %q continued %q why %q", c.name, s, k, w)
 		}
@@ -320,7 +320,7 @@ func TestEveryPathACodexCopyWasAtOpensTheRestoredOne(t *testing.T) {
 			os.WriteFile(p.CodexConfig(), []byte("continued\n"), 0o600), os.RemoveAll(p.SessionDigests())); err != nil {
 			t.Fatal(err)
 		}
-		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "yes" {
 			t.Fatalf("%s restore: continued %q because %q", turn, k, w)
 		}
 		for _, rel := range []string{"my old runs/" + name, "it's older/" + name, stale} {
@@ -386,7 +386,7 @@ func TestACodexCopyAPersonMovedContinuesHoweverOftenTheyMoveIt(t *testing.T) {
 			if err := os.WriteFile(p.CodexConfig(), []byte("continued\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+			if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "yes" {
 				t.Fatalf("%s, run %d: continued %q because %q", row, i, k, w)
 			}
 			if info, err := os.Lstat(codexDated(p)); err != nil || !info.Mode().IsRegular() || !bytes.Equal(codexFile(t, codexDated(p)), whole) {
@@ -438,7 +438,7 @@ func TestALinkToACodexCopyOutlivesTheBoxsHome(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "yes" {
 			t.Fatalf("%s: continued %q because %q", row, k, w)
 		}
 		if err := os.Rename(p.Home, filepath.Join(t.TempDir(), "gone")); err != nil {
@@ -505,7 +505,7 @@ func TestAKeptCodexCopyIsNeverMovedOverAnotherFile(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+		if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "yes" {
 			t.Fatalf("%s: continued %q because %q", row, k, w)
 		}
 		for rel, body := range files {
@@ -544,7 +544,7 @@ func TestALinkThatCannotBeMadeCostsNoCodexSession(t *testing.T) {
 			}
 		}
 		out, errText, code := codexShell(t, p.Home, "PATH="+shellword.Quote(bin)+":$PATH\n"+codexPrinted("codex-cli "+codexCarryRelease)+
-			codexSessionGate(Session{ID: codexThread, Continues: true}, p, false)+`printf '%s %s\n' "$k" "$rf"`)
+			codexSessionGate(Session{ID: codexThread, Continues: true}.by(codexCarryRelease), p, false)+`printf '%s %s\n' "$k" "$rf"`)
 		if code != 0 || strings.TrimSpace(out) != "yes "+codexDated(p) {
 			t.Errorf("%s: exit %d, continued %q: %s", row, code, out, errText)
 		}
@@ -573,7 +573,7 @@ func TestABoxThatCannotMakeTheRestoredRolloutsDirectoryKeepsItsCopy(t *testing.T
 		os.WriteFile(p.SessionCarried(), codexFile(t, packed.SessionCapture()), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); k != "no" || w == "" {
+	if _, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "no" || w == "" {
 		t.Errorf("continued %q because %q, want a new session", k, w)
 	}
 	if info, err := os.Lstat(own); err != nil || !info.Mode().IsRegular() || !bytes.Equal(codexFile(t, own), whole) {
@@ -639,7 +639,7 @@ func TestACodexSessionIsRestoredAtThePathCodexGaveIt(t *testing.T) {
 		if err := os.WriteFile(to.SessionCarried(), archive, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, k, w, _ := codexGate(t, to, to.Home, Session{ID: codexThread, Continues: true}, false); k != "yes" {
+		if _, k, w, _ := codexGate(t, to, to.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); k != "yes" {
 			t.Fatalf("%s: continued %q because %q", c.at, k, w)
 		}
 		restored := filepath.Join(to.CodexSessions(), c.member)
@@ -682,7 +682,7 @@ func TestACarriedCodexSessionTheBoxCannotRestoreStartsANewOne(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		s, k, w, stderr := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false)
+		s, k, w, stderr := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false)
 		if s != "" || k != "no" || w == "" || !strings.Contains(stderr, "starts a new session instead") {
 			t.Errorf("%s: the gate named %q continued %q why %q (%q)", name, s, k, w, stderr)
 		}
@@ -701,7 +701,7 @@ func TestACodexRolloutCutOffMidLineIsCutBackBeforeItIsResumed(t *testing.T) {
 	t.Parallel()
 	whole := codexRolloutFixture(t)
 	p := codexBox(t, append(append([]byte(nil), whole...), `{"type":"response_item"`...))
-	if s, k, _, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}, false); s != codexThread || k != "yes" {
+	if s, k, _, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false); s != codexThread || k != "yes" {
 		t.Fatalf("the gate named %q continued %q, want the box's own copy continued", s, k)
 	}
 	found, _, _ := codexShell(t, p.Home, codexRolloutPath(p, codexThread))
@@ -738,7 +738,7 @@ func TestACodexSessionIsRenewedToTheRunsInstructionsBeforeItIsResumed(t *testing
 			if c.helper != "" {
 				writeHostProgram(t, p.CodexNoteHelper(), []byte(c.helper), 0o600)
 			}
-			_, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true, Fresh: "fresh"}, true)
+			_, k, w, _ := codexGate(t, p, p.Home, Session{ID: codexThread, Continues: true, Fresh: "fresh"}.by(codexCarryRelease), true)
 			if k != c.k || w != c.w {
 				t.Fatalf("the gate continued %q saying %q, want %q saying %q", k, w, c.k, c.w)
 			}
@@ -758,37 +758,16 @@ func TestACodexSessionIsRenewedToTheRunsInstructionsBeforeItIsResumed(t *testing
 	}
 }
 
-// A CODEX SESSION CONTINUES ONLY ON THE ONE SUPPORTED RELEASE: box and writer
-// both exactly 0.171.0. Any other, older or newer, or a writer that named no
-// release, starts fresh with a reason naming the release found; no ordering
-// of releases is read, and a box that named no release is refused.
-// resumeRead answers for that one release alone.
+// WHAT A RESUME REPLAYS IS KNOWN OF 0.171.0 ALONE, though a newer Codex continues
+// its sessions.
 //
-// Mutation: let a newer release continue, compare releases by order, or read
-// an unnamed writer as the supported one, and a row below fails.
-func TestACodexSessionContinuesOnlyOnTheOneSupportedRelease(t *testing.T) {
+// Mutation: answer for any release the rule continues, and it goes red.
+func TestACodexResumeIsReadOnlyOnTheReleaseItWasReadOn(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		box, writer string
-		ok          bool
-		names       string
-	}{
-		{"0.171.0", "0.171.0", true, ""},
-		{"", "0.171.0", false, "named no release"},
-		{"0.172.0", "0.171.0", false, "Codex 0.172.0"},
-		{"0.170.9", "0.171.0", false, "Codex 0.170.9"},
-		{"0.171.0", "0.170.0", false, "Codex 0.170.0"},
-		{"0.171.0", "0.172.3", false, "Codex 0.172.3"},
-		{"0.171.0", "", false, "named no release"},
-	} {
-		ok, why := Codex{}.Continues(c.box, c.writer)
-		if ok != c.ok || ok == (why != "") || !strings.Contains(why, c.names) {
-			t.Errorf("box %q, writer %q: continues %v (%q), want %v naming %q", c.box, c.writer, ok, why, c.ok, c.names)
+	for release, want := range map[string]bool{"0.171.0": true, "0.172.0": false, "0.170.0": false, "": false} {
+		if got := (Codex{}).resumeRead(release); got != want {
+			t.Errorf("resumeRead(%q) = %v, want %v", release, got, want)
 		}
-	}
-	if !(Codex{}).resumeRead("0.171.0") || (Codex{}).resumeRead("0.172.0") || (Codex{}).resumeRead("0.170.0") ||
-		(Codex{}).resumeRead("") {
-		t.Error("resumeRead answers for a release other than the one supported")
 	}
 }
 
@@ -813,9 +792,9 @@ func TestACodexRunStartsOnTheConfigurationOfTheSessionItStarts(t *testing.T) {
 		live     string
 		k, stdin string
 	}{
-		{"continued", whole, Session{ID: codexThread, Continues: true}, true, "continued\n", "yes", ""},
-		{"fallen back, rewired", nil, Session{ID: codexThread, Continues: true}, true, "fresh\n", "no", "the fresh brief"},
-		{"fallen back", nil, Session{ID: codexThread, Continues: true}, false, "continued\n", "no", "the fresh brief"},
+		{"continued", whole, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), true, "continued\n", "yes", ""},
+		{"fallen back, rewired", nil, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), true, "fresh\n", "no", "the fresh brief"},
+		{"fallen back", nil, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false, "continued\n", "no", "the fresh brief"},
 		{"fresh", nil, Session{}, false, "continued\n", "no", ""},
 	} {
 		p := codexBox(t, c.rollout)
@@ -865,29 +844,28 @@ func TestACodexRunStartsOnTheConfigurationOfTheSessionItStarts(t *testing.T) {
 // Mutation: drop either check, read the release otherwise than releaseOf
 // does (a pre-release as its numbers), or word the reason otherwise than
 // Codex.Continues, and a row fails.
-func TestACodexBoxRestoresACarriedSessionOnlyOnTheOneSupportedRelease(t *testing.T) {
+func TestACodexBoxRestoresACarriedSessionItsReleaseReads(t *testing.T) {
 	t.Parallel()
 	packed := codexBox(t, codexRolloutFixture(t))
 	if _, errText, code := codexShell(t, packed.Home, "sid="+codexThread+" packed=\n"+codexCapture(packed)); code != 0 {
 		t.Fatalf("the capture exited %d: %s", code, errText)
 	}
 	archive := codexFile(t, packed.SessionCapture())
-	_, engine := Codex{}.Continues("0.172.0", codexCarryRelease)
 	for _, c := range []struct {
 		version, k, why string
 	}{
 		{"codex-cli 0.171.0", "yes", ""},
-		{"codex-cli 0.172.0", "no", engine},
-		{"codex-cli 0.170.9", "no", "this box runs Codex 0.170.9, and only Codex 0.171.0"},
-		{"codex-cli dev", "no", codexNoRelease},
-		{"codex-cli 0.171.0-alpha.1", "no", codexNoRelease},
-		{"", "no", codexNoRelease},
+		{"codex-cli 0.172.0", "yes", ""},
+		{"codex-cli 0.170.9", "no", "this box runs Codex 0.170.9, older than 0.171.0"},
+		{"codex-cli dev", "no", "this box's Codex named no release"},
+		{"codex-cli 0.171.0-alpha.1", "no", "this box's Codex named no release"},
+		{"", "no", "this box's Codex named no release"},
 	} {
 		p := codexBox(t, nil)
 		if err := os.WriteFile(p.SessionCarried(), archive, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, k, w, _ := codexGateOn(t, p, p.Home, Session{ID: codexThread, Continues: true}, false, c.version)
+		_, k, w, _ := codexGateOn(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(codexCarryRelease), false, c.version)
 		if k != c.k || (c.why == "" && w != "") || !strings.Contains(w, c.why) {
 			t.Errorf("%q: continued %q because %q, want %q because %q", c.version, k, w, c.k, c.why)
 		}
@@ -897,29 +875,30 @@ func TestACodexBoxRestoresACarriedSessionOnlyOnTheOneSupportedRelease(t *testing
 	}
 }
 
-// A CODEX BOX CONTINUES EVEN ITS OWN COPY ONLY ON THE ONE SUPPORTED RELEASE:
-// a box that holds the session's rollout, with nothing carried, resumes it
-// only where its Codex is exactly 0.171.0; a newer, older, pre-release or
-// unreadable one starts a new session, saying why in the engine's own words
-// ([Codex.continuesInPlace]), and leaves the copy as it was.
+// A CODEX BOX IS HELD TO THE SAME RULE FOR ITS OWN COPY: with nothing carried, one
+// at least as new as the release that wrote the copy resumes it; an older one, one
+// downgraded since, a pre-release or an unreadable one starts a new session, saying
+// why in the engine's own words, and leaves the copy as it was.
 //
-// Mutation: drop the release check on the path where the box holds its copy,
-// or read a pre-release as its numbers, and a row fails.
-func TestACodexBoxContinuesItsOwnCopyOnlyOnTheOneSupportedRelease(t *testing.T) {
+// Mutation: drop the release check on the path where the box holds its copy, judge
+// it by the archive's writer, or read a pre-release as its numbers, and a row fails.
+func TestACodexBoxHoldsItsOwnCopyToTheSameRule(t *testing.T) {
 	t.Parallel()
 	whole := codexRolloutFixture(t)
-	_, newer := Codex{}.continuesInPlace("0.172.0")
+	_, downgraded := Codex{}.Continues("0.172.0", "0.173.0")
 	for _, c := range []struct {
-		version, k, why string
+		version, writer, k, why string
 	}{
-		{"codex-cli 0.171.0", "yes", ""},
-		{"codex-cli 0.172.0", "no", newer},
-		{"codex-cli 0.170.9", "no", "this box runs Codex 0.170.9, and only Codex 0.171.0"},
-		{"codex-cli 0.171.0-alpha.2", "no", codexNoRelease},
-		{"codex-cli dev", "no", codexNoRelease},
+		{"codex-cli 0.171.0", "0.171.0", "yes", ""},
+		{"codex-cli 0.172.0", "0.171.0", "yes", ""},
+		{"codex-cli 0.172.0", "0.173.0", "no", downgraded},
+		{"codex-cli 0.170.9", "0.171.0", "no", "this box runs Codex 0.170.9, older than 0.171.0"},
+		{"codex-cli 0.171.0-alpha.2", "0.171.0", "no", "this box's Codex named no release"},
+		{"codex-cli dev", "0.171.0", "no", "this box's Codex named no release"},
+		{"codex-cli 0.171.0", "", "no", "named no release"},
 	} {
 		p := codexBox(t, whole)
-		s, k, w, stderr := codexGateOn(t, p, p.Home, Session{ID: codexThread, Continues: true}, false, c.version)
+		s, k, w, stderr := codexGateOn(t, p, p.Home, Session{ID: codexThread, Continues: true}.by(c.writer), false, c.version)
 		if k != c.k || (c.why == "" && w != "") || !strings.Contains(w, c.why) {
 			t.Errorf("%q: continued %q because %q, want %q because %q", c.version, k, w, c.k, c.why)
 		}

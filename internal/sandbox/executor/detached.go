@@ -212,6 +212,12 @@ type Session struct {
 	// ([sandbox.RunRequest.PlansReset]): a gate whose runner keeps them apart
 	// ([sessionPlans]) removes them, restored or its box's own ([planDrop]).
 	DropsPlans bool
+
+	// Writer is the bare release that wrote the copy of ID the box holds, and
+	// CarriedWriter the one that wrote the archive carried to it: what the script
+	// holds the box's release to ([releaseRule.gate]). "" where it is not known,
+	// which continues nothing.
+	Writer, CarriedWriter string
 }
 
 // resumer is a harness that continues a session an earlier run reported, and
@@ -870,6 +876,12 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
+	// Which release wrote the copy the box holds, read before the clear removes
+	// the last run's record of it.
+	writer, unknown, err := r.heldWriter(ctx, box, req)
+	if err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	// The artefacts are cleared unconditionally rather than only on a reuse
 	// path: the runner cannot tell a fresh box from a reused one, and
 	// clearing a fresh box's absent files costs one exec.
@@ -900,6 +912,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// ([Harness.Session]).
 	session := r.harness.Session(req)
 	session.DropsPlans = session.Continues && req.PlansReset
+	session.Writer = writer
+	if req.Carried != nil {
+		session.CarriedWriter = releaseOf(req.Carried.Archive.Version)
+		// A COPY NOBODY KNOWS THE WRITER OF gives way to the archive, whose
+		// writer is known: alone, it is not continued at all.
+		session.Replaces = session.Continues && (session.Replaces || unknown)
+	}
 	// Final before the config is written, which is where a harness writes the
 	// system text from; the notes instruction is the harness's to add
 	// ([noteReader]).

@@ -837,38 +837,38 @@ func TestTheContinuationCheckHoldsTheBoxsReleaseToTheFloors(t *testing.T) {
 			false, "2.1.310", "restores claude-code's format"},
 		"claude that does not answer":         {executor.NewClaudeCode(), "", 127, claudeArchive("2.1.310"), false, "", "did not say its release"},
 		"opencode on its release":             {executor.NewOpenCode(), "opencode v2.3.2\n", 0, openCodeArchive("2.3.2"), true, "2.3.2", ""},
-		"opencode, an older box":              {executor.NewOpenCode(), "opencode v2.2.99\n", 0, openCodeArchive("2.3.2"), false, "2.2.99", "continues only on OpenCode 2.3.2"},
-		"opencode, a newer box":               {executor.NewOpenCode(), "opencode v2.3.3\n", 0, openCodeArchive("2.3.2"), false, "2.3.3", "continues only on OpenCode 2.3.2"},
+		"opencode, an older box":              {executor.NewOpenCode(), "opencode v2.2.99\n", 0, openCodeArchive("2.3.2"), false, "2.2.99", "older than 2.3.2"},
+		"opencode, a newer box":               {executor.NewOpenCode(), "opencode v2.3.3\n", 0, openCodeArchive("2.3.2"), true, "2.3.3", ""},
 		"opencode, an unreadable box":         {executor.NewOpenCode(), "opencode nightly\n", 0, openCodeArchive("2.3.2"), false, "", "named no release"},
 		"opencode, an unreadable writer":      {executor.NewOpenCode(), "opencode v2.3.2\n", 0, openCodeArchive(""), false, "2.3.2", "named no release"},
-		"opencode, an older writer":           {executor.NewOpenCode(), "opencode v2.3.2\n", 0, openCodeArchive("2.2.99"), false, "2.3.2", "only a session 2.3.2 wrote"},
-		"opencode, a newer writer":            {executor.NewOpenCode(), "opencode v2.3.2\n", 0, openCodeArchive("2.3.3"), false, "2.3.2", "only a session 2.3.2 wrote"},
+		"opencode, an older writer":           {executor.NewOpenCode(), "opencode v2.3.2\n", 0, openCodeArchive("2.2.99"), false, "2.3.2", "older than 2.3.2"},
+		"opencode, a newer writer":            {executor.NewOpenCode(), "opencode v2.3.2\n", 0, openCodeArchive("2.3.3"), false, "2.3.2", "older than the 2.3.3"},
 		"opencode, another harness's session": {executor.NewOpenCode(), "opencode v2.3.2\n", 0, claudeArchive("2.1.310"), false, "2.3.2", "continued only by the harness that wrote it"},
 		"codex at its release":                {executor.NewCodex(), "codex-cli 0.171.0\n", 0, codexArchive("0.171.0"), true, "0.171.0", ""},
-		"codex newer than its release":        {executor.NewCodex(), "codex-cli 0.172.0\n", 0, codexArchive("0.171.0"), false, "0.172.0", "only Codex 0.171.0 continues"},
-		"codex older than its release":        {executor.NewCodex(), "codex-cli 0.170.0\n", 0, codexArchive("0.171.0"), false, "0.170.0", "only Codex 0.171.0 continues"},
-		"codex, another release's writer":     {executor.NewCodex(), "codex-cli 0.171.0\n", 0, codexArchive("0.172.0"), false, "0.171.0", "only a session Codex 0.171.0 wrote"},
+		"codex newer than its release":        {executor.NewCodex(), "codex-cli 0.172.0\n", 0, codexArchive("0.171.0"), true, "0.172.0", ""},
+		"codex older than its release":        {executor.NewCodex(), "codex-cli 0.170.0\n", 0, codexArchive("0.171.0"), false, "0.170.0", "older than 0.171.0"},
+		"codex, another release's writer":     {executor.NewCodex(), "codex-cli 0.171.0\n", 0, codexArchive("0.172.0"), false, "0.171.0", "older than the 0.172.0"},
 		"codex, an unreadable writer":         {executor.NewCodex(), "codex-cli 0.171.0\n", 0, codexArchive(""), false, "0.171.0", "named no release"},
 		"codex, an unreadable release":        {executor.NewCodex(), "codex-cli dev\n", 0, codexArchive("0.171.0"), false, "", "named no release"},
 		"muse at its release":                 {executor.NewMuse(), muse, 0, museArchive("1.4.25"), true, "1.4.25", ""},
-		"muse newer than its release":         {executor.NewMuse(), "Muse Code 1.4.30 (1.4.30-R1.1)\n", 0, museArchive("1.4.25"), false, "1.4.30", "continues only on 1.4.25"},
-		"muse, a pre-release":                 {executor.NewMuse(), "Muse Code 1.4.25-rc.1\n", 0, museArchive("1.4.25"), false, "", "a release it could not read"},
-		"muse, another release's writer":      {executor.NewMuse(), muse, 0, museArchive("1.4.30"), false, "1.4.25", "only a session 1.4.25 wrote"},
+		"muse newer than its release":         {executor.NewMuse(), "Muse Code 1.4.30 (1.4.30-R1.1)\n", 0, museArchive("1.4.25"), true, "1.4.30", ""},
+		"muse, a pre-release":                 {executor.NewMuse(), "Muse Code 1.4.25-rc.1\n", 0, museArchive("1.4.25"), false, "", "named no release"},
+		"muse, another release's writer":      {executor.NewMuse(), muse, 0, museArchive("1.4.30"), false, "1.4.25", "older than the 1.4.30"},
 		"muse, an unreadable writer":          {executor.NewMuse(), muse, 0, museArchive(""), false, "1.4.25", "named no release"},
 		"qwen, exact to exact":                {executor.NewQwenCode(), "0.28.4\n", 0, qwenArchive("0.28.4"), true, "0.28.4", ""},
-		"qwen, exact to newer":                {executor.NewQwenCode(), "0.29.0\n", 0, qwenArchive("0.28.4"), false, "0.29.0", "only on 0.28.4, and this box runs 0.29.0"},
-		"qwen, newer to exact":                {executor.NewQwenCode(), "0.28.4\n", 0, qwenArchive("0.29.0"), false, "0.28.4", "the session was written by 0.29.0"},
-		"qwen, an older box":                  {executor.NewQwenCode(), "0.27.0\n", 0, qwenArchive("0.28.4"), false, "0.27.0", "this box runs 0.27.0"},
+		"qwen, exact to newer":                {executor.NewQwenCode(), "0.29.0\n", 0, qwenArchive("0.28.4"), true, "0.29.0", ""},
+		"qwen, newer to exact":                {executor.NewQwenCode(), "0.28.4\n", 0, qwenArchive("0.29.0"), false, "0.28.4", "older than the 0.29.0"},
+		"qwen, an older box":                  {executor.NewQwenCode(), "0.27.0\n", 0, qwenArchive("0.28.4"), false, "0.27.0", "this box runs Qwen Code 0.27.0"},
 		"qwen, an unrecorded writer":          {executor.NewQwenCode(), "0.28.4\n", 0, qwenArchive(""), false, "0.28.4", "named no release"},
 		"qwen, a release on a CRLF line":      {executor.NewQwenCode(), "0.28.4\r\n", 0, qwenArchive("0.28.4"), true, "0.28.4", ""},
-		"qwen, an older writer":               {executor.NewQwenCode(), "0.28.4\n", 0, qwenArchive("0.26.1"), false, "0.28.4", "written by 0.26.1"},
+		"qwen, an older writer":               {executor.NewQwenCode(), "0.28.4\n", 0, qwenArchive("0.26.1"), false, "0.28.4", "written by Qwen Code 0.26.1"},
 		"qwen, an unreadable release":         {executor.NewQwenCode(), "qwen nightly\n", 0, qwenArchive("0.28.4"), false, "", "named no release"},
 		"qwen, a pre-release box":             {executor.NewQwenCode(), "0.28.4-preview.1\n", 0, qwenArchive("0.28.4"), false, "", "named no release"},
 		"qwen, another harness's session":     {executor.NewQwenCode(), "0.28.4\n", 0, openCodeArchive("2.3.2"), false, "0.28.4", "continued only by the harness that wrote it"},
 		"grok at its release":                 {executor.NewGrok(), grok, 0, grokArchive("2.0.15"), true, "2.0.15", ""},
-		"grok newer than its release":         {executor.NewGrok(), "grok 2.0.16 (0a1b2c3d4e5f, public 1.0.107) [unified]\n", 0, grokArchive("2.0.15"), false, "2.0.16", "continues only on 2.0.15"},
-		"grok, a pre-release":                 {executor.NewGrok(), "grok 2.0.15-rc1 (x) [unified]\n", 0, grokArchive("2.0.15"), false, "", "a release it could not read"},
-		"grok, another release's writer":      {executor.NewGrok(), grok, 0, grokArchive("2.0.16"), false, "2.0.15", "only a session 2.0.15 wrote"},
+		"grok newer than its release":         {executor.NewGrok(), "grok 2.0.16 (0a1b2c3d4e5f, public 1.0.107) [unified]\n", 0, grokArchive("2.0.15"), true, "2.0.16", ""},
+		"grok, a pre-release":                 {executor.NewGrok(), "grok 2.0.15-rc1 (x) [unified]\n", 0, grokArchive("2.0.15"), false, "", "named no release"},
+		"grok, another release's writer":      {executor.NewGrok(), grok, 0, grokArchive("2.0.16"), false, "2.0.15", "older than the 2.0.16"},
 		"grok, an unreadable writer":          {executor.NewGrok(), grok, 0, grokArchive(""), false, "2.0.15", "named no release"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1343,18 +1343,16 @@ func TestATornTranscriptAPackPaddedWithNULsIsCutBackWhenItIsRestored(t *testing.
 	})
 }
 
-// A BOX CONTINUES ITS OWN COPY ONLY WHERE THE RELEASE THAT WROTE IT IS ITS ONE
-// SUPPORTED RELEASE, for every runner whose harness holds a release to its own
-// copy (Codex, Qwen Code, Copilot, Kimi Code, Muse Code, Pi, Grok Build): the
-// box on that release still refuses a copy its last run's record says a newer
-// release wrote, as a box downgraded since would hold, and one with no record
-// at all, naming why; the copy that release wrote is continued; a Qwen Code
-// box of an unread release refuses its own copy too.
+// A BOX CONTINUES ITS OWN COPY ONLY WHERE IT IS AT LEAST AS NEW AS THE RELEASE THAT
+// WROTE IT, for every runner the one rule holds: a box still refuses a copy its last
+// run's record says a newer release wrote, as a box downgraded since would hold, and
+// one with no record at all, naming why; the copy its own release or an older one
+// wrote is continued; a box of an unread release refuses its own copy too.
 //
 // Mutation: check the box's release alone in CheckInPlace, read the writer
 // from anywhere but the box's record, take a missing record for a current
 // writer, or name only a carried one for an unread release: a row goes red.
-func TestABoxContinuesOnlyACopyItsOneReleaseWrote(t *testing.T) {
+func TestABoxContinuesOnlyACopyItsReleaseReads(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		runner             *executor.Runner
@@ -1362,6 +1360,8 @@ func TestABoxContinuesOnlyACopyItsOneReleaseWrote(t *testing.T) {
 		supported, refused string
 	}{
 		{executor.NewCodex(), "codex-cli 0.171.0", "codex-cli 0.172.0", "0.171.0", "0.172.0"},
+		{executor.NewOpenCode(), "opencode v2.3.2", "opencode v2.3.3", "2.3.2", "2.3.3"},
+		{executor.NewHermes(), "Hermes Agent v0.23.3", "Hermes Agent v0.23.4", "0.23.3", "0.23.4"},
 		{executor.NewQwenCode(), "0.28.4", "0.28.5", "0.28.4", "0.28.5"},
 		{executor.NewCopilot(), "GitHub Copilot CLI 1.0.129.", "GitHub Copilot CLI 1.0.130.", "1.0.129", "1.0.130"},
 		{executor.NewKimi(), "2.7.2", "2.7.3", "2.7.2", "2.7.3"},
@@ -1391,7 +1391,7 @@ func TestABoxContinuesOnlyACopyItsOneReleaseWrote(t *testing.T) {
 	runner := executor.NewQwenCode()
 	var asked []string
 	b := versionBox("nightly build\n", 0, "", &asked)
-	record := "id s-1\ncontinued yes\nwhy \nrelease nightly build\n"
+	record := "id s-1\ncontinued yes\nwhy \nrelease 0.28.4\n"
 	if err := b.WriteFile(t.Context(), paths(b).SessionRecord(), []byte(record)); err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,9 @@ const (
 )
 
 // continuingOpenCode is the session of a run that continues carriedOpenCode.
-var continuingOpenCode = executor.Session{ID: carriedOpenCode, Continues: true, Fresh: freshOpenCode}
+// written, its box's copy and its export, by the release the fake answers.
+var continuingOpenCode = executor.Session{ID: carriedOpenCode, Continues: true, Fresh: freshOpenCode,
+	Writer: "2.3.2", CarriedWriter: "2.3.2"}
 
 // gzipped is text as a box's script packs it: gzip, as Go writes it, which
 // is the same bytes for the same text every time — so a case can name the

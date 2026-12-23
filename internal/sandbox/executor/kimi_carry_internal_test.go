@@ -19,27 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A KIMI SESSION IS CONTINUED ONLY FROM 2.7.2 TO 2.7.2, the release Crewlet
-// supports: an older or newer box or writer, or one whose release cannot be
-// read, starts fresh, saying so and naming 2.7.2.
-//
-// Mutation: admit a newer box, or a release that cannot be read — a row goes
-// red.
-func TestAKimiSessionContinuesOnlyOnTheSupportedRelease(t *testing.T) {
-	for _, tc := range []struct {
-		box, writer string
-		continues   bool
-	}{
-		{"2.7.2", "2.7.2", true}, {"2.7.3", "2.7.2", false}, {"2.7.2", "2.7.3", false}, {"2.7.2", "2.7.0", false},
-		{"2.7.0", "2.7.0", false}, {"", "2.7.2", false}, {"2.7.2", "", false},
-	} {
-		got, why := (Kimi{}).Continues(tc.box, tc.writer)
-		if got != tc.continues || (!got && !strings.Contains(why, "2.7.2, the release Crewlet supports")) {
-			t.Errorf("box %q, writer %q: continues %v (%q), want %v", tc.box, tc.writer, got, why, tc.continues)
-		}
-	}
-}
-
 // A KIMI SESSION'S START NAMES THE SESSION IT CONTINUES, and a carried archive
 // that replaces the box's copy says so; a fresh run names none.
 //
@@ -135,7 +114,7 @@ func kimiWrite(t *testing.T, name, body string) {
 func kimiSessionFiles(session, dir string) map[string]string {
 	return map[string]string{
 		"state.json":             `{"id":"` + session + `","version":2,"cwd":"` + dir + `"}`,
-		"agents/main/wire.jsonl": `{"type":"metadata"}` + "\n",
+		"agents/main/wire.jsonl": `{"type":"metadata"}` + "\n" + `{"type":"profile.bind","agentId":"main"}` + "\n",
 		"notify/state.json":      `{}`,
 	}
 }
@@ -161,16 +140,17 @@ func kimiGate(t *testing.T, paths Paths, work, printed string, session Session) 
 
 // A KIMI SESSION THE BOX HOLDS, OR A CARRIED ARCHIVE OF IT, IS CONTINUED FILED
 // UNDER THE RUN'S OWN DIRECTORY: moved to the directory Kimi files that cwd's
-// sessions in, its state.json naming the run's cwd, on 2.7.2 alone. Neither
-// held nor carried, one that cannot be filed, or a box on another release or
+// sessions in, its state.json naming the run's cwd. Neither
+// held nor carried, one that cannot be filed, or a box on an older release or
 // one it cannot read, is not continued, and the run says why.
 //
-// Mutation: skip the rekey, leave the cwd, continue on a release but 2.7.2
-// (a pre-release or build of it read loosely included), or continue a session
-// the box does not hold — a row goes red.
+// Mutation: skip the rekey, leave the cwd, continue on an older release
+// or a pre-release or build of 2.7.2 read loosely, continue a session the box
+// does not hold, or write into a store that keeps its directory or its
+// instructions in a shape not known here — a row goes red.
 func TestAKimiSessionIsContinuedFiledUnderTheRunsDirectory(t *testing.T) {
 	const session = "session_11111111-1111-4111-8111-111111111111"
-	continues := Session{ID: session, Continues: true}
+	continues := Session{ID: session, Continues: true}.by(kimiSupported())
 
 	t.Run("held", func(t *testing.T) {
 		paths, work := kimiBox(t)
@@ -190,10 +170,10 @@ func TestAKimiSessionIsContinuedFiledUnderTheRunsDirectory(t *testing.T) {
 		if json.Unmarshal(raw, &s) != nil || s.Cwd != work {
 			t.Errorf("state.json = %s, want its cwd the run's", raw)
 		}
-		for _, release := range []string{"2.7.3", "2.7.1", "", "2.7.2-rc.1", "2.7.2+x", "2.7.2.."} {
+		for _, release := range []string{"2.7.1", "", "2.7.2-rc.1", "2.7.2+x", "2.7.2.."} {
 			got := kimiGate(t, paths, work, release, continues)
-			if got[1] != "no" || got[3] != "" || !strings.Contains(got[2], "continued only on 2.7.2") {
-				t.Errorf("release %q's gate = %q, want a session of the run's own, naming 2.7.2", release, got)
+			if got[1] != "no" || got[3] != "" || !strings.Contains(got[2], "this box") {
+				t.Errorf("release %q's gate = %q, want a session of the run's own, saying why", release, got)
 			}
 		}
 	})
@@ -220,6 +200,18 @@ func TestAKimiSessionIsContinuedFiledUnderTheRunsDirectory(t *testing.T) {
 		"one that cannot be filed": {"filed under", func(t *testing.T, paths Paths) {
 			for n, body := range kimiSessionFiles("session_another", "/elsewhere") {
 				kimiWrite(t, paths.KimiSessions()+"/wd_elsewhere_000000000000/"+session+"/"+n, body)
+			}
+		}},
+		"one whose state names no directory": {"filed under", func(t *testing.T, paths Paths) {
+			for n, body := range kimiSessionFiles(session, "/elsewhere") {
+				kimiWrite(t, paths.KimiSessions()+"/wd_elsewhere_000000000000/"+session+"/"+n,
+					strings.Replace(body, `"cwd":"/elsewhere"`, `"workspace":{"cwd":"/elsewhere"}`, 1))
+			}
+		}},
+		"one whose record binds its profile otherwise": {"filed under", func(t *testing.T, paths Paths) {
+			for n, body := range kimiSessionFiles(session, "/elsewhere") {
+				kimiWrite(t, paths.KimiSessions()+"/wd_elsewhere_000000000000/"+session+"/"+n,
+					strings.Replace(body, `"profile.bind"`, `"profile.bound"`, 1))
 			}
 		}},
 		"an archive holding a link": {"could not be restored", func(t *testing.T, paths Paths) {
