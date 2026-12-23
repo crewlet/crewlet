@@ -550,8 +550,12 @@ func (d *claudeEvents) Line(line []byte) {
 		_ = eachClaudeBlock(message.Content, func(block claudeBlock) error {
 			switch block.Type {
 			case "text":
-				if text := strings.TrimSpace(block.Text); text != "" {
-					d.transcript.add(text)
+				switch text := strings.TrimSpace(block.Text); {
+				case text == "":
+				case looseString(message.Model) == claudeSyntheticModel:
+					d.transcript.add(text) // its own words, a refused request's among them
+				default:
+					d.transcript.said(text)
 				}
 			case "tool_use":
 				d.seq++

@@ -86,7 +86,8 @@ interface SessionUnkept {
  * A session a launch of a turn spent (`executorkeep.SpentSession`): out of its
  * model's context (`context_exhausted`), refused by its provider
  * (`request_refused`), its resume refused by its harness (`resume_refused`),
- * or one two runs in a row could not start in (`resume_unstarted`). Retired: no launch continues it.
+ * or one two runs in a row could not start in (`resume_unstarted`). Retired: no
+ * launch continues it.
  */
 interface SessionSpent {
   session: string;
@@ -97,8 +98,8 @@ interface SessionSpent {
  * Why a run did not continue the newest session its turn or conversation left
  * (`executorkeep.Losses`): a fault, or one of the deliberate losses
  * (`context_exhausted`, `request_refused`, `resume_refused`, `resume_unstarted`,
- * `roots_withheld`, `history_too_large`, `harness_changed`, `budget_floor`, `entry_changed`,
- * `node_memory`).
+ * `roots_withheld`, `history_too_large`, `harness_changed`,
+ * `budget_floor`, `entry_changed`, `node_memory`).
  * A newer engine may send one this build does not name, said as
  * `SESSION_UNNAMED_LOSS`.
  */

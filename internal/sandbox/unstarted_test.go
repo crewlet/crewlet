@@ -2,31 +2,36 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
-// neverStarted is the result of a job that failed with no model request made
-// and nothing to say why; continued is whether it continued a session.
+// neverStarted is the result of a job that failed before its turn began, with
+// nothing to say why; continued is whether it continued a session.
 func neverStarted(continued bool) Result {
-	return Result{Error: "the harness exited with status 1", NoRequest: true, Continued: continued}
+	return Result{Error: "the harness exited with status 1", NotStarted: true, Continued: continued}
 }
 
 // TWO RUNS IN A ROW THAT DO NOT START IN A SESSION TRY A FRESH ONE, AND ONLY A
-// FRESH ONE THAT REACHES THE MODEL COSTS THE SESSION. Each letter is one job, in
-// order, over as many turns as they take: u ended with no request and no cause,
-// k on a known cause, r reached the model. A turn's count outlives it, as its
-// end carries it; a job after two in a row runs in a fresh session, in the same
-// turn. want is where each job ran: S the session, f a fresh one.
+// FRESH ONE ITS MODEL ANSWERS COSTS THE SESSION. Each letter is one job, over as
+// many turns as they take: u ended before its turn began, with no cause; k on a
+// known cause; l its turn begun and its request refused, as an outage ends; r its
+// model answered; R and U as r and u, on another entry. A job after two in a row
+// runs in a fresh session, in the same turn. want is where each ran: S the
+// session, f a fresh one.
 //
-// Mutation: count a known cause or let it clear, keep the count past a run that
-// reached the model, retire on the second or on a fresh run that did not start,
-// leave the count standing after one, or count a collection asked again twice,
-// and a row goes red.
-func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneThatReachesTheModel(t *testing.T) {
+// Mutation: count a known cause or let it clear, drop the count from the end of a
+// turn that learned nothing, keep it past a run its model answered, retire on the
+// second, on a fresh run that did not start or on another entry's, or count a
+// collection asked again twice, and a row goes red.
+func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		jobs, want string
@@ -45,6 +50,10 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneThatReachesTheModel(t *te
 		"a known cause of the fresh one":        {"uuk", "SSf", 2, false},
 		"which is tried in the session next":    {"uukur", "SSfSf", 0, true},
 		"or cleared by it":                      {"uukr", "SSfS", 0, false},
+		"a fresh one on another entry":          {"uuR", "SSf", 2, false},
+		"and one that did not start there":      {"uuU", "SSf", 2, false},
+		"a refused request between the two":     {"ulur", "SSSf", 0, true},
+		"a refused request of the fresh one":    {"uulur", "SSfSf", 0, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -57,7 +66,10 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneThatReachesTheModel(t *te
 			turn()
 			for i, job := range tc.jobs {
 				run.LaunchID, run.SessionID = string(rune('a'+i)), "s-1"
-				run.Launch.SessionStart = SessionStartContinued
+				run.Launch.SessionStart, run.Launch.ProviderKey = SessionStartContinued, "plan"
+				if job == 'R' || job == 'U' {
+					run.Launch.ProviderKey = "spare"
+				}
 				_, passed := run.passedOver("s-1")
 				if passed != "" {
 					run.SessionID, run.Launch.SessionStart = "s-fresh", SessionStartFresh
@@ -66,13 +78,17 @@ func TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneThatReachesTheModel(t *te
 					ran.WriteByte('S')
 				}
 				result := neverStarted(passed == "")
-				if job == 'r' {
+				if job == 'r' || job == 'R' {
 					result = Result{Success: true, Turns: 1, Continued: passed == ""}
 				}
-				mark, gone := startMark(run, result, job == 'k')
+				known := job == 'k'
+				if job == 'l' {
+					result.NotStarted, result.Turns = false, 1
+				}
+				mark, gone := startMark(run, result, known)
 				if mark != nil {
 					run.Unstarted = mark
-					if again, _ := startMark(run, result, job == 'k'); again != nil {
+					if again, _ := startMark(run, result, known); again != nil {
 						t.Fatalf("job %d's collection asked again marks %+v", i+1, *again)
 					}
 				}
@@ -111,7 +127,7 @@ func TestOnlyAFailureNothingAccountsForDidNotStart(t *testing.T) {
 		run    PendingRun
 		result Result
 	}{
-		"its requests not known":       {result: with(func(r *Result) { r.NoRequest = false })},
+		"its turn begun, or not known": {result: with(func(r *Result) { r.NotStarted = false })},
 		"its model not reached":        {result: with(func(r *Result) { r.ModelUnreached = true })},
 		"it wrote":                     {result: with(func(r *Result) { r.OutputTokens = 1 })},
 		"its harness refused in words": {result: with(func(r *Result) { r.ResumeRefused = true })},
@@ -224,6 +240,334 @@ func TestARunThatSaidWhyItEndedIsNotCountedAgainstItsSession(t *testing.T) {
 		collectHeld(t, rig, "t1")
 		if got := rig.get("t1"); got.Capture != nil || got.Kept != nil || len(keep.uploads()) != 0 {
 			t.Errorf("a run that never started kept %+v of its own session, want nothing", got.Capture)
+		}
+	})
+}
+
+// jobOf runs the job turn's row holds now to result and leaves its row in place,
+// its session the one the job was launched in. saved, where set, is what the job
+// shows as a save of it is taken first; lost, where set, is what takes it with its
+// host, result what it had shown by then.
+func jobOf(t *testing.T, rig *coordRig, turn string, saved *Result, result Result, lost LossCause) {
+	t.Helper()
+	rig.suspend(turn)
+	run := rig.get(turn)
+	rig.runner.Session.Archive.SessionID = run.startedIn()
+	if saved != nil {
+		rig.handOver(t, turn, HandedSecrets{Values: []string{handedToken}})
+		rig.runner.Answers(*saved)
+		// BY THE INTERVAL AND BY A DRAIN, beside a session set aside alike: one not
+		// answered yet is put off, never taken in the other's place.
+		want, held := saveLanded, run.besideSetAside() && !saved.reached()
+		if held {
+			want = saveNotYet
+		}
+		for at, edit := range map[string]func(*saveJob){"the interval's": nil,
+			"a drain's": func(j *saveJob) { j.drainEnd = rig.coordinator.now().Add(time.Minute) }} {
+			if out := saveOf(rig, turn, edit); out.class != want {
+				t.Fatalf("%s save came to %+v, want %s", at, out, want)
+			}
+			if !held {
+				break // taken once
+			}
+		}
+	}
+	if lost == "" {
+		rig.runner.Finish(result)
+		collectHeld(t, rig, turn)
+		return
+	}
+	rig.runner.Lose(result)
+	if marked, err := rig.pending.MarkLost(t.Context(), turn, run.LaunchID, JobLoss{Cause: lost,
+		Node: run.LaunchNode, At: rig.now}); err != nil || !marked {
+		t.Fatalf("MarkLost = %v, %v", marked, err)
+	}
+	if _, _, err := rig.pending.DecideEnding(t.Context(), turn, Decision{Reason: string(lost),
+		License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true}); err != nil {
+		t.Fatalf("DecideEnding: %v", err)
+	}
+	if err := rig.coordinator.keepLostSession(t.Context(), rig.get(turn), true); err != nil {
+		t.Fatalf("keepLostSession: %v", err)
+	}
+	rig.awaitKeeps()
+}
+
+// endedOnLog ends turn as failed, on the log.
+func endedOnLog(t *testing.T, rig *coordRig, turn string) {
+	t.Helper()
+	if _, err := rig.coordinator.OweEnd(t.Context(), turn,
+		executorkeep.Ending{Outcome: executorkeep.OutcomeFailed}, EndFacts{}); err != nil {
+		t.Fatalf("OweEnd: %v", err)
+	}
+	if _, err := rig.coordinator.publishEnd(t.Context(), rig.get(turn)); err != nil {
+		t.Fatalf("publishEnd: %v", err)
+	}
+}
+
+// saidItself is an EndingKnown that knows every cause but the bare exit of
+// [neverStarted].
+func saidItself(_ context.Context, _ PendingRun, ended RunEnding) bool {
+	return ended.Error != neverStarted(false).Error
+}
+
+// A CONVERSATION SET ASIDE IS STILL ITS CONVERSATION'S HEAD UNTIL A FRESH RUN'S
+// MODEL ANSWERS, whatever ended the fresh run and whichever save found it at work:
+// its session, which holds its brief alone, is never the head, nor on the turn's
+// row, over the one that holds the work. One whose model answered is the head,
+// however it ended, its host lost under it included.
+//
+// Mutation: keep a fresh run's session on any known cause, on a request made, on
+// a loss or by a save before its model answered, or keep none a model answered
+// in, its stream the only sign, and a row goes red.
+func TestAConversationSetAsideStaysTheHeadUntilAFreshRunsModelAnswers(t *testing.T) {
+	t.Parallel()
+	failed := func(why string, change func(*Result)) Result {
+		r := Result{Error: why}
+		change(&r)
+		return r
+	}
+	// WHAT A REFUSED REQUEST LEAVES, as Pi's and Kimi Code's recorded rate limits
+	// do: one turn counted, no token written.
+	asked := func(r *Result) { r.Turns = 1 }
+	nothing, called := &Result{}, &Result{ModelAnswered: true}
+	for name, tc := range map[string]struct {
+		saved *Result
+		fresh Result
+		lost  LossCause
+		entry string // the entry the fresh run is on, "" for the session's own
+		keeps bool   // the fresh run's session is the head
+		stays bool   // the session set aside is not retired, though it is kept
+		times int    // the count the turn's end leaves the session set aside
+	}{
+		"nothing to say why":                 {fresh: neverStarted(false)},
+		"a rate limit":                       {times: 2, fresh: failed("Error 429", asked)},
+		"a refused key":                      {times: 2, fresh: failed("API Error: 401", asked)},
+		"its model not reached":              {times: 2, fresh: failed("fetch failed", func(r *Result) { r.NotStarted, r.ModelUnreached = true, true })},
+		"killed for memory":                  {times: 2, fresh: failed("killed", func(r *Result) { r.OutOfMemory = true })},
+		"ended on request":                   {times: 2, fresh: failed("ended", func(r *Result) { r.JobEnd = JobEndAsked })},
+		"its guard":                          {times: 2, fresh: failed("unbridged", func(r *Result) { r.Unbridged = true })},
+		"lost with its engine":               {times: 2, lost: LossEngineRestarted},
+		"saved, then nothing to say why":     {saved: nothing, fresh: neverStarted(false)},
+		"saved, then ended on request":       {times: 2, saved: nothing, fresh: failed("ended", func(r *Result) { r.JobEnd = JobEndAsked })},
+		"saved, then lost with its engine":   {times: 2, saved: nothing, lost: LossEngineRestarted},
+		"saved, then its box gone":           {times: 2, saved: nothing, lost: LossBoxGone},
+		"answered, saved, then its box gone": {keeps: true, saved: called, lost: LossBoxGone},
+		"it worked":                          {keeps: true, fresh: Result{Success: true, Turns: 1, OutputTokens: 9}},
+		"it worked on another entry": {keeps: true, stays: true, times: 2, entry: "spare",
+			fresh: Result{Success: true, Turns: 1, OutputTokens: 9}},
+		"it wrote, then hit a limit": {keeps: true, fresh: failed("Error 429",
+			func(r *Result) { r.Turns, r.OutputTokens = 2, 9 })},
+		"killed for memory after a tool call, no result line": {keeps: true, fresh: failed("killed",
+			func(r *Result) { r.OutOfMemory, r.ModelAnswered = true, true })},
+		"stopped by its guard after one": {keeps: true, fresh: failed("unbridged",
+			func(r *Result) { r.Unbridged, r.ModelAnswered = true, true })},
+		"lost after one":          {keeps: true, lost: LossEngineRestarted, fresh: Result{ModelAnswered: true}},
+		"it wrote, then was lost": {keeps: true, lost: LossEngineRestarted, fresh: Result{OutputTokens: 9}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _ := conversingRigWith(t, func(o *CoordinatorOptions) {
+					taking(thisProcess, newTakerStore())(o)
+					o.Saves = memory.NewFleet()
+				})
+				rig.runner.SavesSessions = true
+				rig.coordinator.endingKnown = saidItself
+				logbook.endedTurn(t, "b1", "s-base", "the base's transcript")
+				logbook.says("b1", executorkeep.Unstarted{Session: "s-base", Times: 1})
+				first := continuingBase("t2", logbook.readOf("chat:D1"))
+				if _, err := rig.coordinator.Launch(t.Context(), rig.manager, first); err != nil {
+					t.Fatalf("the first launch: %v", err)
+				}
+				jobOf(t, rig, "t2", nil, neverStarted(true), "")
+				again := continuingBase("t2", nil)
+				if tc.entry != "" {
+					again.ProviderKey = tc.entry
+				}
+				if _, err := rig.coordinator.Launch(t.Context(), rig.manager, again); err != nil {
+					t.Fatalf("the relaunch: %v", err)
+				}
+				fresh := rig.get("t2").startedIn()
+				if fresh == "" || fresh == "s-base" {
+					t.Fatalf("the premise: the relaunch runs in session %q, want one of its own", fresh)
+				}
+				jobOf(t, rig, "t2", tc.saved, tc.fresh, tc.lost)
+				endedOnLog(t, rig, "t2")
+
+				want, spent := "s-base", []executorkeep.SpentSession(nil)
+				switch {
+				case tc.keeps && tc.stays:
+					want = fresh
+				case tc.keeps:
+					want, spent = fresh, spentAs("s-base", executorkeep.LossResumeUnstarted)
+				}
+				for _, c := range logbook.capturesOf("t2") {
+					if c.Stamp.SessionID == fresh && !tc.keeps {
+						t.Errorf("a capture of the fresh session took the row (%+v), want none before an answer", c)
+					}
+				}
+				if head, _ := logbook.headRow("chat:D1"); head.SessionID != want {
+					t.Errorf("the conversation's head is session %q, want %q", head.SessionID, want)
+				}
+				// AND NO LATER TURN COMES BACK TO IT, whatever entry that runs under: a
+				// fresh session kept absorbs the one set aside, as any newer one does.
+				if _, there := logbook.row("b1"); there == tc.keeps {
+					t.Errorf("the turn of the session set aside is still there: %v, want %v", there, !tc.keeps)
+				}
+				ended := logbook.endingOf("t2")
+				if ended.Unstarted == nil || *ended.Unstarted != (executorkeep.Unstarted{Session: "s-base", Times: tc.times}) {
+					t.Errorf("the turn's end says %+v, want s-base counted %d", ended.Unstarted, tc.times)
+				}
+				if !slices.Equal(ended.SpentSessions, spent) {
+					t.Errorf("the turn's end spends %+v, want %+v", ended.SpentSessions, spent)
+				}
+			})
+		})
+	}
+}
+
+// A SAVE THAT CANNOT READ WHETHER THE MODEL ANSWERED SAYS SO EVERY TIME, with its
+// run and how many in a row, and is taken as soon as it can: a box whose stream is
+// never readable is never silently unsaved.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutation: warn of it once, or take an unread answer for one, and it goes red.
+func TestASaveThatCannotReadAnAnswerSaysSoEveryTime(t *testing.T) {
+	logs := captureLogs(t)
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := savingRig(t, memory.NewFleet(), newTakerStore())
+		run := rig.launchKept(t, "t1")
+		if err := rig.pending.MarkUnstarted(t.Context(), "t1", UnstartedMark{Launch: "an-earlier-job", Aside: true,
+			Unstarted: executorkeep.Unstarted{Session: "s-aside", Times: 2}}); err != nil {
+			t.Fatalf("MarkUnstarted: %v", err)
+		}
+		offer := func() {
+			rig.runner.Stream(rig.provider.Box(run.SandboxID), 64)
+			rig.now = rig.now.Add(saveRetryCeiling)
+			if !offerOf(t, rig, "t1") {
+				t.Fatal("no save was started")
+			}
+		}
+		rig.runner.CollectErr = errors.New("the box's stream could not be opened")
+		for n := 1; n <= 3; n++ {
+			offer()
+			said := 0
+			for line := range strings.Lines(logs.String()) {
+				if strings.Contains(line, "could not be opened") && strings.Contains(line, "turn_id=t1") &&
+					strings.Contains(line, "failures="+strconv.Itoa(n)) {
+					said++
+				}
+			}
+			if said != 1 || len(rig.runner.Takes()) != 0 {
+				t.Fatalf("attempt %d in a row said so %d times and took %d saves, want 1 and none:\n%s", n, said,
+					len(rig.runner.Takes()), logs.String())
+			}
+		}
+		rig.runner.CollectErr = nil
+		rig.runner.Answers(Result{ModelAnswered: true})
+		offer()
+		if len(rig.runner.Takes()) != 1 {
+			t.Fatalf("once the answer was read %d saves were taken, want one", len(rig.runner.Takes()))
+		}
+	})
+}
+
+// A RUN LOST AFTER ITS MODEL ANSWERED CLEARS THE COUNT of the session it ran in,
+// as one collected does: read off its box as it is lost, or by a save while it
+// worked, whose host may go next. Uncleared, one more failure would set aside a
+// session that has just worked.
+//
+// Mutation: ask either read only beside a session set aside, and a case goes red.
+func TestARunLostAfterItAnsweredClearsTheCount(t *testing.T) {
+	t.Parallel()
+	answered := Result{ModelAnswered: true, Continued: true}
+	for name, tc := range map[string]struct {
+		saved *Result
+		shown Result
+		lost  LossCause
+		times int
+	}{
+		"its engine restarted":             {shown: answered, lost: LossEngineRestarted},
+		"its engine, before any answer":    {shown: Result{Continued: true}, lost: LossEngineRestarted, times: 1},
+		"saved at work, then its box gone": {saved: &answered, lost: LossBoxGone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _ := conversingRigWith(t, func(o *CoordinatorOptions) {
+					taking(thisProcess, newTakerStore())(o)
+					o.Saves = memory.NewFleet()
+				})
+				rig.runner.SavesSessions = true
+				logbook.endedTurn(t, "b1", "s-base", "the base's transcript")
+				logbook.says("b1", executorkeep.Unstarted{Session: "s-base", Times: 1})
+				if _, err := rig.coordinator.Launch(t.Context(), rig.manager,
+					continuingBase("t2", logbook.readOf("chat:D1"))); err != nil {
+					t.Fatalf("the launch: %v", err)
+				}
+				jobOf(t, rig, "t2", tc.saved, tc.shown, tc.lost)
+				if said := rig.get("t2").endUnstarted(); said == nil ||
+					*said != (executorkeep.Unstarted{Session: "s-base", Times: tc.times}) {
+					t.Errorf("the turn says %+v of its session, want it counted %d", said, tc.times)
+				}
+			})
+		})
+	}
+}
+
+// A ROUND THAT CALLED A TOOL IS NOT COUNTED, whatever its job's stream shows: the
+// bridge's own log says it acted, where a release's events are none this build
+// knows, and carried on afresh it would act twice.
+//
+// Mutation: count without asking the round's log, and it goes red.
+func TestARoundThatActedIsNotCountedAgainstItsSession(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		run := rig.launchKept(t, "t1")
+		if took, err := rig.pending.AppendBridgeCall(t.Context(), "t1", BridgeAppend{Launch: run.LaunchID,
+			Round: run.Round, Call: BridgeCall{Name: "send_message"}}); err != nil || !took {
+			t.Fatalf("the premise: the round's call was logged %v, %v", took, err)
+		}
+		run.SessionID, run.Launch.SessionStart = "s-1", SessionStartContinued
+		if after, err := rig.coordinator.markStart(t.Context(), run, neverStarted(true)); err != nil || after.Unstarted != nil {
+			t.Fatalf("a round that called a tool marks %+v (%v), want nothing", after.Unstarted, err)
+		}
+	})
+}
+
+// THE COUNT OUTLIVES A TURN THAT ENDED ON A KNOWN CAUSE, over the log: its end
+// absorbs the row whose end said the count, so it says it again, and the next
+// run that does not start is the second.
+//
+// Mutation: say nothing on the end of a turn that learned nothing, and it goes
+// red.
+func TestAKnownCauseBetweenTwoTurnsKeepsTheCountOnTheLog(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _ := conversingRig(t)
+		rig.coordinator.endingKnown = saidItself
+		logbook.endedTurn(t, "b1", "s-base", "the base's transcript")
+		limit := Result{Error: "Error 429", Turns: 1, Continued: true}
+		for _, step := range []struct {
+			turn   string
+			result Result
+			times  int
+		}{{"t1", neverStarted(true), 1}, {"t2", limit, 1}, {"t3", limit, 1}, {"t4", neverStarted(true), 2}} {
+			if _, err := rig.coordinator.Launch(t.Context(), rig.manager,
+				continuingBase(step.turn, logbook.readOf("chat:D1"))); err != nil {
+				t.Fatalf("%s: %v", step.turn, err)
+			}
+			jobOf(t, rig, step.turn, nil, step.result, "")
+			endedOnLog(t, rig, step.turn)
+			finish(t, rig, step.turn)
+			head := logbook.readOf("chat:D1")
+			if got := logbook.head("chat:D1"); got != step.turn || head.Session.SessionID != "s-base" ||
+				head.Session.Unstarted != step.times {
+				t.Fatalf("after %s the head is turn %s, session %s counted %d; want s-base counted %d", step.turn,
+					got, head.Session.SessionID, head.Session.Unstarted, step.times)
+			}
 		}
 	})
 }

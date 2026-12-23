@@ -184,11 +184,11 @@ type SpentSession struct {
 // and each more is a turn that fails for the person who asked.
 const UnstartedLimit = 2
 
-// Unstarted is how many runs in a row ended in Session with no model request
-// made and nothing to say why. A run that ended on a known cause (a limit, a
-// refused key, an unreachable model) neither counts nor clears; one that
-// reached its model clears, and so does a fresh one that did not either, which
-// clears the session of the blame: both say zero Times.
+// Unstarted is how many runs in a row ended in Session before their turn began,
+// with nothing to say why. A run that ended on a known cause (a limit, a
+// refused key, an unreachable model) neither counts nor clears: its end says the
+// count again. One its model answered clears, and so does a fresh one that ended
+// as they did, which clears the session of the blame: both say zero Times.
 type Unstarted struct {
 	Session string `json:"session"`
 	Times   int    `json:"times"`

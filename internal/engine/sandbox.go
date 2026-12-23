@@ -4607,7 +4607,8 @@ func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 		refused.Cause, refused.Said = executorkeep.LossRequestRefused, refusedMessage(in.Ended)
 	case in.Ended.ResumeRefused:
 		refused.Cause = executorkeep.LossResumeRefused
-	case in.Ended.Unstarted:
+	case in.Ended.Unstarted && len(in.Bridged.Calls) == 0:
+		// A ROUND THAT ACTED is not carried on for this, or it acts twice.
 		refused.Cause = executorkeep.LossResumeUnstarted
 	case in.Ended.ContextExhausted && len(in.Bridged.Calls) == 0 && in.OutputTokens == 0 &&
 		in.SpendGap != types.SpendUnknown:
@@ -4649,8 +4650,8 @@ func refusedMessage(ended sandbox.RunEnding) string {
 }
 
 // endingKnown is [sandbox.CoordinatorOptions.EndingKnown]: whether the entry the
-// run launched on classifies how it ended (a limit, a refused sign-in, a model
-// not reached), so its session is not what it failed on.
+// run launched on classifies how it ended (a limit, a refused sign-in), so its
+// session is not what it failed on.
 func (e *Engine) endingKnown(_ context.Context, run sandbox.PendingRun, ended sandbox.RunEnding) bool {
 	c := e.Company()
 	if c == nil || c.Models == nil {

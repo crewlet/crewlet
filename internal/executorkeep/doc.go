@@ -67,6 +67,15 @@
 // where this build originates a loss is it held to [Losses], by
 // internal/sandbox's gate that every loss it says is a constant named here.
 //
+// # A session no run starts in
+//
+// A harness's refusal in words nobody knows is counted per session, on the turn's
+// end ([Unstarted]), the one record a restart and another node both read. Two
+// ends say no count, and both are right to. The turn the retention duty ends as
+// lost was read by nobody, so the next turn starts from none, which costs one
+// more failed turn and never a session. And a full disk counts, though no fault
+// of the session: the fresh run fails on it the same way, which clears the count.
+//
 // # A seat's harness files
 //
 // A harness keeps what a seat learns in its own files — Claude Code's memory

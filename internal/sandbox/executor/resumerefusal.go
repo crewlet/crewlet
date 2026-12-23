@@ -8,7 +8,7 @@ import (
 
 // resumeRefuser is a harness that says so where it refuses a session it is
 // asked to resume, on its stream or its error stream. Asked only of a run that
-// continued one and exited on a failure having shown no request, for
+// continued one and is known not to have started ([sandbox.Result.NotStarted]), for
 // [sandbox.Result.ResumeRefused]. A harness that starts an empty session
 // instead (Kimi Code) or whose restore already falls back (OpenCode) is none.
 type resumeRefuser interface {
@@ -17,10 +17,10 @@ type resumeRefuser interface {
 	resumeRefusals() []resumeRefusal
 }
 
-// resumeRefusal is one line a harness refuses a resume in, or says its model
-// was not reached in: how it opens and,
-// where what follows names the session or its file, what else it holds. A LINE'S
-// OPENING, never words anywhere in it, so a line that quotes a refusal is none.
+// resumeRefusal is one line a harness refuses a resume in, or says in that its
+// model was not reached: how it opens and, where what follows names the session
+// or its file, what else it holds. A LINE'S OPENING, never words anywhere in it,
+// so a line that quotes a refusal is none.
 // Only a refusal every later launch meets again: one that can pass (Grok Build's
 // background service failing to answer) is not listed.
 type resumeRefusal struct{ opens, holds string }
@@ -54,11 +54,15 @@ func refusedIn(refusals []resumeRefusal, text string) bool {
 	return false
 }
 
-// unsaidByNoRequest are the spend gaps a run that ended before its first
-// request leaves by itself: its harness never came to state a result, or a
+// killedOutside reports whether an exit code is of a run something outside it
+// killed (SIGKILL, SIGTERM), which says nothing of the session it was to run in.
+func killedOutside(code string) bool { return code == "137" || code == "143" }
+
+// unsaidBeforeTurn are the spend gaps a run that ended before its turn began
+// leaves by itself: its harness never came to state a result, or a
 // usage total its counted requests do not rest on (Qwen Code's). Any other gap
 // says a record of the run was not read, so its count of none is not known.
-var unsaidByNoRequest = []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyNoResult,
+var unsaidBeforeTurn = []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyNoResult,
 	types.SpendWhyEndedUnsaid, types.SpendWhyUsageLineMissing, types.SpendWhyUsageTotalUnread}
 
 // modelUnreacher is a harness that ends a run by itself where nothing answers at

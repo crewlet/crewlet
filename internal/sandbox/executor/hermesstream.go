@@ -391,7 +391,7 @@ func (d *hermesEvents) asked(process, output string) {
 // sayWords adds the model's words since its last call as one entry.
 func (d *hermesEvents) sayWords() {
 	if text := strings.TrimSpace(d.words.String()); text != "" {
-		d.transcript.add(text)
+		d.transcript.said(text)
 	}
 	d.words.Reset()
 }

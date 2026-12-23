@@ -77,9 +77,9 @@ const (
 	// it made a model request, and it is retired. Deliberate.
 	LossResumeRefused Loss = "resume_refused"
 
-	// LossResumeUnstarted is when two runs in a row ended in the session with no
-	// model request made and nothing to say why, and one in a fresh session then
-	// reached the model ([Unstarted]), so it is retired. Deliberate.
+	// LossResumeUnstarted is when two runs in a row ended in the session before
+	// their turn began and nothing said why, and the model of one in a fresh session
+	// then answered ([Unstarted]), so it is retired. Deliberate.
 	LossResumeUnstarted Loss = "resume_unstarted"
 
 	// LossRootsWithheld is when the run's script refused to resume the session

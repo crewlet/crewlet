@@ -113,8 +113,8 @@ func TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce(t *testing.T) {
 // by the carry a refused resume takes and under its one guard; its collection
 // already counted (internal/sandbox's unstarted.go).
 //
-// Mutation: drop the case from sessionRefused, or name another cause, and it
-// goes red.
+// Mutation: drop the case from sessionRefused, name another cause, or carry on a
+// round that called a tool, and it goes red.
 func TestARunNoneStartedInIsRelaunchedFreshOnce(t *testing.T) {
 	t.Parallel()
 	ended := sandbox.RunEnding{Error: "the harness exited with status 1", Unstarted: true, At: time.Now()}
@@ -123,6 +123,10 @@ func TestARunNoneStartedInIsRelaunchedFreshOnce(t *testing.T) {
 	got := sessionRefused(t.Context(), resumeInput{Run: run, Ended: ended})
 	if want := (runner.Refused{Cause: executorkeep.LossResumeUnstarted, BoxKept: true}); got == nil || *got != want {
 		t.Fatalf("the carried round = %+v, want %+v", got, want)
+	}
+	acted := sandbox.BridgeLog{Calls: []sandbox.BridgeCall{{Name: "send_message"}}}
+	if got = sessionRefused(t.Context(), resumeInput{Run: run, Ended: ended, Bridged: acted}); got != nil {
+		t.Fatalf("a round that acted is relaunched to act again: %+v", got)
 	}
 	run.Launch.FollowUp = sandbox.FollowUpSessionRefused
 	if got = sessionRefused(t.Context(), resumeInput{Run: run, Ended: ended}); got != nil {

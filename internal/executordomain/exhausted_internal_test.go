@@ -333,4 +333,23 @@ func TestAHeadSaysHowManyRunsCouldNotStartInItsSession(t *testing.T) {
 				step.want)
 		}
 	}
+
+	// A TURN THAT CONTINUES THE HEAD ABSORBS THE ENDS THAT SAID, so what its own
+	// end says is all the next one reads.
+	for _, step := range []struct {
+		name string
+		end  executorkeep.Ending
+		want int
+	}{{"one that carries the count", says("s-1", 1), 1}, {"one that says nothing", completed, 0}} {
+		turn := newTurn()
+		next := capturingSession("ana", "chat:room", turn, "s-1", 1)
+		next.ReadThrough, next.Absorbs = e.at().Packed(), e.head("ana", "chat:room").Absorbs()
+		e.capture(next)
+		e.end(ending("ana", "chat:room", turn, "", step.end))
+		if kept := e.head("ana", "chat:room").Kept(); kept.Session == nil || kept.Session.Turn != turn ||
+			kept.Unstarted != step.want {
+			t.Fatalf("after a turn whose end is %s the head counts %d of %+v, want %d", step.name, kept.Unstarted,
+				kept.Session, step.want)
+		}
+	}
 }

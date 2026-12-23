@@ -183,8 +183,9 @@
   - `internal/sandbox/executor.TestAResumeItsHarnessRefusesIsARefusedResume`
   - `internal/sandbox/executor.TestAPiSessionFileItsHarnessRefusesIsARefusedResume`
   - `internal/sandbox/executor.TestAModelNotReachedIsNoFaultOfTheSession`
-  - `internal/sandbox.TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneThatReachesTheModel`
-  - `internal/sandbox.TestAConversationsSessionIsSetAsideThenRetiredOnlyByAFreshRunThatWorked`
+  - `internal/sandbox.TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers`
+  - `internal/sandbox.TestAConversationSetAsideStaysTheHeadUntilAFreshRunsModelAnswers`
+  - `internal/sandbox/executor.TestARunWhoseTurnBeganDidNotFailToStart`
   - `internal/executordomain.TestAHeadSaysHowManyRunsCouldNotStartInItsSession`
   - `internal/engine.TestARunNoneStartedInIsRelaunchedFreshOnce`
   - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
@@ -1846,14 +1847,30 @@ bound starts a session of its own on the fresh brief, its verdict
 `history_too_large` (`sandbox.Result.FellBackRefusal`), nothing retired.
 
 **A resume refused in words no runner knows is counted.** Words change with a
-release, so a run that failed, is known to have made no model request
-(`sandbox.Result.NoRequest`) and names no cause counts against the session it
-continued, on its turn's end (`executorkeep.Ending.Unstarted`), where every node
-reads it. The second in a row sets the session aside and has the round relaunched
-once in a fresh one, under the guard above. Only a fresh run that reaches the
-model retires the session, as `resume_unstarted`; one that does not starts the
-count again. Retiring on the count alone was rejected: a wrong key or an outage
-no classifier names would cost a conversation.
+release, so a run known to have ended before its turn began
+(`sandbox.Result.NotStarted`), for no cause anything names, counts against the
+session it continued, on its turn's end (`executorkeep.Ending.Unstarted`), where
+every node reads it. The second in a row sets the session aside and has the round
+relaunched once in a fresh one, under the guard above, and never a round that
+called a tool. The session is retired, as `resume_unstarted`, only by a fresh run
+on the same entry whose model answered; one that ends as the two did starts the
+count again, and any other decides nothing.
+
+**Not started is judged by the turn, not by the requests.** Most harnesses show a
+request only once it is answered, so an outage would have read as a session no run
+starts in, and two of them would have retired a healthy one. A runner names the
+events its stream prints before a turn; any other, a later release's included,
+reads as a turn begun.
+
+**A fresh run no model answered leaves nothing**, not at its end, its loss or by
+a save taken while it works. Its session holds its brief alone, and a capture of
+it would take the set-aside session's place on the turn's row and, the turn's
+first, give up the hold on the base (`executorkeep.BaseHeld`), which rests on the
+capture holding all the base did. A save therefore asks whether the model has
+answered and is taken from then on. Storing every save and taking it back at the
+turn's end was rejected: by then the row no longer names the session to go back
+to, and the collector may have deleted its objects. Retiring on the count alone was
+rejected: a wrong key or an outage no classifier names would cost a conversation.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 

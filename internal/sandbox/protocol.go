@@ -822,13 +822,15 @@ type Result struct {
 	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
 
-	// NoRequest says the run failed and its harness is KNOWN to have made no
-	// model request: its count read whole, none made and none undecided. False
-	// where the count is not known. What tells a run that never started from one
-	// that failed at its work (unstarted.go).
-	NoRequest bool
+	// NotStarted says the run's harness exited on a failure of its own and is
+	// KNOWN to have ended before its turn began: its stream shows nothing past
+	// what comes before one, and its count, read whole, no request. NEVER JUDGED
+	// BY THE REQUESTS ALONE, which most harnesses show only once answered, so an
+	// outage would read as a run that did not start. False where any of it is not
+	// known. What counts against the session it was to run in (unstarted.go).
+	NotStarted bool
 
-	// ModelUnreached says a run with NoRequest ended because nothing answered at
+	// ModelUnreached says a run that is NotStarted ended because nothing answered at
 	// its model's address, in its harness's measured words
 	// (internal/sandbox/executor's modelUnreacher): no fault of its session.
 	ModelUnreached bool
@@ -909,6 +911,13 @@ type Result struct {
 	// ([PendingRun.RoundSteps]).
 	Steps        []runstep.Step
 	StepsDropped int
+
+	// ModelAnswered says the run's stream shows its model's own words or a tool
+	// call, its harness's own tools' included: the one sign that it answered where
+	// the run was killed before its harness stated its tokens, as eight of the
+	// eleven do only at their end (unstarted.go). Never the harness's words for a
+	// request that was refused.
+	ModelAnswered bool
 
 	// Withheld is every piece the collection refused or did not show, for
 	// the node that read the box to count ([CoordinatorOptions.Collects]);

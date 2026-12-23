@@ -351,7 +351,7 @@ func (d *piEvents) assistant(m piMessage) {
 		d.answer = text
 	}
 	if strings.TrimSpace(text) != "" {
-		d.transcript.add(text)
+		d.transcript.said(text)
 	}
 	d.failure = ""
 	if m.StopReason == "error" {

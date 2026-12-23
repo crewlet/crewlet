@@ -1524,9 +1524,9 @@ type capturePoint struct {
 	// spent is how the job spent its session ([sessionSpent]), "" where it did
 	// not: its capture is refused untaken, stamped with that loss.
 	spent executorkeep.Loss
-	// unstarted is whether the job started a session of its own and made no
-	// model request in it ([didNotStart]): nothing of it is kept.
-	unstarted bool
+	// keepsNothing is whether nothing of the job's session is kept, since no
+	// model answered in it ([keepsNothing]).
+	keepsNothing bool
 	// summary is the newest summary the read found, which the take keeps
 	// ([readSummary]); nil for none.
 	summary *readSummary
@@ -2009,9 +2009,7 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 	if !policy.Keep {
 		return nil, nil
 	}
-	if at.unstarted {
-		// A SESSION THE JOB STARTED AND NO MODEL READ holds nothing but its brief:
-		// kept, it would be the conversation's head, over the one that holds its work.
+	if at.keepsNothing {
 		return nil, nil
 	}
 	keeps = true
@@ -3246,9 +3244,9 @@ func (c *Coordinator) readLostHere(ctx context.Context, run PendingRun) error {
 // readLost is the read of a lost run's box on this node's host, for this
 // node's own ending or asked by the node ending it ([BoxReadLoss]): the box
 // attached, never woken; its job ended where it still works
-// ([Coordinator.endJob]); the release that ran it collected, for the verdict
-// alone; its served notes settled off its main thread (mainthread.go);
-// its harness's memory taken; and, for a company that keeps sessions, its
+// ([Coordinator.endJob]); the release that ran it collected, for the verdict,
+// and whether its model answered, for the keep ([keepsNothing]); its served
+// notes settled off its main thread (mainthread.go); its harness's memory taken; and, for a company that keeps sessions, its
 // session. The verdict's [ErrStoreSilent], or the memory's, is returned before
 // the takes; nothing else of the box is read.
 func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCapture, *SessionKept, error) {
@@ -3268,17 +3266,22 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	}
 	over := c.endJob(ctx, run, box, runner, nil)
 	// THE RELEASE ALONE: a failed Collect leaves it "", which confirms nothing.
+	// And whether its model answered, where that decides ([PendingRun.asksAnswer]).
 	var result Result
-	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) {
+	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) || run.asksAnswer() {
 		handle := run.Handle()
 		handle.Reading = c.takeReading(run)
 		collected, collectErr := runner.Collect(ctx, box, handle, c.answerBudget)
 		countWithheld(c.collectMeter, collected.Withheld)
 		if collectErr == nil {
 			result.HarnessVersion = collected.HarnessVersion
+			if run, err = c.markAnswered(ctx, run, collected); err != nil {
+				return nil, nil, storeSilent(ctx, err)
+			}
 		}
 	}
 	at := readCapture(BoxReadLoss, result, over)
+	at.keepsNothing = run.besideSetAside() && !run.Unstarted.Answered
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, BoxReadLoss, at, result, asked)
 	countWithheld(c.collectMeter, reading.Withheld)

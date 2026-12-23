@@ -2190,7 +2190,7 @@ func (d *openCodeEvents) Line(line []byte) {
 			if !d.following {
 				d.answer(ev.Part.MessageID, chunk)
 			}
-			d.transcript.add(chunk)
+			d.transcript.said(chunk)
 		}
 	case openCodeWaitEvent:
 		var agents []string

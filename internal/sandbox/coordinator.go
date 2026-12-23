@@ -312,7 +312,7 @@ type RunEnding struct {
 	// fresh session, as a refused request's.
 	ResumeRefused bool
 	// Unstarted says the run was the second in a row to end in the session it
-	// continued with no model request and nothing to say why ([startMark]): the
+	// continued before its turn began, with nothing to say why ([startMark]): the
 	// resume carries its round on once in a fresh session, this one set aside.
 	Unstarted bool
 	// ContextExhausted says the session the run continued no longer fits its
@@ -467,8 +467,8 @@ type CoordinatorOptions struct {
 	ConnectSettled func(ctx context.Context, turnID string) (unrecorded bool, err error)
 
 	// EndingKnown reports whether how a failed run said it ended names a cause of
-	// its own (a limit, a refused sign-in, a model it could not reach), which
-	// says nothing of the session it continued (unstarted.go). Nil knows none.
+	// its own (a limit, a refused sign-in), which says nothing of the session it
+	// continued (unstarted.go). Nil knows none.
 	EndingKnown func(ctx context.Context, run PendingRun, ended RunEnding) bool
 
 	// Unresumable judges each run parked on a question as its seat is recovered:
@@ -2020,7 +2020,8 @@ func runEnding(run PendingRun, result Result) RunEnding {
 	return RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 		Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
 		Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
-		Unstarted:        run.Unstarted != nil && run.Unstarted.Aside && run.Unstarted.Launch == run.LaunchID,
+		Unstarted: run.Unstarted != nil && run.Unstarted.Aside && !run.Unstarted.Answered &&
+			run.Unstarted.Launch == run.LaunchID,
 		ContextExhausted: outgrewItsModel(run, result)}
 }
 
@@ -2573,7 +2574,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// retired by the same collection.
 	collected, said := asCollected(run, result, ended)
 	at.spent = sessionSpent(collected, said)
-	at.unstarted = didNotStart(collected, said) && !said.Continued
+	at.keepsNothing = keepsNothing(collected, said)
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
 	// (mainthread.go): the harness's count of the session with its anchor, and
 	// its next-request estimate, kept on the result and written with how the
