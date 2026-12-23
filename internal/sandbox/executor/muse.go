@@ -429,21 +429,11 @@ func museChildUsage(paths Paths) (before, after string) {
 		`if [ -n "$x" ] && crrecords "$x/subagent"; then if ! crplain ` + lines + `; then crunread; else ` +
 		// A LISTING THAT FAILED IS AN EMPTY LINE, which names no file; a link is
 		// listed as a record is, and is none.
-		`{ find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo; } | ` +
-		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; ` +
-		`n=$(` + museChildBefore(paths) + `) || { crunread; continue; }; ` +
-		`crpast "${n:-0}" "$f" | grep -F -e ` + q(museCompletedNeedle) + ` -e ` + q(museTraceNeedle) + ` -e ` + q(museTerminalNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` +
-		q(unreadRecordMark) + `; crpast "${n:-0}" "$f" | ` + museShellsOut() + `; crpast "${n:-0}" "$f" | ` + museLost + `; ` +
-		`crpast "${n:-0}" "$f" | ` + museUnanswered + `; done; fi; fi` + "\n" + recordsRead()
+		eachWithLines(`find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo`, lines,
+			`crplain "$f" || { crunread; continue; }; crpast "${n:-0}" "$f" | grep -F -e `+q(museCompletedNeedle)+` -e `+q(museTraceNeedle)+` -e `+q(museTerminalNeedle)+` -e `+q(museCandidateNeedle)+` -e `+
+				q(unreadRecordMark)+`; crpast "${n:-0}" "$f" | `+museShellsOut()+`; crpast "${n:-0}" "$f" | `+museLost+`; `+
+				`crpast "${n:-0}" "$f" | `+museUnanswered) + `; fi; fi` + "\n" + recordsRead()
 	return before, after
-}
-
-// museChildBefore is the shell that prints how many lines the subagent record
-// $f held as the run began, off [Paths.MuseChildLines], nothing for one it did
-// not hold. The live count takes the same of them all at once
-// ([museChildrenNamed]).
-func museChildBefore(paths Paths) string {
-	return `sed -n "\\|^ *[0-9][0-9]* $f\$|{s|^ *\([0-9][0-9]*\) .*|\1|p;q;}" ` + shellword.Quote(paths.MuseChildLines())
 }
 
 // museTraces is the two parts of a run's script around its harness that read
@@ -474,7 +464,7 @@ elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 // [Paths.CountRecord] once Muse writes it, with its lines as the run began (mb,
 // [museTraces]) ([Muse.liveRecord]); then, every [spawnedRecordsPoll] seconds,
 // each subagent's record in [Paths.MuseChildRecords] with its lines at the
-// launch, those the collection reads it past ([museChildBefore]), or none where
+// launch, those the collection reads it past ([museChildUsage]), or none where
 // those were not counted, as the collection reads none ([Muse.threadsCount]). A
 // watcher started before the launch, stopped after it.
 func musePointer(paths Paths) (start, stop string) {
