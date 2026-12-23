@@ -516,6 +516,13 @@ func (Muse) VersionCommand() string { return "muse --version" }
 // layout is a Muse Code archive's: a gzipped tar of the session's files.
 func (Muse) layout() archiveLayout { return archiveTar }
 
+// ownFields are Muse Code's: the spans of a rules file it admitted
+// (`rules_authorization_blocks`), without which it refuses the session's
+// resume, and where it keeps its sign-in (`credential_backend`: `file`).
+func (Muse) ownFields() ownFields {
+	return ownFields{anywhere: []string{"rules_authorization_blocks", "credential_backend"}}
+}
+
 // charges is false: its meter counts nothing ([carrier.charges]).
 func (Muse) charges(string, string) bool { return false }
 
