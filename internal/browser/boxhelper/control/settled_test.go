@@ -76,8 +76,7 @@ func (g *guarding) unanswered(t *testing.T, c *panel, f browser.FrameMeta, what,
 // field the Tab reached there. Neither page hears any of them. On each pin, on
 // the probe's clock, moved once the guard waits for the frame.
 //
-// Mutations, each red: read a frame of another process as an unknown field;
-// refuse a check that outlasts control.event_ms unknown_field.
+// Mutation: refuse a check that outlasts control.event_ms unknown_field.
 func TestAKeyIsJudgedOnceTheBrowserHasSettledWhereTheFocusIs(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
