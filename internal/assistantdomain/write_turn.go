@@ -506,9 +506,7 @@ func (w *Writer) CloseTurn(ctx context.Context, c Call, turn uuid.UUID, end Turn
 	return w.onTurn(ctx, c, turn, OpTurnClosed, statelog.PatternArbitrated,
 		ClosableFrom(end.State),
 		func(uuid.UUID) (any, error) {
-			return TurnClosed{State: end.State, Steps: end.Steps,
-				InputTokens: end.InputTokens, OutputTokens: end.OutputTokens,
-				CacheRead: end.CacheRead, ErrorCode: end.ErrorCode}, nil
+			return TurnClosed(end), nil
 		})
 }
 
