@@ -213,10 +213,7 @@ func TestACodexRunThatContinuesItsSessionIsChargedOnlyItsOwnTurns(t *testing.T) 
 	p := executor.PathsFor(box)
 	const thread = "019a1f00-0000-7000-8000-000000000001"
 	earlier := codexInstructionsLine("an earlier launch's") + "\n" + `{"timestamp":"2026-11-21T09:00:00.000Z","ordinal":1,"type":"token_usage_record","payload":{"turn_id":"t1","turn_token_usage":{"input_tokens":5000,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":700,"reasoning_output_tokens":0,"total_tokens":5700}}}` + "\n"
-	if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-		[]byte(earlier)); err != nil {
-		t.Fatalf("seed the session: %v", err)
-	}
+	seedCodexThread(t, box, thread, earlier)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", Resume: thread})
 	if exec := recorded(t, record, "exec-argv"); !slices.Equal(exec,
 		[]string{"exec", "--json", "--remote", "unix://" + p.CodexSocket(), "resume", thread, "-"}) {
@@ -259,10 +256,7 @@ func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
 			if c.held {
-				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
-					t.Fatalf("seed the session: %v", err)
-				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 			}
 			if c.refused != "" {
 				if err := os.WriteFile(filepath.Join(record, "resume-refused"), []byte(c.refused), 0o600); err != nil {
@@ -314,10 +308,7 @@ func TestTheNoteHelperJoinsAContinuedCodexThreadBeforeItsTurn(t *testing.T) {
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
 			if held {
-				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
-					t.Fatalf("seed the session: %v", err)
-				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 			}
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
 				Resume: thread, Limits: sandbox.Limits{MaxTurns: 50}})
@@ -355,10 +346,7 @@ func TestAContinuedCodexRunIsHandedItsOwnStandingInstructionsAsCurrent(t *testin
 			t.Parallel()
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
-			if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-				[]byte(c.seed+"\n")); err != nil {
-				t.Fatalf("seed the session: %v", err)
-			}
+			seedCodexThread(t, box, thread, c.seed+"\n")
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
 				Resume: thread, System: "THIS LAUNCH: thread so far, <new> memory & knowledge"})
 			if !c.continued {
@@ -796,13 +784,10 @@ func TestACodexRunCompactsWhereItsHarnessSays(t *testing.T) {
 				t.Parallel()
 				runner, box, record := codexBox(t, "0.171.0")
 				p := executor.PathsFor(box)
-				for file, body := range map[string]string{p.CodexLiveConfig(): home,
-					p.CodexSessions() + "/2026/11/21/rollout-2026-11-21T09-00-00-" + thread + ".jsonl": codexInstructionsLine(
-						"an earlier launch's") + "\n"} {
-					if err := box.WriteFile(t.Context(), file, []byte(body)); err != nil {
-						t.Fatal(err)
-					}
+				if err := box.WriteFile(t.Context(), p.CodexLiveConfig(), []byte(home)); err != nil {
+					t.Fatal(err)
 				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 				_, res := runToEnd(t, runner, box, sandbox.RunRequest{System: seatSystem, Brief: "go on",
 					FreshBrief: "start over", Resume: resume, Model: "gpt-of-next-year"})
 				if !res.Success || res.Continued != (resume != "") {
