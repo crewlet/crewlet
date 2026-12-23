@@ -91,7 +91,7 @@ func TestTheVectorsARestoredLogLostReachTheOtherNodes(t *testing.T) {
 }
 
 // A RECORD IS JUDGED BY ITS BODY, its signature opened: the frame around it says nothing of
-// a vector or a withdrawal. One this fleet did not sign is no record, as for every applier.
+// a vector or a withdrawal. One this fleet did not sign is no record of its rows: an applier stops at it.
 //
 // Mutations: the raw log read in place of the verified one; a record nobody signed an error.
 func TestARecordIsComparedByItsBody(t *testing.T) {

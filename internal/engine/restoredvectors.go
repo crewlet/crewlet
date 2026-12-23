@@ -27,7 +27,7 @@ func (r restoredVectors) Newest(ctx context.Context) (map[string]uint64, error) 
 }
 
 // Payload is a record's body, its signature opened. One this fleet did not sign is no
-// record: every applier dropped it.
+// record of its rows: every applier stops at one rather than apply it.
 func (r restoredVectors) Payload(ctx context.Context, seq uint64) ([]byte, bool, error) {
 	_, body, _, held, err := statelog.VerifiedLog{Log: r.log.log, Verifier: r.log.verifier}.At(ctx, seq)
 	if errors.Is(err, statelog.ErrRecordTampered) {
