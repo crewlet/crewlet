@@ -25,7 +25,42 @@ func Unopenable(t testing.TB, storeDir, stream string) (mend func()) {
 // from 1, every other one left as it is: a bad stretch of a disk.
 func UnopenableBlock(t testing.TB, storeDir, stream string, block int) (mend func()) {
 	t.Helper()
-	return loop(t, filepath.Join(messageDir(t, storeDir, stream), fmt.Sprint(block, ".blk")))
+	return loop(t, blockFile(t, storeDir, stream, block))
+}
+
+// LoseBlock removes one file of stream's messages, its block'th from 1: a disk that
+// came back without it. The server goes on without what it held.
+func LoseBlock(t testing.TB, storeDir, stream string, block int) {
+	t.Helper()
+	if err := os.Remove(blockFile(t, storeDir, stream, block)); err != nil {
+		t.Fatalf("brokertest: lose a message file: %v", err)
+	}
+	runtime.GC()
+}
+
+// DamageBlock overwrites a page in the middle of one file of stream's messages, its
+// block'th from 1, while the broker is stopped: started again, the server keeps what
+// stands before that page and drops the rest of the file.
+func DamageBlock(t testing.TB, storeDir, stream string, block int) {
+	t.Helper()
+	name := blockFile(t, storeDir, stream, block)
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatalf("brokertest: read a message file: %v", err)
+	}
+	const page = 4096
+	for i := len(raw) / 2; i < min(len(raw)/2+page, len(raw)); i++ {
+		raw[i] ^= 0xff
+	}
+	if err := os.WriteFile(name, raw, 0o600); err != nil {
+		t.Fatalf("brokertest: damage a message file: %v", err)
+	}
+}
+
+// blockFile is the block'th file from 1 of stream's messages.
+func blockFile(t testing.TB, storeDir, stream string, block int) string {
+	t.Helper()
+	return filepath.Join(messageDir(t, storeDir, stream), fmt.Sprint(block, ".blk"))
 }
 
 // messageDir is where the broker with its store under storeDir keeps stream's

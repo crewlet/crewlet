@@ -944,8 +944,8 @@ func (in ReportInputs) remedy(t Term) string {
 			"is one nobody has been told about, so the trim waits for it."
 	case TermAgeFloor:
 		if !t.Known {
-			return "The broker did not answer for the log's records, and the term says " +
-				"with what. Check the broker; the trim tries again at every tick."
+			return "How old the log's records are could not be read, and the term says " +
+				"why. Check the broker; the trim tries again at every tick."
 		}
 		return "Nothing is wrong: `min_age` is the binding term, which is what a " +
 			"healthy fleet looks like."

@@ -21,6 +21,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -76,10 +77,12 @@ func (p *probe) Since(_ context.Context, at time.Time) (uint64, time.Time, bool,
 // every record younger than it, one exactly that old included, is at or above the answer.
 // A gap says nothing of an age: on a log that keeps one record a subject it is where one
 // was replaced, among the young as well as the old. An empty log has nothing to keep, and
-// must not block a fresh company's trim.
+// must not block a fresh company's trim. ON A STRICT LOG a gap is a loss, and only one
+// that reaches the answer can hide a younger record: any other blocks nothing.
 //
 // Mutations: bisect by sequence with a gap read as old, and young records go; stop at a
-// gap, and a trimmed log never trims again; answer the first record, and nothing goes.
+// gap, and a trimmed log never trims again; answer the first record, and nothing goes;
+// ask a compacted log for the record before its answer, and it never trims again.
 func TestTheAgeFloorIsTheFirstRecordInsideTheWindow(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -101,52 +104,89 @@ func TestTheAgeFloorIsTheFirstRecordInsideTheWindow(t *testing.T) {
 		// cutoff is the minute the window begins at, which that record was stored at.
 		cutoff int
 		want   uint64
+		// lost is that a strict log's answer is no floor.
+		lost bool
 	}{
 		"a whole log":                        {cutoff: 50, want: 50},
 		"a gap among the old":                {gone: gaps([2]uint64{20, 40}), cutoff: 50, want: 50},
 		"a gap among the young":              {gone: gaps([2]uint64{40, 90}), cutoff: 30, want: 30},
-		"a gap across the cutoff":            {gone: gaps([2]uint64{40, 60}), cutoff: 50, want: 61},
-		"replaced throughout":                {gone: gaps([2]uint64{3, 29}, [2]uint64{32, 70}, [2]uint64{75, 99}), cutoff: 30, want: 30},
+		"a gap across the cutoff":            {gone: gaps([2]uint64{40, 60}), cutoff: 50, want: 61, lost: true},
+		"a gap up to the cutoff":             {gone: gaps([2]uint64{40, 49}), cutoff: 50, want: 50, lost: true},
+		"a gap from the first on":            {gone: gaps([2]uint64{1, 60}), cutoff: 50, want: 61, lost: true},
+		"replaced throughout":                {gone: gaps([2]uint64{3, 29}, [2]uint64{32, 70}, [2]uint64{75, 99}), cutoff: 30, want: 30, lost: true},
 		"every record inside the window":     {cutoff: 0, want: 1},
 		"every record older than the window": {cutoff: 200, want: 101},
-		"an empty log":                       {gone: gaps([2]uint64{1, 100}), cutoff: 50, want: 101},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p := &probe{stored: stored, gone: c.gone}
-			stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 100, Messages: 100 - uint64(len(c.gone))}
-			got, err := firstSince(t.Context(), p, stats, base.Add(time.Duration(c.cutoff)*time.Minute))
-			if err != nil || got != c.want {
-				t.Errorf("the age term keeps from %d (%v), want %d", got, err, c.want)
+		for _, replay := range statelog.ReplayProtocols {
+			t.Run(name+"/"+string(replay), func(t *testing.T) {
+				t.Parallel()
+				p := &probe{stored: stored, gone: c.gone}
+				stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 100, Messages: 100 - uint64(len(c.gone))}
+				got, err := firstSince(t.Context(), p, replay, stats, base.Add(time.Duration(c.cutoff)*time.Minute))
+				if c.lost && replay == statelog.ReplayStrict {
+					if err == nil || got != 0 {
+						t.Errorf("the age term keeps from %d (%v), want an error over a gap that reaches it", got, err)
+					}
+				} else if err != nil || got != c.want {
+					t.Errorf("the age term keeps from %d (%v), want %d", got, err, c.want)
+				}
+				if p.asked > 2 {
+					t.Errorf("finding it took %d reads, want at most 2", p.asked)
+				}
+			})
+		}
+	}
+	for name, stats := range map[string]jetstream.LogStats{
+		"never written": {}, "purged of all it held": {FirstSeq: 101, LastSeq: 100},
+	} {
+		for _, replay := range statelog.ReplayProtocols {
+			p := &probe{}
+			if got, err := firstSince(t.Context(), p, replay, stats, base); err != nil || got != stats.LastSeq+1 || p.asked > 0 {
+				t.Errorf("%s, %s: the age term keeps from %d (%v) after %d reads, want %d after none",
+					name, replay, got, err, p.asked, stats.LastSeq+1)
 			}
-			if p.asked > 2 {
-				t.Errorf("finding it took %d reads, want at most 2", p.asked)
-			}
-		})
+		}
 	}
 }
 
 // AN AGE NOBODY COULD READ IS NO FLOOR: the trim deletes by the answer. A broker that does
-// not answer is one case, and the other is a leader the cluster has just replaced, whose
-// "nothing so new" leaves out the newest records.
+// not answer is one case, another a leader the cluster has just replaced, whose "nothing
+// so new" leaves out the newest records, one that holds nothing between the ends it names,
+// and a strict log's two reads answered by two leaders, the first of which lost a record.
 //
-// Mutation: take "none" as it comes, and every record inside the window may go.
+// Mutations: take "none" as it comes, and every record inside the window may go; take a log
+// of no messages for an empty one, and so may what the other members hold of it; take the
+// record before the answer for old because it is held, and so may that one.
 func TestAnAgeThatWasNotReadIsNoFloor(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 	old := map[uint64]time.Time{1: base, 2: base.Add(time.Minute)}
-	stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 3, Messages: 3}
 	down := errors.New("the leader did not answer")
 	for name, c := range map[string]struct {
-		log *probe
-		is  error
+		log    *probe
+		is     error
+		none   bool
+		strict bool
 	}{
 		"a broker that does not answer":     {log: &probe{fail: down}, is: down},
 		"a leader that lacks the log's end": {log: &probe{stored: old}},
 		"a search behind the log's own end": {log: &probe{stored: map[uint64]time.Time{1: base, 2: base.Add(time.Minute), 3: base.Add(3 * time.Hour)}, searched: old}},
+		"a leader that holds none of it":    {log: &probe{}, none: true},
+		"a leader that lost a record, then another": {strict: true, log: &probe{
+			stored:   map[uint64]time.Time{1: base, 2: base.Add(2 * time.Hour), 3: base.Add(3 * time.Hour)},
+			searched: map[uint64]time.Time{1: base, 3: base.Add(3 * time.Hour)}}},
 	} {
-		if got, err := firstSince(t.Context(), c.log, stats, base.Add(time.Hour)); err == nil || c.is != nil && !errors.Is(err, c.is) {
-			t.Errorf("%s: the age term keeps from %d (%v), want an error", name, got, err)
+		stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 3, Messages: 3}
+		if c.none {
+			stats.Messages = 0
+		}
+		for _, replay := range statelog.ReplayProtocols {
+			if c.strict && replay != statelog.ReplayStrict {
+				continue
+			}
+			if got, err := firstSince(t.Context(), c.log, replay, stats, base.Add(time.Hour)); err == nil || got != 0 || c.is != nil && !errors.Is(err, c.is) {
+				t.Errorf("%s, %s: the age term keeps from %d (%v), want an error", name, replay, got, err)
+			}
 		}
 	}
 }
@@ -554,36 +594,40 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 // interface's own Fleet method, so a wrapper can embed it.
 type fleetRegister = coord.Fleet
 
-// THE TRIM REMOVES NOTHING WHERE THE RECORDS IT MUST KEEP CANNOT BE READ: the broker's
-// search by instant goes past a file it cannot open and answers the first record of the
-// next, which would let go of up to a file of records younger than min_age.
-//
-// Mutation: take that answer ([jsapi.Leader.ConfirmSince]), and the tick may remove below it.
-func TestATickRemovesNothingWhereItsAgeCannotBeRead(t *testing.T) {
-	t.Parallel()
-	const stream, records, young = "CREWLET_AGED_LOG", 180, uint64(5)
-	dir := brokertest.TempDir(t)
-	open := func() (*jetstream.DomainLog, func()) {
-		q, err := jetstream.Open(t.Context(), jetstream.Config{ServerName: "member", StoreDir: dir,
-			StoreMaxBytes: brokertest.StoreMaxBytes})
-		if err != nil {
-			t.Fatalf("open the broker: %v", err)
-		}
-		stop := func() { _ = q.Stop(context.WithoutCancel(t.Context())) }
-		t.Cleanup(stop)
-		if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: stream,
-			Subjects: []string{"crewlet.aged.log.>"}, MaxBytes: 16 << 20, Duplicates: time.Minute}); err != nil {
-			t.Fatalf("create the log: %v", err)
-		}
-		log, err := q.DomainLog(t.Context(), stream)
-		if err != nil {
-			t.Fatalf("open the log: %v", err)
-		}
-		return log, stop
+// agedStream is the log [openAged] opens, and agedRecords how many [filled] writes there: of
+// 60 KB each, so the log's files, a quarter of its ceiling at most, are three.
+const (
+	agedStream  = "CREWLET_AGED_LOG"
+	agedRecords = 180
+)
+
+// openAged opens [agedStream] on a broker with its store in dir, and how to stop that.
+func openAged(t *testing.T, dir string) (*jetstream.DomainLog, func()) {
+	t.Helper()
+	q, err := jetstream.Open(t.Context(), jetstream.Config{ServerName: "member", StoreDir: dir,
+		StoreMaxBytes: brokertest.StoreMaxBytes})
+	if err != nil {
+		t.Fatalf("open the broker: %v", err)
 	}
-	log, stop := open()
-	for range records {
-		// 60 KB each, so the log's files, a quarter of its ceiling at most, are three.
+	stop := func() { _ = q.Stop(context.WithoutCancel(t.Context())) }
+	t.Cleanup(stop)
+	if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: agedStream,
+		Subjects: []string{"crewlet.aged.log.>"}, MaxBytes: 16 << 20, Duplicates: time.Minute}); err != nil {
+		t.Fatalf("create the log: %v", err)
+	}
+	log, err := q.DomainLog(t.Context(), agedStream)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	return log, stop
+}
+
+// filled writes [agedStream]'s records on a broker in dir that it stops again, so the next
+// has none of them in memory, and answers the instant the record at young was stored at.
+func filled(t *testing.T, dir string, young uint64) time.Time {
+	t.Helper()
+	log, stop := openAged(t, dir)
+	for range agedRecords {
 		if _, _, err := log.Append(t.Context(), "crewlet.aged.log.object", "", nil, make([]byte, 60<<10)); err != nil {
 			t.Fatalf("append: %v", err)
 		}
@@ -592,31 +636,109 @@ func TestATickRemovesNothingWhereItsAgeCannotBeRead(t *testing.T) {
 	if err != nil || !held {
 		t.Fatalf("read the record at %d: %v, %v", young, held, err)
 	}
-	// STARTED AGAIN, so the broker has none of the records in memory.
 	stop()
-	log, _ = open()
+	return cutoff
+}
+
+// agedTick is what a tick decides over log, whose state is stats, where the records from
+// cutoff on are inside min_age and every other term permits all of it.
+func agedTick(t *testing.T, log *jetstream.DomainLog, stats jetstream.LogStats, cutoff time.Time) statelog.TrimDecision {
+	t.Helper()
+	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, HasBackupFloor: true, BackupFloor: agedRecords,
+		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: agedRecords}}, LogEnd: stats.LastSeq}
+	var err error
+	if in.AgeFloor, err = firstSince(t.Context(), log, statelog.ReplayStrict, stats, cutoff); err != nil {
+		in.AgeUnread = err.Error()
+	}
+	d, _ := decideTrim(in, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil)
+	return d
+}
+
+// THE TRIM REMOVES NOTHING WHERE THE RECORDS IT MUST KEEP CANNOT BE READ: the broker's
+// search by instant goes past a file it cannot open and answers the first record of the
+// next, which would let go of up to a file of records younger than min_age.
+//
+// Mutation: take that answer ([jsapi.Leader.ConfirmSince]), and the tick may remove below it.
+func TestATickRemovesNothingWhereItsAgeCannotBeRead(t *testing.T) {
+	t.Parallel()
+	const young = uint64(5)
+	dir := brokertest.TempDir(t)
+	cutoff := filled(t, dir, young)
+	log, _ := openAged(t, dir)
 	stats, err := log.Stats(t.Context())
 	if err != nil {
 		t.Fatalf("read the log: %v", err)
 	}
-	tick := func() statelog.TrimDecision {
-		in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, HasBackupFloor: true,
-			BackupFloor: records, Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: records}}, LogEnd: stats.LastSeq}
-		var err error
-		if in.AgeFloor, err = firstSince(t.Context(), log, stats, cutoff); err != nil {
-			in.AgeUnread = err.Error()
-		}
-		d, _ := decideTrim(in, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil)
-		return d
-	}
-	mend := brokertest.UnopenableBlock(t, dir, stream, 1)
-	if d := tick(); d.BlockedBy != statelog.TermAgeFloor || d.To != 0 {
+	mend := brokertest.UnopenableBlock(t, dir, agedStream, 1)
+	if d := agedTick(t, log, stats, cutoff); d.BlockedBy != statelog.TermAgeFloor || d.To != 0 {
 		t.Errorf("with the file of the records from %d on unreadable, a tick may remove below %d, blocked by %q: "+
 			"want nothing, by %s", young, d.To, d.BlockedBy, statelog.TermAgeFloor)
 	}
 	mend()
-	if d := tick(); d.Blocked() || d.To != young {
+	if d := agedTick(t, log, stats, cutoff); d.Blocked() || d.To != young {
 		t.Errorf("once it opens, a tick may remove below %d, blocked by %q (%s): want %d", d.To, d.BlockedBy, d.Detail, young)
+	}
+}
+
+// A TICK PURGES NOTHING WHERE THE LOG'S LEADER LOST A RECORD IT MUST KEEP: a file gone, or
+// the rest of a damaged one. By sequence nothing marks the hole as one, the search by
+// instant answers what stands past it, and a purge there is every member's, those that
+// still hold the records included.
+//
+// Mutation: take the search's answer as it comes, and the tick purges past the hole.
+func TestATickPurgesNothingWhereTheLeaderLostRecordsItMustKeep(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		// young is the first record inside min_age, one of those lost.
+		young uint64
+		lose  func(t testing.TB, storeDir, stream string, block int)
+		files []int
+		// running is that the broker loses them while it runs.
+		running bool
+	}{
+		"a file in the middle":                     {young: 100, lose: brokertest.LoseBlock, files: []int{2}},
+		"a file in the middle, while it runs":      {young: 100, lose: brokertest.LoseBlock, files: []int{2}, running: true},
+		"the first file":                           {young: 30, lose: brokertest.LoseBlock, files: []int{1}},
+		"the first file, while it runs":            {young: 30, lose: brokertest.LoseBlock, files: []int{1}, running: true},
+		"every file":                               {young: 30, lose: brokertest.LoseBlock, files: []int{1, 2, 3}},
+		"every file, while it runs":                {young: 30, lose: brokertest.LoseBlock, files: []int{1, 2, 3}, running: true},
+		"the rest of a damaged file in the middle": {young: 120, lose: brokertest.DamageBlock, files: []int{2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := brokertest.TempDir(t)
+			cutoff := filled(t, dir, c.young)
+			lose := func() {
+				for _, file := range c.files {
+					c.lose(t, dir, agedStream, file)
+				}
+			}
+			if !c.running {
+				lose()
+			}
+			log, _ := openAged(t, dir)
+			stats, err := log.Stats(t.Context())
+			if err != nil {
+				t.Fatalf("read the log: %v", err)
+			}
+			if c.running {
+				lose()
+			}
+			if _, _, _, held, err := log.At(t.Context(), c.young); held || err != nil && !errors.Is(err, jsapi.ErrUnread) {
+				t.Fatalf("the premise: the broker holds the record at %d (%v), want it lost", c.young, err)
+			}
+			d := agedTick(t, log, stats, cutoff)
+			r := floorFleet(t)
+			first, err := r.apply(t.Context(), log, worklet.Domain{}, 1, d, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq},
+				stats.CreatedAt, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+			if err != nil || first != stats.FirstSeq {
+				t.Errorf("a tick over a log of %d to %d purged below %d (%v), want nothing: the records from %d on are inside min_age",
+					stats.FirstSeq, stats.LastSeq, first, err, c.young)
+			}
+			if row, _, err := r.fleet.Floor(t.Context(), worklet.Domain{}.Name()); err != nil || row.Removed != 0 {
+				t.Errorf("the tick says that it removed what is below %d (%v), want nothing", row.Removed, err)
+			}
+		})
 	}
 }
 

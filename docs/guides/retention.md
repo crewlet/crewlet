@@ -123,7 +123,13 @@ after its state: the records' stored instants and the tombstones are its
 broker's. A log whose clock cannot be read is neither published nor purged that
 tick, as when its state cannot be. Where the log answers those but not how old its
 records are, `age_floor` is unreadable and blocks the trim, with the broker's
-answer in the term. A backup is no log's stamp: the node that
+answer in the term. So it is on a strict log whose stream leader lost records, a
+file of its disk gone or damaged, where the window begins: a purge there would
+remove them from the members that still hold them too. That lasts until a member
+that holds them leads (`nats stream cluster step-down <stream> --preferred
+<member>`, on an embedded fleet with the
+[operator key](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool))
+or they are all older than `min_age`. A backup is no log's stamp: the node that
 takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
 it there, at the latest the fleet's time can be, so no node whose beat has
 measured its clock trims on a copy older than `backup_max_age`, whichever way
