@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/period"
@@ -92,6 +93,11 @@ type agentLauncher struct {
 	// relaunches read their job's record instead. Read by
 	// [agentLauncher.refusedIn].
 	delivery []uuid.UUID
+
+	// waits ends a wait of the launch, or of the probe before it, for a cluster
+	// that does not answer: the turn's fence, built with the launcher as the
+	// turn's own is, and the node's drain, which no fence closes on.
+	waits func() error
 
 	// run is the launch past the turn's fence, nil for [agentLauncher.launch]:
 	// a case's stand-in for the sandbox.
@@ -572,6 +578,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// [sandbox.LaunchRequest.Fence]: a stop that lands while this
 		// launch is being built either finds the row or is refused here.
 		Fence: req.Fence,
+		Waits: l.waits,
 	}))
 	holds.settle(err)
 	if err != nil {
@@ -1488,7 +1495,20 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	}
 	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, notes: notes,
-		relaunchRefusedIn: relaunchRefusedIn}
+		relaunchRefusedIn: relaunchRefusedIn, waits: e.turnWaits(handle)}
+}
+
+// turnWaits is whether a turn on handle, admitted now, may go on waiting for
+// something outside the node: [Engine.seatFence], or the node draining, whose
+// stop waits for every running turn and whose seats a peer takes over.
+func (e *Engine) turnWaits(handle string) func() error {
+	fence := e.seatFence(handle)
+	return func() error {
+		if e.ShuttingDown() {
+			return node.ErrDraining
+		}
+		return fence()
+	}
 }
 
 // agentPlacement is the cell an executor entry runs in: its own `run_in`, then

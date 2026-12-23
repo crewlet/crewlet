@@ -389,6 +389,11 @@ type LaunchRequest struct {
 	// home would go: its next holder adopts a running job, and ends a launching one.
 	Fence func() error
 
+	// Waits ends the launch's wait for a cluster that does not answer where its
+	// conversation's home is, with why it answers: Fence's own refusals, and
+	// the node's drain. Asked while it waits; nil waits the wait out.
+	Waits func() error
+
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
 	// person's authority to send the turn a note is decided on
 	// ([RunSteer.Seat]) — and BriefNotes the notes the job's brief carries,

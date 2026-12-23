@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -22,10 +23,17 @@ type KeptHomesNode struct {
 	// BeforeTake runs once, as the next take reaches the home's record: after
 	// the launch read it waiting.
 	BeforeTake func()
-	// NoLead is a launch whose lead was read while the home could not be, and
+	// NoLead is a launch whose lead was read before the home was kept, and
 	// KeptOn the node its base turn's end named as keeping its box.
 	NoLead bool
 	KeptOn string
+	// Cells are the cells the seat's launch can land in, the kubernetes one
+	// alone unset, and Waits what its waits for the cluster ask.
+	Cells []Placement
+	Waits func() error
+	// unread is what the last lead's read could not learn of the home, which the
+	// launch after it is handed.
+	unread *HomeUnread
 	// unanswered is an API server whose record writes land with no answer, and
 	// which then lists no record.
 	unanswered bool
@@ -150,10 +158,11 @@ func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string, during func()
 	n.rig.coordinator.SetManager(m)
 }
 
-// KeepOnDisk puts a container cell beside the kubernetes one and leaves the box
-// base kept waiting on this node's disk, as base's end names it. It answers the
-// box's record on the host, and whether the box is still there.
-func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, bool) {
+// BesideContainers puts a container cell of this node's beside the kubernetes
+// one.
+func (n *KeptHomesNode) BesideContainers(t *testing.T) { n.besideContainers(t) }
+
+func (n *KeptHomesNode) besideContainers(t *testing.T) (*keepingProvider, *keptStore) {
 	t.Helper()
 	disk, store := newKeepingProvider(n.rig.provider), newKeptStore()
 	kube, err := n.manager.Provider(Kubernetes)
@@ -165,12 +174,22 @@ func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, b
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
+	n.manager, n.rig.coordinator.node = m, "node-1"
+	n.rig.coordinator.SetManager(m)
+	return disk, store
+}
+
+// KeepOnDisk is [KeptHomesNode.BesideContainers] with the box base kept waiting
+// on this node's disk, as base's end names it. It answers the box's record on
+// the host, and whether the box is still there.
+func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, bool) {
+	t.Helper()
+	disk, store := n.besideContainers(t)
+	n.KeptOn = "node-1"
 	box, err := disk.Create(t.Context(), Spec{Placement: Container, TurnID: base})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	n.manager, n.rig.coordinator.node, n.KeptOn = m, "node-1", "node-1"
-	n.rig.coordinator.SetManager(m)
 	if err := store.Keep(t.Context(), KeptBox{Box: box.ID(), Turn: base, Handle: "swe", Harness: "claude-code",
 		Placement: Container, SetupKey: disk.key, KeptAt: n.rig.now,
 		BoxSince: coord.StoredOn[coord.InRuns](n.rig.now)}); err != nil {
@@ -245,9 +264,10 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 	req.Session = &SessionContinuation{Base: true, Brief: leadWords["Brief"], Replaced: leadWords["Replaced"]}
 	opened := PendingRun{TurnID: turn, AgentHandle: "swe",
 		Base: &ConversationBase{Session: &BaseSession{Turn: base, KeptOn: n.KeptOn}}}
-	if n.NoLead {
+	if req.Session.HomeUnread = n.unread; n.NoLead || n.unread != nil {
 		req.Session.Brief = ""
 	}
+	req.Waits = n.Waits
 	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
 	defer req.holds.end()
 	took := n.rig.coordinator.takeKept(ctx, n.manager, req, opened)
@@ -257,7 +277,7 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 // Left is what a launch's lead reads of the home base left.
 func (n *KeptHomesNode) Left(t *testing.T, base string) (KeptBox, bool) {
 	t.Helper()
-	r, found, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, "")
+	r, found, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, "", n.reader())
 	if err != nil {
 		t.Fatalf("KeptBoxOf(%s): %v", base, err)
 	}
@@ -280,9 +300,18 @@ func (n *KeptHomesNode) RunsUnread() (answers error, repair func()) {
 }
 
 // LeadRead is the error a launch's lead reads the box base left with, its end
-// having named keptOn.
+// having named keptOn, handed to the next take as the engine hands it.
 func (n *KeptHomesNode) LeadRead(t *testing.T, base, keptOn string) error {
 	t.Helper()
-	_, _, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, keptOn)
+	_, _, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, keptOn, n.reader())
+	n.unread = nil
+	errors.As(err, &n.unread)
 	return err
+}
+
+func (n *KeptHomesNode) reader() HomeReader {
+	if n.Cells == nil {
+		return HomeReader{Cells: []Placement{Kubernetes}, Waits: n.Waits}
+	}
+	return HomeReader{Cells: n.Cells, Waits: n.Waits}
 }

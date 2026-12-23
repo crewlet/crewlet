@@ -976,16 +976,22 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if own != nil && opened.Base.Session.KeptOn != "" {
 		store, own = m.KeptBoxes(), nil // KEPT ON A NODE'S DISK, so not in this cell
 	}
+	if own != nil && want.HomeUnread != nil && want.HomeUnread.Waited {
+		// ITS LEAD WAITED THE WAIT OUT, and waiting as long again would only hold
+		// the turn twice as long.
+		return c.homeUnread(ctx, req, want.HomeUnread)
+	}
+	asking, end := ctx, func() {}
 	if own != nil {
 		store = own.TakeRecords()
+		asking, end = whileWaiting(ctx, req.Waits)
 	}
-	records, err := store.List(ctx)
-	if own != nil && unasked(ctx, err) {
+	defer end()
+	records, err := store.List(asking)
+	if own != nil && unasked(asking, err) {
 		// NOT KNOWN IS NOT NONE: a launch that went on would end its turn past the
 		// home, which no later turn then continues in.
-		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
-			"detail", "the launch ends, and a later one looks for the home again")
-		return keptTake{err: fmt.Errorf("sandbox: looking for the home the conversation's last turn left: %w", err)}
+		return c.homeUnread(ctx, req, askedUntil(asking, err))
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
@@ -1007,12 +1013,28 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 				return took
 			}
 		}
+		if unled && own != nil && want.HomeUnread != nil {
+			// WAITING HERE AFTER ALL, for the next launch, which has a lead for it.
+			return c.homeUnread(ctx, req, want.HomeUnread)
+		}
 		if unled {
 			return keptTake{reason: executorkeep.BoxFailed}
 		}
 		if own != nil && !recorded {
 			// ITS RECORD WENT WITH IT: the cell says why, "" for none kept.
 			loss, lossErr := own.KeptLoss(ctx, base)
+			switch {
+			case lossErr != nil:
+				log.WarnContext(ctx, "sandbox_kept_loss_unread", "turn_id", req.Turn.TurnID, "error",
+					lossErr.Error(), "detail", "the launch starts in a new box")
+				return keptTake{reason: executorkeep.BoxFailed}
+			case loss != "":
+				return keptTake{reason: loss}
+			}
+		}
+		if opened.Base.Session.KeptOn == "" && !recorded {
+			// LEFT IN A CELL THE SEAT NO LONGER RUNS IN, or this launch does not.
+			loss, lossErr := c.otherCellsLoss(ctx, m, req.Spec.Placement, base)
 			switch {
 			case lossErr != nil:
 				log.WarnContext(ctx, "sandbox_kept_loss_unread", "turn_id", req.Turn.TurnID, "error",
@@ -1168,6 +1190,14 @@ func giveBack(ctx context.Context, own selfRecording, taken KeptBox, box string,
 	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
 }
 
+// homeUnread ends a launch that could not learn whether its conversation's home
+// waits: a later one looks for it again.
+func (c *Coordinator) homeUnread(ctx context.Context, req LaunchRequest, err error) keptTake {
+	log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
+		"detail", "the launch ends, and a later one looks for the home again")
+	return keptTake{err: fmt.Errorf("sandbox: looking for the home the conversation's last turn left: %w", err)}
+}
+
 // unasked reports whether err, of a step of a take, is no answer: its cell did
 // not give one, or the launch's own context ended first. A refusal is one.
 func unasked(ctx context.Context, err error) bool {
@@ -1304,10 +1334,9 @@ func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run
 // waiting, and what its scan removed. keptOn is the node turn's end named as
 // keeping it, "" for none: one kept on a node is on that node's disk, so no
 // cell keeping its own records ([selfRecording]) is asked for it, nor fails the
-// read. A box such a cell let go is answered gone, by why. It is asked again
-// while its API does not answer, as the take is: a launch with no lead for a box
-// takes none.
-func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string) (KeptBox, bool, error) {
+// read. A box such a cell let go is answered gone, by why; one whose cell did
+// not answer by is a [*HomeUnread] (kept_unread.go).
+func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string, by HomeReader) (KeptBox, bool, error) {
 	r, found, err := c.keptOf(ctx, turn)
 	m := c.mgr()
 	if err != nil || found || m == nil || keptOn != "" {
@@ -1318,15 +1347,8 @@ func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string) (KeptB
 		if !ok {
 			continue
 		}
-		if r, found, err := recordOf(ctx, own.TakeRecords(), turn); err != nil || found {
+		if r, found, err := homeOf(ctx, own, placement, turn, by); err != nil || found {
 			return r, found, err
-		}
-		loss, err := own.KeptLoss(ctx, turn)
-		if err != nil {
-			return KeptBox{}, false, err
-		}
-		if loss != "" {
-			return KeptBox{Turn: turn, Placement: placement, Gone: loss}, true, nil
 		}
 	}
 	return KeptBox{}, false, nil

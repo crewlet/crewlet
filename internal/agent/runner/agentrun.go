@@ -775,6 +775,11 @@ type BaseBasis struct {
 	// launch asked that node to seal it (internal/engine's
 	// boxarchiveasker.go): "" where it was, or where nothing was asked.
 	Unmoved executorkeep.BoxLoss
+
+	// HomeUnread is BoxLost where the cluster that may hold that box's home did
+	// not answer, for the launch, which does not go on past a home nobody could
+	// ask for ([sandbox.SessionContinuation.HomeUnread]).
+	HomeUnread *sandbox.HomeUnread
 }
 
 // KeptBoxBasis is the box a conversation's last turn left, kept where it ran:

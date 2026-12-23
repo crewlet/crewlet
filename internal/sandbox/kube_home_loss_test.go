@@ -683,7 +683,7 @@ func TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt(t *testing.T) {
 // that does not answer fails neither its lead's read nor its count, and is not
 // asked. A turn whose end named no node may have left a home there, so that
 // cluster's silence is the read's error; and a next turn whose lead was read
-// then is counted `failed`, though the cell answers by the take.
+// before the home was kept is counted `failed`.
 //
 // Mutation: ask the cell whatever the end named, at the lead's read or at the
 // take, or count a launch with no lead for a home waiting there `not_kept`, and
