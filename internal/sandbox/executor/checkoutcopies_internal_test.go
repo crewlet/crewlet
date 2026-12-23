@@ -430,12 +430,13 @@ func asideName(file, text string) string {
 // A SKILL'S FILE A RUN CHANGED IS SET ASIDE, AND THE REPOSITORY'S OWN IS USED
 // AGAIN: it stays as it is when the copy goes, and the next copy, of the same
 // version or another, moves it aside and lands whole, saying so that once.
-// SKILL.md is a file as any other. The runs after it land around what was set
-// aside, which no list names. While a live run uses the changed copy another run
+// A changed SKILL.md is moved aside as the copy goes already. The runs after it land
+// around what was set aside, which no list names. While a live run uses the changed copy another run
 // goes without, as [TestASharedCopySomebodyChangedIsNotJoined] has it.
 //
 // Mutations, each red: leave the skill out for a changed file; land over it; have
-// the list a copy leaves name its directories alone; say it at every launch.
+// the list a copy leaves name its directories alone; say it at every launch;
+// leave a changed SKILL.md in its place as the copy goes.
 func TestAFileARunChangedIsSetAsideAndTheRepositorysOwnUsedAgain(t *testing.T) {
 	t.Parallel()
 	for _, file := range []string{"SKILL.md", "sub/data"} {
@@ -446,20 +447,25 @@ func TestAFileARunChangedIsSetAsideAndTheRepositorysOwnUsedAgain(t *testing.T) {
 				copied, aside := shared+"/repo:s", asideName(file, "CHANGED")
 				runs[0].start(t)
 				putAt(t, copied+"/"+file, "CHANGED")
-				if said := runs[0].end(t); strings.Count(said, copied+" holds files") != 1 || !strings.Contains(said, "changed since") {
+				setAside := copied + "/" + file + " is not as the repository has it, so it is set aside as " + filepath.Base(aside)
+				asEnds, between := 0, file
+				if file == "SKILL.md" {
+					asEnds, between = 1, aside
+				}
+				if said := runs[0].end(t); strings.Count(said, copied+" holds files") != 1 || !strings.Contains(said, "changed since") ||
+					strings.Count(said, setAside) != asEnds {
 					t.Errorf("the run's end said %q, want what stays named", said)
 				}
 				if said := runs[0].end(t); said != "" {
 					t.Errorf("a second end said %q", said)
 				}
-				if got := copyTree(t, copied); !maps.Equal(got, map[string]string{file: "CHANGED"}) {
-					t.Fatalf("between the runs the directory holds %q, want the changed file alone", got)
+				if got := copyTree(t, copied); !maps.Equal(got, map[string]string{between: "CHANGED"}) {
+					t.Fatalf("between the runs the directory holds %q, want %s alone", got, between)
 				}
 				for i := range 3 {
 					said := runs[1].start(t)
-					if i == 0 && (strings.Count(said, "\n") != 1 || !strings.Contains(said, copied+"/"+file+" is not as the repository has it") ||
-						!strings.Contains(said, " set aside as "+filepath.Base(aside)+" ")) || i > 0 && said != "" {
-						t.Errorf("launch %d said %q, want the file set aside said by the first alone", i, said)
+					if first := i == 0 && asEnds == 0; first != strings.Contains(said, setAside+" ") || strings.Count(said, "\n") != map[bool]int{true: 1}[first] {
+						t.Errorf("launch %d said %q, want a file set aside said once, as it is", i, said)
 					}
 					got := copyTree(t, copied)
 					if len(got) != 5 || got[aside] != "CHANGED" || got["sub/data"] != next || got["notes"] != next ||
@@ -475,6 +481,55 @@ func TestAFileARunChangedIsSetAsideAndTheRepositorysOwnUsedAgain(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// A CHANGED SKILL.md IS SET ASIDE AS ITS COPY GOES, UNDER EVERY SHELL A BOX MAY
+// RUN, by the name a landing gives it: the same text there already is one file, a
+// name another text has gives way to a longer one, and where neither is free it
+// stays, listed for the next landing, no failure. One in a directory of the skill's
+// goes alike.
+//
+// Mutations, each red: leave it in its place; leave one in a directory; put it over another text; move it
+// into a directory of its name; count what stays for a failure.
+func TestAChangedSkillFileIsSetAsideAsItsCopyGoes(t *testing.T) {
+	t.Parallel()
+	short := asideName("SKILL.md", "CHANGED")
+	whole := fmt.Sprintf("SKILL.md.changed-%x", sha256.Sum256([]byte("CHANGED")))
+	for _, sh := range boxShellsAndTools(t) {
+		for name, c := range map[string]struct{ there, want map[string]string }{
+			"nothing there":          {want: map[string]string{short: "CHANGED"}},
+			"the same text there":    {map[string]string{short: "CHANGED"}, map[string]string{short: "CHANGED"}},
+			"another text there":     {map[string]string{short: "ANOTHER"}, map[string]string{short: "ANOTHER", whole: "CHANGED"}},
+			"a directory there":      {map[string]string{short + "/x": "X"}, map[string]string{short + "/x": "X", whole: "CHANGED"}},
+			"another at either name": {map[string]string{short: "A", whole: "B"}, map[string]string{short: "A", whole: "B", "SKILL.md": "CHANGED"}},
+			"in a directory":         {map[string]string{"sub/" + short: "ANOTHER"}, map[string]string{"sub/" + short: "ANOTHER", "sub/" + whole: "CHANGED"}},
+		} {
+			shared, file := t.TempDir()+"/skills", "SKILL.md"
+			if name == "in a directory" {
+				file = "sub/" + file
+			}
+			copied := shared + "/repo:s"
+			putAt(t, copied+"/"+file, "CHANGED")
+			putAt(t, copied+"/notes", "N")
+			for path, text := range c.there {
+				putAt(t, copied+"/"+path, text)
+			}
+			putAt(t, shared+copyLists+"/repo:s", copyListOf("f "+file, "S", "f notes", "N"))
+			putAt(t, shared+heldShared+".lock", "held")
+			argv := append(slices.Clone(sh.argv), "-c", copyGoneShell, "crewlet-copies", shared, "repo:s", "held")
+			out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // a shell of this machine's
+			if err != nil {
+				t.Errorf("%s, %s: the removal failed: %v\n%s", sh.name, name, err, out)
+			}
+			if got := copyTree(t, copied); !maps.Equal(got, c.want) {
+				t.Errorf("%s, %s: the directory holds %q, want %q", sh.name, name, got, c.want)
+			}
+			stays := c.want["SKILL.md"] != ""
+			if listed := strings.Contains(readAt(shared+copyLists+"/repo:s"), " SKILL.md\n"); listed != stays {
+				t.Errorf("%s, %s: what is left is listed as %q", sh.name, name, readAt(shared+copyLists+"/repo:s"))
+			}
 		}
 	}
 }

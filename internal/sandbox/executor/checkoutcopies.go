@@ -78,17 +78,28 @@ const copyAt = `crat() { crb=${1##*/} crp=; [ "$crb" = "$1" ] || crp=/${1%/*}; `
 var copyOurs = `crhas() { crt=; { IFS= read -r crt < "$k.lock"; } 2> /dev/null; [ -n "$crt" ] && [ "$crt" = "$hln" ]; }; ` +
 	`crours() { crhas || ` + heldOurs("the copied skill $crd was not taken out whole") + `; }; `
 
+// copyAside is the shell function `craside SUM` setting "$crx", a changed SKILL.md of
+// the copy "$crd", aside as its removal finds it, its directory entered and SUM its
+// checksum: under the name the next landing would give it (internal/notehelper's
+// setAside), by eight digits, or all of them where another text has that name. One
+// neither name is free for stays.
+const copyAside = `craside() { crz=${1#????????}; for cry in "${1%"$crz"}" "$1"; do cry=SKILL.md.changed-$cry; ` +
+	`if [ -e "./$cry" ] || [ -L "./$cry" ]; then [ -f "./$cry" ] && [ ! -L "./$cry" ] || continue; ` +
+	`crz=$($crs < "./$cry") || continue; [ "${crz%% *}" = "$1" ] || continue; fi; crours; mv -f ./SKILL.md "./$cry" || return 1; ` +
+	`echo "crewlet: $crd/$crx is not as the repository has it, so it is set aside as $cry" >&2; return 0; done; return 0; }; `
+
 // copyGone is the shell function `crgone DIR NAME` taking the copy NAME out of
 // DIR by its list alone, under the lock ([copyOurs]): each file that still has the
 // checksum listed, SKILL.md first, so no harness lists half of it, then its
-// directories where nothing is left in them. A file that cannot be read counts as
-// changed; a listed name that is none of the copy's ([copyAt]) is left alone. The
-// list goes last, so a removal cut short is finished from it. Where the directory
-// stays, the list then names, of no version, its directories, for the next copy to
-// land around, and the files changed, for it to set aside; that is said once. A
-// damaged list goes for a deleted one, all of it a person's. It answers 3, nothing
-// removed, where no program here tells a checksum.
-var copyGone = copySums + copyAt + copyOurs + `crgone() ( LC_ALL=C; export LC_ALL; crl=$1` + copyLists + `/$2 crd=$1/$2; ` +
+// directories where nothing is left in them. A changed SKILL.md is set aside
+// ([copyAside]); any other changed file, or one that cannot be read, stays; a name
+// that is none of the copy's ([copyAt]) is left alone. The list goes last, so a
+// removal cut short is finished from it. Where the directory stays, the list then
+// names, of no version, its directories, for the next copy to land around, and the
+// files changed, for it to set aside; that is said once. A damaged list goes for a
+// deleted one, all of it a person's. It answers 3, nothing removed, where no
+// program here tells a checksum.
+var copyGone = copySums + copyAt + copyOurs + copyAside + `crgone() ( LC_ALL=C; export LC_ALL; crl=$1` + copyLists + `/$2 crd=$1/$2; ` +
 	`[ -e "$crl" ] || [ -L "$crl" ] || exit 0; crx=1; ` +
 	`if [ -f "$crl" ] && [ ! -L "$crl" ]; then cat "$crl" > /dev/null 2>&1 || ` +
 	`{ echo "crewlet: the list of what was copied to $crd cannot be read, so all of it stays" >&2; exit 1; }; ` +
@@ -108,7 +119,8 @@ var copyGone = copySums + copyAt + copyOurs + `crgone() ( LC_ALL=C; export LC_AL
 	`crat "$crx" || crr=$?; case $crr in 1) continue;; 2) crno "$crx"; continue;; esac; ` +
 	`[ -f "./$crb" ] && [ ! -L "./$crb" ] || continue; { crv=$($crs < "./$crb"); } 2> /dev/null || ` +
 	`{ [ -z "$crh" ] || echo "crewlet: $crd/$crx cannot be read, so it stays as one changed since" >&2; continue; }; ` +
-	`[ "${crv%% *}" = "$crw" ] || continue; crours; rm -f "./$crb" || crf=1; done < "$crl"; ` +
+	`[ "${crv%% *}" = "$crw" ] || { [ "$crb" != SKILL.md ] || craside "${crv%% *}" || crf=1; continue; }; ` +
+	`crours; rm -f "./$crb" || crf=1; done < "$crl"; ` +
 	`[ -z "$crf" ] || { echo "crewlet: the copied skill $crd was not taken out whole" >&2; exit 1; }; ` +
 	`grep '^d ' "$crl" | sort -r | while IFS= read -r crx; do crr=0; crat "${crx#d }" || crr=$?; crhas || exit 1; ` +
 	`case $crr in 0) rmdir "./$crb" 2> /dev/null;; 2) crno "${crx#d }";; esac; done; ` +

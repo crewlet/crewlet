@@ -535,6 +535,14 @@ func (h *heldCopies) fill(built, name string, list copyList, at place) error {
 			return errors.Join(err, h.writeList(name, was))
 		}
 	}
+	// What the ends of runs set aside of a SKILL.md (the executor's copyAside) counts here.
+	for _, line := range list.lines {
+		if rel := listedPath(line); filepath.Base(rel) == "SKILL.md" {
+			if err = h.dropOldest(name, rel, "", brings); err != nil {
+				return errors.Join(err, h.writeList(name, was))
+			}
+		}
+	}
 	final := filepath.Join(h.dir, name)
 	for i, line := range at.todo {
 		rel := listedPath(line)
@@ -621,12 +629,13 @@ func (h *heldCopies) setAside(name, rel string, brings map[string]bool) error {
 }
 
 // dropOldest removes, of the texts of rel set aside in the copy name, the oldest
-// past [changedKept], never kept, just set aside. One whose text is no longer the
-// one its name gives was edited since: a person's, neither counted nor removed.
+// past [changedKept], never kept, just set aside ("" for none). One whose text is
+// no longer the one its name gives was edited since: a person's, neither counted
+// nor removed.
 func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) error {
 	path := filepath.Join(h.dir, name, rel)
 	entries, err := os.ReadDir(filepath.Dir(path))
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	type aside struct {
@@ -644,7 +653,11 @@ func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) 
 		}
 		old = append(old, aside{path: one, digits: digits, at: info.ModTime()})
 	}
-	if len(old) < changedKept { // read none where none can go
+	room := changedKept
+	if kept != "" {
+		room--
+	}
+	if len(old) <= room { // read none where none can go
 		return nil
 	}
 	old = slices.DeleteFunc(old, func(a aside) bool {
@@ -652,7 +665,7 @@ func (h *heldCopies) dropOldest(name, rel, kept string, brings map[string]bool) 
 		return unread != nil || !strings.HasPrefix(sum, a.digits)
 	})
 	slices.SortStableFunc(old, func(a, b aside) int { return a.at.Compare(b.at) })
-	for _, a := range old[:max(len(old)-changedKept+1, 0)] {
+	for _, a := range old[:max(len(old)-room, 0)] {
 		if err = h.ours(); err != nil {
 			return err
 		}

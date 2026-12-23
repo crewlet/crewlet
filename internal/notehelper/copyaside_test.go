@@ -222,14 +222,20 @@ func TestACopyLandsWhereNoRenameReplacesNothing(t *testing.T) {
 // file; a text whose name another's holds, one somebody edited since, goes under
 // a longer one; and of nine the oldest goes, said, while an edited one, a
 // person's, is neither counted nor removed, nor one whose name gives no digits.
+// SKILL.md's, which the ends of runs set aside, are counted as a copy lands.
 //
 // Mutations, each red: keep a ninth; take one whose text is not its name's; put
-// one over an edited one; drop the newest.
+// one over an edited one; drop the newest; leave SKILL.md's uncounted.
 func TestWhatIsSetAsideIsNamedByItsTextAndBounded(t *testing.T) {
 	t.Parallel()
-	spec, built, list := changedCopy(t, map[string]string{"sub/b": "NEW"})
+	spec, built, _ := changedCopy(t, map[string]string{"sub/b": "NEW"})
+	writeAt(t, filepath.Join(built, "sub/SKILL.md"), "INNER")
+	list, err := markCopy(built)
+	if err != nil {
+		t.Fatal(err)
+	}
 	copied := filepath.Join(spec.Skills, "repo:s")
-	want := map[string]string{"SKILL.md": "SKILL", "a": "A", "sub/b": "B", copyMark: copyMarkText}
+	want := map[string]string{"SKILL.md": "SKILL", "sub/SKILL.md": "INNER", "a": "A", "sub/b": "B", copyMark: copyMarkText}
 	old := time.Now().Add(-time.Hour)
 	put := func(name, text string, age int) {
 		t.Helper()
@@ -242,6 +248,10 @@ func TestWhatIsSetAsideIsNamedByItsTextAndBounded(t *testing.T) {
 	}
 	for i := range 8 {
 		put(asideOf("sub/b", fmt.Sprint("OLD ", i), 8), fmt.Sprint("OLD ", i), i)
+	}
+	for i := range 9 {
+		put(asideOf("SKILL.md", fmt.Sprint("OLD ", i), 8), fmt.Sprint("OLD ", i), i)
+		put(asideOf("sub/SKILL.md", fmt.Sprint("OLD ", i), 8), fmt.Sprint("OLD ", i), i)
 	}
 	put(asideOf("sub/b", "NEW", 8), "EDITED SINCE", 100)
 	put("sub/b"+changedMark+"mine", "A PERSON'S", 100)
@@ -261,11 +271,13 @@ func TestWhatIsSetAsideIsNamedByItsTextAndBounded(t *testing.T) {
 		return held.release()
 	}
 	said := land()
-	oldest := asideOf("sub/b", "OLD 7", 8)
+	oldest, oldestSkill := asideOf("sub/b", "OLD 7", 8), asideOf("SKILL.md", "OLD 8", 8)
 	want[asideOf("sub/b", "NEW", 16)] = "NEW"
 	delete(want, oldest)
-	if len(said) != 2 || !strings.Contains(said[0], filepath.Base(asideOf("sub/b", "NEW", 16))) || !strings.Contains(said[1], oldest) {
-		t.Errorf("the landing said %q, want one set aside and the oldest removed", said)
+	delete(want, oldestSkill)
+	delete(want, "sub/"+oldestSkill)
+	if len(said) != 4 || !strings.Contains(said[2]+said[3], "/repo:s/"+oldestSkill) || !strings.Contains(said[2]+said[3], "/repo:s/sub/"+oldestSkill) || !strings.Contains(said[0], filepath.Base(asideOf("sub/b", "NEW", 16))) || !strings.Contains(said[1], oldest) {
+		t.Errorf("the landing said %q, want one set aside and the oldest of each removed", said)
 	}
 	if got := treeOf(t, copied); !maps.Equal(got, want) {
 		t.Errorf("the directory holds %q, want %q", got, want)
