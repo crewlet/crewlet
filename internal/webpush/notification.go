@@ -22,9 +22,9 @@ const (
 )
 
 // Notification is one message as a device shows it: the W3C Push API's
-// declarative push message. Safari shows one without running any code of the
-// dashboard's; every other browser hands it to the dashboard's service worker,
-// which shows the same members.
+// declarative push message. A browser that knows the form (Safari, Firefox)
+// shows it itself and runs none of the dashboard's code; any other (Chrome)
+// hands it to the dashboard's service worker, which shows the same members.
 type Notification struct {
 	// Title and Body are what it says, each cut to what a device shows.
 	Title string
