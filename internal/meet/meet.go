@@ -257,7 +257,8 @@ const (
 	ReasonOutOfBudget   Reason = "out_of_budget"
 	ReasonModelsAtLimit Reason = "models_at_limit"
 	ReasonAtCapacity    Reason = "at_capacity"
-	// ReasonNoRoom: its node has no room for another run now.
+	// ReasonNoRoom: there is no room for another of its runs now, on its node or in the
+	// quota of its boxes' namespace.
 	ReasonNoRoom Reason = "no_room"
 	// ReasonBusyOnWork: its run on this work cannot take a message now:
 	// parked on a person, or a harness that reads no notes.

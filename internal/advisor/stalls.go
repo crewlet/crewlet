@@ -167,6 +167,9 @@ var stallWords = map[Class]said{
 	ClassBoxRoomHeld: {"Agents waited for room on a node before they could start.",
 		"Their work waited with them. Other agents' runs, or something else on the machine, held the " +
 			"memory or the processors theirs needed, so each waited until enough was free."},
+	ClassBoxQuotaHeld: {"Agents waited for room in your company's Kubernetes quota.",
+		"Their work waited with them. The quota holds every agent's runs, on whichever server, and was full, " +
+			"so each waited until another run ended."},
 	ClassMergeNoChecks: {"Merges a delegate allowed still went to a person.",
 		"Every merge into this repository waits on a person. A delegate's allow stands only where the " +
 			"code host shows the change passed CI."},

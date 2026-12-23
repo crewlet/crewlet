@@ -1402,8 +1402,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.room = roomLine{seats: map[string]*roomSeat{}, claims: map[*RoomClaim]struct{}{}, kick: make(chan struct{}, 1)}
 	if c.boxBudget.keeps() {
 		c.boxBudget.tell(c.kickRoomLine)
-		c.loops.Go(func() { c.keepRoomLine(c.life) })
 	}
+	c.loops.Go(func() { c.keepRoomLine(c.life) })
 	if c.kept.heads != nil {
 		c.loops.Go(func() { c.RunKeptWatch(c.life) })
 		if c.kept.archives != nil {

@@ -70,9 +70,11 @@ func (r BoxRoom) LogValue() slog.Value {
 var ErrBoxTooHeavy = errors.New("sandbox: the run needs more room than the node has for its boxes")
 
 // BoxMeter is told what the budget measures: each wait and how it ended, what is
-// held whenever it moves, and the bytes each correction a recount made moved.
+// held whenever it moves, and the bytes each correction a recount made moved; and each
+// wait of a turn whose box is a pod, for room the budget has no say in.
 type BoxMeter interface {
 	BoxWaited(granted bool, waited time.Duration)
+	PodWaited(waited time.Duration)
 	BoxHeld(held BoxRoom)
 	BoxCorrected(bytes int64)
 }
@@ -222,12 +224,14 @@ func (b *BoxBudget) Admit(ctx context.Context, needs BoxRoom, had *BoxAdmission,
 	}
 }
 
-// turnRoom is the room a turn about to start asks for its run: what it needs, beside
-// what the turns before it in line need, and what it is to leave free. further is
-// whether its agent has a run going.
+// turnRoom is the room a turn about to start asks for its run in one place, the node's
+// machine or the boxes' namespace ([podRoom.lacks]): what it needs, beside what each turn
+// before it in line needs, and what it is to leave free. further is whether its agent has
+// a run going.
 type turnRoom struct {
-	needs, beside, leaves BoxRoom
-	further               bool
+	needs, leaves RunRoom
+	beside        []RunRoom
+	further       bool
 }
 
 // fits reports whether t's run has room now.
@@ -244,7 +248,7 @@ func (b *BoxBudget) take(t turnRoom) *BoxAdmission {
 	if b.lacksLocked(t) != (BoxRoom{}) {
 		return nil
 	}
-	return b.grantLocked(t.needs)
+	return b.grantLocked(t.needs.Host)
 }
 
 // lacks is how much more room t's run needs than there is.
@@ -264,10 +268,13 @@ func (b *BoxBudget) lacks(t turnRoom) BoxRoom {
 // idle agent kept waiting by one run's build would answer nobody. Never with nothing
 // held, so that one run can always go.
 func (b *BoxBudget) lacksLocked(t turnRoom) BoxRoom {
-	if t.needs == (BoxRoom{}) {
+	if t.needs.Host == (BoxRoom{}) {
 		return BoxRoom{}
 	}
-	all := b.heldLocked().plus(t.beside)
+	all := b.heldLocked()
+	for _, ahead := range t.beside {
+		all = all.plus(ahead.Host)
+	}
 	for _, w := range b.queue {
 		all = all.plus(w.needs)
 	}
@@ -277,7 +284,7 @@ func (b *BoxBudget) lacksLocked(t turnRoom) BoxRoom {
 			all.CPU += b.others.CPU
 		}
 	}
-	return all.plus(t.leaves).plus(t.needs).past(b.room)
+	return all.plus(t.leaves.Host).plus(t.needs.Host).past(b.room)
 }
 
 // BoxUsed is what a box on the node's machine was found to use, and the turn it was made
@@ -638,6 +645,12 @@ func (b *BoxBudget) heldChangedLocked() {
 func (b *BoxBudget) waited(granted bool, waited time.Duration) {
 	if b.meter != nil {
 		b.meter.BoxWaited(granted, waited)
+	}
+}
+
+func (b *BoxBudget) podWaited(waited time.Duration) {
+	if b != nil && b.meter != nil {
+		b.meter.PodWaited(waited)
 	}
 }
 

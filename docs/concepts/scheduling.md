@@ -505,7 +505,8 @@ takes no other work, so messages to a seat whose ritual is wedged wait until the
 cap ends it. A fire a seat set to `sandbox.concurrency: auto` [puts
 off](code-sandbox.md#a-seat-can-decide-what-it-takes-on) spends none of its cap
 while it waits, nor does one waiting for [room on its
-node](code-sandbox.md#a-message-waits-for-room-on-its-node). Give a schedule whose runs routinely
+node](code-sandbox.md#a-message-waits-for-room-on-its-node) or [in the boxes'
+quota](code-sandbox.md#a-message-waits-for-room-in-the-boxes-quota). Give a schedule whose runs routinely
 need longer (each one that does logs `sandbox_run_past_deadline`) a
 `timeout_seconds` of its own.
 

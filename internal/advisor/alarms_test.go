@@ -26,6 +26,7 @@ func TestTheAlarmClassesReadTheTablesKinds(t *testing.T) {
 	if advisor.AlarmBackupAge != string(statelog.KindBackupAge) ||
 		advisor.AlarmPoolStarved != string(statelog.KindPoolStarved) ||
 		advisor.AlarmBoxRoomHeld != string(statelog.KindBoxRoomHeld) ||
+		advisor.AlarmBoxQuotaHeld != string(statelog.KindBoxQuotaHeld) ||
 		advisor.AlarmObjectiveBurn != string(statelog.KindObjectiveBurn) {
 		t.Error("an alarm class reads a kind the alarm table does not name")
 	}
@@ -82,6 +83,39 @@ func TestANodeWhoseLaunchesWaitForRoomIsNamed(t *testing.T) {
 	if f := found[0]; f.Item != "3 waits in the last day, 100 minutes this week" || f.Severity != advisor.SeverityCosts ||
 		f.Fix.Kind != advisor.FixExternalStep || !strings.Contains(f.Fix.Sentence, "Give seats-1 more memory or processors") {
 		t.Errorf("seats-1 = %+v", f)
+	}
+}
+
+// AGENTS WAITING FOR THE COMPANY'S QUOTA ARE ONE FINDING OF THE COMPANY, whichever nodes
+// they waited on, since there is one quota to raise; and a wait on several nodes at once
+// is one wait, for as long as any stood.
+//
+// Mutations, each red: raise it for each node; add up what stood at once; take a wait
+// another outlasts for the longer; read another kind's episodes.
+func TestWaitsForTheQuotaAreOneFindingOfTheCompany(t *testing.T) {
+	t.Parallel()
+	held := func(node string, ago, stood time.Duration) advisor.AlarmEpisode {
+		return episode(node, advisor.AlarmBoxQuotaHeld, monday.Add(-ago), stood)
+	}
+	found := func(episodes ...advisor.AlarmEpisode) []advisor.Finding {
+		return stalls(t, stallShape, advisor.Evidence{Until: monday, EpisodesUntil: monday, Episodes: episodes},
+			advisor.ClassBoxQuotaHeld)
+	}
+	got := found(
+		held("seats-2", 280*time.Minute, 30*time.Minute), held("seats-1", 300*time.Minute, 30*time.Minute),
+		held("seats-1", 180*time.Minute, 20*time.Minute), held("seats-2", 175*time.Minute, time.Minute),
+		held("seats-1", 30*time.Minute, 0), held("seats-2", 20*time.Minute, 10*time.Minute),
+		episode("seats-1", advisor.AlarmBoxRoomHeld, monday.Add(-2*time.Hour), 10*time.Minute))
+	if len(got) != 1 || got[0].Subject.Kind != advisor.SubjectCompany {
+		t.Fatalf("raised %+v, want one finding of the company", got)
+	}
+	if f := got[0]; f.Item != "3 waits in the last day, 100 minutes this week" || f.Severity != advisor.SeverityCosts ||
+		f.Fix.Kind != advisor.FixExternalStep || f.Fix.Setting != "boxPods.quota" {
+		t.Errorf("the company's = %+v", f)
+	}
+	if got := found(held("seats-1", time.Hour, 25*time.Minute), held("seats-2", 59*time.Minute, 25*time.Minute),
+		held("seats-3", 58*time.Minute, 25*time.Minute)); len(got) != 0 {
+		t.Errorf("one wait of 27 minutes on three nodes raised %+v", got)
 	}
 }
 

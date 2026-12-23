@@ -86,6 +86,15 @@ func TestAPassSaysWhatTheBoxesUseTogether(t *testing.T) {
 	step("with the other being deleted", coord.BoxPods{Runs: 1})
 }
 
+// quota is one as it stands, how much of each thing is used of how much.
+func quota(amounts map[corev1.ResourceName][2]string) corev1.ResourceQuota {
+	q := corev1.ResourceQuota{Status: corev1.ResourceQuotaStatus{Hard: corev1.ResourceList{}, Used: corev1.ResourceList{}}}
+	for name, amount := range amounts {
+		q.Status.Used[name], q.Status.Hard[name] = resource.MustParse(amount[0]), resource.MustParse(amount[1])
+	}
+	return q
+}
+
 // A PASS SAYS HOW MUCH OF EACH QUOTA ON A BOX IS TAKEN, as the cluster holds a box to
 // it: whichever name it limits a thing by, of several on one thing the one with the least
 // left, and only one that counts a box's pod, which has a deadline and requests and names
@@ -95,13 +104,6 @@ func TestAPassSaysWhatTheBoxesUseTogether(t *testing.T) {
 // count a scope the wrong way, and a case goes red.
 func TestAPassSaysHowMuchOfEachQuotaOnABoxIsTaken(t *testing.T) {
 	t.Parallel()
-	quota := func(amounts map[corev1.ResourceName][2]string) corev1.ResourceQuota {
-		q := corev1.ResourceQuota{Status: corev1.ResourceQuotaStatus{Hard: corev1.ResourceList{}, Used: corev1.ResourceList{}}}
-		for name, amount := range amounts {
-			q.Status.Used[name], q.Status.Hard[name] = resource.MustParse(amount[0]), resource.MustParse(amount[1])
-		}
-		return q
-	}
 	pods := func(used, hard string) corev1.ResourceQuota {
 		return quota(map[corev1.ResourceName][2]string{"pods": {used, hard}})
 	}

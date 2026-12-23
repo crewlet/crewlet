@@ -197,6 +197,10 @@ func headlines() map[Class]headlineFunc {
 			return fmt.Sprintf("Agents on %s waited for room on it %s in the last day, %s this week.", who,
 				countSaid(int(n("waits_day")), "time", "times"), countSaid(int(n("minutes")), "minute", "minutes"))
 		},
+		ClassBoxQuotaHeld: func(_ Finding, _ string, n func(string) int64) string {
+			return fmt.Sprintf("Agents waited for room in the Kubernetes quota %s in the last day, %s this week.",
+				countSaid(int(n("waits_day")), "time", "times"), countSaid(int(n("minutes")), "minute", "minutes"))
+		},
 		ClassOutsideUnlinked: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("Ask Crewlet sent people to %s without a link %s in 7 days.", who,
 				countSaid(int(n("answers")), "time", "times"))

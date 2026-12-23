@@ -318,18 +318,23 @@ func (r *roomRig) setAside(t *testing.T, at besideAnswer, evs []*events.Event) {
 	}
 }
 
-// A TURN ASKS FOR WHAT ITS AGENT'S NEXT RUN WILL NEED: the most its last runs used, or
-// what its harness takes where that is more, on the model a launch would take now; and
-// for nothing where that is not on the node's machine, or no run of it can start. What
-// was read of its last runs stands while the store does not answer, for its launch too.
+// A TURN ASKS FOR WHAT ITS AGENT'S NEXT RUN WILL NEED, WHERE ITS BOX WILL BE MADE: on the
+// node's machine the most its last runs used, or what its harness takes where that is
+// more, on the model a launch would take now; in a namespace a pod, sized by what they
+// used; and nothing where no run of it can start. What was read of its last runs stands
+// while the store does not answer, for its launch too.
 //
-// Mutations, each red: ask on the first model whatever it sits out; for a Kubernetes
-// box; for the harness's figure alone; or forget what was read once the store is away.
+// Mutations, each red: ask on the first model whatever it sits out; for the machine's
+// room for a pod, or for none; for a pod with no word of what the last ones used; for the
+// harness's figure alone; or forget what was read once the store is away.
 func TestATurnAsksForWhatItsAgentsNextRunWillNeed(t *testing.T) {
 	t.Parallel()
 	const mib = int64(1) << 20
 	peak, _ := executor.ResidentPeakOn(executor.ClaudeCodeName, sandbox.Direct)
-	first := sandbox.BoxRoom{Memory: peak.Base(), CPU: firstRunCPU}
+	host := func(memory, cpu int64) sandbox.RunRoom {
+		return sandbox.RunRoom{Host: sandbox.BoxRoom{Memory: memory, CPU: cpu}}
+	}
+	first := host(peak.Base(), firstRunCPU)
 	here := chainMember{key: "api", agent: executor.ClaudeCodeName, model: "claude-golden", runIn: config.PlacementDirect}
 	away := chainMember{key: "far", agent: executor.ClaudeCodeName, model: "claude-golden", runIn: config.PlacementKubernetes}
 	spent := chainMember{key: "plan", agent: executor.ClaudeCodeName, model: "claude-golden",
@@ -341,17 +346,21 @@ func TestATurnAsksForWhatItsAgentsNextRunWillNeed(t *testing.T) {
 		used    coord.BoxUse
 		away    bool
 		noRoom  bool
-		want    sandbox.BoxRoom
+		want    sandbox.RunRoom
 	}{
 		"an agent's first run": {seat: "swe", members: []chainMember{here}, want: first},
 		"what its last runs used": {seat: "swe", members: []chainMember{here}, used: used,
-			want: sandbox.BoxRoom{Memory: 1500 * mib, CPU: 1200}},
+			want: host(1500*mib, 1200)},
 		"a store that went away since": {seat: "swe", members: []chainMember{here}, used: used, away: true,
-			want: sandbox.BoxRoom{Memory: 1500 * mib, CPU: 1200}},
+			want: host(1500*mib, 1200)},
 		"the model that can take it now": {seat: "swe", members: []chainMember{spent, here}, want: first},
 		"every model at its limit": {seat: "swe", members: []chainMember{{key: "plan", agent: executor.ClaudeCodeName,
 			model: "claude-golden", runIn: config.PlacementDirect, spent: true}}, want: first},
-		"a box on another machine":     {seat: "swe", members: []chainMember{away}},
+		"a first box that is a pod": {seat: "swe", members: []chainMember{away}, want: sandbox.RunRoom{Pod: true}},
+		"a pod, of what its last boxes used": {seat: "swe", members: []chainMember{away}, used: used,
+			want: sandbox.RunRoom{Pod: true, Used: used}},
+		"a pod, on a node keeping no room": {seat: "swe", members: []chainMember{away}, noRoom: true,
+			want: sandbox.RunRoom{Pod: true}},
 		"a harness that runs in none":  {seat: "swe", members: []chainMember{{key: "my", agent: "custom", model: "m"}}},
 		"a node keeping no room":       {seat: "swe", members: []chainMember{here}, noRoom: true},
 		"a seat the company lost":      {seat: "gone", members: []chainMember{here}},
@@ -388,12 +397,13 @@ func TestATurnAsksForWhatItsAgentsNextRunWillNeed(t *testing.T) {
 
 // ANOTHER AGENT'S TURN HOLDS NO ROOM FOR ONE THAT COULD NOT START, whatever keeps it: a
 // person's pause, a hold on the company, a node that takes no work, a budget spent or
-// models at their limit, and what this node has not read yet of the first two. For one
-// that could, its last runs are taken as this node last read them, with no store asked:
-// every ask for room judges every seat.
+// models at their limit, and what this node has not read yet of the first two. What its
+// run needs is told all the same, since its mail may wait in line meanwhile, by its last
+// runs as this node last read them, with no store asked: every ask for room judges every
+// seat.
 //
-// Mutations, each red: drop one of the holds; answer for a pause not read yet; or read
-// the store.
+// Mutations, each red: drop one of the holds; answer for a pause not read yet; tell
+// nothing of a held one's run; or read the store.
 func TestASeatThatCouldNotStartIsHeldWhateverKeepsIt(t *testing.T) {
 	t.Parallel()
 	swe := seatOf("swe")
@@ -432,9 +442,9 @@ func TestASeatThatCouldNotStartIsHeldWhateverKeepsIt(t *testing.T) {
 				e.runsUsed.keep(seat, coord.BoxUse{MemoryMiB: 1500, CPUAverageMillicores: 1200})
 			}
 			tc.keeps(e)
-			want := sandbox.SeatStart{Needs: sandbox.BoxRoom{Memory: 1500 << 20, CPU: 1200}}
-			if tc.held {
-				want = sandbox.SeatStart{Held: true}
+			want := sandbox.SeatStart{Held: tc.held}
+			if tc.seat != "gone" {
+				want.Needs.Host = sandbox.BoxRoom{Memory: 1500 << 20, CPU: 1200}
 			}
 			if got := e.seatStart(tc.seat); got != want {
 				t.Errorf("the coordinator is told %+v, want %+v", got, want)
@@ -534,7 +544,7 @@ func TestANodeAsksForItsTurnsRoom(t *testing.T) {
 	if start == nil {
 		t.Fatal("a node's coordinator is told nothing of its seats' next turns")
 	}
-	if got := start("ops"); got != (sandbox.SeatStart{Needs: r.needs}) {
+	if got := start("ops"); got != (sandbox.SeatStart{Needs: sandbox.RunRoom{Host: r.needs}}) {
 		t.Errorf("ops's next turn is told as %+v, want %+v", got, r.needs)
 	}
 	// AN ENGINE KEEPING MORE THAN ANY MACHINE HAS: whatever this one has free, none of it

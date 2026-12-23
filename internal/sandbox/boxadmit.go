@@ -23,7 +23,7 @@ func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
 // given back unbound by its caller's release where the launch gets no box
 // ([BoxAdmission.Release]).
 func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmission, error) {
-	had := c.roomGiven(req.Turn.TurnID)
+	had := c.roomGiven(req.Turn.TurnID, req.Spec.Placement)
 	if req.BoxRoom.Memory <= 0 || !c.boxBudget.keeps() {
 		had.Release()
 		return &BoxAdmission{}, nil
@@ -62,27 +62,36 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 // the sharing of the room. internal/engine raises `box_room_held` on it.
 func (c *Coordinator) RoomWaits() RoomWaits {
 	waits := c.roomWaits.read()
-	starts := c.seatStarts()
+	j := &roomJudge{c: c, starts: c.seatStarts(), now: c.now()}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	line := c.inLineLocked(starts, c.now())
-	for _, turn := range line {
-		if turn.running > 0 {
-			break // The line has the seats with no run first.
-		}
-		waits.add(turn.handle, turn.since)
-		waits.Agents++
-	}
+	line := j.line()
+	waits.agents(line)
 	switch {
 	case waits.Launches > 0:
 		waits.Short = c.boxBudget.Short()
 	case waits.Agents > 0:
-		waits.Short = c.boxBudget.lacks(line[0].asks(BoxRoom{}, BoxRoom{}))
+		waits.Short = c.boxBudget.lacks(line[0].asks(nil, RunRoom{}))
 	}
 	return waits
 }
 
-// RoomWaits is what waits for room on the node ([Coordinator.RoomWaits]).
+// PodWaits is what this node says of the agents waiting for room in the boxes'
+// namespace now, those [Coordinator.RoomWaits] would count and as the quota was last read
+// (kube_room.go). internal/engine raises `box_quota_held` on it.
+func (c *Coordinator) PodWaits() RoomWaits {
+	j := &roomJudge{c: c, starts: c.seatStarts(), now: c.now(), pod: true}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var waits RoomWaits
+	if waits.agents(j.line()); waits.Agents > 0 {
+		waits.QuotaShort = c.room.podsLack.String()
+	}
+	return waits
+}
+
+// RoomWaits is what waits for room in one place ([Coordinator.RoomWaits],
+// [Coordinator.PodWaits]).
 type RoomWaits struct {
 	// Launches is how many launches wait, and Agents how many agents with no run
 	// whose mail does; Seat is the seat of the one waiting longest and Since when it
@@ -91,8 +100,21 @@ type RoomWaits struct {
 	Seat             string
 	Since            time.Time
 
-	// Short is how much more room the first in line needs than is free.
-	Short BoxRoom
+	// Short is how much more room the first in line needs than is free on the node, and
+	// QuotaShort what the namespace's quota lacks for its box, in words.
+	Short      BoxRoom
+	QuotaShort string
+}
+
+// agents takes in the seats at the head of line with no run, which come first in it.
+func (w *RoomWaits) agents(line []roomTurn) {
+	for _, turn := range line {
+		if turn.running > 0 {
+			return
+		}
+		w.add(turn.handle, turn.since)
+		w.Agents++
+	}
 }
 
 // add takes one more wait, of seat since at, into the longest; ties to the lower seat.

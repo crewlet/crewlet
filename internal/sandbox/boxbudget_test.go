@@ -280,6 +280,7 @@ type boxTold struct {
 }
 
 func (m *boxTold) BoxWaited(bool, time.Duration) {}
+func (m *boxTold) PodWaited(time.Duration)       {}
 func (m *boxTold) BoxHeld(held sandbox.BoxRoom)  { m.held = held }
 func (m *boxTold) BoxCorrected(bytes int64)      { m.corrected += bytes }
 

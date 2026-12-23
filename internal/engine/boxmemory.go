@@ -269,15 +269,20 @@ func mibUp(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 
 // boxReading fills the alarm reading's half about the node's boxes: the
 // harness the company it runs now places in boxes on its host whose largest
-// resumed session the node has no room for (`box_line_short`), and the launches
-// waiting for room at now (`box_room_held`), nothing of which on a node that
-// keeps no room, where every launch starts at once; and the counts of its capped
-// runs kept apart from their readings ([Engine.readingCounts]) and the held runs
-// whose reports are turned away (`run_hold_turned_away`), on any node.
+// resumed session the node has no room for (`box_line_short`), and the runs waiting
+// for room at now (`box_room_held`), nothing of which on a node that keeps no room,
+// where every launch starts at once; and, on any node, its agents waiting for room in
+// the quota of the boxes' namespace (`box_quota_held`), the counts of its capped runs
+// kept apart from their readings ([Engine.readingCounts]) and the held runs whose
+// reports are turned away (`run_hold_turned_away`).
 func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 	e.readingCounts(out)
 	if w := e.sandboxWaiter.Load(); w != nil {
 		holdsTurnedAway(w.HoldsTurnedAway(), now, out)
+	}
+	rt := e.sandbox.Load()
+	if rt != nil && rt.coordinator != nil {
+		boxQuotaHeld(rt.coordinator.PodWaits(), now, out)
 	}
 	kept := e.boxMemory.Load()
 	if kept == nil || kept.room.Memory == 0 {
@@ -286,7 +291,7 @@ func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 	if c := e.Company(); c != nil && c.Config != nil {
 		boxLineShort(c.Config.HostRuns(), kept.room.Memory, out)
 	}
-	if rt := e.sandbox.Load(); rt != nil && rt.coordinator != nil {
+	if rt != nil && rt.coordinator != nil {
 		boxRoomHeld(rt.coordinator.RoomWaits(), now, out)
 	}
 }
@@ -311,6 +316,17 @@ func boxRoomHeld(w sandbox.RoomWaits, now time.Time, out *statelog.Reading) {
 	out.BoxRoomHeld, out.BoxRoomHeldSeat = w.Launches+w.Agents, w.Seat
 	out.BoxRoomHeldFor = max(now.Sub(w.Since), 0)
 	out.BoxRoomLacksMemory, out.BoxRoomLacksCPU = w.Short.Memory, w.Short.CPU
+}
+
+// boxQuotaHeld fills out with the agents whose messages wait at now for room in the
+// quota of the boxes' namespace, and what it lacks for the first in line; nothing where
+// none waits.
+func boxQuotaHeld(w sandbox.RoomWaits, now time.Time, out *statelog.Reading) {
+	if w.Agents == 0 {
+		return
+	}
+	out.BoxQuotaHeld, out.BoxQuotaHeldSeat = w.Agents, w.Seat
+	out.BoxQuotaHeldFor, out.BoxQuotaLacks = max(now.Sub(w.Since), 0), w.QuotaShort
 }
 
 // boxLineShort fills out with the harness of runs whose run resuming the

@@ -52,25 +52,10 @@ func (k *KubeBoxes) usedTogether(pods []corev1.Pod, samples map[string]*metricsv
 }
 
 // quota is what the namespace's quotas hold the boxes of pods to, nil where they
-// cannot be read, which is said once as it starts and once as it ends. Nothing else
-// of a pass needs it, so an engine whose account may not read it goes without.
+// cannot be read. Nothing else of a pass needs it, so an engine whose account may not
+// read them goes without.
 func (k *KubeBoxes) quota(ctx context.Context, pods []corev1.Pod) *coord.BoxQuota {
-	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
-	defer cancel()
-	list, err := k.api.Core.CoreV1().ResourceQuotas(k.opts.Namespace).List(bounded, metav1.ListOptions{})
-	if ctx.Err() != nil {
-		return nil // The pass ran out, which says nothing of the read.
-	}
-	switch state, moved := k.sayRead(&k.quotaSaid, err); {
-	case !moved:
-	case err != nil:
-		log.WarnContext(ctx, "kubernetes_box_quota_unread", "namespace", k.opts.Namespace, "reason", state,
-			"error", err.Error(), "detail", "how much of the boxes namespace's quota is taken is not shown "+
-				"until it can be read, for which the engine's account needs list on resourcequotas there; the "+
-				"cluster holds the boxes to it all the same")
-	default:
-		log.InfoContext(ctx, "kubernetes_box_quota_read", "namespace", k.opts.Namespace)
-	}
+	quotas, err := k.quotas(ctx)
 	if err != nil {
 		return nil
 	}
@@ -81,7 +66,33 @@ func (k *KubeBoxes) quota(ctx context.Context, pods []corev1.Pod) *coord.BoxQuot
 			class = pods[i].Spec.PriorityClassName
 		}
 	}
-	return quotaOf(list.Items, class)
+	return quotaOf(quotas, class)
+}
+
+// quotas lists the namespace's quotas. That they cannot be read is said once as it
+// starts and once as it ends, whichever of its callers finds it.
+func (k *KubeBoxes) quotas(ctx context.Context) ([]corev1.ResourceQuota, error) {
+	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
+	defer cancel()
+	list, err := k.api.Core.CoreV1().ResourceQuotas(k.opts.Namespace).List(bounded, metav1.ListOptions{})
+	if ctx.Err() != nil {
+		return nil, ctx.Err() // The caller ran out, which says nothing of the read.
+	}
+	switch state, moved := k.sayRead(&k.quotaSaid, err); {
+	case !moved:
+	case err != nil:
+		log.WarnContext(ctx, "kubernetes_box_quota_unread", "namespace", k.opts.Namespace, "reason", state,
+			"error", err.Error(), "detail", "how much of the boxes namespace's quota is taken is not shown, "+
+				"and no agent begins to wait for room in it, until it can be read, for which the engine's "+
+				"account needs list on resourcequotas there; the cluster holds the boxes to it all the same, so "+
+				"a run past it is refused and tried again")
+	default:
+		log.InfoContext(ctx, "kubernetes_box_quota_read", "namespace", k.opts.Namespace)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return list.Items, nil
 }
 
 // quotaOf is what quotas hold a box of priority class to. Where several bound one

@@ -18,7 +18,7 @@ import (
 // is handed back on.
 func lineRig(t *testing.T, memory int64, seats map[string]SeatStart) (*coordRig, *holdSpy) {
 	t.Helper()
-	line := &lineSeats{seats: seats, asked: map[string]BoxRoom{}}
+	line := &lineSeats{seats: seats, asked: map[string]RunRoom{}}
 	rig := newCoordRigWith(t, func(o *CoordinatorOptions) {
 		o.BoxBudget = NewBoxBudget(memoryRoom(memory), nil)
 		o.SeatStart = line.start
@@ -39,7 +39,7 @@ func lineRig(t *testing.T, memory int64, seats map[string]SeatStart) (*coordRig,
 type lineSeats struct {
 	mu    sync.Mutex
 	seats map[string]SeatStart
-	asked map[string]BoxRoom
+	asked map[string]RunRoom
 }
 
 func (s *lineSeats) start(handle string) SeatStart {
@@ -54,7 +54,7 @@ func (s *lineSeats) start(handle string) SeatStart {
 
 // asks has handle's mail, which waits for room, ask for needs; none of it waiting any
 // more, the seat is as the case has it again.
-func (s *lineSeats) asks(handle string, needs BoxRoom, waits bool) {
+func (s *lineSeats) asks(handle string, needs RunRoom, waits bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.asked[handle] = needs; !waits {
@@ -69,6 +69,19 @@ func (s *lineSeats) changes(handle string, start SeatStart) {
 	defer s.mu.Unlock()
 	delete(s.asked, handle)
 	s.seats[handle] = start
+}
+
+// hostRoom is what a run that holds memory of the node's machine needs to start.
+func hostRoom(memory int64) RunRoom { return RunRoom{Host: memoryRoom(memory)} }
+
+// toldRoom is what a caller that asks before it decides is told of room for handle's turn.
+func toldRoom(t *testing.T, rig *coordRig, handle string, needs RunRoom) bool {
+	t.Helper()
+	room, err := rig.coordinator.HasRoom(t.Context(), handle, needs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return room
 }
 
 // runsIn has a run of handle's seat at work in box, holding memory of the node.
@@ -104,18 +117,24 @@ func runOver(rig *coordRig, handle, box string) {
 // it was given, nil for one told to wait, and whether it had waited before.
 func asksRoom(t *testing.T, rig *coordRig, handle, wake string, memory int64) (*RoomClaim, bool) {
 	t.Helper()
+	return asks(t, rig, handle, wake, hostRoom(memory))
+}
+
+// asks is [asksRoom] for a turn whose run needs needs, in either place.
+func asks(t *testing.T, rig *coordRig, handle, wake string, needs RunRoom) (*RoomClaim, bool) {
+	t.Helper()
 	// SAID BEFORE IT STANDS IN LINE, as the engine always has it: judged in between, a
 	// seat whose run needs no room is called at once.
-	rig.line.asks(handle, memoryRoom(memory), true)
+	rig.line.asks(handle, needs, true)
 	claim, again, err := rig.coordinator.ClaimRoom(t.Context(),
-		RoomAsk{Handle: handle, Wakes: []string{wake}, Needs: memoryRoom(memory)})
+		RoomAsk{Handle: handle, Wakes: []string{wake}, Needs: needs})
 	if err != nil && !errors.Is(err, ErrNoRoom) || (err == nil) != (claim != nil) {
 		t.Fatalf("%s asking room for %s = %v, %v", handle, wake, claim, err)
 	}
 	rig.coordinator.mu.Lock()
 	_, waits := rig.coordinator.room.seats[handle]
 	rig.coordinator.mu.Unlock()
-	rig.line.asks(handle, memoryRoom(memory), waits)
+	rig.line.asks(handle, needs, waits)
 	return claim, again
 }
 
@@ -290,7 +309,7 @@ func TestAHeavyRunInLineIsNeverPassed(t *testing.T) {
 			t.Fatalf("%v called past a heavier run ahead, want nobody", got)
 		}
 		rig.now = rig.now.Add(time.Minute)
-		if rig.coordinator.HasRoom("new", memoryRoom(2)) {
+		if toldRoom(t, rig, "new", hostRoom(2)) {
 			t.Error("a turn is told it has the room a heavier run ahead waits for")
 		}
 		if claim, _ := asksRoom(t, rig, "new", "w3", 2); claim != nil {
@@ -390,12 +409,12 @@ func TestAnAgentWithARunLeavesAnIdleOneRoomToStart(t *testing.T) {
 		asker string
 		given bool
 	}{
-		"what is left is an idle agent's":    {qa: SeatStart{Needs: memoryRoom(4)}, asker: "swe"},
-		"room for both":                      {qa: SeatStart{Needs: memoryRoom(3)}, asker: "swe", given: true},
-		"the other agent is paused":          {qa: SeatStart{Needs: memoryRoom(4), Held: true}, asker: "swe", given: true},
-		"the other agent has no room anyway": {qa: SeatStart{Needs: memoryRoom(8)}, asker: "swe", given: true},
-		"the other agent has a run":          {qa: SeatStart{Needs: memoryRoom(3)}, qaRun: 1, asker: "swe", given: true},
-		"an idle agent asks":                 {qa: SeatStart{Needs: memoryRoom(4)}, asker: "pm", given: true},
+		"what is left is an idle agent's":    {qa: SeatStart{Needs: hostRoom(4)}, asker: "swe"},
+		"room for both":                      {qa: SeatStart{Needs: hostRoom(3)}, asker: "swe", given: true},
+		"the other agent is paused":          {qa: SeatStart{Needs: hostRoom(4), Held: true}, asker: "swe", given: true},
+		"the other agent has no room anyway": {qa: SeatStart{Needs: hostRoom(8)}, asker: "swe", given: true},
+		"the other agent has a run":          {qa: SeatStart{Needs: hostRoom(3)}, qaRun: 1, asker: "swe", given: true},
+		"an idle agent asks":                 {qa: SeatStart{Needs: hostRoom(4)}, asker: "pm", given: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -405,7 +424,7 @@ func TestAnAgentWithARunLeavesAnIdleOneRoomToStart(t *testing.T) {
 				if tc.qaRun > 0 {
 					runsIn(t, rig, "qa", "box-2", tc.qaRun)
 				}
-				if got := rig.coordinator.HasRoom(tc.asker, memoryRoom(4)); got != tc.given {
+				if got := toldRoom(t, rig, tc.asker, hostRoom(4)); got != tc.given {
 					t.Errorf("%s is told it has room: %v, want %v", tc.asker, got, tc.given)
 				}
 				if claim, _ := asksRoom(t, rig, tc.asker, "w1", 4); (claim != nil) != tc.given {
@@ -480,8 +499,8 @@ func TestAWaitingAgentIsJudgedByWhatItsRunNeedsNow(t *testing.T) {
 		called  []string
 		waiting int
 	}{
-		"as much as it asked for":      {qa: SeatStart{Needs: memoryRoom(5)}, waiting: 2},
-		"less":                         {qa: SeatStart{Needs: memoryRoom(2)}, called: []string{"qa"}, waiting: 2},
+		"as much as it asked for":      {qa: SeatStart{Needs: hostRoom(5)}, waiting: 2},
+		"less":                         {qa: SeatStart{Needs: hostRoom(2)}, called: []string{"qa"}, waiting: 2},
 		"none of this machine":         {called: []string{"pm", "qa"}, waiting: 1},
 		"none, but a person paused it": {qa: SeatStart{Held: true}, called: []string{"pm"}, waiting: 1},
 	} {
@@ -564,11 +583,11 @@ func TestAnAgentWithNoRunWaitingForRoomIsCounted(t *testing.T) {
 func TestAMeetsTurnTakesItsRoomWithItsSlotOrSaysThereIsNone(t *testing.T) {
 	t.Parallel()
 	ask := func(conversation string) MeetAsk {
-		return MeetAsk{Handle: "swe", Conversation: conversation, Meet: uuid.New(), Needs: memoryRoom(3)}
+		return MeetAsk{Handle: "swe", Conversation: conversation, Meet: uuid.New(), Needs: hostRoom(3)}
 	}
 	synctest.Test(t, func(t *testing.T) {
 		// Needing room, or the line would not count swe though it stood there.
-		rig, _ := lineRig(t, 4, map[string]SeatStart{"swe": {Needs: memoryRoom(3)}, "qa": {}})
+		rig, _ := lineRig(t, 4, map[string]SeatStart{"swe": {Needs: hostRoom(3)}, "qa": {}})
 		c, budget := rig.coordinator, rig.coordinator.boxBudget
 		runsIn(t, rig, "qa", "box-1", 3)
 		if _, err := c.ClaimMeet(t.Context(), ask("full")); !errors.Is(err, ErrNoRoom) {
@@ -653,7 +672,7 @@ func TestTheRoomOfATurnSomebodyWaitsForIsGivenNowOrNotAtAll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig, holds := lineRig(t, 4, map[string]SeatStart{"swe": {}, "qa": {}, "pm": {}})
 		c, budget := rig.coordinator, rig.coordinator.boxBudget
-		now := func(memory int64) (*RoomClaim, error) { return c.RoomNow(t.Context(), "swe", "", memoryRoom(memory)) }
+		now := func(memory int64) (*RoomClaim, error) { return c.RoomNow(t.Context(), "swe", "", hostRoom(memory)) }
 		runsIn(t, rig, "qa", "box-1", 3)
 		if claim, err := now(3); claim != nil || !errors.Is(err, ErrNoRoom) {
 			t.Fatalf("on a full node it was given %v, %v; want ErrNoRoom", claim, err)
@@ -686,7 +705,7 @@ func TestTheRoomOfATurnSomebodyWaitsForIsGivenNowOrNotAtAll(t *testing.T) {
 			budget.Held() != memoryRoom(3) {
 			t.Errorf("its launch holds %+v of %+v held (%v), want its turn's 3", room.Holds(), budget.Held(), err)
 		}
-		if claim, err := c.RoomNow(t.Context(), "qa", "", BoxRoom{}); claim != nil || err != nil {
+		if claim, err := c.RoomNow(t.Context(), "qa", "", RunRoom{}); claim != nil || err != nil {
 			t.Errorf("a run needing none was given %v, %v on a full node; want it to start", claim, err)
 		}
 	})
@@ -703,9 +722,9 @@ func TestTheRoomOfATurnSomebodyWaitsForIsGivenNowOrNotAtAll(t *testing.T) {
 func TestAMeetsStartAsksAgainAsTheRunItsClaimReserved(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		rig, _ := lineRig(t, 4, map[string]SeatStart{"swe": {}, "qa": {Needs: memoryRoom(4)}})
+		rig, _ := lineRig(t, 4, map[string]SeatStart{"swe": {}, "qa": {Needs: hostRoom(4)}})
 		c, budget := rig.coordinator, rig.coordinator.boxBudget
-		id, err := c.ClaimMeet(t.Context(), MeetAsk{Handle: "swe", Conversation: "work", Meet: uuid.New(), Needs: memoryRoom(3)})
+		id, err := c.ClaimMeet(t.Context(), MeetAsk{Handle: "swe", Conversation: "work", Meet: uuid.New(), Needs: hostRoom(3)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -718,10 +737,10 @@ func TestAMeetsStartAsksAgainAsTheRunItsClaimReserved(t *testing.T) {
 		if held, count := budget.Held(), c.SeatCount("swe"); held != (BoxRoom{}) || count.Reserved != 1 {
 			t.Fatalf("the start let go of its room: %+v is held and %+v reserved, want nothing and its slot", held, count)
 		}
-		if claim, err := c.RoomNow(t.Context(), "swe", "another", memoryRoom(3)); claim != nil {
+		if claim, err := c.RoomNow(t.Context(), "swe", "another", hostRoom(3)); claim != nil {
 			t.Errorf("a turn beside the start took the room an idle agent needs (%v)", err)
 		}
-		if claim, err := c.RoomNow(t.Context(), "swe", "t-meet", memoryRoom(3)); claim == nil {
+		if claim, err := c.RoomNow(t.Context(), "swe", "t-meet", hostRoom(3)); claim == nil {
 			t.Fatalf("the start asking again was given no room: %v", err)
 		}
 		c.mu.Lock()
@@ -743,12 +762,12 @@ func TestAnAskForRoomNamesItsMessages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rig, _ := lineRig(t, 4, map[string]SeatStart{"swe": {}, "qa": {}})
 		runsIn(t, rig, "swe", "box-1", 4)
-		if _, _, err := rig.coordinator.ClaimRoom(t.Context(), RoomAsk{Handle: "qa", Needs: memoryRoom(1)}); err == nil ||
+		if _, _, err := rig.coordinator.ClaimRoom(t.Context(), RoomAsk{Handle: "qa", Needs: hostRoom(1)}); err == nil ||
 			errors.Is(err, ErrNoRoom) {
 			t.Errorf("an ask naming no messages = %v, want it refused as one", err)
 		}
 		claim, _, err := rig.coordinator.ClaimRoom(t.Context(), RoomAsk{Handle: "qa", Wakes: []string{"w1"}})
-		if claim != nil || err != nil || !rig.coordinator.HasRoom("qa", BoxRoom{}) {
+		if claim != nil || err != nil || !toldRoom(t, rig, "qa", RunRoom{}) {
 			t.Errorf("a run needing no room was given %v, %v on a full node; want it to start", claim, err)
 		}
 	})
@@ -797,7 +816,7 @@ func TestWhatElseUsesTheMachineCountsAgainstANewTurn(t *testing.T) {
 				a.Bind("box-1", "job-1")
 			}
 			b.Observe(tc.free, tc.used)
-			turn := turnRoom{needs: BoxRoom{Memory: 4, CPU: 1000}, further: tc.further}
+			turn := turnRoom{needs: RunRoom{Host: BoxRoom{Memory: 4, CPU: 1000}}, further: tc.further}
 			if got := b.fits(turn); got != tc.fits {
 				t.Errorf("a turn beside %+v of others' fits: %v (short of %+v), want %v", b.Others(), got, b.lacks(turn),
 					tc.fits)
@@ -867,7 +886,7 @@ func TestALaunchWaitingForRoomGoesBeforeATurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Bind("box-1", "job-1")
-	launch, turn := waiting(t, b, 5), turnRoom{needs: memoryRoom(2)}
+	launch, turn := waiting(t, b, 5), turnRoom{needs: hostRoom(2)}
 	if b.fits(turn) || b.take(turn) != nil {
 		t.Fatal("a turn took room a launch waits for")
 	}

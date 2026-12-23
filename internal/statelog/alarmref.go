@@ -259,6 +259,11 @@ var alarmMeaning = map[Kind]string{
 		"machine uses. An agent with a run going is not counted, since it is at work. It names how many " +
 		"wait, the seat waiting longest and what the first in line is short of, and clears when none has " +
 		"waited that long.",
+	KindBoxQuotaHeld: "An agent of this node whose boxes are pods has waited more than " + spoken(BoxRoomHeldAlarm) +
+		" to start a run, because the quota of the boxes' namespace has no room for another. The company's " +
+		"boxes share that quota, whichever node makes them. An agent with a run going is not counted, since it " +
+		"is at work. It names how many wait, the seat waiting longest and what the quota is short of, and " +
+		"clears when none has waited that long.",
 	KindRunHoldTurnedAway: "A run this node launched is held open for work its agent left running, and the engine " +
 		"has turned away every report its box made for a whole check interval (two hours unless set otherwise), so " +
 		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +

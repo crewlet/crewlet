@@ -13,28 +13,36 @@ import (
 )
 
 // THE ENGINE'S HALF OF A TURN'S ROOM (internal/sandbox's roomline.go): what the run of
-// a turn about to start needs, which seats could start one, and what else the node's
-// machine is doing.
+// a turn about to start needs and where, which seats could start one, and what else the
+// node's machine is doing.
 
 // asideRoomLine is why a wake whose turn finds no room on the node waits, as its writer
-// is told it.
-const asideRoomLine = "has no room on its machine to start yet; this runs as soon as there is some"
+// is told it, and asideQuotaLine one whose run's box finds none in its namespace's quota.
+const (
+	asideRoomLine  = "has no room on its machine to start yet; this runs as soon as there is some"
+	asideQuotaLine = "has no room in the company's quota to start yet; this runs as soon as there is some"
+)
 
 // takeRoom is [Dispatcher.Room]: the room the run of evs' turn needs, held for it, or
-// what evs wait aside under until the node has some.
+// what evs wait aside under until there is some.
 func (e *Engine) takeRoom(ctx context.Context, handle string, evs []*events.Event) (*sandbox.RoomClaim, besideAnswer) {
 	rt := e.sandbox.Load()
 	if rt == nil {
 		return nil, besideAnswer{}
 	}
+	needs := e.turnNeeds(ctx, handle)
 	claim, again, err := rt.coordinator.ClaimRoom(ctx, sandbox.RoomAsk{Handle: handle, Wakes: wakeIDsOf(evs),
-		Needs: e.turnNeeds(ctx, handle)})
+		Needs: needs})
 	switch {
 	case errors.Is(err, sandbox.ErrNoRoom):
-		return nil, besideAnswer{Key: sandbox.RoomKey, Rule: ruleRoom, Again: again}
+		at := besideAnswer{Key: sandbox.RoomKey, Rule: ruleRoom, Again: again}
+		if needs.Pod {
+			at.Rule = ruleQuota
+		}
+		return nil, at
 	case err != nil:
 		log.WarnContext(ctx, "turn_room_unasked", "seat", handle, "error", err.Error(),
-			"detail", "the turn starts, and its launch waits for its run's room")
+			"detail", "the turn starts all the same, and its launch asks for its run's room")
 	}
 	return claim, besideAnswer{}
 }
@@ -48,11 +56,11 @@ func (e *Engine) leaveRoomLine(handle string, evs []*events.Event) {
 }
 
 // turnNeeds is the room the run of a turn about to start on handle's seat needs, by
-// what its last runs used, nothing for one that takes none of this node's.
-func (e *Engine) turnNeeds(ctx context.Context, handle string) sandbox.BoxRoom {
+// what its last runs used, nothing for one that waits for none.
+func (e *Engine) turnNeeds(ctx context.Context, handle string) sandbox.RunRoom {
 	c := e.Company()
 	if c == nil {
-		return sandbox.BoxRoom{}
+		return sandbox.RunRoom{}
 	}
 	return e.runNeeds(c, handle, e.lastRuns(ctx, c, handle))
 }
@@ -65,11 +73,11 @@ func (e *Engine) seatStart(handle string) sandbox.SeatStart {
 	seat, err := e.seatID(handle)
 	paused, known := e.pauseOfHandle(handle)
 	hold, holdKnown := e.companyHeld()
-	if err != nil || paused || !known || hold != nil || !holdKnown || !e.admits() || !e.startsTurns(handle) ||
-		e.budgetParks.parking(seat) != nil || e.providerParks.parking(seat) != nil {
-		return sandbox.SeatStart{Held: true}
+	return sandbox.SeatStart{
+		Needs: e.runNeeds(e.Company(), handle, e.runsUsed.last(handle)),
+		Held: err != nil || paused || !known || hold != nil || !holdKnown || !e.admits() || !e.startsTurns(handle) ||
+			e.budgetParks.parking(seat) != nil || e.providerParks.parking(seat) != nil,
 	}
-	return sandbox.SeatStart{Needs: e.runNeeds(e.Company(), handle, e.runsUsed.last(handle))}
 }
 
 // startsTurns reports whether this node starts turns on handle's seat now
@@ -84,20 +92,21 @@ func (e *Engine) startsTurns(handle string) bool {
 }
 
 // runNeeds is the room the next run of c's seat handle needs, its last runs having used
-// used, on the member of its chain a launch would take now ([agentLauncher.member]).
-// At no session, since which one it goes on with is its launch's to say, and the runs
-// before it held theirs. Nothing where no member runs here: the launch says why.
-func (e *Engine) runNeeds(c *Company, handle string, used coord.BoxUse) sandbox.BoxRoom {
+// used, on the member of its chain a launch would take now ([agentLauncher.member]) and
+// in the cell that member's boxes are made in. At no session, since which one it goes on
+// with is its launch's to say, and the runs before it held theirs. Nothing where no
+// member runs here: the launch says why.
+func (e *Engine) runNeeds(c *Company, handle string, used coord.BoxUse) sandbox.RunRoom {
 	if c == nil || c.Org == nil || c.catalogue == nil {
-		return sandbox.BoxRoom{}
+		return sandbox.RunRoom{}
 	}
 	seat := c.Org.AgentSeatByHandle(handle)
 	if seat == nil {
-		return sandbox.BoxRoom{}
+		return sandbox.RunRoom{}
 	}
 	members, err := executorRunners(c, seat, c.catalogue)
 	if err != nil {
-		return sandbox.BoxRoom{}
+		return sandbox.RunRoom{}
 	}
 	member := members[0]
 	for _, m := range members {
@@ -106,11 +115,15 @@ func (e *Engine) runNeeds(c *Company, handle string, used coord.BoxUse) sandbox.
 			break
 		}
 	}
-	run, ok := e.hostRun(c.Config, member.Provider.(*harness.Provider), memberCell(c, c.catalogue, member.Key))
-	if !ok {
-		return sandbox.BoxRoom{}
+	cell := memberCell(c, c.catalogue, member.Key)
+	if cell == sandbox.Kubernetes {
+		return sandbox.RunRoom{Pod: true, Used: used}
 	}
-	return run.needs(run.peak.Base(), used)
+	run, ok := e.hostRun(c.Config, member.Provider.(*harness.Provider), cell)
+	if !ok {
+		return sandbox.RunRoom{}
+	}
+	return sandbox.RunRoom{Host: run.needs(run.peak.Base(), used)}
 }
 
 // tellRoom tells the node's box budget what a reading of its machine found

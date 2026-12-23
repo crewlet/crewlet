@@ -861,13 +861,13 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	if settled {
 		return outcome
 	}
-	// ROOM ON THE NODE FOR ITS RUN, held for the turn until its launch takes it:
-	// before the seat is asked, so that what it takes on has room to start. A
-	// meet's turn was given its own as it was decided, and never stands in line.
+	// ROOM FOR ITS RUN, held for the turn until its launch takes it: before the
+	// seat is asked, so that what it takes on has room to start. A meet's turn was
+	// given its own as it was decided, and never stands in line.
 	if d.Room != nil && !calledIntoMeet(surviving) {
 		var at besideAnswer
 		if held.room, at = d.Room(ctx, handle, surviving); at.Key != "" {
-			return d.waitAside(ctx, handle, surviving, at, "the node has no room for its run yet")
+			return d.waitAside(ctx, handle, surviving, at, "there is no room for its run yet")
 		}
 	}
 	// WHETHER THE SEAT TAKES IT ON NOW, last: once nothing else keeps a turn
@@ -1092,6 +1092,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 						"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 					return result
 				}
+			}
+			// AND A QUOTA ANOTHER NODE'S BOX FILLED FIRST: what this turn
+			// started on keeps the wait it had in the line for room, where
+			// its redelivery asks again.
+			if errors.Is(err, sandbox.ErrNoRoom) {
+				held.room.KeepPlace()
 			}
 			// Nothing this turn did can be proven to have left the
 			// engine, and nothing about the failure says it will recur,

@@ -148,11 +148,12 @@ const (
 	// volume hovering at the raise keeps one alarm up rather than flapping.
 	VolumeClearFactor = 1.25
 
-	// BoxRoomHeldAlarm is how long a run may wait for room on its node
-	// before the node is the problem. A JUDGEMENT CALL, as no run's length is
-	// measured to anchor it: ten minutes is past a burst of messages waiting
-	// on runs about to end, and short of a working day lost to a full node.
-	// Lower, a busy healthy node alarms; higher, a starved one stays quiet.
+	// BoxRoomHeldAlarm is how long a run may wait for room, on its node or in the
+	// quota of its box's namespace, before the room is the problem. A JUDGEMENT
+	// CALL, as no run's length is measured to anchor it: ten minutes is past a
+	// burst of messages waiting on runs about to end, and short of a working day
+	// lost to a full node. Lower, a busy healthy node alarms; higher, a starved
+	// one stays quiet.
 	BoxRoomHeldAlarm = 10 * time.Minute
 
 	// SpendUnreadWindow is how long a launch whose spend Crewlet could not
@@ -338,6 +339,9 @@ const (
 	// resumed session does not fit in it, and launches waiting for some.
 	KindBoxLineShort Kind = "box_line_short"
 	KindBoxRoomHeld  Kind = "box_room_held"
+	// KindBoxQuotaHeld is the node's too: its agents whose boxes are pods, waiting for
+	// room in the quota of their namespace, which the whole company's boxes share.
+	KindBoxQuotaHeld Kind = "box_quota_held"
 	// KindRunHoldTurnedAway is the node's: runs it launched, held open for work
 	// still running, whose reports the fleet has not taken.
 	KindRunHoldTurnedAway Kind = "run_hold_turned_away"
@@ -688,6 +692,15 @@ type Reading struct {
 	BoxRoomHeldSeat                     string
 	BoxRoomHeldFor                      time.Duration
 	BoxRoomLacksMemory, BoxRoomLacksCPU int64
+
+	// BoxQuotaHeld is how many of this node's agents with no run have messages
+	// waiting for room in the quota of the boxes' namespace, BoxQuotaHeldSeat and
+	// BoxQuotaHeldFor the one waiting longest and for how long, and BoxQuotaLacks
+	// what the quota lacks for the first in line, in words. Zero where none waits.
+	BoxQuotaHeld     int
+	BoxQuotaHeldSeat string
+	BoxQuotaHeldFor  time.Duration
+	BoxQuotaLacks    string
 
 	// HoldsTurnedAway is how many runs this node launched are held open while the
 	// engine has turned their boxes' reports away for a whole check interval,
@@ -2124,6 +2137,25 @@ var table = []rule{
 			"is. See docs/concepts/code-sandbox.md, A message waits for room on its node.",
 	},
 	{
+		kind:  KindBoxQuotaHeld,
+		local: true,
+		title: "Agents wait for room in the Kubernetes quota",
+		person: "Agents wait to start because other agents' runs fill the company's Kubernetes quota. " +
+			"Raise the quota, or let fewer agents run at once.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d of this node's agents wait for room in the quota of their boxes' namespace, "+
+					"%s for %s, past %s%s", r.BoxQuotaHeld, r.BoxQuotaHeldSeat, spoken(r.BoxQuotaHeldFor),
+					spoken(BoxRoomHeldAlarm), firstShort(r.BoxQuotaLacks)),
+				r.BoxQuotaHeld > 0 && r.BoxQuotaHeldFor > BoxRoomHeldAlarm
+		},
+		remedy: "The quota of the boxes' namespace holds every box of the company, whichever node made it, from " +
+			"the pod's creation until it is deleted. A message whose run's box has no room in it waits on its " +
+			"agent's inbox. Raise the quota (boxPods.quota on a company crewlet-operator runs), or lower " +
+			"sandbox.max_concurrent_runs on the agents that run the most at once. The wait is " +
+			"crewlet.executor.box_room.wait at place quota, and sandbox_turn_waits_for_quota logs what the quota " +
+			"is short of. See docs/concepts/code-sandbox.md, A message waits for room in the boxes' quota.",
+	},
+	{
 		kind:  KindRunHoldTurnedAway,
 		local: true,
 		title: "An agent's run cannot reach its server",
@@ -2903,7 +2935,7 @@ func spokenSpan(d time.Duration) string {
 	return fmt.Sprintf("%dd %dh", hours/24, hours%24)
 }
 
-// roomLacked says what the first launch in line needs past what is free on its
+// roomLacked says what the first run in line needs past what is free on its
 // node, "" where that is not told.
 func roomLacked(memory, cpu int64) string {
 	var lacks []words.Said
@@ -2921,7 +2953,16 @@ func roomLacked(memory, cpu int64) string {
 	if len(lacks) == 0 {
 		return ""
 	}
-	return ": the first in line is short of " + words.And(lacks)
+	return firstShort(words.And(lacks))
+}
+
+// firstShort ends a wait's sentence with what the first in line is short of, nothing
+// where that is not told.
+func firstShort(lacks string) string {
+	if lacks == "" {
+		return ""
+	}
+	return ": the first in line is short of " + lacks
 }
 
 // mcpRemedy is an MCP alarm's remedy, ending with where a person reads the

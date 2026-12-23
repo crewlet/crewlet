@@ -64,6 +64,10 @@ type Cluster struct {
 	// RequestsMemoryMiB, where above zero, is how much memory the requests of
 	// the pods that have not ended may add up to, in MiB.
 	RequestsMemoryMiB int
+	// Admit, where set, changes each pod as its create is admitted, before a quota
+	// judges it: a runtime class's overhead and a priority class are set so. It runs
+	// under the cluster's lock, and is set before the cluster is used.
+	Admit func(pod *corev1.Pod)
 	// OnSecret, where set, is told each Secret once it is created and the pod
 	// it belongs to, in place of the kubelet's [Cluster.Ready]. It runs on its
 	// own goroutine, as a kubelet starts a pod apart from the create: the fake
@@ -486,6 +490,10 @@ func (c *Cluster) createLocked(a k8stesting.CreateAction) (runtime.Object, error
 	if _, held := c.pods[p.Name]; held {
 		return nil, apierrors.NewAlreadyExists(corev1.Resource("pods"), p.Name)
 	}
+	if c.Admit != nil {
+		p = p.DeepCopy()
+		c.Admit(p)
+	}
 	running, requested := c.takenLocked()
 	refuse := func(msg string) error {
 		if dry {
@@ -526,9 +534,10 @@ func (c *Cluster) takenLocked() (running, requested int) {
 	return running, requested
 }
 
-// requestedMiB is the memory p's containers request, in MiB.
+// requestedMiB is the memory p's containers request, with its runtime class's overhead,
+// in MiB.
 func requestedMiB(p *corev1.Pod) int {
-	total := 0
+	total := int(p.Spec.Overhead.Memory().Value() >> 20)
 	for _, ctr := range p.Spec.Containers {
 		if q, ok := ctr.Resources.Requests[corev1.ResourceMemory]; ok {
 			total += int(q.Value() >> 20)
