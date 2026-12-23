@@ -98,6 +98,19 @@ type team struct {
 	reading chan struct{}
 }
 
+// nameOf is app's name as the team's apps were last listed, "" for one that
+// wasn't among them.
+func (t *team) nameOf(app string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, a := range t.apps {
+		if a.ID == app {
+			return a.Name
+		}
+	}
+	return ""
+}
+
 // appInfo is one app a team reaches.
 type appInfo struct {
 	ID       string `json:"id"`

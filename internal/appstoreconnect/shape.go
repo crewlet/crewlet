@@ -8,3 +8,8 @@ type readShape struct {
 	accept   string
 	required []string
 }
+
+// Removes is the type of the resources the delete named id lists in its body to
+// remove, "" for a delete that takes none and any other operation. The list
+// comes from Apple's document (removals), which specgen check holds it to.
+func Removes(id string) string { return removals()[id] }

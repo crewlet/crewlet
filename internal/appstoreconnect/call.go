@@ -56,6 +56,8 @@ type made struct {
 	path  string
 	query url.Values
 	body  map[string]any
+	// removes is what body lists, for a delete that takes a list ([Removes]).
+	removes []resourceRef
 	// app is the app the call acts on, "" for a team call.
 	app string
 	// team is the team of key, the calling agent's own key, which signs the
@@ -110,12 +112,8 @@ func (p *Product) concrete(ctx context.Context, call growth.Call) (made, error) 
 	if m.query, err = queryOf(args["query"]); err != nil {
 		return made{}, err
 	}
-	if op.Method != "GET" && op.Method != "DELETE" {
-		body, _ := args["body"].(map[string]any)
-		if data, _ := json.Marshal(body); len(data) > maxBodyBytes || body == nil {
-			return made{}, invalid("`body` is the JSON:API document of at most %d KiB the operation takes.", maxBodyBytes>>10)
-		}
-		m.body = body
+	if m.body, m.removes, err = bodyOf(op, args["body"]); err != nil {
+		return made{}, err
 	}
 	if m.key, err = p.keyOf(ctx, handle); err != nil {
 		return made{}, err
@@ -191,6 +189,53 @@ func queryOf(raw any) (url.Values, error) {
 		}
 	}
 	return q, nil
+}
+
+// bodyOf reads the body of a call of op: none for a read and for a delete that
+// takes none, the list of what it removes for any other delete, and a document
+// for every other write.
+func bodyOf(op growth.Operation, raw any) (map[string]any, []resourceRef, error) {
+	body, object := raw.(map[string]any)
+	typ := Removes(op.ID)
+	if op.Method == "GET" || op.Method == "DELETE" && typ == "" {
+		if raw != nil && (!object || len(body) > 0) {
+			return nil, nil, invalid("%s takes no `body`.", op.ID)
+		}
+		return nil, nil, nil
+	}
+	var removes []resourceRef
+	if typ != "" {
+		var err error
+		if removes, err = listOf(op.ID, typ, body); err != nil {
+			return nil, nil, err
+		}
+	}
+	if data, _ := json.Marshal(body); len(data) > maxBodyBytes || body == nil {
+		return nil, nil, invalid("`body` is the JSON:API document of at most %d KiB the operation takes.", maxBodyBytes>>10)
+	}
+	return body, removes, nil
+}
+
+// listOf reads the list of resources of type typ that the delete named id
+// removes: body's data alone, each a type and an ID and nothing else, so what an
+// approval shows is all that is sent.
+func listOf(id, typ string, body map[string]any) ([]resourceRef, error) {
+	list, _ := body["data"].([]any)
+	if len(list) == 0 || len(body) != 1 {
+		return nil, invalid("`body.data` lists what %s removes, at least one and with nothing beside it: "+
+			"{\"data\": [{\"type\": %q, \"id\": \"...\"}]}.", id, typ)
+	}
+	out := make([]resourceRef, len(list))
+	for i, v := range list {
+		r, _ := v.(map[string]any)
+		out[i].Type, _ = r["type"].(string)
+		out[i].ID, _ = r["id"].(string)
+		if out[i].Type != typ || !isID(out[i].ID) || len(r) != 2 {
+			return nil, standing(fmt.Sprintf("data[%d]", i), invalid("%s removes %s, each named by its `type` and "+
+				"its own `id` alone.", id, typ))
+		}
+	}
+	return out, nil
 }
 
 // typeAndID are a path's resource type and ID, "" for a collection.
