@@ -61,11 +61,12 @@ type DomainConsumer struct {
 
 	// acked is the newest record this reader may have acknowledged: through
 	// this handle, or, by whoever read before it, up to where it was opened or
-	// made anew. No further: an open keeps no consumer that handed over a record
-	// past its place, in this process or an earlier one, and a delete ends what
-	// is still on its way. NEVER THE BROKER'S FLOOR, which steps over what the
-	// log no longer holds, as a log of one record a subject has right above
-	// most places.
+	// made anew. No further: an open keeps a consumer that handed over records
+	// past its place, in this process or an earlier one, only where the log no
+	// longer holds them, and an acknowledgement of one of those counts for
+	// nothing; a delete ends what is still on its way. NEVER THE BROKER'S
+	// FLOOR, which steps over what the log no longer holds, as a log of one
+	// record a subject has right above most places.
 	acked atomic.Uint64
 
 	// pull is the consumer's standing pull (pullrequest.go): the one inbox
@@ -880,8 +881,9 @@ func nextDelivery(through, first uint64) uint64 {
 // where it holds none there.
 //
 // THE STREAM'S INFO ANSWERS IT, a read sized and re-asked as one ([askRead]), except between
-// two ends with records gone: only a log that keeps one record a subject has such gaps, and
-// only there is its leader asked for the record itself, which comes with its payload.
+// two ends with records gone: a log that keeps one record a subject has such gaps, and any log
+// after a purge by subject. Only there is its leader asked for the record itself, which comes
+// with its payload.
 //
 // ONE CEILING OVER BOTH, the lookup's: a leader that stops answering between them holds an
 // open no longer than the one read could.

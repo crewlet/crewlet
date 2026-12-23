@@ -455,7 +455,8 @@ moved while it was on its way, and sends it again only after the ack window. Unt
 the node's rows would stand still; on the vector and usage logs, which keep one record a
 subject and so have gaps, it would arrive behind newer ones, be taken for a copy, and its
 row never be written. A reader standing at the checkpoint with nothing in flight is left
-alone. Any other is moved back there by the consumer's own leader, logged as
+alone, and so is one past it by records the log no longer holds (below). Any other is moved
+back there by the consumer's own leader, logged as
 `jetstream_domain_consumer_moved` with its `drift`, once the last fetch's request has ended,
 about half a second at most. One that can't be moved is rebuilt, and the line says why in
 `not_moved`: the broker holds none, the node may have acknowledged past the checkpoint, the
@@ -474,9 +475,11 @@ usage logs those a newer record on the same subject replaced, also while the nod
 down. So a node asks which record the log still holds first past the lower of the two
 positions, and a reader with none between it and the checkpoint is kept. If the node
 cannot read that, it judges the positions alone and rebuilds, and the
-`acknowledged_past_checkpoint` warning then says so, as it may be either case. A database
-restored from a backup gets no warning once every record it lacks has been replaced: the
-node reads the newer ones.
+`acknowledged_past_checkpoint` warning then says so, as it may be either case. It does not
+say so where the broker answered "no message found", which it also does when its own store
+fails. On the vector and usage logs a database restored from a backup gets no warning once
+every record it lacks has been replaced, as nothing is missing then: the node reads the
+newer ones. The other logs still warn.
 
 A rebuild is a delete and a create on the broker; on a fleet whose broker is not
 answering either can fail. Then:
