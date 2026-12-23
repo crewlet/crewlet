@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,7 +22,8 @@ type memoryRig struct {
 	dir    string
 	m      memorySaver
 	at     time.Time
-	asked  []memorySave
+	mu     sync.Mutex   // an answer still held is served beside the next
+	sent   []memorySave // under mu
 	answer func(memorySave) memorySaved
 	hold   chan struct{} // an engine that answers only once it closes
 }
@@ -35,7 +37,9 @@ func newMemoryRig(t *testing.T) *memoryRig {
 		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 			t.Errorf("the save does not read: %v", err)
 		}
-		r.asked = append(r.asked, in)
+		r.mu.Lock()
+		r.sent = append(r.sent, in)
+		r.mu.Unlock()
 		if r.hold != nil {
 			<-r.hold
 		}
@@ -53,6 +57,13 @@ func newMemoryRig(t *testing.T) *memoryRig {
 	r.file(r.m.c.Dir, r.dir+"\n")
 	r.file(filepath.Join(r.m.c.State, "open.json"), "[]")
 	return r
+}
+
+// asked is every save sent so far.
+func (r *memoryRig) asked() []memorySave {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.sent)
 }
 
 func (r *memoryRig) file(p, content string) {
@@ -123,8 +134,8 @@ func TestARunsNotesAreSavedAsItWritesThem(t *testing.T) {
 	r.note("kept.md", "as restored")
 	r.note("old.md", "as restored")
 	r.begin()
-	if r.batch(); len(r.asked) != 0 {
-		t.Fatalf("a batch that changed nothing saved %v", r.asked)
+	if r.batch(); len(r.asked()) != 0 {
+		t.Fatalf("a batch that changed nothing saved %v", r.asked())
 	}
 	r.note("MEMORY.md", "- [New](new.md)")
 	r.note("new.md", "new")
@@ -132,22 +143,22 @@ func TestARunsNotesAreSavedAsItWritesThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.batch()
-	if len(r.asked) != 1 || !slices.Equal(paths(r.asked[0]), []string{"new.md", "old.md", "MEMORY.md"}) ||
-		r.asked[0].Files[0].Content != "new" || !r.asked[0].Files[1].Removed {
-		t.Fatalf("the save was %+v, want the new note, the removed one and the index last", r.asked)
+	if len(r.asked()) != 1 || !slices.Equal(paths(r.asked()[0]), []string{"new.md", "old.md", "MEMORY.md"}) ||
+		r.asked()[0].Files[0].Content != "new" || !r.asked()[0].Files[1].Removed {
+		t.Fatalf("the save was %+v, want the new note, the removed one and the index last", r.asked())
 	}
-	if r.batch(); len(r.asked) != 1 {
-		t.Fatalf("what was saved was sent again: %+v", r.asked[1:])
+	if r.batch(); len(r.asked()) != 1 {
+		t.Fatalf("what was saved was sent again: %+v", r.asked()[1:])
 	}
 	r.note("new.md", "new again")
 	r.batch()
 	r.note("new.md", "and again")
 	r.at = r.at.Add(time.Second)
-	if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err != nil || len(r.asked) != 2 {
-		t.Fatalf("a batch a second after a save saved (%d saves, %v)", len(r.asked), err)
+	if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err != nil || len(r.asked()) != 2 {
+		t.Fatalf("a batch a second after a save saved (%d saves, %v)", len(r.asked()), err)
 	}
-	if _, err := r.m.fire(t.Context(), claudeFinishEvent, true); err != nil || len(r.asked) != 3 {
-		t.Fatalf("the finish saved nothing (%d saves, %v)", len(r.asked), err)
+	if _, err := r.m.fire(t.Context(), claudeFinishEvent, true); err != nil || len(r.asked()) != 3 {
+		t.Fatalf("the finish saved nothing (%d saves, %v)", len(r.asked()), err)
 	}
 }
 
@@ -163,7 +174,7 @@ func TestTheSavesOfADayStayFew(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := len(r.asked); n < 200 || n > 340 {
+	if n := len(r.asked()); n < 200 || n > 340 {
 		t.Errorf("a day of writing made %d saves", n)
 	}
 }
@@ -196,15 +207,15 @@ func TestAnotherRunsTextIsMergedOnceItsFileIsRemoved(t *testing.T) {
 	if strings.HasPrefix(file, r.dir) {
 		t.Fatal("the text to merge lies in the memory directory, where it would be a note")
 	}
-	if again := r.batch(); again != "" || len(r.asked) != 1 {
-		t.Fatalf("the agent was told again: %q, after %d saves", again, len(r.asked))
+	if again := r.batch(); again != "" || len(r.asked()) != 1 {
+		t.Fatalf("the agent was told again: %q, after %d saves", again, len(r.asked()))
 	}
 	r.note("deploy.md", "ours and theirs")
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
 	r.batch()
-	last := r.asked[len(r.asked)-1]
+	last := r.asked()[len(r.asked())-1]
 	if last.Handed["deploy.md"] != (memoryHanded{Digest: "abcdef0123", Merged: true}) ||
 		!slices.Equal(last.Past, []memoryPast{{Path: "deploy.md", Digest: "mine"}}) {
 		t.Fatalf("the merge was sent as %+v", last)
@@ -241,9 +252,9 @@ func TestAnIndexIsMergedByItsLines(t *testing.T) {
 			continue
 		}
 		r.batch()
-		if last := r.asked[len(r.asked)-1]; len(r.asked) != 2 ||
+		if last := r.asked()[len(r.asked())-1]; len(r.asked()) != 2 ||
 			last.Handed["MEMORY.md"] != (memoryHanded{Digest: "abcdef0123", Merged: true}) {
-			t.Errorf("an index that lacks nothing was sent as %+v", r.asked)
+			t.Errorf("an index that lacks nothing was sent as %+v", r.asked())
 		}
 	}
 }
@@ -260,9 +271,9 @@ func TestATextThatAddsNothingIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.batch()
-	last := r.asked[len(r.asked)-1]
-	if len(r.asked) != 2 || last.Files[0].Content != "ours" || !last.Handed["deploy.md"].Merged {
-		t.Fatalf("the saves were %+v", r.asked)
+	last := r.asked()[len(r.asked())-1]
+	if len(r.asked()) != 2 || last.Files[0].Content != "ours" || !last.Handed["deploy.md"].Merged {
+		t.Fatalf("the saves were %+v", r.asked())
 	}
 }
 
@@ -276,14 +287,14 @@ func TestAnUnmergedTextStaysOpen(t *testing.T) {
 	r.batch()
 	r.note("deploy.md", "ours, longer")
 	r.batch()
-	if h := r.asked[1].Handed["deploy.md"]; h != (memoryHanded{Digest: "abcdef0123"}) {
+	if h := r.asked()[1].Handed["deploy.md"]; h != (memoryHanded{Digest: "abcdef0123"}) {
 		t.Fatalf("a note written on was sent as %+v", h)
 	}
 	if err := os.RemoveAll(r.m.c.Merge); err != nil {
 		t.Fatal(err)
 	}
 	r.batch()
-	if last := r.asked[len(r.asked)-1]; len(last.Files) != 0 ||
+	if last := r.asked()[len(r.asked())-1]; len(last.Files) != 0 ||
 		!slices.Equal(last.Past, []memoryPast{{Path: "deploy.md", Digest: "abcdef0123"}}) {
 		t.Fatalf("the merge was sent as %+v", last)
 	}
@@ -361,12 +372,12 @@ func TestADeletedNoteMayBeWrittenAgain(t *testing.T) {
 	if told := r.batch(); !strings.Contains(told, "deleted") {
 		t.Fatalf("the agent was told %q", told)
 	}
-	if r.batch(); len(r.asked) != 1 {
-		t.Fatalf("a deleted note was sent again unwritten: %+v", r.asked[1:])
+	if r.batch(); len(r.asked()) != 1 {
+		t.Fatalf("a deleted note was sent again unwritten: %+v", r.asked()[1:])
 	}
 	r.note("deploy.md", "ours, still needed")
 	r.batch()
-	if h, handed := r.asked[1].Handed["deploy.md"]; !handed || h != (memoryHanded{Merged: true}) {
+	if h, handed := r.asked()[1].Handed["deploy.md"]; !handed || h != (memoryHanded{Merged: true}) {
 		t.Fatalf("the note written again was sent as %+v (%t)", h, handed)
 	}
 }
@@ -393,8 +404,8 @@ func TestASubAgentIsHandedNoText(t *testing.T) {
 		return out.String()
 	}
 	for _, stdin := range []string{`{"agent_id":"sub"}`, `{"agent_id":`} {
-		if told := hook(stdin); told != "" || len(r.asked) != 1 {
-			t.Fatalf("on %s the agent was told %q after %d saves", stdin, told, len(r.asked))
+		if told := hook(stdin); told != "" || len(r.asked()) != 1 {
+			t.Fatalf("on %s the agent was told %q after %d saves", stdin, told, len(r.asked()))
 		}
 	}
 	if told := hook(`{}`); !strings.Contains(told, "theirs") {
@@ -419,8 +430,8 @@ func TestAnEarlierRunsTextIsHandedAtTheFirstBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.batch()
-	if len(r.asked) != 1 || !slices.Equal(r.asked[0].Past, []memoryPast{{Path: "deploy.md", Digest: "abcdef0123"}}) {
-		t.Fatalf("the merge was sent as %+v", r.asked)
+	if len(r.asked()) != 1 || !slices.Equal(r.asked()[0].Past, []memoryPast{{Path: "deploy.md", Digest: "abcdef0123"}}) {
+		t.Fatalf("the merge was sent as %+v", r.asked())
 	}
 }
 
@@ -472,9 +483,9 @@ func TestAFileWithoutRoomWaits(t *testing.T) {
 	r.batch()
 	r.batch()
 	r.batch()
-	if len(r.asked) != 2 || !slices.Equal(paths(r.asked[0]), []string{"a.md", "b.md"}) ||
-		!slices.Equal(paths(r.asked[1]), []string{"b.md"}) {
-		t.Errorf("the saves were %v", r.asked)
+	if len(r.asked()) != 2 || !slices.Equal(paths(r.asked()[0]), []string{"a.md", "b.md"}) ||
+		!slices.Equal(paths(r.asked()[1]), []string{"b.md"}) {
+		t.Errorf("the saves were %v", r.asked())
 	}
 }
 
@@ -494,8 +505,8 @@ func TestALinkedMemoryDirectoryIsNotEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.at = r.at.Add(time.Hour)
-	if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err == nil || len(r.asked) != 0 {
-		t.Errorf("a linked directory was saved: %v, %+v", err, r.asked)
+	if _, err := r.m.fire(t.Context(), "PostToolBatch", true); err == nil || len(r.asked()) != 0 {
+		t.Errorf("a linked directory was saved: %v, %+v", err, r.asked())
 	}
 	config, _ := json.Marshal(r.m.c)
 	file := filepath.Join(t.TempDir(), "config.json")
@@ -558,19 +569,19 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 	r.begin()
 	last := func(when string, want ...string) {
 		t.Helper()
-		saves := len(r.asked)
+		saves := len(r.asked())
 		r.batch()
-		if len(r.asked) != saves+1 {
-			t.Fatalf("%s: %d saves, want one", when, len(r.asked)-saves)
+		if len(r.asked()) != saves+1 {
+			t.Fatalf("%s: %d saves, want one", when, len(r.asked())-saves)
 		}
-		if got := paths(r.asked[saves]); !slices.Equal(got, want) {
+		if got := paths(r.asked()[saves]); !slices.Equal(got, want) {
 			t.Errorf("%s: the save held %v, want %v", when, got, want)
 		}
 	}
 	r.answer = func(memorySave) memorySaved { return memorySaved{Later: []string{memoryIndexName}} }
 	r.note(memoryIndexMore, "- [B](b.md)\n- [C](c.md)\n")
 	last("the second changed", memoryIndexMore, memoryIndexName)
-	if there := r.asked[len(r.asked)-1].There; len(there) != 0 {
+	if there := r.asked()[len(r.asked())-1].There; len(there) != 0 {
 		t.Errorf("a directory of no notes is said to hold %v", there)
 	}
 	r.answer = nil
@@ -583,7 +594,7 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	last("the second is gone", memoryIndexMore, memoryIndexName)
-	end := r.asked[len(r.asked)-1]
+	end := r.asked()[len(r.asked())-1]
 	if f := end.Files; !f[0].Removed || f[1].Removed || !slices.Equal(end.There, []string{"d.md"}) {
 		t.Errorf("the index was saved as %+v beside %v", f, end.There)
 	}

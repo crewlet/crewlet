@@ -561,6 +561,23 @@ var coordinatorEntries = map[string][]entryDrive{
 			rig.coordinator.SaveRunning(t.Context(), run, rig.runner)
 		},
 	}},
+	"SavedMemoryDir": {{
+		name: "a launch asking where its harness's notes are saved while it works",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.SavedMemoryDir("claude-code") },
+	}},
+	"SaveMemory": {{
+		// IT ENDS NOTHING: a save writes its seat's memory and never the row, and one
+		// declined or failed leaves the notes to the run's end.
+		name:    "a box saving the notes its job changed",
+		arrange: savesMemory,
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			if _, err := rig.coordinator.SaveMemory(t.Context(), "t1", run.LaunchID, MemorySave{
+				Files: []MemorySent{{Path: "notes/a.md", Content: "a"}}}); err != nil {
+				t.Logf("SaveMemory: %v", err)
+			}
+		},
+	}},
 	"SaveHosted": {{
 		// IT ENDS NOTHING: a drain's save is a save as an offered one is, of a
 		// job the drain leaves running.
@@ -829,6 +846,34 @@ func TestEveryStatusHasAPlacement(t *testing.T) {
 // completion has something to collect.
 func jobFinished(_ *testing.T, rig *coordRig) {
 	rig.runner.Finish(Result{Success: true, Text: "done"})
+}
+
+// savesMemory has t1's harness save its notes as it works, on a node that keeps them,
+// with what its launch handed its box on record.
+func savesMemory(t *testing.T, rig *coordRig) {
+	t.Helper()
+	rig.coordinator.memory = &memoryApplies{}
+	rig.coordinator.keep = &sessionKeep{now: func() time.Time { return rig.now }}
+	manager, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: rig.provider},
+		Runners: map[string]Runner{"claude-code": savingRunner{FakeRunner: rig.runner,
+			save: func(context.Context, MemorySave) (MemoryTake, error) {
+				return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+					Changes: []executorkeep.FileChange{memoryChange("notes/a.md", "a")}}, nil
+			}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.coordinator.SetManager(manager)
+	raw, err := HandedSecrets{}.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := rig.coordinator.keep.SealHanded("t1", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := rig.get("t1")
+	rig.pending.writeHanded(t.Context(), "t1", handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Sealed: sealed})
 }
 
 // jobAsks is the job that stopped to ask a person something.
