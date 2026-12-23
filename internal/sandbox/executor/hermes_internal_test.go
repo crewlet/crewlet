@@ -43,11 +43,12 @@ func hermesStream(t *testing.T, stream, requests string, extra ...string) []byte
 
 // A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ITS SCRIPT WRITES INTO THE
 // HERMES HOME: the release gate comes before the plugin and its enabling. The
-// launch writes the run's own skills there and nothing else, which the refused
-// script gives up (TestAHermesRunRefusedForItsReleaseLeavesNoSkillOfItsOwn).
+// launch writes nothing there but the run's own skills, by their hold's shell
+// alone ([holdRunSkills]), and the refused script gives those up
+// (TestAHermesRunRefusedForItsReleaseLeavesNoSkillOfItsOwn).
 //
 // Mutation: install before the refusal, or have WriteConfig write the plugin
-// into the Hermes home, and this goes red.
+// or a skill into the Hermes home itself, and this goes red.
 func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	t.Parallel()
 	box := &writeLog{FakeSandbox: sandbox.NewFakeSandbox("b")}
@@ -58,8 +59,8 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 		t.Fatalf("WriteConfig: %v", err)
 	}
 	for _, path := range box.paths {
-		if strings.HasPrefix(path, p.HermesHome()+"/") && path != p.HermesSkills()+"/crewlet:deploy/SKILL.md" {
-			t.Errorf("WriteConfig wrote %s into the Hermes home, where only the run's skill goes before a release is read", path)
+		if strings.HasPrefix(path, p.HermesHome()+"/") {
+			t.Errorf("WriteConfig wrote %s into the Hermes home, where only the skills' hold writes before a release is read", path)
 		}
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())

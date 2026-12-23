@@ -290,7 +290,7 @@ func TestARunsSkillsLeaveTheHomesAsTheyWere(t *testing.T) {
 // has lapsed the launch is refused.
 //
 // Mutations, each red: hold the file as it stands where only a dead holder is
-// left; take a kept box's records for a live run; let no lease count.
+// left; let no lease count.
 func TestADeadRunsSkillIsNeverKeptAsThePersonsOwn(t *testing.T) {
 	t.Parallel()
 	for _, h := range skillSharers() {
