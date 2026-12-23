@@ -48,10 +48,10 @@ func TestASaveIsReadAsATakeIs(t *testing.T) {
 	r, box, dir, digest := restoredBox(t, map[string]string{"build.md": "make build\n", "gone.md": "old\n"})
 	const secret = "sk-test-handed-to-the-job-0123456789"
 	text := "make build\nmake test, token " + secret + "\n"
-	got, err := r.SaveMemory(t.Context(), box, []string{secret}, []sandbox.MemorySent{
+	got, err := r.SaveMemory(t.Context(), box, []string{secret}, sandbox.MemorySave{Files: []sandbox.MemorySent{
 		{Path: cm + "gone.md", Removed: true}, {Path: cm + "build.md", Content: text}, {Path: cm + "new.md", Content: "new"},
 		{Path: ".claude/settings.json", Content: "{}"}, {Path: cm + "../../settings.json", Content: "{}"},
-		{Path: cm + "binary.md", Content: "\xff"}})
+		{Path: cm + "binary.md", Content: "\xff"}}})
 	if err != nil || got.Launch != digest {
 		t.Fatalf("SaveMemory = launch %q, %v, want %q", got.Launch, err, digest)
 	}
@@ -310,7 +310,7 @@ func TestAnIndexInTwoFilesIsSavedAsOne(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, half)) //nolint:gosec // the case's own dir
 			sent = append(sent, sandbox.MemorySent{Path: cm + half, Content: string(raw), Removed: err != nil})
 		}
-		got, err := r.SaveMemory(t.Context(), box, nil, sent)
+		got, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Files: sent})
 		if err != nil || len(got.Changes) != 1 || got.Changes[0].Path != cm+claudeMemoryIndex {
 			t.Fatalf("%s: saved %+v, %v", step.name, got.Changes, err)
 		}

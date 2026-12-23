@@ -26,9 +26,9 @@ type MemorySaver interface {
 	// names it, and false for a harness whose memory is taken at the end alone.
 	SavedMemoryDir() (string, bool)
 
-	// SaveMemory is sent as a take of box reads the same files: scrubbed of scrub,
+	// SaveMemory is save's files as a take of box reads the same files: scrubbed of scrub,
 	// each against what the launch restored, what is no note of the seat's left out.
-	SaveMemory(ctx context.Context, box Sandbox, scrub []string, sent []MemorySent) (MemoryTake, error)
+	SaveMemory(ctx context.Context, box Sandbox, scrub []string, save MemorySave) (MemoryTake, error)
 
 	// TakeSavedMemory is [MemoryTaker.TakeMemory] of a job that saved: saved is each
 	// file's base as the job saved it last, by path, nil for one it no longer held,
@@ -73,6 +73,9 @@ type MemorySave struct {
 	// kept beside the set that Files hold now.
 	Handed map[string]MemoryHanded
 	Past   []MemoryText
+
+	// There is each note the memory holds, changed or not, beside an index.
+	There []string
 }
 
 // MemoryJob is what a capture says of its job, for one that saves
@@ -82,6 +85,10 @@ type MemoryJob struct {
 	// take is not.
 	Running bool
 	ID      string
+
+	// Cut is a final take of a job whose run did not end by itself: a line its index
+	// lost of a note that stands is no removal.
+	Cut bool
 
 	Handed map[string]MemoryHanded
 	Past   []MemoryText
@@ -226,6 +233,9 @@ func (c *Coordinator) saveMemory(ctx context.Context, turnID, launch string, sav
 		return MemorySaved{}, err
 	}
 	scrub, err := c.scrubValues(ctx, row, box)
+	if errors.Is(err, ErrHandedUnknown) {
+		return MemorySaved{}, fmt.Errorf("%w: %w", ErrMemoryNotSaved, err) // nor at any later save
+	}
 	if err != nil {
 		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)
 	}
@@ -234,7 +244,7 @@ func (c *Coordinator) saveMemory(ctx context.Context, turnID, launch string, sav
 	if err != nil {
 		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)
 	}
-	take, err := saver.SaveMemory(ctx, box, scrub, save.Files)
+	take, err := saver.SaveMemory(ctx, box, scrub, save)
 	switch {
 	case err != nil:
 		return MemorySaved{}, fmt.Errorf("sandbox: saving run %s's memory: %w", turnID, err)

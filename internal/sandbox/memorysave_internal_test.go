@@ -13,14 +13,14 @@ import (
 // each save, and its takes are told what the job saved.
 type savingRunner struct {
 	*FakeRunner
-	save  func(ctx context.Context, sent []MemorySent) (MemoryTake, error)
+	save  func(ctx context.Context, save MemorySave) (MemoryTake, error)
 	taken func(saved map[string]*executorkeep.FileBase) MemoryTake
 }
 
 func (savingRunner) SavedMemoryDir() (string, bool) { return "notes", true }
 
-func (r savingRunner) SaveMemory(ctx context.Context, _ Sandbox, _ []string, sent []MemorySent) (MemoryTake, error) {
-	return r.save(ctx, sent)
+func (r savingRunner) SaveMemory(ctx context.Context, _ Sandbox, _ []string, save MemorySave) (MemoryTake, error) {
+	return r.save(ctx, save)
 }
 
 func (r savingRunner) TakeSavedMemory(_ context.Context, _ Sandbox, _ []string, _ MemoryRoom,
@@ -34,9 +34,9 @@ func (r savingRunner) TakeSavedMemory(_ context.Context, _ Sandbox, _ []string, 
 func saveRig(t *testing.T) (*coordRig, *memoryApplies, *savingRunner) {
 	t.Helper()
 	rig, writes, _ := memoryRig(t)
-	runner := &savingRunner{FakeRunner: rig.runner, save: func(_ context.Context, sent []MemorySent) (MemoryTake, error) {
+	runner := &savingRunner{FakeRunner: rig.runner, save: func(_ context.Context, save MemorySave) (MemoryTake, error) {
 		take := MemoryTake{Harness: "claude-code", Launch: "launch-digest"}
-		for _, f := range sent {
+		for _, f := range save.Files {
 			take.Changes = append(take.Changes, memoryChange(f.Path, f.Content))
 		}
 		return take, nil
@@ -49,6 +49,7 @@ func saveRig(t *testing.T) (*coordRig, *memoryApplies, *savingRunner) {
 		t.Fatal(err)
 	}
 	rig.coordinator.SetManager(manager)
+	rig.handOver(t, "t1", HandedSecrets{})
 	return rig, writes, runner
 }
 
@@ -94,8 +95,8 @@ func TestARunningJobsNotesAreSaved(t *testing.T) {
 		}
 		declined("another job's", "another")
 		whole := runner.save
-		runner.save = func(ctx context.Context, sent []MemorySent) (MemoryTake, error) {
-			take, err := whole(ctx, sent)
+		runner.save = func(ctx context.Context, save MemorySave) (MemoryTake, error) {
+			take, err := whole(ctx, save)
 			take.Launch = "rewritten"
 			return take, err
 		}
@@ -118,7 +119,7 @@ func TestATakeEndsTheSaveUnderWay(t *testing.T) {
 		rig, _, runner := saveRig(t)
 		job := rig.get("t1").LaunchID
 		began := make(chan struct{})
-		runner.save = func(ctx context.Context, _ []MemorySent) (MemoryTake, error) {
+		runner.save = func(ctx context.Context, _ MemorySave) (MemoryTake, error) {
 			close(began)
 			<-ctx.Done()
 			return MemoryTake{}, ctx.Err()
@@ -128,7 +129,11 @@ func TestATakeEndsTheSaveUnderWay(t *testing.T) {
 			_, err := rig.coordinator.SaveMemory(t.Context(), "t1", job, MemorySave{Files: []MemorySent{{Path: "notes/a.md"}}})
 			ended <- err
 		}()
-		<-began
+		select {
+		case <-began:
+		case err := <-ended:
+			t.Fatalf("the save never reached its box: %v", err)
+		}
 		_, release, err := rig.coordinator.memorySaves.hold(t.Context(), job, true)
 		if err != nil {
 			t.Fatal(err)

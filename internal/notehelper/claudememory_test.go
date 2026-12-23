@@ -465,6 +465,9 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 	r.answer = func(memorySave) memorySaved { return memorySaved{Later: []string{memoryIndexName}} }
 	r.note(memoryIndexMore, "- [B](b.md)\n- [C](c.md)\n")
 	last("the second changed", memoryIndexMore, memoryIndexName)
+	if there := r.asked[len(r.asked)-1].There; len(there) != 0 {
+		t.Errorf("a directory of no notes is said to hold %v", there)
+	}
 	r.answer = nil
 	last("the index waited", memoryIndexMore, memoryIndexName)
 	r.note(memoryIndexMore, strings.Repeat("x", memoryFileBytes+1))
@@ -475,7 +478,8 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	last("the second is gone", memoryIndexMore, memoryIndexName)
-	if f := r.asked[len(r.asked)-1].Files; !f[0].Removed || f[1].Removed {
-		t.Errorf("the index was saved as %+v", f)
+	end := r.asked[len(r.asked)-1]
+	if f := end.Files; !f[0].Removed || f[1].Removed || !slices.Equal(end.There, []string{"d.md"}) {
+		t.Errorf("the index was saved as %+v beside %v", f, end.There)
 	}
 }

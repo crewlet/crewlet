@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -142,6 +143,9 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
 	first, second := r.run("t1"), r.run("t2")
+	// WHAT ITS JOB SAID OF THE TEXTS IT MERGED waits with it.
+	first.Job = &sandbox.MemoryJob{Cut: true, Handed: map[string]sandbox.MemoryHanded{"t1.md": {Digest: "d1", Merged: true}},
+		Past: []sandbox.MemoryText{{Path: "t1.md", Digest: "d2"}}, Shown: []sandbox.MemoryText{{Path: "x.md", Digest: "d3"}}}
 	r.log.err = errNoNodeServes
 	for _, c := range []sandbox.MemoryCapture{first, second} {
 		left := r.take(c)
@@ -167,6 +171,9 @@ func TestWhatNoNodeAppliedIsAppliedInOrderLater(t *testing.T) {
 		if at := waiting[i].FiledAt; at.IsZero() || !turn.FiledAt.Equal(at) || len(turn.Files) != 1 || turn.Files[0].Captured == nil ||
 			*turn.Files[0].Captured != *c.Changes[0].Captured || turn.Provenance.Turn != c.Provenance.Turn {
 			t.Errorf("the drain applied %+v as filed %s, want the capture as it was filed, %s", turn, turn.FiledAt, at)
+		}
+		if want := harnessJobOf(c.Launch, c.Job); !reflect.DeepEqual(turn.Job, want) {
+			t.Errorf("the drain applied it as of job %+v, want %+v", turn.Job, want)
 		}
 		if said := r.says(c.Provenance.Turn); len(said) != 0 {
 			t.Errorf("run %s still says %v was left out", c.Provenance.Turn, said)

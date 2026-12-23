@@ -31,6 +31,10 @@ type HarnessJob struct {
 	// record ends the job's copies.
 	Running bool
 
+	// Cut is a job whose run did not end by itself. What its box holds may be a
+	// change half made, so a line its index lost says nothing of a note that stands.
+	Cut bool
+
 	// Handed is each stored text the job's agent was handed to merge, by path:
 	// where it is still what is stored, the agent wrote its file having seen it,
 	// so the file replaces it.
@@ -200,7 +204,8 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 		handed, told := t.Job.Handed[f.Path]
 		if told && was == nil && handed.Digest == "" {
 			// TOLD IT WAS REMOVED, and written again since: a file of its own.
-			f.Base, files = nil, append(files, f)
+			f.Base = nil
+			files = append(files, f)
 			continue
 		}
 		told = told && was != nil && !was.Binary && was.Digest == handed.Digest
@@ -231,10 +236,36 @@ func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
 					Size: was.Size, Content: *text})
 			}
 		}
+		if t.Job.Cut {
+			f.Base = p.withoutLostLines(t, f)
+		}
 		files = append(files, f)
 	}
 	t.Files = files
 	return t, nil
+}
+
+// withoutLostLines is the base of f less each line f lost of a note that stands, so
+// the merge leaves the line as stored: a cut job's alone ([HarnessJob.Cut]).
+func (p *harnessPlanner) withoutLostLines(t HarnessTurn, f executorkeep.FileChange) *executorkeep.FileBase {
+	index, ok := p.format(f.Format).(executorkeep.Index)
+	if !ok || f.Base == nil {
+		return f.Base
+	}
+	var now executorkeep.FileBase
+	if f.Captured != nil {
+		now = executorkeep.BaseOf(index, *f.Captured)
+	}
+	has := func(b executorkeep.FileBase, key string) bool {
+		return slices.ContainsFunc(b.Entries, func(e executorkeep.EntryDigest) bool { return e.Key == key })
+	}
+	base := *f.Base
+	base.Entries = slices.DeleteFunc(slices.Clone(base.Entries), func(was executorkeep.EntryDigest) bool {
+		note, names := index.Refers(f.Path, executorkeep.Entry{Key: was.Key})
+		removed := slices.ContainsFunc(t.Files, func(o executorkeep.FileChange) bool { return o.Path == note && o.Removed() })
+		return names && !has(now, was.Key) && !removed && p.stored(note) != nil
+	})
+	return &base
 }
 
 // asSavedLast reports whether f leaves its file as base, the copy its job saved

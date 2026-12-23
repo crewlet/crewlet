@@ -149,8 +149,8 @@ func harnessJobOf(launch string, j *sandbox.MemoryJob) *executordomain.HarnessJo
 	if j == nil {
 		return nil
 	}
-	out := &executordomain.HarnessJob{Launch: launch, Running: j.Running, Past: unmergedTexts(j.Past),
-		Shown: unmergedTexts(j.Shown)}
+	out := &executordomain.HarnessJob{Launch: launch, Running: j.Running, Cut: j.Cut,
+		Past: unmergedTexts(j.Past), Shown: unmergedTexts(j.Shown)}
 	for path, h := range j.Handed {
 		if out.Handed == nil {
 			out.Handed = make(map[string]executordomain.HandedText, len(j.Handed))

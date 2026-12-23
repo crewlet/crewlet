@@ -2107,7 +2107,19 @@ A harness keeps what a seat learns in files of its own — Claude Code's memory 
 
 Two runs of a seat can change the same note, and only one of the two texts can be the file. The other is kept beside it, with the turn that wrote it, what that turn had read and when, and the seat's **Memory** lists it under **Not merged yet**, to be read next to the file. No launch restores it, and it takes none of the seat's room. It goes when the file comes to say the same, when a person deletes it or its file, and with the seat.
 
+**The seat's next run is handed it** where its harness [saves its notes as it works](#notes-saved-while-a-run-works), and it goes once that run has merged it. After three runs that were shown it and left it, no further run is, and it waits on the page.
+
 This covers every harness's text: a memory note, a skill's file, an instruction file. Not kept is a removal, a line of an index, a database or a file its harness makes from one, and a text past the 96 KiB a record holds: those are named as left out alone (`changed_meanwhile`). A seat keeps the newest 32 such texts of one harness, 256 KiB in all; the oldest goes for a newer one and is named (`unmerged_evicted`).
+
+#### Notes saved while a run works
+
+A Claude Code run's notes are kept as it writes them, not only as it ends, so a run of the seat that starts meanwhile has them, and a note two runs change is merged by the agent that wrote it.
+
+- **When.** After a batch of its tool calls, and as it finishes, the run's box looks for changed files in Claude Code's memory directory and sends them to the node holding the seat (`POST /mcp/{token}/memory`). At least 15 seconds pass between two saves, and 1.5 seconds more for each one the job made, so a day's run makes a few hundred; the finish always saves. A subagent's notes are saved like the run's own.
+- **What.** A file of up to 96 KiB, with every value the job was handed scrubbed out, as the run's end does. What one record has no room for goes with the next save, the index after every note it names. Skills, instruction files and larger notes are kept as the run ends.
+- **Two runs, one note.** Where another run or a person changed the note first, that text stands, the run's own is kept [beside it](#a-text-two-runs-changed), and its agent is handed the other: the text and a file holding it (`.crewlet/memory-saves/merge/`). It writes the note so it holds both and deletes the file, and its note then takes the place of the one it was handed, and of no newer one. A note deleted meanwhile stays deleted, and its agent is told so. An agent is asked at most three times about one note, and is told of nothing but such notes.
+- **What it costs.** The agent waits for each save's answer, five seconds at most; after three late ones in a row, one second, and the save is sent all the same.
+- **The run's end takes the notes once more**, against what the job saved last, so a box that saved nothing loses nothing: one with a Claude Code older than 2.1.310, whose own settings switch hooks off, whose memory directory is a link or holds over 1,000 files, or whose seat moved to another node since its launch.
 
 #### Deleting a seat's harness memory
 

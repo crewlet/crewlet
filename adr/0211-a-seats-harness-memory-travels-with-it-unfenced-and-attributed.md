@@ -88,6 +88,12 @@
   - `internal/sandbox/executor.TestAStoreATakeCannotKeepIsNamedWithItsSize`
   - `internal/sandbox/executor.TestAStoreNotRestoredWholeLeavesTheSeatsCopyStanding`
   - `internal/engine.TestATakesStoreIsSealedOrNamedWithItsSize`
+  - `internal/executordomain.TestAJobsLaterSaveIsJudgedAgainstItsLast`
+  - `internal/executordomain.TestATextTheAgentWasHandedGivesWayToItsOwn`
+  - `internal/sandbox/executor.TestASaveIsReadAsATakeIs`
+  - `internal/sandbox/executor.TestTheTakeReadsBackWhatTheAgentMerged`
+  - `internal/sandbox.TestAJobThatSavedIsTakenAgainstItsLastSave`
+  - `internal/api/mcpbridge.TestASaveIsRelayedToTheSeatsHolder`
   - `internal/executordomain.TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored`
   - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
   - `internal/executordomain.TestATakesOperationIsWhatNamesIt`

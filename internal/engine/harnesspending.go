@@ -154,6 +154,7 @@ type pendingBody struct {
 
 // pendingJob is [sandbox.MemoryJob] of a final take.
 type pendingJob struct {
+	Cut    bool                            `json:"cut,omitempty"`
 	Handed map[string]sandbox.MemoryHanded `json:"handed,omitempty"`
 
 	Past  []executordomain.HarnessUnmergedText `json:"past,omitempty"`
@@ -183,7 +184,8 @@ func sealPending(cipher secrets.Cipher, id coord.HarnessPendingID, c sandbox.Mem
 	body := pendingBody{Provenance: c.Provenance, MintedAt: c.MintedAt, LeftOut: c.LeftOut, Beside: c.Beside,
 		Together: c.Together, Changes: make([]pendingChange, 0, len(c.Changes))}
 	if c.Job != nil {
-		body.Job = &pendingJob{Handed: c.Job.Handed, Past: unmergedTexts(c.Job.Past), Shown: unmergedTexts(c.Job.Shown)}
+		body.Job = &pendingJob{Cut: c.Job.Cut, Handed: c.Job.Handed, Past: unmergedTexts(c.Job.Past),
+			Shown: unmergedTexts(c.Job.Shown)}
 	}
 	head := coord.HarnessPendingHead{ID: id, V: coord.HarnessPendingVersion, Turn: c.Provenance.Turn,
 		Launch: c.Launch, Changes: len(c.Changes)}
@@ -237,7 +239,7 @@ func openPending(cipher secrets.Cipher, p coord.HarnessPending) (sandbox.MemoryC
 		LeftOut: body.LeftOut, Beside: body.Beside, Together: body.Together, Launch: p.Launch, State: executorkeep.TakeFinal,
 		MintedAt: body.MintedAt, Changes: make([]executorkeep.FileChange, 0, len(body.Changes))}
 	if j := body.Job; j != nil {
-		c.Job = &sandbox.MemoryJob{Handed: j.Handed, Past: memoryTexts(j.Past), Shown: memoryTexts(j.Shown)}
+		c.Job = &sandbox.MemoryJob{Cut: j.Cut, Handed: j.Handed, Past: memoryTexts(j.Past), Shown: memoryTexts(j.Shown)}
 	}
 	for _, change := range body.Changes {
 		f := change.File

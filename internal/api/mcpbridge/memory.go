@@ -45,6 +45,10 @@ type MemorySave struct {
 	// Past each text kept beside the notes that Files hold now.
 	Handed map[string]MemoryHanded `json:"handed,omitempty"`
 	Past   []MemoryText            `json:"past,omitempty"`
+
+	// There is each note the directory holds, changed or not, sent beside an index: a
+	// line it lacks of one of these is not taken for removed while the run works.
+	There []string `json:"there,omitempty"`
 }
 
 // MemoryFile is one file its harness wrote, or removed, since the last save.
@@ -83,7 +87,7 @@ type MemorySaved struct {
 // text's digest, empty for a file removed meanwhile, and Content the text, empty
 // where the answer has no room for it.
 type MemoryStanding struct {
-	Path    string `json:"path"`
+	Path    string `json:"path" untrusted:"name"`
 	Wrote   string `json:"wrote"`
 	Stored  string `json:"stored,omitempty"`
 	Content string `json:"content,omitempty" untrusted:"fence"`

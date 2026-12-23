@@ -254,3 +254,37 @@ func TestAnIndexThatNoLongerSplitsReplacesTheOneItsJobSaved(t *testing.T) {
 		})
 	}
 }
+
+// A RUN THAT WAS CUT OFF REMOVES NO LINE OF A NOTE THAT STANDS, one it saved while it
+// worked included: its index may be half written. A deleted note's line goes with the
+// note, and a run that ended by itself removes what it removed.
+//
+// Mutations, each red: judge a cut job's index as an ended one's; keep the line of a
+// note the job deleted.
+func TestACutRunsIndexDropsNoLineOfANoteThatStands(t *testing.T) {
+	t.Parallel()
+	const a, b, c = "- [A](a.md)\n", "- [B](b.md)\n", "- [C](c.md)\n"
+	entry := func(base, captured string) executorkeep.FileChange {
+		return change("MEMORY.md", executorkeep.ClaudeMemoryIndex, some(base), some(captured))
+	}
+	for cut, want := range map[bool]string{true: a + c, false: a} {
+		t.Run(fmt.Sprintf("cut %t", cut), func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), memory("a.md", nil, some("a")), memory("b.md", nil, some("b")),
+				change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some(a+b))))
+			turn := newTurnID()
+			applyTurn(t, w, savedBy("l1", turn, true, memory("c.md", nil, some("c")), entry(a+b, a+b+c)))
+			last := savedBy("l1", turn, false, memory("b.md", some("b"), nil), entry(a+b, a))
+			last.Job.Cut = cut
+			applyTurn(t, w, last)
+			for _, f := range harnessSet(t, n).Files {
+				if f.Path == "MEMORY.md" && f.Digest != executorkeep.FileDigest(want) {
+					t.Errorf("the index kept is not %q", want)
+				}
+			}
+		})
+	}
+}

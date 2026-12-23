@@ -30,7 +30,7 @@ func (r *Runner) SavedMemoryDir() (string, bool) {
 // SaveMemory is [sandbox.MemorySaver]'s. A FILE A TAKE WOULD NAME AS NOT THE SEAT'S IS
 // PASSED OVER IN SILENCE: the job's final take reads it again and names it once.
 func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []string,
-	sent []sandbox.MemorySent) (sandbox.MemoryTake, error) {
+	save sandbox.MemorySave) (sandbox.MemoryTake, error) {
 
 	row, _ := memoryOf(r.harness.Name())
 	dir, ok := r.SavedMemoryDir()
@@ -57,7 +57,7 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		return sandbox.MemoryTake{}, err
 	}
 	scrubber := newScrubber(scrub)
-	sent = joinSentIndexes(row, rec, sent)
+	sent := joinSentIndexes(row, rec, save.Files)
 	sent = slices.SortedFunc(slices.Values(sent), func(a, b sandbox.MemorySent) int { return cmp.Compare(a.Path, b.Path) })
 	for i, f := range sent {
 		scope, in := row.scopeOf(paths, f.Path)

@@ -130,6 +130,7 @@ type (
 		Files  []memorySent            `json:"files"`
 		Handed map[string]memoryHanded `json:"handed,omitempty"`
 		Past   []memoryPast            `json:"past,omitempty"`
+		There  []string                `json:"there,omitempty"`
 	}
 	memorySent struct {
 		Path       string `json:"path"`
@@ -424,6 +425,11 @@ func (s *memoryState) request(dir string, changed map[string]bool, merged []int,
 		}
 		return there && !sends
 	})
+	if slices.ContainsFunc(req.Files, func(f memorySent) bool { return memoryIndexOther(f.Path) != "" }) {
+		// AN INDEX MID-WORK MAY LACK A LINE IT WILL HOLD AGAIN: the engine keeps the
+		// line of each note that is there.
+		req.There = slices.DeleteFunc(slices.Sorted(maps.Keys(now)), func(p string) bool { return memoryIndexOther(p) != "" })
+	}
 	for i, t := range s.Texts {
 		sends := slices.ContainsFunc(req.Files, func(f memorySent) bool { return f.Path == t.Path })
 		done := slices.Contains(merged, i)

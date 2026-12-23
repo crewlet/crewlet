@@ -35,6 +35,9 @@ func (e *Engine) runMemory(turnID, job, dir string) func(context.Context, mcpbri
 		for _, t := range in.Past {
 			save.Past = append(save.Past, sandbox.MemoryText{Path: dir + "/" + t.Path, Digest: t.Digest})
 		}
+		for _, path := range in.There {
+			save.There = append(save.There, dir+"/"+path)
+		}
 		saved, err := rt.coordinator.SaveMemory(ctx, turnID, job, save)
 		if err != nil {
 			return mcpbridge.MemorySaved{}, err
