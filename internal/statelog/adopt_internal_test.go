@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"database/sql"
+	"maps"
 	"path/filepath"
 	"testing"
 	"time"
@@ -48,9 +49,9 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 1, 9, ?, 0, 0)`,
-			"CREWLET_PROBE_LOG", store.EncodeTime(applying))
+				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_version)
+			VALUES (?, 1, 9, ?, ?, 0, 0)`,
+			"CREWLET_PROBE_LOG", store.EncodeTime(applying), encodeInstant(applying.Add(time.Hour)))
 		return err
 	}); err != nil {
 		t.Fatalf("seed the checkpoint: %v", err)
@@ -63,10 +64,18 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 
 	honest := Manifest{Domains: map[string]DomainPosition{"probe": {
 		Stream: "CREWLET_PROBE_LOG", Generation: 1, Seq: 9,
-		StreamCreatedAt: applying,
+		StreamCreatedAt: applying, CheckpointStoredAt: applying.Add(time.Hour),
 	}}}
 	if err := a.verifyPositions(t.Context(), path, honest); err != nil {
 		t.Fatalf("a manifest naming the instant the file keeps was refused: %v", err)
+	}
+	another := Manifest{Domains: maps.Clone(honest.Domains)}
+	at := another.Domains["probe"]
+	at.CheckpointStoredAt = applying.Add(2 * time.Hour)
+	another.Domains["probe"] = at
+	if err := a.verifyPositions(t.Context(), path, another); err == nil {
+		t.Fatal("a manifest naming another record at the checkpoint than the file does was accepted, " +
+			"and its rows would be placed on a restored log by it")
 	}
 
 	lying := Manifest{Domains: map[string]DomainPosition{"probe": {

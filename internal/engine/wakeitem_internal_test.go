@@ -257,37 +257,49 @@ func TestAWakeIsClaimedOnlyOnceReadAndEveryWakeIsReportedOnce(t *testing.T) {
 	}
 }
 
-// A WAKE ITEM'S MESSAGE FITS ONE HOOK ANSWER BESIDE A PERSON'S WIDEST NOTE. Its
-// wakes are handed oldest first, the newest kept whole and the older ones that
-// do not fit left out and counted; and a newest past the room alone is cut,
-// what it cut counted in its line, so every item is served at the first step
-// that has room for it.
+// A WAKE ITEM SHOWS EVERY MESSAGE THE READ OF IT CLAIMS, within one hook answer beside
+// a person's widest note, oldest first. Were one ever past that, words are cut
+// and counted in their line and no message is left out: everybody else's before
+// the requester's and the leads', and a lone one past the room as any.
 //
-// Mutation: drop the newest rather than the oldest (keep-oldest), or let a
-// lone wake run past the room, and this goes red.
-func TestAWakeItemsMessageFitsBesideAPersonsWidestNote(t *testing.T) {
+// Mutation: leave a message out, cut the requester's word first, or let a lone wake
+// run past the room, and this goes red.
+func TestAWakeItemShowsEveryMessageItsReadClaims(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
 	long := func(id string) steer.Wake {
-		return wakeAbout(id, strings.Repeat("\U0001F680", steer.MaxWakeRunes-len(id))+id)
+		w := wakeAbout(id, strings.Repeat("\U0001F680", steer.MaxWakeRunes))
+		w.Relation = steer.RelationColleague
+		return w
 	}
-	wakes := []steer.Wake{long("w-1"), long("w-2"), long("w-3")}
-	msg := wakeItemMessage(wakes, token, "chat:C1")
-	if executor.UTF16Len(msg) > maxWakeItemUnits {
-		t.Fatalf("the item runs %d units, past its %d", executor.UTF16Len(msg), maxWakeItemUnits)
-	}
-	if !strings.Contains(msg, wakes[2].Text) || strings.Contains(msg, wakes[0].Text) ||
-		!strings.Contains(msg, prompts.WakesLeftOut(2)) && !strings.Contains(msg, prompts.WakesLeftOut(1)) {
-		t.Errorf("the item does not keep its newest wake whole and count the older it left out:\n%s", msg)
-	}
-	if !strings.HasPrefix(msg, prompts.WakeHeadOpen) {
-		t.Errorf("the item does not open with a wake's heading:\n%s", msg)
-	}
-	lone := wakeAbout("w-4", strings.Repeat("\U0001F680", 3*steer.MaxWakeRunes))
-	cut := wakeItemMessage([]steer.Wake{lone}, token, "chat:C1")
-	if executor.UTF16Len(cut) > maxWakeItemUnits || !strings.Contains(cut, "characters past what is shown here") {
-		t.Errorf("a lone wake past the room runs %d units, or says nothing of its cut:\n%s",
-			executor.UTF16Len(cut), cut)
+	stop := wakeAbout("w-stop", strings.Repeat("s", 600)+" do not push that")
+	stop.Relation = steer.RelationRequester
+	for name, wakes := range map[string][]steer.Wake{
+		"the requester's first": {stop, long("w-1"), long("w-2"), long("w-3")},
+		"a lone one":            {long("w-1")},
+		"one past the room":     {wakeAbout("w-4", strings.Repeat("\U0001F680", 3*steer.MaxWakeRunes))},
+	} {
+		msg := wakeItemMessage(wakes, token, "chat:C1")
+		if units := executor.UTF16Len(msg); units > maxWakeItemUnits {
+			t.Errorf("%s: the item runs %d units, past its %d", name, units, maxWakeItemUnits)
+		}
+		at := -1
+		for _, w := range wakes {
+			next := strings.Index(msg, "`"+w.ID+"`")
+			if next <= at {
+				t.Errorf("%s: message %s is not shown after the one before it:\n%s", name, w.ID, msg)
+			}
+			at = next
+		}
+		if slices.ContainsFunc(wakes, redirects) && !strings.Contains(msg, stop.Text) {
+			t.Errorf("%s: the requester's word is not shown whole:\n%s", name, msg)
+		}
+		if name != "a lone one" && !strings.Contains(msg, "characters past what is shown here") {
+			t.Errorf("%s: nothing says words were cut:\n%s", name, msg)
+		}
+		if !strings.HasPrefix(msg, prompts.WakeHeadOpen) {
+			t.Errorf("%s: the item does not open with a wake's heading:\n%s", name, msg)
+		}
 	}
 }
 

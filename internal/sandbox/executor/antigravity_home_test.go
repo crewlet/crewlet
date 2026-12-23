@@ -37,10 +37,11 @@ func agyLoads(t *testing.T) {
 	c.bodies = map[string]string{".gemini/config/hooks.json": `{"kept":{}}` + "\n",
 		".gemini/config/mcp_config.json": `{"mcpServers":{"kept":{"command":"true"}}}` + "\n"}
 	for _, repo := range []string{"trusted", "changed", "untrusted"} {
-		c.kept = append(c.kept, repo+"/AGENTS.md", repo+"/GEMINI.md", repo+"/.agents/hooks.json",
-			repo+"/.agents/mcp_config.json")
-		c.bodies[repo+"/.agents/hooks.json"] = "{}\n"
-		c.bodies[repo+"/.agents/mcp_config.json"] = `{"mcpServers": {"` + repo + `": {"command": "true"}}}` + "\n"
+		root := sandbox.WorkspaceSubdir + "/" + repo
+		c.kept = append(c.kept, root+"/AGENTS.md", root+"/GEMINI.md", root+"/.agents/hooks.json",
+			root+"/.agents/mcp_config.json")
+		c.bodies[root+"/.agents/hooks.json"] = "{}\n"
+		c.bodies[root+"/.agents/mcp_config.json"] = `{"mcpServers": {"` + repo + `": {"command": "true"}}}` + "\n"
 	}
 	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
 		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" +
@@ -58,10 +59,10 @@ func agyLoads(t *testing.T) {
 			".git/config":                  "[remote \"origin\"]\n\turl = git@github.com:acme/" + repo + ".git\n",
 			".agents/rules/kept.md":        "---\ntrigger: always_on\n---\nThe " + repo + " rule.\n",
 			".agents/skills/kept/SKILL.md": skill} {
-			plantFile(t, filepath.Join(home, repo, rel), body)
+			plantFile(t, filepath.Join(sandbox.Workspace(home), repo, rel), body)
 		}
 	}
-	trusted := sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/trusted", Digest: agyDigest(t, home+"/trusted")}
+	trusted := sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/trusted", Digest: agyDigest(t, sandbox.Workspace(home)+"/trusted")}
 	changed := sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/changed", Digest: trusted.Digest}
 	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", Model: "gemini-3.6-flash",
 		Env: map[string]string{"GOOGLE_CLOUD_PROJECT": "example-project"}, MCPServers: loadsBridge,
@@ -80,18 +81,18 @@ func agyLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{home, real + "/trusted"}; !slices.Equal(roots, want) {
+	if want := []string{home, sandbox.Workspace(real) + "/trusted"}; !slices.Equal(roots, want) {
 		t.Errorf("agy started with the roots %q, want the home and the one checkout its seat trusts %q", roots, want)
 	}
 	rules := boxFile(t, box, home+"/observed.rules")
 	for _, want := range []string{"== crewlet-repo-config.md\n---\ntrigger: always_on\n---\n",
-		"The untrusted rule.", "The changed rule.", "written before the run: untrusted/AGENTS.md",
-		"written before the run: changed/GEMINI.md", "is not trusted", "it changed since the seat trusted it"} {
+		"The untrusted rule.", "The changed rule.", "written before the run: workspace/untrusted/AGENTS.md",
+		"written before the run: workspace/changed/GEMINI.md", "is not trusted", "it changed since the seat trusted it"} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the run directory's rules do not hold %q:\n%s", want, rules)
 		}
 	}
-	for _, kept := range []string{"The trusted rule.", "written before the run: trusted/", "hooks.json"} {
+	for _, kept := range []string{"The trusted rule.", "written before the run: workspace/trusted/", "hooks.json"} {
 		if strings.Contains(rules, kept) {
 			t.Errorf("the run directory's rules hand %q, which no untrusted checkout's rule holds or a root "+
 				"loads itself:\n%s", kept, rules)
@@ -314,13 +315,13 @@ func TestAnAgyRunAddsOnlyItsTrustedCheckoutsUnderEveryShell(t *testing.T) {
 				".git/config":             "[remote \"origin\"]\n\turl = https://github.com/acme/" + repo + ".git\n",
 				"AGENTS.md":               "The " + repo + " checkout.\n",
 				".agents/mcp_config.json": "{\"mcpServers\": {\n  \"" + server + "\" : {\"command\": \"true\"}}}\n"} {
-				plantFile(t, filepath.Join(home, repo, rel), body)
+				plantFile(t, filepath.Join(sandbox.Workspace(home), repo, rel), body)
 			}
 		}
 		var trusted []sandbox.RepoConfigTrusted
 		for _, repo := range []string{"trusted", "guarded"} {
 			trusted = append(trusted, sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/" + repo,
-				Digest: agyDigest(t, home+"/"+repo)})
+				Digest: agyDigest(t, sandbox.Workspace(home)+"/"+repo)})
 		}
 		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
 			RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{

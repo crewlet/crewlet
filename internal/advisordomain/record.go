@@ -14,17 +14,10 @@ import (
 
 // RecordVersion is the record shape THIS BUILD can decode, never the version
 // it stamps: [Encode] stamps the lowest that reads the record, from
-// [versionedFields], and a record above this is retained.
-//
-//   - 1: the base format: package doc's "Ops" and the framework's records.
-//   - 2: a run's kind (`run_kind`) on its request and its record, and a deep
-//     run's progress lines (op `progress`) (ADR-0166).
-//   - 3: a deep run's checkpoint on its progress record (`checkpoint`).
-//   - 4: a run recorded `interrupted` ([RunInterrupted]), and a progress
-//     line's `step`, `failed`, `detail` and `why` (ADR-0166).
-//   - 5: a dismissal's hold (`hold.for`, `hold.for_good`, ADR-0210), the
-//     retention (`*_for`), an alarm's `stood_for` and a deep run's `started`.
-const RecordVersion = 5
+// [versionedFields], and a record above this is retained. Its rows say what each
+// version added: 2 to 4 the deep run (ADR-0166), 5 the spans judged on the log's
+// clock (ADR-0210), 6 what the machines did, and 7 a look into a finding.
+const RecordVersion = 7
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -58,6 +51,12 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Expiry.AlarmsFor", Since: 5, Path: []string{"mutation", "alarms_for"}},
 	{Name: "AlarmClear.StoodFor", Since: 5, Path: []string{"mutation", "stood_for"}},
 	{Name: "RunProgress.Started", Since: 5, Path: []string{"mutation", "started"}},
+	{Name: "Op measure", Since: 6, Path: []string{"op"}, Equals: string(OpMeasure)},
+	{Name: "Expiry.MachinesFor", Since: 6, Path: []string{"mutation", "machines_for"}},
+	{Name: "Op look", Since: 7, Path: []string{"op"}, Equals: string(OpLook)},
+	{Name: "Op begin", Since: 7, Path: []string{"op"}, Equals: string(OpBegin)},
+	{Name: "RunKind look", Since: 7, Op: string(OpRecord), Path: []string{"mutation", "run_kind"},
+		Equals: string(RunKindLook)},
 }
 
 // OpKind is what a record does.
@@ -116,12 +115,22 @@ const (
 
 	// OpProgress is one line of a deep run's progress ([RunProgress]).
 	OpProgress OpKind = "progress"
+
+	// OpMeasure is what the machines did in one minute ([Machines]).
+	OpMeasure OpKind = "measure"
+
+	// OpLook records what the model found when it looked into an episode ([Look]).
+	OpLook OpKind = "look"
+
+	// OpBegin is the begin of a run that looks into findings ([RunBegun]).
+	OpBegin OpKind = "begin"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpOpen, OpRevise, OpRefresh, OpMove, OpExplain, OpRelease, OpRequest, OpRecord, OpWrite,
 	OpRaise, OpClear, OpExpire, OpEviction, OpGeneration, OpBarrier, OpTrimmed, OpProgress,
+	OpMeasure, OpLook, OpBegin,
 }
 
 // Valid reports whether an op off the wire is one this build knows.

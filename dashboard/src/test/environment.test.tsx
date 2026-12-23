@@ -23,10 +23,10 @@
  * So all three are held here, by what they produce rather than by reading the
  * config files: an offset the zone must give, a component the kit must render
  * with its own class names, and the bounds a wait, a case and a hook actually
- * get.
+ * get. Beside them, that a link one case followed never moves the next one.
  */
 
-import { cleanup, getConfig, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, getConfig, render, screen } from "@testing-library/react";
 import {
   afterEach,
   beforeEach,
@@ -64,6 +64,26 @@ test("a kit component loads with its stylesheet and renders its own classes", ()
   const button = screen.getByRole("button", { name: "Save" });
   expect(button.className).toContain("crewlet-btn");
   expect(button.className).toContain("crewlet-btn--secondary");
+});
+
+// A LINK A CASE FOLLOWED MOVES NO LATER CASE'S ADDRESS. A case that clicks a
+// link and ends left jsdom's move to whichever case next gave the event loop a
+// turn, and its screen followed it.
+//
+// Mutation: drop the turn `setup.ts` ends each case with, and the second case
+// stands at the link's address.
+describe("a link a case follows and ends on", () => {
+  test("is not followed yet as the case ends", () => {
+    render(<a href="#/followed">a link</a>);
+    fireEvent.click(screen.getByText("a link"));
+    expect(location.hash).toBe("");
+  });
+
+  test("moves the case after it nowhere", async () => {
+    expect(location.hash).toBe("");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(location.hash).toBe("");
+  });
 });
 
 describe("the bounds", () => {

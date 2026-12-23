@@ -28,6 +28,8 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // readWakes routes the swe seat's held inbox onto run-1's record, has a hook
@@ -676,7 +678,7 @@ func TestAHandBackThatCannotReadWhatDropsADeliveryMarksNothing(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newRouterRig(t)
-			aside := r.serveAside(t, r.publish(t, "lead", "chat:C1", "for your information", 7, false))
+			aside := r.serveAside(t, r.stateMove(t))
 			unread(r)
 			if err := r.runs.handBack(ctx, "run-1", r.job, []string{aside.ID}); !errors.Is(err, errUnread) {
 				t.Errorf("a hand-back that could not read what drops the delivery = %v, want %v", err, errUnread)
@@ -705,50 +707,70 @@ func (r *routerRig) serveAside(t *testing.T, ev *events.Event) steer.Wake {
 
 // asideOf is ev as a wake of its requester's that asks nothing.
 func asideOf(ev *events.Event) steer.Wake {
+	seen := ""
+	if byPosition(ev) {
+		seen = notify.TriggerOf(ev)
+	}
 	return steer.Wake{ID: ev.ID.String(), Triggers: []string{ev.ID.String()}, Keys: deliveryKeys(ev), By: "lead",
 		ByKind: iam.ActorHuman, Relation: steer.RelationRequester, At: ev.Timestamp, Text: "for your information",
-		Conversation: "chat:C1", Partition: "chat:C1", Seen: notify.TriggerOf(ev),
+		Conversation: "chat:C1", Partition: "chat:C1", Seen: seen,
 		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
 }
 
-// unjoinedDrops is every way dispatch drops a delivery no run's read joined: its
-// conversation read past it by a claim of a later message, its own key recorded
-// by its own turn or by the run it answered, its chat message answered in its
-// thread by a later turn, and either mark of a running turn's triage.
-var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
-	"its conversation read past it": func(t *testing.T, r *routerRig, _ *events.Event) {
-		later := asideOf(r.publish(t, "lead", "chat:C1", "and one more thing", 8, false))
-		r.runs.claim(t.Context(), identityOfRun(mustRow(t, r.store, "run-1")), []steer.Wake{later})
-	},
-	"worked by its own turn": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.ledger.Record(t.Context(), "swe", deliveryKeys(ev)[0], "", time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
-	},
-	"taken as another run's answer": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.ledger.Record(t.Context(), "swe", deliveryKeys(ev)[0], "run-2", time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
-	},
-	"answered in its thread": func(t *testing.T, r *routerRig, ev *events.Event) {
+// unjoinedDrops is every way dispatch drops a delivery no run's read joined, each
+// with a wake it drops: its item's state read past it by a completed turn of a
+// later message, its own key recorded by its own turn or by the run it answered,
+// its chat message answered in its thread by a later turn, or only shown there.
+var unjoinedDrops = map[string]struct {
+	wake func(*routerRig, *testing.T) *events.Event
+	drop func(*testing.T, *routerRig, *events.Event)
+}{
+	"its conversation read past it": {(*routerRig).stateMove, func(t *testing.T, r *routerRig, _ *events.Event) {
+		later := r.publish(t, "lead", "chat:C1", "and one more thing", 8, false)
+		(&Dispatcher{SeenThrough: r.seen}).advanceSeen(t.Context(), "swe", []*events.Event{later})
+	}},
+	"worked by its own turn":        {(*routerRig).asideInChat, dropsByKey(0, "")},
+	"taken as another run's answer": {(*routerRig).asideInChat, dropsByKey(0, "run-2")},
+	"answered in its thread":        {(*routerRig).asideInChat, dropsByKey(1, "")},
+	"shown in its thread":           {(*routerRig).asideInChat, dropsByKey(2, "")},
+}
+
+// dropsByKey records, by turn, the which-th of a chat message's three keys: its
+// delivery's, its identity on its backend and that a turn was shown it.
+func dropsByKey(which int, by string) func(*testing.T, *routerRig, *events.Event) {
+	return func(t *testing.T, r *routerRig, ev *events.Event) {
+		t.Helper()
 		keys := deliveryKeys(ev)
-		if len(keys) != 2 {
-			t.Fatalf("the message has keys %v, want its delivery's and its chat identity", keys)
+		if len(keys) != 3 {
+			t.Fatalf("the message has keys %v, want its delivery's, its identity and that it was shown", keys)
 		}
-		if err := r.ledger.Record(t.Context(), "swe", keys[1], "", time.Now().UTC()); err != nil {
+		if err := r.ledger.Record(t.Context(), "swe", keys[which], by, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
-	},
-	"filed as a steer note": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.runs.took(t.Context(), "swe", "run-2", steeredKey, asideOf(ev)); err != nil {
-			t.Fatal(err)
-		}
-	},
-	"absorbed by triage": func(t *testing.T, r *routerRig, ev *events.Event) {
-		if err := r.runs.took(t.Context(), "swe", "run-2", absorbedKey, asideOf(ev)); err != nil {
-			t.Fatal(err)
-		}
-	},
+	}
+}
+
+// stateMove publishes a move of a task's status by lead at 7, which asks the swe
+// seat for nothing and any later turn on the task is shown.
+func (r *routerRig) stateMove(t *testing.T) *events.Event {
+	t.Helper()
+	return r.stateMoveAt(t, 7)
+}
+
+func (r *routerRig) stateMoveAt(t *testing.T, seq uint64) *events.Event {
+	t.Helper()
+	ev := events.New(types.ExternalNotification{NotificationSource: worklet.Source, SourceEventType: "status",
+		Sender: "lead", Metadata: map[string]string{worklet.MetaHeaderShows: "true"},
+		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "lead"}}, events.TraceContext{})
+	ev.Payload = map[string]any{notify.ConversationField: "chat:C1", notify.PartitionField: "chat:C1",
+		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()}
+	if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
+		t.Fatal(err)
+	}
+	if !byPosition(ev) {
+		t.Fatal("no later turn stands for it, so no mark drops it")
+	}
+	return ev
 }
 
 // asideInChat posts a message in a chat thread that asks the swe seat nothing.
@@ -774,17 +796,17 @@ func (r *routerRig) asideInChat(t *testing.T) *events.Event {
 // first two are dropped.
 func TestNoDropFollowsAHandBackWhicheverKeyWouldDropIt(t *testing.T) {
 	t.Parallel()
-	for name, drop := range unjoinedDrops {
+	for name, by := range unjoinedDrops {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newRouterRig(t)
-			ev := r.asideInChat(t)
+			ev := by.wake(r, t)
 			aside := r.serveAside(t, ev)
 			if err := r.runs.handBack(ctx, "run-1", r.job, []string{aside.ID}); err != nil {
 				t.Fatalf("handBack: %v", err)
 			}
-			drop(t, r, ev)
+			by.drop(t, r, ev)
 			d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
 			if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 1 {
 				t.Fatalf("the handed-back message was dropped (%v)", skipped)
@@ -807,18 +829,18 @@ func TestNoDropFollowsAHandBackWhicheverKeyWouldDropIt(t *testing.T) {
 // between is.
 func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 	t.Parallel()
-	for name, drop := range unjoinedDrops {
+	for name, by := range unjoinedDrops {
 		for _, when := range []string{"dropped before", "dropped meanwhile", "due to be dropped meanwhile"} {
 			t.Run(name+", "+when, func(t *testing.T) {
 				t.Parallel()
 				ctx := t.Context()
 				r := newRouterRig(t)
-				ev := r.asideInChat(t)
+				ev := by.wake(r, t)
 				aside := r.serveAside(t, ev)
 				d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
 				toCome := when == "due to be dropped meanwhile"
 				dropIt := func() {
-					drop(t, r, ev)
+					by.drop(t, r, ev)
 					if toCome {
 						return
 					}
@@ -850,24 +872,20 @@ func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 
 // A CLAIM DOES NOT HIDE AN EARLIER DROP: the run's read is confirmed only after
 // dispatch dropped the delivery, so its join lands beside the key that dropped
-// it, which another turn wrote. But for a conversation read past the message: a
-// claim moves that mark itself, and a message it absorbs asks nothing.
+// it, which another turn wrote.
 //
 // Mutation: look at the keys of unjoined deliveries alone, and every case but
 // one its own turn worked is taken: that one guards the rule.
 func TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack(t *testing.T) {
 	t.Parallel()
-	for name, drop := range unjoinedDrops {
-		if name == "its conversation read past it" {
-			continue
-		}
+	for name, by := range unjoinedDrops {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newRouterRig(t)
-			ev := r.asideInChat(t)
+			ev := by.wake(r, t)
 			aside := r.serveAside(t, ev)
-			drop(t, r, ev)
+			by.drop(t, r, ev)
 			d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
 			if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(surviving) != 0 {
 				t.Fatal("dispatch kept the delivery, so the case drops nothing")
@@ -893,14 +911,14 @@ func TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack(t *testing.T) {
 // dropped.
 func TestAHandBackMarkedAsDispatchDecidesKeepsTheDelivery(t *testing.T) {
 	t.Parallel()
-	for name, drop := range unjoinedDrops {
+	for name, by := range unjoinedDrops {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newRouterRig(t)
-			ev := r.asideInChat(t)
+			ev := by.wake(r, t)
 			r.serveAside(t, ev)
-			drop(t, r, ev)
+			by.drop(t, r, ev)
 			mark := func() {
 				if err := r.ledger.Record(ctx, "swe", handedBackKey(ev.ID.String()), "run-1", time.Now().UTC()); err != nil {
 					t.Fatal(err)

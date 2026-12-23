@@ -25,7 +25,7 @@ type Gitlet struct {
 	// CacheMaxBytes is the cache's byte budget: what it evicts down to,
 	// least recently used first. Unset derives it at boot (CacheBudget) from
 	// what the engine measures of the cache's volume.
-	CacheMaxBytes int64 `yaml:"cache_max_bytes,omitempty" json:"cache_max_bytes,omitempty" js:"min=1073741824;max=70368744177664" desc:"The cache's byte budget; unset is derived at boot from the room the cache can use: the volume's free space plus what the cache already holds, less what an embedded broker storing its streams on the same volume may still write under its limit (stream.store_max_bytes, or its own derivation), the request spools' allowance and the revision facts' patch spools (512 MiB). Half of that room when the volume also holds the store, the replicated estate, the snapshots or the broker's streams; seven eighths of a volume of its own. Never more, and never raised to a minimum: a volume that leaves no room at all refuses Gitlet on the node, naming what to change."`
+	CacheMaxBytes int64 `yaml:"cache_max_bytes,omitempty" json:"cache_max_bytes,omitempty" js:"min=1073741824;max=70368744177664" desc:"The cache's byte budget; unset is derived at boot from the room the cache can use: the volume's free space plus what the cache and this node's own scheduled backups already hold, less what an embedded broker storing its streams on the same volume may still write under its limit (stream.store_max_bytes, or its own derivation), the request spools' allowance and the revision facts' patch spools (512 MiB). Half of that room when the volume also holds the store, the replicated estate, the snapshots, the scheduled backups or the broker's streams; seven eighths of a volume of its own. Never more, and never raised to a minimum: a volume that leaves no room at all refuses Gitlet on the node, naming what to change."`
 
 	// MaxProcesses is the size of the git pool's READ lane — one core a
 	// slot — and twice its MAINTENANCE lane's. Passed RAW to the pool,
@@ -131,21 +131,10 @@ func (g Gitlet) MaxChecksFor(cores int) int {
 }
 
 // CacheDirFor is the cache's directory with the default applied and a
-// relative value resolved against the store's own directory — the rule and
-// the reason of [Store.SnapshotDirFor]: an engine's working directory is not
-// something the person who wrote the config can see, so a path resolved
-// against it would land somewhere different in a container and in a shell.
+// relative value resolved against the store's own directory ([besideStore]).
 // storePath is the store's file (store.path).
 func (g Gitlet) CacheDirFor(storePath string) string {
-	dir := strings.TrimSpace(g.CacheDir)
-	base := filepath.Dir(storePath)
-	switch {
-	case dir == "":
-		return filepath.Join(base, defaultGitCacheDirName)
-	case filepath.IsAbs(dir):
-		return filepath.Clean(dir)
-	}
-	return filepath.Join(base, dir)
+	return besideStore(storePath, g.CacheDir, defaultGitCacheDirName)
 }
 
 // CacheBudget is the explicit budget and false, or the derived one
@@ -153,12 +142,12 @@ func (g Gitlet) CacheDirFor(storePath string) string {
 // (code_cache_sized) to say where a budget came from.
 //
 // room is what only the engine can measure: the volume's free space PLUS what
-// the cache already holds, LESS what the volume's other BOUNDED tenants may still
-// write (an embedded broker up to its store limit; Gitlet's request spools and
-// query.PatchSpoolAllowance). Free space alone excludes the cache's own files, so
-// the budget shrank at every warm restart and evicted the difference. A broker's
-// limit is itself derived from the same free space, so counting both counts the
-// bytes twice. dedicated is whether the cache's volume is its own.
+// the cache and the node's own backups already hold, LESS what the volume's other
+// BOUNDED tenants may still write (an embedded broker up to its store limit;
+// Gitlet's request spools and query.PatchSpoolAllowance). Free space alone excludes
+// both, so the budget would shrink at every restart. A broker's limit is itself
+// derived from the same free space, so counting both counts the bytes twice.
+// dedicated is whether the cache's volume is its own.
 func (g Gitlet) CacheBudget(room int64, dedicated bool) (int64, bool) {
 	if g.CacheMaxBytes > 0 {
 		return g.CacheMaxBytes, false
@@ -194,7 +183,7 @@ func DerivedCacheMaxBytes(room int64, dedicated bool) int64 {
 // validate refuses the gitlet block's settings this node cannot run. store is
 // the node's store block, whose directory the cache's is resolved against and
 // must stay out of.
-func (g Gitlet) validate(path Path, store Store) error {
+func (g Gitlet) validate(path Path, store Store, backup Backup) error {
 	var p problems
 	switch {
 	case g.CacheMaxBytes < 0:
@@ -230,7 +219,7 @@ func (g Gitlet) validate(path Path, store Store) error {
 			"%d is outside 0..%d checks at once (0 runs none on this node), or unset for a "+
 				"quarter of the node's cores, at least one", *n, GitletMaxChecksCeiling)
 	}
-	if held, what := g.holdsStore(store); held != "" {
+	if held, what := g.holdsStore(store, backup); held != "" {
 		p.add(at(path, "cache_dir"), ErrConflict,
 			"resolves to %s, which holds %s: the cache removes what it finds under "+
 				"its tmp/, scratch/ and trash/ at every boot: give it a directory of "+
@@ -239,9 +228,9 @@ func (g Gitlet) validate(path Path, store Store) error {
 	return p.err()
 }
 
-// holdsStore answers the resolved cache directory and what of the store's it
-// holds ("the store" or "the snapshots") where it is that directory or an
-// ancestor of it, and "" where it holds neither.
+// holdsStore answers the resolved cache directory and what of this node's it
+// holds ("the store", "the snapshots", "the backups") where it is that
+// directory or an ancestor of it, and "" where it holds none of them.
 //
 // REFUSED AT VALIDATE: the cache's boot guard (cache's Prepare refuses a non-empty
 // untagged directory) is the second line and misses one case. The store and
@@ -249,9 +238,9 @@ func (g Gitlet) validate(path Path, store Store) error {
 // but the SNAPSHOTS' directory is made after the cache is tagged, so it is
 // adopted while empty and lives in a tree the cache empties at every boot.
 // A store with no directory of its own (`:memory:`) has nothing to protect.
-func (g Gitlet) holdsStore(store Store) (dir, what string) {
+func (g Gitlet) holdsStore(store Store, backup Backup) (dir, what string) {
 	storePath := strings.TrimSpace(store.Path)
-	if storePath == "" || strings.HasPrefix(storePath, ":memory:") {
+	if storePath == "" || memoryStore(storePath) {
 		return "", ""
 	}
 	cache, err := filepath.Abs(g.CacheDirFor(storePath))
@@ -261,11 +250,11 @@ func (g Gitlet) holdsStore(store Store) (dir, what string) {
 	dirs := []struct{ dir, what string }{
 		{filepath.Dir(storePath), "the store"},
 		{store.SnapshotDirFor(), "the snapshots"},
+		{backup.DirFor(store), "the backups"},
 	}
 	// THE REPLICATED ESTATE where it lives apart from the store: the same
 	// node's other database file, and the same hazard.
-	if replicated := strings.TrimSpace(store.ReplicatedPath); replicated != "" &&
-		!strings.HasPrefix(replicated, ":memory:") {
+	if replicated := strings.TrimSpace(store.ReplicatedPath); replicated != "" && !memoryStore(replicated) {
 		dirs = append(dirs, struct{ dir, what string }{filepath.Dir(replicated), "the replicated estate"})
 	}
 	for _, held := range dirs {

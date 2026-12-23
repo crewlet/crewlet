@@ -35,12 +35,13 @@ func TestAnIndexsRecordsWaitBehindItsDeferredCentroids(t *testing.T) {
 	generation := statelog.Position{Stream: search.Domain{}.Stream().Name,
 		Generation: 1, Seq: 1}.Packed()
 	later := indexRecordOver(model, dim)
+	name := search.IndexNameAt(generation, later)
 	later.V = search.RecordVersion + 1 // a later build's reshaped centroids
 	var payloads [][]byte
 	for _, rec := range []search.VectorRecord{
 		later,
-		reassignRecord(generation, 0, 1),
-		measureRecord(generation, 1),
+		reassignRecord(name, 0, 1),
+		measureRecord(name, 1),
 		embedRecord(search.SourceTask, "t1", model, randomEmbedding(rng, dim)),
 	} {
 		payload, err := rec.Encode()
@@ -49,8 +50,8 @@ func TestAnIndexsRecordsWaitBehindItsDeferredCentroids(t *testing.T) {
 		}
 		payloads = append(payloads, payload)
 	}
-	for _, subject := range []search.Subject{search.ReassignSubject(generation, 0),
-		search.MeasureSubject(generation)} {
+	for _, subject := range []search.Subject{search.ReassignSubject(name, 0),
+		search.MeasureSubject(name)} {
 		if !statelog.Covers(search.IndexScopePath(search.IndexCentroids),
 			search.IndexScopePath(subject)) {
 			t.Fatalf("%s's scope %q does not nest under the centroids record's %q",
@@ -70,6 +71,42 @@ func TestAnIndexsRecordsWaitBehindItsDeferredCentroids(t *testing.T) {
 	if got := queryStrings(t, db, `SELECT source_id FROM kb_vectors`); len(got) != 1 {
 		t.Fatalf("a document's embed behind a deferred index record was not "+
 			"applied: %v", got)
+	}
+}
+
+// A BUILD THAT DOES NOT READ AN INDEX'S NAME KEEPS THE RECORDS CARRYING ONE.
+//
+// It reads up to version 1. It installs the index and applies documents, and
+// retains the batch and the measurement until its upgrade: read as version 1 they
+// would name no index, and its applier would stand still on them.
+// Mutation: drop a row of versionedFields.
+func TestABuildBeforeIndexNamesRetainsTheRecordsCarryingOne(t *testing.T) {
+	t.Parallel()
+	const dim, model = 16, "older-embed"
+	rng := rand.New(rand.NewPCG(9, 10))
+	index := indexRecordOver(model, dim)
+	name := search.IndexNameAt(statelog.Position{Stream: search.Domain{}.Stream().Name,
+		Generation: 1, Seq: 1}.Packed(), index)
+	var payloads [][]byte
+	for _, rec := range []search.VectorRecord{
+		index,
+		reassignRecord(name, 0, 1),
+		measureRecord(name, 1),
+		embedRecord(search.SourceTask, "t1", model, randomEmbedding(rng, dim)),
+	} {
+		payload, err := rec.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		payloads = append(payloads, payload)
+	}
+	db := openPinned(t)
+	runLog(t, db, versionDomain{reads: 1}, payloads)
+	if retained := retainedSeqs(t, db); fmt.Sprint(retained) != "[2 3]" {
+		t.Fatalf("a build reading version 1 retained %v, want the batch and the measurement", retained)
+	}
+	if got := queryStrings(t, db, `SELECT source_id FROM kb_vectors`); len(got) != 1 {
+		t.Fatalf("the document's embed was not applied beside them: %v", got)
 	}
 }
 
@@ -230,6 +267,17 @@ func (l *sliceLog) At(_ context.Context, seq uint64) (string, []byte, time.Time,
 		return "", nil, time.Time{}, false, nil
 	}
 	return "vectors", l.messages[seq-1], l.storedAt(seq), true, nil
+}
+
+func (l *sliceLog) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq := uint64(1); seq <= uint64(len(l.messages)); seq++ {
+		if stored := l.storedAt(seq); !stored.Before(at) { //fixedwait:stated the instants the test stored its records at
+			return seq, stored, true, nil
+		}
+	}
+	return 0, time.Time{}, false, nil
 }
 
 func (l *sliceLog) Bounds(context.Context) (uint64, uint64, error) {

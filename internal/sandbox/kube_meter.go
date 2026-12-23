@@ -80,8 +80,10 @@ func (m *kubeMeterMemory) PutBoxMeterShard(_ context.Context, s coord.BoxMeterSh
 
 // Meter is one pass of the box meter over every box pod in the namespace,
 // then the sweep of the boxes whose node left the fleet, as roster says who
-// is in it (none swept where roster is nil).
-func (k *KubeBoxes) Meter(ctx context.Context, roster NodeRoster) error {
+// is in it (none swept where roster is nil). It answers what the boxes use
+// together ([KubeBoxes.usedTogether]), whatever of the pass failed, and nil
+// where the pods could not be read.
+func (k *KubeBoxes) Meter(ctx context.Context, roster NodeRoster) (*coord.BoxPods, error) {
 	ctx, cancel := context.WithTimeout(ctx, kubeCountBudget)
 	defer cancel()
 	var list *corev1.PodList
@@ -92,10 +94,11 @@ func (k *KubeBoxes) Meter(ctx context.Context, roster NodeRoster) error {
 		return err
 	})
 	if err != nil {
-		return kubeRefusal(ctx, "list the boxes' pods to count them", err)
+		return nil, kubeRefusal(ctx, "list the boxes' pods to count them", err)
 	}
 	pods := list.Items
 	samples := k.meterSamples(ctx)
+	together := k.usedTogether(pods, samples, at)
 	present := make(map[string]bool, len(pods))
 	byShard := map[int][]corev1.Pod{}
 	for _, p := range pods {
@@ -157,7 +160,9 @@ func (k *KubeBoxes) Meter(ctx context.Context, roster NodeRoster) error {
 	if roster != nil {
 		k.sweep(ctx, roster, pods, at)
 	}
-	return errors.Join(failed...)
+	// LAST, since a slow answer would cost the count its time.
+	together.Quota = k.quota(ctx, pods)
+	return together, errors.Join(failed...)
 }
 
 // raise raises the entry of pod p in s by what its record and sample say at
@@ -321,13 +326,33 @@ func kubeEndOf(p *corev1.Pod) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// The resource metrics API's states as the meter says them.
+// How a read of the cluster the meter can do without went, as its log says it.
 const (
-	kubeMetricsServed      = ""
-	kubeMetricsNotServed   = "not_served"
-	kubeMetricsForbidden   = "forbidden"
-	kubeMetricsUnreachable = "unreachable"
+	kubeReadServed      = ""
+	kubeReadNotServed   = "not_served"
+	kubeReadForbidden   = "forbidden"
+	kubeReadUnreachable = "unreachable"
 )
+
+// sayRead files in said how a read that ended in err went, and reports whether it
+// went as the last one did not: each change is logged once.
+func (k *KubeBoxes) sayRead(said *string, err error) (state string, moved bool) {
+	switch {
+	case err == nil:
+		state = kubeReadServed
+	case apierrors.IsNotFound(err):
+		state = kubeReadNotServed
+	case apierrors.IsForbidden(err):
+		state = kubeReadForbidden
+	default:
+		state = kubeReadUnreachable
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	moved = *said != state
+	*said = state
+	return state, moved
+}
 
 // meterSamples is the resource metrics API's last sample of each pod in the
 // namespace, by pod name, and nil where it answers none: CPU and memory then
@@ -336,27 +361,14 @@ func (k *KubeBoxes) meterSamples(ctx context.Context) map[string]*metricsv1beta1
 	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
 	list, err := k.api.Metrics.MetricsV1beta1().PodMetricses(k.opts.Namespace).List(bounded, metav1.ListOptions{})
 	cancel()
-	state := kubeMetricsServed
-	switch {
-	case err == nil:
-	case apierrors.IsNotFound(err):
-		state = kubeMetricsNotServed
-	case apierrors.IsForbidden(err):
-		state = kubeMetricsForbidden
-	default:
-		state = kubeMetricsUnreachable
-	}
-	k.mu.Lock()
-	said := k.metricsSaid
-	k.metricsSaid = state
-	k.mu.Unlock()
-	switch {
-	case state != said && state != kubeMetricsServed:
+	switch state, moved := k.sayRead(&k.metricsSaid, err); {
+	case !moved:
+	case err != nil:
 		log.WarnContext(ctx, "kubernetes_box_metrics_unavailable", "namespace", k.opts.Namespace, "reason", state,
 			"error", err.Error(), "detail", "CPU and memory above the default box size are not counted while the "+
 				"cluster's resource metrics API (metrics.k8s.io) answers no pod metrics for the boxes namespace; "+
 				"box time is still counted")
-	case state != said:
+	default:
 		log.InfoContext(ctx, "kubernetes_box_metrics_available", "namespace", k.opts.Namespace)
 	}
 	if err != nil {

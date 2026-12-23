@@ -302,10 +302,10 @@ type saver interface {
 	// digest kept as every pack's is. It ends as [carrier.Pack] does
 	// ([packNothing] where the harness holds none of the session, [packFailed]
 	// where no save was made, its error stream saying why), or [packNoRoom]
-	// where its box lacks the memory to pack it now, and runs as it does. An
-	// error, and no script, where the record alone refuses the save: handed
-	// the record as the box holds it ([Runner.packNow]), a saver judges it
-	// before any script runs.
+	// where its box lacks the memory to pack it now, and runs as it does; one
+	// that could not check the session says so ([packUnchecked]). An error, and
+	// no script, where the record alone refuses the save, which a saver judges
+	// as the box holds it ([Runner.packNow]) before any script runs.
 	PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error)
 }
 
@@ -377,6 +377,16 @@ type limitReporter interface {
 // out.
 type limitGate interface {
 	limitExit(code int) bool
+}
+
+// resumeRefuser is a harness that refuses a session it is asked to resume on its
+// error stream, where no decoder reads it ([Pi.refusedResume]). Asked only of a
+// run that exited on a failure having shown no request and no words, for
+// [sandbox.Result.ResumeRefused].
+type resumeRefuser interface {
+	// refusedResume is what the run's failure says where the stream's end holds
+	// that refusal as its release was measured to print it, "" where it does not.
+	refusedResume(stderr string) string
 }
 
 // windowReporter is a decoder that reads off its run's stream the context
@@ -593,7 +603,8 @@ func (r *Runner) noteInstruction() string {
 }
 
 // Install prepares the box: the artefact directory every file of a run's is
-// written under ([Paths.WorkDir]), and the box's own bin directory first on
+// written under ([Paths.WorkDir]), no other account's to write whatever the
+// box's umask ([Paths.CodexSocket]), and the box's own bin directory first on
 // the run's PATH ([Paths.BinDir]). The harness ships in the image, which makes
 // a coding box a template rather than a per-run build, and provisioning (git
 // auth, registry credentials, toolchains) is the launch's setup steps, which
@@ -601,10 +612,8 @@ func (r *Runner) noteInstruction() string {
 func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 	box = homeFiles(box)
 	paths := PathsFor(box)
-	if _, err := box.Exec(ctx, "mkdir -p "+shellword.Quote(paths.BinDir()), sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: preparing %s: %w", paths.BinDir(), err)
-	}
-	return nil
+	return execOK(ctx, box, "mkdir -p "+shellword.Quote(paths.BinDir())+" && chmod go-w "+shellword.Quote(paths.WorkDir()),
+		"preparing "+paths.BinDir())
 }
 
 // ClearArtifacts removes what a previous run left in a reused box but the
@@ -1720,7 +1729,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if err != nil {
 				return sandbox.Result{}, err
 			}
-			spent, requests, gap, gapWhy = markTotal(spent, requests, total, gap, gapWhy)
+			spent, requests, gap, gapWhy = markTotal(spent, requests, total.answered(got.spent), gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
@@ -2080,16 +2089,21 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if tailErr != nil {
 			return sandbox.Result{}, tailErr
 		}
+		if h, ok := r.harness.(resumeRefuser); ok && crashed && !cutOff && requests+undecided == 0 {
+			if why := h.refusedResume(tail.shown); why != "" {
+				result.ResumeRefused, result.Error = true, why
+			}
+		}
 		said = append(said, result.Error, tail.note())
 		errStream, unread = strings.TrimSpace(tail.shown), tail.before
 	default:
 		said = append(said, result.Error)
 	}
 
-	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
-	// node: the run started all the same, and one that succeeds shows its error
-	// stream to nobody. After the last read a collection can fail in: one that
-	// fails is made again, and would say it twice.
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, or may have lost, logged for
+	// whoever runs the node: the run started all the same, and one that succeeds
+	// shows its error stream to nobody. After the last read a collection can fail
+	// in: one that fails is made again, and would say it twice.
 	if rec.unchecked != "" {
 		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
 			"detail", sandbox.BoundFellBack(rec.unchecked))

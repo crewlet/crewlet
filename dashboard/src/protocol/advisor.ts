@@ -58,7 +58,10 @@ export interface AdvisorFix {
   url?: string;
   /** The dashboard page an `open_page` fix is taken on (`ADVISOR_PAGES`). */
   page?: AdvisorPage | (string & {});
-  /** What that page opens on: an item's key, a seat's handle. */
+  /**
+   * What that page opens on: an item's key, a seat's handle. On a bug the engine
+   * found in itself, the fingerprint its record is under (`issue_reports`).
+   */
   target?: string;
   /** The question an `ask_crewlet` fix asks Ask Crewlet. */
   prompt?: string;
@@ -139,9 +142,9 @@ export interface AdvisorFinding {
  * threshold. Open exactly while its condition holds, with nothing to answer.
  */
 export interface AdvisorNotice {
-  /** The finding's class, or `alarm` for an alarm no finding carries. */
+  /** The class of the finding whose fix ends it, or the engine's own for a condition no finding carries. */
   class: string;
-  /** The finding's subject, or `{ kind: "alarm", name }` naming the alarm's kind. */
+  /** The finding's subject; an alarm's is `{ kind: "alarm", name }`, naming its kind. */
   subject: AdvisorSubject;
   /** When the condition began, where the engine can say. */
   since?: string;

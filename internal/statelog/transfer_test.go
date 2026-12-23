@@ -94,6 +94,7 @@ func newTransferHarnessWith(t *testing.T, bytes, maxTransfers int) *transferHarn
 		Newest:       func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:         func(statelog.Manifest) string { return h.artefact },
 		MaxTransfers: maxTransfers,
+		Holds:        holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -185,6 +186,7 @@ func TestADonorSaysWhetherItIsServing(t *testing.T) {
 		Dial:   func(context.Context) (*nats.Conn, error) { return h.q.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, false },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -235,6 +237,7 @@ func TestADonorSaysItIsServingOnlyOnceTheServerWillRouteAnAskToIt(t *testing.T) 
 		},
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, false },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -311,6 +314,7 @@ func TestADonorWhoseConfirmationFailedIsConfirmedAgain(t *testing.T) {
 		},
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, false },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -383,6 +387,7 @@ func TestADonorWhoseConnectionClosedEnds(t *testing.T) {
 		},
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, false },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -531,6 +536,30 @@ func (w heldWrites) SetDeadline(t time.Time) error      { return w.conn.SetDeadl
 func (w heldWrites) SetReadDeadline(t time.Time) error  { return w.conn.SetReadDeadline(t) }
 func (w heldWrites) SetWriteDeadline(t time.Time) error { return w.conn.SetWriteDeadline(t) }
 
+// holdsNothing is a donor whose rows hold no record it is asked for.
+func holdsNothing(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error) {
+	return nil, nil
+}
+
+// A DONOR SAYS WHICH RECORDS ITS ROWS HOLD, or it isn't one: without that every node whose
+// rows wait on the answer would stay out for good, with nothing to say why.
+func TestADonorThatCannotSayWhatItHoldsIsRefused(t *testing.T) {
+	t.Parallel()
+	deps := statelog.DonorDeps{
+		NodeID: "probe",
+		Dial:   func(context.Context) (*nats.Conn, error) { return nil, nil },
+		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, false },
+		Path:   func(statelog.Manifest) string { return "" },
+	}
+	if _, err := statelog.NewDonor(deps); err == nil || !strings.Contains(err.Error(), "which records its rows hold") {
+		t.Errorf("a donor that can't say what it holds: %v, want it refused by name", err)
+	}
+	deps.Holds = holdsNothing
+	if _, err := statelog.NewDonor(deps); err != nil {
+		t.Errorf("a donor that says it holds nothing is refused: %v", err)
+	}
+}
+
 // serveEmptyDonor runs a donor that holds no artefact, as node id, on its own
 // connection to q for the rest of the test, and returns the id.
 func serveEmptyDonor(t *testing.T, q *js.Queue, id string) string {
@@ -540,6 +569,7 @@ func serveEmptyDonor(t *testing.T, q *js.Queue, id string) string {
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, false },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -1290,6 +1320,7 @@ func TestADonorWhoseConnectionIsClosedUnderItReturns(t *testing.T) {
 		},
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, true },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -1349,6 +1380,7 @@ func TestADonorHandedAClosedConnectionReportsAFailedDial(t *testing.T) {
 		},
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{}, true },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

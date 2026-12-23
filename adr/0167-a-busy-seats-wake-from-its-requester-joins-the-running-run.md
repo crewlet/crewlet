@@ -1,11 +1,11 @@
 # ADR-0167: A busy seat's wake from its run's requester, about the run's work, joins the running run
 
-- **Status:** accepted
+- **Status:** superseded
+- **Superseded-by:** ADR-3065
 - **Authority:** `internal/engine`
 - **Enforced-by:**
-  - `internal/engine.TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork`
   - `internal/engine.TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn`
-  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough`
+  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther`
   - `internal/engine.TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn`
   - `internal/engine.TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy`
   - `internal/engine.TestARouterLivesWhileItsSeatIsBusyAndEndsWithTheEngine`
@@ -16,7 +16,6 @@
   - `internal/coord/kv.TestFleetContract`
   - `internal/usage.TestASeatsCodeDayIsStampedByWhatItCounts`
   - `internal/store.TestTheTurnLedgerIsReadOffTheRecordsThatEndTurns`
-  - `internal/engine.TestTheRequestersWakeAboutWhatTheRunWroteJoinsAndAnyoneElsesIsTriaged`
   - `internal/engine.TestAWakeIsAboutWhatARunWroteByExactIdentity`
   - `internal/engine.TestAWakeAboutARecordTheRunWroteReachesTheRunningRun`
   - `internal/sandbox.TestPendingStoreContract`

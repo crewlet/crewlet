@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -804,6 +805,8 @@ func TestASubscriberIsNotGivenTheLeadsPrompt(t *testing.T) {
 		t.Fatalf("want one space-lead copy, got %v", viaOf(lead))
 	}
 	leadText := (confluence.Prompt{}).Build(lead[0].Inbound, nil)
+	notifytest.States(t, got[0].Inbound, subscriber, true)
+	notifytest.States(t, lead[0].Inbound, leadText, true)
 	for _, leadOnly := range []string{"lead of the team that owns the space", "@mention them"} {
 		if strings.Contains(subscriber, leadOnly) {
 			t.Errorf("the subscriber was told %q:\n%s", leadOnly, subscriber)

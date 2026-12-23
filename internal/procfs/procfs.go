@@ -1,6 +1,8 @@
-// Package procfs reads what Linux's /proc/self says of this process: the
-// mounts it sees ([Mounts]) and the control groups it is in ([Groups]), which
-// may hold it to less than its machine's memory or CPU ([Least]).
+// Package procfs reads what Linux's /proc says of a process: the mounts this one
+// sees ([Mounts]), and the control groups it or another is in ([Groups],
+// [GroupsOf]), which may hold it to less than its machine's memory or CPU
+// ([Least]) and count what is used of both in them ([Group.CPUTime],
+// [Group.Held]).
 //
 // Each reads under a root, "/" in production and a fixture tree in a test, so
 // it compiles and is tested on every platform and is asked on Linux alone.

@@ -3,11 +3,13 @@ package procfs_test
 import (
 	"errors"
 	"io/fs"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/procfs"
 )
@@ -112,6 +114,68 @@ func TestTheGroupsAreTheProcesssOwnAndEachAboveIt(t *testing.T) {
 				t.Errorf("read %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// ANOTHER PROCESS'S GROUPS ARE ITS OWN, where this one's mounts show them, and a
+// process there is none of has none.
+//
+// Mutation: read this process's whichever is asked for.
+func TestTheGroupsOfAnotherProcessAreItsOwn(t *testing.T) {
+	t.Parallel()
+	root := tree(map[string]string{
+		"proc/self/mountinfo": "30 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw\n",
+		"proc/self/cgroup":    "0::/engine\n", "proc/42/cgroup": "0::/box\n",
+	})
+	got, err := procfs.GroupsOf(root, 42, procfs.Memory)
+	want := []procfs.Group{{Dir: "/sys/fs/cgroup/box", Name: "/box", V2: true},
+		{Dir: "/sys/fs/cgroup", Name: "/", V2: true}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("process 42's read %+v, %v; want %+v", got, err, want)
+	}
+	if none, err := procfs.GroupsOf(root, 43, procfs.Memory); err != nil || none != nil {
+		t.Errorf("a process that is not there read %+v, %v; want none", none, err)
+	}
+}
+
+// WHAT A GROUP USES IS IN ONE MEASURE ON BOTH HIERARCHIES: time in nanoseconds,
+// and memory less what the kernel drops when asked, the groups below it counted
+// in. A count it does not keep is not told, and one that does not read is an error.
+//
+// Mutation: read v1's own cache for its groups', or v2's microseconds as
+// nanoseconds.
+func TestWhatAGroupUsesIsInOneMeasure(t *testing.T) {
+	t.Parallel()
+	root := tree(map[string]string{
+		"v2/cpu.stat": "usage_usec 7000000\nuser_usec 5\nnr_periods 0\n", "v2/memory.current": "100\n",
+		"v2/memory.stat":   "anon 50\nfile 45\ninactive_file 30\nactive_file 15\nslab_reclaimable 5\n",
+		"v1/cpuacct.usage": "7000000000\n", "v1/memory.usage_in_bytes": "100\n",
+		"v1/memory.stat":     "inactive_file 1\nactive_file 1\ntotal_inactive_file 30\ntotal_active_file 20\n",
+		"bad/cpu.stat":       "usage_usec lots\n",
+		"bad/memory.current": "lots\n",
+	})
+	for _, g := range []procfs.Group{{Dir: "/v2", V2: true}, {Dir: "/v1"}} {
+		had, counted, err := g.CPUTime(root)
+		held, heldCounted, heldErr := g.Held(root)
+		if had != 7*time.Second || !counted || err != nil || held != 50 || !heldCounted || heldErr != nil {
+			t.Errorf("%s used %v (%t, %v) and %d bytes (%t, %v); want 7s and 50", g.Dir, had, counted, err, held,
+				heldCounted, heldErr)
+		}
+	}
+	none := procfs.Group{Dir: "/none", V2: true}
+	_, counted, err := none.CPUTime(root)
+	_, heldCounted, heldErr := none.Held(root)
+	if counted || err != nil || heldCounted || heldErr != nil {
+		t.Errorf("a group that counts nothing answered %t, %v and %t, %v", counted, err, heldCounted, heldErr)
+	}
+	if n, err := procfs.Number("18446744073709551615"); err != nil || n != math.MaxInt64 {
+		t.Errorf("a count past an int64 read as %d, %v; want the most one holds", n, err)
+	}
+	bad := procfs.Group{Dir: "/bad", V2: true}
+	_, _, err = bad.CPUTime(root)
+	_, _, heldErr = bad.Held(root)
+	if err == nil || heldErr == nil {
+		t.Errorf("counts that do not read answered %v and %v, want errors", err, heldErr)
 	}
 }
 

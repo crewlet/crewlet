@@ -129,6 +129,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	// them to the next run's clear ([homeKeeper]).
 	home := Kimi{}.checkoutHome(paths)
 	line(`kput() { %s; }; trap kput EXIT`, home.ended(Kimi{}.homeRestore(paths)))
+	b.WriteString(putOnSignal("kput"))
 	b.WriteString(endPrologue(paths, stop))
 	b.WriteString(endHarness(""))
 	// THE SERVER, ENDED WHERE IT OUTLIVED ITS DRIVER: one the end had to kill
@@ -149,7 +150,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	b.WriteString(kimiSessionGate(session, paths, req.FreshWiring != nil))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
 	b.WriteString(kimiLinesBefore(paths))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Kimi.checkoutHome]).
+	// THE CHECKOUTS IN THE WORKSPACE ([Kimi.checkoutHome]).
 	b.WriteString(home.gate())
 	watched, unwatched := threadsWatch()
 	b.WriteString(kimiThreads(paths) + watched)
@@ -268,13 +269,14 @@ var kimiUnanswered = `awk ` + shellword.Quote(
 // kimiRouting is every variable that routes Kimi's model calls or its login to
 // a provider or host of the box's own (2.7.2's bundle): the env model
 // (KIMI_MODEL_*, which adds a provider and makes it the default), the API and
-// OAuth hosts, the extra headers, and the web search and fetch services'
-// hosts and keys. Set, it replaces the entry's sign-in or services.
+// OAuth hosts, OpenAI's and Anthropic's own for a model of their type, the extra
+// headers, and the web search and fetch services' hosts and keys. Set, it
+// replaces the entry's sign-in or services.
 // KIMI_CODE_DANGEROUS_COMMAND_GUARD is left alone: it only raises asks, which
 // the driver approves in mode auto, so it switches nothing off (2.7.2).
 var kimiRouting = slices.Concat(
 	routes(roleEndpoint, "KIMI_MODEL_PROVIDER_TYPE", "KIMI_MODEL_BASE_URL", "KIMI_CODE_BASE_URL", "KIMI_BASE_URL",
-		"KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST"),
+		"KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST", "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"),
 	// The headers can carry routing, and are left out of the route as a sign
 	// variable, since they carry sign-in.
 	routes(roleSigns, "KIMI_MODEL_API_KEY", "KIMI_API_KEY", "KIMI_CODE_CUSTOM_HEADERS"),
@@ -524,7 +526,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		TurnCap:       max(req.Limits.MaxTurns, 0),
 		ServerStartMs: kimiServerStartMs}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts below the start directory theirs ([Kimi.checkoutHome]); a
+	// the checkouts in the workspace theirs ([Kimi.checkoutHome]); a
 	// box with none starts without them, its gate saying so, unless the run
 	// asks how it ends, which it asks through the helper.
 	switch err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); {
@@ -535,7 +537,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	case !errors.Is(err, errNoHelperBuild):
 		return "", err
 	}
-	launch := k.checkoutHome(paths).launchConfig(kimiCheckouts(paths), req.ReportedRepos)
+	launch := k.checkoutHome(paths).launchConfig(paths, kimiCheckouts(paths), req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.KimiCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

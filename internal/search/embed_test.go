@@ -293,7 +293,7 @@ func TestARestampNeverCrossesAnEmbeddingSpace(t *testing.T) {
 
 	duty, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(), Log: search.Domain{}.Stream().Name,
-		Standing: h.standing(),
+		Standing: h.standing(), Restored: h.view,
 		Embedder: h.embedder, Model: "another-model-at-the-same-width",
 		Corpora: []search.Corpus{search.TaskCorpus{DB: h.db.Replicated().Reader()}},
 		Budget:  unbounded{}, Refusals: search.NewRefusals(),
@@ -432,7 +432,7 @@ func TestEveryWithdrawalShowsTheTicksBoundItsProgress(t *testing.T) {
 	duty, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(),
 		Log:      search.Domain{}.Stream().Name,
-		Standing: h.standing(),
+		Standing: h.standing(), Restored: h.view,
 		Embedder: h.embedder, Model: embedModel,
 		Corpora:  []search.Corpus{search.TaskCorpus{DB: h.db.Replicated().Reader()}},
 		Now:      func() time.Time { return time.Unix(1_700_000_000, 0).UTC() },
@@ -476,7 +476,7 @@ func TestEveryEmbeddedVectorShowsTheTicksBoundItsProgress(t *testing.T) {
 	duty, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(),
 		Log:      search.Domain{}.Stream().Name,
-		Standing: h.standing(),
+		Standing: h.standing(), Restored: h.view,
 		Embedder: h.embedder, Model: embedModel,
 		Corpora:  []search.Corpus{search.TaskCorpus{DB: h.db.Replicated().Reader()}},
 		Now:      func() time.Time { return time.Unix(1_700_000_000, 0).UTC() },
@@ -1268,7 +1268,7 @@ func TestTheDutyRefusesAWiringWithNoBudget(t *testing.T) {
 	h := newEmbedHarness(t)
 	_, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(), Log: search.Domain{}.Stream().Name,
-		Standing: h.standing(), Embedder: h.embedder, Model: embedModel,
+		Standing: h.standing(), Restored: h.view, Embedder: h.embedder, Model: embedModel,
 		Corpora:  []search.Corpus{search.TaskCorpus{DB: h.db.Replicated().Reader()}},
 		Refusals: search.NewRefusals(),
 	})
@@ -1285,7 +1285,7 @@ func TestTheDutyRefusesAWiringWithNoRefusalMemory(t *testing.T) {
 	h := newEmbedHarness(t)
 	_, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(), Log: search.Domain{}.Stream().Name,
-		Standing: h.standing(), Embedder: h.embedder, Model: embedModel,
+		Standing: h.standing(), Restored: h.view, Embedder: h.embedder, Model: embedModel,
 		Corpora: []search.Corpus{search.TaskCorpus{DB: h.db.Replicated().Reader()}},
 		Budget:  unbounded{},
 	})
@@ -1310,7 +1310,7 @@ func TestTheDutyRefusesMoreCorporaThanATickCanServe(t *testing.T) {
 	}
 	_, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(), Log: search.Domain{}.Stream().Name,
-		Standing: h.standing(),
+		Standing: h.standing(), Restored: h.view,
 		Embedder: h.embedder, Model: embedModel, Corpora: corpora,
 		// EVERY OTHER FIELD WIRED, so the refusal is the corpora's.
 		Budget: unbounded{}, Refusals: search.NewRefusals(),
@@ -1471,12 +1471,18 @@ type embedHarness struct {
 	db        *store.DB
 	log       *js.DomainLog
 	stream    jetstream.Stream
+	broker    *js.Queue
 	duty      *search.Embedder
 	publisher *statelog.Publisher
 	applier   search.Applier
 	embedder  *scriptedEmbedder
 	consumed  uint64
 	version   int64
+
+	// generation is what this node publishes its records at, raised by
+	// [embedHarness.restore], and view the log as every duty compares its rows with it.
+	generation uint32
+	view       *restoredLog
 
 	// verifier opens a record's frame, because this harness replays the
 	// log exactly as the framework's own loop does and that loop verifies
@@ -1532,18 +1538,7 @@ func newEmbedHarness(t *testing.T) *embedHarness {
 		}
 	})
 	spec := search.Domain{}.Stream()
-	// THE CEILING IS THE ONE FIELD THIS HARNESS OVERRIDES: the shipped
-	// default is sized for the declared supported corpus, and a case here
-	// embeds a corpus of its own making, which the sixteen mebibytes it is
-	// held to instead keep with room to spare.
-	if err := q.EnsureDomainStream(t.Context(), js.DomainStream{
-		Name: spec.Name, Subjects: spec.Subjects, MaxBytes: 16 << 20,
-		MaxMessageBytes: spec.MaxAppendBytes(),
-		MaxPerSubject:   spec.MaxPerSubject, MaxAge: spec.MaxAge,
-		Duplicates: spec.Duplicates,
-	}); err != nil {
-		t.Fatalf("provision the log: %v", err)
-	}
+	provisionVectors(t, q)
 	log, err := q.DomainLog(t.Context(), spec.Name)
 	if err != nil {
 		t.Fatalf("open the log: %v", err)
@@ -1558,7 +1553,7 @@ func newEmbedHarness(t *testing.T) *embedHarness {
 	t.Cleanup(func() { _ = db.Close() })
 
 	h := &embedHarness{
-		t: t, db: db, log: log, stream: stream, applier: search.NewApplier(),
+		t: t, db: db, log: log, stream: stream, broker: q, applier: search.NewApplier(),
 		embedder: &scriptedEmbedder{Fake: embeddings.NewFake(64), poisonID: -1},
 		refusals: search.NewRefusals(),
 		now:      time.Unix(1_700_000_000, 0).UTC(),
@@ -1568,13 +1563,14 @@ func newEmbedHarness(t *testing.T) *embedHarness {
 	if err != nil {
 		t.Fatalf("build the read seam: %v", err)
 	}
+	h.view = &restoredLog{h: h}
 	h.verifier = testVerifier(t, search.Domain{})
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: search.Domain{}, Spec: search.Domain{}.Stream(), Log: log,
 		Records: statelog.VerifiedLog{Log: log, Verifier: h.verifier}, Rows: rows,
 		Signer: testSigner(t, search.Domain{}),
 		Fence:  search.NewFence(), Gates: search.NewGates(), Waiter: &embedWaiter{}, Voids: embedWaiter{},
-		NodeID: "node-a", Generation: func() uint32 { return 0 }, Identity: &embedWaiter{},
+		NodeID: "node-a", Generation: func() uint32 { return h.generation }, Identity: &embedWaiter{},
 		ResolveBudget: 2 * time.Second,
 	})
 	if err != nil {
@@ -1585,17 +1581,41 @@ func newEmbedHarness(t *testing.T) *embedHarness {
 	return h
 }
 
+// provisionVectors makes the vectors' log on q.
+//
+// THE CEILING IS THE ONE FIELD THIS HARNESS OVERRIDES: the shipped default is sized
+// for the declared supported corpus, and a case here embeds a corpus of its own
+// making, which the sixteen mebibytes it is held to instead keep with room to spare.
+func provisionVectors(t *testing.T, q *js.Queue) {
+	t.Helper()
+	spec := search.Domain{}.Stream()
+	if err := q.EnsureDomainStream(t.Context(), js.DomainStream{
+		Name: spec.Name, Subjects: spec.Subjects, MaxBytes: 16 << 20,
+		MaxMessageBytes: spec.MaxAppendBytes(),
+		MaxPerSubject:   spec.MaxPerSubject, MaxAge: spec.MaxAge,
+		Duplicates: spec.Duplicates,
+	}); err != nil {
+		t.Fatalf("provision the log: %v", err)
+	}
+}
+
 // dutyOver builds a duty over the corpora a test dictates, on this harness's
 // own publisher — so a scheduling case reaches the same broker and the same
 // record path as the round trip above.
 func (h *embedHarness) dutyOver(corpora ...search.Corpus) *search.Embedder {
 	h.t.Helper()
+	return h.dutyWithin(unbounded{}, corpora...)
+}
+
+// dutyWithin is [embedHarness.dutyOver] with its ticks held to budget.
+func (h *embedHarness) dutyWithin(budget search.Budget, corpora ...search.Corpus) *search.Embedder {
+	h.t.Helper()
 	duty, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(), Log: search.Domain{}.Stream().Name,
-		Standing: h.standing(),
+		Standing: h.standing(), Restored: h.view,
 		Embedder: h.embedder, Model: embedModel, Corpora: corpora,
 		Now:      func() time.Time { return h.now },
-		Budget:   unbounded{},
+		Budget:   budget,
 		Refusals: h.refusals,
 		Logger:   slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
@@ -1779,7 +1799,7 @@ func (h *embedHarness) drain() {
 	last, records := h.readLog(h.consumed + 1)
 	if err := h.db.Replicated().Tx(h.t.Context(), func(tx *sql.Tx) error {
 		for _, rec := range records {
-			if err := h.applyRecord(tx, rec); err != nil {
+			if err := h.applyRecord(tx, rec, 0); err != nil {
 				return err
 			}
 		}
@@ -1870,8 +1890,54 @@ func (h *embedHarness) readLog(from uint64) (uint64, []logRecord) {
 	}
 }
 
-// applyRecord applies one record read off the log in tx.
-func (h *embedHarness) applyRecord(tx *sql.Tx, rec logRecord) error {
+// peer is another data node's estate with the whole log applied, on a node that
+// re-anchored its copy of it that many times more than the writer.
+func (h *embedHarness) peer(reanchored uint32) *store.DB {
+	h.t.Helper()
+	db := openReplicated(h.t)
+	_, records := h.readLog(1)
+	if err := db.Replicated().Tx(h.t.Context(), func(tx *sql.Tx) error {
+		for _, rec := range records {
+			if err := h.applyRecord(tx, rec, reanchored); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		h.t.Fatalf("apply the log on a peer: %v", err)
+	}
+	return db
+}
+
+// peerFilesEveryRow requires a peer a generation on to hold the index of here, by its name
+// and as it was last measured, with every row filed under it.
+func (h *embedHarness) peerFilesEveryRow(here search.IndexState) {
+	h.t.Helper()
+	if err := h.peer(1).Replicated().Read(h.t.Context(), func(tx *sql.Tx) error {
+		head, _, err := search.ReadIndex(h.t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		var rows, filed int
+		if err := tx.QueryRowContext(h.t.Context(), `SELECT COUNT(*), COALESCE(SUM(ivf_gen = ?), 0)
+			FROM kb_vectors_bin`, head.Generation).Scan(&rows, &filed); err != nil {
+			return err
+		}
+		if head.Generation == here.Head.Generation || head.Name() != here.Head.Name() ||
+			!head.MeasuredAt.Equal(here.Head.MeasuredAt) || rows != here.Sources || filed != rows {
+			return fmt.Errorf("a peer a generation on holds index %s at %d, measured at %v, with %d of %d rows filed; "+
+				"want %s at another than %d, measured at %v, with all %d", head.Name(), head.Generation,
+				head.MeasuredAt, filed, rows, here.Head.Name(), here.Head.Generation, here.Head.MeasuredAt, here.Sources)
+		}
+		return nil
+	}); err != nil {
+		h.t.Error(err)
+	}
+}
+
+// applyRecord applies one record read off the log in tx, on a node that re-anchored
+// its copy of the log that many times more than the record's writer.
+func (h *embedHarness) applyRecord(tx *sql.Tx, rec logRecord, reanchored uint32) error {
 	seq := rec.seq
 	// THE FRAME FIRST, exactly as the framework's loop does it: a record is
 	// signed on its way to the appender, and what a domain decodes is the
@@ -1890,7 +1956,7 @@ func (h *embedHarness) applyRecord(tx *sql.Tx, rec logRecord) error {
 	record := statelog.Record{
 		Envelope: env,
 		Position: statelog.Position{
-			Stream: search.Domain{}.Stream().Name, Generation: env.Gen, Seq: seq,
+			Stream: search.Domain{}.Stream().Name, Generation: env.Gen + reanchored, Seq: seq,
 		},
 		Payload: body, StoredAt: rec.storedAt,
 	}

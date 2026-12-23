@@ -3,11 +3,14 @@ package advisordomain
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -138,6 +141,34 @@ type Explanation struct {
 	Text          string `json:"text"`
 }
 
+// Look is what the Advisor's model found when it looked into an episode by
+// itself (op `look`). An episode keeps its last.
+type Look struct {
+	// Episode is the episode looked into, closed since or not, and Run the run
+	// that did ([RunKindLook]).
+	Episode string `json:"episode"`
+	Run     string `json:"run"`
+
+	// Severity and VerdictDigest are the episode's as it was looked into.
+	Severity      Severity `json:"severity"`
+	VerdictDigest string   `json:"verdict_digest"`
+
+	// Outcome is what it comes to; Cause what causes the finding, and Advice
+	// what to do about it, in the model's words: each empty where it gave none
+	// the engine keeps.
+	Outcome LookOutcome `json:"outcome"`
+	Cause   string      `json:"cause,omitempty"`
+	Advice  string      `json:"advice,omitempty"`
+
+	// Read is what it read to say so, in the engine's words.
+	Read []string `json:"read,omitempty"`
+
+	// For is how long from this record's stamp an episode of the key opens with
+	// this look, so a condition that comes and goes is not looked into each
+	// time. A span, as [Hold]'s is: the applier sets its end on the log's clock.
+	For time.Duration `json:"for,omitzero"`
+}
+
 // Release lifts a key's hold (op `release`): a person's reopen. It carries
 // nothing: the key is its subject.
 type Release struct{}
@@ -152,6 +183,18 @@ type RunRequest struct {
 	// RunKind is what the run does: [RunKindRules] (the empty kind, every
 	// record before version 2) or [RunKindDeep], an investigation.
 	RunKind RunKind `json:"run_kind,omitempty"`
+}
+
+// RunBegun is a run the engine begins for some findings (op `begin` on the run),
+// written before it spends anything: a run its holder never ended is still
+// counted, and still says what it was looking into.
+type RunBegun struct {
+	Run     string  `json:"run"`
+	Trigger Trigger `json:"trigger"`
+	RunKind RunKind `json:"run_kind"`
+
+	// Findings are the episodes it looks into.
+	Findings []string `json:"findings"`
 }
 
 // RunProgress is one line of a deep run's progress (op `progress` on the run),
@@ -241,16 +284,65 @@ type AlarmClear struct {
 	StoodFor  time.Duration `json:"stood_for,omitzero"`
 }
 
+// Machines is what some of the fleet's machines did in one minute (op `measure`):
+// what the readings one node took of each in it come to.
+type Machines struct {
+	// Minute is the minute's start, and Part which of its records this is, from 0:
+	// a fleet's machines may be more than one holds ([MachinesOf]).
+	Minute time.Time `json:"minute"` //fleettime:local it names the minute to a reader; a cut reads the log's stamp
+	Part   int       `json:"part,omitzero"`
+
+	// Kept is each span of time a machine has rows of, the widest first and the
+	// minute last, and Nodes each machine, in the order of their nodes' ids. THE
+	// RECORD SAYS WHAT IS KEPT, as an expiry says what is not, so that every node
+	// keeps the same rows of it whichever build it runs.
+	Kept  []Kept        `json:"kept"`
+	Nodes []NodeMachine `json:"nodes"`
+}
+
+// Kept is a span each row covers, and how long a row of it is kept: until the
+// expiry takes it, where Keep is zero, as the widest's is.
+type Kept struct {
+	Span time.Duration `json:"span"`
+	Keep time.Duration `json:"keep,omitzero"`
+}
+
+// NodeMachine is what one node's machine did. A FIGURE machine.Summary GAINS takes a
+// row in [versionedFields]: a build that dropped it would add up other rows.
+type NodeMachine struct {
+	Node string          `json:"node"`
+	Did  machine.Summary `json:"did"`
+}
+
+// MachinesOf is what each node's machine did in minute as the records that keep it,
+// as many machines to one as come to [MaxMachinesBytes].
+func MachinesOf(minute time.Time, did map[string]machine.Summary) []Machines {
+	var out []Machines
+	size := 0
+	for _, node := range slices.Sorted(maps.Keys(did)) {
+		n := NodeMachine{Node: node, Did: did[node]}
+		raw, _ := json.Marshal(n) // words and whole numbers always encode
+		if size += len(raw) + 1; len(out) == 0 || size > MaxMachinesBytes {
+			out = append(out, Machines{Minute: minute, Part: len(out), Kept: slices.Clone(MachinesKept)})
+			size = len(raw) + 1
+		}
+		last := &out[len(out)-1]
+		last.Nodes = append(last.Nodes, n)
+	}
+	return out
+}
+
 // Expiry removes what is past each retention (op `expire`), once a day, each a
 // span back from the record's broker instant, so the cut is on the log's
-// clock: closed episodes closed, runs recorded, reports written and alarm
-// episodes cleared longer ago than ClosedFor, RunsFor, ReportsFor and
-// AlarmsFor. A zero span removes nothing.
+// clock: closed episodes closed, runs recorded, reports written, alarm
+// episodes cleared and machines' rows begun longer ago than ClosedFor, RunsFor,
+// ReportsFor, AlarmsFor and MachinesFor. A zero span removes nothing.
 type Expiry struct {
-	ClosedFor  time.Duration `json:"closed_for,omitzero"`
-	RunsFor    time.Duration `json:"runs_for,omitzero"`
-	ReportsFor time.Duration `json:"reports_for,omitzero"`
-	AlarmsFor  time.Duration `json:"alarms_for,omitzero"`
+	ClosedFor   time.Duration `json:"closed_for,omitzero"`
+	RunsFor     time.Duration `json:"runs_for,omitzero"`
+	ReportsFor  time.Duration `json:"reports_for,omitzero"`
+	AlarmsFor   time.Duration `json:"alarms_for,omitzero"`
+	MachinesFor time.Duration `json:"machines_for,omitzero"`
 }
 
 // ExpiryFor is the UTC day now falls in, which only names the day's one sweep,
@@ -259,7 +351,7 @@ func ExpiryFor(now time.Time) (time.Time, Expiry) {
 	now = now.UTC()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	return day, Expiry{ClosedFor: ClosedRetention, RunsFor: RunRetention, ReportsFor: ReportRetention,
-		AlarmsFor: AlarmRetention}
+		AlarmsFor: AlarmRetention, MachinesFor: MachineRetention}
 }
 
 // Eviction is a node's eviction from this log, or its readmission: pinned at
@@ -282,6 +374,11 @@ type Generation struct {
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
 	StreamAt    time.Time `json:"stream_created_at"`
+
+	// From is the generations of this log the re-anchored rows went through, nil from a
+	// build that doesn't say, and GivenUp whose rows the operator accepted losing ([statelog.Decided]).
+	From    []uint32           `json:"from,omitempty"`
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // DecodeMutation reads the typed payload for one record. The dispatch is on
@@ -301,8 +398,12 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[Explanation](rec)
 	case k == KindFinding && op == OpRelease:
 		return decodePayload[Release](rec)
+	case k == KindFinding && op == OpLook:
+		return decodePayload[Look](rec)
 	case k == KindRun && op == OpRequest:
 		return decodePayload[RunRequest](rec)
+	case k == KindRun && op == OpBegin:
+		return decodePayload[RunBegun](rec)
 	case k == KindRun && op == OpRecord:
 		return decodePayload[RunRecord](rec)
 	case k == KindRun && op == OpProgress:
@@ -313,6 +414,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[AlarmRaise](rec)
 	case k == KindAlarm && op == OpClear:
 		return decodePayload[AlarmClear](rec)
+	case k == KindMachines && op == OpMeasure:
+		return decodePayload[Machines](rec)
 	case k == KindRetention && op == OpExpire:
 		return decodePayload[Expiry](rec)
 	case k == KindEviction && op == OpEviction:

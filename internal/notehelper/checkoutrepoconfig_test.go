@@ -46,9 +46,10 @@ func agyHome(dir string) *launchHome {
 		Agents:  []string{".gemini", ".gemini/antigravity-cli"}, Servers: []string{"crewlet_ab12"}}
 }
 
-// launchGated runs checkout-launch in r's working directory under the agy
+// launchGated runs checkout-launch over r's workspace under the agy
 // spec and rc, first handed first and env its environment, and is its stderr.
-// rc's home, where it names none, is the working directory, as a run's is.
+// rc's home, where it names none, is r's workspace too: no file of the one is
+// read as the other's.
 func (r repoRun) launchGated(t *testing.T, rc *launchRepoConfig, env map[string]string, first ...string) string {
 	t.Helper()
 	stderr, err := r.launchHome(t, rc, env, first...)
@@ -64,7 +65,7 @@ func (r repoRun) launchHome(t *testing.T, rc *launchRepoConfig, env map[string]s
 	if rc.Home == nil {
 		rc.Home = agyHome(r.work)
 	}
-	raw, err := json.Marshal(launchConfig{State: r.state, Agents: r.agents, First: first, RepoConfig: rc,
+	raw, err := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, First: first, RepoConfig: rc,
 		checkoutSpec: agyLaunchSpec()})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +75,7 @@ func (r repoRun) launchHome(t *testing.T, rc *launchRepoConfig, env map[string]s
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	err = checkoutLaunch(t.Context(), config, r.work, strings.NewReader(""), &errs, func(k string) string { return env[k] })
+	err = checkoutLaunch(t.Context(), config, strings.NewReader(""), &errs, func(k string) string { return env[k] })
 	return errs.String(), err
 }
 

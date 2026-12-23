@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -530,16 +531,16 @@ func standUpDonor(t *testing.T, e *Engine, q *jetstream.Queue, rows string,
 	donorNode, _ := storetest.OpenEstate(t, filepath.Join(dir, "node.db"), store.Options{ReplicatedPath: rows}, 1)
 	t.Cleanup(func() { _ = donorNode.Close() })
 	lag := uint64(0)
-	var registered []statelog.Registered
+	named := map[string]statelog.Registered{}
 	for _, domain := range registeredDomains() {
-		registered = append(registered, statelog.Registered{
+		named[domain.Name()] = statelog.Registered{
 			Domain: domain, Spec: domain.Stream(),
 			Health: func() statelog.Health { return statelog.Health{Drained: true, Lag: &lag} },
-		})
+		}
 	}
 	snapDir := filepath.Join(dir, "snapshots")
 	snapper, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
-		Domains: registered, File: donorNode.Replicated(), Dir: snapDir, NodeID: "donor",
+		Domains: slices.Collect(maps.Values(named)), File: donorNode.Replicated(), Dir: snapDir, NodeID: "donor",
 		EngineVersion: "v0.0.0-test",
 		Recipients:    func(context.Context) (int, error) { return 1, nil },
 		Interval:      24 * time.Hour,
@@ -556,7 +557,15 @@ func standUpDonor(t *testing.T, e *Engine, q *jetstream.Queue, rows string,
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) { return manifest, true },
 		Path:   func(m statelog.Manifest) string { return filepath.Join(snapDir, m.Artifact) },
+		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
+			return statelog.HoldsConsumed(ctx, donorNode.Replicated().Reader(), named, asked)
+		},
 	})
+}
+
+// holdsNothing is a donor whose rows hold no record it is asked for.
+func holdsNothing(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error) {
+	return nil, nil
 }
 
 // serveDonor serves deps as a donor until the test ends, and returns once it
@@ -621,6 +630,7 @@ func TestADonorWithASlowDialIsAwaitedOnItsDialsOwnBudget(t *testing.T) {
 		},
 		Newest: func() (statelog.Manifest, bool) { return statelog.Manifest{NodeID: "slow"}, true },
 		Path:   func(statelog.Manifest) string { return "" },
+		Holds:  holdsNothing,
 	})
 }
 

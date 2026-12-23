@@ -76,8 +76,8 @@ func TestARecollectedEndingBenchesItsEntryNoMore(t *testing.T) {
 	c, _ := chainCompany(t, chainMember{key: "plan", agent: "opencode", model: "anthropic/claude-sonnet-5"})
 	run := sandbox.PendingRun{TurnID: "t0", AgentHandle: "swe",
 		Launch: sandbox.LaunchRecord{ProviderKey: "plan"}}
-	quota := sandbox.RunEnding{Error: `{"type":"provider.quota","message":"You have exhausted your quota"}`,
-		At: time.Now().Add(-time.Hour)}
+	quota := sandbox.RunEnding{Event: `{"type":"error","error":{"type":"provider.quota",` +
+		`"message":"You have exhausted your quota"}}`, At: time.Now().Add(-time.Hour)}
 	e := &Engine{}
 
 	e.noteRunEnded(t.Context(), c, run, quota)

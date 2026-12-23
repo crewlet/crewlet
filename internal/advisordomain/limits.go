@@ -28,6 +28,17 @@ const (
 	// three sentences.
 	MaxExplanationBytes = 2 << 10
 
+	// MaxLookReads bounds how many reads a look names, and MaxLookReadBytes each
+	// of them; its cause and its advice are held to [MaxExplanationBytes] each.
+	MaxLookReads     = 16
+	MaxLookReadBytes = 256
+
+	// MaxLookFindings bounds the findings one look is begun for, and MaxLooks how
+	// many looks one read answers: over a week of them at the most the duty
+	// begins in a day.
+	MaxLookFindings = 10
+	MaxLooks        = 50
+
 	// MaxClassesBytes bounds a run's per-class summary, a few hundred bytes a
 	// class for each of the classes a run reads.
 	MaxClassesBytes = 32 << 10
@@ -38,6 +49,11 @@ const (
 	// MaxReportBytes bounds a weekly report's body: its metrics, counts, top
 	// five findings and summary.
 	MaxReportBytes = 128 << 10
+
+	// MaxMachinesBytes bounds the machines one record holds, as JSON, to what a
+	// report's body may be: over a hundred and fifty at about 750 bytes each, and
+	// several of the widest, some 30 KB.
+	MaxMachinesBytes = MaxReportBytes
 
 	// MaxPageSize is the most rows a list page answers, DefaultPageSize what a
 	// page that names none takes.
@@ -62,6 +78,16 @@ const (
 	// condition that returns every day.
 	MaxEpisodes = 200
 
+	// MaxMachines is the most machines one read lists the histories of: a thousand
+	// nodes within thirty days, those last heard of kept.
+	MaxMachines = 1000
+
+	// MinMachinePoints and MaxMachinePoints bound the steps a machine's history is
+	// answered in: a month's days, and more than a day by five minutes has (288), a
+	// week by half hours (336) or a month by two hours (360).
+	MinMachinePoints = 30
+	MaxMachinePoints = 400
+
 	// MaxRunRowBytes bounds one run's row as a read answers it: its class
 	// summary and model pass at their bounds, and a kibibyte for its ids,
 	// words and instants (each within MaxWordBytes or a timestamp).
@@ -82,4 +108,14 @@ const (
 
 	// AlarmRetention is how long a cleared alarm episode is kept.
 	AlarmRetention = 30 * 24 * time.Hour
+
+	// MachineRetention is how long what a machine did is kept.
+	MachineRetention = 30 * 24 * time.Hour
 )
+
+// MachinesKept is how finely what a machine did is kept, and for how long: by the half
+// hour, for as long as any of it is; by five minutes for eight days, so that any day of
+// the last week can be read whole; and by the minute for two hours, so that the last
+// hour can. The finer rows go a half hour's at a time.
+var MachinesKept = []Kept{{Span: 30 * time.Minute}, {Span: 5 * time.Minute, Keep: 8 * 24 * time.Hour},
+	{Span: time.Minute, Keep: 2 * time.Hour}}

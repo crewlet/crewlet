@@ -482,17 +482,17 @@ func TestRetentionStatusPrintsTheLogsAnAlarmStandsOn(t *testing.T) {
 
 // A MEASUREMENT TAKEN ALIKE ON EVERY LOG IS PRINTED ONCE, naming them.
 //
-// A deployment minutes old has no backup of any log, and the report measured
-// that in the same sentence on each: printed as the headline and then once per
-// log, it said one fact six times. The report carries it once, naming the
-// logs, and this prints what it is given — read here off the engine's own
+// A fleet that never backed itself up has no backup of any log, and the report
+// measured that in the same sentence on each: printed as the headline and then
+// once per log, it said one fact six times. The report carries it once, naming
+// the logs, and this prints what it is given — read here off the engine's own
 // rendering (internal/api/testdata/retention_alarms.json, `make
 // retention-alarms`), so a report that went back to an entry per log fails
 // this rather than a fixture typed to agree with the printer.
 //
 // Mutation: carry each log's entry on its own again in the report, regenerate
 // the golden, and the sentence is printed six times.
-func TestRetentionStatusPrintsAYoungFleetsMissingBackupOnce(t *testing.T) {
+func TestRetentionStatusPrintsAMissingBackupOnce(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "internal", "api",
 		"testdata", "retention_alarms.json"))
@@ -505,33 +505,33 @@ func TestRetentionStatusPrintsAYoungFleetsMissingBackupOnce(t *testing.T) {
 	if err := json.Unmarshal(raw, &golden); err != nil {
 		t.Fatalf("decode the engine's retention alarms: %v", err)
 	}
-	young := golden.Alarms["young"]
-	if len(young) != 1 || young[0].Kind != statelog.KindBackupAge || len(young[0].Domains) == 0 {
-		t.Fatalf("the young fleet's alarms are %+v, want backup_age standing on its logs", young)
+	missing := golden.Alarms["never_backed_up"]
+	if len(missing) != 1 || missing[0].Kind != statelog.KindBackupAge || len(missing[0].Domains) == 0 {
+		t.Fatalf("the unbacked fleet's alarms are %+v, want backup_age standing on its logs", missing)
 	}
 	var logs []string
-	for _, d := range young[0].Domains {
+	for _, d := range missing[0].Domains {
 		logs = append(logs, d.Domains...)
 	}
 	if len(logs) < 2 {
-		t.Fatalf("the young fleet's backup_age stands on %v; this case needs several logs", logs)
+		t.Fatalf("the unbacked fleet's backup_age stands on %v; this case needs several logs", logs)
 	}
 	node := newFakeRetentionNode(t)
 	report := blockedReport()
-	report.Alarms = young
+	report.Alarms = missing
 	node.report = report
 
 	_, stderr, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
 	if err == nil {
 		t.Fatal("an active alarm exited zero")
 	}
-	headline := "backup_age on " + strings.Join(logs, ", ") + ": " + young[0].Detail
+	headline := "backup_age on " + strings.Join(logs, ", ") + ": " + missing[0].Detail
 	if !strings.Contains(stderr, headline) {
 		t.Errorf("stderr never says %q:\n%s", headline, stderr)
 	}
-	if n := strings.Count(stderr, young[0].Detail); n != 1 {
-		t.Errorf("the young fleet's missing backup is printed %d times, want once "+
-			"naming every log:\n%s", n, stderr)
+	if n := strings.Count(stderr, missing[0].Detail); n != 1 {
+		t.Errorf("the missing backup is printed %d times, want once naming every "+
+			"log:\n%s", n, stderr)
 	}
 }
 
@@ -893,8 +893,17 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 	node := newFakeRetentionNode(t)
 	base := bootstrapForURL(t, node.server.URL)
 
-	if _, _, err := cli(t, "retention", "evict", "node-4", base); err == nil {
+	_, stderr, err := cli(t, "retention", "evict", "node-4", base)
+	if err == nil {
 		t.Error("an eviction with no confirmation was accepted")
+	}
+	// WHAT IT GIVES UP IS SAID BEFORE IT IS CONFIRMED, and a readmission gives up nothing.
+	if !strings.Contains(stderr, rowsGivenUp) {
+		t.Errorf("the unconfirmed eviction never says whose rows it gives up:\n%s", stderr)
+	}
+	if _, stderr, err := cli(t, "retention", "readmit", "node-4", base); err == nil ||
+		strings.Contains(stderr, rowsGivenUp) {
+		t.Errorf("an unconfirmed readmission = %v, saying:\n%s", err, stderr)
 	}
 	if _, _, err := cli(t, "retention", "evict", "node-4", base,
 		"-confirm", "node-5"); err == nil {
@@ -915,6 +924,9 @@ func TestAGateGestureRequiresTheNodeIdTwice(t *testing.T) {
 	// the node stays counted reads the unchanged floor as a failed gesture.
 	if !strings.Contains(stdout, "stays COUNTED") {
 		t.Errorf("the eviction never says the node stays counted:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, rowsGivenUp) {
+		t.Errorf("the eviction never says whose rows it gave up:\n%s", stdout)
 	}
 	// AND THE WATERMARK IT PROMISES IS PRINTED — a read of the node's
 	// answer that failed used to print nothing, silently.

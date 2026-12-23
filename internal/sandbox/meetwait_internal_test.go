@@ -83,14 +83,15 @@ func TestAnOlderPeerNeverReadsAWaitInAMeetAsAWaitOnNoRun(t *testing.T) {
 // A WAIT IN A MEET IS CARRIED ON BY WHAT ITS DELIVERY WROTE, ONCE, NEVER AS AN
 // ANSWER. Woken before anything came, the holder leaves it waiting; once a
 // message is heard, the run is resumed once, told the meet and the message
-// still sealed for the engine to open, with no person's answer; mail alone
-// carries it on told as mail.
+// still sealed for the engine to open, with no person's answer, and the message's
+// delivery is recorded worked, so a copy still being tried again says it no second
+// time; mail alone carries it on told as mail, and spends nothing.
 //
-// Mutation: carry the wait on before it is over, or drop the message from the
-// resume, and this goes red.
+// Mutation: carry the wait on before it is over, drop the message from the
+// resume, or leave its delivery unspent, and this goes red.
 func TestAWaitInAMeetIsCarriedOnByWhatItsDeliveryWrote(t *testing.T) {
 	t.Parallel()
-	for name, wake := range map[string]*SealedWake{"a message": {ID: "m-1", Sealed: []byte("sealed")},
+	for name, wake := range map[string]*SealedWake{"a message": {ID: uuid.NewString(), Sealed: []byte("sealed")},
 		"mail": nil} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -103,8 +104,8 @@ func TestAWaitInAMeetIsCarriedOnByWhatItsDeliveryWrote(t *testing.T) {
 			if calls := rig.resumer.calls(); len(calls) != 0 {
 				t.Fatalf("the run was resumed %+v before anything came in its meet", calls)
 			}
-			launch := rig.get("t1").LaunchID
-			got, err := rig.pending.HearInMeet(t.Context(), "t1", Hearing{Launch: launch, Meet: meet,
+			parked := rig.get("t1") // the resumed turn ends the run
+			got, err := rig.pending.HearInMeet(t.Context(), "t1", Hearing{Launch: parked.LaunchID, Meet: meet,
 				Wake: wake})
 			if err != nil || got != HeardNow {
 				t.Fatalf("HearInMeet = %q, %v", got, err)
@@ -128,6 +129,11 @@ func TestAWaitInAMeetIsCarriedOnByWhatItsDeliveryWrote(t *testing.T) {
 				asked.Meet.Heard.ID != wake.ID)) {
 				t.Fatalf("resumed with %+v (meet %+v); want what was heard in meet %s, no answer", asked,
 					asked.Meet, meet)
+			}
+			spent := rig.spentDeliveries()
+			if wake == nil && len(spent) != 0 || wake != nil && (len(spent) != 1 || spent[0].id != wake.ID ||
+				spent[0].handle != parked.AgentHandle) {
+				t.Fatalf("recorded worked: %+v; want the message heard, once, and nothing for mail", spent)
 			}
 		})
 	}

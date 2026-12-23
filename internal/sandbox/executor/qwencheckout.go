@@ -68,7 +68,7 @@ func writeQwenCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	case err != nil:
 		return false, err
 	}
-	launch := QwenCode{}.checkoutHome(paths).launchConfig(qwenCheckouts, req.ReportedRepos)
+	launch := QwenCode{}.checkoutHome(paths).launchConfig(paths, qwenCheckouts, req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.QwenCheckoutLaunch(), launch); err != nil {
 		return false, fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

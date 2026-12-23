@@ -41,9 +41,6 @@ func NewContainerBoxOnHost(t *testing.T, root string) (Sandbox, string) {
 	return box, home
 }
 
-// CaptureLogs is [captureLogs], for the external tests.
-var CaptureLogs = captureLogs
-
 // containerOnHost is a stand-in runtime whose `exec` runs its command in this
 // host's /bin/sh, with the box's home spelled as home, the mount's host side,
 // in the command, its directory and its environment file, as kubetest's pods
@@ -145,3 +142,6 @@ func RetryKubeTooksEvery(k *KubeBoxes, every time.Duration) { k.homeWaits.took =
 
 // KubeTookTries is how often one end of a taker's box or take tries to write it.
 const KubeTookTries = int(kubeTookBudget / kubeTookRetry)
+
+// CaptureLogs is [captureLogs] for a case outside the package.
+var CaptureLogs = captureLogs

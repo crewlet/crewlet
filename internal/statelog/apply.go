@@ -40,12 +40,6 @@ type Message struct {
 	// Ack acknowledges this delivery. Called only AFTER the transaction
 	// that consumed it commits, and never inside one.
 	Ack func() error
-
-	// Release hands this delivery back for immediate redelivery, instead of Ack,
-	// on a record the loop will NOT consume: one held from before a doubt
-	// ([Runner.Run]'s unwind). Never inside a transaction. Nil: the record waits
-	// out its ack window and a strict log stands still behind it.
-	Release func() error
 }
 
 // Fetcher delivers a domain's records in stream order. Deliberately narrow: a
@@ -60,8 +54,8 @@ type Fetcher interface {
 	// bound a pull by count and bytes, the in-flight ceiling ([FetchMessages])
 	// honours maxMessages.
 	//
-	// EXCEPT ACROSS A FAILURE: a failing call hands back whatever it held, since
-	// the loop gives back every record from before a failed fetch ([Runner.Run]).
+	// EXCEPT ACROSS A FAILURE: a failing call drops whatever it held, as the loop
+	// drops every record from before a failed fetch. ResumeAt has them delivered again.
 	Fetch(ctx context.Context, maxMessages, maxBytes int, wait time.Duration) ([]Message, error)
 
 	// Pending is how many records this consumer has not yet handed to a Fetch:
@@ -72,23 +66,26 @@ type Fetcher interface {
 	Pending(ctx context.Context) (uint64, error)
 
 	// ResumeAt has the next Fetch begin with the first record after `after` and go on
-	// in the log's order, whatever was delivered before it; what was is not delivered
-	// again behind it. Free where nothing was fetched since the consumer was placed there.
-	//
-	// FOR A COMPACTED LOG, whose loop can't tell a record that arrives late from a copy
-	// of one it applied ([Runner.unwind]).
+	// in the log's order, whatever was delivered before it, and whether or not the
+	// broker still holds the consumer; what was is not delivered again behind it.
+	// Asked at every loop's start and after every failed fetch ([Runner.unwind]), so
+	// it leaves alone a consumer that stands there already.
 	ResumeAt(ctx context.Context, after uint64) error
 }
 
-// CheckpointLog is the log read BY POSITION: its two ends and the record at one
-// sequence, to verify the checkpoint's record ([Runner.VerifyCheckpoint]),
-// which a consumer cannot answer.
+// CheckpointLog is the log read BY POSITION and by instant, to verify the
+// checkpoint's record ([Runner.VerifyCheckpoint]), which a consumer cannot answer.
 type CheckpointLog interface {
 	LogReader
 
 	// Bounds is the log's first surviving sequence and its last, in one
 	// answer.
 	Bounds(ctx context.Context) (first, last uint64, err error)
+
+	// Since is the oldest record held that was stored at or after at, false with a
+	// nil error where the one leader asked holds none. ITS SEARCH TAKES THE STAMPS TO
+	// RISE, so a caller checks the instant it answers.
+	Since(ctx context.Context, at time.Time) (seq uint64, storedAt time.Time, ok bool, err error)
 }
 
 // ErrStopped reports an applier that halted rather than fell behind: a behind
@@ -139,6 +136,11 @@ type RunnerDeps struct {
 	// rows it is not.
 	Log CheckpointLog
 
+	// Removed is what the trim removed of this log, asked where the log starts past the
+	// checkpoint and holds nothing to compare it with. NIL ON A LOG THAT CLAIMS AN IDENTITY: one that lost its
+	// first records to the trim is replayed from a snapshot, whatever it held.
+	Removed RemovedOf
+
 	// Node is this node's OWN estate, where the applier keeps the verdict that
 	// the log diverged from its rows ([ErrLogDiverged]). REQUIRED, for
 	// [NodeEstate]'s reason.
@@ -150,16 +152,20 @@ type RunnerDeps struct {
 	DB Estate
 
 	// Checkpoint is THIS DOMAIN's committed checkpoint as its row holds it
-	// (stream, generation, sequence), and CheckpointStoredAt the broker's
-	// instant for the record at it, zero where the row names none. Only a
-	// reanchor moves it under a running process ([Runner.Reanchored]).
+	// (stream, generation, sequence). CheckpointKeyedTo is the creation instant
+	// of the stream it is on, CheckpointStoredAt the broker's instant for the
+	// record at it, each zero where the row names none, and NewestStoredAt the
+	// row's [Checkpoint.NewestAt]. Only a reanchor moves it under a running
+	// process ([Runner.Reanchored]).
 	//
 	// THE WHOLE CHECKPOINT, never its generation alone: until the loop loads the
 	// row, the heartbeat, a peer's truncation fence and the verification read
 	// this as the node's position, and a zero sequence names no record. The
 	// empty stream is this domain's own; any other is refused.
 	Checkpoint         Position
+	CheckpointKeyedTo  time.Time
 	CheckpointStoredAt time.Time
+	NewestStoredAt     time.Time
 
 	// StreamCreatedAt is this stream's creation instant ([StreamCreatedAt]) AS A
 	// READING OF THE STREAM REPORTS IT NOW, to detect a recreated stream (which
@@ -237,6 +243,7 @@ type Runner struct {
 	fetch    Fetcher
 	verifier *recordseal.Verifier
 	log      CheckpointLog
+	removed  RemovedOf
 	node     NodeEstate
 	db       Estate
 	tables   tables
@@ -281,6 +288,9 @@ type Runner struct {
 	// WITH cursor: a sequence paired with another record's instant is a false
 	// divergence ([Runner.VerifyCheckpoint]).
 	checkpointAt time.Time
+	// newestAt is the checkpoint's [Checkpoint.NewestAt], zero for unknown. UNDER mu,
+	// set with the row and only raised as records are consumed.
+	newestAt time.Time
 	// rows counts the times the rows under the checkpoint may have been replaced
 	// or re-keyed (every load, reanchor, join), so a verification can tell its
 	// finding is about a copy this runner no longer holds
@@ -469,12 +479,21 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 	if now == nil {
 		now = time.Now
 	}
+	// ROWS OF A DELETED STREAM ARE ITS ROWS FROM THE START: until the loop has
+	// loaded the row, the heartbeat would publish its sequence as one on the live
+	// stream, which the trim counts ([Runner.KeyedTo]).
+	var foreign *foreignStream
+	if IdentityOf(d.CheckpointKeyedTo, d.StreamCreatedAt, true) == StreamRecreated {
+		foreign = &foreignStream{keyed: d.CheckpointKeyedTo, live: d.StreamCreatedAt}
+	}
 	return &Runner{
+		foreign:   foreign,
 		domain:    d.Domain,
 		applier:   d.Applier,
 		fetch:     d.Fetch,
 		verifier:  d.Verifier,
 		log:       d.Log,
+		removed:   d.Removed,
 		node:      d.Node,
 		db:        d.DB,
 		tables:    t,
@@ -498,6 +517,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 		cursor:       checkpoint,
 		reached:      checkpoint,
 		checkpointAt: d.CheckpointStoredAt,
+		newestAt:     d.NewestStoredAt,
 	}, nil
 }
 
@@ -536,6 +556,15 @@ func (r *Runner) Reached() Position {
 	return r.reached
 }
 
+// ReachedOn is [Runner.Reached] with the creation instant of the stream it is a
+// position on ([Runner.KeyedTo]), in one reading: a reanchor moves both, and either one
+// beside the other's old value names a place in a history it isn't of.
+func (r *Runner) ReachedOn() (at Position, keyedTo time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reached, r.keyedLocked()
+}
+
 // doubtLocked records a moment after which the log past the checkpoint may be
 // ANOTHER HISTORY: a run starting, a fetch failing, an end read below what the
 // loop holds. Called under mu. It:
@@ -544,8 +573,8 @@ func (r *Runner) Reached() Position {
 //     checkpoint applies until the log holds the record the checkpoint names;
 //   - sends reached back to the checkpoint, since an uncommitted barrier may be
 //     gone from the log;
-//   - counts the doubt ([Runner.doubts]), so the loop gives back everything
-//     held from before it and an older verification does not settle it.
+//   - counts the doubt ([Runner.doubts]), so the loop drops everything held from
+//     before it and an older verification does not settle it.
 func (r *Runner) doubtLocked() {
 	r.verify = true
 	r.doubts++
@@ -613,8 +642,8 @@ func (r *Runner) reachedThrough(run []Record) bool {
 }
 
 // Stance is one reading of where a runner stands: its committed checkpoint, the
-// broker's instant for the record at it (zero where unknown), and WHICH COPY of
-// its rows it was read from.
+// broker's instant for the record at it (zero where unknown), the creation instant of
+// the stream it is on ([Runner.KeyedTo]), and WHICH COPY of its rows it was read from.
 //
 // THE COMMITTED CHECKPOINT, NEVER [Runner.Reached]: a stance is published
 // ([coord.DomainPosition]) and counted by the trim, so an uncommitted barrier
@@ -624,6 +653,7 @@ func (r *Runner) reachedThrough(run []Record) bool {
 type Stance struct {
 	At       Position
 	StoredAt time.Time
+	KeyedTo  time.Time
 	rows     uint64
 	reached  Position
 }
@@ -632,7 +662,7 @@ type Stance struct {
 func (r *Runner) Stance() Stance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Stance{At: r.cursor, StoredAt: r.checkpointAt, rows: r.rows, reached: r.reached}
+	return Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, reached: r.reached}
 }
 
 // StreamCreatedAt is the creation instant of the stream this runner's positions
@@ -651,6 +681,11 @@ func (r *Runner) StreamCreatedAt() time.Time {
 func (r *Runner) KeyedTo() time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.keyedLocked()
+}
+
+// keyedLocked is [Runner.KeyedTo] under r.mu.
+func (r *Runner) keyedLocked() time.Time {
 	if r.foreign != nil {
 		return r.foreign.keyed
 	}
@@ -659,15 +694,16 @@ func (r *Runner) KeyedTo() time.Time {
 
 // Reanchored re-keys this runner to the stream an operator's reanchor adopted:
 // the checkpoint it committed, the creation instant the operator confirmed,
-// and storedAt, the broker's instant for the log's record there (zero where
-// none), which a diverged log is judged against from here on.
+// the broker's instant for the log's record there (zero where none), which a diverged
+// log is judged against from here on, and the newest one the rows account for.
 //
 // It clears what a re-run may not: the recreation verdict, a passed generation
 // the new one reached, an end read against the old checkpoint and a divergence
 // about its record no longer hold. CALLED WITH THE LOOP STOPPED: a running loop
 // could commit at the old generation after the reanchor's transaction. The next
 // run resumes from the committed row ([ReanchorCase]).
-func (r *Runner) Reanchored(at Position, created, storedAt time.Time) error {
+func (r *Runner) Reanchored(cp Checkpoint) error {
+	at, created := cp.At, cp.KeyedTo
 	if at.Stream != r.spec.Name {
 		return fmt.Errorf("%w: a reanchor of %s named a checkpoint on %s",
 			ErrWrongStream, r.spec.Name, at.Stream)
@@ -684,7 +720,8 @@ func (r *Runner) Reanchored(at Position, created, storedAt time.Time) error {
 			"generation it has not been in", r.spec.Name, at.Generation, r.cursor)
 	}
 	r.created = created
-	r.cursor, r.checkpointAt = at, storedAt
+	r.cursor, r.checkpointAt = at, cp.StoredAt
+	r.newestAt = later(r.newestAt, later(cp.StoredAt, cp.NewestAt))
 	r.reached = at
 	r.rows++
 	// The divergence's node-estate record is about the checkpoint this left;
@@ -949,7 +986,8 @@ const (
 	checkpointUnreached
 
 	// checkpointDiverged: the log holds ANOTHER record at the checkpoint's
-	// sequence ([ErrLogDiverged]).
+	// sequence, or none there and one below it newer than any these rows consumed
+	// ([ErrLogDiverged]).
 	checkpointDiverged
 )
 
@@ -960,7 +998,8 @@ const (
 //
 // On one stream a sequence names one record for ever, so a different record
 // means a broker restored from an older copy and written past these rows. Two
-// broker instants are compared for EQUALITY, so no clocks are ordered. Asked by
+// broker instants are compared for EQUALITY, so no clocks are ordered; where a
+// compacted log holds none there, [writtenSince] decides. Asked by
 // the loop after a doubt ([Runner.verifyBeforeApplying]) and by the heartbeat
 // every [PositionHeartbeat]. A verdict recorded before a restart is recalled
 // first ([Runner.recallDiverged]), so a log that lost the record cannot lift it.
@@ -1029,7 +1068,7 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *divergedLog, error) {
 	// The pair under one lock, read together or not at all.
 	r.mu.Lock()
-	at, consumed, rows := r.cursor, r.checkpointAt, r.rows
+	at, keyed, consumed, newest, rows := r.cursor, r.keyedLocked(), r.checkpointAt, r.newestAt, r.rows
 	r.mu.Unlock()
 	if at.Seq > 0 && consumed.IsZero() {
 		// A checkpoint naming no record (a reanchor placed it where the log held
@@ -1044,7 +1083,8 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 		}
 		return checkpointSettled, nil, nil
 	}
-	check, held, err := compareCheckpoint(ctx, r.log, at, consumed)
+	check, held, err := compareCheckpoint(ctx, r.log,
+		Checkpoint{At: at, KeyedTo: keyed, StoredAt: consumed, NewestAt: newest}, r.removed)
 	if err != nil || check != checkpointDiverged {
 		return check, nil, err
 	}
@@ -1068,56 +1108,109 @@ func (r *Runner) checkCheckpoint(ctx context.Context) (checkpointCheck, *diverge
 	return checkpointDiverged, established, err
 }
 
-// CheckpointDiverged reports whether log holds, at checkpoint at, ANOTHER
-// record than the one consumed names, and the instant of the one it holds, for
+// CheckpointDiverged reports whether log is, at checkpoint cp, ANOTHER history than
+// the one it was consumed from, and the instant of the record that shows it, for
 // a reader that is not the checkpoint's runner (a reanchor deciding its case).
 // FALSE WHENEVER NOTHING CAN BE COMPARED ([checkpointSettled],
 // [checkpointUnreached]).
-func CheckpointDiverged(ctx context.Context, log CheckpointLog, at Position,
-	consumed time.Time) (time.Time, bool, error) {
-
-	check, held, err := compareCheckpoint(ctx, log, at, consumed)
+// removed is nil on a log that claims an identity.
+func CheckpointDiverged(ctx context.Context, log CheckpointLog, cp Checkpoint, removed RemovedOf) (time.Time, bool, error) {
+	check, held, err := compareCheckpoint(ctx, log, cp, removed)
 	return held, check == checkpointDiverged, err
 }
 
 // compareCheckpoint is the one comparison of a checkpoint's record with the
 // log's record at the same sequence — see [Runner.VerifyCheckpoint].
-func compareCheckpoint(ctx context.Context, log CheckpointLog, at Position,
-	consumed time.Time) (checkpointCheck, time.Time, error) {
+func compareCheckpoint(ctx context.Context, log CheckpointLog, cp Checkpoint, removed RemovedOf) (
+	checkpointCheck, time.Time, error) {
 
-	if at.Seq == 0 || consumed.IsZero() {
+	if cp.At.Seq == 0 || cp.StoredAt.IsZero() {
 		return checkpointSettled, time.Time{}, nil
 	}
 	first, last, err := log.Bounds(ctx)
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("statelog: read %s's ends to verify the "+
-			"record at the checkpoint %s: %w", at.Stream, at, err)
+			"record at the checkpoint %s: %w", cp.At.Stream, cp.At, err)
 	}
-	return compareRecord(ctx, log, at, consumed, LogEnds{First: first, Last: last})
+	return compareRecord(ctx, log, cp, LogEnds{First: first, Last: last}, removed)
 }
 
 // compareRecord is [compareCheckpoint] over ends the caller already read.
-func compareRecord(ctx context.Context, log LogReader, at Position, consumed time.Time,
-	ends LogEnds) (checkpointCheck, time.Time, error) {
+func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends LogEnds, removed RemovedOf) (
+	checkpointCheck, time.Time, error) {
 
-	if at.Seq == 0 || consumed.IsZero() {
+	at := cp.At
+	if at.Seq == 0 || cp.StoredAt.IsZero() {
 		return checkpointSettled, time.Time{}, nil
 	}
 	switch {
 	case pastEnd(at.Seq, ends.Last):
 		return checkpointUnreached, time.Time{}, nil
 	case at.Seq < ends.First:
-		return checkpointSettled, time.Time{}, nil
+		// NOTHING LEFT TO COMPARE WITH, so by what the trim removed ([Removed]). Where the
+		// log still holds a record down here it is newer than any removed below it.
+		since, unseen, err := removedUnseen(ctx, removed, cp, ends.Last)
+		if err != nil || !unseen {
+			return checkpointSettled, time.Time{}, err
+		}
+		return checkpointDiverged, since, nil
 	}
 	_, _, held, ok, err := log.At(ctx, at.Seq)
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("statelog: read %s's record at the "+
 			"checkpoint %s to verify it: %w", at.Stream, at, err)
 	}
-	if !ok || SameRecord(held, consumed) {
+	if !ok {
+		since, another, err := writtenSince(ctx, log, cp)
+		if err == nil && !another {
+			// REMOVED SINCE THE ENDS WERE READ, or replaced: the trim's row, read after
+			// the record was found gone, tells which.
+			since, another, err = removedUnseen(ctx, removed, cp, ends.Last)
+		}
+		if err != nil || !another {
+			return checkpointSettled, time.Time{}, err
+		}
+		return checkpointDiverged, since, nil
+	}
+	if SameRecord(held, cp.StoredAt) {
 		return checkpointSettled, held, nil
 	}
 	return checkpointDiverged, held, nil
+}
+
+// writtenSince reports whether log holds, at or below checkpoint cp, a record newer
+// than any the rows consumed up to it, and that record's instant.
+//
+// THE WITNESS WHERE NO RECORD STANDS AT THE CHECKPOINT, which on a compacted log a
+// later record of the same subject replaces. The rows consumed everything the log held
+// up to there, so a newer record was written after a restore. Against the NEWEST
+// instant, never the checkpoint's own: the broker stamps by its leader's clock, so
+// after a change of leader a record can be older than the one before it.
+func writtenSince(ctx context.Context, log CheckpointLog, cp Checkpoint) (time.Time, bool, error) {
+	if cp.NewestAt.IsZero() {
+		return time.Time{}, false, nil
+	}
+	after := pastInstant(cp.NewestAt)
+	seq, storedAt, ok, err := log.Since(ctx, after)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("statelog: read %s's first record since %s to verify "+
+			"the checkpoint %s: %w", cp.At.Stream, after.UTC().Format(time.RFC3339Nano), cp.At, err)
+	}
+	return storedAt, ok && seq <= cp.At.Seq && !storedAt.Before(after), nil
+}
+
+// pastInstant is the first instant surely past a record whose instant a checkpoint row
+// keeps, which it keeps to the microsecond.
+func pastInstant(at time.Time) time.Time {
+	return at.Truncate(identityResolution).Add(identityResolution)
+}
+
+// later is the later of two instants, the zero one being unknown.
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // verifyBeforeApplying settles a verification the loop owes before it applies
@@ -1308,7 +1401,7 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 	r.updatePassed(func(p *passedGeneration) { p.waits, p.kept, p.unasked = waits, "", failures{} })
 }
 
-// SnapshotKeptOut records that this node asked for no snapshot, since one replaces
+// SnapshotKeptOut records that this node adopts no snapshot, since one replaces
 // every row and only an operator can give up kept ([RowsTheLogLost]).
 func (r *Runner) SnapshotKeptOut(kept []LostRows) {
 	said := LostRowsSaid(kept)
@@ -1401,7 +1494,7 @@ func (r *Runner) Rejoined(at Position, keyed, live time.Time) error {
 	// with it; one at the SAME position stays (clearing it would let a write
 	// through) and [Runner.loadCursor] re-derives it.
 	if moved {
-		r.checkpointAt = time.Time{}
+		r.checkpointAt, r.newestAt = time.Time{}, time.Time{}
 		if r.diverged != nil && r.diverged.at != at {
 			r.diverged, r.divergedStored = nil, false
 		}
@@ -1600,10 +1693,15 @@ func (r *Runner) Run(ctx context.Context) error {
 	// The one checkpoint transaction beside the loop, on the writer below
 	// ([checkpoints]).
 	beside := &checkpoints{r: r}
+	// tail is what the loop holds in hand and buffer what it holds above a hole.
+	var tail []Record
+	var buffer reorderBuffer
 	defer func() {
 		// It ends first: it writes on the connection closed next, and a commit
-		// closed under it is one nobody can say landed.
-		beside.stop()
+		// closed under it is one nobody can say landed. What it and the loop held
+		// is unacknowledged, and the next loop reads on from the checkpoint
+		// ([Runner.unwind]).
+		_, _ = beside.settle()
 		if w != nil {
 			_ = w.Close()
 		}
@@ -1617,12 +1715,10 @@ func (r *Runner) Run(ctx context.Context) error {
 	// and a returned loop left the domain dead for the process's life. A failure
 	// that is not a STOP is retried in place, on a pause doubling to a ceiling,
 	// with the same run re-applied. [Runner.Fault] reports it past the budget.
-	var tail []Record
-	var buffer reorderBuffer
 	var pause time.Duration
 	// trusted is the doubt ([Runner.doubts]) everything held was delivered under.
 	// Each step that can wait compares it with the runner's count after; a doubt
-	// meanwhile sends what is held back through the unwind at the top.
+	// meanwhile drops what is held, in the unwind at the top.
 	var trusted uint64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -1658,8 +1754,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		} else if committed && r.recoveredOn(ctx, sideBeside) {
 			pause = 0
 		}
-		// A doubt since the loop last trusted what it holds: everything in hand, the
-		// reorder buffer and the transaction beside goes back to the broker ([Runner.unwind]).
+		// A doubt since the loop last trusted what it holds: everything in hand, in the
+		// reorder buffer and beside is dropped, and the log read again from the
+		// checkpoint ([Runner.unwind]).
 		// Kept, it would be applied past a verification that compared only the
 		// checkpoint, and deduplicated against another history's records at the
 		// same sequences, mixing two histories undetectably.
@@ -1687,7 +1784,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		run, level, err := r.nextRun(ctx, tail, &buffer)
 		if err != nil {
 			// A failed fetch may be a broker restored under this node: what is held
-			// goes back ([Runner.doubtLocked]) and what follows the checkpoint is
+			// dropped ([Runner.doubtLocked]) and what follows the checkpoint is
 			// verified first.
 			r.mu.Lock()
 			r.doubtLocked()
@@ -1707,7 +1804,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			pause = 0
 		}
 		if r.doubted() != trusted {
-			// A doubt while fetching: given back with the rest, at the top.
+			// A doubt while fetching: dropped with the rest, at the top.
 			tail = run
 			continue
 		}
@@ -1730,6 +1827,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			continue
 		}
 		r.unlevel()
+		tail = run
 		if verifyErr := r.verifyBeforeApplying(ctx, run); verifyErr != nil {
 			if errors.Is(verifyErr, ErrStopped) {
 				verifyErr = r.stop(ctx, verifyErr)
@@ -1737,7 +1835,6 @@ func (r *Runner) Run(ctx context.Context) error {
 			if stopped := r.faulted(ctx, sideVerify, verifyErr); stopped != nil {
 				return stopped
 			}
-			tail = run
 			pause = r.backOff(ctx, pause)
 			continue
 		}
@@ -1745,8 +1842,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			pause = 0
 		}
 		if r.doubted() != trusted {
-			// A doubt while verifying settled nothing: the run is given back.
-			tail = run
+			// A doubt while verifying settled nothing: the run is dropped.
 			continue
 		}
 		// Reached as far as the run carries barriers, now that what follows the
@@ -1769,17 +1865,16 @@ func (r *Runner) Run(ctx context.Context) error {
 		// time) and carries every barrier it had not taken, all below this run.
 		taken, failed := beside.settle()
 		run = append(taken, run...)
+		tail = run
 		if failed != nil {
 			if stopped := r.faulted(ctx, sideBeside, failed); stopped != nil {
 				return stopped
 			}
-			tail = run
 			pause = r.backOff(ctx, pause)
 			continue
 		}
 		if r.doubted() != trusted {
-			// A doubt while waiting (a stalled fsync's seconds): given back.
-			tail = run
+			// A doubt while waiting (a stalled fsync's seconds): dropped.
 			continue
 		}
 		consumed, err := r.applyRun(ctx, w, run)
@@ -1789,7 +1884,6 @@ func (r *Runner) Run(ctx context.Context) error {
 			}
 			// The same run again: dropped, the loop would fetch above a hole for
 			// the whole ack window.
-			tail = run
 			pause = r.backOff(ctx, pause)
 			continue
 		}
@@ -2037,7 +2131,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 				r.stopped = nil // another file's rows: the stop was over the last one's
 			}
 			// Together, for [Runner.checkpointAt]'s reason.
-			r.cursor, r.checkpointAt = at, row.storedAt
+			r.cursor, r.checkpointAt, r.newestAt = at, row.storedAt, row.newest
 		}
 		r.rows++
 		// A starting run owes a verification of that record before applying past
@@ -2265,8 +2359,7 @@ func (r *Runner) reprocessOne(ctx context.Context, w *store.Writer, rec Record) 
 // LEVEL says the run, committed whole, leaves this node holding everything the
 // log held when it closed (the broker had nothing more, the reorder buffer
 // nothing above a hole); it latches [Runner.Drained]. An error comes back with
-// the run so far, so the loop holds every record until it consumes or gives it
-// back.
+// the run so far, so the loop holds every record until it consumes or drops it.
 func (r *Runner) nextRun(ctx context.Context, tail []Record, buffer *reorderBuffer) (run []Record, level bool, err error) {
 	run = tail
 	// A run its budget ended leaves barriers in hand and their readers waiting.
@@ -2300,8 +2393,7 @@ func (r *Runner) nextRun(ctx context.Context, tail []Record, buffer *reorderBuff
 		}
 		batch, err := r.fetch.Fetch(ctx, FetchMessages, FetchBytes, wait)
 		if err != nil {
-			// The run so far comes back for the loop to give back ([Runner.Run]):
-			// dropped, it would be a hole for an ack window.
+			// The run so far comes back for the loop to drop and count ([Runner.unwind]).
 			if ctx.Err() != nil {
 				return run, false, ctx.Err()
 			}
@@ -2432,7 +2524,6 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 			StoredAt: AppliedInstant(m.StoredAt),
 			verdict:  verdict,
 			ack:      m.Ack,
-			release:  m.Release,
 		})
 	}
 	return out, nil
@@ -2441,9 +2532,9 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 // applyRun commits as much of run as the budget allows, then does the four
 // things that must happen after the commit, in order.
 func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([]Record, error) {
-	var consumed []Record
+	var consumed, held []Record
 	var committedAt Position
-	var committedRecord time.Time
+	var committedRecord, newest time.Time
 	var tally results
 	var rows int
 	var boundBy string
@@ -2463,8 +2554,8 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 		// work, and a note kept from an abandoned attempt would announce a
 		// retention that may not have committed.
 		consumed, committedAt, tally, rows, boundBy = consumed[:0], Position{}, results{}, 0, ""
-		notes = notes[:0]
-		committedRecord = time.Time{}
+		notes, held = notes[:0], held[:0]
+		committedRecord, newest = time.Time{}, time.Time{}
 		txStart := r.now()
 
 		hasDeferred, err := r.anyDeferred(ctx, tx)
@@ -2570,6 +2661,9 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 			}
 
 			consumed = append(consumed, rec)
+			if r.holdsRecord(rec) {
+				held = append(held, rec)
+			}
 			highWater = rec.Position
 			switch {
 			case rows >= ApplyTxRowBudget:
@@ -2600,8 +2694,18 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 		if top := topRecord(consumed); top.Position == committedAt && committedAt != before {
 			committedRecord = top.StoredAt
 		}
+		// The newest of what it CONSUMED: a redelivery below the checkpoint is the
+		// log's record of whichever history.
+		for _, rec := range consumed {
+			if rec.Position.Packed() > before.Packed() {
+				newest = later(newest, rec.StoredAt)
+			}
+		}
+		if err := r.tables.writeConsumed(ctx, tx, held, opts.MaxVariables); err != nil {
+			return err
+		}
 		return r.tables.setCursor(ctx, tx, committedAt, r.StreamCreatedAt(),
-			committedRecord, r.now(), tally.version)
+			committedRecord, newest, r.now(), tally.version)
 	})
 	if err != nil {
 		if errors.Is(err, ErrStopped) {
@@ -2629,7 +2733,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 	}
 	// Every waiter at or below the reached position the commit leaves, never
 	// below it: barriers already reached past it stay reached.
-	r.waiters.release(r.advance(at, committedRecord))
+	r.waiters.release(r.advance(at, committedRecord, newest))
 	if tally.retained > 0 {
 		// What the batch retained, which no Apply call saw ([RetentionHook]),
 		// AFTER the deferral index refresh so a listener reads this batch's.
@@ -2895,12 +2999,13 @@ func (r *Runner) refreshDeferred(ctx context.Context) error {
 
 // advance moves the in-memory checkpoint the publisher's fast path reads to a
 // committed position, with reached, and answers the reached position it leaves.
-func (r *Runner) advance(at Position, record time.Time) Position {
+func (r *Runner) advance(at Position, record, newest time.Time) Position {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cursor.Packed() < at.Packed() {
 		// The pair moves together ([Runner.checkpointAt]).
 		r.cursor, r.checkpointAt = at, record
+		r.newestAt = later(r.newestAt, newest)
 		// A LATER RUN'S COMMIT answers a stop: the run that stopped may still
 		// commit what it held below the record it stopped at.
 		if r.stoppedIn != r.runs {

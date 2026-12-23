@@ -144,8 +144,8 @@ type runSteers struct {
 	// recorded worked in ([runSteers.claim]); nil records nothing.
 	completions ledgerstore.Completions
 
-	// seen is the seen-through marks a wake a step read moves ([runSteers.seeThrough]);
-	// nil moves none.
+	// seen is the seen-through marks a hand-back reads for a delivery dispatch
+	// absorbed ([runSteers.seenPast]); nil reads none.
 	seen *ledgerstore.SeenThrough
 
 	// handedOver is told, for a seat, the wakes one of its running turns took
@@ -269,8 +269,8 @@ func (s *runSteers) claimingIn(completions ledgerstore.Completions) *runSteers {
 	return s
 }
 
-// seeingThrough is s moving the seat's seen-through marks in seen for every
-// wake its runs read ([runSteers.seeThrough]).
+// seeingThrough is s reading the seat's seen-through marks in seen
+// ([runSteers.seenPast]).
 func (s *runSteers) seeingThrough(seen *ledgerstore.SeenThrough) *runSteers {
 	s.seen = seen
 	return s
@@ -307,7 +307,6 @@ type noteSealBody struct {
 	ByKind     string    `json:"by_kind"`
 	OperatorID string    `json:"operator_id"`
 	At         time.Time `json:"at"`
-	Owes       string    `json:"owes"`
 }
 
 // seatSealBody is the body a record's seat anchor covers.
@@ -325,7 +324,7 @@ func (s *runSteers) seal(turnID string, note steer.Note) (_ sandbox.RunNote, err
 	}
 	body, err := json.Marshal(noteSealBody{
 		TurnID: turnID, ID: note.ID, Text: note.Text, By: note.By, ByKind: string(note.ByKind),
-		OperatorID: note.OperatorID, At: note.At.UTC(), Owes: note.Owes,
+		OperatorID: note.OperatorID, At: note.At.UTC(),
 	})
 	if err != nil {
 		return sandbox.RunNote{}, fmt.Errorf("engine: sealing a note to turn %s: %w", turnID, err)
@@ -364,8 +363,7 @@ func (s *runSteers) open(turnID string, n sandbox.RunNote) (steer.Note, bool) {
 		return steer.Note{}, false
 	}
 	return steer.Note{ID: sealed.ID, Text: sealed.Text, By: sealed.By,
-		ByKind: iam.ActorKind(sealed.ByKind), OperatorID: sealed.OperatorID, At: sealed.At,
-		Owes: sealed.Owes}, true
+		ByKind: iam.ActorKind(sealed.ByKind), OperatorID: sealed.OperatorID, At: sealed.At}, true
 }
 
 func (s *runSteers) unverified(turnID, noteID, why string) {
@@ -1086,10 +1084,12 @@ func (s *runSteers) waitingItems(turnID string, notes []sandbox.RunNote) []opene
 	return out
 }
 
-// inAnswerOrder is candidates with a person's notes first, then wake items,
-// then late-call items, each kind in the order it held: so an answer that fits
-// only some never leaves a person's note waiting behind the store's items, nor
-// a message somebody wrote behind the log's account of a call.
+// inAnswerOrder is candidates with a person's notes first, then wake items, those
+// holding the requester's or a lead's word ahead of everybody else's, then
+// late-call items, each kind in the order it held: so an answer that fits only
+// some never leaves a person's note waiting behind the store's items, the word
+// that redirects the run behind a busy thread's, nor a message somebody wrote
+// behind the log's account of a call.
 func inAnswerOrder(candidates []openedNote) []openedNote {
 	out := slices.Clone(candidates)
 	slices.SortStableFunc(out, func(a, b openedNote) int { return cmp.Compare(answerRank(a), answerRank(b)) })
@@ -1100,6 +1100,8 @@ func inAnswerOrder(candidates []openedNote) []openedNote {
 func answerRank(o openedNote) int {
 	switch {
 	case o.call != nil:
+		return 3
+	case o.wakes != nil && !slices.ContainsFunc(o.wakes, redirects):
 		return 2
 	case o.wakes != nil:
 		return 1

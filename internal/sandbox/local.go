@@ -531,16 +531,16 @@ func digestOf(content []byte) string {
 // collectCredentials writes each login the run refreshed back to the shared
 // directory, a COMPARE-AND-SWAP against the seed ([writeBackLogin]).
 //
-// Most vendors rotate the refresh token with the hours-long access token, so
-// discarding a refresh logs the fleet out at the next expiry, and writing back
-// a login the box did not refresh over one the host did logs it out the same.
-// Reads stay in the box's home ([readBoxFile]), so a "../../" key cannot copy
-// a host file over the credential store, and the map is the box's RECORD, out
-// of its reach: where a login is written is the operator's profile's say.
+// Most vendors rotate the refresh token with the access token, so discarding a
+// refresh logs the fleet out, as does writing a login the box did not refresh
+// over one the host did. Reads stay in the box's home ([readBoxFile]), so a
+// "../../" key copies no host file over the credential store, and the map is the
+// box's RECORD, out of its reach: the operator's profile says where it is written.
 //
 // A TEARDOWN, so it takes [context.WithoutCancel]; its one wait, another
-// writer's lock, has its own bound ([hostbox.CredentialLockWait]).
-func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) {
+// writer's lock, is bounded. The error, each login not written back, is logged
+// already: a box that ends goes on without it, one that lives on keeps its copy.
+func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) error {
 	ctx = context.WithoutCancel(ctx)
 	files := map[string]string{}
 	for relative, rec := range seeded {
@@ -549,11 +549,13 @@ func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seed
 	commit := func(dir string, names []string, next map[string][]byte) error {
 		return hostbox.WriteCredentials(dir, names, next, l.credentialSteps)
 	}
+	var failed []error
 	for _, login := range loginsOf(files) {
 		got, err := writeBackLogin(ctx, l, login, seeded, commit)
 		if err != nil {
 			localLog.Warn("local_sandbox_credential_writeback_failed",
 				"sandbox_id", l.id, "dir", login.dir, "error", err.Error())
+			failed = append(failed, fmt.Errorf("writing back the login of %s: %w", login.dir, err))
 			continue
 		}
 		for _, relative := range slices.Sorted(maps.Keys(got)) {
@@ -570,6 +572,7 @@ func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seed
 			}
 		}
 	}
+	return errors.Join(failed...)
 }
 
 // writeBack is what a teardown did with one login file.
@@ -653,14 +656,17 @@ func writeBackLogin(
 		}
 		// READ THROUGH THE HOME'S ROOT, after the run that had the home to
 		// itself: whatever it made of the directories on the way, the read
-		// stays in the box ([boxLayout.openHome]). A refusal is said as the
-		// escape it is when the path, as it stands, leads out.
+		// stays in the box ([boxLayout.openHome]). A path that leads out holds
+		// no login of the run's, as one that is gone.
 		content, present, readErr := readBoxFile(home, filepath.Clean(relative))
 		if readErr != nil {
-			if _, check := hostbox.SafeJoin(l.home(), relative); check != nil {
+			if _, check := hostbox.SafeJoin(l.home(), relative); check != nil && !errors.Is(check, hostbox.ErrEscape) {
 				return nil, fmt.Errorf("the credential path %q: %w", relative, check)
+			} else if check == nil {
+				return nil, readErr
 			}
-			return nil, readErr
+			localLog.Warn("local_sandbox_credential_linked_out", "sandbox_id", l.id, "file", relative,
+				"detail", "the path leads out of the box, so what is there is no login of its run's and is not written back")
 		}
 		if present {
 			held[relative] = content
@@ -820,21 +826,33 @@ func recordCredentialMap(l boxLayout, seeded map[string]seededCredential) error 
 // (the poll, the collection, both reapers) reads it and none may fail over
 // it; what is lost is a refreshed login's write-back, which the warning names.
 func readCredentialMap(l boxLayout) map[string]seededCredential {
-	blob, err := readRecord(l, credentialsRecord)
-	if absent(err) {
-		return nil
-	}
+	seeded, err := seededLogins(l)
 	if err == nil {
-		var seeded map[string]seededCredential
-		if err = json.Unmarshal(blob, &seeded); err == nil {
-			return seeded
-		}
+		return seeded
 	}
 	localLog.Warn("local_sandbox_credential_map_unreadable", "sandbox_id", l.id,
 		"path", l.credentialsFile(), "error", err.Error(),
 		"detail", "the box's record of the logins it was seeded with could not be used, so a "+
 			"login the run refreshed is not written back to the shared credential directory")
 	return nil
+}
+
+// seededLogins is [readCredentialMap] for a box that lives on, whose login is
+// about to be changed: a record that cannot be used is an error, not a box
+// seeded with none.
+func seededLogins(l boxLayout) (map[string]seededCredential, error) {
+	blob, err := readRecord(l, credentialsRecord)
+	if absent(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var seeded map[string]seededCredential
+	if err = json.Unmarshal(blob, &seeded); err != nil {
+		return nil, err
+	}
+	return seeded, nil
 }
 
 // maxRecordBytes bounds one read of a box's record. The largest the engine
@@ -1191,6 +1209,8 @@ type Local struct {
 	// before a box is made (export_test.go's ObserveCredentialWrites), and
 	// carried to each teardown on the box's layout.
 	credentialSteps hostbox.CredentialSteps
+	// groups is where this machine counts what each container box uses.
+	groups boxGroups
 }
 
 var _ Provider = (*Local)(nil)
@@ -1394,7 +1414,9 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", layout.id, "error", err.Error())
 	}
 	if !opts.build {
-		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement}); err != nil {
+		if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement,
+			Seat: spec.Seat}); err != nil {
+
 			// LOST, the box is one its host's waiter or check runner cannot tell
 			// is still in use, so neither reclaims it — only, once nothing runs
 			// in it, the orphan reaper. Worth saying; not worth the box.
@@ -1616,7 +1638,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	// `docker rm -f`, so a harness keeping its login in a database has it on disk
 	// only as far as its runner exported it, which is why such a runner exports
 	// while the run works (executor's OpenCode).
-	collectCredentials(ctx, layout, readCredentialMap(layout))
+	_ = collectCredentials(ctx, layout, readCredentialMap(layout)) // logged, and the box ends either way
 	if l.opts.Placement == Direct {
 		sweepPlaced(layout)
 	}
@@ -1632,6 +1654,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 // THROUGH THE ROOT OF THE DIRECTORY HOLDING EVERY BOX, by the box's name, so
 // no link in the box leads the removal anywhere else.
 func removeBox(l boxLayout) {
+	boxTally.Forget(l.id)
 	err := func() error {
 		boxes, err := os.OpenRoot(filepath.Dir(l.root))
 		if err != nil {
@@ -1686,6 +1709,12 @@ type boxRun struct {
 	TurnID    string    `json:"turn_id,omitempty"`
 	Check     string    `json:"check,omitempty"`
 	Placement Placement `json:"placement"`
+
+	// Seat is the agent id of the run's seat ([Spec.Seat]), for what the box uses to
+	// be told as whose ([BoxUse]). Kept is whether that run is over and the box waits
+	// for its conversation's next turn ([Local.KeepBox]).
+	Seat string `json:"seat,omitempty"`
+	Kept bool   `json:"kept,omitempty"`
 }
 
 // recordRun writes the box's record of what it was made for. A box made for
@@ -1882,7 +1911,7 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if l.boxIsAlive(layout, live) {
 			continue
 		}
-		collectCredentials(ctx, layout, readCredentialMap(layout))
+		_ = collectCredentials(ctx, layout, readCredentialMap(layout)) // logged, and the box ends either way
 		if l.opts.Placement == Direct {
 			sweepPlaced(layout)
 		}
@@ -1891,9 +1920,18 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 	}
 }
 
+// madeAt is when this box was made: its directory's own mtime, which nothing done
+// in it later moves.
+func madeAt(l boxLayout) (time.Time, error) {
+	info, err := os.Stat(l.root)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}
+
 // lastSeen is when this box was last known to be in use: the keepalive stamp
-// when there is one, else the directory's own mtime — which is the box's
-// CREATION time and nothing else.
+// when there is one, else when it was made.
 func lastSeen(l boxLayout) time.Time {
 	if records, err := l.openRecords(); err == nil {
 		info, err := records.Stat(aliveRecord)
@@ -1902,8 +1940,8 @@ func lastSeen(l boxLayout) time.Time {
 			return info.ModTime()
 		}
 	}
-	if info, err := os.Stat(l.root); err == nil {
-		return info.ModTime()
+	if made, err := madeAt(l); err == nil {
+		return made
 	}
 	// Vanished mid-scan. Report it as brand new so this pass leaves it alone
 	// rather than racing whatever is deleting it.

@@ -38,8 +38,8 @@ type addedTrust struct {
 	Folder string `json:"folder"`
 }
 
-// checkoutStart is the checkout a run's harness starts in: its name under the
-// working directory, and whether the harness trusts it, so its config loads.
+// checkoutStart is the checkout a run's harness starts in: its name in the
+// workspace, and whether the harness trusts it, so its config loads.
 type checkoutStart struct {
 	name    string
 	trusted bool
@@ -179,10 +179,7 @@ func loadedStart(config, gitlet string, stderr io.Writer) (string, error) {
 	if err = c.RepoConfig.check(); err != nil {
 		return "", err
 	}
-	work, err := os.Getwd()
-	if err == nil {
-		work, err = filepath.EvalSymlinks(work)
-	}
+	work, err := workdir(c.Workdir)
 	if err != nil {
 		return "", err
 	}

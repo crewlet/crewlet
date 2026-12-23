@@ -1380,7 +1380,7 @@ login — and nothing else: the
 seat's identity facts, a setting, a setup step's own script are no secrets,
 and taken out by value they were lost from every kept transcript. Only the
 engine knows where a value came from, so it says which are secrets
-(`LaunchRequest.Secrets`). The set is sealed under the fleet keyring and
+(`sandbox.Given.Secrets`). The set is sealed under the fleet keyring and
 bound to the turn, and kept beside the run's row, named for the job, never on
 it: the row is read whole by every git request of a coding box and every
 listing, and only a capture and the next launch read the set. A job that
@@ -1825,7 +1825,8 @@ client drops the gateway's resume answer past its 8 MiB frame, so a session grow
 past it fails every launch with no model request (measured: exit 1, no request).
 The fact is the runner's, read as its measured release says it, never a string
 match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder sets
-on its `DISCONNECTED` error before any request. The collection retires the session
+on its `DISCONNECTED` error before any request, and Pi's runner on its error
+stream's refusal of a session file with no valid header. The collection retires the session
 as `resume_refused`, and only where the run continued one (`Result.Continued`,
 since a harness that refused its resume may never dial the bridge whose token
 says so), and never on a run killed for memory or ended on request, which lost
@@ -6100,8 +6101,8 @@ spools in the node's directory are not swept by this one.
 
 ## Amendment: a turn serves every conversation its run read
 
-A run reads a wake of another conversation when it matched by work item
-(ADR-0167), so its session holds that conversation's context; that
+A run reads a wake of another conversation when it is about the run's work, or
+a lead's (ADR-3065), so its session holds that conversation's context; that
 conversation's next turn read its own older head and started without it.
 
 **A turn's `end` names every other conversation whose wake a step of its run

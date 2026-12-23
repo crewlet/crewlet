@@ -510,9 +510,9 @@ func hermesLauncherIn(t *testing.T, bin, system string) {
 		}
 	}
 	run := "import runpy, sys; sys.path.insert(0, " + strconv.Quote(filepath.Join(bin, "py")) +
-		"); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+		"); import hermes_bootstrap; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
 	launcher := "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '--run-module cProfile -o /dev/null' ] || exit 2\nshift 4\n" +
-		shellword.Quote(python) + " -I -c " + shellword.Quote(run) + " \"$@\"\nexit 0\n"
+		shellword.Quote(python) + " -I -S -c " + shellword.Quote(run) + " \"$@\"\nexit 0\n"
 	writeHostProgram(t, filepath.Join(bin, "hermes"), []byte(launcher), 0o700)
 }
 
@@ -698,7 +698,9 @@ def _resolve_hook_callback_timeout():
         return 30.0
     return 30.0 if timeout < 0 else min(timeout, 600.0)
 `,
-		"tools/__init__.py": "",
+		"tools/__init__.py":   "",
+		"mcp.py":              "",
+		"hermes_bootstrap.py": "",
 		"hermes_cli/config.py": `import copy, os
 from pathlib import Path
 import hermes_yaml
@@ -2445,7 +2447,7 @@ func TestAHermesGateThatDoesNotAnswerHandsNoCheckout(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "GATE-PASSED" {
 		t.Fatalf("the gate ended %v, saying %q; want it to go on, saying nothing", err, out)
 	}
-	for file, want := range map[string]string{"skipped": "crewlet: no repository below the working directory is handed " +
+	for file, want := range map[string]string{"skipped": "crewlet: no repository in the workspace is handed " +
 		"its instructions and skills: Hermes Agent 0.23.3 did not say within 1 seconds what they bring\n",
 		"gate.json": "{}\n", hermesNestedOff: ""} {
 		if got, err := os.ReadFile(filepath.Join(state, file)); err != nil || string(got) != want {

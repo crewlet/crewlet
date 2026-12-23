@@ -161,11 +161,12 @@ func releaseCopies(skills, held, box string) string {
 			`cre=$(printf '%s\n' "$t" | sed 's/\\/\\134/g; s/ /\\040/g'); ` +
 			`if [ -n "$t" ] && [ -d "$t" ] && ! { cut -d ' ' -f 5 MOUNTS | grep -qxF -- "$cre"; } 2> /dev/null; then ` +
 			`k=$tSHARED cra=; for f in EVERYLIST "$k.d"/*; do { [ ! -e "$f" ] && [ ! -L "$f" ]; } || { cra=1; break; }; done; ` +
-			`if [ -n "$cra" ]; then crmy ''; ( LOCK; o=; crmy 1 || exit 1; crg=$crm; REAP; crg=$crg$r; ( crq=; ` +
+			// ITS LOCK LET GO OF AS A STEP, in a script's EXIT trap too ([heldFree]).
+			`if [ -n "$cra" ]; then crmy ''; ( LOCK; o=; crmy 1 || { hlfree; exit 1; }; crg=$crm; REAP; crg=$crg$r; ( crq=; ` +
 			`for f in EVERYLIST; do [ -e "$f" ] || [ -L "$f" ] || continue; f=${f##*/} n=1; ` +
 			`[ -z "$b" ] || { LC_ALL=C grep -qxF -- "n:$f" "$k.d"/* 2> /dev/null; n=$?; }; [ "$n" = 1 ] || continue; ` +
 			`crr=0; crgone "$t" "$f" || crr=$?; case $crr in 0) ;; 3) crq=1;; *) crhas || exit 1;; esac; done; ` +
 			`[ -z "$crq" ] || [ -z "$crg" ] || echo "crewlet: $t: SUMLESS" >&2; ` +
-			`! crhas || rmdir "$tLISTS" "$k.d" 2> /dev/null ); exit 0 ) || [ -z "$crm" ] || exit 1; fi; fi; ` +
+			`! crhas || rmdir "$tLISTS" "$k.d" 2> /dev/null ); hlfree; exit 0 ) || [ -z "$crm" ] || exit 1; fi; fi; ` +
 			`crf=0; for f in "$hTARGET" "$hTOKEN" "$hRETAKE"; do GONE || crf=1; done; [ "$crf" = 0 ] )`)
 }

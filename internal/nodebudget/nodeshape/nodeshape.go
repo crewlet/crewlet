@@ -62,8 +62,7 @@ const BoxReadsHeld = queue.ConcurrentAnswers
 // are computed from, its page cache sized by its memory. The runs its company
 // makes on its host ([nodebudget.Node.Runs]) are the caller's to add.
 func Node(profile placement.NodeProfile, boot *config.Bootstrap, cores int) nodebudget.Node {
-	n := nodebudget.Node{Work: Work(profile, boot), Conns: connections(boot, cores), PageCacheSized: true,
-		BoxRuns: boot.Node.MaxBoxRuns}
+	n := nodebudget.Node{Work: Work(profile, boot), Conns: connections(boot, cores), PageCacheSized: true}
 	turns := node.TurnsAtOnce(boot.Node.MaxConcurrent)
 	n.LiveAdvancesAtMost, n.LiveAdvancesAtMostBy = executor.LiveAdvancesAtMost(turns, cores)
 	n.RestoresAtMost, n.RestoresAtMostBy = sandbox.RestoresAtMost(turns, cores)
@@ -77,9 +76,11 @@ func Node(profile placement.NodeProfile, boot *config.Bootstrap, cores int) node
 // (node.max_concurrent) and reading them for its peers at [BoxReadsHeld], and
 // seals and restores them where its objects are in a bucket; one serving
 // ingress answers people's transcript reads. Every node's object store holds
-// its backend's buffers ([ObjectBuffers]).
+// its backend's buffers ([ObjectBuffers]), and a node copying its backups to a bucket
+// holds that client's beside them ([BackupBuffers]).
 func Work(profile placement.NodeProfile, boot *config.Bootstrap) executor.NodeWork {
-	w := executor.NodeWork{PersonReads: profile.RunsIngress(), ObjectBuffers: ObjectBuffers(boot.Store.Objects)}
+	w := executor.NodeWork{PersonReads: profile.RunsIngress(),
+		ObjectBuffers: ObjectBuffers(boot.Store.Objects) + BackupBuffers(boot)}
 	if profile.RunsSeats() {
 		w.Boxes, w.Turns, w.PeerReads = true, node.TurnsAtOnce(boot.Node.MaxConcurrent), BoxReadsHeld
 		w.Archives = boot.Store.Objects.BackendOrDefault() == config.ObjectBackendS3
@@ -94,6 +95,15 @@ func ObjectBuffers(objects config.StoreObjects) int64 {
 		return s3obj.BufferBytes
 	}
 	return natsobj.BufferBytes
+}
+
+// BackupBuffers is the most a node booted by boot holds of its own backups on their way
+// to the bucket backup.offsite names, nothing where none go there.
+func BackupBuffers(boot *config.Bootstrap) int64 {
+	if !boot.BacksUp() || !boot.Backup.Offsite.On() {
+		return 0
+	}
+	return s3obj.OneUploadBytes
 }
 
 // HeldLogs is how many state logs the replicated estate a node booted by boot

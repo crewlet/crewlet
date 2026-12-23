@@ -19,7 +19,7 @@ import (
 // content inline up to what a record carries of it as JSON encodes it (every
 // byte `<`, escaped six times), its path, writer, format and harness at their
 // caps of the byte JSON escapes most where they may hold it, and `entries`
-// entries, each naming a turn whose provenance names TurnAuthorsMax authors
+// keyed entries and the one no key names, each naming a turn whose provenance names TurnAuthorsMax authors
 // of the longest handle.
 func harnessFileAtCaps(path string, entries int) executordomain.HarnessFile {
 	long := func(c string, n int) string { return strings.Repeat(c, n) }
@@ -32,10 +32,13 @@ func harnessFileAtCaps(path string, entries int) executordomain.HarnessFile {
 		Digest: long("d", 64), Size: executorkeep.HarnessFileMaxBytes, KeptBytes: executorkeep.HarnessFileMaxBytes,
 		Executable: true, Inline: true, Content: long("<", executordomain.HarnessInlineMaxBytes/6),
 		Object:     objstore.Object{Key: objstore.Key(uuid.Max), Hash: objstore.Hash(long("a", 64)), Size: 1 << 40},
-		ContentKey: long("k", 64), WrittenBy: long("<", executorkeep.ActorMaxBytes),
+		ContentKey: long("k", executordomain.ContentKeyMaxBytes), WrittenBy: long("<", executorkeep.ActorMaxBytes),
 		WrittenAt: time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC)}
-	for i := range entries {
+	for i := range entries + 1 {
 		key := fmt.Sprintf("%0*d", executorkeep.EntryKeyMaxBytes, i)
+		if i == entries {
+			key = "" // what no key names of the file
+		}
 		turn := fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)
 		f.Entries = append(f.Entries, executordomain.HarnessEntry{Key: key, Turn: turn,
 			Provenance: &executorkeep.TurnProvenance{Turn: turn, Authors: authors, MoreAuthors: 1 << 40,
@@ -58,7 +61,8 @@ func crossesTheRouter(t *testing.T, spec *opSpec, result any) int {
 		t.Fatalf("%s at its caps did not cross as a result: %+v", spec.name, decoded.Err)
 	}
 	if len(raw) > statelog.AnswerBytes {
-		t.Errorf("%s at its caps is %d bytes sealed, past the %d of one read's answer", spec.name, len(raw),
+		t.Errorf("%s at its caps is %d bytes sealed, past the %d of one read's answer: for a field added to a file or "+
+			"an entry lower executorkeep's HarnessSetMaxFiles or HarnessSetMaxEntries", spec.name, len(raw),
 			statelog.AnswerBytes)
 	}
 	return len(raw)
@@ -102,4 +106,29 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 	page := crossesTheRouter(t, opExecutorHarnessSets.spec,
 		executordomain.HarnessPage{Sets: []executordomain.HarnessSet{set}, Next: set.Harness})
 	t.Logf("sealed at their caps: a file %d bytes, a page of one set %d, of %d", file, page, statelog.AnswerBytes)
+}
+
+// WHEN A SET'S PARTS WERE CHANGED IS ONE ANSWER AT ITS CAPS: every file it holds,
+// every one it keeps a removal's instant for and a turn an entry, each path of
+// characters JSON escapes. Mutation: raise executorkeep.HarnessSetMaxRemovals to
+// 2,048.
+func TestASetsInstantsAtTheirCapsCrossTheEstateRouter(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 14, 23, 59, 59, 999_999_000, time.UTC)
+	path := func(i int) string {
+		return strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
+	}
+	instants := executordomain.HarnessInstants{Files: map[string]time.Time{}, Version: "1024.9223372036854775807",
+		Turns: map[string]time.Time{}, Lost: map[string]time.Time{}, SeatRemovedAt: at, Complete: true}
+	for i := range executorkeep.HarnessSetMaxFiles {
+		instants.Files[path(i)] = at
+	}
+	for i := range executorkeep.HarnessSetMaxRemovals {
+		instants.Lost[path(i)] = at
+	}
+	for i := range executorkeep.HarnessSetMaxEntries {
+		instants.Turns[fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)] = at
+	}
+	t.Logf("sealed at their caps: %d bytes, of %d", crossesTheRouter(t, opExecutorHarnessInstants.spec, instants),
+		statelog.AnswerBytes)
 }

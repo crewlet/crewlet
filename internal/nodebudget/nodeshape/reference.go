@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
@@ -39,8 +40,8 @@ type shape struct {
 	objects       config.ObjectBackend
 	cores         int
 	memory        int64
-	// runs are its company's runs on its host, none where its boxes have
-	// memory of their own.
+	// runs are its company's runs on its host, none where its boxes are on
+	// Kubernetes.
 	runs []config.HostRun
 }
 
@@ -129,8 +130,8 @@ func writeLines(b *strings.Builder) {
 	pools := func(roles []string) string { return mib(shape{roles: roles}.budget().Of(0, 0).Runtime) }
 	table(b, []string{"Line", "What it is for", "Figure", "Nodes that keep it"}, [][]string{
 		{"**Executor's pools**", "What the engine's own work holds at its worst: transcript reads, the object " +
-			"store's buffers and, with seats, collecting and reading its boxes' runs. Half again is kept for the " +
-			"heap's room, and the tenth the memory limit leaves",
+			"store's buffers, its backups' copies where it makes them and, with seats, collecting and reading its " +
+			"boxes' runs. Half again is kept for the heap's room, and the tenth the memory limit leaves",
 			fmt.Sprintf("%s with seats and %s without, serving ingress at the default `node.max_concurrent` on "+
 				"the `nats` object store, before what the memory adds past its floors", pools(everyRole), pools(withoutSeats)), "every one"},
 		{"**Answers in flight**", "The node's answer budget, " + size(queue.AnswerBudgetBytes) + ", with the " +
@@ -153,8 +154,8 @@ func writeLines(b *strings.Builder) {
 			"background's floor", "serving Gitlet"},
 		{"**Engine's share**", "What the serving share is for", mib(cache.ServingMemoryPerCore),
 			"keeping a boxes' line and serving no Gitlet"},
-		{"**Boxes' line**", "The harness runs of its boxes", "`node.max_box_runs` runs where set, else the rest, " +
-			"never under one run", "whose company's boxes run in its own memory"},
+		{"**Boxes' line**", "The harness runs of its boxes", "the rest, never under one run",
+			"whose company's boxes run on its machine"},
 	})
 }
 
@@ -182,6 +183,9 @@ func writeTerms(b *strings.Builder) {
 			line(reads) + " of the line serving ingress, " + line(seatReads) + " without"},
 		{"**Object store's buffers**", "What uploads, reads and served downloads hold at once",
 			buffers(config.ObjectBackendNATS) + "; " + buffers(config.ObjectBackendS3)},
+		{"**Backups' copies**", "What a node holds of its own backup on the way to the bucket `backup.offsite` names",
+			fmt.Sprintf("%s of the line, holding %s", line(pool(executor.NodeWork{ObjectBuffers: s3obj.OneUploadBytes})),
+				tenth(s3obj.OneUploadBytes))},
 		{"**Turn's reads**", "Collecting and reading the runs of one more turn at once",
 			tenth((pool(turns)-pool(boxes))*10/9) + " of the line"},
 		{"**Readings' floor**", fmt.Sprintf("One reading of a run at its bound, %s, and one typical, %s",
@@ -332,14 +336,14 @@ func writeBackground(b *strings.Builder) {
 }
 
 // claudeDirect is Claude Code's run in a `direct` box, the reference's example
-// of a run in the node's own memory.
+// of a run on the node's own machine.
 var claudeDirect = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
 
 // writeBesideBoxes is what a node running every role leaves Gitlet once its
 // company's boxes run on its host.
 func writeBesideBoxes(b *strings.Builder) {
 	run, _ := nodebudget.Node{Work: executor.NodeWork{Boxes: true}, Runs: claudeDirect}.BoxFloor()
-	fmt.Fprintf(b, "With Claude Code's runs in `direct` boxes, %s each, and `node.max_box_runs` unset:\n\n"+
+	fmt.Fprintf(b, "With Claude Code's runs in `direct` boxes, %s each:\n\n"+
 		"| Node | Seats | Boxes' line | Left to Gitlet | Transfers |\n"+rule(5), mib(run))
 	for _, s := range []shape{{cores: 4, memory: 12 * gibi}, {cores: 4, memory: 16 * gibi}, {cores: 8, memory: 32 * gibi}} {
 		s.runs = claudeDirect
@@ -349,10 +353,10 @@ func writeBesideBoxes(b *strings.Builder) {
 	}
 }
 
-// writeLeast is the least memory a node hosting boxes with memory of their own
-// boots at, on up to store.MinReaderConns cores.
+// writeLeast is the least memory a node running seats boots at while its boxes are
+// on Kubernetes, on up to store.MinReaderConns cores.
 func writeLeast(b *strings.Builder) {
-	fmt.Fprintf(b, "For a node serving no Gitlet whose boxes have memory of their own, on up to %d cores. On `s3` it "+
+	fmt.Fprintf(b, "For a node serving no Gitlet whose boxes are on Kubernetes, on up to %d cores. On `s3` it "+
 		"also seals and restores its kept boxes:\n\n| Node | On `nats` | On `s3` |\n"+rule(3), store.MinReaderConns)
 	for _, row := range []struct {
 		says string
@@ -404,7 +408,7 @@ func writeReadings(b *strings.Builder) {
 		runs     []config.HostRun
 		memories []int64
 	}{
-		{"with memory of their own", nil, []int64{7 * gibi, 8 * gibi, 16 * gibi}},
+		{"on Kubernetes", nil, []int64{7 * gibi, 8 * gibi, 16 * gibi}},
 		{"`direct`, running Claude Code", claudeDirect, []int64{8 * gibi, 16 * gibi, 32 * gibi}},
 	} {
 		n := shape{roles: withoutGitlet, cores: 2, runs: of.runs}.budget()

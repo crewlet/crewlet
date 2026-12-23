@@ -91,15 +91,17 @@
 // whatever happened, so a firing never stops the harness; a take the harness
 // never got is told again. A run continuing a Codex session runs it as
 // codex-renew (codexrenew.go; below), then codex-resume (codexresume.go); a
-// Codex run on an API key runs it as codex-sign-in first (codexsignin.go).
+// Codex run on an API key runs it as codex-sign-in first (codexsignin.go), and
+// codex-memories waits for Codex's memory (codexmemories.go).
 //
-// # Checkouts below the working directory
+// # Checkouts in the workspace
 //
-// A harness started in a run's working directory W does not load what a session
-// started in a repository checked out below it would, so the helper hands each
-// checkout directly under W (a directory or a link to one, holding .git, its
-// name with no leading dot or control character) its instructions and skills
-// once its clone has finished (checkoutclone.go; checkout.go) and its skills
+// Every clone goes into the box's workspace W, wherever the run's harness
+// starts, and none loads of it all that a session started in it would, so the
+// helper hands each checkout directly under W (a directory or a link to one,
+// holding .git, its name with no leading dot or control character) its
+// instructions and skills once its clone has finished (checkoutclone.go;
+// checkout.go) and its skills
 // and the names of its files left out fit what the firing has left, else at a
 // later firing. Its logic names no harness; a runner gives it a spec:
 //   - `instructions`: slots, in order, within `limit`, the harness's own bound
@@ -180,9 +182,9 @@
 //     is the checkout's name lower-cased, a byte outside [a-z0-9] a hyphen,
 //     `-2`, `-3`... where taken.
 //
-// checkout-launch runs once, in W, before the harness: its -config is the spec
-// with `state` (the run's checkout state, remade per run), `agents` (the file
-// it replaces with a section per checkout, "for `<name>` with root <path>" and
+// checkout-launch runs once, before the harness: its -config is the spec with
+// `workdir` (W), `state` (the run's checkout state, remade per run), `agents`
+// (the file it replaces with a section per checkout, "for `<name>` with root <path>" and
 // its instructions, which the runner places where its harness reads them) and
 // `first` (the repositories the run pushes to, handed first; the rest by name),
 // and `nestedSkillsOnly` for a nested adapter that hands no instructions (its
@@ -287,8 +289,9 @@
 // when the harness cannot be reached; 2 for a command line or environment it
 // cannot run with; checkout-launch exits 1 where it wrote no instructions,
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
-// codex-resume where the run may not start or it cannot tell, codex-settle
-// where it cannot read the threads, copies-retake where it could not look,
+// codex-resume where the run may not start or it cannot tell, codex-settle,
+// codex-end-work and codex-memories where they cannot tell what still runs,
+// copies-retake where it could not look,
 // codex-hold 3 where the harness's server is gone with the work the run held
 // or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
 // the run ends, codex-materialize where a compressed rollout is left, agy-save
@@ -387,7 +390,8 @@ type flags struct {
 	// codex-renew's: the rollout of the session the run continues.
 	rollout string
 	// codex-materialize's: Codex's sessions directory, and the thread whose
-	// compressed rollouts it writes plain.
+	// compressed rollouts it writes plain. thread is codex-memories' too: the
+	// run's.
 	sessions, thread string
 	// copilot-launch's: how many launch sets it keeps (-1, all), or the file
 	// naming those it keeps.
@@ -400,7 +404,8 @@ type flags struct {
 	harness, dir string
 	// codex-settle's: read the run's sub-agents once rather than until none
 	// works, the lines of -rollout an earlier run wrote, and the file holding
-	// the threads it last found undelivered.
+	// the threads it last found undelivered. once is codex-memories' too: look
+	// once rather than until the memory is written.
 	once        bool
 	after       int
 	undelivered string

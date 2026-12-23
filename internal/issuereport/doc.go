@@ -1,6 +1,13 @@
-// Package issuereport files anonymous reports of the engine's own defects,
-// for a company that opted in (ADR-0101). The engine holds no GitHub
-// credential: it posts a typed record to a relay, which files the issue.
+// Package issuereport finds the engine's own defects, records them for the company
+// and, for one that opted in, sends each as an anonymous report (ADR-0101). The
+// engine holds no GitHub credential: it posts a typed record to a relay, which
+// files the issue.
+//
+// EVERY COMPANY IS TOLD OF ITS OWN ENGINE'S DEFECTS. Counting goes by no setting:
+// the record is the company's, on its own store, and the Advisor reads it. The
+// setting says one thing, whether the relay is told as well. A record of a report
+// that was not sent says so ([coord.IssueReportUnsent]), and is sent at the defect's
+// next occurrence once the company sends them.
 //
 // NOTHING CONFIDENTIAL CAN LEAVE, BY CONSTRUCTION AND NOT BY REDACTION. [Report]
 // holds no plain string: each is a named type a validating constructor makes,
@@ -13,27 +20,26 @@
 // ONLY A BUILD ANYBODY CAN READ SENDS: [Origin] holds the binary to a release tag,
 // a stamp of `main` or a module pseudo-version, an unmodified tree and a commit its
 // version agrees with, or a module checksum where `go install` records no commit.
-// Any other binary stays inert whatever the setting says. A development build's
+// Any other binary sends nothing whatever the setting says. A development build's
 // defect is often its developer's own unmerged change, and nothing about it belongs
 // in a public issue.
 //
-// A CRASH IS THE NEXT PROCESS'S TO REPORT: [NextStart] keeps the setting this
-// node last applied beside its database and arms the runtime's crash output only
-// while it says on, and the next start's first revision reads what was left (on)
-// or deletes it unread (off). A crash anybody outside could steer is held in the
-// sent record, never sent.
+// A CRASH IS THE NEXT PROCESS'S TO RECORD: [NextStart] has the runtime write it to a
+// file beside this node's database as well as to its output, and the next start's
+// first revision reads it and deletes it. A crash anybody outside could steer is
+// held in the company's record, never sent, and its place stays held from then on.
 //
 // A class's shape is immutable once a reporting tag ships it
 // (`schema/issue-report-history/`), and a site is a stable token a test maps to a
 // live function, so an older release's reports keep validating at the relay.
 //
 // AN OUTAGE IS NOT A DEFECT: a signal an outage can cause counts nothing while an
-// alarm in [ShadowAlarms] stands anywhere in the fleet, and fails closed when the
+// environment alarm (statelog's) stands anywhere in the fleet, and fails closed when the
 // alarms cannot be read. A hand-back counts nothing while a node drains or the live
-// nodes run more than one build. A panic is never shadowed. Reporting is off until
+// nodes run more than one build. A panic is never shadowed. Sending is off until
 // a revision turns it on, and one that turns it off cancels a send under way.
 //
-// WHO HAS TO AGREE: the sent record is the whole company's, now, so it is one
+// WHO HAS TO AGREE: a defect's record is the whole company's, now, so it is one
 // compare-and-set record per fingerprint in the coordination store
 // ([coord.IssueReports]). Threshold counters are this node's alone: a seat that
 // moves starts its count again, which delays a report and never doubles one.

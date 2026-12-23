@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -104,5 +105,84 @@ func TestAHermesRunNeverEditsTheStoreItsHomeLinksTo(t *testing.T) {
 	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 	if _, err := os.Stat(p.HermesRunHome() + "/kept"); err != nil {
 		t.Errorf("the box's own Hermes home was made anew between runs: %v", err)
+	}
+}
+
+// A `hermes` THAT RUNS NO MODULE IS REFUSED BY NAME, never as a failed plugin:
+// the refusal holds the program's path, its own words and, where a launcher that
+// does run one is beside its checkout, that launcher's folder. A failure of a
+// `hermes` that runs modules keeps the plugin's words, and a launch that goes
+// well never asks.
+//
+// Mutations, each red: judge by the path; name the folder unseen; ask before
+// the first call fails.
+func TestAHermesThatRunsNoModuleIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	const (
+		said    = "hermes: 'cProfile' is not a `hermes` command."
+		noRun   = "does not run a Python module"
+		plugins = "could not be added to the plugins"
+		version = "[ \"$1\" != --version ] || { echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0; }\n"
+		own     = "#!/bin/sh\n" + version + "echo \"" + "hermes: 'cProfile' is not a \\`hermes\\` command." + "\" >&2\necho 'Did you mean: profile?' >&2\nexit 2\n"
+		modules = "#!/bin/sh\n" + version + "[ \"$1 $2\" != '--run-module this' ] || { : > \"$HOME/asked\"; echo 'The Zen of Python, by Tim Peters'; exit 0; }\n"
+	)
+	for _, tc := range []struct {
+		name, first, launcher string
+		want, never           []string
+		asked, runs           bool
+	}{
+		{name: "the launcher beside it", first: own, launcher: modules + "exit 1\n",
+			want: []string{noRun, said, "/checkout/venv/bin/hermes", "put CHECKOUT/.hermes/bin first on PATH"}, never: []string{plugins}, asked: true},
+		{name: "no launcher", first: own,
+			want: []string{noRun, said, "the launcher that `hermes pm install` writes"}, never: []string{plugins, ".hermes/bin"}},
+		{name: "a launcher that runs none either", first: own, launcher: own,
+			want: []string{noRun, "the launcher that `hermes pm install` writes"}, never: []string{plugins, ".hermes/bin"}},
+		{name: "one that runs modules, whatever its path", first: modules + "exit 1\n",
+			want: []string{plugins}, never: []string{noRun}, asked: true},
+		{name: "a launch that goes well", first: modules + strings.TrimPrefix(hermesLoadsStandIn, "#!/bin/sh\n"), runs: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, executor.NewHermes(), nil)
+			checkout, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkout += "/checkout"
+			for path, script := range map[string]string{"/venv/bin/hermes": tc.first, "/.hermes/bin/hermes": tc.launcher} {
+				if script == "" {
+					continue
+				}
+				if err = os.MkdirAll(filepath.Dir(checkout+path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				executor.WriteHostProgram(t, checkout+path, script)
+			}
+			// ON PATH THROUGH A LINK, as an install's folder of commands holds it.
+			if err = os.Symlink(checkout+"/venv/bin/hermes", executor.PathsFor(box).BinDir()+"/hermes"); err != nil {
+				t.Fatal(err)
+			}
+			runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+			res, err := runner.Collect(t.Context(), box, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			for _, want := range tc.want {
+				if want = strings.ReplaceAll(want, "CHECKOUT", checkout); !strings.Contains(res.Error, want) {
+					t.Errorf("the run's error lacks %q:\n%s", want, res.Error)
+				}
+			}
+			for _, never := range tc.never {
+				if strings.Contains(res.Error, never) {
+					t.Errorf("the run's error says %q:\n%s", never, res.Error)
+				}
+			}
+			if _, err = os.Stat(box.Home() + "/asked"); (err == nil) != tc.asked {
+				t.Errorf("asked whether a hermes runs a module: %v, want %v", err == nil, tc.asked)
+			}
+			if _, err = os.Stat(box.Home() + "/observed.overlay"); (err == nil) != tc.runs {
+				t.Errorf("the run's Hermes started: %v, want %v", err == nil, tc.runs)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -113,6 +115,90 @@ func TestABackupThatCannotFitIsRefusedBeforeItBegins(t *testing.T) {
 			free = needs
 			if _, err := s.Take(t.Context(), dir); err != nil {
 				t.Fatalf("a backup with exactly the room it needs was refused: %v", err)
+			}
+		})
+	}
+}
+
+// THE NODE'S OWN SCHEDULE LEAVES ITS DISK WHAT THE DISK ALARM ASKS FOR, a
+// quarter more than its databases take, beside the gibibyte everybody leaves:
+// nobody chose that backup's moment, so it never raises `volume_low`. On a disk
+// of its own it leaves nothing, like any other.
+//
+// Mutation: weigh it as somebody's own and the first refusal is a backup.
+func TestAScheduledBackupLeavesWhatTheDiskAlarmAsksFor(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	seedCursor(t, db, "CREWLET_TRACKER_LOG", 1, 41)
+	files := filesOf(t, db)
+	leaves := backup.NodeReserve + int64(math.Ceil(statelog.VolumeClearFactor*float64(files)))
+	free, shared := files+leaves-1, true
+	s, _ := roomy(t, db, nil, nil, true, func() int64 { return free })
+	backup.SetSameVolume(s, func(string, string) bool { return shared })
+	root := t.TempDir()
+
+	var short *backup.NoRoomError
+	_, err := s.TakeScheduled(t.Context(), filepath.Join(root, "a"))
+	if !errors.As(err, &short) || short.Leaves != leaves || short.Needs != files+leaves {
+		t.Fatalf("a byte short, a scheduled backup answered %v (%+v), want one needing %d and leaving %d",
+			err, short, files+leaves, leaves)
+	}
+	want := backup.Room{Free: free, Leaves: leaves, Reserve: backup.NodeReserve}
+	if room, err := s.Room(root); err != nil || room != want {
+		t.Errorf("the disk weighs %+v (%v), want %+v", room, err, want)
+	}
+	if _, err := s.Take(t.Context(), filepath.Join(root, "b")); err != nil {
+		t.Errorf("a backup somebody asked for was held to the schedule's room: %v", err)
+	}
+
+	shared = false
+	if room, err := s.Room(root); err != nil || room != (backup.Room{Free: free}) {
+		t.Errorf("a disk of the backups' own weighs %+v (%v), want nothing left alone", room, err)
+	}
+	free = filesOf(t, db)
+	if _, err := s.TakeScheduled(t.Context(), filepath.Join(root, "c")); err != nil {
+		t.Errorf("a scheduled backup that fits a disk of its own was refused: %v", err)
+	}
+}
+
+// A NEW BOX'S ROOM IS LEFT TOO on the disk this node makes its boxes on, since a
+// build fills it within minutes of a turn's start: the larger of it and the disk
+// alarm's, never both, and nothing where the boxes are elsewhere. It is no part of
+// what the node cannot go on writing without.
+//
+// Mutations: never ask where the boxes are, and a disk that has them leaves them
+// nothing; add the two rooms up, and one with both leaves too much.
+func TestAScheduledBackupLeavesANewBoxItsRoom(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	files := filesOf(t, db)
+	alarm := int64(math.Ceil(statelog.VolumeClearFactor * float64(files)))
+	const reserve = backup.NodeReserve
+	for name, c := range map[string]struct {
+		node, boxes bool // on the backups' disk
+		wants       int64
+		room        backup.Room
+	}{
+		"a box wants more than the alarm": {true, true, alarm + 1, backup.Room{Leaves: reserve + alarm + 1, Reserve: reserve}},
+		"the alarm asks for more":         {true, true, alarm - 1, backup.Room{Leaves: reserve + alarm, Reserve: reserve}},
+		"the boxes are elsewhere":         {true, false, alarm + 1, backup.Room{Leaves: reserve + alarm, Reserve: reserve}},
+		"only the boxes are there":        {false, true, alarm + 1, backup.Room{Leaves: reserve + alarm + 1}},
+		"a node that makes no boxes":      {false, true, 0, backup.Room{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := build(t, backup.Options{Store: db, Estate: backup.HoldsReplicated, NodeID: "node-0",
+				Holds: memory.NewFleet(), Backups: memory.NewFleet(), Now: func() time.Time { return clock },
+				Boxes: func() (string, int64) { return "/boxes", c.wants }})
+			backup.SetVolumeFree(s, func(string) (int64, error) { return 0, nil })
+			backup.SetSameVolume(s, func(_, at string) bool {
+				if at == "/boxes" {
+					return c.boxes
+				}
+				return c.node
+			})
+			if room, err := s.Room(t.TempDir()); err != nil || room != c.room {
+				t.Errorf("the disk weighs %+v (%v), want %+v", room, err, c.room)
 			}
 		})
 	}

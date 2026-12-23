@@ -73,12 +73,15 @@ func TestACheckpointNamesTheRecordItStandsOn(t *testing.T) {
 			"consumed there, %s", got, probeStoredAt(3))
 	}
 	// REDELIVERIES ONLY: the checkpoint and the record it names stay at the
-	// one consumed at 3, never the run's own tail or none.
-	h.fetch.offer(2, env(2, "edit", "2", "op-2", 1))
-	h.fetch.offer(3, env(3, "edit", "3", "op-3", 1))
+	// one consumed at 3, never the run's own tail or none. Delivered to a loop
+	// already reading: one begins past its checkpoint.
+	fetched := h.fetch.fetchCount()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	errs := make(chan error, 1)
 	go func() { errs <- h.runner.Run(ctx) }()
+	until(t, "the loop reading the log", func() bool { return h.fetch.fetchCount() > fetched })
+	h.fetch.offer(2, env(2, "edit", "2", "op-2", 1))
+	h.fetch.offer(3, env(3, "edit", "3", "op-3", 1))
 	for h.fetch.ackCount(3) < 2 && ctx.Err() == nil {
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -329,7 +332,7 @@ func TestADivergenceIsHandedOverWithTheFindingItWasJudgedBy(t *testing.T) {
 	h.fetch.rewrite(3, otherHistory)
 	moved := statelog.Position{Stream: at.Stream, Generation: at.Generation + 1, Seq: at.Seq}
 	inside := func() {
-		if err := h.runner.Reanchored(moved, otherHistory, otherHistory); err != nil {
+		if err := h.runner.Reanchored(statelog.Checkpoint{At: moved, KeyedTo: otherHistory, StoredAt: otherHistory}); err != nil {
 			t.Errorf("reanchor inside the verification: %v", err)
 		}
 	}
@@ -455,7 +458,7 @@ func TestAReanchorEndsTheDivergenceAndAJoinThatReplacedNothingDoesNot(t *testing
 		t.Parallel()
 		h := diverge(t)
 		at := statelog.Position{Stream: probeStream, Generation: 2, Seq: 3}
-		if err := h.runner.Reanchored(at, live, otherHistory); err != nil {
+		if err := h.runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: live, StoredAt: otherHistory}); err != nil {
 			t.Fatalf("Reanchored: %v", err)
 		}
 		if err := h.runner.StreamIdentity(); err != nil || h.runner.Diverged() {
@@ -676,7 +679,7 @@ func TestAPeersTruncationIsTheRunnersWriteFenceNotItsIdentity(t *testing.T) {
 
 	h.runner.ObserveTruncation(h.runner.Stance(), peer)
 	at := statelog.Position{Stream: probeStream, Generation: 2, Seq: 3}
-	if err := h.runner.Reanchored(at, time.Now(), probeStoredAt(3)); err != nil {
+	if err := h.runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: time.Now(), StoredAt: probeStoredAt(3)}); err != nil {
 		t.Fatalf("Reanchored: %v", err)
 	}
 	if err := h.runner.Truncated(); err != nil {
@@ -856,7 +859,7 @@ func TestATruncationReadingIsJudgedAgainstTheRowsItWasAbout(t *testing.T) {
 	// A READING FROM BEFORE A REANCHOR changes nothing after it.
 	before := h.runner.Stance()
 	at := statelog.Position{Stream: probeStream, Generation: 2, Seq: 3}
-	if err := h.runner.Reanchored(at, time.Now(), probeStoredAt(3)); err != nil {
+	if err := h.runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: time.Now(), StoredAt: probeStoredAt(3)}); err != nil {
 		t.Fatalf("Reanchored: %v", err)
 	}
 	if established, _ := h.runner.ObserveTruncation(before, peer); established ||
@@ -894,4 +897,67 @@ func TestATruncationReadingIsJudgedAgainstTheRowsItWasAbout(t *testing.T) {
 	if err := h.runner.Truncated(); err != nil {
 		t.Fatalf("after a join into another generation the truncation still refuses: %v", err)
 	}
+}
+
+// A CHECKPOINT WHOSE RECORD IS GONE IS JUDGED BY THE NEWEST INSTANT CONSUMED. A log that
+// keeps one record a subject replaces it in the ordinary course, which says nothing; a
+// record below it newer than any these rows consumed was written after a restore.
+//
+// Mutations: a record that is gone settles it, and a restored log goes on being applied
+// from above what was written since; the checkpoint's own instant in place of the newest,
+// and a change of leader stops a healthy node; any answer of the search counts as newer.
+func TestACheckpointWhoseRecordIsGoneIsJudgedByTheNewestInstantConsumed(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// third is the instant of the record before the checkpoint's.
+		third    time.Time
+		since    func(f *probeFetch)
+		diverged bool
+	}{
+		"the log goes on": {third: probeStoredAt(3), since: func(*probeFetch) {}},
+		"another leader stamped the record before it later": {
+			third: probeStoredAt(4).Add(500 * time.Millisecond), since: func(*probeFetch) {}},
+		"the search answers a record these rows consumed": {
+			third: probeStoredAt(3), since: func(f *probeFetch) { f.answer = 3 }},
+		"the log was restored and written since": {
+			third: probeStoredAt(3), since: func(f *probeFetch) { f.rewrite(3, otherHistory) }, diverged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarness(t, probeDomain{})
+			for seq := uint64(1); seq <= 4; seq++ {
+				at := probeStoredAt(seq)
+				if seq == 3 {
+					at = tc.third
+				}
+				h.fetch.offerStored(seq, at, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+			}
+			if err := h.run(4); err != nil {
+				t.Fatalf("run through 4: %v", err)
+			}
+			newest := probeStoredAt(4)
+			if tc.third.After(newest) { //fixedwait:stated the instants the test stored its records at
+				newest = tc.third
+			}
+			cp, _, err := statelog.CheckpointOf(t.Context(), h.estate, probeStream)
+			if err != nil || !cp.StoredAt.Equal(probeStoredAt(4)) || !cp.NewestAt.Equal(newest) {
+				t.Fatalf("the checkpoint is %+v, %v, want the record stored at %s and the newest at %s",
+					cp, err, probeStoredAt(4), newest)
+			}
+			h.fetch.replacedAtFive(4)
+			tc.since(h.fetch)
+			established, err := h.runner.VerifyCheckpoint(t.Context())
+			if err != nil || errors.Is(established, statelog.ErrLogDiverged) != tc.diverged {
+				t.Errorf("VerifyCheckpoint = %v, %v, want diverged: %v", established, err, tc.diverged)
+			}
+		})
+	}
+}
+
+// replacedAtFive drops the record at seq for a later one of its subject, at 5.
+func (f *probeFetch) replacedAtFive(seq uint64) {
+	f.rewrite(5, probeStoredAt(5))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.log, seq)
 }

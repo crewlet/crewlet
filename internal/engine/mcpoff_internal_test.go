@@ -80,7 +80,7 @@ func TestABoxIsNotGivenAServerTurnedOff(t *testing.T) {
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"search", "tracker"}}}
 
 	// Nothing resolves, and nothing is withheld.
-	got, withheld := sandboxMCP(config.EnvOnly(), company, seat, gate, nil)
+	got, withheld := sandboxMCP(t.Context(), config.EnvOnly(), company, seat, gate, nil)
 	if len(got) != 0 || len(withheld) != 0 {
 		t.Errorf("the box is given %v and withholds %+v, want neither for servers turned off", got, withheld)
 	}
@@ -89,7 +89,7 @@ func TestABoxIsNotGivenAServerTurnedOff(t *testing.T) {
 	everyValue := config.NewResolver(config.MapSource{
 		"SEARCH_KEY_NOBODY_SET": "search-key", "CEO_TRACKER_TOKEN_NOBODY_SET": "tracker-token",
 	})
-	if got, withheld := sandboxMCP(everyValue, company, seat, gate, nil); len(got) != 0 || len(withheld) != 0 {
+	if got, withheld := sandboxMCP(t.Context(), everyValue, company, seat, gate, nil); len(got) != 0 || len(withheld) != 0 {
 		t.Errorf("with every value resolving the box is given %v and withholds %+v, want neither", got, withheld)
 	}
 }

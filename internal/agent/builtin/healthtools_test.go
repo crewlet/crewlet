@@ -495,8 +495,8 @@ type nodeRecords struct {
 }
 
 func (r nodeRecords) NodeStatusRecords(_ context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error) {
-	if read != (coord.NodeStatusRead{Machine: true}) {
-		return nil, fmt.Errorf("asked for %+v, want the machines alone", read)
+	if read != (coord.NodeStatusRead{Machine: true, BoxPods: true}) {
+		return nil, fmt.Errorf("asked for %+v, want the machines and the boxes on Kubernetes alone", read)
 	}
 	return r.records, r.err
 }
@@ -527,6 +527,7 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 		Volumes: []machine.Volume{{Mount: "/", Holds: []machine.Holding{machine.HoldsStore}, Total: 10, Used: 4, Free: 5,
 			Read: new(int64(1)), Written: new(int64(2))}},
 		Network: &machine.Network{In: 3, Out: 4},
+		Crewlet: &machine.Crewlet{Engine: machine.Share{Cores: new(0.5), Memory: new(int64(20))}},
 		System:  machine.System{OS: "Debian GNU/Linux 12", Arch: "arm64"},
 	}
 	epoch := present[0].Epoch
@@ -562,7 +563,8 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 		t.Errorf("a listing says %v,\nwant %v", got, want)
 	}
 	whole := `{"at":"2026-03-04T05:06:07Z","cpu":{"cores":8,"iowait":0.25,"limited":false,"load_average":[9,8,7],` +
-		`"steal":0,"used":6.5},"memory":{"available_bytes":40,"limited":false,"swap_total_bytes":0,` +
+		`"steal":0,"used":6.5},"crewlet":{"engine":{"cores":0.5,"memory_bytes":20}},` +
+		`"memory":{"available_bytes":40,"limited":false,"swap_total_bytes":0,` +
 		`"swap_used_bytes":0,"total_bytes":100,"used_bytes":60},` +
 		`"network":{"in_bytes_per_second":3,"out_bytes_per_second":4},` +
 		`"system":{"arch":"arm64","os":"Debian GNU/Linux 12"},` +
@@ -577,6 +579,72 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 	}
 	if reading.CPU.IOWait == nil || reading.Volumes[0].Read == nil {
 		t.Error("a listing cut the record it read")
+	}
+}
+
+// THE BOXES ON KUBERNETES ARE SAID ONCE, BESIDE THE NODES: on every page of a listing,
+// as the node that counts them read them last, and the newer where two say so while
+// their duty moves. The one node a call names has none of them on its machine; and a
+// fleet counting none, or whose records cannot be read, says nothing of them.
+//
+// Mutation: say them for one node or on the first page alone, take the older reading or
+// an earlier incarnation's, or say an empty one where there is none, and a case goes red.
+func TestFleetHealthSaysWhatTheBoxesOnKubernetesUse(t *testing.T) {
+	t.Parallel()
+	backend := heldBackend()
+	for _, id := range []string{"node-a", "node-b", "node-c"} {
+		node(t, backend, id, nil, &coord.NodeStatus{})
+	}
+	present, err := backend.ListLive(t.Context(), coord.ClassNode)
+	if err != nil || len(present) != 3 {
+		t.Fatalf("premise: the fleet's presence reads %+v, %v; want three nodes", present, err)
+	}
+	epoch := present[0].Epoch
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	counted := func(node string, epoch int64, after time.Duration, runs int) coord.NodeStatusRecord {
+		return coord.NodeStatusRecord{Node: node, Epoch: epoch, BoxPods: &coord.BoxPods{At: at.Add(after), Runs: runs,
+			Measured: 1, Cores: new(0.5), Memory: new(int64(1 << 20)),
+			Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: float64(runs), Hard: 8}}}}
+	}
+	_, chart := healthChart(t)
+	ask := func(records builtin.StatusRecords, args map[string]any) (says string, next any) {
+		t.Helper()
+		deps := healthFleet(backend, chart)
+		deps.Records = records
+		answer := healthAnswer(t, callTool(asAdmin(), t, healthTools(deps, chart)[builtin.FleetHealthTool], args))
+		pods, said := answer["box_pods"]
+		if !said {
+			return "nothing", answer["next"]
+		}
+		raw, err := json.Marshal(pods)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw), answer["next"]
+	}
+	records := nodeRecords{records: []coord.NodeStatusRecord{counted("node-a", epoch, 0, 2),
+		counted("node-b", epoch, 15*time.Second, 3), counted("node-c", epoch-1, time.Minute, 9)}}
+
+	newer := `{"at":"2026-03-04T05:06:22Z","checks":0,"cores":0.5,"measured":1,"memory_bytes":1048576,` +
+		`"quota":{"pods":{"hard":8,"used":3}},"runs":3}`
+	first, next := ask(records, map[string]any{"limit": 1})
+	if first != newer || next != "node-a" {
+		t.Errorf("a listing's first page says %s and goes on after %v,\nwant %s, after node-a", first, next, newer)
+	}
+	for name, args := range map[string]map[string]any{"a later page": {"limit": 1, "cursor": "node-a"},
+		"the nodes with an alarm firing": {"firing": true}} {
+		if got, _ := ask(records, args); got != newer {
+			t.Errorf("%s says %s,\nwant %s", name, got, newer)
+		}
+	}
+	if got, _ := ask(records, map[string]any{"node": "node-b"}); got != "nothing" {
+		t.Errorf("the one node that counts them says %s, want nothing: they are on no node", got)
+	}
+	for name, none := range map[string]nodeRecords{"no node counting any": {records: []coord.NodeStatusRecord{
+		{Node: "node-a", Epoch: epoch}}}, "the records unread": {err: errors.New("the store did not answer")}} {
+		if got, _ := ask(none, nil); got != "nothing" {
+			t.Errorf("with %s a listing says %s, want nothing", name, got)
+		}
 	}
 }
 

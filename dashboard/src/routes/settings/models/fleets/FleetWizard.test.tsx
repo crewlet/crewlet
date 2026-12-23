@@ -24,6 +24,8 @@ vi.mock("~/protocol/configWrite.ts", async (actual) => ({
   },
 }));
 
+const planA = modelEntry({ key: "plan-a", model: "opus" });
+
 beforeEach(() => {
   writes.created = [];
   window.location.hash = "#/settings/models?fleet=new";
@@ -34,11 +36,11 @@ beforeEach(() => {
           <FleetFlow
             data={modelsData({
               entries: [
-                modelEntry({ key: "plan-a", model: "opus" }),
+                planA,
                 modelEntry({ key: "plan-b", model: "sonnet" }),
                 modelEntry({ key: "review", harness: "codex", model: "gpt-6.1" }),
               ],
-              names: new Map([[nameKey("claude-code", "opus"), "Claude Opus 5.5"]]),
+              names: new Map([[nameKey(planA), "Claude Opus 5.5"]]),
             })}
             fleetKey="new"
           />

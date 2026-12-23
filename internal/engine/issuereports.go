@@ -16,8 +16,8 @@ import (
 )
 
 // startIssueReports builds the reporter and puts it on this node's publishes,
-// on every node with a broker and a fleet store (ADR-0101). It starts off: the
-// company's revision says otherwise ([Engine.applyIssueReports]).
+// on every node with a broker and a fleet store (ADR-0101). It counts from here
+// on; whether it sends is the company's revision to say ([Engine.applyIssueReports]).
 func (e *Engine) startIssueReports(boot *config.Bootstrap, backends *Backends) {
 	if backends == nil || backends.Queue == nil || backends.Fleet == nil {
 		return
@@ -40,7 +40,7 @@ func (e *Engine) startIssueReports(boot *config.Bootstrap, backends *Backends) {
 
 // startIssueSender runs the reporter's sender on every node that built one, and
 // hands it every panic this process contains. A node without `data` runs no core,
-// and detects as much as any other. Off, the sender waits on a queue nothing fills.
+// and detects as much as any other.
 func (e *Engine) startIssueSender(ctx context.Context) {
 	if e.issueReports == nil {
 		return
@@ -67,23 +67,24 @@ func (e *Engine) stopIssueSender() {
 	}
 }
 
-// applyIssueReports holds the reporter to the revision this node runs, a
-// revision that turns it off included, and to no company at all as off; and the
-// node's copy with it, which hands over the last process's crash where the
-// setting is on.
+// applyIssueReports holds the reporter to the revision this node runs, which says
+// who is told of a defect, a revision that turns sending off and no company at all
+// included. The first revision also hands over what the last process left: a crash
+// waits on this node's disk until somebody can be told of it.
 func (e *Engine) applyIssueReports(ctx context.Context, c *Company) {
-	on := c != nil && c.Config != nil && c.Config.Diagnostics.IssueReports.Enabled
-	if e.issueReports != nil {
-		e.issueReports.SetEnabled(on)
-	}
-	if e.nextStart == nil {
+	if e.issueReports == nil {
 		return
 	}
-	left, err := e.nextStart.Apply(on && e.issueReports != nil)
+	known := c != nil && c.Config != nil
+	e.issueReports.SetEnabled(known && c.Config.Diagnostics.IssueReports.Enabled)
+	if !known || e.nextStart == nil {
+		return
+	}
+	left, err := e.nextStart.Left()
 	if err != nil {
-		log.Warn("issue_reports_next_start_unkept", "error", err.Error(),
-			"hint", "the node could not keep its issue report setting or crash output on its disk; "+
-				"a crash of this process may go unreported")
+		log.Warn("issue_reports_left_unread", "error", err.Error(),
+			"hint", "the node could not read what the last process left on its disk; "+
+				"a crash of that process may go unrecorded")
 	}
 	for _, signal := range left {
 		e.issueReports.Observe(ctx, signal)

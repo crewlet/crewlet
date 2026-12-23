@@ -2,6 +2,7 @@ package harnessprofile_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,8 +160,8 @@ func TestANameSomebodyChoseIsARouteHoweverItIsSpelled(t *testing.T) {
 	key := "sk-" + strings.Repeat("planted0", 5)
 	names := []string{"Planted Team", "planted team", "example.com:planted-project", "example.org:planted-project",
 		"custom:planted", "user:planted-1", "USER:11434", "user:11434", "https://user:planted-2@example.com/", "planted\nname"}
-	for _, variable := range []string{"AWS_PROFILE", "ANTHROPIC_VERTEX_PROJECT_ID", "VERTEX_PROJECT_ID",
-		"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"} {
+	for _, variable := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "ANTHROPIC_VERTEX_PROJECT_ID",
+		"VERTEX_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"} {
 		t.Run(variable, func(t *testing.T) {
 			t.Parallel()
 			seen := map[string]string{}
@@ -195,5 +196,32 @@ func TestANameSomebodyChoseIsARouteHoweverItIsSpelled(t *testing.T) {
 		if got, err := profile.RouteValue(region, "us east 1"); !errors.Is(err, harnessprofile.ErrNotRoute) {
 			t.Errorf("%s: RouteValue(us east 1) = %q, %v; want it refused", region, got, err)
 		}
+	}
+}
+
+// IDENTITY VARIABLES NAMED BY HOW THEY BEGIN TAKE IN EVERY ONE THAT DOES, AND NO
+// CREDENTIAL. A harness reads one region per model, so the variable of a model
+// shipped after this build says where its entry's calls go too; a key named
+// alike never does, since an entry's identity takes none.
+//
+// Mutation: match such a name as it is written, wherever it stands in another,
+// or with a credential's: red.
+func TestIdentityVariablesNamedByHowTheyBeginTakeInNoCredential(t *testing.T) {
+	t.Parallel()
+	profile, err := harnessprofile.Load("opencode",
+		map[string]any{"identity_env": []any{"OPENROUTER_*", "AWS_REGION"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"OPENROUTER_REGION": "eu", "OPENROUTER_REGION_NEXT_MODEL": "us", "OPENROUTER_API_KEY": "sk-placeholder",
+		"MY_OPENROUTER_REGION": "eu", "AWS_REGION": "eu-west-1", "AWS_REGION_OF_ANOTHER": "eu-west-1",
+	}
+	want := []string{"AWS_REGION", "OPENROUTER_REGION", "OPENROUTER_REGION_NEXT_MODEL"}
+	if got := profile.IdentityVariables(env); !slices.Equal(got, want) {
+		t.Errorf("the identity is built from %v, want %v", got, want)
+	}
+	if got := profile.RouteEnv(env); !slices.Equal(got, want) {
+		t.Errorf("the route is %v, want %v", got, want)
 	}
 }

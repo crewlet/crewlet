@@ -110,11 +110,16 @@ func TestTheReorderBufferStopsWhenAHoleWillNotClose(t *testing.T) {
 	if _, err := b.admit([]Record{above(2)}, cursor, ReplayStrict, nil); err != nil {
 		t.Fatalf("the first record above a hole fits: %v", err)
 	}
-	_, err := b.admit([]Record{above(3)}, cursor, ReplayStrict, nil)
+	small := Record{Position: Position{Stream: "s", Generation: 1, Seq: 1}}
+	_, err := b.admit([]Record{small, above(5), above(4)}, cursor, ReplayStrict, nil)
 	if !errors.Is(err, ErrStopped) {
 		t.Fatalf("past the bound the buffer answered %v, want %v", err, ErrStopped)
 	}
 	if cause := stopCauseOf(err); cause != StopHole {
 		t.Errorf("the stop's cause is %q, want %s: the alarm's advice follows it", cause, StopHole)
+	}
+	// NONE IS RELEASED, the two below the hole at 3 included: the loop that ends drops them all.
+	if len(b.held) != 4 {
+		t.Errorf("%d records are held as the loop stops, want all 4", len(b.held))
 	}
 }

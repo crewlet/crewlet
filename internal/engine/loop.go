@@ -31,5 +31,25 @@ func startLoop(ctx context.Context, wait func(context.Context, time.Duration),
 
 func (l *loop) stop() {
 	l.cancel()
-	<-l.done
+	l.wait()
+}
+
+// wait returns once a cancelled loop has: [loop.stop] in two halves, for a run
+// long enough that what the caller stops meanwhile should not wait for it.
+func (l *loop) wait() { <-l.done }
+
+// sayFailing logs, as failing, what a loop's run failed with where that is not what said
+// names, and as passing that one has passed since, and answers what is now said: what
+// fails one run fails the next, and a line every run would bury the rest of the log.
+func sayFailing(ctx context.Context, said string, err error, failing, passing, detail string) string {
+	switch {
+	case err == nil && said == "":
+		return ""
+	case err == nil:
+		log.InfoContext(ctx, passing, "was", said)
+		return ""
+	case err.Error() != said:
+		log.WarnContext(ctx, failing, "error", err.Error(), "detail", detail)
+	}
+	return err.Error()
 }

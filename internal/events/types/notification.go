@@ -210,6 +210,21 @@ type ExternalNotification struct {
 	// surface: absent decodes as nothing owed, like Addressed.
 	Owes string `json:"owes,omitempty"`
 
+	// Comment is set, by the source's own parser, where the notification is a
+	// comment or a message its actor has just written: the salient body is
+	// their words and all of what happened. NIL IS EVERYTHING ELSE, a source
+	// that declares nothing among it: an issue closed, a verdict, somebody
+	// else's edit. A declared one is handed to a run already working on it as
+	// its writer's words (ADR-3065).
+	Comment *NotificationComment `json:"comment,omitempty"`
+
+	// Happened is what happened, as the source's own parser states it for this
+	// recipient, where that is more than words somebody wrote: a check that
+	// failed, an issue closed, a review. The turn's prompt opens on it and a
+	// run already working on it is told it, so each source says it once. NEVER
+	// SET BESIDE COMMENT. An event with neither runs as a turn of its own.
+	Happened *NotificationEvent `json:"happened,omitempty"`
+
 	// Writer is who wrote the record a first-party notification announces
 	// ([NotificationWriter]), and nil on a vendor's. On a coalesced event it
 	// is the latest constituent's, as Sender is, and each constituent keeps
@@ -231,6 +246,51 @@ type ExternalNotification struct {
 	// LATEST constituent; workers iterate this list so every sender in the
 	// merged conversation is observed, not just the last one.
 	Messages []CoalescedMessage `json:"messages,omitempty"`
+}
+
+// NotificationComment is a comment as its source declares it
+// ([ExternalNotification.Comment]).
+type NotificationComment struct {
+	// On is the part of its item the comment was written on, as the source
+	// names it: a file and line, a passage it quotes. Empty for a comment on
+	// the item as a whole. NOT ITS WRITER'S WORDS: whoever named the file chose
+	// them, so a reader is shown it apart from the comment.
+	On string `json:"on,omitempty" untrusted:"name"`
+
+	// Unplaced says the comment is, or may be, on one part of its item and the
+	// source does not name it, so its reader is told to look.
+	Unplaced bool `json:"unplaced,omitempty"` //wiregate:absent-is-false its place is named, or it is on the whole item
+}
+
+// NotificationEvent is what happened, as its source states it
+// ([ExternalNotification.Happened]).
+type NotificationEvent struct {
+	// Did is the engine's sentence. NOTHING SOMEBODY ELSE CHOSE IS IN IT, a
+	// name or a reference included: it is read outside every fence.
+	Did string `json:"did"`
+
+	// Facts are what it is about, one to a line: the item, a failed check's
+	// name, where its log is.
+	Facts []NotificationFact `json:"facts,omitempty"`
+
+	// Left counts the facts [MaxFactsRunes] had no room for.
+	Left int `json:"left,omitempty"` //wiregate:absent-is-zero every fact it states is in Facts
+}
+
+// MaxFactRunes bounds a [NotificationFact]'s value: past any link to a log a
+// host makes.
+const MaxFactRunes = 512
+
+// MaxFactsRunes bounds an event's facts together, labels included: a run is
+// handed them sealed in one item of 8 KiB (sandbox.MaxWakeItemBytes), which this
+// many fit with room for who did it, six bytes to a character JSON escapes and a
+// third more for the seal's encoding.
+const MaxFactsRunes = 700
+
+// NotificationFact is one thing an event names, under the engine's own label.
+type NotificationFact struct {
+	Label string `json:"label"`
+	Value string `json:"value" untrusted:"name"`
 }
 
 // EventType is the "external_notification" wire type.

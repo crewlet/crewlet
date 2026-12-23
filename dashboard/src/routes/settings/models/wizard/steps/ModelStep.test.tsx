@@ -17,23 +17,11 @@ import { emptyDraft, type Draft } from "../draft.ts";
 import { EXECUTORS } from "../../fixtures.ts";
 import { ModelStep } from "./ModelStep.tsx";
 
-// Haiku carries no version: an alias the engine cannot resolve.
+// What the harness answered: Haiku runs a model the catalogue does not list yet.
 const ALIASES = [
-  {
-    id: "opus",
-    name: "Opus",
-    detail: "The harness's latest Opus",
-    model: "claude-opus-5-5",
-    version: "5.5",
-  },
-  {
-    id: "sonnet",
-    name: "Sonnet",
-    detail: "The harness's latest Sonnet",
-    model: "claude-sonnet-5-5",
-    version: "5.5",
-  },
-  { id: "haiku", name: "Haiku", detail: "The harness's latest Haiku" },
+  { id: "opus", name: "Opus", model: "claude-opus-5-5" },
+  { id: "sonnet", name: "Sonnet", model: "claude-sonnet-5-5" },
+  { id: "haiku", name: "Haiku", model: "claude-haiku-9-9" },
 ];
 
 const listing = vi.hoisted(() => ({ answer: null as unknown }));
@@ -52,9 +40,13 @@ const answered: ModelsAnswer = {
   fetched_at: null,
   provider: "anthropic",
   aliases: ALIASES,
-  models: [{ id: "claude-haiku-4-5", name: "Claude Haiku 4.5" }],
+  models: [
+    { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+    { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
+  ],
   docs_url: "https://example.com/models",
-} as unknown as ModelsAnswer;
+};
 
 let latest: Draft;
 function Step({ model, method = "api-key" }: { model: string; method?: Draft["method"] }) {
@@ -77,10 +69,10 @@ function Step({ model, method = "api-key" }: { model: string; method?: Draft["me
 }
 
 /** Opens the step as an edit does: the aliases answer only after the first render. */
-function openEdit(model: string, method?: Draft["method"]) {
+function openEdit(model: string, method?: Draft["method"], answer = answered) {
   listing.answer = null;
   const view = render(<Step model={model} method={method} />);
-  listing.answer = answered;
+  listing.answer = answer;
   view.rerender(<Step model={model} method={method} />);
 }
 
@@ -103,29 +95,39 @@ test.each(ALIASES)(
   },
 );
 
-test("an alias names the version it resolves to beside its name, in the kit's secondary caption", () => {
+test("an alias names the model the harness runs it as today, by the catalogue's name or its id", () => {
   openEdit("opus");
-  expect(screen.getByRole("radio", { name: /^Opus 5\.5The/ })).toBeTruthy();
-  expect(screen.getByRole("radio", { name: /^Sonnet 5\.5The/ })).toBeTruthy();
-  for (const label of screen.getAllByText("5.5")) {
-    expect(label.className).toContain("crewlet-text--caption");
-    expect(label.className).toContain("crewlet-text--tone-secondary");
-  }
-});
-
-test("an alias whose version the engine does not know shows no label", () => {
-  openEdit("opus");
-  expect(screen.getByRole("radio", { name: /^HaikuThe/ })).toBeTruthy();
+  expect(screen.getByText("Runs Claude Opus 5.5 today.")).toBeTruthy();
+  expect(screen.getByText("Runs Claude Sonnet 5.5 today.")).toBeTruthy();
+  expect(screen.getByText("Runs claude-haiku-9-9 today.")).toBeTruthy();
 });
 
 test.each(["cloud", "unchanged"] as const)(
-  "a %s sign-in, which may resolve an alias elsewhere, shows no version",
+  "a %s sign-in, which may run an alias elsewhere, names no model",
   (method) => {
     openEdit("opus", method);
-    expect(screen.getByRole("radio", { name: /^OpusThe/ })).toBeTruthy();
-    expect(screen.queryByText("5.5")).toBeNull();
+    expect(screen.getAllByText("Claude Code picks the model on this sign-in.")).toHaveLength(3);
+    expect(screen.queryByText(/today/)).toBeNull();
   },
 );
+
+// A HARNESS THAT COULD NOT BE ASKED COSTS ITS NAMES ALONE: the field still takes
+// any id with the catalogue's suggestions, and says what is missing and why.
+test("a harness that could not be asked for its names says why, and any id is still taken", () => {
+  openEdit("opus", "api-key", {
+    ...answered,
+    aliases: [],
+    aliases_reason: "claude is not installed on this node",
+  });
+  expect(screen.queryByRole("radio")).toBeNull();
+  const field = screen.getByRole("combobox", { name: /^Model/ }) as HTMLInputElement;
+  expect(field.value).toBe("opus");
+  expect(
+    screen.getByText(
+      /Suggestions from models\.dev\. Claude Code's own names are missing: claude is not installed on this node\.$/,
+    ),
+  ).toBeTruthy();
+});
 
 test("a full model id opens on Another model, named as the catalogue names it and said to be a fixed version", () => {
   openEdit("claude-haiku-4-5");
@@ -155,22 +157,20 @@ test("once the reader chooses, the choice is theirs: Another model stays chosen 
   expect(checked(/^Sonnet/)).toBe(true);
 });
 
-// THE EFFORT CONTROL OFFERS ONLY WHAT THE HARNESS TAKES ON THE MODEL: every Claude
-// Code level on an alias, none on a model it runs without effort, and a harness
-// with no setting says why instead of offering one.
-test("the effort control offers the levels the harness takes on the model", () => {
-  openEdit("opus");
-  fireEvent.click(screen.getByRole("combobox", { name: /Reasoning effort/ }));
-  for (const level of ["Harness default", "low", "medium", "high", "xhigh", "max"])
-    expect(screen.getByRole("option", { name: level })).toBeTruthy();
-  fireEvent.mouseDown(screen.getByRole("option", { name: "xhigh" }));
-  expect(latest.effort).toBe("xhigh");
-  cleanup();
-  openEdit("claude-haiku-4-5");
-  expect(
-    screen.getByText("Claude Code runs claude-haiku-4-5 with no reasoning effort setting."),
-  ).toBeTruthy();
-});
+// THE EFFORT CONTROL OFFERS THE HARNESS'S OWN LEVELS ON EVERY MODEL, one nobody
+// here has heard of included: what a level does on it is the harness's to say. A
+// harness with no setting says why instead of offering one.
+test.each(["opus", "claude-haiku-4-5", "a-model-shipped-today"])(
+  "the effort control offers every level the harness takes on %s",
+  (model) => {
+    openEdit(model);
+    fireEvent.click(screen.getByRole("combobox", { name: /Reasoning effort/ }));
+    for (const level of ["Harness default", "low", "medium", "high", "xhigh", "max"])
+      expect(screen.getByRole("option", { name: level })).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("option", { name: "xhigh" }));
+    expect(latest.effort).toBe("xhigh");
+  },
+);
 
 test("a harness with no effort setting says why", () => {
   render(

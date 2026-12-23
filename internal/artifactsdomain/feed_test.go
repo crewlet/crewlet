@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/changefeed"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -69,6 +70,9 @@ func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 		pm.Metadata[notify.BodySourceField] != string(provenance.SourceArtifactComment) ||
 		pm.Metadata[notify.BodyAuthorField] != "jane" || pm.Subject != "Launch deck" {
 		t.Errorf("pm's wake is %+v", pm)
+	}
+	if pm.Comment == nil || pm.Comment.On != "Slide 2: “Results”, version 3, at the text \"Revenue grew 40%\"" {
+		t.Errorf("the reply is declared %+v, want a comment on the slide it was made on", pm.Comment)
 	}
 	if routed[1].Metadata[artifactsdomain.MetaAddressed] != "" {
 		t.Errorf("the assignee's wake is addressed: %+v", routed[1].Metadata)
@@ -134,9 +138,42 @@ func TestACommentsPromptSaysWhereItWasMadeAndHowToAnswer(t *testing.T) {
 	}
 	stamped := notify.NewPrompts(p).Conversation(in)
 	if got := artifactsdomain.ArtifactConversation(artifact); got == "" || got != stamped {
-		t.Errorf("a remark on the artifact records %q, and a wake about it is stamped %q (ADR-0167)", got, stamped)
+		t.Errorf("a remark on the artifact records %q, and a wake about it is stamped %q (ADR-3065)", got, stamped)
 	}
 	if _, err := json.Marshal(in.Writer); err != nil || in.Writer == nil || in.Writer.Seat != "jane" {
 		t.Errorf("the wake's writer is %+v", in.Writer)
+	}
+}
+
+// A THREAD RESOLVED OR REOPENED IS STATED, in the sentence its prompt opens on,
+// the artifact and the thread named as facts; a remark is its writer's words
+// alone.
+//
+// Mutation: state a remark, or leave a resolution unstated, and a case goes red.
+func TestAThreadsEndIsStatedAndItsRemarksAreNot(t *testing.T) {
+	t.Parallel()
+	for op, c := range map[artifactsdomain.OpKind]struct {
+		payload any
+		states  bool
+	}{
+		artifactsdomain.OpCommentResolve: {artifactsdomain.CommentStatusPayload{V: 1, Version: 4,
+			Notify: snapshot()}, true},
+		artifactsdomain.OpCommentReopen: {artifactsdomain.CommentStatusPayload{V: 1, Notify: snapshot()}, true},
+		artifactsdomain.OpCommentReply: {artifactsdomain.CommentReplyPayload{V: 1, Remark: uuid.NewString(),
+			Body: "Say by how much.", MaxRemarks: 1, Notify: snapshot()}, false},
+	} {
+		rec, artifact := commentRecord(t, op, c.payload)
+		delivery, _, err := artifactsdomain.NewTranslator().Translate(t.Context(), rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		routed, err := artifactsdomain.NewParser(artifactsdomain.ParserOptions{}).Parse(t.Context(),
+			types.RawWebhook{Body: delivery.Body}, nil)
+		if err != nil || len(routed) == 0 {
+			t.Fatalf("%s routed %v (%v)", op, routed, err)
+		}
+		in := routed[0].Inbound
+		in.Fence = provenance.NewBoundary()
+		notifytest.States(t, in, notify.Render(artifactsdomain.Prompt{}, in, nil), c.states, "Launch deck", artifact)
 	}
 }

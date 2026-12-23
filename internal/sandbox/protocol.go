@@ -164,6 +164,11 @@ type Spec struct {
 	// never written back.
 	CredentialRules map[string]harnessprofile.FileRule
 
+	// LoginPaths is every path under a box's home where Harness keeps a login,
+	// whether or not the launch hands it one: what a launch that continues in a
+	// box looks at there ([Coordinator.settleLogin]).
+	LoginPaths []string
+
 	// Secrets is every value the launch hands the box from a credential
 	// position ([HandedSecrets.Values]). A container box's home cache
 	// ([Local.CreateProvisioned]) caches no step that writes one into a file,
@@ -823,9 +828,9 @@ type Result struct {
 	// that session meets again, so none continues it ([resumeRefused]) and its
 	// record says so (types.ExecutorErrorResumeRefused). Set only by a runner
 	// whose decoder reads the refusal as its release was measured to say it;
-	// today Hermes Agent's alone (a resume answer past its client's 8 MiB
-	// frame). Read only on a run that did not succeed, and the box's word, as
-	// ContextExhausted is.
+	// today Hermes Agent's (a resume answer past its client's 8 MiB frame) and
+	// Pi's (a session file with no valid header). Read only on a run that did
+	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
 
 	// RoundCapped says the run ended on the round cap its launch handed it

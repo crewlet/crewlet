@@ -52,6 +52,8 @@ func (Parser) Parse(_ context.Context, w types.RawWebhook, reg *notify.Registry)
 				ChangesField:  strconv.Itoa(len(r.Lines)),
 				OpenField:     strconv.Itoa(r.Open),
 			},
+			// NOTHING STATED (Happened): a review is work the seat is asked to do,
+			// never news about work a run is on.
 			Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
 		},
 		To:     notify.Recipient{Handle: r.Handle},

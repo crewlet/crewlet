@@ -283,7 +283,7 @@ roles:
 	if err != nil {
 		t.Fatalf("executor chain: %v", err)
 	}
-	run := newExecutorRun(member.Provider.(*harness.Provider), runEnv{env: map[string]string{}, defaults: map[string]string{
+	run := newExecutorEnv(member.Provider.(*harness.Provider), runEnv{env: map[string]string{}, defaults: map[string]string{
 		"CLOUD_REGION": "fr-par", "CLAUDE_CODE_USE_VERTEX": "1",
 		"ANTHROPIC_API_KEY": "sk-ant-integration", "CLI_ZONE": "fr-par-1",
 	}, homePaths: map[string]string{"CLI_TOKEN_FILE": ".config/crewlet/token", "CLAUDE_CODE_USE_VERTEX": ".config/crewlet/x"}})

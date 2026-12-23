@@ -91,6 +91,91 @@ func TestAFreshQwenSessionsUsageLineIsChargedWhateverNotesItsRunKept(t *testing.
 	}
 }
 
+// A USAGE LINE THAT SAYS IT IS THE RUN'S ALONE IS CHARGED WHOLE, nothing of the
+// session's earlier runs taken off it (0.31.0's), and a run of several lines is
+// its own only where every one says so. A line that does not say may count them
+// (0.28.4's), so theirs are taken off, or it is charged nothing where they are not
+// known.
+//
+// Mutation: take the earlier runs' off a line that is the run's, take them off
+// none, or read one line of two as the word of both, and a row goes red.
+func TestAUsageLineOfTheRunsOwnIsChargedWhole(t *testing.T) {
+	t.Parallel()
+	_, line := qwenUsageFixture(t) // 3 requests, 30 in, 15 out
+	own := strings.Replace(line, `{"version":1,`, `{"version":1,"runScoped":true,`, 1)
+	if own == line {
+		t.Fatal("the fixture's line does not start as one of Qwen Code's")
+	}
+	earlier := recordSpend{spend: runSpend{input: 10, output: 5}, requests: 1}
+	for name, c := range map[string]struct {
+		lines             string
+		earlier           *recordSpend
+		requests, in, out int
+	}{
+		"its own":                          {own, &earlier, 3, 30, 15},
+		"its own, the session's unread":    {own, nil, 3, 30, 15},
+		"two of its own":                   {own + own, &earlier, 6, 60, 30},
+		"one that does not say":            {line, &earlier, 2, 20, 10},
+		"one of its own, one not saying":   {own + line, &earlier, 5, 50, 25},
+		"not saying, the session's unread": {line, nil, 0, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := qwenUsageBox(t, "0", c.lines)
+			box.Put(PathsFor(box).QwenRunStart(), "s 7\n")
+			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), c.earlier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := total.spend; total.requests != c.requests || got.input != c.in || got.output != c.out || (total.why == "") != (c.requests > 0) {
+				t.Errorf("the run's total is %d requests, %d in, %d out (%q); want %d, %d, %d", total.requests, got.input, got.output,
+					total.why, c.requests, c.in, c.out)
+			}
+		})
+	}
+}
+
+// A REQUEST THAT WAS REFUSED OR LOST IS NO STEP OF ITS RUN'S, though the usage
+// line counts it beside the answered ones: 0.31.0's says how many it was, 0.28.4's
+// does not, and the run's own record does. Where both do, the line's word holds: it
+// counts its memory's own requests too, which the record may not hold. A session's
+// earlier runs' come off with their requests, never twice, and a line that says more
+// failed than were made does not read.
+//
+// Mutation: take none off, take the record's off beside the line's own or in its
+// place, or leave the earlier runs' among the run's, and a row goes red.
+func TestARequestThatFailedIsNoStepOfItsRuns(t *testing.T) {
+	t.Parallel()
+	line := func(requests, errors string) string {
+		return `{"models":{"m":{"requests":` + requests + `,"inputTokens":30,"outputTokens":15,"cachedTokens":0` + errors + `}}}` + "\n"
+	}
+	for name, c := range map[string]struct {
+		line            string
+		earlier, record recordSpend
+		want            int
+	}{
+		"the line says":                  {line("5", `,"errors":1`), recordSpend{}, recordSpend{requests: 4, failed: 1}, 4},
+		"the line says one more":         {line("5", `,"errors":2`), recordSpend{}, recordSpend{requests: 3, failed: 1}, 3},
+		"the record says":                {line("5", ``), recordSpend{}, recordSpend{requests: 4, failed: 1}, 4},
+		"none failed":                    {line("5", ``), recordSpend{}, recordSpend{requests: 4}, 5},
+		"an earlier run's, the line's":   {line("9", `,"errors":2`), recordSpend{requests: 3, failed: 1}, recordSpend{requests: 4, failed: 1}, 4},
+		"an earlier run's, the record's": {line("9", ``), recordSpend{requests: 3, failed: 1}, recordSpend{requests: 4, failed: 1}, 4},
+		"more failed than were made":     {line("5", `,"errors":6`), recordSpend{}, recordSpend{}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := qwenUsageBox(t, "0", c.line)
+			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), &c.earlier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := total.answered(&c.record).requests; got != c.want || (total.why == "") != (c.want > 0) {
+				t.Errorf("the run took %d steps by its usage line (%q), want %d", got, total.why, c.want)
+			}
+		})
+	}
+}
+
 func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	first, _ := qwenUsageFixture(t)
 	// A kill -9 writes no line: the file stands at its launch size.

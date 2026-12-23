@@ -14,8 +14,8 @@ import (
 // [SessionTraits]), so a harness that states none reads as zero.
 
 // threadHarness is a [mainThreadHarness] stating what its read settles: Reads
-// for the seven that count a thread, never for one that reads its summary
-// alone, which a collection would otherwise ask a count it never answers.
+// for one that counts a thread, never for one that reads its summary alone,
+// which a collection would otherwise ask a count it never answers.
 type threadHarness interface {
 	threadTraits() sandbox.ThreadTraits
 }
@@ -135,7 +135,9 @@ func (r routeRole) Valid() bool {
 	return false
 }
 
-// routeVar is one variable a [router] declares, and its role.
+// routeVar is one variable a [router] declares, and its role: by name, or, as
+// a profile's identity_env writes one, by how a harness's variable per model
+// begins and a "*".
 type routeVar struct {
 	Name string
 	Role routeRole

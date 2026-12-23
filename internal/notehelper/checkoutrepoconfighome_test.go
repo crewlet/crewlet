@@ -194,16 +194,16 @@ func TestAHomeFileSwappedOrUnreadableRefusesTheStartAtOnce(t *testing.T) {
 
 // A REFUSED HOME FAILS CHECKOUT-LAUNCH ON ONE LINE OF ITS OWN: it exits 1,
 // its stderr naming the file quoted, so a plugin directory named with a
-// newline forges no line, and what it declares. Not parallel: the adapter
-// runs in its working directory.
+// newline forges no line, and what it declares.
 //
 // Mutations, each red: exit 0 on a refused home; write the file unquoted.
 func TestARefusedHomeFailsTheLaunchOnALineOfItsOwn(t *testing.T) {
+	t.Parallel()
 	const plugin = "x\nnotehelper: y"
 	r := newRepoRun(t, map[string]string{".gemini/config/plugins/" + plugin + "/hooks.json": `{"crewlet_cd34":{}}`})
 	rc := gated()
 	rc.Home = agyHome(r.work)
-	raw, err := json.Marshal(launchConfig{State: r.state, Agents: r.agents, RepoConfig: rc,
+	raw, err := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, RepoConfig: rc,
 		checkoutSpec: agyLaunchSpec()})
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,6 @@ func TestARefusedHomeFailsTheLaunchOnALineOfItsOwn(t *testing.T) {
 	if err = os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(r.work)
 	var stderr bytes.Buffer
 	code := runCheckoutLaunch(t.Context(), flags{config: config}, strings.NewReader(""), &bytes.Buffer{}, &stderr,
 		func(string) string { return "" })

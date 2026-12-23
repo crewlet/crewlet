@@ -143,7 +143,7 @@ func writeOpenCodeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbo
 		return nil, err
 	}
 	home := OpenCode{}.checkoutHome(paths)
-	if err := box.WriteFile(ctx, paths.OpenCodeCheckoutLaunch(), home.launchConfig(openCodeCheckouts(paths, req.Env), req.ReportedRepos)); err != nil {
+	if err := box.WriteFile(ctx, paths.OpenCodeCheckoutLaunch(), home.launchConfig(paths, openCodeCheckouts(paths, req.Env), req.ReportedRepos)); err != nil {
 		return nil, fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	if len(off) > 0 {

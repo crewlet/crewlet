@@ -85,12 +85,21 @@ func TestAnEntrysIDMovesWithWhereItsCallsGoAndWithNothingElseOfItsEnv(t *testing
 			set("ANTHROPIC_BASE_URL", "https://gateway-a.example.com/v2")), false},
 		"the same entry under another fleet's key": {under(testFleet("b"),
 			"primary", AuthEnv, nil), false},
-		"its region moved":        {entry("primary", AuthEnv, set("AWS_REGION", "eu-west-1")), false},
+		"its region moved": {entry("primary", AuthEnv, set("AWS_REGION", "eu-west-1")), false},
+		"a new model's region moved": {entry("primary", AuthEnv,
+			set("VERTEX_REGION_CLAUDE_9_9_OPUS", "eu-west1")), false},
 		"its cloud switch thrown": {entry("primary", AuthEnv, set("CLAUDE_CODE_USE_BEDROCK", "1")), false},
 		"its auth mode moved":     {entry("primary", AuthAPIKey, nil), false},
 	} {
 		if got := tc.p.EntryID(); (got == id) != tc.same {
 			t.Errorf("%s: EntryID = %q beside %q, want the same: %v", name, got, id, tc.same)
+		}
+		// THE SAME ENTRY WITH NO KEY TO NAME IT BY, whose ids are all empty; a
+		// fleet's key is no part of an entry.
+		was := entry("primary", AuthEnv, nil)
+		was.plans, tc.p.plans = nil, nil
+		if got := was.SameEntry(tc.p); got != tc.same && name != "the same entry under another fleet's key" {
+			t.Errorf("%s: SameEntry = %v, want %v", name, got, tc.same)
 		}
 	}
 	// AN AWS PROFILE IS NAMED CASE-SENSITIVELY: Prod and prod are two.
@@ -222,5 +231,31 @@ func TestTheEntryKeyIsNotTheSignInKey(t *testing.T) {
 	}
 	if under("sign-in a", "entry a") == under("sign-in a", "entry b") {
 		t.Error("two registries differing in their entry key give one entry one id")
+	}
+}
+
+// A LOGIN KEPT ELSEWHERE IS ANOTHER ENTRY'S, for one that signs in with it: a
+// launch hands its box the files of the login it began with. An entry gone is
+// no entry.
+//
+// Mutation: compare the route alone, and it goes red.
+func TestAnEntryWhoseLoginMovedIsNotTheSameEntry(t *testing.T) {
+	t.Parallel()
+	built := func(dir string, auth Auth) *Provider {
+		p, err := New(Config{Key: "plan", Harness: "claude-code", Model: "claude-sonnet-5", StateDir: dir, Auth: auth,
+			Timeout: time.Minute})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return p
+	}
+	here, there := t.TempDir(), t.TempDir()
+	plan, key := Auth{Mode: AuthSubscription}, Auth{Mode: AuthAPIKey, APIKey: "sk-ant-placeholder"}
+	if was := built(here, plan); !was.SameEntry(built(here, plan)) || was.SameEntry(built(there, plan)) ||
+		was.SameEntry(nil) {
+		t.Error("a plan's entry is the same only with its login in the same directory")
+	}
+	if !built(here, key).SameEntry(built(there, key)) {
+		t.Error("an entry signing in with a key is another for a directory it signs in with nothing of")
 	}
 }

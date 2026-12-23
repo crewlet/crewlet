@@ -221,24 +221,6 @@ type StatusFields struct {
 	Detail []Path `yaml:"detail,omitempty"`
 }
 
-// ModelAlias is a model name the harness resolves itself ("sonnet" is the harness's
-// latest Sonnet), which no catalogue of the vendor's models lists.
-type ModelAlias struct {
-	ID     string `yaml:"id,omitempty"`
-	Name   string `yaml:"name,omitempty"`
-	Detail string `yaml:"detail,omitempty"`
-	// Model and Version are what the alias resolves to on the vendor's own
-	// service, for the builds WrittenFor names; both empty where not known.
-	Model   string `yaml:"model,omitempty"`
-	Version string `yaml:"version,omitempty"`
-}
-
-// namesVersion reports whether a model id carries a version label, as
-// `5.5` or as `5-5`, so the label cannot drift from the id it is read for.
-func namesVersion(model, version string) bool {
-	return strings.Contains(model, version) || strings.Contains(model, strings.ReplaceAll(version, ".", "-"))
-}
-
 // ReadsLimitWindow reports the window a vendor's sentence names by the
 // profile's [Profile.LimitWindows], or [llm.LimitUnknown].
 func (p *Profile) ReadsLimitWindow(said string) llm.LimitWindow {
@@ -266,9 +248,10 @@ func (p *Profile) SignsInWithEnv(env map[string]string) []string {
 // CredentialEnvNames are the variables that sign this harness in for an entry
 // whose env is env: the headless token's and the API key's, the names it signs
 // in by from an entry's env ([Profile.SignInEnv]), a cloud provider's switch
-// or a gateway's token, which authenticate a box as surely as a key does, and,
-// for a harness that reads its model provider's key from its own environment
-// ([Profile.EnvSignIn]), the credential-named variables env sets.
+// or a gateway's token, which authenticate a box as surely as a key does, what
+// signs in a route env leaves on ([SignInRoute.Signs]), and, for a harness that
+// reads its model provider's key from its own environment ([Profile.EnvSignIn]),
+// the credential-named variables env sets.
 //
 // ONE LIST, read by name and never by value, for the two that must agree on
 // it: a launch judging whether anything in a run's environment signs the
@@ -284,6 +267,16 @@ func (p *Profile) CredentialEnvNames(env map[string]string) []string {
 	for _, name := range p.SignInEnv {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
+		}
+	}
+	for _, r := range p.SignInRoutes {
+		if p.EnvSignIn || r.Switch != "" && !switchedOn(env[r.Switch]) {
+			continue
+		}
+		for _, name := range r.Signs {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
 		}
 	}
 	if p.EnvSignIn {
@@ -317,9 +310,9 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 	}
 	for i, name := range p.IdentityEnv {
 		switch {
-		case !envref.ValidName(name):
-			add("identity_env[%d] %q is not an environment variable name", i, name)
-		case slices.Contains(isolation, name):
+		case !envref.ValidName(strings.TrimSuffix(name, "*")):
+			add("identity_env[%d] %q is not an environment variable name, nor how several begin and a *", i, name)
+		case slices.ContainsFunc(isolation, func(set string) bool { return p.standsFor(name, set) }):
 			add("identity_env[%d] %q is a variable the engine sets to isolate the call", i, name)
 		case p.signsIn(name):
 			add("identity_env[%d] %q is a credential the profile signs in by (token_env, api_key_env, "+
@@ -327,6 +320,7 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 				"entry's identity takes no credential: remove it from identity_env", i, name)
 		}
 	}
+	p.validateSignInRoutes(add)
 	if p.EnvSignIn && len(p.SignInEnv) > 0 {
 		// env_sign_in counts every credential-named variable in an entry's
 		// env, and sign_in_env a fixed list: a profile with both would have
@@ -383,22 +377,6 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 	if len(p.StatusTextArgs) > 0 && len(p.StatusArgs) == 0 {
 		add("status_text_args is set with no status_args: the text form is the doctor's " +
 			"reading of the same command")
-	}
-	seen := map[string]bool{}
-	for i, alias := range p.ModelAliases {
-		switch {
-		case strings.TrimSpace(alias.ID) == "":
-			add("model_aliases[%d].id is empty", i)
-		case seen[alias.ID]:
-			add("model_aliases[%d].id %q is listed twice", i, alias.ID)
-		}
-		seen[alias.ID] = true
-		switch {
-		case (alias.Model == "") != (alias.Version == ""):
-			add("model_aliases[%d] (%s) sets one of model and version: the label is the model's own version, so both are set or neither", i, alias.ID)
-		case alias.Version != "" && !namesVersion(alias.Model, alias.Version):
-			add("model_aliases[%d] (%s) labels model %q as version %q, which its id does not name", i, alias.ID, alias.Model, alias.Version)
-		}
 	}
 	if p.ModelsDocs != "" {
 		if u, err := url.Parse(p.ModelsDocs); err != nil || u.Scheme != "https" || u.Host == "" {
@@ -558,6 +536,12 @@ func (p Profile) cloneSignIn(out *Profile) {
 	}
 	out.SignInEnv = slices.Clone(p.SignInEnv)
 	out.IdentityEnv = slices.Clone(p.IdentityEnv)
+	if p.SignInRoutes != nil {
+		out.SignInRoutes = make([]SignInRoute, len(p.SignInRoutes))
+		for i, r := range p.SignInRoutes {
+			out.SignInRoutes[i] = r.clone()
+		}
+	}
 	out.DeviceLoginArgs = slices.Clone(p.DeviceLoginArgs)
 	if p.DeviceCodePatterns != nil {
 		d := *p.DeviceCodePatterns
@@ -569,7 +553,7 @@ func (p Profile) cloneSignIn(out *Profile) {
 			Method: clonePaths(p.StatusFields.Method), Account: clonePaths(p.StatusFields.Account),
 			Detail: clonePaths(p.StatusFields.Detail)}
 	}
-	out.ModelAliases = slices.Clone(p.ModelAliases)
+	out.ModelRead = p.ModelRead.clone()
 }
 
 // clone copies a report so that no slice or map is shared.

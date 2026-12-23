@@ -2,13 +2,11 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // An entry whose harness reported a spent plan or a rate limit SITS OUT for a
@@ -424,11 +422,6 @@ func (p *Provider) endedHit(end RunEnd, at time.Time) (markerHit, harnessOutput,
 	if event := strings.TrimSpace(end.Event); event != "" {
 		lines = append(lines, event)
 	}
-	if p.profile.EffectiveMarkerScope() == harnessprofile.MarkerScopeEvents {
-		if event := failureEvent(p.profile, end.Error); event != "" {
-			lines = append(lines, event)
-		}
-	}
 	out.stdout = strings.Join(lines, "\n")
 	// THE SAME LINES AS THE RECORD'S: an in-box runner collects its terminal
 	// lines off the run's stream, where a profile whose text phases read their
@@ -441,51 +434,4 @@ func (p *Provider) endedHit(end RunEnd, at time.Time) (markerHit, harnessOutput,
 		return markerHit{}, out, false
 	}
 	return hit, out, ok
-}
-
-// failureEvent is the failure event a run's collected error came out of, as one
-// line of its harness's event stream: the payload put back where the profile's
-// marker path reads it, under the first of its failure event types. Empty when
-// the error is not an object — no payload the harness typed — or the profile names
-// no event to put it in.
-func failureEvent(p harnessprofile.Profile, errText string) string {
-	if len(p.MarkerEvents) == 0 || len(p.EventTypePath) == 0 || len(p.MarkerPath) < 2 {
-		return ""
-	}
-	payload, ok := decodeObject(strings.TrimSpace(errText))
-	if !ok {
-		return ""
-	}
-	event := map[string]any{}
-	if !setPath(event, p.EventTypePath, p.MarkerEvents[0]) ||
-		!setPath(event, p.MarkerPath[:len(p.MarkerPath)-1], payload) {
-		return ""
-	}
-	raw, err := json.Marshal(event)
-	if err != nil {
-		return ""
-	}
-	return string(raw)
-}
-
-// setPath places v at path in doc, building the objects on the way; false
-// where a step of the path is already something other than an object.
-func setPath(doc map[string]any, path harnessprofile.Path, v any) bool {
-	node := doc
-	for i, step := range path {
-		if i == len(path)-1 {
-			node[step] = v
-			return true
-		}
-		next, ok := node[step].(map[string]any)
-		if !ok {
-			if _, taken := node[step]; taken {
-				return false
-			}
-			next = map[string]any{}
-			node[step] = next
-		}
-		node = next
-	}
-	return false
 }

@@ -175,7 +175,8 @@ type memoryLaunch struct {
 	Unread bool `json:"unread,omitempty"`
 
 	// Unready is why the launch could not hand the harness the threads its
-	// memory is of ([memoryThreads]), empty where it did: nothing is taken.
+	// memory is of ([memoryThreads]), empty where it did: nothing made from them
+	// is kept ([memoryThreads.check]).
 	Unready string `json:"unready,omitempty"`
 
 	// Handed is what it handed the harness of them.
@@ -414,7 +415,7 @@ const memoryListingMaxFiles = 1 << 16
 const memoryAloneMaxFiles = 4096
 
 // memoryLaterMaxFiles is what a scope leaves of [memoryListingMaxFiles] for each
-// directory after it, however many files it holds itself: sixteen times what a seat
+// directory after it, however many files it holds itself: twelve times what a seat
 // may keep ([executorkeep.HarnessSetMaxFiles]), so a scope that uses its room up
 // never keeps the memory in another from being taken. A fixed room, not the
 // equal shares bytes have ([shareListing]): how many files each scope holds is
@@ -2337,12 +2338,6 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if rec.Unread {
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
 	}
-	// A HARNESS THAT MAY HAVE DROPPED WHAT NOBODY REMOVED keeps nothing, no
-	// change and no removal: read as the run's, it would empty the seat's memory.
-	if rec.Unready != "" {
-		return sandbox.MemoryTake{}, fmt.Errorf("executor: the launch could not hand %s the threads its memory is "+
-			"of: %s", r.harness.Name(), rec.Unready)
-	}
 	row = row.recorded(rec)
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
 	also := row.recordedAlso(paths, rec.Also, places)
@@ -2461,7 +2456,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	// leave names p, a file of the seat's the take cannot keep, for why; a
 	// state file for being one, so nothing the run removed waits for it.
 	leave := func(p string, why executorkeep.LeftOutReason) {
-		take.LeftOut.Add(p, executorkeep.FileChange{StateFile: row.stateFile(paths, p)}.LeftFor(why))
+		sandbox.LeaveOut(&take.LeftOut, executorkeep.FileChange{Path: p, StateFile: row.stateFile(paths, p)}, why,
+			row.together(""))
 	}
 	if row.Others != nil {
 		var edited memoryEdited
@@ -2560,7 +2556,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		return left || seeded[p] || held.holds(p)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
-		take.LeftOut.AddSized(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
+		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
 	}
 	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room,
 		releases: row.Releases}
@@ -2634,9 +2630,17 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for p, base := range rec.Base {
 		given[p] = base.Digest
 	}
+	if row.Threads != nil {
+		left := rec.Base[row.Threads.Store].Digest
+		for _, c := range take.Changes {
+			if c.Path == row.Threads.Store {
+				left = c.Digest
+			}
+		}
+		take.Together = row.together(left)
+	}
 	take = boundTake(take, given)
 	if row.Threads != nil {
-		take.Together = row.Threads.Store
 		asked := take
 		take.Check = func(ctx context.Context) (string, error) {
 			return row.Threads.check(ctx, box, paths, rec, asked, stores.came, room)
@@ -2690,10 +2694,10 @@ func (r *Runner) MemoryPlaces() []string {
 // given by digest, holds beside its changes ([sandbox.MemoryTake]'s Beside) is
 // named AFTER: a file past the bound is no change, so its copy given counts.
 func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryTake {
-	kept, over := withinSet(take.Changes)
+	kept, over := withinSet(take.Changes, take.Together)
 	take.Changes = kept
 	for _, c := range over {
-		sandbox.LeaveOut(&take.LeftOut, c, executorkeep.LeftOverSet)
+		sandbox.LeaveOut(&take.LeftOut, c, executorkeep.LeftOverSet, take.Together)
 		delete(take.Stores, c.Path)
 	}
 	take.Beside = executorkeep.SkillFilesBeside(given, take.Changes)
@@ -2702,12 +2706,15 @@ func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryT
 
 // withinSet parts changes into those a set may hold, in their own order, and
 // the written files past it: the stores first, which name what the other files
-// are of, then the files their harness loads, then those it only keeps, each in
-// path order, as the log's writer ranks them, up to
-// [executorkeep.HarnessSetMaxBytes] of text and [executorkeep.HarnessSetMaxFiles]
-// files. A removal frees room, so every one is kept and none counted; a store's
-// bytes are bounded as it is rebuilt ([storeTake.keep]).
-func withinSet(changes []executorkeep.FileChange) (kept, over []executorkeep.FileChange) {
+// are of, then the files their harness loads, those it writes again as together
+// says last of them, then those it only keeps, each in path order, as the log's
+// writer ranks them, up to [executorkeep.HarnessSetMaxBytes] of text and
+// [executorkeep.HarnessSetMaxFiles] files. A removal frees room, so every one is
+// kept and none counted; a store's bytes are bounded as it is rebuilt
+// ([storeTake.keep]).
+func withinSet(changes []executorkeep.FileChange, together []executorkeep.Together) (kept,
+	over []executorkeep.FileChange) {
+
 	written := make([]executorkeep.FileChange, 0, len(changes))
 	for _, c := range changes {
 		if c.Digest != "" {
@@ -2715,7 +2722,8 @@ func withinSet(changes []executorkeep.FileChange) (kept, over []executorkeep.Fil
 		}
 	}
 	slices.SortFunc(written, func(a, b executorkeep.FileChange) int {
-		return cmp.Or(executorkeep.FileRank(a.Binary, a.Unloaded)-executorkeep.FileRank(b.Binary, b.Unloaded), strings.Compare(a.Path, b.Path))
+		return cmp.Or(executorkeep.FileRank(a.Binary, executorkeep.WrittenAgain(together, a.Path), a.Unloaded)-
+			executorkeep.FileRank(b.Binary, executorkeep.WrittenAgain(together, b.Path), b.Unloaded), strings.Compare(a.Path, b.Path))
 	})
 	past := map[string]bool{}
 	size, files := int64(0), 0

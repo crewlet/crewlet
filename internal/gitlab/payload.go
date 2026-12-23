@@ -9,8 +9,10 @@
 package gitlab
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,6 +83,56 @@ type attrs struct {
 	// CreatedAt is GitLab's instant for the object, a note's place in its
 	// thread.
 	CreatedAt instant `json:"created_at"`
+
+	// Type, LineCode, Position and Diff are a note's place on a diff
+	// ([attrs.place]).
+	Type     string   `json:"type"`
+	LineCode string   `json:"line_code"`
+	Position diffSpot `json:"position"`
+	Diff     diffSpot `json:"st_diff"`
+}
+
+// diffNote is a note's `type` where it is on a line of a diff (docs.gitlab.com,
+// "Discussions API").
+const diffNote = "DiffNote"
+
+// diffSpot is a place in a diff as a note hook carries one: `position`, in the
+// shape the Discussions API documents, null for a note on the item as a whole; or
+// `st_diff`, the file of a commit's, which names no line. A NUMBER ON OTHER HOOKS,
+// an issue's rank among them, so what it cannot read is no place, never a
+// decode error.
+type diffSpot struct {
+	OldPath string `json:"old_path"`
+	NewPath string `json:"new_path"`
+	OldLine int    `json:"old_line"`
+	NewLine int    `json:"new_line"`
+}
+
+// UnmarshalJSON implements [json.Unmarshaler]: never an error, see [diffSpot].
+func (d *diffSpot) UnmarshalJSON(raw []byte) error {
+	type fields diffSpot
+	var read fields
+	if json.Unmarshal(raw, &read) == nil {
+		*d = diffSpot(read)
+	}
+	return nil
+}
+
+// place is the part of a diff a note is on, "" for none, and whether it is on one
+// the hook does not name.
+func (a attrs) place() (on string, unplaced bool) {
+	switch at := a.Position; {
+	case at.NewPath != "" && at.NewLine > 0:
+		return at.NewPath + ":" + strconv.Itoa(at.NewLine), false
+	case at.OldPath != "" && at.OldLine > 0:
+		return at.OldPath + ":" + strconv.Itoa(at.OldLine) + ", before the change", false
+	case at.NewPath != "" || at.OldPath != "":
+		return cmp.Or(at.NewPath, at.OldPath), false
+	}
+	if on = cmp.Or(a.Diff.NewPath, a.Diff.OldPath); on != "" {
+		return on, a.LineCode != ""
+	}
+	return "", a.Type == diffNote || a.LineCode != ""
 }
 
 // instant is a payload timestamp in either format GitLab has sent: ISO 8601

@@ -1,6 +1,7 @@
 package machine_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,15 +15,18 @@ import (
 // THIS MACHINE READS, whichever platform the release runs on: every figure the
 // platform has is there, within what the machine has, and none that ought to
 // read is reported as failed. It is what says the kernel's files, or the calls
-// macOS answers them by, still hold what this package reads.
+// macOS answers them by, still hold what this package reads. The processors counted
+// before any reading are the ones the readings say.
 //
-// Mutation: ask macOS for a figure by another number, or read another field of
-// /proc/stat, and it is absent or past what the machine has.
+// Mutations, each red: ask macOS for a figure by another number, or read another
+// field of /proc/stat, and it is absent or past what the machine has; count the
+// processors some other way.
 func TestThisMachineReads(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	m := machine.NewMeter(func() []machine.Dir { return []machine.Dir{{Holds: machine.HoldsTemp, Path: dir}} })
-	first, _, err := m.Read()
+	m := machine.NewMeter(func() []machine.Dir { return []machine.Dir{{Holds: machine.HoldsTemp, Path: dir}} },
+		func(context.Context) (machine.Counted, error) { return machine.Counted{}, nil })
+	first, _, err := m.Read(t.Context())
 	if err != nil {
 		t.Fatalf("reading this machine: %v", err)
 	}
@@ -38,13 +42,16 @@ func TestThisMachineReads(t *testing.T) {
 			t.Fatalf("a minute of readings gave no use of the processors: %+v", r.CPU)
 		default:
 		}
-		if r, _, err = m.Read(); err != nil {
+		if r, _, err = m.Read(t.Context()); err != nil {
 			t.Fatalf("reading this machine again: %v", err)
 		}
 	}
 	if r.CPU.Cores <= 0 || r.CPU.Cores > float64(runtime.NumCPU()) || *r.CPU.Used < 0 {
 		t.Errorf("read %v cores of which %v used, on a machine that schedules this on %d", r.CPU.Cores, *r.CPU.Used,
 			runtime.NumCPU())
+	}
+	if cores, err := machine.Cores(); err != nil || cores != r.CPU.Cores {
+		t.Errorf("counted %v cores (%v) before a reading that says %v", cores, err, r.CPU.Cores)
 	}
 	if !r.CPU.Limited && (*r.CPU.Used > r.CPU.Cores || r.CPU.LoadAverage == nil) {
 		t.Errorf("read %v of %v cores used and a load of %v", *r.CPU.Used, r.CPU.Cores, r.CPU.LoadAverage)

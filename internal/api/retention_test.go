@@ -843,7 +843,7 @@ func TestEveryLogsAcknowledgementStandsBesideTheOthers(t *testing.T) {
 	}
 	counted := coord.CountedBackups(points, true)
 	for _, ack := range acks {
-		newest, ok := coord.NewestBackupOf(counted, ack.stream)
+		newest, ok := coord.NewestBackupOf(counted, ack.stream, ack.generation, false)
 		if !ok {
 			t.Errorf("%s is covered by no acknowledgement after all three were "+
 				"given — a later one replaced it (register %+v)", ack.stream, points)
@@ -1455,6 +1455,12 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 	node.view.Splitting = "node-b already re-anchored CREWLET_TRACKER_LOG"
 	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["splitting"] != node.view.Splitting {
 		t.Fatalf("a reanchor that would split the fleet answered %v, want why", body)
+	}
+	// WHAT ONE WOULD GO ON WITHOUT, on a log each node keeps its own copy of.
+	node.view.Lacking, node.view.OwnCopy = "it no longer holds records these rows lack", true
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["lacking"] != node.view.Lacking ||
+		body["own_copy"] != true {
+		t.Fatalf("a reanchor that goes on without records answered %v, want why", body)
 	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||

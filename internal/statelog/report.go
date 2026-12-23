@@ -584,6 +584,10 @@ type DomainInputs struct {
 	FirstSeq, LastSeq, Bytes, MaxBytes uint64
 	StreamReadable                     bool
 
+	// OldestAge is how old the log's first record is on the log's own clock, zero
+	// where it holds none or was not read.
+	OldestAge time.Duration
+
 	// BytesPerDay is the log's measured daily intake, nil where nothing
 	// was measured. See [DomainReport.BytesPerDay].
 	BytesPerDay *uint64
@@ -622,6 +626,14 @@ type DomainInputs struct {
 	// proof can be on the fleet's time (coord.BackupPoint.At's Age): what the
 	// backup-age alarm ages. Nil where no backup covers the log.
 	BackupAge *time.Duration
+
+	// BackupEarlier is that the copy is of the log as it was before a reanchor, so
+	// nothing of the log as it is now is backed up. BackupAge is nil then.
+	BackupEarlier bool
+
+	// CreatedAt is when the log was made ([Runner.StreamCreatedAt]), and zero
+	// where that is unknown: how long one no backup covers has gone without.
+	CreatedAt time.Time
 
 	// SnapshotSkip is this node's snapshot loop's own reason for taking
 	// none, empty when it is taking them.
@@ -862,7 +874,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 			State:  state,
 			Seq:    seq,
 			Detail: t.Detail,
-			Remedy: in.remedy(t.Name),
+			Remedy: in.remedy(t),
 		})
 	}
 	if out.BlockedBy != "" {
@@ -900,8 +912,8 @@ func termState(t Term) TermState {
 // remedy is what an operator does about one term. The age floor, which binds
 // on a fleet where nothing is wrong, gets one too: a blank beside it reads as
 // an incomplete surface, so the healthy answer is written as an answer.
-func (in ReportInputs) remedy(name TermName) string {
-	switch name {
+func (in ReportInputs) remedy(t Term) string {
+	switch t.Name {
 	case TermApplied:
 		return "A counted node is behind the rest, or its last position is on another history " +
 			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
@@ -911,16 +923,14 @@ func (in ReportInputs) remedy(name TermName) string {
 			"running, or a crashed one is still heartbeating. It clears itself " +
 			"when the holder finishes or goes stale."
 	case TermBackupFloor:
+		said := "No complete backup inside `backup_max_age`. Run `crewlet backup`, then " +
+			"find why the data nodes' own schedule took none (`backup_schedule_skipped` " +
+			"or `backup_schedule_failed` in their logs, unless `backup.enabled` is " +
+			"false); or set `backup_floor: operator` and run `crewlet retention ack`."
 		if in.BackupOwner != "" {
-			return fmt.Sprintf("No complete backup inside `backup_max_age`. Run "+
-				"`crewlet backup`, or set `backup_floor: operator` and run "+
-				"`crewlet retention ack`. This company's backup owner is %q.",
-				in.BackupOwner)
+			said += fmt.Sprintf(" This company's backup owner is %q.", in.BackupOwner)
 		}
-		return "No complete backup inside `backup_max_age`. Run `crewlet backup`, " +
-			"or set `backup_floor: operator` and run `crewlet retention ack`. No " +
-			"backup owner is configured: set `retention.backup_owner` so the " +
-			"next person reading this knows whose job it is."
+		return said
 	case TermSnapshotFloor:
 		return fmt.Sprintf("Fewer than %d nodes hold a verified snapshot. The "+
 			"snapshot block names each node and its loop's own skip reason.",
@@ -929,6 +939,10 @@ func (in ReportInputs) remedy(name TermName) string {
 		return "The wake feed has not scanned this far. A record it has not seen " +
 			"is one nobody has been told about, so the trim waits for it."
 	case TermAgeFloor:
+		if !t.Known {
+			return "The broker did not answer for the log's records, and the term says " +
+				"with what. Check the broker; the trim tries again at every tick."
+		}
 		return "Nothing is wrong: `min_age` is the binding term, which is what a " +
 			"healthy fleet looks like."
 	}
@@ -1129,7 +1143,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		perDomain := Reading{
 			HeadroomFraction: d.HeadroomFraction,
 			TrimBlockedBy:    string(d.BlockedBy),
-			TrimPastWindow:   pastWindow(d),
+			TrimPastWindow:   pastWindow(d, held.OldestAge, in.ReplayWindow),
 			// The row's MaxBytes is set only where the stream answered
 			// with a ceiling: an unknown ceiling is not a small one.
 			LogBytesPerDay: d.BytesPerDay,
@@ -1153,7 +1167,10 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		if d.BlockedBy != "" && !d.BlockedSince.IsZero() {
 			perDomain.TrimBlockedFor = in.At.Sub(d.BlockedSince)
 		}
-		perDomain.BackupAge = held.BackupAge
+		perDomain.BackupAge, perDomain.BackupEarlier = held.BackupAge, held.BackupEarlier
+		if !held.CreatedAt.IsZero() {
+			perDomain.LogAge = Age(in.At.Sub(held.CreatedAt))
+		}
 		fired := Evaluate(perDomain)
 		// Folded only where both fire on this log: the trim_blocked raised
 		// on the backup term and the log's own backup_age.
@@ -1219,15 +1236,24 @@ func withEntry(entries []AlarmDomain, entry AlarmDomain) []AlarmDomain {
 // first. The term is a tick old and the bounds current, which can only
 // undercount, since a blocked trim has removed nothing since. It counts
 // sequences: on a compacted log, with holes, an upper bound, and zero is still
-// exactly nothing. Zero where nothing is known: an unread stream, an empty log,
-// or no published floor.
-func pastWindow(d DomainReport) uint64 {
+// exactly nothing. WHERE THE AGE TERM WAS NOT READ it is every sequence the log
+// holds, once its first record, oldest old, is past the window: the alarm would be
+// silent for the very fault that holds the trim, and a log of young records has
+// nothing overdue whichever term failed. Zero where nothing is known: an unread
+// stream, an empty log, or no published floor.
+func pastWindow(d DomainReport, oldest, window time.Duration) uint64 {
 	if d.LastSeq == 0 || d.LastSeq < d.FirstSeq {
 		return 0
 	}
 	for _, t := range d.Terms {
-		if t.Name != TermAgeFloor || t.State != TermKnown {
+		if t.Name != TermAgeFloor {
 			continue
+		}
+		if t.State == TermUnreadable && oldest > window {
+			return d.LastSeq - d.FirstSeq + 1
+		}
+		if t.State != TermKnown {
+			return 0
 		}
 		keep := min(t.Seq, d.LastSeq+1)
 		if keep <= d.FirstSeq {

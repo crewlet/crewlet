@@ -39,7 +39,7 @@ func copilotRepoLaunched(t *testing.T, files map[string]string) (Paths, string) 
 	}
 	writeHostProgram(t, p.CopilotNoteHelper(), bin, 0o700)
 	spec := copilotCheckouts(copilotRepoConfig(sandbox.RunRequest{}, p))
-	if err = os.WriteFile(p.CopilotCheckoutLaunch(), Copilot{}.checkoutHome(p).launchConfig(spec, nil), 0o600); err != nil {
+	if err = os.WriteFile(p.CopilotCheckoutLaunch(), Copilot{}.checkoutHome(p).launchConfig(p, spec, nil), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"checkout-launch"}, {"copilot-launch", "-keep", "-1"}} {

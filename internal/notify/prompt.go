@@ -174,6 +174,18 @@ type Inbound struct {
 	// under the object a person holds. Zero on every vendor edge.
 	Origin types.TriggerOrigin
 
+	// Comment declares that this is a comment or a message its actor has just
+	// written, nothing else having happened ([types.ExternalNotification.Comment]):
+	// SET BY THE PARSER, the one place that knows what the event was
+	// ([Commented] for a source that stamps who wrote the body). A parser that
+	// sets nothing has declared none.
+	Comment *types.NotificationComment
+
+	// Happened is what happened, where that is more than words somebody wrote
+	// ([types.ExternalNotification.Happened]): SET BY THE PARSER PER RECIPIENT,
+	// and what the source's prompt opens on. Never beside Comment.
+	Happened *types.NotificationEvent
+
 	// Fence is the token a prompt fences the foreign text it weaves into the
 	// trigger under ([provenance.Fence]): minted by the delivery for this
 	// wake alone and recorded on the notification it publishes, so the turn

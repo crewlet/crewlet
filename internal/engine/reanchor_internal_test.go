@@ -1230,8 +1230,8 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 // A REANCHOR OF THE USAGE LOG ENDS BY PUBLISHING EVERY DAY AGAIN.
 //
-// A restored usage log is followed from its end, so the re-anchoring node
-// misses what data nodes published since and a day unmoved after stays stale.
+// What a node published into the records a restored usage log lost is in its own
+// rows alone, and a day unmoved after stays stale on every other node.
 // Its reanchor is a rise in its generation, which every data node's publisher
 // answers by republishing every day its event log holds (internal/usage's
 // republish.go). The heartbeat hands the publisher each data node's generation
@@ -1383,19 +1383,31 @@ func appendEviction(t *testing.T, running *runningLog, opID, node string) uint64
 	return appendEvictionAs(t, running, opID, node, 0, "")
 }
 
+// appendReadmission appends the record that takes node's eviction back.
+func appendReadmission(t *testing.T, running *runningLog, opID, node string) uint64 {
+	t.Helper()
+	return appendStanding(t, running, opID, 0, "", worklet.Eviction{NodeID: node, Readmitted: true})
+}
+
 // appendEvictionAs is [appendEviction] as a named writer standing in a given
 // generation publishes it: the two stamps a peer's record carries.
 func appendEvictionAs(t *testing.T, running *runningLog, opID, node string,
 	gen uint32, writer string) uint64 {
 
 	t.Helper()
-	subject := worklet.EvictionSubject(node)
-	body, err := json.Marshal(worklet.Eviction{
-		V: worklet.DocumentVersion, NodeID: node, EvictedBy: "ops-1",
-		EvictedAt: time.Now().UTC(),
-	})
+	return appendStanding(t, running, opID, gen, writer, worklet.Eviction{NodeID: node})
+}
+
+// appendStanding appends one record on a node's standing, an eviction or a readmission.
+func appendStanding(t *testing.T, running *runningLog, opID string, gen uint32, writer string,
+	standing worklet.Eviction) uint64 {
+
+	t.Helper()
+	subject := worklet.EvictionSubject(standing.NodeID)
+	standing.V, standing.EvictedBy, standing.EvictedAt = worklet.DocumentVersion, "ops-1", time.Now().UTC()
+	body, err := json.Marshal(standing)
 	if err != nil {
-		t.Fatalf("encode the eviction: %v", err)
+		t.Fatalf("encode the standing: %v", err)
 	}
 	record, err := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
@@ -1414,7 +1426,7 @@ func appendEvictionAs(t *testing.T, running *runningLog, opID, node string,
 	seq, _, err := running.log.Append(t.Context(), spec.SubjectPrefix+"."+wire.String(),
 		opID, nil, running.signer.Seal(record))
 	if err != nil {
-		t.Fatalf("append the eviction of %s: %v", node, err)
+		t.Fatalf("append the standing of %s: %v", standing.NodeID, err)
 	}
 	return seq
 }
@@ -1497,11 +1509,12 @@ func notReanchored(t *testing.T, e *Engine, domain string, before cursorRow, dur
 }
 
 // takenOfItsOwn reports a record a log takes on a booting node whatever a
-// reanchor does: every alarm the node raises (a fresh node's backup_age among
-// them) is kept as an episode on the Advisor's log ([advisordomain.KindAlarm]),
-// a write no reanchor of another log makes.
+// reanchor does: every alarm the node raises is kept as an episode on the
+// Advisor's log ([advisordomain.KindAlarm]), and so is each minute of its machine
+// ([advisordomain.KindMachines]), writes no reanchor of another log makes.
 func takenOfItsOwn(domain string, env statelog.Envelope) bool {
-	return domain == (advisordomain.Domain{}).Name() && env.Kind == string(advisordomain.KindAlarm)
+	own := []string{string(advisordomain.KindAlarm), string(advisordomain.KindMachines)}
+	return domain == (advisordomain.Domain{}).Name() && slices.Contains(own, env.Kind)
 }
 
 // testActivation is the activation an internal test's direct container writes

@@ -49,7 +49,7 @@ type BrowserStep struct {
 	Harness string
 	DeferAt int
 	// Bridged is how many tools the run's bridge lists ([Opening.Tools]), and
-	// InBox how many the box's own servers list ([LaunchRequest.MCPTools]).
+	// InBox how many the box's own servers list ([Given.MCPTools]).
 	Bridged int
 	InBox   int
 }
@@ -169,7 +169,7 @@ func EnsureBrowser(ctx context.Context, box Sandbox, step BrowserStep) (BrowserO
 			cause = unreadable.Cause
 		}
 		// THE EXIT STATUS, NEVER STDERR: a container exec answers a command
-		// that exited non-zero with its code and no error (exitOnly), and
+		// that exited non-zero with its code and no error ([runHost]), and
 		// what stderr holds is the box's to write.
 		if cause == browser.CauseNoLine && res.ExitCode != 0 {
 			detail = fmt.Sprintf("ensure exited %d and printed no line", res.ExitCode)

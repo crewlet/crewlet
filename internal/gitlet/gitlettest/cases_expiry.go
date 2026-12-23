@@ -28,8 +28,7 @@ func anExpiredBranchIsRestoredFromItsPushRow(t *testing.T, newFleet NewFleet) {
 
 	report := c.Fleet.Retain(t, time.Now().Add(gitlet.RefExpiry+time.Hour))
 	if report.RefsExpired != 1 || len(report.ExpiryFailed) != 0 || report.ExpiryUnread != "" {
-		t.Fatalf("the pass = expired %d failed %v unread %q, want %s expired", report.RefsExpired,
-			report.ExpiryFailed, report.ExpiryUnread, branch)
+		t.Fatalf("the pass = %+v, want %s expired", report, branch)
 	}
 	if got, live := c.Rows().Refs[branch]; live {
 		t.Fatalf("%s is still at %s after its expiry", branch, got)

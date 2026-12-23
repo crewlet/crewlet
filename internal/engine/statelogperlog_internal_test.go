@@ -212,7 +212,7 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 		if f.Domain == (worklet.Domain{}).Name() {
 			found = true
 			floorFields := []string{"at", "blocked_by", "blocked_since", "by", "domain",
-				"floor", "generation", "terms", "trim_to"}
+				"floor", "generation", "removed", "removed_at", "removed_from", "terms", "trim_to"}
 			for _, key := range jsonKeys(t, f) {
 				if !slices.Contains(floorFields, key) {
 					t.Errorf("the tracker's floor carries %q, which a floor does not: %v",

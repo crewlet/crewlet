@@ -240,7 +240,7 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 	bool, executorkeep.BoxLoss, error) {
 
 	req := launchReq(turn)
-	req.Spec, req.Setup = spec, setup
+	req.Spec, req.given.Setup = spec, setup
 	req.Spec.Harness = "claude-code"
 	req.Session = &SessionContinuation{Base: true, Brief: leadWords["Brief"], Replaced: leadWords["Replaced"]}
 	opened := PendingRun{TurnID: turn, AgentHandle: "swe",

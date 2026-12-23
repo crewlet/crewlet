@@ -174,19 +174,13 @@ type probeFetch struct {
 	// [probeFetch.awaitAnswered] fails at once rather than at its bound.
 	stopped func() error
 
-	// released counts the deliveries the loop handed back unconsumed, by
-	// sequence ([statelog.Message.Release]); redeliver is what the next
-	// fetch owes for them ahead of the queue, as a broker answers a negative
-	// acknowledgement: the record the log holds at each sequence NOW, which
-	// a restore may have replaced.
-	released  map[uint64]int
-	redeliver []statelog.Message
-
-	// behind has what is handed back arrive after everything queued, as a broker's
-	// does where a request already took the newer records; unplaced is how many
-	// placements of the consumer ([statelog.Fetcher]) still fail.
-	behind   bool
+	// unplaced is how many placements of the consumer ([statelog.Fetcher]) still
+	// fail.
 	unplaced int
+
+	// placed is every position the loop put its reader back at, the start of a
+	// loop over a reader nothing was fetched from aside ([statelog.Fetcher]).
+	placed []uint64
 
 	// log is every record offered, by sequence; a later offer REPLACES the
 	// earlier, as a broker restored from an older copy and written past a
@@ -194,6 +188,10 @@ type probeFetch struct {
 	// Bounds reports in place of the highest offered.
 	log map[uint64]statelog.Message
 	end *uint64
+
+	// answer, when set, is the record [probeFetch.Since] answers whatever it was
+	// asked for, as a leader replaced a moment ago can.
+	answer uint64
 
 	// withhold is how many queued records every fetch keeps back while
 	// Pending still counts them: a consumer at its in-flight ceiling.
@@ -232,8 +230,7 @@ func (f *probeFetch) afterFetch(n int, hook func()) {
 }
 
 func newProbeFetch() *probeFetch {
-	return &probeFetch{acked: map[uint64]int{}, released: map[uint64]int{},
-		log: map[uint64]statelog.Message{}}
+	return &probeFetch{acked: map[uint64]int{}, log: map[uint64]statelog.Message{}}
 }
 
 // probeStoredAt is the broker instant the probe log stamps the record at seq
@@ -291,23 +288,6 @@ func (f *probeFetch) record(seq uint64, storedAt time.Time, env statelog.Envelop
 			f.acked[seq]++
 			return nil
 		},
-		Release: func() error {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.released[seq]++
-			now, held := f.log[seq]
-			if !held {
-				return nil
-			}
-			// ONCE: a record already owed the next fetch is not owed twice.
-			for _, owed := range slices.Concat(f.redeliver, f.queue) {
-				if owed.Seq == seq {
-					return nil
-				}
-			}
-			f.redeliver = append(f.redeliver, now)
-			return nil
-		},
 	}
 }
 
@@ -359,6 +339,22 @@ func (f *probeFetch) Bounds(context.Context) (uint64, uint64, error) {
 	return first, last, nil
 }
 
+// Since is the oldest record held that was stored at or after at.
+func (f *probeFetch) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, held := f.log[f.answer]; held {
+		return f.answer, m.StoredAt, true, nil
+	}
+	var oldest uint64
+	for seq, m := range f.log {
+		if !m.StoredAt.Before(at) && (oldest == 0 || seq < oldest) { //fixedwait:stated the instants the test stored its records at
+			oldest = seq
+		}
+	}
+	return oldest, f.log[oldest].StoredAt, oldest > 0, nil
+}
+
 // At is the record the log holds at seq.
 func (f *probeFetch) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	f.mu.Lock()
@@ -397,14 +393,6 @@ func (f *probeFetch) Fetch(ctx context.Context, maxMessages, maxBytes int, wait 
 			f.mu.Unlock()
 			return nil, errors.New("the probe broker did not answer")
 		}
-		// WHAT WAS HANDED BACK COMES FIRST, ahead of the undelivered.
-		if len(f.redeliver) > 0 {
-			if f.behind {
-				f.queue, f.redeliver = slices.Concat(f.queue, f.redeliver), nil
-			} else {
-				f.queue, f.redeliver = slices.Concat(f.redeliver, f.queue), nil
-			}
-		}
 		if deliverable := len(f.queue) - f.withhold; deliverable > 0 {
 			n := min(deliverable, maxMessages)
 			out := f.queue[:n]
@@ -442,7 +430,8 @@ func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
 		f.unplaced--
 		return errors.New("the probe broker did not place the consumer")
 	}
-	f.queue, f.redeliver = nil, nil
+	f.placed = append(f.placed, after)
+	f.queue = nil
 	for _, seq := range slices.Sorted(maps.Keys(f.log)) {
 		if seq > after {
 			f.queue = append(f.queue, f.log[seq])
@@ -454,15 +443,14 @@ func (f *probeFetch) ResumeAt(_ context.Context, after uint64) error {
 func (f *probeFetch) Pending(context.Context) (uint64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return uint64(len(f.redeliver) + len(f.queue)), nil
+	return uint64(len(f.queue)), nil
 }
 
-// releaseCount is how many times the delivery at seq was handed back
-// unconsumed.
-func (f *probeFetch) releaseCount(seq uint64) int {
+// placements is every position the loop put its reader back at.
+func (f *probeFetch) placements() []uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.released[seq]
+	return slices.Clone(f.placed)
 }
 
 // fail makes the broker answer its next n fetches with an error.
@@ -671,10 +659,10 @@ func (h *applyHarness) rebuildWith(domain statelog.Domain, created time.Time,
 		Node:               h.db,
 		DB:                 h.estate,
 		Checkpoint:         checkpoint.At,
-		CheckpointStoredAt: checkpoint.StoredAt,
-		StreamCreatedAt:    created,
-		Epoch:              h.epoch,
-		Metrics:            recorder,
+		CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
+		StreamCreatedAt: created,
+		Epoch:           h.epoch,
+		Metrics:         recorder,
 	})
 	if err != nil {
 		h.t.Fatalf("NewRunner: %v", err)
@@ -3274,5 +3262,42 @@ func TestALogsBarriersAreCountedWhereTheyAreApplied(t *testing.T) {
 	if counted != 2 {
 		t.Fatalf("the log took 2 barriers in the last day and the window counts "+
 			"%d: a replayed backlog's barriers were filed as today's reads", counted)
+	}
+}
+
+// ROWS OF A DELETED STREAM SAY SO BEFORE THE LOOP HAS LOADED THEM. The heartbeat can
+// publish a position first: named as one on the live stream, the trim counts its number
+// there and removes records the node has yet to read.
+func TestARunnerNamesTheStreamItsCheckpointIsOnBeforeItsLoopRuns(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 5, 1, 12, 0, 0, 123_456_789, time.UTC)
+	for name, tt := range map[string]struct {
+		keyed   time.Time
+		want    time.Time
+		foreign bool
+	}{
+		"a deleted stream":                     {keyed: live.Add(-time.Hour), want: live.Add(-time.Hour), foreign: true},
+		"the live one, at the row's precision": {keyed: live.Truncate(time.Microsecond), want: live},
+		"no checkpoint":                        {want: live},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
+				d.Checkpoint.Seq, d.CheckpointKeyedTo, d.StreamCreatedAt = 6, tt.keyed, live
+			})
+			if got := h.runner.KeyedTo(); !got.Equal(tt.want) {
+				t.Errorf("its positions are keyed to %s, want %s", got, tt.want)
+			}
+			// AND WITH THE POSITION, in the one reading each is published or judged from.
+			if at, got := h.runner.ReachedOn(); at.Seq != 6 || !got.Equal(tt.want) {
+				t.Errorf("it stands at %d on the stream of %s, want 6 on that of %s", at.Seq, got, tt.want)
+			}
+			if got := h.runner.Stance(); got.At.Seq != 6 || !got.KeyedTo.Equal(tt.want) {
+				t.Errorf("it publishes %d on the stream of %s, want 6 on that of %s", got.At.Seq, got.KeyedTo, tt.want)
+			}
+			if err := h.runner.StreamIdentity(); errors.Is(err, statelog.ErrStreamRecreated) != tt.foreign {
+				t.Errorf("its identity reads %v, want the rebuild named: %v", err, tt.foreign)
+			}
+		})
 	}
 }

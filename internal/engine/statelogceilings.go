@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/jsprovision"
-	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -81,13 +80,13 @@ func (c domainCeiling) scaleFloor() int64 {
 // AT MOST TWO THIRDS: the mailboxes, coordination buckets and join snapshot on
 // the same broker reserve nothing, so what the logs leave must cover the `nats`
 // object bucket's quarter ([objectsBucketShare]), taken of the limit first. AT
-// LEAST 0.593: a re-embedding puts the whole corpus in the vector changelog's
-// window (8.46 GB at the reference company's fifth year), which must fit beside
-// the other logs' asks on a 64 GiB volume (a newly registered log moves the
-// bound: TestTheVectorChangelogIsCreatedToHoldAModelChange). Five eighths is the
-// smallest eighth past it; under the default `nats` bucket the same re-embedding
-// fits from about 88 GiB free (docs/guides/replication.md, "What the code log's
-// reservation costs").
+// LEAST 0.609: a re-embedding puts the whole corpus in the vector changelog's
+// window (8.46 GB at the reference company's fifth year), which must leave the
+// log clear of its alarm beside the other logs' asks and the `nats` bucket on a
+// 100 GiB volume (TestTheVectorChangelogIsCreatedToHoldAModelChange: a log that
+// asks for more moves it). Five eighths is the smallest eighth past it; under
+// the same bucket the same re-embedding fits from about 89 GiB free
+// (docs/guides/replication.md, "What the code log's reservation costs").
 const StreamBudgetShare = 0.625
 
 // MinDomainCeiling is the floor a scaled-down ceiling never goes below, unless
@@ -162,7 +161,7 @@ func ceilingsFor(ctx context.Context, host domainHost, boot *config.Bootstrap) (
 		return nil, errors.New("engine: a state log's ceilings are sized from Tier A, and this node was given none")
 	}
 	volume := streamVolume(boot)
-	free, err := machine.FreeBytes(volume)
+	free, err := freeBesideBackups(ctx, boot, volume)
 	if err != nil {
 		// LOGGED AND CARRIED with a zero, which every derivation clamps
 		// up to its floor: a node that cannot measure its disk still has
@@ -633,7 +632,7 @@ func limitSource(source jetstream.BudgetSource, volume string) string {
 		return fmt.Sprintf("that limit is stream.store_max_bytes where you set "+
 			"one, and otherwise three quarters of the free space on the volume "+
 			"holding stream.store_dir (%s), counting what the broker's streams "+
-			"already hold there", volume)
+			"and this node's own backups already hold there", volume)
 	case jetstream.BudgetServerMemory:
 		return "that limit is three quarters of this host's memory, because " +
 			"stream.store_dir is unset and the embedded broker keeps its streams " +

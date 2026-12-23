@@ -102,7 +102,7 @@ A sign code keeps only each vector's orthant; how much that says about cosine ra
 $ crewlet search eval -store /var/lib/crewlet/crewlet-replicated.db
 corpus       118432 sources, text-embedding-3-large at 3072 dimensions
 measured     25 queries at depth 150 from 1200 candidates
-first stage  the semantic index: 128 of 1024 lists probed (generation 1099511744562)
+first stage  the semantic index: 128 of 1024 lists probed (index 116786-1f2e3d4c5b6a)
 index        measured on 118432 sources: 0.9812 against a 0.9800 floor in its worst shape (container:task), 0 head miss(es)
 recall       0.9761  (floor 0.9312 for this corpus size)
 worst query  0.9467
@@ -163,6 +163,8 @@ The memory follows the provider's **configuration** (model, width, limits, endpo
 A source the provider **accepts** but answers with a vector the duty will not publish (a component that is not finite, which every search would score a perfect match, or every component zero, which no search would find) also costs only itself: its neighbours are embedded, `search_embed_vector_refused` names it with its bytes, and it is held back for the hour and offered again alone exactly as a refused one is.
 
 Any other failure (rate limit, timeout, server down, credential refused) is about the provider, not an input, so it ends the tick's requests and the next tick asks again; nothing is lost, since the selection is derived from the rows.
+
+**After a restored broker, the duty publishes what its log lost.** The node that holds the duty may keep vectors that the restored log no longer has and other nodes never got. So once after a restore, and once after adopting a snapshot, it compares its rows with the log. It publishes the vectors the log lacks from its own rows, with no provider call, at most 1,024 a tick, and the withdrawals and the [semantic index](#semantic-search-two-stages-the-first-one-indexed-no-new-dependency) the log lost. Until a comparison finds nothing left, each tick reads every row and the log's headers, over 4 seconds for 110,000 sources; had the log lost all of those, sending them would take just under two hours. It logs `search_lost_vectors_republished` with the count, or `search_lost_vectors_step_failed` when a step waits for the next tick. [Re-anchoring a restored log](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) says what a restore means for each log.
 
 When the provider has accepted **no** request since the node began embedding with it as configured, and a tick sees it refuse at least two different inputs sent alone for the first time with nothing else failing, the duty says so once that tick (`search_embed_every_request_refused`): the configuration is being refused (a parameter the endpoint does not take, a model it does not serve at that width), not any document. One refused document, the hourly retry of one already held, and refusals beside requests the provider accepted are each a document's refusal and never blame the configuration. A node that restarts or takes the duty over with two refused documents and nothing else to embed cannot tell those apart from a refused configuration, and says so as well.
 

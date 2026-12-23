@@ -631,10 +631,10 @@ type CoordinatorOptions struct {
 	// nothing). Nil answers the zero fence, held.
 	Lease func(handle string) (fence Fence, held bool)
 
-	// Spent records a recorded answer's deliveries as WORKED in the completion
-	// ledger, so a later copy of the delivery is dropped, WHATEVER ITS TYPE (an
-	// answer by turn runs no turn, so a filter on the ledger's turn set missed
-	// it). CALLED THE MOMENT THE ANSWER LEAVES THE RUN: when a turn TAKES it
+	// Spent records the deliveries of a recorded answer, or of the message a run
+	// waiting in a meet was carried on with, as WORKED in the completion ledger,
+	// so a later copy of the delivery is dropped, WHATEVER ITS TYPE (an answer by
+	// turn runs no turn, so a filter on the ledger's turn set missed it). CALLED THE MOMENT THE ANSWER LEAVES THE RUN: when a turn TAKES it
 	// ([ResumeRequest.Begin]) and before an ending or decline hands it back (the
 	// next holder's reap also spends a taken answer). Not when the turn returns:
 	// the node can stop mid-turn after its reply reached the person. A spent
@@ -772,6 +772,10 @@ type CoordinatorOptions struct {
 	// refused or did not show, and why ([CollectMeter]). Nil counts nothing.
 	Collects CollectMeter
 
+	// Releases is told the release each collected launch's harness ran at, once
+	// per launch ([HarnessReleases]). Nil tells nobody.
+	Releases HarnessReleases
+
 	// Conversations is told, once the executor log has a turn's end, the
 	// verdict its conversation is told ([PendingRun.ConversationNotice],
 	// [ConversationTeller]). Nil tells nobody.
@@ -782,9 +786,9 @@ type CoordinatorOptions struct {
 	// payload answers beside. Nil is a budget of this coordinator's own.
 	AnswerBudget *queue.AnswerBudget
 
-	// BoxBudget is the node's box budget, which every launch the engine
-	// weighed is admitted against before it gets a box
-	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
+	// BoxBudget is the node's box budget, which every launch whose room the
+	// engine reckoned is admitted against before it gets a box
+	// ([LaunchRequest.BoxRoom]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
 	// Heads decides whether a box kept after its turn is continued by anybody
@@ -962,21 +966,22 @@ type Coordinator struct {
 	sessionMeter SessionMeter
 	// collectMeter is [CoordinatorOptions.Collects].
 	collectMeter CollectMeter
+	// harnessReleases is [CoordinatorOptions.Releases].
+	harnessReleases HarnessReleases
 	// conversations is [CoordinatorOptions.Conversations].
 	conversations ConversationTeller
 	// answerBudget is the node's answer budget ([CoordinatorOptions.AnswerBudget]).
 	answerBudget *queue.AnswerBudget
-	// boxBudget is [CoordinatorOptions.BoxBudget]; boxStarted says it was
-	// counted from the store before its first admission
+	// boxBudget is [CoordinatorOptions.BoxBudget], counted from the store before
+	// its first admission by one launch at a time, under boxStart
 	// ([Coordinator.boxesCounted]).
-	boxBudget  *BoxBudget
-	boxStart   sync.Mutex
-	boxStarted bool
+	boxBudget *BoxBudget
+	boxStart  sync.Mutex
 	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
-	// memoryWaits is each launch waiting for the box line now, by turn
-	// ([Coordinator.MemoryWaits]).
-	memoryWaits memoryWaits
+	// roomWaits is each launch waiting for room now, by turn
+	// ([Coordinator.RoomWaits]).
+	roomWaits roomWaits
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and
@@ -1266,18 +1271,19 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		searches:           opts.Searches,
 		saves: saveState{ledger: opts.Saves, slots: make(chan struct{}, maxConcurrentSaves),
 			memos: map[string]*saveMemo{}},
-		sharedPack:    make(chan struct{}, 1),
-		spoolRoom:     newSpoolRoom(opts.Spools),
-		sessionMeter:  opts.Carries,
-		collectMeter:  opts.Collects,
-		conversations: opts.Conversations,
-		answerBudget:  opts.AnswerBudget,
-		boxBudget:     opts.BoxBudget,
-		relaunchWait:  relaunchAskWait,
-		captureRest:   captureRestFor,
-		holdingsWait:  holdingsReadWait,
-		endWait:       JobEndWait,
-		endPoll:       jobEndPoll,
+		sharedPack:      make(chan struct{}, 1),
+		spoolRoom:       newSpoolRoom(opts.Spools),
+		sessionMeter:    opts.Carries,
+		collectMeter:    opts.Collects,
+		harnessReleases: opts.Releases,
+		conversations:   opts.Conversations,
+		answerBudget:    opts.AnswerBudget,
+		boxBudget:       opts.BoxBudget,
+		relaunchWait:    relaunchAskWait,
+		captureRest:     captureRestFor,
+		holdingsWait:    holdingsReadWait,
+		endWait:         JobEndWait,
+		endPoll:         jobEndPoll,
 
 		// THE ONE WAIT every reading of a job's main thread shares.
 		mainThreadWait: MainThreadReadWait,
@@ -2476,6 +2482,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 			_ = c.killJob(ctx, run, box, "")
 		}
 	}
+	if over {
+		// ITS ROOM GOES BACK where no poll said so first: passes this read cut,
+		// or a stopped job.
+		c.boxBudget.JobOver(run.SandboxID, run.LaunchID)
+	}
 	handle := run.Handle()
 	handle.Finishing = read == BoxReadAnswer
 	handle.BridgeHolderChanged = away
@@ -3071,6 +3082,7 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 	// MEASURED WITH THE RECORD, under its guard: once per launch.
 	if read {
 		c.meterCarry(facts, result, rec.SessionNotContinued)
+		c.tellRelease(ctx, run, rec.HarnessVersion)
 	}
 	c.meterGap(ctx, run, result)
 	c.meterSubagentGap(ctx, run, result)
@@ -4115,6 +4127,12 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 				return fmt.Errorf("sandbox: run %s is no longer the claim that carries it on: the seat's "+
 					"next holder fenced the row", run.TurnID)
 			}
+			// AND THE MESSAGE HEARD IS SPENT AT THE TAKE, as an answer is: its delivery
+			// may be waiting to be tried again, its writer never told that the row had it,
+			// and past the next job's opening nothing on the row would recognise it.
+			if wait := run.MeetWait; wait != nil && wait.Heard != nil {
+				c.spendIDs(ctx, run.AgentHandle, []string{wait.Heard.ID})
+			}
 		default:
 			c.markResumeBegun(ctx, run, carry)
 		}
@@ -4466,21 +4484,27 @@ func (c *Coordinator) spend(ctx context.Context, handle string, answer RecordedA
 // broke after it began (never retried), or died holding it ([Coordinator.reapTail]);
 // never the take alone, which a turn breaking before reaching anybody gives back
 // (the refusal may then be let go, sending the delivery back as an ordinary
-// message; spent at the take it was lost). BY ID ALONE, all a refusal keeps; an
-// unparseable id is skipped.
+// message; spent at the take it was lost). BY ID ALONE, all a refusal keeps.
 func (c *Coordinator) spendRefused(ctx context.Context, run PendingRun) {
-	refusal, refused := run.Refused()
-	if !refused || c.spent == nil {
+	if refusal, refused := run.Refused(); refused {
+		c.spendIDs(ctx, run.AgentHandle, refusal.EventIDs)
+	}
+}
+
+// spendIDs is [CoordinatorOptions.Spent] for the deliveries ids name; one that
+// does not parse is skipped.
+func (c *Coordinator) spendIDs(ctx context.Context, handle string, ids []string) {
+	if c.spent == nil {
 		return
 	}
-	evs := make([]*events.Event, 0, len(refusal.EventIDs))
-	for _, id := range refusal.EventIDs {
+	evs := make([]*events.Event, 0, len(ids))
+	for _, id := range ids {
 		if parsed, err := uuid.Parse(id); err == nil {
 			evs = append(evs, &events.Event{ID: parsed})
 		}
 	}
 	if len(evs) > 0 {
-		c.spent(ctx, run.AgentHandle, evs)
+		c.spent(ctx, handle, evs)
 	}
 }
 

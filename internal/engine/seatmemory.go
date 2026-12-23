@@ -55,7 +55,7 @@ func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 // seatMemoryWrites is the executor log's two deletes: the estate router's.
 type seatMemoryWrites interface {
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-		handle, harness, path, with string) (executordomain.HarnessResult, error)
+		handle, harness, path string, with []string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
 }
@@ -73,9 +73,9 @@ type seatMemoryDelete struct {
 	reads  seatMemoryReads
 	now    func() time.Time
 
-	// with is the directory of a harness's memory whose files go with the file
-	// at path, "" for none ([executor.MemoryGoesWith]).
-	with func(harness, path string) string
+	// with is each file and directory of a harness's memory that goes with the
+	// file at path ([executor.MemoryGoesWith]).
+	with func(harness, path string) []string
 
 	// readers is why a seat's harness record may not be written yet, "" once
 	// every node the log counts reads it ([Engine.executorRecordReaders]).
@@ -103,7 +103,7 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 		OpID: executordomain.HarnessRemoveOpID(asked, ask, by, t.Handle, t.Harness, t.Path, t.Entry)}
 	var res executordomain.HarnessResult
 	var err error
-	with := ""
+	var with []string
 	if t.Entry == "" {
 		with = d.with(t.Harness, t.Path)
 		res, err = d.writes.RemoveHarnessFile(ctx, call, t.Handle, t.Harness, t.Path, with)

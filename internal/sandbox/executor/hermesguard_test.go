@@ -731,6 +731,63 @@ func TestAHermesRunIsGuardedWhereverItsReleaseKeepsTheServersCode(t *testing.T) 
 	}
 }
 
+// A HERMES WITHOUT THE PACKAGE IT SPEAKS MCP THROUGH STARTS NO RUN THAT HAS AN MCP
+// SERVER: Hermes would skip every server, the bridge too, and end as a success. The
+// refusal names the package and the command that brings it, whatever else the box has
+// wrong. A run with no server starts, and so does one whose `hermes` is not the
+// launcher Hermes writes, which may look in another environment: that is said.
+//
+// Mutation: drop the check, refuse a run with no server, look under another `hermes`
+// too, or say nothing there, and a case goes red.
+func TestAHermesWithoutTheMCPPackageStartsNoRunWithAServer(t *testing.T) {
+	t.Parallel()
+	const refusal = "crewlet: the box's Hermes Agent has no Python package mcp, without which it runs none of the run's MCP " +
+		"servers; run `hermes pm install`, which brings it, so the run does not start"
+	const unlooked = "whether the box's Hermes Agent has the Python package mcp was not checked (its hermes command is not " +
+		"the launcher Hermes Agent writes)"
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+	for name, tc := range map[string]struct {
+		servers map[string]sandbox.MCPServer
+		plant   map[string]string
+		wrapper bool
+		want    string // refusal, unlooked, or empty for a run that starts with nothing said
+	}{
+		"the bridge": {servers: bridge, want: refusal},
+		"a server the box brings too": {servers: bridge, want: refusal,
+			plant: map[string]string{".hermes/config.yaml": `{"mcp_servers": {"crewlet": {"lazy": true}}}`}},
+		"no server":                            {},
+		"another hermes command":               {servers: bridge, wrapper: true, want: unlooked},
+		"another hermes command and no server": {wrapper: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesGuardBoxAt(t)
+			if err := os.Remove(filepath.Join(bin, "py", "mcp.py")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wrapper {
+				launcher, err := os.ReadFile(filepath.Join(bin, "hermes"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				bare := strings.Replace(string(launcher), "import hermes_bootstrap; ", "", 1)
+				if bare == string(launcher) {
+					t.Fatal("the stand-in's launcher loads no hermes_bootstrap")
+				}
+				executor.WriteHostProgram(t, filepath.Join(bin, "hermes"), bare)
+			}
+			plant(t, box, tc.plant)
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: tc.servers})
+			errs := boxFile(t, box, executor.PathsFor(box).Err())
+			refused := strings.Contains(errs, "so the run does not start")
+			if refused != (tc.want == refusal) || refused && res.Success || !strings.Contains(errs, tc.want) ||
+				tc.want == "" && strings.Contains(errs, "package mcp") {
+				t.Errorf("the run ended %v (%s), its error stream:\n%s\nwant it to say %q", res.Success, res.Error, errs, tc.want)
+			}
+		})
+	}
+}
+
 // A CHECK OF THE BOX THAT CANNOT BE MADE IS SAID, AND TAKES NO OTHER WITH IT: what
 // a release moved leaves its own part of the guard unjudged, named in the run's
 // error stream and session record with why, and every other part still refuses.

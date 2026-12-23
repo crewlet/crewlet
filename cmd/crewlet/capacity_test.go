@@ -59,7 +59,12 @@ type fakeCapacityNode struct {
 	// reanchorSplitting is why the status says no reanchor is taken here, and
 	// report the retention report it is printed beside, unanswered when nil.
 	reanchorSplitting string
-	report            *statelog.Report
+
+	// reanchorLacking is why the status says a reanchor takes -force on a log each
+	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
+	reanchorLacking string
+	reanchorOwnCopy bool
+	report          *statelog.Report
 
 	// reanchorTakes is how long the transition takes to answer — a node
 	// rebuilding its consumer on a slow metadata group.
@@ -152,6 +157,12 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		}
 		if n.reanchorSplitting != "" {
 			body["splitting"] = n.reanchorSplitting
+		}
+		if n.reanchorLacking != "" {
+			body["lacking"] = n.reanchorLacking
+		}
+		if n.reanchorOwnCopy {
+			body["own_copy"] = true
 		}
 		reply(w, body)
 	})
@@ -1054,6 +1065,40 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
 	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
 		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
+	}
+}
+
+// A LOG EACH NODE KEEPS ITS OWN COPY OF is not followed from its end, and nobody adopts
+// for its reanchor, so the prompt says neither. Where records of it are gone that these
+// rows never held it says that, and offers the flag that goes on without them.
+func TestAReanchorOfALogEachNodeKeepsSaysWhereItGoesOn(t *testing.T) {
+	t.Parallel()
+	node := newFakeCapacityNode(t)
+	node.reanchorCase, node.reanchorCursor, node.reanchorOwnCopy = "restored", 41, true
+	base := bootstrapForURL(t, node.server.URL)
+	prompt := func() string {
+		t.Helper()
+		stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_USAGE_LOG")
+		if err == nil {
+			t.Fatal("a reanchor with no confirmation was accepted")
+		}
+		return stdout
+	}
+	said := prompt()
+	if !strings.Contains(said, "FIRST RECORD WRITTEN SINCE THE RESTORE, after sequence 41") ||
+		strings.Contains(said, "from its END") || strings.Contains(said, "adopts a snapshot from this one") ||
+		strings.Contains(said, "-force") {
+		t.Errorf("the prompt says:\n%s", said)
+	}
+	node.reanchorLacking = "CREWLET_USAGE_LOG no longer holds records this node's rows lack"
+	if said = prompt(); !strings.Contains(said, node.reanchorLacking) ||
+		!strings.Contains(said, "-confirm 2031-04-02T03:00:00Z -force") {
+		t.Errorf("a reanchor that goes on without records prints:\n%s", said)
+	}
+	stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_USAGE_LOG",
+		"-confirm", "2031-04-02T03:00:00Z", "-force")
+	if err != nil || !strings.Contains(stdout, "from the first record written since the restore") {
+		t.Errorf("the reanchor answered %v:\n%s", err, stdout)
 	}
 }
 

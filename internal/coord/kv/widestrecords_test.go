@@ -67,7 +67,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		Preferred: widestLeaseName(), Protocol: math.MinInt, Meta: meta}
 	part := widestText(coord.MaxSessionClaimPartBytes)
 	node := strings.Repeat("n", coord.MaxNodeIDBytes)
-	s3 := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+	s3 := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: "http://" + strings.Repeat("😀", config.MaxExternalURLLength-len("http://")),
 		Bucket:   strings.Repeat("😀", config.MaxS3BucketLength),
 		Prefix:   strings.Repeat("😀", config.MaxS3PrefixLength)}}
@@ -108,7 +108,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 // EVERY SMALL RECORD'S WIDEST FITS ITS CLASS, as this backend encodes it under
 // the key it is written to: each field at the bound its writer holds it to,
 // every byte of text one JSON writes as six. A lease names three names at
-// their bound beside a Meta at its own and is 10,214 bytes; an apply status's
+// their bound beside a Meta at its own and is 11,238 bytes; an apply status's
 // error is cut to 2,000 bytes JSON may write as 12,000; the agreed object
 // store is 13,292 bytes. Each class is a small value read at the term.
 //

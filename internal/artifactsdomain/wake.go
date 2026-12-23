@@ -186,10 +186,24 @@ func inboundOf(record MutationRecord, payload any, n CommentNotify, recordID str
 	// THE ARTIFACT IS NAMED by its title (package named), so a line about
 	// the wake links to it.
 	line := named.Words("").Name(named.ArtifactRef(artifact, subject))
+	var declared *types.NotificationComment
+	if record.Op == OpCommentOpen || record.Op == OpCommentReply {
+		declared = notify.Commented(meta, body, placeOf(meta))
+	}
+	var did *types.NotificationEvent
+	if declared == nil && c.Reason != NotifyMention {
+		did = notify.Happening(opener(record.Op, c.Reason, meta),
+			types.NotificationFact{Label: "Artifact", Value: line.Text},
+			types.NotificationFact{Label: "Artifact id", Value: artifact},
+			types.NotificationFact{Label: "Thread", Value: thread},
+			types.NotificationFact{Label: "Where", Value: placeOf(meta)})
+	}
 	return notify.Inbound{
 		Source:      Source,
 		EventType:   string(record.Op),
 		Sender:      record.Actor,
+		Comment:     declared,
+		Happened:    did,
 		Subject:     line.Text,
 		SubjectRefs: line.Refs,
 		Body:        body,
@@ -198,6 +212,19 @@ func inboundOf(record MutationRecord, payload any, n CommentNotify, recordID str
 		// for, which the turn this wakes works for (ADR-0109).
 		Writer: notify.FirstPartyWriter(record.ActorKind, record.Actor, nil, n.WorkingFor),
 	}
+}
+
+// placeOf is where on its artifact a thread was made: its label, the version it
+// was read in and the text it quotes, each where the wake names it.
+func placeOf(meta map[string]string) string {
+	place := meta[MetaLabel]
+	if version := meta[MetaVersion]; version != "" {
+		place = strings.TrimPrefix(place+", version "+version, ", ")
+	}
+	if quote := meta[MetaQuote]; quote != "" {
+		place = strings.TrimPrefix(place+", at the text "+strconv.Quote(quote), ", ")
+	}
+	return place
 }
 
 // recordFromBody recovers the record the feed relayed, through the domain's

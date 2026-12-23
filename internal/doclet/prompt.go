@@ -56,7 +56,7 @@ func (p Prompt) ConversationIdentity(metadata map[string]string, subject string)
 // stamped: its identity ([Prompt.ConversationIdentity]) namespaced by this
 // source ([notify.Prompts.Conversation]). A turn's write to the page records
 // it (internal/agent/builtin), and a running run's router finds a wake about
-// the page by it, exactly (ADR-0167).
+// the page by it, exactly (ADR-3065).
 func PageConversation(id string) string {
 	return notify.Namespaced(Source, Prompt{}.ConversationIdentity(map[string]string{MetaPageID: id}, ""))
 }
@@ -109,12 +109,37 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	return b.String()
 }
 
-func promptMentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	if ChangeKind(n.EventType) == ChangeComment {
-		b.WriteString("You were @-mentioned in a comment on a page.")
-	} else {
-		b.WriteString("You were @-mentioned on a page.")
+// happened is what a change did, as the seat it reached by via reads it: the
+// sentence its prompt opens on, and what a run already working on the page is
+// told ([notify.Happening]).
+func happened(via string, kind ChangeKind) string {
+	switch via {
+	case ViaMention:
+		if kind == ChangeComment {
+			return "You were @-mentioned in a comment on a page."
+		}
+		return "You were @-mentioned on a page."
+	case ViaThread:
+		return "A reply in a page comment thread where you asked something; it may answer you."
+	case ViaLeadFallback:
+		switch kind {
+		case ChangeCreated:
+			return "A new page appeared in your team's knowledge container, and nobody here is watching it."
+		case ChangeRemoved:
+			return "A page in your team's knowledge container was removed, and nobody here was watching it."
+		}
+		return "A page in your team's knowledge container changed status, and nobody here is watching it."
 	}
+	return "A page you are watching changed."
+}
+
+// opening is the sentence n's prompt opens on ([happened]).
+func opening(n notify.Inbound) string {
+	return happened(n.Metadata[RoutedViaField], ChangeKind(n.EventType))
+}
+
+func promptMentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
+	b.WriteString(opening(n))
 	promptHeader(b, n, parties)
 	body := n.Body
 	if body == "" {
@@ -124,8 +149,7 @@ func promptMentioned(b *strings.Builder, n notify.Inbound, parties notify.Partie
 }
 
 func promptThread(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("A reply in a page comment thread where you asked something; " +
-		"it may answer you.")
+	b.WriteString(opening(n))
 	promptHeader(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**What they wrote:**\n" + n.Body + "\n")
@@ -133,7 +157,7 @@ func promptThread(b *strings.Builder, n notify.Inbound, parties notify.Parties) 
 }
 
 func promptWatching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("A page you are watching changed.")
+	b.WriteString(opening(n))
 	promptHeader(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**What changed:**\n" + n.Body + "\n")
@@ -141,17 +165,7 @@ func promptWatching(b *strings.Builder, n notify.Inbound, parties notify.Parties
 }
 
 func promptLead(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	switch ChangeKind(n.EventType) {
-	case ChangeCreated:
-		b.WriteString("A new page appeared in your team's knowledge container, " +
-			"and nobody here is watching it.")
-	case ChangeRemoved:
-		b.WriteString("A page in your team's knowledge container was removed, " +
-			"and nobody here was watching it.")
-	default:
-		b.WriteString("A page in your team's knowledge container changed status, " +
-			"and nobody here is watching it.")
-	}
+	b.WriteString(opening(n))
 	promptHeader(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**What changed:**\n" + n.Body + "\n")

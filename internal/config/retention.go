@@ -1,7 +1,6 @@
 package config
 
 import (
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -264,18 +263,20 @@ const (
 	AtlasLogMaxBytesCeiling int64 = 64 << 30
 
 	// DefaultAdvisorLogMaxBytes is the advisor log's ceiling when unset (the
-	// Advisor's findings, runs, reports and alarm episodes, with their history:
-	// internal/advisordomain). THE LOG GROWS WITH WHAT THE ADVISOR RECORDS, NOT
-	// THE DISK: about 2 KB a record (an episode's body and history line, a run's
-	// per-class summary), signed, and a few thousand records a day at the
-	// reference company (each class's runs, the refreshes and moves they make,
-	// people's decisions), about 6 MB a day. So 64 MiB is about ten days of a
-	// COMPLETELY BLOCKED trim against a `trim_blocked` alarm after a day, and
-	// the default is its floor: no scaling takes it lower.
-	DefaultAdvisorLogMaxBytes int64 = 64 << 20
+	// Advisor's findings, runs, reports and alarm episodes with their history, and
+	// what each node's machine did: internal/advisordomain). THE LOG GROWS WITH WHAT
+	// THE ADVISOR RECORDS AND WITH THE NODES, NOT THE DISK: about 6 MB a day at the
+	// reference company (a few thousand records of about 2 KB), and a record a minute
+	// of every machine, about 1 MB a day and 1.2 MB more a node. 512 MiB is
+	// `min_age`'s seven days of that on about fifty nodes, and on about fifteen
+	// where a 100 GiB volume scales it; an ask of 128 MiB is scaled to its floor on
+	// every volume under about 330 GiB, which that company's week outgrows from its
+	// second node.
+	DefaultAdvisorLogMaxBytes int64 = 512 << 20
 
 	// AdvisorLogMaxBytesFloor is 64 MiB, by the per-log rule
-	// [IamLogMaxBytesFloor] records.
+	// [IamLogMaxBytesFloor] records, a week of a ten-seat company's on about six
+	// nodes, and where scaling stops, for [AssistantLogMaxBytesFloor]'s reason.
 	AdvisorLogMaxBytesFloor int64 = 64 << 20
 
 	// AdvisorLogMaxBytesCeiling is a typo guard.
@@ -327,11 +328,11 @@ const (
 	// DerivedCodeLogNumerator and DerivedCodeLogDenominator: an unset CodeLogMaxBytes is TWO THIRDS of
 	// the mutation log's ceiling, set or derived. THE SHARE IS A RESERVATION EVERY NODE MAKES, codeless companies included: a node sizes its
 	// logs on its first boot, before the company says whether it hosts code, so the share is
-	// weighed against what it costs the logs beside it. Below about 653 GiB free it is room the
+	// weighed against what it costs the logs beside it. Below about 654 GiB free it is room the
 	// other logs give up in the fit (docs/guides/replication.md; internal/engine's
 	// TestThePagesPrintTheCeilingsAFirstBootCreates computes it): two thirds makes a first boot's
 	// mutation log about a fifth shorter, and a year-five re-embedding still fits the vector
-	// changelog at 100 GiB free with 13 % of it to spare. At the code log's byte rate every
+	// changelog at 100 GiB free with 12 % of it to spare. At the code log's byte rate every
 	// company would pay far more (TestAShareAtTheCodeLogsByteRateCostsEveryCompanyFarMore): at
 	// twice the mutation log's ceiling a first boot on 100 GiB free creates the mutation log
 	// about 40 % shorter than without the code log, and at three times about 50 % shorter, and
@@ -358,11 +359,11 @@ const (
 	// at their least, are more than the mutation log's whole day. HALF IS OF THE CEILING THE MUTATION
 	// LOG IS CREATED WITH, never of its ask: a ceiling set in stream.code_log_max_bytes comes off the
 	// logs' share whole and is never scaled, while the derived ones are scaled into what it leaves, so
-	// on a first boot below about 623 GiB free half the mutation log's ask is more than half of what
+	// on a first boot below about 624 GiB free half the mutation log's ask is more than half of what
 	// that log is created with beside it — at 100 GiB free, 12½ GiB beside a mutation log created at
 	// 6.9 GiB. Before the first boot the half is about 53 % of what the mutation log is created with
 	// beside a derived code log, and no more than 32 GiB, half its 64 GiB clamp: at 100 GiB free 4.7
-	// GiB, beside which the mutation log is created at 9.5 GiB rather than 9.0. Once the streams exist
+	// GiB, beside which the mutation log is created at 9.4 GiB rather than 9.0. Once the streams exist
 	// it is half the ceiling in crewlet.statelog.log.max_bytes.
 
 	// DerivedArtifactsLogDivisor is how much smaller an unset
@@ -767,8 +768,9 @@ func (s Stream) AtlasMaxBytes() (int64, bool) {
 // AdvisorMaxBytes is the advisor log's ceiling, and whether it was derived:
 // the operator's value, or the fixed default ([DefaultAdvisorLogMaxBytes]),
 // which reports `true` because a value nobody wrote is one the shared-budget
-// scaling may lower, to the floor it already is. It takes no free-space
-// argument: the log grows with what the Advisor records, not with the volume.
+// scaling may lower. It takes no free-space argument, for [Stream.IamMaxBytes]'s
+// reason: the log grows with what the Advisor records and with the nodes, not
+// with the volume.
 func (s Stream) AdvisorMaxBytes() (int64, bool) {
 	if s.AdvisorLogMaxBytes > 0 {
 		return s.AdvisorLogMaxBytes, false
@@ -777,23 +779,10 @@ func (s Stream) AdvisorMaxBytes() (int64, bool) {
 }
 
 // SnapshotDirFor is where a node keeps its snapshots, with the default
-// applied and a relative value resolved against the store's own directory.
-//
-// RELATIVE TO THE STORE rather than to the process's working directory,
-// because an engine's working directory is not something the person who wrote
-// the config can see — the same file is applied to a container and run from a
-// shell, and a path resolved against the caller's cwd would land somewhere
-// different in each.
+// applied and a relative value resolved against the store's own directory
+// ([besideStore]).
 func (s Store) SnapshotDirFor() string {
-	dir := strings.TrimSpace(s.SnapshotDir)
-	base := filepath.Dir(s.Path)
-	if dir == "" {
-		return filepath.Join(base, defaultSnapshotDirName)
-	}
-	if filepath.IsAbs(dir) {
-		return filepath.Clean(dir)
-	}
-	return filepath.Join(base, dir)
+	return besideStore(s.Path, s.SnapshotDir, defaultSnapshotDirName)
 }
 
 // defaultSnapshotDirName is the snapshot directory beside the store.

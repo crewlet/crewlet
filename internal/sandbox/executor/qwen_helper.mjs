@@ -1020,12 +1020,14 @@ class Host {
   // from that request's end on, before it answers the prompt and before the wait
   // (read, 0.30.9's runManagedAutoMemoryBackgroundTasks), and what was done by then,
   // the agent's in a tool call or an earlier prompt's, counts against none of this
-  // one's. NOT AT A NOTICE'S OR A FIRE'S, which start no rewriting. An earlier
-  // prompt's still going then counts against this one's: with more than ten left the
-  // wait may end that many early, and the next run has them rewritten.
-  notesTurn() {
+  // one's: THE ORDER IS QWEN CODE'S, not this reader's, which on a busy box reads
+  // of the request with the first of its rewrites done. NOT AT A NOTICE'S OR A
+  // FIRE'S, which start no rewriting. An earlier prompt's still going then counts
+  // against this one's: with more than ten left the wait may end that many early,
+  // and the next run has them rewritten.
+  notesTurn(startedAt) {
     for (const scope of this.notes) {
-      scope.files = scope.files.filter((one) => !one.done())
+      scope.files = scope.files.filter((one) => !one.done() || changedAfter(one.file, startedAt))
       scope.left = Math.min(notesPerTurn, scope.files.length)
       scope.chars = Infinity
     }
@@ -1173,29 +1175,33 @@ class Host {
   }
 
   // limitRecord is the provider's own words for the 429 Qwen Code failed the
-  // turn on: the error record its chat file holds for the request that
-  // failed last, "" where none names it. The file is the box's and the model's
-  // shell can write it, so only the record of the failing request is read,
-  // the first naming its execution id, and only after a 429 failure.
+  // turn on: the error record of the request that failed last, in the telemetry
+  // file beside its chat file (0.31.0) or in the chat file (0.28.4), "" where
+  // neither names it. Both are the box's and the model's shell can write them,
+  // so only the record of the failing request is read, the first naming its
+  // execution id, and only after a 429 failure.
   limitRecord(session) {
     if (this.failedRequest === "") return ""
-    let text = ""
-    try {
-      text = fs.readFileSync(this.chatFile(session), "utf8")
-    } catch {
-      return ""
-    }
-    for (const line of text.split("\n")) {
-      let record
+    const chat = this.chatFile(session)
+    for (const file of [chat.replace(/\.jsonl$/, ".telemetry.json"), chat]) {
+      let text = ""
       try {
-        record = JSON.parse(line)
+        text = fs.readFileSync(file, "utf8")
       } catch {
         continue
       }
-      const ev = record?.systemPayload?.uiEvent
-      if (record?.type === "system" && record?.subtype === "ui_telemetry" && ev?.["event.name"] === "qwen-code.api_error" &&
-        ev.execution_id === this.failedRequest && ev.status_code === 429 && typeof ev.error_message === "string") {
-        return ev.error_message
+      for (const line of text.split("\n")) {
+        let record
+        try {
+          record = JSON.parse(line)
+        } catch {
+          continue
+        }
+        const ev = record?.systemPayload?.uiEvent
+        if (record?.type === "system" && record?.subtype === "ui_telemetry" && ev?.["event.name"] === "qwen-code.api_error" &&
+          ev.execution_id === this.failedRequest && ev.status_code === 429 && typeof ev.error_message === "string") {
+          return ev.error_message
+        }
       }
     }
     return ""
@@ -1256,7 +1262,7 @@ class Host {
       this.hooked(update)
       this.told(update)
       this.memory(life)
-      if (clientRequest(update)) this.notesTurn()
+      if (clientRequest(update)) this.notesTurn(life.startedAt)
       const fired = this.schedule.update(update)
       process.stdout.write(line + "\n")
       this.updated(update, fired)
@@ -2244,11 +2250,11 @@ function memoryBoundMs(config, env) {
 }
 
 // notesWaiting is the notes config.rewriting names, each at its file in this box
-// with what tells it done and how long it was when last seen not to be, by the
-// scope Qwen Code rewrites them in, and none where the run's memory is off. A
-// stored path names the run's memory directory and the project's by names of their
-// own (harnessmemory.go, memoryKeyToken): the box names the first in its
-// environment, and the second is the one directory there.
+// with what tells it done and how long it was when last looked at, a rewrite
+// keeping its length, by the scope Qwen Code rewrites them in, and none where the
+// run's memory is off. A stored path names the run's memory directory and the
+// project's by names of their own (harnessmemory.go, memoryKeyToken): the box names
+// the first in its environment, and the second is the one directory there.
 function notesWaiting(config, env) {
   const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH
   if (system && readSettings(system)?.memory?.enableManagedAutoMemory === false) return []
@@ -2270,9 +2276,8 @@ function notesWaiting(config, env) {
       const was = noteText(file)
       const one = { file, chars: noteParts(was).chars, done: () => {
         const now = noteText(file)
-        if (noteDone(was, now)) return true
-        one.chars = noteParts(now).chars
-        return false
+        if (now !== null) one.chars = noteParts(now).chars
+        return noteDone(was, now)
       } }
       return one
     }) })).filter((scope) => scope.files.length > 0)
@@ -2292,6 +2297,17 @@ function noteDone(was, now) {
   if (now === null) return true
   const { front } = noteParts(now)
   return now !== was && noteFields.every((field) => new RegExp(`^${field}:`, "m").test(front))
+}
+
+// changedAfter reports whether file was last written past the millisecond at, by
+// the box's one clock, which stamps Qwen Code's requests too; no for one gone,
+// which no rewrite leaves.
+function changedAfter(file, at) {
+  try {
+    return Math.floor(fs.statSync(file).mtimeMs) > at
+  } catch {
+    return false
+  }
 }
 
 // noteText is the note at file, null for none.

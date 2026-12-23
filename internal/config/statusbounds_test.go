@@ -94,7 +94,7 @@ func TestAnAddressAStatusKeepsExactIsBoundedWhereTheSchemaSaysSo(t *testing.T) {
 func TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt(t *testing.T) {
 	t.Parallel()
 	wide := func(prefix string, n int) string { return prefix + strings.Repeat("😀", n-len(prefix)) }
-	widest := ObjectsS3{Endpoint: wide("http://", MaxExternalURLLength), Region: "us-east-1",
+	widest := S3Bucket{Endpoint: wide("http://", MaxExternalURLLength), Region: "us-east-1",
 		Bucket: wide("", MaxS3BucketLength), Prefix: wide("", MaxS3PrefixLength)}
 	if err := errors.Join(checkObjectIdentity(field("s3"), widest),
 		checkS3Endpoint(field("endpoint"), widest.Endpoint)); err != nil {
@@ -108,7 +108,7 @@ func TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt(t *testing.T) {
 		t.Errorf("the widest S3 store's identity is %d bytes, past the %d the fleet's record holds",
 			len(id), coord.SmallValueBytes)
 	}
-	for name, past := range map[string]ObjectsS3{
+	for name, past := range map[string]S3Bucket{
 		"endpoint": {Endpoint: widest.Endpoint + "a"},
 		"bucket":   {Bucket: widest.Bucket + "a"},
 		"prefix":   {Prefix: widest.Prefix + "a"},
@@ -120,7 +120,7 @@ func TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt(t *testing.T) {
 	for f, bound := range map[string]int{"endpoint": MaxExternalURLLength, "bucket": MaxS3BucketLength,
 		"prefix": MaxS3PrefixLength} {
 		defs, _ := schemaDoc(t, TierBootstrap)["$defs"].(map[string]any)
-		def, _ := defs["ObjectsS3"].(map[string]any)
+		def, _ := defs["S3Bucket"].(map[string]any)
 		props, _ := def["properties"].(map[string]any)
 		prop, _ := props[f].(map[string]any)
 		schema := prop["maxLength"]
@@ -130,7 +130,7 @@ func TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt(t *testing.T) {
 			}
 		}
 		if got, _ := schema.(float64); int(got) != bound {
-			t.Errorf("ObjectsS3.%s: the schema bounds it at %v, the validator at %d", f, schema, bound)
+			t.Errorf("S3Bucket.%s: the schema bounds it at %v, the validator at %d", f, schema, bound)
 		}
 	}
 }

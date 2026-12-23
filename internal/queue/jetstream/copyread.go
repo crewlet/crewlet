@@ -282,6 +282,25 @@ func (c *copyRead) last(ctx context.Context, subject string) (uint64, bool, erro
 	return newest, newest > 0, err
 }
 
+// since is the oldest sequence the stream holds stored at or after the instant at,
+// and when it was stored, with a zero sequence where it holds none: read from its
+// headers on the leader's own copy.
+func (c *copyRead) since(ctx context.Context, at time.Time) (seq uint64, storedAt time.Time, err error) {
+	err = c.read(ctx, jetstream.ConsumerConfig{
+		Description:   fmt.Sprintf("a read of the oldest message in %s since an instant, headers only", c.stream),
+		DeliverPolicy: jetstream.DeliverByStartTimePolicy,
+		OptStartTime:  &at,
+		HeadersOnly:   true,
+	}, 0, 0, func(d jsapi.Event) error {
+		if d.Meta.Timestamp.Before(at) {
+			return fmt.Errorf("a consumer begun at %s delivered %d, stored before it", at, d.Meta.Sequence.Stream)
+		}
+		seq, storedAt = d.Meta.Sequence.Stream, d.Meta.Timestamp
+		return nil
+	})
+	return seq, storedAt, err
+}
+
 // atOrPast refuses a delivery before seq: a consumer begun at seq never
 // delivers one, so it is a consumer that did not begin where it was asked.
 func atOrPast(d jsapi.Event, seq uint64) error {

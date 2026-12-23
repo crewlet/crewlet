@@ -72,7 +72,7 @@ func TestAScalewaySeatsKeyReachesItsBoxWhole(t *testing.T) {
 	seat := c.Org.AgentSeatByHandle("sre")
 	settings := seatSandbox(c, "sre")
 	boxDefaults := seataccess.BoxDefaults(c.Config, "sre")
-	run := e.runEnvironment(t.Context(), c, seat, settings, nil, boxDefaults)
+	run := launchEnvironment(t.Context(), e, c, seat, settings, nil, boxDefaults)
 	if run.gap == nil || !run.gap.waiting() {
 		t.Fatalf("gap = %+v: want a run waiting for the scaleway integration", run.gap)
 	}
@@ -87,7 +87,7 @@ func TestAScalewaySeatsKeyReachesItsBoxWhole(t *testing.T) {
 		"SCW_ORG":                 "11111111-2222-4333-8444-555555555555",
 	})
 	e.secretsMu.Unlock()
-	run = e.runEnvironment(t.Context(), c, seat, settings, nil, boxDefaults)
+	run = launchEnvironment(t.Context(), e, c, seat, settings, nil, boxDefaults)
 	if run.gap != nil || run.credentials["SCW_SECRET_KEY"] != "00000000-0000-4000-8000-0000000000aa" ||
 		run.credentials["SCW_ACCESS_KEY"] != "SCWFAKE0000000000001" {
 		t.Fatalf("credentials = %v, gap = %+v: want the sealed key as the scw CLI's variables",

@@ -24,6 +24,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox/homecache"
@@ -179,12 +180,12 @@ func NewKubeHomes(boxes *KubeBoxes) (*KubeHomes, error) {
 	return &KubeHomes{KubeBoxes: boxes, orphans: map[types.UID]orphanSeen{}}, nil
 }
 
-// Meter is [KubeBoxes.Meter], then one read of the fleet's home claims, at
-// the API server's time, that the box home meter counts
+// Meter is [KubeBoxes.Meter], whose answer it hands on, then one read of the
+// fleet's home claims, at the API server's time, that the box home meter counts
 // ([KubeBoxes.meterHomes]) and the sweep of the claims a node left with no
 // owner and no waiting record reads ([KubeHomes.sweepClaims]).
-func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) error {
-	boxes := h.KubeBoxes.Meter(ctx, roster)
+func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) (*coord.BoxPods, error) {
+	together, boxes := h.KubeBoxes.Meter(ctx, roster)
 	counting, cancel := context.WithTimeout(ctx, kubeCountBudget)
 	defer cancel()
 	var list *corev1.PersistentVolumeClaimList
@@ -194,11 +195,11 @@ func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) error {
 		return err
 	})
 	if err != nil {
-		return errors.Join(boxes, kubeRefusal(ctx, "list the kept homes' claims to count and sweep them", err))
+		return together, errors.Join(boxes, kubeRefusal(ctx, "list the kept homes' claims to count and sweep them", err))
 	}
 	counted := h.meterHomes(counting, list.Items, at)
 	h.sweepClaims(ctx, list.Items)
-	return errors.Join(boxes, counted)
+	return together, errors.Join(boxes, counted)
 }
 
 // sweepClaims deletes each of the fleet's claims seen unchanged for
