@@ -3,28 +3,22 @@ package webpush
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"io"
 	"math/big"
 	"net/http"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/webpush/webpushtest"
 )
 
 // at is every case's now.
@@ -41,73 +35,16 @@ func unb64(t *testing.T, s string) []byte {
 
 func b64(raw []byte) string { return base64.RawURLEncoding.EncodeToString(raw) }
 
-// device is a browser: the pair and the secret it made, and where its push
-// service takes messages for it.
+// device is a browser and the subscription it states.
 type device struct {
-	private *ecdh.PrivateKey
-	auth    []byte
-	sub     Subscription
+	webpushtest.Browser
+	sub Subscription
 }
 
 func newDevice(t *testing.T, endpoint string) device {
 	t.Helper()
-	private, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	auth := make([]byte, authBytes)
-	_, _ = rand.Read(auth)
-	return device{private: private, auth: auth, sub: Subscription{
-		Endpoint: endpoint, P256dh: b64(private.PublicKey().Bytes()), Auth: b64(auth),
-	}}
-}
-
-func mac(key []byte, parts ...[]byte) []byte {
-	h := hmac.New(sha256.New, key)
-	for _, p := range parts {
-		h.Write(p)
-	}
-	return h.Sum(nil)
-}
-
-// open reads a message as a browser does, written out from RFC 8291's steps on
-// HMAC alone rather than with the package's own derivation.
-func (d device) open(t *testing.T, body []byte) []byte {
-	t.Helper()
-	salt, size, idlen := body[:16], binary.BigEndian.Uint32(body[16:20]), int(body[20])
-	if size != 4096 || idlen != 65 || len(body) > 4096 {
-		t.Fatalf("the header states a record of %d bytes and a key of %d, in a body of %d", size, idlen, len(body))
-	}
-	theirs := body[21 : 21+idlen]
-	point, err := ecdh.P256().NewPublicKey(theirs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared, err := d.private.ECDH(point)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ikm := mac(mac(d.auth, shared), []byte("WebPush: info\x00"), d.private.PublicKey().Bytes(), theirs, []byte{1})
-	prk := mac(salt, ikm)
-	key := mac(prk, []byte("Content-Encoding: aes128gcm\x00\x01"))[:16]
-	nonce := mac(prk, []byte("Content-Encoding: nonce\x00\x01"))[:12]
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record, err := gcm.Open(nil, nonce, body[21+idlen:], nil)
-	if err != nil {
-		t.Fatalf("the browser cannot open the message: %v", err)
-	}
-	record = bytes.TrimRight(record, "\x00")
-	if len(record) == 0 || record[len(record)-1] != 2 {
-		t.Fatal("the record does not end as a last record does")
-	}
-	return record[:len(record)-1]
+	b := webpushtest.NewBrowser(t, endpoint)
+	return device{Browser: b, sub: Subscription{Endpoint: b.Endpoint, P256dh: b.P256dh, Auth: b.Auth}}
 }
 
 // RFC 8291's own example (section 5) is sealed to the bytes it prints.
@@ -141,38 +78,9 @@ func TestTheStandardsOwnExampleIsSealedAsItPrints(t *testing.T) {
 	}
 }
 
-// sent is one request a stand-in push service took.
-type sent struct {
-	method, host, path string
-	header             http.Header
-	body               []byte
-}
-
-// service is a push service answering every request alike.
-type service struct {
-	status int
-	header http.Header
-	said   string
-
-	mu   sync.Mutex
-	took []sent
-}
-
-func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
-	s.mu.Lock()
-	s.took = append(s.took, sent{method: r.Method, host: r.Host, path: r.RequestURI, header: r.Header.Clone(), body: body})
-	s.mu.Unlock()
-	for name, values := range s.header {
-		w.Header()[name] = values
-	}
-	w.WriteHeader(s.status)
-	_, _ = io.WriteString(w, s.said)
-}
-
 const secret = "bm90LWEtcmVhbC1zZWNyZXQtYnV0LWxvbmctZW5vdWdoLWZvci1vbmU="
 
-func newSender(t *testing.T, s *service, now func() time.Time) (*Sender, *Key) {
+func newSender(t *testing.T, s *webpushtest.Service, now func() time.Time) (*Sender, *Key) {
 	t.Helper()
 	key, err := NewKey(secret)
 	if err != nil {
@@ -224,26 +132,26 @@ func claims(t *testing.T, authorization, public string) map[string]any {
 // Google's refuse every message.
 func TestAMessageReachesItsPushServiceSignedForThatServiceAlone(t *testing.T) {
 	t.Parallel()
-	s := &service{status: http.StatusCreated}
+	s := &webpushtest.Service{Status: http.StatusCreated}
 	sender, key := newSender(t, s, fixed)
 	d := newDevice(t, "https://push.example.net:443/wpush/v2/gAAAA?token=abc")
 	got := sender.Send(t.Context(), d.sub, Message{Payload: []byte(`{"web_push":8030}`), TTL: 90 * time.Minute, About: "task:CORE-1"})
 	if got.Outcome != Delivered || got.Status != http.StatusCreated {
 		t.Fatalf("the answer is %+v", got)
 	}
-	r := s.took[0]
-	if r.method != http.MethodPost || r.path != "/wpush/v2/gAAAA?token=abc" {
-		t.Errorf("sent %s %s", r.method, r.path)
+	r := s.Took()[0]
+	if r.Method != http.MethodPost || r.Path != "/wpush/v2/gAAAA?token=abc" {
+		t.Errorf("sent %s %s", r.Method, r.Path)
 	}
-	if payload := d.open(t, r.body); string(payload) != `{"web_push":8030}` {
+	if payload := d.Open(t, r.Body); string(payload) != `{"web_push":8030}` {
 		t.Errorf("the browser reads %q", payload)
 	}
 	for name, want := range map[string]string{"Content-Encoding": "aes128gcm", "Ttl": "5400", "Urgency": "high"} {
-		if got := r.header.Get(name); got != want {
+		if got := r.Header.Get(name); got != want {
 			t.Errorf("%s is %q, want %q", name, got, want)
 		}
 	}
-	c := claims(t, r.header.Get("Authorization"), key.Public())
+	c := claims(t, r.Header.Get("Authorization"), key.Public())
 	until, _ := c["exp"].(float64)
 	if c["aud"] != "https://push.example.net" || c["sub"] != "https://crewlet.example.com" ||
 		int64(until) <= at.Unix() || int64(until) > at.Add(24*time.Hour).Unix() {
@@ -258,7 +166,7 @@ func TestAMessageReachesItsPushServiceSignedForThatServiceAlone(t *testing.T) {
 // from a question.
 func TestEveryMessageIsOneSize(t *testing.T) {
 	t.Parallel()
-	s := &service{status: http.StatusCreated}
+	s := &webpushtest.Service{Status: http.StatusCreated}
 	sender, _ := newSender(t, s, fixed)
 	d := newDevice(t, "https://push.example.net/a")
 	for _, payload := range []string{"x", strings.Repeat("y", MaxPayloadBytes)} {
@@ -266,17 +174,17 @@ func TestEveryMessageIsOneSize(t *testing.T) {
 			t.Fatalf("a message of %d bytes: %+v", len(payload), got)
 		}
 	}
-	for i, r := range s.took {
-		if len(r.body) != 2151 {
-			t.Errorf("message %d is %d bytes on the wire, want 2151", i, len(r.body))
+	for i, r := range s.Took() {
+		if len(r.Body) != 2151 {
+			t.Errorf("message %d is %d bytes on the wire, want 2151", i, len(r.Body))
 		}
 	}
-	if bytes.Equal(s.took[0].body[:86], s.took[1].body[:86]) {
+	if bytes.Equal(s.Took()[0].Body[:86], s.Took()[1].Body[:86]) {
 		t.Error("two messages share a key and a salt")
 	}
 	if got := sender.Send(t.Context(), d.sub, Message{Payload: make([]byte, MaxPayloadBytes+1)}); got.Outcome != Refused ||
-		len(s.took) != 2 {
-		t.Errorf("a message past the bound: %+v, %d sent", got, len(s.took))
+		len(s.Took()) != 2 {
+		t.Errorf("a message past the bound: %+v, %d sent", got, len(s.Took()))
 	}
 }
 
@@ -288,7 +196,7 @@ func TestEveryMessageIsOneSize(t *testing.T) {
 func TestATokenIsKeptPerPushServiceAndRenewedInTime(t *testing.T) {
 	t.Parallel()
 	now := at
-	s := &service{status: http.StatusCreated}
+	s := &webpushtest.Service{Status: http.StatusCreated}
 	sender, key := newSender(t, s, func() time.Time { return now })
 	a, b := newDevice(t, "https://a.example.net/1"), newDevice(t, "https://b.example.net/1")
 	token := func(d device) string {
@@ -296,7 +204,7 @@ func TestATokenIsKeptPerPushServiceAndRenewedInTime(t *testing.T) {
 		if got := sender.Send(t.Context(), d.sub, Message{Payload: []byte("x")}); got.Outcome != Delivered {
 			t.Fatalf("%+v", got)
 		}
-		return s.took[len(s.took)-1].header.Get("Authorization")
+		return s.Took()[len(s.Took())-1].Header.Get("Authorization")
 	}
 	first := token(a)
 	if again := token(a); again != first {
@@ -370,17 +278,17 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		{status: 500, want: Retry},
 		{status: 503, after: at.Add(time.Hour).Format(http.TimeFormat), want: Retry, wait: time.Hour},
 	} {
-		s := &service{status: c.status, header: http.Header{"Location": {"https://other.example.net/"}}}
+		s := &webpushtest.Service{Status: c.status, Header: http.Header{"Location": {"https://other.example.net/"}}}
 		if c.after != "" {
-			s.header.Set("Retry-After", c.after)
+			s.Header.Set("Retry-After", c.after)
 		}
 		sender, _ := newSender(t, s, fixed)
 		got := sender.Send(t.Context(), d.sub, Message{Payload: []byte("x")})
 		if got.Outcome != c.want || got.Status != c.status || got.After != c.wait || !got.Outcome.Valid() {
 			t.Errorf("%d: %+v, want %s after %s", c.status, got, c.want, c.wait)
 		}
-		if len(s.took) != 1 {
-			t.Errorf("%d: %d requests, want one: a redirect is never followed", c.status, len(s.took))
+		if len(s.Took()) != 1 {
+			t.Errorf("%d: %d requests, want one: a redirect is never followed", c.status, len(s.Took()))
 		}
 	}
 }
@@ -393,14 +301,14 @@ func TestARefusalNeverSaysTheAddress(t *testing.T) {
 	t.Parallel()
 	const token = "dGhpcy1pcy1vbmUtZGV2aWNlcy1vd24tdG9rZW4"
 	d := newDevice(t, "https://push.example.net/w/?token="+token+"&v=1")
-	s := &service{status: 403, header: http.Header{"Content-Type": {"application/json"}},
-		said: `{"reason":"BadJwtToken","url":"/w/?token=` + token + `"}`}
+	s := &webpushtest.Service{Status: 403, Header: http.Header{"Content-Type": {"application/json"}},
+		Said: `{"reason":"BadJwtToken","url":"/w/?token=` + token + `"}`}
 	sender, key := newSender(t, s, fixed)
 	got := sender.Send(t.Context(), d.sub, Message{Payload: []byte("x")})
 	if strings.Contains(got.Reason, token) || !strings.Contains(got.Reason, "BadJwtToken") {
 		t.Errorf("the reason is %q", got.Reason)
 	}
-	s.said = strings.Repeat("no ", 2000)
+	s.Said = strings.Repeat("no ", 2000)
 	if got := sender.Send(t.Context(), d.sub, Message{Payload: []byte("x")}); len(got.Reason) > maxReasonBytes {
 		t.Errorf("a reason of %d bytes", len(got.Reason))
 	}
