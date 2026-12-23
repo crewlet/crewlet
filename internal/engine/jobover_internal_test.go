@@ -18,8 +18,8 @@ import (
 // completion. These cases ask as a box does, over HTTP with the token its job
 // was launched with.
 
-// boxAnswer is the status the engine answers a box's request at endpoint with.
-func boxAnswer(t *testing.T, endpoint string) int {
+// toolsStatus is the status a box's request for its tools at endpoint is answered with.
+func toolsStatus(t *testing.T, endpoint string) int {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -107,7 +107,7 @@ func TestAFinishedJobsToolsCloseBeforeItsTurnMayResume(t *testing.T) {
 			}
 			endpoint := rig.started()[0].MCPServers[config.ToolServerName].URL
 			completion, ev := rig.finished(t, "run-1")
-			if got := boxAnswer(t, endpoint); got == http.StatusUnauthorized {
+			if got := toolsStatus(t, endpoint); got == http.StatusUnauthorized {
 				t.Fatalf("the control: the running job's box is answered %d, so this asserts nothing", got)
 			}
 
@@ -115,7 +115,7 @@ func TestAFinishedJobsToolsCloseBeforeItsTurnMayResume(t *testing.T) {
 			resumed := make(chan error, 1)
 			go func() { resumed <- coordinator.OnCompleted(t.Context(), completion, ev) }()
 			<-gate.asked
-			if got := boxAnswer(t, endpoint); got != http.StatusUnauthorized {
+			if got := toolsStatus(t, endpoint); got != http.StatusUnauthorized {
 				t.Errorf("the finished job's box is answered %d while its completion waits, want %d",
 					got, http.StatusUnauthorized)
 			}
@@ -204,7 +204,7 @@ func TestAJobItsRecordSaysIsOverIsNotServedAgain(t *testing.T) {
 			run := launchRecoverable(t)
 			run.restart()
 			run.e.reopenAgentRun(t.Context(), run.row(t))
-			if got := boxAnswer(t, run.endpoint); got == http.StatusUnauthorized {
+			if got := toolsStatus(t, run.endpoint); got == http.StatusUnauthorized {
 				t.Fatalf("the control: the box of a job at work is answered %d after the restart, so this "+
 					"asserts nothing", got)
 			}
@@ -220,12 +220,12 @@ func TestAJobItsRecordSaysIsOverIsNotServedAgain(t *testing.T) {
 			run.e.reopenAgentRun(t.Context(), row)
 
 			if name == givenUp {
-				if got := boxAnswer(t, run.endpoint); got == http.StatusUnauthorized {
+				if got := toolsStatus(t, run.endpoint); got == http.StatusUnauthorized {
 					t.Errorf("the box of a job that may be at work is answered %d after a restart", got)
 				}
 				return
 			}
-			if got := boxAnswer(t, run.endpoint); got != http.StatusUnauthorized {
+			if got := toolsStatus(t, run.endpoint); got != http.StatusUnauthorized {
 				t.Errorf("the box of a job that is over is answered %d after a restart, want %d", got,
 					http.StatusUnauthorized)
 			}
@@ -279,10 +279,10 @@ func TestALateCompletionLeavesTheNextJobItsTools(t *testing.T) {
 	if err := coordinator.OnCompleted(t.Context(), completion, ev); err != nil {
 		t.Fatalf("the late copy of the first job's completion: %v", err)
 	}
-	if got := boxAnswer(t, before); got != http.StatusUnauthorized {
+	if got := toolsStatus(t, before); got != http.StatusUnauthorized {
 		t.Errorf("the lost job's box is answered %d, want %d", got, http.StatusUnauthorized)
 	}
-	if got := boxAnswer(t, now); got == http.StatusUnauthorized {
+	if got := toolsStatus(t, now); got == http.StatusUnauthorized {
 		t.Errorf("the working job's box is answered %d after an earlier job's completion came again", got)
 	}
 }
