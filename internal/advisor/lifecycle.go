@@ -165,8 +165,11 @@ type Stored struct {
 	Reason   CloseReason
 	ClosedAt time.Time
 	ClosedBy string
-	// OpenedAt is when the episode opened.
-	OpenedAt time.Time
+	// OpenedAt is when the episode opened, and SnoozedUntil when a person's snooze of it
+	// ends, zero where nobody snoozed it.
+	OpenedAt, SnoozedUntil time.Time
+	// Look is the last look into it, nil where none was.
+	Look *PastLook
 	// VerdictDigest is what the episode decides now, by [VerdictDigest], and
 	// ExplainedDigest the verdict the model's explanation was written for:
 	// an explanation of another verdict is not shown.

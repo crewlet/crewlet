@@ -1,7 +1,6 @@
 package advisor
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -57,23 +56,26 @@ type Explained struct {
 
 // Unexplained is every open finding of stored whose verdict has no
 // explanation yet, the most severe first and then the longest open, at most
-// [MaxExplained].
+// [MaxExplained]. One whose cause a look found needs none.
 func Unexplained(stored []Stored) []Explainable {
 	open := slices.DeleteFunc(slices.Clone(stored), func(s Stored) bool {
-		return s.State != StateOpen || s.VerdictDigest == "" || s.ExplainedDigest == s.VerdictDigest
+		return s.State != StateOpen || s.VerdictDigest == "" || s.ExplainedDigest == s.VerdictDigest ||
+			s.Look != nil && s.Look.Cause != ""
 	})
-	slices.SortStableFunc(open, func(a, b Stored) int {
-		return cmp.Or(cmp.Compare(a.Observation.Finding.Severity.rank(), b.Observation.Finding.Severity.rank()),
-			a.OpenedAt.Compare(b.OpenedAt), cmp.Compare(a.ID, b.ID))
-	})
+	slices.SortStableFunc(open, gravest)
 	out := []Explainable{}
 	for _, s := range open[:min(len(open), MaxExplained)] {
-		f := s.Observation.Finding
-		out = append(out, Explainable{ID: s.ID, Key: s.Observation.Key(), VerdictDigest: s.VerdictDigest,
-			Class: f.Class, Severity: f.Severity, Title: f.Title, Why: f.Why, Item: f.Item,
-			Facts: slices.Clone(f.Evidence), Records: slices.Clone(f.Records)})
+		out = append(out, explainable(s))
 	}
 	return out
+}
+
+// explainable is s as a pass is handed it.
+func explainable(s Stored) Explainable {
+	f := s.Observation.Finding
+	return Explainable{ID: s.ID, Key: s.Observation.Key(), VerdictDigest: s.VerdictDigest,
+		Class: f.Class, Severity: f.Severity, Title: f.Title, Why: f.Why, Item: f.Item,
+		Facts: slices.Clone(f.Evidence), Records: slices.Clone(f.Records)}
 }
 
 // ErrUngrounded is words that cite what the engine cannot vouch for.
@@ -128,9 +130,19 @@ var recordShaped = sync.OnceValue(func() *regexp.Regexp {
 // numberShaped is a number as words say one: 7, 1,200, 26.5M, 812K, 40%.
 var numberShaped = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d[\d,]*(?:\.\d+)?[KM]?`) })
 
-// grounded is the check every model sentence passes.
+// grounded is the check an explanation and a summary pass: plain words that say no number
+// but the allowed and name no record but records.
 func grounded(text string, maxBytes, maxSentences int, allowed, records []string) error {
 	text = strings.TrimSpace(text)
+	if err := plain(text, maxBytes, maxSentences); err != nil {
+		return err
+	}
+	return citesOnly(text, func(n string) bool { return slices.Contains(allowed, n) },
+		func(id string) bool { return slices.Contains(records, id) })
+}
+
+// plain refuses words that are none, too many, or more than words.
+func plain(text string, maxBytes, maxSentences int) error {
 	switch {
 	case text == "" || len(text) > maxBytes:
 		return fmt.Errorf("%w: it is empty or longer than %d bytes", ErrUngrounded, maxBytes)
@@ -139,14 +151,19 @@ func grounded(text string, maxBytes, maxSentences int, allowed, records []string
 	case sentences(text) > maxSentences:
 		return fmt.Errorf("%w: it says more than %d sentences", ErrUngrounded, maxSentences)
 	}
+	return nil
+}
+
+// citesOnly refuses text that names a record or says a number the two do not vouch for.
+func citesOnly(text string, number, record func(string) bool) error {
 	for _, id := range recordShaped().FindAllString(text, -1) {
-		if !slices.Contains(records, id) {
+		if !record(id) {
 			return fmt.Errorf("%w: it cites %s, which it does not rest on", ErrUngrounded, id)
 		}
 	}
 	rest := recordShaped().ReplaceAllString(text, " ")
 	for _, n := range numberShaped().FindAllString(rest, -1) {
-		if !slices.Contains(allowed, strings.TrimRight(n, ",")) {
+		if !number(strings.TrimRight(n, ",")) {
 			return fmt.Errorf("%w: it says %s, which no number it rests on is", ErrUngrounded, n)
 		}
 	}

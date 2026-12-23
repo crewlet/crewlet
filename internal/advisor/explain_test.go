@@ -40,9 +40,9 @@ func TestAnExplanationSaysOnlyItsFindingsOwnNumbersAndRecords(t *testing.T) {
 }
 
 // ONLY A VERDICT NO EXPLANATION WAS WRITTEN FOR IS EXPLAINED: an open finding
-// whose explanation is of its current verdict, an applied one and a closed one
-// are not asked again, and the most severe come first. Mutation: compare
-// nothing, and the explained finding is asked again.
+// whose explanation is of its current verdict, one whose cause a look found, an
+// applied one and a closed one are not asked again, and the most severe come
+// first. Mutation: compare nothing, and the explained finding is asked again.
 func TestOnlyAVerdictNoExplanationWasWrittenForIsExplained(t *testing.T) {
 	t.Parallel()
 	stored := func(id string, severity advisor.Severity, state advisor.State, verdict, explained string) advisor.Stored {
@@ -56,10 +56,19 @@ func TestOnlyAVerdictNoExplanationWasWrittenForIsExplained(t *testing.T) {
 		stored("explained", advisor.SeverityCosts, advisor.StateOpen, "v2", "v2"),
 		stored("moved", advisor.SeverityCosts, advisor.StateOpen, "v3", "v1"),
 		stored("applied", advisor.SeverityBlocks, advisor.StateApplied, "v4", ""),
+		lookedInto(stored("cause found", advisor.SeverityBlocks, advisor.StateOpen, "v5", ""), "The disk filled."),
+		lookedInto(stored("unclear", advisor.SeverityBlocks, advisor.StateOpen, "v6", ""), ""),
 	})
-	if len(got) != 2 || got[0].ID != "moved" || got[1].ID != "note" || got[0].VerdictDigest != "v3" {
-		t.Errorf("asked to explain %+v, want the moved verdict, then the note", got)
+	if len(got) != 3 || got[0].ID != "unclear" || got[1].ID != "moved" || got[2].ID != "note" ||
+		got[1].VerdictDigest != "v3" {
+		t.Errorf("asked to explain %+v, want the one no look found a cause for, the moved verdict, then the note", got)
 	}
+}
+
+// lookedInto is s with what a look said causes it.
+func lookedInto(s advisor.Stored, cause string) advisor.Stored {
+	s.Look = &advisor.PastLook{Severity: s.Observation.Finding.Severity, Cause: cause}
+	return s
 }
 
 // A REPORT'S SUMMARY SAYS ONLY THE REPORT'S NUMBERS. Mutation: allow any
