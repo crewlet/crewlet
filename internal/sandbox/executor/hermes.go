@@ -177,18 +177,18 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
-	b.WriteString(endPrologue(paths, times.stop))
-	b.WriteString(hermesStopGateway(paths, times.gateway))
-	b.WriteString(endHarness("endgw"))
 	// THE CHECKOUTS' COPIES AND THE RUN'S SKILLS OUT OF THE HOME'S SKILLS once
 	// the gateway, where their firings run, has stopped, and what those firings
 	// left out said ([Hermes.checkoutHome]), each step whatever came of the
-	// other: a script that refuses the box too, the launch having written its
-	// skills; a run killed outright leaves them to the next run's clear
-	// ([homeKeeper]).
+	// other: a script that refuses the box too, or that its prologue ends over one
+	// hold that lapsed, the launch having written its skills; a run killed outright
+	// leaves them to the next run's clear ([homeKeeper]).
 	home := hermesLaunchHome(paths, req.Model)
 	line(`hput() { %s; }; trap hput EXIT`, home.ended(everyStep(home.restore(),
 		releaseRunSkills(paths.HermesSkills(), paths.HermesSkillHeld, paths))))
+	b.WriteString(endPrologue(paths, times.stop))
+	b.WriteString(hermesStopGateway(paths, times.gateway))
+	b.WriteString(endHarness("endgw"))
 	line(`command -v hermes > /dev/null || { echo 'crewlet: no hermes on the box PATH' >&2; exit 127; }`)
 	b.WriteString(hermesOwnHome(paths)) // before any `hermes`, which writes into its home, --version too
 	b.WriteString(hermesReleaseRead)

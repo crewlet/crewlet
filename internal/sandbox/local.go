@@ -408,13 +408,21 @@ func seedCredentials(
 	return seeded
 }
 
-// loginsHeld is the paths of files whose engine-host source is there
-// ([RunRequest.Logins]): an entry names every file its login may hold, so one
-// nobody signed in yet names files too.
-func loginsHeld(files map[string]string) []string {
+// loginsHeld is the paths of files whose engine-host source holds a login by its
+// rule ([RunRequest.Logins]): an entry names every file its login may hold, so one
+// nobody signed in to names files too, and a logout leaves a mixed one its
+// settings. ONE THAT CANNOT BE READ OR JUDGED IS NOT NAMED: a run speaks of the
+// login the company set, and nothing here shows that it set one.
+func loginsHeld(files map[string]string, rules map[string]harnessprofile.FileRule) []string {
 	var held []string
 	for _, rel := range slices.Sorted(maps.Keys(files)) {
-		if _, err := os.Stat(files[rel]); err == nil {
+		content, err := os.ReadFile(files[rel]) //nolint:gosec // the entry's own login, at the path its harness keeps it
+		if err != nil {
+			continue
+		}
+		rule := rules[rel]
+		rule.Name = filepath.Base(files[rel])
+		if login, err := rule.HoldsLogin(content); err == nil && login {
 			held = append(held, rel)
 		}
 	}

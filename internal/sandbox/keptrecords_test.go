@@ -25,6 +25,13 @@ func (p *selfRecordingProvider) KeptLoss(_ context.Context, turn string) (execut
 
 func (p *selfRecordingProvider) KeptRecords() KeptBoxes { return p.own }
 
+func (p *selfRecordingProvider) TakeRecords() KeptBoxes { return p.own }
+
+func (p *selfRecordingProvider) GiveBack(ctx context.Context, kept KeptBox, _ string) error {
+	kept.TakenBy = ""
+	return p.own.Keep(ctx, kept)
+}
+
 func (p *selfRecordingProvider) Activated() time.Time { return p.activated }
 
 // A BOX WHOSE CELL RECORDS IT ITSELF IS KEPT, FOUND, TAKEN AND DROPPED IN ITS

@@ -1245,6 +1245,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, err
 	}
+	// ITS OWN END AFTER THE FENCE, whose reason says more: a launch over by now
+	// would take a box only to let it go.
+	if err = ctx.Err(); err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, fmt.Errorf("sandbox: the launch ended before its box was made: %w", err)
+	}
 	defer c.launchTakes(req.Turn.TurnID)()
 	req.holds = &launchHolds{of: &c.boxClaims, turn: req.Turn.TurnID, fence: req.Fence}
 	defer req.holds.end()
@@ -1433,7 +1439,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Limits:    Limits{MaxTurns: req.Spec.MaxTurns},
 		Model:     req.Model,
 		Effort:    req.Effort,
-		Logins:    loginsHeld(req.Spec.CredentialFiles),
+		Logins:    loginsHeld(req.Spec.CredentialFiles, req.Spec.CredentialRules),
 		WebDenied: req.WebDenied,
 		Workflows: req.Workflows,
 		Memory:    memory,

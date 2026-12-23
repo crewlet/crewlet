@@ -39,6 +39,8 @@ type hookedHomes struct {
 
 func (h hookedHomes) KeptRecords() KeptBoxes { return hookedRecords{h.KubeHomes.KeptRecords(), h.node} }
 
+func (h hookedHomes) TakeRecords() KeptBoxes { return hookedRecords{h.KubeHomes.TakeRecords(), h.node} }
+
 type hookedRecords struct {
 	KeptBoxes
 	node *KeptHomesNode
@@ -129,15 +131,17 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 
 // RevertsSetup gives the node's harness a memory its takes bring back to the
 // box's last setup ([SetupReverter]), and reads the memory record named unknown
-// as not the engine's.
-func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string) {
+// as not the engine's. during is the
+// runner's ([revertingRunner]).
+func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string, during func() error) {
 	t.Helper()
 	kube, err := n.manager.Provider(Kubernetes)
 	if err != nil {
 		t.Fatalf("the kubernetes cell: %v", err)
 	}
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube},
-		Runners:   map[string]Runner{"claude-code": &revertingRunner{FakeRunner: n.rig.runner, unknown: unknown}},
+		Runners: map[string]Runner{"claude-code": &revertingRunner{FakeRunner: n.rig.runner, unknown: unknown,
+			during: during}},
 		KeptBoxes: n.manager.KeptBoxes()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -217,6 +221,24 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 	executorkeep.BoxLoss, string) {
 
 	t.Helper()
+	before := len(n.meter.said())
+	_, reason, err := n.TakeUnder(t.Context(), base, turn, spec, setup...)
+	if err != nil {
+		t.Fatalf("the take ended its launch: %v", err)
+	}
+	counted := n.meter.said()[before:]
+	if len(counted) != 1 {
+		t.Fatalf("the launch's box was counted %v, want once", counted)
+	}
+	return reason, counted[0]
+}
+
+// TakeUnder is [KeptHomesNode.Take] under ctx: whether the launch has the home,
+// why it starts in a new box where it goes on without it, and the error it ends
+// with where it does not go on.
+func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec Spec, setup ...SetupStep) (
+	bool, executorkeep.BoxLoss, error) {
+
 	req := launchReq(turn)
 	req.Spec, req.Setup = spec, setup
 	req.Spec.Harness = "claude-code"
@@ -228,13 +250,8 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 	}
 	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
 	defer req.holds.end()
-	before := len(n.meter.said())
-	took := n.rig.coordinator.takeKept(t.Context(), n.manager, req, opened)
-	counted := n.meter.said()[before:]
-	if len(counted) != 1 {
-		t.Fatalf("the launch's box was counted %v, want once", counted)
-	}
-	return took.reason, counted[0]
+	took := n.rig.coordinator.takeKept(ctx, n.manager, req, opened)
+	return took.box != nil, took.reason, took.err
 }
 
 // Left is what a launch's lead reads of the home base left.
@@ -245,6 +262,21 @@ func (n *KeptHomesNode) Left(t *testing.T, base string) (KeptBox, bool) {
 		t.Fatalf("KeptBoxOf(%s): %v", base, err)
 	}
 	return r, found
+}
+
+// runsUnread is a coordination store that does not answer its runs' clock.
+type runsUnread struct{ PendingStore }
+
+func (runsUnread) RunsNow(context.Context) (coord.StoreNow[coord.InRuns], error) {
+	return coord.StoreNow[coord.InRuns]{}, errRefusedCall
+}
+
+// RunsUnread has the runs' clock not answer the node until the function it
+// returns is called, and is the error it answers.
+func (n *KeptHomesNode) RunsUnread() (answers error, repair func()) {
+	was := n.rig.coordinator.pending
+	n.rig.coordinator.pending = runsUnread{was}
+	return errRefusedCall, func() { n.rig.coordinator.pending = was }
 }
 
 // LeadRead is the error a launch's lead reads the box base left with, its end

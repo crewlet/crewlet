@@ -239,17 +239,19 @@ type boxLoser interface {
 }
 
 // selfRecording is a [boxKeeper] whose kept boxes every node reaches, so it
-// records them itself, where every node reads them, rather than in the host's
-// own record. A box's own steps use its records ([keeperAndRecordsIn]):
-// the keep, the take, a record's drop and the lookups. The node's passes over
-// its host's (its budget, meter, watch and seals) never read them.
-// KeptLoss is why the box turn left is not among them for its next turn, ""
-// where it left none: it outlives the record, which goes with its box.
-// Activated is the activation instant of the revision the cell serves
-// ([coord.ActivationAt], ordered as the activations are), which a record's
-// setup key is compared under; zero for a company no activation named.
+// records them itself, not in the host's own record. A box's own steps use its
+// records ([keeperAndRecordsIn]); the node's passes over its host's (its budget,
+// meter, watch and seals) never read them. TakeRecords is KeptRecords for a
+// take: asked again while the cell's API does not answer, within its bound.
+// GiveBack has a box a turn took wait again ([KubeHomes.GiveBack]). KeptLoss is
+// why the box turn left is not there for its next turn, "" where it left none:
+// it outlives the record, which goes with its box. Activated is the activation
+// instant of the revision the cell serves ([coord.ActivationAt]), which a
+// record's setup key is compared under; zero for a company no activation named.
 type selfRecording interface {
 	KeptRecords() KeptBoxes
+	TakeRecords() KeptBoxes
+	GiveBack(ctx context.Context, kept KeptBox, box string) error
 	KeptLoss(ctx context.Context, turn string) (executorkeep.BoxLoss, error)
 	Activated() time.Time
 }
@@ -893,8 +895,9 @@ func (c *Coordinator) meterKept(ctx context.Context) {
 // took it, else why not; sealed is the sealed box it was restored from, which
 // the launch releases once the box is its row's ([Coordinator.Launch]).
 type keptTake struct {
-	// err ends the launch: its box was not let go in time, or its seat moved
-	// while it waited ([launchHolds.wait]).
+	// err ends the launch: its box was not let go in time, its seat moved while
+	// it waited ([launchHolds.wait]), or a cell keeping its own records did not
+	// say whether the box is there for it ([unasked]).
 	err     error
 	box     Sandbox
 	runner  Runner
@@ -973,7 +976,17 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if own != nil && opened.Base.Session.KeptOn != "" {
 		store, own = m.KeptBoxes(), nil // KEPT ON A NODE'S DISK, so not in this cell
 	}
+	if own != nil {
+		store = own.TakeRecords()
+	}
 	records, err := store.List(ctx)
+	if own != nil && unasked(ctx, err) {
+		// NOT KNOWN IS NOT NONE: a launch that went on would end its turn past the
+		// home, which no later turn then continues in.
+		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
+			"detail", "the launch ends, and a later one looks for the home again")
+		return keptTake{err: fmt.Errorf("sandbox: looking for the home the conversation's last turn left: %w", err)}
+	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
 			"detail", "the launch starts in a new box")
@@ -1032,6 +1045,11 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: r.Gone}
 	case !waits:
 		return keptTake{reason: executorkeep.BoxTaken}
+	case own != nil && runsErr != nil:
+		// AS THE LIST UNREAD ABOVE: nothing is known of the home, which waits.
+		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"error", runsErr.Error(), "detail", "the launch ends, and a later one looks for the home again")
+		return keptTake{err: fmt.Errorf("sandbox: reading the age of the home the conversation's last turn left: %w", runsErr)}
 	case runsErr != nil:
 		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", runsErr.Error(), "detail", "the kept box's age holds to no bound, so the launch starts in a new box")
@@ -1053,8 +1071,18 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 			"error", heldErr.Error())
 		return keptTake{err: heldErr}
 	}
+	// GIVEN BACK ONLY UNTIL A SETUP BEGINS IN IT: from then on it may hold a
+	// credential the setup wrote. An earlier launch of the turn, which took it
+	// already, may have begun its own.
+	returns := own != nil && r.TakenBy == ""
 	lost, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
+	taken := r
+	taken.TakenBy = req.Turn.TurnID
 	switch {
+	case returns && unasked(ctx, err):
+		return giveBack(ctx, own, taken, "", err) // ITS WRITE MAY HAVE LANDED
+	case own != nil && unasked(ctx, err): // ITS TURN'S STILL, for the turn's next launch or the sweep
+		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left again: %w", err)}
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error())
@@ -1062,7 +1090,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case lost != "":
 		return keptTake{reason: lost}
 	}
-	r.TakenBy = req.Turn.TurnID // AS NOW RECORDED, which a drop below forgets
+	r = taken // AS NOW RECORDED, which a drop below forgets
 	if r.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness) {
 		// NO RECORD TO BRING ITS MEMORY BACK BY, for good. Refused before
 		// TakeBox, which would make a kubernetes home's new pod for nothing, and
@@ -1086,10 +1114,22 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		c.dropKept(ctx, m, r, loss)
 		return keptTake{reason: loss}
 	}
+	if returns && err != nil {
+		return giveBack(ctx, own, taken, "", err)
+	}
 	var runner Runner
 	var reverted SetupReverted
 	if err == nil {
-		runner, reverted, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
+		runner, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, r.MemoryLaunch)
+	}
+	if returns && err == nil {
+		err = ctx.Err() // ENDED BEFORE THE FIRST STEP, so nothing of the setup is in the home
+	}
+	if returns && unasked(ctx, err) {
+		return giveBack(ctx, own, taken, box.ID(), err)
+	}
+	if err == nil {
+		err = setUpTaken(ctx, box, slices.Concat(steps, rest[prefix:]), req.Spec.Env)
 	}
 	if err != nil && box != nil {
 		r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
@@ -1113,6 +1153,28 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		homeOnly: homeOnly}
 }
 
+// giveBack ends a launch whose take of taken, a box its cell records itself,
+// failed for err, which says nothing of the box: the box is given back for a
+// later turn's launch, never deleted, and the taker's own box, "" for none, is
+// ended. A new box would need what failed here too.
+func giveBack(ctx context.Context, own selfRecording, taken KeptBox, box string, err error) keptTake {
+	log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", taken.TakenBy, "sandbox_id", taken.Box,
+		"error", err.Error(), "detail", "the launch ends, and the kept box waits for a later one")
+	if backErr := own.GiveBack(ctx, taken, box); backErr != nil {
+		log.ErrorContext(ctx, "sandbox_kept_not_given_back", "turn_id", taken.TakenBy, "sandbox_id", taken.Box,
+			"kept_turn", taken.Turn, "error", backErr.Error(), "detail", "the kept box stays the turn's that took "+
+				"it: only that turn, launched again, continues in it, until the cell's sweep deletes it")
+	}
+	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+}
+
+// unasked reports whether err, of a step of a take, is no answer: its cell did
+// not give one, or the launch's own context ended first. A refusal is one.
+func unasked(ctx context.Context, err error) bool {
+	why, _ := WhyOf(err)
+	return err != nil && (ctx.Err() != nil || why == WhyProviderUnavailable)
+}
+
 // unrecorded is why this node holds no record of a box the end of a turn, at
 // ended, says it kept: gone where its records began only after that, its box root
 // replaced or wiped since; else not kept, for one whose box went without its
@@ -1131,15 +1193,16 @@ func (c *Coordinator) unrecorded(ctx context.Context, m *Manager, ended time.Tim
 	return executorkeep.BoxUnkept
 }
 
-// readyTaken readies box, kept or restored from its seal, for a next turn's
-// launch: its harness's shared memory brought back to the setup of the last
-// launch in it, whose record's digest from is ([SetupReverter]), FIRST, so the
-// steps then run again over what a new box's would. It answers the launch's
-// runner and the scopes the revert could not bring back; [ErrSetupUnknown] is a box not to be
-// taken.
-func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox, from string,
-	steps []SetupStep) (Runner, SetupReverted, error) {
-	runner, err := m.RunnerFor(req.Spec.Harness)
+// revertTaken brings the shared memory of harness in box, kept or restored from
+// its seal, back to the setup of the last launch in it, whose record's digest
+// from is ([SetupReverter]), BEFORE [setUpTaken], so the steps run again over
+// what a new box's would. It answers the launch's runner and the scopes it could
+// not bring back; [ErrSetupUnknown] is a box not to be taken. It writes nothing
+// of the launch's own.
+func revertTaken(ctx context.Context, m *Manager, harness string, box Sandbox, from string) (
+	Runner, SetupReverted, error) {
+
+	runner, err := m.RunnerFor(harness)
 	if err != nil {
 		return nil, SetupReverted{}, err
 	}
@@ -1149,9 +1212,15 @@ func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox,
 			return nil, SetupReverted{}, err
 		}
 	}
+	return runner, reverted, nil
+}
+
+// setUpTaken runs a next turn's setup steps in box, the launch's credentials
+// among them, once [revertTaken] has it back at its last setup.
+func setUpTaken(ctx context.Context, box Sandbox, steps []SetupStep, env map[string]string) error {
 	stop := keepProvisioning(ctx, box)
 	defer stop()
-	return runner, reverted, ApplySetup(ctx, box, steps, req.Spec.Env)
+	return ApplySetup(ctx, box, steps, env)
 }
 
 // SetupReverter is a runner that brings a box a next turn takes, kept or
@@ -1235,7 +1304,9 @@ func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run
 // waiting, and what its scan removed. keptOn is the node turn's end named as
 // keeping it, "" for none: one kept on a node is on that node's disk, so no
 // cell keeping its own records ([selfRecording]) is asked for it, nor fails the
-// read. A box such a cell let go is answered gone, by why.
+// read. A box such a cell let go is answered gone, by why. It is asked again
+// while its API does not answer, as the take is: a launch with no lead for a box
+// takes none.
 func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string) (KeptBox, bool, error) {
 	r, found, err := c.keptOf(ctx, turn)
 	m := c.mgr()
@@ -1247,7 +1318,7 @@ func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string) (KeptB
 		if !ok {
 			continue
 		}
-		if r, found, err := recordOf(ctx, own.KeptRecords(), turn); err != nil || found {
+		if r, found, err := recordOf(ctx, own.TakeRecords(), turn); err != nil || found {
 			return r, found, err
 		}
 		loss, err := own.KeptLoss(ctx, turn)

@@ -1048,6 +1048,83 @@ func TestARunWhoseHoldLapsedBeforeItsScriptIsRefused(t *testing.T) {
 	}
 }
 
+// A RUN REFUSED FOR ONE LAPSED HOLD GIVES BACK ITS OTHERS as its script ends: its
+// prologue ends the script, whose put-back is armed by then, so nothing waits for
+// the box's next clear, which may never come.
+//
+// Mutation: arm either runner's put-back after its prologue, and its row goes red.
+func TestARunRefusedForOneLapsedHoldGivesBackTheOthers(t *testing.T) {
+	t.Parallel()
+	const skill, person = "crewlet:deploy", "the person's own\n"
+	for name, c := range map[string]struct {
+		harness Harness
+		// files are what the run holds besides the lapsed one, live to held.
+		files  func(p Paths) map[string]string
+		skills func(p Paths) string
+		held   func(p Paths) func(string) string
+	}{
+		"codex": {Codex{}, func(p Paths) map[string]string { return map[string]string{p.CodexLiveConfig(): p.CodexHomeConfig()} },
+			Paths.CodexSkills, func(p Paths) func(string) string { return p.CodexSkillHeld }},
+		"hermes": {Hermes{}, func(Paths) map[string]string { return nil },
+			Paths.HermesSkills, func(p Paths) func(string) string { return p.HermesSkillHeld }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			target := filepath.Join(t.TempDir(), "settings.json")
+			putAt(t, target, `{"theme":"dark"}`)
+			boxes, paths := linkedBoxes(t, 1, target, false)
+			box, p := homeFiles(boxes[0]), paths[0]
+			// THE LAPSED ONE: shared, its entry dropped by another run.
+			if err := execOK(t.Context(), box, holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box),
+				"holding"); err != nil {
+				t.Fatal(err)
+			}
+			if entries, _ := filepath.Glob(target + heldShared + ".d/*"); len(entries) != 1 || os.Remove(entries[0]) != nil {
+				t.Fatalf("the hold's entries are %q, want the run's alone, to drop", entries)
+			}
+			own := map[string]string{c.skills(p) + "/" + skill + "/SKILL.md": person}
+			for live, held := range c.files(p) {
+				own[live] = person
+				putAt(t, live, person)
+				if err := execOK(t.Context(), box, holdHomeShell(live, held, p.Box), "holding"); err != nil {
+					t.Fatal(err)
+				}
+				putAt(t, live, "the run's\n")
+			}
+			putAt(t, c.skills(p)+"/"+skill+"/SKILL.md", person)
+			if err := writeRunSkills(t.Context(), box, p, []runSkill{{name: skill, file: []byte("the run's\n")}}, c.skills(p),
+				c.held(p)); err != nil {
+				t.Fatal(err)
+			}
+			for at := range own {
+				if got := readAt(at); got != "the run's\n" {
+					t.Fatalf("the premise: %s reads %q before the script, want the run's", at, got)
+				}
+			}
+			// FROM A FILE, as a box runs it: one argument holds 128 KiB at most.
+			script := p.WorkDir() + "/refused.sh"
+			putAt(t, script, c.harness.Script(sandbox.RunRequest{}, Session{ID: "s"}, p, ""))
+			res, err := box.Exec(t.Context(), "sh "+shellword.Quote(script), sandbox.ExecOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.ExitCode == 0 || !strings.Contains(res.Stderr, target+" was no longer held for the run as it started") ||
+				strings.Contains(res.Stderr, "not found") {
+				t.Fatalf("the script exited %d saying %q, want it ended over the lapsed hold, and nothing of its own missing",
+					res.ExitCode, res.Stderr)
+			}
+			for at, want := range own {
+				if got := readAt(at); got != want {
+					t.Errorf("%s reads %q once the script ended, want the home's own %q", at, got, want)
+				}
+			}
+			if left, _ := filepath.Glob(c.held(p)("*") + heldToken); len(left) != 0 {
+				t.Errorf("the run still holds %q", left)
+			}
+		})
+	}
+}
+
 // countingSleep is a stand-in `sleep` in a new directory, each call a line in
 // its calls file and, where change is set, a new holder written into the lock
 // at lock, as another take of it would.

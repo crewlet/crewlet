@@ -59,8 +59,9 @@ func (s *kubeClaims) noteKept(ctx context.Context, turn string) {
 
 // noteLoss records why the home turn left is not there for its next turn.
 // TAKEN IS FINAL but for the turn that took it, whose own reason (storage no
-// node reached, a last setup not known) says more and nothing replaces: a watch
-// or an eviction that judged the claim before the take writes over neither.
+// node reached, a last setup not known) says more and nothing replaces, or which
+// gives the home back ([kubeClaims.noteBack]): a watch or an eviction that
+// judged the claim before the take writes over neither.
 func (s *kubeClaims) noteLoss(ctx context.Context, turn string, loss executorkeep.BoxLoss, byTaker bool) {
 	s.noteLossOver(ctx, kubeCallBudget, retry.DefaultBackoff, turn, loss, byTaker)
 }

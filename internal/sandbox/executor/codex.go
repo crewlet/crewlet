@@ -156,6 +156,10 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
+	// THE HOME'S OWN CONFIGURATION BACK, and what the nested hook left out said
+	// ([checkoutHome.ended]), however the script ends, its prologue included,
+	// which ends it over one hold that lapsed.
+	line(`cput() { %s; }; trap cput EXIT`, Codex{}.checkoutHome(paths).ended(codexRestoreHome(paths)))
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(endHarness(""))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
@@ -165,10 +169,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// stop: the watcher, the helper, then the app-server, TERM again on each
 	// probe: on TERM it finishes the running turn first, and a second TERM
 	// ends it at once (measured on 0.171.0), all within the job's grace.
-	// THEN THE HOME'S OWN CONFIGURATION BACK once the server is gone, and what
-	// the nested hook left out said ([checkoutHome.ended]).
-	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; %s; }`,
-		strings.TrimSpace(unwatch), sock, Codex{}.checkoutHome(paths).ended(codexRestoreHome(paths)))
+	// THEN THE HOME'S OWN BACK, once the server is gone.
+	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; cput; }`,
+		strings.TrimSpace(unwatch), sock)
 	// THE THREAD, off the stream's first line past [recordsDueMark], the one
 	// `exec --json` prints as the server starts the thread, before its turn:
 	// written for the helper and reported for collection, with where the run
@@ -188,8 +191,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// says why it ended in plain words.
 	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | tail -c %[4]d; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | tail -c %[4]d; fi; }`,
 		serverLog, q(codexRecordOpens), q(codexRetryRecord), codexServerLogShown, q(codexLogUnformed))
-	// The server's log goes, and the home's own configuration comes back,
-	// however the script ends: armed before anything below can end it.
+	// The server's log goes too from here on: armed before anything below can end
+	// the script.
 	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	line(`command -v codex > /dev/null || { echo 'crewlet: no codex on the box PATH' >&2; exit 127; }`)

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -266,6 +267,52 @@ func TestALaunchThatLostItsSeatWhileItWaitedMakesNoBox(t *testing.T) {
 	}
 }
 
+// A LAUNCH OVER BY THE TIME ITS BOX IS ASKED FOR TAKES NONE: before it looks for
+// one, and with the one it waited for held. Its fence is asked first, whose
+// reason says more than its end.
+//
+// Mutation: drop either look at the launch's own end, or make it before the
+// fence, and a row goes red.
+func TestALaunchThatEndedWhileItWaitedTakesNoBox(t *testing.T) {
+	t.Parallel()
+	moved := errors.New("the seat moved")
+	for name, refused := range map[string]error{"its fence passed": nil, "its fence refused": moved} {
+		want := cmp.Or(refused, context.Canceled)
+		t.Run("before it looks for a box, "+name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			made := 0
+			rig.provider.Made = func(*FakeSandbox) { made++ }
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			req, asked := launchReq("t1"), 0
+			req.Fence = func() error {
+				if asked++; asked == 2 { // ONCE ITS NODE'S MEMORY IS ITS
+					stop()
+					return refused
+				}
+				return nil
+			}
+			if _, err := rig.coordinator.Launch(ctx, rig.manager, req); !errors.Is(err, want) {
+				t.Errorf("Launch = %v, want %v", err, want)
+			}
+			if n := len(rig.runner.Started()); n != 0 || made != 0 || asked != 2 {
+				t.Errorf("the launch asked its fence %d times, made %d boxes and started %d jobs; want 2, none, none",
+					asked, made, n)
+			}
+		})
+		t.Run("with the box held, "+name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(t.Context())
+			holds := &launchHolds{of: &boxClaims{}, turn: "t1", fence: func() error { stop(); return refused }}
+			defer holds.end()
+			if err := holds.wait(ctx, "box-1"); !errors.Is(err, want) {
+				t.Errorf("the box held once the launch ended = %v, want %v", err, want)
+			}
+		})
+	}
+}
+
 // A STALE LAUNCH NEVER TAKES THE BOX ITS TURN'S NEW LAUNCH RUNS IN: it passed its
 // fence, and the seat then left, came back and launched the turn again before it
 // asked for the box. Its fence is asked with the box held, so it leaves the box,
@@ -367,14 +414,15 @@ func TestATakeThatLostItsHomeLeavesItsRecord(t *testing.T) {
 // Mutation: wait for a box the launch holds, and this goes red.
 func TestALaunchNeverWaitsForABoxItHolds(t *testing.T) {
 	t.Parallel()
-	over, cancel := context.WithCancel(t.Context())
-	cancel() // A WAIT ENDS AT ONCE, so one that is made fails
 	var claims boxClaims
 	launch := launchHolds{of: &claims}
-	for range 2 {
-		if err := launch.wait(over, "box-1"); err != nil {
-			t.Fatalf("holding the box: %v", err)
-		}
+	if err := launch.wait(t.Context(), "box-1"); err != nil {
+		t.Fatalf("holding the box: %v", err)
+	}
+	over, cancel := context.WithCancel(t.Context())
+	cancel() // A WAIT ENDS AT ONCE, so one that is made fails
+	if err := launch.wait(over, "box-1"); err != nil {
+		t.Fatalf("holding the box the launch holds: %v", err)
 	}
 	if _, ok := claims.try("box-1"); ok {
 		t.Error("the box is free while the launch holds it")

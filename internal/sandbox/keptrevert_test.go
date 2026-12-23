@@ -17,6 +17,8 @@ type revertingRunner struct {
 	answers SetupReverted // to a revert
 	// unknown is a record the runner reads as not the engine's.
 	unknown string
+	// during runs in each revert, which ends with its error; nil for nothing.
+	during func() error
 
 	mu    sync.Mutex
 	at    []int
@@ -24,6 +26,11 @@ type revertingRunner struct {
 }
 
 func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from string) (SetupReverted, error) {
+	if r.during != nil {
+		if err := r.during(); err != nil {
+			return SetupReverted{}, err
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if fake, ok := box.(*FakeSandbox); ok { // NOT A KUBERNETES CELL'S

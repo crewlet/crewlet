@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // everythingUnder is every path beneath dir, a directory too, to its mode and
@@ -140,28 +142,47 @@ func TestNoLoginIsWrittenThroughALinkedHermesHome(t *testing.T) {
 
 // A RUN IS TOLD WHICH FILES OF THE COMPANY'S LOGIN ITS BOX IS MEANT TO HOLD: those
 // the shared login has as it starts, and none where nobody signed in, though its
-// entry names every file such a login may keep.
+// entry names every file such a login may keep. One that holds settings and no key,
+// as a logout leaves it, is no login; nor is one named whose content cannot be read
+// or judged, since the run would speak of a login nothing shows was set.
 //
 // Mutations, each red: leave them off the runner's request; name every file the
-// entry names.
+// entry names, or every one that is there; take one that does not read for a login.
 func TestARunIsToldTheLoginItsBoxIsMeantToHold(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	files, bodies := hermesLogin(t)
 	files[".hermes/unmade"] = filepath.Join(t.TempDir(), "unmade")
+	env := map[string]harnessprofile.FileRule{".hermes/.env": {Name: ".env", LoginKeys: []string{"COMPANY"}}}
 	signedIn, nobody := launchReq("t-signed-in"), launchReq("t-nobody")
-	signedIn.Spec.CredentialFiles = files
+	signedIn.Spec.CredentialFiles, signedIn.Spec.CredentialRules = files, env
 	nobody.Spec.CredentialFiles = map[string]string{".hermes/auth.json": filepath.Join(t.TempDir(), "auth.json")}
-	for _, req := range []LaunchRequest{signedIn, nobody} {
+	reqs := []LaunchRequest{signedIn, nobody}
+	for turn, content := range map[string]string{"t-signed-out": "THEME=dark\nCOMPANY=\n", "t-unjudged": "COMPANY=made-up\nno assignment\n"} {
+		req := launchReq(turn)
+		at := filepath.Join(t.TempDir(), ".env")
+		writeFile(t, at, content)
+		req.Spec.CredentialFiles, req.Spec.CredentialRules = map[string]string{".hermes/.env": at}, env
+		reqs = append(reqs, req)
+	}
+	unread := launchReq("t-unread")
+	unread.Spec.CredentialFiles = map[string]string{".hermes/auth.json": t.TempDir()} // A DIRECTORY, there and no file
+	reqs = append(reqs, unread)
+	for _, req := range reqs {
 		if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 	}
 	started := rig.runner.Started()
-	if len(started) != 2 {
-		t.Fatalf("%d runs started, want 2", len(started))
+	if len(started) != 5 {
+		t.Fatalf("%d runs started, want 5", len(started))
 	}
-	if want := slices.Sorted(maps.Keys(bodies)); !slices.Equal(started[0].Logins, want) || len(started[1].Logins) != 0 {
-		t.Errorf("the runs were told of %v and %v, want %v and none", started[0].Logins, started[1].Logins, want)
+	if want := slices.Sorted(maps.Keys(bodies)); !slices.Equal(started[0].Logins, want) {
+		t.Errorf("the run was told of %v, want %v", started[0].Logins, want)
+	}
+	for i, run := range started[1:] {
+		if len(run.Logins) != 0 {
+			t.Errorf("the run of %s was told of %v, want none", reqs[i+1].Turn.TurnID, run.Logins)
+		}
 	}
 }

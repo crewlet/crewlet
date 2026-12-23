@@ -73,23 +73,13 @@ func (k *KubeBoxes) asking(ctx context.Context, home *kubeHome) (context.Context
 }
 
 // ask makes one call of a start, again while the API server is away where the
-// start takes a kept home ([kubeAgain]): failing it would cost the conversation
-// its work. A new box has nothing to lose, and its launch is retried.
+// start takes a kept home ([kubeAgain]): its launch, ended, would only ask again.
+// A new box has nothing to go on with, and its launch is retried.
 func (h *kubeHome) ask(ctx context.Context, call func() error) error {
 	if !h.taking() {
 		return call()
 	}
 	return kubeAgain(ctx, call)
-}
-
-// unmet is err, a step's own, or [claimUnreachable] where the API server was
-// still away as the take's wait, ctx, ran out.
-func (h *kubeHome) unmet(ctx context.Context, err error) error {
-	why, _ := WhyOf(err)
-	if !h.taking() || why != WhyProviderUnavailable || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return err
-	}
-	return claimUnreachable{err}
 }
 
 // createPod creates pod, for a start on home. EACH TRY AFTER THE FIRST LOOKS FOR

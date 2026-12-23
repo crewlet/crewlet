@@ -80,3 +80,16 @@ func TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown(t *testing.T) {
 		})
 	}
 }
+
+// A CLAIM IS SWEPT ONLY PAST EVERY WAIT A LIVE NODE LEAVES IT IN with no owner and
+// no waiting record: a keep's, from its disown to its record, is within the age
+// that a launch's waits add up to ([kubeClaimOrphanAge]).
+//
+// Mutation: leave both takes' waits out of the age's sum, and this goes red.
+func TestAKeepIsOverBeforeItsClaimIsSwept(t *testing.T) {
+	t.Parallel()
+	const calls = 13 // its pod's read and delete, and the record's read and five reads and writes
+	if keep := calls*kubeCallBudget + kubeCountBudget + kubeTookBudget; keep >= kubeClaimOrphanAge {
+		t.Errorf("a keep may leave its claim with no owner for %s, and the sweep deletes one after %s", keep, kubeClaimOrphanAge)
+	}
+}
