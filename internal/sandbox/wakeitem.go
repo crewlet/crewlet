@@ -32,6 +32,10 @@ import (
 type WakeItem struct {
 	Wakes []SealedWake `json:"wakes"`
 
+	// Meet says the item holds meets' messages alone, which have room of their own
+	// on the record ([MaxMeetWakes]). IN THE CLEAR, for the store to count by.
+	Meet bool `json:"meet,omitempty"`
+
 	// Extra is every key of the section this build does not know: see
 	// [RunSteer.Extra].
 	Extra map[string]json.RawMessage `json:"-"`
@@ -168,29 +172,27 @@ type WakeRoom string
 const (
 	// RoomShared is what everybody shares, a wake that names no room's.
 	RoomShared WakeRoom = ""
-	// RoomMeet is a meet's message's: the shared room, and the item kept for
-	// the meets of a run in one ([MeetJobWakes]).
-	RoomMeet WakeRoom = "meet"
-	// RoomKept is the run's requester's and the seat's leads': all of it.
+	// RoomKept is the run's requester's and the seat's leads': the shared room, and
+	// what is kept from everybody else ([KeptJobWakes]).
 	RoomKept WakeRoom = "kept"
+	// RoomMeet is a meet's message's: room apart, which no other wake fills
+	// ([MaxMeetWakes], [MaxMeetWakeBytes]).
+	RoomMeet WakeRoom = "meet"
 )
 
 // Valid reports whether r is a room this build names.
 func (r WakeRoom) Valid() bool { return r == RoomShared || r == RoomMeet || r == RoomKept }
 
-// limits is how many wake items a job and a turn of run may hold for a wake of r
-// to open one or join the newest. A MEET'S ITEM IS KEPT WHILE THE RUN IS IN A MEET
-// alone, so a run in none leaves it to everybody.
-func (r WakeRoom) limits(run PendingRun) (job, turn int) {
-	job, turn = MaxJobWakes, MaxTurnWakes
-	if r == RoomKept {
-		return job, turn
+// limits is how many wake items a job and a turn may hold, among those r is
+// counted with ([WakeItem.Meet]), for a wake of r to open one or join the newest.
+func (r WakeRoom) limits() (job, turn int) {
+	switch r {
+	case RoomMeet:
+		return MaxMeetWakes, MaxMeetWakes
+	case RoomKept:
+		return MaxJobWakes, MaxTurnWakes
 	}
-	job, turn = job-KeptJobWakes, turn-KeptTurnWakes
-	if r == RoomShared && len(run.Meets) > 0 {
-		job, turn = job-MeetJobWakes, turn-MeetTurnWakes
-	}
-	return job, turn
+	return MaxJobWakes - KeptJobWakes, MaxTurnWakes - KeptTurnWakes
 }
 
 // MeetMove is the change a meet's message makes to the meets a run is in as
@@ -224,8 +226,10 @@ func (m MeetMove) apply(run *PendingRun) bool {
 var ErrWakeClosed = errors.New("sandbox: the run takes no wake for that job now")
 
 // ErrWakesSpent is a wake for a job or a turn holding every wake item its writer
-// may fill ([MaxJobWakes], [MaxTurnWakes], less what is kept from it,
-// [WakeFiling.Room]), that it cannot join. The wake is left to a turn of its own.
+// may fill ([MaxJobWakes], [MaxTurnWakes], less what is kept from it, or a meet's
+// [MaxMeetWakes] and [MaxMeetWakeBytes], [WakeFiling.Room]), that it cannot join.
+// The wake is left to a turn of its own, or a meet's message told to its writer as
+// not delivered.
 var ErrWakesSpent = errors.New("sandbox: the run holds every wake item it may")
 
 // ErrWakeTooLarge is a wake sealed past [MaxWakeItemBytes], or longer as it is
@@ -235,10 +239,10 @@ var ErrWakeTooLarge = errors.New("sandbox: a wake is past what one wake item hol
 // FileWake files a wake for a run's job. See the contract on [PendingStore].
 //
 // ONE LIVE WRITE, pinned to the job and [PendingRun.TakesItems]: the wake joins the
-// job's newest wake item while that waits served to nobody ([joinable]), else
-// it opens one, within [MaxJobWakes] for the job and [MaxTurnWakes] for the
-// turn, less the room kept from its writer ([WakeFiling.Room]). NO FENCE, as a
-// note's filing takes none ([CoordStore.FileNote]).
+// job's newest wake item of its kind ([WakeItem.Meet]) while that waits served to
+// nobody ([joinable]), else it opens one, within the room of its writer
+// ([WakeFiling.Room]). NO FENCE, as a note's filing takes none
+// ([CoordStore.FileNote]).
 func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error) {
 	wake := filing.Wake
 	switch {
@@ -257,6 +261,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			"not both", wake.ID, turnID)
 	}
 	wake.At = s.clock()
+	meets := filing.Room == RoomMeet
 	var (
 		item                RunNote
 		closed, spent, full bool
@@ -268,16 +273,19 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			return false
 		}
 		notes := slices.Clone(run.Steer.Notes)
-		newest, job, turn := -1, 0, 0
+		newest, job, turn, sealed := -1, 0, 0, len(wake.Sealed)
 		for i, n := range notes {
 			if !n.IsWake() {
 				continue
 			}
-			if slices.ContainsFunc(n.Wake.Wakes, func(w SealedWake) bool { return w.ID == wake.ID }) {
+			if n.holdsWake(wake.ID) {
 				item = n
 				return false
 			}
-			turn++
+			if n.Wake.Meet != meets {
+				continue
+			}
+			turn, sealed = turn+1, sealed+n.Wake.sealedBytes()
 			if n.For == filing.Launch {
 				newest, job = i, job+1
 			}
@@ -286,7 +294,11 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			full = true
 			return false
 		}
-		jobs, turns := filing.Room.limits(*run)
+		if meets && sealed > MaxMeetWakeBytes {
+			spent = true
+			return false
+		}
+		jobs, turns := filing.Room.limits()
 		// NOR INTO A KEPT ITEM, which another's wakes would fill.
 		if newest >= 0 && job <= jobs && turn <= turns && joinable(notes[newest], wake) {
 			joined := notes[newest]
@@ -303,7 +315,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 		}
 		run.Steer.Seq++
 		item = RunNote{ID: wakeItemID(filing.Launch, wake.ID), Seq: run.Steer.Seq, At: wake.At, For: filing.Launch,
-			Wake: &WakeItem{Wakes: []SealedWake{wake}}}
+			Wake: &WakeItem{Wakes: []SealedWake{wake}, Meet: meets}}
 		notes = append(notes, item)
 		run.Steer.Notes = notes
 		return true
@@ -351,11 +363,20 @@ func joinable(item RunNote, wake SealedWake) bool {
 	if !item.Waiting() || item.Served != "" || len(item.Serves) > 0 || len(item.Wake.Wakes) >= MaxItemWakes {
 		return false
 	}
-	size, units := len(wake.Sealed), wake.Units
+	units := wake.Units
 	for _, w := range item.Wake.Wakes {
-		size, units = size+len(w.Sealed), units+wakeSeparatorUnits+w.Units
+		units += wakeSeparatorUnits + w.Units
 	}
-	return size <= MaxWakeItemBytes && units <= MaxWakeItemUnits
+	return len(wake.Sealed)+item.Wake.sealedBytes() <= MaxWakeItemBytes && units <= MaxWakeItemUnits
+}
+
+// sealedBytes is what the item's seals take together, raw.
+func (w *WakeItem) sealedBytes() int {
+	size := 0
+	for _, s := range w.Wakes {
+		size += len(s.Sealed)
+	}
+	return size
 }
 
 // handsWhole reports whether a serve handing over wakes, how many of each wake
@@ -390,18 +411,15 @@ const (
 	// served it.
 	HandBackNotHanded HandBackWhy = "not_handed"
 
-	// HandBackInAMeet is a meet's message, which its meet settled as the run
-	// took it, so no turn of its own would ever run it: it is answered in the
-	// meet, or the run leaves the meet. Only the engine, which opens the wake,
-	// can tell, so it refuses one before either write, and the record's rule
-	// ([handBackPlace]) does not hold it.
+	// HandBackInAMeet is a meet's message ([WakeItem.Meet]), which its meet
+	// settled as the run took it, so no turn of its own would ever run it: it is
+	// answered in the meet, or the run leaves the meet.
 	HandBackInAMeet HandBackWhy = "in_a_meet"
 
 	// HandBackDeliveryGone is a message whose delivery has left the seat's
 	// inbox: dropped as joined while the run worked, or run as a turn of its
 	// own already. A hand-back would start no turn for it, so this run answers
-	// it. The engine's to tell, from the completion ledger, as
-	// [HandBackInAMeet] is.
+	// it. The engine's to tell, from the completion ledger, before either write.
 	HandBackDeliveryGone HandBackWhy = "delivery_gone"
 )
 
@@ -431,8 +449,11 @@ func (e *WakeRefused) Error() string {
 // [PendingStore.HandBackWakes] and [PendingRun.HandBackRefused] hold it to.
 func handBackPlace(notes []RunNote, launch, id string) (item, wake int, why HandBackWhy) {
 	item = slices.IndexFunc(notes, func(n RunNote) bool { return n.holdsWake(id) })
-	if item < 0 || notes[item].For != launch || notes[item].WakeEnd() == types.JoinUnread {
+	switch {
+	case item < 0 || notes[item].For != launch || notes[item].WakeEnd() == types.JoinUnread:
 		return item, -1, HandBackNotHanded
+	case notes[item].Wake.Meet:
+		return item, -1, HandBackInAMeet
 	}
 	wake = slices.IndexFunc(notes[item].Wake.Wakes, func(w SealedWake) bool { return w.ID == id })
 	return item, wake, ""

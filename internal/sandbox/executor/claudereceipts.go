@@ -192,17 +192,17 @@ func (r *hookReading) attachment(l threadLine, h chainHandle) {
 	case hookAdditionalContext:
 		r.close(firing, event, h)
 	}
-	if content != 0 {
+	if !content.none() {
 		r.stray = true
 	}
 }
 
-// open is a system message of firing at event, record h on line n, naming the
-// takes bits holds: each opens its take's pair, unless another firing did, or
-// the event is none a take is asked at, either a stray name.
-func (r *hookReading) open(bits uint64, firing [32]byte, event hookEvent, h chainHandle, n int) {
+// open is a system message of firing at event, record h on line n, naming
+// named: each opens its take's pair, unless another firing did, or the event is
+// none a take is asked at, either a stray name.
+func (r *hookReading) open(named takeSet, firing [32]byte, event hookEvent, h chainHandle, n int) {
 	for i := range r.takes {
-		if bits&(1<<i) == 0 {
+		if !named.has(i) {
 			continue
 		}
 		t := &r.takes[i]
@@ -248,11 +248,11 @@ func (r *hookReading) answer(l threadLine, cleared bool) {
 	}
 }
 
-// said is a success of firing at event whose stdout names the takes bits
-// holds, kept to be held to each take's own pair at the end.
-func (r *hookReading) said(bits uint64, firing [32]byte, event hookEvent) {
+// said is a success of firing at event whose stdout names named, kept to be
+// held to each take's own pair at the end.
+func (r *hookReading) said(named takeSet, firing [32]byte, event hookEvent) {
 	for i := range r.takes {
-		if bits&(1<<i) == 0 {
+		if !named.has(i) {
 			continue
 		}
 		t := &r.takes[i]

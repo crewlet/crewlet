@@ -321,18 +321,18 @@ func attachmentOf(raw, rendered json.RawMessage, asked []string) attachmentFacts
 
 // takesOf is which of asked, take tokens, raw names where it is a string,
 // decoded once as the layer reads one and read as it will stream
-// ([textTakes]): bit i for asked[i]; none for every other value.
-func takesOf(raw json.RawMessage, asked []string) uint64 {
+// ([textTakes]); none for every other value.
+func takesOf(raw json.RawMessage, asked []string) takeSet {
 	var text string
 	if len(raw) == 0 || raw[0] != '"' || wireDecode(raw, &text) != nil {
-		return 0
+		return takeSet{}
 	}
 	takes := textTakes{asked: asked}
 	cut := textCut{text: text}
 	for p := cut.next(); p != nil; p = cut.next() {
 		takes.write(p)
 	}
-	return takes.bits
+	return takes.named
 }
 
 // compactOf reads a compaction boundary's `compactMetadata`, raw, once

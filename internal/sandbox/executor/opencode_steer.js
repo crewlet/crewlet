@@ -406,9 +406,9 @@ async function arm(ctx, url, session) {
 
   // post sends every id in ids to the route's verb, one request at a time,
   // until none is left; a failed request is made again after a pause. Every
-  // id posted is one this job's poll returned: at most a turn's ten notes and
-  // the job's own items, ten late calls and four wakes, which is what one
-  // request may name (internal/api/mcpbridge's steerReadIDs).
+  // id posted is one this job's polls returned: at most a turn's notes and the
+  // job's own items, which is what one request may name
+  // (internal/api/mcpbridge's steerReadIDs).
   // A read says how long ago each was seen, afresh on every try, so the node
   // dates it by its own clock.
   const post = async (verb, ids) => {

@@ -82,12 +82,12 @@ func TestAMessageACutWaitHasNoRoomForIsToldToItsWriter(t *testing.T) {
 	})
 	for i := 0; ; i++ {
 		_, err := r.rt.pending.FileWake(t.Context(), "swe-work", sandbox.WakeFiling{Launch: row.LaunchID,
-			Room: sandbox.RoomKept, Wake: sandbox.SealedWake{ID: "full-" + strconv.Itoa(i),
+			Room: sandbox.RoomMeet, Wake: sandbox.SealedWake{ID: "full-" + strconv.Itoa(i),
 				Sealed: []byte("sealed"), Units: sandbox.MaxWakeItemUnits}})
 		if errors.Is(err, sandbox.ErrWakesSpent) {
 			break
 		}
-		if err != nil || i > sandbox.MaxTurnWakes {
+		if err != nil || i > sandbox.MaxMeetWakes {
 			t.Fatalf("filling the run's record: %v after %d", err, i)
 		}
 	}
