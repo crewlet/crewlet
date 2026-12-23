@@ -144,18 +144,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			if kind := runner.ErrorKind(err); !tc.ended(err) || kind != tc.kind {
 				t.Errorf("the launch = %v, recorded as %q; want it ended by the stop, as %q", err, kind, tc.kind)
 			}
-			d := &Dispatcher{NoteDeferred: func(string) {},
-				Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
-				Failure: func(context.Context, string, error) (string, bool, error) {
-					t.Error("the seat was counted a failure")
-					return "", false, nil
-				}}
-			got := d.Dispatch(t.Context(), k.seat.Handle(), []*events.Event{
-				events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})})
-			if got.Outcome != tc.mail.Outcome || got.Cause != tc.mail.Cause {
-				t.Errorf("its mail was answered %s (%q), want %s (%q)",
-					got.Outcome, got.Cause, tc.mail.Outcome, tc.mail.Cause)
-			}
+			k.settles(t, err, tc.mail)
 			if jobs := k.jobs.Started(); len(jobs) != 0 {
 				t.Errorf("%d jobs started, want none", len(jobs))
 			}
@@ -214,8 +203,28 @@ func TestADrainEndsTheWaitForRoomOfATurnsFirstLaunchAlone(t *testing.T) {
 					t.Errorf("a minute into the drain %d launches waited, and the launch ended %v with %d jobs "+
 						"started; want it ended by the drain", waits, err, jobs)
 				}
+				if !later {
+					k.settles(t, err, queue.Result{Outcome: queue.OutcomeDefer, Cause: queue.DeferDraining})
+				}
 			})
 		})
+	}
+}
+
+// settles asserts that the mail of a turn whose launch ended with err is answered as
+// want, with no failure of the seat's counted.
+func (k conversingLaunch) settles(t *testing.T, err error, want queue.Result) {
+	t.Helper()
+	d := &Dispatcher{NoteDeferred: func(string) {},
+		Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
+		Failure: func(context.Context, string, error) (string, bool, error) {
+			t.Error("the seat was counted a failure")
+			return "", false, nil
+		}}
+	got := d.Dispatch(t.Context(), k.seat.Handle(), []*events.Event{
+		events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})})
+	if got.Outcome != want.Outcome || got.Cause != want.Cause {
+		t.Errorf("its mail was answered %s (%q), want %s (%q)", got.Outcome, got.Cause, want.Outcome, want.Cause)
 	}
 }
 
