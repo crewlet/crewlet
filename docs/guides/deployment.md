@@ -776,14 +776,27 @@ So every member of an embedded cluster compares its number of messages with the 
 - **A short leader hands the lead to the member that holds more**, usually within milliseconds, or within about two seconds of that member's start, and logs `stream_lead_handed_over`. One member gives a stream's lead to the same other member once a minute at most, or again once that one has restarted, so a short one elected again sooner leads until then. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again within seconds. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first. On a stream with many deletes, such as a coordination bucket, whole copies can differ for a moment too: there the lead may move now and then without a loss, and a write at that moment can fail.
 - **A short member gives up the consumers it leads on that stream** within seconds of its start, and at once whenever it wins one after that, and logs `consumer_leads_handed_over`.
 - **A copy found short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the member that holds them. The alarm stands until the copy holds as much again.
+- **Then the node refills the copy, with nothing restarted.** It sets the old blocks aside, has the stream's group let it go, and joins it again with an empty copy, which the leader fills. It logs `stream_copy_set_aside` at the start and `stream_copy_refilled` at the end, and refills one stream at a time.
+
+A refill leaves the stream one copy fewer until it is done, and both others confirm each write meanwhile. So it starts only while every other member of the stream is up and has caught up, the leader holds the most, and the volume has room for the stream a second time and 1 GiB more. Until then the alarm says what is missing. It also says when the same copy is short again while its old blocks are still there: that isn't refilled a second time, because the volume keeps losing files. Replace the volume.
+
+##### The old blocks
+
+They stay in `<store_dir>/set-aside/<stream>/<time>/msgs` until every copy of the stream has been whole for three days in a row, then the node removes them and logs `stream_blocks_removed`. What turns out to be missing on a Friday evening is still there on Monday. A member that restarts doesn't start the three days again unless it is away for more than an hour; a copy found short does. Until then the disk holds up to a second copy of the stream. With less than 1 GiB free the node logs `stream_blocks_hold_space` once an hour, and whether to delete them sooner is up to you. If all copies lack the same messages and nobody notices for three days, the old blocks are gone too.
+
+You need them only if the old copy held something that the others don't. Don't put them back into place: they lack what the copy was refilled for, so the member would either drop what only they hold, or make the others as short as itself. Read them with a server of their own instead, and write what is missing to the fleet again:
+
+1. Start a `nats-server` with JetStream on an empty directory, on any machine, and make a stream of the same name with one replica. A bucket's stream is named `KV_<bucket>`, and `nats kv add <bucket>` makes it.
+2. Stop that server and replace `jetstream/$G/streams/<stream>/msgs` in its directory with a copy of the `msgs` directory set aside.
+3. Start it again. `nats kv get` and `nats stream get` read the old copy.
 
 What this doesn't cover:
 
-- **The copy stays short.** Neither the broker nor the engine refills it. While the alarm stands, keep the member it names running, since it may hold the only whole copy.
 - **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. An alarm raised while the whole member was up stands, but a loss that happens while it's down raises none until it's back. Bring the whole member back within two minutes, and it gets the lead. Later, or after 8 MB or 65,536 writes to the stream, the short leader may no longer have the writes it missed. It then makes the returning member as short as itself, for good, and the alarm ends. So copy that member's `store_dir` before you start it.
 - **A restart of all members at once.** If the short one is elected first, it can make a member that was stopped before the last writes as short as itself, before it hands the lead over. The member that was stopped last keeps everything and gets the lead. Restart one member at a time.
-- **A consumer that a short member wins.** Until the member gives it up, a few seconds after the member's start and a few milliseconds later on, it can step over messages, and one that nobody has read from yet does so at once. A member wins consumers when another one stops. So after a restart wait two minutes before you restart the next, and restart none while a member raises the alarm.
-- **A consumer with one copy.** The broker keeps a node's watch or feed on one member. On the short one it steps over what is missing.
+- **A consumer that a short member wins.** Until the member gives it up, a few seconds after the member's start and a few milliseconds later on, it can step over messages, and one that nobody has read from yet does so at once. A member wins consumers when another one stops. So after a restart wait two minutes, and until no member raises the alarm, before you restart the next.
+- **A consumer with one copy.** The broker keeps a node's watch or feed on one member. On the short one it steps over what is missing until the refill, which ends it, and the node opens another.
+- **A single node.** Nobody holds a second copy.
 - **An external cluster.** Its copies are its operator's, and nothing is compared.
 
 ### Reaching an embedded fleet's broker with the nats tool

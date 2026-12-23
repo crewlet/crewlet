@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/shortcopy"
@@ -11,6 +12,17 @@ import (
 // and satisfied by the JetStream queue ([jetstream.Queue.ShortCopies]).
 type brokerCopies interface {
 	ShortCopies() []shortcopy.Short
+	RefillShortCopies(ctx context.Context)
+}
+
+// startCopyRefills lets this node's embedded broker take a short copy anew. Past the
+// publish gate alone: a refill writes a stream's configuration, as a capacity
+// operation does, and a node that publishes runs only while none is open
+// ([Engine.admit]).
+func (e *Engine) startCopyRefills(ctx context.Context) {
+	if b, ok := e.backends.Queue.(brokerCopies); ok {
+		b.RefillShortCopies(ctx)
+	}
 }
 
 // shortCopiesReading fills the alarm reading with the streams this node's
@@ -33,6 +45,7 @@ func shortCopies(short []shortcopy.Short, now time.Time, out *statelog.Reading) 
 			continue
 		}
 		out.ShortCopyStream, out.ShortCopyMember, out.ShortCopyMissing = s.Stream, s.Member, s.Missing
+		out.ShortCopyHeld = s.Held
 		out.ShortCopyFor = max(now.Sub(s.Since), 0)
 	}
 }

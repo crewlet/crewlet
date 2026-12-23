@@ -364,6 +364,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"holds fewer messages of 2 stream(s) than another member's: KV_crewlet_leases lacks 69 " +
 				"that node-b holds, for 7m",
 		},
+		"a short copy the node can't refill": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute, ShortCopyHeld: "member node-c is away"},
+			"lacks 69 that node-b holds, for 7m; not refilled: member node-c is away",
+		},
 		"a clock further from the fleet's than the deletions assume": {
 			statelog.KindClockSkew,
 			statelog.Reading{ClockSkew: time.Hour + time.Minute, ClockSkewNodes: 3,

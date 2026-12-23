@@ -1,0 +1,219 @@
+package jetstreamtest
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
+	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/shortcopy"
+)
+
+// A SHORT COPY IS REFILLED WHILE EVERY MEMBER RUNS, one stream after the other: a bucket, a
+// mailbox and a state log whose first block one member lost, written to and read from
+// meanwhile. Each write goes through, each letter is handed out, and the log's reader gets
+// every record in its order; afterwards that member leads the bucket with every claim still
+// held, each stream's settings are what they were, and the old blocks are set aside.
+//
+// NOT PARALLEL, as the case above.
+//
+// Mutation: take no copy anew in shortcopy's mender, and it stays short.
+func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
+	const bucket, stream, mail, claims, letters, short = "refill_claims", "KV_refill_claims", "REFILL_MAIL", 50, 300, 1
+	records := js.DomainStream{Name: "REFILL_LOG", Subjects: []string{"refill.log.>"}, MaxBytes: 64 << 20, Duplicates: time.Minute}
+	c := StartCluster(t, 3, js.Config{})
+	conn, api := memberAPI(t, c, 0)
+	kv := bucketOfClaims(t, api, bucket, claims)
+	mailboxOf(t, api, mail, []string{"one"}, letters)
+	first := c.Client(t, 0)
+	if err := first.EnsureDomainStream(t.Context(), records); err != nil {
+		t.Fatalf("make the state log: %v", err)
+	}
+	log, err := first.DomainLog(t.Context(), records.Name)
+	if err != nil {
+		t.Fatalf("open the state log: %v", err)
+	}
+	appended := uint64(0)
+	record := func(size int) {
+		if err := landAppend(t.Context(), c, log, records.Name, "refill.log.a", fmt.Sprint("r", appended), make([]byte, size)); err != nil {
+			t.Errorf("append record %d: %v", appended+1, err)
+			return
+		}
+		appended++
+	}
+	for range letters {
+		record(64 << 10)
+	}
+	reader, err := first.DomainConsumer(t.Context(), records.Name, "node-a", 0)
+	if err != nil {
+		t.Fatalf("open the state log's reader: %v", err)
+	}
+	before := map[string]jetstream.StreamConfig{}
+	for _, name := range []string{stream, mail, records.Name} {
+		before[name] = streamConfig(t, api, name)
+	}
+	c.StopMember(short)
+	for name := range before {
+		loseFirstBlock(t, c, short, name)
+	}
+	c.restartServer(t, short)
+	var queues []*js.Queue
+	for i := range c.Servers {
+		q := c.Client(t, i)
+		q.RefillShortCopies(t.Context())
+		queues = append(queues, q)
+	}
+
+	stop := make(chan struct{})
+	var writes sync.WaitGroup
+	posted := letters
+	writes.Go(func() {
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond): //fixedwait:simulated the pace of a mailbox and a log in use
+			}
+			if _, err := kv.Put(t.Context(), "busy0", []byte(fmt.Sprint(n))); err != nil {
+				t.Errorf("write %d while the copies are refilled: %v", n, err)
+			}
+			record(100)
+			if _, err := api.Publish(t.Context(), mail+".letter", []byte(fmt.Sprint(n))); err != nil {
+				t.Errorf("letter %d while the copies are refilled: %v", n, err)
+				continue
+			}
+			posted++
+		}
+	})
+	applied, written := uint64(0), make(chan uint64, 1)
+	var reads sync.WaitGroup
+	reads.Go(func() {
+		for end := uint64(0); end == 0 || applied < end; {
+			select {
+			case end = <-written:
+			default:
+			}
+			got, err := reader.Fetch(t.Context(), 20, 0, time.Second)
+			if err != nil {
+				if t.Context().Err() != nil {
+					return
+				}
+				// As the applier does after any failed fetch.
+				if err := reader.ResumeAt(t.Context(), applied); err != nil {
+					t.Logf("place the reader after record %d: %v", applied, err)
+				}
+				continue
+			}
+			for _, m := range got {
+				if m.Seq > applied+1 {
+					t.Errorf("the reader was handed record %d after %d", m.Seq, applied)
+				}
+				applied = max(applied, m.Seq)
+				if err := m.Ack(); err != nil {
+					t.Logf("acknowledge record %d: %v", m.Seq, err)
+				}
+			}
+		}
+	})
+	// left is the streams no block is set aside of yet.
+	left := func() (out []string) {
+		for name := range before {
+			blocks, err := filepath.Glob(filepath.Join(c.Configs[short].StoreDir, shortcopy.AsideDir, name, "*", "msgs", "*.blk"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(blocks) == 0 {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	deadline := time.After(4 * time.Minute) //fixedwait:liveness
+	look := time.NewTicker(time.Second)     //fixedwait:liveness
+	defer look.Stop()
+	for len(queues[short].ShortCopies()) > 0 || len(left()) > 0 {
+		select {
+		case <-look.C:
+		case <-deadline:
+			t.Fatalf("four minutes later still short: %+v; nothing set aside of %v", queues[short].ShortCopies(), left())
+		}
+	}
+	close(stop)
+	writes.Wait()
+	written <- appended
+	reads.Wait()
+	for name, was := range before {
+		if now := streamConfig(t, api, name); !reflect.DeepEqual(now, was) {
+			t.Errorf("%s is configured as %+v now, and was %+v", name, now, was)
+		}
+	}
+	if got := lettersFor(t, api, mail, "one", posted); got != posted {
+		t.Errorf("the reader was handed %d of %d letters", got, posted)
+	}
+	// The refilled member leads, so each answer is its own copy's.
+	ask := time.NewTicker(500 * time.Millisecond) //fixedwait:liveness
+	defer ask.Stop()
+	for !c.Servers[short].LeadsStream(stream) {
+		askToLead(t, conn, stream, c.Configs[short].ServerName)
+		select {
+		case <-ask.C:
+		case <-deadline:
+			t.Fatal("the refilled member doesn't get the lead")
+		}
+	}
+	for i := range claims {
+		key := fmt.Sprint("claim", i)
+		if _, err := kv.Create(t.Context(), key, []byte("node-b")); !errors.Is(err, jetstream.ErrKeyExists) {
+			t.Fatalf("with the refilled member leading, a create over the held %s answers %v, want %v", key, err, jetstream.ErrKeyExists)
+		}
+	}
+}
+
+// A STREAM LEFT ONE COPY SHORT GETS IT BACK. The member that lowered it for a refill is gone
+// for good, so the stream's leader raises the count again, and takes the mark off.
+//
+// Mutation: raise nothing in shortcopy's raiseLeft, and the stream keeps two copies.
+func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
+	const stream = "LEFT_LOWERED"
+	c := StartCluster(t, 3, js.Config{})
+	_, api := memberAPI(t, c, 0)
+	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"}, Replicas: 3,
+		Metadata: map[string]string{"kept": "yes"}}); err != nil {
+		t.Fatalf("make the stream: %v", err)
+	}
+	was := streamConfig(t, api, stream)
+	cfg := was
+	cfg.Replicas, cfg.Metadata = 2, map[string]string{"kept": "yes", jsprovision.RefillCopies: "3"}
+	if _, err := api.UpdateStream(t.Context(), cfg); err != nil {
+		t.Fatalf("lower the stream: %v", err)
+	}
+	for i := range c.Servers {
+		c.Client(t, i).RefillShortCopies(t.Context())
+	}
+	deadline := time.After(2 * time.Minute) //fixedwait:liveness
+	look := time.NewTicker(time.Second)     //fixedwait:liveness
+	defer look.Stop()
+	for now := streamConfig(t, api, stream); !reflect.DeepEqual(now, was); now = streamConfig(t, api, stream) {
+		select {
+		case <-look.C:
+		case <-deadline:
+			t.Fatalf("two minutes later %s is configured as %+v, want %+v", stream, now, was)
+		}
+	}
+}
+
+func streamConfig(t *testing.T, api jetstream.JetStream, name string) jetstream.StreamConfig {
+	t.Helper()
+	s, err := api.Stream(t.Context(), name)
+	if err != nil {
+		t.Fatalf("read stream %s: %v", name, err)
+	}
+	return s.CachedInfo().Config
+}

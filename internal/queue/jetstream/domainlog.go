@@ -529,9 +529,9 @@ func (l *DomainLog) Purge(ctx context.Context, upTo uint64) error {
 
 // SetMaxBytes changes the log's byte ceiling.
 //
-// It is the engine's ONE write of a running stream's configuration
-// (TestOnlyOnePlaceWritesARunningStreamsConfiguration): a second could raise a
-// ceiling a capacity operation was lowering. Its one caller,
+// No other write of a running stream's configuration may meet it
+// ([TestOnlyOnePlaceWritesARunningStreamsConfiguration] names each): one could
+// raise a ceiling a capacity operation was lowering. Its one caller,
 // internal/engine/capacity.go, runs only once every node runs a mode that
 // starts no publisher, so the usage a resize is decided against cannot move;
 // nothing here checks it. The update carries the stream's CURRENT config with

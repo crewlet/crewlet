@@ -1,0 +1,266 @@
+package shortcopy
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+// group is a's own copy and what b and c report of theirs, all of a stream of three.
+func threeCopies(a, b, c streamCopy, now time.Time) (*record, map[string]streamCopy) {
+	r := newRecord("a")
+	for _, m := range []*streamCopy{&a, &b, &c} {
+		m.copies = 3
+	}
+	for _, m := range []streamCopy{b, c} {
+		if m.group != "" {
+			r.said[m.member] = report{now, map[string]streamCopy{"S": m}}
+		}
+	}
+	return r, map[string]streamCopy{"S": a}
+}
+
+// before is a look at which the stream's copies went as far as last.
+func before(last uint64) ends {
+	return ends{map[string]uint64{"S": last}, map[string]uint64{}}
+}
+
+func leader(c streamCopy) streamCopy {
+	return with(c, func(c *streamCopy) { c.leads = true })
+}
+
+// A member lets its short copy go only while the other two are up, at the log's end and
+// complete between them: they alone confirm every write until it is back.
+func TestWhenAGroupCanDoWithoutAShortCopy(t *testing.T) {
+	t.Parallel()
+	short, whole := held("a", 197, 70, 266), leader(held("b", 266, 1, 266))
+	for name, c := range map[string]struct {
+		a, b, c streamCopy
+		later   time.Duration
+		why     string
+	}{
+		"both others whole":         {short, whole, held("c", 266, 1, 266), 0, ""},
+		"the third a moment behind": {short, whole, held("c", 260, 1, 260), 0, ""},
+		"the third still filling":   {short, whole, held("c", 249, 1, 249), 0, "member c is still catching up"},
+		"the third away":            {short, whole, streamCopy{}, 0, "member c is away"},
+		"an answer of long ago":     {short, whole, held("c", 266, 1, 266), time.Minute, "member b is away"},
+		"the third of another group": {short, whole, with(held("c", 266, 1, 266), func(c *streamCopy) { c.group = "S-2" }), 0,
+			"member c is away"},
+		"the third short too, later by name": {short, whole, held("c", 197, 70, 266), 0, ""},
+		"this one leads":                     {leader(short), held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
+		"nobody leads":                       {short, held("b", 266, 1, 266), held("c", 266, 1, 266), 0, "no member that holds more"},
+		"as short a one leads":               {short, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, "no member that holds more"},
+		"the third holds more than the leader": {short, leader(held("b", 240, 1, 266)), held("c", 266, 1, 266), 0,
+			"member c holds messages the leader doesn't"},
+		"another refill on": {with(short, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0,
+			"leaving or joining"},
+		"a member on its way in": {with(short, func(c *streamCopy) { c.moving = true }), whole, held("c", 266, 1, 266), 0,
+			"leaving or joining"},
+		"a group one member short": {with(short, func(c *streamCopy) { c.members = []string{"a", "b"} }), whole, held("c", 266, 1, 266), 0,
+			"leaving or joining"},
+	} {
+		r, own := threeCopies(c.a, c.b, c.c, noon)
+		_, why := r.spare("S", own, before(250), noon.Add(c.later))
+		if (why == "") != (c.why == "") || !strings.Contains(why, c.why) {
+			t.Errorf("%s: %q, want %q", name, why, c.why)
+		}
+	}
+	// Of two short copies the first by name goes first, and the other waits for it.
+	r, own := threeCopies(leader(held("a", 266, 1, 266)), held("b", 197, 70, 266), held("c", 197, 70, 266), noon)
+	r.self, r.said["a"] = "c", report{noon, own}
+	if _, why := r.spare("S", r.said["c"].copies, before(250), noon); !strings.Contains(why, "member b's copy is short too") {
+		t.Errorf("the second of two short copies goes too: %q", why)
+	}
+	// A stream of one copy has nobody to get it back from.
+	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
+	own["S"] = with(own["S"], func(c *streamCopy) { c.copies, c.members = 1, []string{"a"} })
+	if _, why := r.spare("S", own, before(250), noon); why == "" {
+		t.Error("the only copy goes")
+	}
+	// The first look says nothing of where the others stand.
+	r, own = threeCopies(short, whole, held("c", 266, 1, 266), noon)
+	first := ends{map[string]uint64{}, map[string]uint64{}}
+	if _, why := r.spare("S", own, first, noon); why != "member c is still catching up" {
+		t.Errorf("at the first look: %q", why)
+	}
+	first.next()
+	if _, why := r.spare("S", own, first, noon); why != "" {
+		t.Errorf("at the second look: %q", why)
+	}
+}
+
+// A group is whole while every copy is seen and holds as much as the leader's. What isn't
+// seen is not known, never whole.
+func TestAGroupIsWholeWhileEveryCopyIsSeenWhole(t *testing.T) {
+	t.Parallel()
+	whole := leader(held("b", 266, 1, 266))
+	for name, c := range map[string]struct {
+		a, b, c streamCopy
+		later   time.Duration
+		want    groupState
+	}{
+		"whole":                {held("a", 266, 1, 266), whole, held("c", 266, 1, 266), 0, groupWhole},
+		"a moment behind":      {held("a", 266, 1, 266), whole, held("c", 260, 1, 260), 0, groupWhole},
+		"still filling":        {held("a", 249, 1, 249), whole, held("c", 266, 1, 266), 0, groupUnknown},
+		"nothing filled yet":   {held("a", 0, 0, 0), whole, held("c", 266, 1, 266), 0, groupUnknown},
+		"one short":            {held("a", 197, 70, 266), whole, held("c", 266, 1, 266), 0, groupShort},
+		"the leader short":     {held("a", 266, 1, 266), leader(held("b", 197, 70, 266)), held("c", 197, 70, 266), 0, groupShort},
+		"one away":             {held("a", 266, 1, 266), whole, streamCopy{}, 0, groupUnknown},
+		"answers of long ago":  {held("a", 266, 1, 266), whole, held("c", 266, 1, 266), time.Minute, groupUnknown},
+		"no leader":            {held("a", 266, 1, 266), held("b", 266, 1, 266), held("c", 266, 1, 266), 0, groupUnknown},
+		"lowered for a refill": {held("a", 266, 1, 266), with(whole, func(c *streamCopy) { c.lowered = true }), held("c", 266, 1, 266), 0, groupUnknown},
+		"a member coming in":   {held("a", 266, 1, 266), with(whole, func(c *streamCopy) { c.moving = true }), held("c", 266, 1, 266), 0, groupUnknown},
+		"one member too few":   {held("a", 266, 1, 266), with(whole, func(c *streamCopy) { c.members = []string{"b", "c"} }), held("c", 266, 1, 266), 0, groupUnknown},
+		"another's made anew":  {held("a", 266, 1, 266), whole, with(held("c", 266, 1, 266), func(c *streamCopy) { c.group = "S-2" }), 0, groupUnknown},
+	} {
+		r, own := threeCopies(c.a, c.b, c.c, noon)
+		if got := r.group("S", own, before(250), noon.Add(c.later)); got != c.want {
+			t.Errorf("%s: state %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+// menderOf is what mends the copies member a keeps under storeDir.
+func menderOf(r *record, storeDir string) *mender {
+	return newMender(&Watch{record: r, storeDir: storeDir})
+}
+
+// noStreams is a broker that answers every read of a stream with err.
+type noStreams struct {
+	jetstream.JetStream
+	err error
+}
+
+func (n noStreams) Stream(context.Context, string) (jetstream.Stream, error) { return nil, n.err }
+
+// A stream deleted while its copy was taken anew, or while old blocks of it are kept, has no
+// copy left to become whole: it counts as whole, or no other stream would be refilled again.
+// Nobody holding it says so only where others answered and the broker confirms it.
+func TestADeletedStreamLacksNothing(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		err      error
+		answered time.Duration
+		want     groupState
+	}{
+		"deleted":              {jetstream.ErrStreamNotFound, 0, groupWhole},
+		"the broker is silent": {errors.New("no answer"), 0, groupUnknown},
+		"nobody answered":      {jetstream.ErrStreamNotFound, time.Hour, groupUnknown},
+	} {
+		r, _ := threeCopies(held("a", 1, 1, 1), held("b", 1, 1, 1), held("c", 1, 1, 1), noon.Add(-c.answered))
+		for member, said := range r.said {
+			said.copies = map[string]streamCopy{}
+			r.said[member] = said
+		}
+		m := menderOf(r, t.TempDir())
+		m.w.streams = noStreams{err: c.err}
+		if got := m.groupOf(t.Context(), "S", map[string]streamCopy{}, noon); got != c.want {
+			t.Errorf("%s: the group is %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+// Everyone is asked anew for what a judgement needs: at each look while a copy is short or
+// filling, once a minute while old blocks are kept, and never for nothing.
+func TestAMenderAsksForWhatItJudgesBy(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		short, filling, keeping bool
+		after                   time.Duration
+		want                    bool
+	}{
+		"nothing to judge":    {after: time.Hour},
+		"short":               {short: true, want: true},
+		"filling":             {filling: true, want: true},
+		"keeping, just asked": {keeping: true, after: lookEvery - time.Second},
+		"keeping":             {keeping: true, after: lookEvery, want: true},
+	} {
+		m := newMender(nil)
+		m.heard, m.keeping = noon, c.keeping
+		if c.filling {
+			m.filling = &refilling{"S", noon}
+		}
+		if got := m.asks(c.short, noon.Add(c.after)); got != c.want {
+			t.Errorf("%s: asks %t, want %t", name, got, c.want)
+		}
+	}
+}
+
+// What a member set aside is judged by each look at the whole group, its restarts included,
+// and gone after three days. A difference that didn't stand for a minute doesn't count.
+func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
+	a, err := setAside(storeDir, "S", noon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(msgs); err != nil {
+		t.Fatal(err)
+	}
+	whole, short := held("b", 266, 1, 266), held("b", 197, 70, 266)
+	m := (*mender)(nil)
+	const (
+		shortUntil = 25*time.Hour + 2*time.Minute
+		// blinks is when two looks half a minute apart see a difference that is gone after.
+		blinks = shortUntil + 24*time.Hour
+	)
+	look := func(at time.Duration, b streamCopy) {
+		r, own := threeCopies(leader(held("a", 266, 1, 266)), b, held("c", 266, 1, 266), noon.Add(at))
+		if m == nil {
+			m = menderOf(r, storeDir)
+		}
+		m.w.record = r
+		m.ends.next()
+		kept := m.keep(t.Context(), own, noon.Add(at))
+		_, err := os.Stat(a.dir)
+		if want := at <= shortUntil+72*time.Hour; (err == nil) != want || (kept["S"] != nil) != want || m.keeping != want {
+			t.Fatalf("after %s: there %t, reported %t, keeping %t; want %t", at, err == nil, kept["S"] != nil, m.keeping, want)
+		}
+	}
+	for at := time.Duration(0); at <= shortUntil+73*time.Hour; at += time.Minute {
+		if at%(5*time.Hour) == 0 {
+			m = nil // The member started anew.
+		}
+		switch {
+		case at == blinks:
+			look(at, short)
+			look(at+30*time.Second, short)
+		case at > 25*time.Hour && at <= shortUntil:
+			look(at, short)
+		default:
+			look(at, whole)
+		}
+	}
+}
+
+// A copy is not taken anew twice while its old blocks are there, nor onto a volume without
+// the room for both, nor again right after a try that failed; the alarm is told why.
+func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	r, own := threeCopies(held("a", 197, 70, 266), with(leader(held("b", 266, 1, 266)), func(c *streamCopy) { c.bytes = 1 << 61 }),
+		held("c", 266, 1, 266), now)
+	m, s := menderOf(r, t.TempDir()), Short{Stream: "S"}
+	m.ends = before(250)
+	if why := m.takeAnew(t.Context(), s, own, &aside{dir: "/kept/here"}, now); !strings.Contains(why, "/kept/here") {
+		t.Errorf("refilled days ago: %q", why)
+	}
+	if why := m.takeAnew(t.Context(), s, own, nil, now); !strings.Contains(why, "MiB free") {
+		t.Errorf("no room: %q", why)
+	}
+	m.tried["S"], r.held["S"] = now.Add(-time.Minute), "the last try failed: x"
+	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "the last try failed: x" {
+		t.Errorf("a minute after a try that failed: %q", why)
+	}
+	delete(r.said, "c")
+	m.tried["S"] = now.Add(-againAfter)
+	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "member c is away" {
+		t.Errorf("a member away: %q", why)
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -35,10 +36,14 @@ const (
 // Watch compares this member's copies with the other members'.
 type Watch struct {
 	ns *server.Server
-	// system asks the members, engine moves a stream's lead: a stream's API is
-	// its own account's. The watch owns both.
+	// system asks the members, engine moves a lead and changes a group: a
+	// stream's API is its own account's. The watch owns both.
 	system, engine *nats.Conn
+	streams        jetstream.JetStream
 	answers        string
+	// storeDir is where the member keeps its streams, and beside them the blocks
+	// set aside.
+	storeDir string
 	// wake asks everyone at once, ahead of the next tick.
 	wake chan struct{}
 
@@ -47,20 +52,27 @@ type Watch struct {
 
 	stop context.CancelFunc
 	done chan struct{}
+
+	// refill starts the mending once ([Watch.Refill]), and stopMending ends it.
+	refill      sync.Once
+	stopMending context.CancelFunc
+	mending     sync.WaitGroup
 }
 
-// Start begins comparing ns's copies, over a connection to its system account and
-// one to the engine's, both of which it closes: at [Watch.Close], or here where
-// it fails.
-func Start(ctx context.Context, ns *server.Server, system, engine *nats.Conn) (*Watch, error) {
-	w := &Watch{ns: ns, system: system, engine: engine, answers: system.NewInbox(),
+// Start begins comparing the copies ns keeps under storeDir, over a connection to
+// its system account and one to the engine's, both of which it closes: at
+// [Watch.Close], or here where it fails.
+func Start(ctx context.Context, ns *server.Server, storeDir string, system, engine *nats.Conn) (*Watch, error) {
+	w := &Watch{ns: ns, storeDir: storeDir, system: system, engine: engine, answers: system.NewInbox(),
 		wake: make(chan struct{}, 1), record: newRecord(ns.Name()), done: make(chan struct{})}
 	var err error
-	for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
-		server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
-		server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
-		if _, err = system.Subscribe(subject, handle); err != nil {
-			break
+	if w.streams, err = jetstream.New(engine); err == nil {
+		for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
+			server.JSAdvisoryStreamLeaderElectedPre + ".*":     w.elected,
+			server.JSAdvisoryConsumerLeaderElectedPre + ".*.*": w.consumerElected} {
+			if _, err = system.Subscribe(subject, handle); err != nil {
+				break
+			}
 		}
 	}
 	if err == nil {
@@ -83,6 +95,11 @@ func (w *Watch) Close() {
 	}
 	w.stop()
 	<-w.done
+	w.refill.Do(func() {}) // No mending begins from here on.
+	if w.stopMending != nil {
+		w.stopMending()
+	}
+	w.mending.Wait()
 	w.closeConns()
 }
 
@@ -221,6 +238,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	}
 	now, theirs := time.Now(), copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
+	w.record.said[resp.Server.Name] = report{now, theirs}
 	hand, again := w.record.look(copiesIn(info, w.ns.Name()), theirs, now)
 	giveUp := w.record.giveUp(resp.Server.Name, now)
 	w.mu.Unlock()
