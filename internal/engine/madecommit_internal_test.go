@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -122,7 +123,7 @@ func (r *routerRig) checkFailed(t *testing.T, commit, conversation string) *even
 // box says it made it, or two do, it goes to the run that wrote there or else to a
 // turn of its own. The boxes are asked once, however often the inbox is read, and
 // never for an event a run's record holds, which waits behind that run after a
-// restart too.
+// restart too, or behind the one that keeps its conversation busy.
 //
 // Mutation: take the first of two makers, let a silent box hide the maker, ask on
 // every read, though a run's conversation names it or its record holds it, let a held
@@ -148,6 +149,7 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		full         bool   // the seat is at its cap
 		elsewhere    string // the node the second run's box is on
 		want         string // the run it reaches
+		behind       string // the run its delivery waits behind, that one where empty
 		asked        int
 	}{
 		"the first made it":                             {one: made, two: none, want: "run-1", asked: 2},
@@ -174,7 +176,7 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		"it is in the conversation of a run on its own call": {one: none, two: made, conversation: "chat:C1",
 			state: runAwaitsCall},
 		"it is in the conversation of a run on its own call, at the cap": {one: none, two: made,
-			conversation: "chat:C1", state: runAwaitsCall, full: true, want: "run-2", asked: 1},
+			conversation: "chat:C1", state: runAwaitsCall, full: true, want: "run-2", behind: "run-1", asked: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -210,8 +212,8 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 			if c.want != "" {
 				r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 				r.recount(t, c.want)
-				if at, err := r.e.beside(ctx, "swe", []*events.Event{ev}); err != nil || at.Run != c.want {
-					t.Errorf("what %s holds waits behind %+v, %v", c.want, at, err)
+				if at, err := r.e.beside(ctx, "swe", []*events.Event{ev}); err != nil || at.Run != cmp.Or(c.behind, c.want) {
+					t.Errorf("what %s holds waits behind %+v, %v, want %s", c.want, at, err, cmp.Or(c.behind, c.want))
 				}
 			}
 			for _, turn := range []string{"run-1", "run-2"} {
