@@ -1955,7 +1955,7 @@ An agent in a [meet](meets.md) never waits, since the others wait for it: a coll
 
 With no run at work a turn starts whatever else the machine is doing.
 
-**A launch takes the room its turn was given.** One that needs more, as a run resuming a long session does, or a turn's next launch, waits in arrival order for the whole of it, holding none, ahead of every message. While it waits its run's record says `room_wait_since`, which the dashboard's executors show, and `sandbox_launch_waits_for_room` is logged.
+**A launch takes the room its turn was given.** One that needs more, as a run resuming a long session does, or a turn's next launch, waits in arrival order for the whole of it, holding none, ahead of every message. While it waits its run's record says `room_wait_since`, which the dashboard's executors show, and `sandbox_launch_waits_for_room` is logged. A person's stop of the seat (a pause with `stop_running`) ends the wait at once, and the next launch in line that fits gets in.
 
 Once a launch, or an agent with no run, has waited ten minutes, the node raises `box_room_held`, naming the seat waiting longest and what is short.
 
