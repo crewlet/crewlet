@@ -20,7 +20,7 @@ import (
 // and one field's name. A log's table is held to them by its suite
 // (statelog.RecordFields.Check).
 //
-// 64 IS NEARLY TWICE THE LONGEST TABLE, and what a reader has room for: a
+// 64 IS WELL PAST THE LONGEST TABLE, and what a reader has room for: a
 // record at its widest is about 3.4 KiB, 0.16 s across a link at the slowest pace
 // allowed, 30 s a mebibyte, so reading the widest fleet's for one log
 // (MaxMaintenanceParticipants nodes) crosses one in 2.6 s. The media gate makes
