@@ -110,60 +110,66 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 		"never started, a memory to recall":           {release: measured, memory: true, idle: true},
 		"another release, none to recall":             {release: "0.28.5"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p := executor.Paths{Home: t.TempDir()}
-			log, earlier := p.QwenDebugDir()+"/"+fixtureSession+".txt", p.QwenDebugDir()+"/an-earlier-session's.txt"
-			chat := p.QwenDir() + "/projects/-work/chats/" + fixtureSession + ".jsonl"
-			put := func(file, content string) string {
-				return "{ " + appendTo(file) + "; } <<'LINES'\n" + content + "LINES\n"
+		// WHICHEVER OF ITS TWO FILES the session's requests are recorded in.
+		for _, in := range []string{".jsonl", ".telemetry.json"} {
+			if in != ".jsonl" && c.chat == "" {
+				continue
 			}
-			start, read := executor.QwenRecallParts(p)
-			script := "s=" + fixtureSession + " n=1 v=" + c.release + "\n" + put(earlier, "another session's\n") + put(chat, `{"type":"user","of":"an earlier run"}`+"\n")
-			if c.before != "" {
-				script += put(log, c.before)
-			}
-			if c.memory {
-				script += put(p.QwenMemoryDir()+"/memories/steps.md", "a memory\n")
-			}
-			script += start + "echo \"on=${QWEN_DEBUG_LOG_FILE-}\" >&2\n"
-			if c.wrote {
-				script += put(p.QwenMemoryDir()+"/memories/steps.md", "a memory\n")
-			}
-			if !c.idle {
-				script += put(chat, `{"type":"user"}`+"\n"+c.chat)
-			}
-			if c.log != "" {
-				script += put(log, c.log) + put(p.QwenDebugDir()+"/its-launcher.txt", "more\n")
-			}
-			cmd := exec.CommandContext(t.Context(), "sh", "-c", script+read) //nolint:gosec // the script under test
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-			if c.on != "" {
-				cmd.Env = append(cmd.Env, "QWEN_DEBUG_LOG_FILE="+c.on)
-			}
-			var said strings.Builder
-			cmd.Stderr = &said
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("the script's parts failed: %v\n%s", err, said.String())
-			}
-			if got := strings.Fields(string(out)); !slices.Equal(got, c.want) {
-				t.Errorf("the script says %q, want %q", got, c.want)
-			}
-			if on := !strings.Contains(said.String(), "on=\n"); on != (c.release == measured) {
-				t.Errorf("the log is on: %v, on %s", on, c.release)
-			}
-			left, _ := filepath.Glob(p.QwenDebugDir() + "/*")
-			var want []string // an earlier session's goes too, on any release
-			if c.on != "" && c.on != "0" {
-				want = []string{log, earlier, p.QwenDebugDir() + "/its-launcher.txt"}
-			}
-			slices.Sort(left)
-			slices.Sort(want)
-			if !slices.Equal(left, want) {
-				t.Errorf("the box is left %q, want %q", left, want)
-			}
-		})
+			t.Run(name+"/"+in, func(t *testing.T) {
+				t.Parallel()
+				p := executor.Paths{Home: t.TempDir()}
+				log, earlier := p.QwenDebugDir()+"/"+fixtureSession+".txt", p.QwenDebugDir()+"/an-earlier-session's.txt"
+				chat := p.QwenDir() + "/projects/-work/chats/" + fixtureSession
+				put := func(file, content string) string {
+					return "{ " + appendTo(file) + "; } <<'LINES'\n" + content + "LINES\n"
+				}
+				start, read := executor.QwenRecallParts(p)
+				script := "s=" + fixtureSession + " n=1 v=" + c.release + "\n" + put(earlier, "another session's\n") + put(chat+".jsonl", `{"type":"user","of":"an earlier run"}`+"\n")
+				if c.before != "" {
+					script += put(log, c.before)
+				}
+				if c.memory {
+					script += put(p.QwenMemoryDir()+"/memories/steps.md", "a memory\n")
+				}
+				script += start + "echo \"on=${QWEN_DEBUG_LOG_FILE-}\" >&2\n"
+				if c.wrote {
+					script += put(p.QwenMemoryDir()+"/memories/steps.md", "a memory\n")
+				}
+				if !c.idle {
+					script += put(chat+".jsonl", `{"type":"user"}`+"\n") + put(chat+in, c.chat)
+				}
+				if c.log != "" {
+					script += put(log, c.log) + put(p.QwenDebugDir()+"/its-launcher.txt", "more\n")
+				}
+				cmd := exec.CommandContext(t.Context(), "sh", "-c", script+read) //nolint:gosec // the script under test
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+				if c.on != "" {
+					cmd.Env = append(cmd.Env, "QWEN_DEBUG_LOG_FILE="+c.on)
+				}
+				var said strings.Builder
+				cmd.Stderr = &said
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the script's parts failed: %v\n%s", err, said.String())
+				}
+				if got := strings.Fields(string(out)); !slices.Equal(got, c.want) {
+					t.Errorf("the script says %q, want %q", got, c.want)
+				}
+				if on := !strings.Contains(said.String(), "on=\n"); on != (c.release == measured) {
+					t.Errorf("the log is on: %v, on %s", on, c.release)
+				}
+				left, _ := filepath.Glob(p.QwenDebugDir() + "/*")
+				var want []string // an earlier session's goes too, on any release
+				if c.on != "" && c.on != "0" {
+					want = []string{log, earlier, p.QwenDebugDir() + "/its-launcher.txt"}
+				}
+				slices.Sort(left)
+				slices.Sort(want)
+				if !slices.Equal(left, want) {
+					t.Errorf("the box is left %q, want %q", left, want)
+				}
+			})
+		}
 	}
 }
 

@@ -1530,7 +1530,7 @@ qwen-code:
     - sentinel: "[API Error: 429"
   # A SEAT'S RUN ENDS ON A SPENT QUOTA ONLY IN ITS HELPER'S LIMIT LINE. Over
   # ACP, Qwen Code flattens every 429 to "Rate limit exceeded. Try again
-  # later." (0.28.4), and only the session's chat file keeps the provider's
+  # later." (0.28.4), and only its records of requests keep the provider's
   # words, in the error record of each failed request. The helper quotes the
   # record of the request that failed last, and only once Qwen Code failed the
   # turn on the 429 (the executor's limitGate reads the line only from a run

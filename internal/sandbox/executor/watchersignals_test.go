@@ -140,7 +140,7 @@ func TestAScriptSignalsNoLoopItHasReaped(t *testing.T) {
 				chats := shellword.Quote(p.QwenDir() + "/projects/-p/chats")
 				return aloneIn(t, p.Home, map[string]string{
 					"qwen": "#!/bin/sh\necho " + qwenCapturedRelease + "\n",
-					"node": "#!/bin/sh\n[ \"$2\" = run ] || exit 0\nmkdir -p " + chats + "\necho '{}' > " + chats + "/" + session + ".jsonl\n" +
+					"node": "#!/bin/sh\n[ \"$2\" = run ] || exit 0\nmkdir -p " + chats + "\necho '{\"subtype\":\"ui_telemetry\"}' > " + chats + "/" + session + ".jsonl\n" +
 						untilLoopsSettle(p.CountRecord()),
 				}) + executor.QwenScript(p, session)
 			}, 1},
