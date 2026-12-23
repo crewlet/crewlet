@@ -800,12 +800,11 @@ test("the numbers open the page, each linked to the finding that explains it", a
   mount(answer);
   const strip = await screen.findByLabelText("The company's numbers");
   const wakes = strip.querySelector<HTMLElement>('[data-stat="wasted_turns_percent"]')!;
-  expect(within(wakes).getByText("75%")).toBeDefined();
-  expect(
-    within(wakes)
-      .getByRole("link", { name: "Why: Turns that changed nothing" })
-      .getAttribute("href"),
-  ).toBe(`#/advisor/findings/${waste.id}`);
+  // EACH IS WAITED FOR: the strip stands before its figures, which come with the
+  // numbers' answer, and a link with the findings', whichever lands first.
+  expect(await within(wakes).findByText("75%")).toBeDefined();
+  const why = await within(wakes).findByRole("link", { name: "Why: Turns that changed nothing" });
+  expect(why.getAttribute("href")).toBe(`#/advisor/findings/${waste.id}`);
   const open = strip.querySelector<HTMLElement>('[data-stat="open_items"]')!;
   expect(within(open).getByText("15")).toBeDefined();
   expect(within(open).queryByRole("link")).toBeNull();
