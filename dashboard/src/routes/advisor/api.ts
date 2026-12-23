@@ -64,6 +64,11 @@ export function useFleetAlarms() {
   return useQuery("fleet", undefined, { pollMs: FINDINGS_POLL_MS });
 }
 
+/** What changed in the day before an instant, the engine's own default span. */
+export function useChangesBefore(until: string) {
+  return useQuery("changes", { until });
+}
+
 /** Weeks a page of the Reports tab asks for. */
 export const REPORTS_PAGE = 26;
 

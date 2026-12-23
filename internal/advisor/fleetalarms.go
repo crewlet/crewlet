@@ -68,9 +68,10 @@ func engineAlarm(ev Evidence, _ func(string) SeatKind) []Finding {
 			Sentence:  "Let Ask Crewlet find what causes it and draft the change that ends it.",
 			Unchanged: "Nothing changes until you approve what Ask Crewlet drafts.",
 			Prompt: fmt.Sprintf("The alarm `%s` (%s) stands on %s. Look it up in Crewlet's documentation, and read "+
-				"what the servers say of it. Tell me what causes it, and draft the change that ends it: to the "+
-				"company's settings, or to a server's own. If no setting can end it, tell me exactly what I have to "+
-				"do. Show me the change before making it.", a.Kind, a.Title, f.Item)}
+				"what the servers say of it and what changed in the day before it began. Tell me what causes it, and "+
+				"draft the change that ends it: to the company's settings, or to a server's own. If no setting can "+
+				"end it, tell me exactly what I have to do. Show me the change before making it.",
+				a.Kind, a.Title, f.Item)}
 		out = append(out, f)
 	}
 	return out

@@ -34,9 +34,10 @@ func engineError(ev Evidence, _ func(string) SeatKind) []Finding {
 				Sentence:  "Let Ask Crewlet find what causes it and draft the change that stops it.",
 				Unchanged: "Nothing changes until you approve what Ask Crewlet drafts.",
 				Prompt: fmt.Sprintf("Crewlet keeps logging the error `%s`: %s in the last hour, on %s. Read what "+
-					"each server said of it, in the engine's errors of the last hour. Tell me what causes it, and "+
-					"draft the change that stops it: to the company's settings, or to a server's own. If no setting "+
-					"can stop it, tell me exactly what I have to do. Show me the change before making it.", e.Name,
+					"each server said of it, in the engine's errors of the last hour, and what changed in the day "+
+					"before it began. Tell me what causes it, and draft the change that stops it: to the company's "+
+					"settings, or to a server's own. If no setting can stop it, tell me exactly what I have to do. "+
+					"Show me the change before making it.", e.Name,
 					countSaid(e.Lines, "time", "times"), countSaid(e.Nodes, "server", "servers"))})
 		f.Focus = e.Name
 		out = append(out, f)
