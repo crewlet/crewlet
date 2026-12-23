@@ -28,6 +28,17 @@ const (
 	// three sentences.
 	MaxExplanationBytes = 2 << 10
 
+	// MaxLookReads bounds how many reads a look names, and MaxLookReadBytes each
+	// of them; its cause and its advice are held to [MaxExplanationBytes] each.
+	MaxLookReads     = 16
+	MaxLookReadBytes = 256
+
+	// MaxLookFindings bounds the findings one look is begun for, and MaxLooks how
+	// many looks one read answers: over a week of them at the most the duty
+	// begins in a day.
+	MaxLookFindings = 10
+	MaxLooks        = 50
+
 	// MaxClassesBytes bounds a run's per-class summary, a few hundred bytes a
 	// class for each of the classes a run reads.
 	MaxClassesBytes = 32 << 10

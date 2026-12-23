@@ -742,7 +742,7 @@ roles:
     contact: {slack_user_id: U0FOUNDER}
   - name: CEO
     handle: ceo
-    llm: {default: default, triage: sub}
+    llm: {default: default, intake: sub}
     schedules:
       - {name: standup, cron: "0 9 * * 1-5", task: post a status note}
 units:

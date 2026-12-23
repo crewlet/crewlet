@@ -39,8 +39,8 @@ type Tracker struct {
 
 	mu     sync.Mutex
 	firing map[instance]firing
-	// lapsed is every instance cleared within the last [RelapseWindow], with
-	// its run's first raise, which a raise inside the window resumes.
+	// lapsed is every instance cleared within the last [ExplainsFor], with its
+	// run's first raise, which a raise within [RelapseWindow] resumes.
 	lapsed map[instance]lapse
 
 	// node and handOn are who is told of every transition, and as which
@@ -48,10 +48,10 @@ type Tracker struct {
 	node   string
 	handOn func(AlarmTransition)
 
-	// order is the kinds the latest evaluation reported, in the table's
-	// order, and observed whether any evaluation has run; both for
-	// [Tracker.Standing].
-	order    []Kind
+	// said is what the latest evaluation left standing, replaced whole by the
+	// next, and observed whether any has run; both for [Tracker.Standing] and
+	// [Tracker.Marks].
+	said     stood
 	observed bool
 
 	// latest is the latest evaluation's alarms, for [Tracker.Latest].
@@ -215,14 +215,14 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 	moved := false
 	t.observed = true
 	t.latest = slices.Clone(alarms)
-	t.order = t.order[:0]
+	order := make([]Kind, 0, len(alarms))
 	for _, a := range alarms {
-		if !slices.Contains(t.order, a.Kind) {
-			t.order = append(t.order, a.Kind)
+		if !slices.Contains(order, a.Kind) {
+			order = append(order, a.Kind)
 		}
 	}
 	for key, l := range t.lapsed {
-		if now.Sub(l.cleared) >= RelapseWindow {
+		if now.Sub(l.cleared) >= ExplainsFor {
 			delete(t.lapsed, key)
 		}
 	}
@@ -234,12 +234,14 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 			continue
 		}
 		run, attrs := now, []any{"detail", r.detail, "remedy", r.remedy}
-		if l, relapsed := t.lapsed[r.key]; relapsed {
-			// RAISED AGAIN INSIDE THE WINDOW: one run, aged from its first
-			// raise, so a flapping condition still reaches a person.
-			run = l.run
+		if l, kept := t.lapsed[r.key]; kept {
 			delete(t.lapsed, r.key)
-			attrs = append(attrs, "first_raised", run)
+			if now.Sub(l.cleared) < RelapseWindow {
+				// RAISED AGAIN INSIDE THE WINDOW: one run, aged from its first
+				// raise, so a flapping condition still reaches a person.
+				run = l.run
+				attrs = append(attrs, "first_raised", run)
+			}
 		}
 		t.firing[r.key] = firing{since: now, run: run, detail: r.detail, told: t.handOn == nil}
 		moved = true
@@ -254,8 +256,8 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 		}
 		if judgedNot(key, unjudged) {
 			kinds[key.kind] = true
-			if !slices.Contains(t.order, key.kind) {
-				t.order = append(t.order, key.kind)
+			if !slices.Contains(order, key.kind) {
+				order = append(order, key.kind)
 			}
 			continue
 		}
@@ -269,6 +271,7 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 			made = append(made, t.transition(key, TransitionCleared, was.detail, was.since, now))
 		}
 	}
+	t.said = t.stands(order, now)
 	for _, tr := range made {
 		t.handOn(tr)
 	}
@@ -297,8 +300,8 @@ func judgedNot(key instance, unjudged []AlarmRef) bool {
 }
 
 // recall reads back the instances that stood when this node last kept them,
-// and those cleared within the relapse window. An unreadable file recalls
-// nothing, said once, so every standing instance is raised again.
+// and those cleared within [ExplainsFor]. An unreadable file recalls nothing,
+// said once, so every standing instance is raised again.
 func (t *Tracker) recall(ctx context.Context) {
 	if t.kept == nil {
 		return
@@ -353,9 +356,9 @@ func (t *Tracker) Told(ctx context.Context, id string) {
 	}
 }
 
-// keep replaces what was kept with the told instances up now and those
-// cleared within the relapse window. An untold raise is not kept, so a restart
-// before it is taken raises it again.
+// keep replaces what was kept with the told instances up now and those cleared
+// within [ExplainsFor]. An untold raise is not kept, so a restart before it is
+// taken raises it again.
 func (t *Tracker) keep(ctx context.Context) {
 	if t.kept == nil {
 		return
@@ -442,48 +445,87 @@ func (t *Tracker) Latest() []Alarm {
 // FALSE IS NOT "NONE FIRING": before the table is evaluated (mid-boot, or no
 // state log), an empty list would tell a health card it is healthy.
 func (t *Tracker) Standing() ([]Kind, bool) {
-	kinds, _, observed := t.standing()
-	return kinds, observed
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.said.kinds), t.observed
 }
 
 // Marks is [Tracker.Standing] with each kind's start (its oldest instance's
-// run's first raise), for the node's presence heartbeat
-// ([coord.NodeStatus.Alarms]) every peer reads. ONE COMPUTATION BEHIND BOTH,
-// so the heartbeat cannot name a different set, or a different
-// longest-standing alarm, from the same node's health card.
-func (t *Tracker) Marks() ([]coord.AlarmMark, bool) {
-	kinds, since, observed := t.standing()
-	if !observed {
-		return nil, false
-	}
-	out := make([]coord.AlarmMark, 0, len(kinds))
-	for _, kind := range kinds {
-		out = append(out, coord.AlarmMark{Kind: string(kind), Since: since[kind]})
-	}
-	return out, true
-}
-
-// standing is the latest evaluation's firing kinds, the longest-standing
-// first, with each one's start, and whether any evaluation has run. A kind
-// has stood since its OLDEST instance's run began: neither a log joining it
-// nor a raise inside the relapse window makes it newer.
-func (t *Tracker) standing() ([]Kind, map[Kind]time.Time, bool) {
+// run's first raise) and whether it has settled, and each kind that cleared
+// within [ExplainsFor] and stands nowhere here, for the node's presence heartbeat
+// ([coord.NodeStatus]) every peer reads. ONE COMPUTATION BEHIND BOTH, so the
+// heartbeat cannot name a different set, or a different longest-standing alarm,
+// from the same node's health card.
+func (t *Tracker) Marks() (marks []coord.AlarmMark, lapsed []coord.AlarmLapse, evaluated bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !t.observed {
+	said, observed := t.said, t.observed
+	t.mu.Unlock()
+	if !observed {
 		return nil, nil, false
 	}
-	since := make(map[Kind]time.Time, len(t.order))
+	marks = make([]coord.AlarmMark, 0, len(said.kinds))
+	for _, kind := range said.kinds {
+		marks = append(marks, coord.AlarmMark{Kind: string(kind), Since: said.since[kind],
+			Settled: said.settled[kind]})
+	}
+	for _, kind := range said.lapsed {
+		lapsed = append(lapsed, coord.AlarmLapse{Kind: string(kind), Settled: said.settled[kind]})
+	}
+	return marks, lapsed, true
+}
+
+// stood is what the latest evaluation left standing, by kind.
+type stood struct {
+	// kinds is each kind firing, the longest-standing first, and since when each
+	// began: its OLDEST instance's run, so neither a log joining it nor a raise
+	// inside the relapse window makes it newer.
+	kinds []Kind
+	since map[Kind]time.Time
+	// lapsed is each kind that has cleared within [ExplainsFor] and fires on no
+	// instance, sorted.
+	lapsed []Kind
+	// settled is each kind a run of has [lasted] on any instance, one that cleared
+	// inside the relapse window included: a condition that moves from one log to the
+	// next, or comes and goes, is one that stays.
+	settled map[Kind]bool
+}
+
+// stands is what an evaluation at now leaves standing, order being the kinds it
+// found up, in the table's order.
+//
+// JUDGED BY THE EVALUATION AND NEVER BY WHOEVER ASKS: the heartbeat, the health card
+// and the atlas ask at any moment and from any goroutine, and all of them read one
+// verdict. It is at most an [AlarmInterval] old, short beside [SettledAfter].
+func (t *Tracker) stands(order []Kind, now time.Time) stood {
+	out := stood{since: make(map[Kind]time.Time, len(order)), settled: map[Kind]bool{}, kinds: order}
 	for key, f := range t.firing {
-		if at, seen := since[key.kind]; !seen || f.run.Before(at) {
-			since[key.kind] = f.run
+		if at, seen := out.since[key.kind]; !seen || f.run.Before(at) {
+			out.since[key.kind] = f.run
+		}
+		if lasted(key.kind, f.run, now) {
+			out.settled[key.kind] = true
 		}
 	}
-	out := append(make([]Kind, 0, len(t.order)), t.order...)
-	slices.SortStableFunc(out, func(a, b Kind) int {
-		return since[a].Compare(since[b])
+	for key, l := range t.lapsed {
+		ago := now.Sub(l.cleared)
+		if ago < RelapseWindow && lasted(key.kind, l.run, l.cleared) {
+			out.settled[key.kind] = true
+		}
+		if ago < ExplainsFor && !slices.Contains(order, key.kind) && !slices.Contains(out.lapsed, key.kind) {
+			out.lapsed = append(out.lapsed, key.kind)
+		}
+	}
+	slices.Sort(out.lapsed)
+	slices.SortStableFunc(out.kinds, func(a, b Kind) int {
+		return out.since[a].Compare(out.since[b])
 	})
-	return out, since, true
+	return out
+}
+
+// lasted reports whether a run of kind from from until until is a condition that
+// stays: it stood for [SettledAfter], or nothing but a person ends it.
+func lasted(kind Kind, from, until time.Time) bool {
+	return Halts(kind) || until.Sub(from) >= SettledAfter
 }
 
 // Firing reports how long each kind up has been up: its longest instance's

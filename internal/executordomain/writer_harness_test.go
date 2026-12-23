@@ -870,7 +870,7 @@ func unloadedOf(c executorkeep.FileChange) executorkeep.FileChange {
 // archived skill or a new observation evicts the oldest of them, removed and
 // named evicted, the newer staying; a stored loaded file is never displaced,
 // however old, so a new observation with none of them left is over the set; at
-// the 256-file bound the oldest goes for one more file; and where evicting all
+// the set's file bound the oldest goes for one more file; and where evicting all
 // of them would not make room, nothing goes.
 //
 // Mutation, red: never evict; evict for a loaded file alone; evict the newest;
@@ -1025,7 +1025,7 @@ func TestAFileLeftOutForTheRecordsRoomEvictsNothing(t *testing.T) {
 	old := unloadedOf(memory("global/observations/_inbox/old.md", nil, some(big)))
 	applyTurn(t, w, turnOf(newTurnID(), old))
 	applyTurn(t, w, turnOf(newTurnID(), unloadedOf(memory("global/observations/_inbox/new.md", nil, some(big)))))
-	// The index's 512 keys take some 34 KiB of a record, its 94 KiB past the
+	// The index's 640 keys take some 42 KiB of a record, its 117 KiB past the
 	// set's room; sixty paths of escaped "&" (`\u0026`, six bytes) some 110.
 	var lines strings.Builder
 	for i := range executorkeep.HarnessSetMaxEntries {
@@ -1068,7 +1068,7 @@ func TestACrowdedIndexStillLosesTheLineOfAFileTheSetEvicted(t *testing.T) {
 	big := strings.Repeat("p", executorkeep.HarnessFileMaxBytes)
 	applyTurn(t, w, turnOf(newTurnID(), index(nil, some(stored)), memory("memory/b.md", nil, some("B")),
 		unloadedOf(memory("memory/old.md", nil, some(big)))))
-	// As in the record-room case: 511 keys and b's crowd the index's record.
+	// As in the record-room case: 639 keys and b's crowd the index's record.
 	var lines strings.Builder
 	for i := range executorkeep.HarnessSetMaxEntries - 1 {
 		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
@@ -1127,8 +1127,8 @@ func TestAnIndexLeftAsStoredKeepsEveryFileItNames(t *testing.T) {
 		}
 	}
 	set := harnessSet(t, n)
-	if f, _ := fileIn(set, "MEMORY.md"); f.Content != stored {
-		t.Errorf("the index is not as stored: %d bytes, want %d", len(f.Content), len(stored))
+	if f, _ := fileIn(set, "MEMORY.md"); f.Digest != executorkeep.FileDigest(stored) {
+		t.Errorf("the index is not as stored: %d bytes, want %d", f.Size, len(stored))
 	}
 	if f, ok := fileIn(set, "memory/a.md"); !ok || f.Content != "A" {
 		t.Errorf("the file the stored index names is gone (%v, %q)", ok, f.Content)
@@ -1171,8 +1171,8 @@ func TestAnIndexLeftAsStoredKeepsAnUnloadedFileItNamesFromEviction(t *testing.T)
 		}
 	}
 	set := harnessSet(t, n)
-	if f, _ := fileIn(set, "MEMORY.md"); f.Content != stored {
-		t.Errorf("the index is not as stored: %d bytes, want %d", len(f.Content), len(stored))
+	if f, _ := fileIn(set, "MEMORY.md"); f.Digest != executorkeep.FileDigest(stored) {
+		t.Errorf("the index is not as stored: %d bytes, want %d", f.Size, len(stored))
 	}
 	if _, ok := fileIn(set, "memory/old.md"); !ok {
 		t.Error("the unloaded file the stored index names was evicted")

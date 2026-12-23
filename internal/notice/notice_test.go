@@ -29,8 +29,9 @@ func marks(node string, kinds map[string]time.Time) notice.NodeAlarms {
 
 func alarm(kind string, since time.Time, nodes ...string) notice.Notice {
 	title, person, _ := statelog.PersonWords(statelog.Kind(kind))
-	return notice.Notice{Class: notice.ClassAlarm, Subject: advisor.Subject{Kind: notice.SubjectAlarm, Name: kind},
-		Since: since, Nodes: nodes, Title: title, Person: person}
+	return notice.Notice{Class: string(advisor.ClassEngineAlarm),
+		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: kind},
+		Since:   since, Nodes: nodes, Title: title, Person: person}
 }
 
 // AN ALARM'S NOTICE SAYS WHAT IS WRONG IN ITS KIND'S WORDS, and a kind this
@@ -79,6 +80,20 @@ func TestAnAlarmPastItsThresholdReachesTheAdministratorsOnce(t *testing.T) {
 	want = []notice.Notice{alarm("apply_lag", t0, "node-a", "node-b"), alarm("volume_low", t0.Add(time.Minute), "node-a")}
 	if got := notice.FromAlarms(fleet, later); !reflect.DeepEqual(got, want) {
 		t.Errorf("past both thresholds the notices are\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// AN ALARM THAT HALTS WORK REACHES THEM AS IT IS RAISED, since waiting is what no time
+// ends: it is told at the first read, and with no known raise too.
+//
+// Mutation: hold it to the threshold of the others.
+func TestAnAlarmThatHaltsWorkWaitsForNothing(t *testing.T) {
+	t.Parallel()
+	stopped, blocked := string(statelog.KindLogStopped), string(statelog.KindExecutorResumeBlocked)
+	fleet := []notice.NodeAlarms{marks("node-a", map[string]time.Time{stopped: t0, "apply_lag": t0, blocked: {}})}
+	want := []notice.Notice{alarm(stopped, t0, "node-a"), alarm(blocked, time.Time{}, "node-a")}
+	if got := notice.FromAlarms(fleet, t0); !reflect.DeepEqual(got, want) {
+		t.Errorf("as they are raised the notices are\n%+v\nwant\n%+v", got, want)
 	}
 }
 
@@ -141,6 +156,10 @@ func TestOnlyAnOwnersBlockingFindingIsANotice(t *testing.T) {
 		{Class: "grant.health_unheld", Severity: advisor.SeverityCosts, Actor: advisor.ActorOwner},
 		{Class: "schedule.frequent", Severity: advisor.SeverityNote, Actor: advisor.ActorOwner},
 	}
+	// AN ALARM'S FINDING IS ITS ALARM'S NOTICE, which also says where it stands: two
+	// producers of one notice would differ by which was read last.
+	findings = append(findings, advisor.Finding{Class: advisor.ClassEngineAlarm, Severity: advisor.SeverityBlocks,
+		Actor: advisor.ActorOwner, Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "log_stopped"}})
 	want := []notice.Notice{{Class: "integration.awaiting_admin", Subject: github}}
 	if got := notice.FromFindings(findings); !reflect.DeepEqual(got, want) {
 		t.Errorf("the notices are %+v, want %+v", got, want)
@@ -240,7 +259,7 @@ func TestAFlappingVolumeAlarmStillReachesTheAdministrators(t *testing.T) {
 		if at < 10*time.Minute && cleared > 0 {
 			t.Fatalf("at %v the alarm cleared on a reading short of its clear margin", at)
 		}
-		marks, _ := tracker.Marks()
+		marks, _, _ := tracker.Marks()
 		got := notice.FromAlarms([]notice.NodeAlarms{{Node: "node-a", Marks: marks}}, clock)
 		standing := len(marks) > 0
 		switch {
@@ -263,7 +282,8 @@ func TestAFlappingVolumeAlarmStillReachesTheAdministrators(t *testing.T) {
 }
 
 // A NOTICE NAMES THE FINDING WHOSE FIX ENDS IT, by the finding's class and
-// subject, the backup alarm's included; an alarm no finding carries names none.
+// subject, an alarm's and the backup alarm's included; an alarm no finding carries
+// names none.
 func TestANoticeNamesTheFindingWhoseFixEndsIt(t *testing.T) {
 	t.Parallel()
 	company := advisor.Subject{Kind: advisor.SubjectCompany}
@@ -271,13 +291,18 @@ func TestANoticeNamesTheFindingWhoseFixEndsIt(t *testing.T) {
 		Fix: advisor.Fix{Sentence: "Take a backup."}}
 	backupAlarm := notice.Notice{Class: string(advisor.ClassNoVerifiedBackup), Subject: company,
 		Alarm: string(statelog.KindBackupAge), Since: t0, Nodes: []string{"node-a"}}
-	got := notice.WithFindings([]notice.Notice{backupAlarm, alarm("apply_lag", t0, "node-a")},
-		[]notice.Listed{{ID: "f-1", Finding: backup}})
+	lag := advisor.Finding{Class: advisor.ClassEngineAlarm, Title: "A server is falling behind.",
+		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "apply_lag"}, Fix: advisor.Fix{Sentence: "Look into it."}}
+	got := notice.WithFindings([]notice.Notice{backupAlarm, alarm("volume_low", t0, "node-a"), alarm("apply_lag", t0, "node-a")},
+		[]notice.Listed{{ID: "f-1", Finding: backup}, {ID: "f-2", Finding: lag}})
 	if got[0].Finding == nil || *got[0].Finding != (notice.FindingRef{ID: "f-1", Title: "No verified backup.",
 		Fix: "Take a backup."}) {
 		t.Errorf("the backup alarm's notice names %+v, want finding f-1", got[0].Finding)
 	}
 	if got[1].Finding != nil {
 		t.Errorf("an alarm no finding carries names %+v", got[1].Finding)
+	}
+	if got[2].Finding == nil || got[2].Finding.ID != "f-2" {
+		t.Errorf("an alarm's notice names %+v, want its own finding f-2", got[2].Finding)
 	}
 }

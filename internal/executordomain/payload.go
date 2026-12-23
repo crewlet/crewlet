@@ -202,7 +202,7 @@ type End struct {
 	// WorkItem is the reference of the work item the turn was charged to, ""
 	// for none, and WorkedFor whom it worked for, nil where its end could not
 	// say. A run of the seat carried on later is told of the turn by either
-	// ([Reader.EndedSince]). Record version 27 ([workedForVersion]).
+	// ([Reader.EndedSince]). Record version 28 ([workedForVersion]).
 	WorkItem  string                  `json:"work_item,omitempty"`
 	WorkedFor *executorkeep.WorkedFor `json:"worked_for,omitempty"`
 
@@ -273,10 +273,30 @@ type HarnessFiles struct {
 	// the instant it lands at. Stamped [harnessAsOfVersion].
 	AsOf time.Time `json:"as_of,omitzero"`
 
+	// Wide is whether the record writes or removes more files, or holds more keyed
+	// entries, than a build before [harnessWideVersion] applies ([HarnessFiles.isWide]):
+	// said, since a reader's version is judged by a record's fields and no count.
+	Wide bool `json:"wide,omitempty"`
+
 	// SeenRemoval is [Capture.SeenRemoval] for the set: a record decided
 	// before a removal of its seat it did not see writes nothing landing
 	// after it.
 	SeenRemoval int64 `json:"seen_removal,omitempty"`
+}
+
+// isWide is what [HarnessFiles.Wide] says of the record's files.
+func (p HarnessFiles) isWide() bool {
+	keyed := 0
+	for _, put := range p.Put {
+		for _, group := range put.Entries {
+			for _, key := range group.Keys {
+				if key != "" {
+					keyed++
+				}
+			}
+		}
+	}
+	return len(p.Put) > harnessNarrowFiles || len(p.Remove) > harnessNarrowFiles || keyed > harnessNarrowEntries
 }
 
 // HarnessPut is one file a record writes whole: its content inline, or the

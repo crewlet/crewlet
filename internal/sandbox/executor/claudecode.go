@@ -280,15 +280,19 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	line(`case "$n" in %s) set -- "$@" --debug-file %s; export CLAUDE_CODE_DEBUG_LOG_LEVEL=warn;; esac`,
 		strings.Join(lostReleases[ClaudeCodeName], "|"), shellword.Quote(paths.ClaudeDebugLog()))
 	// EVERY SUB-AGENT'S TRANSCRIPT NAMED for the count ([claudeThreads]) as
-	// the run goes, and once more when its harness is gone, for its collection.
+	// the run goes, and once more when its harness is gone, for its collection,
+	// which counts those named alone: a last naming that failed is said, among
+	// the marks, as a transcript unread is.
 	watched, unwatched := threadsWatch()
 	b.WriteString(claudeThreads(paths) + watched + claudeMemoryWatch())
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
-	b.WriteString(unwatched + "crthreads\n" + unwatch + claudeOverLine(paths))
+	b.WriteString(unwatched + "crthreads || crunread >> " + shellword.Quote(paths.ClaudeMarks()) + "\n" +
+		unwatch + claudeOverLine(paths))
 	b.WriteString(guardAfter)
 	line(`lost`)
 	b.WriteString(claudeCapture(paths))
+	line(`chome; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }

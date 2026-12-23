@@ -28,5 +28,6 @@ test("a report's week is its Monday to its Sunday", () => {
 test("a subject that is the only one of its kind reads in words", () => {
   expect(reportSubject("company")).toBe("The company");
   expect(reportSubject("atlas")).toBe("The atlas");
+  expect(reportSubject("alarm")).toBe("An alarm");
   expect(reportSubject("Agent CEO")).toBe("Agent CEO");
 });

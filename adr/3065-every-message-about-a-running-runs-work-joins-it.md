@@ -146,7 +146,7 @@
 
 **What is no comment on the work stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, and one with no words. The seat's own comments wake nobody.
 
-**No model is asked.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_triage` chain.
+**No model is asked.** Below its cap a message about none of the seat's runs' work starts beside them, or is put to the seat's intake decision ([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)), the only use of the `llm_intake` chain.
 
 ## How a wake is handed over
 

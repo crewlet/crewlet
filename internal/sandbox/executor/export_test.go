@@ -793,6 +793,10 @@ func GrokCaptureJob(t *testing.T, p Paths, runtime, status string) {
 			"from_turn, through_turn, status) VALUES ('cap_1', 's', 0, 0, '"+status+"')")
 }
 
+// PutOnSignal is a script's traps for a signal before its harness's
+// ([putOnSignal]).
+func PutOnSignal(put string) string { return putOnSignal(put) }
+
 // OverScript is a script that runs harness as a runner's does, ended under
 // [overWatch] once over holds, its status and what the watch made of it printed.
 func OverScript(p Paths, harness, over string) string {
@@ -881,6 +885,13 @@ func QwenScript(p Paths, session string) string {
 func ClaudeThreads(p Paths, session string) (define, start, stop string) {
 	start, stop = threadsWatch()
 	return "s=" + session + "\n" + claudeThreads(p), start, stop
+}
+
+// KimiThreads is the part of a Kimi Code run's script that names the agents of
+// session, which it continues, for the live count: its `crthreads`
+// ([kimiThreads]), after the lines each held already ([kimiLinesBefore]).
+func KimiThreads(p Paths, session string) string {
+	return "s=" + session + "\n" + kimiLinesBefore(p) + kimiThreads(p)
 }
 
 // MuseThreads is the part of a Muse Code run's script that names the subagents

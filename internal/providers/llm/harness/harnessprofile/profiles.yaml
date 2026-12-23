@@ -3708,10 +3708,13 @@ hermes:
     # The one release the runner was measured on (`chat --format stream-json`,
     # the gateway's session.steer, its plugin hooks and its session store):
     # older is refused by the run's script and `crewlet llm doctor`, newer runs
-    # with fresh sessions only. And the command whose success shows a release
-    # has the client the run drives.
+    # with fresh sessions only. And the command only Hermes's launcher takes,
+    # which a run needs: a virtual environment's own `hermes` prints the same
+    # release and refuses it (measured on 0.23.3 and 1.0.8).
     floor: "0.23.3"
-    probe_args: ["chat", "--help"]
+    probe_args: ["--run-module", "this"]
+    probe_cause: "it is likely a virtual environment's own hermes, not the launcher `hermes pm install` writes,
+      which answers within a second: put the launcher's folder (.hermes/bin in the checkout Hermes was installed from) first on the engine's PATH"
   binary: hermes
   # MEASURED ON 0.23.3, the newest release, with the argv, environment, seat
   # home and seeds this profile has the engine build, against a stub HTTP

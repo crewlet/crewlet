@@ -500,9 +500,9 @@ config_revision_applied    # one node's outcome, and how far it got
 # `operator_id` (pat:<id>, session:<lineage>, or the login). One per call,
 # whatever became of it; never the arguments. Written by the node the call
 # reached. The event store keeps the actor as the row's own column and
-# promotes actor_kind, operator_id, tool, repo and dir to tags (beside every
-# row's `node`), so a listing — which carries no payload — can still say who,
-# through what, which tool, where
+# promotes actor_kind, operator_id, tool, repo, dir and revision_id to tags
+# (beside every row's `node`), so a listing — which carries no payload — can
+# still say who, through what, which tool, where
 operator_acted             # an operator tool call that is not a proven read,
                            # on any of four transports — the dashboard's act
                            # route (act), a person's assistant over MCP (mcp),
@@ -531,6 +531,14 @@ backup_tested              # a test restore of a node's newest backup (dir),
                            # unrestorable where no restore would take that
                            # backup, and not_run where the test could not be
                            # run, the first of a row alone. STORED, NOT FED
+node_changed               # one thing a node runs on that is not what it was
+                           # (what, name, before, after), said by the node:
+                           # its release, or a setting its own file gives, at
+                           # the start that finds it, and a harness's release
+                           # (with run_in, where its box runs) on the first run
+                           # that reports it. Past 20 settings a start counts
+                           # the rest (more); a credential is said to have
+                           # changed, never what to. STORED, NOT FED
 assistant_conversation_read # an administrator's compliance read of a
                            # person's Ask Crewlet conversation (D06):
                            # the reader, conversation_id, owner_id and the

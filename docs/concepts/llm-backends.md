@@ -108,7 +108,7 @@ Every agent seat's executor is its harness's own run in a [sandbox](code-sandbox
 doing the seat's work and code work alike; this build has a harness runner for
 `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` only, each listed by its built-in profile's
 `executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer
-and side passes (`llm_review`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
+and side passes (`llm_review`, `llm_intake`) — its own loop on this host, shell and editor denied, the seat's tools
 its only working tools. A seat whose `llm` chain holds no entry on one of those
 eleven is refused on the write ([Where the harness runs](#where-the-harness-runs)).
 
@@ -660,7 +660,7 @@ check it against the version `crewlet llm doctor` reports.
 
 ## Per-phase models
 
-Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
+Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review` and `llm_intake` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
 
 The model goes on the harness's `--model`, so one entry is one model; per-phase models mean one entry per model:
 
@@ -684,7 +684,7 @@ roles:
   - name: Engineer
     llm: [opus, claude-key]         # the executor: the plan first, the key when it is spent
     llm_review: sonnet              # the reviewer, on a cheaper model
-    llm_triage: haiku               # what a busy seat takes on, with sandbox.concurrency: auto
+    llm_intake: haiku               # what a busy seat takes on, with sandbox.concurrency: auto
 ```
 
 **Entries on the same `state_dir` share one login** (one `crewlet llm login`), one set of per-seat homes and one generation, so a call on one entry never wipes a live call on another. The default `state_dir` is per provider key so unrelated entries do not collide; entries that should share must say so.
@@ -707,16 +707,16 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-The turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` is asked only on a seat set to `sandbox.concurrency: auto`: whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
+The turn-start blocks ask no model, and nothing after a turn asks one. `llm_intake` is asked only on a seat set to `sandbox.concurrency: auto`: whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
-| A working seat's intake (`llm_triage`, `sandbox.concurrency: auto`), the whole decision | 90 s |
+| A working seat's intake (`llm_intake`, `sandbox.concurrency: auto`), the whole decision | 90 s |
 | The same seat's answer to a meet's call | 30 s |
 
 The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the intake holds the seat's inbox until it answers, and a meet's call its caller's run. A call cut off degrades rather than fails: the intake starts the work, and the seat joins the meet. A slow side model quietly does less.
 
-**Point `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
+**Point `llm_intake` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 
 ---
 
@@ -954,7 +954,7 @@ Code, Qwen Code, Hermes and Copilot's instruction files. A `seed_files` entry ma
 
 **Not every walk ends there, so each profile closes the rest itself.** These
 profiles drive the engine host's own calls (the reviewer, a seat's intake and the
-other side passes, `llm_review` and `llm_triage`), never a seat's executor run:
+other side passes, `llm_review` and `llm_intake`), never a seat's executor run:
 what a profile switches off below (a memory, a background workflow, a turn
 summary) is off for those judgement calls alone, and a seat's run keeps its
 harness's features in its box ([Code Sandbox](code-sandbox.md)). Every
@@ -3131,7 +3131,7 @@ ready, an admin's week of tokens, and the fleets), then **Models**, every model'
 sign-in; **Fleets**, every LLM fleet with its members, their status and usage, its utilization
 strategy and who it serves now; and **Who runs on which model**, Ask Crewlet, the Advisor and every
 seat by name, each with its picker and its status. A seat opens to a row per job the engine resolves
-for it (its executor, then `review` and `triage`), each with its
+for it (its executor, then `review` and `intake`), each with its
 own picker. Every picker lists **Fleets**, then **Models**, as the org editor's seat pickers do; a
 fleet with no members is an ordinary choice, and a seat on one reads *No members yet* until a member
 joins. A pick asks once, then writes: every job of a seat writes `llm` alone and clears the four
@@ -3507,7 +3507,7 @@ skips all three and says so on each line.
   process. It is not a remote service, and the container image ships no harness; see
   [Installation](../getting-started/installation.md#a-harness).
 - **Latency.** Every harness run is a process launch before its first model call; a phase pays it
-  once per run, a side call once per call. Point `llm_triage` at a fast, cheap
+  once per run, a side call once per call. Point `llm_intake` at a fast, cheap
   model; its deadline is fixed ([Auxiliary work and latency](#auxiliary-work-and-latency)).
 - **A seat's tools are separated from another user's, not from another seat's.** The session
   directory admits the engine's own user and every seat's harness runs as that user, so what keeps

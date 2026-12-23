@@ -63,7 +63,7 @@ const ALARM_WORDS: Record<string, { title: string; person: string }> = {
 
 function alarmNotice(kind: string, nodes = ["node-a"]): Notice {
   return {
-    class: "alarm",
+    class: "engine.alarm",
     subject: { kind: "alarm", name: kind },
     since: "2026-01-01T10:00:00Z",
     nodes,
@@ -1019,17 +1019,32 @@ test("a finding is a condition only through its notice, which carries it", () =>
 
 // AN ALARM THAT HAS STOOD REACHES THE ADMINISTRATORS: one row a kind, opening
 // the section that draws it, with the nodes it stands on and since when; an MCP
-// alarm is its server's row and is not drawn twice.
+// alarm is its server's row and is not drawn twice. One the Advisor has found opens
+// the finding, unless the alarm has a press of its own that ends it.
 test("an alarm that has stood is a condition a person decides", () => {
+  const found = (kind: string): Notice => ({
+    ...alarmNotice(kind),
+    finding: { id: `f-${kind}`, title: "An alarm stays.", fix: "Let Ask Crewlet look." },
+  });
   const queue = attentionQueue(
     input({
       notices: [
         alarmNotice("backup_age", ["node-a", "node-b"]),
         alarmNotice("llm_sign_in_refused"),
         alarmNotice("mcp_server_failing"),
+        alarmNotice("wal_large"),
+        found("volume_low"),
+        found("objects_bucket_near_ceiling"),
       ],
     }),
   );
+  const opens = (kind: string) => {
+    const row = queue.find((a) => a.id === `alarm-${kind}`);
+    return [row?.path?.join("/"), row?.action];
+  };
+  expect(opens("wal_large")).toEqual(["settings/backups", "Open Backups & retention"]);
+  expect(opens("volume_low")).toEqual(["advisor/findings/f-volume_low", "Open the finding"]);
+  expect(opens("objects_bucket_near_ceiling")).toEqual(["settings/storage", "Open File storage"]);
   const backup = queue.find((a) => a.id === "alarm-backup_age");
   expect(backup?.title).toBe("No recent backup");
   expect(backup?.detail).toBe("Take a backup, then schedule them.");

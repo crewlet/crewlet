@@ -383,8 +383,9 @@ func testAttachingABoxClearsThePauseStamp(t *testing.T, s sandbox.PendingStore) 
 
 // A LAUNCH WAITS FOR ITS NODE'S MEMORY UNTIL ITS BOX IS ATTACHED: the stamp
 // marks a launching run, the attach naming its box clears it and writes the
-// box's weight, an attach that is not a launch's keeps that weight, and a run
-// past launching takes no stamp.
+// box's weight, an attach that is not a launch's keeps that weight, a relaunch's
+// row weighs nothing until its own attach, though it names the last job's box,
+// and a run past launching takes no stamp.
 func testALaunchWaitsForMemoryUntilItsBoxIsAttached(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	mustBeginLaunch(t, s, run("t1"))
@@ -409,6 +410,13 @@ func testALaunchWaitsForMemoryUntilItsBoxIsAttached(t *testing.T, s sandbox.Pend
 	}
 	if got := mustGet(t, s, "t1"); got.BoxWeight != 512<<20 {
 		t.Errorf("an attach naming no weight left the box weighing %d, want its 512 MiB", got.BoxWeight)
+	}
+	if again := mustBeginLaunch(t, s, run("t1")); again == "" {
+		t.Fatal("the relaunch names no job")
+	}
+	if got := mustGet(t, s, "t1"); got.SandboxID != "box-1" || got.BoxWeight != 0 {
+		t.Errorf("a relaunch's row names box %q weighing %d before its attach, want the last job's box and no weight",
+			got.SandboxID, got.BoxWeight)
 	}
 	mustLaunched(t, s, run("t2"))
 	if err := s.MarkMemoryWait(ctx, "t2", base); err != nil {

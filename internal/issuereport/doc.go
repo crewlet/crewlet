@@ -34,7 +34,7 @@
 // live function, so an older release's reports keep validating at the relay.
 //
 // AN OUTAGE IS NOT A DEFECT: a signal an outage can cause counts nothing while an
-// alarm in [ShadowAlarms] stands anywhere in the fleet, and fails closed when the
+// environment alarm (statelog's) stands anywhere in the fleet, and fails closed when the
 // alarms cannot be read. A hand-back counts nothing while a node drains or the live
 // nodes run more than one build. A panic is never shadowed. Sending is off until
 // a revision turns it on, and one that turns it off cancels a send under way.
