@@ -2033,6 +2033,68 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 	})
 }
 
+// ANOTHER NODE OPENS A LOWER NUMBER MEANWHILE. On a log built again both start from their
+// own rows' number, so neither's record refuses the other's: the one whose record stands
+// second says so and commits nothing, and an evicted node's, or one that landed after its
+// own, holds nobody back.
+//
+// Mutations: look only before the append; at higher numbers alone; at a record above its
+// own; count an evicted node's.
+func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before, after string
+		refused       bool
+	}{
+		"a peer's before its own":         {"node-b", "", true},
+		"a peer's after its own":          {"", "node-b", false},
+		"an evicted node's before":        {"node-x", "", false},
+		"this node's own, from a restore": {"node-a", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReanchorFixture(t)
+			seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+			in := reanchorInputs()
+			in.Position, in.Highest = 4, 4
+			if tc.before != "" {
+				openedBy(t, f, 1, tc.before)
+			}
+			deps := f.deps(probeDomain{})
+			deps.PeerEvicted = func(_ context.Context, node string) (bool, error) { return node == "node-x", nil }
+			if tc.after != "" {
+				deps.Stream = landsAfter{f.log, func() { openedBy(t, f, 1, tc.after) }}
+			}
+			plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
+			if tc.refused {
+				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), tc.before) ||
+					!strings.Contains(err.Error(), "one of the two has to be evicted") {
+					t.Fatalf("over a peer's record landed since = %v, want a refusal naming it", err)
+				}
+				if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 1 || len(f.consumer.after) != 0 {
+					t.Fatalf("a refused reanchor moved the checkpoint to %s and the consumer to %v", at, f.consumer.after)
+				}
+				return
+			}
+			if err != nil || plan.Generation != 2 {
+				t.Fatalf("Reanchor = %+v (%v), want it done, into 2", plan, err)
+			}
+		})
+	}
+}
+
+// landsAfter is a log another node's record lands on right after the next append.
+type landsAfter struct {
+	*reanchorLog
+	then func()
+}
+
+func (l landsAfter) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	seq, duplicate, err := l.reanchorLog.Append(ctx, subject, msgID, expect, body)
+	l.then()
+	return seq, duplicate, err
+}
+
 // A JOIN RE-KEYS THE RUNNER TO THE FLEET'S HISTORY, AND ONLY TO IT.
 //
 // Both verdicts end with the adoption that answers them, or the runner stops

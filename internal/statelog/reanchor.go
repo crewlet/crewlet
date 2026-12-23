@@ -1151,6 +1151,25 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 			plan.Discarded = unheld
 		}
 	}
+	if keeps && plan.Case == ReanchorRecreated && in.ClaimsIdentity {
+		// AND LOOKED AT AGAIN, since another node can open a LOWER generation meanwhile:
+		// numbers start again on a rebuilt log, and the subjects of two contend for
+		// nothing. A higher one stops this node's applier by itself.
+		writer, below, lookErr := openedBelow(post, d, spec, gen, opened)
+		if lookErr != nil {
+			return ReanchorPlan{}, stoppedReanchor(lookErr, "%s's generation %d is open at sequence %d, and "+
+				"this node couldn't read whether another node opened one below it meanwhile. Nothing else is "+
+				"committed; re-run the reanchor", d.Domain.Name(), gen, opened)
+		}
+		if writer != "" {
+			return ReanchorPlan{}, refuseReanchor("%s opened generation %d of %s while this node re-anchored "+
+				"it, before this node's own record opened %d at sequence %d. Nothing else is committed here, "+
+				"and one of the two has to be evicted. To go on with %s's rows, stop this node, evict it there "+
+				"(`crewlet retention evict %s -confirm %s`) and re-anchor the log there. To go on with this "+
+				"node's, evict %s on itself (`crewlet retention evict %s -confirm %s -force`), stop it and "+
+				"re-run", writer, below, in.Stream, gen, opened, writer, d.NodeID, d.NodeID, writer, writer, writer)
+		}
+	}
 	if keeps && plan.Case == ReanchorRepeated {
 		// WALKED ON FOR THE SAME REASON: another node writes in its generation until it
 		// learns of this one. From where the first walk began, which asked about all below,
