@@ -185,8 +185,9 @@ func serviceInstruments() []Instrument {
 				"wake to the run, `refused` when the run's record took no " +
 				"more, and `left_queued` when it waits on the inbox; and " +
 				"below the seat's cap, `waited` for each " +
-				"wake set aside behind the run it relates to, or by a " +
-				"seat that decides what it takes on (whatever else was counted " +
+				"wake set aside behind the run it relates to, by a " +
+				"seat that decides what it takes on, or until the node has room " +
+				"for its run (whatever else was counted " +
 				"of it, and again each time the seat weighs it and lets it wait), " +
 				"and `started` for each related to no " +
 				"run, which starts a turn beside them. `rule` names what decided: " +
@@ -205,7 +206,9 @@ func serviceInstruments() []Instrument {
 				"started because every run it waited on has stopped, or that " +
 				"came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
-				"decisions beside the same runs; or `none`. `wakes_spent` climbing " +
+				"decisions beside the same runs; `room` for a wake waiting for " +
+				"room on the node, where the seat may have no run at all; or " +
+				"`none`. `wakes_spent` climbing " +
 				"is a seat whose runs are written to faster than they read, and " +
 				"`intake_failed` climbing one whose `intake` chain is failing. The " +
 				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +
@@ -354,23 +357,25 @@ func serviceInstruments() []Instrument {
 		{
 			Name: ExecutorBoxRoomWait, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"outcome"},
-			Shows: "How long each executor launch on this node waited for the " +
-				"memory and processors its run needs (deployment's \"The boxes' " +
-				"line\"), by `outcome`: `admitted`, at once where it fit; " +
-				"`ended`, the launch was stopped or the node stopped while it " +
-				"waited. A launch whose box is not on the node's machine is not " +
-				"counted. A long `admitted` tail is a node with more runs than " +
-				"room: give it more memory or processors, raise `node.boxes` " +
-				"where that sets less than it has, or add a node; the waiting " +
-				"run's record says `room_wait_since` meanwhile, logged as " +
-				"`sandbox_launch_waits_for_room` with what it needs, what is " +
-				"held and the room there is.",
+			Shows: "How long each run on this node waited for the memory and " +
+				"processors it needs (deployment's \"The boxes' line\"), by " +
+				"`outcome`: `admitted`, from the message it starts on, at once " +
+				"where it fit; `ended`, the launch was stopped or the node " +
+				"stopped while it waited. A turn that launches again, or needs " +
+				"more than it was given, is counted once more for that launch. " +
+				"A run whose box is not on the node's machine is not counted. " +
+				"A long `admitted` tail is a node with more work than room: " +
+				"give it more memory or processors, raise `node.boxes` where " +
+				"that sets less than it has, or add a node. A message that " +
+				"waits is logged as `sandbox_turn_waits_for_room` and a launch " +
+				"as `sandbox_launch_waits_for_room`, with what the run needs, " +
+				"what is held and the room there is.",
 		},
 		{
 			Name: ExecutorBoxRoomMemory, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes of memory held for the runs in boxes on this node's " +
-				"machine, each what it may need at most, from its admission " +
+				"machine, each what it may need at most, from its turn's start " +
 				"until its job is over. A paused box holds none. At the room " +
 				"the node has (logged as `engine_box_room` when it starts) for " +
 				"long, with `crewlet.executor.box_room.wait` counting, is a " +

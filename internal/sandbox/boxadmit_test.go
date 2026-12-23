@@ -73,7 +73,7 @@ func holdsMemory(t *testing.T, rig *coordRig, run PendingRun, memory int64) Pend
 	}, Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}); err != nil {
 		t.Fatalf("attach the room: %v", err)
 	}
-	a, err := rig.coordinator.boxBudget.Admit(t.Context(), memoryRoom(memory), nil)
+	a, err := rig.coordinator.boxBudget.Admit(t.Context(), memoryRoom(memory), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func waiting(t *testing.T, budget *BoxBudget, memory int64) <-chan *BoxAdmission
 	t.Helper()
 	queued, granted := make(chan struct{}), make(chan *BoxAdmission, 1)
 	go func() {
-		a, _ := budget.Admit(t.Context(), memoryRoom(memory), func() { close(queued) })
+		a, _ := budget.Admit(t.Context(), memoryRoom(memory), nil, func() { close(queued) })
 		granted <- a
 	}()
 	select {
@@ -304,7 +304,7 @@ func TestOnlyAnAnswerHeldUpBringsItsPassesForwardForRoom(t *testing.T) {
 				run = rig.launch("t1")
 			}
 			if tc.roomless {
-				if _, err := budget.Admit(t.Context(), memoryRoom(7), nil); err != nil {
+				if _, err := budget.Admit(t.Context(), memoryRoom(7), nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -433,7 +433,7 @@ func TestAPassHealsABoxTornDownWithoutItsRelease(t *testing.T) {
 	rig := budgeted(t)
 	budget := rig.coordinator.boxBudget
 	run := holdsMemory(t, rig, rig.launch("t1"), 3)
-	gone, err := budget.Admit(t.Context(), memoryRoom(7), nil)
+	gone, err := budget.Admit(t.Context(), memoryRoom(7), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +468,7 @@ func TestALaunchWaitingForRoomIsCountedUntilItsAdmissionReturns(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				budget := NewBoxBudget(memoryRoom(4), nil)
 				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-				held, err := budget.Admit(t.Context(), memoryRoom(4), nil)
+				held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

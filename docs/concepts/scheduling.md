@@ -504,7 +504,8 @@ free: a seat at its run cap (`sandbox.max_concurrent_runs`, two by default)
 takes no other work, so messages to a seat whose ritual is wedged wait until the
 cap ends it. A fire a seat set to `sandbox.concurrency: auto` [puts
 off](code-sandbox.md#a-seat-can-decide-what-it-takes-on) spends none of its cap
-while it waits. Give a schedule whose runs routinely
+while it waits, nor does one waiting for [room on its
+node](code-sandbox.md#a-message-waits-for-room-on-its-node). Give a schedule whose runs routinely
 need longer (each one that does logs `sandbox_run_past_deadline`) a
 `timeout_seconds` of its own.
 

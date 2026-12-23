@@ -54,7 +54,12 @@ func newMeetRigAt(t *testing.T, depth func(*Engine) int) *meetRig {
 // newMeetRigOf is [newMeetRigAt] of the company doc, which has lead, swe and qa.
 func newMeetRigOf(t *testing.T, doc string, depth func(*Engine) int) *meetRig {
 	t.Helper()
-	r := newDrainRig(t)
+	return meetRigOn(t, newDrainRig(t), doc, depth)
+}
+
+// meetRigOn is [newMeetRigOf] of the engine r boots.
+func meetRigOn(t *testing.T, r *drainRig, doc string, depth func(*Engine) int) *meetRig {
+	t.Helper()
 	r.doc = doc
 	// Every run reads notes, so a run on the work is one a meet joins.
 	r.runner.TakesNotes = true
@@ -209,7 +214,7 @@ func TestAStartThatCouldNotBePublishedGivesItsClaimBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, err := r.rt.coordinator.ClaimMeet("swe", "chatlet:c1", id)
+	claim, err := r.rt.coordinator.ClaimMeet(t.Context(), sandbox.MeetAsk{Handle: "swe", Conversation: "chatlet:c1", Meet: id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +280,7 @@ func TestAStartedSeatJoinsOnceAndACopyOfItsStartStartsNothing(t *testing.T) {
 	}
 
 	msg := m.Message(1, "lead", "lead-turn", []string{"swe"}, "Can we ship on Friday?", true, false)
-	fresh, err := r.rt.coordinator.ClaimMeet("swe", "chatlet:c2", m.ID)
+	fresh, err := r.rt.coordinator.ClaimMeet(t.Context(), sandbox.MeetAsk{Handle: "swe", Conversation: "chatlet:c2", Meet: m.ID})
 	if err != nil {
 		t.Fatalf("swe has no slot for the copy's claim: %v", err)
 	}
@@ -376,10 +381,18 @@ func TestAStartedTurnRefusedItsAdmissionLeavesTheMeet(t *testing.T) {
 }
 
 // runsStart is swe's place in a meet of lead's once swe, called and recorded
-// joined in the turn run-1, has had that turn run. qa is called too, so the meet
-// is open whichever of the others leaves it first: a hold on the company takes
-// lead out as well.
+// joined in the turn run-1, has had that turn run ([meetRig.started]).
 func (r *meetRig) runsStart(t *testing.T) meet.Participant {
+	t.Helper()
+	id, run := r.started(t)
+	run()
+	return r.participant(t, id, "swe")
+}
+
+// started is a meet of lead's with swe, called and recorded joined in the turn run-1,
+// and what runs that turn. qa is called too, so the meet is open whichever of the
+// others leaves it first: a hold on the company takes lead out as well.
+func (r *meetRig) started(t *testing.T) (uuid.UUID, func()) {
 	t.Helper()
 	call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan",
 		Conversation: "chatlet:c1"}
@@ -396,8 +409,10 @@ func (r *meetRig) runsStart(t *testing.T) meet.Participant {
 		t.Fatalf("joinMeetSeat = %v, %v", joined, err)
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
-	r.e.runMeetStart(t.Context(), "swe", m, "run-1", []*events.Event{events.New(start, tracing.TraceOf(t.Context()))})
-	return r.participant(t, m.ID, "swe")
+	return m.ID, func() {
+		r.e.runMeetStart(t.Context(), "swe", m, "run-1",
+			[]*events.Event{events.New(start, tracing.TraceOf(t.Context()))})
+	}
 }
 
 // A START OF A SEAT HELD SINCE ITS CALL RUNS NO TURN: a pause or the company's

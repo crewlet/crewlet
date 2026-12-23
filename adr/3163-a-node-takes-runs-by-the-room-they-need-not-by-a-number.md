@@ -9,6 +9,11 @@
   - `internal/engine.TestARunIsGivenWhatItsAgentsLastRunsUsed`
   - `internal/engine.TestTheRoomForBoxesIsWhatTheMachineLeavesWithinItsLimits`
   - `internal/nodebudget/nodeshape.TestALimitOnItsBoxesMovesNoLineOfANode`
+  - `internal/engine.TestAMessageWithNoRoomWaitsOnItsInboxAndStartsOnceThereIs`
+  - `internal/sandbox.TestTheLineIsTheFewestRunsThenTheLongestWait`
+  - `internal/sandbox.TestAnAgentWithARunLeavesAnIdleOneRoomToStart`
+  - `internal/sandbox.TestWhatElseUsesTheMachineCountsAgainstANewTurn`
+  - `internal/engine.TestAMeetsStartWaitsForItsNodesTurnHoldingNoRoom`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -28,6 +33,22 @@ runs a node takes.
   others from being collected and from starting their next round, so it may wait for
   none of them. What a finished run leaves holds no room, a box paused for a person's
   answer included.
+- **A message waits, not a turn.** The room is taken before the turn starts, so work
+  that does not fit waits on its agent's inbox, where newer messages join it, and
+  holds none of what a waiting launch would: its agent's place, the node's turn. A
+  launch that needs more than its turn was given gives that back and waits for the
+  whole, ahead of every message.
+- **One of the node's turns first, then the room.** A launch waits for room inside its
+  node's turn, so nothing may wait for a turn holding room: neither would ever go on.
+  A meet's start, whose call took its room, gives it back before it waits and asks again
+  once it has its turn.
+- **The agent with the fewest runs starts first**, then the one waiting longest, and
+  nobody passes one whose run does not fit yet. An agent with a run going leaves room
+  for an idle one here to start, so one busy agent never takes the whole machine.
+- **What else uses the machine counts too**, off its last reading: memory against
+  every run, processors against an agent's further run alone. A run starts small and
+  grows once it builds, so the reading alone lets too many in; the count alone gives
+  away what another program has taken.
 - **An operator limits the room, not the runs.** `node.boxes` is the most memory and
   cores the boxes are given, for a machine that runs something else too. It is a
   maximum, never a reservation: nothing of the engine's grows into what it leaves.
@@ -49,7 +70,12 @@ The other shape counts each run at its container's own limit. That is safe, but 
 limit is set for the worst run, so most of the machine would stand idle, and a
 `direct` box has none.
 
+Holding every run back while the processors are busy looks fairer than holding back
+only an agent's further ones. On a small machine one build takes every core, so it
+would leave one agent at work and the rest answering nobody until the build ends,
+where all of them going at once only makes each slower.
+
 ## What this does not decide
 
-How many runs one agent may have at once (ADR-0169), which waiting run starts first,
-and boxes on Kubernetes, which ask the cluster for what they need (ADR-0194).
+How many runs one agent may have at once (ADR-0169), and boxes on Kubernetes, which
+ask the cluster for what they need (ADR-0194).

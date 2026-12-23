@@ -490,13 +490,13 @@ var coordinatorEntries = map[string][]entryDrive{
 		// IT ENDS NOTHING: a meet's claim reserves a slot in the
 		// coordinator's memory, and reads and writes no run's row.
 		name: "a meet's call claiming one of the seat's slots",
-		call: func(_ *testing.T, rig *coordRig) { _, _ = rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()) },
+		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.ClaimMeet(t.Context(), meetAsk("c-meet")) },
 	}},
 	"BindMeetClaim": {{
 		// IT ENDS NOTHING: the bind names the turn the start runs, in memory.
 		name: "a meet's start binding its claim to its turn",
-		call: func(_ *testing.T, rig *coordRig) {
-			id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New())
+		call: func(t *testing.T, rig *coordRig) {
+			id, err := rig.coordinator.ClaimMeet(t.Context(), meetAsk("c-meet"))
 			if err != nil {
 				return
 			}
@@ -508,8 +508,8 @@ var coordinatorEntries = map[string][]entryDrive{
 	"ReleaseMeetClaim": {{
 		// IT ENDS NOTHING: an unbound claim is given back in memory.
 		name: "a call giving back a claim no start bound",
-		call: func(_ *testing.T, rig *coordRig) {
-			if id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()); err == nil {
+		call: func(t *testing.T, rig *coordRig) {
+			if id, err := rig.coordinator.ClaimMeet(t.Context(), meetAsk("c-meet")); err == nil {
 				rig.coordinator.ReleaseMeetClaim(id)
 			}
 		},
@@ -574,8 +574,42 @@ var coordinatorEntries = map[string][]entryDrive{
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.BoxBudget() },
 	}},
 	"RoomWaits": {{
-		name: "the launches waiting for room on the node, read for an alarm",
+		name: "the launches and agents waiting for room on the node, read for an alarm",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.RoomWaits() },
+	}},
+	"ClaimRoom": {{
+		// IT ENDS NOTHING: a turn's room is held in the coordinator's memory, and a
+		// turn refused it waits on the seat's inbox.
+		name:    "a turn about to start asking for its run's room",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
+		call: func(t *testing.T, rig *coordRig) {
+			claim, _, _ := rig.coordinator.ClaimRoom(t.Context(),
+				RoomAsk{Handle: "swe", Wakes: []string{"w1"}, Needs: memoryRoom(4)})
+			claim.Release()
+		},
+	}},
+	"RoomNow": {{
+		// IT ENDS NOTHING, as ClaimRoom does not: refused, the turn is its caller's to
+		// answer for.
+		name:    "a meet's turn asking for its run's room",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
+		call: func(t *testing.T, rig *coordRig) {
+			claim, _ := rig.coordinator.RoomNow(t.Context(), "swe", "t-meet", memoryRoom(4))
+			claim.Release()
+		},
+	}},
+	"LetRoomGo": {{
+		name: "a meet's start giving its room back before it waits for one of the node's turns",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.LetRoomGo("t1") },
+	}},
+	"HasRoom": {{
+		name:    "whether a turn of the seat would be given room",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
+		call:    func(_ *testing.T, rig *coordRig) { rig.coordinator.HasRoom("swe", memoryRoom(4)) },
+	}},
+	"LeaveRoomLine": {{
+		name: "mail of the seat that waits for room no more",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.LeaveRoomLine("swe", []string{"w1"}) },
 	}},
 	"BoxPass": {{
 		// A recount reads the rows it is handed and moves none of them.
