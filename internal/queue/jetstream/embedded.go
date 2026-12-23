@@ -367,7 +367,7 @@ func (s *Server) RoutePeers() []string {
 
 // watchCopies compares a cluster member's copies with the other members'
 // (internal/shortcopy), over connections of its own.
-func (e *embeddedServer) watchCopies() error {
+func (e *embeddedServer) watchCopies(ctx context.Context) error {
 	if e.leaf || !e.metaGroup || !e.auth.system.declared() {
 		return nil
 	}
@@ -380,7 +380,7 @@ func (e *embeddedServer) watchCopies() error {
 		system.Close()
 		return fmt.Errorf("jetstream: connect to hand a stream's lead over: %w", err)
 	}
-	if e.copies, err = shortcopy.Start(e.ns, system, engine); err != nil {
+	if e.copies, err = shortcopy.Start(ctx, e.ns, system, engine); err != nil {
 		return fmt.Errorf("jetstream: compare this member's copies: %w", err)
 	}
 	return nil
@@ -921,7 +921,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
 	}
-	if err := e.watchCopies(); err != nil {
+	if err := e.watchCopies(ctx); err != nil {
 		e.shutdown()
 		return nil, err
 	}

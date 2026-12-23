@@ -11,9 +11,10 @@
 // reads as free, a stored file as missing (crewlet/crewlet#3267).
 //
 // So each member of the embedded cluster compares its own count of messages
-// with every other member's, at each election it wins and once a minute. A
-// short leader hands the lead to the copy that holds more. A copy short for a
-// minute is reported ([Watch.Short]) until it holds as much again.
+// with every other member's, at each election it wins, as soon as a member of a
+// stream it leads joins, and once a minute. A short leader hands the lead to the
+// copy that holds more. A copy short for a minute is reported ([Watch.Short])
+// until it holds as much again.
 //
 // # Where the counts come from
 //
@@ -30,8 +31,9 @@
 // distance between the two is a loss, whatever the traffic, and a smaller one is
 // open and asked again. Three differences are no loss:
 //
-//   - EXPIRY runs on each member's own clock. A copy whose first messages went
-//     within [clockSkew] of the other's is not short.
+//   - EXPIRY runs on each member's own clock, which its report carries. A copy
+//     whose first messages went no earlier than the two clocks explain is not
+//     short.
 //   - AN ACKNOWLEDGEMENT takes a message off a mailbox at each member in its own
 //     time, so there a difference must stand for a minute.
 //   - A PURGE or a delete adds no sequence, and no setting tells a stream that has
@@ -50,18 +52,23 @@
 // Only the short leader itself hands over, so a stream has one actor. Each
 // hand-over rests on an own count read after the other's answer came in, and the
 // same two members trade a stream's lead once a minute at most. A short member
-// elected again within that minute leads until it is over.
+// elected again within that minute leads until it is over, or until the other
+// one's server starts anew.
 //
 // # What it does not cover
 //
 // Nothing is repaired: a short copy stays short, off the lead. While the whole copy
-// is down, the short ones have nobody to compare with that holds more, and lead. A
-// member that lost messages and comes back with others that were stopped before the
-// last one can make them short too, within milliseconds of its election: a race the
-// hand-over can lose. docs/guides/deployment.md says both to an operator.
+// is down, the short ones have nobody to compare with that holds more, and one
+// leads until it is back. Where that took longer than the leader keeps its log (two
+// to three minutes, 8 MB or 65,536 writes), its snapshot makes the whole copy short
+// too, before any look, and nothing is left to compare with. A member that lost
+// messages and comes back with others that were stopped before the last one can do
+// the same within milliseconds of its election: a race the hand-over can lose.
+// docs/guides/deployment.md says both to an operator.
 package shortcopy
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -86,7 +93,9 @@ const (
 	relookEvery = lookEvery / 12
 
 	// handOverEvery is the least time between two hand-overs of one stream to
-	// the same member.
+	// the same member, unless its server started anew since. One it did not win,
+	// having still to catch up, is tried again after relookEvery, then twice that,
+	// up to this: each try leaves the stream without a leader for a moment.
 	handOverEvery = time.Minute
 
 	// electionAsks bounds how often one election asks again while the counts
@@ -95,10 +104,15 @@ const (
 	// 130 messages decides at the first.
 	electionAsks = 50
 
-	// clockSkew is how far apart two members' clocks may drop a message that
-	// expires, a tenth of the stream's age at most: a lease's 45 seconds leave
-	// four and a half.
-	clockSkew = 30 * time.Second
+	// maxUnseen is how long a new difference may go unseen and still be the same
+	// one: two looks may go unanswered. After a longer silence it starts anew.
+	maxUnseen = 3 * relookEvery
+
+	// expiryMargin is what two members' expiry may differ by beyond their clocks:
+	// the next message kept may be that much younger than the last one dropped,
+	// and a server drops up to a quarter of a second late. Messages farther apart
+	// than this leave a moment without a difference between two of them.
+	expiryMargin = relookEvery
 )
 
 // asked is what the members are asked for: the streams of the engine's account,
@@ -109,6 +123,8 @@ var asked = server.JSzOptions{Account: server.DEFAULT_GLOBAL_ACCOUNT, Accounts: 
 // streamCopy is one member's copy of one stream, as its own server counts it.
 type streamCopy struct {
 	member string
+	// server is the id its server took at its start.
+	server string
 	// group is the stream's raft group: a stream made again under its name gets
 	// another, whose count says nothing about this one.
 	group string
@@ -119,6 +135,8 @@ type streamCopy struct {
 	msgs, first, last uint64
 	// firstAt is when the first message was stored; zero on an empty copy.
 	firstAt time.Time
+	// at is the server's own clock at the report, which its expiry goes by.
+	at time.Time
 
 	keepsFor    time.Duration
 	dropsOnAcks bool
@@ -138,7 +156,7 @@ func copiesIn(info *server.JSInfo, member string) map[string]streamCopy {
 			if s.Cluster == nil || s.RaftGroup == "" {
 				continue
 			}
-			c := streamCopy{member: member, group: s.RaftGroup, leads: s.Cluster.Leader == member,
+			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: s.Cluster.Leader == member,
 				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq}
 			if c.msgs > 0 {
 				c.firstAt = s.State.FirstTime
@@ -175,8 +193,8 @@ type verdict struct {
 	settles bool
 }
 
-// judge compares own with other at now (the package doc has the rule).
-func judge(own, other streamCopy, now time.Time) verdict {
+// judge compares own with other (the package doc has the rule).
+func judge(own, other streamCopy) verdict {
 	if own.group == "" || own.group != other.group || !slices.Contains(own.members, other.member) {
 		return verdict{}
 	}
@@ -190,16 +208,15 @@ func judge(own, other streamCopy, now time.Time) verdict {
 		return v
 	}
 	v.missing, v.settles = more-apart, own.dropsOnAcks
-	skew := min(clockSkew, own.keepsFor/10)
-	if v.settles || own.keepsFor == 0 || now.Sub(other.firstAt) < own.keepsFor-skew {
+	if v.settles || own.keepsFor == 0 || own.at.Sub(other.firstAt) < own.keepsFor-expiryMargin {
 		return v
 	}
-	// The other's first message is about to expire: what is missing may be gone
-	// from this copy's start by its own clock.
+	// By this member's clock the other's first message has expired: what is missing
+	// may be gone from this copy's start for that alone.
 	if own.first <= other.first || v.missing > own.first-other.first {
 		return v
 	}
-	if own.msgs > 0 && own.firstAt.Sub(other.firstAt) <= skew {
+	if own.msgs > 0 && own.firstAt.Sub(other.firstAt) <= max(own.at.Sub(other.at), 0)+expiryMargin {
 		return verdict{compared: true}
 	}
 	v.settles = true
@@ -220,25 +237,66 @@ type Short struct {
 	Since time.Time
 }
 
-// difference is a loss found at every look since.
+// difference is a loss that no look since the first has found gone.
 type difference struct {
-	since   time.Time
-	missing uint64
-	// leads is whether this member led the stream at the last of them.
-	leads bool
+	// since is the first look that found it, last the latest: a member that
+	// stopped answering, or whose counts are open, moves neither.
+	since, last time.Time
+	missing     uint64
+}
+
+// stands is whether looks a lookEvery apart found it.
+func (d difference) stands() bool { return d.last.Sub(d.since) >= lookEvery }
+
+// handed is a stream's lead given to a member: to which start of its server, and
+// whether that member was elected since. One still catching up is not.
+type handed struct {
+	at     time.Time
+	server string
+	took   bool
+	// failed is how many before it that start of the server was given in vain.
+	failed int
+}
+
+// holds is whether that member, now on server, may not be given the lead again
+// yet.
+func (h handed) holds(server string, now time.Time) bool {
+	wait := handOverEvery
+	if !h.took {
+		wait = min(relookEvery<<h.failed, wait)
+	}
+	return h.server == server && now.Sub(h.at) < wait
+}
+
+// again is the hand-over to server that follows h.
+func (h handed) again(server string, now time.Time) handed {
+	next := handed{at: now, server: server}
+	if h.server == server && !h.took {
+		next.failed = min(h.failed+1, 4) // 5 seconds doubled four times is past handOverEvery.
+	}
+	return next
 }
 
 // record is what the looks so far found. It is not safe for concurrent use.
 type record struct {
+	// self is this member's name.
+	self    string
 	differs map[pair]difference
-	// handed is when a stream's lead was last handed to a member.
-	handed map[pair]time.Time
+	handed  map[pair]handed
 	// asks is how often a stream's election may still ask again.
 	asks map[string]int
+	// leads is the streams this member led at its last look, with the members of
+	// their groups; heard whose copies it compared since it last asked everyone.
+	leads map[string][]string
+	heard map[pair]bool
+	// fresh is when a stream's lead was won, or a member of it was last away: for
+	// a lookEvery after, a copy may still be catching up, its counts open.
+	fresh map[string]time.Time
 }
 
-func newRecord() *record {
-	return &record{differs: map[pair]difference{}, handed: map[pair]time.Time{}, asks: map[string]int{}}
+func newRecord(self string) *record {
+	return &record{self: self, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
+		leads: map[string][]string{}, heard: map[pair]bool{}, fresh: map[string]time.Time{}}
 }
 
 // handOver is a lead to give up.
@@ -251,14 +309,20 @@ type handOver struct {
 // leads to hand to it, and whether to ask it again at once.
 func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []handOver, again bool) {
 	r.forget(own)
+	clear(r.leads)
 	for stream, mine := range own {
+		if mine.leads {
+			r.leads[stream] = mine.members
+		}
 		theirs := others[stream]
-		v := judge(mine, theirs, now)
+		v := judge(mine, theirs)
 		p := pair{stream, theirs.member}
-		switch {
-		case !v.compared:
+		if !v.compared {
 			// Not known is not whole: a difference already found stands.
 			continue
+		}
+		r.heard[p] = true
+		switch {
 		case v.open:
 			if mine.leads && r.asks[stream] > 0 {
 				r.asks[stream]--
@@ -269,19 +333,20 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 			delete(r.differs, p)
 			continue
 		}
-		d, stood := r.differs[p]
-		if !stood {
+		d, found := r.differs[p]
+		if !found || (!d.stands() && now.Sub(d.last) > maxUnseen) {
 			d.since = now
 		}
-		d.missing, d.leads = v.missing, mine.leads
+		d.last, d.missing = now, v.missing
 		r.differs[p] = d
-		if !mine.leads || (v.settles && now.Sub(d.since) < lookEvery) {
+		if !mine.leads || (v.settles && !d.stands()) {
 			continue
 		}
-		if at, ok := r.handed[p]; ok && now.Sub(at) < handOverEvery {
+		last := r.handed[p]
+		if last.holds(theirs.server, now) {
 			continue
 		}
-		r.handed[p] = now
+		r.handed[p] = last.again(theirs.server, now)
 		hand = append(hand, handOver{p, mine.msgs, theirs.msgs, v.missing})
 	}
 	return hand, again
@@ -290,29 +355,64 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 // forget drops what was found of a stream this member no longer holds, or
 // against a server its group no longer counts.
 func (r *record) forget(own map[string]streamCopy) {
-	for p := range r.differs {
-		if mine, held := own[p.stream]; !held || (len(mine.members) > 0 && !slices.Contains(mine.members, p.member)) {
-			delete(r.differs, p)
-		}
+	gone := func(stream string) bool { _, held := own[stream]; return !held }
+	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
+		members := own[p.stream].members
+		return gone(p.stream) || (len(members) > 0 && !slices.Contains(members, p.member))
+	})
+	maps.DeleteFunc(r.handed, func(p pair, _ handed) bool { return gone(p.stream) })
+	maps.DeleteFunc(r.asks, func(stream string, _ int) bool { return gone(stream) })
+	maps.DeleteFunc(r.fresh, func(stream string, _ time.Time) bool { return gone(stream) })
+}
+
+// elected takes a stream's election.
+func (r *record) elected(stream, leader string, now time.Time) {
+	if leader == r.self {
+		r.asks[stream], r.fresh[stream] = electionAsks, now
+		return
+	}
+	p := pair{stream, leader}
+	if h, ok := r.handed[p]; ok {
+		h.took = true
+		r.handed[p] = h
 	}
 }
 
-// unsettled is whether a difference has not stood for lookEvery yet, or is a
-// leader's.
+// unheard is whether a stream led here has a member whose copy was not compared
+// since everyone was last asked: that member, or any where none is named.
+func (r *record) unheard(member string, now time.Time) bool {
+	found := false
+	for stream, members := range r.leads {
+		for _, m := range members {
+			if m != r.self && (member == "" || m == member) && !r.heard[pair{stream, m}] {
+				r.fresh[stream], found = now, true
+			}
+		}
+	}
+	return found
+}
+
+// unsettled is whether the next look can't wait for lookEvery: a difference is
+// new or a leader's, or a stream led here is fresh.
 func (r *record) unsettled(now time.Time) bool {
-	for _, d := range r.differs {
-		if d.leads || now.Sub(d.since) < lookEvery {
+	for p, d := range r.differs {
+		if _, leads := r.leads[p.stream]; leads || (!d.stands() && now.Sub(d.last) < lookEvery) {
+			return true
+		}
+	}
+	for stream := range r.leads {
+		if at, ok := r.fresh[stream]; ok && now.Sub(at) < lookEvery {
 			return true
 		}
 	}
 	return false
 }
 
-// short is what has stood for lookEvery, one entry a stream, by name.
-func (r *record) short(now time.Time) []Short {
+// short is what stands, one entry a stream, by name.
+func (r *record) short() []Short {
 	worst := map[string]Short{}
 	for p, d := range r.differs {
-		if now.Sub(d.since) < lookEvery {
+		if !d.stands() {
 			continue
 		}
 		at, ok := worst[p.stream]

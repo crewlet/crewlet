@@ -14,9 +14,13 @@ import (
 )
 
 const (
-	// everyServer is asked at an election and at each look, oneServer again.
+	// everyServer is asked at each look, oneServer again.
 	everyServer = "$SYS.REQ.SERVER.PING.JSZ"
 	oneServer   = "$SYS.REQ.SERVER.%s.JSZ"
+
+	// announcements is where a server says it is there: a quarter of a second
+	// after it starts, when it meets another one, and every ten seconds.
+	announcements = "$SYS.SERVER.*.STATSZ"
 
 	// askSpacing lets the elections of a member's start, one a stream, share
 	// their asks: each answer names every stream.
@@ -34,7 +38,8 @@ type Watch struct {
 	// its own account's. The watch owns both.
 	system, engine *nats.Conn
 	answers        string
-	elections      chan struct{}
+	// wake asks everyone at once, ahead of the next tick.
+	wake chan struct{}
 
 	mu     sync.Mutex
 	record *record
@@ -46,12 +51,15 @@ type Watch struct {
 // Start begins comparing ns's copies, over a connection to its system account and
 // one to the engine's, both of which it closes: at [Watch.Close], or here where
 // it fails.
-func Start(ns *server.Server, system, engine *nats.Conn) (*Watch, error) {
+func Start(ctx context.Context, ns *server.Server, system, engine *nats.Conn) (*Watch, error) {
 	w := &Watch{ns: ns, system: system, engine: engine, answers: system.NewInbox(),
-		elections: make(chan struct{}, 1), record: newRecord(), done: make(chan struct{})}
-	_, err := system.Subscribe(w.answers, w.answered)
-	if err == nil {
-		_, err = system.Subscribe(server.JSAdvisoryStreamLeaderElectedPre+".*", w.elected)
+		wake: make(chan struct{}, 1), record: newRecord(ns.Name()), done: make(chan struct{})}
+	var err error
+	for subject, handle := range map[string]nats.MsgHandler{w.answers: w.answered, announcements: w.announced,
+		server.JSAdvisoryStreamLeaderElectedPre + ".*": w.elected} {
+		if _, err = system.Subscribe(subject, handle); err != nil {
+			break
+		}
 	}
 	if err == nil {
 		err = system.Flush()
@@ -60,9 +68,9 @@ func Start(ns *server.Server, system, engine *nats.Conn) (*Watch, error) {
 		w.closeConns()
 		return nil, fmt.Errorf("shortcopy: listen for the members' counts: %w", err)
 	}
-	ctx, stop := context.WithCancel(context.Background())
+	running, stop := context.WithCancel(context.WithoutCancel(ctx))
 	w.stop = stop
-	go w.run(ctx)
+	go w.run(running)
 	return w, nil
 }
 
@@ -89,34 +97,49 @@ func (w *Watch) Short() []Short {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.record.short(time.Now())
+	return w.record.short()
 }
 
 func (w *Watch) run(ctx context.Context) {
 	defer close(w.done)
 	tick := time.NewTicker(relookEvery)
 	defer tick.Stop()
-	var looked time.Time
 	for {
+		asked := time.Now()
 		w.mu.Lock()
-		due := w.record.unsettled(time.Now())
+		clear(w.record.heard)
 		w.mu.Unlock()
-		if due || time.Since(looked) >= lookEvery {
-			looked = time.Now()
-			w.ask(everyServer)
-		}
+		w.ask(everyServer)
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
-		case <-w.elections:
-			w.ask(everyServer)
+		case <-time.After(askSpacing):
+		}
+		for waiting := true; waiting; {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(askSpacing):
+			case <-tick.C:
+				waiting = !w.due(asked)
+			case <-w.wake:
+				waiting = false
 			}
 		}
+	}
+}
+
+// due is whether everyone, last asked at asked, is asked again at this tick.
+func (w *Watch) due(asked time.Time) bool {
+	now := time.Now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.record.unheard("", now) || w.record.unsettled(now) || now.Sub(asked) > lookEvery-relookEvery/2
+}
+
+func (w *Watch) askEveryone() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -131,18 +154,38 @@ func (w *Watch) ask(subject string) {
 	}
 }
 
-// elected asks the members when this one wins a stream's election.
+// elected asks the members when this one wins a stream's election, and notes who
+// else won one.
 func (w *Watch) elected(m *nats.Msg) {
 	var adv server.JSStreamLeaderElectedAdvisory
-	if json.Unmarshal(m.Data, &adv) != nil || adv.Leader != w.ns.Name() || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT {
+	if json.Unmarshal(m.Data, &adv) != nil || adv.Account != server.DEFAULT_GLOBAL_ACCOUNT {
 		return
 	}
 	w.mu.Lock()
-	w.record.asks[adv.Stream] = electionAsks
+	w.record.elected(adv.Stream, adv.Leader, time.Now())
 	w.mu.Unlock()
-	select {
-	case w.elections <- struct{}{}:
-	default:
+	if adv.Leader == w.ns.Name() {
+		w.askEveryone()
+	}
+}
+
+// announced asks the members when one is there whose copy of a stream this one
+// leads hasn't been compared since they were last asked: it has just joined, and
+// may hold what this member lost.
+func (w *Watch) announced(m *nats.Msg) {
+	var msg struct {
+		Server struct {
+			Name string `json:"name"`
+		} `json:"server"`
+	}
+	if json.Unmarshal(m.Data, &msg) != nil || msg.Server.Name == "" {
+		return
+	}
+	w.mu.Lock()
+	unheard := w.record.unheard(msg.Server.Name, time.Now())
+	w.mu.Unlock()
+	if unheard {
+		w.askEveryone()
 	}
 }
 
@@ -185,7 +228,7 @@ func (w *Watch) handOver(h handOver) {
 		"its_messages", h.other, "missing", h.missing)
 	if err != nil {
 		log.Warn("stream_lead_kept_by_short_copy", "error", err,
-			"detail", "this member leads a stream it holds fewer messages of than another, and could not hand the lead over; tried again in a minute")
+			"detail", "this member leads a stream it holds fewer messages of than another, and could not hand the lead over; tried again in a few seconds")
 		return
 	}
 	log.Warn("stream_lead_handed_over",
