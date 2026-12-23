@@ -66,7 +66,7 @@ func (ClaudeCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
 	wait time.Duration) (sandbox.BoxPoint, error) {
 
-	script, err := claudePointScript(ctx, PathsFor(box), ask.Model)
+	script, err := claudePointScript(ctx, PathsFor(box), ask)
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
@@ -87,9 +87,10 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 // claudePointScript is the question: the harness started as a launch starts it
 // ([claudeStateLink], [unrequestedSwitches]) on the launch's model, none where
 // it names none. Its own flags keep it to the question: no hook, no server, no
-// tool, no session kept, and the retention sweep held off as every run holds it
-// ([claudeRetentionDays]), since it reads the directory the session is in.
-func claudePointScript(ctx context.Context, paths Paths, model string) (string, error) {
+// tool, no session kept, the run's own addresses ([claudeAddresses]), and the
+// retention sweep held off as every run holds it ([claudeRetentionDays]), since it
+// reads the directory the session is in.
+func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (string, error) {
 	switches, err := unrequestedSwitches(ctx, ClaudeCode{}, paths)
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box's Claude Code where it compacts: %w", err)
@@ -99,19 +100,19 @@ func claudePointScript(ctx context.Context, paths Paths, model string) (string, 
 		return q(`{"type":"control_request","request_id":"` + id + `","request":{"subtype":"` + subtype + `"}}`)
 	}
 	named := ""
-	if model != "" {
-		named = " --model " + q(model)
+	if ask.Model != "" {
+		named = " --model " + q(ask.Model)
 	}
 	return fmt.Sprintf(`PATH=%s:"$PATH"; export PATH
-%s%s
+%s%s%s
 for n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
-printf '%%s\n' %s %s | claude -p --input-format stream-json --output-format stream-json --verbose --settings %s `+
+printf '%%s\n' %s %s | claude -p --input-format stream-json --output-format stream-json --verbose --settings %s"$(claddr '')"%s `+
 		`--strict-mcp-config --no-session-persistence --tools '' --system-prompt crewlet%s
 `,
-		q(paths.BinDir()), claudeStateLink(paths), switches,
+		q(paths.BinDir()), claudeStateLink(paths), claudeAddresses(ask.SeededLogin), switches,
 		strings.Join(claudePointMoves, " "), claudePointMoved,
 		request(claudeUsageAsk, "get_context_usage"), request(claudeSettingsAsk, "get_settings"),
-		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true}`, claudeRetentionDays)), named), nil
+		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)), q("}}"), named), nil
 }
 
 // claudeControlLine is a line of the question's answer: one `control_response`,

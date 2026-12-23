@@ -2118,6 +2118,7 @@ func (c *Coordinator) sendsWhole(ctx context.Context, req LaunchRequest, box San
 	if !j.read {
 		j.read = true
 		j.ask.Model, j.ask.Anchor, j.ask.Env = req.Model, j.anchor, withHomePaths(req.Spec.Env, req, box)
+		j.ask.SeededLogin = len(req.Spec.CredentialFiles) > 0
 		j.point = readPoint(ctx, box, runner, j.ask)
 	}
 	return j.point.SendsWhole(j.count, j.anchor, brief)

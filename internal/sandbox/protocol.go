@@ -1568,6 +1568,11 @@ type RunRequest struct {
 
 	Env map[string]string
 
+	// SeededLogin is a run whose launch put its entry's login into the box's
+	// home ([Spec.CredentialFiles]): a sign-in Env does not show, which a
+	// runner holds to its entry's address as it does one Env carries.
+	SeededLogin bool
+
 	// GitOwn is the variables that give the run's git its access to Gitlet
 	// ([BoxGit.Env]) as they are over no operator's configuration. A runner
 	// whose harness keeps variables from its model's commands hands them these,

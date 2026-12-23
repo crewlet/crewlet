@@ -346,6 +346,7 @@ const (
 	ClaudeSkillsFloor      = claudeSkillsFloor
 	ClaudeNotesFloor       = claudeNotesFloor
 	ClaudeSettingsPinFloor = claudeSettingsPinFloor
+	ClaudeAddressHolder    = claudeAddressHolder
 )
 
 // ReleaseAtLeast reports whether a Claude Code release is at or after floor,
@@ -910,3 +911,7 @@ func MuseThreads(p Paths, session string) string {
 	before, _ := museChildUsage(p)
 	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
 }
+
+// ClaudeAddressPin is the step of a Claude Code run's script that writes its
+// addresses into the settings named by $cs.
+var ClaudeAddressPin = claudeAddressPin

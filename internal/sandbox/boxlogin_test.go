@@ -409,7 +409,7 @@ func loginLaunch(files map[string]string, own bool) LaunchRequest {
 //
 // Mutations, each red: seed the login all the same; take none out; name the paths
 // after a job the agent signed in itself; offer a login to a box whose entry has
-// none.
+// none; tell a run otherwise than its box was.
 func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 	t.Parallel()
 	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
@@ -440,6 +440,11 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 			if got.Dropped != tc.dropped || got.Seeded != tc.seeded || !slices.Equal(got.Paths, tc.paths) {
 				t.Errorf("the box continued in was told %+v; want dropped %v, seeded %v, paths %v",
 					got, tc.dropped, tc.seeded, tc.paths)
+			}
+			for i, own := range []bool{tc.firstOwn, tc.thenOwn} {
+				if told := rig.runner.Started()[i].SeededLogin; told != (len(tc.files) > 0 && !own) {
+					t.Errorf("run %d is told its launch put its entry's login into the home: %v", i+1, told)
+				}
 			}
 		})
 	}
