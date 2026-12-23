@@ -36,14 +36,14 @@ var copyRecords = []string{heldTarget, heldToken, copyRetake}
 // many seconds the lock has held "$4" as the run's earlier firings waited for it,
 // so one a killed run left is broken as soon as it stood long enough for them all.
 // A second is ten [heldLockPoll]s, so a zero after its digits makes them polls,
-// which no shell's integers wrap; more than four digits is past any wait, and
-// what is no number is no wait.
+// which no shell's integers wrap; more than four digits is past any wait, more
+// than [heldLockSeen] counts as that, and what is no number is no wait.
 func copyLockShell() string {
 	said := func(what string) string {
 		return `{ echo "crewlet: the skills of the run's repositories were not copied: ` + what + `" >&2; exit 1; }`
 	}
 	return `k=$1 o=$2; ` + heldLockFrom(fmt.Sprintf(`hlc=0 hlb=0 hls=; case ${3-} in ''|*[!0-9]*) ;; `+
-		`*) hls=:$4 hlb=${3}0; [ ${#hlb} -le 4 ] || hlb=%d;; esac`, heldLockBreak),
+		`*) hls=:$4 hlb=${3}0; [ ${#hlb} -le 4 ] && [ "$hlb" -le %[1]d ] || hlb=%[1]d;; esac`, heldLockSeen),
 		said("$k.lockn.$hln could not be written"), said("$k.lock stayed taken")) + `; ` + heldReap() + `; ` + heldWhileRead
 }
 
