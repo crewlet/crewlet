@@ -29,10 +29,10 @@ func TestTheStoreATakeIsKeptWithReachesTheWriter(t *testing.T) {
 	const at, content = "db/state.sqlite", "a store's bytes"
 	kept := []executorkeep.Together{{Path: at, Digest: executorkeep.FileDigest(content), With: []string{"t1.md"}},
 		{Path: "db/other.sqlite", With: []string{"other"}}}
-	take := func(r *pendingRig, turn string) sandbox.MemoryCapture {
+	take := func(r *pendingRig, turn, content string, base *executorkeep.FileBase) sandbox.MemoryCapture {
 		c := r.run(turn)
 		digest := executorkeep.FileDigest(content)
-		c.Changes = append(c.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
+		c.Changes = append(c.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory, Base: base,
 			Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
 		c.Together = kept
 		c.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
@@ -41,14 +41,17 @@ func TestTheStoreATakeIsKeptWithReachesTheWriter(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		refuse, lost error // the store's sealing, and its object once it waited
-		waits, ahead bool
+		waits        bool
+		ahead        string                     // what an earlier take left of the store, "" for none
+		given        string                     // the copy this take was made from, "" for none
 		why          executorkeep.LeftOutReason // the store's, "" where it is applied
 	}{
 		"applied at once":        {},
 		"its store not sealed":   {refuse: errors.New("the object store is full"), why: executorkeep.LeftNoRoom},
 		"waited":                 {waits: true},
 		"waited, its store gone": {waits: true, lost: executordomain.ErrUnreadable, why: executorkeep.LeftUnapplied},
-		"behind another's":       {waits: true, ahead: true, why: executorkeep.LeftChangedMeanwhile},
+		"behind another's":       {waits: true, ahead: "one", why: executorkeep.LeftChangedMeanwhile},
+		"made from another's":    {waits: true, ahead: "one", given: "one"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -59,10 +62,14 @@ func TestTheStoreATakeIsKeptWithReachesTheWriter(t *testing.T) {
 			if c.waits {
 				r.log.err = errNoNodeServes
 			}
-			if c.ahead {
-				r.take(take(r, "t0"))
+			if c.ahead != "" {
+				r.take(take(r, "t0", c.ahead, nil))
 			}
-			r.take(take(r, "t1"))
+			var base *executorkeep.FileBase
+			if c.given != "" {
+				base = &executorkeep.FileBase{Digest: executorkeep.FileDigest(c.given)}
+			}
+			r.take(take(r, "t1", content, base))
 			if c.waits {
 				for _, h := range r.heads() {
 					if h.V != coord.HarnessPendingVersion || h.V < 2 {

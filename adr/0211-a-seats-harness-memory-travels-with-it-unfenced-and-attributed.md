@@ -618,6 +618,10 @@ collector reads (ADR-0206). Past `objstore.RecordWithin` no row may name that
 key (ADR-0027), so a drain first copies the object to a fresh key and writes the
 entry that names it.
 
+**A database changed while an earlier change of it waits, waits too** where its
+run was given that one's copy, which its launch had laid. It is kept whole, so one
+made from any other copy would undo what waits, and is left out at once.
+
 **Refused:**
 
 - **The node's own disk.** The box's node is often the one that goes, and

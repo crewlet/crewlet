@@ -596,8 +596,8 @@ const (
 	// that waited, after: what was applied first stands, a delete too, and this
 	// change is named ([ChangedMeanwhile]). So is a file such a capture lost an
 	// entry of, one it removed whose index line another wrote after its filing,
-	// and a store's second change while its first still waits, whose stored copy
-	// is neither's yet.
+	// and a store changed while an earlier change of it waits, where it was made
+	// from another copy than that one's.
 	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
 
 	// LeftRemovalHeld is a file the turn removed, or one it took entries out
