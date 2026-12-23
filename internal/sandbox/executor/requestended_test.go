@@ -211,6 +211,22 @@ func recordsAdded(t *testing.T, h executor.Harness, before, written func(p execu
 	return string(out)
 }
 
+// repliesLogged is records with what the harness logs beside them: Codex's server
+// states every reply its rollouts record, without which a run that keeps its memory
+// is marked for what that may have asked for.
+func repliesLogged(t *testing.T, runner string, p executor.Paths, records map[string]string) map[string]string {
+	t.Helper()
+	if runner != executor.CodexName {
+		return records
+	}
+	for _, rollout := range endedRows[runner].in(p) {
+		if strings.Contains(records[rollout], `"token_usage_record"`) {
+			records[p.CodexServerLog()] += codexRepliesLogged(t, records[rollout])
+		}
+	}
+	return records
+}
+
 // A REQUEST UNANSWERED AS ITS RUN ENDED IS MARKED off the harness's own record,
 // its main agent's and a subagent's alike, and a run ended inside a tool or on a
 // refused request is not: the run collected reads interrupted, charged what it
@@ -239,7 +255,7 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 								files[row.in(p)[1]] = row.over[slices.Sorted(maps.Keys(row.over))[0]]
 							}
 							files[row.in(p)[at]] = lines
-							return files
+							return repliesLogged(t, name, p, files)
 						})
 						if got := strings.Count(added, executor.UnansweredMark); got != 0 != open || got > 1 {
 							t.Fatalf("the script adds the mark %d times, for a request unanswered: %v:\n%s", got, open, added)
@@ -364,7 +380,7 @@ func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
 				if tc.log != "" {
 					records[p.CodexServerLog()] = tc.log
 				}
-				return records
+				return repliesLogged(t, tc.runner, p, records)
 			})
 			if got := strings.Count(added, executor.DroppedMark); got != 0 != tc.dropped || got > 1 {
 				t.Fatalf("the script adds the mark %d times, for a reply dropped: %v:\n%s", got, tc.dropped, added)
@@ -407,7 +423,8 @@ func TestACodexRunHandedANoteIsMarkedAsRecorded(t *testing.T) {
 			return string(raw)
 		}
 		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
-			return map[string]string{endedRows[executor.CodexName].in(p)[0]: "{}\n" + read(".rollout.jsonl"), p.CodexServerLog(): read(".server.jsonl")}
+			return map[string]string{endedRows[executor.CodexName].in(p)[0]: "{}\n" + read(".rollout.jsonl"),
+				p.CodexServerLog(): read(".server.jsonl") + codexRepliesLogged(t, read(".rollout.jsonl"))}
 		})
 		runner, b := reportedRun(t, h, statedStream(executor.CodexName)+"\n"+added)
 		res, _ := collectedFrom(t, runner, b, nil)
@@ -450,6 +467,7 @@ func TestACodexSubAgentInAToolLeavesItsRunsSpendExact(t *testing.T) {
 		if c.recorded == "asked" {
 			steps += codexStepped("u") // logged once its request's tools are over
 		}
+		steps += codexRepliesLogged(t, main+read("subagent"))
 		in := endedRows[executor.CodexName].in
 		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
 			return map[string]string{in(p)[0]: "{}\n" + main, in(p)[1]: read("subagent"), p.CodexServerLog(): steps}

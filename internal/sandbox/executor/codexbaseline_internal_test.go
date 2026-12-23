@@ -71,7 +71,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 			t.Errorf("the run's end said %q", said)
 		}
 		tree = strings.TrimSpace(client.Run(t, memory, "rev-parse", "HEAD^{tree}"))
-		named, err := os.ReadFile(filepath.Join(paths.CodexHome(), codexBaselineFile(baselineMemory)))
+		named, err := os.ReadFile(filepath.Join(paths.CodexHome(), codexBaselineFile))
 		if err != nil || strings.TrimSpace(string(named)) != tree {
 			t.Fatalf("the run named the baseline %q (%v), want %s", named, err, tree)
 		}
@@ -104,7 +104,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 			if !c.kept {
 				next := Paths{Home: t.TempDir()}
 				put(t, filepath.Dir(next.CodexRemembered()), filepath.Base(next.CodexRemembered()), "")
-				put(t, next.CodexHome(), codexBaselineFile(baselineMemory), tree+"\n")
+				put(t, next.CodexHome(), codexBaselineFile, tree+"\n")
 				for f, body := range files {
 					put(t, filepath.Join(next.CodexHome(), baselineMemory), f, body)
 				}
@@ -115,13 +115,13 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 				put(t, memory, f, body)
 			}
 			if c.named != "" {
-				put(t, paths.CodexHome(), codexBaselineFile(baselineMemory), c.named+"\n")
+				put(t, paths.CodexHome(), codexBaselineFile, c.named+"\n")
 			}
 			for _, p := range []struct {
 				gone bool
 				path string
 			}{{c.without != "", filepath.Join(memory, c.without)},
-				{c.unnamed, filepath.Join(paths.CodexHome(), codexBaselineFile(baselineMemory))}} {
+				{c.unnamed, filepath.Join(paths.CodexHome(), codexBaselineFile)}} {
 				if p.gone {
 					if err := os.Remove(p.path); err != nil {
 						t.Fatal(err)
@@ -153,7 +153,7 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 	t.Run("no memory restored", func(t *testing.T) {
 		t.Parallel()
 		paths, _ := ended(t)
-		named := filepath.Join(paths.CodexHome(), codexBaselineFile(baselineMemory))
+		named := filepath.Join(paths.CodexHome(), codexBaselineFile)
 		for _, p := range []string{paths.CodexRemembered(), named} {
 			if err := os.Remove(p); err != nil {
 				t.Fatal(err)
@@ -182,4 +182,50 @@ func TestCodexIsToldWhatChangedSinceItsBaseline(t *testing.T) {
 			t.Errorf("a box without git said %q", said)
 		}
 	})
+}
+
+// THE FIRST FORMAT'S BASELINE IS KEPT AND GIVEN BACK AS THE SECOND'S IS, where the
+// box's Codex uses that format, and a box that does not keeps the directory it has
+// as it is, its repository included.
+//
+// Mutations, each red: act on the second format alone; or act on the first in
+// every box.
+func TestTheFirstFormatsBaselineIsKeptOnlyWhereItIsUsed(t *testing.T) {
+	t.Parallel()
+	client := gittest.NewClient(t)
+	env := []string{"PATH=" + filepath.Dir(gittest.Require(t)) + ":" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	files := map[string]string{"MEMORY.md": "a note\n", "rollout_summaries/a.md": "words\n"}
+	for _, used := range []string{"true", "false"} {
+		paths := Paths{Home: t.TempDir()}
+		memory, named := filepath.Join(paths.CodexHome(), "memories"), filepath.Join(paths.CodexHome(), codexFirstBaselineFile)
+		put(t, paths.WorkDir(), filepath.Base(paths.CodexRemembered()), "")
+		put(t, paths.WorkDir(), filepath.Base(paths.CodexFirstMemory()), `{"used":`+used+`}`)
+		put(t, memory, "MEMORY.md", "")
+		client.Run(t, memory, "init", "-q")
+		client.Commit(t, memory, files, "a baseline")
+		put(t, memory, ".git/codex-baseline-version", "1\n")
+		tree := strings.TrimSpace(client.Run(t, memory, "rev-parse", "HEAD^{tree}"))
+		baselineShell(t, env, codexBaselineKept(paths))
+		raw, err := os.ReadFile(named)
+		if used == "false" {
+			if err == nil {
+				t.Errorf("a box that does not use the format names its baseline %q", raw)
+			}
+			baselineShell(t, env, codexBaseline(paths))
+			if _, err := os.Stat(filepath.Join(memory, ".git", "HEAD")); err != nil {
+				t.Errorf("a box that does not use the format lost its repository: %v", err)
+			}
+			continue
+		}
+		if strings.TrimSpace(string(raw)) != tree {
+			t.Fatalf("the run's end names the baseline %q (%v), want %s", raw, err, tree)
+		}
+		if err := os.RemoveAll(filepath.Join(memory, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		baselineShell(t, env, codexBaseline(paths))
+		if got := strings.TrimSpace(client.Run(t, memory, "rev-parse", "HEAD^{tree}")); got != tree {
+			t.Errorf("the next launch gives Codex the baseline %s, want %s", got, tree)
+		}
+	}
 }

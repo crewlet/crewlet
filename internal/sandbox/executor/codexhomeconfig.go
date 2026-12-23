@@ -70,7 +70,7 @@ func codexConfigOver(home, run string, layers codexLayers, handed map[string]str
 		return "", codexHomeHolds(codexShellPolicyKey, base[codexShellPolicyKey], "a table", "the run's shell policy")
 	}
 	base[codexShellPolicyKey] = codexShellPolicyOver(policy, layers, handed)
-	for key, value := range codexDefaults() {
+	for key, value := range codexDefaults(layers.remembers) {
 		codexDefault(base, key, value, layers.below)
 	}
 	if strings.TrimSpace(home) == "" {
@@ -130,15 +130,41 @@ func codexHomeHolds(key string, value any, shape, what string) error {
 		"added to it; Codex itself would refuse it", key, held, shape, what)
 }
 
-// codexAnalyticsKey is the table of Codex's configuration that says whether it
-// reports to its vendor.
-const codexAnalyticsKey = "analytics"
+// The tables of Codex's configuration Crewlet has a default in: whether it
+// reports to its vendor, and its features.
+const (
+	codexAnalyticsKey = "analytics"
+	codexFeaturesKey  = "features"
+)
 
 // codexDefaults are the settings Crewlet prefers and a run can do without, so
-// that a person's own answer holds: no analytics to the vendor, which Codex
-// sends where nobody says.
-func codexDefaults() map[string]any {
-	return map[string]any{codexAnalyticsKey: map[string]any{"enabled": false}}
+// that a person's own answer, home's or a layer's below it, holds: no analytics
+// to the vendor, which Codex sends where nobody says, and its memory on, which
+// it keeps off. A person's answer by the feature's old name, memory_tool, holds
+// with this beside it: Codex takes the names in order, so that one last. THE
+// MEMORY'S FORMAT IS CODEX'S TO CHOOSE, as in a person's session: the older one
+// where the home holds a directory of it or a person says so.
+func codexDefaults(remembers bool) map[string]any {
+	out := map[string]any{codexAnalyticsKey: map[string]any{"enabled": false}}
+	if remembers {
+		out[codexFeaturesKey] = map[string]any{"memories": true}
+	}
+	return out
+}
+
+// codexRemembers reports whether Crewlet turns Codex's memory on in box where
+// nobody answers: not where a layer could not be read, which may answer, nor
+// where ~/.codex really lies outside the box's home, a directory that may be a
+// person's and another box's, whose memory no launch restores or takes.
+func codexRemembers(ctx context.Context, box sandbox.Sandbox, paths Paths, layers codexLayers) (bool, error) {
+	if !layers.read {
+		return false, nil
+	}
+	outside, err := harnessMemory[CodexName].scopesOutside(ctx, box, paths, nil)
+	if err != nil {
+		return false, fmt.Errorf("executor: telling whether Codex's home lies in the box's: %w", err)
+	}
+	return len(outside) == 0, nil
 }
 
 // codexDefault writes value for key into base, the home's own, where neither

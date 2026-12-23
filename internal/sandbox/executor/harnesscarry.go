@@ -147,6 +147,11 @@ type memoryLaunch struct {
 	// ([executorkeep.LeftPlaceUnusable]).
 	Uncleared []string `json:"uncleared,omitempty"`
 
+	// Unused is each scope, stored, the box's harness keeps no memory in
+	// ([memoryScope.Optional]): neither emptied, restored nor taken, and nothing
+	// said to be left out, since nothing of the seat's was there.
+	Unused []string `json:"unused,omitempty"`
+
 	// Unlisted is each scope, stored, the launch's listing did not reach the
 	// end of: what the launch delivered into it is not known, so it was
 	// neither restored nor is taken ([executorkeep.LeftUnlisted]).
@@ -179,8 +184,8 @@ type memoryLaunch struct {
 	// is kept ([memoryThreads.check]).
 	Unready string `json:"unready,omitempty"`
 
-	// Handed is what it handed the harness of them.
-	Handed memoryHanded `json:"handed,omitzero"`
+	// Handed is what it handed the harness of them, by their database's stored path.
+	Handed map[string]memoryHanded `json:"handed,omitempty"`
 }
 
 // setupFile is a file as the box's setup left it: its content's digest and
@@ -1095,8 +1100,8 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	cmd := clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchFiles()...) + "\n" + homeInsideShell(paths.Home)
 	if on {
 		for i, s := range row.Scopes {
-			if s.Shared || slices.Contains(setup.checkout, s.stored()) {
-				continue
+			if s.Shared || s.Optional || slices.Contains(setup.checkout, s.stored()) {
+				continue // an optional one once the launch knows it is used ([Runner.takeUp])
 			}
 			here := s.at()
 			if s.Place != nil {
@@ -1168,6 +1173,69 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	lost, _, err := r.clearShared(ctx, box, paths, row, &req, setup.Files, alone)
 	maps.Copy(setup.Lost, lost)
 	return setup, err
+}
+
+// takeUp empties row's optional scopes where the box's harness uses them, a
+// directory left standing empty, since its being there may be what chose it; and
+// answers them, stored, where it does not, saying so where mem holds files of one.
+func (r *Runner) takeUp(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	mem *sandbox.HarnessMemory, setup *memoryCleared) ([]string, error) {
+	if row.Uses == nil {
+		return nil, nil
+	}
+	used, untold, err := row.Uses(ctx, box, paths)
+	if err != nil {
+		return nil, err
+	}
+	var unused []string
+	cmd := homeInsideShell(paths.Home)
+	for _, s := range row.Scopes {
+		switch {
+		case !s.Optional || slices.Contains(setup.checkout, s.stored()):
+			continue
+		case !used:
+			unused = append(unused, s.stored())
+			continue
+		}
+		q, dir := shellword.Quote, path.Join(row.Root(paths), s.at())
+		empty := clearLinkNamed(dir, "rm -f -- "+q(dir))
+		if !s.File {
+			empty = "{ " + clearLinkNamed(dir, "rm -rf -- "+q(dir)) + "; } && mkdir -p -- " + q(dir)
+		}
+		cmd += "\ncrinhome " + q(path.Dir(dir)) + "; crat=$?; if [ $crat != 0 ] || ! { " + empty +
+			"; }; then printf 'U%s%s\\0' $crat " + q(s.stored()) + "; fi"
+	}
+	if !used {
+		held := 0
+		for _, f := range mem.Files {
+			if scope, in := row.scopeOf(paths, f.Path); in && scope.Optional {
+				held++
+			}
+		}
+		if held > 0 {
+			log.InfoContext(ctx, "harness_memory_not_used", "harness", r.harness.Name(), "scopes", unused, "files", held,
+				"sandbox_id", box.ID(), "detail", cmp.Or(untold, "the box's harness keeps no memory there")+
+					"; the seat's stored files there stand, neither restored nor changed")
+		}
+		return unused, nil
+	}
+	res, err := box.Exec(ctx, cmd, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("executor: emptying the seat's memory: %w", err)
+	}
+	left := map[homeSide][]string{}
+	for rec := range strings.SplitSeq(res.Stdout, "\x00") {
+		if logLinkReplaced(ctx, box, r.harness.Name(), rec) || len(rec) < 2 || rec[0] != 'U' {
+			continue
+		}
+		side, stored := homeSide(rec[1]-'0'), rec[2:]
+		setup.uncleared, left[side] = append(setup.uncleared, stored), append(left[side], stored)
+	}
+	logLeftAlone(ctx, box, r.harness.Name(), left)
+	return nil, nil
 }
 
 // logLeftAlone logs the scopes a launch neither emptied nor restores, left, by
@@ -1326,7 +1394,7 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 // the setup stages and names for the run.
 func (p Paths) memoryLaunchFiles() []string {
 	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(), p.memoryStoreRead(),
-		p.memoryAnnounced(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
+		p.memoryAnnounced(), p.CodexRemembered(), p.CodexFirstMemory(), p.codexRememberIDs(), p.codexRememberedAnswer(),
 		p.codexRememberedControl()}
 }
 
@@ -1691,8 +1759,12 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	if err := announceMemory(ctx, box, paths, row, placing); err != nil {
 		return "", err
 	}
+	unused, err := r.takeUp(ctx, box, paths, row, mem, &setup)
+	if err != nil {
+		return "", err
+	}
 	passed := setup.passedOver(row)
-	for _, u := range slices.Concat(setup.uncleared, setup.checkout) {
+	for _, u := range slices.Concat(setup.uncleared, setup.checkout, unused) {
 		passed[u] = true
 	}
 	delivered, err := listMemory(ctx, box, paths, row, placing.places, passed)
@@ -1715,7 +1787,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
 		Home: placing.home, Release: placing.release, Moved: placing.moved, Setup: setup.Files,
 		SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)),
-		Unlisted: delivered.unlisted, Uncleared: setup.uncleared, InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
+		Unlisted: delivered.unlisted, Uncleared: setup.uncleared, Unused: unused, InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
 	if len(placing.also) > 0 {
 		rec.Also, rec.AlsoFiles = placing.also, map[string][]string{}
 	}
@@ -2245,6 +2317,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		p := s.stored()
 		switch {
 		case skipped[p]:
+		case slices.Contains(rec.Unused, p):
+			skipped[p] = true
 		case slices.Contains(rec.Uncleared, p):
 			skipped[p] = true
 			take.LeftOut.Add(p, executorkeep.LeftPlaceUnusable)
@@ -2335,7 +2409,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	// state file for being one, so nothing the run removed waits for it.
 	leave := func(p string, why executorkeep.LeftOutReason) {
 		sandbox.LeaveOut(&take.LeftOut, executorkeep.FileChange{Path: p, StateFile: row.stateFile(paths, p)}, why,
-			row.together(""))
+			row.together(memoryLaunch{Unused: rec.Unused}, nil))
 	}
 	if row.Others != nil {
 		var edited memoryEdited
@@ -2505,15 +2579,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	for p, base := range rec.Base {
 		given[p] = base.Digest
 	}
-	if row.Threads != nil {
-		left := rec.Base[row.Threads.Store].Digest
-		for _, c := range take.Changes {
-			if c.Path == row.Threads.Store {
-				left = c.Digest
-			}
-		}
-		take.Together = row.together(left)
-	}
+	take.Together = row.together(rec, take.Changes)
 	take = boundTake(take, given)
 	if row.Threads != nil {
 		asked := take

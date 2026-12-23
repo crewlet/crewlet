@@ -20,11 +20,12 @@ var passesWait = codexMemoryWait{bound: time.Hour, settle: time.Second, quiet: t
 // passesCase is a run of [passesRun]: its turn's exit code; what the note
 // helper's steps say of the run's own work (work, "" for over), of the wait
 // (says, "" to wait until ended) and of one look (once); whether the run hit its
-// cap, its end is asked as it waits, its server is gone by its end, or its turn's
-// end comes into its rollout late, behind more lines than a short tail holds.
+// cap, its end is asked as it waits, its server is gone by its end, its turn's
+// end comes into its rollout late, behind more lines than a short tail holds, or it
+// has a note helper beside it, which dies as it waits unless it was ended by then.
 type passesCase struct {
-	code, work, says, once  string
-	capped, ask, gone, late bool
+	code, work, says, once          string
+	capped, ask, gone, late, helped bool
 }
 
 // passesRun is one run of [codexRun] and [codexFinish] over a stand-in Codex,
@@ -59,7 +60,7 @@ func passesRun(t *testing.T, c passesCase) (atWait, marker, stream, ended string
 case "$*" in
 *"-adapter codex-end-work -socket `+paths.CodexSocket()+` -thread-file `+paths.CodexThread()+`") echo '`+cmp.Or(c.work, workSaidOver)+`' ;;
 *"-thread `+codexThread+` -once") echo '`+c.once+`' ;;
-*codex-memories*"-thread `+codexThread+`") cp `+out+` `+seen+`-stream; cp `+paths.Finishing()+` `+seen+`-marker; [ -n "`+c.says+`" ] || exec sleep 60; echo '`+c.says+`' ;;
+*codex-memories*"-thread `+codexThread+`") cp `+out+` `+seen+`-stream; cp `+paths.Finishing()+` `+seen+`-marker; [ ! -e `+seen+`-helper ] || kill -9 $(cat `+seen+`-helper) 2> /dev/null; [ -n "`+c.says+`" ] || exec sleep 60; echo '`+c.says+`' ;;
 esac
 `)
 	for _, p := range []string{filepath.Join(bin, "codex"), filepath.Join(bin, "sleep"), paths.CodexNoteHelper()} {
@@ -73,11 +74,15 @@ esac
 	if c.capped {
 		put(t, filepath.Dir(paths.CodexCapFired()), filepath.Base(paths.CodexCapFired()), "1")
 	}
+	// The helper and its guard, as [codexStartHelper] starts them.
+	helped := "sleep 60 & hpid=$!; echo $hpid > " + seen + "-helper\n( while ! gone $hpid; do sleep 0.01; done; : > " +
+		paths.CodexHelperLost() + " ) & gpid=$!\n"
 	script := "tid=" + codexThread + " sid= before=0 apid=$$ endasked=\n" + goneFunction + endFunction(5*time.Second) +
-		"thread() { :; }; rollout() { :; }\n" + codexFinish(paths) + codexMemoriesConfig(paths, passesWait) +
+		"thread() { :; }; rollout() { :; }\n" + map[bool]string{true: helped}[c.helped] + codexFinish(paths) + codexMemoriesConfig(paths, passesWait) +
 		codexRun(paths, 0, false, passesWait) + "codexrun < /dev/null & run=$!\n" +
 		map[bool]string{true: "while [ ! -e " + seen + "-marker ]; do sleep 0.05; done; kill -TERM $run\n"}[c.ask] +
-		"wait $run\n" + map[bool]string{true: ": & apid=$!; wait $apid\n"}[c.gone] + codexMemoryCounted(paths, passesWait) + "finish\n"
+		"wait $run\n" + map[bool]string{true: "wait $hpid; echo $? > " + seen + "-ended; wait $gpid\n"}[c.helped] +
+		map[bool]string{true: ": & apid=$!; wait $apid\n"}[c.gone] + codexMemoryCounted(paths, passesWait) + "finish\n"
 	file, err := os.Create(out) //nolint:gosec // the case's own file
 	if err != nil {
 		t.Fatal(err)
@@ -97,19 +102,25 @@ esac
 	if began := strings.Fields(read(paths.CodexMemoryTurns())); len(began) != 1 || strings.Trim(began[0], "0123456789") != "" {
 		t.Errorf("the turns are said to have begun at %q, want one time in seconds", began)
 	}
+	if _, err := os.Stat(paths.CodexHelperLost()); c.helped && (err == nil || read(seen+"-ended") != "143\n") {
+		t.Errorf("the note helper is taken for lost %v, and ended with %q, want the script's end of it", err == nil,
+			read(seen+"-ended"))
+	}
 	return read(seen + "-stream"), read(seen + "-marker"), read(out), read(paths.PassesEnded())
 }
 
 // A RUN WHOSE MEMORY IS KEPT IS HELD UNTIL CODEX HAS WRITTEN IT, ITS ANSWER OUT
 // BEFORE: the marker names the memory alone, once all the run's own turns left, the
 // last one's end too, is in the stream, and it is there once. A run that failed,
-// was capped or has work left holds for nothing. The figure is marked wherever the
-// memory was not known to be done, and only there.
+// was capped or has work left holds for nothing. Its note helper is ended before,
+// its guard first, so one dying meanwhile fails no run that answered. The figure is
+// marked wherever the memory was not known to be done, and only there.
 //
 // Mutations, each red: mark before the records are read; read them again after, or
 // look for the turn's end in the rollout's last lines; hold a failed or a capped
 // run, or one with work left; call an unsure or an ended wait done; leave any of
-// them unmarked, or a memory that was done marked; ask a server that is gone.
+// them unmarked, or a memory that was done marked; ask a server that is gone; hold
+// with the helper or its guard still there, or end the helper before its guard.
 func TestARunIsHeldUntilCodexsMemoryIsWritten(t *testing.T) {
 	t.Parallel()
 	const done, cut, crashed = sandbox.PassDone, sandbox.PassCut, sandbox.PassCrashed
@@ -118,18 +129,19 @@ func TestARunIsHeldUntilCodexsMemoryIsWritten(t *testing.T) {
 		want      sandbox.PassOutcome // "" for no wait
 		uncounted bool
 	}{
-		"done":                      {passesCase{code: "0", says: "done"}, done, false},
-		"done, its turn's end late": {passesCase{code: "0", says: "done", late: true}, done, false},
-		"unsure":                    {passesCase{code: "0", says: "unsure", once: "cut"}, cut, true},
-		"the bound":                 {passesCase{code: "0", says: "cut", once: "cut"}, cut, true},
-		"its server gone":           {passesCase{code: "0", says: "crashed", once: "done", gone: true}, crashed, true},
-		"an end asked":              {passesCase{code: "0", ask: true, once: "cut"}, cut, true},
-		"an end as it was over":     {passesCase{code: "0", ask: true, once: "done"}, cut, false},
-		"a failed turn":             {passesCase{code: "1", once: "cut"}, "", true},
-		"a failed turn, all over":   {passesCase{code: "1", once: "done"}, "", false},
-		"a capped run":              {passesCase{code: "0", capped: true, once: "done"}, "", false},
-		"a sub-agent at work":       {passesCase{code: "0", work: "active", once: "cut"}, "", true},
-		"work it cannot tell":       {passesCase{code: "0", work: "words", once: "cut"}, "", true},
+		"done":                       {passesCase{code: "0", says: "done"}, done, false},
+		"done, its turn's end late":  {passesCase{code: "0", says: "done", late: true}, done, false},
+		"done, its helper beside it": {passesCase{code: "0", says: "done", helped: true}, done, false},
+		"unsure":                     {passesCase{code: "0", says: "unsure", once: "cut"}, cut, true},
+		"the bound":                  {passesCase{code: "0", says: "cut", once: "cut"}, cut, true},
+		"its server gone":            {passesCase{code: "0", says: "crashed", once: "done", gone: true}, crashed, true},
+		"an end asked":               {passesCase{code: "0", ask: true, once: "cut"}, cut, true},
+		"an end as it was over":      {passesCase{code: "0", ask: true, once: "done"}, cut, false},
+		"a failed turn":              {passesCase{code: "1", once: "cut"}, "", true},
+		"a failed turn, all over":    {passesCase{code: "1", once: "done"}, "", false},
+		"a capped run":               {passesCase{code: "0", capped: true, once: "done"}, "", false},
+		"a sub-agent at work":        {passesCase{code: "0", work: "active", once: "cut"}, "", true},
+		"work it cannot tell":        {passesCase{code: "0", work: "words", once: "cut"}, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -169,6 +181,36 @@ func TestARunIsHeldUntilCodexsMemoryIsWritten(t *testing.T) {
 				t.Errorf("the passes %q read as %+v (%v), want the memory %s", ended, report, err, c.want)
 			}
 		})
+	}
+}
+
+// WHAT THE HOLD ENDED IS NEVER ENDED AGAIN: each place the script ends the note
+// helper or its guard by number first forgets both where the run was held, by when
+// another process may have the number, and only there.
+//
+// Mutations, each red: forget them in no place, in one of the two, or always.
+func TestAHelperEndedBeforeTheHoldIsNotEndedAgain(t *testing.T) {
+	t.Parallel()
+	paths, times := Paths{Home: t.TempDir()}, codexRunTimes()
+	times.memory = passesWait
+	forgotten := codexHelperForgotten(paths, passesWait)
+	for _, held := range []bool{false, true} {
+		want := "7 8\n"
+		if held {
+			want = " \n"
+			put(t, filepath.Dir(paths.Finishing()), filepath.Base(paths.Finishing()), "{}")
+		}
+		out, said, code := codexShell(t, paths.Home, "gpid=7 hpid=8; "+forgotten+`echo "$gpid $hpid"`+"\n")
+		if code != 0 || out != want || said != "" {
+			t.Errorf("held %v, the script goes on with %q (%d, %s), want %q", held, out, code, said, want)
+		}
+	}
+	script := codexScript(sandbox.RunRequest{Brief: "x", Steer: sandbox.SteerWiring{Server: "crewlet", Tool: "t",
+		URL: "http://127.0.0.1:1/steer"}}, Session{}, paths, times)
+	const ends = `end "$gpid"`
+	if all, guarded := strings.Count(script, ends), strings.Count(script, forgotten+ends); guarded != 2 || all != guarded+1 {
+		t.Errorf("the script ends its guard in %d places, %d of them once it may have been held; want the hold's own "+
+			"and those two", all, guarded)
 	}
 }
 

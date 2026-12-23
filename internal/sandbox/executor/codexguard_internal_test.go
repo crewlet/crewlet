@@ -179,7 +179,7 @@ func TestAnOrganizationsSettingsHoldInACodexRun(t *testing.T) {
 // the settled values of the guard's home alone; let it outrank the home.
 func TestTheGuardReadsAnOrganizationsLayerWhereCodexRanksIt(t *testing.T) {
 	t.Parallel()
-	const says = "project_doc_max_bytes = 4096\n[features]\nhooks = false\nmemory_tool = true\n"
+	const says = "project_doc_max_bytes = 4096\n[features]\nhooks = false\n"
 	for name, tc := range map[string]struct {
 		organization, home string
 		limit              int
@@ -211,8 +211,8 @@ func TestTheGuardReadsAnOrganizationsLayerWhereCodexRanksIt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.docLimit != tc.limit || (len(got.hooksOff) > 0) != tc.hooksOff || got.memoryTool != (tc.organization == says) {
-				t.Errorf("the guard learned the limit %d, hooks off by %q and the old memory name %t", got.docLimit, got.hooksOff, got.memoryTool)
+			if got.docLimit != tc.limit || (len(got.hooksOff) > 0) != tc.hooksOff {
+				t.Errorf("the guard learned the limit %d and hooks off by %q", got.docLimit, got.hooksOff)
 			}
 		})
 	}

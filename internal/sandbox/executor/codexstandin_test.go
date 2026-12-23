@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
@@ -57,6 +59,20 @@ func TestMain(m *testing.M) {
 
 // codexStandInTurn is the turn the stand-in says is in flight.
 const codexStandInTurn = "turn-standin"
+
+// standInDatabases is where the stand-in says its databases are: record/sqlite
+// where a case made any, else nowhere of its own.
+func standInDatabases(record string) any {
+	if dir := filepath.Join(record, "sqlite"); isDir(dir) {
+		return dir
+	}
+	return nil
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
 
 // standInNote appends line to the record's file name.
 func standInNote(record, name string, line []byte) {
@@ -97,17 +113,17 @@ func serveCodexStandIn(socket, record string) int {
 }
 
 // answerCodexStandIn answers one client, each method called recorded to
-// record/methods: the threads record/threads holds ([standInThreads]), each listed
-// and read; initialize; account/login/start ([standInSignIn]); thread/resume,
-// recorded to record/resumes, refused in record/resume-refused's words;
+// record/methods: record/threads' threads ([standInThreads]), each listed and read;
+// initialize; experimentalFeature/list, its memory on where record/memory stands (its jobs in record/sqlite),
+// whose files its exec adds to it; account/login/start ([standInSignIn]);
+// thread/resume, recorded to record/resumes, refused in record/resume-refused's words;
 // thread/turns/list with a turn in flight, then as many token-usage updates as
 // record/steps says (each a model response); turn/steer, recorded to record/steers;
 // turn/interrupt, recorded to record/interrupted. Where record/server-dies exists,
 // the first thread/backgroundTerminals/list ends the server, as a crash would.
-// Where record/idle exists no turn is in flight, where record/final does the turn
-// ended before the interrupt reached it: either way it is refused as Codex refuses
-// one of no turn, to record/interrupt-refused. A thread's commands left running are
-// record/shells-<id>'s `<item> <command>` lines.
+// Where record/idle exists no turn is in flight, where record/final does it ended
+// before the interrupt came: that is refused as Codex does, to record/interrupt-refused.
+// A thread's commands left running are record/shells-<id>'s `<item> <command>` lines.
 func answerCodexStandIn(ws *websocket.Conn, record string) {
 	dec := json.NewDecoder(ws)
 	thread := ""
@@ -152,9 +168,12 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 		case "config/read":
 			servers, file := standInServers()
 			result = map[string]any{"config": map[string]any{"mcp_servers": servers,
-				"cli_auth_credentials_store": standInStore(record)},
+				"cli_auth_credentials_store": standInStore(record), "sqlite_home": standInDatabases(record)},
 				"layers": []any{map[string]any{"name": map[string]string{"type": "user", "file": file},
 					"config": map[string]any{"mcp_servers": servers}}}}
+		case "experimentalFeature/list":
+			_, err := os.Stat(filepath.Join(record, "memory"))
+			result = map[string]any{"data": []any{map[string]any{"name": "memories", "enabled": err == nil}}}
 		case "account/login/start":
 			result, refusal = standInSignIn(record, call.Params)
 		case "mcpServerStatus/list":
@@ -337,6 +356,36 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
   fi
   cp -R "${CODEX_HOME:-$HOME/.codex}/skills" "$rec/skills" 2> /dev/null || :`
 
+// codexRepliesAwk prints the line Codex's server logs of each reply a rollout
+// records (the form measured on 0.171.0), but for one of a session other than s, "" for any.
+const codexRepliesAwk = `function num(k, u) { return match(u, "\"" k "\":[0-9]+") ? substr(u, RSTART + length(k) + 3, RLENGTH - length(k) - 3) : 0 }
+function id(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" }
+/"type":"token_usage_record"/ && id("response_id") != "" && (at = index($0, "\"usage\":{")) && (s == "" || id("session_id") == "" || id("session_id") == s) {
+  u = substr($0, at); u = substr(u, 1, index(u, "}"))
+  printf "{\"timestamp\":\"2026-12-22T07:27:33.257035Z\",\"level\":\"INFO\",\"fields\":{\"event.name\":\"codex.sse_event\",\"event.kind\":\"response.completed\",\"input_token_count\":\"%d\",\"output_token_count\":\"%d\",\"cached_token_count\":%d,\"cache_write_token_count\":%d,\"conversation.id\":\"%s\",\"model\":\"gpt-test\",\"slug\":\"gpt-test\"},\"target\":\"codex_otel.trace_safe\"}\n", num("input_tokens", u), num("output_tokens", u), num("cached_input_tokens", u), num("cache_write_input_tokens", u), id("thread_id")
+}`
+
+// codexRepliesLogged is what Codex's server logs of the replies rollout records,
+// for one recorded before a launch asked for that log.
+func codexRepliesLogged(t *testing.T, rollout string) string {
+	t.Helper()
+	prereqtest.OnPath(t, "awk", "the server's lines are made from the rollout with awk", "install any POSIX awk")
+	cmd := exec.CommandContext(t.Context(), "awk", codexRepliesAwk)
+	cmd.Stdin = strings.NewReader(rollout)
+	logged, err := cmd.Output()
+	if err != nil || len(logged) == 0 {
+		t.Fatalf("the rollout's replies came to %q (%v), want a line of each", logged, err)
+	}
+	return string(logged)
+}
+
+// codexStandInLogs is the stand-in's part of the server's log, which a run's
+// memory is counted by: `marks`, as a server starts, passes over what the rollouts
+// hold, and `logs` adds each reply they gained since, while the log stands.
+const codexStandInLogs = `rollouts() { find "${CODEX_HOME:-$HOME/.codex}/sessions" -name 'rollout-*.jsonl' 2> /dev/null; }
+marks() { rm -rf "$rec/logged"; mkdir "$rec/logged"; rollouts | while IFS= read -r f; do wc -l < "$f" > "$rec/logged/${f##*/}"; done; }
+logs() { [ ! -e "$slog" ] || rollouts | while IFS= read -r f; do n=$(cat "$rec/logged/${f##*/}" 2> /dev/null || echo 0); wc -l < "$f" > "$rec/logged/${f##*/}"; tail -n "+$((n+1))" "$f" | awk -v s="$tid" '` + codexRepliesAwk + `' >> "$slog"; done; }`
+
 // codexStandInThread is the thread the stand-in `codex exec` reports for a
 // session it starts.
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
@@ -352,7 +401,7 @@ const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 // record/spawn's `thread|line` lines (SESSION the run's, `thread!|line` torn), waits
 // for record/wait-steer's steer or record/final's refused interrupt; record/block
 // works until interrupted (exit 1, turn_aborted), its server stops or SIGTERM,
-// once (record/order), or stand-one's second. Later: [codexSubAgentBox].
+// once (record/order), or stand-one's second. [codexStandInLogs]; [codexSubAgentBox].
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()
@@ -365,7 +414,8 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 		`{"timestamp":"2026-11-22T09:00:01.000Z","ordinal":91,"type":"token_usage_record","payload":{"turn_id":"t9","response_id":"resp_1","usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340},"turn_token_usage":{"input_tokens":300,"cached_input_tokens":200,"cache_write_input_tokens":0,"output_tokens":40,"reasoning_output_tokens":4,"total_tokens":340}}}`,
 		`{"timestamp":"2026-11-22T09:00:02.000Z","ordinal":92,"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400},"rate_limits":{"limit_id":"codex","primary":{"used_percent":37.5,"window_minutes":300,"resets_at":1795287240},"secondary":{"used_percent":12,"window_minutes":10080,"resets_at":1795372440}}}}`,
 	}, "\n")
-	script := "#!/bin/sh\nif [ \"$1\" = app-server ]; then " + executor.CodexStandInFlags + "fi\n" + fmt.Sprintf(`rec=%[1]s
+	script := "#!/bin/sh\nif [ \"$1\" = app-server ]; then " + executor.CodexStandInFlags + "fi\n" + fmt.Sprintf(`rec=%[1]s slog=%[13]s tid=
+%[14]s
 dies() { [ ! -e "$rec/await-guard" ] || { i=0; until [ -s "$rec/resumes" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -s "$rec/resumes" ] || : > "$rec/helper-unjoined"; }; sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
 if [ "$1" = app-server ] && [ "$2" != --listen ] && [ "$CODEX_HOME" = %[12]s ]; then
   i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
@@ -380,11 +430,12 @@ fi
 case "$1" in
 --version) echo 'codex-cli %[2]s'; exit 0;;
 app-server)
-  printf '%%s\n' "$@" > "$rec/server-argv"; pwd > "$rec/server-cwd"
+  marks; printf '%%s\n' "$@" > "$rec/server-argv"; pwd > "$rec/server-cwd"
   cp "$CODEX_HOME/config.toml" "$rec/config.toml" 2> /dev/null; cp "$CODEX_HOME/AGENTS.md" "$rec/AGENTS.md" 2> /dev/null; stat -c %%a "$CODEX_HOME/config.toml" > "$rec/config-mode" 2> /dev/null
   for a; do case "$a" in unix://*) s=${a#unix://};; esac; done; echo "$$" > "$rec/server-pid"
   %[3]s="$s" %[4]s="$rec" exec %[5]s;;
 exec)
+  tid=%[6]s; [ "$5" != resume ] || tid=$6; trap logs EXIT
   printf '%%s\n' "$*" >> "$rec/execs"; env >> "$rec/env-every"; cat > "$rec/stdin.in"
   if grep -q '^HOLDNOTE' "$rec/stdin.in"; then cat "$rec/stdin.in" >> "$rec/stdin-note"; rm "$rec/stdin.in"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
     if [ -e "$rec/await-beat" ]; then i=0; until [ -e "$rec/beat" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; fi
@@ -406,7 +457,6 @@ exec)
   cp "$rec/resumes" "$rec/resumed-before-exec" 2> /dev/null || :; cp "$rec/methods" "$rec/methods-before-exec" 2> /dev/null || :
   [ ! -e "$rec/block-follow" ] || mkdir -p -- "$(cat "$rec/block-follow")"
 %[9]s
-  tid=%[6]s; [ "$5" != resume ] || tid=$6
   printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$tid"
   if [ -e "$rec/wait-steer" ]; then i=0; until [ -s "$rec/steers" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; fi
   if [ -e "$rec/final" ]; then i=0; until [ -s "$rec/interrupt-refused" ] || [ "$i" -ge 400 ]; do sleep 0.05; i=$((i+1)); done; fi
@@ -421,6 +471,8 @@ EOF
   [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
   [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done
+  [ ! -d "$rec/memory" ] || { mkdir -p "$CODEX_HOME/memories_v2" && cp -R "$rec/memory/." "$CODEX_HOME/memories_v2"; }
+  logs
   if [ -e "$rec/first-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1; fi
   if [ -e "$rec/block" ]; then stood=; [ -e "$rec/stand-one" ] || stood=1; trap 'if [ -z "$stood" ]; then stood=1; else trap "" TERM; echo exec >> "$rec/order"; exit 143; fi' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
@@ -429,7 +481,8 @@ esac
 exit 2
 `, shellword.Quote(record), release, codexStandInSocket, codexStandInRecord, shellword.Quote(bin), codexStandInThread, rollout,
 		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone,
-		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()))
+		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()),
+		shellword.Quote(p.CodexServerLog()), codexStandInLogs)
 	writeBoxStandIn(t, box, p.BinDir()+"/codex", script)
 }
 
