@@ -2,7 +2,6 @@ package authapi
 
 import (
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,10 +21,6 @@ import (
 // requestKeyDomain separates these keys from every other key the keyring
 // derives (internal/runtoken's rule).
 const requestKeyDomain = "crewlet/auth/oidc-request/v1"
-
-// requestKeyTries bounds the derivation: a 256-bit value lands past P-256's
-// order about once in 2^32, so each further try is a one in 2^32 event.
-const requestKeyTries = 4
 
 // requestKeys are a node's request keys: the one that signs, and the key set
 // [Service.IssuerKeys] publishes.
@@ -79,18 +74,16 @@ func newRequestKeys(m runtoken.Material) (*requestKeys, error) {
 	return out, nil
 }
 
-// deriveRequestKey is k's request key: the derived 32 bytes as a P-256
-// scalar, derived again under the next try's label in the rare case they are
-// not one.
+// deriveRequestKey is k's request key, derived from its material
+// ([es256.Derive]).
 func deriveRequestKey(k runtoken.KeyMaterial) (*ecdsa.PrivateKey, error) {
-	for try := range requestKeyTries {
-		seed := runtoken.DeriveKey(requestKeyDomain+"#"+strconv.Itoa(try), k.ID, k.Material)
-		if key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), seed); err == nil {
-			return key, nil
-		}
+	key, err := es256.Derive(func(try int) []byte {
+		return runtoken.DeriveKey(requestKeyDomain+"#"+strconv.Itoa(try), k.ID, k.Material)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("authapi: keyring entry %q: %w", k.ID, err)
 	}
-	return nil, fmt.Errorf("authapi: keyring entry %q derives no P-256 key in %d tries",
-		k.ID, requestKeyTries)
+	return key, nil
 }
 
 // IssuerKeys publishes the keys an invitation's request is signed with, the
