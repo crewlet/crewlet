@@ -40,29 +40,6 @@ func TestTheNewestOfEverySubjectIsReadInOneWalk(t *testing.T) {
 		t.Fatalf("the walk found %d subjects (%v), want the %d with their newest sequence", len(got), err, len(want))
 	}
 
-	// ITS LAST RECORD PURGED, the log still ends at that one's sequence, and whether a
-	// member was behind is asked of the leader. Mutation: ask by the sequence.
-	newest := fmt.Sprintf("crewlet.probe.log.object.%d", 99)
-	stream, err := q.JetStream().Stream(t.Context(), spec.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Purge(t.Context(), jetstream.WithPurgeSubject(newest)); err != nil {
-		t.Fatalf("purge the last record: %v", err)
-	}
-	last := want[newest]
-	delete(want, newest)
-	if got, err := log.Newest(t.Context()); err != nil || !maps.Equal(got, want) {
-		t.Fatalf("with its last record purged the walk found %d subjects (%v), want %d", len(got), err, len(want))
-	}
-	_, _, at, held, err := log.At(t.Context(), last-2)
-	if err != nil || !held {
-		t.Fatalf("read the record before the newest: %t, %v", held, err)
-	}
-	if next, more, err := log.after(t.Context(), last-2, at); err != nil || !more || next != last-1 {
-		t.Errorf("past %d the leader holds %d, %t (%v), want %d", last-2, next, more, err, last-1)
-	}
-
 	// EMPTIED, its last sequence outlives its records.
 	if err := log.Purge(t.Context(), subjects+101); err != nil {
 		t.Fatalf("purge: %v", err)
@@ -71,6 +48,53 @@ func TestTheNewestOfEverySubjectIsReadInOneWalk(t *testing.T) {
 	defer cancel()
 	if got, err := log.Newest(ctx); err != nil || len(got) != 0 {
 		t.Fatalf("an emptied log holds %v (%v), want nothing", got, err)
+	}
+}
+
+// A LOG WHOSE LAST RECORD SOMEBODY REMOVED still ends at that one's sequence, and the walk
+// ends at the newest there is. The fleet's own logs refuse a delete, so this is on a stream
+// without that rule.
+//
+// Mutation: ask whether a member was behind by the log's last sequence.
+func TestTheNewestOfALogWhoseLastRecordIsGone(t *testing.T) {
+	t.Parallel()
+	q, spec := newQueue(t), probeDomain()
+	stream, err := q.JetStream().CreateStream(t.Context(), jetstream.StreamConfig{
+		Name: spec.Name, Subjects: spec.Subjects, MaxMsgsPerSubject: 1, MaxMsgSize: int32(spec.MaxMessageBytes),
+	})
+	if err != nil {
+		t.Fatalf("create the stream: %v", err)
+	}
+	log, err := q.DomainLog(t.Context(), spec.Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	want := map[string]uint64{}
+	var last uint64
+	for i := range 3 {
+		subject := fmt.Sprintf("crewlet.probe.log.object.%d", i)
+		if last, _, err = log.Append(t.Context(), subject, fmt.Sprintf("op-%d", i), nil, []byte("x")); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if i < 2 {
+			want[subject] = last
+		}
+	}
+	if err := stream.DeleteMsg(t.Context(), last); err != nil {
+		t.Fatalf("delete the last record: %v", err)
+	}
+	if _, ends, err := log.Bounds(t.Context()); err != nil || ends != last {
+		t.Fatalf("the log ends at %d (%v), want the deleted record's %d: the premise fails", ends, err, last)
+	}
+	if got, err := log.Newest(t.Context()); err != nil || !maps.Equal(got, want) {
+		t.Fatalf("with its last record gone the walk found %v (%v), want %v", got, err, want)
+	}
+	_, _, at, held, err := log.At(t.Context(), last-2)
+	if err != nil || !held {
+		t.Fatalf("read the record before the newest: %t, %v", held, err)
+	}
+	if next, more, err := log.after(t.Context(), last-2, at); err != nil || !more || next != last-1 {
+		t.Errorf("past %d the leader holds %d, %t (%v), want %d", last-2, next, more, err, last-1)
 	}
 }
 
