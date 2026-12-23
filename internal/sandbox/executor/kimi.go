@@ -85,11 +85,10 @@ func (Kimi) NoteInstruction() string { return KimiSteerInstruction }
 
 // kimiSupported is the one Kimi Code release Crewlet supports, its profile's
 // executor floor ([runnerFloor]), every behaviour here measured on it: a box
-// below it is refused at the start, a newer one runs sessions of its own
-// alone, and a session is continued only on it ([Kimi.Continues],
-// [kimiSessionGate]). Print mode takes no note (it drops a Stop hook's
-// continuation and discards PostToolUse's output), so the run is `kimi web`
-// and its API.
+// below it is refused at the start, a newer one runs, and it is the oldest
+// whose sessions are continued ([releaseRule], [kimiSessionGate]). Print mode
+// takes no note (it drops a Stop hook's continuation and discards
+// PostToolUse's output), so the run is `kimi web` and its API.
 func kimiSupported() string { return runnerFloor(KimiName) }
 
 // Session is the session a Kimi run works in ([Harness.Session]): the one it
