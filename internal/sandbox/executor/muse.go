@@ -213,10 +213,13 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(holdStops(paths))
 	b.WriteString(traced)
 	b.WriteString(museEndedReport())
-	line(`%s; trap - TERM INT HUP`, put)
+	// THE HOME'S SETTINGS GO BACK LAST, once its servers are out and its session
+	// packed, so the traps stay on until they have.
+	line(`%s`, put)
 	b.WriteString(after)
 	b.WriteString(museUnwire(paths))
 	b.WriteString(museCapture(paths))
+	line(`museput; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }

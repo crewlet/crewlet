@@ -134,6 +134,52 @@ func TestARunThatEndsBeforeItsHarnessStartsPutsTheHomeBack(t *testing.T) {
 	}
 }
 
+// A STOP AFTER ITS HARNESS PUTS A MUSE CODE HOME BACK TOO: its settings go back
+// last, once its records are read and its session packed, so a stop while they
+// are, or while the settings themselves are put back, still runs the put-back
+// whole, and exits as the signal says. The second stops the script and the
+// put-back's own shell, as a teardown's signal to the job does.
+//
+// Mutation: drop the traps once the harness is gone, and dash and busybox leave
+// the run's settings from the first, every shell from the second.
+func TestAStopAfterMuseCodePutsItsHomeBack(t *testing.T) {
+	t.Parallel()
+	held := filepath.Base(executor.Paths{}.MuseHeldSettings())
+	for when, stops := range map[string]string{
+		"its records read": `printf() { command printf "$@"; case "$*" in *'` + executor.RecordsReadMark + `'*) : > "$HOME/stopped"; kill -s TERM $$;; esac; }`,
+		"its settings put back": `cat() { case "$1" in */` + held + `) if ( set -C; : > "$HOME/stopped" ) 2> /dev/null; then kill -s TERM $$; exit 1; fi;; esac; ` +
+			`command cat "$@"; }`,
+	} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				runner, box := creditBoxes[executor.MuseName](t)
+				if err := runner.Install(t.Context(), box); err != nil {
+					t.Fatal(err)
+				}
+				runsUnder(t, box, sh, stops+"\n")
+				p := executor.PathsFor(box)
+				const own = `{"own":1}`
+				plantFile(t, p.MuseSettings(), own)
+				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", System: "Work well."})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				awaitOver(t, runner, box, handle, time.Minute, "its script stops itself")
+				if done := boxFile(t, box, p.Done()); done != "143\n" {
+					t.Errorf("stopped after its harness the script exited %q, want 143", done)
+				}
+				if _, err := os.Stat(box.Home() + "/stopped"); err != nil {
+					t.Fatalf("the script was not stopped there: %v", err)
+				}
+				if got := boxFile(t, box, p.MuseSettings()); got != own {
+					t.Errorf("the run ended with the home's own settings holding %q", got)
+				}
+			})
+		})
+	}
+}
+
 // A SIGNAL BEFORE A SCRIPT TRAPS IT TO END ITS HARNESS RUNS THE PUT-BACK ONCE
 // and exits as the signal says, under every sh a box may have.
 //
