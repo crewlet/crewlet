@@ -576,6 +576,7 @@ func TestARelaunchCountsOnceAtEveryMomentOfItsLaunch(t *testing.T) {
 type correctionsSpy struct{ corrected int64 }
 
 func (*correctionsSpy) BoxWaited(bool, time.Duration) {}
+func (*correctionsSpy) PodWaited(time.Duration)       {}
 func (*correctionsSpy) BoxHeld(BoxRoom)               {}
 func (s *correctionsSpy) BoxCorrected(bytes int64)    { s.corrected += bytes }
 
