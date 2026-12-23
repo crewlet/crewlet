@@ -641,7 +641,7 @@ func TestTheEndCarriesTheTurnsOwnDecisionAndBreach(t *testing.T) {
 	}
 	for _, end := range []error{node.ErrDraining, seat.ErrSeatMoved} {
 		letGo := launchAbandonedEnding(turn.Result{}, reply, fmt.Errorf("sandbox: %w", end))
-		if !strings.Contains(letGo.Failure, "let go before its run started") ||
+		if !strings.Contains(letGo.Failure, "let go before it was done") ||
 			!strings.Contains(letGo.Failure, end.Error()) || strings.Contains(letGo.Failure, "abandoned") {
 			t.Errorf("a launch ended by %q is told as %q, want it let go", end, letGo.Failure)
 		}
