@@ -46,7 +46,7 @@ func (r FileRule) Brings(content []byte) (Brought, error) {
 			_, held := doc[key]
 			return !held
 		})
-		by.Addresses = digestsOf(doc, func(name string) bool { return r.names(name) })
+		by.Addresses = digestsOf(doc, r.names)
 	}
 	for _, path := range r.loginPaths() {
 		dropKey(doc, path)
