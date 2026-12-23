@@ -87,7 +87,7 @@ func TestAContinuedRunRecordsWhereItsSessionStoodBeforeItBegan(t *testing.T) {
 		"a run that continues its session":  {opts: continued, page: newestPage(newest), want: startCursor(newest, "desc", "next")},
 		"a run that began its session":      {page: newestPage(newest)},
 		"a run that began one in its place": {opts: fellBack, page: newestPage(newest)},
-		"a server that answered no cursor":  {opts: continued, page: `{"data":[]}`},
+		"a server that answered no cursor":  {opts: continued, page: `{"data":[{"id":"` + newest + `"}]}`},
 		"a next key inside the message":     {opts: continued, page: nested, want: startCursor(newest, "desc", "next")},
 		"a server that answered nothing":    {opts: continued},
 	} {
@@ -124,6 +124,43 @@ func TestAContinuedRunRecordsWhereItsSessionStoodBeforeItBegan(t *testing.T) {
 				if at, before := run.callIndex("api --server http://127.0.0.1:4242 session.message.list"),
 					run.callIndex("run "); at < 0 || at > before {
 					t.Errorf("the session was asked where it stood at call %d, the run started at %d", at, before)
+				}
+			})
+		})
+	}
+}
+
+// A SESSION OPENCODE HOLDS NO MESSAGE OF IS NOT CONTINUED: OpenCode answers in it
+// as if it remembered. The run ends before its client starts, saying so. A list
+// that could not be asked, or an empty one inside a message, says nothing of it.
+//
+// Mutation: start the run all the same, or take a call that failed for an empty
+// session, and a case goes red.
+func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
+	t.Parallel()
+	const said = "crewlet: OpenCode holds no message of the session this run continues: " + carriedOpenCode
+	for name, tc := range map[string]struct {
+		page  string
+		empty bool
+	}{
+		"no message":                    {page: `{"data":[],"cursor":{"previous":null,"next":null}}`, empty: true},
+		"no message, spaced":            {page: "{\n  \"data\": [],\n  \"cursor\": {}\n}", empty: true},
+		"a message holding a list":      {page: `{"data":[{"id":"msg_1","type":"user","text":"{\"data\":[]}"}],"cursor":{}}`},
+		"a list that could not be read": {page: `{"_tag":"UnknownError","message":"Unexpected server error."}`},
+		"no answer":                     {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				o := scriptOpts{shell: sh, session: &continuingOpenCode, held: []string{carriedOpenCode},
+					req: sandbox.RunRequest{Resume: carriedOpenCode}}
+				if tc.page != "" {
+					o.pages = map[string]string{"first": tc.page}
+				}
+				run := startScript(t, o).wait()
+				if started := run.callIndex("run ") >= 0; started == tc.empty || strings.Contains(run.stderr, said) != tc.empty ||
+					(run.code == 1) != tc.empty {
+					t.Errorf("exit %d, run started: %v, want an end before it: %v:\n%s", run.code, started, tc.empty, run.stderr)
 				}
 			})
 		})

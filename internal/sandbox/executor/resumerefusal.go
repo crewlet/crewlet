@@ -10,7 +10,7 @@ import (
 // asked to resume, on its stream or its error stream. Asked only of a run that
 // continued one and is known not to have started ([sandbox.Result.NotStarted]), for
 // [sandbox.Result.ResumeRefused]. A harness that starts an empty session
-// instead (Kimi Code) or whose restore already falls back (OpenCode) is none.
+// instead and says nothing of it (Kimi Code) is none.
 type resumeRefuser interface {
 	// resumeRefusals are the lines it refuses in, as its releases were measured
 	// to print them.
@@ -112,6 +112,7 @@ var (
 	_ resumeRefuser = AntigravityCLI{}
 	_ resumeRefuser = Hermes{}
 	_ resumeRefuser = Pi{}
+	_ resumeRefuser = OpenCode{}
 )
 
 // resumeRefusals implements [resumeRefuser]: what the note helper prints of
@@ -128,6 +129,13 @@ func (Codex) resumeRefusals() []resumeRefusal {
 func (QwenCode) resumeRefusals() []resumeRefusal {
 	return []resumeRefusal{{opens: "session/load: Resource not found: session:"},
 		{opens: "session/load: Qwen Code reads nothing of session:"}}
+}
+
+// resumeRefusals implements [resumeRefuser]: what the run's script says of a
+// session OpenCode holds no message of (2.3.2 and 2.6.6). One it does not hold
+// is imported or begun anew before ([openCodeSessionGate]).
+func (OpenCode) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{opens: openCodeNothingHeld}}
 }
 
 // resumeRefusals implements [resumeRefuser]: a file Copilot does not read as a
