@@ -274,7 +274,7 @@ var trustDoors = map[string]trustDoor{
 	// least trust; and how a run waited for ended, its reviewer's account as
 	// the executor log keeps it.
 	"internal/engine/runsaround.go:aroundOf": {vendor, []string{
-		"internal/engine.TestListRunsShowsATitleOnlyForTheSameRequester",
+		"internal/engine.TestARunIsShownItsOwnSeatsRunsWhole",
 	}},
 	// A FOLLOW-UP'S TASK, as its fire's brief hands it back to the seat that
 	// scheduled it (ADR-0212): its own model's earlier words, so the rule for
