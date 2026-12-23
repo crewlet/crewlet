@@ -1136,6 +1136,11 @@ type rule struct {
 	// this reading: its instance is neither raised nor cleared ([Unjudged]).
 	unread func(s MCPServerCondition) bool
 
+	// environment marks a state of the machine or of the fleet's shared parts (a
+	// volume, a pool, a clock, a feed, an applier): while it stands on a node, what
+	// fails there looks like the engine's own fault and is put down to it.
+	environment bool
+
 	// local marks a node-wide condition judged from what a node measures of
 	// itself alone (its own store, recorder and objective meter), which a
 	// node running no state log judges on its own table too ([LocalKinds],
@@ -1151,8 +1156,9 @@ func (rule rule) perEntry() bool { return rule.model != nil || rule.server != ni
 // table is every alarm this engine can raise, in the order they are reported.
 var table = []rule{
 	{
-		kind:  KindApplyLag,
-		title: "A server is falling behind",
+		kind:        KindApplyLag,
+		environment: true,
+		title:       "A server is falling behind",
 		person: "A server is behind on the company's recent changes, so it takes on no new agents. " +
 			"Check it if it does not catch up.",
 		fires: func(r Reading) (string, bool) {
@@ -1171,8 +1177,9 @@ var table = []rule{
 		// Per log, and at once: nothing the node does on its own ends a halt
 		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
 		// [KindReadRefusals], so one stop is one alarm.
-		kind:  KindLogStopped,
-		title: "A server stopped applying changes",
+		kind:        KindLogStopped,
+		environment: true,
+		title:       "A server stopped applying changes",
 		person: "A server can no longer take in some of the company's changes, so it stopped answering for them. " +
 			"Follow the steps in its details.",
 		perLog: true,
@@ -1193,8 +1200,9 @@ var table = []rule{
 		// Per log, on every node that refuses over it: the one whose rows the log
 		// lost may be the only data node there is. After the stall's grace, since a
 		// stream member that has not caught up reads the same after an election.
-		kind:  KindLogTruncated,
-		title: "The message broker is missing recent changes",
+		kind:        KindLogTruncated,
+		environment: true,
+		title:       "The message broker is missing recent changes",
 		person: "No data was deleted, but the message broker is missing changes a server still has. " +
 			"Some changes are refused until somebody picks which to keep.",
 		perLog: true,
@@ -1409,8 +1417,9 @@ var table = []rule{
 	{
 		// Per log: a read refuses on that log's floor, and a floor ahead of this
 		// node is one log's re-anchor.
-		kind:  KindFloorUnknown,
-		title: "A server cannot serve a data log",
+		kind:        KindFloorUnknown,
+		environment: true,
+		title:       "A server cannot serve a data log",
 		person: "A server cannot read a data log's cleanup point, so it refuses reads of that log. " +
 			"If it lasts, check the message broker.",
 		perLog: true,
@@ -1681,8 +1690,9 @@ var table = []rule{
 		// At the stall grace (ADR-0015), to which the feed's schedule is held
 		// ([FeedReopenCeiling]), so a feed down past it has a broker or consumer
 		// still refusing.
-		kind:  KindFeedStopped,
-		title: "A server stopped following changes",
+		kind:        KindFeedStopped,
+		environment: true,
+		title:       "A server stopped following changes",
 		person: "A server's change feed stopped, so agents may be woken late, though nothing is lost. " +
 			"Check the message broker.",
 		fires: func(r Reading) (string, bool) {
@@ -1706,8 +1716,9 @@ var table = []rule{
 			"`changefeed_open_failed` line carries it.",
 	},
 	{
-		kind:  KindMaintenanceOpen,
-		title: "A maintenance window is still open",
+		kind:        KindMaintenanceOpen,
+		environment: true,
+		title:       "A maintenance window is still open",
 		person: "While a capacity maintenance window is open, restarted servers do no work. " +
 			"Finish or cancel the window.",
 		fires: func(r Reading) (string, bool) {
@@ -1737,9 +1748,10 @@ var table = []rule{
 			"it.",
 	},
 	{
-		kind:  KindVolumeLow,
-		local: true,
-		title: "A disk is low on space",
+		kind:        KindVolumeLow,
+		environment: true,
+		local:       true,
+		title:       "A disk is low on space",
 		person: "A disk holding company data may be too full for backups and restores, " +
 			"which then fail partway. " +
 			"Add space to that disk.",
@@ -1754,9 +1766,10 @@ var table = []rule{
 			"store besides, which its detail states in bytes.",
 	},
 	{
-		kind:  KindWALLarge,
-		local: true,
-		title: "A database file has grown large",
+		kind:        KindWALLarge,
+		environment: true,
+		local:       true,
+		title:       "A database file has grown large",
 		person: "A database file has grown large because a backup or reader holds it open, " +
 			"and could fill the disk. " +
 			"Make room on the disk.",
@@ -1781,9 +1794,10 @@ var table = []rule{
 			"no other symptom until the volume fills.",
 	},
 	{
-		kind:  KindPoolStarved,
-		local: true,
-		title: "A server's database is overloaded",
+		kind:        KindPoolStarved,
+		environment: true,
+		local:       true,
+		title:       "A server's database is overloaded",
 		person: "Requests on a server wait for a database connection, so everything there is slower. " +
 			"Allow more connections, or find what holds them.",
 		fires: func(r Reading) (string, bool) {
@@ -1964,9 +1978,10 @@ var table = []rule{
 		// the detail says which stands past the bound, as that machine's clock is
 		// the one to fix; measured against the member alone, a node read the
 		// member's drift as its own.
-		kind:  KindClockSkew,
-		local: true,
-		title: "A server clock is wrong",
+		kind:        KindClockSkew,
+		environment: true,
+		local:       true,
+		title:       "A server clock is wrong",
 		person: "A server's clock is far off the others', so cleanup may delete files in use " +
 			"and timed decisions go wrong. Turn on time sync there.",
 		fires: func(r Reading) (string, bool) {
@@ -3166,6 +3181,12 @@ func PerModelKinds() []Kind {
 // [PerModelKinds].
 func PerServerKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.server != nil })
+}
+
+// EnvironmentKinds is every alarm about a state of the machine or of the fleet's
+// shared parts, in table order: what fails beside one may be its doing.
+func EnvironmentKinds() []Kind {
+	return kindsWhere(func(r rule) bool { return r.environment })
 }
 
 // kindsWhere is the table's kinds whose rule holds, in table order.

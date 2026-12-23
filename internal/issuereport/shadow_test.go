@@ -68,7 +68,7 @@ func failedTurn() types.AgentTurnCompleted {
 func TestAShadowedClassIsNotCountedWhileAnEnvironmentAlarmStands(t *testing.T) {
 	t.Parallel()
 	threshold := entryThreshold(ClassFailureLoop)
-	for _, kind := range ShadowAlarms {
+	for _, kind := range statelog.EnvironmentKinds() {
 		alarms := &fleetAlarms{}
 		alarms.set(nil, string(statelog.KindBackupAge), string(kind))
 		r := newShadowRig(t, alarms)

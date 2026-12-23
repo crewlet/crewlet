@@ -35,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sourcetree"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 const genuineIssue = "https://github.com/crewlet/crewlet/issues/4242"
@@ -2407,7 +2408,7 @@ func TestARunIsStrandedOnlyByTheEnginesOwnInvariant(t *testing.T) {
 func TestOnlyAnUnrecordedSuspensionIsShadowed(t *testing.T) {
 	t.Parallel()
 	alarms := &fleetAlarms{}
-	alarms.set(nil, string(ShadowAlarms[0]))
+	alarms.set(nil, string(statelog.KindVolumeLow))
 	r := newShadowRig(t, alarms)
 	for _, reason := range []string{types.ExecutorFailureSuspensionUnrecorded, types.ExecutorFailureNoExecuteState,
 		types.ExecutorFailureResumeFailing} {
@@ -2417,7 +2418,7 @@ func TestOnlyAnUnrecordedSuspensionIsShadowed(t *testing.T) {
 	r.idle()
 	for _, body := range r.relay.received() {
 		if bytes.Contains(body, []byte(types.ExecutorFailureSuspensionUnrecorded)) {
-			t.Errorf("an unrecorded suspension was reported under %s: %s", ShadowAlarms[0], body)
+			t.Errorf("an unrecorded suspension was reported under %s: %s", statelog.KindVolumeLow, body)
 		}
 	}
 }
