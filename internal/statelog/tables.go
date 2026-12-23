@@ -242,13 +242,7 @@ func (t tables) addApplied(ctx context.Context, tx *sql.Tx, needs []string) erro
 	if len(needs) == 0 {
 		return nil
 	}
-	var stored string
-	err := tx.QueryRowContext(ctx,
-		`SELECT applied_fields FROM statelog_cursor WHERE stream = ?`, t.stream).Scan(&stored)
-	if err != nil {
-		return fmt.Errorf("statelog: read the fields the rows were applied from: %w", err)
-	}
-	held, err := decodeFieldNames(stored)
+	held, err := t.applied(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -268,6 +262,17 @@ func (t tables) addApplied(ctx context.Context, tx *sql.Tx, needs []string) erro
 		return fmt.Errorf("statelog: record the fields the rows were applied from: %w", err)
 	}
 	return nil
+}
+
+// applied is every versioned field the records this stream's rows were applied
+// from needed, as the checkpoint row keeps them.
+func (t tables) applied(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	var stored string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT applied_fields FROM statelog_cursor WHERE stream = ?`, t.stream).Scan(&stored); err != nil {
+		return nil, fmt.Errorf("statelog: read the fields the rows were applied from: %w", err)
+	}
+	return decodeFieldNames(stored)
 }
 
 // decodeFieldNames reads a checkpoint row's applied_fields.

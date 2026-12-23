@@ -1,7 +1,9 @@
 package statelog_test
 
 import (
+	"bytes"
 	"database/sql"
+	"log/slog"
 	"slices"
 	"testing"
 
@@ -114,4 +116,59 @@ func TestASnapshotStatesTheFieldsItsRowsHold(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A NODE STARTED OVER ROWS ITS BUILD CANNOT ACCOUNT FOR SAYS SO, naming the
+// fields: an older build put back over a newer one's database serves rows that
+// build wrote from records this one could never have applied. One that reads
+// them, by a retired row too, says nothing.
+//
+// Mutations: ask only when the derivation moved; name what the rows hold.
+func TestANodeSaysWhichFieldsOfItsRowsItDoesNotRead(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, upgradedDomain{reads: append(slices.Clone(needsLater), needsLatest...)})
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", needsLater))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", needsLatest))
+	if err := h.run(2); err != nil {
+		t.Fatalf("the newer build's run: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		domain statelog.Domain
+		want   []any
+	}{
+		"put back":          {upgradedDomain{reads: needsLater}, []any{needsLatest[0]}},
+		"the newer build":   {upgradedDomain{reads: append(slices.Clone(needsLater), needsLatest...)}, nil},
+		"the field retired": {retiredDomain{upgradedDomain{reads: needsLater}, needsLatest}, nil},
+	} {
+		var logs bytes.Buffer
+		h.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+		h.upgrade(tc.domain)
+		if err := h.boot(0); err != nil {
+			t.Fatalf("%s: boot: %v", name, err)
+		}
+		lines := logRecords(t, logs.Bytes(), "statelog_rows_past_this_build")
+		switch {
+		case tc.want == nil && len(lines) != 0:
+			t.Errorf("%s: a node that reads every field its rows hold said %v", name, lines)
+		case tc.want != nil && len(lines) != 1:
+			t.Errorf("%s: %d lines say which fields the node does not read, want one", name, len(lines))
+		case tc.want != nil && !slices.Equal(lines[0]["unread"].([]any), tc.want):
+			t.Errorf("%s: the node says it does not read %v, want %v", name, lines[0]["unread"], tc.want)
+		}
+	}
+}
+
+// retiredDomain is a build that reads what upgradedDomain does and has retired
+// the fields named.
+type retiredDomain struct {
+	upgradedDomain
+	retired []string
+}
+
+func (d retiredDomain) RecordFields() statelog.RecordFields {
+	fields := d.upgradedDomain.RecordFields()
+	for _, name := range d.retired {
+		fields = append(fields, statelog.VersionedField{Name: name, Retired: true})
+	}
+	return fields
 }

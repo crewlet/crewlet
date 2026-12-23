@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -533,6 +534,9 @@ func (f *probeFetch) ackedAll() map[uint64]int {
 // ---- the harness ----------------------------------------------------- //
 
 type applyHarness struct {
+	// logger is where a rebuilt runner writes, nil the package's own.
+	logger *slog.Logger
+
 	t       *testing.T
 	db      *store.DB
 	estate  store.ReplicatedHandle
@@ -664,6 +668,7 @@ func (h *applyHarness) rebuildWith(domain statelog.Domain, created time.Time,
 		StreamCreatedAt:  created,
 		Epoch:            h.epoch,
 		Metrics:          recorder,
+		Logger:           h.logger,
 	})
 	if err != nil {
 		h.t.Fatalf("NewRunner: %v", err)
