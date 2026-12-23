@@ -102,7 +102,7 @@ func (k *KubeBoxes) Meter(ctx context.Context, roster NodeRoster) (*coord.BoxPod
 	present := make(map[string]bool, len(pods))
 	byShard := map[int][]corev1.Pod{}
 	for _, p := range pods {
-		if uid := string(p.UID); uid != "" && kubeBoxID.MatchString(p.Name) {
+		if uid := string(p.UID); uid != "" && kubeBoxID().MatchString(p.Name) {
 			present[uid] = true
 			shard := coord.BoxMeterShardOf(uid)
 			byShard[shard] = append(byShard[shard], p)
