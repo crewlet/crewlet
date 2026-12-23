@@ -604,10 +604,13 @@
 //                                          (then); beside none that hangs, the
 //                                          finding where no document has the
 //                                          focus and each frame names a field,
-//                                          by its type (nobody); and by check
-//                                          of one key after another, its class
-//                                          and how often each process was asked
-//                                          (keys)
+//                                          by its type (nobody); the class of a
+//                                          second key once the frame a press
+//                                          landed in has the focus, the first
+//                                          still waiting (entered_late);
+//                                          and by check of one key after
+//                                          another, its class and how often
+//                                          each process was asked (keys)
 //   {"op":"tab_keys","n":N,"settled":E,    press Tab N times on the page in
 //    "sent":B}                             view, as the model's tools do, the
 //                                          guard told of none, once the
@@ -2808,6 +2811,11 @@ const commands = {
     const none = { at: "none", has: "page" }
     const lost = { at: "none", has: "" }
     const tab = ({ g, record }) => g.tabbed(record)
+    const entered = { at: "B", has: "pageB", on: "B" }
+    const enters = ({ g, record, frames }) => {
+      g.ended()
+      g.pressed(record, frames[1])
+    }
     const cases = {
       own,
       none,
@@ -2824,6 +2832,22 @@ const commands = {
         sent: ({ g, record, frames }) => {
           g.ended()
           g.pressed(record, frames[1])
+        },
+      },
+      ended_entered: { ...entered, sent: enters },
+      ended_entered_unfocused: { ...entered, on: "", sent: enters },
+      ended_entered_before: {
+        ...entered,
+        sent: (c) => {
+          enters(c)
+          c.g.ended()
+        },
+      },
+      ended_released_other: {
+        ...entered,
+        sent: ({ g, record, frames }) => {
+          g.ended()
+          g.released(record, frames[1])
         },
       },
       ended_pressed: {
@@ -2898,6 +2922,12 @@ const commands = {
       const check = await checked(beside({ ...lost, hangs: false, plain }))
       nobody[name] = { class: check.found, field: check.field ?? "" }
     }
+    // Frame B says it has the focus only after the key that followed the press.
+    const slow = beside({ ...entered, on: "" })
+    enters(slow)
+    await checked(slow)
+    slow.page.on = "B"
+    const { found: entered_late } = await checked(slow)
     // keys is what each check of one key after another asks, a hold ended just
     // before: with the page's own field focused, twice; with nothing, twice;
     // with frame B's; once B says it does not have it, though the page still
@@ -2913,7 +2943,7 @@ const commands = {
       const { class: is } = await c.g.check(c.record)
       keys.push({ class: is, asked: { ...c.page.asked } })
     }
-    return { found, nobody, keys }
+    return { found, nobody, entered_late, keys }
   },
   // field_ids is the guard's ids of fields a, b and a again from next,
   // beside a registry of boot 00000000000000f0 that draws 00000000000000a1

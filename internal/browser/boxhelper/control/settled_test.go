@@ -338,7 +338,7 @@ func TestASilentFrameHoldsAKeyUpOnlyWhereTheFocusMayBeInIt(t *testing.T) {
 		asked, held := beside{"waits", 0, 0, 0, "sensitive"}, beside{"waits", 0, 1, 0, "sensitive"}
 		for what, want := range map[string]beside{
 			"own": near, "none": judged, "ended": held, "ended_released": held, "ended_pressed": near,
-			"ended_pressed_other": held, "named": held, "stale": {"sensitive", 0, 1, 0, "sensitive"},
+			"named": held, "stale": {"sensitive", 0, 1, 0, "sensitive"},
 			"tabbed": held, "tabbed_past": near, "tabbed_pressed": held, "tabbed_rested": near, "tabbed_resting": held,
 			"pressed": asked, "pressed_other": near, "pressed_unread": held, "released": asked,
 			"lost": {"waits", 1, 1, 0, "sensitive"}, "lost_given_page": {"safe", 1, 1, 0, "sensitive"},
@@ -352,6 +352,44 @@ func TestASilentFrameHoldsAKeyUpOnlyWhereTheFocusMayBeInIt(t *testing.T) {
 				t.Errorf("%s: beside a frame that answers errors the guard found %+v, want %s, then %s",
 					what, failing, want.First, want.Then)
 			}
+		}
+	})
+}
+
+// A PRESS THAT GIVES A FRAME'S ELEMENT THE FOCUS SETTLES A HOLD'S START: beside
+// a frame that hangs or answers errors, once a press landed in another frame and
+// an element there says it has the focus, that element is judged with no other
+// frame asked, also where it says so only at the second key. A key waits, or is
+// refused past an error, where the frame's document alone says so or the page's
+// own field does, the press came before the hold's start, or it was a release
+// alone. On the probe, on each Node.
+//
+// Mutations, each red: settle a hold's start at no press in a frame; at a
+// release, at one before it, on the document's word or wherever the focus is;
+// forget the press at a key it did not settle.
+func TestAPressThatGivesAFrameTheFocusSettlesAHoldsStart(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Found map[string]map[string]beside `json:"found"`
+			Late  string                       `json:"entered_late"`
+		}
+		probe.Do(map[string]any{"op": "focus_beside"}, &got)
+		held := beside{"waits", 0, 1, 0, "sensitive"}
+		for what, want := range map[string]beside{
+			"ended_entered": {"sensitive", 0, 0, 0, "sensitive"}, "ended_entered_unfocused": held,
+			"ended_entered_before": held, "ended_released_other": held, "ended_pressed_other": held,
+		} {
+			if silent := got.Found[what]["silent"]; silent != want {
+				t.Errorf("%s: beside a frame that hangs the guard found %+v, want %+v", what, silent, want)
+			}
+			first := strings.Replace(want.First, "waits", "refused", 1)
+			if failing := got.Found[what]["failing"]; failing.First != first {
+				t.Errorf("%s: beside a frame that answers errors the guard found %+v, want %s", what, failing, first)
+			}
+		}
+		if got.Late != "sensitive" {
+			t.Errorf("once the frame said it has the focus, a key after one that waits was found %q, want its password field", got.Late)
 		}
 	})
 }
@@ -525,6 +563,66 @@ fetch('/beacon/freezing-ready')
 		refusedAt(t, "text once the frame goes on", c.apply(t, f, typed("go")), 0, browser.RefusedSensitiveField)
 		if slices.Contains(g.page.Beacons(0), "leaked") {
 			t.Error("text reached the password field of a frame that froze")
+		}
+	})
+}
+
+// TYPING WORKS AFTER A CLICK INTO A LIVE FRAME BESIDE ONE THAT HANGS: as a hold
+// begins, another site's frame held, text is refused no_answer; after a click
+// into a field of a second frame, in a process of its own, or of a frame inside
+// it, the text sent with it goes there, and in its password field is refused
+// sensitive_field. On each pin, on the probe's clock.
+//
+// Mutations, each red: settle a hold's start at no press in a frame; only where
+// its own document has the focus.
+func TestTypingWorksAfterAClickIntoALiveFrameBesideOneThatHangs(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		g := guardOn(t, env)
+		frame := g.page.Other() + "live-hung"
+		g.page.Serve("/live", `<!doctype html><title>Live</title><style>body{margin:0}iframe{position:absolute;left:0;border:0}</style>
+<iframe src="`+frame+`" style="top:0" width=300 height=100></iframe>
+<iframe src="`+g.page.Other()+`live-frame" style="top:100px" width=300 height=200 sandbox=allow-scripts></iframe>`)
+		g.page.Serve("/live-hung", `<!doctype html><input id=p type=password><script>
+fetch('/held/stop').then(() => {
+	const wait = new XMLHttpRequest()
+	wait.open('GET', '/held/frame', false)
+	wait.send()
+})
+</script>`)
+		const field = `<!doctype html><style>body{margin:0}input,iframe{position:absolute;left:0;width:200px;height:40px;border:0}</style>
+<script>addEventListener('input', (e) => fetch('/beacon/' + e.target.id + '-' + e.target.value))</script>`
+		g.page.Serve("/live-frame", field+`<input id=own style="top:0"><input id=secret type=password style="top:50px">
+<iframe src="live-inner" style="top:100px"></iframe>`)
+		g.page.Serve("/live-inner", field+`<input id=inner style="top:0"><script>fetch('/beacon/live-ready')</script>`)
+		g.open(t, "live")
+		awaitBeacon(t, g.page, "live-ready")
+		c := g.panel(t)
+		g.page.Release("stop")
+		g.page.Arrived("frame")
+		for _, into := range []struct {
+			what string
+			y    float64
+			hear string
+		}{
+			{"the live frame's field", 120, "own-x"},
+			{"a field of the frame inside it", 220, "inner-x"},
+			{"the live frame's password field", 170, ""},
+		} {
+			c.take(t, 30_000)
+			f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+			g.unanswered(t, c, f, "text before a click into "+into.what, frame, typed("w"))
+			o := c.apply(t, f, clickAt(100, into.y), typed("x"))
+			if into.hear == "" {
+				refusedAt(t, "text with a click into "+into.what, o, 1, browser.RefusedSensitiveField)
+			} else {
+				ok(t, "a click into "+into.what+" and text", o, 2)
+				awaitBeacon(t, g.page, into.hear)
+			}
+			c.relay.Send(released)
+			c.asked(t, "the hold handed back", func(s browser.State) bool { return s.Hold == nil })
+		}
+		if slices.ContainsFunc(g.page.Beacons(0), func(b string) bool { return strings.HasPrefix(b, "secret-") }) {
+			t.Error("text reached the password field")
 		}
 	})
 }

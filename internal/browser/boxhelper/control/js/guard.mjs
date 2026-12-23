@@ -406,10 +406,12 @@ export class Guard {
 
   // pressed says a press is sent record's page, landing in the frame on
   // (hit.mjs), or undefined where that was not read. On the page's own content
-  // it has the focus there, wherever the model's calls left it.
+  // it has the focus there, wherever the model's calls left it; in a frame,
+  // once the frame says so (near).
   pressed(record, on) {
     const own = on === record.page.mainFrame()
-    if (own) this.owed.set(record, { ...this.owing(record), hold: this.hold })
+    const { hold } = this
+    this.owed.set(record, { ...this.owing(record), ...(own ? { hold } : { entered: { frame: on, hold } }) })
     this.released(record, on)
   }
 
@@ -425,15 +427,16 @@ export class Guard {
   // owing is what was sent record's page that its frames in other processes may
   // yet turn into a move of the focus the page does not know of, each settled
   // by an answer given since: hold, the holds that had ended as every frame last
-  // answered or a press landed on the page's own content; every, a press whose
-  // frame was not read; frames, those one landed in, a release alike; tab, a
-  // person's Tab, every frame's until it came to rest (settled), and crossed, a
-  // press sent before that was known. A move the page's own process begins it knows of as
-  // it answers.
+  // answered or a press gave the focus to what it landed on; entered, {frame,
+  // hold}, the last press off the page's own content, where and in which hold;
+  // every, one whose frame was not read; frames, those one landed in, a release
+  // alike; tab, a person's Tab, every frame's until it came to rest (settled),
+  // and crossed, a press sent before that was known. A move the page's own
+  // process begins it knows of as it answers.
   owing(record) {
     let owed = this.owed.get(record)
     if (owed === undefined) {
-      owed = { hold: undefined, every: false, frames: new Set(), tab: false, crossed: false }
+      owed = { hold: undefined, entered: undefined, every: false, frames: new Set(), tab: false, crossed: false }
       this.owed.set(record, owed)
     }
     return owed
@@ -452,11 +455,15 @@ export class Guard {
   // those the page's own way to the focus leads through: where that ends at an
   // element with the focus, the page's or a frame's; or, nothing sent that a
   // frame owes an answer for, where all that the last finding was come to by
-  // says what it said. Undefined where every frame is to be asked (settled).
+  // says what it said. Undefined where every frame is to be asked (settled): as
+  // a hold begins, unless the person's last press landed in a frame and gave an
+  // element drawn there the focus.
   async near(record, copy, at) {
     let owed = this.owing(record)
     const { hold } = this
-    if (owed.hold !== hold || owed.every || owed.crossed) return undefined
+    const began = owed.hold !== hold
+    const entered = owed.entered?.hold === hold ? owed.entered.frame : undefined
+    if ((began && entered === undefined) || owed.every || owed.crossed) return undefined
     const kept = this.framesOf(record)
     const frames = record.page.frames()
     const pressed = [...owed.frames].filter((frame) => frames.includes(frame))
@@ -464,11 +471,13 @@ export class Guard {
     owed = this.answered(record, owed, { frames: new Set() })
     if (owed === undefined) return undefined
     const tree = await frameTree(record.session)
-    const first = await this.descend(record, at, { session: record.session, tree }, { copy, passed: new Set() })
+    const passed = new Set()
+    const first = await this.descend(record, at, { session: record.session, tree }, { copy, passed })
     if (this.latest.get(record) !== at.turn || first === undefined) return undefined
+    if (began && !(first.sure && kept.get(entered)?.tree.loaders.has([...passed].at(-1)))) return undefined
     const ways = [first]
     if (first.sure) {
-      this.answered(record, owed, { tab: false })
+      this.answered(record, owed, { hold, tab: false })
     } else {
       const last = this.last.get(record)
       if (owed.tab || pressed.length > 0 || last?.hold !== hold || !same(first, last.ways[0])) return undefined
