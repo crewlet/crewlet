@@ -484,12 +484,11 @@ func heldRefreshStop(paths Paths) string {
 }
 
 // holdHomeShell is the shell holding live, a file of the home's, at held
-// ([holdHomeAt]), printing `h` and the home's text, or `n` where the home has
-// none (or a link leading nowhere stood there).
+// ([holdHomeAt]), printing `h` where the home has one, or `n` where it has none
+// (or a link leading nowhere stood there).
 func holdHomeShell(live, held, box string) string {
 	h := shellword.Quote(held)
-	return "set -e; " + holdHomeAt(shellword.Quote(live), held, box) + "; if [ -e " + h + " ]; then printf h; cat " + h +
-		"; else printf n; fi"
+	return "set -e; " + holdHomeAt(shellword.Quote(live), held, box) + "; if [ -e " + h + " ]; then printf h; else printf n; fi"
 }
 
 // holdHome is [holdHomeBytes] for a file the launch leaves as it is and only
@@ -504,33 +503,44 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 }
 
 // holdHomeBytes holds live and answers the home's own bytes as held, nil where
-// it had none ([holdJudged]). A file whose write through its links would be
+// it had none ([ownAsHeld]). A file whose write through its links would be
 // refused is refused first ([homeHeldWritable]), nothing held: the launch
 // writes the run's own there next.
 func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
 	if err := homeHeldWritable(ctx, box, live); err != nil {
 		return nil, fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, err)
 	}
-	return holdJudged(ctx, box, live, held)
+	has, err := holdJudged(ctx, box, live, held)
+	if err != nil || !has {
+		return nil, err
+	}
+	return ownAsHeld(ctx, box, live, held)
+}
+
+// ownAsHeld is the home's own live as the hold just made keeps it at held, never
+// nil. READ AS A FILE AND NEVER AS THE HOLD'S OUTPUT, which a box cuts at 256 KiB:
+// a larger one would read as broken. One past [sandbox.MaxFileBytes] is refused by
+// that bound's name.
+func ownAsHeld(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
+	own, err := box.ReadFile(ctx, held)
+	if err != nil {
+		return nil, fmt.Errorf("executor: reading the box home's own %s as it is held: %w", live, err)
+	}
+	return append([]byte{}, own...), nil
 }
 
 // holdJudged runs [holdHomeShell] in box for a file judged already, answering
-// the home's own bytes, nil where it had none, from the hold's own answer,
-// never from the held copy, a record a run could have left lost; what a hold
-// that held said is logged ([logHoldSaid]).
-func holdJudged(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
+// whether the home has one; what a hold that held said is logged ([logHoldSaid]).
+func holdJudged(ctx context.Context, box sandbox.Sandbox, live, held string) (bool, error) {
 	res, err := box.Exec(ctx, holdHomeShell(live, held, box.ID()), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("executor: holding the box home's own %s: %w", live, err)
+		return false, fmt.Errorf("executor: holding the box home's own %s: %w", live, err)
 	}
 	logHoldSaid(ctx, "file", live, res.Stderr)
-	if body, ok := strings.CutPrefix(res.Stdout, "h"); ok {
-		return []byte(body), nil
-	}
-	return nil, nil
+	return strings.HasPrefix(res.Stdout, "h"), nil
 }
 
 // homeHeldWritable refuses live, a file of the home's a launch holds and then

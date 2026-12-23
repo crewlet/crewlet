@@ -48,11 +48,11 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 			"left held, and holding it: %w", err)
 	}
 	logHoldSaid(ctx, "file", paths.CodexLiveConfig(), res.Stderr)
-	home, held := strings.CutPrefix(res.Stdout, "h")
-	if !held {
+	if !strings.HasPrefix(res.Stdout, "h") {
 		return "", nil
 	}
-	return home, nil
+	home, err := ownAsHeld(ctx, box, paths.CodexLiveConfig(), paths.CodexHomeConfig())
+	return string(home), err
 }
 
 // codexConfigOver is the configuration a run installs: the home's own with

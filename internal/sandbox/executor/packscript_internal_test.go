@@ -182,6 +182,36 @@ func TestCodexsPutBackAndHoldAreNoArgument(t *testing.T) {
 	}
 }
 
+// A HOME FILE LARGER THAN A COMMAND'S OUTPUT IS HELD AND READ WHOLE: a box cuts what a
+// command says at 256 KiB, and a configuration cut there reads as broken.
+//
+// Mutation: answer a home file from the hold's output, and it is red.
+func TestAHomeFileLargerThanACommandsOutputIsReadWhole(t *testing.T) {
+	t.Parallel()
+	own := strings.Repeat("# a line of a person's own\n", 300<<10/27) + "last = true\n"
+	for name, hold := range map[string]func(sandbox.Sandbox, Paths) (live string, got []byte, err error){
+		"Grok's config.toml": func(b sandbox.Sandbox, p Paths) (string, []byte, error) {
+			putAt(t, p.GrokConfig(), own)
+			got, err := holdHomeBytes(t.Context(), b, p.GrokConfig(), p.GrokConfigBox())
+			return p.GrokConfig(), got, err
+		},
+		"Codex's config.toml": func(b sandbox.Sandbox, p Paths) (string, []byte, error) {
+			putAt(t, p.CodexLiveConfig(), own)
+			got, err := codexHomeConfig(t.Context(), b, p)
+			return p.CodexLiveConfig(), []byte(got), err
+		},
+	} {
+		b, p := directBoxHere(t)
+		live, got, err := hold(b, p)
+		if err != nil || string(got) != own {
+			t.Errorf("%s of %d bytes is held as %d (%v)", name, len(own), len(got), err)
+		}
+		if readAt(live) != own {
+			t.Errorf("%s was changed by its hold", name)
+		}
+	}
+}
+
 // WHAT A KILLED WRITE LEFT IN THE WORK DIRECTORY GOES AT THE NEXT CLEAR: a box stages
 // each file it writes beside its place, and a pack's script is one a save.
 //

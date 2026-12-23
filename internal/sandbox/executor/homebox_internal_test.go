@@ -21,8 +21,7 @@ func asHomeBox(box sandbox.Sandbox) homeBox { return box.(homeBox) }
 
 // answersHolds has box, a twin, answer [holdHomeShell] of each live file and
 // its held copy as a box's shell does where no other run holds the file: the
-// live file's bytes copied to the held copy and answered, nothing where there
-// is none. Its other execs go to the ExecFunc it had.
+// live file's bytes copied to the held copy, nothing where there is none. Its other execs go to the ExecFunc it had.
 func answersHolds(box *sandbox.FakeSandbox, pairs ...[2]string) {
 	next := box.ExecFunc
 	box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
@@ -35,7 +34,7 @@ func answersHolds(box *sandbox.FakeSandbox, pairs ...[2]string) {
 				return sandbox.ExecResult{}, nil
 			}
 			box.PlantInPlace(pair[1], live)
-			return sandbox.ExecResult{Stdout: "h" + string(live)}, nil
+			return sandbox.ExecResult{Stdout: "h"}, nil
 		}
 		if next == nil {
 			return sandbox.ExecResult{}, nil
