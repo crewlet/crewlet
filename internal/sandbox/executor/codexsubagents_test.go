@@ -398,7 +398,8 @@ func TestAnOpenCodexRunStillEndsOnRequest(t *testing.T) {
 	// LISTED TWICE: the first read found the sub-agent working, so the end,
 	// mid-read or between reads, says how many were.
 	waitForLines(t, filepath.Join(record, "listed"), 2, "the run to read its sub-agents' threads twice")
-	plantFile(t, endedRows[executor.CodexName].in(executor.PathsFor(box))[1], codexContext+codexAsked)
+	plantFile(t, endedRows[executor.CodexName].in(executor.PathsFor(box))[1],
+		executor.CodexMetaLine(codexStandInThread, codexSubAgent)+codexContext+codexAsked)
 	askEnd(t, runner, box, handle)
 	res := collected(t, runner, box, handle, "it was asked to end")
 	if res.Success || res.JobEnd == "" {

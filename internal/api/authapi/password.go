@@ -171,7 +171,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	replaced, ok := s.replacedSession(w, r, held)
+	replaced, ok := s.ownSession(w, r, held.ID)
 	if !ok {
 		return
 	}

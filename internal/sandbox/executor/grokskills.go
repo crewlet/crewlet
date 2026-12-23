@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,15 +44,14 @@ const grokHomeSkillLong = "crewlet-skill-long"
 const grokFrontmatterLimit = 64 << 10
 
 // grokHomeSkillsCommand is the shell printing, for each skill of the box
-// home's ~/.grok/skills other than the run's own (`crewlet:*`, which the run
-// writes afresh), the mark and its directory's name, then the lines of its
+// home's ~/.grok/skills, the mark and its directory's name, then the lines of its
 // frontmatter where it has one, for YAML to read ([grokHomeSkills]): the
 // lines between a first line `---` and the next, as Grok 1.0 reads them
 // (measured: an empty one, one never closed, or one closed by ` ---` or
 // `...` names nothing).
 func grokHomeSkillsCommand(paths Paths) string {
 	return `for f in ` + shellword.Quote(paths.GrokSkills()) + `/*/SKILL.md; do [ -f "$f" ] || continue; ` +
-		`d=${f%/SKILL.md}; d=${d##*/}; case "$d" in ` + shellword.Quote(sandbox.SkillNamespace+":") + `*) continue ;; esac; ` +
+		`d=${f%/SKILL.md}; d=${d##*/}; ` +
 		`printf '` + grokHomeSkillMark + `%s\n' "$d"; ` +
 		`LC_ALL=C awk -v max=` + strconv.Itoa(grokFrontmatterLimit) + ` 'NR == 1 { if ($0 !~ /^---[[:space:]]*$/) exit; next } ` +
 		`/^---[[:space:]]*$/ { closed = 1; exit } { text = text $0 "\n"; if (length(text) > max) { long = 1; exit } } ` +
@@ -59,7 +59,9 @@ func grokHomeSkillsCommand(paths Paths) string {
 }
 
 // grokSkillsHidden refuses a run handed skills where a skill of the box
-// home's ~/.grok/skills would hide one of them from Grok's listing.
+// home's ~/.grok/skills would hide one of them from Grok's listing: any but
+// what stands at one of the run's own names, which the run takes
+// ([writeRunSkills]).
 func grokSkillsHidden(ctx context.Context, box sandbox.Sandbox, skills []sandbox.Skill, paths Paths) error {
 	if len(skills) == 0 {
 		return nil
@@ -73,6 +75,9 @@ func grokSkillsHidden(ctx context.Context, box sandbox.Sandbox, skills []sandbox
 	}
 	var said []string
 	for _, h := range grokHomeSkills(res.Stdout) {
+		if slices.ContainsFunc(skills, func(s sandbox.Skill) bool { return s.Listed() == h.dir }) {
+			continue
+		}
 		if h.long {
 			for _, s := range skills {
 				if seat, _ := skillname.GrokListed(s.Listed(), true, s.Listed()); skillname.Grok(h.dir) == seat {
@@ -144,7 +149,7 @@ func grokHomeSkills(out string) []grokHomeSkill {
 }
 
 // grokSkillsSwitchedOff refuses a run handed skills where the box home's own
-// settings (boxOwn, [grokBoxConfig]) switch one of them off: `[skills]
+// settings (boxOwn, held) switch one of them off: `[skills]
 // disabled` naming its listed name (as [skillname.GrokListed] gives it; the
 // raw `crewlet:<name>` matches nothing), or `[skills] ignore` naming its
 // directory, `~/` for the home (both measured on 1.0; an ignore entry as

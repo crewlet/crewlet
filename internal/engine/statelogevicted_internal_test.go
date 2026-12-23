@@ -40,6 +40,45 @@ func TestEvictingAPeerThatReanchoredAndVanishedReleasesTheFleet(t *testing.T) {
 	}
 }
 
+// A VERDICT WHOSE ONE ROW IS GONE GOES WITH IT, on a running node. Nothing on the log
+// opened the generation and no row stands at it, so the node takes its rows up again and
+// writes: called evicted, the verdict would ask for a reanchor that finds nothing to do.
+//
+// Mutations: keep the verdict as an evicted node's; lift it and leave the applier stopped.
+func TestAVerdictNoRowStatesAnyMoreGoesWithoutARestart(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	stands := func(gen uint32) {
+		t.Helper()
+		if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: gen, Seq: stats.LastSeq,
+				AppliedThrough: stats.LastSeq, StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+			t.Fatalf("publish the peer's row: %v", err)
+		}
+	}
+	own := running.runner.Committed().Generation
+	stands(own + 1)
+	waitUntil(t, 60*time.Second, "the node to stop over the peer's row and find no donor", func() bool {
+		s.publishPositions(t.Context())
+		halt, stopped := running.runner.Halted(time.Now())
+		return stopped && halt.Cause == statelog.StopNoDonor
+	})
+	stands(own)
+	waitUntil(t, 60*time.Second, "the node to take its rows up again", func() bool {
+		s.publishPositions(t.Context())
+		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil
+	})
+	mustApply(t, e, "a write once the row is gone", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.EvictNode(t.Context(), "op-after", "node-after")
+	})
+}
+
 func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 	t.Helper()
 	e, _ := aRunningNode(t)
@@ -131,7 +170,7 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
-	gens, unread := s.fleetGenerations(t.Context(), rows, s.readFloors(t.Context()),
+	gens, given, unread := s.fleetGenerations(t.Context(), rows, s.readFloors(t.Context()),
 		s.openLogs(), map[string]uint32{name: own.Generation})
 	if err := unread[name]; err != nil {
 		t.Fatalf("fleetGenerations: %v", err)
@@ -140,6 +179,9 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 		t.Fatalf("the fleet is on generation %d of the tracker after node-x's eviction, "+
 			"want this node's %d — an evicted peer's generation is not the fleet's",
 			gens[name], own.Generation)
+	}
+	if held := given[name] > own.Generation; held != published {
+		t.Fatalf("its row is told apart as an evicted node's at %d, want that: %v", given[name], published)
 	}
 	// AND THE REFUSAL NO LONGER SENDS THIS NODE TO WAIT FOR A DONOR.
 	s.publishPositions(t.Context())

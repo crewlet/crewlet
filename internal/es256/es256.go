@@ -1,14 +1,16 @@
 // Package es256 signs JSON Web Tokens with a P-256 key (RFC 7518's ES256), for
 // whoever takes a token the engine signs itself: App Store Connect signs every
-// request with a team key, Apple Ads a client secret, and the sign-in issuer an
-// invitation's request object (internal/api/authapi). Each names its type in
-// the header, so no token of one kind passes as another's.
+// request with a team key, Apple Ads a client secret, the sign-in issuer an
+// invitation's request object (internal/api/authapi), and a browser's push
+// service every message (internal/webpush). Each names its type in the header,
+// so no token of one kind passes as another's.
 //
 // A leaf of the standard library. The private key is read from one PEM block,
 // PKCS #8 (App Store Connect's .p8 file) or SEC 1 (the `EC PRIVATE KEY` OpenSSL
-// writes, which Apple Ads asks for), or derived by its caller, held only in
-// memory, and never written anywhere. Its public half is published as a JSON
-// Web Key Set ([KeySet]) whose key ids are the keys' own thumbprints.
+// writes, which Apple Ads asks for), or derived from a secret its caller holds
+// ([Derive]), held only in memory, and never written anywhere. Its public half
+// is published as a JSON Web Key Set ([KeySet]) whose key ids are the keys' own
+// thumbprints.
 package es256
 
 import (
@@ -113,11 +115,32 @@ func NormalisePEM(value string) string {
 	return strings.Join(blocks, "\n")
 }
 
+// deriveTries bounds [Derive]: a random 256-bit value lands past P-256's order
+// about once in 2^32, so each further try is a one in 2^32 event.
+const deriveTries = 4
+
+// Derive is the key whose scalar is the 32 bytes seed gives, asked again under
+// the next try in the rare case they are not one. One seed is always one key,
+// so a node holding the secret holds the key with nothing stored beside it.
+func Derive(seed func(try int) []byte) (*ecdsa.PrivateKey, error) {
+	for try := range deriveTries {
+		if key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), seed(try)); err == nil {
+			return key, nil
+		}
+	}
+	return nil, fmt.Errorf("es256: the secret derives no P-256 key in %d tries", deriveTries)
+}
+
 // Sign is a compact JWS of claims under key, its header naming kid and typ,
 // signed as RFC 7518's fixed-width r || s, never ASN.1, which every verifier of
-// these tokens refuses.
+// these tokens refuses. An empty kid is left out: a verifier handed the key
+// itself, as a push service is, has none to look up.
 func Sign(key *ecdsa.PrivateKey, kid, typ string, claims any) (string, error) {
-	header, err := json.Marshal(map[string]string{"alg": "ES256", "kid": kid, "typ": typ})
+	named := map[string]string{"alg": "ES256", "typ": typ}
+	if kid != "" {
+		named["kid"] = kid
+	}
+	header, err := json.Marshal(named)
 	if err != nil {
 		return "", fmt.Errorf("es256: encode the header: %w", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/api/stream"
@@ -22,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/webpush/webpushtest"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -34,9 +36,9 @@ import (
 // waits or answers 503 while catching up, never 401 (a browser throws the cookie
 // away on it); a cookie WRITE there is AUTHORED BY THE PERSON; the socket opens
 // with the deployment's Origin and a foreign one is refused; signing out
-// everywhere reaches back to the minting member within the fleet's record
-// bound. One start serves all phases, stopping at the first failure; TWO
-// MEMBERS ([fleetSize]), so each learns one of the two facts only from the log.
+// everywhere reaches back to the minting member, and ends the browser she turned
+// notifications on in. One start serves all phases, stopping at the first
+// failure; TWO MEMBERS ([fleetSize]), so each learns one fact only from the log.
 func TestASessionCrossesTheFleet(t *testing.T) {
 	noParallel(t)
 	c := startCluster(t, fleetSize)
@@ -56,8 +58,18 @@ func TestASessionCrossesTheFleet(t *testing.T) {
 	}) {
 		return
 	}
-	t.Run("signing out everywhere reaches the member that minted the session", func(t *testing.T) {
+	if !t.Run("a browser she is told on is the company's, whichever member kept it", func(t *testing.T) {
+		toldOnEither(t, minted, other, jane)
+	}) {
+		return
+	}
+	if !t.Run("signing out everywhere reaches the member that minted the session", func(t *testing.T) {
 		revokedEverywhere(t, minted, other, jane)
+	}) {
+		return
+	}
+	t.Run("and ends the browser she was told on", func(t *testing.T) {
+		toldNoMore(t, minted, jane)
 	})
 }
 
@@ -392,6 +404,82 @@ func revokedEverywhere(t *testing.T, minted, other *node, b *browser) {
 		t.Errorf("the tab left open on member %s closed %d after signing out "+
 			"everywhere, want %d", minted.id, got, stream.CloseUnauthenticated)
 	}
+}
+
+// toldOnEither turns notifications on in Jane's browser through one member and
+// lists it on the other.
+//
+// ONE KEY FOR THE COMPANY: a browser subscribes once, under the key the member it
+// loaded from answered, and its push service refuses what any other key signed, so
+// members with a key each would tell her of nothing. STATED, NOT PRESSED, on the
+// proof her sign-in just gave: a press sends her push service a message, and this
+// suite dials nobody.
+func toldOnEither(t *testing.T, minted, other *node, b *browser) {
+	t.Helper()
+	var keys []string
+	for _, n := range []*node{minted, other} {
+		status, held := asked(t, n, b, http.MethodGet, nil)
+		if status != http.StatusOK || held["available"] != true {
+			t.Fatalf("GET %s on member %s answered %d: %v", authapi.PathAuthPush, n.id, status, held)
+		}
+		keys = append(keys, fmt.Sprint(held["server_key"]))
+	}
+	if keys[0] != keys[1] {
+		t.Fatalf("the members answer the push keys %v, and a browser takes messages under one", keys)
+	}
+	told := webpushtest.NewBrowser(t, "https://push.example.net/jane")
+	status, kept := asked(t, other, b, http.MethodPost, map[string]any{
+		"endpoint": told.Endpoint, "p256dh": told.P256dh, "auth": told.Auth, "server_key": keys[0],
+		"groups": []string{"needs_you"},
+	})
+	if status != http.StatusOK || kept["on"] != true {
+		t.Fatalf("member %s answered her browser %d: %v", other.id, status, kept)
+	}
+	if told := toldOn(t, minted, b); !slices.Equal(told, []any{kept["id"]}) {
+		t.Errorf("member %s lists %v, want the browser member %s kept", minted.id, told, other.id)
+	}
+}
+
+// toldNoMore signs Jane in again after she signed out everywhere, and finds her
+// told on nothing: what ended the session a browser was added from ended it too.
+func toldNoMore(t *testing.T, n *node, b *browser) {
+	t.Helper()
+	status, opened := b.send(n, http.MethodPost, auth.PathAuthLogin, map[string]any{
+		"login": janeLogin, "password": janePassword,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("signing in again answered %d: %v", status, opened)
+	}
+	if told := toldOn(t, n, b); len(told) != 0 {
+		t.Errorf("signed out everywhere, she is still told on %v", told)
+	}
+}
+
+// toldOn is the id of every browser one member lists as b's person's.
+func toldOn(t *testing.T, n *node, b *browser) []any {
+	t.Helper()
+	status, held := asked(t, n, b, http.MethodGet, nil)
+	devices, listed := held["devices"].([]any)
+	if status != http.StatusOK || !listed {
+		t.Fatalf("GET %s on member %s answered %d: %v", authapi.PathAuthPush, n.id, status, held)
+	}
+	ids := make([]any, 0, len(devices))
+	for _, d := range devices {
+		ids = append(ids, d.(map[string]any)["id"])
+	}
+	return ids
+}
+
+// asked asks one member of b's person's devices until it answers. A member that
+// cannot reach the fleet's records for a moment says so with a 503 and asks to be
+// asked again, which the page does.
+func asked(t *testing.T, n *node, b *browser, method string, body any) (status int, answer map[string]any) {
+	t.Helper()
+	settle(t, fmt.Sprintf("member %s to answer %s %s", n.id, method, authapi.PathAuthPush), func() (bool, string) {
+		status, answer = b.send(n, method, authapi.PathAuthPush, body)
+		return status != http.StatusServiceUnavailable, ""
+	})
+	return status, answer
 }
 
 // openTab opens the live socket on one member with this browser's cookie, reads

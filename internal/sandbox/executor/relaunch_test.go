@@ -18,18 +18,33 @@ import (
 // Docker Desktop: a file the engine writes over one the box holds is missing to the
 // job it starts next, unless the box itself removed or replaced it in between.
 type crossVMBox struct {
-	sandbox.Sandbox
+	homeBox
 	mu       sync.Mutex
 	replaced map[string]os.FileInfo
 	hidden   []string
 }
 
 func (b *crossVMBox) WriteFile(ctx context.Context, path string, content []byte) error {
-	return b.write(path, func() error { return b.Sandbox.WriteFile(ctx, path, content) })
+	return b.write(path, func() error { return b.homeBox.WriteFile(ctx, path, content) })
 }
 
 func (b *crossVMBox) WriteStream(ctx context.Context, path string, content io.Reader) error {
-	return b.write(path, func() error { return b.Sandbox.WriteStream(ctx, path, content) })
+	return b.write(path, func() error { return b.homeBox.WriteStream(ctx, path, content) })
+}
+
+// ReplaceFileStaged, WriteFileStaged and WriteStreamStaged are a setup step's
+// and a home file's writes, which replace the file on the engine host as the
+// box's own writes do.
+func (b *crossVMBox) ReplaceFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.write(path, func() error { return b.homeBox.ReplaceFileStaged(ctx, path, content, stage) })
+}
+
+func (b *crossVMBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.write(path, func() error { return b.homeBox.WriteFileStaged(ctx, path, content, stage) })
+}
+
+func (b *crossVMBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	return b.write(path, func() error { return b.homeBox.WriteStreamStaged(ctx, path, content, stage) })
 }
 
 // write notes path as replaced where a file was there before the write, read on
@@ -52,7 +67,7 @@ func (b *crossVMBox) write(path string, write func() error) error {
 // Exec runs cmd in the box, which sees anew every replaced file the command
 // itself removed or replaced.
 func (b *crossVMBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	res, err := b.Sandbox.Exec(ctx, cmd, opts)
+	res, err := b.homeBox.Exec(ctx, cmd, opts)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for path, written := range b.replaced {
@@ -76,7 +91,7 @@ func (b *crossVMBox) StartBackground(ctx context.Context, cmd string, opts sandb
 	}
 	clear(b.replaced)
 	b.mu.Unlock()
-	return b.Sandbox.StartBackground(ctx, cmd, opts)
+	return b.homeBox.StartBackground(ctx, cmd, opts)
 }
 
 // configuredHarness is [wiredHarness] that, as Claude Code does, ends at once on
@@ -105,7 +120,7 @@ func TestARelaunchInAReusedBoxStartsWithItsToolConfig(t *testing.T) {
 			runner, real := realBox(t)
 			p := executor.PathsFor(real)
 			writeBoxStandIn(t, real, p.BinDir()+"/claude", configuredHarness("2.1.310"))
-			box := &crossVMBox{Sandbox: real, replaced: map[string]os.FileInfo{}}
+			box := &crossVMBox{homeBox: asHomeBox(real), replaced: map[string]os.FileInfo{}}
 			_, first := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", MCPServers: bridgeAt("first-job")})
 			if !first.Success {
 				t.Fatalf("the first job failed: %s", boxFile(t, real, p.Err()))

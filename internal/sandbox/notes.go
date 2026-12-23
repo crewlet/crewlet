@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
@@ -314,6 +315,28 @@ func (n RunNote) LiveServe() (HookServed, bool) {
 	return HookServed{}, false
 }
 
+// AwaitsStep reports whether a step of job may still hand its model the note,
+// as far as the record says: it waits, for job, and no hook's live serve handed
+// it over, which the model had at the step that hook answered. One a poll
+// served still does, queued in the box until a step ends. False for one served
+// as often as it may be ([RunNote.MaxServes]), which no step is handed again.
+func (n RunNote) AwaitsStep(job string) bool {
+	switch {
+	case !n.Waiting(), !n.IsFor(job):
+		return false
+	case n.Served == job:
+		live, ok := n.LiveServe()
+		return !ok || live.Boundary == string(types.SteerBoundaryStep)
+	}
+	serves := 0
+	for _, s := range n.Serves {
+		if s.Launch == job {
+			serves++
+		}
+	}
+	return serves < n.MaxServes() && n.PollServes < n.MaxServes()
+}
+
 // asksReceipts reports whether r's copy holds a hook's serve to its job that
 // only the job's session settles ([askedTakes]): an unread note or item for the
 // job, served to it by a hook no loss struck or whose call its harness
@@ -441,7 +464,7 @@ func keptCallOf(call *NoteCall) *NoteCall {
 // validNoteSession reports whether session is a call's session a serve keeps:
 // of the id charset, at most [MaxNoteCallBytes] of it.
 func validNoteSession(session string) bool {
-	return session != "" && len(session) <= MaxNoteCallBytes && !strings.ContainsFunc(session, outsideIDCharset)
+	return session != "" && len(session) <= MaxNoteCallBytes && !strings.ContainsFunc(session, executorkeep.OutsideIDCharset)
 }
 
 // validNoteCallID reports whether id is a call's id a serve keeps: a JSON
@@ -464,7 +487,7 @@ func jsonInteger(text string) bool {
 func idString(text string) bool {
 	inner, opened := strings.CutPrefix(text, `"`)
 	inner, closed := strings.CutSuffix(inner, `"`)
-	return opened && closed && !strings.ContainsFunc(inner, outsideIDCharset)
+	return opened && closed && !strings.ContainsFunc(inner, executorkeep.OutsideIDCharset)
 }
 
 // ServeLoss is why a hook's serve is known not to have reached its job's

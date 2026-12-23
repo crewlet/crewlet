@@ -196,6 +196,12 @@ func (p Profile) Clone() Profile {
 			out.RefreshKeys[name] = slices.Clone(keys)
 		}
 	}
+	if p.TokenKeys != nil {
+		out.TokenKeys = make(map[string][]string, len(p.TokenKeys))
+		for name, keys := range p.TokenKeys {
+			out.TokenKeys[name] = slices.Clone(keys)
+		}
+	}
 	if p.IdentityKeys != nil {
 		out.IdentityKeys = make(map[string][]string, len(p.IdentityKeys))
 		for name, keys := range p.IdentityKeys {

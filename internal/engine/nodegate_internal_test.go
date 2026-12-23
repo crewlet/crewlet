@@ -51,9 +51,11 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 		for _, running := range identity {
 			at := running.runner.Committed()
 			rows[0].Domains[running.domain.Name()] = coord.DomainPosition{
-				Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq}
+				Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq,
+				StreamCreatedAt: running.runner.KeyedTo()}
 			rows[1].Domains[running.domain.Name()] = coord.DomainPosition{
-				Generation: at.Generation, Seq: 1, AppliedThrough: 1}
+				Generation: at.Generation, Seq: 1, AppliedThrough: 1,
+				StreamCreatedAt: running.runner.KeyedTo()}
 		}
 		return rows
 	}
@@ -251,7 +253,8 @@ func TestAReadmissionWritesTheInverseCommitToEveryLog(t *testing.T) {
 	for _, running := range identity {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{
-			Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq}
+			Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq,
+			StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	if err := back.Fleet.PutPositions(t.Context(), row); err != nil {
 		t.Fatalf("publish %s's position: %v", away, err)
@@ -569,7 +572,8 @@ func TestTheReportReadsAnEvictionEffectiveOnItsLogsClocks(t *testing.T) {
 	for _, running := range identityLogs(t, e.core.Load().log) {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
-			Seq: at.Seq, AppliedThrough: at.Seq}
+			Seq: at.Seq, AppliedThrough: at.Seq,
+			StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
 		t.Fatalf("publish %s's row: %v", away, err)

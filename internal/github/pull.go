@@ -53,21 +53,8 @@ type PullRef struct {
 // tab of it (`/files`, `/commits`). False for any other address, an address
 // on another host included.
 func ParsePullURL(web, raw string) (PullRef, bool) {
-	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(web), "/"))
-	if err != nil || base.Host == "" {
-		return PullRef{}, false
-	}
-	link, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || !strings.EqualFold(link.Scheme, base.Scheme) ||
-		!strings.EqualFold(link.Host, base.Host) {
-		return PullRef{}, false
-	}
-	rest, ok := strings.CutPrefix(link.Path, base.Path+"/")
-	if !ok {
-		return PullRef{}, false
-	}
-	parts := strings.Split(strings.TrimRight(rest, "/"), "/")
-	if len(parts) < 4 || parts[2] != "pull" || parts[0] == "" || parts[1] == "" {
+	_, parts, ok := pathOn(web, raw)
+	if !ok || len(parts) < 4 || parts[2] != "pull" || !isName(parts[0]) || !isName(parts[1]) {
 		return PullRef{}, false
 	}
 	number, err := strconv.Atoi(parts[3])
@@ -76,6 +63,40 @@ func ParsePullURL(web, raw string) (PullRef, bool) {
 	}
 	return PullRef{Owner: parts[0], Repo: parts[1], Number: number}, true
 }
+
+// ParseRepoURL reads a repository's own page on the host at web, with or
+// without a trailing `.git`: its owner and its name. False for any other
+// address.
+func ParseRepoURL(web, raw string) (owner, repo string, ok bool) {
+	link, parts, ok := pathOn(web, raw)
+	if !ok || link.RawQuery != "" || link.Fragment != "" || len(parts) != 2 {
+		return "", "", false
+	}
+	owner, repo = parts[0], strings.TrimSuffix(parts[1], ".git")
+	if !isName(owner) || !isName(repo) {
+		return "", "", false
+	}
+	return owner, repo, true
+}
+
+// pathOn is raw parsed, and the segments of its path below the host at web;
+// false for an address elsewhere.
+func pathOn(web, raw string) (*url.URL, []string, bool) {
+	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(web), "/"))
+	if err != nil || base.Host == "" {
+		return nil, nil, false
+	}
+	link, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(link.Scheme, base.Scheme) || !strings.EqualFold(link.Host, base.Host) {
+		return nil, nil, false
+	}
+	rest, ok := strings.CutPrefix(link.Path, base.Path+"/")
+	return link, strings.Split(strings.TrimRight(rest, "/"), "/"), ok
+}
+
+// isName reports whether segment can name an owner or a repository: never
+// empty, nor `.` or `..`, which GitHub gives neither and a path reads as a step.
+func isName(segment string) bool { return segment != "" && segment != "." && segment != ".." }
 
 // ChangeRef is the one name the tracker keeps a pull request under: its own
 // page on the host at web, with the owner and repository lower-cased, since

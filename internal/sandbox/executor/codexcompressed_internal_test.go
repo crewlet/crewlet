@@ -19,11 +19,12 @@ import (
 // codexMaterializer is a stand-in note helper whose codex-materialize writes
 // a thread's `.zst` rollouts plain by renaming them (the box holds plain text
 // under the compressed name; the helper's own decode is its own case), a
-// plain file beside one winning, and whose other adapters succeed; each argv
+// plain file beside one winning, the sessions directory entered through a link
+// as the helper enters it, and whose other adapters succeed; each argv
 // goes on a line of `$0.log`.
 const codexMaterializer = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.log\"\n" +
 	"[ \"$2\" = codex-materialize ] || exit 0\n" +
-	"find \"$4\" -type f -name \"rollout-*-$6.jsonl.zst\" | while IFS= read -r z; do " +
+	"find \"$4/\" -type f -name \"rollout-*-$6.jsonl.zst\" | while IFS= read -r z; do " +
 	"if [ -e \"${z%.zst}\" ]; then rm -f \"$z\"; else mv \"$z\" \"${z%.zst}\"; fi; done\n"
 
 // codexDated is where [codexBox] writes the thread's rollout in p's box.

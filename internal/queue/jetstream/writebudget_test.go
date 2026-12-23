@@ -386,10 +386,10 @@ func TestAConnectionsReadsAndWritesArePacedByOneDecision(t *testing.T) {
 			"alone, whose reply of an entry as large as the transport cannot cross it")
 	}
 	const entry = 64 << 10
-	if want := jsprovision.ReadTerm + jsapi.Arrival(entry, pace); letters.carrying(q, entry).Term() != want {
+	if want := jsprovision.ReadTerm + jsapi.Arrival(entry, pace); letters.copies.carrying(entry).Term() != want {
 		t.Errorf("a dead letter's frame is read from the leader at a term of %v, want the read "+
 			"term and its reply's arrival at the connection's pace, %v",
-			letters.carrying(q, entry).Term(), want)
+			letters.copies.carrying(entry).Term(), want)
 	}
 	if want := jsapi.Sending(entry, pace); letters.copies.crossing(entry) != want {
 		t.Errorf("a dead letter's frame read raw waits %v for its crossing, want its own at "+

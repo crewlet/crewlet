@@ -69,6 +69,12 @@ const (
 	// node id pattern, held to this by its TestANodeIDFitsTheExecutorLog).
 	NodeIDMaxBytes = 64
 
+	// WorkItemMaxBytes bounds the reference of the work item an end names
+	// (a tracker's word and the item's id there): an id is a UUID or a vendor's
+	// short key, and a turn on one longer is recorded as on none
+	// ([WorkItemWithin]).
+	WorkItemMaxBytes = 256
+
 	// ActorMaxBytes bounds who stopped a turn: a seat's handle, a person's
 	// login or a machine's `kind:name`, each at most iam.MaxLogin, with
 	// room for the kind.

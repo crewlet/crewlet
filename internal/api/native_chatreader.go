@@ -29,6 +29,13 @@ func (l liveChat) Activity(ctx context.Context, viewer string, q chatlet.Activit
 	})
 }
 
+func (l liveChat) Waiting(ctx context.Context, viewer string, q chatlet.WaitingQuery,
+	fresh statelog.Freshness) (chatlet.WaitingMessages, error) {
+	return viaChat(l, func(r estate.Chat) (chatlet.WaitingMessages, error) {
+		return r.Waiting(ctx, viewer, q, fresh)
+	})
+}
+
 func (l liveChat) Threads(ctx context.Context, viewer string, q chatlet.ThreadsQuery,
 	fresh statelog.Freshness) (chatlet.FollowedThreads, error) {
 	return viaChat(l, func(r estate.Chat) (chatlet.FollowedThreads, error) {

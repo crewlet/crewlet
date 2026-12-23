@@ -24,7 +24,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   other_key: "its harness kept it for another working directory, not the box's",
   in_checkout: "in a repository's checkout, or leading to one, which keeps it",
   never_carried: "its harness's own state or configuration, never carried with the seat",
-  setup_unknown: "shared with the box's setup, which could not be listed",
+  setup_unknown:
+    "shared with the box's setup, which could not be listed, so none of the seat's files were put there or taken from there; a new box gets them again",
   unlisted:
     "could not be read whole: too much in it, a file in its directory's place, or a link or a directory that did not open",
   evicted:
@@ -55,6 +56,10 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   untaken: "it was not taken out of the box, so what the run changed there is not kept",
   unanswered:
     "nothing answered whether what its harness left of its database may be kept, so the seat's stored copy stands",
+  unmerged_evicted:
+    "an earlier run's text that was not merged yet, the oldest kept, dropped for a newer one",
+  changed_unkept:
+    "another run or a person changed or deleted it first, and there was no room to keep this run's text beside it, so that text is lost",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named

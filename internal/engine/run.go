@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1258,9 +1259,12 @@ type Engine struct {
 	codeSearchLocal atomic.Pointer[codesearch.Server]
 
 	// presenceWire seals this node's presence frames and opens its peers', and
-	// presence is the hub holding its rooms (presence.go).
+	// presence is the hub holding its rooms; peopleWire and people are the same
+	// two for who is using the dashboard (presence.go).
 	presenceWire *presence.Wire
 	presence     *presence.Hub
+	peopleWire   *presence.PeopleWire
+	people       *presence.People
 
 	// answers seals a person's answer onto the parked run it answers and opens
 	// it before a resume reads it: the coordinator's, over the fleet keyring
@@ -1644,9 +1648,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	// The presence channel: no instruction, sealed all the same because a
-	// frame names a person (presence.go).
+	// The presence channels, a room's and who is using the dashboard: no
+	// instruction, sealed all the same because a frame names people (presence.go).
 	presenceWire, err := newPresenceWire(records)
+	if err != nil {
+		return nil, err
+	}
+	peopleWire, err := newPeopleWire(records)
 	if err != nil {
 		return nil, err
 	}
@@ -1866,6 +1874,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		inputWires:          inputWires,
 		codeSearchWire:      codeSearchWire,
 		presenceWire:        presenceWire,
+		peopleWire:          peopleWire,
 		relayWire:           relayWire,
 		answers:             answers,
 		leads:               leads,
@@ -2150,8 +2159,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.armLiveRelay(ctx); err != nil {
 		return nil, err
 	}
-	// And for who is in each artifact's room, held for its own sockets and
-	// agents and told to its peers (presence.go).
+	// And for who is in each artifact's room, and who is using the dashboard:
+	// held for its own sockets and agents and told to its peers (presence.go).
 	if err = e.armPresence(ctx); err != nil {
 		return nil, err
 	}
@@ -3872,7 +3881,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
 	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
-		deliveryOf(req.Events), nil, nil)
+		deliveryOf(req.Events), handsBack(ctx, req), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,
@@ -3882,6 +3891,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Reply:   reply,
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
+		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
+			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),
 		// Bounded at render: newest endings whole while they fit, the rest
 		// counted ([prompts.EndingsMaxBytes]), frozen on every park.
 		Endings: conversation.endingsBlock(),

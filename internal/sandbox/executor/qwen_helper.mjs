@@ -179,6 +179,21 @@ const hurriedPostMs = 1_000
 // its stdin closed: the 2.4 s measured, and room on a busy box.
 const exitWaitMs = 10_000
 
+// replayKinds are the updates of a load's replay that tell some of the
+// session's conversation, and replaysNothing how the end of a run whose
+// session told none opens, before the session (resumerefusal.go).
+const replayKinds = new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"])
+const replaysNothing = "session/load: Qwen Code reads nothing of session:"
+
+// gapSaid is what a run's session record says of a session that lost a part,
+// and gapTold, gapFresh and gapOwn what its prompt does (gapBrief).
+const gapSaid = "Qwen Code lost part of the session it continues, so the run was also told its history"
+const gapTold = "## Part of this session is missing\n\nThis run continues your session, but Qwen Code could not read all of it: " +
+  "messages, tool calls and their results from before the point where it picks up are missing from what you see above.\n\n"
+const gapFresh = "What follows first is the brief written for a run that starts without this session. It tells the work so far, and may repeat " +
+  "what you still have. Where it says that the run does not continue the session, that does not hold: you have the part that was read.\n\n"
+const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and the one to act on.\n\n"
+
 // MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction, its dream and its skill
 // review each start as the brief's turn ends, and a closed stdin ends Qwen Code
 // within 0.2 s, cutting them off before they write anything (measured on
@@ -258,8 +273,12 @@ class Host {
     // failedRequest is the newest model request Qwen Code reported ending in
     // an error, by its execution id: the one a 429 failure's record names.
     this.failedRequest = ""
-    // loading is set while session/load replays the continued session.
+    // loading is set while session/load replays the continued session, replays
+    // counts what it told of its conversation and gap is the record its newest
+    // gap ends at, null for none (replayed).
     this.loading = false
+    this.replays = 0
+    this.gap = null
     this.exited = null
     this.outputClosed = false
     this.stopping = false
@@ -373,6 +392,10 @@ class Host {
         } finally {
           this.loading = false
         }
+        // NOTHING OF IT READ: Qwen Code leaves out the lines it does not know
+        // without a word and would answer with no memory of the conversation.
+        if (this.replays === 0) throw new Error(replaysNothing + session)
+        if (this.lostPart(session)) brief = this.gapBrief(brief)
       } else {
         await this.call("session/new", { cwd: workingDir(), mcpServers: [], _meta: { "qwen-code/sessionId": session } })
       }
@@ -1174,6 +1197,64 @@ class Host {
     return chatPath(this.config.qwenHome, session)
   }
 
+  // replayed takes one update of the load's replay: Qwen Code's own word that
+  // what came before a record was lost, or a piece of the conversation (0.28.4
+  // and 0.31.0). A GAP COUNTS AS ONE: a session cut to its newest compaction may
+  // replay nothing else, and the model is told that compaction's summary.
+  replayed(update) {
+    if (replayKinds.has(update?.sessionUpdate)) this.replays++
+    if (update?._meta?.source === "history_gap") this.gap = String(update._meta.qwenTranscript?.sourceRecordIds?.[0] ?? "")
+  }
+
+  // lostPart reports whether the gap Qwen Code replayed hides anything from the
+  // model: NOT WHERE A COMPACTION FOLLOWS IT, from whose summary on the model is
+  // told the session, so the cut of a kept session before its newest compaction
+  // (chattrim.go) loses nothing, though it replays as a gap too (0.28.4 and
+  // 0.31.0). A file that cannot be read, or holds no such record, is taken to
+  // have lost some.
+  lostPart(session) {
+    if (this.gap === null) return false
+    let lines
+    try {
+      lines = fs.readFileSync(this.chatFile(session), "utf8").split("\n")
+    } catch {
+      return true
+    }
+    const record = (line) => {
+      try {
+        return JSON.parse(line)
+      } catch {
+        return null
+      }
+    }
+    const at = this.gap === "" ? -1 : lines.findIndex((l) => l.includes(this.gap) && record(l)?.uuid === this.gap)
+    return at < 0 || !lines.slice(at).some((l) => l.includes('"chat_compression"') && record(l)?.subtype === "chat_compression")
+  }
+
+  // gapBrief is the prompt of a run whose session lost a part: that it did, the
+  // brief a run without the session would have been handed, which tells the
+  // conversation, and brief, the run's own, WHOLE AND LAST: the engine takes
+  // the run to have been told what it tells. The run's session record says so too,
+  // on its `unchecked` line: `why` is a run's that did not continue (carry.go).
+  gapBrief(brief) {
+    process.stderr.write("crewlet: " + gapSaid + "\n")
+    try {
+      const at = this.config.record
+      const said = fs.readFileSync(at, "utf8").replace(/^why.*$/m, (why) => why + "\nunchecked " + gapSaid)
+      fs.writeFileSync(at + ".gap", said, { mode: 0o600 })
+      fs.renameSync(at + ".gap", at)
+    } catch (err) {
+      process.stderr.write("crewlet: the run's session record does not say so: " + err.message + "\n")
+    }
+    let fresh = ""
+    try {
+      fresh = fs.readFileSync(this.config.freshBrief, "utf8")
+    } catch {
+      // None was written: the run is told of the loss alone.
+    }
+    return gapTold + (fresh.trim() === "" ? "" : gapFresh + fresh.trimEnd() + "\n\n" + gapOwn) + brief
+  }
+
   // limitRecord is the provider's own words for the 429 Qwen Code failed the
   // turn on: the error record of the request that failed last, in the telemetry
   // file beside its chat file (0.31.0) or in the chat file (0.28.4), "" where
@@ -1253,7 +1334,10 @@ class Host {
       return
     }
     if (m.method === "session/update") {
-      if (this.loading) return
+      if (this.loading) {
+        this.replayed(m.params?.update)
+        return
+      }
       const life = m.params?.update?._meta?.executionLifecycle
       if (life?.kind === "request" && life.phase === "ended" && life.outcome === "error") {
         this.failedRequest = String(life.executionId ?? "")

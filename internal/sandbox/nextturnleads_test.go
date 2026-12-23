@@ -51,7 +51,8 @@ func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase, turn strin
 
 	t.Helper()
 	ctx := t.Context()
-	r, found, err := rig.coordinator.KeptBoxOf(ctx, read.Session.Turn, read.Session.KeptOn)
+	r, found, err := rig.coordinator.KeptBoxOf(ctx, read.Session.Turn, read.Session.KeptOn,
+		HomeReader{Cells: rig.coordinator.mgr().Placements()})
 	if err != nil {
 		t.Fatalf("reading the box kept of %s: %v", read.Session.Turn, err)
 	}

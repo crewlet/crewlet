@@ -160,18 +160,23 @@ func TestAHermesCountTheBoxCouldNotTakeIsNeverNone(t *testing.T) {
 
 // A COLLECTION WITH NO PLACE IT BEGAN COUNTS NO FEWER THAN THE STREAM: where the
 // run recorded none, or one that does not read, its capped run is collected
-// with its cap not held, never as a run of no requests.
+// with its cap not held, never as a run of no requests, nor as one past its cap
+// by the requests of its stream.
 //
-// Mutation: take a count that never began for none, and the first row collects
-// as a success.
+// Mutations: take a count that never began for none, and the first row collects
+// as a success; judge the cap by the stream's requests, and a row reads as past
+// it.
 func TestAStoreCountWithNoPlaceItBeganHoldsNoCap(t *testing.T) {
 	t.Parallel()
 	for name, start := range map[string]string{"none recorded": "", "one that does not read": "nonsense"} {
-		runner, b := reportedRun(t, executor.Hermes{}, requestStreams[executor.HermesName](1))
-		b.Put(paths(b).HermesRunStart(), start)
-		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
-		if err != nil || res.Success || !strings.Contains(res.Error, "its steps were not counted") {
-			t.Errorf("%s: success %v, %q (%v); want it collected, its cap not held", name, res.Success, res.Error, err)
+		for _, made := range []int{1, 4} {
+			runner, b := reportedRun(t, executor.Hermes{}, requestStreams[executor.HermesName](made))
+			b.Put(paths(b).HermesRunStart(), start)
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+			if err != nil || res.Success || res.TurnCapExceeded || !strings.Contains(res.Error, "its steps were not counted") {
+				t.Errorf("%s, %d requests streamed: success %v, exceeded %v, %q (%v); want it collected, its cap not held",
+					name, made, res.Success, res.TurnCapExceeded, res.Error, err)
+			}
 		}
 	}
 }
@@ -188,7 +193,7 @@ var unreadableBy = map[string]string{
 // lateBox is a box whose every command runs out of its time, as each cell
 // answers one: no error, exit 124 and what was printed.
 type lateBox struct {
-	sandbox.Sandbox
+	homeBox
 	asked *float64
 }
 
@@ -210,7 +215,7 @@ func TestAStoreCountPastItsTimeIsNoCount(t *testing.T) {
 		fake.Put(executor.PathsFor(fake).HermesRunStart(), fixtureSession+" 0\n")
 		asked := 0.0
 		runner := executor.New(h)
-		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), lateBox{fake, &asked})
+		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), lateBox{asHomeBox(fake), &asked})
 		if err == nil || asked != sandbox.FailureReadWait.Seconds() {
 			t.Errorf("%s: read %+v (%v), asked within %v s; want an error, asked within %v", h.Name(), got, err, asked,
 				sandbox.FailureReadWait)

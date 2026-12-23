@@ -22,7 +22,7 @@ func (r repoRun) launchImporting(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(t.Context(), config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch: %v\n%s", err, errs.String())
 	}
 	got, err := os.ReadFile(r.agents)

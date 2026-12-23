@@ -794,6 +794,46 @@ func TestAConsumerStillClosingIsCreatedOnceItsDeleteEnds(t *testing.T) {
 	}
 }
 
+// WHAT A DELETED CONSUMER LEFT IS NOT THE END OF ITS NAME: a create it fails, or one that
+// took it over, is deleted again and made again, any other answer is the create's own, and
+// a budget spent says what the disk said.
+//
+// Mutations: retry only one of the two; create again without the delete; answer the
+// context's end.
+func TestAConsumerIsMadeAgainOverWhatItsNameLeft(t *testing.T) {
+	t.Parallel()
+
+	failed := &jetstream.APIError{ErrorCode: jetstream.JSErrCodeConsumerCreate, Code: 500,
+		Description: "rename o.dat.tmp o.dat: no such file or directory"}
+	left := []error{failed, fmt.Errorf("%w: delivered through 4", ErrLeftover)}
+	creates, deletes := 0, 0
+	remove := func(context.Context) error { deletes++; return nil }
+	err := fast.Remake(t.Context(), remove, func(context.Context) error {
+		if creates++; creates <= len(left) {
+			return left[creates-1]
+		}
+		return nil
+	}, nil)
+	if err != nil || creates != 3 || deletes != 2 {
+		t.Errorf("Remake answered %v after %d create(s) and %d delete(s), want nil after 3 and 2",
+			err, creates, deletes)
+	}
+
+	creates, deletes = 0, 0
+	refused := &jetstream.APIError{ErrorCode: errCodeInvalidConfig, Code: 400}
+	err = fast.Remake(t.Context(), remove, func(context.Context) error { creates++; return refused }, nil)
+	if !errors.Is(err, refused) || creates != 1 || deletes != 0 {
+		t.Errorf("a create refused for itself answered %v after %d create(s) and %d delete(s), want its "+
+			"refusal after 1 and 0", err, creates, deletes)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err = fast.Remake(ctx, remove, func(context.Context) error { return failed }, nil); !errors.Is(err, failed) {
+		t.Errorf("a budget spent on a broken disk answered %v, want the disk's own words", err)
+	}
+}
+
 // SILENCE IS NOT AN ANSWER, and telling it from one is what stops a slow
 // metadata group failing a boot.
 //

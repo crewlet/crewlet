@@ -79,6 +79,45 @@ func TestAPutBackInAnExitTrapLetsItsLockGo(t *testing.T) {
 	})
 }
 
+// THE END OF A RUN'S COPIED SKILLS LETS ITS LOCK GO TOO, run by its script's EXIT
+// trap or inside a signal's, and where the run's own hold could not be given up.
+//
+// Mutations, each red: release the lock by the subshell's trap alone, at the
+// last step (busybox leaves it, and bash inside a signal's trap) or where the
+// hold stays.
+func TestTheEndOfCopiedSkillsInATrapLetsItsLockGo(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for how, end := range map[string]string{
+			"its script's end": "exit 0",
+			"a signal":         "quit() { trap - EXIT TERM; put; exit 143; }; trap quit TERM; kill -s TERM $$",
+		} {
+			for _, stays := range []bool{false, true} {
+				t.Run(how+map[bool]string{true: ", its hold staying"}[stays], func(t *testing.T) {
+					shared, runs := copyRuns(t, "ONE")
+					runs[0].start(t)
+					want := ""
+					if stays {
+						closed(t, shared+heldShared+".d", 0o500, 0o700)
+						want = "was not given up"
+					}
+					_, _, said := saidUnder(t, argv, "", "cd "+shellword.Quote(runs[0].work)+" || exit 1\nput() { "+
+						Codex{}.checkoutHome(runs[0].p).restore()+"; }; trap put EXIT; "+end)
+					if (want == "") != (said == "") || !strings.Contains(said, want) {
+						t.Errorf("the end said %q, want %q", said, want)
+					}
+					if lock := shared + heldShared + ".lock"; readAt(lock) != "" {
+						t.Errorf("the end left its lock %s", lock)
+					}
+					if left := sharedCopiesLeft(t, shared); !stays && len(left) != 0 {
+						t.Errorf("after the end %q are left", left)
+					}
+				})
+			}
+		}
+	})
+}
+
 // A STOP AT ANY STEP OF A PUT-BACK LEAVES NO LOCK, sent to the whole job as a
 // teardown's is: the script's put-back after it takes the lock at once, within
 // the few seconds the job is given, and the person's own is back. The signal

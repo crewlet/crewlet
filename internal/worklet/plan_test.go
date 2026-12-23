@@ -735,6 +735,10 @@ func taskReads() map[string]indexedRead {
 		"a key a search names":       seek(keys, keyedItemsStatement, "ENG-1", "ENG-1"),
 		"an activity page's keys":    seek(key, taskKeysStatement(3), task, other, "t-00003"),
 		"the tasks of runs":          seek(key, turnPlacesStatement(3), "r-1", "r-2", "r-3"),
+		// THE TASKS AN INBOX PAGE IS ABOUT, its ids one JSON array: read
+		// `SELECT value FROM json_each(?)`, the ids are no key to seek and
+		// every task is read.
+		"the tasks an inbox page is about": seek(key, noticeTasksStatement, `["t-00001","t-00002"]`),
 		// A PERSON'S OWN WORK: the asks put to them, waiting and closed
 		// lately, and the checklist items they own, each probing its task
 		// by its key.
@@ -2606,6 +2610,28 @@ func TestADropReadsTheGapItOpened(t *testing.T) {
 					"project and the pivot's rank in the index's order:\n%s",
 					above, inclusive, shown)
 			}
+		}
+	}
+}
+
+// WHICH OF A PAGE'S COMMENTS REPLY TO ITS READER IS SOUGHT: the comment and
+// the thread's first by id, and what was said there before it by the thread's
+// index, never by reading what was said on the task.
+//
+// Mutation: ask for the thread's first comment and its replies in one EXISTS
+// with OR, and the task's every comment is read.
+func TestTheRepliesAPageHoldsAreSought(t *testing.T) {
+	t.Parallel()
+	db := seededPlanStore(t, func(context.Context, *sql.Tx, int) error { return nil })
+	plan := storetest.Plan(t, db, repliesToStatement, []any{`["c-1","c-2"]`, "bob", "bob"})
+	for _, want := range []string{
+		"SEARCH c USING INDEX sqlite_autoindex_tracker_comments_1 (id=?)",
+		"SEARCH f USING INDEX sqlite_autoindex_tracker_comments_1 (id=?)",
+		// NEWEST FIRST in the index, so what came before is past it: a ">".
+		"SEARCH e USING INDEX tracker_comments_thread_idx (task_id=? AND reply_to=? AND created_at>?)",
+	} {
+		if !slices.Contains(plan, want) {
+			t.Errorf("the plan holds no %q:\n%s", want, strings.Join(plan, "\n"))
 		}
 	}
 }

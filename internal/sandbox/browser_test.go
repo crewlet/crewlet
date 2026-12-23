@@ -1068,6 +1068,14 @@ func (b refusingBox) WriteFileStaged(ctx context.Context, p string, content []by
 	return b.FakeSandbox.WriteFileStaged(ctx, p, content, stage)
 }
 
+// ReplaceFileStaged refuses as WriteFile does: a setup step's file takes it.
+func (b refusingBox) ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	if strings.HasPrefix(p, boxhelper.Folder(b.Home())+"/") {
+		return fmt.Errorf("writing %s: %w", p, b.err)
+	}
+	return b.FakeSandbox.ReplaceFileStaged(ctx, p, content, stage)
+}
+
 // WriteOutsideStaged refuses as WriteFile does: a home file's write out of
 // the home takes it.
 func (b refusingBox) WriteOutsideStaged(ctx context.Context, p string, content io.Reader, stage string) error {

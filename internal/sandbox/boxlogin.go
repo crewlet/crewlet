@@ -33,11 +33,44 @@ type loginHolder interface {
 	HoldLogin(ctx context.Context, files map[string]string, rules, kept map[string]harnessprofile.FileRule,
 		another bool) (droppedLogin, error)
 
-	// HoldSeeded is HoldLogin of a box just made, once its setup steps ran: what they
-	// did to the login it was seeded with is judged as the next launch in the box
-	// would. One seeded with none is left as it is.
+	// HoldSeeded is HoldLogin of a box whose setup steps just ran: what they did to
+	// the login it was seeded with is judged as the next launch in the box would. One
+	// that could be given none of files is left as it is, and that answered
+	// ([droppedLogin.keptOut]).
 	HoldSeeded(ctx context.Context, files map[string]string, rules, kept map[string]harnessprofile.FileRule) (droppedLogin, error)
+
+	// LoginAddresses is each address the login the box holds came with at rel.
+	LoginAddresses(rel string) []string
+
+	// LoginGiven reports whether the box was given a login: a file of one was
+	// written into it, not only named, as an entry's nobody signed in to is, and
+	// not kept out of it or failed.
+	LoginGiven() bool
 }
+
+// launchSeeded reports whether req's launch put its entry's login into box, which
+// signs its job in there ([RunRequest.SeededLogin], [PointAsk.SeededLogin]).
+func launchSeeded(req LaunchRequest, box Sandbox) bool {
+	holder, holds := Inner(box).(loginHolder)
+	return holds && len(req.Spec.CredentialFiles) > 0 && holder.LoginGiven()
+}
+
+// givenLogin is [loginHolder.LoginGiven] by a box's record: a file that was not
+// there to write has no digest.
+func givenLogin(seeded map[string]seededCredential) bool {
+	for _, rec := range seeded {
+		if rec.Seed != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// LoginGiven implements [loginHolder].
+func (b *directBox) LoginGiven() bool { return givenLogin(b.credentials) }
+
+// LoginGiven implements [loginHolder].
+func (b *containerBox) LoginGiven() bool { return givenLogin(b.credentials) }
 
 // droppedLogin is what a box's logins held as they were taken out of it, for the
 // scrub of the job that continues there ([Coordinator.sealHanded]): the session it
@@ -62,7 +95,7 @@ type droppedLogin struct {
 // WHOSE A FILE IS GOES BY THE SIGN-IN, not the entry's name: one entry signed in
 // anew is another, and two entries on one login are the same.
 func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior PriorBox, box Sandbox) (droppedLogin, error) {
-	holder, holds := box.(loginHolder)
+	holder, holds := Inner(box).(loginHolder)
 	switch {
 	case !holds:
 		return droppedLogin{}, nil
@@ -77,17 +110,19 @@ func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior 
 
 // settleAddresses holds box, ready but for its job, to THE ADDRESS THE LAUNCH'S
 // SIGN-IN WAS CONFIGURED WITH, whichever turn made the box: once its setup steps
-// ran, which may have written the harness's login file, and in every cell. fresh is
-// a box this launch made, whose login was seeded before they ran.
+// ran, which may have written the harness's login file, and in every cell. stepped
+// is a box they ran in just now, one made or one kept from an earlier turn, whose
+// login was seeded before them.
 //
 // A key the entry brings in the environment ([Given.EntryVars]) goes where the entry
-// says, but a harness may read the file over its environment, so an address of it
-// there goes out, through whatever links the file is kept behind ([HomeFiles]). One
-// that cannot be read or taken out ENDS THE LAUNCH. A file is looked at only where
-// it may name an address of one of them.
-func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, box Sandbox, fresh bool) (droppedLogin, error) {
+// says, in its env or its login's file, but a harness may read the file over its
+// environment, so another address of it there is commented out, through whatever
+// links the file is kept behind ([HomeFiles]). One that cannot be read or put right
+// ENDS THE LAUNCH. A file is looked at only where it may name an address of one.
+func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, box Sandbox, stepped bool) (droppedLogin, error) {
 	var dropped droppedLogin
-	if holder, holds := box.(loginHolder); holds && fresh {
+	holder, holds := Inner(box).(loginHolder)
+	if holds && stepped {
 		var err error
 		if dropped, err = holder.HoldSeeded(ctx, req.Spec.CredentialFiles, req.Spec.CredentialRules, req.Spec.LoginPaths); err != nil {
 			return dropped, err
@@ -104,7 +139,11 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 		if len(brought) == 0 {
 			continue
 		}
-		names, err := takeOutAddresses(ctx, box, rel, rule, brought)
+		var own []string
+		if holds {
+			own = holder.LoginAddresses(rel)
+		}
+		names, err := takeOutAddresses(ctx, box, rel, rule, brought, own)
 		if err != nil {
 			slices.Sort(addresses)
 			return dropped, fmt.Errorf("sandbox: %q in box %s may name another address for the sign-in the run's entry "+
@@ -116,9 +155,9 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 	return dropped, nil
 }
 
-// takeOutAddresses takes each address of a key of brought out of box's file at rel,
-// answering their names.
-func takeOutAddresses(ctx context.Context, box Sandbox, rel string, rule harnessprofile.FileRule, brought []string) ([]string, error) {
+// takeOutAddresses comments out each address of a key of brought in box's file at
+// rel but the launch's own, answering their names.
+func takeOutAddresses(ctx context.Context, box Sandbox, rel string, rule harnessprofile.FileRule, brought, own []string) ([]string, error) {
 	files, err := NewHomeFiles(box, metaName)
 	if err != nil {
 		return nil, err
@@ -127,7 +166,7 @@ func takeOutAddresses(ctx context.Context, box Sandbox, rel string, rule harness
 	if err != nil {
 		return nil, err
 	}
-	rest, names := rule.LessAddresses(content, brought)
+	rest, names := rule.LessAddresses(content, brought, own)
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -223,6 +262,12 @@ func lessSettingsAlone(layout boxLayout, names []string, seeded map[string]seede
 	}), nil
 }
 
+// broughtTo is what the login at rel brought the box by seeded, its record; nil where
+// it says nothing of that.
+func broughtTo(seeded map[string]seededCredential, rel string) *harnessprofile.Brought {
+	return seeded[rel].Brought
+}
+
 // takeOutMixed takes the login, and the settings it came with, out of each file at
 // names that holds more ([harnessprofile.FileRule.Without]), and answers the names
 // that are to go whole: every other, and one that does not read in its format.
@@ -239,9 +284,9 @@ func takeOutMixed(ctx context.Context, layout boxLayout, names []string, seeded 
 		content, present, err := readBoxFile(home, filepath.Clean(rel))
 		var rest []byte
 		if err == nil && present {
-			rest, _, err = rules[rel].Without(content, seeded[rel].Settings)
-			if rec, recorded := seeded[rel]; recorded {
-				addressTakenOut(ctx, localLog, layout.id, rel, rec.otherAddresses(content))
+			var others []string
+			if rest, _, others, err = rules[rel].Without(content, broughtTo(seeded, rel)); err == nil {
+				addressTakenOut(ctx, localLog, layout.id, rel, others)
 			}
 		}
 		if err != nil || rest == nil {
@@ -255,38 +300,18 @@ func takeOutMixed(ctx context.Context, layout boxLayout, names []string, seeded 
 	return whole, nil
 }
 
-// otherAddresses is the names of the addresses content, a box's copy of the file,
-// sets for the login's keys where they are not the ones it was given: a setup step
-// or a job set them. Those the login came without, else, one changed, every one.
-func (s seededCredential) otherAddresses(content []byte) []string {
-	given := map[string]bool{}
-	keys := slices.Clone(s.Rule.LoginKeys)
-	for _, path := range s.Settings {
-		given[strings.Join(path, ".")] = true
-		keys = append(keys, strings.Join(path, "."))
-	}
-	named, err := s.Rule.AddressesOf(content, keys)
-	if err != nil || len(named) == 0 || addressDigest(s.Rule, content, keys) == s.Addressed {
-		return nil
-	}
-	names := slices.Sorted(maps.Keys(named))
-	if added := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return given[name] }); len(added) > 0 {
-		return added
-	}
-	return names
-}
-
-// addressTakenOut says that names, each the address of a sign-in, were taken out of
-// file, the harness's login file in box, for none nothing: never a value.
+// addressTakenOut says that names, each the address of a sign-in, were commented out
+// in file, the harness's login file in box, for none nothing: never a value, nor who
+// wrote them, since the file may be a person's own behind a link.
 func addressTakenOut(ctx context.Context, to *slog.Logger, box, file string, names []string) {
 	if len(names) == 0 {
 		return
 	}
 	to.WarnContext(ctx, "sandbox_sign_in_address_taken_out", "sandbox_id", box, "file", file, "variables", names,
-		"detail", "a setup step or a job set, in the harness's login file, the address of a sign-in it does not "+
-			"hold itself; a run signs in only at the address that sign-in was configured with: set it at the "+
-			"entry (providers.llm: its login's file or its env), or, for a sign-in of the agent's own, in "+
-			"role.sandbox.env or the step's env")
+		"detail", "the harness's login file names another address for a sign-in the run's entry brings, so those "+
+			"lines are commented out in it; a run signs in only at the address that sign-in was configured "+
+			"with: set it at the entry (providers.llm: its login's file or its env), or, for a sign-in of the "+
+			"agent's own, in role.sandbox.env or the step's env")
 }
 
 // leadsOut reports whether rel, a path in a box's home, leads out of it, as where
@@ -319,7 +344,7 @@ func readLogins(layout boxLayout, names []string, seeded map[string]seededCreden
 		case present:
 			// ONLY WHAT GOES of a mixed file: the rest stays in the box, and is no
 			// secret to scrub a session of.
-			if _, taken, takenErr := rules[rel].Without(content, seeded[rel].Settings); takenErr == nil {
+			if _, taken, _, takenErr := rules[rel].Without(content, broughtTo(seeded, rel)); takenErr == nil {
 				content = taken
 			}
 			out.values = append(out.values, loginValuesOf(content)...)
@@ -351,9 +376,10 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 			return seeded, droppedLogin{}, err
 		}
 	}
+	had := seeded
 	seeded = nil
 	if len(files) > 0 {
-		seeded, dropped.keptOut, err = seedLoginless(ctx, layout, files, rules, kept)
+		seeded, dropped.keptOut, err = seedLoginless(ctx, layout, files, rules, kept, had)
 	}
 	if err == nil && replaced && dropped.keptOut == "" {
 		localLog.Info("local_sandbox_login_replaced", "sandbox_id", layout.id,
@@ -412,29 +438,29 @@ func loginCurrent(ctx context.Context, layout boxLayout, seeded map[string]seede
 }
 
 // signsInAs reports whether content, a box's copy of a file it was seeded with, is
-// one sign-in with shared, the shared copy now: a login still, of its account, each at the
-// addresses the box was given ([seededCredential.Addressed]). Asked of a login to
-// run on, never of a write-back: a refresh is the login's wherever it signs in.
+// one sign-in with shared, the shared copy now: a login still, of its account, each
+// key at the address it came with ([harnessprofile.FileRule.SignsInAs]). Asked of a
+// login to run on, never of a write-back: a refresh is the login's wherever it signs in.
 func (s seededCredential) signsInAs(content, shared []byte) bool {
 	if mayHoldLogin(s.Rule, shared) && !mayHoldLogin(s.Rule, content) {
 		return false
 	}
-	keys, err := s.Rule.AddressedKeys(shared)
-	return err == nil && s.Rule.SameAccount(content, shared) &&
-		addressDigest(s.Rule, content, keys) == s.Addressed && addressDigest(s.Rule, shared, keys) == s.Addressed
+	return s.Rule.SignsInAs(content, shared, s.brought())
 }
 
 // seedLoginless seeds the login that is files into the box at layout, which has no
-// record of one, answering the logins the box holds then by its record. A file at
+// record of one now, answering the logins the box holds then by its record. A file at
 // any of them, or at a path of kept, that holds a login was written by the harness
 // or by a setup step, and may be the agent's own: nothing is seeded then, and the
-// file is answered ([droppedLogin.keptOut]).
+// file is answered ([droppedLogin.keptOut]). But at a path of had, the record taken
+// out just now, what is left beside it is another service's key, and stays there.
 //
 // THE RECORD BEFORE THE FILES: a box ended between the two holds less than its
 // record says, which no write-back and no next launch takes for a login
 // ([loginCurrent]); one holding a login no record names would keep it as its agent's.
 func seedLoginless(ctx context.Context, layout boxLayout, files map[string]string,
-	rules, kept map[string]harnessprofile.FileRule) (map[string]seededCredential, string, error) {
+	rules, kept map[string]harnessprofile.FileRule, had map[string]seededCredential,
+) (map[string]seededCredential, string, error) {
 
 	seeded, holds := map[string]seededCredential{}, false
 	var seeds []loginSeed
@@ -451,7 +477,7 @@ func seedLoginless(ctx context.Context, layout boxLayout, files map[string]strin
 	for rel, rec := range seeded {
 		by[rel] = rec.Rule
 	}
-	held, err := heldLoginFile(layout, by)
+	held, err := heldLoginFile(layout, by, had)
 	if err != nil {
 		return nil, "", err
 	}
@@ -479,8 +505,8 @@ func seedLoginless(ctx context.Context, layout boxLayout, files map[string]strin
 }
 
 // heldLoginFile is the first path of rules at which a box holds a login, by its
-// rule, or that leads out of it; "" for none.
-func heldLoginFile(layout boxLayout, rules map[string]harnessprofile.FileRule) (string, error) {
+// rule, and none of had, or that leads out of it or cannot be read; "" for none.
+func heldLoginFile(layout boxLayout, rules map[string]harnessprofile.FileRule, had map[string]seededCredential) (string, error) {
 	home, err := layout.openHome()
 	if err != nil {
 		return "", fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
@@ -491,7 +517,8 @@ func heldLoginFile(layout boxLayout, rules map[string]harnessprofile.FileRule) (
 			return rel, nil
 		}
 		content, present, err := readBoxFile(home, filepath.Clean(rel))
-		if err != nil || present && mayHoldLogin(rules[rel], content) {
+		_, beside := had[rel]
+		if err != nil || present && !beside && mayHoldLogin(rules[rel], content) {
 			return rel, nil // ONE THAT DOES NOT READ is none of the engine's to replace
 		}
 	}
@@ -526,11 +553,14 @@ func (b *containerBox) DropLogin(ctx context.Context, kept map[string]harnesspro
 // HoldSeeded implements [loginHolder].
 func (b *directBox) HoldSeeded(ctx context.Context, files map[string]string,
 	rules, kept map[string]harnessprofile.FileRule) (droppedLogin, error) {
-	if len(b.credentials) == 0 {
-		return droppedLogin{}, nil
+	if none, unseeded := unseededLogin(b.credentials, files); unseeded {
+		return none, nil
 	}
 	return b.HoldLogin(ctx, files, rules, kept, false)
 }
+
+// LoginAddresses implements [loginHolder].
+func (b *directBox) LoginAddresses(rel string) []string { return addressesOf(b.credentials, rel) }
 
 // HoldLogin implements [loginHolder].
 func (b *directBox) HoldLogin(ctx context.Context, files map[string]string,
@@ -542,15 +572,32 @@ func (b *directBox) HoldLogin(ctx context.Context, files map[string]string,
 // HoldSeeded implements [loginHolder].
 func (b *containerBox) HoldSeeded(ctx context.Context, files map[string]string,
 	rules, kept map[string]harnessprofile.FileRule) (droppedLogin, error) {
-	if len(b.credentials) == 0 {
-		return droppedLogin{}, nil
+	if none, unseeded := unseededLogin(b.credentials, files); unseeded {
+		return none, nil
 	}
 	return b.HoldLogin(ctx, files, rules, kept, false)
 }
+
+// LoginAddresses implements [loginHolder].
+func (b *containerBox) LoginAddresses(rel string) []string { return addressesOf(b.credentials, rel) }
 
 // HoldLogin implements [loginHolder].
 func (b *containerBox) HoldLogin(ctx context.Context, files map[string]string,
 	rules, kept map[string]harnessprofile.FileRule, another bool) (dropped droppedLogin, err error) {
 	b.credentials, dropped, err = holdLogin(ctx, b.layout, files, rules, kept, another)
 	return dropped, err
+}
+
+// unseededLogin is what a box that was given none of files, seeded being its record,
+// answers for them: that they were kept out ([seedCredentials] said why), and whether
+// that is so. A login nobody signed in to is on the record too.
+func unseededLogin(seeded map[string]seededCredential, files map[string]string) (droppedLogin, bool) {
+	if len(seeded) > 0 || len(files) == 0 {
+		return droppedLogin{}, false
+	}
+	return droppedLogin{keptOut: slices.Min(slices.Collect(maps.Keys(files)))}, true
+}
+
+func addressesOf(seeded map[string]seededCredential, rel string) []string {
+	return slices.Sorted(maps.Keys(seeded[rel].brought().Addresses))
 }

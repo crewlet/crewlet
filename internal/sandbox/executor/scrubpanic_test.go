@@ -17,10 +17,10 @@ const plantedPanic = "a planted defect in the scrub"
 // panickingBox is b with every file it hands out panicking at its first read:
 // the take reads the session's archive only in its scrub, so the scrub is what
 // panics.
-type panickingBox struct{ sandbox.Sandbox }
+type panickingBox struct{ homeBox }
 
 func (b panickingBox) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
-	f, err := b.Sandbox.OpenFile(ctx, path)
+	f, err := b.homeBox.OpenFile(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func (b panickingBox) OpenFile(ctx context.Context, path string) (io.ReadCloser,
 }
 
 func (b panickingBox) OpenTail(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error) {
-	f, size, err := b.Sandbox.OpenTail(ctx, path, n)
+	f, size, err := b.homeBox.OpenTail(ctx, path, n)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -66,7 +66,7 @@ func TestAScrubThatPanicsRefusesItsTakeRatherThanEndTheEngine(t *testing.T) {
 	if res.Captured == nil {
 		t.Fatal("the run's session was not captured")
 	}
-	taken, err := runner.TakeSession(t.Context(), panickingBox{b}, sandbox.SessionTake{Spool: testSpool(t), MaxBytes: takeBound})
+	taken, err := runner.TakeSession(t.Context(), panickingBox{asHomeBox(b)}, sandbox.SessionTake{Spool: testSpool(t), MaxBytes: takeBound})
 	if err != nil || taken.Body == nil {
 		t.Fatalf("the take: %+v, %v", taken, err)
 	}

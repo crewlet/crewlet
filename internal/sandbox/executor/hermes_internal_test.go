@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,14 +42,15 @@ func hermesStream(t *testing.T, stream, requests string, extra ...string) []byte
 	return out
 }
 
-// A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ANYTHING OF THE RUN'S IS WRITTEN
-// INTO THE HERMES HOME: the release gate comes before the plugin, the skills and
-// the plugin's enabling, so a box on a release the runner does not drive has
-// nothing there but what Hermes itself put in a home it had not started in. And
-// WriteConfig itself writes only under the work directory.
+// A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ITS SCRIPT WRITES ANYTHING OF THE
+// RUN'S INTO THE HERMES HOME: the release gate comes before the plugin and its
+// enabling, so what is there besides is what Hermes itself put in a home it had
+// not started in. The launch writes nothing there but the run's own skills, by
+// their hold's shell alone ([holdRunSkills]), and the refused script gives those up
+// (TestAHermesRunRefusedForItsReleaseLeavesNoSkillOfItsOwn).
 //
 // Mutation: install before the refusal, or have WriteConfig write the plugin
-// or a skill into the Hermes home, and this goes red.
+// or a skill into the Hermes home itself, and this goes red.
 func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	t.Parallel()
 	box := &writeLog{FakeSandbox: sandbox.NewFakeSandbox("b")}
@@ -60,12 +62,12 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	}
 	for _, path := range box.paths {
 		if strings.HasPrefix(path, p.HermesHome()+"/") {
-			t.Errorf("WriteConfig wrote %s into the Hermes home before any release was read", path)
+			t.Errorf("WriteConfig wrote %s into the Hermes home, where only the skills' hold writes before a release is read", path)
 		}
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
 	refusal := strings.Index(script, "the hermes runner drives")
-	for _, step := range []string{hermesInstall(req, p), "hcarry plugon", "hermes chat"} {
+	for _, step := range []string{hermesInstall(p), "hcarry plugon", "hermes chat"} {
 		if at := strings.Index(script, step); at < 0 || at < refusal {
 			t.Errorf("%q comes before the release refusal (at %d, refusal at %d)", step, at, refusal)
 		}
@@ -2369,6 +2371,42 @@ def parse_frontmatter(content):
             front[key.strip()] = value.strip().strip('"')
     return front, content[end + 4:]
 `
+
+// A HERMES RUN SAYS ONCE WHAT STILL WAITED AS IT ENDED: a checkout owed its skills
+// and one never claimed, each by what it lacks, on the run's error stream, and
+// nothing of one handed whole nor on a second run of the script's end.
+//
+// Mutations, each red: ask the helper nothing as the run ends; say it at each end.
+func TestAHermesRunSaysOnceWhatStillWaitedAsItEnded(t *testing.T) {
+	t.Parallel()
+	p, work := codexRepoBox(t, map[string]string{"done/.git/": "", "late/.git/": "", "never/.git/": ""})
+	h := hermesLaunchHome(p, "m")
+	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(h.helper), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeHostProgram(t, h.helper, bin, 0o700)
+	putAt(t, h.launch, string(h.launchConfig(p, hermesCheckouts(p), nil)))
+	for name, text := range map[string]string{"nested.json": "{}", "gate.json": "{}", "handed": "done\nlate\n", "owed": "late\n"} {
+		putAt(t, h.state+"/"+name, text)
+	}
+	if work, err = filepath.EvalSymlinks(work); err != nil {
+		t.Fatal(err)
+	}
+	const why = ", since the run ended before a tool call could hand them"
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	for _, want := range []string{"crewlet: " + work + "/late is not handed its skills" + why + "\n" +
+		"crewlet: " + work + "/never is not handed its instructions and skills" + why +
+		"; read the instruction files at its root for its instructions\n", ""} {
+		out, err := exec.Command(sh, "-c", h.ended(h.restore())).CombinedOutput()
+		if err != nil || string(out) != want {
+			t.Errorf("the run's end said %q (%v), want %q", out, err, want)
+		}
+	}
+}
 
 // A HERMES GATE THAT DOES NOT ANSWER HANDS NO CHECKOUT, NEVER HANGS THE RUN:
 // past its wait the gate's Hermes is killed and the script goes on with an

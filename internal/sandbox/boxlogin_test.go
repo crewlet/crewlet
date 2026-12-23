@@ -607,14 +607,19 @@ func loginLaunch(files map[string]string, own bool) LaunchRequest {
 // A BOX IS MADE WITH AND CONTINUED IN BY WHAT SIGNS ITS JOB IN: one whose agent
 // signs in itself is seeded with no login and loses every one it holds, the ones
 // at its harness's paths only after a job of the entry's; any other holds its
-// entry's, and is told where the job before was another entry's.
+// entry's, and is told where the job before was another entry's. No setup step ran
+// in it again, so nothing judges it a second time.
 //
 // Mutations, each red: seed the login all the same; take none out; name the paths
 // after a job the agent signed in itself; leave an entry with a key the last login;
-// take an agent's own sign-in for another entry's.
+// take an agent's own sign-in for another entry's; tell a run otherwise than its box
+// was given, or by the files its entry names alone.
 func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 	t.Parallel()
-	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	shared := filepath.Join(t.TempDir(), "login.json")
+	writeFile(t, shared, "{}")
+	entrys := map[string]string{loginRel: shared}
+	absent := map[string]string{loginRel: filepath.Join(t.TempDir(), "login.json")}
 	all := []string{loginRel}
 	for name, tc := range map[string]struct {
 		files, then       map[string]string
@@ -622,6 +627,7 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 		other             bool
 		want              FakeLogin
 		newHoldsIt        bool
+		unsigned          bool // nobody is signed in to the entry
 	}{
 		"the entry's, both times":       {files: entrys, then: entrys, want: FakeLogin{Held: true, Files: entrys, Paths: all}, newHoldsIt: true},
 		"another entry's":               {files: entrys, then: entrys, other: true, want: FakeLogin{Held: true, Another: true, Files: entrys, Paths: all}, newHoldsIt: true},
@@ -630,6 +636,7 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 		"the agent's, both times":       {files: entrys, then: entrys, firstOwn: true, thenOwn: true, want: FakeLogin{Dropped: true}},
 		"the agent's, then the entry's": {files: entrys, then: entrys, firstOwn: true, want: FakeLogin{Held: true, Files: entrys, Paths: all}},
 		"the agent's, then another's":   {files: entrys, then: entrys, firstOwn: true, other: true, want: FakeLogin{Held: true, Files: entrys, Paths: all}},
+		"an entry nobody signed in to":  {files: absent, then: absent, want: FakeLogin{Held: true, Files: absent, Paths: all}, newHoldsIt: true, unsigned: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -647,10 +654,81 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 			}
 			got := box.Login()
 			if got.Dropped != tc.want.Dropped || got.Held != tc.want.Held || got.Another != tc.want.Another ||
-				!maps.Equal(got.Files, tc.want.Files) || !slices.Equal(got.Paths, tc.want.Paths) {
+				!maps.Equal(got.Files, tc.want.Files) || !slices.Equal(got.Paths, tc.want.Paths) || got.Stepped != 0 {
 				t.Errorf("the box continued in was told %+v; want %+v", got, tc.want)
 			}
+			for i, job := range []struct {
+				files map[string]string
+				own   bool
+			}{{tc.files, tc.firstOwn}, {tc.then, tc.thenOwn}} {
+				if told := rig.runner.Started()[i].SeededLogin; told != (len(job.files) > 0 && !job.own && !tc.unsigned) {
+					t.Errorf("run %d is told its launch put its entry's login into the home: %v", i+1, told)
+				}
+			}
 		})
+	}
+}
+
+// A BOX WAS GIVEN A LOGIN ONLY WHERE A FILE OF ONE WAS WRITTEN INTO IT, by its record,
+// so a reconnected box says the same: not where nobody is signed in to the entry
+// that names the file, nor once it is taken out, nor where it was kept out for one
+// the box holds of its agent's.
+//
+// Mutation: go by the files named, or by the record's length.
+func TestABoxWasGivenALoginOnlyWhereOneWasWritten(t *testing.T) {
+	t.Parallel()
+	given := func(box Sandbox) bool { return box.(loginHolder).LoginGiven() }
+	b := newLoginBox(t, newDirect(t), true)
+	if !given(b.Sandbox) {
+		t.Error("a box its entry's login was written into says it was given none")
+	}
+	if _, err := b.drop(t); err != nil {
+		t.Fatal(err)
+	}
+	if given(b.Sandbox) {
+		t.Error("a box whose login was taken out says it was given one")
+	}
+	if err := b.seed(t); err != nil || !given(b.Sandbox) {
+		t.Errorf("a box a login was put into again: %v, given %v", err, given(b.Sandbox))
+	}
+	files := map[string]string{loginRel: filepath.Join(t.TempDir(), "credentials.json")}
+	box := mustCreate(t, newDirect(t), Spec{Placement: Direct, CredentialFiles: files, CredentialRules: testRules(files)})
+	if given(box) {
+		t.Error("a box of an entry nobody signed in to says it was given a login")
+	}
+	agents := newLoginBox(t, newDirect(t), false)
+	writeHome(t, agents, loginRel, otherLogin)
+	if dropped, err := agents.hold(t, agents.files, false); err != nil || dropped.keptOut != loginRel || given(agents.Sandbox) {
+		t.Errorf("a box a login was kept out of: %v, kept out for %q, given %v", err, dropped.keptOut, given(agents.Sandbox))
+	}
+}
+
+// A BOX'S LOGIN IS ASKED OF THE BOX A WRAPPER WRAPS: one reached through its home
+// files is still judged once its steps ran, and still says it was given a login.
+//
+// Mutations, each red: ask the wrapper whether the launch's login is in its box; ask
+// it to judge the login.
+func TestAWrappedBoxAnswersForItsLogin(t *testing.T) {
+	t.Parallel()
+	req := launchReq("t1")
+	req.Spec.CredentialFiles = map[string]string{loginRel: filepath.Join(t.TempDir(), "login.json")}
+	writeFile(t, req.Spec.CredentialFiles[loginRel], firstLogin)
+	box := NewFakeSandbox("box-1")
+	if _, err := box.HoldLogin(t.Context(), req.Spec.CredentialFiles, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := ThroughHomeFiles(box)
+	if _, holds := wrapped.(loginHolder); holds {
+		t.Fatal("the premise: the wrapper itself answers for a login")
+	}
+	if !launchSeeded(req, wrapped) {
+		t.Error("the run is not told that its entry's login is in its box")
+	}
+	if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, wrapped, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := box.Login().Stepped; got != 1 {
+		t.Errorf("the box's login was judged %d times after its steps, want once", got)
 	}
 }
 

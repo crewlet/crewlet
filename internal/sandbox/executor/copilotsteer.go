@@ -108,6 +108,11 @@ type copilotExtensionSettings struct {
 	// Copilot's SIGTERM ([sandbox.JobStopGrace]).
 	Ending  string `json:"ending"`
 	GraceMs int64  `json:"graceMs"`
+	// Record is where the script says whether the run continues a session
+	// ([Paths.SessionRecord]), and Unheld the mark the extension leaves where
+	// Copilot holds nothing of it ([Paths.CopilotUnheld]).
+	Record string `json:"record,omitempty"`
+	Unheld string `json:"unheld,omitempty"`
 }
 
 // copilotMapWatch is how the extension tells that a release leaked the

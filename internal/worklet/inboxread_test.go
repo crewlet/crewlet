@@ -310,6 +310,11 @@ func TestASnoozeMeansNotNow(t *testing.T) {
 		t.Fatal("a snooze whose time has come did not come back, so `not " +
 			"now` is a delete that does not say so")
 	}
+	// SAYING WHEN: it waits again since then, not since the change it reports.
+	if n := back.Notices[0]; n.Snoozed || n.SnoozedUntil == nil || !n.SnoozedUntil.Equal(asleep) {
+		t.Errorf("the notice that came back says snoozed %t until %v, want when it came back, %s",
+			n.Snoozed, n.SnoozedUntil, asleep)
+	}
 }
 
 // A NOTICE NAMED BY ITS RECORD IS THAT NOTICE, read, unread or snoozed; another person's record

@@ -8,36 +8,57 @@ import (
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
-// THE RUNS AROUND A RUN ARE LISTED ONLY WHERE THERE ARE SOME, another
-// requester's by stage, item and whether it is in this conversation alone, and the
-// same requester's with its title in its fence.
+// THE RUNS AROUND A RUN ARE LISTED ONLY WHERE THERE ARE SOME: the seat's own and the same
+// requester's whole, the title in its fence, an own one naming whom it works for where that
+// is somebody else; another seat's for another requester by stage, item and whether it is
+// in this conversation alone. That own runs are shown whoever asked is said where one is.
 //
-// Mutation: list another requester's title or leave out that its run is in this
-// conversation, or write the section for none, and
-// this goes red.
+// Mutations: withhold an own run's title, show another seat's, leave out whom an own one
+// works for or that it is the run's to judge, or write the section for none, and this goes
+// red.
 func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
 	if got := RunsAround(nil, token, RunsMeet{Offered: true, Colleagues: true}); got != "" {
 		t.Errorf("a run alone is told %q", got)
 	}
-	runs := []RunAround{
-		{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running", Item: "ENG-1", SameRequester: true,
-			Conversation: "chatlet", SameConversation: true, Branch: "logout", Title: "add the logout button",
-			Label: provenance.ExecutorSession("swe"), TakesMessages: true},
-		{Turn: "run-c", Seat: "swe", OwnSeat: true, Stage: "parked_on_question", Item: "ENG-2", Title: "bob's plan"},
-		{Turn: "run-d", Seat: "swe", OwnSeat: true, Stage: "parked_on_question", Conversation: "chatlet",
-			SameConversation: true, Title: "bob's plan"},
+	same := RunAround{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running", Item: "ENG-1", SameRequester: true,
+		ForKind: "seat", For: "ana", Conversation: "chatlet", SameConversation: true, Branch: "logout",
+		Title: "add the logout button", Label: provenance.ExecutorSession("swe"), TakesMessages: true}
+	own := func(turn, kind, name string) RunAround {
+		return RunAround{Turn: turn, Seat: "swe", OwnSeat: true, Stage: "parked_on_question", Item: "ENG-2",
+			ForKind: kind, For: name, Conversation: "chatlet", Branch: "plan", Title: "plan of " + turn,
+			Label: provenance.ExecutorSession("swe"), TakesMessages: true}
 	}
+	runs := []RunAround{same, own("run-c", "seat", "bob"), own("run-d", "own", ""), own("run-e", "stranger", ""),
+		{Turn: "run-q", Seat: "qa", Stage: "running", Item: "ENG-2", Title: "qa's plan"},
+		{Turn: "run-r", Seat: "qa", Stage: "running", SameConversation: true, Title: "qa's plan"}}
 	got := RunsAround(runs, token, RunsMeet{})
-	if !strings.HasPrefix(got, runsAroundHeader) || strings.Contains(got, "bob's plan") ||
-		!strings.Contains(got, "turn `run-c` (this seat), a run for another requester, parked on question, on work item ENG-2\n") ||
-		!strings.HasSuffix(got, "turn `run-d` (this seat), a run for another requester, parked on question, in this conversation") ||
-		!strings.Contains(got, "in this conversation, branch `logout`") {
+	if !strings.HasPrefix(got, runsAroundHeader) || strings.Contains(got, "qa's plan") {
 		t.Errorf("the runs are listed as:\n%s", got)
 	}
-	if fences := provenance.Fences(got, token); len(fences) != 1 || !strings.Contains(fences[0], "add the logout button") {
-		t.Errorf("the same requester's title is not one fence: %q", fences)
+	for _, want := range []string{
+		"turn `run-b` (this seat), running, on work item ENG-1, in this conversation, branch `logout`:\n",
+		"turn `run-c` (this seat), a run for `bob`, parked on question, on work item ENG-2, in a chatlet conversation, branch `plan`:\n",
+		"turn `run-d` (this seat), your seat's own work, parked on question",
+		"turn `run-e` (this seat), a run for somebody the company does not know, parked on question",
+		"turn `run-q` (seat qa), a run for another requester, running, on work item ENG-2\n",
+		"turn `run-r` (seat qa), a run for another requester, running, in this conversation",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the runs do not say %q:\n%s", want, got)
+		}
+	}
+	fences := provenance.Fences(got, token)
+	for i, title := range []string{"add the logout button", "plan of run-c", "plan of run-d", "plan of run-e"} {
+		if len(fences) != 4 || !strings.Contains(fences[i], title) {
+			t.Errorf("the titles are fenced as %q, want one fence each", fences)
+			break
+		}
+	}
+	const judged = "You are shown your own seat's runs whole"
+	if !strings.Contains(got, judged) || strings.Contains(RunsAround([]RunAround{same, runs[4]}, token, RunsMeet{}), judged) {
+		t.Errorf("a run is told that it sees its seat's runs whoever asked, with one for somebody else and without:\n%s", got)
 	}
 }
 

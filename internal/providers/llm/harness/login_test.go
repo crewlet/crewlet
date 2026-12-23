@@ -731,7 +731,7 @@ func TestBrokeringALoginForAHarnessThatKeepsNoneNamesItsKey(t *testing.T) {
 	t.Cleanup(func() { forgetWorkspace(dir) })
 	p, err := New(Config{Key: "qwen", Harness: "qwen-code", StateDir: dir, Timeout: time.Second, MaxConcurrent: 1,
 		Overrides: map[string]any{"credential_paths": []any{}, "subscription_args": []any{},
-			"refresh_keys": nil, "identity_keys": nil}})
+			"refresh_keys": nil, "token_keys": nil, "identity_keys": nil}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

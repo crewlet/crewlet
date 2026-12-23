@@ -13,6 +13,7 @@
   - `internal/executordomain.TestARemovedSeatsFollowUpsGoWithIt`
   - `internal/executordomain.TestAFollowUpsTaskIsKeptRedacted`
   - `internal/executordomain.TestTheRequesterRidesOnTheFollowUpsRow`
+  - `internal/executordomain.TestTheWorkItemRidesOnTheFollowUpsRow`
   - `internal/executordomain.TestAFollowUpAlwaysNamesWhomItWorksFor`
   - `internal/executordomain.TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing`
   - `internal/schedule.TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox`
@@ -25,6 +26,7 @@
   - `internal/schedule.TestAFollowUpThatNamesNobodyItWorksForIsNeverSent`
   - `internal/schedule.TestAFollowUpWhoseMailboxIsNotConfirmedStaysDue`
   - `internal/engine.TestAFollowUpsRecordsWaitForEveryReader`
+  - `internal/engine.TestAFollowUpsWorkItemWaitsForEveryReader`
   - `internal/engine.TestAFollowUpsTurnWorksForItsCarrierWhateverItsWordsSay`
   - `internal/engine.TestOnlyAFollowUpsFireReadsNobodyAsTheSeatsOwnWork`
   - `internal/engine.TestAFollowUpsFireWorksWithinItsSchedulingTurnsCeiling`
@@ -41,6 +43,7 @@
   - `internal/authz.TestAnOwnSeatRowIsARelationOnAnOwner`
   - `internal/agent/builtin.TestASeatSchedulesAFollowUpOfItsOwnSeatAlone`
   - `internal/agent/builtin.TestAFollowUpWorksForTheSchedulingTurnsCeiling`
+  - `internal/agent/builtin.TestAFollowUpIsOnTheSchedulingTurnsWorkItem`
   - `internal/agent/builtin.TestEveryFaultOfAFollowUpComesBackAtOnce`
   - `internal/agent/builtin.TestASeatCancelsItsOwnFollowUpAndNoOtherSeats`
   - `internal/agent/builtin.TestEveryUntrustedReadIsFenced`
@@ -96,6 +99,13 @@ scheduling turn's, and an empty set keeps none. The writer, the applier and
 the fire each refuse a follow-up that names nobody, or a seat without its
 grants. The fire continues the scheduling turn's conversation, or keys one of
 its own, which ADR-0113, ADR-0120 and ADR-0169 treat as a schedule's.
+
+**Its turn is on the work item the scheduling turn was on** (ADR-0022), or on
+none where that turn was on none: the set port takes the item from that turn's
+own charge, never from the seat's arguments, and the fire names it. While a node
+the log counts does not read the item, a follow-up is set naming none rather than
+refused, so a rolling upgrade costs its fires their charge and never costs the
+seat the follow-up.
 
 The seat schedules, lists and cancels its own through its tools
 (`schedule_followup`, `list_followups`, `cancel_followup`), the seat always the

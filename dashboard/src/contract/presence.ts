@@ -23,3 +23,10 @@ export const PRESENCE_ACTIVITIES = ["viewing", "editing", "idle"] as const;
  * what it says to this.
  */
 export const PRESENCE_FRAMES_PER_SECOND = 10;
+
+/**
+ * How often, at most, a tab says its reader is using it (the `in_use` frame).
+ * The engine counts them as using the dashboard for a minute after each
+ * (`presence.InUseFor`), so one lost on its way changes nothing.
+ */
+export const IN_USE_EVERY_MS = 20_000;

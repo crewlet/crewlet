@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func (r repoRun) hermesLaunch(t *testing.T, own []byte, bytes int, gate checkout
 	}
 	in, _ := json.Marshal(gate)
 	var errs strings.Builder
-	if err := checkoutLaunch(config, bytesReader(in), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(t.Context(), config, bytesReader(in), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return errs.String()
@@ -158,6 +159,280 @@ func TestAHermesCheckoutWithNoRoomWaitsForALaterFiring(t *testing.T) {
 	}
 }
 
+// A HERMES CHECKOUT OWED ITS SKILLS IS NAMED TILL IT HAS THEM: no firing comes of a
+// peek that names nothing, so hermes-peek goes on naming a handed one that waits
+// for them, and the firing lists them alone, its instructions neither handed nor
+// named again.
+//
+// Mutations, each red: name none that was handed; answer with its text again.
+func TestAHermesCheckoutOwedItsSkillsIsNamedTillItHasThem(t *testing.T) {
+	t.Parallel()
+	r := newRepoRun(t, map[string]string{"late/.git/": "", "late/.hermes/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
+	root := filepath.Join(r.workdir(t), "late")
+	gate := checkoutGate{Checkouts: map[string]gatedCheckout{root: {Text: "INSTRUCTIONS", Skills: []string{root + "/.hermes/skills/s"}}}}
+	r.hermesLaunch(t, nil, 1, gate) // no room: it waits
+	writeAt(t, filepath.Join(r.state, "handed"), "late\n")
+	writeAt(t, filepath.Join(r.state, owedFile), "late\n")
+	if got := r.hermesPeek(t); len(got) != 1 || got[0] != root {
+		t.Fatalf("hermes-peek named %q, want the checkout owed its skills", got)
+	}
+	out, _ := r.hermesFire(t, gate, 4000)
+	if !strings.HasPrefix(out, "# Skills of "+root+"\n") || !strings.Contains(out, "/late:s/SKILL.md") {
+		t.Errorf("the firing printed %q, want its skill listed alone", out)
+	}
+	if got := r.hermesPeek(t); len(got) != 0 {
+		t.Errorf("hermes-peek named %q after the hand, want none", got)
+	}
+}
+
+// ownedSkill is a checkout of a Hermes run with one skill, which links out of it
+// where noted, so its copy is said to come without that, and its gate.
+func ownedSkill(t *testing.T, noted bool) (repoRun, checkoutGate) {
+	t.Helper()
+	r := newRepoRun(t, map[string]string{"late/.git/": "", "late/.hermes/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
+	root := filepath.Join(r.workdir(t), "late")
+	if noted {
+		if err := os.Symlink(t.TempDir(), root+"/.hermes/skills/s/out"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r, checkoutGate{Checkouts: map[string]gatedCheckout{root: {Text: "INSTRUCTIONS", Skills: []string{root + "/.hermes/skills/s"}}}}
+}
+
+// hermesKinds is how a checkout first meets a room of so many characters: cloned
+// during the run, handed all but its skills, or there as the run starts. Each is
+// the first answer the model reads.
+var hermesKinds = map[string]func(t *testing.T, r repoRun, gate checkoutGate, room int) string{
+	"new": func(t *testing.T, r repoRun, gate checkoutGate, room int) string {
+		r.hermesLaunch(t, []byte("OWN"), len("OWN"), gate)
+		out, _ := r.hermesFire(t, gate, room)
+		return out
+	},
+	"owed": func(t *testing.T, r repoRun, gate checkoutGate, room int) string {
+		r.hermesLaunch(t, []byte("OWN"), len("OWN"), gate)
+		writeAt(t, filepath.Join(r.state, "handed"), "late\n")
+		writeAt(t, filepath.Join(r.state, owedFile), "late\n")
+		out, _ := r.hermesFire(t, gate, room)
+		return out
+	},
+	"start": func(t *testing.T, r repoRun, gate checkoutGate, room int) string {
+		own := strings.Repeat("x", 1000)
+		r.hermesLaunch(t, []byte(own), len(own)+room, gate)
+		if _, err := os.Lstat(r.agents); err != nil {
+			return ""
+		}
+		return read(t, r.agents)
+	},
+}
+
+// A HERMES RUN'S SKILLS ARE COPIED ONLY WHERE THE MODEL IS TOLD OF THEM, AND NAMED BY
+// SOME ANSWER WITH ROOM, whatever room the first had: a checkout whose list does not
+// fit is handed its instructions where those do and owed its skills, one owed them
+// waits, and hermes-peek names it until an answer lists them. Its instructions come
+// once, and no answer passes its room, a copy's own notes beside the list.
+//
+// Mutations, each red: ask no room for the owed one, or for any; strike it from
+// what is owed unnamed; hold no room for a list; take the notes before it.
+func TestAHermesRunsSkillsAreNamedByAnAnswerWithRoom(t *testing.T) {
+	t.Parallel()
+	rooms := []int{-500, 0, 1, 60, 71, 4000}
+	for room := 100; room <= 1000; room += 20 {
+		rooms = append(rooms, room)
+	}
+	for kind, first := range hermesKinds {
+		for _, room := range rooms {
+			t.Run(kind+" "+strconv.Itoa(room), func(t *testing.T) {
+				t.Parallel()
+				r, gate := ownedSkill(t, true)
+				out := first(t, r, gate, room)
+				named := strings.Contains(out, "- late:s: S. (file: ")
+				copied, _ := os.ReadDir(r.skills)
+				if named != (len(copied) == 1) || named != (len(r.hermesPeek(t)) == 0) || room <= 71 && named || room == 4000 && !named {
+					t.Errorf("the first answer names the skill %v, %d are copied and %q wait: %q", named, len(copied), r.hermesPeek(t), out)
+				}
+				if out != "" && len(out)+len("\n\n") > room {
+					t.Errorf("the answer holds %d characters past a room of %d", len(out)+2, room)
+				}
+				later, _ := r.hermesFire(t, gate, 4000)
+				if named == strings.Contains(later, "- late:s: S. (file: ") {
+					t.Errorf("the first answer names the skill %v and the next with room reads %q", named, later)
+				}
+				want := 1
+				if kind == "owed" {
+					want = 0
+				}
+				if n := strings.Count(out+later, "INSTRUCTIONS") + strings.Count(out+later, "for its instructions"); n != want {
+					t.Errorf("the instructions came %d times, want %d: %q, then %q", n, want, out, later)
+				}
+				if waits := r.hermesPeek(t); len(waits) != 0 {
+					t.Errorf("hermes-peek named %q after the skill was", waits)
+				}
+			})
+		}
+	}
+}
+
+// A LIST OF SKILLS TOO LONG FOR ANY ANSWER IS CUT, NOT OWED FOR GOOD: in less than
+// [hermesListingRoom] it waits, as a longer room may come, and in that much it is
+// named, cut, and no longer owed, its skills copied.
+//
+// Mutations, each red: owe it until it fits; cut it in any room.
+func TestAListOfSkillsTooLongForAnyAnswerIsCutNotOwed(t *testing.T) {
+	t.Parallel()
+	for kind, first := range hermesKinds {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			r, gate := ownedSkill(t, false)
+			root := filepath.Join(r.workdir(t), "late")
+			files, g := map[string]string{}, gate.Checkouts[root]
+			for i := range maxListing/maxSkillDescription + 1 {
+				name := "long" + strconv.Itoa(i)
+				files["late/.hermes/skills/"+name+"/SKILL.md"] = "---\nname: " + name + "\ndescription: " +
+					strings.Repeat("d", maxSkillDescription) + "\n---\n"
+				g.Skills = append(g.Skills, root+"/.hermes/skills/"+name)
+			}
+			r.add(t, files)
+			gate.Checkouts[root] = g
+			if out := first(t, r, gate, hermesListingRoom-1); strings.Contains(out, "late:s") || len(r.hermesPeek(t)) != 1 {
+				t.Errorf("short of the room a list is cut in, the answer reads %.300q and %q wait", out, r.hermesPeek(t))
+			}
+			out, _ := r.hermesFire(t, gate, hermesListingRoom)
+			if !strings.Contains(out, "- late:s: S.") || !strings.Contains(out, "of this listing passes") || len(r.hermesPeek(t)) != 0 {
+				t.Errorf("in it, the answer reads %.300q and %q wait, want the list cut and none", out, r.hermesPeek(t))
+			}
+			if copied, _ := os.ReadDir(r.skills); len(copied) != len(g.Skills) {
+				t.Errorf("%d of the %d skills are copied", len(copied), len(g.Skills))
+			}
+		})
+	}
+}
+
+// WHAT WAS LEFT OUT NEVER TAKES A COPIED SKILL'S PLACE: beside more of its lines than
+// the room holds, a list that fits is named whole and the lines are cut, and one too
+// long is cut with the lines held to half the room. No skill is copied and struck
+// from what is owed unnamed, and the answer stays within its room.
+//
+// Mutations, each red: count the left-out lines for the list's cut; take them first,
+// whole or within their half, where the list fits; or whole where it does not.
+func TestWhatWasLeftOutNeverHidesACopiedSkill(t *testing.T) {
+	t.Parallel()
+	for _, room := range []int{1000, 4000, 4200, 5600, 10000} {
+		for _, long := range []int{0, 6, 20} {
+			if long > 0 && room < hermesListingRoom+500 {
+				continue // too little to cut a list in, beside the instructions
+			}
+			t.Run(fmt.Sprintf("room %d, %d long skills", room, long), func(t *testing.T) {
+				t.Parallel()
+				r, gate := ownedSkill(t, false)
+				root := filepath.Join(r.workdir(t), "late")
+				g := gate.Checkouts[root]
+				for i := range 80 {
+					g.Said = append(g.Said, fmt.Sprintf("the skill %s/.hermes/skills/quarantined-%d is left out: Hermes's scan quarantines it", root, i))
+				}
+				files := map[string]string{}
+				for i := range long {
+					name := "long" + strconv.Itoa(i)
+					files["late/.hermes/skills/"+name+"/SKILL.md"] = "---\nname: " + name + "\ndescription: " + strings.Repeat("d", 900) + "\n---\n"
+					g.Skills = append(g.Skills, root+"/.hermes/skills/"+name)
+				}
+				r.add(t, files)
+				gate.Checkouts[root] = g
+				r.hermesLaunch(t, []byte("OWN"), len("OWN"), gate)
+				out, _ := r.hermesFire(t, gate, room)
+				if copied, _ := os.ReadDir(r.skills); !strings.Contains(out, "- late:s: S. (file: ") || len(copied) != len(g.Skills) || len(r.hermesPeek(t)) != 0 {
+					t.Errorf("%d of %d skills are copied, %q wait and the answer reads %q", len(copied), len(g.Skills), r.hermesPeek(t), out)
+				}
+				if n := strings.Count(out, "\n- late:"); (n == len(g.Skills)) != (long == 0 || long == 6 && room == 10000) {
+					t.Errorf("the answer names %d of %d skills: %q", n, len(g.Skills), out)
+				}
+				if n := len(out) + len("\n\n"); n > room {
+					t.Errorf("the answer holds %d characters past a room of %d", n, room)
+				}
+				if room >= 4000 && !strings.Contains(out, "quarantined-0 is left out") || strings.Contains(out, "quarantined-79 ") {
+					t.Errorf("the left-out lines are not cut after their first: %q", out)
+				}
+			})
+		}
+	}
+}
+
+// ONE ANSWER'S LISTS SHARE ITS ROOM: of two checkouts whose lists fit it one at a
+// time, the first is named and the second owed, and the next answer names that one.
+//
+// Mutation: charge a list to no room, and both are claimed with one unnamed.
+func TestTwoHermesCheckoutsListsShareTheirAnswersRoom(t *testing.T) {
+	t.Parallel()
+	skill := "---\nname: s\ndescription: " + strings.Repeat("d", 900) + "\n---\n"
+	r := newRepoRun(t, map[string]string{"a/.git/": "", "b/.git/": "", "a/.hermes/skills/s/SKILL.md": skill,
+		"b/.hermes/skills/s/SKILL.md": skill})
+	gate := checkoutGate{Checkouts: map[string]gatedCheckout{}}
+	for _, name := range []string{"a", "b"} {
+		root := filepath.Join(r.workdir(t), name)
+		gate.Checkouts[root] = gatedCheckout{Text: "TEXT-" + name, Skills: []string{root + "/.hermes/skills/s"}}
+	}
+	r.hermesLaunch(t, []byte("OWN"), len("OWN"), gate)
+	for i, want := range []string{"TEXT-a TEXT-b a:s", "b:s", ""} {
+		out, _ := r.hermesFire(t, gate, 2300)
+		var got []string
+		for _, s := range []string{"TEXT-a", "TEXT-b", "a:s", "b:s"} {
+			if strings.Contains(out, s) {
+				got = append(got, s)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("answer %d hands %q, want %q", i+1, got, want)
+		}
+	}
+}
+
+// WHAT NO ANSWER HAD ROOM FOR IS SAID AS THE RUN ENDS, NEVER TAKEN FOR HANDED: once
+// the run is marked ended, hermes-peek -left names each checkout still waiting,
+// one owed its skills as lacking those alone, and after that no firing hands them.
+//
+// Mutations, each red: count an owed checkout as handed; name nothing once the run
+// is ended; say an owed one lacks its instructions, or name their files.
+func TestWhatNoHermesAnswerHadRoomForIsSaidAsTheRunEnds(t *testing.T) {
+	t.Parallel()
+	for kind, first := range hermesKinds {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			r, gate := ownedSkill(t, false)
+			first(t, r, gate, 150+len(r.workdir(t)))
+			for range 3 {
+				if out, _ := r.hermesFire(t, gate, 0); out != "" {
+					t.Errorf("a firing with no room printed %q", out)
+				}
+			}
+			r.add(t, map[string]string{"never/.git/": ""})
+			writeAt(t, filepath.Join(r.state, endedMarker), "")
+			g := gate.Checkouts[r.workdir(t)+"/late"]
+			g.Files = []string{r.workdir(t) + "/late/AGENTS.md"} // handed, so not named again
+			gate.Checkouts[r.workdir(t)+"/late"] = g
+			head, why := "crewlet: "+r.workdir(t), ", since the run ended before a tool call could hand them"
+			want := head + "/late is not handed its skills" + why + "\n" + head + "/never is not handed its instructions and skills" +
+				why + "; read the instruction files at its root for its instructions\n"
+			if got := r.hermesLeft(t, gate); got != want {
+				t.Errorf("hermes-peek -left printed %q, want %q", got, want)
+			}
+			if out, _ := r.hermesFire(t, gate, 100000); out != "" || len(r.hermesPeek(t)) != 0 {
+				t.Errorf("after the run's end a firing printed %q and %q wait", out, r.hermesPeek(t))
+			}
+		})
+	}
+}
+
+// hermesLeft is what hermes-peek -left prints off the state the launch wrote.
+func (r repoRun) hermesLeft(t *testing.T, gate checkoutGate) string {
+	t.Helper()
+	in, _ := json.Marshal(gate)
+	var out, errs strings.Builder
+	if code := runHermesPeek(context.Background(), flags{config: filepath.Join(r.state, "nested.json"), left: true},
+		bytesReader(in), &out, &errs, os.Getenv); code != exitDone {
+		t.Fatalf("hermes-peek -left exited %d: %s", code, errs.String())
+	}
+	return out.String()
+}
+
 // A CHECKOUT A LAUNCH LEFT WITH NO HAND TO COME IS NAMED WITH ITS FILES: the
 // skip log's line for it names the files the launch's gate read its
 // instructions from, as a named block does; the instruction files at its root
@@ -173,6 +448,7 @@ func TestACheckoutALaunchLeftWithNoHandIsNamedWithItsFiles(t *testing.T) {
 	files := []string{root + "/AGENTS.md", root + "/.cursor/rules/a.mdc"}
 	rendered := checkoutGate{Checkouts: map[string]gatedCheckout{root: {Text: "## AGENTS.md\n\nLATE", Files: files}}}
 	r.hermesLaunch(t, []byte("OWN"), len("OWN")+10, rendered)
+	writeAt(t, filepath.Join(r.state, handOffFile), "")
 	head := "crewlet: " + root + " is not handed its instructions and skills, since the run hands no checkout after " +
 		"its launch"
 	for _, c := range []struct {
@@ -185,14 +461,8 @@ func TestACheckoutALaunchLeftWithNoHandIsNamedWithItsFiles(t *testing.T) {
 		{"no instructions", checkoutGate{Checkouts: map[string]gatedCheckout{root: {Skills: []string{root + "/s"}}}},
 			head + "\n"},
 	} {
-		in, _ := json.Marshal(c.gate)
-		var out, errs strings.Builder
-		if code := runHermesPeek(context.Background(), flags{config: filepath.Join(r.state, "nested.json"), left: true},
-			bytesReader(in), &out, &errs, os.Getenv); code != exitDone {
-			t.Fatalf("%s: hermes-peek -left exited %d: %s", c.name, code, errs.String())
-		}
-		if out.String() != c.want {
-			t.Errorf("%s: hermes-peek -left printed %q, want %q", c.name, out.String(), c.want)
+		if got := r.hermesLeft(t, c.gate); got != c.want {
+			t.Errorf("%s: hermes-peek -left printed %q, want %q", c.name, got, c.want)
 		}
 	}
 }
@@ -251,13 +521,14 @@ func TestACheckoutClonedDuringAHermesRunIsHandedOnceThroughItsGate(t *testing.T)
 }
 
 // A HERMES ANSWER NEVER PASSES ITS ROOM: whole where the result has room,
-// named one character short of it, its listing cut to what is left, and a
-// firing with no room claims nothing.
+// named one character short of it, its listing cut to what is left where that is
+// room enough to cut one in, its skills owed in less, and a firing with no room
+// claims nothing.
 //
 // Mutation: drop the cut, or claim at no room, and a row goes red.
 func TestAHermesAnswerStaysWithinItsRoom(t *testing.T) {
 	t.Parallel()
-	for _, room := range []int{0, 100, 2000, 5000, 100000} {
+	for _, room := range []int{0, 100, 2000, 5000, 6500, 100000} {
 		t.Run(strconv.Itoa(room), func(t *testing.T) {
 			t.Parallel()
 			r := newRepoRun(t, nil)
@@ -282,8 +553,11 @@ func TestAHermesAnswerStaysWithinItsRoom(t *testing.T) {
 			if n := len([]rune(out)); out != "" && n+len("\n\n") > room {
 				t.Errorf("the answer holds %d characters past a room of %d", n+2, room)
 			}
-			if handed := r.hermesPeek(t); (room == 0 || room == 100) != (len(handed) == 1) {
-				t.Errorf("room %d: the checkout still waiting: %v", room, handed)
+			if waits := r.hermesPeek(t); (room <= 5000) != (len(waits) == 1) {
+				t.Errorf("room %d: the checkout still waiting: %v", room, waits)
+			}
+			if got := strings.Contains(out, "of this listing passes"); got != (room == 6500) {
+				t.Errorf("room %d: its skills' list cut: %v", room, got)
 			}
 		})
 	}
@@ -370,7 +644,7 @@ func TestAHermesBudgetWithoutAGateIsRefused(t *testing.T) {
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := checkoutLaunch(config, strings.NewReader(""), io.Discard, os.Getenv)
+	err := checkoutLaunch(t.Context(), config, strings.NewReader(""), io.Discard, os.Getenv)
 	if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), `"gated"`) {
 		t.Fatalf("an ungated hermes budget launched: %v", err)
 	}

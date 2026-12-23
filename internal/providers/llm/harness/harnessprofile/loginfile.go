@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/BurntSushi/toml"
 
@@ -50,6 +48,10 @@ type FileRule struct {
 	// rewrites with them, such as a scope set.
 	RefreshKeys []string `json:"refresh_keys,omitempty"`
 
+	// TokenKeys are the key paths of what signs the harness in from a login file
+	// ([Profile.TokenKeys]): a copy whose own are gone is no login any more.
+	TokenKeys []string `json:"token_keys,omitempty"`
+
 	// IdentityKeys are the key paths saying which login the file is: whose
 	// account, at which provider ([Profile.IdentityKeys]).
 	IdentityKeys []string `json:"identity_keys,omitempty"`
@@ -58,6 +60,10 @@ type FileRule struct {
 	// by the key ([Profile.SignInRoutes]): AN ADDRESS BELONGS TO ITS KEY, so a home's
 	// goes wherever its key is taken out or put in.
 	Addresses map[string][]string `json:"addresses,omitempty"`
+
+	// MaySign are those of Addresses a key signs in at only where the route's own
+	// key is not set: beside that one, the address is not this key's.
+	MaySign map[string][]string `json:"may_sign,omitempty"`
 }
 
 // FileRule is the rule of the credential file named name.
@@ -66,20 +72,21 @@ func (p *Profile) FileRule(name string) FileRule {
 		Name:         name,
 		LoginKeys:    slices.Clone(p.LoginKeys[name]),
 		RefreshKeys:  slices.Clone(p.RefreshKeys[name]),
+		TokenKeys:    slices.Clone(p.TokenKeys[name]),
 		IdentityKeys: slices.Clone(p.IdentityKeys[name]),
 		CommentLines: slices.Contains(p.CommentLines, name),
 	}
 	if rule.dotenv() {
-		rule.Addresses = p.addressesByKey()
+		rule.Addresses, rule.MaySign = p.addressesByKey()
 	}
 	return rule
 }
 
 // addressesByKey is, by each variable that signs a route of the harness's in, the
-// addresses and endpoints of every such route, sorted. Not its places, which leave
-// a call with its cloud.
-func (p *Profile) addressesByKey() map[string][]string {
-	by := map[string][]string{}
+// addresses and endpoints of every such route, sorted, and those of them it only
+// may sign in at. Not a route's places, which leave a call with its cloud.
+func (p *Profile) addressesByKey() (by, may map[string][]string) {
+	by, may = map[string][]string{}, map[string][]string{}
 	for _, r := range p.SignInRoutes {
 		where := slices.Concat(r.Address, r.Endpoint)
 		if len(where) == 0 {
@@ -88,12 +95,17 @@ func (p *Profile) addressesByKey() map[string][]string {
 		for _, key := range slices.Concat(r.Signs, r.MaySign) {
 			by[key] = append(by[key], where...)
 		}
+		for _, key := range r.MaySign {
+			may[key] = append(may[key], where...)
+		}
 	}
-	for key, names := range by {
-		slices.Sort(names)
-		by[key] = slices.Compact(names)
+	for _, names := range []map[string][]string{by, may} {
+		for key := range names {
+			slices.Sort(names[key])
+			names[key] = slices.Compact(names[key])
+		}
 	}
-	return by
+	return by, may
 }
 
 // Mixed reports whether the file keeps settings beside its login.
@@ -143,184 +155,6 @@ func (r FileRule) login(content []byte, addressed bool) ([]byte, error) {
 	return r.encode(login, nil)
 }
 
-// Settings is the name of every setting content, a copy of a mixed file, holds
-// beside its login, sorted: the path to each value that is no object. Names alone,
-// so a record of them holds nothing of the file's.
-func (r FileRule) Settings(content []byte) ([][]string, error) {
-	if !r.Mixed() {
-		return nil, nil
-	}
-	doc, err := r.decode(content)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s for its settings: %w", r.Name, err)
-	}
-	for _, path := range r.loginPaths() {
-		dropKey(doc, path)
-	}
-	return settingPaths(doc, nil), nil
-}
-
-// Without takes a login out of content, a copy of the file, with the settings it
-// came with: rest is what stays, in content's layout, and taken what went. Of a
-// mixed file that is its login's fields, the settings at given
-// ([FileRule.Settings]), and each address of a key that so goes; a key that stays
-// keeps its own. rest is nil where nothing stays, as of any login file.
-func (r FileRule) Without(content []byte, given [][]string) (rest, taken []byte, err error) {
-	if !r.Mixed() {
-		return nil, content, nil
-	}
-	doc, err := r.decode(content)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading %s for its settings: %w", r.Name, err)
-	}
-	out := map[string]any{}
-	for _, path := range slices.Concat(r.loginPaths(), given) {
-		moveKey(out, doc, path)
-	}
-	r.dropAddresses(doc, out, out)
-	if taken, err = r.encode(out, nil); err != nil || len(doc) == 0 {
-		return nil, taken, err
-	}
-	rest, err = r.encode(doc, content)
-	return rest, taken, err
-}
-
-// Onto is home, a home's copy of a mixed file, signed in by shared: all of shared,
-// its settings with its login, over what home holds beside it. A login of home's
-// own goes, as does each address there of a key of that login or of one shared
-// brings, since that key goes where shared says, or by default; dropped names the
-// ones shared does not set alike, sorted.
-func (r FileRule) Onto(home, shared []byte) (out []byte, dropped []string, err error) {
-	doc, err := r.decode(home)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading the home's %s: %w", r.Name, err)
-	}
-	from, err := r.decode(shared)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading the shared %s: %w", r.Name, err)
-	}
-	gone, addresses := map[string]any{}, map[string]any{}
-	for _, path := range r.loginPaths() {
-		moveKey(gone, doc, path)
-	}
-	r.dropAddresses(doc, gone, addresses)
-	r.dropAddresses(doc, from, addresses)
-	for _, name := range slices.Sorted(maps.Keys(addresses)) {
-		if value, set := from[name]; !set || !reflect.DeepEqual(value, addresses[name]) {
-			dropped = append(dropped, name)
-		}
-	}
-	overlay(doc, from)
-	out, err = r.encode(doc, home)
-	return out, dropped, err
-}
-
-// AddressedKeys is each key content, a copy of the file, holds that an address may
-// be named for ([FileRule.Addresses]), sorted.
-func (r FileRule) AddressedKeys(content []byte) ([]string, error) {
-	if len(r.Addresses) == 0 {
-		return nil, nil
-	}
-	doc, err := r.decode(content)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s for its keys: %w", r.Name, err)
-	}
-	return slices.DeleteFunc(slices.Sorted(maps.Keys(r.Addresses)), func(key string) bool {
-		value, held := doc[key]
-		return !held || !heldValue(value)
-	}), nil
-}
-
-// AddressesOf is each address content, a copy of the file, names for one of keys,
-// to its value, whether or not content holds the key.
-func (r FileRule) AddressesOf(content []byte, keys []string) (map[string]any, error) {
-	if len(r.Addresses) == 0 || len(keys) == 0 {
-		return nil, nil
-	}
-	doc, err := r.decode(content)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s for its addresses: %w", r.Name, err)
-	}
-	asked, named := map[string]any{}, map[string]any{}
-	for _, key := range keys {
-		asked[key] = true
-	}
-	r.dropAddresses(doc, asked, named)
-	return named, nil
-}
-
-// LessAddresses is content, a copy of a `.env` file, without each address there of
-// a key of keys, which a launch hands its run beside the file, and their names
-// sorted; content itself for none. A key the file holds a value of keeps its
-// address: the two are one sign-in, and the file's. LINE BY LINE, never decoded: the
-// file is not the engine's, so one [envfile.ReadFile] refuses loses the address too,
-// and every other line stays as it is.
-func (r FileRule) LessAddresses(content []byte, keys []string) (rest []byte, names []string) {
-	if len(r.Addresses) == 0 {
-		return content, nil
-	}
-	lines, held := envLines(content), map[string]bool{}
-	for _, line := range lines {
-		held[line.name] = held[line.name] || line.set
-	}
-	belongs := func(name string) bool {
-		return name != "" && slices.ContainsFunc(keys, func(key string) bool {
-			return !held[key] && slices.ContainsFunc(r.Addresses[key], func(declared string) bool {
-				return stands(declared, name)
-			})
-		})
-	}
-	for _, line := range lines {
-		if belongs(line.name) {
-			names = append(names, line.name)
-			continue
-		}
-		rest = append(rest, line.text...)
-	}
-	if names == nil {
-		return content, nil
-	}
-	slices.Sort(names)
-	return rest, slices.Compact(names)
-}
-
-// envLine is one line of a `.env` file with its ending: the variable it assigns, ""
-// for none, and whether to a value.
-type envLine struct {
-	text []byte
-	name string
-	set  bool
-}
-
-// envAssignment is a line of a `.env` file that assigns a variable, as a dotenv
-// reader takes it: exported or not, its name quoted or not. BUILT AT FIRST USE:
-// every start of the binary, a hook's included, pays for what a package builds.
-var envAssignment = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^(?:\x{FEFF})?\s*(?:export\s+)?'?([^\s='#]+)'?\s*=\s*(.*)`)
-})
-
-// envLines is content line by line, each ended by "\n", "\r" or both.
-func envLines(content []byte) []envLine {
-	var lines []envLine
-	for len(content) > 0 {
-		end := len(content)
-		if at := bytes.IndexAny(content, "\r\n"); at >= 0 {
-			end = at + 1
-			if content[at] == '\r' && end < len(content) && content[end] == '\n' {
-				end++
-			}
-		}
-		line := envLine{text: content[:end]}
-		if m := envAssignment().FindSubmatch(bytes.TrimRight(line.text, "\r\n")); m != nil {
-			value := strings.TrimSpace(string(m[2]))
-			line.name = string(m[1])
-			line.set = value != "" && value != `''` && value != `""` && !strings.HasPrefix(value, "#")
-		}
-		lines, content = append(lines, line), content[end:]
-	}
-	return lines
-}
-
 // loginPaths is LoginKeys, each as its parts.
 func (r FileRule) loginPaths() [][]string {
 	paths := make([][]string, 0, len(r.LoginKeys))
@@ -330,27 +164,11 @@ func (r FileRule) loginPaths() [][]string {
 	return paths
 }
 
-// dropAddresses moves each address in doc of a key that keys holds into out, nil
-// to keep none.
-func (r FileRule) dropAddresses(doc, keys, out map[string]any) {
-	for key, names := range r.Addresses {
-		if value, held := keys[key]; !held || !heldValue(value) {
-			continue
-		}
-		for _, declared := range names {
-			for name := range doc {
-				if stands(declared, name) {
-					moveKey(out, doc, []string{name})
-				}
-			}
-		}
-	}
-}
-
 // Carry is what a refresh writes of home, a home's copy, over shared, the
 // shared copy: shared with each of its refresh keys as home holds it, a key home
-// lacks left as shared holds it, and a store's document held to the logins
-// shared holds ([KeepHandedCredentials]). Where the result means what shared
+// lacks or emptied left as shared holds it, each entry home is signed out of
+// ([FileRule.signedOut]) left whole, its expiry too, and a store's document held to
+// the logins shared holds ([KeepHandedCredentials]). Where the result means what shared
 // does it is shared, byte for byte; else it is written in shared's layout,
 // never as the home's bytes. A copy either side cannot read carries nothing:
 // shared, and the reason.
@@ -370,6 +188,12 @@ func (r FileRule) Carry(home, shared []byte) ([]byte, error) {
 		return shared, fmt.Errorf("reading the shared %s: %w", r.Name, err)
 	}
 	was, _ := r.decode(shared)
+	for _, entry := range r.signedOut(h, s) {
+		if len(entry) == 0 {
+			return shared, nil
+		}
+		dropKey(h, entry)
+	}
 	for _, key := range r.RefreshKeys {
 		carryKey(s, h, strings.Split(key, "."))
 	}
@@ -383,12 +207,54 @@ func (r FileRule) Carry(home, shared []byte) ([]byte, error) {
 	return out, nil
 }
 
+// signedOut is each entry of shared's login that home is signed out of: every token
+// shared holds there ([FileRule.TokenKeys]) is gone from home or emptied, as a
+// harness leaves the tokens of a refused refresh. An entry is what a token key's
+// last `*` stands for, and the whole file, the empty path, for a key with none. One
+// shared holds no token of says nothing.
+func (r FileRule) signedOut(home, shared map[string]any) [][]string {
+	type entry struct {
+		at   []string
+		held bool
+	}
+	entries := map[string]*entry{}
+	for _, key := range r.TokenKeys {
+		path := strings.Split(key, ".")
+		each := len(path)
+		for each > 0 && path[each-1] != "*" {
+			each--
+		}
+		for _, at := range entriesAt(shared, path[:each]) {
+			token := slices.Concat(at, path[each:])
+			if v, held := lookupKey(shared, token); !held || !heldValue(v) {
+				continue
+			}
+			id := strings.Join(at, "\x00")
+			if entries[id] == nil {
+				entries[id] = &entry{at: at}
+			}
+			v, held := lookupKey(home, token)
+			entries[id].held = entries[id].held || held && heldValue(v)
+		}
+	}
+	var out [][]string
+	for _, id := range slices.Sorted(maps.Keys(entries)) {
+		if !entries[id].held {
+			out = append(out, entries[id].at)
+		}
+	}
+	return out
+}
+
 // SameAccount reports whether home and shared, two copies of the file, are
 // one login at each identity key: each key's value alike in both, or absent
 // from both. A `*` part stands for every key of the object there, so
 // `*.user_id` holds each entry's user_id and the set of entries alike. A copy
 // that does not read in its format names no login it can be held to, so it is
-// the same only where the rule names no identity key.
+// the same only where the rule names no identity key. Where the file holds several
+// logins, one home is signed out of ([FileRule.signedOut]) is left out of both: a
+// refresh carries nothing of it, and its emptied token names nobody. A file that is
+// one login has no other to judge, so its emptied copy is no account of shared's.
 func (r FileRule) SameAccount(home, shared []byte) bool {
 	if len(r.IdentityKeys) == 0 {
 		return true
@@ -400,6 +266,12 @@ func (r FileRule) SameAccount(home, shared []byte) bool {
 	s, err := r.decode(shared)
 	if err != nil {
 		return false
+	}
+	for _, entry := range r.signedOut(h, s) {
+		if len(entry) > 0 {
+			dropKey(h, entry)
+			dropKey(s, entry)
+		}
 	}
 	for _, key := range r.IdentityKeys {
 		path := strings.Split(key, ".")

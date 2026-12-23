@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -42,6 +43,7 @@ func TestABrokerThatDidNotAnswerIsUnavailableAndOneThatDidIsNot(t *testing.T) {
 			context.DeadlineExceeded, true},
 		{"a reconnect buffer that filled", live, nats.ErrReconnectBufExceeded, true},
 		{"a connection the client found stale", live, nats.ErrStaleConnection, true},
+		{"a message its server holds and could not read", live, jsapi.ErrUnread, true},
 		{"a stream that does not exist", live, jetstream.ErrStreamNotFound, false},
 		{"a deadline the caller's own context set", over, context.DeadlineExceeded, false},
 		{"a caller that gave up", over, context.Canceled, false},

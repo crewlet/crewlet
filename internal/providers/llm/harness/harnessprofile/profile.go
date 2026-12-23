@@ -1096,6 +1096,14 @@ type Profile struct {
 	// command takes the whole file.
 	RefreshKeys map[string][]string `yaml:"refresh_keys,omitempty"`
 
+	// TokenKeys names, by a credential file's NAME, the key paths (`*` for every key
+	// of the object there) of the tokens the harness signs in with, for a login file;
+	// a mixed one has its LoginKeys. A harness empties them where a refresh is
+	// refused, and may write an expiry beside them: a copy holding none of those the
+	// shared one holds is no login ([FileRule.SignsInAs]), and nothing of it is a
+	// refresh ([FileRule.Carry]). Under a `*`, each entry is judged on its own.
+	TokenKeys map[string][]string `yaml:"token_keys,omitempty"`
+
 	// IdentityKeys names, by a credential file's NAME, the key paths (`*` for
 	// every key of the object there; a last `@subject` for a JWT's subject
 	// claims) whose values say which login it is: whose account, at which
@@ -2393,6 +2401,22 @@ func (p *Profile) validateHomePaths(add func(string, ...any)) {
 			if parts := strings.Split(key, "."); slices.Contains(parts, "") || slices.Contains(parts, subjectPart) ||
 				parts[len(parts)-1] == "*" {
 				add("refresh_keys.%s[%d] %q is no key path to a field — name the key, its parents' keys "+
+					"before it, each joined by a dot, and a field last, never *", name, i, key)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.TokenKeys)) {
+		if byName[name] == "" {
+			add("token_keys names %q, which is the file name of no credential_paths entry — "+
+				"token keys say which fields of a credential file sign the harness in", name)
+		}
+		if len(p.TokenKeys[name]) == 0 {
+			add("token_keys.%s is empty — name the tokens the harness signs in with", name)
+		}
+		for i, key := range p.TokenKeys[name] {
+			if parts := strings.Split(key, "."); slices.Contains(parts, "") || slices.Contains(parts, subjectPart) ||
+				parts[len(parts)-1] == "*" {
+				add("token_keys.%s[%d] %q is no key path to a field — name the key, its parents' keys "+
 					"before it, each joined by a dot, and a field last, never *", name, i, key)
 			}
 		}

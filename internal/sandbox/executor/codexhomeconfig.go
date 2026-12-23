@@ -29,10 +29,17 @@ func (p Paths) CodexHomeInstructions() string { return p.WorkDir() + "/codex-hom
 // token in it, and instructions installed, the home's held beside them, so
 // the next run's start puts the held copies back ([codexRestoreHome]) before
 // anything else: no home file keeps an earlier run's entries. The caller puts
-// it back where the run does not start.
+// it back where the run does not start. A configuration it could not put
+// back is refused first, nothing held ([homeHeldWritable]). Both steps go to
+// the box as one file ([sourced]): together they name the home's paths too often
+// for one argument.
 func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
+	if err := homeHeldWritable(ctx, box, paths.CodexLiveConfig()); err != nil {
+		return "", fmt.Errorf("executor: the box home's %s cannot be held and put back: %w",
+			paths.CodexLiveConfig(), err)
+	}
 	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box)
-	res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
+	res, err := sourced(ctx, box, paths, read)
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
@@ -41,11 +48,11 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 			"left held, and holding it: %w", err)
 	}
 	logHoldSaid(ctx, "file", paths.CodexLiveConfig(), res.Stderr)
-	home, held := strings.CutPrefix(res.Stdout, "h")
-	if !held {
+	if !strings.HasPrefix(res.Stdout, "h") {
 		return "", nil
 	}
-	return home, nil
+	home, err := ownAsHeld(ctx, box, paths.CodexLiveConfig(), paths.CodexHomeConfig())
+	return string(home), err
 }
 
 // codexConfigOver is the configuration a run installs: the home's own with
@@ -188,9 +195,9 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // written over the run's through a link as the home keeps it, or the run's
 // removed where the home had none; nothing where none is held, so it runs any
 // number of times, and fails, naming the file, where a copy will not go back,
-// the other files put back all the same ([everyStep]); and the skip log no
-// script printed dropped ([checkoutHome.dropSkipped]).
+// the other files put back all the same ([everyStep]); and the run's own skills
+// given up ([releaseRunSkills]).
 func codexRestoreHome(paths Paths) string {
-	h := Codex{}.checkoutHome(paths)
-	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings),
+		Codex{}.checkoutHome(paths).restore(), releaseRunSkills(paths.CodexSkills(), paths.CodexSkillHeld, paths))
 }

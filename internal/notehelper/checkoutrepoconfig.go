@@ -138,9 +138,11 @@ func (rc *launchRepoConfig) check() error {
 		return errors.New("the launch config's repoConfig is unread yet names trusts")
 	}
 	if form.starts {
-		if rc.Trusts == nil || !filepath.IsAbs(rc.Trusts.File) || rc.Home != nil {
-			return errors.New("the launch config's repoConfig names no file of the folders its harness trusts, as an " +
-				"absolute path, or names a home its harness does not hold to the run's own")
+		if rc.Trusts == nil || !filepath.IsAbs(rc.Trusts.File) || !filepath.IsAbs(rc.Trusts.Home) ||
+			!filepath.IsAbs(rc.Trusts.Added) || rc.Trusts.Lock == "" || rc.Home != nil {
+			return errors.New("the launch config's repoConfig names no file of the folders its harness trusts, no box " +
+				"home or no record of the folder a start adds, each as an absolute path, or no lock of that file, or " +
+				"names a home its harness does not hold to the run's own")
 		}
 		return nil
 	}
@@ -196,6 +198,7 @@ func (rc *launchRepoConfig) handedSpec(spec checkoutSpec, state string) checkout
 		spec.SkillDirs = append(spec.SkillDirs, skillDirSlot{Dir: root + "/skills"})
 	}
 	spec.Skills, spec.Copied = filepath.Join(state, repoConfigSkills), ""
+	spec.Share = nil // a directory of the run's own
 	spec.unnamed = handedForms[rc.Harness].unnamed
 	return spec
 }

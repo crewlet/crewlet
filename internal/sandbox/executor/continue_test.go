@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -169,7 +170,7 @@ func TestARunIsWiredToTheSessionItsBoxStarted(t *testing.T) {
 // strippedBox is a box from which path is gone by the time the run's script
 // starts: a run whose start wrote less than it should have.
 type strippedBox struct {
-	sandbox.Sandbox
+	homeBox
 	path string
 }
 
@@ -177,7 +178,7 @@ func (b strippedBox) StartBackground(ctx context.Context, cmd string, opts sandb
 	if _, err := b.Exec(ctx, "rm -f "+shellword.Quote(b.path), sandbox.ExecOptions{}); err != nil {
 		return "", err
 	}
-	return b.Sandbox.StartBackground(ctx, cmd, opts)
+	return b.homeBox.StartBackground(ctx, cmd, opts)
 }
 
 // A CLAUDE CODE RUN WHOSE FRESH WIRING IS MISSING DOES NOT START. A continuing
@@ -193,7 +194,7 @@ func TestAClaudeCodeRunWhoseFreshWiringIsMissingDoesNotStart(t *testing.T) {
 	t.Parallel()
 	runner, box := realBox(t)
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", wiredHarness("2.1.310"))
-	stripped := strippedBox{Sandbox: box, path: executor.PathsFor(box).MCPConfigFresh()}
+	stripped := strippedBox{homeBox: asHomeBox(box), path: executor.PathsFor(box).MCPConfigFresh()}
 	_, res := runToEnd(t, runner, stripped, sandbox.RunRequest{Brief: "carry on where you stopped",
 		FreshBrief: "the task, from the top", Resume: uuid.NewString(), MCPServers: bridgeAt("continued-token"),
 		FreshWiring: &sandbox.Wiring{MCPServers: bridgeAt("fresh-token")}})
@@ -665,8 +666,8 @@ func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 // CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP (past 5 MiB reads the transcript by a
 // rule that can hand the model other records) and CLAUDE_CODE_REMOTE. A
 // repository's settings could set the first two again, so 2.1.310's pinned
-// settings name both, blank; 2.1.309, below the pin's floor, gets no `env`
-// block and still resumes, held only by the script's unset.
+// settings name both, blank; 2.1.309, below the pin's floor, gets at most its
+// run's addresses, and still resumes, held only by the script's unset.
 //
 // Mutation: drop either switch from the unsets, or unset them only on a fresh
 // start or only where the pin applies, and a resumed harness starts with it;
@@ -677,10 +678,15 @@ func TestAResumeUnsetsWhatMovesWhatItHandsItsModel(t *testing.T) {
 		"CLAUDE_CODE_REMOTE": "true"}
 	// ONE RELEASE ON EACH SIDE OF THE PIN'S FLOOR, held to it here, so a floor
 	// that moves past either fails this case rather than leave a side unplayed.
+	const gateway = "https://gateway.example.com"
 	releases := []struct {
 		release string
 		pinned  bool
-	}{{release: "2.1.310", pinned: true}, {release: "2.1.309", pinned: false}}
+		signIn  map[string]string
+		env     map[string]string // the block the settings hold below the floor
+	}{{release: "2.1.310", pinned: true}, {release: "2.1.309"}, {release: "2.1.309",
+		signIn: map[string]string{"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": gateway},
+		env:    claudeSwitches(t, map[string]string{"ANTHROPIC_BASE_URL": gateway})}}
 	for _, r := range releases {
 		if executor.ReleaseAtLeast(r.release, executor.ClaudeSettingsPinFloor) != r.pinned {
 			t.Fatalf("%s is no longer on the side of the pin's floor, %s, this case plays it on (takes the pin: %v)",
@@ -689,12 +695,18 @@ func TestAResumeUnsetsWhatMovesWhatItHandsItsModel(t *testing.T) {
 	}
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		for _, r := range releases {
-			t.Run(r.release, func(t *testing.T) {
+			label := r.release
+			if r.signIn != nil {
+				label += ", signed in"
+			}
+			t.Run(label, func(t *testing.T) {
 				t.Parallel()
+				given := maps.Clone(seat)
+				maps.Copy(given, r.signIn)
 				runner, b := realBoxUnder(t, sh)
 				p := paths(b)
 				writeBoxStandIn(t, b, p.BinDir()+"/claude", sessionHarness(r.release))
-				_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin", Env: seat})
+				_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin", Env: given})
 				// THE FRESH RUN'S RECORD CLEARED, so the resumed run's own is read
 				// and a harness that never started reads as none.
 				for _, file := range []string{b.Home() + "/env", b.Home() + "/argv"} {
@@ -703,7 +715,7 @@ func TestAResumeUnsetsWhatMovesWhatItHandsItsModel(t *testing.T) {
 					}
 				}
 				_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
-					Env: seat})
+					Env: given})
 				if !res.Continued {
 					t.Fatalf("the run did not continue its session:\n%s", boxFile(t, b, p.Err()))
 				}
@@ -733,12 +745,12 @@ func TestAResumeUnsetsWhatMovesWhatItHandsItsModel(t *testing.T) {
 					t.Fatalf("the settings the resumed harness was handed, %q, do not read: %v", named, err)
 				}
 				if !r.pinned {
-					// NO PIN BEHIND THE UNSET: these settings name no variable, so
-					// the environment above is all that holds the switches off.
-					if settings.Env != nil {
+					// NO PIN BEHIND THE UNSET: these settings name neither switch, so
+					// the environment above is all that holds them off.
+					if !maps.Equal(settings.Env, r.env) || (settings.Env == nil) != (r.env == nil) {
 						got, _ := json.Marshal(settings.Env)
-						t.Errorf("the settings %s was handed, %q, hold env %s, which a release older than the "+
-							"pin's floor is not handed", r.release, named, got)
+						t.Errorf("the settings %s was handed, %q, hold env %s, want %v: a release older than the "+
+							"pin's floor is handed no pin", label, named, got, r.env)
 					}
 					return
 				}

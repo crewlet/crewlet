@@ -26,7 +26,7 @@ const (
 // fireSettles is how long a fire's turn is given to finish before its fire is
 // counted: a turn still running has not moved anything yet, so counting its
 // fire as moving nothing would be false advice. Aged on the fleet's time from
-// the claim's stamp ([schedule.Run.FiredAt]), so no node counts it early.
+// the send's stamp ([schedule.Run.FiredAt]), so no node counts it early.
 const fireSettles = time.Hour
 
 // The tracker's, the pages' and the code host's reads of which turns moved

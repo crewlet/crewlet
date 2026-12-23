@@ -285,6 +285,8 @@ var (
 		{keys: coord.DocumentFilter(coord.IssueReportClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.InsightRecordClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.PlatformMailClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.PushDeviceClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.PushToldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},

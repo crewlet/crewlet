@@ -104,13 +104,16 @@ const span = {
 //
 // It carried the trace id as the log's TEXT search, which matches no summary
 // the engine writes, so it opened on an empty log. The engine filters by the
-// trace id every event carries (`trace_id`), and the log names it `trace=`.
+// trace id every event carries (`trace_id`), and the log names it `trace=`. The
+// address names the log's whole window too: naming none, it opened on the
+// window its reader last chose, and an older trace showed nothing.
 //
-// Mutation: send the id as `q` again, and the address has no `trace=`.
+// Mutation: send the id as `q` again, and the address has no `trace=`; drop
+// the window, and it names none.
 test("in the log opens the event log narrowed to this trace", async () => {
   await mount({ trace_id: TRACE, events: [span], truncated: false });
   fireEvent.click(screen.getByRole("button", { name: "In the log" }));
-  expect(location.hash).toBe(`#/live/events?trace=${TRACE}`);
+  expect(location.hash).toBe(`#/live/events?trace=${TRACE}&window=30d`);
 });
 
 // AN EVENT'S LINE NAMES WHAT IT IS ABOUT, and the trace draws each as a marked

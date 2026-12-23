@@ -307,6 +307,7 @@ func (QwenCode) artifactDirs(p Paths) []string { return []string{p.QwenSkills()}
 // finds its settings by a variable, and the helper hands it no MCP servers.
 func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	system := req.System
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, q.NoteInstruction())
@@ -542,6 +543,11 @@ type qwenHelperConfig struct {
 	Model    string `json:"model,omitempty"`
 	// QwenHome is where Qwen Code records the session.
 	QwenHome string `json:"qwenHome"`
+	// Record is the run's record of its session, and FreshBrief the brief of a
+	// run that starts one: what the helper says, and tells the agent, where Qwen
+	// Code lost part of the session it loads.
+	Record     string `json:"record"`
+	FreshBrief string `json:"freshBrief"`
 	// Servers are the run's MCP servers, waited for before the prompt; Bridge
 	// is the one without which the run is not started.
 	Servers []string `json:"servers"`
@@ -666,6 +672,8 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		AuthType:       qwenSignIn(req.Env),
 		Model:          req.Model,
 		QwenHome:       paths.QwenDir(),
+		Record:         paths.SessionRecord(),
+		FreshBrief:     paths.FreshBrief(),
 		Servers:        slices.Sorted(maps.Keys(req.MCPServers)),
 		MCPWaitMs:      qwenMCPWait.Milliseconds(),
 		Namespace:      sandbox.SkillNamespace,

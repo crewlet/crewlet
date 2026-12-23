@@ -3,12 +3,15 @@ package executor
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/copilottrust"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -144,6 +147,117 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 	}
 	if packed == 0 {
 		t.Fatal("no harness packs a session")
+	}
+}
+
+// NOR IS CODEX'S PUT-BACK AND HOLD: a launch has the box's shell source both from
+// [Paths.ClearScript]. [TestNoLaunchIsAnArgument] meets them under the longest home
+// Codex's socket allows alone, where one argument still holds both.
+//
+// Mutation: hand the box the script itself, and it is red.
+func TestCodexsPutBackAndHoldAreNoArgument(t *testing.T) {
+	t.Parallel()
+	b := longHomeBox{sandbox.NewFakeSandbox("box-1"), "/" + strings.Repeat("h", 3799)}
+	p := PathsFor(b)
+	if _, err := codexHomeConfig(t.Context(), homeFiles(b), p); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range b.Execs() {
+		// The kernel counts the argument's closing NUL: 131,072 bytes is refused.
+		if len(e.Command) >= 128<<10 {
+			t.Errorf("the box was handed a command of %d bytes, past the one argument Linux takes", len(e.Command))
+		}
+	}
+	raw, err := b.ReadFile(t.Context(), p.ClearScript())
+	script := string(raw)
+	if err != nil || !slices.ContainsFunc(b.Execs(), func(e sandbox.FakeExec) bool {
+		return e.Command == ". "+shellword.Quote(p.ClearScript())
+	}) {
+		t.Fatalf("the box sourced no script of the put-back and the hold (%v)", err)
+	}
+	for what, step := range map[string]string{
+		"put-back": codexRestoreHome(p),
+		"hold":     holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
+	} {
+		if !strings.Contains(script, step) {
+			t.Errorf("the script the box sourced (%d bytes) lacks the %s", len(script), what)
+		}
+	}
+}
+
+// NOR IS A QUESTION WITH A LINE FOR EACH ENTRY A PERSON WROTE: the folders a
+// config.json trusts, and the skill switches of a Codex configuration, each of which
+// a box's own shell answers however many there are.
+//
+// Mutations, each red: hand the box either question itself.
+func TestNoQuestionOfAPersonsListIsAnArgument(t *testing.T) {
+	t.Parallel()
+	b, p := directBoxHere(t)
+	folders := make([]string, 2000)
+	for i := range folders {
+		folders[i] = fmt.Sprintf("/srv/a-folder-a-person-trusts/of-many/%d", i)
+	}
+	below := sandbox.Workspace(p.Home) + "/app"
+	config, err := json.Marshal(map[string]any{"trustedFolders": append(slices.Clone(folders), below)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putAt(t, p.CopilotConfig(), string(config))
+	left, changed, err := copilotTrustsLeft(t.Context(), b, p, config, true)
+	if err != nil || !changed {
+		t.Fatalf("of %d folders the start leaves, changed %t: %v", len(folders)+1, changed, err)
+	}
+	if got, err := copilottrust.Folders(left); err != nil || !slices.Equal(got, folders) {
+		t.Errorf("the start leaves %d folders (%v), want the person's %d", len(got), err, len(folders))
+	}
+
+	skills, entries := make([]runSkill, 15), make([]codexSkillEntry, 200)
+	for i := range skills {
+		skills[i] = runSkill{name: fmt.Sprintf("crewlet:a-skill-of-the-seat-%d", i)}
+	}
+	last := p.CodexSkills() + "/" + skills[14].name + "/SKILL.md"
+	putAt(t, last, "the skill")
+	for i := range entries {
+		at := fmt.Sprintf("/srv/skills-of-a-person/%d/SKILL.md", i)
+		entries[i].Path = &at
+	}
+	entries[199].Path = &last
+	same, err := codexSkillPathsSame(t.Context(), b, entries, skills, p)
+	if err != nil {
+		t.Fatalf("of %d switches and %d skills: %v", len(entries), len(skills), err)
+	}
+	if !same(199, skills[14].name) || same(198, skills[14].name) || same(199, skills[13].name) {
+		t.Error("the last switch does not name the last skill alone")
+	}
+}
+
+// A HOME FILE LARGER THAN A COMMAND'S OUTPUT IS HELD AND READ WHOLE: a box cuts what a
+// command says at 256 KiB, and a configuration cut there reads as broken.
+//
+// Mutation: answer a home file from the hold's output, and it is red.
+func TestAHomeFileLargerThanACommandsOutputIsReadWhole(t *testing.T) {
+	t.Parallel()
+	own := strings.Repeat("# a line of a person's own\n", 300<<10/27) + "last = true\n"
+	for name, hold := range map[string]func(sandbox.Sandbox, Paths) (live string, got []byte, err error){
+		"Grok's config.toml": func(b sandbox.Sandbox, p Paths) (string, []byte, error) {
+			putAt(t, p.GrokConfig(), own)
+			got, err := holdHomeBytes(t.Context(), b, p.GrokConfig(), p.GrokConfigBox())
+			return p.GrokConfig(), got, err
+		},
+		"Codex's config.toml": func(b sandbox.Sandbox, p Paths) (string, []byte, error) {
+			putAt(t, p.CodexLiveConfig(), own)
+			got, err := codexHomeConfig(t.Context(), b, p)
+			return p.CodexLiveConfig(), []byte(got), err
+		},
+	} {
+		b, p := directBoxHere(t)
+		live, got, err := hold(b, p)
+		if err != nil || string(got) != own {
+			t.Errorf("%s of %d bytes is held as %d (%v)", name, len(own), len(got), err)
+		}
+		if readAt(live) != own {
+			t.Errorf("%s was changed by its hold", name)
+		}
 	}
 }
 

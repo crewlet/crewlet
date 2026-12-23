@@ -630,7 +630,7 @@ func TestGrokBuildsBridgeAndHooksCannotBeSwitchedOffUnseen(t *testing.T) {
 			}
 			checkNestedOff(t, box, tc.skip)
 			p := executor.PathsFor(box)
-			for _, left := range []string{p.GrokConfig(), p.GrokConfigBox(), p.GrokConfigOurs()} {
+			for _, left := range []string{p.GrokConfig(), p.GrokConfigBox()} {
 				if got := boxFile(t, box, left); got != "" {
 					t.Errorf("%s is left after the run: %q", left, got)
 				}

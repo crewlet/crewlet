@@ -269,7 +269,7 @@ func TestASessionAPreReleaseWroteIsNeverContinued(t *testing.T) {
 	_ = body.Close()
 	restored := runner.RestoresUnder(described, "")
 	restores, why := restored.Continues, restored.Why
-	const said = "the session was written by a Qwen Code that named no release this build reads"
+	const said = "the Qwen Code that wrote the session named no release this build reads"
 	if described.Version != "" || restores || !strings.Contains(why, said) ||
 		restored.Loss != executorkeep.LossReleaseFloor {
 		t.Errorf("a 0.28.4-nightly session is described at %q and restores %v (%q); want no release and "+

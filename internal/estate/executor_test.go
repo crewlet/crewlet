@@ -113,7 +113,15 @@ func sessionOf(handle, turn, conversationKey string) executordomain.Session {
 		Ending:     &ending,
 		AskExcerpt: "what " + handle + " was asked",
 		Summary:    fullSummary(),
+		WorkItem:   "worklet:t-1",
+		WorkedFor:  &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"},
 	}
+}
+
+// endedSinceOf is an ask for the turns of swe ended since, every field set.
+func endedSinceOf() executordomain.EndedSinceAsk {
+	return executordomain.EndedSinceAsk{Handle: "swe", ConversationKey: conversation, WorkItem: "worklet:t-1",
+		After: atLog(3).Packed(), At: crossedAt, Briefed: atLog(4).Packed()}
 }
 
 // captureOf is a capture of one of swe's turns with every field set.
@@ -246,6 +254,16 @@ func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness s
 	s.Harness = harness
 	return executordomain.SearchedHeads{Sessions: []executordomain.Session{s}, Cut: []string{liveTurn},
 		CutUnread: 3}, nil
+}
+
+func (l *logbook) EndedSince(_ context.Context, ask executordomain.EndedSinceAsk,
+	fresh statelog.Freshness) (executordomain.EndedSince, error) {
+	l.asked("ended_since", fresh)
+	if want := endedSinceOf(); !reflect.DeepEqual(ask, want) {
+		return executordomain.EndedSince{}, fmt.Errorf("asked %+v, want %+v", ask, want)
+	}
+	return executordomain.EndedSince{Turns: []executordomain.Session{sessionOf(ask.Handle, endedTurn,
+		ask.ConversationKey)}, Total: 9, Unbriefed: 2, Position: atLog(8)}, nil
 }
 
 func (l *logbook) Session(_ context.Context, handle, turn string,
@@ -398,7 +416,8 @@ func followUpOf(handle string) executordomain.FollowUp {
 		Task: "Check the deploy.", At: crossedAt.Add(time.Hour), Cron: "0 9 * * *", Timezone: "Europe/Paris",
 		Until: crossedAt.Add(48 * time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForCredential,
 			Seat: "ci", Login: "ci-bot", Apps: []iam.Grant{"github"}, Grants: &[]iam.Grant{"github"}},
-		ByKind: string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
+		ByKind:   string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
 		Next: crossedAt.Add(2 * time.Hour), LastFire: crossedAt.Add(time.Minute), LastLabel: "20231114T2214"}
 }
 
@@ -541,7 +560,8 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 func harnessSetOf(handle, harness string) executordomain.HarnessSet {
 	return executordomain.HarnessSet{Handle: handle, Harness: harness, Version: "1.5",
 		Files:    []executordomain.HarnessFile{harnessFileOf(handle, harness, "MEMORY.md")},
-		LeftOuts: []executordomain.HarnessLeftOut{{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}}
+		LeftOuts: []executordomain.HarnessLeftOut{{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}},
+		Unmerged: []executordomain.HarnessUnmerged{unmergedOf("memory/a.md", "d1")}}
 }
 
 // harnessTurnOf is a turn's capture with every field set: its one change
@@ -598,6 +618,23 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 	return harnessFileOf(handle, harness, path), nil
 }
 
+func (l *logbook) HarnessUnmerged(_ context.Context, handle, harness, path, digest string,
+	fresh statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	l.asked("harness_unmerged", fresh)
+	if digest == "gone" {
+		return executordomain.HarnessUnmerged{}, fmt.Errorf("%w: %s's %s text %s", executordomain.ErrNotFound,
+			handle, harness, digest)
+	}
+	return unmergedOf(path, digest), nil
+}
+
+// unmergedOf is a text no run has merged, every field of it set.
+func unmergedOf(path, digest string) executordomain.HarnessUnmerged {
+	f := harnessFileOf("swe", "claude-code", path)
+	return executordomain.HarnessUnmerged{Path: path, Kind: f.Kind, Digest: digest, Size: 9, Content: "one run's",
+		Turn: endedTurn, Provenance: &executorkeep.TurnProvenance{Turn: endedTurn, Outside: true}, KeptAt: f.WrittenAt}
+}
+
 // harnessWrote records a harness write and answers it recorded, with what an
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
@@ -625,6 +662,11 @@ func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
 func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
 	handle, harness, path, key string) (executordomain.HarnessResult, error) {
 	return l.harnessWrote(fmt.Sprintf("remove_harness_entry:%s:%s:%s:%s", handle, harness, path, key), c), nil
+}
+
+func (l *logbook) RemoveHarnessUnmerged(_ context.Context, c executordomain.Call,
+	handle, harness, path, digest string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_unmerged:%s:%s:%s:%s", handle, harness, path, digest), c), nil
 }
 
 // EVERY EXECUTOR OPERATION CROSSES WHOLE, AND A CONSUMER CANNOT TELL LOCAL FROM
@@ -678,6 +720,16 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", searchedWithin,
 		executordomain.SearchedRead())
 	sameHere(t, "searched", searched, hereSearched, err)
+
+	whole(t, "the case's ask for what ended", endedSinceOf())
+	since, err := reads.EndedSince(ctx, endedSinceOf(), executordomain.RelaunchRead())
+	if err != nil || len(since.Turns) != 1 {
+		t.Fatalf("ended since = (%+v, %v)", since, err)
+	}
+	whole(t, "the turns ended since", since)
+	whole(t, "a turn ended since", since.Turns[0])
+	hereSince, err := here.EndedSince(ctx, endedSinceOf(), executordomain.RelaunchRead())
+	sameHere(t, "ended since", since, hereSince, err)
 
 	sessionLevel := statelog.Freshness{Level: statelog.ReadSession}
 	row, err := reads.Session(ctx, "swe", liveTurn, sessionLevel)
@@ -816,6 +868,17 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a harness file the set does not hold crossed as %v", err)
 	}
 
+	unmerged, err := reads.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "d1", linearizable)
+	if err != nil || !reflect.DeepEqual(unmerged, unmergedOf("memory/a.md", "d1")) {
+		t.Errorf("unmerged text = (%+v, %v)", unmerged, err)
+	}
+	hereUnmerged, err := here.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "d1", linearizable)
+	sameHere(t, "unmerged text", unmerged, hereUnmerged, err)
+	if _, err := reads.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "gone", linearizable); !errors.Is(err,
+		executordomain.ErrNotFound) {
+		t.Errorf("an unmerged text the set does not keep crossed as %v", err)
+	}
+
 	box, err := reads.BoxArchive(ctx, "swe", endedTurn, linearizable)
 	if err != nil || !reflect.DeepEqual(box, boxOf("swe", endedTurn)) {
 		t.Errorf("box archive = (%+v, %v)", box, err)
@@ -897,7 +960,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	ending := fullEnding()
 	whole(t, "the case's ending", ending)
 	end := executordomain.NewEnd{Handle: "swe", Turn: liveTurn, ConversationKey: conversation,
-		WorkKey: "wk-1", Ask: "ship it", Ending: ending}
+		WorkKey: "wk-1", Ask: "ship it", Ending: ending, WorkItem: "worklet:t-1",
+		WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"}}
 	endCall := engineCall("op-end")
 	ended, err := writes.End(ctx, endCall, end)
 	if err != nil || ended.OpID != endCall.OpID || ended.Outcome != statelog.OutcomeApplied {
@@ -982,7 +1046,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		ConversationKey: conversation, Task: "Check the deploy.", At: crossedAt.Add(time.Hour),
 		Cron: "0 9 * * *", Timezone: "Europe/Paris", Until: crossedAt.Add(48 * time.Hour),
 		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
-			Grants: &[]iam.Grant{iam.GrantWorklet}}}
+			Grants: &[]iam.Grant{iam.GrantWorklet}},
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}}
 	whole(t, "the case's follow-up", newFollowUp)
 	scheduled, err := writes.SetFollowUp(ctx, seat, newFollowUp)
 	if err != nil || !scheduled.Recorded || scheduled.Outcome != statelog.OutcomeApplied ||
@@ -1045,6 +1110,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")
 		},
+		"remove_harness_unmerged:swe:claude-code:memory/a.md:d1": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessUnmerged(ctx, call, "swe", "claude-code", "memory/a.md", "d1")
+		},
 	} {
 		if res, err := write(); err != nil || !res.Recorded || res.Outcome != statelog.OutcomeApplied {
 			t.Errorf("%s = (%+v, %v)", name, res, err)
@@ -1064,7 +1132,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 			t.Errorf("harness turn %d ran as %+v, want the engine's %+v", i, got, turn)
 		}
 	}
-	for _, want := range []string{"head:linearizable", "searched:consistent_prefix", "session:session",
+	for _, want := range []string{"head:linearizable", "searched:consistent_prefix", "ended_since:linearizable", "session:session",
 		"sessions:consistent_prefix", "search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
 		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
 		"harness_file:linearizable", "followups_working_for:linearizable"} {

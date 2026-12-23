@@ -160,7 +160,7 @@ export function OutcomeTag({ outcome }: { outcome: string }) {
  *  by the type so a new one cannot arrive unexplained. */
 const OUTCOME_WHY: Record<string, string> = {
   fired_manually: "A person ran it now, outside its schedule",
-  skipped_catchup: "Missed, outside the catchup window",
+  skipped_catchup: "Missed, and too late to send",
   skipped_paused: "The seat was paused",
   skipped_held: "The company was on hold",
   skipped_superseded: "A later fire of this schedule ran in its place",

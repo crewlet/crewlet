@@ -128,6 +128,10 @@ type Service struct {
 	work         *roomWork
 	stopPresence func()
 
+	// people is told whom a socket says is using the dashboard. See
+	// [Options.People].
+	people People
+
 	// metrics records the socket's push lag, and judge the change
 	// visibility of what a room is pushed; nil records nothing.
 	metrics Metrics
@@ -245,6 +249,10 @@ type Options struct {
 	// told who is present is a room that lies.
 	Rooms Rooms
 
+	// People is told whom a socket says is using the dashboard. Nil tells
+	// nobody, which is a node with no broker.
+	People People
+
 	// Metrics records the socket's push lag; nil records nothing.
 	Metrics Metrics
 
@@ -306,6 +314,7 @@ func NewService(state *livestate.LiveState, opts Options) (*Service, error) {
 		interval:  opts.HealthInterval,
 		pushed:    map[string]map[string]pushedCall{},
 		rooms:     opts.Rooms,
+		people:    opts.People,
 		metrics:   opts.Metrics,
 		judge:     opts.Objectives,
 	}

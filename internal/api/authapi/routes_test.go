@@ -51,6 +51,7 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 		"/auth/session", "/auth/token", "/auth/step-up",
 		"/auth/totp", "/auth/totp/recovery", "/auth/password",
 		"/auth/logout/all", "/auth/logout/{lineage}", authapi.PathAuthOIDCLink,
+		authapi.PathAuthPush, authapi.PathAuthPush + "/{id}",
 	}
 
 	mux := &recordingMux{}
@@ -71,7 +72,7 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 					"nobody can enter", pattern)
 			}
 		case slices.Contains(guarded, path):
-			if auth.Unguarded(strings.Replace(path, "{lineage}", "abc", 1)) {
+			if auth.Unguarded(strings.NewReplacer("{lineage}", "abc", "{id}", "abc").Replace(path)) {
 				t.Errorf("%s is declared guarded here and the guard exempts "+
 					"it: this surface ends sessions and enrols second "+
 					"factors, and an exempt one is a credential surface "+

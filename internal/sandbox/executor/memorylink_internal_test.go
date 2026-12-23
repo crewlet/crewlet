@@ -194,7 +194,7 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 					open = closeDir(t, target)
 				}
 
-				take, err := s.runner.TakeMemory(t.Context(), box, []string{secret}, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, []string{secret}, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -247,7 +247,7 @@ func TestATakeReadsAMemoryDirectoryTheRunMadeALink(t *testing.T) {
 				if s.stands {
 					left[s.scope.stored()] = executorkeep.LeftPlaceUnusable
 				}
-				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 ||
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil, true); err != nil || len(take.Changes) != 0 ||
 					!maps.Equal(leftByPath(take), left) {
 					t.Errorf("a take after the next launch hands back %v and leaves out %v (%v), want nothing and %v",
 						keysOf(changesByPath(take)), take.LeftOut.Files, err, left)
@@ -306,7 +306,7 @@ func TestALinkMadeBeforeTheLaunchCostsNoFile(t *testing.T) {
 					if linked := fi.Mode()&os.ModeSymlink != 0; linked != s.scope.Shared {
 						t.Errorf("after launch %d the directory is %v, want a link still only for a shared scope", i, fi.Mode())
 					}
-					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -369,7 +369,7 @@ func TestTheBoundsHoldBehindAMemoryDirectorysLink(t *testing.T) {
 				if linked {
 					moveBehindLink(t, dir, filepath.Join(PathsFor(box).Home, "dotfiles", "mem"))
 				}
-				take, err := r.TakeMemory(t.Context(), box, []string{secret}, nil)
+				take, err := r.TakeMemory(t.Context(), box, []string{secret}, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -418,7 +418,7 @@ func TestATakeNamesTheOtherKeysBehindALink(t *testing.T) {
 			parent := path.Dir(s.dir(t, box))
 			put(t, parent, "another-key/note.md", "another's\n")
 			moveBehindLink(t, parent, leadTarget(t, box, leadsHome))
-			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -469,7 +469,7 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 	for _, sh := range boxShellsAndTools(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			r, plain, _ := memoryBox(t)
-			box := underShellBox{Sandbox: plain, argv: sh.argv}
+			box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
 			paths := PathsFor(box)
 			settings := func(dir string) {
 				put(t, paths.ClaudeConfigDir(), "settings.json", `{"autoMemoryDirectory":"~/`+dir+`"}`)
@@ -492,7 +492,7 @@ func TestEveryBoxShellReadsALinkedMemoryDirectoryAlike(t *testing.T) {
 			put(t, theirs, theOwnFile, theOwnText)
 			link(t, theirs, newer)
 
-			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -573,7 +573,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 				case aFile, fileItself:
 					put(t, path.Dir(at), path.Base(at), "not a directory\n")
 				}
-				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -614,7 +614,7 @@ func TestATakeDeletesNothingWhatStandsInItsDirectorysWayHides(t *testing.T) {
 					}
 					put(t, dir, s.under(s.files[1]), "what this run made there\n")
 				}
-				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil {
+				if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil, true); err != nil {
 					t.Fatal(err)
 				}
 				why = leftByPath(take)[s.scope.stored()]
@@ -722,7 +722,7 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 						open = closeDir(t, target)
 					}
 
-					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -769,13 +769,13 @@ func TestALinkBelowAMemoryDirectoryDeletesNothingBehindIt(t *testing.T) {
 							t.Errorf("the next launch left %s reading %q, want the seat's", f.Path, got)
 						}
 					}
-					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 {
+					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil, true); err != nil || len(take.Changes) != 0 {
 						t.Errorf("a take after the next launch changes %v (%v), want nothing", keysOf(changesByPath(take)), err)
 					}
 					if err := os.RemoveAll(filepath.Join(dir, path.Dir(b.old))); err != nil {
 						t.Fatal(err)
 					}
-					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil {
+					if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil, true); err != nil {
 						t.Fatal(err)
 					}
 					if c, ok := changesByPath(take)[scope+b.old]; !ok || !c.Removed() || len(take.Changes) != 1 ||
@@ -836,7 +836,7 @@ func TestALinkTheLaunchFoundBelowAScopeTakesNothingInItsPlace(t *testing.T) {
 					t.Fatal(err)
 				}
 				put(t, dir, b.top, hermesSkill("deploy")+"the run's own\n")
-				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -869,7 +869,7 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 				t.Run(sh.name+"/"+big+"/"+tree, func(t *testing.T) {
 					t.Parallel()
 					r, plain, _ := memoryBox(t)
-					box := underShellBox{Sandbox: plain, argv: sh.argv}
+					box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
 					paths := PathsFor(box)
 					launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: notes, Content: "a\n"},
 						sandbox.HarnessMemoryFile{Path: agents, Content: "r\n"}))
@@ -884,7 +884,7 @@ func TestTheBoxStopsAMemoryScopesListingAtItsBound(t *testing.T) {
 					if tree == "a link" {
 						moveBehindLink(t, dirs[big], filepath.Join(paths.Home, "dotfiles", "mem"))
 					}
-					take, err := r.TakeMemory(t.Context(), box, nil, nil)
+					take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -1081,7 +1081,7 @@ func TestAListingReadsNoMoreFilesThanItsBound(t *testing.T) {
 				}
 				scopes := []memoryListScope{{dir: "a", stored: "a", enter: true, above: true},
 					{dir: "b", stored: "b", enter: true, above: true}}
-				read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil, scopes,
+				read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil, scopes,
 					memoryListEach(bounds), bounds)
 				if err != nil {
 					t.Fatal(err)
@@ -1149,7 +1149,7 @@ func TestAListingReadsOnlySoManyFilesAlone(t *testing.T) {
 				put(t, filepath.Join(paths.Home, "a"), "n"+strconv.Itoa(i)+".md", "n\n")
 			}
 			each := withWc(t, sh, memoryListEach(bounds), "sized \"$@\"\nfor a; do case $a in a/*) printf m >> \"$a\"; break ;; esac; done\n")
-			read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil,
+			read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil,
 				[]memoryListScope{{dir: "a", stored: "a"}}, each, bounds)
 			if err != nil || len(read.unlisted) != 0 {
 				t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)
@@ -1179,7 +1179,7 @@ func TestAListingHoldsEveryFileOfALargeDirectory(t *testing.T) {
 		Scopes: []memoryScope{{Dir: "notes", Kind: executorkeep.FileMemory}}}
 	for _, sh := range boxShellsAndTools(t) {
 		argv := append([]string{"sh", "-c", `ulimit -s 512; exec "$@"`, "_"}, sh.argv...)
-		read, err := listMemory(t.Context(), underShellBox{Sandbox: box, argv: argv}, paths, row, nil, nil)
+		read, err := listMemory(t.Context(), underShellBox{homeBox: asHomeBox(box), argv: argv}, paths, row, nil, nil)
 		if err != nil || len(read.files) != files && len(read.unlisted) == 0 {
 			t.Errorf("%s: the listing ended whole with %d files of %d (%v)", sh.name, len(read.files), files, err)
 		}
@@ -1226,7 +1226,7 @@ func TestAListingWhoseNamesDoNotAllArriveIsNotWhole(t *testing.T) {
 					put(t, filepath.Join(paths.Home, "notes"), "n"+strconv.Itoa(i)+".md", "n\n")
 				}
 				argv := append(slices.Clone(sh.argv), "-c", tc.stand+`; eval "$2"`, "sh")
-				read, err := listMemory(t.Context(), underShellBox{Sandbox: plain, argv: argv}, paths, row, nil, nil)
+				read, err := listMemory(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: argv}, paths, row, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1264,8 +1264,8 @@ func TestABoxWithNoXargsLosesNothingOfTheSeats(t *testing.T) {
 			t.Parallel()
 			box, mem := storesBox(t), s.memory()
 			first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
-			without := underShellBox{Sandbox: box, argv: []string{"sh", "-c", `xargs() { return 127; }; eval "$2"`, "sh"}}
-			take, err := s.runner.TakeMemory(t.Context(), without, nil, nil)
+			without := underShellBox{homeBox: asHomeBox(box), argv: []string{"sh", "-c", `xargs() { return 127; }; eval "$2"`, "sh"}}
+			take, err := s.runner.TakeMemory(t.Context(), without, nil, nil, true)
 			if why := leftByPath(take)[s.scope.stored()]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftUnlisted {
 				t.Errorf("the take changes %v and names the scope %q (%v), want none and %q", keysOf(changesByPath(take)), why, err,
 					executorkeep.LeftUnlisted)
@@ -1274,7 +1274,7 @@ func TestABoxWithNoXargsLosesNothingOfTheSeats(t *testing.T) {
 				return // its clear fails the launch, which shows it no owner
 			}
 			launchMemory(t, s.runner, without, mem, sandbox.MemorySetup{From: first})
-			if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil); err != nil || len(take.Changes) != 0 {
+			if take, err = s.runner.TakeMemory(t.Context(), box, nil, nil, true); err != nil || len(take.Changes) != 0 {
 				t.Errorf("the take after that box's launch changes %v (%v), want none", keysOf(changesByPath(take)), err)
 			}
 		})
@@ -1377,7 +1377,7 @@ func TestAListingReadsAChunkOfFilesAsEachAlone(t *testing.T) {
 						"set -- $(for a; do case $a in notes/n??.md) echo \"$a\" ;; esac; done)\n"+
 						"[ $# -gt 1 ] || exit $c\n: > moved\n"+does+"\nexit $c\n")
 				}
-				read, err := listScopes(t.Context(), underShellBox{Sandbox: plain, argv: sh.argv}, paths, row, nil,
+				read, err := listScopes(t.Context(), underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}, paths, row, nil,
 					[]memoryListScope{{dir: "notes", stored: "notes", above: true}}, each, memoryListBounds)
 				if err != nil || len(read.unlisted) != 0 {
 					t.Fatalf("the listing: %v, unlisted %v", err, read.unlisted)

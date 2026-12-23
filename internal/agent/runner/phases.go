@@ -113,8 +113,8 @@ type Config struct {
 	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
 
 	// TaskLeft reads how the task the turn works on ended for its seat since the
-	// turn began, nil where it did not or the read does not show it. Asked as each
-	// relaunch's brief is written. Nil is a turn on no task of the engine's tracker.
+	// turn's work began, nil where it did not or the read does not show it. Asked as
+	// each launch's brief is written. Nil is a turn on no task of the engine's tracker.
 	TaskLeft func(ctx context.Context) (*prompts.TaskLeft, error)
 
 	// Context is what this seat remembers, its company has written down, it has
@@ -274,6 +274,11 @@ type RunsAround interface {
 
 	// Tools is the tools the run is offered while Around finds any.
 	Tools() []tools.Callable
+
+	// Meanwhile is every turn of the seat that ended, since turnID's turn
+	// began, in its conversation or on its work item; briefed is the position
+	// its last brief told them through, zero for none.
+	Meanwhile(ctx context.Context, turnID string, briefed int64) (prompts.Meanwhile, error)
 }
 
 // Meets is the engine's meet desk as a run's launch reads it.
@@ -700,8 +705,10 @@ type RunRecord struct {
 
 	// LaunchID is the job this resume collected ([sandbox.PendingRun.LaunchID]
 	// when the claim took it): it tells one collected run's record from the next,
-	// as a turn can launch more than once.
-	LaunchID string
+	// as a turn can launch more than once; LaunchSeq is its place among the
+	// turn's launches ([sandbox.PendingRun.LaunchSeq]).
+	LaunchID  string
+	LaunchSeq int64
 
 	// RefusedReplies are the replies the engine refused as too large to hand the
 	// run ([turn.Work.RefusedReplies], sandbox.PendingRun.RoundRefusals), carried
@@ -849,7 +856,7 @@ func (r *Runner) Execute(ctx context.Context, round int, notes string, history [
 	return work, surface, ran
 }
 
-// taskLeft is the section that tells a relaunched run its task is over or no longer
+// taskLeft is the section that tells a run its task is over or no longer
 // its seat's ([Config.TaskLeft]), "" where neither shows: SILENCE IS NOT "STILL
 // YOURS", since the read may be behind. One that fails is logged and holds nothing
 // up. Told again by every later brief, for as long as it is true.

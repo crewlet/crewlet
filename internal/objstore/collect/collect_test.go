@@ -171,6 +171,9 @@ type backend struct {
 	mu         sync.Mutex
 	pending    []objstore.Pending
 	pendingErr error
+	// pendingTail is what a listing of the uploads answers once it has
+	// handed on every one.
+	pendingTail error
 	// listTail is what a listing answers once it has handed on every
 	// object — an S3 gateway's ErrUndated, say — and listErr what it
 	// answers before handing on any.
@@ -219,7 +222,7 @@ func (b *backend) Clock(ctx context.Context) (time.Time, error) {
 
 func (b *backend) Pending(ctx context.Context, visit func(objstore.Pending) error) error {
 	b.mu.Lock()
-	held, failure := slices.Clone(b.pending), b.pendingErr
+	held, failure, tail := slices.Clone(b.pending), b.pendingErr, b.pendingTail
 	b.mu.Unlock()
 	if failure != nil {
 		return failure
@@ -228,6 +231,9 @@ func (b *backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 		if err := visit(p); err != nil {
 			return err
 		}
+	}
+	if tail != nil {
+		return tail
 	}
 	return ctx.Err()
 }

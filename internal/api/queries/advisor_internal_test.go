@@ -20,6 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	_ "github.com/crewlet/crewlet/internal/googleads" // its catalog, which gives a retirement date
+	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
@@ -321,11 +323,7 @@ func TestABlockingFindingsNoticeNamesItsFinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Without the build's own API retirements, which follow its catalogs and
-		// the date rather than any finding.
-		return slices.DeleteFunc(got.(AdvisorNotices).Notices, func(n notice.Notice) bool {
-			return n.Class == notice.ClassAPIVersionRetiring
-		})
+		return got.(AdvisorNotices).Notices
 	}
 	got := notices(row)
 	if len(got) != 1 || got[0].Finding == nil || got[0].Finding.ID != "f-1" || got[0].Finding.Fix != f.Fix.Sentence {
@@ -499,19 +497,80 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	since := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a",
 		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "apple_search_ads", Vendor: "Apple", OffsetSeconds: 300, Since: since}}},
+			{Product: "apple_ads", Vendor: "Apple", OffsetSeconds: 300, Since: since}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet}.growthNotices(t.Context(), since.Add(time.Hour))
+	sources := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
+		Company: companyOn(config.Integrations{AppleAds: &config.AppleAds{Enabled: true}})}
+	got, read := sources.growthNotices(t.Context(), since.Add(time.Hour))
 	if !read {
 		t.Fatal("the status records read as unread")
 	}
 	if !slices.ContainsFunc(got, func(n notice.Notice) bool {
-		return n.Class == notice.ClassClockSkew && n.Subject.Name == "apple_search_ads" &&
+		return n.Class == notice.ClassClockSkew && n.Subject.Name == "apple_ads" &&
 			slices.Equal(n.Nodes, []string{"node-a"})
 	}) {
-		t.Errorf("the notices are %+v, want node-a's clock skew at apple_search_ads", got)
+		t.Errorf("the notices are %+v, want node-a's clock skew at apple_ads", got)
+	}
+}
+
+// companyOn is a running company whose integrations are on.
+func companyOn(on config.Integrations) func() (*config.Company, *org.Organization) {
+	return func() (*config.Company, *org.Organization) { return &config.Company{Integrations: on}, nil }
+}
+
+// A GROWTH NOTICE IS OF A PRODUCT THE COMPANY HAS ON. Every build carries every
+// product's catalog, so a retirement would reach companies that never connected
+// the product; and a node keeps a refused clock until a later call is accepted,
+// which a product turned off since never makes, so its notice would never close.
+//
+// Mutation: leave the notices of a product that is off in, and the first two
+// companies are told of both.
+func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
+	t.Parallel()
+	ads, ok := growth.CatalogOf(config.GoogleAdsKind)
+	if !ok || ads.Retires.IsZero() {
+		t.Fatalf("the Google Ads catalog gives no retirement date (%v), which this case reads", ads.Retires)
+	}
+	now := ads.Retires.Add(-24 * time.Hour)
+	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
+	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
+		Owner: "node-a:1", TTL: time.Minute,
+	})
+	if err != nil || presence == nil {
+		t.Fatalf("claim node-a's presence: %v, %v", presence, err)
+	}
+	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a",
+		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
+			{Product: "apple_ads", Vendor: "Apple", OffsetSeconds: 300, Since: now}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	retiring := notice.ClassAPIVersionRetiring + " " + config.GoogleAdsKind + "/" + ads.Version
+	for _, c := range []struct {
+		name string
+		on   config.Integrations
+		want []string
+	}{
+		{"no product connected", config.Integrations{}, nil},
+		{"both turned off", config.Integrations{GoogleAds: &config.GoogleAds{}, AppleAds: &config.AppleAds{}}, nil},
+		{"Google Ads on", config.Integrations{GoogleAds: &config.GoogleAds{Enabled: true}}, []string{retiring}},
+		{"Apple Ads on", config.Integrations{AppleAds: &config.AppleAds{Enabled: true}},
+			[]string{notice.ClassClockSkew + " apple_ads"}},
+	} {
+		notices, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
+			Company: companyOn(c.on)}.growthNotices(t.Context(), now)
+		if !read {
+			t.Fatalf("%s: the status records read as unread", c.name)
+		}
+		var got []string
+		for _, n := range notices {
+			got = append(got, n.Class+" "+n.Subject.Name)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: told of %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

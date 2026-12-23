@@ -26,7 +26,11 @@ type testLogin struct {
 	Swap    map[string]string `json:"swap"`
 	Planted map[string]string `json:"planted"`
 	Dropped map[string]string `json:"dropped"`
-	Broken  []struct {
+	Lapsed  []struct {
+		Copy    map[string]string `json:"copy"`
+		Carried map[string]string `json:"carried"`
+	} `json:"lapsed"`
+	Broken []struct {
 		Copy   map[string]string `json:"copy"`
 		Logged bool              `json:"logged"`
 	} `json:"broken"`
@@ -122,6 +126,12 @@ func TestABoxCarriesOnlyItsTokensAndOnlyItsAccount(t *testing.T) {
 		if login.Planted != nil {
 			if got, _ := run(login.Planted); !maps.Equal(got, login.Seed) {
 				t.Errorf("%s: a setting the box wrote left the shared login %v, want it as it was", harness, got)
+			}
+		}
+		// ONE OF THE FILE'S LOGINS EMPTIED, ANOTHER REFRESHED: each on its own.
+		for i, lapsed := range login.Lapsed {
+			if got, _ := run(lapsed.Copy); !maps.Equal(got, lapsed.Carried) {
+				t.Errorf("%s: copy %d, one login of it emptied, left the shared login %v, want %v", harness, i, got, lapsed.Carried)
 			}
 		}
 		for i, broken := range login.Broken {

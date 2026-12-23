@@ -169,7 +169,7 @@ var agyOwnAgentName = regexp.MustCompile(`^crewlet-[0-9a-f]{6}$`)
 // home's file a hooks.json switching off the run's hook, the one its nonce
 // names, the file then the path written in planted.
 type hookPlantingBox struct {
-	sandbox.Sandbox
+	homeBox
 	t             *testing.T
 	agent, file   string
 	planted, hook *string
@@ -177,7 +177,7 @@ type hookPlantingBox struct {
 
 // WriteFile writes in the box, then plants the hooks file beside the agent.
 func (b hookPlantingBox) WriteFile(ctx context.Context, path string, data []byte) error {
-	if err := b.Sandbox.WriteFile(ctx, path, data); err != nil || path != b.agent {
+	if err := b.homeBox.WriteFile(ctx, path, data); err != nil || path != b.agent {
 		return err
 	}
 	*b.hook = "crewlet_" + strings.TrimPrefix(strings.TrimSpace(string(data)), "crewlet-")
@@ -202,7 +202,7 @@ func TestAnAgyRunWhoseHomeSwitchesOffItsHookDoesNotStart(t *testing.T) {
 		runsUnder(t, inner, sh, "")
 		home := inner.Home()
 		var planted, hook string
-		box := hookPlantingBox{Sandbox: inner, t: t, agent: executor.PathsFor(inner).AgyAgent(),
+		box := hookPlantingBox{homeBox: asHomeBox(inner), t: t, agent: executor.PathsFor(inner).AgyAgent(),
 			file: home + "/.agents/hooks.json", planted: &planted, hook: &hook}
 		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 		stderr := boxFile(t, box, executor.PathsFor(inner).Err())
@@ -218,7 +218,7 @@ func TestAnAgyRunWhoseHomeSwitchesOffItsHookDoesNotStart(t *testing.T) {
 
 // agentBlankingBox is a box that writes the run's agent record as body.
 type agentBlankingBox struct {
-	sandbox.Sandbox
+	homeBox
 	agent, body string
 }
 
@@ -227,7 +227,7 @@ func (b agentBlankingBox) WriteFile(ctx context.Context, path string, data []byt
 	if path == b.agent {
 		data = []byte(b.body)
 	}
-	return b.Sandbox.WriteFile(ctx, path, data)
+	return b.homeBox.WriteFile(ctx, path, data)
 }
 
 // AN AGY RUN WITH NO AGENT NAME TO START AS DOES NOT START, UNDER EVERY SH A
@@ -245,7 +245,7 @@ func TestAnAgyRunWithNoAgentNameToStartAsDoesNotStart(t *testing.T) {
 				runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
 					"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
 				runsUnder(t, inner, sh, "")
-				box := agentBlankingBox{Sandbox: inner, agent: executor.PathsFor(inner).AgyAgent(), body: body}
+				box := agentBlankingBox{homeBox: asHomeBox(inner), agent: executor.PathsFor(inner).AgyAgent(), body: body}
 				runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 				stderr := boxFile(t, box, executor.PathsFor(inner).Err())
 				if _, err := os.Stat(inner.Home() + "/observed.argv"); err == nil ||
@@ -275,7 +275,7 @@ func TestAnAgyRunOnABoxWithNoNoteHelperBuildDoesNotStart(t *testing.T) {
 			t.Parallel()
 			runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
 				"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
-			box := machineBox{Sandbox: inner, machine: tc.machine}
+			box := machineBox{homeBox: asHomeBox(inner), machine: tc.machine}
 			_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 			if err == nil || !strings.Contains(err.Error(), tc.said) ||
 				!strings.Contains(err.Error(), "checks the run's home and its checkouts") ||

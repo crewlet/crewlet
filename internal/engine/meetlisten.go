@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -167,7 +168,8 @@ const (
 	// meetHeard is a hold handed the meet's messages.
 	meetHeard meetHold = "heard"
 	// meetOtherMail is a hold ended by other mail for its job: a person's
-	// note, or a wake item for it, which reaches the run at its next step.
+	// note, or a wake item for it, which reaches the run at its next step
+	// ([waitMail]).
 	meetOtherMail meetHold = "other_mail"
 	// meetNothingYet is a hold that reached its bound with nothing heard.
 	meetNothingYet meetHold = "no_message_yet"
@@ -183,17 +185,15 @@ const (
 var errHoldCut = errors.New("engine: the job holding the wait moved on")
 
 // holdInMeet holds job of turn's run, on handle's seat, waiting as key's
-// participant, in meet id for at most bound: until the meet's next messages are handed to it ([meetListens]), or
-// other mail waits for the job on its record, which the run's notes watch
-// shows ([sandbox.PendingStore.WatchNotes]), or the meet's record, states (a
-// [meet.Store.Watch]; nil watches none), says it closed or the seat is out of
-// it, or the bound. Registered before
-// the first view, so no message falls between the two; mail waiting already
-// ends it at once. A hold cut, its call's context ended or its job moved on,
-// files what it was handed as notes for the job, each once by its id, and tells
-// the writer of one the job's record has no room for that it was not delivered
-// ([Engine.tellNotDelivered]), so no message a delivery acknowledged as heard is
-// lost unsaid to a call nobody returned.
+// participant, in meet id for at most bound: until the meet's next messages are
+// handed to it ([meetListens]), or its job has other mail ([waitMail]), or the
+// meet's record, states (a [meet.Store.Watch]; nil watches none), says it closed
+// or the seat is out of it. Registered before the first view, so no message
+// falls between the two. A hold cut, its call's context ended or its job moved
+// on, files what it was handed as notes for the job, each once by its id, and
+// tells the writer of one the job's record has no room for that it was not
+// delivered ([Engine.tellNotDelivered]), so no message a delivery acknowledged
+// as heard is lost unsaid to a call nobody returned.
 func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, id uuid.UUID,
 	bound time.Duration, states <-chan meet.Meet) ([]meetHeardMsg, meetHold, error) {
 
@@ -228,6 +228,16 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 		}
 		return nil, "", why
 	}
+	mail := e.runSteers.mailFor(turn, job)
+	// end is the hold over and its call answered: with what it heard, the
+	// message in hand ahead of the rest, else with how it ended.
+	end := func(how meetHold, heard ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
+		mail.answered()
+		if heard = append(heard, take()...); len(heard) > 0 {
+			return heard, meetHeard, nil
+		}
+		return nil, how, nil
+	}
 	views, err := e.runSteers.store.WatchNotes(watch, turn)
 	if err != nil {
 		return cut(err)
@@ -241,21 +251,18 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 				// CUT AS IT WAS HANDED: nobody reads this call's answer.
 				return cut(ctx.Err(), first)
 			}
-			return append([]meetHeardMsg{first}, take()...), meetHeard, nil
+			return end(meetHeard, first)
 		case view, ok := <-views:
 			switch {
 			case !ok:
 				return cut(fmt.Errorf("engine: the notes of run %s stopped: %w", turn, ctx.Err()))
 			case !view.Found || view.EndingDecided || view.LaunchID != job:
 				return cut(errHoldCut)
-			case mailFor(view, job):
-				if heard := take(); len(heard) > 0 {
-					return heard, meetHeard, nil
-				}
-				return nil, meetOtherMail, nil
+			case mail.ends(view):
+				return end(meetOtherMail)
 			}
 		case m, ok := <-states:
-			end := meetHoldClosed
+			how := meetHoldClosed
 			switch {
 			case !ok:
 				// THE WATCH ENDED (its meet purged, or the call cut): the
@@ -267,28 +274,102 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 				if in && p.State == meet.StateJoined {
 					continue
 				}
-				end = meetHoldLeft
+				how = meetHoldLeft
 			}
-			if heard := take(); len(heard) > 0 {
-				return heard, meetHeard, nil
-			}
-			return nil, end, nil
+			return end(how)
 		case <-timer.C:
-			if heard := take(); len(heard) > 0 {
-				return heard, meetHeard, nil
-			}
-			return nil, meetNothingYet, nil
+			return end(meetNothingYet)
 		case <-ctx.Done():
 			return cut(ctx.Err())
 		}
 	}
 }
 
-// mailFor reports whether a note waits for job on the record view shows: a
-// person's note or a wake item for it, never a late call's result, which is
-// the run's own call and no mail.
-func mailFor(view sandbox.NotesView, job string) bool {
-	return slices.ContainsFunc(view.Steer.Notes, func(n sandbox.RunNote) bool {
-		return n.Waiting() && n.IsFor(job) && n.LateCall == nil
-	})
+// waitMail is a run's mail as one held wait of its job reads it: what the job's
+// inbox hands over ([runSteers.waiting]). No step of the job ends while the call
+// is held, so mail its model lacks ends the wait: what comes while it holds, and
+// what it began with that a step is still to hand over
+// ([sandbox.RunNote.AwaitsStep]).
+//
+// A MESSAGE ENDS ONE WAIT THAT BEGINS WITH IT, and another only once the run was
+// handed mail since, which may have left it over. The step that wait's answer
+// ends hands it over if any step does, and nothing says that none will: a poll
+// queued it already, the harness asks for no mail, or a subagent waits, whose
+// steps are handed none. One that ended every wait would let the run hear nobody.
+type waitMail struct {
+	steers    *runSteers
+	turn, job string
+
+	// began is what the wait began with, nil before its first view, and last
+	// what the job's last wait to be answered did ([runInbox.waited]).
+	began *waitBegan
+	last  *atomic.Pointer[waitBegan]
+}
+
+// waitBegan is the mail a held wait began with, by message id, true where a step
+// was still to hand it over, and the record's count of reads
+// ([sandbox.RunSteer.Reads]) as the wait last saw it.
+type waitBegan struct {
+	mail  map[string]bool
+	reads int
+}
+
+// mailFor is the mail of job, of turn's run, for a wait that begins now. One of a
+// job whose session is over has no wait before it, and is none to a later one.
+func (s *runSteers) mailFor(turn, job string) *waitMail {
+	kept, _ := s.waited.Load(job)
+	last, bound := kept.(*atomic.Pointer[waitBegan])
+	if !bound {
+		last = new(atomic.Pointer[waitBegan])
+	}
+	return &waitMail{steers: s, turn: turn, job: job, last: last}
+}
+
+// ends reports whether view, the record as the wait next reads it, holds mail
+// that ends the wait.
+func (m *waitMail) ends(view sandbox.NotesView) bool {
+	first := m.began == nil
+	if first {
+		m.began = &waitBegan{mail: map[string]bool{}}
+	}
+	m.began.reads = view.Steer.Reads
+	last, ended := m.last.Load(), false
+	for _, o := range m.steers.waiting(m.turn, view.Steer.Notes, m.job) {
+		awaits := o.held.AwaitsStep(m.job)
+		for _, id := range o.messageIDs() {
+			if first {
+				m.began.mail[id] = awaits
+			}
+			waited := last != nil && last.mail[id] && last.reads == view.Steer.Reads
+			if _, began := m.began.mail[id]; !began || awaits && !waited {
+				ended = true
+			}
+		}
+	}
+	return ended
+}
+
+// answered is the wait's call answered: what it began with has ended the one
+// wait it ends.
+func (m *waitMail) answered() {
+	if m.began != nil {
+		m.last.Store(m.began)
+	}
+}
+
+// messageIDs is the messages o hands its job, by id: a person's note, or each
+// wake of an item, which another may join while nothing has served it. None for
+// a late call's result, in which nobody says anything.
+func (o openedNote) messageIDs() []string {
+	switch {
+	case o.call != nil:
+		return nil
+	case o.wakes == nil:
+		return []string{o.held.ID}
+	}
+	ids := make([]string, 0, len(o.wakes))
+	for _, w := range o.wakes {
+		ids = append(ids, w.ID)
+	}
+	return ids
 }

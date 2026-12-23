@@ -194,7 +194,9 @@ var allowed = []Allowance{
 	// lines and `--- PASS: TestTheContainerModeRunsTheSameProtocol` — so each
 	// entry covers a workstation without docker or podman, or, where its Why
 	// says so, one whose containers cannot reach it at their network's gateway.
-	// If one ever starts skipping in CI, this gate is what says so.
+	// This gate lets an environment skip by without a word, in CI too: what
+	// catches a runner without one is imagetest.Require, which every case here
+	// takes its runtime from and which fails it on a GitHub runner.
 	// -----------------------------------------------------------------
 	{
 		Package: "internal/e2e",
@@ -261,13 +263,21 @@ var allowed = []Allowance{
 
 	// -----------------------------------------------------------------
 	// Environment: a container runtime (imagetest.Require), to build a test
-	// image or run a real sshd. Like the container mode's case above, these do
-	// not skip in CI, whose runners have docker; each entry covers a
-	// workstation without docker or podman. An entry names the case, never one
+	// image, pull one or run a real sshd. These cannot skip in CI: on a GitHub
+	// runner Require fails the case instead. Each entry covers a workstation
+	// without docker or podman. An entry names the case, never one
 	// of its images: a case that runs a server per image skips before its
 	// per-image subtests (sshdtest.Require, which calls imagetest's), since a
 	// skip is matched to its entry by the test's exact name.
 	// -----------------------------------------------------------------
+	{
+		Package: "internal/sandbox/executor",
+		Test:    "TestARecordsDirectoryIsReadAsARealContainerHoldsIt",
+		When:    Environment,
+		Why: "Needs a usable docker or podman. It is the only case whose container holds other bytes than " +
+			"its host at one path, so the only one that proves a script's own find follows a linked records " +
+			"directory in the container; the engine's reads are proven beside it on a stand-in runtime.",
+	},
 	{
 		Package: "internal/imagetest",
 		Test:    "TestABuildThatFailsSaysWhy",

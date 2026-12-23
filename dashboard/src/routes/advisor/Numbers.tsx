@@ -149,7 +149,9 @@ function Tile({
   const compared = loading
     ? ""
     : shown === null
-      ? "Not measured yet"
+      ? stat.unread
+        ? "Couldn't be read"
+        : "Not measured yet"
       : (stat.detail ?? (delta ? `vs previous ${days} days` : ""));
   const sub: ReactNode = (
     <>
@@ -386,9 +388,12 @@ export function Charts({
 }) {
   const from = now - snapshot.days * 86_400_000;
   const count = snapshot.charts.length;
+  // KEPT FROM A WHOLE ANSWER ALONE: a source that could not be read takes its charts
+  // with it this once, which says nothing of the next load.
+  const whole = !loading && snapshot.unread.length === 0;
   useEffect(() => {
-    if (!loading) keepCharts(count);
-  }, [loading, count]);
+    if (whole) keepCharts(count);
+  }, [whole, count]);
   if (loading) {
     const held = expectedCharts();
     return held === 0 ? null : (

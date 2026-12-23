@@ -1552,6 +1552,21 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	if discarded, _ := body["discarded"].(map[string]any); discarded["op_id"] != "op-b-1" {
 		t.Fatalf("the answer %v does not name what it discarded", body)
 	}
+
+	// WHAT THE TRIM TOOK has no record to name, so its range is said in both answers.
+	node.view.Discards, node.view.Gone = nil, &statelog.GoneRecords{From: 31, To: 35}
+	node.plan.Discarded, node.plan.Gone = nil, node.view.Gone
+	for method, path := range map[string]string{
+		http.MethodGet:  "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG",
+		http.MethodPost: "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG&confirm=2023-11-14T22:13:20Z&discard=true",
+	} {
+		code, body = call(method, path)
+		gone, _ := body["gone"].(map[string]any)
+		if code != http.StatusOK || gone["from"] != float64(31) || gone["to"] != float64(35) ||
+			method == http.MethodGet && body["discarding"] != node.view.Discarding {
+			t.Errorf("%s answered %d: %v, want the records that are gone", method, code, body)
+		}
+	}
 }
 
 // AN OPERATION ID THE ENGINE DID NOT MINT IS REFUSED BY THE NODE GATE, not
