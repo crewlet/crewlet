@@ -4988,9 +4988,10 @@ antigravity-cli:
     failure_events:
       - match: [{path: ["event"], equals: "result"}, {path: ["result", "status"], equals: "ERROR"}]
         fields: [["result", "error"]]
-  # One agent_response step per model request, with its whole text and its
-  # own usage, BEFORE the calls it asked for (measured); result.usage sums
-  # the whole conversation, so it charges nothing here.
+  # One agent_response step per model request, BEFORE the calls it asked for:
+  # ACTIVE for each piece of its text, then DONE with the last piece and its
+  # own usage, all under one step_index (measured). result.usage sums the
+  # whole conversation, so it charges nothing here.
   requests:
     source: stdout
     host_namespace: "crewlet"
@@ -5002,9 +5003,17 @@ antigravity-cli:
       - match:
           - {path: ["event"], equals: "step_update"}
           - {path: ["step_update", "step_type"], equals: "agent_response"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        opens: true
+        id: ["step_update", "step_index"]
+        delta: ["step_update", "text_delta"]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "step_type"], equals: "agent_response"}
           - {path: ["step_update", "state"], equals: "DONE"}
         opens: true
-        text: ["step_update", "text_delta"]
+        id: ["step_update", "step_index"]
+        delta: ["step_update", "text_delta"]
         usage:
           input: [["step_update", "usage", "input_tokens"]]
           output: [["step_update", "usage", "output_tokens"]]
