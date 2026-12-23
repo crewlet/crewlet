@@ -124,7 +124,7 @@ func (w *Writer) RemoveTask(ctx context.Context, opID, id, project string,
 		// ONE REMOVAL IS ONE THING THAT HAPPENED, and the root's notification
 		// says it to everybody but who holds a descendant.
 		removal, err := w.tombstone(ctx, stepID(opID, "d/"+descendant.ID),
-			descendant.ID, descendant.Project, child, wentAlong(descendant, child))
+			descendant.ID, descendant.Project, child, toHolder(ChangeRemoved, descendant, &child))
 		if err = resolved(fmt.Sprintf("task %s's removal with %s",
 			descendant.ID, id), removal, err); err != nil {
 			return result, &SubtreeStopped{Verb: "removal", Root: id,
@@ -134,17 +134,18 @@ func (w *Writer) RemoveTask(ctx context.Context, opID, id, project string,
 	return result, nil
 }
 
-// wentAlong is the notice that task was removed with its parent, to who holds it
-// alone: their work on it is over, and the parent's notice names another task. Nil
-// where nobody holds it or it was finished already. It is a state notice of a task
-// that is over, so no turn starts from it (ADR-0162).
-func wentAlong(task Task, removed Tombstone) *Notify {
+// toHolder is the notice that task went into the trash with its parent, or came back
+// with it, as kind says, to who holds it alone: the parent's notice names another
+// task. Nil where nobody holds it or it is finished. The removal ends their work on it
+// and starts no turn ([SeatEndTold]); the restore starts one, as the parent's does, or
+// nobody would take the work up again.
+func toHolder(kind ChangeKind, task Task, removed *Tombstone) *Notify {
 	if task.Assignee == "" || task.Status.Group().Finished() {
 		return nil
 	}
 	after := task
-	after.Removed = &removed
-	notify := Wake{Kind: ChangeRemoved, Before: task, After: after}.Notify(nil)
+	after.Removed = removed
+	notify := Wake{Kind: kind, Before: task, After: after}.Notify(nil)
 	notify.Snapshot.Reporter, notify.Snapshot.Watchers, notify.Snapshot.Collaborators = "", nil, nil
 	return notify
 }
@@ -198,7 +199,7 @@ func (w *Writer) RestoreTask(ctx context.Context, opID, id, project string,
 	for i, descendant := range removedWith {
 		var already bool
 		restore, err := w.clearTombstone(ctx, stepID(opID, "d/"+descendant.ID),
-			descendant.ID, descendant.Project, nil, &already)
+			descendant.ID, descendant.Project, toHolder(ChangeRestored, descendant, nil), &already)
 		if err = resolved(fmt.Sprintf("task %s's restore with %s",
 			descendant.ID, id), restore, err); err != nil {
 			return result, &SubtreeStopped{Verb: "restore", Root: id,
@@ -345,7 +346,7 @@ func (w *Writer) subtreeOf(ctx context.Context, id string) ([]Task, error) {
 // `removed_with = ?`, so without the term the restore cannot use the index and
 // reads every task from the heap.
 const removedWithStatement = `
-		SELECT id, project_key FROM tracker_tasks
+		SELECT document, version, depth FROM tracker_tasks
 		WHERE removed_with IS NOT NULL AND removed_with = ?
 		  AND removed_at IS NOT NULL
 		ORDER BY depth, id`
@@ -363,14 +364,8 @@ func (w *Writer) removedWith(ctx context.Context, id string) ([]Task, error) {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var task Task
-			if err := rows.Scan(&task.ID, &task.Project); err != nil {
-				return err
-			}
-			out = append(out, task)
-		}
-		return rows.Err()
+		out, err = scanSubtree(rows, id)
+		return err
 	}); err != nil {
 		return nil, fmt.Errorf("worklet: read what was removed with %s: %w", id, err)
 	}

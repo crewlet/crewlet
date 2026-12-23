@@ -3785,12 +3785,16 @@ run as what happened: one sentence from the engine, what it names (the item, its
 link, and what else its source says of it) quoted, who did it, and any words it
 carries inside their fence. On GitHub and GitLab the sentence says whether the
 item is the seat's own or one it only takes part in. Every run of the seat on a
-Worklet task is told when that task is finished, cancelled, removed (alone or
-with its parent) or taken from the seat, and may stop there: that notice asks
-for no answer. A run that takes no message then reads it off the task's history
-as it is carried on or sent back by its reviewer: who ended or moved the task
-meanwhile, never what the run did itself. A task that could not be read is not
-reported either way. A run that waits on a person is ended instead once its task
+Worklet task is told when somebody else finishes, cancels or removes that task
+(alone or with its parent) or takes it from the seat, and may stop there: that
+notice asks for no answer. It isn't told where the task is open and the seat's
+again by then, nor to a run that began after the end. A run that takes no
+message then, or whose record is full, reads it off the task's history as it is
+carried on or sent back by its reviewer: who ended or moved the task meanwhile,
+never what the run did itself, and nobody named where the change is further back
+than the history's first page. Only there does a run hear of an end the seat made
+itself, in another run or turn. A task that could not be read is not reported
+either way. A run that waits on a person is ended instead once its task
 is finished, cancelled or removed, its question withdrawn (`item_finished`,
 under [When a run does not start](#when-a-run-does-not-start)). Any other notice
 of a task the seat no longer holds is news to no run. Failures that arrive

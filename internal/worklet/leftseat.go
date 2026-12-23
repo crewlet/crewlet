@@ -19,8 +19,8 @@ type TaskLeft struct {
 	Removed bool
 	Holder  string
 
-	// By is who made the change, "" where the task's history as read does not
-	// say.
+	// By is who made the change, or gave the task to Holder, "" where the task's
+	// history as read does not say.
 	By string
 }
 
@@ -30,8 +30,9 @@ type TaskLeft struct {
 // began, and one the turn itself ended, which is no news to it.
 //
 // detail is read with its history, WHICH ALONE SAYS THE SEAT HELD THE TASK and which
-// turn moved it. A hand-over behind the changes read, or one the read has not
-// reached yet, is not seen: FALSE IS NOT "STILL THE SEAT'S".
+// turn moved it. The history is one page: a hand-over behind it is not seen, so FALSE IS
+// NOT "STILL THE SEAT'S", and an end behind it is told naming nobody, since it may be
+// the turn's own.
 func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, bool) {
 	task := detail.Task
 	left := TaskLeft{Key: task.Key}
@@ -39,7 +40,7 @@ func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, 
 	var made func(HistoryEntry) bool
 	switch {
 	case task.Removed != nil:
-		left.Removed, left.By, ended = true, task.Removed.By, task.Removed.At
+		left.Removed, ended = true, task.Removed.At
 		made = func(e HistoryEntry) bool { return e.Kind == string(ChangeRemoved) }
 	case task.Status.Group().Finished():
 		left.Status, ended = task.Status, task.StatusEnteredAt
@@ -58,12 +59,27 @@ func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, 
 			return TaskLeft{}, false
 		}
 		left.By = entry.Actor
+		if left.Holder != "" {
+			// WHO HOLDS IT NOW MAY HAVE IT FROM ANOTHER HAND than took it from
+			// the seat; the newest first, as the history is.
+			left.By = gaveTo(detail.History, left.Holder)
+		}
 		return left, true
 	}
 	if ended.IsZero() || ended.Before(since) {
 		return TaskLeft{}, false
 	}
 	return left, true
+}
+
+// gaveTo is who last made holder the task's holder in history, newest first.
+func gaveTo(history []HistoryEntry, holder string) string {
+	for _, entry := range history {
+		if movedTo(entry, "assignee") == holder {
+			return entry.Actor
+		}
+	}
+	return ""
 }
 
 // movedFrom and movedTo are the sides of the move of field entry records, ""

@@ -73,6 +73,11 @@ const (
 	// mentioned" as an ask and "you are watching this" as news.
 	MetaVia = "routed_via"
 
+	// MetaSeatEnd says the change ended the task for this seat, which held it, and
+	// whether its notice starts a turn all the same ([SeatEnd]). Absent on every
+	// other notice.
+	MetaSeatEnd = "seat_end"
+
 	// MetaCommentID is the comment the change carried: for an ask, the id an
 	// answer names in `answers`, so the prompt writes the answering call out
 	// whole rather than leaving the seat to find it in a thread read.
@@ -148,23 +153,31 @@ func ShownByAnyTurn(n *types.ExternalNotification) bool {
 	return n != nil && n.NotificationSource == Source && n.Metadata[MetaHeaderShows] == "true"
 }
 
-// TellsAnEnd reports a wake whose own change ended the task for its seat: it
-// finished, cancelled or removed it, or handed it on from the seat ([handedOn]).
-// It is what somebody at work on the task is told, where any other notice of a
-// task that has ended since tells nothing any more.
-func TellsAnEnd(n *types.ExternalNotification) bool {
-	if n == nil || n.NotificationSource != Source {
-		return false
-	}
-	return ChangeKind(n.SourceEventType) == ChangeRemoved || HandedOn(n) ||
-		(slices.Contains(metaMoved(n.Metadata), ChangeStatus) && Status(n.Metadata[MetaStatus]).Group().Finished())
-}
+// SeatEnd is what the notice that a task is over for the seat that held it
+// (finished, cancelled, removed or taken from it) asks for ([MetaSeatEnd]). Every
+// run of the seat at work on the task is told of either.
+type SeatEnd string
 
-// HandedOn reports a wake telling its seat that a task it held is no longer its:
-// it never starts a turn ([ReasonUnassigned]), and only a run of the seat at work
-// on the task hears it.
-func HandedOn(n *types.ExternalNotification) bool {
-	return n != nil && n.NotificationSource == Source && Reason(n.Metadata[MetaVia]) == ReasonUnassigned
+const (
+	// SeatEndTold asks for nothing: no turn starts from it.
+	SeatEndTold SeatEnd = "told"
+	// SeatEndWakes also starts a turn, for what else the seat is to the task: its
+	// reporter, who verifies the outcome, a collaborator, or its parent's holder.
+	SeatEndWakes SeatEnd = "wakes"
+)
+
+// Valid reports whether an end off the wire is one this build knows.
+func (e SeatEnd) Valid() bool { return e == SeatEndTold || e == SeatEndWakes }
+
+// SeatEndOf is the end n tells its seat of, "" for a notice that tells none.
+func SeatEndOf(n *types.ExternalNotification) SeatEnd {
+	if n == nil || n.NotificationSource != Source {
+		return ""
+	}
+	if end := SeatEnd(n.Metadata[MetaSeatEnd]); end.Valid() {
+		return end
+	}
+	return ""
 }
 
 // Parser turns a mutation record into the notifications it implies; it
@@ -252,6 +265,9 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	for _, c := range slices.Concat(routed, handed) {
 		inbound := base
 		inbound.Metadata = withVia(base.Metadata, string(c.Reason))
+		if end := seatEnd(record.Notify, c); end != "" {
+			inbound.Metadata[MetaSeatEnd] = string(end)
+		}
 		// WHAT STARTS THE TURN THIS WAKES: the item, under this
 		// recipient's own reason.
 		inbound.Origin = types.TriggerOrigin{Kind: types.OriginWorkItem,
@@ -276,16 +292,16 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	return out, nil
 }
 
-// handedOn is the agent seat actor took a task from, whose queue gets the notice
-// though it starts no turn: a run at work on the task hears it there, and dispatch
-// drops it where none is ([TellsAnEnd]). Its inbox row or held wake stands beside
-// it. A person has no run to tell.
+// handedOn is the agent seat actor took a task from where that starts it no turn,
+// whose queue gets the notice all the same: a run at work on the task hears it
+// there, and dispatch drops it where none is ([SeatEndTold]). Its inbox row or held
+// wake stands beside it. A person has no run to tell.
 func handedOn(candidates []routing.Candidate[Reason], reg *notify.Registry,
 	actor string) []routing.Candidate[Reason] {
 
 	var out []routing.Candidate[Reason]
 	for _, c := range candidates {
-		if c.Reason != ReasonUnassigned || !c.Hears(actor, Reason.WakesActor) {
+		if c.Reason != ReasonUnassigned || startsTurn(c) || !c.Hears(actor, Reason.WakesActor) {
 			continue
 		}
 		if reg != nil {
@@ -296,6 +312,38 @@ func handedOn(candidates []routing.Candidate[Reason], reg *notify.Registry,
 		out = append(out, c)
 	}
 	return out
+}
+
+// startsTurn reports whether c's own notice wakes it, a fallback's apart, whose
+// wake turns on who else hears.
+func startsTurn(c routing.Candidate[Reason]) bool {
+	return c.Wakes && !c.InboxOnly && !c.FallbackOnly
+}
+
+// seatEnd is the end n tells c of: "" unless c held the task and n finished or
+// removed it, or took it from c. A change that carries words is none, since they
+// are for a turn to read ([StateNotice]).
+func seatEnd(n *Notify, c routing.Candidate[Reason]) SeatEnd {
+	wakes := false
+	switch {
+	case c.Reason == ReasonUnassigned:
+		// No turn of its own, so a wake is another role's.
+		wakes = startsTurn(c)
+	case !c.Reason.Held() || n.Kind.Conversation() || n.CommentID != "":
+		return ""
+	case n.Kind == ChangeRemoved || n.moved("status") && n.Snapshot.Status.Group().Finished():
+		// ITS HOLDER'S NOTICE WAKES BY THE RULE OF EVERY CHANGE, so ask what the
+		// seat would hear were it not the holder.
+		for _, other := range candidatesBut(n, Reason.Held) {
+			wakes = wakes || other.Handle == c.Handle && startsTurn(other)
+		}
+	default:
+		return ""
+	}
+	if wakes {
+		return SeatEndWakes
+	}
+	return SeatEndTold
 }
 
 // wakeKey is what a record's wakes are derived from: its operation id, or a
