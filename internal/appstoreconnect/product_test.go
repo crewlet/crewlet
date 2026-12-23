@@ -1031,6 +1031,40 @@ func TestAnApplyEndsWithinItsLease(t *testing.T) {
 	})
 }
 
+// POSTING REPLIES ENDS WITHIN ITS LEASE as every other act does, and a reply
+// cut there is told as one whose outcome is unknown, never as failed.
+//
+// Mutation: post on the caller's context, and this fails.
+func TestPostingRepliesEndsWithinItsLease(t *testing.T) {
+	t.Parallel()
+	// ON THE BUBBLE'S CLOCK, as above.
+	synctest.Test(t, func(t *testing.T) {
+		s := &store{state: "READY_FOR_SALE", reviewed: "It crashes.", hang: make(chan struct{})}
+		time.AfterFunc(10*growth.ApplyBound, func() { close(s.hang) })
+		p, a, _ := productOver(t, s, httpxtest.InProcess(t, s).Transport, "https://api.example.com", "operate", false,
+			"Customer Support")
+		call := growth.Call{Handle: "growth", Tool: appstoreconnect.ToolReply, Args: map[string]any{"app": "111",
+			"replies": []any{map[string]any{"review": "R1", "text": "Fixed in 2.1."}}, "reason": "answer the crash report"}}
+		hold, err := p.Prepare(t.Context(), call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.HeldCall, call.Approver = "h1", "founder"
+		start := time.Now()
+		answer, err := p.Apply(t.Context(), call, hold.Binding)
+		posted, _ := answer.(appstoreconnect.Posted)
+		if err != nil || len(posted.Replies) != 1 || posted.Replies[0].Status != "unknown" {
+			t.Errorf("a reply past the lease's bound = %+v, %v, want its outcome unknown", answer, err)
+		}
+		if took := time.Since(start); took != growth.ApplyBound {
+			t.Errorf("the act ended after %s, want it cut at %s", took, growth.ApplyBound)
+		}
+		if f := failedAs(t, a); f != growth.FailureUnknownOutcome {
+			t.Errorf("the cut reply is recorded as %q, want %q", f, growth.FailureUnknownOutcome)
+		}
+	})
+}
+
 // AN APP STORE CONNECT ACT IS NOT SENT UNTIL ITS REQUEST LEAVES: a draft edit
 // whose act lease the store could not take sends nothing and says so beside
 // the store's failure, never a refusal or an unknown outcome.
