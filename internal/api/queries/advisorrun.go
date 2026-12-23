@@ -441,10 +441,15 @@ type AdvisorNotices struct {
 	Unread  []string        `json:"unread"`
 }
 
-// advisorNotices answers `advisor_notices`. A SOURCE THAT FAILS IS NAMED,
-// never the whole answer lost: an alarm is said whether or not the advisor
-// log could be read.
+// advisorNotices answers `advisor_notices`.
 func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
+	return s.platformNotices(ctx), nil
+}
+
+// platformNotices reads what `advisor_notices` answers. A SOURCE THAT FAILS IS
+// NAMED, never the whole answer lost: an alarm is said whether or not the
+// advisor log could be read.
+func (s Sources) platformNotices(ctx context.Context) AdvisorNotices {
 	now := s.clock()
 	fleet, fleetKnown := s.noticedAlarms(ctx)
 	held, heldKnown := s.heldConversations(ctx)
@@ -483,7 +488,7 @@ func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 		out.Unread = append(out.Unread, UnreadOAuthGrants)
 	}
 	out.Notices = notice.WithFindings(notice.Read(findings, fleet, held, vendors, redirects, now), listed)
-	return out, nil
+	return out
 }
 
 // noticeable is every live finding a notice may be raised for: open, and

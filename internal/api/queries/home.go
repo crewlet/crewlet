@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessreview"
+	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/runanswer"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -744,43 +746,26 @@ func (s Sources) decisions(ctx context.Context, p Params) (any, error) {
 		answer["complete"] = asks.Complete
 	}
 	answerable := 0
-	if s.Sandbox != nil {
-		runs, err := s.Sandbox.ListActive(ctx)
+	runs, err := s.waitingRuns(ctx, handle, own)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range runs {
+		at := waitingSince(w.run)
+		calls, err := s.runCalls(ctx, w.run, w.reach)
 		if err != nil {
 			return nil, err
 		}
-		reach := s.runReach(ctx)
-		for _, run := range runs {
-			r := reach(run)
-			waiting, err := s.waiting(ctx, run, r.Record)
-			if err != nil {
-				return nil, err
-			}
-			// WAITING ON AN ANSWER — [sandbox.Awaiting], a reseeded run
-			// included, since its answer can still arrive — and put to
-			// this person: [putTo] asks both, as the board's audience
-			// filter does. Or, on the caller's own record, theirs to answer
-			// though put to somebody else.
-			put := putTo(run, handle, s.delegating)
-			if !put && (!own || !waiting.MayAnswer) {
-				continue
-			}
-			at := waitingSince(run)
-			calls, err := s.runCalls(ctx, run, r)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, DecisionItem{Kind: "run", At: at,
-				Run:           serialiseRun(run, calls, r, s.opened(run, waiting.MayAnswer), waiting),
-				AccessChanged: changes.of(ctx, run.AgentHandle, askedAt(run)),
-				PutToYou:      waiting.PutToYou, MayAnswer: waiting.MayAnswer, NeedsYou: waiting.NeedsYou()})
-			if !put && !waiting.NeedsYou() {
-				answerable++
-				continue
-			}
-			total++
-			older(at)
+		items = append(items, DecisionItem{Kind: "run", At: at,
+			Run:           serialiseRun(w.run, calls, w.reach, s.opened(w.run, w.waiting.MayAnswer), w.waiting),
+			AccessChanged: changes.of(ctx, w.run.AgentHandle, askedAt(w.run)),
+			PutToYou:      w.waiting.PutToYou, MayAnswer: w.waiting.MayAnswer, NeedsYou: w.waiting.NeedsYou()})
+		if !w.waits() {
+			answerable++
+			continue
 		}
+		total++
+		older(at)
 	}
 	// WHAT WAITS ON THE PERSON FIRST, so the page's cut never drops one of
 	// those for a run that waits on somebody else; each half newest first.
@@ -811,6 +796,47 @@ func (s Sources) decisions(ctx context.Context, p Params) (any, error) {
 		answer["oldest_at"] = oldest.UTC()
 	}
 	return answer, nil
+}
+
+// waitingRun is a run parked on an answer, as one person's decisions list it:
+// what of it they may read, where it stands for them, and whether it is put to
+// them rather than only theirs to answer.
+type waitingRun struct {
+	run     sandbox.PendingRun
+	reach   livestate.Reach
+	waiting runanswer.Waiting
+	put     bool
+}
+
+// waits reports whether the run waits on the person, rather than on somebody
+// else in whose place they may answer.
+func (w waitingRun) waits() bool { return w.put || w.waiting.NeedsYou() }
+
+// waitingRuns is every run put to handle that WAITS ON AN ANSWER
+// ([sandbox.Awaiting]), a reseeded run included, since its answer can still
+// arrive ([putTo] asks both, as the board's audience filter does); and, on the
+// caller's own record, every one they may answer though it is put to somebody
+// else.
+func (s Sources) waitingRuns(ctx context.Context, handle string, own bool) ([]waitingRun, error) {
+	if s.Sandbox == nil {
+		return nil, nil
+	}
+	runs, err := s.Sandbox.ListActive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reach := s.runReach(ctx)
+	var out []waitingRun
+	for _, run := range runs {
+		w := waitingRun{run: run, reach: reach(run), put: putTo(run, handle, s.delegating)}
+		if w.waiting, err = s.waiting(ctx, run, w.reach.Record); err != nil {
+			return nil, err
+		}
+		if w.put || own && w.waiting.MayAnswer {
+			out = append(out, w)
+		}
+	}
+	return out, nil
 }
 
 // answeredDecisions answers what one person decided lately, within
