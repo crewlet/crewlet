@@ -621,7 +621,8 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 				for i := range turns {
 					given, turn := holds(n), turnOf(newTurnID())
 					for k := range 1 + r.IntN(3) {
-						from, to := 5, 30
+						// MORE THAN A FULL SET HAS FREE, and all of them together less than it holds.
+						from, to := 20, 60
 						if rewrites { // SO THAT THE LOADED ONES ALONE COME TO A FULL SET'S TEXT, and past it
 							from, to = 100, 300
 						}
@@ -667,7 +668,7 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 				}
 
 				n, w, taken = start()
-				passed := r.IntN(turns / 2)
+				passed := r.IntN(2) // SO THAT WHAT FILLS THE SET IS NEWER, nearly all of it
 				for i, turn := range slices.Concat(ran[:passed], ran[passed+1:], ran[passed:passed+1]) {
 					at := i + 1
 					if i == turns-1 {
