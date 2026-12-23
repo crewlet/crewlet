@@ -26,9 +26,9 @@ var followUpActor = iam.Actor{Name: schedule.DutyName, Kind: iam.ActorSystem}
 
 // followUpReaders is why a follow-up's record may not be written yet, "" once
 // every node the executor log counts reads it
-// ([executordomain.FollowUpRecordVersion]).
+// ([executordomain.FollowUpNeeds]).
 func (e *Engine) followUpReaders(ctx context.Context) string {
-	return e.executorRecordReaders(ctx, executordomain.FollowUpRecordVersion, "a follow-up")
+	return e.executorRecordReaders(ctx, executordomain.FollowUpNeeds(), "a follow-up")
 }
 
 // firesFollowUps reports whether the tick has follow-ups to read on this

@@ -11,7 +11,7 @@ import (
 )
 
 // A RECORD'S SCOPE: every object its apply may write, stated by the WRITER and
-// readable at every version. A node that cannot decode a record files the
+// readable whatever the record needs. A node that cannot decode a record files the
 // deferral under it, and a later read or write probes it to find it is behind.
 // A deferred record blocks every write whose path nests with its own, and
 // paths nest left to right, so the alphabet nests where the rows do: an asset

@@ -61,8 +61,7 @@ func NodeGates(c Candidate) error {
 
 	for _, kind := range c.Kinds {
 		label := fmt.Sprintf("a %s record", kind)
-		payload, encoded := c.Encode(kind, "node-gates-"+kind, "node-gates-"+kind,
-			c.Domain.RecordVersion())
+		payload, encoded := c.Encode(kind, "node-gates-"+kind, "node-gates-"+kind, nil)
 		if _, err := judge(label, payload, encoded); err != nil {
 			errs = append(errs, err)
 		}

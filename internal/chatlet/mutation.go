@@ -866,14 +866,15 @@ const (
 	TakenJoined Taken = "joined"
 	// TakenHandedBack is a message the running work read and handed back to
 	// its writer: it waits for a turn of its own, which answers it. It
-	// replaces a take of [TakenJoined], and only [TakenStopped] replaces it
-	// ([HandedBackVersion]).
+	// replaces a take of [TakenJoined], and only [TakenStopped] replaces it. A
+	// record names it as a field it needs ([versionedFields]): an older build
+	// would refuse it, or keep the joined take that came first.
 	TakenHandedBack Taken = "handed_back"
 	// TakenStopped is a message the running work read and its sender stopped
 	// before it was answered: it ended with the stop, and no turn answers it.
 	// It replaces a take of [TakenJoined], or of [TakenHandedBack] where another
-	// run of the seat had read the message since, and nothing replaces it
-	// ([StoppedVersion]).
+	// run of the seat had read the message since, and nothing replaces it. A
+	// record names it as [TakenHandedBack]'s does.
 	TakenStopped Taken = "stopped"
 )
 
@@ -949,9 +950,9 @@ func (p Prune) Validate() error {
 
 // Eviction is a node's eviction from this log, or its readmission.
 //
-// PINNED AT [GateRecordVersion] FOR EVER. See the constant.
+// A GATE, so it may carry no versioned field and its shape only grows by
+// addition ([RecordEnvelope.readByEveryBuild]).
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -970,19 +971,12 @@ func (e Eviction) Validate() error {
 		return invalid("node_id", "an eviction names no node, so it fences "+
 			"nobody while still stopping every applier that cannot read it")
 	}
-	if e.V != GateRecordVersion {
-		return invalid("v", "an eviction carries version %d and every "+
-			"gate-installing record carries %d, for ever — a gate a node cannot "+
-			"read licenses every record above it, with no inverse that repairs "+
-			"it", e.V, GateRecordVersion)
-	}
 	return nil
 }
 
 // Generation is a reanchor's record: this log was recreated, and every
 // position below this number is comparable and safely stale.
 type Generation struct {
-	V          int    `json:"v"`
 	Generation uint32 `json:"generation"`
 
 	By string `json:"by,omitempty"`
@@ -1110,7 +1104,7 @@ func decodePayload[T Payload](rec MutationRecord) (Payload, error) {
 //
 // The read index owns WHEN a barrier goes out and what its acknowledgement
 // proves (a quorum-committed position); the DOMAIN owns what a record on its
-// log looks like (envelope, version gate, subject grammar, deferral scopes).
+// log looks like (envelope, needs, subject grammar, deferral scopes).
 // Neither can write the other's half, and this is where they meet.
 //
 // AN OP ID IS REFUSED, a correctness rule: it becomes the Nats-Msg-Id, and a
@@ -1128,10 +1122,8 @@ func EncodeBarrier(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED, never [RecordVersion] and never left to the
-			// table: see [baseRecordVersion]. The encoder refuses a
-			// barrier carrying a versioned field.
-			V:       baseRecordVersion,
+			// NEEDS NOTHING: the encoder refuses a barrier carrying a
+			// versioned field ([RecordEnvelope.readByEveryBuild]).
 			Subject: BarrierSubject(),
 			Op:      OpBarrier,
 			Scope:   ScopeSet{Subject: true},
@@ -1167,10 +1159,9 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED at the base version for ever: an older node retains
-			// a record it cannot read, and with it every anchor the
-			// record names.
-			V:       baseRecordVersion,
+			// NEEDS NOTHING, as a barrier does: an older node retains a
+			// record it cannot read, and with it every anchor the record
+			// names.
 			Subject: TrimmedSubject(floor),
 			Op:      OpTrimmed,
 			Scope:   ScopeSet{Subject: true},

@@ -298,12 +298,11 @@ func (d *timelineDriver) woken(before int, actor string) []string {
 	return out
 }
 
-// A COMMENT WHOSE AUTHOR STATED ASKS IS STAMPED AT THE STATEMENT'S VERSION, so a
-// node on a build that does not read it retains it rather than applying it with no
+// A COMMENT WHOSE AUTHOR STATED ASKS NAMES THE STATEMENT, so a node on a build
+// that does not read it retains the record rather than applying it with no
 // statement, and two nodes never keep different notice rows for it.
-func TestAStatedCommentIsStampedSoAnOlderNodeRetainsIt(t *testing.T) {
+func TestAStatedCommentNamesItsStatementSoAnOlderNodeRetainsIt(t *testing.T) {
 	t.Parallel()
-	const asksVersion = 5 // Snapshot.CommentAsks
 	for _, name := range []string{"agent_handoffs", "agent_mentions_without_ask"} {
 		tl, err := scenario.Named(name)
 		if err != nil {
@@ -324,13 +323,15 @@ func TestAStatedCommentIsStampedSoAnOlderNodeRetainsIt(t *testing.T) {
 			if err != nil || rec.Notify == nil || rec.Notify.Kind != worklet.ChangeComment {
 				continue
 			}
-			if rec.Notify.Snapshot.CommentAsks == nil {
-				unstated++
-				continue
+			named := slices.Contains(rec.Needs, "Snapshot.CommentAsks")
+			if asks := rec.Notify.Snapshot.CommentAsks != nil; asks != named {
+				t.Errorf("%s: a comment that states its asks is %v, and it says it needs %q",
+					name, asks, rec.Needs)
 			}
-			stated++
-			if rec.V != asksVersion {
-				t.Errorf("%s: a stated comment is version %d, want %d", name, rec.V, asksVersion)
+			if named {
+				stated++
+			} else {
+				unstated++
 			}
 		}
 		if stated == 0 || name == "agent_mentions_without_ask" && unstated == 0 {

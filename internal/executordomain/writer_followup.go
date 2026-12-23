@@ -120,7 +120,7 @@ func (n NewFollowUp) plan(now time.Time) (FollowUpSet, []error) {
 	if err := FollowUpCarrierFault(n.WorkingFor); err != nil {
 		faults = append(faults, err)
 	}
-	p := FollowUpSet{V: baseRecordVersion, Handle: n.Handle, ID: n.ID.String(), Turn: n.Turn,
+	p := FollowUpSet{Handle: n.Handle, ID: n.ID.String(), Turn: n.Turn,
 		ConversationKey: n.ConversationKey, Task: redact.Secrets(n.Task), Cron: n.Cron, Timezone: n.Timezone,
 		WorkingFor: n.WorkingFor}
 	horizon := now.Add(MaxFollowUpHorizon)
@@ -379,7 +379,7 @@ func (w *Writer) CancelFollowUp(ctx context.Context, c Call, handle string, id u
 					ErrNotFound, handle, id)
 			}
 			return decision(stamp, c.By, subject, OpFollowUpCancel, scope, c.OpID,
-				FollowUpCancel{V: baseRecordVersion, Handle: handle, ID: id.String()}, w.now())
+				FollowUpCancel{Handle: handle, ID: id.String()}, w.now())
 		}))
 }
 
@@ -412,7 +412,7 @@ func (w *Writer) FollowUpFired(ctx context.Context, c Call, handle string, id uu
 				return statelog.Decision{}, nil
 			}
 			return decision(stamp, c.By, subject, OpFollowUpFired, scope, c.OpID,
-				FollowUpFired{V: baseRecordVersion, Handle: handle, ID: id.String(), Fire: fire, Label: label,
+				FollowUpFired{Handle: handle, ID: id.String(), Fire: fire, Label: label,
 					Next: NextFollowUpFire(f, fire)}, w.now())
 		}))
 }

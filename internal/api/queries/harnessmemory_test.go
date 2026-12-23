@@ -96,7 +96,6 @@ func newHarnessLog(t *testing.T) *harnessLog {
 // log refuses it.
 func (h *harnessLog) write(t *testing.T, op executordomain.OpKind, files executordomain.HarnessFiles) {
 	t.Helper()
-	files.V = 1
 	if err := h.log.Harness(t.Context(), op, files); err != nil {
 		t.Fatalf("apply %s's %s files: %v", files.Handle, files.Harness, err)
 	}

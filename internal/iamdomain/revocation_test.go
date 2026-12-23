@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -14,38 +15,36 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// AN OLDER BUILD RETAINS WHAT THE LOG'S CLOCK NOW JUDGES (ADR-0210): a build
-// before [iamdomain.LogClockVersion] would copy a revocation's authored instant
-// and collect what the log stamped against Expired, so its estate would differ
-// from a newer node's. Every record that changes either is stamped where it
-// retains it: a credential change revoking a token, a password change revoking
-// a link, and every sweep. A credential change revoking nothing is the control,
-// readable by every build.
+// A RECORD THE LOG'S CLOCK JUDGES NAMES THE FIELD THAT SAYS SO (ADR-0210): a
+// build that did not read it would copy a revocation's authored instant, or
+// collect what the log stamped against Expired, and its estate would differ
+// from every other node's. A credential change revoking a token names it, as do
+// a password change revoking a link and every sweep. A credential change
+// revoking nothing is the control, which names nothing.
 //
 // Mutation: drop any of the three rows from the versioned-field table, and
 // this is red.
-func TestAnOlderBuildRetainsWhatTheLogsClockNowJudges(t *testing.T) {
+func TestARecordTheLogsClockJudgesNamesTheFieldThatSaysSo(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
 	person := enrolPipeline(t, rig)
-	older := iamdomain.LogClockVersion - 1
 	wall := time.Now().UTC()
 
 	setCredentials(t, rig, person, "live", iamdomain.Credential{
 		V: iamdomain.DocumentVersion, ID: "token", Method: iamdomain.MethodToken,
 		Verifier: "h1",
 	})
-	if !rig.lastReadableBy(iamdomain.BaseRecordVersion) {
-		t.Fatal("a credential change revoking nothing is retained by the base " +
-			"build — the control is not a control")
+	if needs := rig.lastNeeds(); len(needs) != 0 {
+		t.Fatalf("a credential change revoking nothing names %q — the control is not "+
+			"a control", needs)
 	}
 	setCredentials(t, rig, person, "revoke", iamdomain.Credential{
 		V: iamdomain.DocumentVersion, ID: "token", Method: iamdomain.MethodToken,
 		Verifier: "h1", RevokedAt: wall,
 	})
-	if rig.lastReadableBy(older) {
-		t.Errorf("a revocation is readable by a build at version %d, which "+
-			"would store its writer's instant", older)
+	if needs := rig.lastNeeds(); !slices.Equal(needs, []string{"Credential.RevokedAt"}) {
+		t.Errorf("a revocation names %q, so a build that does not read it would "+
+			"store its writer's instant", needs)
 	}
 
 	if err := rig.during(func() error {
@@ -59,9 +58,9 @@ func TestAnOlderBuildRetainsWhatTheLogsClockNowJudges(t *testing.T) {
 	if env := rig.lastEnvelope(); env.Op != iamdomain.OpSweep {
 		t.Fatalf("the newest record is op %s, want the sweep the revocation made due", env.Op)
 	}
-	if rig.lastReadableBy(older) {
-		t.Errorf("a sweep is readable by a build at version %d, which would "+
-			"collect what the log stamped against Expired", older)
+	if needs := rig.lastNeeds(); !slices.Equal(needs, []string{"Sweep.Closed"}) {
+		t.Errorf("a sweep names %q, so a build that does not read it would collect "+
+			"what the log stamped against Expired", needs)
 	}
 
 	// HER FIRST PASSWORD LINK is a reset link the password change revokes.
@@ -72,9 +71,9 @@ func TestAnOlderBuildRetainsWhatTheLogsClockNowJudges(t *testing.T) {
 	if env := rig.lastEnvelope(); env.Op != iamdomain.OpPassword {
 		t.Fatalf("the newest record is op %s, want the password change", env.Op)
 	}
-	if rig.lastReadableBy(older) {
-		t.Errorf("a password change revoking a link is readable by a build at "+
-			"version %d", older)
+	if needs := rig.lastNeeds(); !slices.Equal(needs,
+		[]string{"Credential.RevokedAt under person"}) {
+		t.Errorf("a password change revoking a link names %q", needs)
 	}
 }
 

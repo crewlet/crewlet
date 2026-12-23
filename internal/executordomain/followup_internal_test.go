@@ -34,7 +34,7 @@ func TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing(t *testing.T) {
 			t.Parallel()
 			e := newEstate(t)
 			due := monday.Add(time.Hour)
-			set := FollowUpSet{V: baseRecordVersion, Handle: "ana", ID: uuid.NewString(),
+			set := FollowUpSet{Handle: "ana", ID: uuid.NewString(),
 				Turn: "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6d", Task: "Check the deploy.", At: due, Until: due,
 				Next: due, WorkingFor: tc.w}
 			if _, written := e.apply(SeatSubject("ana"), OpFollowUpSet, seatScope("ana"), set); written != tc.rows {

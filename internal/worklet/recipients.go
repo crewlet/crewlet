@@ -455,8 +455,8 @@ func (n *Notify) watcherAsked() bool {
 func (n *Notify) MentionsWake() bool { return n != nil && !n.agentReference() }
 
 // agentReference reports an agent's comment that states it asks nothing, whose
-// mentions of agents are references (ADR-0113). A record with no statement, a
-// person's or an older build's, routes as it always did.
+// mentions of agents are references (ADR-0113). A comment with no statement, a
+// person's, wakes whom it names.
 func (n *Notify) agentReference() bool {
 	asks := n.Snapshot.CommentAsks
 	return n.Kind.Conversation() && n.Snapshot.CommentAuthorKind == AuthorAgent &&
@@ -559,9 +559,9 @@ func noticeWakes(candidates []routing.Candidate[Reason], actor string) map[strin
 // whose notice starts a turn. The decide asks it of a Notify already stripped
 // of credentials, since a credential's inbox is no candidate.
 //
-// Not [noticeWakes] or [Heard] with a nil registry: with
-// none, a fallback is never reached while an ordinary candidate is heard, but
-// the parser routes with the live registry and wakes the lead when a seat is gone.
+// Not [noticeWakes] or [Heard] with a nil registry: with none, a fallback is
+// never reached while an ordinary candidate is heard, but the parser routes with
+// the live registry and wakes the lead when a seat is gone.
 func mayWakeAnAgent(n *Notify, actor string) bool {
 	for _, c := range Candidates(n) {
 		if !c.InboxOnly && c.Hears(actor, Reason.WakesActor) && c.Wakes {

@@ -62,14 +62,14 @@ func fileRecordReferences(payload []byte) ([]objstore.RecordReference, error) {
 	if err != nil {
 		return nil, fmt.Errorf("assistantdomain: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() || !env.Op.Valid() {
+	if len(versionedFields.Unread(env.Needs)) > 0 || !env.Subject.Kind.Valid() || !env.Op.Valid() {
 		if !mayWriteFiles(env) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: the record on %s is version %d (this build reads %d) "+
-			"of a kind or op this build may not know, and the scope its writer stated "+
-			"reaches a conversation", objstore.ErrRecordUnreadable, env.Subject, env.V,
-			RecordVersion)
+		return nil, fmt.Errorf("%w: the %s record on %s needs %q, of which this build "+
+			"does not read %q, and the scope its writer stated reaches a conversation",
+			objstore.ErrRecordUnreadable, env.Op, env.Subject, env.Needs,
+			versionedFields.Unread(env.Needs))
 	}
 	if env.Subject.Kind != KindConversation || env.Op != OpFileStored {
 		return nil, nil

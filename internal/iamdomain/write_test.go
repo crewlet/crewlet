@@ -323,7 +323,7 @@ func applyLog(t *testing.T, log *js.DomainLog, verifier *recordseal.Verifier,
 		storedAt = statelog.AppliedInstant(storedAt)
 		record := statelog.Record{
 			Envelope: statelog.Envelope{
-				V: env.V, Kind: string(env.Subject.Kind),
+				Needs: env.Needs, Kind: string(env.Subject.Kind),
 				Subject: statelog.Subject{
 					Kind: string(env.Subject.Kind), ID: env.Subject.ID,
 				},
@@ -1109,15 +1109,14 @@ func invalidationRecord(t *testing.T, generation, seq uint64) statelog.Record {
 	opID := fmt.Sprintf("invalidate-%d", generation)
 	payload, err := iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.RecordVersion, OpID: opID,
+			OpID:    opID,
 			Subject: iamdomain.InvalidationSubject(),
 			Op:      iamdomain.OpInvalidate, Writer: "node-a",
 			Scope: iamdomain.RootScope(),
 		},
 		Actor: "operator", ActorKind: iam.KindPerson,
 		Mutation: mustJSON(t, iamdomain.Invalidation{
-			V: iamdomain.GateRecordVersion, Generation: generation,
-			By: "operator",
+			Generation: generation, By: "operator",
 		}),
 	})
 	if err != nil {
@@ -1125,7 +1124,6 @@ func invalidationRecord(t *testing.T, generation, seq uint64) statelog.Record {
 	}
 	return statelog.Record{
 		Envelope: statelog.Envelope{
-			V:    iamdomain.RecordVersion,
 			Kind: string(iamdomain.KindInvalidation),
 			Subject: statelog.Subject{
 				Kind: string(iamdomain.KindInvalidation),

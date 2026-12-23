@@ -88,19 +88,16 @@ func (h *readHarness) apply(rec chatlet.MutationRecord) statelog.Position {
 	if err != nil {
 		h.t.Fatalf("encode the record on %s: %v", rec.Subject, err)
 	}
+	env, err := chatlet.Domain{}.Envelope(body)
+	if err != nil {
+		h.t.Fatalf("read the envelope on %s: %v", rec.Subject, err)
+	}
 	at := statelog.Position{
 		Stream: topics.ChatLogStream, Generation: h.gen, Seq: h.seq,
 	}
 	storedAt := h.storedAt()
 	record := statelog.Record{
-		Envelope: statelog.Envelope{
-			V: rec.V, Kind: string(rec.Subject.Kind),
-			Subject: statelog.Subject{
-				Kind: string(rec.Subject.Kind), ID: rec.Subject.ID,
-			},
-			Op: string(rec.Op), OpID: rec.OpID, Gen: rec.Gen,
-			Writer: rec.Writer, Scope: rec.Scope.Resolve(rec.Subject),
-		},
+		Envelope: env,
 		Position: at, Payload: body, StoredAt: storedAt,
 	}
 	if err := h.db.Tx(h.t.Context(), func(tx *sql.Tx) error {
@@ -220,7 +217,7 @@ func readRecord(subject chatlet.Subject, op chatlet.OpKind, opID string, payload
 
 	rec := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: readBrokerAt, Scope: scope,
 		},
 		Actor: actor, ActorKind: chatlet.AuthorHuman,

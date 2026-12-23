@@ -29,9 +29,9 @@ usage record is, and
 every applier replaces the node-day's row in `usage_meter_days` under its
 monotone position guard. **The horizon never sweeps that table**, so the
 181-day sweep, a restart, a drain and a node leaving lower nothing, and a node
-joining adopts the rows with the rest of the estate. The record is version 10:
-a build that cannot read it retains it and applies it once upgraded, so no
-node's rows depend on which build swept a day.
+joining adopts the rows with the rest of the estate. The record is a kind
+of its own (`Subject.Kind meters`): a build that cannot read it retains it and
+applies it once upgraded, so no node's rows depend on which build swept a day.
 
 **The totals are counted in a series the coordination store keeps**: a source
 minted by the first read, and an epoch, both create-if-absent entries of the
@@ -62,7 +62,7 @@ applier at the moment the horizon sweeps them. In a rolling upgrade an older
 build sweeps the same day without folding it, so two data nodes would answer
 different totals for ever, and a reader moving between them would see the
 totals fall. A table derived from the live rows at apply time fails the same
-way. Records that only a build reading version 10 applies keep every copy
+way. Records that only a build reading the kind applies keep every copy
 identical by construction.
 
 A running total kept per node is wrong for the reason ADR-0020 gives for

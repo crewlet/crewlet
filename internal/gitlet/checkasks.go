@@ -18,7 +18,7 @@ import (
 // snapshot, each judged by its asker's standing on the deciding node's chart.
 // Neither is a record of its own: each decides one of the checks subject's
 // records (check_queued, check_started, check_finished; checks.go), in the
-// base format but an ending's counts ([CheckCountsVersion]). The requests are
+// base format but an ending's counts and Required ([versionedFields]). The requests are
 // estate requests and take no versionedFields row.
 
 // CheckRerun asks for the attempt after the latest its asker read of a check

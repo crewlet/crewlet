@@ -70,7 +70,7 @@ func (h *applyHarness) applyAt(rec worklet.MutationRecord, brokerAt time.Time,
 	err = h.db.Tx(h.t.Context(), func(tx *sql.Tx) error {
 		record := statelog.Record{
 			Envelope: statelog.Envelope{
-				V: rec.V, Kind: string(rec.Subject.Kind),
+				Needs: rec.Needs, Kind: string(rec.Subject.Kind),
 				Subject: statelog.Subject{
 					Kind: string(rec.Subject.Kind), ID: rec.Subject.ID,
 				},
@@ -146,7 +146,7 @@ func taskRecord(id string, op worklet.OpKind, payload any, notify *worklet.Notif
 	return worklet.MutationRecord{
 		Kind: kind,
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: id + "-" + string(op),
+			OpID:    id + "-" + string(op),
 			Subject: worklet.TaskSubject(id), Op: op,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(),
 			Writer:    "node-a", Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
@@ -205,7 +205,7 @@ func TestATurnsSpendCannotBeCountedTwice(t *testing.T) {
 
 	turn := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "turn-1",
+			OpID:    "turn-1",
 			Subject: worklet.TurnSubject("t-1"), Op: worklet.OpTurn,
 			CreatedAt: time.Unix(1_700_000_200, 0).UTC(),
 			Writer:    "node-a", Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
@@ -245,7 +245,7 @@ func TestATurnForAnAbsentTaskStopsTheLoop(t *testing.T) {
 	h := newApplyHarness(t)
 	turn := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "turn-1",
+			OpID:    "turn-1",
 			Subject: worklet.TurnSubject("missing"), Op: worklet.OpTurn,
 			Writer: "node-a", Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},
@@ -272,12 +272,12 @@ func TestTheEvictionGateDropsOnlyWhatFollowsIt(t *testing.T) {
 
 	eviction := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.GateRecordVersion, OpID: "evict-1",
+			OpID:    "evict-1",
 			Subject: worklet.EvictionSubject("node-b"), Op: worklet.OpEviction,
 			Writer: "node-a", Scope: worklet.ScopeSet{Subject: true},
 		},
 		Mutation: mustJSON(worklet.Eviction{
-			V: 1, NodeID: "node-b", EvictedBy: "ops",
+			NodeID: "node-b", EvictedBy: "ops",
 			EvictedAt: time.Unix(1_700_000_150, 0).UTC(),
 		}),
 	}
@@ -606,7 +606,7 @@ func TestTheProjectCountsAreMaintainedRatherThanScanned(t *testing.T) {
 	h := newApplyHarness(t)
 	project := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "eng-1",
+			OpID:    "eng-1",
 			Subject: worklet.ProjectSubject("ENG"), Op: worklet.OpCreate,
 			Writer: "node-a", Scope: worklet.ScopeSet{Subject: true},
 		},
@@ -654,7 +654,7 @@ func TestATaskCreatedFinishedIsStampedAndCountedFromItsFirstRow(t *testing.T) {
 	h := newApplyHarness(t)
 	project := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "eng-1",
+			OpID:    "eng-1",
 			Subject: worklet.ProjectSubject("ENG"), Op: worklet.OpCreate,
 			Writer: "node-a", Scope: worklet.ScopeSet{Subject: true},
 		},
@@ -806,8 +806,8 @@ func TestAHistoryRowWithNoDeltasStoresAnEmptyObject(t *testing.T) {
 
 // A KIND NOBODY DECLARED FAULTS THE APPLY, rather than applying as nothing.
 //
-// A kind this build has no case for, at a version it can read, is a writer's
-// undeclared kind; the applier's unconditional return after the dispatch
+// A kind this build has no case for, on a record needing nothing it cannot read,
+// is a writer's undeclared kind; the applier's unconditional return after the dispatch
 // switch makes that visible. It is not a gate (a gate drops a record
 // knowingly), and nothing is written.
 func TestAKindNobodyDeclaredFaults(t *testing.T) {

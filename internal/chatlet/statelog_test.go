@@ -43,7 +43,7 @@ func TestTheChatDomainIsACertifiedDomain(t *testing.T) {
 			// from test code would be a schema the suite proved and the
 			// migration did not.
 			Encode: encodeSuiteRecord,
-			// THE VERSIONED-FIELD TABLE, each field carried by a record
+			// EVERY VERSIONED FIELD of the domain's table, carried by a record
 			// built through the production encoder ([carryingSuiteRecord]).
 			Carrying: carryingSuiteRecord,
 			Kinds:    suiteKinds(),
@@ -63,7 +63,7 @@ func TestTheChatDomainIsACertifiedDomain(t *testing.T) {
 }
 
 // carryingSuiteRecord is an agent's post carrying one versioned field, through
-// the production encoder, which stamps it at the field's version.
+// the production encoder, which names it.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	post := chatlet.MessagePost{
 		V: chatlet.DocumentVersion, MessageID: "message-carrying",
@@ -194,11 +194,11 @@ func suiteKinds() []string {
 	return out
 }
 
-// encodeSuiteRecord builds one valid record of each kind at an arbitrary
-// version.
+// encodeSuiteRecord builds one valid record of each kind, stating it needs the
+// fields named beside those it carries.
 //
-// IT ENCODES AT ANY VERSION, including one above this build's, because that is
-// exactly what a newer peer publishes and what this build has to retain.
+// ONE THIS BUILD DOES NOT READ STILL ENCODES, because that is exactly what a
+// newer peer publishes and what this build has to retain.
 //
 // EVERY ID IT DERIVES IS A PURE FUNCTION OF THE SUITE'S OWN, and that is not
 // tidiness: the suite runs the same records into two fresh estates and
@@ -206,7 +206,7 @@ func suiteKinds() []string {
 // anywhere here would write a second message on the second pass and report the
 // applier as non-idempotent, which is the applier's contract failing for the
 // test's reason.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	// A NAME CLAIM'S ID IS A COMPUTED TOKEN — the first sixteen bytes of
 	// SHA-256 over the normalised name — so the plain token the suite
 	// hands out is turned into a NAME and the subject is derived from
@@ -228,7 +228,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	rec := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V:         version,
+			Needs:     needs,
 			OpID:      opID,
 			Subject:   subject,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(),
@@ -243,19 +243,15 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 		// the log.
 	}
 	op, payload, scope := suitePayload(chatlet.ObjectKind(kind), id)
-	if post, ok := payload.(chatlet.MessagePost); ok && version >= chatlet.WorkingForVersion && id == "suite-b" {
-		// AN AGENT'S POST MADE FOR SOMEBODY, on half the messages of a
-		// record version that carries whom it was made for, so the apply
+	if post, ok := payload.(chatlet.MessagePost); ok && id == "suite-b" {
+		// AN AGENT'S POST MADE FOR SOMEBODY, on half the messages, so the apply
 		// cases hold the document's field it fills to one value on every
 		// node and through a redelivery (ADR-0109).
 		post.Author, post.AuthorKind = "dev", chatlet.AuthorAgent
 		payload = post
 		rec.Actor, rec.ActorKind = "dev", chatlet.AuthorAgent
-		rec.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
-		if version >= chatlet.CarrierGrantsVersion {
-			held := []iam.Grant{iam.GrantChatlet}
-			rec.WorkingFor.Grants = &held
-		}
+		held := []iam.Grant{iam.GrantChatlet}
+		rec.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
 	}
 	rec.Op = op
 	rec.Scope = scope
@@ -310,12 +306,12 @@ func suitePayload(kind chatlet.ObjectKind, id string) (chatlet.OpKind, any, chat
 		}, chatlet.ScopeSet{Subject: true}
 	case chatlet.KindEviction:
 		return chatlet.OpEviction, chatlet.Eviction{
-			V: chatlet.GateRecordVersion, NodeID: id, EvictedBy: "suite",
+			NodeID: id, EvictedBy: "suite",
 			EvictedAt: time.Unix(1_700_000_000, 0).UTC(),
 		}, chatlet.ScopeSet{Subject: true}
 	case chatlet.KindGeneration:
 		return chatlet.OpGeneration, chatlet.Generation{
-			V: chatlet.GateRecordVersion, Generation: 2, By: "suite",
+			Generation: 2, By: "suite",
 			StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(),
 		}, chatlet.ScopeSet{Subject: true}
 	case chatlet.KindBarrier:
@@ -433,7 +429,7 @@ func gateSuiteRecord(subject chatlet.Subject, op chatlet.OpKind, scope chatlet.S
 // gateSuiteEviction is an eviction of node, or its readmission.
 func gateSuiteEviction(node string, readmitted bool) chatlet.Eviction {
 	return chatlet.Eviction{
-		V: chatlet.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: time.Unix(1_700_000_000, 0).UTC(), Readmitted: readmitted,
 	}
 }

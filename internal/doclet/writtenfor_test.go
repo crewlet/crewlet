@@ -5,6 +5,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -14,10 +15,10 @@ import (
 
 // AN AGENT'S WRITE THAT WAKES SOMEBODY CARRIES WHOM IT WAS WRITTEN FOR, AND
 // NOTHING ELSE DOES (ADR-0109). An agent's comment asking bob, made in a turn
-// ada woke, records that the turn worked for ada, at the version that carries
-// it, which an older build retains rather than waking bob for the agent. A
-// quiet rename, or a comment in a turn nobody woke, carries nobody and stays
-// below the carrier's version. THE TYPE REFUSES THE ACTOR THAT FORGOT: an agent
+// ada woke, records that the turn worked for ada and names the field that carries
+// it, so an older build retains it rather than waking bob for the agent. A
+// quiet rename, or a comment in a turn nobody woke, carries nobody and
+// does not name the field. THE TYPE REFUSES THE ACTOR THAT FORGOT: an agent
 // stating nobody it writes for writes nothing, nor does a person with a carrier.
 //
 // Mutation: leave the carrier off the record, and ada's comment carries nobody;
@@ -35,28 +36,28 @@ func TestAnAgentsPageWriteThatWakesSomebodyCarriesWhomItWasWrittenFor(t *testing
 	if _, _, err := r.store.Comment(t.Context(), forAda, page.Page.ID, mention); err != nil {
 		t.Fatalf("dev comments for ada: %v", err)
 	}
-	expect := func(what string, want *types.WorkingFor, version int) {
+	expect := func(what string, want *types.WorkingFor, needs ...string) {
 		t.Helper()
 		record, err := doclet.Decode(r.lastRecord())
 		if err != nil {
 			t.Fatalf("decode %s: %v", what, err)
 		}
-		if !reflect.DeepEqual(record.WorkingFor, want) || record.V != version {
-			t.Errorf("%s is recorded written for %+v at version %d, want %+v at %d",
-				what, record.WorkingFor, record.V, want, version)
+		if !reflect.DeepEqual(record.WorkingFor, want) || !slices.Equal(record.Needs, needs) {
+			t.Errorf("%s is recorded written for %+v needing %q, want %+v needing %q",
+				what, record.WorkingFor, record.Needs, want, needs)
 		}
 	}
-	expect("the comment made for ada", ada, 4)
+	expect("the comment made for ada", ada, "CommentPatch.Asks", "MutationRecord.WorkingFor", "Notify.Asks")
 
 	if _, err := r.store.Rename(t.Context(), forAda, page.Page.ID, "Runbook, current", true); err != nil {
 		t.Fatalf("dev renames quietly: %v", err)
 	}
-	expect("the quiet rename", nil, 1)
+	expect("the quiet rename", nil)
 
 	if _, _, err := r.store.Comment(t.Context(), agent("dev"), page.Page.ID, mention); err != nil {
 		t.Fatalf("dev comments in a turn nobody woke: %v", err)
 	}
-	expect("the comment of a turn nobody woke", nil, 3)
+	expect("the comment of a turn nobody woke", nil, "CommentPatch.Asks", "Notify.Asks")
 
 	unstated := agent("dev")
 	unstated.WrittenFor = types.WrittenFor{}
@@ -150,7 +151,7 @@ func TestAPageActorCrossesTheWireAsItWasStated(t *testing.T) {
 // A page an agent creates in a container offers the container's lead, whom
 // only the parser's chart names, so it always carries, however few watch it.
 // An agent's comment that asks nothing wakes only the askers its thread
-// awaits: with none it carries nothing and stays at the version main reads,
+// awaits: with none it carries nothing and names no carrier,
 // however many people watch the page, and as a reply to an agent's open ask
 // it carries.
 //
@@ -163,27 +164,27 @@ func TestAPageWriteCarriesWhomItWasWrittenForWhereItMayWakeAnAgent(t *testing.T)
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 	forAda := agent("dev")
 	forAda.WrittenFor = types.ForTurn(ada)
-	expect := func(what string, want *types.WorkingFor, version int) {
+	expect := func(what string, want *types.WorkingFor, needs ...string) {
 		t.Helper()
 		record, err := doclet.Decode(r.lastRecord())
 		if err != nil {
 			t.Fatalf("decode %s: %v", what, err)
 		}
-		if !reflect.DeepEqual(record.WorkingFor, want) || record.V != version {
-			t.Errorf("%s is recorded written for %+v at version %d, want %+v at %d",
-				what, record.WorkingFor, record.V, want, version)
+		if !reflect.DeepEqual(record.WorkingFor, want) || !slices.Equal(record.Needs, needs) {
+			t.Errorf("%s is recorded written for %+v needing %q, want %+v needing %q",
+				what, record.WorkingFor, record.Needs, want, needs)
 		}
 	}
 
 	r.write(forAda, doclet.NewPage{Title: "Runbook for ada", Body: "prose"})
-	expect("the page dev made for ada in ENG", ada, 4)
+	expect("the page dev made for ada in ENG", ada, "MutationRecord.WorkingFor")
 
 	page := r.write(author("jane"), doclet.NewPage{Title: "Jane's notes", Body: "prose"})
 	if _, _, err := r.store.Comment(t.Context(), forAda, page.Page.ID,
 		doclet.NewComment{Body: "noted", Asks: ptr(false)}); err != nil {
 		t.Fatalf("dev remarks on jane's page: %v", err)
 	}
-	expect("dev's remark that asks nothing", nil, 3)
+	expect("dev's remark that asks nothing", nil, "CommentPatch.Asks", "Notify.Asks")
 
 	ask, _, err := r.store.Comment(t.Context(), agent("qa"), page.Page.ID,
 		doclet.NewComment{Body: "@dev is this current?", Mentions: []string{"dev"}, Asks: ptr(true)})
@@ -194,5 +195,6 @@ func TestAPageWriteCarriesWhomItWasWrittenForWhereItMayWakeAnAgent(t *testing.T)
 		doclet.NewComment{Body: "it is", ReplyTo: ask.ID, Asks: ptr(false)}); err != nil {
 		t.Fatalf("dev answers qa for ada: %v", err)
 	}
-	expect("dev's reply to qa's open ask", ada, 4)
+	expect("dev's reply to qa's open ask", ada, "CommentPatch.Asks", "CommentPatch.Closes",
+		"MutationRecord.WorkingFor", "Notify.Asks", "Notify.Awaiting")
 }

@@ -144,7 +144,7 @@ func (h *applyHarness) offerThrough(from, through uint64) {
 	h.t.Helper()
 	for seq := from; seq <= through; seq++ {
 		id := string(rune('0' + seq))
-		h.fetch.offer(seq, env(seq, "edit", id, "op-"+id, 1))
+		h.fetch.offer(seq, env(seq, "edit", id, "op-"+id, nil))
 	}
 }
 
@@ -182,7 +182,7 @@ func TestTheLogIsJudgedByTheRecordTheReanchorAppended(t *testing.T) {
 		t.Parallel()
 		h := reanchoredBelow(t)
 		h.offerThrough(3, 4)
-		h.fetch.offerStored(5, otherHistory, env(5, "edit", "5", "op-other-5", 1))
+		h.fetch.offerStored(5, otherHistory, env(5, "edit", "5", "op-other-5", nil))
 		if err := h.run(5); !errors.Is(err, statelog.ErrLogDiverged) {
 			t.Fatalf("the loop over another node's record in its place = %v, want the divergence stop", err)
 		}
@@ -196,7 +196,7 @@ func TestTheLogIsJudgedByTheRecordTheReanchorAppended(t *testing.T) {
 		}
 		// RECALLED at a restart, over a log that no longer holds the record it was found by.
 		h.rebuild(probeDomain{}, time.Time{})
-		h.fetch.offerStored(9, otherHistory.Add(time.Second), env(9, "edit", "9", "op-other-9", 1))
+		h.fetch.offerStored(9, otherHistory.Add(time.Second), env(9, "edit", "9", "op-other-9", nil))
 		if recalled, err := h.runner.VerifyCheckpoint(t.Context()); err != nil ||
 			!errors.Is(recalled, statelog.ErrLogDiverged) || !strings.Contains(recalled.Error(), "generation 2") {
 			t.Fatalf("a restarted node's finding = %v (%v), want the same one", recalled, err)
@@ -386,7 +386,7 @@ func voidedLog(t *testing.T, f *reanchorFixture, after ...uint32) {
 	t.Helper()
 	write := func(gen uint32) {
 		seq := f.log.seq + 1
-		e := env(seq, "edit", "c", "op-"+string(rune('a'+seq)), 1)
+		e := env(seq, "edit", "c", "op-"+string(rune('a'+seq)), nil)
 		e.Gen, e.Writer = gen, "node-c"
 		body, err := json.Marshal(e)
 		if err != nil {
@@ -599,7 +599,7 @@ func TestAReanchorKeepsWhatTheOnesBeforeItMadeVoid(t *testing.T) {
 			}
 			h.rebuild(probeDomain{}, reanchorCreated)
 			for _, seq := range slices.Sorted(maps.Keys(tc.written)) {
-				e := env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1)
+				e := env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil)
 				e.Gen = tc.written[seq]
 				_, _, stored, ok, _ := f.log.At(t.Context(), seq)
 				if !ok {

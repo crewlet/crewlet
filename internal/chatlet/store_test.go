@@ -218,7 +218,7 @@ func (r *writeRound) drain() {
 		storedAt = statelog.AppliedInstant(storedAt)
 		record := statelog.Record{
 			Envelope: statelog.Envelope{
-				V: env.V, Kind: string(env.Subject.Kind),
+				Needs: env.Needs, Kind: string(env.Subject.Kind),
 				Subject: statelog.Subject{
 					Kind: string(env.Subject.Kind), ID: env.Subject.ID,
 				},
@@ -2386,7 +2386,7 @@ func TestARoomOfAnUnknownKindRefusesEveryWrite(t *testing.T) {
 	}
 	r.peerRecord(chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "5e2c1b90-0000-7000-8000-00000000c001",
+			OpID:    "5e2c1b90-0000-7000-8000-00000000c001",
 			Subject: chatlet.ChannelSubject(id), Op: chatlet.OpCreate,
 			CreatedAt: chatAt, Writer: "node-b",
 			Scope: chatlet.ScopeSet{Subject: true},
@@ -2460,7 +2460,7 @@ func TestARoomOfAnUnknownKindRefusesEveryWrite(t *testing.T) {
 	// state — authorship only says the room's unknown rule once let her in.
 	r.peerRecord(chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "5e2c1b90-0000-7000-8000-00000000c002",
+			OpID:    "5e2c1b90-0000-7000-8000-00000000c002",
 			Subject: chatlet.MessageSubject(id), Op: chatlet.OpPost,
 			CreatedAt: chatAt, Writer: "node-b",
 			Scope: chatlet.ScopeSet{Subject: true},

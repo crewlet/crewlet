@@ -176,8 +176,8 @@ type harnessMemoryWrites struct {
 	objects func() (harnessObjects, error)
 
 	// readers is whether every node applying the executor log reads a
-	// record of a seat's harness files (executordomain.HarnessRecordVersion), or
-	// a late one's (executordomain.HarnessLateRecordVersion): yes, below, or not
+	// record of a seat's harness files (executordomain.HarnessRecordNeeds), or
+	// a late one's (executordomain.HarnessLateRecordNeeds): yes, below, or not
 	// known.
 	readers func(ctx context.Context, late bool) harnessReaders
 

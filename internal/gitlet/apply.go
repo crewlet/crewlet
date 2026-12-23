@@ -171,11 +171,11 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 		}
 		return a.applyMarks(ctx, tx, at)
 	}
-	// AN UNKNOWN KIND at a version this build reads is a writer publishing a
-	// kind it never declared; failing makes that mistake visible.
+	// AN UNKNOWN KIND on a record needing nothing this build lacks is a writer
+	// publishing a kind it never declared; failing makes that mistake visible.
 	return 0, fmt.Errorf("gitlet: %s is not a kind this build applies, and the "+
-		"record at %s claims version %d — a kind is declared before it is published",
-		rec.Subject.Kind, rec.Position, record.V)
+		"record at %s names no field for it — a kind is declared before it is published",
+		rec.Subject.Kind, rec.Position)
 }
 
 // applyContext is what every case needs, gathered once.

@@ -25,9 +25,8 @@ import (
 // REJECTED: first in log order wins — a runner and a failover's second writer
 // cannot choose their order.
 //
-// Every op, kind and field here is in the base format ([RecordVersion]); none
-// is a gate. An ending's test counts and output lines are version 6
-// ([CheckCountsVersion]); an ending carrying neither is base format.
+// Every op, kind and field here is in the base format but an ending's test
+// counts and output lines, and Required ([versionedFields]); none is a gate.
 
 // CheckHistory is how long a check's rows are kept once it has ended: thirty
 // days, past which a check is one nobody reads (a change merged weeks ago, a
@@ -579,7 +578,7 @@ func (q CheckQueued) Validate() error {
 // CheckStarted claims an attempt for a runner — and, as the holder's later
 // record repeating its claim's StartedAt and Runner, names the box it made —
 // on the repository's checks subject ([OpCheckStarted]). Every field is in
-// the base format but Required ([GateChecksVersion]), as this file's head says.
+// the base format but Required, as this file's head says.
 type CheckStarted struct {
 	CheckKey
 	// Runner is the claiming node's id; empty for an attempt a person's CI
@@ -595,7 +594,7 @@ type CheckStarted struct {
 	StartedAt fleettime.Started `json:"started_at"`
 	// Required is, on a person's CI's report, whether the target's gate
 	// requires the check, as its decide read it (an engine's attempt says so on
-	// its queue, [CheckQueued.Required]). Version 8 ([GateChecksVersion]).
+	// its queue, [CheckQueued.Required]).
 	Required bool `json:"required,omitempty"`
 }
 
@@ -646,7 +645,7 @@ func (l CheckLog) Content() objstore.Object {
 }
 
 // CheckTests is what a run's JUnit report says of its tests: Total ran, Failed of them failed or
-// errored, Skipped were skipped. Version 6 ([CheckCountsVersion]).
+// errored, Skipped were skipped.
 type CheckTests struct {
 	// Total has no omitempty: a report of no tests still says one was read.
 	Total   int `json:"total"`
@@ -657,8 +656,8 @@ type CheckTests struct {
 // CheckFinished ends an attempt, on the repository's checks subject
 // ([OpCheckFinished]): what it measured — or why it measured nothing — what
 // it said, and its log where a failed run kept one. Every field is in the
-// base format but Tests, LogLines and TailCut ([CheckCountsVersion]) and
-// Required ([GateChecksVersion]), as this file's head says.
+// base format but Tests, LogLines, TailCut and Required, as this file's head
+// says.
 type CheckFinished struct {
 	CheckKey
 	State  CheckState  `json:"state"`
@@ -681,7 +680,7 @@ type CheckFinished struct {
 	// whole output has as Tail numbers them (its newlines, less those a runner's redaction took out
 	// of what Tail was read from, and one for an unterminated last line), 0 where none were counted;
 	// TailCut reports a Tail whose first line began before it, on a runner's ending a last line
-	// longer than CheckTailBytes. Version 6.
+	// longer than CheckTailBytes.
 	Tests    *CheckTests `json:"tests,omitempty"`
 	LogLines int         `json:"log_lines,omitempty"`
 	TailCut  bool        `json:"tail_cut,omitempty"`
@@ -693,7 +692,7 @@ type CheckFinished struct {
 	// URL is the reported run's own page, at most MaxCheckURLBytes.
 	URL string `json:"url,omitempty"`
 	// Required is, on a reported ending, whether the target's gate requires
-	// the check ([CheckStarted.Required]). Version 8 ([GateChecksVersion]).
+	// the check ([CheckStarted.Required]).
 	Required bool `json:"required,omitempty"`
 	// FinishedAt is the instant the attempt ended, by its runner's clock or
 	// its reporter's writer's.

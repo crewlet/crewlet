@@ -114,7 +114,7 @@ func TestArchivingAProjectHidesItsTasksWithoutRewritingThem(t *testing.T) {
 	h := newReadHarness(t)
 	project := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "eng-live",
+			OpID:    "eng-live",
 			Subject: worklet.ProjectSubject("ENG"), Op: worklet.OpCreate,
 			Writer: "node-a", Scope: worklet.ScopeSet{Subject: true},
 		},

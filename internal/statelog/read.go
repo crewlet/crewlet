@@ -394,10 +394,11 @@ type Incomplete struct {
 	// omission so a reader meets the fact rather than inferring it.
 	Direction string
 
-	// Version is the record version this node could not read: the ONE
-	// number an operator needs to pick a build that can, as a point read's
-	// refusal names it.
-	Version int
+	// Unread names the fields this node's build could not read: what an
+	// operator needs to pick a build that can, as a point read's refusal
+	// names them. None where the record waits for another reason
+	// ([Deferral.Unread]).
+	Unread []string
 }
 
 // Reader answers reads at a level, over one domain.
@@ -632,18 +633,17 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 		if gap != nil {
 			if !q.Set {
 				return r.refuse(h, q, RefuseDeferred,
-					fmt.Sprintf("this node holds a record at version %d it cannot "+
-						"decode, at %s, covering what this read is about",
-						gap.version, gap.from), started)
+					fmt.Sprintf("this node holds %s, and it covers what this read is about",
+						gap.deferral.Told()), started)
 			}
 			// A SET READ CONTINUES AND CLAIMS NOTHING ([Query.Set]).
 			answer.Complete = false
 			answer.Incomplete = &Incomplete{
 				Records:   gap.records,
-				From:      gap.from,
-				Scope:     gap.scope,
+				From:      gap.deferral.Position,
+				Scope:     gap.deferral.Scope,
 				Direction: "unknown",
-				Version:   gap.version,
+				Unread:    gap.deferral.Unread,
 			}
 		}
 	}
@@ -737,11 +737,9 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 		case hit && !q.Set:
 			return &Refused{
 				Code: RefuseDeferred, Level: q.Level,
-				Detail: fmt.Sprintf("a record at version %d this node cannot "+
-					"decode, at %s, covers what this read is about — it "+
-					"landed while the read was waiting, or the reference "+
-					"now resolves to an object it covers",
-					d.Version, d.Position),
+				Detail: fmt.Sprintf("this node holds %s, and it covers what this "+
+					"read is about — it landed while the read was waiting, or "+
+					"the reference now resolves to an object it covers", d.Told()),
 			}
 		case hit && answer.Complete:
 			// A SET READ CONTINUES AND CLAIMS NOTHING, as in step 2: one
@@ -753,7 +751,7 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 				From:      d.Position,
 				Scope:     d.Scope,
 				Direction: "unknown",
-				Version:   d.Version,
+				Unread:    d.Unread,
 			}
 		}
 		return fn(tx, released)
@@ -771,10 +769,8 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 
 // gap is what a coverage probe found.
 type gap struct {
-	records uint64
-	from    Position
-	version int
-	scope   ScopeSet
+	records  uint64
+	deferral Deferral
 }
 
 // errNoScope is a read that names no objects on a node holding a deferred
@@ -804,7 +800,7 @@ func (r *Reader) coverage(ctx context.Context, q Query) (*gap, error) {
 			return err
 		}
 		if hit {
-			found = &gap{records: 1, from: d.Position, version: d.Version, scope: d.Scope}
+			found = &gap{records: 1, deferral: d}
 		}
 		return nil
 	})

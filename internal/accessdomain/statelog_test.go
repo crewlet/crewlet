@@ -99,7 +99,7 @@ func suiteTurn(id string) string {
 
 // toldOf is a baseline told to id's turn.
 func toldOf(id, turn string) accessdomain.Told {
-	return accessdomain.Told{V: 1, Handle: id, Turn: turn, Digest: "sha256:" + string(make64('a')),
+	return accessdomain.Told{Handle: id, Turn: turn, Digest: "sha256:" + string(make64('a')),
 		Snapshot: json.RawMessage(`{"v":1}`), Baseline: true, RevisionTo: "rev-1"}
 }
 
@@ -112,10 +112,10 @@ func make64(c byte) []byte {
 	return out
 }
 
-// encodeSuiteRecord builds one valid record of each kind about id at any
-// version. The first three kinds are a real sequence: a told record writes a
-// row, its seat's removal forgets it, and a node's eviction writes the gate.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+// encodeSuiteRecord builds one valid record of each kind about id, stating
+// needs. The first three kinds are a real sequence: a told record writes a row,
+// its seat's removal forgets it, and a node's eviction writes the gate.
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	subject, op, scope, payload := suitePayload(accessdomain.ObjectKind(kind), id)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -123,7 +123,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	return accessdomain.Encode(accessdomain.MutationRecord{
 		RecordEnvelope: accessdomain.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op,
+			Needs: needs, OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: "suite-node", Scope: scope,
 		},
 		Mutation: body, Actor: "suite", ActorKind: iam.ActorSystem,
@@ -142,12 +142,12 @@ func suitePayload(kind accessdomain.ObjectKind, id string) (
 			toldOf(id, suiteTurn(id))
 	case accessdomain.KindSeat:
 		return accessdomain.SeatSubject(id), accessdomain.OpForget, seat,
-			accessdomain.Forget{V: 1, Handle: id}
+			accessdomain.Forget{Handle: id}
 	case accessdomain.KindEviction:
 		return accessdomain.EvictionSubject(id), accessdomain.OpEviction, sentinel, evictionOf(id, false)
 	case accessdomain.KindCertificate:
 		return accessdomain.CertificateSubject(id, 9), accessdomain.OpIssued, sentinel,
-			accessdomain.Certificate{V: 1, Serial: 9, KeyID: "crewlet/" + id, Handle: id,
+			accessdomain.Certificate{Serial: 9, KeyID: "crewlet/" + id, Handle: id,
 				Purpose: accessdomain.PurposeTest, HostIDs: []string{"api-1"},
 				Principals: []string{"crewlet.api-1.read"}, ValidAfter: suiteStamped,
 				ValidBefore: suiteStamped.Add(2 * time.Minute), PublicKeySHA256: "SHA256:x",
@@ -155,7 +155,7 @@ func suitePayload(kind accessdomain.ObjectKind, id string) (
 	case accessdomain.KindCommand:
 		command := suiteTurn("command/" + id)
 		return accessdomain.CommandSubject(id, command), accessdomain.OpRan, sentinel,
-			accessdomain.Command{V: 1, ID: command, Handle: id, Host: "api-1", User: "crewlet-read",
+			accessdomain.Command{ID: command, Handle: id, Host: "api-1", User: "crewlet-read",
 				Level: accessdomain.LevelRead, CommandSealed: "sealed", ContentKey: "k1", Ran: true}
 	case accessdomain.KindVerdict:
 		request := suiteTurn("request/" + id)
@@ -167,20 +167,20 @@ func suitePayload(kind accessdomain.ObjectKind, id string) (
 	case accessdomain.KindExpiry:
 		return accessdomain.ExpirySubject(suiteStamped), accessdomain.OpExpire,
 			accessdomain.ScopeSet{Terms: []accessdomain.ScopeTerm{{Kind: accessdomain.TermDomain}}},
-			accessdomain.Expire{V: 1, Through: suiteStamped}
+			accessdomain.Expire{Through: suiteStamped}
 	case accessdomain.KindGeneration:
 		return accessdomain.GenerationSubject(2), accessdomain.OpGeneration, sentinel,
-			accessdomain.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
+			accessdomain.Generation{Generation: 2, By: "suite", StreamAt: suiteStamped}
 	case accessdomain.KindBarrier:
 		return accessdomain.Subject{Kind: kind, ID: id}, accessdomain.OpBarrier, sentinel, nil
 	}
 	return accessdomain.Subject{Kind: kind, ID: id}, accessdomain.OpForget, sentinel,
-		accessdomain.Forget{V: 1, Handle: id}
+		accessdomain.Forget{Handle: id}
 }
 
 // verdictOf is a delegate's allow on request of seat id, as a peer publishes it.
 func verdictOf(id, request, by string) accessdomain.Verdict {
-	return accessdomain.Verdict{V: 1, ID: accessdomain.VerdictID(request, by), Handle: id,
+	return accessdomain.Verdict{ID: accessdomain.VerdictID(request, by), Handle: id,
 		Request: request, Kind: delegated.KindSSHOperate, Rule: 1, By: by,
 		ByKind: accessdomain.VerdictByAgent, Through: accessdomain.VerdictThroughDelegation,
 		Asked: delegated.Allow, Confidence: delegated.High,
@@ -190,7 +190,7 @@ func verdictOf(id, request, by string) accessdomain.Verdict {
 
 // growthOf is step of a held spend call of seat id, as a peer publishes it.
 func growthOf(id, held string, step growth.Step) accessdomain.Growth {
-	g := accessdomain.Growth{V: 1, ID: accessdomain.GrowthID(held, step), Handle: id, HeldCall: held,
+	g := accessdomain.Growth{ID: accessdomain.GrowthID(held, step), Handle: id, HeldCall: held,
 		Product: "fakeads", Connection: "eu", Account: "act_1", Target: "c1", Tool: "fakeads_raise_budget",
 		Class: growth.ClassSpend, Step: step, Operation: string(make64('d')),
 		Changes: []accessdomain.GrowthChange{{Field: "daily_budget", Label: "Daily budget", Before: "50000000",
@@ -203,8 +203,8 @@ func growthOf(id, held string, step growth.Step) accessdomain.Growth {
 	return g
 }
 
-// carryingSuiteRecord is a record carrying exactly one versioned field, its
-// version left to the encoder: the suite holds the stamp to the field's own.
+// carryingSuiteRecord is a record carrying exactly one versioned field, what
+// it needs left to the encoder: the suite holds what it names to that field.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	const id = "carrying"
 	switch field.Name {
@@ -233,7 +233,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 
 // evictionOf is node's eviction, or its readmission.
 func evictionOf(node string, readmit bool) accessdomain.Eviction {
-	return accessdomain.Eviction{V: accessdomain.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+	return accessdomain.Eviction{NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteStamped, Readmitted: readmit}
 }
 

@@ -117,7 +117,7 @@ func (r rawChat) peer(subject chatlet.Subject, op chatlet.OpKind, opID string,
 	}
 	return chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			Writer: "node-peer", Scope: chatlet.ScopeSet{Subject: true},
 		},
 		Actor: "grace", ActorKind: chatlet.AuthorAgent, Mutation: mutation,

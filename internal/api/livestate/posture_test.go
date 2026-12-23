@@ -81,7 +81,7 @@ func (e *flowEstate) task(id, assignee string, priority worklet.Priority, at tim
 	rec := worklet.MutationRecord{
 		Kind: worklet.ChangeCreated,
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "op-" + id, Subject: worklet.TaskSubject(id),
+			OpID: "op-" + id, Subject: worklet.TaskSubject(id),
 			Op: worklet.OpCreate, CreatedAt: at, Writer: "node-a",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},
@@ -93,7 +93,7 @@ func (e *flowEstate) task(id, assignee string, priority worklet.Priority, at tim
 	}
 	if err := e.db.Tx(e.t.Context(), func(tx *sql.Tx) error {
 		_, err := e.applier.Apply(e.t.Context(), tx, statelog.Record{
-			Envelope: statelog.Envelope{V: rec.V, Kind: string(rec.Subject.Kind),
+			Envelope: statelog.Envelope{Needs: rec.Needs, Kind: string(rec.Subject.Kind),
 				Subject: statelog.Subject{Kind: string(rec.Subject.Kind), ID: rec.Subject.ID},
 				Op:      string(rec.Op), OpID: rec.OpID, Writer: rec.Writer},
 			Position: statelog.Position{Stream: worklet.Domain{}.Stream().Name, Generation: 1, Seq: e.seq},

@@ -156,7 +156,7 @@ func (a *Applier) writeCredentials(ctx context.Context, tx *sql.Tx,
 	// Restamping all would make every change to a person read as creating
 	// every credential they hold. The revocation is the broker's instant, not
 	// the document's authored one, so the sweep judges it on the log's clock
-	// (ADR-0210, [LogClockVersion]).
+	// (ADR-0210).
 	held, err := credentialsHeld(ctx, tx, id)
 	if err != nil {
 		return 0, err

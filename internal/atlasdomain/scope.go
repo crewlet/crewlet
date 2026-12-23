@@ -11,7 +11,7 @@ import (
 )
 
 // A RECORD'S SCOPE: every object its apply may write, stated by the writer and
-// readable at every version. A purge reaches every entry naming what it
+// readable whatever the record needs. A purge reaches every entry naming what it
 // erases, so it is the whole domain.
 //
 //	at                 the whole domain: a gate, a purge, an expiry, or an unreadable scope

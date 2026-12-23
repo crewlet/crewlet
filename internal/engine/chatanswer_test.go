@@ -181,7 +181,7 @@ func (rig *chatAnswerRig) chatletWake(t *testing.T, author, body string) *events
 	}
 	record := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "op-" + author,
+			OpID:    "op-" + author,
 			Subject: chatlet.MessageSubject("room-1"), Op: chatlet.OpPost, Writer: "node-a",
 		},
 		Mutation: post,

@@ -226,11 +226,11 @@ func TestABlockedTrimIsNamedOnARunningNodeOnlyPastTheWindow(t *testing.T) {
 
 // A RECORD FROM A NEWER BUILD, HELD PAST THE DEFERRAL GRACE, FIRES ONE
 // `deferred_old` STANDING ON EVERY LOG HOLDING ONE, each with its own position
-// and version, and each entry says this node's copy of THAT LOG goes out of
+// and the field it needs, and each entry says this node's copy of THAT LOG goes out of
 // service at the grace.
 //
 // The records are what a peer one build ahead publishes (signed under this
-// fleet's keyring, at a record version this build does not read), held by the
+// fleet's keyring, needing a field this build does not read), held by the
 // real appliers and dated by the real heartbeat, on TWO logs at once. Each
 // log's copy is judged on its own (ADR-0079), the identity log's included: the
 // grace takes only that copy out of service, and the seats stay where they are.
@@ -240,17 +240,16 @@ func TestTheDeferredOldAlarmFiresOnARunningNode(t *testing.T) {
 	e := bootDirectoryNode(t, nil)
 	r := quietRetention(t, e)
 	for _, tc := range []struct {
-		domain  string
-		version int
-		record  func(generation uint32) (statelog.Subject, []byte, error)
+		domain string
+		record func(generation uint32) (statelog.Subject, []byte, error)
 	}{
 		{
-			domain: worklet.Domain{}.Name(), version: worklet.RecordVersion,
+			domain: worklet.Domain{}.Name(),
 			record: func(generation uint32) (statelog.Subject, []byte, error) {
 				subject := worklet.TaskSubject("t-from-a-newer-build")
 				payload, err := worklet.MutationRecord{
 					RecordEnvelope: worklet.RecordEnvelope{
-						V: worklet.RecordVersion + 1, OpID: "op-from-a-newer-build",
+						Needs: []string{"Task.FromANewerBuild"}, OpID: "op-from-a-newer-build",
 						Subject: subject, Op: worklet.OpCreate, Gen: generation,
 						CreatedAt: time.Now().UTC(), Writer: "node-b",
 						Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
@@ -262,13 +261,13 @@ func TestTheDeferredOldAlarmFiresOnARunningNode(t *testing.T) {
 			},
 		},
 		{
-			domain: iamdomain.Domain{}.Name(), version: iamdomain.RecordVersion,
+			domain: iamdomain.Domain{}.Name(),
 			record: func(generation uint32) (statelog.Subject, []byte, error) {
 				person := uuid.Must(uuid.NewV7()).String()
 				subject := iamdomain.PersonSubject(person)
 				payload, err := iamdomain.Encode(iamdomain.MutationRecord{
 					RecordEnvelope: iamdomain.RecordEnvelope{
-						V: iamdomain.RecordVersion + 1, OpID: "op-from-a-newer-build",
+						Needs: []string{"Person.FromANewerBuild"}, OpID: "op-from-a-newer-build",
 						Subject: subject, Op: iamdomain.OpEnrol, Gen: generation,
 						Writer: "node-b", Scope: iamdomain.PeopleScope(person),
 					},
@@ -303,8 +302,8 @@ func TestTheDeferredOldAlarmFiresOnARunningNode(t *testing.T) {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("the %s applier never retained a record written at a "+
-					"newer version", tc.domain)
+				t.Fatalf("the %s applier never retained a record needing a field "+
+					"it does not read", tc.domain)
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -341,15 +340,15 @@ func TestTheDeferredOldAlarmFiresOnARunningNode(t *testing.T) {
 		t.Errorf("deferred_old was raised %d time(s), want once naming each log", raised)
 	}
 	for _, tc := range []struct {
-		domain  string
-		version int
-		says    string
+		domain string
+		needs  string
+		says   string
 	}{
 		// THE SAME CONSEQUENCE ON EACH LOG, the identity log's included: the
 		// grace takes that log's copy out of service and no other.
-		{worklet.Domain{}.Name(), worklet.RecordVersion,
+		{worklet.Domain{}.Name(), "Task.FromANewerBuild",
 			"at which this node's copy of this log goes out of service"},
-		{iamdomain.Domain{}.Name(), iamdomain.RecordVersion,
+		{iamdomain.Domain{}.Name(), "Person.FromANewerBuild",
 			"at which this node's copy of this log goes out of service"},
 	} {
 		fired, found := byLog[tc.domain]
@@ -359,12 +358,11 @@ func TestTheDeferredOldAlarmFiresOnARunningNode(t *testing.T) {
 			continue
 		}
 		stream := r.state.Domain(tc.domain).spec.Name
-		version := fmt.Sprintf("written at record version %d against the %d "+
-			"this build reads", tc.version+1, tc.version)
+		unread := "needing " + tc.needs + ", which this build does not read"
 		if !strings.Contains(fired.Detail, "at "+stream+"@") ||
-			!strings.Contains(fired.Detail, version) {
-			t.Errorf("the alarm reads %q; it names the position and the version an "+
-				"operator upgrades to", fired.Detail)
+			!strings.Contains(fired.Detail, unread) {
+			t.Errorf("the alarm reads %q; it names the position and the field the "+
+				"record needs", fired.Detail)
 		}
 		if !strings.Contains(fired.Detail, tc.says) {
 			t.Errorf("the alarm reads %q; want it to say %q", fired.Detail, tc.says)

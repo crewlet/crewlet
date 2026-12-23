@@ -7,7 +7,7 @@ import (
 
 // A FIND ([GitFind]) is a finder's "go to file": the files of a commit's tree
 // whose path holds the typed characters in order. An estate request, never a
-// record, so it moves no RecordVersion.
+// record, so it takes no versionedFields row.
 
 // THE FINDER'S BOUNDS.
 const (

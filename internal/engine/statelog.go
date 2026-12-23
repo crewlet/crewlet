@@ -689,7 +689,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 
 	// What this build reads on each log, before an applier runs and before
 	// the node claims presence: started under a newer build's id, it would
-	// otherwise apply while its record still says the newer's fields. Inside
+	// otherwise apply while a writer still counts it at the newer's. Inside
 	// the ceiling, so a store that does not answer adds nothing to the time a
 	// boot is given.
 	if err = s.recordReads(provisionCtx, s.writeReads(host.Clustered().Timing())); err != nil {
@@ -3983,10 +3983,6 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			Seq: at.Seq, Generation: at.Generation, AppliedThrough: at.Seq,
 			StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: record,
 			OpenerSeq: stance.Opener.Seq, OpenerStoredAt: stance.Opener.StoredAt,
-			// Which records this build reads, so a writer of a kind older
-			// builds cannot defer waits for every node to read it
-			// ([coord.DomainPosition.RecordVersion]).
-			RecordVersion: running.domain.RecordVersion(),
 		}
 		// AppliedThrough is lower when something is deferred; the two
 		// numbers tell a lagging node from a stalled one (a position that
@@ -4099,7 +4095,8 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		log.WarnContext(ctx, "statelog_reads_not_recorded",
 			"node", s.nodeID, "error", err.Error(),
 			"detail", "whether the coordination store still holds which record fields this "+
-				"node reads could not be settled this beat; the next heartbeat retries")
+				"node reads could not be settled this beat; while a record is missing, a writer "+
+				"of a field older builds cannot read waits, and the next heartbeat retries")
 	}
 	// A row the trim now counts releases the pin an adoption held for exactly
 	// this moment, once written.

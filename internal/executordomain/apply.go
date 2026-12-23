@@ -133,12 +133,12 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindHarness:
 		return applyHarness(ctx, tx, c, payload)
 	}
-	// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY AT A VERSION IT CAN
-	// READ, which is a writer publishing a kind it never declared; failing is
-	// what makes that writer's mistake visible.
+	// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY WHEN THE RECORD NAMES
+	// NO FIELD FOR IT, which is a writer publishing a kind it never declared;
+	// failing is what makes that writer's mistake visible.
 	return 0, fmt.Errorf("executordomain: %s is not a kind this build applies, "+
-		"and the record at %s claims version %d: a kind is declared before it is "+
-		"published", record.Subject.Kind, rec.Position, record.V)
+		"and the record at %s names no field that says so: a kind is declared before it "+
+		"is published", record.Subject.Kind, rec.Position)
 }
 
 // applyEviction records a node's removal from this log, or its readmission, as

@@ -653,13 +653,14 @@ type Placement struct {
 
 // Eviction is a node's eviction or its readmission.
 //
-// ITS SHAPE VERSION IS PINNED AT ONE FOR EVER, because this record INSTALLS
-// A GATE: a build that cannot decode it must apply nothing above it. The
-// shape evolves additively (an old reader drops an unknown key), and a
-// change to its apply takes a raised RECORD version, never a new kind
-// ([GateRecordVersion]).
+// IT INSTALLS A GATE, so a node that deferred one would go on applying every
+// record it gates, with no inverse to repair it: a build that cannot read it
+// STOPS. So it carries no versioned field, and its shape only grows by addition
+// (an old reader drops an unknown key). A change to a gate's APPLY is a row
+// marked [statelog.VersionedField.Gate], at which an older build halts, under
+// the same kind and op: [Domain.InstallsGate] reads the envelope, and a kind an
+// older build does not know is no gate to it, deferred for ever.
 type Eviction struct {
-	V          int       `json:"v"`
 	Version    uint64    `json:"version"`
 	NodeID     string    `json:"node_id"`
 	EvictedBy  string    `json:"evicted_by"`
@@ -673,7 +674,6 @@ type Eviction struct {
 //
 // Two operators deriving the same number race there and exactly one wins.
 type Generation struct {
-	V                   int       `json:"v"`
 	Gen                 uint32    `json:"gen"`
 	PrevStreamCreatedAt time.Time `json:"prev_stream_created_at,omitzero"`
 	NewStreamCreatedAt  time.Time `json:"new_stream_created_at"`

@@ -38,7 +38,7 @@ func TestAStoppedLogRaisesOneAlarmNamingIt(t *testing.T) {
 	subject := worklet.TaskSubject("t-purged-by-a-newer-build")
 	payload, err := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion + 1, OpID: "op-purge", Subject: subject, Op: worklet.OpPurge,
+			Needs: []string{"Task.FromANewerBuild"}, OpID: "op-purge", Subject: subject, Op: worklet.OpPurge,
 			Gen: running.runner.Committed().Generation, CreatedAt: time.Now().UTC(), Writer: "node-b",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},

@@ -909,7 +909,7 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessObjects, p *harnessPlanner,
 	uploaded *harnessUploads) (record HarnessFiles, crowded string, err error) {
 
-	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
+	record = HarnessFiles{Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
 		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.filedAt,
 		SeenRemoval: p.snap.basis.removal}
 	names := func(put *HarnessPut, sealed executorkeep.SealedObject) {

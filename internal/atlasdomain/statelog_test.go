@@ -64,7 +64,7 @@ func TestTheAtlasGateReaderKeepsTheSharedRule(t *testing.T) {
 			},
 			Purge: func(id, writer, opID string) ([]byte, error) {
 				return rawRecord(entryOn(id), writer, opID, atlasdomain.OpPurge, domain(),
-					atlasdomain.Purge{V: atlasdomain.GateRecordVersion})
+					atlasdomain.Purge{})
 			},
 			Evict: func(node, writer, opID string) ([]byte, error) {
 				return rawRecord(atlasdomain.EvictionSubject(node), writer, opID,
@@ -116,14 +116,14 @@ var suitePerson = atlasdomain.Source{Kind: atlas.SourcePerson, Name: "suite"}
 
 // existsClaim is a person's claim that the service id exists.
 func existsClaim(id, opID string) atlasdomain.Claim {
-	return atlasdomain.Claim{V: 1, ID: atlasdomain.ClaimID(opID),
+	return atlasdomain.Claim{ID: atlasdomain.ClaimID(opID),
 		Entry: atlasdomain.Ref{Kind: atlas.KindService, Key: id}, Slot: string(atlas.FacetExists),
 		Facet: atlas.FacetExists, Source: suitePerson}
 }
 
 // purposeClaim is a person's purpose for the service id.
 func purposeClaim(id, opID, purpose string) atlasdomain.Claim {
-	return atlasdomain.Claim{V: 1, ID: atlasdomain.ClaimID(opID),
+	return atlasdomain.Claim{ID: atlasdomain.ClaimID(opID),
 		Entry: atlasdomain.Ref{Kind: atlas.KindService, Key: id}, Slot: "f\x00purpose",
 		Facet: atlas.FacetFact, Fact: atlas.FactPurpose,
 		Value: &atlasdomain.Value{Type: atlas.TypeLabel, Text: purpose}, Source: suitePerson}
@@ -132,16 +132,16 @@ func purposeClaim(id, opID, purpose string) atlasdomain.Claim {
 // dependsClaim is a person's claim that the service from depends on the
 // service the suite names to.
 func dependsClaim(from, to, opID string) atlasdomain.Claim {
-	return atlasdomain.Claim{V: 1, ID: atlasdomain.ClaimID(opID),
+	return atlasdomain.Claim{ID: atlasdomain.ClaimID(opID),
 		Entry: atlasdomain.Ref{Kind: atlas.KindService, Key: from},
 		Slot:  "r\x00depends_on\x00service:" + to, Facet: atlas.FacetRelation,
 		Relation: atlas.RelationDependsOn,
 		Target:   &atlasdomain.Target{ID: to, Kind: atlas.KindService, Key: to}, Source: suitePerson}
 }
 
-// encodeSuiteRecord builds one valid record of each kind about id at any
-// version. The first three kinds are a real sequence ([atlasdomain.ObjectKinds]).
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+// encodeSuiteRecord builds one valid record of each kind about id, stating
+// needs. The first three kinds are a real sequence ([atlasdomain.ObjectKinds]).
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	subject, op, scope, payload := suitePayload(atlasdomain.ObjectKind(kind), id, opID)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -152,7 +152,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	return atlasdomain.Encode(atlasdomain.MutationRecord{
 		RecordEnvelope: atlasdomain.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op,
+			Needs: needs, OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: "suite-node", Scope: scope,
 		},
 		Mutation: body, Actor: "suite", ActorKind: iam.ActorHuman,
@@ -168,15 +168,15 @@ func suitePayload(kind atlasdomain.ObjectKind, id, opID string) (
 		return entryOn(id), atlasdomain.OpClaim, sentinel(), existsClaim(id, opID)
 	case atlasdomain.KindValue:
 		return atlasdomain.ValueSubject(id), atlasdomain.OpPurge, domain(),
-			atlasdomain.Purge{V: atlasdomain.GateRecordVersion}
+			atlasdomain.Purge{}
 	case atlasdomain.KindEviction:
 		return atlasdomain.EvictionSubject(id), atlasdomain.OpEviction, sentinel(), evictionOf(id, false)
 	case atlasdomain.KindExpiry:
 		return atlasdomain.ExpirySubject(suiteStamped), atlasdomain.OpExpire, domain(),
-			atlasdomain.Expire{V: 1, Through: suiteStamped}
+			atlasdomain.Expire{Through: suiteStamped}
 	case atlasdomain.KindGeneration:
 		return atlasdomain.GenerationSubject(2), atlasdomain.OpGeneration, sentinel(),
-			atlasdomain.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
+			atlasdomain.Generation{Generation: 2, By: "suite", StreamAt: suiteStamped}
 	case atlasdomain.KindTrimmed:
 		floor := statelog.Position{Stream: atlasdomain.Domain{}.Stream().Name, Generation: 1, Seq: 5}
 		return atlasdomain.TrimmedSubject(floor), atlasdomain.OpTrimmed, sentinel(), nil
@@ -219,8 +219,8 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 func readOf(id, opID string) atlasdomain.Read {
 	src := atlasdomain.Source{Kind: atlas.SourceIntegration, Name: "cloudflare"}
 	slot := string(atlas.FacetExists)
-	return atlasdomain.Read{V: 1, Source: src, ObservedAt: suiteStamped,
-		Claims: []atlasdomain.Claim{{V: 1, ID: atlasdomain.ReadClaimID(opID, slot),
+	return atlasdomain.Read{Source: src, ObservedAt: suiteStamped,
+		Claims: []atlasdomain.Claim{{ID: atlasdomain.ReadClaimID(opID, slot),
 			Entry: atlasdomain.Ref{Kind: atlas.KindHostname, Key: id}, Slot: slot,
 			Facet: atlas.FacetExists, Source: src, ObservedAt: suiteStamped}},
 		Withdrawn: []string{"f\x00url\x00https://old.example"}}
@@ -238,7 +238,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 
 // evictionOf is node's eviction, or its readmission.
 func evictionOf(node string, readmit bool) atlasdomain.Eviction {
-	return atlasdomain.Eviction{V: atlasdomain.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+	return atlasdomain.Eviction{NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteStamped, Readmitted: readmit}
 }
 

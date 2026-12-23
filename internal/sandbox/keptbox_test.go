@@ -913,7 +913,7 @@ func TestANextTurnIsToldWhatTheTakeFoundOfItsBox(t *testing.T) {
 }
 
 // AN END NAMES THE NODE THAT KEPT ITS BOX ONLY ONCE EVERY LOG READER READS ONE
-// (executordomain.KeptOnEndVersion): before, an older applier would defer it.
+// (executordomain.KeptOnEndNeeds): before, an older applier would defer it.
 // Meanwhile a next turn that finds no record of its last turn's box here, and
 // no node named, cannot tell one kept elsewhere from none kept: it is handed
 // the plain new-box lead and counts `fresh/unknown_host`. Mutation: name the

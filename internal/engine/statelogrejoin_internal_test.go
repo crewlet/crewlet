@@ -469,7 +469,7 @@ func appendPastTheNode(t *testing.T, e *Engine, q *jetstream.Queue) (
 	quietTheCollector(e)
 
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Gen: running.runner.Committed().Generation,
 		Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
 	})
@@ -577,8 +577,8 @@ func moveCheckpoint(t *testing.T, log *jetstream.DomainLog, db *store.DB,
 	if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_version)
-			VALUES (?, ?, ?, ?, ?, ?, 0)
+				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_fields)
+			VALUES (?, ?, ?, ?, ?, ?, '[]')
 			ON CONFLICT (stream) DO UPDATE SET
 				generation = excluded.generation, seq = excluded.seq,
 				stream_created_at = excluded.stream_created_at, stored_at = excluded.stored_at`,

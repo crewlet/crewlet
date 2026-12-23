@@ -12,11 +12,14 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+// workingForField is the versioned field a record written for somebody names.
+const workingForField = "MutationRecord.WorkingFor"
+
 // AN AGENT'S WRITE CARRIES WHOM IT WAS WRITTEN FOR (ADR-0109): a task filed in
-// a turn ada woke records ada at WorkingForVersion (an older build retains it
-// rather than waking the assignee for the agent) even if it wakes nobody, as
-// the pickup reads a creation long after any wake; a turn nobody woke files at
-// the base version. An agent's writer stating nobody, and a person's handed a
+// a turn ada woke records ada and names the field (a build that does not read it
+// retains the record rather than waking the assignee for the agent) even if it
+// wakes nobody, as the pickup reads a creation long after any wake; a turn nobody
+// woke names none. An agent's writer stating nobody, and a person's handed a
 // carrier, write nothing. A decoded actor already states it, so a data node
 // never refuses an older node's write (held by internal/estate's
 // TestATrackerActorCrossesTheWireAsItWasStated and
@@ -34,11 +37,11 @@ func TestAnAgentsWriteThatWakesSomebodyCarriesWhomItWasWrittenFor(t *testing.T) 
 		writtenFor types.WrittenFor
 		woken      bool
 		want       *types.WorkingFor
-		version    int
+		needs      []string
 	}{
-		{"t-for-ada", worklet.AuthorAgent, types.ForTurn(ada), true, ada, worklet.WorkingForVersion},
-		{"t-quiet-for-ada", worklet.AuthorAgent, types.ForTurn(ada), false, ada, worklet.WorkingForVersion},
-		{"t-by-a-turn-nobody-woke", worklet.AuthorAgent, types.ForTurn(nil), true, nil, 1},
+		{"t-for-ada", worklet.AuthorAgent, types.ForTurn(ada), true, ada, []string{workingForField}},
+		{"t-quiet-for-ada", worklet.AuthorAgent, types.ForTurn(ada), false, ada, []string{workingForField}},
+		{"t-by-a-turn-nobody-woke", worklet.AuthorAgent, types.ForTurn(nil), true, nil, nil},
 	} {
 		w := r.writer.As("dev", c.kind, worklet.Provenance{WrittenFor: c.writtenFor})
 		task := newTask(c.id)
@@ -55,9 +58,9 @@ func TestAnAgentsWriteThatWakesSomebodyCarriesWhomItWasWrittenFor(t *testing.T) 
 		if err != nil {
 			t.Fatalf("decode %s: %v", c.id, err)
 		}
-		if !reflect.DeepEqual(record.WorkingFor, c.want) || record.V != c.version {
-			t.Errorf("%s is recorded written for %+v at version %d, want %+v at %d",
-				c.id, record.WorkingFor, record.V, c.want, c.version)
+		if !reflect.DeepEqual(record.WorkingFor, c.want) || !slices.Equal(record.Needs, c.needs) {
+			t.Errorf("%s is recorded written for %+v needing %q, want %+v needing %q",
+				c.id, record.WorkingFor, record.Needs, c.want, c.needs)
 		}
 	}
 
@@ -86,8 +89,8 @@ func TestAnAgentsWriteThatWakesSomebodyCarriesWhomItWasWrittenFor(t *testing.T) 
 // the assignee, a status move taking the item too), so they carry it whatever
 // they wake; a reassertion and a move's alias for the old key are neither. Any
 // other record carries it only where its wake proves an agent besides the
-// writer may start a turn, a status move's fallback lead included; the rest
-// stay at main's version: 7 (a quiet comment telling somebody) or 6 (nobody).
+// writer may start a turn, a status move's fallback lead included; the rest name
+// only what else they carry (a quiet comment, its author's statement).
 // Mutation: drop the creation-and-move arm (the self-assigned creation and the
 // self-take carry nobody); decide a move by kind (the self-take does); carry on
 // any assignee-kind record (the reassertion carries ada); carry on every
@@ -168,17 +171,17 @@ func TestARecordALaterTurnReadsCarriesWhomItWasWrittenFor(t *testing.T) {
 	answerPatch, answerShape := comment("c-answers-qa")
 	owingPatch, owingShape := comment("c-owing-qa")
 	for _, c := range []struct {
-		name    string
-		record  func(t *testing.T) worklet.MutationRecord
-		want    *types.WorkingFor
-		version int
+		name   string
+		record func(t *testing.T) worklet.MutationRecord
+		want   *types.WorkingFor
+		needs  []string
 	}{
 		{"a self-assigned creation that wakes nobody", func(*testing.T) worklet.MutationRecord { return created },
-			ada, worklet.WorkingForVersion},
+			ada, []string{workingForField}},
 		{"a reassertion of the holder, which moves nothing", func(t *testing.T) worklet.MutationRecord {
 			return update(t, "op-reassert", "w-ana", worklet.TaskPatch{Assignee: &anaHandle},
 				worklet.ChangeAssignee, nil, nil, nil)
-		}, nil, 0},
+		}, nil, nil},
 		{"the alias a move claims for the item's old key", func(t *testing.T) worklet.MutationRecord {
 			if _, err := r.writer.WriteDocument(t.Context(), "op-project-ops", worklet.ProjectSubject("OPS"), "",
 				worklet.Project{V: 1, Key: "OPS", Name: "Operations", CreatedAt: wednesday, UpdatedAt: wednesday},
@@ -207,13 +210,13 @@ func TestARecordALaterTurnReadsCarriesWhomItWasWrittenFor(t *testing.T) {
 			}
 			t.Fatalf("the move of w-moved claimed no alias between %d and %d", from, to)
 			return worklet.MutationRecord{}
-		}, nil, 1},
+		}, nil, nil},
 		{"a self-take recorded as a status move that wakes nobody", func(t *testing.T) worklet.MutationRecord {
 			return update(t, "op-take", "w-free", worklet.TaskPatch{Status: &started, Assignee: &devHandle},
 				worklet.ChangeStatus, nil, func(w *worklet.Wake) {
 					w.After.Status, w.After.StatusGroup, w.After.Assignee = started, started.Group(), "dev"
 				}, nil)
-		}, ada, worklet.WorkingForVersion},
+		}, ada, []string{workingForField}},
 		{"a status move told only to a watcher, falling back on the lead", func(t *testing.T) worklet.MutationRecord {
 			record := update(t, "op-start-watched", "w-watched", worklet.TaskPatch{Status: &started},
 				worklet.ChangeStatus, fixedLeads{project: "lena"}, func(w *worklet.Wake) {
@@ -228,37 +231,35 @@ func TestARecordALaterTurnReadsCarriesWhomItWasWrittenFor(t *testing.T) {
 				t.Errorf("the status move routed without wanda reached %+v, want the lead", routed)
 			}
 			return record
-		}, ada, worklet.WorkingForVersion},
+		}, ada, []string{workingForField}},
 		{"a comment that asks nothing and names nobody, on ana's item", func(t *testing.T) worklet.MutationRecord {
 			return update(t, "op-c-quiet-ana", "w-ana", commentPatch, worklet.ChangeComment, nil, commentShape, nil)
-		}, nil, 7},
+		}, nil, []string{"Snapshot.CommentAsks"}},
 		{"a comment that asks nothing, which nobody else hears", func(t *testing.T) worklet.MutationRecord {
 			return update(t, "op-c-quiet-own", "w-own", ownPatch, worklet.ChangeComment, nil, ownShape, nil)
-		}, nil, 6},
+		}, nil, []string{"Snapshot.CommentAsks"}},
 		{"a watch gesture", func(t *testing.T) worklet.MutationRecord {
 			return update(t, "op-watch", "w-ana", worklet.TaskPatch{Watch: &worklet.WatchIntent{
 				Handle: "designer", Watch: true}}, worklet.ChangeWatchers, nil, func(w *worklet.Wake) {
 				w.After.Watchers = append(slices.Clone(w.After.Watchers), "designer")
 			}, nil)
-		}, nil, 0},
+		}, nil, nil},
 		{"a comment that asks nothing and answers an agent's ask", func(t *testing.T) worklet.MutationRecord {
 			return update(t, "op-c-answers-qa", "w-own", answerPatch, worklet.ChangeComment, nil, answerShape,
 				func(n *worklet.Notify) { n.Snapshot.AnsweredAuthor = "qa" })
-		}, ada, worklet.WorkingForVersion},
+		}, ada, []string{workingForField, "Snapshot.CommentAsks"}},
 		{"a reply that asks nothing in a thread that still owes an agent", func(t *testing.T) worklet.MutationRecord {
 			return update(t, "op-c-owing-qa", "w-own", owingPatch, worklet.ChangeComment, nil, owingShape,
 				func(n *worklet.Notify) { n.Snapshot.ThreadOwing = []string{"qa"} })
-		}, ada, worklet.WorkingForVersion},
+		}, ada, []string{workingForField, "Snapshot.CommentAsks", "Snapshot.ThreadOwing"}},
 	} {
 		record := c.record(t)
 		switch {
 		case !reflect.DeepEqual(record.WorkingFor, c.want):
 			t.Errorf("%s is recorded written for %+v, want %+v", c.name, record.WorkingFor, c.want)
-		case c.version != 0 && record.V != c.version:
-			t.Errorf("%s is recorded at version %d, want %d", c.name, record.V, c.version)
-		case c.want == nil && record.V >= worklet.WorkingForVersion:
-			t.Errorf("%s carries nobody and is recorded at version %d, which a build without the carrier "+
-				"retains", c.name, record.V)
+		case !slices.Equal(record.Needs, c.needs):
+			t.Errorf("%s says it needs %q, want %q: a build without a field it names and does not "+
+				"carry retains it for nothing", c.name, record.Needs, c.needs)
 		}
 	}
 }

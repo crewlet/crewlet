@@ -9,9 +9,9 @@ import (
 // what tells a roll's ordinary traffic apart from a delivery no node can read.
 type DeferReason string
 
-// DeferNewerRecord is a relayed record whose version a newer build writes,
-// which this build's domain refuses to decode (its `ErrFutureVersion`). A peer
-// on the newer build reads it, so the delivery is handed back to the fleet for
+// DeferNewerRecord is a relayed record needing a field this build does not read,
+// which its domain refuses to decode (`statelog.UnreadError`). A peer on the
+// newer build reads it, so the delivery is handed back to the fleet for
 // that peer, never acked here as a payload no parser can read (crewlet#993).
 const DeferNewerRecord DeferReason = "newer_record"
 

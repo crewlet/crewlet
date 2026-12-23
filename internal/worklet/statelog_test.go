@@ -21,7 +21,7 @@ import (
 
 // The tracker is certified by the framework's own suite, not a second one
 // beside it: the properties every data node's copy rests on (a consistent
-// declaration, an envelope for an unknown version, deterministic rows, an
+// declaration, an envelope for a record it cannot read, deterministic rows, an
 // idempotent apply) are the framework's, and a domain copy would be a
 // second opinion that wins the first time the two disagree.
 func TestTheTrackerIsACertifiedDomain(t *testing.T) {
@@ -37,8 +37,8 @@ func TestTheTrackerIsACertifiedDomain(t *testing.T) {
 			// declaration case requires a domain to publish every kind it
 			// arbitrates, so a partial list would fault the fixture.
 			Kinds: suiteKinds(),
-			// THE PRODUCTION TABLE, each field carried by a record built
-			// through the writer's own encoder ([carryingSuiteRecord]).
+			// EACH FIELD OF THE DOMAIN'S TABLE, carried by a record built
+			// through the writer's own encoder.
 			Carrying:   carryingSuiteRecord,
 			Rows:       worklet.NewRows,
 			Write:      suiteWrite,
@@ -57,7 +57,7 @@ func TestTheTrackerIsACertifiedDomain(t *testing.T) {
 func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 	at := time.Unix(1_700_000_000, 0).UTC()
 	body, err := json.Marshal(worklet.Eviction{
-		V: worklet.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: at, Readmitted: readmit,
 	})
 	if err != nil {
@@ -69,9 +69,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 	}
 	return worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			// PINNED, as the production writer pins it: a gate is read
-			// by every build there will ever be ([worklet.GateRecordVersion]).
-			V: worklet.GateRecordVersion, OpID: op,
+			OpID:    op,
 			Subject: worklet.EvictionSubject(node), Op: worklet.OpEviction,
 			CreatedAt: at, Writer: "suite-peer",
 			Scope: worklet.ScopeSet{Subject: true},
@@ -95,10 +93,10 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	return err
 }
 
-// encodeSuiteRecord builds one valid record at any version, including one
-// above this build's: that is what a newer peer publishes, and refusing it
+// encodeSuiteRecord builds one valid record stating needs, a field this build
+// does not read included: that is what a newer peer publishes, and refusing it
 // would leave the deferral contract untestable.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	at := time.Unix(1_700_000_000, 0).UTC()
 	subject := worklet.Subject{Kind: worklet.ObjectKind(kind), ID: id}
 
@@ -134,7 +132,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	record := worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op,
+			Needs: needs, OpID: opID, Subject: subject, Op: op,
 			CreatedAt: at, Gen: 0, Writer: "suite-node",
 			Scope: worklet.ScopeSet{Subject: true},
 		},
@@ -142,28 +140,19 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 		Actor:     "suite",
 		ActorKind: worklet.AuthorSystem,
 	}
-	// Version zero takes the writer's path, whose Encode stamps it for the
-	// suite's stamping case; any other version is encoded directly, exactly as
-	// a peer at that version would publish it.
-	if version == 0 {
-		return record.Encode()
-	}
-	if version >= worklet.WorkingForVersion && id == "suite-b" {
-		// An agent's write made for somebody, on half the objects at a
-		// version that carries it, so the apply cases hold the history
-		// row's column to one value everywhere and on redelivery (ADR-0109).
+	if id == "suite-b" {
+		// An agent's write made for somebody, on half the objects, so the
+		// apply cases hold the history row's column to one value everywhere
+		// and on redelivery (ADR-0109).
 		record.Actor, record.ActorKind = "dev", worklet.AuthorAgent
-		record.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
-		if version >= worklet.CarrierGrantsVersion {
-			held := []iam.Grant{iam.GrantWorklet}
-			record.WorkingFor.Grants = &held
-		}
+		record.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada",
+			Grants: &[]iam.Grant{iam.GrantWorklet}}
 	}
-	return json.Marshal(record)
+	return record.Encode()
 }
 
 // carryingSuiteRecord is a record carrying one versioned field, through the
-// production encoder, which stamps it at the field's version.
+// production encoder, which names it.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	at := time.Unix(1_700_000_000, 0).UTC()
 	body, err := json.Marshal(worklet.Project{
@@ -483,7 +472,7 @@ func TestTheTrackersGateReaderKeepsTheSharedRule(t *testing.T) {
 			Purge: func(id, writer, opID string) ([]byte, error) {
 				return gateSuiteRecord(worklet.TaskSubject(id), worklet.OpPurge,
 					writer, opID, map[string]any{
-						"v": worklet.GateRecordVersion, "reason": "the gate suite",
+						"reason": "the gate suite",
 					})
 			},
 			Evict: func(node, writer, opID string) ([]byte, error) {
@@ -522,7 +511,7 @@ func gateSuiteRecord(subject worklet.Subject, op worklet.OpKind, writer, opID st
 	}
 	return json.Marshal(worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Writer: writer,
 			Scope: scope,
 		},
@@ -533,7 +522,7 @@ func gateSuiteRecord(subject worklet.Subject, op worklet.OpKind, writer, opID st
 // gateSuiteEviction is an eviction of node, or its readmission.
 func gateSuiteEviction(node string, readmitted bool) worklet.Eviction {
 	return worklet.Eviction{
-		V: worklet.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: time.Unix(1_700_000_000, 0).UTC(), Readmitted: readmitted,
 	}
 }

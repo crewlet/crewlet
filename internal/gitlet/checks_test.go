@@ -300,7 +300,7 @@ func TestACheckLogIsNamedByTheEndingThatKeepsOne(t *testing.T) {
 		t.Fatalf("an ending keeping no log names %+v, %v; want nothing — never a removal", got, err)
 	}
 	for _, kind := range []gitlet.ObjectKind{gitlet.KindName, gitlet.KindRepo, gitlet.KindChecks} {
-		body, err := encodeSuiteRecord(string(kind), repo, "op-1", gitlet.RecordVersion)
+		body, err := encodeSuiteRecord(string(kind), repo, "op-1", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,7 +308,7 @@ func TestACheckLogIsNamedByTheEndingThatKeepsOne(t *testing.T) {
 			t.Errorf("a %s record's log references = %+v, %v; want none", kind, got, err)
 		}
 	}
-	future, err := encodeSuiteRecord(string(gitlet.KindChecks), repo, "op-2", gitlet.RecordVersion+1)
+	future, err := encodeSuiteRecord(string(gitlet.KindChecks), repo, "op-2", []string{unreadField})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestACheckLogIsNamedByTheEndingThatKeepsOne(t *testing.T) {
 		t.Fatalf("a newer check record = %v, want ErrRecordUnreadable", err)
 	}
 	pushOnly := mustEncode(t, gitlet.MutationRecord{RecordEnvelope: gitlet.RecordEnvelope{
-		V: gitlet.RecordVersion + 1, OpID: "op-3", Subject: gitlet.RepoSubject(repo), Op: gitlet.OpPush, Gen: 1,
+		Needs: []string{unreadField}, OpID: "op-3", Subject: gitlet.RepoSubject(repo), Op: gitlet.OpPush, Gen: 1,
 		Scope: gitlet.Scope{gitlet.RepoPath(repo)},
 	}, Mutation: json.RawMessage(`{"novel":1}`)})
 	if got, err := records(pushOnly); err != nil || len(got) != 0 {

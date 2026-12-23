@@ -276,14 +276,14 @@ type SessionPolicy struct {
 
 	// PlainRead says every node applying the executor log reads a capture
 	// stating the plaintext its archive expands to
-	// (executordomain.PlainCaptureVersion), read in MediaApart's pass, so a
+	// (executordomain.PlainCaptureNeeds), read in MediaApart's pass, so a
 	// take counts it ([SessionTake.CountPlain]); while one does not, or the
 	// nodes cannot be read, a capture states none and its launch is weighed
 	// as one whose size is unknown, never deferred on an older applier.
 	PlainRead bool
 
 	// KeptOnRead says every node applying the executor log reads an end naming
-	// the node that kept its turn's box (executordomain.KeptOnEndVersion), read
+	// the node that kept its turn's box (executordomain.KeptOnEndNeeds), read
 	// in the same pass: until then an end names none ([Coordinator.keptOn]),
 	// and a next turn finding no record of its box cannot tell one kept on
 	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
@@ -291,13 +291,13 @@ type SessionPolicy struct {
 	KeptOnRead bool
 
 	// BoxArchiveRead says every node applying the executor log reads a sealed
-	// box's records (executordomain.BoxArchiveVersion), read in the same pass:
+	// box's records (executordomain.BoxArchiveNeeds), read in the same pass:
 	// until then no box is sealed ([executorkeep.BoxArchiveOff]), since a
 	// node below would defer the record naming it and could not restore it.
 	BoxArchiveRead bool
 
 	// ShedRead says every node applying the executor log reads a capture
-	// naming the plan files its pack shed (executordomain.ShedCaptureVersion),
+	// naming the plan files its pack shed (executordomain.ShedCaptureNeeds),
 	// read in the same pass, so a take names them ([SessionTake.ShedRead]);
 	// until then a shed pack is kept naming none and its take's node logs
 	// them, since a node below would defer a capture naming them, and the
@@ -1409,12 +1409,13 @@ const keepReadRoom = sessionRecordBudget
 // MediaReadersRoom is the room the read of the policy and who reads a capture
 // naming media is held to ([SessionPolicy.MediaApart]): the activation pointer,
 // four listings of small values (the live nodes' presences, the position
-// register's rows, the nodes' capture stamp records and the retired node ids)
-// and the executor log's evictions, this node's own rows. MEASURED, 24.7 s for
-// a fleet at its widest (coord.MaxMaintenanceParticipants nodes, each record at
-// its widest, each reply at the floor pace, a read term a read; internal/engine's
-// TestTheMediaGatesReadsFitItsRoomAtTheFloor), so a record's budget
-// ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,
+// register's rows, the nodes' capture stamp records and the retired node ids),
+// each counted node's record of what it reads on the executor log, by key, and
+// that log's evictions, this node's own rows. COMPUTED, 28.7 s for a fleet at its widest
+// (coord.MaxMaintenanceParticipants nodes, each record at its widest, each reply
+// at the floor pace, a read term a read; internal/engine's
+// TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a
+// record's budget ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,
 // logged with why. Read before the take's budget begins
 // ([Coordinator.placingPolicy]), so [BoxReadBudget] counts it beside the take.
 const MediaReadersRoom = sessionRecordBudget

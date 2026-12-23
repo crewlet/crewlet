@@ -4470,7 +4470,8 @@ exactly as far behind as a board on the same node. And `complete: false` — wit
 count, the lowest position among the records (`from`, as `{stream, generation,
 seq}` — the object form every position in an answer takes, `seen_through` and a
 listing's `position` included; a position in a *parameter* is the token
-`<stream>@<generation>:<sequence>`) and the record version — says rows may be missing,
+`<stream>@<generation>:<sequence>`) and the fields it needs that this node's
+build does not read (`unread`) — says rows may be missing,
 rows that should have gone may still be present, and the totals were computed
 over the incomplete set. That is a different fact from staleness, and a client
 that renders `read_level` and swallows `complete` looks confidently right.

@@ -38,7 +38,7 @@
 
 **A repository only its unit may read is never scanned.** What a scan records is on the atlas log, whose history, activity and entries every holder of the atlas reads; a filter at one read would leave the others. A scratch, an archived and an importing repository are not scanned either, and a repository that stops being scanned, or is renamed, has what its files said withdrawn.
 
-**The record is the atlas log's `read`, at record version 4.** A read whose source is `code` is written by `atlasdomain.Writer.Read`, as an integration's is, by the engine's own actor. Each repository's standing is a record in the coordination store, in a bucket of its own; each blob's reading is the home node's memory.
+**The record is the atlas log's `read`.** A read whose source is `code`, a versioned field (`Read.Source code`), is written by `atlasdomain.Writer.Read`, as an integration's is, by the engine's own actor. Each repository's standing is a record in the coordination store, in a bucket of its own; each blob's reading is the home node's memory.
 
 ## Why the obvious alternative is wrong
 

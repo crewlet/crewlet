@@ -620,13 +620,13 @@ non-zero count is the retry budget spent on something else.
 
 ## What a rolling upgrade blocks
 
-A record at a version this build cannot decode is retained, and so is everything
-whose scope meets it. That is bounded: the **deferral grace** is 30 minutes,
-past which `deferred_old` fires, naming the log, the position of the oldest
-record held and the record version it was written at against the one this build
-reads. The node takes its copy of that log out of service at the same moment
-(both are measured from the position heartbeat's first sighting of the record).
-Every log's copy is judged on its own
+A record needing a field this build does not read is retained, and so is
+everything whose scope meets it. That is bounded: the **deferral grace** is 30
+minutes, past which `deferred_old` fires, naming the log, the position of the
+oldest record held and the fields it needs that this build does not read. The
+node takes its copy of that log out of service at the same moment (both are
+measured from the position heartbeat's first sighting of the record). Every
+log's copy is judged on its own
 ([ADR-0079](../../adr/0079-a-domains-fault-takes-only-its-own-copy-out-of-service.md)):
 only that log's copy goes; what the estate routes to it is answered by the other
 data nodes, the node's copies of every other log keep serving, and its seats
@@ -656,23 +656,22 @@ newer peer's create of a task under a key therefore holds back a later create of
 the same key and the purge of its claimant, and hands the key to the same task
 as every other node.
 
-**A record is written at the lowest version that can apply it whole**, never at
-the newest the build knows, so what an older node holds back is exactly the
-objects whose shape changed ([the next section](#which-records-an-upgrade-holds-back)
-lists them). Every barrier and every generation record stays at version 1 for
-good: an older node retaining those would hold a deferral for every
-linearizable read, or never make the transition a reanchor announced. So does
-every record that installs a gate, for a harder reason: a node that deferred an
-eviction would go on applying everything the evicted node appends, so a gate
-record no build can decode stops that build's applier instead, and its shape
-may only ever grow by addition.
+**A record names the fields it carries**, never all its writer's build knows, so
+what an older node holds back is exactly the objects whose shape changed ([the
+next section](#which-records-an-upgrade-holds-back) lists them). No barrier and
+no generation record ever names one: an older node retaining those would hold a
+deferral for every linearizable read, or never make the transition a reanchor
+announced. A record that installs a gate is never retained: a node that deferred
+an eviction would go on applying everything the evicted node appends, so a gate
+a build cannot read stops that build's applier instead.
 
 **The upgraded node applies what it retained at its next boot**, before its
 applier consumes anything new: every retained record it can now read, in log
 order, each released in the transaction that applied it. A record whose scope
 met a retained one is applied after it, so the objects' rows are a prefix of
-their history again, not a hole. A record still above the new build's version
-stays retained, with everything it covers, until a build that reads it boots.
+their history again, not a hole. A record needing a field the new build does not
+read either stays retained, with everything it covers, until a build that reads
+it boots.
 
 **The object store's collection waits too.** A collection deletes nothing while
 a data node it counts runs a state log its own build does not register, or
@@ -685,70 +684,74 @@ every file until a build that knows the log runs on it again.
 
 ### Which records an upgrade holds back
 
-Only the ones that need the newer build. A record is stamped with the
-**lowest** version that can read it: 1 when it carries nothing a later build
-added, otherwise the version of the newest field it carries. During a rolling
-upgrade an old node applies everything the new nodes write except records that
-use something new, and retains those whole rather than apply them with the new
-part dropped, which would leave its copy of that object different from its
-peers' for good. An upgrade that adds no record field holds nothing back. The
-wake such a record sends is held back the same way: an old node's wake feed
-hands the record to a node on the newer build rather than acknowledge it for
-the fleet, and a roll that outlasts the hour has it kept as a dead letter until
-a node that reads it starts
-([Dead letters](../concepts/event-system.md#dead-letters)).
+Only the ones that need the newer build. A record **names** each field it
+carries that its log's first format lacked, and none when it carries no such
+field. During a rolling upgrade an old node applies everything the new nodes
+write except records naming a field its build does not read, and retains those
+whole rather than apply them with the new part dropped, which would leave its
+copy of that object different from its peers' for good. An upgrade that adds no
+record field holds nothing back. The wake such a record sends is held back the
+same way: an old node's wake feed hands the record to a node on the newer build
+rather than acknowledge it for the fleet, and a roll that outlasts the hour has
+it kept as a dead letter until a node that reads it starts ([Dead
+letters](../concepts/event-system.md#dead-letters)).
 
 **Every strict domain states that as a table**, and the table is the rule rather than a description of
 it. Each field a record has gained since the base format is one row of the
-domain's `RecordFields`: the version it arrived at, the operation it rides (or
-every one) and its path from the record's root. A writer stamps the highest
-version among the rows its record carries (present with any value but null),
-and a build reads exactly up to its table's highest row, so it never accepts a
-version no field introduced and then drops the field it was minted for. A
-version, once a build has read it, means one thing for ever: a version whose
-field is gone is **retired** and stays empty rather than going to the next
-field. The conformance suite every domain passes holds each table to the
-records its encoder actually writes.
+domain's `RecordFields`: its name, the operation it rides (or every one) and its
+path from the record's root. A writer names every row its record carries (present
+with any value but null), and a build reads exactly its own table's rows. A name
+means one thing for ever: it is never changed and never given to another field.
+The conformance suite every domain passes holds each table to the records its
+encoder actually writes.
 
-A domain's table starts **empty**, version 1 being everything its first build
-writes, and gains a row per field its records gain, so a table holds that
-domain's history. The code log's rows show what each costs a roll. An older
-data node retains each record carrying the field, and every later record whose
-scope meets one (the same repository's or change's), until upgraded:
+A domain's table starts **empty**, everything its first build writes needing no
+name, and gains a row per field its records gain. Some of the code log's rows
+show what one costs a roll. An older data node retains each record carrying the
+field, and every later record whose scope meets one (the same repository's or
+change's), until upgraded:
 
-- Version 2: whom an agent's write was made for
+- `Mutation.WorkingFor` and its like: whom an agent's write was made for
   ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
   Only an agent's write made in a turn somebody woke carries it. The older node
-  applies the rest, stamped 1 still: a person's push, a change's mergeability
-  and a seat's own work, wherever no such record came before them.
-- Version 3: when a revision's facts were measured and the globs each matched
-  path owner and each ask of one is for. It rides every revision's facts a home
-  of that build records, so an older data node retains each of them, and every
-  later record of its repository, within minutes of the first such home's pass.
-  A roll that upgrades every data node before any Gitlet node holds none back;
-  any other roll, a fleet whose nodes hold the data themselves among them,
-  finishes inside the deferral grace, past which each older data node takes its
-  copy of the code log out of service until upgraded
-  ([What a rolling upgrade blocks](#what-a-rolling-upgrade-blocks)).
-- Version 5: how many commits a push a rule refused offered. Rides only such a
-  push that offered commits.
-- Version 6: a check's test counts and its output's lines. Rides most check
-  endings.
-- Version 7: the train a failed check's ejection names. Rides only those
-  ejections.
-- Version 8: whether the target's gate requires a check a person's CI reports,
-  and an ejection naming a required check the train's base defines in no form
-  that runs. Rides only those reports and ejections.
-- Version 9: the change a revert's push opens naming the change it reverts.
-  Rides only those pushes.
-- Version 10: a comment's edit or delete. Rides only those records.
+  applies the rest: a person's push, a change's mergeability and a seat's own
+  work, wherever no such record came before them.
+- `Revise.MeasuredAt`, `MatchedOwner.Paths`, `OwnerAsk.Paths`: when a revision's
+  facts were measured and the globs each matched path owner and each ask of one
+  is for. It rides every revision's facts a home of that build records, so an
+  older data node retains each of them, and every later record of its
+  repository, within minutes of the first such home's pass. A roll that upgrades
+  every data node before any Gitlet node holds none back; any other roll, a
+  fleet whose nodes hold the data themselves among them, finishes inside the
+  deferral grace, past which each older data node takes its copy of the code log
+  out of service until upgraded ([What a rolling upgrade
+  blocks](#what-a-rolling-upgrade-blocks)).
+- `PushEntry.Offered`: how many commits a push a rule refused offered. Rides
+  only such a push that offered commits.
+- `CheckFinished.Tests`, `CheckFinished.LogLines`: a check's test counts and its
+  output's lines. Rides most check endings.
+- `Ejection.TestedIn`: the train a failed check's ejection names. Rides only
+  those ejections.
+- `CheckStarted.Required`, `CheckFinished.Required`, `Ejection.Reason
+  checks_undefined`: whether the target's gate requires a check a person's CI
+  reports, and an ejection naming a required check the train's base defines in
+  no form that runs. Rides only those reports and ejections.
+- `ChangeOption.Reverts`: the change a revert's push opens naming the change it
+  reverts. Rides only those pushes.
+- `RecordEnvelope.Op comment_edit`, `RecordEnvelope.Op comment_delete`: a
+  comment's edit or delete. Rides only those records.
 
-For versions 6 to 10 a roll that upgrades the data nodes first holds back none.
-A release that adds a field to a record gives it the next version of its
-domain's table. A gate record is the exception: an older node stops on it
-rather than retains it, so a row adding a field to one is marked as a gate's
-and its writer waits for the fleet's census of the versions its nodes read
-before publishing it.
+From `CheckFinished.Tests` down, a roll that upgrades the data nodes first holds
+back none.
+
+**Each data node says what it reads**, in the coordination store: one record per
+log, naming the fields its build reads. It is written before the node applies a
+record or claims presence, so a node that cannot write it does not start, and a
+heartbeat that finds it gone writes it again. A writer whose field older nodes
+must not hold back waits until every node the log counts has said it reads it; a
+node that has not said counts as one that does not. A gate's field always waits,
+since an older node stops on the record rather than retain it, and a gate
+carries no field its table does not mark as a gate's.
 
 ### Values the engine computes are recomputed once
 
@@ -983,7 +986,7 @@ keeps:
 | **Each log's ask** | Its Tier A field when you set one. Unset: the mutation log asks for a quarter of the stream volume's free space (4..64 GiB). The knowledge base's log asks for a quarter of the mutation log's ceiling (the one you set, or the one it derived) because both hold a trailing window of records and the knowledge base's grows at about a quarter of the
 rate (1..16 GiB from a volume alone); the artifacts log (`stream.artifacts_log_max_bytes`, 1..256 GiB) for the same quarter, for the same reason: a publish is a human-scale event whose records are a version's manifest, not its bytes, which the object store keeps; the artifact datastore's
 log (`stream.artifact_data_log_max_bytes`, 1..512 GiB) for the same quarter (1..16 GiB from a volume alone), the largest share the pool can give it beside a vector changelog that holds a model change, although its records carry the rows themselves, every cell an artifact page or a seat writes, and a busy sheet writes at the tracker's rate or above it: a company whose pages write heavily sets the field, which accepts twice the artifacts log's bound for that reason; the vector changelog for the same quarter of the volume the mutation log derives, whatever the mutation log is set to, because its peak is the whole corpus rather than a window of it; the code
-log (`stream.code_log_max_bytes`) for two thirds of the mutation log's ceiling, set or derived (2⅔..42⅔ GiB from a volume alone), because it too holds a trailing window of records, at a share weighed against what it costs the other logs, since every node reserves it whether or not the company hosts code — and that is below what a company whose seats work through changes writes to it: a company's push records (1 667 bytes a seat's push from its coding box, measured), the records that compact their packs and sweep what each compaction retired (152 bytes a push, measured) and publish their layers, the barriers its git clients' reads append (176 bytes a read) and the records of its changes (each change's open, reviews, comments and merge, every revision's facts and mergeability its home records, and its queue's and its checks' records where they run, all measured
+log (`stream.code_log_max_bytes`) for two thirds of the mutation log's ceiling, set or derived (2⅔..42⅔ GiB from a volume alone), because it too holds a trailing window of records, at a share weighed against what it costs the other logs, since every node reserves it whether or not the company hosts code — and that is below what a company whose seats work through changes writes to it: a company's push records (1 667 bytes a seat's push from its coding box, measured), the records that compact their packs and sweep what each compaction retired (152 bytes a push, measured) and publish their layers, the barriers its git clients' reads append (170 bytes a read) and the records of its changes (each change's open, reviews, comments and merge, every revision's facts and mergeability its home records, and its queue's and its checks' records where they run, all measured
 — take nearly twice to about eight times what its tracker writes and its seats' reads take a day, so a company whose seats open changes sizes the code log for them in two steps, which [What the code log's reservation costs](#what-the-code-logs-reservation-costs) gives — a push record never carries its pack, so how large the repositories grow is the object store's to hold, not this
 log's; the chat log for 8 GiB (`stream.chat_log_max_bytes`, 1..256 GiB), the excursion a completely blocked trim may spend, rather than a ratio to the mutation log's, because chat grows faster than the tracker and following it would make chat the largest ask here; it is capped at a sixteenth of the free space, so the whole of it is asked from 128 GiB free; flat asks: the identity estate's log 512 MiB (`stream.iam_log_max_bytes`, 64 MiB..16 GiB); Ask Crewlet's log 512 MiB (`stream.assistant_log_max_bytes`, 64 MiB..64 GiB); the executor log 512 MiB (`stream.executor_log_max_bytes`, 64 MiB..64 GiB); the access log 128 MiB (`stream.access_log_max_bytes`, 64 MiB..64 GiB); the atlas log 128 MiB (`stream.atlas_log_max_bytes`, 64 MiB..64 GiB); the advisor log 512 MiB (`stream.advisor_log_max_bytes`, 64 MiB..64 GiB); the usage log 1 GiB (`stream.usage_log_max_bytes`, 64 MiB..64 GiB). Ask Crewlet's, the executor, access, atlas and advisor logs give way down to the 64 MiB floor where the broker is short. None of these seven grows with anything the volume has a say in (the usage log is a count of node-days, which more disk does not grow). The code log asks whether or not the company hosts any code, and below about 654 GiB free its ask is room the others give up in the fit below (the figures are under [What the code log's reservation costs](#what-the-code-logs-reservation-costs)); a company that hosts no code and is short of broker room sets `stream.code_log_max_bytes: 1073741824`, its floor, **before the first boot**. |
 | **The fit** | A log whose stream already exists takes the ceiling it **holds** off the logs' share first, whatever its field says now. A ceiling you set for a log being created comes off next, and is never scaled. The unset ones being created share what is left in proportion to what each asked for; none goes below 1 GiB but Ask Crewlet's, the executor log's, the access log's, the atlas log's and the advisor log's, which give way down to their fields' 64 MiB floor, and none is created above what it would get if no log existed yet, the figure every later boot reports its stream against. The 1 GiB is a floor on scaling DOWN, never a raise: any other unset ask already below it, the identity log's, is held at exactly what it asked for, whatever the pool. |
@@ -1016,7 +1019,7 @@ A company that hosts no code and is short of broker room sets `stream.code_log_m
 
 **The code log's share is two thirds because every node reserves it**, before the company document says whether the company hosts any code, not because that is what the code log writes. Below about 654 GiB free it is room the other logs give up: a first boot's mutation log about a fifth shorter, and a year-five re-embedding still fits the vector changelog at 100 GiB free with 12 % of it to spare. A share at the code log's byte rate would cost every company far more, codeless ones included: at twice the mutation log's ceiling a first boot on 100 GiB free creates the mutation log about 40 % shorter than without the code log, and at three times about 50 % shorter, and the vector changelog beside it too small for a year-five re-embedding. So the share stays two thirds, and a company whose seats work through changes sets its own, as below.
 
-The code log's share, two thirds of the mutation log's ceiling, is **below what a company whose seats work through changes writes to it**. At the reference company — 3 000 pushes a day, every one a seat's, priced as its coding box's, 1 667 bytes alone in its record, and 300 [changes](../concepts/gitlet.md#changes) a day, ten pushes each — the code log takes 22.7–100.5 MB a day against the 12.1 MB its tracker writes and its seats' reads take: nearly twice to about eight times what its tracker writes and its seats' reads take a day. Its pushes are 5.0 MB of that, the records that [compact](../concepts/gitlet.md#compaction) their packs, publish their layers and sweep what each compaction retired 0.6–4.0 MB, its git clients' barriers 2.4–5.0 MB, and its changes' records 14.7–86.6 MB: each change's open, its ask of a reviewer, a review asking for changes with two findings and the answer to them, two comments and a thread resolved, an approving review and its merge, and every revision's facts and mergeability, routed to nobody until the refresh that turns the change ready (which goes to whoever may merge it); after the ask only the readiness is kept, at their measured sizes (an open 3 160 bytes, a review asking for changes with two findings 5 070, an approving review 2 380, a comment 1 950, a merge 2 040, a revision's facts 1 460, its mergeability 1 030). The most adds a queue entry per change, which its home's [merge queue](../concepts/gitlet.md#the-merge-queue) tests in a train of its own: three checks queued on the train's candidate, claimed, boxes named and ended, and lands (a train 1 290 bytes, a candidate's check queued 1 010, a landing 1 530), a recheck of every change at each of its home's ten-minute passes over a working day while its target moves (recording only what moved); three checks of every revision, queued in one dispatch record, each claimed, boxed and ended, plus the refreshes their endings drive and a moved target's checks file read again dispatching no head; and a check of every change's landing on its tip (three checks queued, claimed, boxed, ended, and the target's green row moved onto it). So under a blocked trim a code log at two thirds of the mutation log's ceiling fills **in a little over a third of the mutation log's time where its seats open changes, and in under a tenth where its checks run and its targets move**.
+The code log's share, two thirds of the mutation log's ceiling, is **below what a company whose seats work through changes writes to it**. At the reference company — 3 000 pushes a day, every one a seat's, priced as its coding box's, 1 667 bytes alone in its record, and 300 [changes](../concepts/gitlet.md#changes) a day, ten pushes each — the code log takes 22.7–100.5 MB a day against the 12.1 MB its tracker writes and its seats' reads take: nearly twice to about eight times what its tracker writes and its seats' reads take a day. Its pushes are 5.0 MB of that, the records that [compact](../concepts/gitlet.md#compaction) their packs, publish their layers and sweep what each compaction retired 0.6–4.0 MB, its git clients' barriers 2.3–4.8 MB, and its changes' records 14.7–86.6 MB: each change's open, its ask of a reviewer, a review asking for changes with two findings and the answer to them, two comments and a thread resolved, an approving review and its merge, and every revision's facts and mergeability, routed to nobody until the refresh that turns the change ready (which goes to whoever may merge it); after the ask only the readiness is kept, at their measured sizes (an open 3 160 bytes, a review asking for changes with two findings 5 070, an approving review 2 380, a comment 1 950, a merge 2 040, a revision's facts 1 460, its mergeability 1 030). The most adds a queue entry per change, which its home's [merge queue](../concepts/gitlet.md#the-merge-queue) tests in a train of its own: three checks queued on the train's candidate, claimed, boxes named and ended, and lands (a train 1 290 bytes, a candidate's check queued 1 010, a landing 1 530), a recheck of every change at each of its home's ten-minute passes over a working day while its target moves (recording only what moved); three checks of every revision, queued in one dispatch record, each claimed, boxed and ended, plus the refreshes their endings drive and a moved target's checks file read again dispatching no head; and a check of every change's landing on its tip (three checks queued, claimed, boxed, ended, and the target's green row moved onto it). So under a blocked trim a code log at two thirds of the mutation log's ceiling fills **in a little over a third of the mutation log's time where its seats open changes, and in under a tenth where its checks run and its targets move**.
 
 **A company whose seats will work through changes sizes the code log in two steps.** Before the first boot neither log exists, so the company has no day of its own to measure and the reference company's is the figure there is: set `stream.code_log_max_bytes` at twice the mutation log's ceiling, that day's least — a company whose checks run and whose targets move writes up to about eight times it, which its own day then shows. A ceiling you set comes off the logs' share whole, so the derived logs pay for it, as the paragraph above on a share at the byte rate says: at 100 GiB free a code log set at twice the mutation log beside it is 13.3 GiB, and the mutation log and the vector changelog are each created at 6.6 GiB, too small for a year-five re-embedding, until a larger stream volume buys that room back. Once the streams exist, read the two logs' `bytes_per_day` in `crewlet retention status` — [`crewlet.statelog.log.bytes_per_day`](../reference/metrics.md) whose `domain` is `code` against the one whose `domain` is `tracker`, which count every record each log takes — and move the code log to that ratio of the mutation log's ceiling with [`crewlet retention set-capacity`](retention.md#changing-a-logs-ceiling).
 

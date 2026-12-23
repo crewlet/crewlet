@@ -694,7 +694,7 @@ Every other wake comes from a change, so a turn that did not start the work (sea
 - **Declines are spaced, work is not.** A fleet claim on the seat spaces a pickup by `cooldown_seconds` only when it passes over an item the seat was handed and left unchanged: a seat declining item after item is offered the next at most once per cooldown; one that finishes an item is handed the next at once.
 - **Worked for whom the item is for.** The turn is held to the apps of the writer of the item's last assignment by somebody else, else of whoever filed it, and a credential to the apps it wrote under, as the turn its assignment woke ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
   - An assignment is any change that moved the assignee, whatever else the write changed: handing an item over and setting it to `todo` in one update is an assignment by whoever made it. Naming the current assignee is none.
-  - A seat the organisation no longer holds is worked for as a stranger; a write an older build recorded carries no apps.
+  - A seat the organisation no longer holds is worked for as a stranger; a write whose record carries no apps has none.
   - An agent's assignment or filing in a turn somebody woke is worked for that somebody; the history row keeps whom (`working_for`).
   - Work the seat filed for itself is its own, unless filed in a turn for somebody; its own take of an item counts only when made for somebody, so a take-back on its own initiative still works for whoever assigned it before.
 

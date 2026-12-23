@@ -54,7 +54,7 @@ func (w *Writer) ResetPlans(ctx context.Context, c Call, handle, conversationKey
 		return PlanResetResult{}, invalid("%s's turn %s is in no conversation: no later turn continues "+
 			"its session, so it has no plans to reset", handle, turn)
 	}
-	p := PlansReset{V: baseRecordVersion, Handle: handle, ConversationKey: conversationKey, Turn: turn}
+	p := PlansReset{Handle: handle, ConversationKey: conversationKey, Turn: turn}
 	subject := ConversationSubject(handle, conversationKey, turn)
 	scope := seatScope(handle)
 	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,

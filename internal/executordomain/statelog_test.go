@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,12 +33,8 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0073), so a fresh store already has them.
 			Encode: encodeSuiteRecord,
-			// THE VERSIONED-FIELD TABLE, and a record carrying each field alone: a
-			// begin, a capture's context and cut-off (version 2); an end's sessions that
-			// ran out of context (3); an end's went_on and last word (4); the other
-			// conversations an end served (5); each op on a seat's harness files (16), and an
-			// executable one (20).
-			// A build reading a lower version retains each rather than applies it.
+			// A RECORD CARRYING EACH VERSIONED FIELD, which a build that does not
+			// read it retains rather than applies.
 			Carrying:   carryingSuiteRecord,
 			Kinds:      kindNames(),
 			Rows:       executordomain.NewRows,
@@ -119,7 +116,7 @@ var suiteObject = objstore.KeyAt(suiteStamped).String()
 // captureOf is a capture of id's turn at capture ordinal seq.
 func captureOf(id string, seq int64) executordomain.Capture {
 	return executordomain.Capture{
-		V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 		Harness: "claude-code", SessionID: "session-" + id, Object: suiteObject,
 		ObjectHash: string(objstore.HashOf([]byte(id))), ObjectSize: 1024,
 		ContentKey: "k1", ArchiveFormat: 1, LaunchSeq: 1, CaptureSeq: seq,
@@ -140,9 +137,10 @@ func seatScope(handle string) executordomain.ScopeSet {
 		{Kind: executordomain.TermSeat, Seat: handle}}}
 }
 
-// encodeSuiteRecord builds one valid record of each kind about id at any
-// version. The first three kinds are a real sequence ([executordomain.ObjectKinds]).
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+// encodeSuiteRecord builds one valid record of each kind about id, stating needs
+// beside what it carries. The first three kinds are a real sequence
+// ([executordomain.ObjectKinds]).
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	subject, op, scope, payload := suitePayload(executordomain.ObjectKind(kind), id)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -150,7 +148,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	return executordomain.Encode(executordomain.MutationRecord{
 		RecordEnvelope: executordomain.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op,
+			Needs: needs, OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: "suite-node", Scope: scope,
 		},
 		Mutation: body, Actor: "suite", ActorKind: iam.ActorSystem,
@@ -168,13 +166,13 @@ func suitePayload(kind executordomain.ObjectKind, id string) (
 			executordomain.OpCapture, seatScope(id), captureOf(id, 1)
 	case executordomain.KindSeat:
 		return executordomain.SeatSubject(id), executordomain.OpSeatDelete, sentinel,
-			executordomain.SeatDelete{V: 1, Handle: id}
+			executordomain.SeatDelete{Handle: id}
 	case executordomain.KindEviction:
 		return executordomain.EvictionSubject(id), executordomain.OpEviction, sentinel,
 			evictionOf(id, false)
 	case executordomain.KindGeneration:
 		return executordomain.GenerationSubject(2), executordomain.OpGeneration, sentinel,
-			executordomain.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
+			executordomain.Generation{Generation: 2, By: "suite", StreamAt: suiteStamped}
 	case executordomain.KindBarrier:
 		return executordomain.Subject{Kind: kind, ID: id}, executordomain.OpBarrier, sentinel, nil
 	case executordomain.KindHarness:
@@ -182,7 +180,7 @@ func suitePayload(kind executordomain.ObjectKind, id string) (
 			harnessOf(id)
 	}
 	return executordomain.Subject{Kind: kind, ID: id}, executordomain.OpSeatDelete, sentinel,
-		executordomain.SeatDelete{V: 1, Handle: id}
+		executordomain.SeatDelete{Handle: id}
 }
 
 // harnessOf is one turn's apply of id's harness files: one memory file
@@ -190,7 +188,7 @@ func suitePayload(kind executordomain.ObjectKind, id string) (
 func harnessOf(id string) executordomain.HarnessFiles {
 	content := "remember " + id
 	turn := executorkeep.TurnProvenance{Turn: suiteTurn(id)}
-	return executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code", Turn: &turn,
+	return executordomain.HarnessFiles{Handle: id, Harness: "claude-code", Turn: &turn,
 		Put: []executordomain.HarnessPut{{Path: "memory/" + id + ".md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(content),
 			Size: int64(len(content)), Content: content,
@@ -204,8 +202,8 @@ func suiteMedia(id string) []executordomain.CaptureMedia {
 		ObjectSize: 4 << 20, ContentKey: "k1"}}
 }
 
-// carryingSuiteRecord is a record carrying exactly the versioned field named and
-// no other, with its version left for the domain's encoder to stamp.
+// carryingSuiteRecord is a record carrying the versioned field named and no other
+// it can do without, what it needs left for the domain's encoder to state.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	const id = "carrying"
 	var (
@@ -248,7 +246,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.Wide":
 		// ONE FILE MORE than a build before it applies, each removed.
-		wide := executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code", Wide: true}
+		wide := executordomain.HarnessFiles{Handle: id, Harness: "claude-code", Wide: true}
 		for i := range 257 {
 			wide.Remove = append(wide.Remove, fmt.Sprintf("memory/%d.md", i))
 		}
@@ -257,7 +255,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
-		payload = executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code",
+		payload = executordomain.HarnessFiles{Handle: id, Harness: "claude-code",
 			Remove: []string{"memory/" + id + ".md"}}
 	case "RecordEnvelope.Op harness_remove_entry":
 		h := harnessOf(id)
@@ -311,7 +309,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// A TURN WHOSE LAUNCH SPENT ITS SESSION, naming how: an older build
 		// retains the end rather than leave the session on its rows alone.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
 				SpentSessions: []executorkeep.SpentSession{{Session: "session-" + id,
 					Loss: executorkeep.LossRequestRefused}}}}
@@ -319,14 +317,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// A TURN WHOSE RUN DID NOT START IN ITS SESSION: an older build retains
 		// the end rather than lose the count.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
 				Unstarted: &executorkeep.Unstarted{Session: "session-" + id, Times: 1}}}
 	case "End.Ending.Summary":
 		// A TURN WHOSE BOX READ KEPT ITS NEWEST SUMMARY: an older build retains
 		// the end rather than leave the summary's object named by no row.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Summary: suiteSummary()}}
 	case "End.Ending.Summary.Place":
 		// THE SAME SUMMARY, PLACED among the turn's captures: an older build
@@ -334,26 +332,26 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		summary := suiteSummary()
 		summary.Place = executorkeep.CapturePlace{LaunchSeq: 1, CaptureSeq: 2}
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Summary: summary}}
 	case "End.Ending.KeptOn":
 		// A TURN WHOSE BOX ITS NODE KEPT for the conversation's next turn: an
 		// older build retains the end rather than lose where the box is.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, KeptOn: "node-a"}}
 	case "End.Ending.DeliveredAlso":
 		// A TURN THAT OWED TWO WRITERS on two surfaces: an older build retains
 		// the end rather than say the turn owed its first writer alone.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Delivered: true,
 				DeliveredTo: "slack", DeliveredAlso: []string{"jira"}}}
 	case "RecordEnvelope.Op box_archive":
 		// A TURN'S BOX SEALED for its conversation's next turn: an older build
 		// retains the record rather than leave the object named by no row.
 		op, scope = executordomain.OpBoxArchive, seatScope(id)
-		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
+		payload = executordomain.BoxArchive{Handle: id, Turn: suiteTurn(id),
 			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveRelease,
 			Object: objstore.KeyAt(suiteStamped).String(), Reason: executorkeep.BoxReleaseRestored}
 	case "BoxArchive.MemoryLaunch":
@@ -361,7 +359,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// retains the name rather than keep a row no restore is brought back
 		// to that launch's setup by.
 		op, scope = executordomain.OpBoxArchive, seatScope(id)
-		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
+		payload = executordomain.BoxArchive{Handle: id, Turn: suiteTurn(id),
 			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveName,
 			Object: objstore.KeyAt(suiteStamped).String(), ObjectHash: string(objstore.HashOf([]byte(id))),
 			ObjectSize: 1 << 20, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
@@ -371,54 +369,53 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// A PERSON'S RESET OF A CONVERSATION'S PLANS: an older build retains the
 		// record rather than restore the plans the person reset.
 		op, scope = executordomain.OpPlansReset, seatScope(id)
-		payload = executordomain.PlansReset{V: 1, Handle: id, ConversationKey: suiteConversation,
+		payload = executordomain.PlansReset{Handle: id, ConversationKey: suiteConversation,
 			Turn: suiteTurn(id)}
 	case "RecordEnvelope.Op followup_set":
 		// A FOLLOW-UP A SEAT SCHEDULED: an older build retains the record rather
 		// than hold a seat no follow-up of which it can fire or list.
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
-		payload = executordomain.FollowUpSet{V: 1, Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
 			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
 			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}}
 	case "RecordEnvelope.Op followup_cancel":
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpCancel, seatScope(id)
-		payload = executordomain.FollowUpCancel{V: 1, Handle: id, ID: suiteFollowUp(id)}
+		payload = executordomain.FollowUpCancel{Handle: id, ID: suiteFollowUp(id)}
 	case "RecordEnvelope.Op followup_fired":
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpFired, seatScope(id)
-		payload = executordomain.FollowUpFired{V: 1, Handle: id, ID: suiteFollowUp(id),
+		payload = executordomain.FollowUpFired{Handle: id, ID: suiteFollowUp(id),
 			Fire: suiteStamped.Add(time.Hour), Label: executordomain.FollowUpOnceLabel}
 	case "End.Ending.WentOn":
 		// A STOP WHOSE BOX WAS GONE, its turn having gone on past the session
 		// its row names: the end that says so, and nothing else newer.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeStopped, WentOn: true}}
 	case "End.Ending.LastWord":
 		// A TURN'S LAST WORD ALONE, without the went_on every end this build writes
-		// names beside it, so the record is stamped by its own path: one that missed
-		// would leave it at a version a build reading 3 applies.
+		// names beside it, so the record names the field by its own path.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
 				LastWord: &executorkeep.CapturePlace{LaunchSeq: 1, CaptureSeq: 1}}}
 	case "End.Served":
 		// A TURN WHOSE RUN READ A WAKE OF ANOTHER CONVERSATION, which then reads
 		// the turn's row: the end that names it, and nothing else newer.
 		op, scope = executordomain.OpEnd, seatScope(id)
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, Served: []string{"chat:other"}}
 	case "End.Ending.Unkept.Loss":
 		// A TURN WHOSE NEWEST CAPTURE WAS NOT KEPT, naming why in the one
 		// vocabulary: an older build retains the end rather than say it bare.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 				Unkept: &executorkeep.Unkept{LaunchSeq: 1, CaptureSeq: 1, Loss: executorkeep.LossTooLarge,
 					Reason: "suite: too large"}}}
 	case "End.Ending.NotContinued":
 		// A TURN WHOSE RUN STARTED FRESH: the end that says what it did not continue.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
-		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 				NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossTooLarge,
 					Instead: executorkeep.InsteadFresh}}}}
@@ -445,7 +442,7 @@ func suiteFollowUp(id string) string {
 }
 
 // suiteSummary is a summary a box read kept, as an end names it, at no place:
-// the field the end carrying it alone is stamped for.
+// which its own field alone states.
 func suiteSummary() *executorkeep.Summary {
 	return &executorkeep.Summary{Object: objstore.Object{Key: objstore.KeyAt(suiteStamped),
 		Hash: objstore.Hash(strings.Repeat("ab", 32)), Size: 512}, ContentKey: "k1", At: suiteStamped,
@@ -456,7 +453,7 @@ func suiteSummary() *executorkeep.Summary {
 func beginOf(id string) executordomain.Begin {
 	base := suiteTurn("base/" + id)
 	return executordomain.Begin{
-		V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+		Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 		ReadThrough: 1, Absorbs: []string{base}, BaseTurn: base, BaseObject: suiteObject,
 		BaseHash: string(objstore.HashOf([]byte(base))),
 	}
@@ -465,7 +462,7 @@ func beginOf(id string) executordomain.Begin {
 // evictionOf is node's eviction, or its readmission.
 func evictionOf(node string, readmit bool) executordomain.Eviction {
 	return executordomain.Eviction{
-		V: executordomain.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteStamped, Readmitted: readmit,
 	}
 }
@@ -484,7 +481,7 @@ func rawRecord(subject executordomain.Subject, writer, opID string, op executord
 	}
 	return executordomain.Encode(executordomain.MutationRecord{
 		RecordEnvelope: executordomain.RecordEnvelope{
-			V: executordomain.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: writer, Scope: scope,
 		},
 		Mutation: body, Actor: "suite", ActorKind: iam.ActorSystem,
@@ -504,8 +501,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 
 // suiteWrite is one write through the domain's production writer, where the
 // framework's stamp is kept or lost: a turn's end (no upload needed) saying its
-// newest capture was not kept, so the field the end's apply decides on is
-// written, stamped and applied by the certified framework.
+// newest capture was not kept, and so naming a versioned field.
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
 	w, err := executordomain.NewWriter(executordomain.WriterDeps{Publisher: pub, DB: db})
 	if err != nil {
@@ -522,32 +518,16 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	return err
 }
 
-// EVERY RECORD OF A SEAT'S HARNESS FILES IS STAMPED ABOVE THE BUILDS THAT WOULD
-// APPLY IT WRONG, AND NONE ABOVE what its writers' gate asks of
-// every reader, HarnessLateRecordVersion of a late one and HarnessRecordVersion of
-// any other: each op at the version that brought it, so a
-// build before them defers the seat's records rather than apply an op it has
-// no case for, one writing an executable or an unloaded file or a store at its
-// bit's version, a late one above them, so a build with no column for any never
-// applies it without, and one of more files than those builds hold above them all,
-// late or not, so none refuses what the rest of the fleet applies. Mutations, each
-// red: drop one op's row from the versioned-field table; drop any field's; leave the
-// wide one's version out of either gate.
-func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
+// EVERY RECORD OF A SEAT'S HARNESS FILES NAMES WHAT ITS WRITERS' WAIT ASKS OF
+// EVERY READER, and nothing else: its op, so a build with no case for it retains
+// the seat's records, and each field a build may have no column for, or no room for
+// (a wide one), so none applies the record without. A late one's wait asks for its
+// instant too. Mutations, each red: drop one op's row from the versioned-field
+// table; drop any field's; leave the wide one out of either wait.
+func TestEveryHarnessRecordNamesWhatItsWritersWaitAsks(t *testing.T) {
 	t.Parallel()
-	const ops, executable, unloaded, binary, late = 16, 20, 23, 25, 26
-	const wide = executordomain.HarnessWideVersion
-	for name, want := range map[string]int{
-		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
-		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
-		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemoveEntry): ops,
-		"HarnessFiles.Put.Executable":                                      executable,
-		"HarnessFiles.Put.Unloaded":                                        unloaded,
-		"HarnessFiles.Put.Binary":                                          binary,
-		"HarnessFiles.LeftOut.Files.Size":                                  binary,
-		"HarnessFiles.AsOf":                                                late,
-		"HarnessFiles.Wide":                                                wide,
-	} {
+	ordered, late := executordomain.HarnessRecordNeeds(), executordomain.HarnessLateRecordNeeds()
+	for _, name := range late {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -556,19 +536,16 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: decode: %v", name, err)
 		}
-		gate := executordomain.HarnessRecordVersion
-		if want == late {
-			gate = executordomain.HarnessLateRecordVersion
+		asked := ordered
+		if !slices.Contains(ordered, name) {
+			asked = late
 		}
-		if env.V != want || env.V > gate {
-			t.Errorf("a record carrying %s is stamped %d; want %d, at most the %d its writers' gate asks",
-				name, env.V, want, gate)
+		unasked := slices.DeleteFunc(slices.Clone(env.Needs), func(need string) bool {
+			return slices.Contains(asked, need)
+		})
+		if !slices.Contains(env.Needs, name) || len(unasked) > 0 {
+			t.Errorf("a record carrying %s needs %q, want it named and nothing outside the %q its writers' "+
+				"wait asks", name, env.Needs, asked)
 		}
-	}
-	if wide <= late {
-		t.Errorf("a wide record is stamped %d, no more than a late one's %d", wide, late)
-	}
-	if a, b := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion; a != wide || b != wide {
-		t.Errorf("the gates ask for %d, and of a late record %d; want %d of both, since either may be wide", a, b, wide)
 	}
 }

@@ -74,9 +74,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -92,7 +89,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 // frameworkEnvelope is the domain's envelope in the framework's terms.
 func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: env.Subject.framework(),
 		Op:      string(env.Op),
@@ -103,8 +100,8 @@ func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	}
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier: an
-// eviction by its kind, a purge and an erasure by their ops. Deferred, a purge
+// InstallsGate reports a record that must STOP the applier where this build
+// cannot read it: an eviction by its kind, a purge and an erasure by their ops. Deferred, a purge
 // leaves a node serving a conversation every other node destroyed, and an
 // erasure one holding a removed person's words.
 func (Domain) InstallsGate(env statelog.Envelope) bool {

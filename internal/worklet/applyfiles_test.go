@@ -54,7 +54,7 @@ func TestAPutNamesItsObjectAndARemovalClearsIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec.OpID, rec.Mutation, rec.V = opID, body, 0
+		rec.OpID, rec.Mutation = opID, body
 		encoded, err := rec.Encode()
 		if err != nil {
 			t.Fatal(err)

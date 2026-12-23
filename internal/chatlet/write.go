@@ -2440,8 +2440,7 @@ func decide(stamp statelog.Stamp, actor Actor, subject Subject, op OpKind,
 	}
 	record := MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// No version: the encoder stamps the lowest that reads this
-			// record ([RecordVersion]).
+			// Needs is the encoder's to state ([Encode]).
 			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: at, Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 		},
@@ -2499,8 +2498,8 @@ func writtenRevision(result statelog.Result, read uint64) uint64 {
 // record that wakes nobody.
 //
 // A system line wakes nobody and is nil, not an empty snapshot: nil is what the
-// wake filter asks about, and a payload flag is read after a version-gated
-// decode a newer build's record does not survive. Everything else carries one
+// wake filter asks about, and a payload flag is read after a decode a
+// newer build's record does not survive. Everything else carries one
 // even when it wakes nobody, since a card and a mention feed render from it.
 func (s *Store) notifyOf(ctx context.Context, tx *sql.Tx, actor Actor, room Channel,
 	message Message, routing Routing) (*Notify, error) {

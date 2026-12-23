@@ -60,7 +60,7 @@ func windowControl() statelogtest.EvictionGateCandidate {
 // windowWidget is a widget record written by writer under opID: a create and
 // an ordinary write are one record to the control, whose apply is an upsert.
 func windowWidget(id, writer, opID string) ([]byte, error) {
-	env := controlEnvelope("widget", id, opID, 1)
+	env := controlEnvelope("widget", id, opID, nil)
 	env.Writer = writer
 	return encodeControl(controlRecord{Envelope: env}, stampByContent)
 }
@@ -70,7 +70,7 @@ func windowWidget(id, writer, opID string) ([]byte, error) {
 func windowGate(node, writer, opID string, readmit bool) ([]byte, error) {
 	return json.Marshal(controlGate{
 		Envelope: statelog.Envelope{
-			V: 1, Kind: controlGateKind,
+			Kind:    controlGateKind,
 			Subject: statelog.Subject{Kind: controlGateKind, ID: node},
 			OpID:    opID, Gen: 1, Writer: writer,
 			Scope: statelog.ScopeSet{Paths: []string{controlGateKind}},

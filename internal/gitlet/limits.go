@@ -65,7 +65,7 @@ const OutsideSeatShare = 2
 // broker counts it: the encoded record ([EncodeBarrier]) in its signed frame
 // (ADR-0031), its subject and the per-message overhead.
 //
-// 176 BYTES, MEASURED: 156 at the first generation, 173 at the last (a
+// 170 BYTES, MEASURED: 150 at the first generation, 167 at the last (a
 // generation prints up to ten digits), so it bounds every barrier and
 // overstates the commonest by an eighth, noise beside census_drift's factor
 // of two (TestABarrierCostsTheCodeLogWhatTheCensusSays). It is also a
@@ -73,15 +73,15 @@ const OutsideSeatShare = 2
 // the forecast prices both logs at one figure. Forty bytes are the frame,
 // with a 32-byte MAC and the signing key's id at the suites' two bytes; a
 // longer key id adds a byte a character, under 3 % of a barrier.
-const BarrierRecordBytes = 176
+const BarrierRecordBytes = 170
 
 // GitReadsShare is how much of the code log's byte ceiling the census lets
 // its git clients' barriers hold over the trim's min_age: one part in TEN.
 //
 // AN ALLOWANCE, not the split the ceiling was sized by: that ratio (config's
 // DerivedCodeLogNumerator, behind [CodeLogMaxBytes]) already counts the
-// reference company's git barriers beside its pushes: 2.4–5.0 MB a day,
-// 17–35 MB over the default seven days — under a thirtieth of the tenth of a
+// reference company's git barriers beside its pushes: 2.3–4.8 MB a day,
+// 16–34 MB over the default seven days — under a thirtieth of the tenth of a
 // derived 10⅔ GiB ceiling, and about a third of the tenth of even the 1 GiB
 // floor. A JUDGEMENT: smaller fires census_drift on a busy healthy git host,
 // larger lets barriers crowd the log's pushes before anybody is told. The
@@ -91,7 +91,7 @@ const GitReadsShare = 10
 
 // GitReadsPerDay is the linearizable git reads a day the code log's census
 // allows its git clients (statelog.Census.Clients): barriers filling
-// 1/GitReadsShare of ceiling over minAge, 87 154 a day at the 1 GiB floor
+// 1/GitReadsShare of ceiling over minAge, 90 230 a day at the 1 GiB floor
 // and seven days. They are the readers no seat count predicts, a person's or
 // their CI's; a seat's reads of the log are the seats' census term, held to
 // it on each node by [NewResyncs], and a check box's by [CheckKey.Resyncs].
@@ -124,9 +124,9 @@ const (
 	// 5.0 MB, the compactions that merge their packs and the sweeps of what those retired at
 	// the MEASURED 108 and 44 bytes a push (internal/gitlet/compact's steady arm at the floor),
 	// 0.5 MB, the publications of their layers, 0.18–3.51 MB, its git clients' barriers at
-	// BarrierRecordBytes, 2.4–5.0 MB, and its changes' records, 14.7–86.6 MB
+	// BarrierRecordBytes, 2.3–4.8 MB, and its changes' records, 14.7–86.6 MB
 	// (TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt), against the tracker's
-	// measured 9.9 MB of records and 2.2 MB of barriers. A company whose seats open changes
+	// measured 9.9 MB of records and 2.1 MB of barriers. A company whose seats open changes
 	// sets its own ratio (config's DerivedCodeLogNumerator).
 	CodeLogMaxBytes = (16 << 30) * config.DerivedCodeLogNumerator / config.DerivedCodeLogDenominator
 

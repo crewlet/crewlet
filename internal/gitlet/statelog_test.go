@@ -35,8 +35,7 @@ func TestTheCodeDomainPassesTheStateLogSuite(t *testing.T) {
 			Applier: gitlet.NewApplier(nil),
 			// Migrate is nil: the tables ship in the replicated estate's
 			// own migration, so the suite proves the schema that ships.
-			Encode: encodeSuiteRecord,
-			// EVERY VERSIONED FIELD, each on a record carrying it alone.
+			Encode:        encodeSuiteRecord,
 			Carrying:      carryingSuiteRecord,
 			Kinds:         suiteKinds(),
 			Rows:          gitlet.NewRows,
@@ -53,8 +52,12 @@ func TestTheCodeDomainPassesTheStateLogSuite(t *testing.T) {
 // suiteAt is every authored instant the suite's records carry.
 var suiteAt = time.Unix(1_700_000_000, 0).UTC()
 
-// carryingSuiteRecord is a record carrying exactly field, through the
-// production encoder, which stamps it at the field's version. Each case is the
+// unreadField is a field a later build reads and this one does not.
+const unreadField = "suite.Unread"
+
+// carryingSuiteRecord is a record carrying field, and beside it only the field
+// it cannot do without, through the production encoder, which names them. Each
+// case is the
 // smallest real write that carries it, on the subject and scope its writer
 // uses; a new op's field is a record of that op.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
@@ -115,8 +118,8 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		revise.Asked = []gitlet.OwnerAsk{{Reviewer: lead, Paths: []string{"upload/**"}}}
 		op, payload = gitlet.OpRevise, revise
 	case "OwnerAsk.PathsOmitted":
-		// A COUNT ALONE, without the globs this build always names beside it, so the record is
-		// stamped by this field alone.
+		// A COUNT ALONE, without the globs this build always names beside it, so the record
+		// names this field alone.
 		revise.Asked = []gitlet.OwnerAsk{{Reviewer: lead, PathsOmitted: 1}}
 		op, payload = gitlet.OpRevise, revise
 	case "RecordEnvelope.Op viewed":
@@ -336,8 +339,9 @@ func suitePack(id string) *gitlet.PackRef {
 // lifecycle's expiry of the first seat branch, by the system, its row keeping
 // the deleted commit (Old). Both seat pushes count on the suite instant's
 // company day (code_seat_days), so the suite compares every push-row column
-// and that count. Whom a seat's push was made for is left out: it stamps above
-// the suite's base, and TestACodeRowKeepsWhomItsWriteWasMadeFor replays it.
+// and that count. Whom a seat's push was made for is left out: it is a versioned
+// field, which the suite's base record carries none of, and
+// TestACodeRowKeepsWhomItsWriteWasMadeFor replays it.
 func suitePush(id string) gitlet.PushBatch {
 	bound := strings.Repeat("r", gitlet.MaxProvenanceBytes)
 	return gitlet.PushBatch{RepoID: id, Pushes: []gitlet.PushEntry{{
@@ -411,7 +415,7 @@ func suitePayload(kind gitlet.ObjectKind, id string) (gitlet.Subject, gitlet.OpK
 			gitlet.Scope{gitlet.DomainPath()}
 	case gitlet.KindGeneration:
 		return gitlet.GenerationSubject(2), gitlet.OpGeneration, gitlet.Generation{
-			V: gitlet.GateRecordVersion, Generation: 2, By: "suite", StreamCreatedAt: suiteAt,
+			Generation: 2, By: "suite", StreamCreatedAt: suiteAt,
 		}, gitlet.Scope{gitlet.DomainPath()}
 	case gitlet.KindCompany:
 		return gitlet.CompanySubject(), gitlet.OpActivate,
@@ -441,14 +445,14 @@ func suitePayload(kind gitlet.ObjectKind, id string) (gitlet.Subject, gitlet.OpK
 	return gitlet.Subject{Kind: kind, ID: id}, gitlet.OpCreate, nil, gitlet.Scope{gitlet.DomainPath()}
 }
 
-// encodeSuiteRecord builds one valid record of each kind at an arbitrary
-// version — including one above this build's, which is exactly what a newer
-// peer publishes and what this build has to retain.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+// encodeSuiteRecord builds one valid record of each kind stating it needs
+// needs — including a field this build does not read, which is exactly what a
+// newer peer publishes and what this build has to retain.
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	subject, op, payload, scope := suitePayload(gitlet.ObjectKind(kind), id)
 	rec := gitlet.MutationRecord{
 		RecordEnvelope: gitlet.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op, CreatedAt: suiteAt,
+			Needs: needs, OpID: opID, Subject: subject, Op: op, CreatedAt: suiteAt,
 			Gen: 1, Writer: "suite-node", Scope: scope,
 		},
 		Actor: "suite", ActorKind: gitlet.ActorSystem,
@@ -551,7 +555,7 @@ func gateSuiteRecord(subject gitlet.Subject, op gitlet.OpKind, writer, opID stri
 	}
 	return gitlet.Encode(gitlet.MutationRecord{
 		RecordEnvelope: gitlet.RecordEnvelope{
-			V: gitlet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteAt, Gen: 1, Writer: writer, Scope: scope,
 		},
 		Mutation: body, Actor: "suite", ActorKind: gitlet.ActorSystem,
@@ -561,7 +565,7 @@ func gateSuiteRecord(subject gitlet.Subject, op gitlet.OpKind, writer, opID stri
 // gateSuiteEviction is an eviction of node, or its readmission.
 func gateSuiteEviction(node string, readmitted bool) gitlet.Eviction {
 	return gitlet.Eviction{
-		V: gitlet.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteAt, Readmitted: readmitted,
 	}
 }

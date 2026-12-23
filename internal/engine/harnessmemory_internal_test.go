@@ -153,7 +153,7 @@ func capturedOf(n, size int) sandbox.MemoryCapture {
 func writesOver(log *harnessLog, seals *harnessSeals, readers bool) harnessMemoryWrites {
 	answer := harnessReaders{reads: true}
 	if !readers {
-		answer = harnessReaders{below: "node n2 reads to record version 15"}
+		answer = harnessReaders{below: "node n2 does not read HarnessFiles.Put.Executable"}
 	}
 	return writesWith(log, seals, answer)
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"path"
 	"path/filepath"
 	"slices"
@@ -17,44 +18,14 @@ import (
 func TestAnUpgradedCheckpointKeepsWhatItsReanchorMadeVoid(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	pool, err := openPrepared(ctx, filepath.Join(t.TempDir(), "replicated.db"), Options{})
-	if err != nil {
-		t.Fatalf("openPrepared: %v", err)
-	}
-	t.Cleanup(func() { _ = pool.Close() })
-	db := &DB{sql: pool, estate: EstateReplicated}
-	if err := db.createMigrationLedger(ctx); err != nil {
-		t.Fatal(err)
-	}
-	files, err := schemaVersions(EstateReplicated)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const version = "0249_a_reanchor_is_a_row_of_its_own.sql"
-	at := slices.Index(files, version)
-	if at < 0 {
-		t.Fatalf("this build carries no %s", version)
-	}
-	apply := func(names []string) {
-		t.Helper()
-		for _, name := range names {
-			body, err := schemaFS.ReadFile(path.Join("schema", string(EstateReplicated), name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.applyOne(ctx, name, string(body)); err != nil {
-				t.Fatalf("apply %s: %v", name, err)
-			}
-		}
-	}
-	apply(files[:at])
+	pool, upgrade := builtBefore(t, "0249_a_reanchor_is_a_row_of_its_own.sql")
 	for _, row := range [][]any{{"abandoned", 5, 10, 3, 5, 0}, {"restored", 2, 20, 1, 2, 21}, {"followed", 0, 30, 0, 0, 0}} {
 		if _, err := pool.ExecContext(ctx, `INSERT INTO statelog_cursor (stream, generation, seq, void_after, void_before,
 			stale_after, stream_created_at, updated_at, applied_version) VALUES (?, ?, ?, ?, ?, ?, 1, 1, 7)`, row...); err != nil {
 			t.Fatalf("place the checkpoint %v: %v", row, err)
 		}
 	}
-	apply(files[at:])
+	upgrade()
 
 	read := func(statement string, width int) [][]any {
 		t.Helper()
@@ -96,4 +67,66 @@ func TestAnUpgradedCheckpointKeepsWhatItsReanchorMadeVoid(t *testing.T) {
 			t.Errorf("the checkpoint row still says %s, which nothing keeps up", column)
 		}
 	}
+}
+
+// AN UPGRADED CHECKPOINT NAMES NO FIELD ITS ROWS NEEDED (replicated migration 0250), whatever
+// version they were applied at: every build that reads a checkpoint's names reads every field
+// from before there were names. A checkpoint that said nothing would stop its log at the first
+// record needing a field, and have every snapshot of the file refused.
+//
+// Mutation: add the column with no default.
+func TestAnUpgradedCheckpointNamesNoFieldItsRowsNeeded(t *testing.T) {
+	t.Parallel()
+	pool, upgrade := builtBefore(t, "0250_a_record_names_the_fields_it_needs.sql")
+	if _, err := pool.ExecContext(t.Context(), `INSERT INTO statelog_cursor (stream, generation, seq,
+		stream_created_at, updated_at, applied_version) VALUES ('followed', 0, 30, 1, 1, 7)`); err != nil {
+		t.Fatalf("place the checkpoint: %v", err)
+	}
+	upgrade()
+	var fields sql.NullString
+	if err := pool.QueryRowContext(t.Context(),
+		`SELECT applied_fields FROM statelog_cursor`).Scan(&fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields.String != "[]" {
+		t.Errorf("the upgraded checkpoint's fields are %+v, want an empty list", fields)
+	}
+}
+
+// builtBefore is a replicated file as the build before migration version left it, and the step
+// that applies that migration alone.
+func builtBefore(t *testing.T, version string) (*sql.DB, func()) {
+	t.Helper()
+	ctx := t.Context()
+	pool, err := openPrepared(ctx, filepath.Join(t.TempDir(), "replicated.db"), Options{})
+	if err != nil {
+		t.Fatalf("openPrepared: %v", err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	db := &DB{sql: pool, estate: EstateReplicated}
+	if err := db.createMigrationLedger(ctx); err != nil {
+		t.Fatal(err)
+	}
+	files, err := schemaVersions(EstateReplicated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.Index(files, version)
+	if at < 0 {
+		t.Fatalf("this build carries no %s", version)
+	}
+	apply := func(names []string) {
+		t.Helper()
+		for _, name := range names {
+			body, err := schemaFS.ReadFile(path.Join("schema", string(EstateReplicated), name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.applyOne(ctx, name, string(body)); err != nil {
+				t.Fatalf("apply %s: %v", name, err)
+			}
+		}
+	}
+	apply(files[:at])
+	return pool, func() { t.Helper(); apply(files[at : at+1]) }
 }

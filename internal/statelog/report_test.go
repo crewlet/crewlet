@@ -823,10 +823,10 @@ func TestAHeldRecordAndAnUnreadableFloorAreEachLogsOwnAlarm(t *testing.T) {
 	t.Parallel()
 	identity := healthyDomain("iam", true)
 	identity.DeferredAge = 2 * time.Hour
-	identity.DeferredRecord = "at CREWLET_IAM@1:88, written at record version 2 against the 1 this build reads"
+	identity.DeferredRecord = "at CREWLET_IAM@1:88, needing person.Phone"
 	work := healthyDomain("tracker", true)
 	work.DeferredAge = 40 * time.Minute
-	work.DeferredRecord = "at CREWLET_TRACKER@1:640, written at record version 3 against the 2 this build reads"
+	work.DeferredRecord = "at CREWLET_TRACKER@1:640, needing task.Asks"
 	// AND ONE LOG'S FLOOR UNREADABLE, the other's fine.
 	work.FloorUnknownFor = 3 * time.Minute
 	work.FloorUnknownCause = "the published floor for tracker is at generation 2 and this node is on 1"

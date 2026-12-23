@@ -21,8 +21,6 @@ import (
 // the writer off the run it captured, so the next launch can restore the
 // session, check its archive layout and map its paths onto its own box.
 type Capture struct {
-	V int `json:"v"`
-
 	// Handle is the seat's handle and Turn the turn's (run's) id: the row's
 	// key. ConversationKey is the conversation's key, empty for a turn that
 	// had none, and WorkKey the unit of work the turn was dispatched for.
@@ -43,7 +41,7 @@ type Capture struct {
 	// Provider.EntryID): a launch under another entry continues it only on a
 	// harness measured to send a resumed session's calls on its launch's
 	// route (internal/sandbox's EntryContinues). "" where the capture's
-	// launch recorded none. Record version 6 ([entryVersion]).
+	// launch recorded none.
 	Entry string `json:"entry,omitempty"`
 
 	// Object, ObjectHash and ObjectSize name the sealed object the session
@@ -58,21 +56,19 @@ type Capture struct {
 
 	// Media is every media object the session's frames name, the turn's
 	// whole set, which replaces the one its row named: none for a session
-	// kept whole, which keeps the record readable by an older build. Record
-	// version 9 ([mediaVersion]).
+	// kept whole, which keeps the record readable by an older build.
 	Media []CaptureMedia `json:"media,omitempty"`
 
 	// ArchiveBytes is the archive the session restores to, every member at
 	// each frame naming it: what [SessionStore.Open] budgets the text
 	// object's read for, open while each streams. Set exactly where Media
-	// is: a session kept whole is its object's own archive. Record version
-	// 13 ([archiveBytesVersion]).
+	// is: a session kept whole is its object's own archive.
 	ArchiveBytes int64 `json:"archive_bytes,omitempty"`
 
 	// PlainBytes is the plaintext the session's archive expands to, as its
 	// take read it: what a resume of it loads, which the node's memory weighs
 	// its run by. 0 to [executorkeep.SessionPlainMaxBytes], zero where the
-	// take stated none. Record version 14 ([plainBytesVersion]).
+	// take stated none.
 	PlainBytes int64 `json:"plain_bytes,omitempty"`
 
 	// LaunchSeq and CaptureSeq are the capture's ordinals (its launch, and
@@ -101,14 +97,13 @@ type Capture struct {
 
 	// Trimmed says the session's pack cut it, past the bound, to what its
 	// harness's resume loads: the history before its newest compaction is not
-	// in the object, which every reader of the row says. Stamped
-	// [trimmedVersion].
+	// in the object, which every reader of the row says.
 	Trimmed bool `json:"trimmed,omitempty"`
 
 	// ShedPlans is the plan files the session's pack left out, largest first,
 	// to keep it within the bound once its record was cut
 	// ([executorkeep.ShedPlans]): every reader of the row names them. Nil
-	// where none were. Stamped [shedPlansVersion].
+	// where none were.
 	ShedPlans *executorkeep.ShedPlans `json:"shed_plans,omitempty"`
 
 	// ReadThrough is the packed log position the turn's first launch read
@@ -156,8 +151,6 @@ type CaptureMedia struct {
 // a row is weighed by every release in log order. While the row names the
 // base, is live and has no capture, no release takes it ([held]).
 type Begin struct {
-	V int `json:"v"`
-
 	// Handle, Turn, ConversationKey and WorkKey are the turn's. A begin
 	// always has a conversation: a turn with none read no head.
 	Handle          string `json:"handle"`
@@ -186,8 +179,6 @@ type Begin struct {
 
 // End records how a turn ended, and is terminal.
 type End struct {
-	V int `json:"v"`
-
 	Handle          string `json:"handle"`
 	Turn            string `json:"turn"`
 	ConversationKey string `json:"conversation_key,omitempty"`
@@ -203,7 +194,7 @@ type End struct {
 	// wake its run read (ADR-3065), at most [MaxServed], none twice, never the
 	// turn's own. Each then reads the turn's row as a turn of its own that
 	// read it as this end applied (package doc, "A turn serves every
-	// conversation its run read"). Record version 5 ([servedVersion]).
+	// conversation its run read").
 	Served []string `json:"served,omitempty"`
 
 	// SeenRemoval is [Capture.SeenRemoval] for the end, except that the end
@@ -221,8 +212,6 @@ type End struct {
 // record ([SeatDelete]) once past the cutoff, when no record decided before
 // the removal can still land.
 type Delete struct {
-	V int `json:"v"`
-
 	Handle          string    `json:"handle"`
 	Turn            string    `json:"turn"`
 	ConversationKey string    `json:"conversation_key,omitempty"`
@@ -234,7 +223,6 @@ type Delete struct {
 // it applied at, which every later capture or end of the seat is held to
 // ([Capture.SeenRemoval]).
 type SeatDelete struct {
-	V      int    `json:"v"`
 	Handle string `json:"handle"`
 }
 
@@ -243,8 +231,6 @@ type SeatDelete struct {
 // each decided by the writer from one snapshot of the set, so the apply writes
 // the rows it names and the merge never runs twice.
 type HarnessFiles struct {
-	V int `json:"v"`
-
 	// Handle and Harness are the set's: the record's subject.
 	Handle  string `json:"handle"`
 	Harness string `json:"harness"`
@@ -263,12 +249,12 @@ type HarnessFiles struct {
 
 	// AsOf is the instant a late apply's change is of, its capture's filing
 	// ([HarnessTurn.FiledAt]); zero on every other record, whose change is of
-	// the instant it lands at. Stamped [harnessAsOfVersion].
+	// the instant it lands at.
 	AsOf time.Time `json:"as_of,omitzero"`
 
 	// Wide is whether the record writes or removes more files, or holds more keyed
-	// entries, than a build before [harnessWideVersion] applies ([HarnessFiles.isWide]):
-	// said, since a reader's version is judged by a record's fields and no count.
+	// entries, than a build that doesn't read this field applies ([HarnessFiles.isWide]):
+	// said, since what a record needs is judged by its fields and no count.
 	Wide bool `json:"wide,omitempty"`
 
 	// SeenRemoval is [Capture.SeenRemoval] for the set: a record decided
@@ -305,16 +291,15 @@ type HarnessPut struct {
 	Size   int64  `json:"size"`
 
 	// Executable is whether it is kept with its executable bit
-	// ([executorkeep.MergeExecutable]). Stamped [harnessExecutableVersion].
+	// ([executorkeep.MergeExecutable]).
 	Executable bool `json:"executable,omitempty"`
 
 	// Unloaded is whether its harness keeps it and never loads it
-	// ([HarnessFile.Unloaded]). Stamped [harnessUnloadedVersion].
+	// ([HarnessFile.Unloaded]).
 	Unloaded bool `json:"unloaded,omitempty"`
 
 	// Binary is whether it is a store its harness's row declares, kept whole
-	// in its object and never inline ([HarnessFile.Binary]). Stamped
-	// [harnessBinaryVersion].
+	// in its object and never inline ([HarnessFile.Binary]).
 	Binary bool `json:"binary,omitempty"`
 
 	// Content is the file inline; empty where Object names it.
@@ -343,9 +328,8 @@ type HarnessEntries struct {
 func (f HarnessPut) Inline() bool { return f.Object == "" }
 
 // BoxArchive names, takes or releases the sealed box a turn left (ADR-0204),
-// on its conversation's subject: at [boxArchiveVersion], or a name carrying
-// its memory record at [boxArchiveMemoryVersion]; [BoxArchiveVersion] is the
-// higher, which its writers' gate asks of every reader.
+// on its conversation's subject. Its writers wait until every reader reads
+// [BoxArchiveNeeds].
 //
 // NAME writes the turn's row ([executorkeep.BoxArchiveRow]) while the turn's
 // session row still names a session, then releases the seat's oldest archives
@@ -355,8 +339,6 @@ func (f HarnessPut) Inline() bool { return f.Object == "" }
 // without restoring it is taken over. RELEASE removes the row where it names
 // Object, for Reason. Each writes nothing where the rows no longer admit it.
 type BoxArchive struct {
-	V int `json:"v"`
-
 	Handle          string `json:"handle"`
 	Turn            string `json:"turn"`
 	ConversationKey string `json:"conversation_key"`
@@ -385,8 +367,7 @@ type BoxArchive struct {
 	LeftOutMore int      `json:"left_out_more,omitempty"`
 
 	// MemoryLaunch is a name's: the digest of its box's last launch's memory
-	// record ([executorkeep.BoxArchiveRow.MemoryLaunch]). Stamped
-	// [boxArchiveMemoryVersion].
+	// record ([executorkeep.BoxArchiveRow.MemoryLaunch]).
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
 	// By is a take's next turn; Reason a release's.
@@ -395,23 +376,21 @@ type BoxArchive struct {
 }
 
 // PlansReset is a person's reset of a conversation's plans, on its
-// conversation's subject, at [PlanResetRecordVersion]: every session a turn of
-// it read before the record restores without its plans. The person is the
-// record's actor; Turn is the one they named, for the audit.
+// conversation's subject, written once every reader reads [PlanResetNeeds]:
+// every session a turn of it read before the record restores without its plans.
+// The person is the record's actor; Turn is the one they named, for the audit.
 type PlansReset struct {
-	V               int    `json:"v"`
 	Handle          string `json:"handle"`
 	ConversationKey string `json:"conversation_key"`
 	Turn            string `json:"turn"`
 }
 
 // FollowUpSet is a follow-up a seat scheduled of its own seat (package doc, "A
-// seat's follow-ups"), on the seat's subject, at [FollowUpRecordVersion]. The
-// seat is the record's actor. Next is the first fire as the writer computed it
-// from At or the cron in Timezone ("" is UTC), since the applier reads no zone
-// database; Until ends a recurrence.
+// seat's follow-ups"), on the seat's subject, written once every reader reads
+// [FollowUpNeeds]. The seat is the record's actor. Next is the first fire as the
+// writer computed it from At or the cron in Timezone ("" is UTC), since the
+// applier reads no zone database; Until ends a recurrence.
 type FollowUpSet struct {
-	V               int    `json:"v"`
 	Handle          string `json:"handle"`
 	ID              string `json:"id"`
 	Turn            string `json:"turn"`
@@ -430,7 +409,6 @@ type FollowUpSet struct {
 // FollowUpCancel takes one of a seat's pending follow-ups off, on the seat's
 // subject; who asked is the record's actor.
 type FollowUpCancel struct {
-	V      int    `json:"v"`
 	Handle string `json:"handle"`
 	ID     string `json:"id"`
 }
@@ -440,7 +418,6 @@ type FollowUpCancel struct {
 // recurrence's next fire as the writer computed it, zero where the follow-up
 // is done (a one-shot, or a recurrence past its until).
 type FollowUpFired struct {
-	V      int       `json:"v"`
 	Handle string    `json:"handle"`
 	ID     string    `json:"id"`
 	Fire   time.Time `json:"fire"`
@@ -466,10 +443,9 @@ var BoxArchiveActs = []BoxArchiveAct{BoxArchiveName, BoxArchiveTake, BoxArchiveR
 // Valid reports whether a is one this build names.
 func (a BoxArchiveAct) Valid() bool { return slices.Contains(BoxArchiveActs, a) }
 
-// Eviction is a node's eviction from this log, or its readmission. Pinned at
-// [GateRecordVersion] for ever as a gate, so its shape only grows by addition.
+// Eviction is a node's eviction from this log, or its readmission. As a gate
+// it may carry no versioned field, so its shape only grows by addition.
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -483,7 +459,6 @@ type Eviction struct {
 // Generation is a reanchor's record: this log was recreated, and every
 // position below this generation is comparable and safely stale.
 type Generation struct {
-	V           int       `json:"v"`
 	Generation  uint32    `json:"generation"`
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
@@ -600,9 +575,6 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// Pinned at the base version for ever: an older node retains
-			// a record it cannot read, and every anchor it names.
-			V:       baseRecordVersion,
 			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: ScopeSet{Subject: true}, Gen: env.Gen, Writer: env.Writer,
 		},

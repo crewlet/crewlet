@@ -84,7 +84,7 @@ func TestANodeWithTheWholeLogAheadOfItDoesNotAsk(t *testing.T) {
 		t.Fatalf("open the tracker's log: %v", err)
 	}
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
-		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+		Kind:    statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind},
 		Scope:   statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
 	})

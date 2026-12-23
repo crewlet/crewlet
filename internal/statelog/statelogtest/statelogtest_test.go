@@ -71,7 +71,7 @@ func controlWrite(stampOf func(statelog.Stamp) statelog.Stamp) func(context.Cont
 			Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 				stamp = stampOf(stamp)
 				payload, err := json.Marshal(statelog.Envelope{
-					V: 1, Kind: "widget", Subject: subject, OpID: opID,
+					Kind: "widget", Subject: subject, OpID: opID,
 					Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 				})
 				return statelog.Decision{Payload: payload}, err
@@ -97,8 +97,8 @@ func control() statelogtest.Candidate {
 				return err
 			})
 		},
-		Encode: func(kind, id, opID string, version int) ([]byte, error) {
-			return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, version)},
+		Encode: func(kind, id, opID string, needs []string) ([]byte, error) {
+			return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, needs)},
 				stampByContent)
 		},
 		Carrying: func(field statelog.VersionedField) ([]byte, error) {
@@ -106,18 +106,18 @@ func control() statelogtest.Candidate {
 				return nil, fmt.Errorf("the control has no field %s", field.Name)
 			}
 			return encodeControl(controlRecord{
-				Envelope: controlEnvelope("widget", "carrying", "suite-carrying", 0),
+				Envelope: controlEnvelope("widget", "carrying", "suite-carrying", nil),
 				Colour:   "violet",
 			}, stampByContent)
 		},
 	}
 }
 
-// controlFields is the control's versioned-field table: ONE field, added at
-// version 2, so the version-stamping cases ([statelogtest.Stamping]) have
+// controlFields is the control's versioned-field table: ONE field, so the
+// stamping cases ([statelogtest.Stamping]) have
 // something to hold it to.
 var controlFields = statelog.RecordFields{
-	{Name: "widget.Colour", Since: 2, Path: []string{"colour"}},
+	{Name: "widget.Colour", Path: []string{"colour"}},
 }
 
 // controlRecord is the control's wire shape: the framework's envelope plus
@@ -127,9 +127,9 @@ type controlRecord struct {
 	Colour string `json:"colour,omitempty"`
 }
 
-func controlEnvelope(kind, id, opID string, version int) statelog.Envelope {
+func controlEnvelope(kind, id, opID string, needs []string) statelog.Envelope {
 	return statelog.Envelope{
-		V:       version,
+		Needs:   needs,
 		Kind:    kind,
 		Subject: statelog.Subject{Kind: kind, ID: id},
 		OpID:    opID,
@@ -139,28 +139,31 @@ func controlEnvelope(kind, id, opID string, version int) statelog.Envelope {
 	}
 }
 
-// stamper decides the version a record whose caller left it unset goes out
-// at — the one thing the meta-tests below vary.
-type stamper func(rec controlRecord) (int, error)
+// stamper decides what a record states it needs — the one thing the
+// meta-tests below vary.
+type stamper func(rec controlRecord) ([]string, error)
 
-// stampByContent is the rule every domain follows: the lowest version that
-// reads what the record carries.
-func stampByContent(rec controlRecord) (int, error) {
-	body, err := json.Marshal(rec)
-	if err != nil {
-		return 0, err
-	}
-	return controlFields.Minimum(rec.Kind, body)
-}
-
-func encodeControl(rec controlRecord, stamp stamper) ([]byte, error) {
-	if rec.V == 0 {
-		v, err := stamp(rec)
+// stampBy is the rule every domain follows, under one field table: what the
+// record carries, beside what it already states.
+func stampBy(fields statelog.RecordFields) stamper {
+	return func(rec controlRecord) ([]string, error) {
+		body, err := json.Marshal(rec)
 		if err != nil {
 			return nil, err
 		}
-		rec.V = v
+		return fields.Stamp(rec.Op, body, rec.Needs, false)
 	}
+}
+
+// stampByContent is [stampBy] the control's own table.
+var stampByContent = stampBy(controlFields)
+
+func encodeControl(rec controlRecord, stamp stamper) ([]byte, error) {
+	needs, err := stamp(rec)
+	if err != nil {
+		return nil, err
+	}
+	rec.Needs = needs
 	return json.Marshal(rec)
 }
 
@@ -182,7 +185,6 @@ CREATE TABLE control_log_deferred (
     subject      TEXT    NOT NULL,
     subject_kind TEXT    NOT NULL,
     subject_id   TEXT    NOT NULL,
-    version      INTEGER NOT NULL,
     payload      BLOB    NOT NULL,
     stored_at    INTEGER NOT NULL
 );
@@ -221,7 +223,7 @@ func encodeControlGate(node string, readmit bool) ([]byte, error) {
 	}
 	return json.Marshal(controlGate{
 		Envelope: statelog.Envelope{
-			V: 1, Kind: controlGateKind,
+			Kind:    controlGateKind,
 			Subject: statelog.Subject{Kind: controlGateKind, ID: node},
 			OpID:    op, Gen: 1, Writer: "control",
 			Scope: statelog.ScopeSet{Paths: []string{controlGateKind}},
@@ -276,9 +278,6 @@ func (controlBase) Stream() statelog.StreamSpec {
 	}
 }
 
-// RecordVersion is 2: a build reads exactly the highest version its field
-// table introduces, and [controlFields] reaches 2.
-func (controlBase) RecordVersion() int                  { return 2 }
 func (controlBase) RecordFields() statelog.RecordFields { return controlFields.Clone() }
 
 func (controlBase) Envelope(payload []byte) (statelog.Envelope, error) {
@@ -649,38 +648,105 @@ func TestTheSuiteCatchesADomainThatMisdeclaresItself(t *testing.T) {
 	})
 }
 
-// A KIND A ROW INTRODUCES IS STAMPED AT THAT ROW'S VERSION, held both ways: an
-// ordinary record of the kind carries only the kind's own row, so it is owed
-// the row's version, not one (demanding one would demand that builds with no
-// applier for the kind apply it), and one stamped at one is the fault the row
-// exists to prevent.
-func TestTheSuiteHoldsAKindARowIntroducedToThatRowsVersion(t *testing.T) {
+// A RECORD A NUMBERED BUILD WOULD READ IS REFUSED, whichever encoder writes it:
+// each arm puts a version back on one encoder's record alone, so a case that
+// stopped asking one of them goes red here.
+func TestTheSuiteRefusesARecordANumberedBuildWouldRead(t *testing.T) {
+	t.Parallel()
+	numbered := func(body []byte, err error) ([]byte, error) {
+		if err != nil {
+			return nil, err
+		}
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(body, &object); err != nil {
+			return nil, err
+		}
+		object["v"] = json.RawMessage("1")
+		return json.Marshal(object)
+	}
+	if err := statelogtest.StopsANumberedBuild(control()); err != nil {
+		t.Fatalf("the suite refused records that carry no version: %v", err)
+	}
+	for name, mutate := range map[string]func(*statelogtest.Candidate){
+		"an ordinary record": func(c *statelogtest.Candidate) {
+			encode := c.Encode
+			c.Encode = func(kind, id, opID string, needs []string) ([]byte, error) {
+				return numbered(encode(kind, id, opID, needs))
+			}
+		},
+		"a record carrying a versioned field": func(c *statelogtest.Candidate) {
+			carrying := c.Carrying
+			c.Carrying = func(field statelog.VersionedField) ([]byte, error) {
+				return numbered(carrying(field))
+			}
+		},
+		"an eviction": func(c *statelogtest.Candidate) {
+			c.EncodeGate = func(node string, readmit bool) ([]byte, error) {
+				body, err := encodeControlGate(node, readmit)
+				if readmit {
+					return body, err
+				}
+				return numbered(body, err)
+			}
+		},
+		"a readmission": func(c *statelogtest.Candidate) {
+			c.EncodeGate = func(node string, readmit bool) ([]byte, error) {
+				body, err := encodeControlGate(node, readmit)
+				if !readmit {
+					return body, err
+				}
+				return numbered(body, err)
+			}
+		},
+		"a trimmed record": func(c *statelogtest.Candidate) {
+			c.EncodeTrimmed = func(env statelog.Envelope) ([]byte, error) {
+				return numbered(encodeControlTrimmed(env))
+			}
+		},
+		"a barrier": func(c *statelogtest.Candidate) {
+			c.EncodeBarrier = func(env statelog.Envelope) ([]byte, error) {
+				return numbered(encodeControlBarrier(env))
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := control()
+			mutate(&c)
+			if err := statelogtest.StopsANumberedBuild(c); err == nil {
+				t.Fatalf("the suite passed %s that a build reading a version number "+
+					"would apply", name)
+			}
+		})
+	}
+}
+
+// A KIND A ROW INTRODUCES IS NAMED ON EVERY RECORD OF IT, held both ways: an
+// ordinary record of the kind carries only the kind's own row, so it names that
+// (demanding it name nothing would demand that builds with no applier for the
+// kind apply it), and one that names nothing is the fault the row exists to
+// prevent.
+func TestTheSuiteHoldsAKindARowIntroducedToThatRowsName(t *testing.T) {
 	t.Parallel()
 	fields := append(statelog.RecordFields{}, controlFields...)
 	fields = append(fields, statelog.VersionedField{
-		Name: "Kind=gadget", Since: 2, Path: []string{"Kind"}, Equals: "gadget",
+		Name: "Kind=gadget", Path: []string{"Kind"}, Equals: "gadget",
 	})
-	byTable := func(rec controlRecord) (int, error) {
-		body, err := json.Marshal(rec)
-		if err != nil {
-			return 0, err
-		}
-		return fields.Minimum(rec.Op, body)
-	}
 	withGadgets := func(stamp stamper) statelogtest.Candidate {
 		c := control()
 		c.Kinds = []string{"widget", "gadget"}
 		c.Domain = tabled{fields: fields}
-		c.Encode = func(kind, id, opID string, version int) ([]byte, error) {
-			return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, version)}, stamp)
+		c.Rows = rowsOver(c.Domain)
+		c.Encode = func(kind, id, opID string, needs []string) ([]byte, error) {
+			return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, needs)}, stamp)
 		}
 		c.Carrying = func(field statelog.VersionedField) ([]byte, error) {
-			rec := controlRecord{Envelope: controlEnvelope("widget", "carrying", "suite-carrying", 0)}
+			rec := controlRecord{Envelope: controlEnvelope("widget", "carrying", "suite-carrying", nil)}
 			switch field.Name {
 			case "widget.Colour":
 				rec.Colour = "violet"
 			case "Kind=gadget":
-				rec.Envelope = controlEnvelope("gadget", "carrying", "suite-carrying", 0)
+				rec.Envelope = controlEnvelope("gadget", "carrying", "suite-carrying", nil)
 			default:
 				return nil, fmt.Errorf("the control has no field %s", field.Name)
 			}
@@ -689,59 +755,59 @@ func TestTheSuiteHoldsAKindARowIntroducedToThatRowsVersion(t *testing.T) {
 		return c
 	}
 
-	if errs := statelogtest.Stamping(withGadgets(byTable)); len(errs) != 0 {
-		t.Errorf("a domain stamping a gadget at the version its row gives it was "+
+	if errs := statelogtest.Stamping(withGadgets(stampBy(fields))); len(errs) != 0 {
+		t.Errorf("a domain naming a gadget's row on its record was "+
 			"refused: %v", errs)
 	}
-	errs := statelogtest.Stamping(withGadgets(func(controlRecord) (int, error) { return 1, nil }))
+	errs := statelogtest.Stamping(withGadgets(func(controlRecord) ([]string, error) { return nil, nil }))
 	var found bool
 	for _, err := range errs {
-		if strings.Contains(err.Error(), "the only versioned field it carries is its kind's own") {
+		if strings.Contains(err.Error(), `states it needs [] and carries ["Kind=gadget"]`) {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("a gadget stamped at version one passed the base-record case: %v", errs)
+		t.Errorf("a gadget naming nothing passed the base-record case: %v", errs)
 	}
 }
 
-// A GATE IS STAMPED AT EXACTLY WHAT ITS OWN CHANGED APPLY NEEDS: the base
-// version until a field the table marks [statelog.VersionedField.Gate] raises
-// it, never higher for any other field. Refusing every gate above 1 would fail
-// a domain's first change to an eviction's apply, stamped above the base as the
-// field table intends (an older build HALTS at a gate it cannot read rather
-// than applying it the old way). Each arm is one way the write path can stamp
-// a gate; the verdict comes back from the bytes it published.
-func TestTheSuiteHoldsAGateToItsOwnChangedApplysVersion(t *testing.T) {
+// A GATE NAMES EXACTLY WHAT ITS OWN CHANGED APPLY NEEDS: nothing until a field
+// the table marks [statelog.VersionedField.Gate], and no other field ever.
+// Refusing every gate that names a field would fail a domain's first change to
+// an eviction's apply, which the field table provides for (an older build HALTS
+// at a gate it cannot read rather than applying it the old way). Each arm is one
+// way the write path can state a gate; the verdict comes back from the bytes it
+// published.
+func TestTheSuiteHoldsAGateToItsOwnChangedApplysFields(t *testing.T) {
 	t.Parallel()
+	const grace, colour = "eviction.Grace", "widget.Colour"
 	for name, tc := range map[string]struct {
 		gate   changedGate
 		refuse string // empty when the suite must accept
 	}{
-		"a gate carrying nothing new, at the base version": {
-			gate: changedGate{v: 1},
+		"a gate carrying nothing new, naming nothing": {},
+		"a gate carrying its changed apply's field, naming it": {
+			gate: changedGate{needs: []string{grace}, Grace: "drain"},
 		},
-		"a gate carrying its changed apply's field, at that field's version": {
-			gate: changedGate{v: 3, Grace: "drain"},
+		"a gate carrying its changed apply's field and an ordinary one beside it": {
+			gate:   changedGate{needs: []string{grace, colour}, Grace: "drain", Colour: "violet"},
+			refuse: "no part of its own changed apply",
 		},
-		"a gate carrying its changed apply's field and an ordinary one beneath it": {
-			gate: changedGate{v: 3, Grace: "drain", Colour: "violet"},
+		"a gate carrying its changed apply's field, naming nothing": {
+			gate: changedGate{Grace: "drain"}, refuse: `needs [] and carries ["eviction.Grace"]`,
 		},
-		"a gate carrying its changed apply's field, stamped at the base version": {
-			gate: changedGate{v: 1, Grace: "drain"}, refuse: "at record version 1, want 3",
-		},
-		"a gate carrying nothing new, stamped above the base": {
-			gate: changedGate{v: 3}, refuse: "at record version 3, want 1",
+		"a gate carrying nothing new, naming its changed apply's field": {
+			gate: changedGate{needs: []string{grace}}, refuse: `needs ["eviction.Grace"] and carries []`,
 		},
 		"a gate carrying an ordinary versioned field and no changed apply": {
-			gate: changedGate{v: 2, Colour: "violet"}, refuse: "above its own changed apply",
+			gate: changedGate{needs: []string{colour}, Colour: "violet"}, refuse: "no part of its own changed apply",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			err := statelogtest.Stamped(t, func(*testing.T) statelogtest.Candidate {
 				c := control()
-				c.Domain = gateChangedDomain{}
+				c.Domain = tabled{fields: gateFields}
 				c.Rows = rowsOver(c.Domain)
 				c.Write = gateWrite(tc.gate)
 				return c
@@ -759,24 +825,26 @@ func TestTheSuiteHoldsAGateToItsOwnChangedApplysVersion(t *testing.T) {
 }
 
 // gateFields is the control's table once its eviction's apply has changed: the
-// widget's colour at 2, as ever, and a field only a gate carries at 3, marked
-// as the change to what the gate's apply does.
+// widget's colour, as ever, and a field only a gate carries, marked as the
+// change to what the gate's apply does.
 var gateFields = statelog.RecordFields{
 	controlFields[0],
-	{Name: "eviction.Grace", Since: 3, Path: []string{"grace"}, Gate: true},
+	{Name: "eviction.Grace", Path: []string{"grace"}, Gate: true},
 }
 
-// gateChangedDomain is the control at the build that reads its changed gate.
-type gateChangedDomain struct{ controlDomain }
+// tabled is the control at a build reading another field table.
+type tabled struct {
+	controlDomain
+	fields statelog.RecordFields
+}
 
-func (gateChangedDomain) RecordVersion() int                  { return 3 }
-func (gateChangedDomain) RecordFields() statelog.RecordFields { return gateFields.Clone() }
+func (d tabled) RecordFields() statelog.RecordFields { return d.fields.Clone() }
 
-// changedGate is an eviction as the write path publishes it, stamped at v
-// whatever it carries — the arms above choose both.
+// changedGate is an eviction as the write path publishes it, stating it needs
+// needs whatever it carries — the arms above choose both.
 type changedGate struct {
 	controlGate
-	v      int
+	needs  []string
 	Grace  string `json:"grace,omitempty"`
 	Colour string `json:"colour,omitempty"`
 }
@@ -794,7 +862,7 @@ func gateWrite(gate changedGate) func(context.Context, *statelog.Publisher, stor
 			Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 				gate.controlGate = controlGate{
 					Envelope: statelog.Envelope{
-						V: gate.v, Kind: controlGateKind, Subject: subject, OpID: opID,
+						Needs: gate.needs, Kind: controlGateKind, Subject: subject, OpID: opID,
 						Gen: stamp.Gen, Writer: stamp.Writer, Scope: scope,
 					},
 					Node: node,
@@ -807,60 +875,55 @@ func gateWrite(gate changedGate) func(context.Context, *statelog.Publisher, stor
 	}
 }
 
-// A DOMAIN THAT STAMPS THE WRONG VERSION IS CAUGHT, both ways and in both
-// halves of the table-and-build agreement: a writer stamping its BUILD's
-// version holds every record back from every older node, one stamping the base
-// version lets an older node apply a field away, and a table and build that
-// disagree are one of those, waiting for the other half to move.
-func TestTheSuiteCatchesADomainThatStampsTheWrongVersion(t *testing.T) {
+// A DOMAIN THAT STATES THE WRONG FIELDS IS CAUGHT, both ways: a writer naming
+// everything its BUILD reads holds every record back from every older node, and
+// one naming nothing lets an older node apply a field away.
+func TestTheSuiteCatchesADomainThatStatesTheWrongFields(t *testing.T) {
 	t.Parallel()
-	buildVersion := func(controlRecord) (int, error) { return controlDomain{}.RecordVersion(), nil }
-	baseVersion := func(controlRecord) (int, error) { return 1, nil }
+	everything := func(controlRecord) ([]string, error) { return controlFields.Names(), nil }
+	nothing := func(controlRecord) ([]string, error) { return nil, nil }
+	carrying := func(stamp stamper) func(statelog.VersionedField) ([]byte, error) {
+		return func(statelog.VersionedField) ([]byte, error) {
+			return encodeControl(controlRecord{
+				Envelope: controlEnvelope("widget", "carrying", "suite-carrying", nil),
+				Colour:   "violet",
+			}, stamp)
+		}
+	}
 	for name, tc := range map[string]struct {
 		mutate func(*statelogtest.Candidate)
 		names  string
 	}{
-		"a writer that stamps its build's version on everything": {
+		"a writer that names everything its build reads on every record": {
 			mutate: func(c *statelogtest.Candidate) {
-				c.Encode = func(kind, id, opID string, version int) ([]byte, error) {
-					return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, version)}, buildVersion)
+				c.Encode = func(kind, id, opID string, needs []string) ([]byte, error) {
+					return encodeControl(controlRecord{Envelope: controlEnvelope(kind, id, opID, needs)}, everything)
 				}
 			},
-			names: "carrying no versioned field at version 2",
+			names: `needs ["widget.Colour"] and carries []`,
 		},
-		"a writer that stamps version one on everything": {
+		"a writer that names nothing on every record": {
+			mutate: func(c *statelogtest.Candidate) { c.Carrying = carrying(nothing) },
+			names:  "would decode it, drop the field",
+		},
+		"a writer that names a field beside the one its record carries": {
 			mutate: func(c *statelogtest.Candidate) {
-				c.Carrying = func(statelog.VersionedField) ([]byte, error) {
-					return encodeControl(controlRecord{
-						Envelope: controlEnvelope("widget", "carrying", "suite-carrying", 0),
-						Colour:   "violet",
-					}, baseVersion)
-				}
+				c.Carrying = carrying(func(controlRecord) ([]string, error) {
+					return []string{"widget.Colour", "widget.Size"}, nil
+				})
 			},
-			names: "would decode it, drop the field",
+			names: "retains it anyway",
 		},
 		"a field table whose path misses where the field is written": {
 			mutate: func(c *statelogtest.Candidate) {
 				// THE ENCODER READS THE SAME TABLE the candidate
 				// declares, as every domain's does, so a path typo is
-				// a field nothing ever stamps.
+				// a field nothing ever names.
 				misspelt := statelog.RecordFields{
-					{Name: "widget.Colour", Since: 2, Path: []string{"color"}},
+					{Name: "widget.Colour", Path: []string{"color"}},
 				}
 				c.Domain = tabled{fields: misspelt}
-				c.Carrying = func(statelog.VersionedField) ([]byte, error) {
-					rec := controlRecord{
-						Envelope: controlEnvelope("widget", "carrying", "suite-carrying", 0),
-						Colour:   "violet",
-					}
-					return encodeControl(rec, func(rec controlRecord) (int, error) {
-						body, err := json.Marshal(rec)
-						if err != nil {
-							return 0, err
-						}
-						return misspelt.Minimum(rec.Kind, body)
-					})
-				}
+				c.Carrying = carrying(stampBy(misspelt))
 			},
 			names: "would decode it, drop the field",
 		},
@@ -887,42 +950,35 @@ func TestTheSuiteCatchesADomainThatStampsTheWrongVersion(t *testing.T) {
 
 	crowd := make(statelog.RecordFields, coord.MaxReadFields+1)
 	for i := range crowd {
-		crowd[i] = statelog.VersionedField{Name: fmt.Sprintf("widget.F%d", i), Since: 2, Path: []string{"f"}}
+		crowd[i] = statelog.VersionedField{Name: fmt.Sprintf("widget.F%d", i), Path: []string{"f"}}
 	}
 	for name, tc := range map[string]struct {
-		domain statelog.Domain
-		names  string
+		fields   statelog.RecordFields
+		carrying bool
+		names    string
 	}{
+		"a field table listing a name twice": {
+			fields:   statelog.RecordFields{controlFields[0], controlFields[0]},
+			carrying: true, names: "is listed twice",
+		},
 		"a field table past what a node's record of its reads holds": {
-			domain: tabled{fields: crowd},
-			names:  "raise coord.MaxReadFields",
+			fields: crowd, carrying: true, names: "raise coord.MaxReadFields",
 		},
 		"a field name past what a node's record of its reads holds": {
-			domain: tabled{fields: statelog.RecordFields{{
-				Name: strings.Repeat("n", coord.MaxReadFieldBytes+1), Since: 2, Path: []string{"colour"},
-			}}},
-			names: "is not at most",
-		},
-		"a build that reads a version no field introduced": {
-			domain: readsAhead{controlDomain{}},
-			names:  "no field introduced",
-		},
-		"a field at a version the build does not read": {
-			domain: tabled{fields: statelog.RecordFields{
-				{Name: "widget.Colour", Since: 3, Path: []string{"colour"}},
+			fields: statelog.RecordFields{{
+				Name: strings.Repeat("n", coord.MaxReadFieldBytes+1), Path: []string{"colour"},
 			}},
-			names: "would be retained by the build that wrote them",
+			carrying: true, names: "is not at most",
 		},
 		"a field table with no record carrying its field": {
-			domain: controlDomain{},
-			names:  "no record carrying one",
+			fields: controlFields, names: "no record carrying one",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c := control()
-			c.Domain = tc.domain
-			if tc.names == "no record carrying one" {
+			c.Domain = tabled{fields: tc.fields}
+			if !tc.carrying {
 				c.Carrying = nil
 			}
 			var found bool
@@ -937,19 +993,6 @@ func TestTheSuiteCatchesADomainThatStampsTheWrongVersion(t *testing.T) {
 		})
 	}
 }
-
-// tabled is the control at a build reading another field table.
-type tabled struct {
-	controlDomain
-	fields statelog.RecordFields
-}
-
-func (d tabled) RecordFields() statelog.RecordFields { return d.fields.Clone() }
-
-// readsAhead claims a record version its field table never reaches.
-type readsAhead struct{ controlDomain }
-
-func (readsAhead) RecordVersion() int { return 3 }
 
 // tabledItself hands out the very table its encoder stamps by.
 type tabledItself struct{ controlDomain }
@@ -1195,8 +1238,8 @@ func TestTheSuiteCatchesADomainWhoseTrimmedRecordTheFrameworkCannotUse(t *testin
 			candidate: withTrimmed(encoding(func(e *statelog.Envelope) { e.OpID = "op-1" })),
 			names:     "carries operation",
 		},
-		"an encoder that stamps a version an older build defers": {
-			candidate: withTrimmed(encoding(func(e *statelog.Envelope) { e.V = 2 })),
+		"an encoder that names a field an older build does not read": {
+			candidate: withTrimmed(encoding(func(e *statelog.Envelope) { e.Needs = []string{"widget.Colour"} })),
 			names:     "an older build would defer it",
 		},
 		"an encoder that drops the writer": {
@@ -1294,8 +1337,8 @@ func (widgetsForAll) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	return applyWidget(ctx, tx, rec)
 }
 
-// THE SUITE CATCHES A BARRIER THAT WRITES A ROW, and a candidate that never says
-// whether its log has one.
+// THE SUITE CATCHES A BARRIER THAT WRITES A ROW or needs a field, and a
+// candidate that never says whether its log has one.
 func TestTheSuiteCatchesABarrierThatWritesARow(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -1333,6 +1376,19 @@ func TestTheSuiteCatchesABarrierThatWritesARow(t *testing.T) {
 				return c
 			},
 			names: "did not apply its barrier",
+		},
+		// A FIELD THE CONTROL READS, so its own applier passes the barrier and
+		// only an older node's would not.
+		"an encoder whose barrier needs a field": {
+			candidate: func() statelogtest.Candidate {
+				c := control()
+				c.EncodeBarrier = func(env statelog.Envelope) ([]byte, error) {
+					env.Needs = []string{controlFields[0].Name}
+					return encodeControlBarrier(env)
+				}
+				return c
+			},
+			names: "a barrier needs no field",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

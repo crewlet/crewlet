@@ -133,12 +133,10 @@ func Declaration(c Candidate) []error {
 		}
 	}
 
-	// The versioned-field table and the build's version agree: a field above
-	// it makes the build retain, unread, records it wrote; a version no field
-	// introduced would be accepted from a newer peer and applied without the
-	// field it was minted for. Both stay silent until a rolling upgrade.
+	// The versioned-field table can be honoured: every name is one a record can
+	// state and a node can say it reads, within the bound its record has.
 	fields := c.Domain.RecordFields()
-	if err := fields.Check(c.Domain.RecordVersion()); err != nil {
+	if err := fields.Check(); err != nil {
 		add("%s: %w", name, err)
 	}
 	if again := c.Domain.RecordFields(); len(fields) != 0 && len(again) != 0 &&

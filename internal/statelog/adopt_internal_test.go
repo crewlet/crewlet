@@ -49,8 +49,8 @@ func TestAManifestNamingAnotherStreamInstanceIsRefused(t *testing.T) {
 	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_version)
-			VALUES (?, 1, 9, ?, ?, 0, 0)`,
+				(stream, generation, seq, stream_created_at, stored_at, updated_at, applied_fields)
+			VALUES (?, 1, 9, ?, ?, 0, '[]')`,
 			"CREWLET_PROBE_LOG", store.EncodeTime(applying), encodeInstant(applying.Add(time.Hour)))
 		return err
 	}); err != nil {

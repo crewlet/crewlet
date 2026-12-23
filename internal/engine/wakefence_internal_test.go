@@ -123,7 +123,7 @@ func chatMessageSaying(t *testing.T, author, said string) *events.Event {
 	t.Helper()
 	record := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "op-" + author,
+			OpID:    "op-" + author,
 			Subject: chatlet.MessageSubject("room-1"), Op: chatlet.OpPost, Writer: "node-a",
 		},
 		Actor: author, ActorKind: chatlet.AuthorHuman,

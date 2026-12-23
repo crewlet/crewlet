@@ -51,9 +51,7 @@ type NewTurn struct {
 	Node string
 	// Incarnation is the process on Node that runs it, its presence lease's
 	// owner (`{node}:{boot}`): what a stop from another node is addressed to,
-	// which a node's drain does not take away as it does the lease. A row
-	// written without one, by an older build, names no process, and a stop of
-	// it from another node is unavailable rather than guessed (live.Fleet.Stop).
+	// which a node's drain does not take away as it does the lease.
 	Incarnation string
 
 	PromptVersion string
@@ -191,7 +189,7 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 			}
 			seq = row.turns + 1
 			return decision(stamp, c.By, subject, OpTurnOpened, scope, c.OpID, TurnOpened{
-				V: baseRecordVersion, Turn: t.Turn.String(), Owner: c.Owner.String(), Seq: seq,
+				Turn: t.Turn.String(), Owner: c.Owner.String(), Seq: seq,
 				Node: t.Node, Incarnation: t.Incarnation,
 				PromptVersion: t.PromptVersion, Model: t.Model, ProviderKey: t.ProviderKey, TraceID: t.TraceID,
 				PageTitleSealed: pageTitle, PageScreen: pageScreen, Browser: t.Browser, Asked: t.Asked,
@@ -298,7 +296,7 @@ func (w *Writer) RecordMessage(ctx context.Context, c Call, turn uuid.UUID,
 			if err != nil {
 				return nil, err
 			}
-			return MessageRecorded{V: baseRecordVersion, Message: m.ID.String(),
+			return MessageRecorded{Message: m.ID.String(),
 				Role: m.Role, TextSealed: text, PageTitleSealed: pageTitle,
 				PageScreen: pageScreen, Apps: canonicalApps(m.Apps),
 				AttachmentsSealed: attachments, Outside: string(m.Outside)}, nil
@@ -333,7 +331,7 @@ func (w *Writer) RecordStep(ctx context.Context, c Call, turn uuid.UUID,
 			if err != nil {
 				return nil, err
 			}
-			return StepRecorded{V: baseRecordVersion, Step: step.StepID.String(),
+			return StepRecorded{Step: step.StepID.String(),
 				Index: step.Index, Tool: step.Tool, State: step.State, RefusalCode: code,
 				BodySealed: sealed}, nil
 		})
@@ -364,7 +362,7 @@ func (w *Writer) RecordCard(ctx context.Context, c Call, turn uuid.UUID, card wi
 			if err != nil {
 				return nil, err
 			}
-			return CardRecorded{V: baseRecordVersion, Card: card.CardID.String(),
+			return CardRecorded{Card: card.CardID.String(),
 				Message: card.MessageID.String(), Type: card.Card.Type,
 				Apps: canonicalApps(apps), BodySealed: sealed}, nil
 		})
@@ -460,7 +458,7 @@ func (w *Writer) ParkTurn(ctx context.Context, c Call, turn uuid.UUID, parked []
 			if err != nil {
 				return nil, err
 			}
-			return TurnParked{V: baseRecordVersion, MessagesSealed: sealed, Steps: steps}, nil
+			return TurnParked{MessagesSealed: sealed, Steps: steps}, nil
 		})
 }
 
@@ -487,7 +485,7 @@ func (w *Writer) ResumeTurn(ctx context.Context, c Call, turn uuid.UUID, node, p
 	return w.onTurn(ctx, c, turn, OpTurnResumed, statelog.PatternArbitrated,
 		[]wire.TurnState{wire.TurnWaitingForApproval},
 		func(uuid.UUID) (any, error) {
-			return TurnResumed{V: baseRecordVersion, Node: node, Incarnation: process}, nil
+			return TurnResumed{Node: node, Incarnation: process}, nil
 		})
 }
 
@@ -508,7 +506,7 @@ func (w *Writer) CloseTurn(ctx context.Context, c Call, turn uuid.UUID, end Turn
 	return w.onTurn(ctx, c, turn, OpTurnClosed, statelog.PatternArbitrated,
 		ClosableFrom(end.State),
 		func(uuid.UUID) (any, error) {
-			return TurnClosed{V: baseRecordVersion, State: end.State, Steps: end.Steps,
+			return TurnClosed{State: end.State, Steps: end.Steps,
 				InputTokens: end.InputTokens, OutputTokens: end.OutputTokens,
 				CacheRead: end.CacheRead, ErrorCode: end.ErrorCode}, nil
 		})

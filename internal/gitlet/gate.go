@@ -112,8 +112,7 @@ const (
 // and the defaults are the configuration's to change. Its lists are in the
 // order [CanonicalGate] forms, which [RepoSettings.Validate] enforces.
 //
-// Base format ([RecordVersion]): the domain landed on main with this type, so
-// every build reads a record carrying one.
+// Base format: every build reads a record carrying one.
 type MergeGate struct {
 	// MergeBy is who may merge.
 	MergeBy MergeBy `json:"merge_by"`
@@ -441,7 +440,7 @@ func defaultGate() MergeGate {
 //
 // A request is no record, so this type takes no versionedFields row: the
 // record it leads to carries the settings whole in the base format
-// ([MergeGate]), and every data node reads it ([RecordVersion]).
+// ([MergeGate]), and every data node reads it.
 type GateChange struct {
 	// Remove takes the rule's gate away.
 	Remove    bool       `json:"remove,omitempty"`

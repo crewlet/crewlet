@@ -1148,9 +1148,9 @@ const (
 // (TestABarrierCostsTheMutationLogWhatTheForecastPricesItAt), and the pages to
 // these (TestTheDocsPrintTheMeasuredDay).
 const (
-	publishedFirstBarrierBytes = 168
-	publishedBarrierBytes      = 176
-	publishedLastBarrierBytes  = 185
+	publishedFirstBarrierBytes = 162
+	publishedBarrierBytes      = 170
+	publishedLastBarrierBytes  = 179
 )
 
 // A corpus is the text the reference company's records carry, what each

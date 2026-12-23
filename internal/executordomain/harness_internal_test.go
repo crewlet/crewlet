@@ -77,6 +77,16 @@ func (e *estate) encode(subject Subject, op OpKind, scope ScopeSet, payload any)
 	return encoded
 }
 
+// statedNeeds is the versioned fields an encoded record states it needs.
+func statedNeeds(t *testing.T, encoded []byte) []string {
+	t.Helper()
+	env, err := DecodeEnvelope(encoded)
+	if err != nil {
+		t.Fatalf("decode the record's envelope: %v", err)
+	}
+	return env.Needs
+}
+
 // applyEncoded applies one encoded record at the next position and answers
 // that position and how many rows it wrote.
 func (e *estate) applyEncoded(op OpKind, encoded []byte) (statelog.Position, int) {
@@ -127,7 +137,7 @@ func (e *estate) begin(b Begin) (statelog.Position, int) {
 // beginning is the begin of turn whose first launch read h: the read's
 // position, what it handed out, and its head as the base, where it names one.
 func beginning(h Head, seat, conversation, turn, work string) Begin {
-	b := Begin{V: 1, Handle: seat, Turn: turn, ConversationKey: conversation, WorkKey: work,
+	b := Begin{Handle: seat, Turn: turn, ConversationKey: conversation, WorkKey: work,
 		ReadThrough: h.Position.Packed(), Absorbs: h.Absorbs()}
 	if h.Session != nil {
 		b.BaseTurn = h.Session.Turn
@@ -162,7 +172,7 @@ func (e *estate) end(p End) (statelog.Position, int) {
 func (e *estate) removeSeat(handle string) statelog.Position {
 	e.t.Helper()
 	at, _ := e.apply(SeatSubject(handle), OpSeatDelete, ScopeSet{Subject: true},
-		SeatDelete{V: 1, Handle: handle})
+		SeatDelete{Handle: handle})
 	return at
 }
 
@@ -253,7 +263,7 @@ func keyAt(at time.Time) objstore.Key { return objstore.KeyAt(at) }
 // ordinals (launch, seq), under a seat budget of budget.
 func capturing(seat, conversation, turn string, launch, seq, size, budget int64) Capture {
 	return Capture{
-		V: 1, Handle: seat, Turn: turn, ConversationKey: conversation,
+		Handle: seat, Turn: turn, ConversationKey: conversation,
 		Harness: "claude-code", HarnessVersion: "2.1.304", SessionID: uuid.NewString(),
 		Object: keyAt(monday).String(), ObjectHash: string(objstore.HashOf([]byte(turn))),
 		ObjectSize: size, ContentKey: "k1", ArchiveFormat: 1,
@@ -264,6 +274,6 @@ func capturing(seat, conversation, turn string, launch, seq, size, budget int64)
 
 // ending is a turn's end in conversation.
 func ending(seat, conversation, turn, work string, e executorkeep.Ending) End {
-	return End{V: 1, Handle: seat, Turn: turn, ConversationKey: conversation,
+	return End{Handle: seat, Turn: turn, ConversationKey: conversation,
 		WorkKey: work, AskExcerpt: "fix the build", Ending: e}
 }

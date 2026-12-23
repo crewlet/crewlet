@@ -96,7 +96,7 @@ func peerOn(t *testing.T, subject chatlet.Subject, op chatlet.OpKind, opID strin
 	t.Helper()
 	return chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: chatAt, Writer: "node-b",
 			Scope: chatlet.ScopeSet{Subject: true},
 		},

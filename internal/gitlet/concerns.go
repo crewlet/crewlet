@@ -149,10 +149,9 @@ import (
 
 // # The record format
 //
-// Every routing field but one is in the base format ([RecordVersion]);
-// [ChangeRouting.WorkingFor] came with version 2, and a record whose routing
-// carries it is stamped there ([versionedFields]), so an older build retains
-// the record rather than read it short of whom its actor acted for. An open's,
+// Every routing field but one is in the base format; a record whose routing
+// carries [ChangeRouting.WorkingFor] names it ([versionedFields]), so a build
+// that does not read it retains the record rather than read it short of whom its actor acted for. An open's,
 // an edit's, a review's and a comment's mentions ride the routing alone
 // ([withRouting]).
 
@@ -189,7 +188,7 @@ const (
 // change must change), a broken target next, before a conflict (it stops
 // everybody merging), and a dequeue after a conflict, which says why.
 //
-// All fifteen are in the base format ([RecordVersion]), so every build's
+// All fifteen are in the base format, so every build's
 // [Reason.Valid] and every reader of code_notifications knows them.
 func Reasons() []Reason {
 	return []Reason{ReasonMention, ReasonReviewRequested, ReasonChangesRequested, ReasonChecksFailed,
@@ -257,8 +256,8 @@ type ChangeRouting struct {
 	// queue's ejection and unclosed close, beside none; nil otherwise and for
 	// the seat's own work (this file's head, "Whom the actor acted for").
 	//
-	// VERSION 2 ([versionedFields]): an older build retains the record rather
-	// than wake a turn for the writing seat alone.
+	// VERSIONED ([versionedFields]): a build that does not read it retains the
+	// record rather than wake a turn for the writing seat alone.
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 	// Owner is the change's owner, and OwnerKind what it is.
 	Owner     string    `json:"owner,omitempty"`

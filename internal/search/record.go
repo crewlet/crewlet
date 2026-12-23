@@ -23,20 +23,6 @@ import (
 // An embedding is a record because it costs a provider call per source and a
 // node cannot recompute it: published once, applied N times, the fleet pays once.
 
-// RecordVersion is the record shape this build reads.
-//
-// A record above it is RETAINED at its position, not skipped, so a newer peer's
-// shape survives a rolling upgrade both ways.
-//
-// Version 1: an embed and a forget of a page or a task, and the semantic
-// index's records ([IndexSource], ADR-0028). Version 2: the index's name in
-// [ReassignRecord] and [MeasureRecord].
-//
-// A record is WRITTEN at the lowest version that expresses it ([versionedFields]),
-// and this is the highest version that table names (held by the framework's
-// conformance suite), so no kind is written at a version no build reads.
-const RecordVersion = 2
-
 // Source is where an embedded document came from.
 //
 // A NAMED STRING TYPE with a Valid method, so an unknown value off the wire is
@@ -98,31 +84,19 @@ var Ops = []Op{OpEmbed, OpForget, OpCentroids, OpReassign, OpMeasure}
 // Valid reports whether an operation off the wire is one this build knows.
 func (o Op) Valid() bool { return slices.Contains(Ops, o) }
 
-// versionedFields is the vector domain's field table: the record version each
-// field, operation and subject kind after the base format was introduced at,
-// which a record carrying it is written at ([statelog.RecordFields]); the
-// conformance suite holds a build to reading exactly the highest it names.
+// versionedFields is the vector domain's field table: every operation, subject
+// kind and field beside the base format, which a record carrying it names
+// ([statelog.RecordFields]). Every member of [Ops], [Sources] and [IndexSource]
+// is in the base format.
 //
-// EVERY OPERATION AND KIND ABOVE THE BASE FORMAT HAS A ROW (every member of
-// [Ops], [Sources] and [IndexSource] needs none), naming its VALUE
-// ([statelog.VersionedField.Equals]): a key-only row would stamp every record.
-// A test holds the table to every other member, so a kind added without a row
-// fails there, not as a record older builds refuse as a writer fault (they must
-// defer it). Written at the LOWEST version that expresses a record, never
-// [RecordVersion]: else peers on the previous version defer every vector.
+// A NEW OPERATION OR KIND TAKES A ROW naming its VALUE
+// ([statelog.VersionedField.Equals]): a key-only row would be named by every
+// record. A test holds the table to every member beside the base ones, so a kind
+// added without a row fails there, not as a record older builds refuse as a
+// writer fault (they must defer it).
 var versionedFields = statelog.RecordFields{
-	{Name: "ReassignRecord.Name", Since: 2, Path: []string{"reassign", "name"}},
-	{Name: "MeasureRecord.Name", Since: 2, Path: []string{"measure", "name"}},
-}
-
-// minimumVersion is the lowest version r may be stamped at under
-// [versionedFields]: one where it carries nothing the base format lacked.
-func (r VectorRecord) minimumVersion() (int, error) {
-	body, err := json.Marshal(r)
-	if err != nil {
-		return 0, err
-	}
-	return versionedFields.Minimum(string(r.Op), body)
+	{Name: "ReassignRecord.Name", Path: []string{"reassign", "name"}},
+	{Name: "MeasureRecord.Name", Path: []string{"measure", "name"}},
 }
 
 // indexOp reports an operation about the index rather than about a document.
@@ -163,7 +137,7 @@ func (s Subject) Validate() error {
 // record under. Asking whether the kind is one THIS build knows would stop
 // every older node on each kind a newer build adds, where [Source] promises
 // DEFERRAL. So it checks only a kind and id that are tokens (not empty, not a
-// wildcard); the version-gated second pass ([Decode]) refuses the rest.
+// wildcard); the second pass ([Decode]) refuses the rest.
 func (s Subject) wellFormed() error {
 	if !isToken(string(s.Source)) {
 		return fmt.Errorf("search: %q is not a subject kind — it is a subject "+
@@ -223,12 +197,12 @@ const (
 // RecordEnvelope is the half EVERY build can read, for ever.
 //
 // Its EIGHT keys are reserved at the top level of the format for its life: a
-// later version may add fields beside them and may never repurpose one. Every
+// later build may add fields beside them and may never repurpose one. Every
 // branch that makes an un-decodable record survivable turns on one of them.
 type RecordEnvelope struct {
-	// V is the record version. Refused for the PAYLOAD when unknown,
-	// never for this struct.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by the
+	// encoder; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is the publisher's own idempotency key and the Nats-Msg-Id.
 	//
@@ -326,22 +300,18 @@ type VectorRecord struct {
 // set: a key added to the struct and not here would be carried in Extra as
 // well as in its field, and re-encoded twice.
 var knownKeys = []string{
-	"v", "op_id", "subject", "op", "created_at", "gen", "writer", "scope",
+	"needs", "op_id", "subject", "op", "created_at", "gen", "writer", "scope",
 	"container", "model", "dim", "source_rev", "text_sha", "title", "embedding",
 	"index", "reassign", "measure",
 }
 
-// DecodeEnvelope is the FIRST pass, and it never fails on version.
+// DecodeEnvelope is the FIRST pass, and it never fails on a field this
+// build does not read.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	var env RecordEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return RecordEnvelope{}, fmt.Errorf("search: decode the vector record "+
 			"envelope: %w", err)
-	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("search: a vector record carries "+
-			"version %d — every record states its version, and one that does "+
-			"not cannot be told apart from a newer build's", env.V)
 	}
 	// WELL-FORMED, NOT KNOWN: see [Subject.wellFormed] for why a kind this
 	// build has never heard of is an envelope rather than a stop.
@@ -357,19 +327,8 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	return env, nil
 }
 
-// ErrFutureVersion reports a record a newer build wrote.
-type ErrFutureVersion struct {
-	Got, Want int
-	Subject   Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("search: the vector record on %s is version %d and this "+
-		"build reads %d — it is RETAINED rather than skipped, so a build that "+
-		"can read it applies it later", e.Subject, e.Got, e.Want)
-}
-
-// Decode is the SECOND pass, and the one that may refuse on version.
+// Decode is the SECOND pass, and refuses a record needing a field this build
+// does not read ([statelog.UnreadError]).
 //
 // It returns the envelope alongside the error whenever the envelope itself
 // decoded, because that is precisely the case the applier retains.
@@ -378,19 +337,18 @@ func Decode(payload []byte) (VectorRecord, error) {
 	if err != nil {
 		return VectorRecord{}, err
 	}
-	if env.V > RecordVersion {
-		return VectorRecord{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return VectorRecord{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "search", Subject: env.Subject.String(), Fields: unread,
 		}
 	}
-	// A KIND THIS BUILD DOES NOT WRITE, AT A VERSION IT READS, is a writer
-	// fault rather than a newer build: a build that adds a kind writes it at
-	// the version its row in [versionedFields] gives it, above every build
-	// that cannot read it, which is the branch above.
+	// A KIND THIS BUILD DOES NOT WRITE, IN A RECORD NAMING NO FIELD FOR IT, is a
+	// writer fault rather than a newer build: a build that adds a kind names its
+	// row in [versionedFields], which is the branch above.
 	if err := env.Subject.Validate(); err != nil {
 		return VectorRecord{RecordEnvelope: env}, fmt.Errorf("search: the "+
-			"record at version %d names a subject this build reads that version "+
-			"of and does not write: %w", env.V, err)
+			"record names a subject this build does not write, and no field for it "+
+			"this build does not read: %w", err)
 	}
 	var rec VectorRecord
 	if err := json.Unmarshal(payload, &rec); err != nil {
@@ -412,15 +370,12 @@ func Decode(payload []byte) (VectorRecord, error) {
 	return rec, nil
 }
 
-// Encode writes a record.
+// Encode writes a record, carrying back whatever a newer build wrote, and states
+// the versioned fields it needs ([statelog.RecordFields.Stamp]) from the bytes it
+// is about to publish, so what it states cannot drift from what it carries. A
+// writer leaves Needs unset; one already stated is kept, as a relay keeps its
+// writer's.
 func (r VectorRecord) Encode() ([]byte, error) {
-	if r.V == 0 {
-		v, err := r.minimumVersion()
-		if err != nil {
-			return nil, err
-		}
-		r.V = v
-	}
 	if err := r.Subject.Validate(); err != nil {
 		return nil, err
 	}
@@ -430,19 +385,36 @@ func (r VectorRecord) Encode() ([]byte, error) {
 	if r.Scope.Empty() {
 		r.Scope = statelog.ScopeSet{Paths: []string{r.scopePath()}}
 	}
-	if r.V <= RecordVersion {
-		// A RECORD AT A VERSION THIS BUILD READS IS HELD TO WHAT THIS
-		// BUILD WOULD APPLY; one above it is a newer build's, relayed or
-		// fabricated by a test, and this build has no rule for it.
+	if len(versionedFields.Unread(r.Needs)) == 0 {
+		// A RECORD THIS BUILD READS WHOLE IS HELD TO WHAT THIS BUILD WOULD
+		// APPLY; one needing a field it does not read is a newer build's,
+		// relayed or fabricated by a test, and this build has no rule for it.
 		if err := r.validate(); err != nil {
 			return nil, err
 		}
 	}
+	body, err := r.marshal()
+	if err != nil {
+		return nil, err
+	}
+	// NO RECORD OF THIS DOMAIN is one every build must read: it has no gate.
+	needs, err := versionedFields.Stamp(string(r.Op), body, r.Needs, false)
+	if err != nil {
+		return nil, fmt.Errorf("search: stamp the vector record on %s: %w", r.Subject, err)
+	}
+	if slices.Equal(needs, r.Needs) {
+		return body, nil
+	}
+	r.Needs = needs
+	return r.marshal()
+}
+
+// marshal renders the record with whatever a newer build wrote carried back.
+func (r VectorRecord) marshal() ([]byte, error) {
 	body, err := json.Marshal(r)
 	if err != nil || len(r.Extra) == 0 {
 		return body, err
 	}
-
 	// A RECORD FROM A NEWER BUILD RE-ENCODES WITH ITS UNKNOWN FIELDS, so a
 	// relayed record loses nothing its writer wrote. The map path is taken
 	// only when there is something to add, so a record this build wrote is
@@ -464,18 +436,8 @@ func (r VectorRecord) Encode() ([]byte, error) {
 //
 // ONE RULE FOR BOTH DIRECTIONS: [VectorRecord.Encode] refuses to write what
 // [Decode] would refuse to read, so a record this build publishes is one every
-// peer of its own version applies.
+// peer reading its fields applies.
 func (r VectorRecord) validate() error {
-	want, err := r.minimumVersion()
-	if err != nil {
-		return err
-	}
-	if r.V < want {
-		return fmt.Errorf("search: the %s record on %s is version %d, and that "+
-			"operation on that kind was introduced at version %d — a peer "+
-			"reading %d would apply a record it does not know rather than "+
-			"defer it", r.Op, r.Subject, r.V, want, r.V)
-	}
 	if r.Op.indexOp() != (r.Subject.Source == IndexSource) {
 		return fmt.Errorf("search: op %s on subject %s — a document's op on the "+
 			"index's subject, or the reverse, files a row under the wrong key",

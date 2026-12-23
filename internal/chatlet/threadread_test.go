@@ -278,7 +278,7 @@ func TestTheTurnStartThreadReadHandsTheEngineWhomEachMessageWasWrittenFor(t *tes
 		chatlet.MessagePost{V: chatlet.DocumentVersion, MessageID: "m-1", Body: "on it, for ada",
 			ThreadRoot: "root", Author: "dev", AuthorKind: chatlet.AuthorAgent},
 		chatlet.ScopeSet{Subject: true}, "dev")
-	agents.V, agents.ActorKind, agents.WorkingFor = chatlet.WorkingForVersion, chatlet.AuthorAgent, ada
+	agents.ActorKind, agents.WorkingFor = chatlet.AuthorAgent, ada
 	h.apply(agents)
 	h.apply(readReply("room-1", "root", "m-2", "jo", "thanks"))
 

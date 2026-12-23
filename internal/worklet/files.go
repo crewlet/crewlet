@@ -124,8 +124,8 @@ var FileObjectReferences = objstore.ReferenceTable{
 //
 // A record this build reads is answered as its applier reads it: only KindFile
 // writes the table ([documentTable]), read by [decodeFile], so a record the
-// applier would refuse is refused here too. One it cannot read (a version
-// above [RecordVersion], or an unknown kind) is answered from what EVERY build
+// applier would refuse is refused here too. One it cannot read (a field it does
+// not read, or an unknown kind) is answered from what EVERY build
 // reads of it ([mayWriteFiles]): if it may write a file row it is
 // [objstore.ErrRecordUnreadable]. The row is spelled in the owner order
 // [FileObjectReferences] lists, through [objstore.JoinOwner] as the walk
@@ -135,7 +135,7 @@ func fileRecordReferences(payload []byte) ([]objstore.RecordReference, error) {
 	if err != nil {
 		return nil, fmt.Errorf("worklet: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() {
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 || !env.Subject.Kind.Valid() {
 		if !mayWriteFiles(env) {
 			return nil, nil
 		}
@@ -143,9 +143,9 @@ func fileRecordReferences(payload []byte) ([]objstore.RecordReference, error) {
 		if !env.Subject.Kind.Valid() {
 			known = "has never heard of"
 		}
-		return nil, fmt.Errorf("%w: the record on %s is version %d of a kind this build "+
-			"%s (it reads version %d), and the scope its writer stated reaches files",
-			objstore.ErrRecordUnreadable, env.Subject, env.V, known, RecordVersion)
+		return nil, fmt.Errorf("%w: the record on %s is of a kind this build %s and needs %q, "+
+			"of which it does not read %q, and the scope its writer stated reaches files",
+			objstore.ErrRecordUnreadable, env.Subject, known, env.Needs, unread)
 	}
 	if env.Subject.Kind != KindFile {
 		return nil, nil

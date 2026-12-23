@@ -29,11 +29,8 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 			// Migrate is nil: the tables ship in the replicated estate's
 			// migrations, so the suite proves the schema they create.
 			Encode: encodeSuiteRecord,
-			// THE PRODUCTION TABLE, and a record carrying each field alone:
-			// an issuer link's record and an enrolment holding a link
-			// (version 2), a sweep bounding what the log stamped and a
-			// revocation the applier stamps ([iamdomain.LogClockVersion]). A
-			// build reading the version below each retains it.
+			// A record carrying each versioned field alone, which a build
+			// that does not read the field retains.
 			Carrying: carryingSuiteRecord,
 			Kinds:    suiteKinds(),
 			Rows:     iamdomain.NewRows,
@@ -72,7 +69,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 	}
 	return gateSuiteRecord(iamdomain.EvictionSubject(node), iamdomain.OpEviction,
 		"", "suite-peer", opID, iamdomain.RootScope(),
-		iamdomain.Eviction{V: iamdomain.GateRecordVersion, Readmit: readmit, By: "suite"})
+		iamdomain.Eviction{Readmit: readmit, By: "suite"})
 }
 
 // THE IDENTITY ESTATE'S GATE READER KEEPS THE RULE EVERY READER SHARES,
@@ -115,18 +112,17 @@ func TestTheIdentityGateReaderKeepsTheSharedRule(t *testing.T) {
 			Purge: func(id, writer, opID string) ([]byte, error) {
 				return gateSuiteRecord(iamdomain.DirectorySubject(), iamdomain.OpRemove,
 					id, writer, opID, iamdomain.PeopleScope(id),
-					iamdomain.Removal{V: iamdomain.GateRecordVersion})
+					iamdomain.Removal{})
 			},
 			Evict: func(node, writer, opID string) ([]byte, error) {
 				return gateSuiteRecord(iamdomain.EvictionSubject(node),
 					iamdomain.OpEviction, "", writer, opID, iamdomain.RootScope(),
-					iamdomain.Eviction{V: iamdomain.GateRecordVersion, By: "suite"})
+					iamdomain.Eviction{By: "suite"})
 			},
 			Readmit: func(node, writer, opID string) ([]byte, error) {
 				return gateSuiteRecord(iamdomain.EvictionSubject(node),
 					iamdomain.OpEviction, "", writer, opID, iamdomain.RootScope(),
-					iamdomain.Eviction{V: iamdomain.GateRecordVersion, Readmit: true,
-						By: "suite"})
+					iamdomain.Eviction{Readmit: true, By: "suite"})
 			},
 			// AN IDENTITY CHANGE arbitrates on the directory with its
 			// person in the payload: only the body names its removal gate.
@@ -153,7 +149,7 @@ func gateSuiteRecord(subject iamdomain.Subject, op iamdomain.OpKind, person,
 	}
 	return iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.BaseRecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1, Writer: writer,
 			Scope: scope,
 		},
@@ -178,10 +174,10 @@ func suiteKinds() []string {
 	return out
 }
 
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	rec := iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V:         version,
+			Needs:     needs,
 			OpID:      opID,
 			Subject:   iamdomain.Subject{Kind: iamdomain.ObjectKind(kind), ID: id},
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(),
@@ -210,7 +206,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 }
 
 // carryingSuiteRecord is a record carrying exactly the versioned field named
-// and no other, its version left to the domain's encoder to stamp.
+// and no other, what it needs left to the domain's encoder.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	const id = "018f3a9c-0000-7000-8000-0000000ca44e"
 	op, person, payload, scope := suitePayload(iamdomain.KindDirectory, id)
@@ -307,11 +303,11 @@ func suitePayload(kind iamdomain.ObjectKind, id string) (
 		}, iamdomain.BucketScope(0)
 	case iamdomain.KindEviction:
 		return iamdomain.OpEviction, "", iamdomain.Eviction{
-			V: iamdomain.GateRecordVersion, By: "suite",
+			By: "suite",
 		}, iamdomain.RootScope()
 	case iamdomain.KindGeneration:
 		return iamdomain.OpGeneration, "", iamdomain.Generation{
-			V: iamdomain.GateRecordVersion, Generation: 1, By: "suite",
+			Generation: 1, By: "suite",
 		}, iamdomain.RootScope()
 	case iamdomain.KindBarrier:
 		return iamdomain.OpBarrier, "", nil, iamdomain.RootScope()

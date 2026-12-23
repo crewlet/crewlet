@@ -132,8 +132,8 @@ func RunGates(t *testing.T, new GateFactory) {
 		err := GateAgreement(t, func(t *testing.T) GateCandidate {
 			c := new(t)
 			encode := c.Encode
-			c.Encode = func(kind, id, opID string, version int) ([]byte, error) {
-				return encode(kind, id+"-elsewhere", opID, version)
+			c.Encode = func(kind, id, opID string, needs []string) ([]byte, error) {
+				return encode(kind, id+"-elsewhere", opID, needs)
 			}
 			return c
 		})
@@ -395,7 +395,7 @@ func gateCoverage(t *testing.T, c GateCandidate, db store.ReplicatedHandle, gate
 		for _, id := range []string{gateObj3, gateObj2} {
 			seq++
 			opID := "gates-cover-" + kind + "-" + id
-			body, err := c.Encode(kind, id, opID, c.Domain.RecordVersion())
+			body, err := c.Encode(kind, id, opID, nil)
 			if err != nil {
 				t.Fatalf("encode a %s record about %s: %v", kind, id, err)
 			}

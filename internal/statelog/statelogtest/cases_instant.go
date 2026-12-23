@@ -39,7 +39,7 @@ func BrokerInstant(t *testing.T, new Factory) error {
 	requireKinds(t, c)
 	var records []suiteRecord
 	for _, r := range suiteRecords(t, new) {
-		body, err := c.Encode(r.kind, r.id, r.op, c.Domain.RecordVersion())
+		body, err := c.Encode(r.kind, r.id, r.op, nil)
 		if err != nil {
 			t.Fatalf("encode %s/%s: %v", r.kind, r.id, err)
 		}
@@ -115,7 +115,7 @@ func instantNode(t *testing.T, new Factory, records []suiteRecord, zone *time.Lo
 	}
 	appendRecords(t, c, spec, log, signer, records)
 
-	probe, err := c.Encode(c.Kinds[0], "suite-probe", "suite-probe", 0)
+	probe, err := c.Encode(c.Kinds[0], "suite-probe", "suite-probe", nil)
 	if err != nil {
 		t.Fatalf("encode a %s %s record: %v", name, c.Kinds[0], err)
 	}

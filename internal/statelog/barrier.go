@@ -32,11 +32,6 @@ const BarrierKind = "barrier"
 // with a domain's scope alphabet (the tracker's whole-domain path is `t`).
 const FrameworkScope = "s"
 
-// BarrierVersion is 1 from the first release AND FOR EVER: a barrier a build
-// cannot decode is deferred, a permanent read outage on that node, and the
-// record has no payload a later version could extend.
-const BarrierVersion = 1
-
 // ReadIndex is the framework's own: what makes a position authoritative is a
 // fact about the BROKER, not about any domain.
 //
@@ -87,9 +82,8 @@ type barrierRun struct {
 // SoloBarrierBudget bounds a barrier on a log ONE member stores, where no
 // election is involved.
 //
-// Five seconds is two orders of magnitude past a healthy barrier's p99 (3.6 ms;
-// package doc, "What a write costs, measured"), so a barrier still uncommitted
-// is the member's own stalled write, `broker_stalled` ([ReadIndex.unconfirmed]).
+// Five seconds is two orders of magnitude past a healthy barrier's p99 (3.6 ms
+// measured), so a barrier still uncommitted is the member's own stalled write, `broker_stalled` ([ReadIndex.unconfirmed]).
 // Not lengthened for a stalling disk: a budget that outlasts one holds every
 // linearizable read on the node as long, where a refusal naming the stall is
 // one its caller can act on.
@@ -257,8 +251,9 @@ func (r *ReadIndex) run(ctx context.Context, run *barrierRun) {
 		// The generation is read once, BEFORE the append: read after, a
 		// reanchor during the append would stamp a sequence from before it.
 		run.gen = r.gen()
+		// IT NEEDS NOTHING, FOR EVER: a barrier a build cannot decode is
+		// deferred, a permanent read outage on that node.
 		env := Envelope{
-			V:       BarrierVersion,
 			Kind:    BarrierKind,
 			Subject: Subject{Kind: BarrierKind},
 			Gen:     run.gen,

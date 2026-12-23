@@ -70,7 +70,7 @@ const (
 	// a time. A table is written by ONE subject's records: the repository's keep
 	// code_changes, its authors, revisions and body; this one the conversation's.
 	//
-	// BASE FORMAT ([RecordVersion]): every build that meets a record on a
+	// BASE FORMAT: every build that meets a record on a
 	// change's subject reads it. It is no gate.
 	KindChange ObjectKind = "change"
 
@@ -95,7 +95,7 @@ const (
 	// position is a coordinate on one stream (internal/inbox's package doc). Its
 	// records alone write code_person_marks and code_viewed_files.
 	//
-	// BASE FORMAT, as [KindChange]; the viewed op is versioned ([ViewedVersion]). No gate.
+	// BASE FORMAT, as [KindChange]; the viewed op is versioned ([versionedFields]). No gate.
 	KindPerson ObjectKind = "person"
 )
 
@@ -122,7 +122,7 @@ func (k ObjectKind) Arbitrated() bool {
 	return k != KindBarrier && k != KindTrimmed && k != KindChecks
 }
 
-// InstallsGate reports a kind whose unknown version must STOP the applier
+// InstallsGate reports a kind whose unreadable record must STOP the applier
 // rather than be filed for later: the record installs a rule under which later
 // records produce no rows on any node. An eviction drops a node's records; the
 // activation fence drops every older activation's decision. A deferred gate

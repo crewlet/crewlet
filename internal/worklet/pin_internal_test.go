@@ -23,7 +23,7 @@ func TestAHistoryRowKeepsAFaultyPinAsAStrangers(t *testing.T) {
 		{faulty, `{"kind":"stranger"}`},
 		{pinned, `{"kind":"seat","seat":"ada","grants":["worklet"]}`},
 	} {
-		if got := workingForColumn(MutationRecord{V: RecordVersion, WorkingFor: c.carrier}); got != c.want {
+		if got := workingForColumn(MutationRecord{WorkingFor: c.carrier}); got != c.want {
 			t.Errorf("a record carrying %+v keeps %v, want %s", c.carrier, got, c.want)
 		}
 	}

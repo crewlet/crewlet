@@ -114,10 +114,12 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindExpiry:
 		return applyExpire(ctx, tx, c, payload)
 	}
-	// A kind this build does not know at a version it reads is a writer
-	// publishing a kind it never declared; failing makes that visible.
+	// A kind this build does not know reaches here only when the record names
+	// no field for it: a writer publishing a kind it never declared, which
+	// failing makes visible.
 	return 0, fmt.Errorf("atlasdomain: %s is not a kind this build applies, and the record "+
-		"at %s claims version %d", record.Subject.Kind, rec.Position, record.V)
+		"at %s names no field that says so: a kind is declared before it is published",
+		record.Subject.Kind, rec.Position)
 }
 
 // applyClaim writes one claim on its entry, creates or moves the entry, and

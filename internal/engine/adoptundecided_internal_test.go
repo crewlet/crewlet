@@ -632,8 +632,8 @@ func usageCheckpoint(t *testing.T, e *Engine, past uint64) {
 	s.haltApplier(running.domain.Name())
 	if err := e.backends.Store.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
-			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 0, ?, ?, ?, 0)
+			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, 0, ?, ?, ?, '[]')
 			ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
 			running.spec.Name, int64(stats.LastSeq+past),
 			store.EncodeTime(stats.CreatedAt), store.EncodeTime(time.Now().UTC()))

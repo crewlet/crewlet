@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/changefeed"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The artifacts feed derives a comment's wake from the committed record (ADR-0012):
@@ -37,8 +38,8 @@ func (t *Translator) Source() changefeed.Source {
 }
 
 // Translate decides whether rec wakes anybody: only a comment record whose
-// snapshot names an agent does. A newer build's record is deferred to a peer
-// ([changefeed.Defer]), never acknowledged unread.
+// snapshot names an agent does. One needing a field this build does not read is
+// deferred to a peer ([changefeed.Defer]), never acknowledged unread.
 func (t *Translator) Translate(_ context.Context, rec changefeed.Record) (changefeed.Delivery, bool, error) {
 	envelope, err := DecodeEnvelope(rec.Payload)
 	if err != nil {
@@ -50,8 +51,8 @@ func (t *Translator) Translate(_ context.Context, rec changefeed.Record) (change
 	}
 	record, err := Decode(rec.Payload)
 	if err != nil {
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return changefeed.Delivery{}, false, changefeed.Defer(changefeed.DeferNewerRecord, err)
 		}
 		return changefeed.Delivery{}, false, fmt.Errorf("artifactsdomain: read the record on %s: %w",

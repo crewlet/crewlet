@@ -33,7 +33,7 @@ func (r *routerRig) chatReply(t *testing.T, author, room, root, words string, re
 	t.Helper()
 	record := chatlet.MutationRecord{
 		RecordEnvelope: chatlet.RecordEnvelope{
-			V: chatlet.RecordVersion, OpID: "op-" + room + root + string(reason) + words,
+			OpID:    "op-" + room + root + string(reason) + words,
 			Subject: chatlet.MessageSubject(room), Op: chatlet.OpPost, Writer: "node-a",
 		},
 		Actor: author, ActorKind: chatlet.AuthorHuman,

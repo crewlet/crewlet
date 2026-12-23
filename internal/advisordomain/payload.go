@@ -180,8 +180,8 @@ type RunRequest struct {
 	// By is the person's handle.
 	By string `json:"by"`
 
-	// RunKind is what the run does: [RunKindRules] (the empty kind, every
-	// record before version 2) or [RunKindDeep], an investigation.
+	// RunKind is what the run does: [RunKindRules] (the empty kind) or
+	// [RunKindDeep], an investigation.
 	RunKind RunKind `json:"run_kind,omitempty"`
 }
 
@@ -206,8 +206,8 @@ type RunProgress struct {
 	Text string    `json:"text"`
 	// Step is what the line is, one of [ProgressSteps]; Failed marks a step
 	// that failed, Why its reason in the engine's words, and Detail what it
-	// asked (a read's call, a verdict's item and question). Absent before
-	// version 4, and from a checkpoint alone.
+	// asked (a read's call, a verdict's item and question). Absent from a
+	// checkpoint alone.
 	Step   ProgressStep `json:"step,omitempty"`
 	Failed bool         `json:"failed,omitempty"`
 	Detail string       `json:"detail,omitempty"`
@@ -219,8 +219,7 @@ type RunProgress struct {
 	Checkpoint json.RawMessage `json:"checkpoint,omitempty"`
 	// Started is when the run began on the fleet's time, minted once before it
 	// ran: a holder closing the run after its writer stopped records that
-	// start, whatever its own clock reads. Absent before version 5, and from a
-	// checkpoint alone.
+	// start, whatever its own clock reads. Absent from a checkpoint alone.
 	Started fleettime.Started `json:"started,omitzero"`
 }
 
@@ -354,10 +353,9 @@ func ExpiryFor(now time.Time) (time.Time, Expiry) {
 		AlarmsFor: AlarmRetention, MachinesFor: MachineRetention}
 }
 
-// Eviction is a node's eviction from this log, or its readmission: pinned at
-// [GateRecordVersion] for ever.
+// Eviction is a node's eviction from this log, or its readmission. Every
+// build must read it, so it carries no versioned field.
 type Eviction struct {
-	V      int    `json:"v"`
 	NodeID string `json:"node_id"`
 
 	EvictedBy string    `json:"evicted_by,omitempty"`
@@ -369,7 +367,6 @@ type Eviction struct {
 
 // Generation is a reanchor's record.
 type Generation struct {
-	V           int       `json:"v"`
 	Generation  uint32    `json:"generation"`
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
@@ -475,8 +472,7 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// Pinned at the base version for ever: every build must read it.
-			V: baseRecordVersion, Subject: TrimmedSubject(floor), Op: OpTrimmed,
+			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: ScopeSet{Subject: true}, Gen: env.Gen, Writer: env.Writer,
 		},
 	})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,8 +138,8 @@ func TestATakeCutShortIsFinishedByItsRelaunch(t *testing.T) {
 // A SEALED BOX'S ROW NAMES ITS LAST LAUNCH'S MEMORY RECORD as its name gave
 // it, which a restore brings the box's memory back to that launch's setup by;
 // a digest that is no SHA-256 in lowercase hex is refused, and a name carrying
-// one is stamped at the version every reader is gated to, which an older build
-// retains rather than apply without it.
+// one needs what every reader is waited on to read, so a build that does not
+// read it retains the name rather than apply it without.
 //
 // Mutations, each red: drop the column from the apply or the read; accept any
 // digest; drop the field's versioned row.
@@ -169,10 +170,10 @@ func TestASealedBoxsRowNamesItsLastLaunchsMemoryRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env, err := executordomain.DecodeEnvelope(raw); err != nil || env.V != executordomain.BoxArchiveVersion ||
-		env.V <= 17 {
-		t.Errorf("a name carrying its memory record is stamped %d (%v), want the %d its gate asks, above the "+
-			"box archive op's 17", env.V, err, executordomain.BoxArchiveVersion)
+	want := executordomain.BoxArchiveNeeds()
+	slices.Sort(want)
+	if env, err := executordomain.DecodeEnvelope(raw); err != nil || !slices.Equal(env.Needs, want) {
+		t.Errorf("a name carrying its memory record needs %q (%v), want the %q its wait asks", env.Needs, err, want)
 	}
 }
 

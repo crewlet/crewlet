@@ -83,10 +83,13 @@ func newDeferLog(t *testing.T) deferLog {
 	return deferLog{q: q, log: l, claims: coordmem.NewFleet()}
 }
 
-// sealed is an envelope of version v for op, sealed under ring.
-func sealed(t *testing.T, ring recordseal.Keyring, v int, op string) []byte {
+// needsNewer is what a newer build's record states it needs.
+var needsNewer = []string{"Task.FromANewerBuild"}
+
+// sealed is an envelope needing needs for op, sealed under ring.
+func sealed(t *testing.T, ring recordseal.Keyring, needs []string, op string) []byte {
 	t.Helper()
-	body, err := json.Marshal(statelog.Envelope{V: v, Kind: "task.create", OpID: op, Gen: 1})
+	body, err := json.Marshal(statelog.Envelope{Needs: needs, Kind: "task.create", OpID: op, Gen: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,16 +120,18 @@ func (l deferLog) lettersHeld(t *testing.T) []queue.Kept {
 	return kept
 }
 
-// readsUpTo is a build's envelope reader: it refuses an envelope of a version
-// past newest, as a build that does not know it does.
-func readsUpTo(newest int) func([]byte) (statelog.Envelope, error) {
+// readsOnly is a build's envelope reader that reads fields and no other: it
+// refuses an envelope needing one it does not know, as that build does.
+func readsOnly(fields ...string) func([]byte) (statelog.Envelope, error) {
 	return func(body []byte) (statelog.Envelope, error) {
 		var env statelog.Envelope
 		if err := json.Unmarshal(body, &env); err != nil {
 			return statelog.Envelope{}, err
 		}
-		if env.V > newest {
-			return statelog.Envelope{}, fmt.Errorf("envelope version %d, this build reads up to %d", env.V, newest)
+		for _, name := range env.Needs {
+			if !slices.Contains(fields, name) {
+				return statelog.Envelope{}, fmt.Errorf("the record needs %s, which this build does not read", name)
+			}
 		}
 		return env, nil
 	}
@@ -302,9 +307,9 @@ var (
 func TestAFrameUnderAKeyThisNodeLacksIsDeferredToANodeThatHoldsIt(t *testing.T) {
 	t.Parallel()
 	l := newDeferLog(t)
-	seq := l.commit(t, "task.t1", sealed(t, keyTwo, 1, "op-under-k2"))
+	seq := l.commit(t, "task.t1", sealed(t, keyTwo, nil, "op-under-k2"))
 
-	without := l.node(t, keyOne, readsUpTo(1), nil)
+	without := l.node(t, keyOne, readsOnly(), nil)
 	got := await(t, without.opener.settled, "the settlement on the node without the key")
 	if got.ack || got.seq != seq || got.deferred != changefeed.DeferUnknownKey ||
 		got.delay != changefeed.DeferDelay(1) {
@@ -318,7 +323,7 @@ func TestAFrameUnderAKeyThisNodeLacksIsDeferredToANodeThatHoldsIt(t *testing.T) 
 	default:
 	}
 
-	holder := l.node(t, keyTwo, readsUpTo(1), nil)
+	holder := l.node(t, keyTwo, readsOnly(), nil)
 	if op := await(t, holder.wakes, "the wake on the node holding the key"); op != "op-under-k2" {
 		t.Fatalf("the node holding the key woke for %q, want op-under-k2", op)
 	}
@@ -335,9 +340,9 @@ func TestAFrameUnderAKeyThisNodeLacksIsDeferredToANodeThatHoldsIt(t *testing.T) 
 func TestAnEnvelopeANewerBuildWritesIsDeferredToANodeOnThatBuild(t *testing.T) {
 	t.Parallel()
 	l := newDeferLog(t)
-	seq := l.commit(t, "task.t1", sealed(t, keyOne, 2, "op-v2"))
+	seq := l.commit(t, "task.t1", sealed(t, keyOne, needsNewer, "op-newer"))
 
-	older := l.node(t, keyOne, readsUpTo(1), nil)
+	older := l.node(t, keyOne, readsOnly(), nil)
 	got := await(t, older.opener.settled, "the settlement on the older build")
 	if got.ack || got.seq != seq || got.deferred != changefeed.DeferNewerEnvelope {
 		t.Fatalf("the older build settled the record as %+v, want it handed back as %s",
@@ -345,9 +350,9 @@ func TestAnEnvelopeANewerBuildWritesIsDeferredToANodeOnThatBuild(t *testing.T) {
 	}
 	older.stop()
 
-	newer := l.node(t, keyOne, readsUpTo(2), nil)
-	if op := await(t, newer.wakes, "the wake on the newer build"); op != "op-v2" {
-		t.Fatalf("the newer build woke for %q, want op-v2", op)
+	newer := l.node(t, keyOne, readsOnly(needsNewer...), nil)
+	if op := await(t, newer.wakes, "the wake on the newer build"); op != "op-newer" {
+		t.Fatalf("the newer build woke for %q, want op-newer", op)
 	}
 }
 
@@ -362,12 +367,12 @@ func TestAnEnvelopeANewerBuildWritesIsDeferredToANodeOnThatBuild(t *testing.T) {
 func TestATamperedFrameIsStillAcknowledgedAndWakesNobody(t *testing.T) {
 	t.Parallel()
 	l := newDeferLog(t)
-	forged := sealed(t, keyOne, 1, "op-forged")
+	forged := sealed(t, keyOne, nil, "op-forged")
 	forged[len(forged)-2] ^= 0xff
 	l.commit(t, "task.forged", forged)
-	good := l.commit(t, "task.good", sealed(t, keyOne, 1, "op-good"))
+	good := l.commit(t, "task.good", sealed(t, keyOne, nil, "op-good"))
 
-	n := l.node(t, keyOne, readsUpTo(1), nil)
+	n := l.node(t, keyOne, readsOnly(), nil)
 	if op := await(t, n.wakes, "the good record's wake"); op != "op-good" {
 		t.Fatalf("the feed woke for %q first, want the good record's op-good", op)
 	}
@@ -413,9 +418,9 @@ func TestATamperedFrameIsStillAcknowledgedAndWakesNobody(t *testing.T) {
 func TestANodeThatStartsAbleToReadADeadLetterDerivesItsWakeAndDropsIt(t *testing.T) {
 	t.Parallel()
 	l := newDeferLog(t)
-	seq := l.commit(t, "task.t1", sealed(t, keyTwo, 1, "op-dead"))
+	seq := l.commit(t, "task.t1", sealed(t, keyTwo, nil, "op-dead"))
 
-	late := l.node(t, keyOne, readsUpTo(1), func() time.Time { return time.Now().UTC().Add(2 * time.Hour) })
+	late := l.node(t, keyOne, readsOnly(), func() time.Time { return time.Now().UTC().Add(2 * time.Hour) })
 	if s := await(t, late.opener.settled, "the dead-lettering"); !s.ack || s.seq != seq {
 		t.Fatalf("the node that saw the record two hours old settled %+v, want it kept and acked", s)
 	}
@@ -424,8 +429,8 @@ func TestANodeThatStartsAbleToReadADeadLetterDerivesItsWakeAndDropsIt(t *testing
 		t.Fatalf("the dead-letter subject holds %d entries, want the record's", len(held))
 	}
 
-	still := l.node(t, keyOne, readsUpTo(1), nil)
-	l.commit(t, "task.after", sealed(t, keyOne, 1, "op-after"))
+	still := l.node(t, keyOne, readsOnly(), nil)
+	l.commit(t, "task.after", sealed(t, keyOne, nil, "op-after"))
 	if op := await(t, still.wakes, "the wake committed after the start"); op != "op-after" {
 		t.Fatalf("the node without the key woke for %q, want op-after alone", op)
 	}
@@ -434,7 +439,7 @@ func TestANodeThatStartsAbleToReadADeadLetterDerivesItsWakeAndDropsIt(t *testing
 		t.Fatalf("a node that cannot read the dead letter left %d entries, want it kept", len(held))
 	}
 
-	holder := l.node(t, keyTwo, readsUpTo(1), nil)
+	holder := l.node(t, keyTwo, readsOnly(), nil)
 	if op := await(t, holder.wakes, "the replayed wake"); op != "op-dead" {
 		t.Fatalf("the replay woke for %q, want op-dead", op)
 	}

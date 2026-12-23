@@ -194,8 +194,8 @@ func TestAnInstalledArtefactsPinIsKeptUntilThisNodeIsCounted(t *testing.T) {
 		if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(t.Context(), `
 				INSERT INTO statelog_cursor
-					(stream, generation, seq, stream_created_at, updated_at, applied_version)
-				VALUES (?, 1, 10, 0, 0, 0)`, domain.Stream().Name)
+					(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+				VALUES (?, 1, 10, 0, 0, '[]')`, domain.Stream().Name)
 			return err
 		}); err != nil {
 			t.Fatalf("seed %s's checkpoint: %v", domain.Name(), err)

@@ -784,7 +784,6 @@ CREATE TABLE probe_log_deferred (
     subject      TEXT    NOT NULL,
     subject_kind TEXT    NOT NULL,
     subject_id   TEXT    NOT NULL,
-    version      INTEGER NOT NULL,
     payload      BLOB    NOT NULL,
     stored_at    INTEGER NOT NULL
 );
@@ -831,12 +830,16 @@ func (h *applyHarness) run(want uint64) error {
 		h.runner.Committed(), want)
 }
 
-func env(seq uint64, kind, id, opID string, version int, scope ...string) statelog.Envelope {
+// needsLater and needsLatest are what a record a build after the probe's own
+// wrote states it needs, and one a build after that.
+var needsLater, needsLatest = []string{"object.Later"}, []string{"object.Latest"}
+
+func env(seq uint64, kind, id, opID string, needs []string, scope ...string) statelog.Envelope {
 	if len(scope) == 0 {
 		scope = []string{"object/" + id}
 	}
 	return statelog.Envelope{
-		V:       version,
+		Needs:   needs,
 		Kind:    kind,
 		Subject: statelog.Subject{Kind: "object", ID: id},
 		OpID:    opID,
@@ -858,7 +861,7 @@ func TestTheCheckpointCommitsWithTheRowsItCovers(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= 5; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(5); err != nil {
 		t.Fatalf("run: %v", err)
@@ -905,20 +908,19 @@ func TestTheCheckpointCommitsWithTheRowsItCovers(t *testing.T) {
 func TestARecordThisBuildCannotDecodeIsRetainedAtItsPosition(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 9)) // above this build
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", needsLater)) // above this build
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 
 	var deferredPos, scopeRows int64
-	var version int64
 	var payload []byte
 	if err := h.estate.Read(t.Context(), func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(t.Context(),
-			`SELECT position, version, payload FROM probe_log_deferred`).
-			Scan(&deferredPos, &version, &payload); err != nil {
+			`SELECT position, payload FROM probe_log_deferred`).
+			Scan(&deferredPos, &payload); err != nil {
 			return err
 		}
 		return tx.QueryRowContext(t.Context(),
@@ -931,9 +933,9 @@ func TestARecordThisBuildCannotDecodeIsRetainedAtItsPosition(t *testing.T) {
 		t.Errorf("the deferred record is at packed %d, want %d — it must be "+
 			"replayed at its ORIGINAL position", deferredPos, at.Packed())
 	}
-	if version != 9 {
-		t.Errorf("the deferred record records version %d, want 9 — that number "+
-			"is what tells an operator which build to run", version)
+	if d, held := h.runner.Deferred(); !held || !slices.Equal(d.Unread, needsLater) {
+		t.Errorf("the deferred record reads as needing %q (held %v), want %q — the "+
+			"names are what tells an operator which build to run", d.Unread, held, needsLater)
 	}
 	if len(payload) == 0 {
 		t.Error("the deferred record kept no payload — lossless means the bytes")
@@ -969,9 +971,9 @@ func TestARecordOverAStaleScopeIsRetainedRatherThanApplied(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	// Unreadable, scoped to the CONTAINER of the object the next record
 	// edits; nothing on that record's own subject says so.
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 9, "project/ENG"))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1, "project/ENG/object/b"))
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1, "project/OPS/object/c"))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", needsLater, "project/ENG"))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil, "project/ENG/object/b"))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil, "project/OPS/object/c"))
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1009,8 +1011,8 @@ func TestARecordOverAStaleScopeIsRetainedRatherThanApplied(t *testing.T) {
 func TestAnApplierIsToldWhatABatchRetained(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1021,9 +1023,9 @@ func TestAnApplierIsToldWhatABatchRetained(t *testing.T) {
 	}
 
 	// A record above this build, and a readable one inside its scope.
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 9, "project/ENG"))
-	h.fetch.offer(4, env(4, "edit", "d", "op-4", 1, "project/ENG/object/d"))
-	h.fetch.offer(5, env(5, "edit", "e", "op-5", 1, "project/OPS/object/e"))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", needsLater, "project/ENG"))
+	h.fetch.offer(4, env(4, "edit", "d", "op-4", nil, "project/ENG/object/d"))
+	h.fetch.offer(5, env(5, "edit", "e", "op-5", nil, "project/OPS/object/e"))
 	if err := h.run(5); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1057,8 +1059,8 @@ func TestAGatedRecordWritesNoRowsAndStillMovesTheAnchor(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	h.applier.gate = statelog.ReasonEvicted
 	h.applier.gated[2] = true
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "a", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "a", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1100,8 +1102,8 @@ func TestAGatedRecordWritesNoRowsAndStillMovesTheAnchor(t *testing.T) {
 func TestAnAnchorIsWrittenOnlyForAnArbitratedKind(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	arbitrated := env(1, "edit", "a", "op-1", 1)
-	additive := env(2, "turn", "a", "op-2", 1)
+	arbitrated := env(1, "edit", "a", "op-1", nil)
+	additive := env(2, "turn", "a", "op-2", nil)
 	additive.Subject = statelog.Subject{Kind: "turn", ID: "a"}
 	h.fetch.offer(1, arbitrated)
 	h.fetch.offer(2, additive)
@@ -1140,9 +1142,9 @@ func TestAnAnchorIsWrittenOnlyForAnArbitratedKind(t *testing.T) {
 func TestARecordThatInstallsAGateStopsRatherThanDefers(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, gatingDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "eviction", "node-b", "op-2", 9)) // a gate, unreadable
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "eviction", "node-b", "op-2", needsLater)) // a gate, unreadable
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
 
 	err := h.run(3)
 	if err == nil {
@@ -1151,7 +1153,7 @@ func TestARecordThatInstallsAGateStopsRatherThanDefers(t *testing.T) {
 	if !errors.Is(err, statelog.ErrStopped) {
 		t.Fatalf("error = %v, want ErrStopped", err)
 	}
-	for _, want := range []string{"eviction", "9"} {
+	for _, want := range []string{"eviction", "object.Later"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the stop does not name %q: %v", want, err)
 		}
@@ -1171,6 +1173,47 @@ func TestARecordThatInstallsAGateStopsRatherThanDefers(t *testing.T) {
 		t.Fatalf("%d gate(s) retained — a gate is a stop, and retaining one "+
 			"licenses every record above it", deferred)
 	}
+}
+
+// A RECORD WHOSE ENVELOPE THIS BUILD REFUSES IS A STOP, and nothing above it is
+// applied: neither skipped, which would leave rows that differ from a peer's,
+// nor retained, since it names no scope to index. It is how a build that reads
+// a version number meets a record that carries none.
+func TestARecordWhoseEnvelopeIsRefusedStopsTheApplier(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, refusingDomain{})
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-refused", nil))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
+
+	if err := h.run(3); !errors.Is(err, statelog.ErrStopped) || !errors.Is(err, errRefusedEnvelope) {
+		t.Fatalf("the applier answered %v, want ErrStopped over the envelope's refusal", err)
+	}
+	if got := h.runner.Committed().Seq; got >= 2 {
+		t.Errorf("the checkpoint is at %d, at or past the record it stopped on", got)
+	}
+	for _, seq := range []uint64{2, 3} {
+		if h.probeRowAt(seq) {
+			t.Errorf("the record at %d was applied, past the stop", seq)
+		}
+	}
+	if got := h.retainedCount(); got != 0 {
+		t.Errorf("%d record(s) retained, want none: it names nothing to retain it by", got)
+	}
+}
+
+var errRefusedEnvelope = errors.New("a record carries version 0")
+
+// refusingDomain refuses one record's envelope, as a build that reads a version
+// number refuses a record without one.
+type refusingDomain struct{ probeDomain }
+
+func (refusingDomain) Envelope(payload []byte) (statelog.Envelope, error) {
+	env, err := probeDomain{}.Envelope(payload)
+	if err == nil && env.OpID == "op-refused" {
+		return statelog.Envelope{}, errRefusedEnvelope
+	}
+	return env, err
 }
 
 // gatingDomain answers that an eviction record installs an apply gate.
@@ -1193,10 +1236,10 @@ func (gatingDomain) NodeGate(env statelog.Envelope) bool {
 func TestARedeliveredRecordIsAppliedOnceAndAcknowledged(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1)) // the same record again
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil)) // the same record again
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1234,9 +1277,9 @@ func TestARedeliveredRecordIsAppliedOnceAndAcknowledged(t *testing.T) {
 func TestACompactedDomainStepsOverHolesAndSupersedesItsDeferrals(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, compactedDomain{})
-	h.fetch.offer(10, env(10, "vector", "a", "op-10", 1))
-	h.fetch.offer(40, env(40, "vector", "b", "op-40", 9)) // deferred
-	h.fetch.offer(90, env(90, "vector", "b", "op-90", 9)) // supersedes it
+	h.fetch.offer(10, env(10, "vector", "a", "op-10", nil))
+	h.fetch.offer(40, env(40, "vector", "b", "op-40", needsLater)) // deferred
+	h.fetch.offer(90, env(90, "vector", "b", "op-90", needsLater)) // supersedes it
 	if err := h.run(90); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1314,7 +1357,7 @@ func TestAWaiterIsWokenOnceByItsOwnCommit(t *testing.T) {
 	go func() { woken <- h.runner.WaitReached(ctx, target) }()
 
 	for seq := uint64(1); seq <= 4; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	select {
 	case err := <-woken:
@@ -1354,11 +1397,11 @@ func TestAckIsByIdentityAndTheTailIsCarried(t *testing.T) {
 	h.applier.gate = statelog.ReasonDeleted
 	h.applier.gated[3] = true
 
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 9)) // retained
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1)) // gated
-	h.fetch.offer(4, env(4, "edit", "d", "op-4", 1))
-	h.fetch.offer(5, env(5, "edit", "e", "op-5", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", needsLater)) // retained
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))        // gated
+	h.fetch.offer(4, env(4, "edit", "d", "op-4", nil))
+	h.fetch.offer(5, env(5, "edit", "e", "op-5", nil))
 	if err := h.run(5); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1392,8 +1435,8 @@ func TestAckIsByIdentityAndTheTailIsCarried(t *testing.T) {
 func TestAStrictLoopWaitsForAHoleRatherThanApplyingPastIt(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1)) // above a hole at 2
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil)) // above a hole at 2
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -1421,7 +1464,7 @@ func TestAStrictLoopWaitsForAHoleRatherThanApplyingPastIt(t *testing.T) {
 	}
 
 	// The missing record arrives, and both apply.
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) && h.runner.Committed().Seq < 3 {
 		time.Sleep(2 * time.Millisecond)
@@ -1457,8 +1500,8 @@ func TestAFailedApplyLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	h.applier.failAt = 2
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -1553,8 +1596,8 @@ func TestABrokerBlipDoesNotEndTheApplier(t *testing.T) {
 	h.fetch.mu.Lock()
 	h.fetch.failures = 3
 	h.fetch.mu.Unlock()
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1604,7 +1647,7 @@ func TestApplyIsStrictlyBySequenceAcrossTransactionBoundaries(t *testing.T) {
 	h.applier.rowsPer = statelog.ApplyTxRowBudget/3 + 1
 	const records = 10
 	for seq := uint64(1); seq <= records; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(records); err != nil {
 		t.Fatalf("run: %v", err)
@@ -1674,11 +1717,11 @@ func TestAChangedEpochReachesTheApplierWithNoRestart(t *testing.T) {
 		}
 	}
 
-	h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
 	committed(1)
 	second := map[string]any{"probe.retention_days": 7}
 	current.Store(&second)
-	h.fetch.offer(2, env(2, "edit", "o2", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "o2", "op-2", nil))
 	committed(2)
 
 	seen := h.applier.epochsSeen()
@@ -1707,7 +1750,7 @@ func TestTheOperationLedgerIsSwept(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= 6; seq++ {
 		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq),
-			fmt.Sprintf("op-%d", seq), 1))
+			fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(6); err != nil {
 		t.Fatalf("run: %v", err)
@@ -1733,7 +1776,7 @@ func TestTheOperationLedgerIsSwept(t *testing.T) {
 
 	// AND THE CONTROL: a row inside the horizon stays, or the sweep is a
 	// truncate.
-	h.fetch.offer(7, env(7, "edit", "o7", "op-7", 1))
+	h.fetch.offer(7, env(7, "edit", "o7", "op-7", nil))
 	if err := h.run(7); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1809,7 +1852,7 @@ func TestApplyTxAbortsAreCounted(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= 5; seq++ {
 		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq),
-			fmt.Sprintf("op-%d", seq), 1))
+			fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(5); err != nil {
 		t.Fatalf("run: %v", err)
@@ -1839,9 +1882,9 @@ func TestARerunApplySaysWhatItSawOnce(t *testing.T) {
 	h.applier.gate = statelog.ReasonEvicted
 	h.applier.gated[2] = true
 	h.applier.lockedAt = 3
-	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1))
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1878,8 +1921,8 @@ func TestAGatedRecordIsCountedOnceHoweverOftenItsTransactionRuns(t *testing.T) {
 	// THE SAME TRANSACTION, which fails at the record after the dropped one
 	// and is run again from its start.
 	h.applier.lockedAt = 2
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1919,11 +1962,11 @@ func TestAGatedRecordIsCountedOnceHoweverOftenItsTransactionRuns(t *testing.T) {
 func TestAReprocessedRecordAGateDropsIsCountedGated(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	// ABOVE THE RETAINING BUILD, so it is retained without a gate being asked.
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 9))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", needsLater))
 	// ON THE ROWS 2 WOULD HAVE MADE STALE, so retained behind it.
-	h.fetch.offer(3, env(3, "edit", "b", "op-3", 1))
+	h.fetch.offer(3, env(3, "edit", "b", "op-3", nil))
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1933,7 +1976,7 @@ func TestAReprocessedRecordAGateDropsIsCountedGated(t *testing.T) {
 
 	// THE UPGRADE: a build that reads the record, and whose domain gate drops
 	// it — its writer has been evicted since it was retained.
-	h.upgrade(upgradedDomain{reads: 9})
+	h.upgrade(upgradedDomain{reads: needsLater})
 	h.applier.mu.Lock()
 	h.applier.gate, h.applier.gated[2] = statelog.ReasonEvicted, true
 	h.applier.mu.Unlock()
@@ -2017,7 +2060,7 @@ func TestTheApplierMeasuresItsOwnDrain(t *testing.T) {
 	}
 	for seq := uint64(1); seq <= 20; seq++ {
 		h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq),
-			fmt.Sprintf("op-%d", seq), 1))
+			fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(20); err != nil {
 		t.Fatalf("run: %v", err)
@@ -2065,7 +2108,7 @@ func TestAPartialRunCommitsWhenTheBrokerHandsOverNothing(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", string(rune('a'+seq-1)), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", string(rune('a'+seq-1)), fmt.Sprintf("op-%d", seq), nil))
 	}
 	// The broker withholds the third: it stays pending and is never
 	// delivered until the first two are acknowledged.
@@ -2126,27 +2169,33 @@ func TestAPartialRunCommitsWhenTheBrokerHandsOverNothing(t *testing.T) {
 // upgradedDomain is the probe domain as a newer build reads it.
 type upgradedDomain struct {
 	probeDomain
-	reads int
+	reads []string
 }
 
-func (d upgradedDomain) RecordVersion() int { return d.reads }
+func (d upgradedDomain) RecordFields() statelog.RecordFields {
+	var fields statelog.RecordFields
+	for _, name := range d.reads {
+		fields = append(fields, statelog.VersionedField{Name: name, Path: []string{"later"}})
+	}
+	return fields
+}
 
 // A RETAINED RECORD IS APPLIED BY THE BUILD THAT CAN READ IT, at its next
 // boot, in log order, and released in the transaction that applied it.
 //
 // Otherwise a node upgraded through a rolling upgrade keeps its deferrals,
 // refusing every read and write about the objects they cover, for ever, and
-// naming a record version it already runs. The record retained BECAUSE its
+// naming a field it already reads. The record retained BECAUSE its
 // scope met the undecodable one applies too, after it: it was decodable all
 // along, and what kept it back was order.
 func TestARetainedRecordIsAppliedByTheBuildThatCanReadIt(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	// THE ARBITRATED KIND, so the records carry an anchor to check.
-	h.fetch.offer(1, env(1, "object", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "object", "b", "op-2", 9)) // above this build
-	h.fetch.offer(3, env(3, "object", "b", "op-3", 1)) // on the rows 2 left stale
-	h.fetch.offer(4, env(4, "object", "c", "op-4", 1))
+	h.fetch.offer(1, env(1, "object", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "object", "b", "op-2", needsLater)) // above this build
+	h.fetch.offer(3, env(3, "object", "b", "op-3", nil))        // on the rows 2 left stale
+	h.fetch.offer(4, env(4, "object", "c", "op-4", nil))
 	if err := h.run(4); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -2154,8 +2203,8 @@ func TestARetainedRecordIsAppliedByTheBuildThatCanReadIt(t *testing.T) {
 		t.Fatalf("the old build retained %d record(s), want 2", got)
 	}
 
-	// THE UPGRADE. Same database, a build that reads version 9.
-	h.upgrade(upgradedDomain{reads: 9})
+	// THE UPGRADE. Same database, a build that reads the field.
+	h.upgrade(upgradedDomain{reads: needsLater})
 	if err := h.boot(0); err != nil {
 		t.Fatalf("the upgraded build's boot: %v", err)
 	}
@@ -2212,10 +2261,10 @@ func TestARetainedRecordIsAppliedByTheBuildThatCanReadIt(t *testing.T) {
 func TestAReprocessKeepsWhatAnUnreadableRecordStillCovers(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 9))  // readable at 9
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 12)) // not yet
-	h.fetch.offer(3, env(3, "edit", "b", "op-3", 1))  // covered by 2
-	h.fetch.offer(4, env(4, "edit", "a", "op-4", 1))  // covered by 1
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", needsLater))  // readable next
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", needsLatest)) // not yet
+	h.fetch.offer(3, env(3, "edit", "b", "op-3", nil))         // covered by 2
+	h.fetch.offer(4, env(4, "edit", "a", "op-4", nil))         // covered by 1
 	if err := h.run(4); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -2223,29 +2272,29 @@ func TestAReprocessKeepsWhatAnUnreadableRecordStillCovers(t *testing.T) {
 		t.Fatalf("the old build retained %d record(s), want 4", got)
 	}
 
-	h.upgrade(upgradedDomain{reads: 9})
+	h.upgrade(upgradedDomain{reads: needsLater})
 	if err := h.boot(2); err != nil {
-		t.Fatalf("the build reading 9: %v", err)
+		t.Fatalf("the next build: %v", err)
 	}
 	seen := h.applier.seen()
 	if len(seen) != 2 || seen[0].Seq != 1 || seen[1].Seq != 4 {
-		t.Fatalf("the build reading 9 applied %v, want 1 then 4: 2 is still above "+
-			"it and 3 is covered by 2", seen)
+		t.Fatalf("the next build applied %v, want 1 then 4: 2 needs more than "+
+			"it reads and 3 is covered by 2", seen)
 	}
 	d, held := h.runner.Deferred()
-	if !held || d.Position.Seq != 2 || d.Version != 12 {
+	if !held || d.Position.Seq != 2 || !slices.Equal(d.Unread, needsLatest) {
 		t.Fatalf("the runner reports %+v held=%v, want the record at 2 needing "+
-			"version 12", d, held)
+			"%q", d, held, needsLatest)
 	}
 
 	// AND THE NEXT UPGRADE FINISHES IT.
-	h.upgrade(upgradedDomain{reads: 12})
+	h.upgrade(upgradedDomain{reads: append(slices.Clone(needsLater), needsLatest...)})
 	if err := h.boot(0); err != nil {
-		t.Fatalf("the build reading 12: %v", err)
+		t.Fatalf("the last build: %v", err)
 	}
 	seen = h.applier.seen()
 	if len(seen) != 2 || seen[0].Seq != 2 || seen[1].Seq != 3 {
-		t.Fatalf("the build reading 12 applied %v, want 2 then 3", seen)
+		t.Fatalf("the last build applied %v, want 2 then 3", seen)
 	}
 }
 
@@ -2262,8 +2311,8 @@ func TestARecreatedStreamStopsTheApplier(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	born := time.Date(2026, 9, 10, 12, 0, 0, 123_456_789, time.UTC)
 	h.rebuild(probeDomain{}, born)
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -2323,7 +2372,7 @@ func TestALiveReadingOfARebuiltLogIsTheRunnersVerdict(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	born := time.Date(2026, 9, 10, 12, 0, 0, 123_456_789, time.UTC)
 	h.rebuild(probeDomain{}, born)
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -2406,7 +2455,7 @@ func TestACheckpointPastTheEndIsTheRunnersVerdictWhileTheEndStaysBelow(t *testin
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)
@@ -2463,7 +2512,7 @@ func TestACheckpointPastTheEndIsTheRunnersVerdictWhileTheEndStaysBelow(t *testin
 
 	// A RE-RUN OVER THE SAME CHECKPOINT keeps it; its record only proves
 	// the loop loaded the row.
-	h.fetch.offer(4, env(4, "edit", "4", "op-4", 1))
+	h.fetch.offer(4, env(4, "edit", "4", "op-4", nil))
 	if err := h.run(4); err != nil {
 		t.Fatalf("run again: %v", err)
 	}
@@ -2523,7 +2572,7 @@ func TestARebuildOutranksACheckpointPastTheEnd(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	born := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
 	h.rebuild(probeDomain{}, born)
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -2544,8 +2593,8 @@ func TestARebuildOutranksACheckpointPastTheEnd(t *testing.T) {
 func TestARunnerRunsAgainFromTheCheckpointItNowHolds(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("the first run: %v", err)
 	}
@@ -2588,7 +2637,7 @@ func TestARunnerRunsAgainFromTheCheckpointItNowHolds(t *testing.T) {
 	}
 
 	// THE SECOND RUN continues from 2.
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil))
 	if err := h.run(3); err != nil {
 		t.Fatalf("the second run: %v", err)
 	}
@@ -2609,12 +2658,12 @@ func TestARunnerRunsAgainFromTheCheckpointItNowHolds(t *testing.T) {
 func TestALateRedeliveryDoesNotRegressTheCheckpoint(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "object", "a", "op-1", 1))
-	h.fetch.offer(2, env(2, "object", "b", "op-2", 1))
+	h.fetch.offer(1, env(1, "object", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "object", "b", "op-2", nil))
 	// THE ACKNOWLEDGEMENT OF 1 WAS LOST, so the broker hands it back while
 	// the loop holds 2, in a later fetch: one batch is deduped on arrival.
 	h.fetch.afterFetch(1, func() {
-		h.fetch.offer(1, env(1, "object", "a", "op-1", 1))
+		h.fetch.offer(1, env(1, "object", "a", "op-1", nil))
 	})
 
 	ctx, cancel := context.WithTimeout(h.t.Context(), 20*time.Second)
@@ -2727,7 +2776,7 @@ func TestAStoreThatRefusesAtStartupIsRetried(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
-	h.fetch.offer(1, env(1, "object", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "object", "a", "op-1", nil))
 
 	ctx, cancel := context.WithTimeout(h.t.Context(), 30*time.Second)
 	defer cancel()
@@ -2846,7 +2895,7 @@ func TestTheDrainLatchIsTheApplierSOwnObservation(t *testing.T) {
 	}
 	for seq := uint64(1); seq <= 2; seq++ {
 		h.fetch.offer(seq, env(seq, "edit", string(rune('a'+seq-1)),
-			fmt.Sprintf("op-%d", seq), 1))
+			fmt.Sprintf("op-%d", seq), nil))
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -2918,7 +2967,7 @@ func TestALogBusierThanAFetchWaitStillDrains(t *testing.T) {
 				return
 			case <-time.After(every):
 			}
-			h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), 1))
+			h.fetch.offer(seq, env(seq, "edit", fmt.Sprintf("o%d", seq), fmt.Sprintf("op-%d", seq), nil))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -2950,8 +2999,8 @@ func TestALogBusierThanAFetchWaitStillDrains(t *testing.T) {
 func TestALoopHoldingARecordAboveAHoleHasNotDrained(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
-	h.fetch.offer(3, env(3, "edit", "c", "op-3", 1)) // above a hole at 2
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", nil)) // above a hole at 2
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	errs := make(chan error, 1)
@@ -2968,7 +3017,7 @@ func TestALoopHoldingARecordAboveAHoleHasNotDrained(t *testing.T) {
 				h.runner.Committed().Seq)
 		}
 	}
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	waitForDrain(t, h, true, "the loop to drain once the hole closed")
 	if got := h.runner.Committed().Seq; got != 3 {
 		t.Fatalf("the loop said it drained at checkpoint %d, want 3", got)
@@ -2990,7 +3039,7 @@ func TestTheFirstDrainOfARunIsToldOnce(t *testing.T) {
 	h = newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
 		d.OnDrained = func() { told <- h.runner.Drained() }
 	})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	errs := make(chan error, 1)
@@ -3042,7 +3091,7 @@ func TestTheLoopSaysEachTimeItComesLevel(t *testing.T) {
 			}
 		}
 	})
-	h.fetch.offer(1, env(1, "edit", "a", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	errs := make(chan error, 1)
@@ -3058,7 +3107,7 @@ func TestTheLoopSaysEachTimeItComesLevel(t *testing.T) {
 	}
 
 	// A BURST OF WRITES, worked through: level again once it is applied.
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	awaitLevel(t, told, 2, "the end of a burst of writes")
 
 	// A BROKER THAT STOPPED ANSWERING, retried across: level again on the
@@ -3207,7 +3256,7 @@ func TestALogsBarriersAreCountedWhereTheyAreApplied(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	barrier := func(seq uint64) statelog.Envelope {
 		return statelog.Envelope{
-			V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
+			Kind:    statelog.BarrierKind,
 			Subject: statelog.Subject{Kind: statelog.BarrierKind}, Gen: 1,
 			Scope:  statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}},
 			Writer: fmt.Sprintf("node-%d", seq),
@@ -3228,14 +3277,14 @@ func TestALogsBarriersAreCountedWhereTheyAreApplied(t *testing.T) {
 			continue
 		}
 		h.fetch.offerStored(seq, stored(seq), env(seq, "edit", fmt.Sprintf("o%d", seq),
-			fmt.Sprintf("op-%d", seq), 1))
+			fmt.Sprintf("op-%d", seq), nil))
 	}
 	if err := h.run(8); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	// A REDELIVERY of a barrier the checkpoint already holds.
 	h.fetch.offerStored(6, stored(6), barrier(6))
-	h.fetch.offerStored(9, stored(9), env(9, "edit", "o9", "op-9", 1))
+	h.fetch.offerStored(9, stored(9), env(9, "edit", "o9", "op-9", nil))
 	if err := h.run(9); err != nil {
 		t.Fatalf("run the redelivery: %v", err)
 	}

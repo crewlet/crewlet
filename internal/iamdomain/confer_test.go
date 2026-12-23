@@ -23,8 +23,7 @@ import (
 
 // nodeWriter is a running node's own writer: only the permissions
 // `internal/engine` gives it, and, being built rather than derived from a
-// principal, no credential, which keeps the sign-in surface's records at the
-// base record version and off every token's name.
+// principal, no credential, which keeps the sign-in surface's records off every token's name.
 func nodeWriter(rig *writeRig) *iamdomain.Writer { return rig.node }
 
 // anAdmin is a person holding admin and nothing else written on their row.

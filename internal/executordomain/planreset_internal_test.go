@@ -1,13 +1,14 @@
 package executordomain
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A RESET IS RETAINED BY AN OLDER READER, AND LANDS WHEN IT IS REPLAYED. A
-// person's reset is stamped at planResetVersion, so a build reading less
+// person's reset names its op as needed, so a build that does not read it
 // retains it, never applies around it and restores the plans the person reset;
 // it is no gate, so that build defers it rather than stop its log; every later
 // record of the seat meets its scope, so the framework holds them behind it
@@ -26,19 +27,22 @@ func TestAResetIsRetainedByAnOlderReader(t *testing.T) {
 	running := newTurn()
 	e.capture(launching(h, capturing(servedSeat, servedChat, running, 1, 1, 100, servedBudget)))
 	encoded := e.encode(ConversationSubject(servedSeat, servedChat, running), OpPlansReset,
-		seatScope(servedSeat), PlansReset{V: 1, Handle: servedSeat, ConversationKey: servedChat, Turn: running})
+		seatScope(servedSeat), PlansReset{Handle: servedSeat, ConversationKey: servedChat, Turn: running})
 	env, err := Domain{}.Envelope(encoded)
 	if err != nil {
 		t.Fatalf("envelope the reset: %v", err)
 	}
-	older := planResetVersion - 1
-	if env.V != planResetVersion || env.ReadableBy(older) || !env.ReadableBy(RecordVersion) {
-		t.Errorf("a plan reset is stamped %d: a build reading %d must retain it and this one, "+
-			"reading %d, apply it", env.V, older, RecordVersion)
+	older := slices.DeleteFunc(slices.Clone(versionedFields), func(f statelog.VersionedField) bool {
+		return f.Name == opPlansResetField
+	})
+	if want := PlanResetNeeds(); !slices.Equal(env.Needs, want) || !slices.Equal(older.Unread(env.Needs), want) ||
+		len(versionedFields.Unread(env.Needs)) != 0 {
+		t.Errorf("a plan reset needs %q, want %q, which a build before it does not read and this one does",
+			env.Needs, want)
 	}
 	if (Domain{}).InstallsGate(env) {
-		t.Errorf("a plan reset installs a gate, so a build reading %d stops its log at it "+
-			"rather than defer it", older)
+		t.Error("a plan reset installs a gate, so a build that does not read it stops its log at it " +
+			"rather than defer it")
 	}
 	for _, later := range []struct {
 		name  string

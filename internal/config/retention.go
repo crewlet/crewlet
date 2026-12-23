@@ -299,9 +299,9 @@ const (
 
 	// CodeLogMaxBytesCeiling is the mutation log's ceiling, because the two grow at the same
 	// order. What each takes a day at the reference company is its records plus the barriers its
-	// linearizable reads append (176 bytes each, gitlet.BarrierRecordBytes; every figure is of
+	// linearizable reads append (170 bytes each, gitlet.BarrierRecordBytes; every figure is of
 	// SIGNED records, ADR-0031): the mutation log about 12.1 MB a day: 9.9 MB of records
-	// (MEASURED, internal/worklet's "What a day costs the log, measured") and 2.2 MB of
+	// (MEASURED, internal/worklet's "What a day costs the log, measured") and 2.1 MB of
 	// barriers, its seats' 12 500 reads and the object collector's 25; the code log 22.7–100.5
 	// MB a day: 3 000 pushes at 1 667 bytes (a seat's coding box's push alone, the most a push
 	// takes; internal/gitlet's BenchmarkPushLogBytes, its push=box arm beside a person's; 1 528
@@ -312,7 +312,7 @@ const (
 	CodeLogMaxBytesCeiling int64 = 1 << 40
 
 	// The code log's day goes on: the publications of their layers, 0.18–3.51 MB; the barriers
-	// of its git clients, 2.4–5.0 MB — so a seat's push three times, 9 000 a day, beside thirty
+	// of its git clients, 2.3–4.8 MB — so a seat's push three times, 9 000 a day, beside thirty
 	// people fetching every three minutes of a working day (4 800) and, where one runs, a CI
 	// polling ten repositories a minute (14 400); and the records of its 300 changes a day,
 	// 14.7–86.6 MB (TestAChangesRecordsCostTheLogWhatTheCodeLogsDayPricesThemAt in

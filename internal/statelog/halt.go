@@ -12,7 +12,7 @@ import (
 type StopCause string
 
 const (
-	// StopNewerBuild is a gate a newer build wrote, at a record version this
+	// StopNewerBuild is a gate a newer build wrote, needing a field this
 	// build does not read.
 	StopNewerBuild StopCause = "newer_build"
 

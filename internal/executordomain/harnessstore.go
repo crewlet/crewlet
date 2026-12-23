@@ -50,14 +50,11 @@ func harnessRecordReferences(payload []byte) ([]objstore.RecordReference, error)
 	if err != nil {
 		return nil, fmt.Errorf("executordomain: a record no build reads: %w", err)
 	}
-	if env.V > RecordVersion || !env.Subject.Kind.Valid() || !env.Op.Valid() {
+	if len(versionedFields.Unread(env.Needs)) > 0 || !env.Subject.Kind.Valid() || !env.Op.Valid() {
 		if !mayWriteSessions(env) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: the record on %s is version %d (this build reads %d) "+
-			"of a kind or op this build may not know, and the scope its writer stated "+
-			"reaches a seat's harness files", objstore.ErrRecordUnreadable, env.Subject, env.V,
-			RecordVersion)
+		return nil, unreadRecord(env, "a seat's harness files")
 	}
 	if env.Subject.Kind != KindHarness {
 		return nil, nil

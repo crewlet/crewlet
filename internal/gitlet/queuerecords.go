@@ -37,7 +37,8 @@ import (
 // Base format, as queue.go's head says: every op, payload and field here, a
 // land's apply setting code_queue.close_op, and the values they add to closed
 // sets (queue as `merged_via`, a push's `via` and a landing's `kind`). None is
-// a gate. An ejection's `tested_in` alone is version 7 ([TestedInVersion]).
+// a gate. An ejection's `tested_in` and its reason checks_undefined alone are versioned
+// ([versionedFields]).
 
 // The queue's bounds.
 const (
@@ -142,7 +143,6 @@ const (
 	EjectCheckFailed QueueEndReason = "check_failed"
 	// EjectChecksUndefined is a required check the checks file at the
 	// target's tip defines in no form that runs, so no candidate can pass it.
-	// Version 8 ([GateChecksVersion]).
 	EjectChecksUndefined QueueEndReason = "checks_undefined"
 	// EjectConflict is the entry's merge onto what was before it in its
 	// train conflicting.
@@ -223,15 +223,13 @@ type Ejection struct {
 	Checks  []string       `json:"checks,omitempty"`
 	Paths   []string       `json:"paths,omitempty"`
 	// TestedIn is the train a bisected culprit's checks failed on, stamped by
-	// its home since the train's rows go with the eject; nil otherwise and
-	// before [TestedInVersion].
+	// its home since the train's rows go with the eject; nil otherwise.
 	TestedIn *EjectionTrain `json:"tested_in,omitempty"`
 }
 
 // EjectionTrain is the train an ejection's checks failed on: its candidate,
 // the commit it merged onto (the target's tip, for a train's first) and the
-// commit the checks failed on, its merge up to the entry. VERSION 7
-// ([TestedInVersion]).
+// commit the checks failed on, its merge up to the entry.
 type EjectionTrain struct {
 	CandidateID string `json:"candidate_id"`
 	BaseOID     string `json:"base_oid"`

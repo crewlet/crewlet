@@ -111,7 +111,7 @@ follow-ups.
 a coordination-store read that fails (the ledger fails open), or a fire whose
 record keeps failing past `coord.LedgerRetention` (7 days). An older node that
 joins after follow-up rows exist ignores `TaskAssigned.FollowUp`, a rollback
-the record-version gate on the log's readers does not cover.
+the wait on the log's readers does not cover.
 
 ## Why the obvious alternative is wrong
 

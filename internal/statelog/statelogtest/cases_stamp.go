@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,42 +138,49 @@ func Stamped(t *testing.T, new Factory) error {
 		if err := gateStamp(c, name, env, payload); err != nil {
 			return err
 		}
+		if err := refusedByANumberedBuild(payload); err != nil {
+			return fmt.Errorf("%s published a %s record: %w", name, env.Kind, err)
+		}
 	}
 	return nil
 }
 
-// gateStamp holds a record that INSTALLS A GATE to the one version a gate may
-// carry: exactly what its own changed apply needs, and nothing above it.
+// gateStamp holds a record that INSTALLS A GATE to the only names a gate may
+// state: those of its own changed apply.
 //
 // An older build HALTS at a gate it cannot read rather than retaining it, since
-// a deferred gate would license every record above it. So a gate rises above
-// the base only for a field marking a changed apply
-// ([statelog.VersionedField.Gate]); an ordinary versioned field on it would
-// halt older nodes for nothing. The encoder refuses that
-// ([statelog.RecordFields.Ungated]); this checks the published bytes again,
+// a deferred gate would license every record above it. So a gate names only a
+// field marking a changed apply ([statelog.VersionedField.Gate]); an ordinary
+// one on it would halt older nodes for nothing. The encoder refuses that
+// ([statelog.RecordFields.Stamp]); this checks the published bytes again,
 // since the encoder is the code under test.
 func gateStamp(c Candidate, name string, env statelog.Envelope, payload []byte) error {
 	if !c.Domain.InstallsGate(env) {
 		return nil
 	}
-	want, err := c.Domain.RecordFields().Minimum(env.Op, payload)
+	fields := c.Domain.RecordFields()
+	want, err := fields.Carried(env.Op, payload)
 	if err != nil {
 		return fmt.Errorf("%s: read a %s gate record against its own field "+
 			"table: %w", name, env.Kind, err)
 	}
-	if ungated := c.Domain.RecordFields().Ungated(env.Op, payload); len(ungated) > 0 {
+	ungated, err := fields.Ungated(env.Op, payload)
+	if err != nil {
+		return fmt.Errorf("%s: read a %s gate record against its own field "+
+			"table: %w", name, env.Kind, err)
+	}
+	if len(ungated) > 0 {
 		return fmt.Errorf("%s published a %s record that installs a gate and "+
-			"carries %s above its own changed apply — every older build halts "+
-			"at a gate it cannot read, so this one would take them out of "+
-			"service for a field rather than for a rule they cannot honour",
+			"carries %s, which is no part of its own changed apply — every older "+
+			"build halts at a gate it cannot read, so this one would take them out "+
+			"of service for a field rather than for a rule they cannot honour",
 			name, env.Kind, strings.Join(ungated, ", "))
 	}
-	if env.V != want {
-		return fmt.Errorf("%s published a %s record that installs a gate at "+
-			"record version %d, want %d — every build that cannot read a gate "+
-			"halts at it, so a gate is raised above the base only by a field "+
-			"its table marks VersionedField.Gate, and to exactly that field's "+
-			"version", name, env.Kind, env.V, want)
+	if !slices.Equal(env.Needs, want) {
+		return fmt.Errorf("%s published a %s record that installs a gate, states "+
+			"it needs %q and carries %q — every build that cannot read a gate halts "+
+			"at it, so a gate states exactly the fields it carries that its table "+
+			"marks VersionedField.Gate", name, env.Kind, env.Needs, want)
 	}
 	return nil
 }
@@ -184,8 +192,8 @@ func seedCheckpoint(ctx context.Context, db store.ReplicatedHandle, at statelog.
 		now := store.EncodeTime(time.Unix(1_700_000_000, 0).UTC())
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, ?, ?, ?, ?, 0)`,
+				(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, ?, ?, ?, ?, '[]')`,
 			at.Stream, int64(at.Generation), int64(at.Seq), now, now)
 		return err
 	})

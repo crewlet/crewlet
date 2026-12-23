@@ -280,8 +280,8 @@ func (n *writeNode) applyBody(seq uint64, body []byte, storedAt time.Time) {
 		}
 		_, err = tx.ExecContext(n.t.Context(), `
 			INSERT INTO statelog_cursor
-				(stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?,?,?,0,0,0)
+				(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?,?,?,0,0,'[]')
 			ON CONFLICT (stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq`,
 			record.Position.Stream, int64(record.Position.Generation), int64(seq))
 		return err

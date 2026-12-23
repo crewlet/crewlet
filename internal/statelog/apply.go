@@ -1652,9 +1652,8 @@ func (r *Runner) WaitApplied(ctx context.Context, s ScopeSet, p Position) error 
 	if hit {
 		return &Unavailable{
 			Reason: ReasonDeferred,
-			Detail: fmt.Sprintf("this node holds a record at version %d it cannot "+
-				"decode, at %s, whose scope covers what this operation is about",
-				d.Version, d.Position),
+			Detail: fmt.Sprintf("this node holds %s, and its scope covers what this "+
+				"operation is about", d.Told()),
 			Position: d.Position,
 		}
 	}
@@ -2241,11 +2240,13 @@ const ReprocessPage = 256
 // THE LIVE LOOP'S RULE, REPLAYED: a readable record stays retained while an
 // EARLIER retained record covers its scope (applying it first produces state no
 // other node holds); walked oldest first, the below-position probe is the live
-// check. A record above this build's version stays, with everything it covers.
+// check. A record needing a field this build does not read stays, with everything it
+// covers.
 //
 // Neither the checkpoint nor the anchor moves: the log consumed the record when
 // it was retained, and the anchor is a MAX. One transaction per record.
 func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
+	reads := r.domain.RecordFields()
 	var after int64
 	var applied, gated, kept int
 	for {
@@ -2262,10 +2263,6 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 		}
 		for _, row := range page {
 			after = row.position
-			if !(Envelope{V: row.version}).ReadableBy(r.domain.RecordVersion()) {
-				kept++
-				continue
-			}
 			// Re-verified, never trusted for having been filed: the table holds
 			// the bytes as published.
 			body, verdict := r.verifier.Open(row.payload)
@@ -2293,6 +2290,10 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 				return fmt.Errorf("statelog: %s could not read the envelope of a "+
 					"retained record at packed position %d, which every build must "+
 					"be able to: %w", r.domain.Name(), row.position, err)
+			}
+			if len(reads.Unread(env.Needs)) > 0 {
+				kept++
+				continue
 			}
 			rec := Record{
 				Envelope: env,
@@ -2332,7 +2333,7 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 	}
 	r.logger.InfoContext(ctx, "statelog_retained_reprocessed",
 		"domain", r.domain.Name(), "applied", applied, "gated", gated,
-		"kept", kept, "build_reads", r.domain.RecordVersion())
+		"kept", kept)
 	if r.metrics != nil {
 		for result, n := range map[string]int{"reprocessed": applied, "gated": gated} {
 			if n > 0 {
@@ -2352,7 +2353,7 @@ func (r *Runner) reprocessOne(ctx context.Context, w *store.Writer, rec Record) 
 	var result applyResult
 	err := w.Tx(ctx, func(tx *sql.Tx) error {
 		landed, result = false, applyResult{}
-		if _, covered, err := r.tables.deferredBelow(ctx, tx, rec.Scope, &rec.Position); err != nil {
+		if _, covered, err := r.tables.coveredBelow(ctx, tx, rec.Scope, &rec.Position); err != nil {
 			return err
 		} else if covered {
 			return nil
@@ -2364,7 +2365,7 @@ func (r *Runner) reprocessOne(ctx context.Context, w *store.Writer, rec Record) 
 		// The one case the checkpoint's write never sees, since a reprocess does
 		// not move it.
 		if !a.gated {
-			if err := r.tables.raiseApplied(ctx, tx, rec.V); err != nil {
+			if err := r.tables.addApplied(ctx, tx, rec.Needs); err != nil {
 				return err
 			}
 		}
@@ -2588,6 +2589,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 		committedRecord, newest = time.Time{}, time.Time{}
 		txStart := r.now()
 
+		reads := r.domain.RecordFields()
 		hasDeferred, err := r.anyDeferred(ctx, tx)
 		if err != nil {
 			return err
@@ -2638,18 +2640,18 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				tally.retained++
 				notes = append(notes, applyNote{rec: rec, kind: noteUnverifiable})
 
-			case !rec.ReadableBy(r.domain.RecordVersion()):
+			case len(reads.Unread(rec.Needs)) > 0:
 				if r.domain.InstallsGate(rec.Envelope) {
 					// A GATE IS A STOP, the one place the retain rule inverts: a
 					// deferred gate licenses every record above it, and an eviction
 					// deferred by the evicted node leaves it passing every fence.
-					return stopFor(StopNewerBuild, fmt.Errorf("%w: %s at %s installs an apply gate at "+
-						"record version %d and this build reads %d — a gate this "+
+					return stopFor(StopNewerBuild, fmt.Errorf("%w: %s at %s installs an apply gate and "+
+						"needs %s, which this build does not read — a gate this "+
 						"node cannot read would license every record above it, so "+
 						"the applier halts and this node takes its copy of this domain "+
 						"out of service, so this domain's operations go to a data node "+
 						"that can",
-						ErrStopped, rec.Kind, rec.Position, rec.V, r.domain.RecordVersion()))
+						ErrStopped, rec.Kind, rec.Position, words.And(reads.Unread(rec.Needs))))
 				}
 				if err := r.tables.retain(ctx, tx, rec, r.spec.Replay == ReplayCompacted, opts.MaxVariables); err != nil {
 					return err
@@ -2663,7 +2665,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				if hasDeferred {
 					// Retained too: applied on rows a deferred record never wrote,
 					// it makes state no other node holds, undetectably.
-					if _, hit, err := r.tables.deferredIn(ctx, tx, rec.Scope); err != nil {
+					if _, hit, err := r.tables.coveredBelow(ctx, tx, rec.Scope, nil); err != nil {
 						return err
 					} else if hit {
 						if err := r.tables.retain(ctx, tx, rec, r.spec.Replay == ReplayCompacted, opts.MaxVariables); err != nil {
@@ -2685,7 +2687,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 						notes = append(notes, applyNote{rec: rec, kind: noteGated, gate: a.reason})
 					} else {
 						tally.applied++
-						tally.version = max(tally.version, rec.V)
+						tally.needs = append(tally.needs, rec.Needs...)
 					}
 				}
 			}
@@ -2735,7 +2737,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 			return err
 		}
 		return r.tables.setCursor(ctx, tx, committedAt, r.StreamCreatedAt(),
-			committedRecord, newest, r.now(), tally.version)
+			committedRecord, newest, r.now(), tally.needs)
 	})
 	if err != nil {
 		if errors.Is(err, ErrStopped) {
@@ -2940,8 +2942,7 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 		case noteDeferred:
 			r.logger.WarnContext(ctx, "statelog_record_deferred",
 				"domain", r.domain.Name(), "position", rec.Position.String(),
-				"kind", rec.Kind, "record_version", rec.V,
-				"build_reads", r.domain.RecordVersion())
+				"kind", rec.Kind, "unread", r.domain.RecordFields().Unread(rec.Needs))
 		case noteGated:
 			r.gatedRecord(ctx, rec, note.gate)
 		}
@@ -3077,10 +3078,9 @@ type results struct {
 	// gated is how many records a gate dropped in this attempt ([applyNote]).
 	gated int
 
-	// version is the highest record version this transaction APPLIED, which
-	// raises the checkpoint row's applied record version ([tables.setCursor]);
-	// zero where it applied none.
-	version int
+	// needs is the fields the records this transaction APPLIED needed, once a
+	// record, added to the checkpoint row's ([tables.addApplied]).
+	needs []string
 
 	// swept is how many anchors this transaction's trimmed records removed
 	// (ADR-0080).

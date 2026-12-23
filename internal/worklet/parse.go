@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/routing"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The metadata keys the prompt reads back.
@@ -587,11 +588,11 @@ func withVia(base map[string]string, via string) map[string]string {
 // webhook does, and re-marshalling lets the record's two-pass decode keep what
 // a relaying build did not understand.
 //
-// A RECORD AT A NEWER VERSION IS DEFERRED to a peer on that build
-// ([notify.Defer]), never refused: the notify service acks a refusal on the
-// ONE group every node takes inbound mail from, so the wake would be lost to
-// the fleet during a roll. It is the feed's future-version arm ([Translator])
-// on this side of the relay.
+// A RECORD NEEDING A FIELD THIS BUILD DOES NOT READ IS DEFERRED to a peer that
+// does ([notify.Defer]), never refused: the notify service acks a refusal on
+// the ONE group every node takes inbound mail from, so the wake would be lost to
+// the fleet during a roll. It is the feed's own deferral ([Translator]) on this
+// side of the relay.
 func recordFromBody(body map[string]any) (MutationRecord, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -600,8 +601,8 @@ func recordFromBody(body map[string]any) (MutationRecord, error) {
 	}
 	record, err := Decode(raw)
 	if err != nil {
-		var future *ErrFutureVersion
-		if errors.As(err, &future) {
+		var unread *statelog.UnreadError
+		if errors.As(err, &unread) {
 			return MutationRecord{}, notify.Defer(notify.DeferNewerRecord, err)
 		}
 		return MutationRecord{}, fmt.Errorf("worklet: read the record out of a "+

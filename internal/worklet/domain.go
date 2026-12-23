@@ -28,7 +28,7 @@ func (Domain) Name() string { return "tracker" }
 // Five years of the reference company, measured: its day takes 9.9 MB of this
 // log (package doc, "What a day costs the log, measured"), which fills it in
 // 4.7 years (TestTheMutationLogsCeilingIsFiveYearsOfAMeasuredDay holds it
-// within a tenth of five). Its seats' linearizable reads add 2.2 MB a day of
+// within a tenth of five). Its seats' linearizable reads add 2.1 MB a day of
 // barriers, so a completely blocked trim reaches it in nearly four years; the
 // operator dial is real because at a three-year-old company whose trim never
 // ran the ceiling is under a year away.
@@ -84,9 +84,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -97,7 +94,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 		return statelog.Envelope{}, err
 	}
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: statelog.Subject{Kind: string(env.Subject.Kind), ID: env.Subject.ID},
 		Op:      string(env.Op),
@@ -108,8 +105,8 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 	}, nil
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier
-// rather than be filed for later.
+// InstallsGate reports a record that must STOP the applier where this build
+// cannot read it, rather than be filed for later.
 //
 // Answered from the envelope alone, all a node has when it cannot decode the
 // payload: an eviction is a gate by its kind, a purge by its op. A deferred

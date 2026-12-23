@@ -124,7 +124,7 @@ func (r LifecycleRefusal) Valid() bool { return slices.Contains(LifecycleRefusal
 // repository's subject. A request is no record, so no field here, in
 // [RepoChange] or in [ProtectChange] takes a versionedFields row: it crosses
 // the estate's wire whole, and the record it leads to carries the settings in
-// the base format ([RecordVersion]).
+// the base format.
 type LifecycleRequest struct {
 	Kind LifecycleKind `json:"kind"`
 	// OpID is the caller's operation: the record's op id, so the domain's
@@ -447,7 +447,7 @@ type LifecycleResult struct {
 	// against. Nil for every other kind and answer, and where the pattern
 	// holds no rule. Repo carries no gate ([RepoRef.Protections] are
 	// [PushRule]s), so this answers what the gate became. An estate answer's
-	// field, not a record's: no versionedFields row ([RecordVersion]).
+	// field, not a record's: no versionedFields row.
 	Rule *Protection `json:"rule,omitempty"`
 	// Refusal names why the request was refused; empty where it was not.
 	Refusal LifecycleRefusal `json:"refusal,omitempty"`

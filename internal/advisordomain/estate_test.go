@@ -85,7 +85,7 @@ func (e *estate) reader() *advisordomain.Reader {
 	return r
 }
 
-// exec runs one statement on this estate, as a row an older build kept.
+// exec runs one statement on this estate, for a row no record writes.
 func (e *estate) exec(statement string, args ...any) {
 	e.t.Helper()
 	if err := e.db.Tx(e.t.Context(), func(tx *sql.Tx) error {

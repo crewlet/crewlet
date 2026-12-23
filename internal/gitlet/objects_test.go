@@ -89,7 +89,7 @@ func TestThePackReferencesAreReadThroughTheCodeEstate(t *testing.T) {
 func TestARecordNamesThePackRowsItsApplyWrites(t *testing.T) {
 	t.Parallel()
 	records := gitlet.PackReferences.Records
-	push, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-1", gitlet.RecordVersion)
+	push, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestARecordNamesThePackRowsItsApplyWrites(t *testing.T) {
 		}
 	}
 	for _, kind := range []gitlet.ObjectKind{gitlet.KindName, gitlet.KindEviction, gitlet.KindGeneration, gitlet.KindCompany} {
-		body, err := encodeSuiteRecord(string(kind), "repo-a", "op-1", gitlet.RecordVersion)
+		body, err := encodeSuiteRecord(string(kind), "repo-a", "op-1", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -198,7 +198,7 @@ func TestARecordNamesThePackRowsItsApplyWrites(t *testing.T) {
 
 	// A NEWER BUILD'S PUSH: it may name a pack, and this build cannot say
 	// which.
-	future, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-2", gitlet.RecordVersion+1)
+	future, err := encodeSuiteRecord(string(gitlet.KindRepo), "repo-a", "op-2", []string{unreadField})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,16 +208,16 @@ func TestARecordNamesThePackRowsItsApplyWrites(t *testing.T) {
 	// A KIND THIS BUILD HAS NEVER HEARD OF, even scoped to name claims alone,
 	// is unreadable: what it writes is unknowable here.
 	unknown := mustEncode(t, gitlet.MutationRecord{RecordEnvelope: gitlet.RecordEnvelope{
-		V: gitlet.RecordVersion + 1, OpID: "op-3", Subject: gitlet.Subject{Kind: "mirror", ID: "x"},
+		Needs: []string{unreadField}, OpID: "op-3", Subject: gitlet.Subject{Kind: "mirror", ID: "x"},
 		Op: "sync", Gen: 1, Scope: gitlet.Scope{gitlet.NamePath("abc")},
 	}})
 	if _, err := records(unknown); !errors.Is(err, objstore.ErrRecordUnreadable) {
 		t.Fatalf("an unknown kind = %v, want ErrRecordUnreadable", err)
 	}
-	// A KNOWN KIND AT A NEWER VERSION whose writer scoped it to a name's
+	// A NEWER BUILD'S RECORD OF A KNOWN KIND whose writer scoped it to a name's
 	// claim reaches no repository, so it names no pack row.
 	claim := mustEncode(t, gitlet.MutationRecord{RecordEnvelope: gitlet.RecordEnvelope{
-		V: gitlet.RecordVersion + 1, OpID: "op-4", Subject: gitlet.NameSubject("app"),
+		Needs: []string{unreadField}, OpID: "op-4", Subject: gitlet.NameSubject("app"),
 		Op: gitlet.OpCreate, Gen: 1, Scope: gitlet.Scope{gitlet.NamePath(gitlet.NameToken("app"))},
 	}, Mutation: json.RawMessage(`{"novel":1}`)})
 	if got, err := records(claim); err != nil || len(got) != 0 {

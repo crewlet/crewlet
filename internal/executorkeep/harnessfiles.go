@@ -171,7 +171,7 @@ const (
 	// field added to a file or an entry takes from it, and past it this bound gives,
 	// never the text's. ONE TAKE IS ONE RECORD and names fewer where paths are long:
 	// 280 new files at paths of 84 bytes, Codex's 260 at up to some 119. RAISED, it
-	// takes a record version of its own (internal/executordomain, harnessWideVersion).
+	// takes a field of its own on the record (internal/executordomain, HarnessFiles.Wide).
 	HarnessSetMaxFiles = 320
 
 	// HarnessSetMaxEntries bounds the entries a set's files hold in all, in

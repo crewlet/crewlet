@@ -11,9 +11,9 @@ import (
 )
 
 // A RECORD'S SCOPE is the complete set of objects its apply may write, stated
-// by the WRITER and readable at every version: what a node that cannot decode
-// it files the deferral under, and what a later read or write probes to learn
-// it is behind. Paths nest as the rows do, so a seat-wide record (a capture's
+// by the WRITER and readable whatever the record needs: what a node that cannot
+// decode it files the deferral under, and what a later read or write probes to
+// learn it is behind. Paths nest as the rows do, so a seat-wide record (a capture's
 // release, a seat's removal) covers, and deferred blocks, all its conversations.
 //
 //	e                        the whole domain: a gate, or an unreadable scope

@@ -224,13 +224,13 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindPage:
 		return a.applyPage(ctx, tx, at)
 	}
-	// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY BY WAY OF A RECORD
-	// AT A VERSION IT CAN READ, which is a writer publishing a kind it
-	// never declared. Retaining it would file it under a kind nothing will
+	// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY WHEN THE RECORD
+	// NAMES NO FIELD FOR IT, which is a writer publishing a kind it never
+	// declared. Retaining it would file it under a kind nothing will
 	// ever apply; failing is what makes the writer's mistake visible.
 	return 0, fmt.Errorf("doclet: %s is not a kind this build applies, and the "+
-		"record at %s claims version %d — a kind is declared before it is "+
-		"published", rec.Subject.Kind, rec.Position, record.V)
+		"record at %s names no field that says so: a kind is declared before it "+
+		"is published", rec.Subject.Kind, rec.Position)
 }
 
 // applyContext is what every case needs, gathered once.

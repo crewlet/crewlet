@@ -63,17 +63,17 @@ func TestTheAssistantGateReaderKeepsTheSharedRule(t *testing.T) {
 			Create: func(id, writer, opID string) ([]byte, error) {
 				return rawRecord(assistantdomain.KindConversation, id, writer, opID,
 					assistantdomain.OpConversationCreated,
-					assistantdomain.ConversationCreated{V: 1, Owner: suiteOwner})
+					assistantdomain.ConversationCreated{Owner: suiteOwner})
 			},
 			Write: func(id, writer, opID string) ([]byte, error) {
 				return rawRecord(assistantdomain.KindConversation, id, writer, opID,
 					assistantdomain.OpConversationTitled,
-					assistantdomain.ConversationTitled{V: 1, TitleSealed: "renamed by " + opID})
+					assistantdomain.ConversationTitled{TitleSealed: "renamed by " + opID})
 			},
 			Purge: func(id, writer, opID string) ([]byte, error) {
 				return rawRecord(assistantdomain.KindConversation, id, writer, opID,
 					assistantdomain.OpConversationPurged,
-					assistantdomain.ConversationPurged{V: 1, Reason: assistantdomain.PurgeCleared})
+					assistantdomain.ConversationPurged{Reason: assistantdomain.PurgeCleared})
 			},
 			Evict: func(node, writer, opID string) ([]byte, error) {
 				return rawRecord(assistantdomain.KindEviction, node, writer, opID,
@@ -103,10 +103,10 @@ const suiteOwner = "suite-owner"
 // suiteStamped is the instant every suite record is stamped at.
 var suiteStamped = time.Unix(1_700_000_000, 0).UTC()
 
-// encodeSuiteRecord builds one valid record of each kind about id at any
-// version. The first three kinds are a real sequence: a conversation's create,
+// encodeSuiteRecord builds one valid record of each kind about id, stating
+// needs. The first three kinds are a real sequence: a conversation's create,
 // a message on a turn of it, and a proposal made in it.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	subject, op, payload := suitePayload(assistantdomain.ObjectKind(kind), id)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -114,7 +114,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	}
 	return assistantdomain.Encode(assistantdomain.MutationRecord{
 		RecordEnvelope: assistantdomain.RecordEnvelope{
-			V: version, OpID: opID, Subject: subject, Op: op,
+			Needs: needs, OpID: opID, Subject: subject, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: "suite-node",
 			Scope: suiteScope(subject),
 		},
@@ -142,49 +142,43 @@ func suitePayload(kind assistantdomain.ObjectKind, id string) (
 	switch kind {
 	case assistantdomain.KindConversation:
 		return assistantdomain.Subject{Kind: kind, ID: id}, assistantdomain.OpConversationCreated,
-			assistantdomain.ConversationCreated{V: 1, Owner: suiteOwner, TitleSealed: "sealed-title"}
+			assistantdomain.ConversationCreated{Owner: suiteOwner, TitleSealed: "sealed-title"}
 	case assistantdomain.KindTurn:
 		return assistantdomain.Subject{Kind: kind, ID: id + "." + derived("turn")},
 			assistantdomain.OpMessageRecorded, assistantdomain.MessageRecorded{
-				V: 1, Message: derived("message"), Role: wire.RoleUser, TextSealed: "sealed-text",
+				Message: derived("message"), Role: wire.RoleUser, TextSealed: "sealed-text",
 			}
 	case assistantdomain.KindProposal:
 		return assistantdomain.Subject{Kind: kind, ID: id + "." + derived("proposal")},
 			assistantdomain.OpProposalCreated, assistantdomain.ProposalCreated{
-				V: 1, Turn: derived("turn"), Owner: suiteOwner, Tool: "create_task",
+				Turn: derived("turn"), Owner: suiteOwner, Tool: "create_task",
 				Scope: wire.ScopeServer, Method: "POST", Path: "/operator/act/create_task",
 				RequestDigest: hex64("a"), Digest: "sha256:" + hex64("d"),
 				OpKey: "suite-key", CardSealed: "sealed-card", ExpiresAt: fleettime.StoredLapse(suiteStamped),
 			}
 	case assistantdomain.KindOwner:
 		return assistantdomain.Subject{Kind: kind, ID: id}, assistantdomain.OpOwnerErased,
-			assistantdomain.OwnerErased{V: 1, Owner: id}
+			assistantdomain.OwnerErased{Owner: id}
 	case assistantdomain.KindEviction:
 		return assistantdomain.EvictionSubject(id), assistantdomain.OpEviction, evictionOf(id, false)
 	case assistantdomain.KindGeneration:
 		return assistantdomain.GenerationSubject(2), assistantdomain.OpGeneration,
-			assistantdomain.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
+			assistantdomain.Generation{Generation: 2, By: "suite", StreamAt: suiteStamped}
 	}
 	return assistantdomain.Subject{Kind: kind, ID: id}, assistantdomain.OpConversationTitled,
-		assistantdomain.ConversationTitled{V: 1}
+		assistantdomain.ConversationTitled{}
 }
 
 // evictionOf is node's eviction, or its readmission.
 func evictionOf(node string, readmit bool) assistantdomain.Eviction {
 	return assistantdomain.Eviction{
-		V: assistantdomain.GateRecordVersion, NodeID: node, EvictedBy: "suite",
+		NodeID: node, EvictedBy: "suite",
 		EvictedAt: suiteStamped, Readmitted: readmit,
 	}
 }
 
 // rawRecord is one record the gate family applies, written by writer.
 func rawRecord(kind assistantdomain.ObjectKind, id, writer, opID string,
-	op assistantdomain.OpKind, payload any) ([]byte, error) {
-	return rawRecordAt(assistantdomain.RecordVersion, kind, id, writer, opID, op, payload)
-}
-
-// rawRecordAt is [rawRecord] stamped v, 0 leaving the encoder to stamp it.
-func rawRecordAt(v int, kind assistantdomain.ObjectKind, id, writer, opID string,
 	op assistantdomain.OpKind, payload any) ([]byte, error) {
 
 	body, err := json.Marshal(payload)
@@ -193,8 +187,7 @@ func rawRecordAt(v int, kind assistantdomain.ObjectKind, id, writer, opID string
 	}
 	return assistantdomain.Encode(assistantdomain.MutationRecord{
 		RecordEnvelope: assistantdomain.RecordEnvelope{
-			V: v, OpID: opID,
-			Subject: assistantdomain.Subject{Kind: kind, ID: id}, Op: op,
+			OpID: opID, Subject: assistantdomain.Subject{Kind: kind, ID: id}, Op: op,
 			CreatedAt: suiteStamped, Gen: 1, Writer: writer,
 			Scope: assistantdomain.ScopeSet{Subject: true},
 		},
@@ -232,20 +225,20 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	return err
 }
 
-// carryingSuiteRecord is a record carrying exactly one versioned field, its
-// version left for the encoder to stamp.
+// carryingSuiteRecord is a record carrying exactly one versioned field, what it
+// needs left for the encoder to state.
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	switch field.Name {
 	case "RecordEnvelope.Op conversation_summarized":
-		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+		return rawRecord(assistantdomain.KindConversation, "carrying", "suite", "carrying",
 			assistantdomain.OpConversationSummarized,
 			assistantdomain.ConversationSummarized{SummarySealed: "sealed-summary", Through: 12})
 	case "RecordEnvelope.Op conversation_planned":
-		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+		return rawRecord(assistantdomain.KindConversation, "carrying", "suite", "carrying",
 			assistantdomain.OpConversationPlanned,
 			assistantdomain.ConversationPlanned{PlansSealed: "sealed-plans"})
 	case "ProposalCreated.Scope browser":
-		return rawRecordAt(0, assistantdomain.KindProposal, "carrying.proposal", "suite", "carrying",
+		return rawRecord(assistantdomain.KindProposal, "carrying.proposal", "suite", "carrying",
 			assistantdomain.OpProposalCreated, assistantdomain.ProposalCreated{
 				Turn: "turn", Owner: "suite", Tool: "browser_read", Scope: wire.ScopeBrowser,
 				Method: "BROWSER", Path: "/browser-actions/browser.read", RequestDigest: hex64("a"),
@@ -253,30 +246,30 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 				SourceRevision: "scope-1", ExpiresAt: fleettime.StoredLapse(suiteStamped),
 			})
 	case "TurnOpened.Browser":
-		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+		return rawRecord(assistantdomain.KindConversation, "carrying", "suite", "carrying",
 			assistantdomain.OpTurnOpened, assistantdomain.TurnOpened{
 				Turn: "turn", Owner: "suite", Seq: 1,
 				Browser: &wire.TurnBrowser{PlanID: uuid.New(), Step: "make-key"},
 			})
 	case "MessageRecorded.Outside":
-		return rawRecordAt(0, assistantdomain.KindTurn, "carrying", "suite", "carrying",
+		return rawRecord(assistantdomain.KindTurn, "carrying", "suite", "carrying",
 			assistantdomain.OpMessageRecorded, assistantdomain.MessageRecorded{
 				Message: uuid.New().String(), Role: wire.RoleAssistant, TextSealed: "sealed-text",
 				Outside: "api_answer",
 			})
 	case "TurnOpened.Asked":
-		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+		return rawRecord(assistantdomain.KindConversation, "carrying", "suite", "carrying",
 			assistantdomain.OpTurnOpened, assistantdomain.TurnOpened{
 				Turn: "turn", Owner: "suite", Seq: 1,
 				Asked: &wire.TurnAsked{PlanID: uuid.New(), Step: "invite", Act: wire.PlanActMissing},
 			})
 	case "TurnOpened.Incarnation":
-		return rawRecordAt(0, assistantdomain.KindConversation, "carrying", "suite", "carrying",
+		return rawRecord(assistantdomain.KindConversation, "carrying", "suite", "carrying",
 			assistantdomain.OpTurnOpened, assistantdomain.TurnOpened{
 				Turn: "turn", Owner: "suite", Seq: 1, Node: "node-a", Incarnation: "node-a:boot-1",
 			})
 	case "TurnResumed.Incarnation":
-		return rawRecordAt(0, assistantdomain.KindTurn, "carrying", "suite", "carrying",
+		return rawRecord(assistantdomain.KindTurn, "carrying", "suite", "carrying",
 			assistantdomain.OpTurnResumed, assistantdomain.TurnResumed{
 				Node: "node-a", Incarnation: "node-a:boot-1",
 			})

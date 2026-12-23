@@ -11,7 +11,7 @@ import (
 // Deriver is an [Applier] that maintains derived columns: values computed from
 // rows it holds rather than copied from a record (a task's reopen count).
 //
-// A record version cannot see a derived column; the RULE differs between
+// No record names a derived column; the RULE differs between
 // builds, and a new rule applied incrementally over an old rule's rows leaves
 // each node a mix that depends on when it upgraded. So the rule set's version
 // is stored on the checkpoint row (migration

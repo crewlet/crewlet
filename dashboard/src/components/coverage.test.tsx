@@ -28,7 +28,7 @@ const SHORT: CoverageFacts = {
   complete: false,
   incomplete: {
     records: 2,
-    version: 9,
+    unread: ["Snapshot.Flow"],
     from: { stream: "CREWLET_WORK_LOG", generation: 1, seq: 40 },
     scope: ["project:ENG", "task:t-1"],
   },

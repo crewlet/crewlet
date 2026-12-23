@@ -55,7 +55,7 @@ func TestEveryOpDeclaresItsScope(t *testing.T) {
 			record: func() worklet.MutationRecord {
 				return worklet.MutationRecord{
 					RecordEnvelope: worklet.RecordEnvelope{
-						V: worklet.RecordVersion, OpID: "rank-1",
+						OpID:    "rank-1",
 						Subject: worklet.RankOrderSubject("ENG"),
 						Op:      worklet.OpPatch, Writer: "node-a",
 						// THE COVERING TERM, not an enumeration: a

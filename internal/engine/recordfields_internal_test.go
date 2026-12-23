@@ -7,9 +7,11 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// fieldsRead is every name each log's records may state, in order. A name is a
-// record's for ever: one dropped here or spelt another way is one every record
-// already on the log states and no build reads. A new field adds its line.
+// fieldsRead is every name each log's records may state, in order, kept OUTSIDE
+// the domains' tables on purpose. A name is written into records for good, and a
+// table that lost or renamed a row cannot tell: every check that walks it walks
+// what is left and passes, while the records already on the log state a name no
+// build reads. A new field adds its line here; a line is never dropped or respelt.
 var fieldsRead = map[string][]string{
 	"access": {
 		"Subject.Kind growth",

@@ -78,7 +78,7 @@ func TrimmedAnchorsGoAndAZeroWriteIsFenced(t *testing.T, new Factory) error {
 
 	// The case runs as the writer and generation the candidate's records
 	// carry, so a decision built from them passes the publisher's stamp check.
-	probe, err := c.Encode(kind, "suite-probe", "suite-probe", 0)
+	probe, err := c.Encode(kind, "suite-probe", "suite-probe", nil)
 	if err != nil {
 		t.Fatalf("encode a %s %s record: %v", name, kind, err)
 	}
@@ -245,7 +245,7 @@ func TrimmedAnchorsGoAndAZeroWriteIsFenced(t *testing.T, new Factory) error {
 			Pattern: statelog.PatternArbitrated,
 			// The candidate's own record, stamped as the case runs.
 			Decide: func(_ *sql.Tx, _ statelog.Stamp) (statelog.Decision, error) {
-				body, encodeErr := c.Encode(w.rec.kind, w.rec.id, op, 0)
+				body, encodeErr := c.Encode(w.rec.kind, w.rec.id, op, nil)
 				return statelog.Decision{Payload: body}, encodeErr
 			},
 		})
@@ -329,7 +329,7 @@ func appendRecords(t *testing.T, c Candidate, spec statelog.StreamSpec, log *sui
 	t.Helper()
 	var out []suiteApplied
 	for _, r := range records {
-		body, err := c.Encode(r.kind, r.id, r.op, c.Domain.RecordVersion())
+		body, err := c.Encode(r.kind, r.id, r.op, nil)
 		if err != nil {
 			t.Fatalf("encode %s/%s: %v", r.kind, r.id, err)
 		}
