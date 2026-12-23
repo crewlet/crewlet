@@ -10,6 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // claimedRun puts run t1 in the claim a relaunch is made under, its turn's frame
@@ -178,6 +180,53 @@ func TestARelaunchThatStopsBeforeItsJobGivesTheClaimBack(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A BOX NO SIGN-IN CAN BE SETTLED IN IS RECLAIMED WITH THE LAUNCH THAT FOUND IT, the
+// job before's too, and the claim goes back whole: the turn's next launch starts in a
+// fresh box, with the answer still to tell.
+//
+// Mutations, each red: leave the box for the next launch, which fails in it again; end
+// the run, and the answer goes with it; leave the claim naming the box.
+func TestARelaunchReclaimsABoxWhoseSignInCannotBeSettled(t *testing.T) {
+	t.Parallel()
+	hermes, ok := harnessprofile.Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	for name, answered := range map[string]bool{"a person's answer": true, "a finished round": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, cause := newCoordRig(t), errors.New("no")
+			claim := claimedRun(t, rig, answered)
+			rig.provider.Box(claim.SandboxID).ReadErr = func(p string) error {
+				if strings.HasSuffix(p, envRel) {
+					return cause
+				}
+				return nil
+			}
+			req := relaunchReq()
+			req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: hermes.FileRule(".env")}
+			req.Given = func(context.Context) (Given, error) { return Given{EntryVars: []string{"OPENAI_API_KEY"}}, nil }
+			if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); !errors.Is(err, cause) {
+				t.Fatalf("Launch = %v, want %v", err, cause)
+			}
+			now := rig.get("t1")
+			if now.Status != StatusResumed || now.LaunchID != claim.LaunchID || now.Ending != nil || now.Relaunch != nil ||
+				(now.Answer != nil) != answered {
+				t.Fatalf("the row = %q of job %q, ending %+v, relaunching %+v, answer %v; want the claim as it was",
+					now.Status, now.LaunchID, now.Ending, now.Relaunch, now.Answer != nil)
+			}
+			if !slices.Contains(rig.provider.KilledIDs(), claim.SandboxID) || now.HasBox() {
+				t.Errorf("the boxes killed are %v and the claim names %q, want %q killed and none named",
+					rig.provider.KilledIDs(), now.SandboxID, claim.SandboxID)
+			}
+			next, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if err != nil || next.SandboxID == claim.SandboxID {
+				t.Errorf("the next launch = a job in %q, %v; want one in a fresh box", next.SandboxID, err)
+			}
+		})
 	}
 }
 
