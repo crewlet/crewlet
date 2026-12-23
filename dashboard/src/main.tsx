@@ -46,6 +46,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { trackFocusModality } from "@crewlethq/ui";
 import { App } from "./app/App.tsx";
+import { openWhatIsPressed } from "./app/pressed.ts";
 import { Router } from "./app/router.tsx";
 import { ClientContext } from "./lib/store-hooks.ts";
 import { bootTheme } from "./lib/prefs.ts";
@@ -82,6 +83,10 @@ forgetRetiredKeys(() => localStorage);
 // made for somebody else hands the tab to whoever holds the browser now —
 // installed before anything can send one (`protocol/signin.ts`).
 setTabReader({ current: currentReader, moved: () => void sessionMoved() });
+
+// A NOTIFICATION PRESSED WHILE THIS TAB IS OPEN opens here, whatever the tab
+// holds, so it is heard from the start (`app/pressed.ts`).
+openWhatIsPressed();
 
 const store = new Store();
 // A RE-DIAL AFTER A SESSION ENDED IS FOR THIS TAB'S OWN READER ONLY: anybody

@@ -223,7 +223,7 @@ describe("the engine's close codes", () => {
       const asked: string[] = [];
       const store = new Store();
       const socket = new LiveSocket(store, {
-        takeSession: (person) => {
+        takeSession: ({ person }) => {
           asked.push(person);
           return carriesOn;
         },
@@ -717,7 +717,7 @@ describe("a tab that has recorded nobody", () => {
     let recorded: string | null = null;
     const uninstall = setTabReader({ current: () => recorded, moved: () => {} });
     const socket = new LiveSocket(new Store(), {
-      takeSession: (person) => {
+      takeSession: ({ person }) => {
         recorded ??= person;
         return true;
       },

@@ -1,0 +1,19 @@
+{
+  "id": "/dashboard",
+  "name": "Crewlet",
+  "short_name": "Crewlet",
+  "start_url": "/dashboard",
+  "scope": "/dashboard",
+  "display": "standalone",
+  "background_color": "#0c0e16",
+  "icons": [
+    { "src": "/static/dashboard/icons/app-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/dashboard/icons/app-512.png", "sizes": "512x512", "type": "image/png" },
+    {
+      "src": "/static/dashboard/icons/app-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

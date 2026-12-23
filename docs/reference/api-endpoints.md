@@ -775,7 +775,7 @@ Every response the API writes carries four headers, set before its status line
 
 | Response | `Content-Security-Policy` |
 |---|---|
-| The dashboard shell (`/dashboard`), `/favicon.ico` and every `/static/*` asset | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https:; require-trusted-types-for 'script'; trusted-types 'none'` (Trusted Types enforced with no policy, since the dashboard writes no markup or script sink), then `frame-src` naming the artifact origin on a deployment that serves artifacts |
+| The dashboard shell (`/dashboard`), `/favicon.ico` and every `/static/*` asset | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https:; require-trusted-types-for 'script'; trusted-types crewlet-worker` (Trusted Types enforced, with one policy, which answers the address of the dashboard's service worker whatever it is asked; the dashboard writes no other markup or script sink), then `frame-src` naming the artifact origin on a deployment that serves artifacts |
 | The landing pages [`/webhooks/github-app`](#get-webhooksgithub-app), [`/webhooks/slack-oauth`](#get-webhooksslack-oauth) and [`/webhooks/mcp-oauth`](#get-webhooksmcp-oauth) | `default-src 'none'; img-src data:` (a page's mark is inlined, since `/static/` is not served on the [public listener](#which-listener-serves-what) these pages move to), then `style-src` and `script-src` naming the `sha256` hash of each page's own inline block (`'none'` where a page has none), then `base-uri 'none'; form-action 'none'; frame-ancestors 'none'` |
 | Everything else: JSON, plain text, the redirect from `/`, a `404` or a `401` | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` |
 
@@ -4612,7 +4612,9 @@ Two caching classes, decided by where the build put the file:
 | Files | `Cache-Control` | Why |
 |---|---|---|
 | Everything under `/static/dashboard/assets/` — the entry module, every chunk, the stylesheet | `public, max-age=31536000, immutable` | Each name carries a content hash, so different bytes are a different URL; a browser that has the file never asks again, reload included |
-| Everything else — the shell (`/dashboard`), `/favicon.ico`, `/static/dashboard/crewlet-icon.svg`, the fonts and the notices | `no-cache` | The name does not change with the bytes, so the browser revalidates on every load and a redeploy is picked up on the next; the shell names the new hashed files |
+| Everything else — the shell (`/dashboard`), `/favicon.ico`, `/static/dashboard/crewlet-icon.svg`, the service worker (`sw.js`), the web app manifest and its pictures, the fonts and the notices | `no-cache` | The name does not change with the bytes, so the browser revalidates on every load and a redeploy is picked up on the next; the shell names the new hashed files |
+
+`/static/dashboard/sw.js` also answers `Service-Worker-Allowed: /dashboard`: a browser lets a script hold only the pages under its own directory otherwise.
 
 Every file answers with a strong `ETag`, and `If-None-Match` is read as a list under weak comparison, so `"a", "b"`, `W/"a"` and `*` each earn a `304`. `HEAD` and `Range` are answered too.
 

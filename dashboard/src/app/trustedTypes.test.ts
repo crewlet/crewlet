@@ -1,13 +1,14 @@
 // @vitest-environment node
 /**
- * The dashboard reaches no injection sink, which is what lets its policy
- * enforce Trusted Types with no policy at all.
+ * The dashboard reaches no injection sink but one, which is what lets its policy
+ * enforce Trusted Types with a single policy that blesses a single address.
  *
  * The engine serves the dashboard with `require-trusted-types-for 'script';
- * trusted-types 'none'` (internal/api/pagepolicy `Dashboard`): every string
- * handed to a sink that parses markup or loads script throws, and no code on
- * the origin may create a policy to bless one. That is safe to enforce only
- * because nothing here writes to such a sink: the Markdown renderer builds
+ * trusted-types crewlet-worker` (internal/api/pagepolicy `Dashboard`): every
+ * string handed to a sink that parses markup or loads script throws, and the one
+ * policy the origin may create answers its service worker's address whatever it is
+ * asked (`lib/workerAddress.ts`, the one module that may make it). That is safe to
+ * enforce only because nothing else writes to such a sink: the Markdown renderer builds
  * React elements and never parses markup (lib/markdown.ts), an artifact's page
  * is framed on its own origin rather than written into this one, and React
  * reaches `innerHTML` only for `dangerouslySetInnerHTML` and for a rendered
@@ -39,6 +40,9 @@ const SINK_CALLS = new Set(["eval", "importScripts"]);
 
 /** JSX props that hand React markup to write, or a frame a document to parse. */
 const SINK_PROPS = new Set(["dangerouslySetInnerHTML", "srcDoc"]);
+
+/** The one module that makes a Trusted Types policy, and the one it makes. */
+const POLICY_HOME = "lib/workerAddress.ts";
 
 /** Every sink a module reaches, as `line: what`. */
 function sinksIn(text: string, lang: Parameters<typeof parse>[1]): string[] {
@@ -76,13 +80,20 @@ describe("the dashboard under Trusted Types", () => {
   test("no module reaches a sink the policy refuses", () => {
     const found: string[] = [];
     for (const mod of modules()) {
-      if (mod.lang === "dts") continue;
+      if (mod.lang === "dts" || mod.path === POLICY_HOME) continue;
       for (const sink of sinksIn(mod.text, mod.lang)) found.push(`${mod.path}:${sink}`);
     }
     expect(
       found,
-      "the dashboard enforces Trusted Types with no policy: build the element instead",
+      "the dashboard enforces Trusted Types, and its one policy is the worker's: build the element instead",
     ).toEqual([]);
+  });
+
+  // THE EXEMPTION IS ONE CALL OF ONE MODULE, never a place to put a second sink.
+  test("the module that makes the worker's policy reaches no other sink", () => {
+    const mod = modules().find((m) => m.path === POLICY_HOME);
+    const sinks = mod ? sinksIn(mod.text, mod.lang) : [];
+    expect(sinks.map((sink) => sink.replace(/^\d+: /, ""))).toEqual([".createPolicy"]);
   });
 
   // THE ASSISTANT DRAWS A MODEL'S WORDS, the one text in the product written
