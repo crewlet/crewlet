@@ -2,6 +2,7 @@ package statelog_test
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -327,31 +328,56 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 }
 
 // WHO READS WHAT IS ASKED OF THE TRIM'S OWN COUNTED SET: a writer about to
-// publish a kind an older build cannot defer waits for every node that applies
-// the log. So a leased node with no row reads as zero, a node advertising a
-// lower version reads as that version, and an eviction past its fence window
-// releases the writer exactly as it releases the trim.
+// publish a field an older build cannot apply waits for every node that applies
+// the log. So a counted node with no record of what it reads HAS NOT SAID, which
+// is neither reading the field nor lacking it; a node whose record lacks it is
+// named with what it lacks; and an eviction past its fence window releases the
+// writer exactly as it releases the trim, whatever record the node left.
 func TestTheReadersAreTheTrimsCountedSet(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	reported := []statelog.NodePosition{
-		{NodeID: "new", Generation: 1, Seq: 9_000, RecordVersion: 2},
-		{NodeID: "lower", Generation: 1, Seq: 8_000, RecordVersion: 1},
-		{NodeID: "gone", Generation: 1, Seq: 10, RecordVersion: 1},
+		{NodeID: "new", Generation: 1, Seq: 9_000},
+		{NodeID: "lower", Generation: 1, Seq: 8_000},
+		{NodeID: "gone", Generation: 1, Seq: 10},
 	}
 	readers := statelog.Readers(statelog.CountedSet(coord.LogAt(now), reported,
 		[]statelog.Presence{{NodeID: "unreported"}, {NodeID: "new"}},
 		[]statelog.Tombstone{{NodeID: "gone",
-			At: now.Add(-statelog.EvictionFenceWindow - time.Second)}}))
+			At: now.Add(-statelog.EvictionFenceWindow - time.Second)}}),
+		[]coord.RecordReads{
+			{Log: "probe", NodeID: "new", Fields: []string{"a", "b"}},
+			{Log: "probe", NodeID: "lower", Fields: []string{}},
+			{Log: "probe", NodeID: "gone", Fields: []string{}},
+			{Log: "probe", NodeID: "never-counted", Fields: []string{}},
+		})
 
-	want := map[string]int{"new": 2, "lower": 1, "unreported": 0}
-	if len(readers) != len(want) {
-		t.Fatalf("readers %v, want %v", readers, want)
+	if got := slices.Sorted(maps.Keys(readers)); !slices.Equal(got, []string{"lower", "new", "unreported"}) {
+		t.Fatalf("the readers are %q, want the three nodes the trim counts", got)
 	}
-	for node, version := range want {
-		if got, counted := readers[node]; !counted || got != version {
-			t.Errorf("%s reads as %d (counted %v), want %d — readers %v",
-				node, got, counted, version, readers)
-		}
+	if node, lacks, short := readers.Short("a"); !short || node != "lower" || !slices.Equal(lacks, []string{"a"}) {
+		t.Errorf("Short(a) = %q lacking %q (%v), want lower lacking a", node, lacks, short)
+	}
+	if node, unsaid := readers.Unsaid(); !unsaid || node != "unreported" {
+		t.Errorf("Unsaid = %q (%v), want unreported", node, unsaid)
+	}
+	if readers.Read("a") {
+		t.Error("a field one node lacks and one has not spoken for reads as read by all")
+	}
+
+	// A NODE THAT HAS SAID NOTHING HOLDS A WAIT SHUT ON ITS OWN, and opens it
+	// the moment its record is there.
+	delete(readers, "lower")
+	if _, _, short := readers.Short("a"); short || readers.Read("a") {
+		t.Errorf("with only the unsaid node left: Short %v, Read %v, want neither", short, readers.Read("a"))
+	}
+	readers["unreported"] = []string{"a"}
+	if !readers.Read("a") || readers.Read("a", "b") {
+		t.Errorf("Read(a) = %v and Read(a, b) = %v, want true and false", readers.Read("a"), readers.Read("a", "b"))
+	}
+
+	// A LOG THAT COUNTS NOBODY IS NO ANSWER: a node that joins it next may read none.
+	if (statelog.LogReaders{}).Read("a") {
+		t.Error("a field reads as read by all on a log that counts no node")
 	}
 }

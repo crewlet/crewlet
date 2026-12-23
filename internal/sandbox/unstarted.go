@@ -101,12 +101,13 @@ func (r PendingRun) unstartedBefore(session string) UnstartedMark {
 // startMark is what a collected job says of a session: the mark its row takes,
 // nil for no change, and the session it retires, "" for none. known is whether
 // its ending names a cause of its own, or its round called a tool: neither says
-// anything of the session.
+// anything of the session, and nor does a run whose harness was never asked for it
+// ([Result.SessionUnasked]).
 func startMark(run PendingRun, result Result, known bool) (mark *UnstartedMark, retire string) {
 	if m := run.Unstarted; m != nil && m.Launch == run.LaunchID {
 		return nil, "" // this collection, asked again
 	}
-	failed := didNotStart(run, result) && !known
+	failed := didNotStart(run, result) && !known && !result.SessionUnasked
 	if m := run.Unstarted; m != nil && m.Aside {
 		// THE FRESH RUN, after two in the session set aside.
 		next, same := *m, m.Entry == run.Launch.ProviderKey

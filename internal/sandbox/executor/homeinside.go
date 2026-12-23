@@ -75,10 +75,10 @@ func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[s
 	return out, nil
 }
 
-// makeInHome makes each of dirs in box, and answers the path to write each by: a
-// box's file contract follows no absolute link, so one behind a link that stays
-// in the home is spelled where it really lies. One elsewhere keeps its own
-// spelling, which the contract refuses.
+// makeInHome makes each of dirs in box, and answers where in the home each really
+// lies, the path to write it by. ONE THAT LIES ELSEWHERE FAILS IT: the caller
+// judged them all inside, and a home file's write follows a link out of the home
+// ([homeFiles]), where the files are not this box's alone.
 func makeInHome(ctx context.Context, box sandbox.Sandbox, home string, dirs []string) (map[string]string, error) {
 	at := make(map[string]string, len(dirs))
 	for len(dirs) > 0 {
@@ -89,7 +89,7 @@ func makeInHome(ctx context.Context, box sandbox.Sandbox, home string, dirs []st
 		res, err := box.Exec(ctx, homeInsideShell(home)+"set -- "+shellQuoteAll(dirs[:n])+`
 mkdir -p -- "$@" || exit
 for crid; do crip=$(cd -P -- "$crid" && pwd -P && echo .) || exit; crip=${crip%?.}
-case $crip in "${crih:-//}"/*) printf '%s\0' "${crip#"$crih"}" ;; *) printf '\0' ;; esac; done`, sandbox.ExecOptions{})
+case $crip/ in "${crih:-//}"/*) printf '.%s\0' "${crip#"$crih"}" ;; *) printf '\0' ;; esac; done`, sandbox.ExecOptions{})
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 		}
@@ -101,9 +101,10 @@ case $crip in "${crih:-//}"/*) printf '%s\0' "${crip#"$crih"}" ;; *) printf '\0'
 			return nil, fmt.Errorf("the box named %d places for %d directories", len(said)-1, n)
 		}
 		for i, dir := range dirs[:n] {
-			if at[dir] = dir; said[i] != "" {
-				at[dir] = path.Join(home, said[i])
+			if said[i] == "" {
+				return nil, fmt.Errorf("%s has come to lie outside the box's home %s", dir, home)
 			}
+			at[dir] = path.Join(home, said[i])
 		}
 		dirs = dirs[n:]
 	}

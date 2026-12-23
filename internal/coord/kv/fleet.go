@@ -2256,31 +2256,45 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 
 // ---- the scheduled-fire claims ----------------------------------------- //
 
-// ClaimFire records one runner's claim on a minute, reporting whether this
-// call wrote it.
+// ClaimFire records one runner's claim on a minute, reporting whether claim
+// holds it.
 //
-// Create, so the first writer wins and every later tick — this node's own
-// re-evaluated minute, or a peer that has just picked up the scheduler duty —
-// reads false and does not dispatch.
-func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, at time.Time) (bool, error) {
-	if minute == "" {
-		return false, errors.New("coord/kv: a fire claim needs a minute")
+// Create, so the first writer wins and every later tick, such as that of a peer
+// that has just picked up the scheduler duty, reads false and does not dispatch.
+// A HELD KEY IS READ for whose it is: a create whose answer was lost may have
+// landed, and refusing the caller its own claim would lose the fire for good.
+func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error) {
+	if minute == "" || claim == uuid.Nil {
+		return false, errors.New("coord/kv: a fire claim needs a minute and an id")
 	}
-	raw, err := json.Marshal(fireRecord{At: at.UTC()})
+	raw, err := json.Marshal(fireRecord{Claim: claim, At: at.UTC()})
 	if err != nil {
 		return false, fmt.Errorf("coord/kv: encode the fire claim: %w", err)
 	}
-	_, err = f.create(ctx, f.fires, fireKey(minute, runner), raw)
+	key := fireKey(minute, runner)
+	_, err = f.create(ctx, f.fires, key, raw)
 	switch {
 	case err == nil:
 		return true, nil
-	case errors.Is(err, jetstream.ErrKeyExists):
-		return false, nil
-	default:
-		// RAISED, never "somebody else has it": the caller skips the tick
-		// on an error, while a lost race would mark the fire handled.
+	case !errors.Is(err, jetstream.ErrKeyExists):
+		// RAISED, never "somebody else has it": the caller asks again on an
+		// error, while a lost race marks the fire handled.
 		return false, unavailable("claim the fire", err)
 	}
+	held, err := f.get(ctx, f.fires, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		// It aged out since the create met it, so it was not this claim's.
+		return false, nil
+	case err != nil:
+		return false, unavailable("read whose claim holds the fire", err)
+	}
+	// One that does not decode was not written by this build, so not by claim.
+	var holder fireHolder
+	if err := json.Unmarshal(held.Value(), &holder); err != nil {
+		return false, nil //nolint:nilerr // the fire is held, and not by this claim
+	}
+	return holder.Claim == claim, nil
 }
 
 // FireMinuteClaimed reports whether any runner, or none, holds the minute.
@@ -2319,10 +2333,18 @@ func fireKey(minute, runner string) string {
 // literal byte of the key grammar, so it reads as itself in the bucket.
 const fireRunnerMark = "_"
 
-// fireRecord is one claim on the wire. The instant is diagnostic, for an
-// operator reading the bucket, and nothing branches on it.
+// fireRecord is one claim on the wire: its id, which only its maker knows, and
+// an instant that is diagnostic, for an operator reading the bucket, and nothing
+// branches on.
 type fireRecord struct {
-	At time.Time `json:"at"`
+	Claim uuid.UUID `json:"claim"`
+	At    time.Time `json:"at"`
+}
+
+// fireHolder is what a claim READS of a record: the id alone, for the reason
+// [custodyKeeper] gives.
+type fireHolder struct {
+	Claim uuid.UUID `json:"claim"`
 }
 
 // ---- the custody claims ----------------------------------------------- //

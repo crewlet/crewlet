@@ -1338,6 +1338,11 @@ type SessionContinuation struct {
 	// ([executorkeep.BoxElsewhere]), handed Elsewhere. "" where none was asked.
 	Unmoved executorkeep.BoxLoss
 
+	// HomeUnread is why the caller could not learn whether that turn's home
+	// waits in a cluster, nil where it could, or restores Sealed instead: Brief
+	// is "", and a launch into that cell does not go on past the home.
+	HomeUnread *HomeUnread
+
 	// Brief is the run's prompt where the box is the one the session was last
 	// worked in, its working tree as the job before left it.
 	Brief string
@@ -2118,6 +2123,7 @@ func (c *Coordinator) sendsWhole(ctx context.Context, req LaunchRequest, box San
 	if !j.read {
 		j.read = true
 		j.ask.Model, j.ask.Anchor, j.ask.Env = req.Model, j.anchor, withHomePaths(req.Spec.Env, req, box)
+		j.ask.SeededLogin = launchSeeded(req, box)
 		j.point = readPoint(ctx, box, runner, j.ask)
 	}
 	return j.point.SendsWhole(j.count, j.anchor, brief)

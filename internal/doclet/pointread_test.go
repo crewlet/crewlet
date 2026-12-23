@@ -75,9 +75,9 @@ func (r *roundTrip) deferRecordAt(pageID, scope string) {
 	if err := r.db.Tx(r.t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(r.t.Context(), `
 			INSERT INTO pages_log_deferred
-				(position, subject, subject_kind, subject_id, version, payload, stored_at)
-			VALUES (?, ?, 'page', ?, ?, x'00', 0)`,
-			position, "page."+pageID, pageID, doclet.RecordVersion+1); err != nil {
+				(position, subject, subject_kind, subject_id, payload, stored_at)
+			VALUES (?, ?, 'page', ?, x'00', 0)`,
+			position, "page."+pageID, pageID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(r.t.Context(), `

@@ -45,8 +45,13 @@ func codexThreadID(id string) bool {
 }
 
 // codexMaterialize writes plain each regular file under sessions named
-// `rollout-*-<thread>.jsonl.zst`.
+// `rollout-*-<thread>.jsonl.zst`. A person may keep sessions itself as a link,
+// which a walk enters only by what it names; one below it is entered never.
 func codexMaterialize(sessions, thread string) error {
+	sessions, err := filepath.EvalSymlinks(sessions)
+	if err != nil {
+		return err
+	}
 	suffix := "-" + thread + ".jsonl" + codexCompressed
 	return filepath.WalkDir(sessions, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

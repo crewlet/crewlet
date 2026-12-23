@@ -135,12 +135,31 @@ func present(ctx context.Context, t *testing.T, backend coord.Backend, node stri
 	}
 }
 
-// A RUN PARKED ON A QUESTION ABOUT A FINISHED OR REMOVED WORKLET ITEM IS
-// SETTLED: its question is moot. An open item, an item on another tracker, a run
-// on no item, and an item that cannot be read settle nothing.
-func TestAParkedRunIsSettledWhenItsItemCloses(t *testing.T) {
+// A RUN PARKED ON A QUESTION ABOUT A WORKLET ITEM THAT ENDED WHILE IT WAITED IS
+// SETTLED: its question is moot. Judged against when it asked, so a run that
+// began on an item already over still gets its answer, and so does one that ended
+// its item itself. An open item, whoever holds it, an item on another tracker, a
+// run on no item, and an item that cannot be read settle nothing.
+//
+// Mutation: count an end before the ask ([worklet.TaskLeft.Before]), read the item
+// without its history, or count a hand-over as an end, and a case goes red.
+func TestAParkedRunIsSettledWhenItsItemEndsWhileItWaits(t *testing.T) {
 	t.Parallel()
+	asked := time.Unix(1_700_000_000, 0).UTC()
+	before, after := asked.Add(-time.Minute), asked.Add(time.Minute)
 	worklet7 := &types.WorkItem{Backend: types.WorkWorklet, ID: "task-7", Key: "W-7"}
+	finished := func(status worklet.Status, at time.Time, turn string) taskRead {
+		return taskRead{worklet.TaskDetail{
+			Task: worklet.Task{Key: "W-7", Assignee: "app", Status: status, StatusEnteredAt: at},
+			History: []worklet.HistoryEntry{{Kind: string(worklet.ChangeStatus), TurnID: turn, At: at,
+				Fields: map[string]any{"status": map[string]any{"from": "in_progress", "to": string(status)}}}}}}
+	}
+	removed := func(at time.Time) taskRead {
+		return taskRead{worklet.TaskDetail{
+			Task: worklet.Task{Key: "W-7", Assignee: "app", Status: worklet.StatusInProgress,
+				Removed: &worklet.Tombstone{By: "ceo", At: at}},
+			History: []worklet.HistoryEntry{{Kind: string(worklet.ChangeRemoved), Actor: "ceo", At: at}}}}
+	}
 	for _, tc := range []struct {
 		name    string
 		item    *types.WorkItem
@@ -148,22 +167,30 @@ func TestAParkedRunIsSettledWhenItsItemCloses(t *testing.T) {
 		settled bool
 		fails   bool
 	}{
-		{name: "done", item: worklet7, tasks: taskAt(worklet.StatusDone), settled: true},
-		{name: "cancelled", item: worklet7, tasks: taskAt(worklet.StatusCancelled), settled: true},
+		{name: "done while it waited", item: worklet7, tasks: finished(worklet.StatusDone, after, ""), settled: true},
+		{name: "cancelled while it waited", item: worklet7,
+			tasks: finished(worklet.StatusCancelled, after, "another-turn"), settled: true},
+		{name: "removed while it waited", item: worklet7, tasks: removed(after), settled: true},
 		{name: "purged", item: worklet7, tasks: taskErr{worklet.ErrNoTask}, settled: true},
-		{name: "in the trash", item: worklet7, tasks: &staleTasks{tasks: map[string]worklet.Task{"task-7": {
-			Status: worklet.StatusInProgress, Removed: &worklet.Tombstone{By: "ceo"}}}}, settled: true},
-		{name: "in progress", item: worklet7, tasks: taskAt(worklet.StatusInProgress)},
+		{name: "done before it asked", item: worklet7, tasks: finished(worklet.StatusDone, before, "")},
+		{name: "removed before it asked", item: worklet7, tasks: removed(before)},
+		{name: "done by the run itself", item: worklet7, tasks: finished(worklet.StatusDone, after, "t1")},
+		{name: "in progress", item: worklet7, tasks: taskRead{worklet.TaskDetail{
+			Task: worklet.Task{Assignee: "app", Status: worklet.StatusInProgress}}}},
+		{name: "handed on while it waited", item: worklet7, tasks: taskRead{worklet.TaskDetail{
+			Task: worklet.Task{Assignee: "ops", Status: worklet.StatusInProgress},
+			History: []worklet.HistoryEntry{{Kind: string(worklet.ChangeAssignee), At: after,
+				Fields: map[string]any{"assignee": map[string]any{"from": "app", "to": "ops"}}}}}}},
 		{name: "on another tracker", item: &types.WorkItem{Backend: types.WorkJira, ID: "10042"},
-			tasks: taskAt(worklet.StatusDone)},
-		{name: "on no item", tasks: taskAt(worklet.StatusDone)},
+			tasks: finished(worklet.StatusDone, after, "")},
+		{name: "on no item", tasks: finished(worklet.StatusDone, after, "")},
 		{name: "unreadable", item: worklet7, tasks: taskErr{errors.New("no copy serves")}, fails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			run := sandbox.PendingRun{TurnID: "t1", AgentHandle: "app", Status: sandbox.StatusAwaiting,
-				WorkItem: tc.item}
-			got, err := finishedItem(context.Background(), tc.tasks, run)
+				WorkItem: tc.item, AskedAt: asked}
+			got, err := finishedItem(t.Context(), tc.tasks, run)
 			if (err != nil) != tc.fails {
 				t.Fatalf("judged with error %v, want an error %v", err, tc.fails)
 			}
@@ -177,14 +204,16 @@ func TestAParkedRunIsSettledWhenItsItemCloses(t *testing.T) {
 	}
 }
 
-// taskAt answers every task read with a task in status.
-type taskAt worklet.Status
+// taskRead answers every task read with one task, its history only where the
+// read asks for it, as the tracker's own read does.
+type taskRead struct{ detail worklet.TaskDetail }
 
-func (s taskAt) Task(context.Context, string, worklet.DetailWants,
-	statelog.Freshness) (worklet.TaskDetail, error) {
-	var detail worklet.TaskDetail
-	detail.Task.Status = worklet.Status(s)
-	return detail, nil
+func (r taskRead) Task(_ context.Context, _ string, want worklet.DetailWants,
+	_ statelog.Freshness) (worklet.TaskDetail, error) {
+	if !want.History {
+		r.detail.History = nil
+	}
+	return r.detail, nil
 }
 
 // taskErr answers every task read with an error.

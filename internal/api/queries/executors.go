@@ -573,7 +573,6 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 	opened runOpened, waiting runanswer.Waiting) map[string]any {
 
 	row := runRow(run, calls, opened)
-	asked := r.Record != "" && slices.Contains(run.AudienceHandles, r.Record)
 	for key := range row {
 		switch runKeys[key] {
 		case runStatus:
@@ -582,7 +581,7 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 				delete(row, key)
 			}
 		case runQuestion:
-			if !r.Body && !asked {
+			if !readsQuestion(run, r) {
 				delete(row, key)
 			}
 		case runTracker:
@@ -606,6 +605,12 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 	row["may_answer"] = waiting.MayAnswer
 	row["needs_you"] = waiting.NeedsYou()
 	return row
+}
+
+// readsQuestion reports whether reader r is shown what run asks: whoever reads
+// its body, and whoever it is put to, whatever their reach to its seat.
+func readsQuestion(run sandbox.PendingRun, r livestate.Reach) bool {
+	return r.Body || r.Record != "" && slices.Contains(run.AudienceHandles, r.Record)
 }
 
 // runHold is a held run's hold as its row carries it: the part of

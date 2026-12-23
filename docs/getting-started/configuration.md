@@ -256,7 +256,7 @@ scheduling:                              # optional — role/unit scheduled work
   tick_seconds: 10                       # scheduler poll interval
   jitter_seconds: 0                      # max per-schedule spread to smooth a shared cron minute
   catchup_min_seconds: 120               # lower clamp on the missed-tick catchup window (at least 1)
-  catchup_max_seconds: 7200              # upper clamp on the missed-tick catchup window
+  catchup_max_seconds: 7200              # upper clamp on the missed-tick catchup window, and how late any fire may go out
   work_pickup:                           # hand an idle agent seat its next ready work item
     enabled: true                        # default on, whether or not any schedule exists
     cooldown_seconds: 600                # least time between two pickups of one seat, 60..1800
@@ -1927,7 +1927,7 @@ units:
 | `target` | string | no | **Unit schedules only**: `each` (default; every direct member) or `lead` (the effective unit lead). Ignored for role schedules; for a per-person task, use a role schedule |
 | `enabled` | bool | no | `false` keeps the schedule in config without firing (default `true`) |
 | `timeout_seconds` | int | no | Hard wall-clock cap on the scheduled turn, its executor's run included (default `1800`, half an hour: [why](../concepts/scheduling.md#hard-wall-clock-timeout)) |
-| `catchup` | bool | no | Fire one recent missed tick on restart (default `true`) |
+| `catchup` | bool | no | Fire one recent missed tick on restart (default `true`). A fire that [had to wait](../concepts/scheduling.md#fires-that-wait-to-be-sent) goes out late either way |
 
 > The at-most-once claim on every fire lives in the fleet's [coordination store](../concepts/coordination.md); each node's own `scheduled_runs` table records what it dispatched, and the schedules' history is derived from it. Schedules are **not** inherited by child units.
 

@@ -269,6 +269,16 @@
 // the same Tier A, because against the bare estate a token's login is no person
 // and its sign-out read the session as already over.
 //
+// # The browsers a person is told on
+//
+// GET, POST and DELETE under /auth/push are a person's own devices
+// (internal/pushdevice), on this surface because a device ends with the session
+// it was stated from and outlives its deadline. Turning one on is
+// iam.device.write, a fresh proof and a person present; the page restating it at
+// every load is the same route saying nobody pressed anything, whose proof may
+// have lapsed, and then it confirms a device and adds none. Removing one is
+// iam.session.end about oneself, which asks no proof.
+//
 // # How a 503 and a 409 are chosen
 //
 // Every 503 says whether to come back, and httpjson.Unavailable with
@@ -756,6 +766,9 @@ type Options struct {
 	// once ([NoticeClaims]). REQUIRED with an Issuer.
 	Claims NoticeClaims
 
+	// Devices is the browsers people are told on. REQUIRED.
+	Devices Devices
+
 	// Now is the clock.
 	Now func() time.Time
 }
@@ -785,6 +798,7 @@ type Service struct {
 	flights  *flights
 	requests *requestKeys
 	claims   NoticeClaims
+	devices  Devices
 
 	// rehashes are the password rewrites this surface runs after a
 	// sign-in has answered — see [Service.rehashPassword] — and what
@@ -834,6 +848,7 @@ func New(opts Options) (*Service, error) {
 		{"Sealer", opts.Sealer == nil},
 		{"Clients", opts.Clients == nil},
 		{"Audit", opts.Audit == nil},
+		{"Devices", opts.Devices == nil},
 		{"Claims", opts.Issuer != nil && opts.Claims == nil},
 	} {
 		if field.absent {
@@ -856,7 +871,7 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims,
+		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims, devices: opts.Devices,
 	}
 	s.logouts.limit = maxLogoutFollowUps
 	if s.now == nil {

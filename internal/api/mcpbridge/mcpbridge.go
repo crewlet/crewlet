@@ -239,9 +239,10 @@
 //
 // A job's tokens carry NO EXPIRY (runtoken's Lifelong). What ends one is the
 // job's opening on the node holding the run's seat, asked on every request
-// ([Bridge.held]): the run's end closes it, a relaunch replaces it, the seat
-// leaving takes it, and a job id is never minted again. A CAPPED RUN TOO: the
-// holder's collection after the cap closes its opening before ending the job
+// ([Bridge.held]): the job's end closes it ([Bridge.CloseJob]), as the run's
+// does, a relaunch replaces it, the seat leaving takes it, none is opened again
+// for a job its row says is over, and a job id is never minted again. A CAPPED
+// RUN TOO: its collection closes its opening before ending the job
 // (internal/sandbox's Coordinator.collect). An expiry at the cap would be read
 // on each node's own clock, refusing the run's calls before its cap on a node
 // running ahead, and with a bare 401, which a harness reads as a refused
@@ -651,6 +652,10 @@ type Call struct {
 	// ([toolloop.ToolResult.Read]), for the run's record of what its turn read.
 	Read []provenance.Author
 
+	// Posted is where the call put words people read, and the words
+	// ([toolloop.ToolResult.Posted]), which may be a closed meet's outcome.
+	Posted crewletmcp.Posted
+
 	// Source is whose tool the call named ([toolloop.ToolResult.Source]); empty
 	// where nothing resolved it.
 	Source string
@@ -686,8 +691,11 @@ type Call struct {
 
 	// Wrote is the records the call's committed writes created or wrote
 	// (turnctx.Written.Wrote), named as a wake about each is, which the run's
-	// router reads to hand such a wake to the running run (ADR-3065).
-	Wrote []types.WrittenRecord
+	// router reads to hand such a wake to the running run (ADR-3065). WroteItem
+	// is the first work item among them, whole, which a turn on no item is
+	// charged to when it wrote no other (ADR-0022).
+	Wrote     []types.WrittenRecord
+	WroteItem *types.WorkItem
 
 	// Abandoned marks a call NOBODY WAITED FOR when it returned: its harness
 	// cancelled or hung up ([toolsession.Call.Abandoned]), or its opening ended
@@ -1025,15 +1033,30 @@ func (b *Bridge) routeOf(s *Session) (route, error) {
 // ([binding.endKeeping]). A call whose entry was still being written is
 // answered not run.
 func (b *Bridge) Close(runID string) {
+	b.closeWhere(runID, func(*binding) bool { return true })
+}
+
+// CloseJob ends run runID's session as [Bridge.Close] does, where the session is
+// job launch's: what a job's completion closes, which may come late or twice,
+// after the run was launched again. BY THE JOB, so that completion leaves the
+// job working now its tools.
+func (b *Bridge) CloseJob(runID, launch string) {
+	b.closeWhere(runID, func(opened *binding) bool { return opened.id == launch })
+}
+
+// closeWhere ends run runID's opening where it is one which picks.
+func (b *Bridge) closeWhere(runID string, which func(*binding) bool) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	opened := b.runs[runID]
-	delete(b.runs, runID)
-	if opened != nil {
-		delete(b.sessions, opened.id)
+	if opened == nil || !which(opened) {
+		b.mu.Unlock()
+		return
 	}
+	delete(b.runs, runID)
+	delete(b.sessions, opened.id)
 	b.mu.Unlock()
 	opened.end(runEnded)
 }
@@ -2328,13 +2351,15 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 	if res.Unkept {
 		output = tools.UnkeptOutput(output)
 	}
+	wrote := r.written.RecordsSince(r.wroteBefore)
 	after := o.record(Call{
 		Call: tools.Call{Name: r.name, Args: recorded, Output: output, Failed: res.Failed,
 			Images: crewletmcp.ImageRecords(res.Images), Cause: res.Cause},
 		Seq: r.seq, StartedAt: r.started.UTC(), Duration: r.took,
 		Origin: res.Origin, Server: res.Server, Source: res.Source, Held: res.Held,
 		Digest: digest, CallID: r.callID, Committed: r.written.Since(r.before),
-		Wrote: r.written.RecordsSince(r.wroteBefore), Abandoned: abandoned, Read: res.Read,
+		Wrote: wrote, WroteItem: r.written.ItemAmong(wrote), Abandoned: abandoned, Read: res.Read,
+		Posted: res.Posted,
 	}, r.until)
 	return answer{result: toolsession.Result{Output: res.Output, Failed: res.Failed, Images: res.Images},
 		own: own}, after

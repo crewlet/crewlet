@@ -43,6 +43,7 @@ var replayAfterRestart = map[string]replayFate{
 	"mcp.check":           {tolerated: "it starts a server, lists its tools and stops it: a probe a person asked for, on a node it names"},
 	"assistant.frame":     {tolerated: "a one-way frame keeps no id: a copy says only what the original said, until it expires"},
 	"presence":            {tolerated: "a one-way frame keeps no id: a copy says only what the original said, until it expires"},
+	"presence.people":     {tolerated: "a copy holds a person's notifications back a minute, only until their node's next frame"},
 	"browser.frame":       {tolerated: "a one-way frame keeps no id: a copy says only what the original said, until it expires"},
 }
 

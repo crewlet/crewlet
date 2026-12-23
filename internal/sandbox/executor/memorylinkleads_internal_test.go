@@ -149,7 +149,7 @@ func TestALinkIntoACheckoutOrAHarnessesOwnIsNotTaken(t *testing.T) {
 			for _, sh := range shells {
 				var left executorkeep.LeftOuts
 				passed := map[string]bool{}
-				err := s.row.passLinkedAway(t.Context(), underShellBox{Sandbox: box, argv: sh.argv}, paths,
+				err := s.row.passLinkedAway(t.Context(), underShellBox{homeBox: asHomeBox(box), argv: sh.argv}, paths,
 					readLaunchRecord(t, box).Places, passed, &left)
 				if got := leftByPath(sandbox.MemoryTake{LeftOut: left}); err != nil || !maps.Equal(got, want) ||
 					passed[s.scope.stored()] != (tc.why != "") {
@@ -200,11 +200,86 @@ func TestALinkToATreePastTheSearchsBoundIsSaid(t *testing.T) {
 		}
 		link(t, tree, at)
 		for _, sh := range boxShellsAndTools(t) {
-			res, err := underShellBox{Sandbox: box, argv: sh.argv}.Exec(t.Context(), linkLeadsCommand(home, nil, most)+
+			res, err := underShellBox{homeBox: asHomeBox(box), argv: sh.argv}.Exec(t.Context(), linkLeadsCommand(home, nil, most)+
 				"leads scope "+shellword.Quote(at), sandbox.ExecOptions{})
 			if err != nil || res.ExitCode != 0 || res.Stdout != want {
 				t.Errorf("%s: a tree of %d names, %d searched, answers %q (exit %d, %v), want %q", sh.name, names, most,
 					res.Stdout, res.ExitCode, err, want)
+			}
+		}
+	}
+}
+
+// A LINK INTO A HOME IS JUDGED BY WHERE IT LEADS IN THAT HOME: one below a
+// directory named as a harness's own is a home like any other, and a link to a
+// plain directory of it is taken through, under every shell and every find a
+// box may have.
+//
+// Mutation, red: match the names of a harness's own on the whole path.
+func TestALinkInAHomeBelowADirectoryOfAHarnesssNameIsTakenThrough(t *testing.T) {
+	t.Parallel()
+	s := linkedStores(t)[ClaudeCodeName+" "+claudeAutoMemoryStored]
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: filepath.Join(t.TempDir(), ".codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+	paths := PathsFor(box)
+	if !strings.Contains(paths.Home, "/.codex/") {
+		t.Fatalf("the premise: the box's home %s lies below no .codex", paths.Home)
+	}
+	edited := s.linkTo(t, s.dir(t, box), filepath.Join(paths.Home, "notes", "mem"))
+	for _, sh := range boxShellsAndTools(t) {
+		var left executorkeep.LeftOuts
+		err := s.row.passLinkedAway(t.Context(), underShellBox{homeBox: asHomeBox(box), argv: sh.argv}, paths,
+			readLaunchRecord(t, box).Places, map[string]bool{}, &left)
+		if err != nil || !left.Empty() {
+			t.Errorf("under %s the link is left out as %v (%v), want it taken through", sh.name, left, err)
+		}
+	}
+	take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := changesByPath(take)[s.files[1]]; !ok || c.Captured == nil || *c.Captured != edited || !take.LeftOut.Empty() {
+		t.Errorf("the take changes %v and leaves out %v, want the note changed behind the link",
+			keysOf(changesByPath(take)), leftByPath(take))
+	}
+}
+
+// A LINK TO THE HOME, OR TO WHAT HOLDS IT, IS REFUSED WHEREVER THE HOME'S OWN
+// DIRECTORIES LIE: with every one of a harness's and the executor's a link to
+// somewhere else, none of them tells that the link leads around them.
+//
+// Mutations, each red: let the home pass; let what holds it pass.
+func TestALinkAroundAHomeWhoseOwnDirectoriesLieElsewhereIsRefused(t *testing.T) {
+	t.Parallel()
+	box := storesBox(t)
+	home, elsewhere, at := filepath.Join(t.TempDir(), "home"), t.TempDir(), t.TempDir()
+	own := harnessOwnDirs(PathsFor(box))
+	for i, dir := range own {
+		target := filepath.Join(elsewhere, strconv.Itoa(i))
+		for _, made := range []string{target, filepath.Join(home, path.Dir(dir))} {
+			if err := os.MkdirAll(made, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		link(t, target, filepath.Join(home, dir))
+	}
+	for name, target := range map[string]string{"home": home, "above": filepath.Dir(home)} {
+		link(t, target, filepath.Join(at, name))
+		for _, sh := range boxShellsAndTools(t) {
+			res, err := underShellBox{homeBox: asHomeBox(box), argv: sh.argv}.Exec(t.Context(),
+				linkLeadsCommand(home, own, memoryLinkedMaxNames)+"leads scope "+shellword.Quote(filepath.Join(at, name)),
+				sandbox.ExecOptions{})
+			if err != nil || res.ExitCode != 0 || res.Stdout != "Hscope\x00" {
+				t.Errorf("%s: a link to the home's %s answers %q (exit %d, %v), want it refused", sh.name, name, res.Stdout,
+					res.ExitCode, err)
 			}
 		}
 	}
@@ -311,7 +386,7 @@ func TestAStatedPlaceTheRunMadeALinkIsRestoredAgain(t *testing.T) {
 	for _, sh := range boxShellsAndTools(t) {
 		t.Run(sh.name, func(t *testing.T) {
 			r, plain, _ := memoryBox(t)
-			box := underShellBox{Sandbox: plain, argv: sh.argv}
+			box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
 			home := PathsFor(box).Home
 			notes, target := filepath.Join(home, "notes"), filepath.Join(home, "dotfiles", "mem")
 			saidAt(t, box, "~/notes/")

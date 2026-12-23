@@ -177,7 +177,7 @@ func (r *Runner) DefersMCPAt() int {
 	return 0
 }
 
-// runnerFloor is the one release the runner of the harness named name drives,
+// runnerFloor is the oldest release the runner of the harness named name drives,
 // its built-in profile's executor floor (harnessprofile.Executor.Floor), which
 // the doctor reads too: every behaviour of the runner, and its declared peak
 // ([Harness.ResidentPeak]), was measured on it. "" for Claude Code, whose
@@ -211,18 +211,6 @@ type artifactHolder interface {
 // does nothing where nothing is held.
 type homeKeeper interface {
 	homeRestore(p Paths) string
-}
-
-// homeMender is a harness whose run lays its entries into a file of the home's
-// own and puts the home's back as it ends, and whose entries a run killed first
-// leaves are taken out by name, every other entry kept, an edit made since
-// included: Go, not a shell command, so it is no [homeKeeper]. The clear before
-// every run, whichever harness it runs, calls it ([Runner.ClearArtifacts]); it
-// does nothing where nothing is held. A record of the run's a run left lost
-// ([shapeLost]) never fails it: what it then cannot take out stays, and it
-// answers what, for the launch's transcript ([sandbox.HomeLeft]).
-type homeMender interface {
-	mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error)
 }
 
 // artifactDirHolder is a harness whose runs leave directories of their own in
@@ -278,6 +266,7 @@ var _ sandbox.PointReader = (*Runner)(nil)
 // rate ([sandbox.SessionTraits.Charge]); a mark for a harness that reads none.
 func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	box = homeFiles(box)
 
 	h, ok := r.harness.(boxPointHarness)
 	if !ok {

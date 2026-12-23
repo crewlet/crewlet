@@ -1,6 +1,7 @@
 package executordomain
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -34,11 +35,45 @@ func TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing(t *testing.T) {
 			t.Parallel()
 			e := newEstate(t)
 			due := monday.Add(time.Hour)
-			set := FollowUpSet{V: baseRecordVersion, Handle: "ana", ID: uuid.NewString(),
+			set := FollowUpSet{Handle: "ana", ID: uuid.NewString(),
 				Turn: "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6d", Task: "Check the deploy.", At: due, Until: due,
 				Next: due, WorkingFor: tc.w}
 			if _, written := e.apply(SeatSubject("ana"), OpFollowUpSet, seatScope("ana"), set); written != tc.rows {
 				t.Errorf("the set wrote %d rows, want %d", written, tc.rows)
+			}
+		})
+	}
+}
+
+// A FOLLOW-UP NAMING ITS WORK ITEM IS RETAINED BY A BUILD THAT WOULD APPLY IT
+// WITHOUT THE ITEM, and one naming none is read by the first build that reads a
+// follow-up at all, which is what an engine sets beside an older node.
+//
+// Mutation: drop the item's row from versionedFields, and the first case goes red.
+func TestAFollowUpNamingItsItemIsRetainedByAnOlderReader(t *testing.T) {
+	t.Parallel()
+	due := monday.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		item  *types.WorkItem
+		needs []string
+	}{
+		"on a task": {&types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
+			[]string{opFollowUpSetField, fieldFollowUpItem}},
+		"on none": {nil, []string{opFollowUpSetField}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			encoded := newEstate(t).encode(SeatSubject("ana"), OpFollowUpSet, seatScope("ana"),
+				FollowUpSet{Handle: "ana", ID: uuid.NewString(),
+					Turn: "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6d", Task: "Check the deploy.", At: due, Until: due,
+					Next: due, WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}, WorkItem: tc.item})
+			env, err := Domain{}.Envelope(encoded)
+			if err != nil {
+				t.Fatalf("envelope the set: %v", err)
+			}
+			slices.Sort(tc.needs)
+			if got := slices.Sorted(slices.Values(env.Needs)); !slices.Equal(got, tc.needs) {
+				t.Errorf("the set needs %q, want %q: a build that lacks one of them must retain it", got, tc.needs)
 			}
 		})
 	}

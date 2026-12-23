@@ -207,6 +207,9 @@ const (
 	PlatformMailAttempts  = "crewlet.platform_mail.attempts"
 	PlatformMailExpired   = "crewlet.platform_mail.expired"
 	PlatformMailNotQueued = "crewlet.platform_mail.not_queued"
+
+	// Push messages to people's browsers, recorded by internal/pushdevice.
+	PushMessages = "crewlet.push.messages"
 )
 
 // THE DASHBOARD ASSISTANT'S INSTRUMENTS, recorded by internal/assistant. No

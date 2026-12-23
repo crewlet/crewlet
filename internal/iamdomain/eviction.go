@@ -168,12 +168,7 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string,
 	if err := w.mayOperate(OpEviction); err != nil {
 		return statelog.Result{}, err
 	}
-	// A GATE'S PAYLOAD IS PINNED ([GateRecordVersion]) and its record stays
-	// at the base version ([MutationRecord.readByEveryBuild]): a node must
-	// never be able to defer the record that gates it.
-	mutation, err := EncodeEviction(Eviction{
-		V: GateRecordVersion, Readmit: readmit, By: w.Actor,
-	})
+	mutation, err := EncodeEviction(Eviction{Readmit: readmit, By: w.Actor})
 	if err != nil {
 		return statelog.Result{}, err
 	}
@@ -248,14 +243,13 @@ func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, err
 // THE OPERATOR IS THE AUTHOR, on the record and the `by` of the audit row a
 // replay writes, since who moved the log is what `iam_log_generations` is read
 // for; nobody named is the node ([generationActor]). No credential: it writes
-// no trail row to read one. PINNED AT THE BASE VERSION ([Encode]): it is not a
-// gate, and a version a peer cannot read would defer the record saying its log
-// moved on.
+// no trail row to read one. EVERY BUILD READS IT ([MutationRecord.readByEveryBuild]):
+// it is not a gate, so a peer that could not would defer the record saying its
+// log moved on.
 func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.GenerationRecord, bool, error) {
 	subject := GenerationSubject(f.Generation)
 	author, kind := generationActor(f)
 	mutation, err := EncodeGeneration(Generation{
-		V:                  GateRecordVersion,
 		Generation:         f.Generation,
 		PrevLastSeqSeen:    f.Inputs.Highest,
 		From:               f.Inputs.Through,
@@ -272,8 +266,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	// names, and the eviction gate reads the node that wrote it.
 	payload, err := Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			V: BaseRecordVersion, OpID: opID,
-			Subject: subject, Op: OpGeneration, CreatedAt: f.At.UTC(),
+			OpID: opID, Subject: subject, Op: OpGeneration, CreatedAt: f.At.UTC(),
 			Scope: RootScope(), Gen: f.Generation, Writer: f.Writer,
 		},
 		Mutation:  mutation,

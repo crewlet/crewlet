@@ -184,22 +184,20 @@ func hermesPluginSettings(req sandbox.RunRequest, paths Paths, nested *hermesNes
 	return json.Marshal(settings)
 }
 
-// hermesSkillDir is the directory a skill is installed in under
-// [Paths.HermesSkills]: its listed name.
-func hermesSkillDir(s sandbox.Skill) string { return s.Listed() }
-
-// WriteConfig writes what a Hermes run starts from, all of it under the work
+// WriteConfig writes what a Hermes run starts from: the run's skills beside
+// the home's own, held so ([writeRunSkills]), and all else under the work
 // directory, for its script to install once the release is known to be one
 // the runner drives ([hermesInstall]): the standing instructions
 // ([Paths.System]), the overlay for the session it was asked to work in and,
 // where it was handed two wirings, for one of its own; the plugin, its
-// settings and the routes it reads; the run's skills; and the carry script.
+// settings and the routes it reads; and the carry script.
 // The box's own Hermes configuration is never written ([hermesOverlay]).
 //
 // THE STANDING INSTRUCTIONS ARE TOLD OF NOTES on a run wired to them
 // ([withNoteInstruction]).
 func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	// EVERY REFUSAL BEFORE THE BOX IS TOUCHED: a refused launch leaves the
 	// box as it found it, as every runner's WriteConfig does.
 	system := req.System
@@ -212,6 +210,10 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 			hermesSystemMaxBytes)
 	}
 	overlay, err := hermesOverlay(req.MCPServers, req.WebDenied)
+	if err != nil {
+		return "", err
+	}
+	skills, err := runSkillFiles(req.Skills)
 	if err != nil {
 		return "", err
 	}
@@ -254,13 +256,6 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 	if system != "" {
 		files = append(files, hermesFile{paths.System(), []byte(system), "Hermes's standing instructions"})
 	}
-	for _, s := range req.Skills {
-		file, err := skillFile(s.Listed(), s.Description, s.Body)
-		if err != nil {
-			return "", err
-		}
-		files = append(files, hermesFile{stage + "/skills/" + hermesSkillDir(s) + "/SKILL.md", file, fmt.Sprintf("the run's skill %q", s.Listed())})
-	}
 	write := func(path string, body []byte, what string) error {
 		if err := box.WriteFile(ctx, path, body); err != nil {
 			return fmt.Errorf("executor: writing %s: %w", what, err)
@@ -284,7 +279,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 	if err := hermesRoutes(write, req, wired, paths.HermesNotesURL(), paths.HermesSkillsURL()); err != nil {
 		return "", err
 	}
-	return "", nil
+	return "", writeRunSkills(ctx, box, paths, skills, paths.HermesSkills(), paths.HermesSkillHeld)
 }
 
 // hermesFile is one file WriteConfig writes: its path, its body and what it
@@ -314,17 +309,14 @@ func hermesRoutes(write func(string, []byte, string) error, req sandbox.RunReque
 
 // hermesInstall is the part of a run's script that installs what WriteConfig
 // staged into the Hermes home, after the release gate: the plugin, enabled
-// by its name in the home's config.yaml, the rest of that file kept; the skills
-// an earlier run installed removed and the run's own installed beside the box's
-// ([Paths.HermesSkills]).
-func hermesInstall(req sandbox.RunRequest, paths Paths) string {
+// by its name in the home's config.yaml, the rest of that file kept.
+func hermesInstall(paths Paths) string {
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	stage := paths.HermesStage()
-	installed := q(paths.HermesInstalledSkills())
-	line(`mkdir -p %s %s && rm -rf %s && cp -R %s %s || { echo 'crewlet: the runner'"'"'s Hermes plugin could not be installed, so the run does not start' >&2; exit 1; }`,
-		q(paths.HermesRunHome()+"/plugins"), q(paths.HermesSkills()), q(paths.HermesPlugin()), q(stage+"/plugin"),
+	line(`mkdir -p %s && rm -rf %s && cp -R %s %s || { echo 'crewlet: the runner'"'"'s Hermes plugin could not be installed, so the run does not start' >&2; exit 1; }`,
+		q(paths.HermesRunHome()+"/plugins"), q(paths.HermesPlugin()), q(stage+"/plugin"),
 		q(paths.HermesPlugin()))
 	// NEVER `hermes plugins enable`, which settles the whole install's Python
 	// environment too, through a linked `installs` the person's own (read in
@@ -334,14 +326,5 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	b.WriteString(hermesLauncherRefusal(paths))
 	line(`po=$(hcarry plugon %[1]s %[2]s); case "$po" in 'crewlet-carry ok') ;; 'crewlet-carry short '?*) unchecked "${po#crewlet-carry short }";; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent'"'"'s configuration does not take the run'"'"'s own plugin: %%s. The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; *) hlauncher; echo 'crewlet: %[1]s could not be added to the plugins Hermes Agent loads (plugins.enabled in its config.yaml), so the run does not start' >&2; exit 1;; esac`,
 		hermesPluginName, q(paths.HermesLastWord()))
-	line(`if [ -s %[1]s ]; then while IFS= read -r s; do case "$s" in ''|*/*|.*) ;; *) rm -rf %[2]s/"$s";; esac; done < %[1]s; fi`,
-		installed, q(paths.HermesSkills()))
-	line(`: > %s.next || exit 1`, installed)
-	for _, s := range req.Skills {
-		dir := hermesSkillDir(s)
-		line(`rm -rf %[1]s && cp -R %[2]s %[1]s && printf '%%s\n' %[3]s >> %[4]s.next || { echo 'crewlet: the run'"'"'s skill %[3]s could not be installed, so the run does not start' >&2; exit 1; }`,
-			q(paths.HermesSkills()+"/"+dir), q(stage+"/skills/"+dir), q(dir), installed)
-	}
-	line(`mv -f %[1]s.next %[1]s || exit 1`, installed)
 	return b.String()
 }

@@ -47,6 +47,7 @@ var oneShots = map[string]oneShot{
 	"kimi-nested":       {run: runKimiNested, config: true},
 	"opencode-nested":   {run: runOpenCodeNested, config: true},
 	"codex-renew":       {run: runCodexRenew, config: true},
+	"copies-retake":     {run: runCopiesRetake, config: true},
 	"codex-resume":      {run: runCodexResume, config: true},
 	"codex-remember":    {run: runCodexRemember, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
@@ -63,6 +64,7 @@ var oneShots = map[string]oneShot{
 	"checkout-start":    {run: runCheckoutStart, config: true},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
+	"copilot-untrust":   {run: runCopilotUntrust, config: true},
 }
 
 // oneShot is one adapter run once: its run, and whether it reads -config,
@@ -118,6 +120,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.children, "children", "", "")
 	set.StringVar(&f.daemonStart, "daemon-start", "", "")
 	set.StringVar(&f.daemonLogs, "daemon-logs", "", "")
+	set.StringVar(&f.home, "home", "", "")
 	f.digests = digestFlag{}
 	set.Var(f.digests, "skill-digest", "")
 	set.StringVar(&f.rollout, "rollout", "", "")

@@ -30,7 +30,7 @@ func TestAMalformedUnmergedTextIsRefused(t *testing.T) {
 	other.Content, unkind.Kind = "another's", "novel"
 	record := func(change func(p *HarnessFiles)) HarnessFiles {
 		turn := executorkeep.TurnProvenance{Turn: newTurn()}
-		p := HarnessFiles{V: 1, Handle: "ana", Harness: "claude-code", Turn: &turn, Unmerged: []HarnessUnmerged{good}}
+		p := HarnessFiles{Handle: "ana", Harness: "claude-code", Turn: &turn, Unmerged: []HarnessUnmerged{good}}
 		change(&p)
 		return p
 	}
@@ -76,7 +76,7 @@ func TestAnUnmergedTextIsTheTurnsItNames(t *testing.T) {
 	e := newEstate(t)
 	apply := func(turn executorkeep.TurnProvenance, says string, texts ...HarnessUnmerged) int {
 		_, rows := e.apply(HarnessSubject("ana", "claude-code"), OpHarnessApply, harnessScope("ana"),
-			HarnessFiles{V: baseRecordVersion, Handle: "ana", Harness: "claude-code", Turn: &turn, Unmerged: texts,
+			HarnessFiles{Handle: "ana", Harness: "claude-code", Turn: &turn, Unmerged: texts,
 				Put: []HarnessPut{{Path: "a.md", Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
 					Digest: executorkeep.FileDigest(says), Size: int64(len(says)), Content: says,
 					Entries: []HarnessEntries{{Turn: turn.Turn, Keys: []string{""}}}}}})
@@ -120,7 +120,7 @@ func TestADropAppliedAgainLeavesALaterText(t *testing.T) {
 		Digest: executorkeep.FileDigest("lost"), Size: 4, Content: "lost", Turn: "t"}
 	apply := func(gone []HarnessUnmergedText, texts ...HarnessUnmerged) {
 		e.apply(HarnessSubject("ana", "claude-code"), OpHarnessApply, harnessScope("ana"),
-			HarnessFiles{V: baseRecordVersion, Handle: "ana", Harness: "claude-code", Turn: &turn, Unmerged: texts,
+			HarnessFiles{Handle: "ana", Harness: "claude-code", Turn: &turn, Unmerged: texts,
 				UnmergedGone: gone, Put: []HarnessPut{{Path: "a.md", Kind: executorkeep.FileMemory,
 					Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest("s"), Size: 1, Content: "s",
 					Entries: []HarnessEntries{{Turn: "t", Keys: []string{""}}}}}})

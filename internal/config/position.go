@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -119,10 +120,14 @@ func (idx *bufferIndex) find(line int, match func(placed) bool) (position, bool)
 // So the detail is read with `.` matching a newline — read up to the first
 // one, the failure matched nothing and was reported with no path and no line.
 var (
-	unknownFieldRE    = regexp.MustCompile(`^line (\d+): field (\S+) not found in type (\S+)$`)
-	positionedLineRE  = regexp.MustCompile(`(?s)^line (\d+): (.*)$`)
-	cannotUnmarshalRE = regexp.MustCompile(`^cannot unmarshal (!!\w+)`)
-	syntaxLineRE      = regexp.MustCompile(`^yaml: line (\d+):`)
+	unknownFieldRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^line (\d+): field (\S+) not found in type (\S+)$`)
+	})
+	positionedLineRE  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?s)^line (\d+): (.*)$`) })
+	cannotUnmarshalRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^cannot unmarshal (!!\w+)`)
+	})
+	syntaxLineRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^yaml: line (\d+):`) })
 )
 
 // typeFault translates one line of a yaml.TypeError into a fault on the node
@@ -132,7 +137,7 @@ func (idx *bufferIndex) typeFault(line string) *Fault {
 		f.pos = idx.input[f.pos]
 		return f
 	}
-	if m := unknownFieldRE.FindStringSubmatch(line); m != nil {
+	if m := unknownFieldRE().FindStringSubmatch(line); m != nil {
 		lineNo, _ := strconv.Atoi(m[1])
 		name := strings.Trim(m[2], `"`)
 		pos, _ := idx.find(lineNo, func(c placed) bool { return c.key && c.node.Value == name })
@@ -144,7 +149,7 @@ func (idx *bufferIndex) typeFault(line string) *Fault {
 		return &Fault{Kind: ErrUnknownField, pos: pos, Detail: fmt.Sprintf(
 			"%q isn't a setting. Check the spelling and the block it's under", name)}
 	}
-	if m := positionedLineRE.FindStringSubmatch(line); m != nil {
+	if m := positionedLineRE().FindStringSubmatch(line); m != nil {
 		lineNo, _ := strconv.Atoi(m[1])
 		return &Fault{Kind: ErrShape, Detail: m[2], pos: idx.valueOn(lineNo, m[2])}
 	}
@@ -156,7 +161,7 @@ func (idx *bufferIndex) typeFault(line string) *Fault {
 // out of a line that holds several: in `- token_budget: abc` the list item's
 // mapping starts on the same line as the value, and the mapping comes first.
 func (idx *bufferIndex) valueOn(line int, detail string) position {
-	if m := cannotUnmarshalRE.FindStringSubmatch(detail); m != nil {
+	if m := cannotUnmarshalRE().FindStringSubmatch(detail); m != nil {
 		if pos, ok := idx.find(line, func(c placed) bool {
 			return !c.key && c.node.ShortTag() == m[1]
 		}); ok {
@@ -183,7 +188,7 @@ func (idx *bufferIndex) relocate(err error) error {
 			}
 			out = append(out, &moved)
 		default:
-			if m := positionedLineRE.FindStringSubmatch(leaf.Error()); m != nil {
+			if m := positionedLineRE().FindStringSubmatch(leaf.Error()); m != nil {
 				lineNo, _ := strconv.Atoi(m[1])
 				out = append(out, &Fault{Kind: ErrShape, Detail: m[2], pos: idx.valueOn(lineNo, "")})
 				continue
@@ -256,7 +261,7 @@ func placeInDocument(doc *yaml.Node, err error) error {
 // no path, carrying the line yaml names when it names one.
 func syntaxFault(err error) *Fault {
 	f := &Fault{Kind: ErrShape, Detail: err.Error()}
-	if m := syntaxLineRE.FindStringSubmatch(err.Error()); m != nil {
+	if m := syntaxLineRE().FindStringSubmatch(err.Error()); m != nil {
 		f.Line, _ = strconv.Atoi(m[1])
 	}
 	return f
@@ -300,12 +305,14 @@ func carryFaults(err error) error {
 // it: every one of those starts with "line ".
 const carriedMarker = "crewlet-fault:"
 
-var carriedRE = regexp.MustCompile(`(?s)^crewlet-fault: line=(\d+) column=(\d+) key=(true|false) kind=(\w+): (.*)$`)
+var carriedRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?s)^crewlet-fault: line=(\d+) column=(\d+) key=(true|false) kind=(\w+): (.*)$`)
+})
 
 // parseCarried reads a fault back from a line [carryFaults] wrote, still in
 // the coordinates of the decoder that collected it.
 func parseCarried(line string) (*Fault, bool) {
-	m := carriedRE.FindStringSubmatch(line)
+	m := carriedRE().FindStringSubmatch(line)
 	if m == nil {
 		return nil, false
 	}

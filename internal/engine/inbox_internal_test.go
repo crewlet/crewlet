@@ -65,7 +65,7 @@ func TestTheTrackerApplierTheRegisterBuildsFeedsTheInbox(t *testing.T) {
 		}
 		record := statelog.Record{
 			Envelope: statelog.Envelope{
-				V: rec.V, Kind: string(rec.Subject.Kind),
+				Needs: rec.Needs, Kind: string(rec.Subject.Kind),
 				Subject: statelog.Subject{Kind: string(rec.Subject.Kind), ID: rec.Subject.ID},
 				Op:      string(rec.Op), OpID: rec.OpID, Writer: rec.Writer,
 			},
@@ -137,7 +137,7 @@ func inboxRecord(t *testing.T, op worklet.OpKind, payload any,
 	}
 	return worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "t-1-" + string(op),
+			OpID:    "t-1-" + string(op),
 			Subject: worklet.TaskSubject("t-1"), Op: op,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(),
 			Writer:    "node-a", Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},

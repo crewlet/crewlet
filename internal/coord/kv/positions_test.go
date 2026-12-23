@@ -15,6 +15,37 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
+// ONE RECORD THAT DOES NOT DECODE FAILS THE WHOLE LISTING OF WHAT THE REGISTER
+// HOLDS OF EACH NODE, naming its key: the gate that asks counts who may read a
+// record, and an answer short of one node, or of all of one class, would let a
+// writer past a node that can't read it.
+//
+// Mutation: skip a record of any of the three classes that does not decode.
+func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := openFleet(t, embeddedNATS(t))
+	if err := store.PutPositions(ctx, coord.NodePositions{NodeID: "node-1",
+		Domains: map[string]coord.DomainPosition{}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{coord.PositionKey("node-2"), coord.CaptureStampKey("node-2"),
+		coord.RetirementKey("node-2")} {
+		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
+			t.Fatal(err)
+		}
+		if nodes, err := store.NodeRecords(ctx); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("with %s unreadable the listing answers %+v, %v, want an error that names the key", key, nodes, err)
+		}
+		if err := store.positions.Delete(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if nodes, err := store.NodeRecords(ctx); err != nil || len(nodes.Positions) != 1 {
+		t.Errorf("with every record readable the listing answers %+v, %v, want node-1's row", nodes, err)
+	}
+}
+
 // A LATER BUILD'S RECORD OF WHAT IT READS IS AN ANSWER HERE, past every bound
 // this build writes one within: refused, it would leave that node unread on
 // every older one until the roll ended, and each writer waiting on it with it.

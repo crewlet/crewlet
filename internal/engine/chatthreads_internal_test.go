@@ -185,6 +185,11 @@ func (noReaderViews) Activity(context.Context, string, chatlet.ActivityQuery,
 	return chatlet.Activity{}, errNoReaderViews
 }
 
+func (noReaderViews) Waiting(context.Context, string, chatlet.WaitingQuery,
+	statelog.Freshness) (chatlet.WaitingMessages, error) {
+	return chatlet.WaitingMessages{}, errNoReaderViews
+}
+
 func (noReaderViews) Threads(context.Context, string, chatlet.ThreadsQuery,
 	statelog.Freshness) (chatlet.FollowedThreads, error) {
 	return chatlet.FollowedThreads{}, errNoReaderViews

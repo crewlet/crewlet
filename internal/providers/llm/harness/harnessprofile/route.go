@@ -42,11 +42,17 @@ func (p *Profile) IdentityVariables(env map[string]string) []string {
 // for name: itself, or, ending in "*", every variable that begins with what is
 // before it and is no credential, since an entry's identity takes none.
 func (p *Profile) standsFor(declared, name string) bool {
+	return stands(declared, name) && (name == declared || !p.signsIn(name))
+}
+
+// stands is [Profile.standsFor] with no profile to say what signs it in: a family
+// takes no credential by its name.
+func stands(declared, name string) bool {
 	start, family := strings.CutSuffix(declared, "*")
 	if !family {
 		return name == declared
 	}
-	return strings.HasPrefix(name, start) && !p.signsIn(name) && !IsCredentialName(name)
+	return strings.HasPrefix(name, start) && !IsCredentialName(name)
 }
 
 // ErrNotRoute is a route variable's value that is no route ([Profile.RouteValue]).

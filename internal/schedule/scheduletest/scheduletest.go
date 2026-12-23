@@ -38,7 +38,8 @@
 //
 //   - a read and a Purge of an empty ledger, before anything is claimed;
 //   - Claim after a refused Claim of the same identity;
-//   - the rows after a refused Claim, which must still be the FIRST row;
+//   - the rows after a refused Claim, or a second Record, which must still be
+//     the FIRST row;
 //   - Purge twice in succession, the second finding nothing;
 //   - Claim of an identity a Purge has just dropped, which must be granted:
 //     the case that catches a sweep that drops the record and keeps the key;
@@ -346,6 +347,21 @@ var claimCases = []testCase{
 		if !rows[0].ScheduledAt.Equal(first.ScheduledAt) {
 			h.t.Fatalf("scheduled_at moved to %v, want %v", rows[0].ScheduledAt, first.ScheduledAt)
 		}
+	}},
+
+	{"a_record_adds_a_row_only_where_there_is_none", func(h *harness) {
+		first := aRun(aKey())
+		second := first
+		second.Outcome = schedule.OutcomeSkippedCatchup
+		for _, run := range []schedule.Run{first, second} {
+			if err := h.l.Record(h.ctx, run); err != nil {
+				h.t.Fatalf("Record(%s): unexpected error: %v", keyString(run.FireKey), err)
+			}
+		}
+		if rows := h.rows(); len(rows) != 1 || rows[0].Outcome != first.Outcome {
+			h.t.Fatalf("the ledger holds %+v, want the first record alone", rows)
+		}
+		h.refused(first)
 	}},
 
 	{"every_field_of_the_identity_is_part_of_it", func(h *harness) {

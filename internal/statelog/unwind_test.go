@@ -36,7 +36,7 @@ func restoredAt(seq uint64) time.Time {
 func offerRestored(h *applyHarness, seqs ...uint64) {
 	for _, seq := range seqs {
 		h.fetch.offerStored(seq, restoredAt(seq),
-			env(seq, "edit", fmt.Sprintf("r%d", seq), fmt.Sprintf("op-restored-%d", seq), 1))
+			env(seq, "edit", fmt.Sprintf("r%d", seq), fmt.Sprintf("op-restored-%d", seq), nil))
 	}
 }
 
@@ -127,7 +127,7 @@ func TestBarriersReachedPastTheCheckpointAreNotTheBaseARestoredLogIsAdmittedAgai
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	ended := h.stopping(t)
 	until(t, "the writes before the hold", func() bool { return h.runner.Committed().Seq >= 3 })
@@ -182,7 +182,7 @@ func TestATailTheBudgetSplitIsDroppedAtAFailedFetch(t *testing.T) {
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	loop := h.looping(t)
 	until(t, "the writes before the hold", func() bool { return h.runner.Committed().Seq >= 3 })
@@ -197,7 +197,7 @@ func TestATailTheBudgetSplitIsDroppedAtAFailedFetch(t *testing.T) {
 	// hand, so the restore finds no tail to drop and it is applied.
 	run := make([]statelog.Envelope, 0, 3)
 	for seq := uint64(4); seq <= 6; seq++ {
-		run = append(run, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		run = append(run, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	h.fetch.offerTogether(4, run...)
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
@@ -240,13 +240,13 @@ func TestWhatTheReorderBufferHoldsIsDroppedAtAFailedFetch(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	loop := h.looping(t)
 	until(t, "the writes before the hole", func() bool { return h.runner.Committed().Seq >= 3 })
 
-	h.fetch.offer(5, env(5, "edit", "5", "op-5", 1))
-	h.fetch.offer(6, env(6, "edit", "6", "op-6", 1))
+	h.fetch.offer(5, env(5, "edit", "5", "op-5", nil))
+	h.fetch.offer(6, env(6, "edit", "6", "op-6", nil))
 	until(t, "the loop taking the two above the hole", func() bool {
 		pending, _ := h.fetch.Pending(t.Context())
 		return pending == 0
@@ -283,7 +283,7 @@ func TestAnEndReadBelowTheReachedPositionOwesAVerification(t *testing.T) {
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	ended := h.stopping(t)
 	until(t, "the writes before the hold", func() bool { return h.runner.Committed().Seq >= 3 })
@@ -339,7 +339,7 @@ func TestABarrierWaitingBesideTheLoopAtADoubtIsDropped(t *testing.T) {
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
 	for seq := uint64(1); seq <= 3; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), nil))
 	}
 	loop := h.looping(t)
 	until(t, "the writes before the hold", func() bool { return h.runner.Committed().Seq >= 3 })

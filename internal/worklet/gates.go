@@ -203,22 +203,9 @@ func markedTask(subj statelog.Subject) (string, bool) {
 	return "", false
 }
 
-// GateRecordVersion is the SHAPE version every gate-installing record's
-// payload carries, FOR EVER.
-//
-// A node that deferred a gate would go on applying every record it gates, with
-// no inverse to repair it, so an un-decodable gate record STOPS the applier
-// until the node is upgraded, and pinning the shape (it only grows by addition)
-// means no shape change can cost a stop. A change to what a gate's APPLY does
-// is written instead at a RECORD version above every older build (a
-// [versionedFields] row carrying [statelog.VersionedField.Gate]), where the
-// framework halts that build. It keeps its kind and op: [Domain.InstallsGate] reads the envelope, and one an
-// older build does not know is no gate to it, deferred or retried for ever.
-const GateRecordVersion = 1
-
-// purgeMutation is a purge's payload.
+// purgeMutation is a purge's payload: a gate's, so its shape evolves as
+// [Eviction]'s does.
 type purgeMutation struct {
-	V      int    `json:"v"`
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -392,7 +379,7 @@ func (w *Writer) PurgeTask(ctx context.Context, opID, id, project, reason string
 					"key %s opens task %s: %w", current.Key, current.ID, err)
 			}
 			decision, err := w.decide(ctx, tx, stamp, subject, OpPurge, ChangePurged, scope, opID,
-				purgeMutation{V: GateRecordVersion, Reason: reason},
+				purgeMutation{Reason: reason},
 				purgeWake(current, collision, reason, w.Actor, w.Leads), at)
 			if err != nil {
 				return statelog.Decision{}, err
@@ -459,7 +446,7 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string, readmit bool
 		},
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decide(ctx, tx, stamp, subject, OpEviction, "", scope, opID, Eviction{
-				V: GateRecordVersion, NodeID: nodeID,
+				NodeID:    nodeID,
 				EvictedBy: w.Actor, EvictedAt: at, Readmitted: readmit,
 			}, nil, at)
 		},

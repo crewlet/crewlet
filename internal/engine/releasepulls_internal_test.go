@@ -102,3 +102,32 @@ func TestAFreePlanReleaseIsJudgedOnItsDeclaredChecks(t *testing.T) {
 		t.Errorf("checks declared for another branch read %+v, %v; want none required", none.Required, err)
 	}
 }
+
+// A RELEASE REQUEST NAMES ONLY THE COMPANY'S OWN REPOSITORIES: a pull request
+// or a repository under one of its owners, in any case, and nothing under
+// another owner or where a path step stands for the repository.
+//
+// Mutation: drop the owner's check from Ref or Repo, and this fails.
+func TestAReleaseRequestNamesOnlyTheCompanysRepositories(t *testing.T) {
+	t.Parallel()
+	e := &Engine{}
+	e.githubPulls.wire(&github.SeatLookup{Opts: github.SeatAppOptions{WebBase: "https://github.com"}},
+		[]string{"acme"})
+	pulls := releasePulls{engine: e}
+	for address, want := range map[string]string{
+		"https://github.com/Acme/Web":     "acme/web",
+		"https://github.com/acme/web.git": "acme/web",
+		"https://github.com/other/web":    "",
+		"https://github.com/acme/..":      "",
+	} {
+		repo, ok := pulls.Repo(address)
+		if ok != (want != "") || ok && repo.Owner+"/"+repo.Repo != want {
+			t.Errorf("the repository at %s = %+v (%v), want %q", address, repo, ok, want)
+		}
+		ref, ok := pulls.Ref(address + "/pull/5")
+		if isPull := want != "" && address != "https://github.com/acme/web.git"; isPull &&
+			(!ok || ref.Owner+"/"+ref.Repo != want || ref.Number != 5) || want == "" && ok {
+			t.Errorf("the pull request at %s/pull/5 = %+v (%v), want one of %q", address, ref, ok, want)
+		}
+	}
+}

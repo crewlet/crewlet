@@ -570,6 +570,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 	return toolloop.ToolResult{
 		Output: res.Output, Images: res.Images, Failed: res.Failed, Cause: res.Cause,
 		Origin: e.Origin, Server: server, Source: e.Origin, Unkept: e.OutputUnkept, Read: res.Read,
+		Posted: res.Posted,
 	}, nil
 }
 

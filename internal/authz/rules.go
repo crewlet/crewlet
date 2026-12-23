@@ -573,10 +573,10 @@ const (
 
 	// --- the identity directory -------------------------------------- //
 	//
-	// SEVEN VERBS FOR TWENTY ROUTES: routes differ in what they do, not in how
-	// they are decided. Three questions separate them: a person or the
-	// directory, does it CHANGE anything, and for somebody's own credentials,
-	// may a machine token acting as them make it ([Presence]).
+	// FEWER VERBS THAN ROUTES: routes differ in what they do, not in how they
+	// are decided. Three questions separate them: a person or the directory,
+	// does it CHANGE anything, and for somebody's own credentials, may a
+	// machine token acting as them make it ([Presence]).
 	ActionDirectoryRead  Action = "iam.read"
 	ActionDirectoryWrite Action = "iam.write"
 	// ActionSeatsRead is everybody's read of WHO HOLDS EACH HUMAN SEAT: the
@@ -611,6 +611,10 @@ const (
 	// decide both a permissions edit and the issue of a password.
 	ActionSignInWrite Action = "iam.signin.write"
 	ActionSessionEnd  Action = "iam.session.end"
+	// ActionDeviceWrite turns notifications on in ONE PERSON's BROWSER, which
+	// is told what waits on them once the session it was added from has run
+	// out (internal/pushdevice). Removing one is [ActionSessionEnd].
+	ActionDeviceWrite Action = "iam.device.write"
 
 	// ActionSessionInvalidate ends EVERY session in the company at once, the
 	// restore runbook's last step. Its own verb: it cannot be taken back for
@@ -1805,6 +1809,11 @@ var rules = map[Action]rule{
 	// what it ends includes the token.
 	ActionSessionEnd: {class: ClassDirectory, recency: iam.RecencyStepUp,
 		selfRecency: iam.RecencyAny, presence: PresenceRequiredForOthers, assist: AssistApprove},
+	// ADDING A DEVICE ASKS A MINT'S PROOF, because it outlives its session as a
+	// token does: a stolen cookie must not leave behind a browser that goes on
+	// hearing about the person. And a person present, who is at that browser.
+	ActionDeviceWrite: {class: ClassDirectory, recency: iam.RecencyStepUp,
+		presence: PresenceRequired, assist: AssistApprove},
 	// ENDING EVERY SESSION IN THE COMPANY is admin's, a person's, and a
 	// step-up: it ends every authority at once, machine tokens included, and
 	// cannot be taken back. A Tier A token holds admin, is not a machine token
@@ -2139,7 +2148,9 @@ const (
 	tellProof = "Changing how somebody proves who they are stays with them: they do it from " +
 		"their Account page."
 	tellSessions = "Signing people out stays with you: use People in Settings."
-	tellSecret   = "A secret's value never passes through Ask Crewlet, so this stays with " +
+	tellDevice   = "Notifications are turned on in the browser that will show them, so this stays " +
+		"with you: open your Account page there."
+	tellSecret = "A secret's value never passes through Ask Crewlet, so this stays with " +
 		"you: use Secrets in Settings."
 	tellSetup = "Connecting an integration means entering its credentials, so it stays with " +
 		"you: use Integrations."
@@ -2181,7 +2192,9 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"ceremony", tellSignIn},
 		ActionSessionEnd:        {"a session ceremony: it signs somebody out", tellSessions},
 		ActionSessionInvalidate: {"a session ceremony: it signs everybody out, irreversibly", tellSessions},
-		ActionSecretReveal:      {"answers a credential's value in clear", tellSecret},
+		ActionDeviceWrite: {"a session ceremony: it leaves a browser that is told what waits on the person " +
+			"after their session there has run out", tellDevice},
+		ActionSecretReveal: {"answers a credential's value in clear", tellSecret},
 		ActionSecretWrite: {"a secret's value travels in the request body, so a model would author " +
 			"it and a transcript would keep it", tellSecret},
 		ActionSetupConnect: {"an integration's inputs carry vendor credentials in the request body, " +

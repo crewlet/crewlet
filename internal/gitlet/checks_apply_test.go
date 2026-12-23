@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -579,13 +580,13 @@ func TestAnEndingsCountsMoveWithTheEndingTheJoinKeeps(t *testing.T) {
 	}
 }
 
-// ONLY AN ENDING THAT COUNTS STAMPS ITS RECORD at CheckCountsVersion, through the production
-// encoder: an ending carrying tests, lines or a cut alone is stamped it, and a passed ending
-// carrying none, and the home's runner_lost ending, are stamped the base.
+// ONLY AN ENDING THAT COUNTS NAMES ITS COUNTS on its record, through the production encoder: an
+// ending carrying tests, lines or a cut alone names that one, and a passed ending carrying none, and
+// the home's runner_lost ending, need nothing.
 //
-// Mutations: drop a versionedFields row (that case stamped the base, red); tag Total omitempty and
-// Tests a value (every ending stamped CheckCountsVersion, red).
-func TestOnlyAnEndingThatCountsStampsItsRecord(t *testing.T) {
+// Mutations: drop a versionedFields row (that case needs nothing, red); tag Total omitempty and
+// Tests a value (every ending names Tests, red).
+func TestOnlyAnEndingThatCountsNamesItsCounts(t *testing.T) {
 	t.Parallel()
 	key := checkKeyOf("unit", 1)
 	zero := 0
@@ -595,17 +596,17 @@ func TestOnlyAnEndingThatCountsStampsItsRecord(t *testing.T) {
 	withTests.Tests = &CheckTests{}
 	for name, tc := range map[string]struct {
 		record built
-		want   int
+		want   []string
 	}{
-		"an ending with tests alone":     {checkRec(t, OpCheckFinished, withTests), CheckCountsVersion},
-		"an ending with log_lines alone": {countedRec(t, key, applyClock, nil, 2, false), CheckCountsVersion},
-		"an ending with tail_cut alone":  {countedRec(t, key, applyClock, nil, 0, true), CheckCountsVersion},
-		"a passed ending with none":      {checkRec(t, OpCheckFinished, passed), baseRecordVersion},
+		"an ending with tests alone":     {checkRec(t, OpCheckFinished, withTests), []string{"CheckFinished.Tests"}},
+		"an ending with log_lines alone": {countedRec(t, key, applyClock, nil, 2, false), []string{"CheckFinished.LogLines"}},
+		"an ending with tail_cut alone":  {countedRec(t, key, applyClock, nil, 0, true), []string{"CheckFinished.TailCut"}},
+		"a passed ending with none":      {checkRec(t, OpCheckFinished, passed), nil},
 		"the home's runner_lost ending": {endedRec(t, key, CheckStateErrored, CheckReasonRunnerLost, applyClock,
-			nil), baseRecordVersion},
+			nil), nil},
 	} {
-		if got := stampOf(t, tc.record.payload); got != tc.want {
-			t.Errorf("%s: stamped %d, want %d", name, got, tc.want)
+		if got := needsOf(t, tc.record.payload); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: needs %v, want %v", name, got, tc.want)
 		}
 	}
 }

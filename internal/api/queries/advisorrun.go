@@ -389,18 +389,29 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 	return notice.FromRedirects(s.OAuthClients.CallbackURL(), clients), true
 }
 
-// growthNotices is the notices of what the growth products meet: this build's
-// catalogs' retirements, and every live node's growth signals off its status
-// record; false where those records cannot be read.
+// growthNotices is the notices of what the growth products the company has on
+// meet: this build's catalogs' retirements, and every live node's growth
+// signals off its status record; false where those records cannot be read.
+//
+// NONE OF A PRODUCT THAT IS OFF: every build carries every product's catalog,
+// and a node keeps a refused clock until a later call is accepted, which a
+// product turned off never makes.
 func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Notice, bool) {
-	catalogs := growth.Catalogs()
+	met := func(nodes []notice.NodeGrowth) []notice.Notice {
+		all := slices.Concat(notice.FromCatalogs(growth.Catalogs(), nodes, now), notice.FromClockSkews(nodes))
+		return slices.DeleteFunc(all, func(n notice.Notice) bool {
+			// NAMED BY THE PRODUCT'S KIND, a retirement's version after it.
+			kind, _, _ := strings.Cut(n.Subject.Name, "/")
+			return !s.growthOn(kind)
+		})
+	}
 	if s.Coord == nil || s.NodeStatuses == nil {
-		return notice.FromCatalogs(catalogs, nil, now), true
+		return met(nil), true
 	}
 	_, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Growth: true})
 	if err != nil {
 		log.WarnContext(ctx, "advisor_growth_signals_unread", "error", err.Error())
-		return notice.FromCatalogs(catalogs, nil, now), false
+		return met(nil), false
 	}
 	var nodes []notice.NodeGrowth
 	for node, r := range records {
@@ -409,7 +420,17 @@ func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Not
 		}
 	}
 	slices.SortFunc(nodes, func(a, b notice.NodeGrowth) int { return strings.Compare(a.Node, b.Node) })
-	return slices.Concat(notice.FromCatalogs(catalogs, nodes, now), notice.FromClockSkews(nodes)), true
+	return met(nodes), true
+}
+
+// growthOn reports whether the running company has the growth product of kind
+// on; false where this node holds no company.
+func (s Sources) growthOn(kind string) bool {
+	if s.Company == nil {
+		return false
+	}
+	company, _ := s.Company()
+	return company != nil && company.Integrations.GrowthEnabled(kind)
 }
 
 // AdvisorNotices is `advisor_notices`: the platform notices the Advisor's
@@ -420,14 +441,24 @@ type AdvisorNotices struct {
 	Unread  []string        `json:"unread"`
 }
 
-// advisorNotices answers `advisor_notices`. A SOURCE THAT FAILS IS NAMED,
-// never the whole answer lost: an alarm is said whether or not the advisor
-// log could be read.
+// advisorNotices answers `advisor_notices`.
 func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
+	answer, _ := s.platformNotices(ctx)
+	return answer, nil
+}
+
+// platformNotices reads what `advisor_notices` answers. A SOURCE THAT FAILS IS
+// NAMED, never the whole answer lost: an alarm is said whether or not the
+// advisor log could be read.
+//
+// whole is false where one of those reads failed, so that a notice may stand
+// unsaid. What the Advisor's latest run could not read is named beside them and
+// hides none: a finding stands until a run that did read its source closes it.
+func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole bool) {
 	now := s.clock()
 	fleet, fleetKnown := s.noticedAlarms(ctx)
 	held, heldKnown := s.heldConversations(ctx)
-	out := AdvisorNotices{Unread: []string{}}
+	out.Unread = []string{}
 	var listed []notice.Listed
 	rows, err := s.Advisor.NonClosed(ctx, advisorFresh)
 	if err == nil {
@@ -462,7 +493,7 @@ func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 		out.Unread = append(out.Unread, UnreadOAuthGrants)
 	}
 	out.Notices = notice.WithFindings(notice.Read(findings, fleet, held, vendors, redirects, now), listed)
-	return out, nil
+	return out, err == nil && fleetKnown && heldKnown && vendorsKnown && redirectsKnown
 }
 
 // noticeable is every live finding a notice may be raised for: open, and

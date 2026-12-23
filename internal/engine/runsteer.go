@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -168,6 +169,10 @@ type runSteers struct {
 	// own backoff for as long as its run lasts does not have it said at every
 	// try.
 	turnedAway sync.Map
+
+	// waited is where each job's held waits keep what the last one answered
+	// began with ([runInbox.waited]), by job, while the job's inbox is bound.
+	waited sync.Map
 
 	// stopped is closed when this node's teardown begins
 	// ([Engine.teardownSignal]), and stopWindow ends [steerSettleStopBudget]
@@ -1725,6 +1730,10 @@ type runInbox struct {
 	// item neutralised under it ([lateItemMessage]); set by [runInbox.Bind].
 	boundary provenance.Boundary
 
+	// waited is what the job's last held wait to be answered began with, nil
+	// before one was ([waitMail]); set by [runInbox.Bind].
+	waited *atomic.Pointer[waitBegan]
+
 	// hooks is what the inbox knows of its hooks' serves that the record
 	// cannot say yet ([hookMemory]).
 	hooks hookMemory
@@ -1873,7 +1882,8 @@ func (i *runInbox) Bind(ctx context.Context, launch string, boundary provenance.
 	if i.closed || i.launch != "" {
 		return
 	}
-	i.launch, i.boundary = launch, boundary
+	i.launch, i.boundary, i.waited = launch, boundary, new(atomic.Pointer[waitBegan])
+	i.steers.waited.Store(launch, i.waited)
 	i.watch = i.steers.watch(context.WithoutCancel(ctx), i.ident.turn.TurnID)
 }
 
@@ -2585,9 +2595,12 @@ func (i *runInbox) Close() {
 		return
 	}
 	i.closed = true
-	watch := i.watch
+	watch, launch, waited := i.watch, i.launch, i.waited
 	i.mu.Unlock()
 	watch.stop()
+	// ITS OWN ALONE: a job opened again on its node has its new inbox bound
+	// before the bridge closes the one it had.
+	i.steers.waited.CompareAndDelete(launch, waited)
 }
 
 // closedChan is a channel that is always closed: what a wait on an inbox that

@@ -56,7 +56,7 @@ const (
 	KindSource ObjectKind = "source"
 
 	// KindEviction is a node's eviction from THIS log, or its readmission.
-	// It installs a gate, so its version is pinned for ever.
+	// It installs a gate, so it may carry no versioned field.
 	KindEviction ObjectKind = "eviction"
 
 	// KindGeneration is a reanchor's record, create-only at an expectation
@@ -92,8 +92,8 @@ const (
 // in order. They are a real sequence (an artifact's create, an asset added to
 // it, a reader pinning it); in any other order the applier refuses an asset or
 // pin of an artifact no create wrote, and the suite certifies a refusal. A kind
-// added later is APPENDED, never inserted, and [versionedFields] stamps it at
-// its version so an older build retains its records.
+// added later is APPENDED, never inserted, and takes a row in [versionedFields],
+// so a build without it retains its records.
 var ObjectKinds = []ObjectKind{
 	KindArtifact, KindAsset, KindReader, KindSource, KindEviction, KindGeneration,
 	KindBarrier, KindTrimmed, KindFolder, KindBrand, KindComment,
@@ -113,9 +113,9 @@ func (k ObjectKind) Valid() bool { return slices.Contains(ObjectKinds, k) }
 // is arbitrated against, costing a pin at most one round.
 func (k ObjectKind) Arbitrated() bool { return k != KindBarrier && k != KindTrimmed }
 
-// InstallsGate reports a kind whose unknown version must STOP the applier
-// rather than be filed for later. A purge, the other gate, is one by its OP
-// ([RecordEnvelope.InstallsGate]).
+// InstallsGate reports a kind that must STOP the applier where this build cannot
+// read the record, never be filed for later. A purge, the other gate, is one by
+// its OP ([RecordEnvelope.InstallsGate]).
 func (k ObjectKind) InstallsGate() bool { return k == KindEviction }
 
 // Subject is the object a record arbitrates over.

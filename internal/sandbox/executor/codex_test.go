@@ -213,10 +213,7 @@ func TestACodexRunThatContinuesItsSessionIsChargedOnlyItsOwnTurns(t *testing.T) 
 	p := executor.PathsFor(box)
 	const thread = "019a1f00-0000-7000-8000-000000000001"
 	earlier := codexInstructionsLine("an earlier launch's") + "\n" + `{"timestamp":"2026-11-21T09:00:00.000Z","ordinal":1,"type":"token_usage_record","payload":{"turn_id":"t1","turn_token_usage":{"input_tokens":5000,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":700,"reasoning_output_tokens":0,"total_tokens":5700}}}` + "\n"
-	if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-		[]byte(earlier)); err != nil {
-		t.Fatalf("seed the session: %v", err)
-	}
+	seedCodexThread(t, box, thread, earlier)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", Resume: thread})
 	if exec := recorded(t, record, "exec-argv"); !slices.Equal(exec,
 		[]string{"exec", "--json", "--remote", "unix://" + p.CodexSocket(), "resume", thread, "-"}) {
@@ -237,21 +234,24 @@ func TestACodexRunThatContinuesItsSessionIsChargedOnlyItsOwnTurns(t *testing.T) 
 // last turn recorded, which Codex resumes a thread on whatever its command line
 // names (measured on 0.171.0): the thread is loaded once, naming the provider in
 // force, before exec resumes it. A thread Codex refuses starts nothing, saying
-// so; a run in a session of its own loads none.
+// so, and one it reads nothing of is not continued by a later run either; a run
+// in a session of its own loads none.
 //
-// Mutation: drop the script's codex-resume step, go on where it failed, or run
-// it where the gate started a new session, and this goes red.
+// Mutation: drop the script's codex-resume step, go on where it failed, run it where
+// the gate started a new session, or record no ask before it, and this goes red.
 func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 	t.Parallel()
 	const thread = "019a1f00-0000-7000-8000-000000000003"
 	for name, c := range map[string]struct {
 		held    bool   // the box holds the session
 		refused string // what Codex refuses the thread with
+		nothing bool   // Codex reads nothing of the thread
 		loads   int
 		runs    bool
 	}{
 		"loaded before exec resumes it": {held: true, loads: 1, runs: true},
 		"refused":                       {held: true, refused: "the provider is not configured", loads: 1},
+		"read as empty":                 {held: true, nothing: true, loads: 1},
 		"in a session of its own":       {runs: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -259,13 +259,15 @@ func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
 			if c.held {
-				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
-					t.Fatalf("seed the session: %v", err)
-				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 			}
 			if c.refused != "" {
 				if err := os.WriteFile(filepath.Join(record, "resume-refused"), []byte(c.refused), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.nothing {
+				if err := os.WriteFile(filepath.Join(record, "reads-nothing"), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -274,6 +276,13 @@ func TestAContinuedCodexRunRunsOnItsLaunchsModel(t *testing.T) {
 			errs := boxFile(t, box, p.Err())
 			if ran := recordedFile(t, record, "exec-argv") != ""; ran != c.runs || res.Success != c.runs {
 				t.Fatalf("exec ran %v and the run succeeded %v, want both %v:\n%s", ran, res.Success, c.runs, errs)
+			}
+			if res.ResumeRefused != c.nothing {
+				t.Errorf("its session was refused for good: %v (%s), want %v", res.ResumeRefused, res.Error, c.nothing)
+			}
+			if res.NotStarted == c.runs || res.SessionUnasked {
+				t.Errorf("known not to have started %v, its session never asked for %v, want %v and false: Codex was asked "+
+					"to load it", res.NotStarted, res.SessionUnasked, !c.runs)
 			}
 			if server := recorded(t, record, "server-argv"); !slices.Contains(server, `model="gpt-launch"`) {
 				t.Errorf("the server is not on the launch's model: %q", server)
@@ -314,10 +323,7 @@ func TestTheNoteHelperJoinsAContinuedCodexThreadBeforeItsTurn(t *testing.T) {
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
 			if held {
-				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
-					t.Fatalf("seed the session: %v", err)
-				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 			}
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
 				Resume: thread, Limits: sandbox.Limits{MaxTurns: 50}})
@@ -355,10 +361,7 @@ func TestAContinuedCodexRunIsHandedItsOwnStandingInstructionsAsCurrent(t *testin
 			t.Parallel()
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
-			if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-				[]byte(c.seed+"\n")); err != nil {
-				t.Fatalf("seed the session: %v", err)
-			}
+			seedCodexThread(t, box, thread, c.seed+"\n")
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go on", FreshBrief: "start over",
 				Resume: thread, System: "THIS LAUNCH: thread so far, <new> memory & knowledge"})
 			if !c.continued {
@@ -475,18 +478,17 @@ func TestACodexRunStartsUnderAUmaskThatLetsAGroupWrite(t *testing.T) {
 	}
 }
 
-// A CODEX BOX CONTINUES ITS OWN COPY OF A SESSION ONLY ON THE ONE SUPPORTED
-// RELEASE, as the engine asks it before a relaunch in the box hands the brief
-// that continues the copy: exactly 0.171.0 does; a newer, older or pre-release
-// Codex does not, naming what it found. A runner whose harness holds no
-// release to its own copy answers yes without asking the box.
+// A CODEX BOX TAKES UP ITS OWN COPY OF A SESSION ON THE RELEASE THAT WROTE IT OR A
+// NEWER ONE, as the engine asks it before a relaunch in the box hands the brief that
+// continues the copy: an older or pre-release Codex does not, naming what it found. A
+// runner whose harness holds no release to its own copy answers yes without asking.
 //
-// Mutation: answer yes for every Codex, compare releases by order, or read a
-// pre-release as its numbers, and a row goes red.
-func TestACodexBoxTakesUpItsOwnCopyOnlyOnTheOneSupportedRelease(t *testing.T) {
+// Mutation: answer yes for every Codex, or read a pre-release as its numbers, and a
+// row goes red.
+func TestACodexBoxTakesUpItsOwnCopyOnlyWhereItReadsIt(t *testing.T) {
 	t.Parallel()
 	for release, want := range map[string]string{
-		"0.171.0": "", "0.172.0": "Codex 0.172.0", "0.170.9": "Codex 0.170.9",
+		"0.171.0": "", "0.172.0": "", "0.170.9": "Codex 0.170.9",
 		"0.171.0-alpha.1": "named no release",
 	} {
 		runner, box, _ := codexBox(t, release)
@@ -797,13 +799,10 @@ func TestACodexRunCompactsWhereItsHarnessSays(t *testing.T) {
 				t.Parallel()
 				runner, box, record := codexBox(t, "0.171.0")
 				p := executor.PathsFor(box)
-				for file, body := range map[string]string{p.CodexLiveConfig(): home,
-					p.CodexSessions() + "/2026/11/21/rollout-2026-11-21T09-00-00-" + thread + ".jsonl": codexInstructionsLine(
-						"an earlier launch's") + "\n"} {
-					if err := box.WriteFile(t.Context(), file, []byte(body)); err != nil {
-						t.Fatal(err)
-					}
+				if err := box.WriteFile(t.Context(), p.CodexLiveConfig(), []byte(home)); err != nil {
+					t.Fatal(err)
 				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 				_, res := runToEnd(t, runner, box, sandbox.RunRequest{System: seatSystem, Brief: "go on",
 					FreshBrief: "start over", Resume: resume, Model: "gpt-of-next-year"})
 				if !res.Success || res.Continued != (resume != "") {
@@ -1030,7 +1029,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	// the digest of the file as written, on the helper's command line, which
 	// the runner fixes before the model runs, never in a file the model can
 	// write.
-	skill := boxFile(t, box, p.CodexSkills()+"/crewlet:deploy/SKILL.md")
+	skill := hostFile(t, filepath.Join(record, "skills", "crewlet:deploy", "SKILL.md"))
 	if !strings.Contains(skill, "Run make deploy.") {
 		t.Errorf("the run's skill was not written: %q", skill)
 	}

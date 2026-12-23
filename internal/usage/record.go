@@ -31,74 +31,46 @@ import (
 // ever published). It also makes a lost or repeated publish harmless: the next
 // flush carries the whole day again.
 
-// RecordVersion is the record shape this build reads: the highest
-// [versionedFields] names, which the conformance suite holds it to.
-//
-// A record above it is RETAINED at its position rather than skipped, so a
-// newer peer's shape survives a rolling upgrade in both directions. What each
-// version adds is [versionedFields]'s table.
-//
-// IT IS THE CEILING THIS BUILD READS, NOT WHAT IT WRITES: a record is stamped
-// with the lowest version that reads what it carries ([Record.Encode], over
-// [versionedFields]), so a field a later build adds holds back only the records
-// that carry it. It moves only with the table, and exactly to the table's
-// highest version.
-const RecordVersion = 12
-
-// baseRecordVersion is version 1, the base format: what a record carrying no
-// versioned field is stamped at.
-const baseRecordVersion = 1
-
-// ADDING A FIELD TO A RECORD IS ADDING A ROW BELOW, on the tracker's terms: an
-// older build decodes a field it has no home for AROUND (reads the version,
-// finds it readable, applies what it understands, drops the rest), so its rows
-// for that day differ from every upgraded node's for as long as the day is
-// kept. The row makes the encoder stamp a version that build retains instead;
-// [RecordVersion] moves with it, and the domain's statelogtest candidate gains
-// a record carrying the field. A field no tag has shipped is still one two
-// builds of a rolling upgrade disagree about, so "nothing has been released"
-// exempts no field from its row.
-
 // versionedFields is every field a usage record has gained since the base
-// format, and the version a reader must be at to apply a record carrying it.
-// A build below it has no column for the field, and applying the record there
-// would lose the field for good, so it retains the record and applies it once
-// it can (a build below 4 RETAINS a repository's readers under the identity
-// their writer stated, [RecordEnvelope.SubjectID], rather than faulting at an
-// unknown kind). THE ORDER IS ONE HISTORY, never two tables merged by number.
+// format, which is every one this build reads ([Domain.RecordFields]).
+//
+// ADDING A FIELD TO A RECORD IS ADDING A ROW HERE, and a statelogtest candidate
+// record carrying it: an older build has no column for the field and would apply
+// the record around it, its rows for that day differing from every upgraded
+// node's for as long as the day is kept. Named, the field makes that build
+// retain the record and apply it once it can.
 //
 // A NEW KIND IS A VALUE of a field every record carries, so its row names the
-// key and the value (`subject.kind` equal to the kind's name): a row naming
-// only the key would stamp every record. THE KIND'S OWN FIELDS HAVE ROWS BESIDE
-// IT: a row states one FIELD's version.
+// key and the value (`subject.kind` equal to the kind's name): a row naming only
+// the key would be named by every record. THE KIND'S OWN FIELDS HAVE ROWS BESIDE IT.
 var versionedFields = statelog.RecordFields{
-	{Name: "Record.Tools", Since: 2, Path: []string{"tools"}},
-	{Name: "Record.ToolsElided", Since: 2, Path: []string{"tools_elided"}},
-	{Name: "Fire.ScheduledAt", Since: 3, Path: []string{"fires", "scheduled_at"}},
-	{Name: "Fire.FireLabel", Since: 3, Path: []string{"fires", "fire_label"}},
-	{Name: "Record.Superseded", Since: 3, Path: []string{"superseded"}},
-	{Name: "Subject.Kind repo_read", Since: 4, Path: []string{"subject", "kind"}, Equals: string(KindRepoRead)},
-	{Name: "Subject.Repo", Since: 4, Path: []string{"subject", "repo"}},
-	{Name: "Record.RepoName", Since: 4, Path: []string{"repo_name"}},
-	{Name: "Record.RepoReads", Since: 4, Path: []string{"repo_reads"}},
-	{Name: "Record.RepoReadersElided", Since: 4, Path: []string{"repo_readers_elided"}},
-	{Name: "Record.Code", Since: 5, Path: []string{"code"}},
-	{Name: "Record.Code.ChecksFailed", Since: 6, Path: []string{"code", "checks_failed"}},
-	{Name: "Record.Code.Ejections", Since: 6, Path: []string{"code", "ejections"}},
-	{Name: "Record.Ledger", Since: 7, Path: []string{"ledger"}},
-	{Name: "Record.LedgerElided", Since: 7, Path: []string{"ledger_elided"}},
-	{Name: "Record.LedgerUntallied", Since: 7, Path: []string{"ledger_untallied"}},
-	{Name: "Record.Refusals", Since: 7, Path: []string{"refusals"}},
-	{Name: "Record.RefusalsElided", Since: 7, Path: []string{"refusals_elided"}},
-	{Name: "Turns.BusyMS", Since: 8, Path: []string{"turns", "busy_ms"}},
-	{Name: "LedgerRow.Disposition joined", Since: 9, Path: []string{"ledger", "disposition"},
+	{Name: "Record.Tools", Path: []string{"tools"}},
+	{Name: "Record.ToolsElided", Path: []string{"tools_elided"}},
+	{Name: "Fire.ScheduledAt", Path: []string{"fires", "scheduled_at"}},
+	{Name: "Fire.FireLabel", Path: []string{"fires", "fire_label"}},
+	{Name: "Record.Superseded", Path: []string{"superseded"}},
+	{Name: "Subject.Kind repo_read", Path: []string{"subject", "kind"}, Equals: string(KindRepoRead)},
+	{Name: "Subject.Repo", Path: []string{"subject", "repo"}},
+	{Name: "Record.RepoName", Path: []string{"repo_name"}},
+	{Name: "Record.RepoReads", Path: []string{"repo_reads"}},
+	{Name: "Record.RepoReadersElided", Path: []string{"repo_readers_elided"}},
+	{Name: "Record.Code", Path: []string{"code"}},
+	{Name: "Record.Code.ChecksFailed", Path: []string{"code", "checks_failed"}},
+	{Name: "Record.Code.Ejections", Path: []string{"code", "ejections"}},
+	{Name: "Record.Ledger", Path: []string{"ledger"}},
+	{Name: "Record.LedgerElided", Path: []string{"ledger_elided"}},
+	{Name: "Record.LedgerUntallied", Path: []string{"ledger_untallied"}},
+	{Name: "Record.Refusals", Path: []string{"refusals"}},
+	{Name: "Record.RefusalsElided", Path: []string{"refusals_elided"}},
+	{Name: "Turns.BusyMS", Path: []string{"turns", "busy_ms"}},
+	{Name: "LedgerRow.Disposition joined", Path: []string{"ledger", "disposition"},
 		Equals: string(types.DispositionJoined)},
-	{Name: "Subject.Kind meters", Since: 10, Path: []string{"subject", "kind"}, Equals: string(KindMeters)},
-	{Name: "Record.Meters", Since: 10, Path: []string{"meters"}},
-	{Name: "Turns.WorkingMS", Since: 11, Path: []string{"turns", "working_ms"}},
-	{Name: "Meters.Agents", Since: 11, Path: []string{"meters", "agents"}},
-	{Name: "Tokens.Gapped", Since: 12, Path: []string{"tokens", "gapped"}},
-	{Name: "LedgerRow.Gapped", Since: 12, Path: []string{"ledger", "gapped"}},
+	{Name: "Subject.Kind meters", Path: []string{"subject", "kind"}, Equals: string(KindMeters)},
+	{Name: "Record.Meters", Path: []string{"meters"}},
+	{Name: "Turns.WorkingMS", Path: []string{"turns", "working_ms"}},
+	{Name: "Meters.Agents", Path: []string{"meters", "agents"}},
+	{Name: "Tokens.Gapped", Path: []string{"tokens", "gapped"}},
+	{Name: "LedgerRow.Gapped", Path: []string{"ledger", "gapped"}},
 }
 
 // Kind is what a usage record is about.
@@ -106,9 +78,9 @@ var versionedFields = statelog.RecordFields{
 // A NAMED STRING TYPE with a Valid method, so a kind a newer build publishes
 // is a value this build defers rather than a panic. DEFERS, and the envelope is
 // what makes that true rather than claimed: a kind this build does not know is
-// admitted there only on a record stamped above [RecordVersion] — which is how
-// a newer build stamps one — and the second pass then retains the record as
-// [ErrFutureVersion]. See [Subject.validateFor].
+// admitted there only on a record needing a field this build does not read —
+// a newer build names the kind itself — and the second pass then retains the
+// record ([statelog.UnreadError]). See [Subject.validateFor].
 type Kind string
 
 const (
@@ -252,18 +224,17 @@ func (s Subject) validateShared() error {
 	return nil
 }
 
-// validateFor is [Subject.Validate] as the envelope applies it to a record of
-// version v. A KIND THIS BUILD DOES NOT KNOW, ON A RECORD ABOVE [RecordVersion], IS A
-// NEWER BUILD'S, and the envelope admits it with only the node and the day
-// checked, so the second pass retains it as [ErrFutureVersion]; refused here
-// it would STOP the whole applier rather than defer one record. It is filed
-// under the identity its writer stated ([RecordEnvelope.SubjectID]), NOT one
-// composed from the fields this build knows: a deferred record supersedes
-// whatever was retained under its subject, so a composed one would make every
-// object of the new kind on one day one object. AT OR BELOW [RecordVersion] AN UNKNOWN KIND IS A WRITER FAULT rather than a
-// newer build, because a version this build reads is one whose kinds it knows.
-func (s Subject) validateFor(v int) error {
-	if !s.Kind.Valid() && v > RecordVersion {
+// validateFor is [Subject.Validate] as the envelope applies it, whole saying
+// this build reads every field the record needs. A KIND THIS BUILD DOES NOT
+// KNOW ON A RECORD IT CANNOT READ WHOLE IS A NEWER BUILD'S, admitted with only
+// the node and the day checked so the second pass retains it; refused here it
+// would STOP the whole applier. It is filed under the identity its writer
+// stated ([RecordEnvelope.SubjectID]), NOT one composed from the fields this
+// build knows, which would make every object of the new kind on one day one
+// object, each retained record superseding the last. ON A RECORD READ WHOLE AN
+// UNKNOWN KIND IS A WRITER FAULT: a build that adds a kind names it.
+func (s Subject) validateFor(whole bool) error {
+	if !s.Kind.Valid() && !whole {
 		return s.validateShared()
 	}
 	return s.Validate()
@@ -322,10 +293,11 @@ func (s Subject) ScopePath() string {
 // RecordEnvelope is the half EVERY build can read, for ever.
 //
 // Its EIGHT keys are reserved at the top level of the format for its life: a
-// later version may add fields beside them and may never repurpose one.
+// later build may add fields beside them and may never repurpose one.
 type RecordEnvelope struct {
-	// V is the record version.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by the
+	// encoder; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is the broker's duplicate-window key, derived from the
 	// record's own content (see [Record.opID]).
@@ -469,7 +441,7 @@ type Record struct {
 
 	// Code is a seat's changes and reviews on Gitlet that day, nil
 	// for a day with none of them — so a seat's day that has none stays the
-	// base format every build reads (record version 5 only where it is set).
+	// base format every build reads.
 	Code *CodeDay `json:"code,omitempty"`
 
 	// Extra carries fields a newer build wrote, so a record round-trips
@@ -485,9 +457,8 @@ type Record struct {
 // counted off the events the landings announced). Every figure only grows
 // within a day, so it joins by max.
 //
-// ChecksFailed and Ejections are version 6 ([versionedFields]): a day that
-// counts either is held back from a build that would apply it with them
-// dropped, and one that counts neither stays version 5.
+// Each figure is left out at zero, so a day names only what it counts
+// ([versionedFields]).
 type CodeDay struct {
 	ChangesOpened    int64 `json:"changes_opened,omitempty"`
 	ReviewsGiven     int64 `json:"reviews_given,omitempty"`
@@ -591,8 +562,8 @@ type Turns struct {
 
 	// BusyMS is the seat's busy time that day on its node, in milliseconds:
 	// the part of every turn segment's span inside the day, a running one's
-	// included, whichever turns they belong to (ADR-0202). Nil on a record a
-	// build before it published, so a reader tells "not measured" from none.
+	// included, whichever turns they belong to (ADR-0202). Nil for a day with
+	// neither turns nor busy time, which so stays the format every build reads.
 	BusyMS *int64 `json:"busy_ms,omitempty"`
 
 	// WorkingMS is the seat's working time that day on its node, in
@@ -701,18 +672,13 @@ type Superseded struct {
 // so that [Record.Extra] holds exactly the rest.
 var knownKeys = jsoncarry.Names(Record{})
 
-// DecodeEnvelope is the FIRST pass, and it never fails on version.
+// DecodeEnvelope is the FIRST pass, and it never fails on what a record needs.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	var env RecordEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return RecordEnvelope{}, fmt.Errorf("usage: decode the record envelope: %w", err)
 	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("usage: a record carries version %d — "+
-			"every record states its version, and one that does not cannot be "+
-			"told apart from a newer build's", env.V)
-	}
-	if err := env.Subject.validateFor(env.V); err != nil {
+	if err := env.Subject.validateFor(len(versionedFields.Unread(env.Needs)) == 0); err != nil {
 		return RecordEnvelope{}, err
 	}
 	if err := env.validateSubjectID(); err != nil {
@@ -726,27 +692,16 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	return env, nil
 }
 
-// ErrFutureVersion reports a record a newer build wrote.
-type ErrFutureVersion struct {
-	Got, Want int
-	Subject   Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("usage: the record on %s is version %d and this build "+
-		"reads %d — it is RETAINED rather than skipped, so a build that can read "+
-		"it applies it later", e.Subject, e.Got, e.Want)
-}
-
-// Decode is the SECOND pass, and the one that may refuse on version.
+// Decode is the SECOND pass, and it refuses a record needing a field this build
+// does not read ([statelog.UnreadError]).
 func Decode(payload []byte) (Record, error) {
 	env, err := DecodeEnvelope(payload)
 	if err != nil {
 		return Record{}, err
 	}
-	if env.V > RecordVersion {
-		return Record{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return Record{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "usage", Subject: env.Wire().String(), Fields: unread,
 		}
 	}
 	var rec Record
@@ -765,9 +720,8 @@ func Decode(payload []byte) (Record, error) {
 // validateBody refuses a body its kind cannot carry.
 //
 // A seat record with fires, or a schedule record with tokens, is a writer
-// fault rather than a newer build — the version gate already let it through as
-// one this build reads in full — and applying it would write rows under an
-// object that does not own them.
+// fault rather than a newer build, since this build reads every field it needs;
+// applying it would write rows under an object that does not own them.
 func (r Record) validateBody() error {
 	if r.Subject.Kind != KindRepoRead && (r.RepoName != "" || len(r.RepoReads) > 0 || r.RepoReadersElided != 0) {
 		return fmt.Errorf("usage: the %s record on %s carries a repository's readers", r.Subject.Kind, r.Subject)
@@ -820,9 +774,9 @@ func (r Record) validateBody() error {
 // validateCode refuses a code day a record cannot carry: on any kind but a
 // seat's — a person's changes and reviews are counted on no seat, and a
 // schedule or a repository opens none — a negative figure, or every figure
-// zero, which a writer leaves out ([codeDayOf]): carried, it would stamp the
-// record version 5 and hold back every older build from a day that counts
-// nothing they cannot read.
+// zero, which a writer leaves out ([codeDayOf]): carried, the record would name
+// it and hold back every older build from a day that counts nothing they cannot
+// read.
 func (r Record) validateCode() error {
 	if r.Code == nil {
 		return nil
@@ -1030,22 +984,12 @@ func compareRefusalKey(a, b RefusalRow) int {
 	return cmp.Or(cmp.Compare(a.Server, b.Server), cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.Class, b.Class))
 }
 
-// Encode writes a record, stamping it with the lowest version that reads it.
-//
-// A ZERO VERSION IS "STAMP IT": the publisher leaves V unset and this computes
-// the minimum over [versionedFields] from the bytes it is about to publish —
-// carried fields included — so the stamp cannot drift from what the record
-// carries. A version the caller DID set is kept — a relay re-encodes a record
-// at the version its writer gave it — but is refused when it is below what the
-// record's own fields need, because that record would be applied, lossily, by
-// exactly the builds the stamp exists to hold it back from.
+// Encode writes a record, carrying back whatever a newer build wrote, and states
+// the versioned fields it needs ([statelog.RecordFields.Stamp]) from the bytes it
+// is about to publish, so what it states cannot drift from what it carries. A
+// writer leaves Needs unset; one already stated is kept, as a relay keeps its
+// writer's.
 func (r Record) Encode() ([]byte, error) {
-	stamp := r.V == 0
-	if stamp {
-		// THE LOWEST, never [RecordVersion]: the table raises it to what
-		// the record's own fields need.
-		r.V = baseRecordVersion
-	}
 	if err := r.Subject.Validate(); err != nil {
 		return nil, err
 	}
@@ -1054,7 +998,7 @@ func (r Record) Encode() ([]byte, error) {
 	if r.Scope.Empty() {
 		r.Scope = statelog.ScopeSet{Paths: []string{r.Subject.ScopePath()}}
 	}
-	if r.V <= RecordVersion {
+	if len(versionedFields.Unread(r.Needs)) == 0 {
 		if err := r.validateBody(); err != nil {
 			return nil, err
 		}
@@ -1064,24 +1008,16 @@ func (r Record) Encode() ([]byte, error) {
 		return nil, err
 	}
 	// NO OP: a usage record has none, so every row of the table applies to
-	// every record.
-	minimum, err := versionedFields.Minimum("", body)
+	// every record; and no record of this domain is one every build must read.
+	needs, err := versionedFields.Stamp("", body, r.Needs, false)
 	if err != nil {
 		return nil, fmt.Errorf("usage: stamp the record on %s: %w", r.Subject, err)
 	}
-	switch {
-	case r.V >= minimum:
-	case stamp:
-		r.V = minimum
-		return r.marshal()
-	default:
-		return nil, fmt.Errorf("usage: the record on %s is stamped version %d and "+
-			"carries %s — a build reading %d would decode it, drop what it has no "+
-			"field for and apply the rest; leave the version unset and the "+
-			"encoder stamps the lowest one that reads it", r.Subject, r.V,
-			strings.Join(versionedFields.Carried("", body), ", "), r.V)
+	if slices.Equal(needs, r.Needs) {
+		return body, nil
 	}
-	return body, nil
+	r.Needs = needs
+	return r.marshal()
 }
 
 // marshal renders the record with whatever a newer build wrote carried back, so

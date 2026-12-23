@@ -69,15 +69,12 @@ func (h *harness) applyAt(rec doclet.MutationRecord, seq uint64) (
 	if encodeErr != nil {
 		h.t.Fatalf("encode the record: %v", encodeErr)
 	}
+	env, envErr := doclet.Domain{}.Envelope(body)
+	if envErr != nil {
+		h.t.Fatalf("read the record's envelope: %v", envErr)
+	}
 	record := statelog.Record{
-		Envelope: statelog.Envelope{
-			V: rec.V, Kind: string(rec.Subject.Kind),
-			Subject: statelog.Subject{
-				Kind: string(rec.Subject.Kind), ID: rec.Subject.ID,
-			},
-			Op: string(rec.Op), OpID: rec.OpID, Gen: rec.Gen,
-			Writer: rec.Writer, Scope: rec.Scope.Resolve(rec.Subject),
-		},
+		Envelope: env,
 		Position: statelog.Position{
 			Stream: "CREWLET_PAGES_LOG", Generation: rec.Gen, Seq: seq,
 		},
@@ -167,7 +164,7 @@ func record(subject doclet.Subject, op doclet.OpKind, opID string, payload any,
 
 	rec := doclet.MutationRecord{
 		RecordEnvelope: doclet.RecordEnvelope{
-			V: doclet.RecordVersion, OpID: opID, Subject: subject, Op: op,
+			OpID: opID, Subject: subject, Op: op,
 			CreatedAt: brokerAt, Gen: 1, Writer: "node-a", Scope: scope,
 		},
 		Actor: "ada", ActorKind: doclet.AuthorHuman,
@@ -316,7 +313,7 @@ func TestAnEvictedNodesRecordsApplyNowhere(t *testing.T) {
 	h := newHarness(t, nil)
 	evict := record(doclet.EvictionSubject("node-b"), doclet.OpEviction, "op-evict",
 		doclet.Eviction{
-			V: doclet.GateRecordVersion, NodeID: "node-b", EvictedBy: "ops",
+			NodeID: "node-b", EvictedBy: "ops",
 			EvictedAt: brokerAt,
 		}, doclet.ScopeSet{Subject: true})
 	if _, _, err := h.apply(evict); err != nil {
@@ -337,7 +334,7 @@ func TestAnEvictedNodesRecordsApplyNowhere(t *testing.T) {
 	// eviction's whole history survives a replay.
 	readmit := record(doclet.EvictionSubject("node-b"), doclet.OpEviction,
 		"op-readmit", doclet.Eviction{
-			V: doclet.GateRecordVersion, NodeID: "node-b", EvictedBy: "ops",
+			NodeID: "node-b", EvictedBy: "ops",
 			EvictedAt: brokerAt, Readmitted: true,
 		}, doclet.ScopeSet{Subject: true})
 	if _, _, err := h.apply(readmit); err != nil {

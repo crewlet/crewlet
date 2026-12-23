@@ -31,17 +31,16 @@ var ErrReservedName = errors.New(
 
 // estateOwners are the subsystems that keep key material in the store, each
 // under its own first path segment: the identity estate (`iam/`), the OAuth
-// grants of MCP servers (`mcp/`) and integrations (`integration/`), and the
-// growth products' renewed tokens (`growth/`), none read back by a person.
+// grants of MCP servers (`mcp/`) and integrations (`integration/`), the growth
+// products' renewed tokens (`growth/`) and the key push messages are signed
+// under (`push/`), none read back by a person.
 //
 // A CLOSED SET, so a name is reserved by its first segment rather than by
 // whatever a caller happened to put a slash in. An owner joins it BEFORE it
-// writes its first key: a key written under an owner nobody reserved is an
-// ordinary operator row for as long as that lasts — listed, revealable,
-// deletable by anybody holding the grant, and decrypted into every node's
-// `${VAR}` snapshot — which is exactly the exposure the namespace exists to
-// close.
-var estateOwners = []string{"iam", "mcp", "integration", "growth"}
+// writes its first key: until it does, that key is an ordinary operator row,
+// listed, revealable, deletable by anybody holding the grant, and decrypted
+// into every node's `${VAR}` snapshot.
+var estateOwners = []string{"iam", "mcp", "integration", "growth", "push"}
 
 // Reserved reports whether a name is in the engine's own namespace — the
 // question every operator surface asks before it touches a row.

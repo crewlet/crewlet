@@ -688,7 +688,7 @@ var ErrNotCurrent = errors.New("this node's identity data isn't up to date")
 //
 // END FIRST, so a record landing between can only make the answer "not
 // current". AGAINST WHAT THE SNAPSHOT APPLIED, never its checkpoint: that moves
-// past a RETAINED record (an unreadable record version, a keyring key this
+// past a RETAINED record (a field this build does not read, a keyring key this
 // node lacks mid-rotation, any later record in a bucket one covers), whose
 // rows this node reads as rows nobody wrote.
 func CoversLog(prefix statelog.Prefix, end uint64) error {
@@ -696,10 +696,8 @@ func CoversLog(prefix statelog.Prefix, end uint64) error {
 		return nil
 	}
 	if prefix.Retains && prefix.Retained.Position.Seq <= end {
-		return fmt.Errorf("%w: it can't apply the change at %s (record "+
-			"version %d). It's from a newer build, or signed with a key this "+
-			"node doesn't have",
-			ErrNotCurrent, prefix.Retained.Position, prefix.Retained.Version)
+		return fmt.Errorf("%w: it holds %s. It's from a newer build, or signed "+
+			"with a key this node doesn't have", ErrNotCurrent, prefix.Retained.Told())
 	}
 	return fmt.Errorf("%w: it has applied %d of %d changes",
 		ErrNotCurrent, prefix.Applied().Seq, end)

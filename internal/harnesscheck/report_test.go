@@ -1,9 +1,13 @@
 package harnesscheck
 
 import (
+	"bytes"
 	"cmp"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -78,6 +83,54 @@ func (f *fact) charged(r ran) {
 		f.broke("the run is charged %d tokens in and %d out, and its model answered %d requests of %d in and %d out",
 			r.InputTokens, r.OutputTokens, len(r.asked), in, out)
 	}
+}
+
+// takenBytes is how much of a session is quoted before each thing taken out of
+// it: a field's name, and a few beside it.
+const takenBytes = 80
+
+// keptWhole holds r's session as kept to the one it packed: nothing taken out
+// but the secrets r was handed, its key and its bridge's token, wherever its
+// harness wrote one. Anything else is a field of the harness's own, read as a
+// credential's by its name or shape, which the harness misses when it
+// continues: its runner names it (executor's ownFields).
+func (f *fact) keptWhole(r ran, s takenSession) {
+	f.t.Helper()
+	packed, kept := f.unpacked(s.packed), f.unpacked(s.body)
+	lost := bytes.Count(kept, []byte(redact.Marker))
+	for _, secret := range []string{key, path.Base(r.bridge.endpoint)} {
+		lost -= bytes.Count(packed, []byte(secret))
+	}
+	if lost <= 0 {
+		return
+	}
+	var taken []string
+	for at := 0; ; at += len(redact.Marker) {
+		i := bytes.Index(kept[at:], []byte(redact.Marker))
+		if i < 0 {
+			break
+		}
+		at += i
+		if before := fmt.Sprintf("%q", kept[max(0, at-takenBytes):at]); !slices.Contains(taken, before) {
+			taken = append(taken, before)
+		}
+	}
+	f.broke("the session is kept without %d values its harness wrote that are none of the run's secrets. "+
+		"What was taken out of it stood after:\n%s", lost, strings.Join(taken[:min(len(taken), 10)], "\n"))
+}
+
+// unpacked is a session's archive, its files one after another.
+func (f *fact) unpacked(archive []byte) []byte {
+	f.t.Helper()
+	files, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		f.t.Fatalf("a session's archive: %v", err)
+	}
+	whole, err := io.ReadAll(files)
+	if err != nil {
+		f.t.Fatalf("a session's archive: %v", err)
+	}
+	return whole
 }
 
 // confirmed holds the run's session to show that the note handed as take reached

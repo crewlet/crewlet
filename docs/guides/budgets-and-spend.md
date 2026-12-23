@@ -156,7 +156,8 @@ Each is counted once, by the data node whose record landed it, from the `change_
 
 The seat activity answer (`GET /agents/activity`, the `seat_activity` question in the [API reference](../reference/api-endpoints.md)) returns `changes_opened`, `reviews_given`, `findings_received`, `checks_failed` and `ejections` over the window, and over the window before it when `previous=true`.
 
-A seat's day that counts any of them is usage record version 3, and one that counts failed checks or ejections version 4, so during a rolling upgrade a node on an older build keeps that day aside, unapplied, until upgraded; a day with none of them stays readable by every build.
+During a rolling upgrade a node whose build does not read one of these counts
+keeps a seat's day that holds it aside, unapplied, until upgraded; a day with none of them stays readable by every build.
 
 ## Cache share
 
@@ -173,9 +174,9 @@ A sub-agent still working as its run ended (at its deadline, its turn cap or on 
 
 A run is marked so, cut or unknown by whether the rest stated any spend, where a record its runner's script reads for its spend or its count is there and cannot be read: a pipe, a directory or a link in its place, one closed to the box's user, or one whose read fails or runs out of time. So is one a link leads to, anywhere from the harness's own directory of records down, and one whose length as the run began could not be counted, since an earlier run's spend would be charged with it. So is a run whose script ended, however it did, after its harness started and before it had read every record. A run under a turn cap fails with the cap unheld then, unless its runner counts its steps off a store of its harness's (Grok Build, Hermes Agent) and that store read whole: that count holds the cap. The records, by harness:
 
-- **Codex**: its rollout, and each rollout of its sub-agents.
+- **Codex**: its rollout, each rollout of its sub-agents, and one that does not say whose session it is.
 - **Copilot**: its session's `events.jsonl`, rotated files included.
-- **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them.
+- **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them; and, where `~/.grok` leads out of the box's home, a daemon log that shows a request and [not whose it is](../concepts/code-sandbox.md#records-in-a-directory-two-homes-share).
 - **Hermes Agent**: its plugin's record, which holds its spend alone. Its session store, read for the count alone, leaves the cap unheld where it cannot be read, and the spend unknown only where nothing else stated it.
 - **Kimi Code**: an agent's `wire.jsonl`, or the lines each held before the run.
 - **Muse Code**: its session's `session.jsonl`, a subagent's, or the lines a subagent's held before the run.

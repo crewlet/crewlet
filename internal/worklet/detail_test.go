@@ -119,6 +119,11 @@ func TestAnUnrelatedDeferredRecordDoesNotFlagThisTask(t *testing.T) {
 	if flagged.Incomplete == nil || flagged.Incomplete.Records != 1 {
 		t.Fatalf("the affected task reports %+v", flagged.Incomplete)
 	}
+	// AND WHAT THIS BUILD COULD NOT READ, which picks the build that can.
+	if !slices.Equal(flagged.Incomplete.Unread, []string{unreadField}) {
+		t.Fatalf("the affected task says this node could not read %q, want %q",
+			flagged.Incomplete.Unread, unreadField)
+	}
 }
 
 // BOTH DIRECTIONS OF A LINK COME BACK, and the mirror says it is the mirror:
@@ -202,17 +207,32 @@ func (r *roundTrip) deferRecordOn(taskID, project string) {
 	}.Path())
 }
 
-// deferRecordAt files one undecodable record about taskID under scope, which
-// is how a newer peer's record looks to this build.
+// unreadField is a versioned field no build of this tree reads: what a newer
+// peer's record names.
+const unreadField = "suite.Unread"
+
+// deferRecordAt files one record about taskID under scope that needs
+// [unreadField], signed as its writer published it, which is how a newer peer's
+// record looks to this build.
 func (r *roundTrip) deferRecordAt(taskID, scope string) {
 	r.t.Helper()
+	body, err := worklet.MutationRecord{
+		RecordEnvelope: worklet.RecordEnvelope{
+			Needs: []string{unreadField}, OpID: "op-newer-" + taskID,
+			Subject: worklet.TaskSubject(taskID), Op: worklet.OpPatch,
+			Writer: "node-newer", Scope: worklet.ScopeSet{Subject: true},
+		},
+	}.Encode()
+	if err != nil {
+		r.t.Fatalf("encode a newer build's record: %v", err)
+	}
 	if err := r.db.Tx(r.t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(r.t.Context(), `
 			INSERT INTO tracker_log_deferred
-				(position, subject, subject_kind, subject_id, version, payload, stored_at)
-			VALUES (?, ?, 'task', ?, ?, x'00', 0)`,
+				(position, subject, subject_kind, subject_id, payload, stored_at)
+			VALUES (?, ?, 'task', ?, ?, 0)`,
 			int64(1)<<40|9_000_000, "task."+taskID, taskID,
-			worklet.RecordVersion+1); err != nil {
+			testSigner(r.t, worklet.Domain{}).Seal(body)); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(r.t.Context(), `

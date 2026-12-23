@@ -69,7 +69,7 @@ type PlanState struct {
 	CheckedAt map[string]string `json:"checked_at,omitempty"`
 	// Extra are the keys a newer build wrote that this one has no home for,
 	// written back on its next move (internal/jsoncarry): the plans are sealed
-	// text no record version sees, so a move made during a rolling upgrade
+	// text no record's needs name, so a move made during a rolling upgrade
 	// keeps what it cannot read.
 	Extra map[string]json.RawMessage `json:"-"`
 }

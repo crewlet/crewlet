@@ -40,9 +40,6 @@ func TestTheCodeDomainsDeclaration(t *testing.T) {
 	case spec.MaxRecordBytes != gitlet.CodeLogMaxRecordBytes:
 		t.Errorf("the stream declares a largest record of %d bytes, and the domain's "+
 			"constant is %d", spec.MaxRecordBytes, gitlet.CodeLogMaxRecordBytes)
-	case d.RecordVersion() != gitlet.RecordVersion:
-		t.Errorf("the domain reads version %d and the record format is %d",
-			d.RecordVersion(), gitlet.RecordVersion)
 	case !d.ClaimsIdentity():
 		t.Error("the code log does not claim identity, so a copy that diverged from its " +
 			"peers would go on serving pushes nobody else holds")
@@ -194,7 +191,7 @@ func TestABarrierIntersectsNothing(t *testing.T) {
 }
 
 // THE TRIMMED RECORD IS ITS LITERAL: through the encoder the trim calls — the
-// base version, the writer the eviction gate reads, the floor in the subject,
+// base format, the writer the eviction gate reads, the floor in the subject,
 // no operation — and the framework's own check of it passes.
 func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	t.Parallel()
@@ -207,7 +204,7 @@ func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if env.V != 1 || env.OpID != "" || env.Writer != "node-a" || env.Gen != 3 ||
+	if len(env.Needs) != 0 || env.OpID != "" || env.Writer != "node-a" || env.Gen != 3 ||
 		env.Op != gitlet.OpTrimmed || env.Subject != (gitlet.Subject{Kind: gitlet.KindTrimmed, ID: "3.42"}) {
 		t.Fatalf("the trimmed record decodes as %+v", env)
 	}
@@ -243,7 +240,7 @@ func TestTheTrimmedRecordIsItsLiteral(t *testing.T) {
 func TestAGateIsAboutTheWholeDomain(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []gitlet.ObjectKind{gitlet.KindEviction, gitlet.KindGeneration} {
-		body, err := encodeSuiteRecord(string(kind), "node-4", "op-gate", gitlet.RecordVersion)
+		body, err := encodeSuiteRecord(string(kind), "node-4", "op-gate", nil)
 		if err != nil {
 			t.Fatalf("encode a %s: %v", kind, err)
 		}
@@ -340,7 +337,7 @@ func TestOnlyTheGateKindsStopTheApplier(t *testing.T) {
 	} {
 		body, err := gitlet.Encode(gitlet.MutationRecord{
 			RecordEnvelope: gitlet.RecordEnvelope{
-				V: gitlet.RecordVersion + 8, OpID: "op-future", Subject: tc.subject, Op: tc.op,
+				Needs: []string{unreadField}, OpID: "op-future", Subject: tc.subject, Op: tc.op,
 				Gen: 1, Writer: "node-new", Scope: gitlet.Scope{gitlet.DomainPath()},
 			},
 			Mutation: []byte(`"a shape this build has never seen"`),
@@ -353,8 +350,8 @@ func TestOnlyTheGateKindsStopTheApplier(t *testing.T) {
 			t.Fatalf("%s: a future record's envelope did not decode: %v", name, err)
 		}
 		if d.InstallsGate(env) != tc.gate || d.NodeGate(env) != tc.nodeGate {
-			t.Errorf("%s at version %d: InstallsGate = %v, NodeGate = %v, want %v and %v",
-				name, env.V, d.InstallsGate(env), d.NodeGate(env), tc.gate, tc.nodeGate)
+			t.Errorf("%s needing %v: InstallsGate = %v, NodeGate = %v, want %v and %v",
+				name, env.Needs, d.InstallsGate(env), d.NodeGate(env), tc.gate, tc.nodeGate)
 		}
 	}
 }

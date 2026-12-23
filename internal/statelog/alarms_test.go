@@ -357,6 +357,13 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"asks for 10.0 GiB and the nats object bucket keeps its 1.0 GiB reservation: " +
 				"the broker states no limit this node can read",
 		},
+		"streams whose copy here holds fewer messages than another member's": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 2, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute},
+			"holds fewer messages of 2 stream(s) than another member's: KV_crewlet_leases lacks 69 " +
+				"that node-b holds, for 7m",
+		},
 		"a clock further from the fleet's than the deletions assume": {
 			statelog.KindClockSkew,
 			statelog.Reading{ClockSkew: time.Hour + time.Minute, ClockSkewNodes: 3,

@@ -349,7 +349,7 @@ func (r *roundTrip) apply(from, last uint64) {
 		storedAt = statelog.AppliedInstant(storedAt)
 		record := statelog.Record{
 			Envelope: statelog.Envelope{
-				V: env.V, Kind: string(env.Subject.Kind),
+				Needs: env.Needs, Kind: string(env.Subject.Kind),
 				Subject: statelog.Subject{
 					Kind: string(env.Subject.Kind), ID: env.Subject.ID,
 				},
@@ -405,8 +405,8 @@ func (r *roundTrip) apply(from, last uint64) {
 			// means anything.
 			_, err = tx.ExecContext(r.t.Context(), `
 				INSERT INTO statelog_cursor
-					(stream, generation, seq, stream_created_at, updated_at, applied_version)
-				VALUES (?,?,?,0,0, 0)
+					(stream, generation, seq, stream_created_at, updated_at, applied_fields)
+				VALUES (?,?,?,0,0, '[]')
 				ON CONFLICT (stream) DO UPDATE SET
 					generation = excluded.generation, seq = excluded.seq`,
 				record.Position.Stream, int64(record.Position.Generation),

@@ -61,65 +61,19 @@ func (Codex) layout() archiveLayout { return archiveTar }
 // [codexItems]).
 func (Codex) charges(_, member string) bool { return codexIsMember(member) }
 
-// Continues reports whether a session written by Codex release writer can be
-// continued in a box whose Codex is release box ([carrier]): only where the
-// box continues any session ([Codex.continuesInPlace]) and the writer is as
-// [Codex.ContinuesWriter] holds it.
+// releases is which releases of Codex continue a session ([releaseRule]).
+func (Codex) releases() releaseRule { return releaseRule{harness: "Codex", floor: codexCarryRelease} }
+
+// Continues is the rule of [Codex.releases] on a session carried to box ([carrier]).
 func (c Codex) Continues(box, writer string) (bool, string) {
-	if ok, why := c.continuesInPlace(box); !ok {
-		return false, why
-	}
-	return c.ContinuesWriter(writer)
+	return c.releases().continues(box, writer)
 }
 
-// continuesInPlace reports whether a box whose Codex is release box continues
-// a session at all, the copy it holds as much as one carried to it
-// ([inPlaceGate]): only where box is exactly [codexCarryRelease]. Any other,
-// older or newer or none that reads, starts fresh, saying which it found.
-func (Codex) continuesInPlace(box string) (bool, string) {
-	switch {
-	case !releaseReads(box):
-		return false, codexNoRelease
-	case box != codexCarryRelease:
-		return false, fmt.Sprintf(codexBoxRefused, codexReleaseFound(box), codexCarryRelease)
-	}
-	return true, ""
-}
-
-// ContinuesWriter reports whether a session Codex release writer wrote can be
-// continued at all ([carrier]): only where the writer is exactly
-// [codexCarryRelease]; one that names no release is refused. The writer is the
-// release that LAST ran the session (the record's `--version`), never the
-// rollout's session_meta.cli_version, which names the release that began it:
-// a resume writes no new session_meta (measured on 0.171.0, CODEX-MEASURE §16.5).
-func (Codex) ContinuesWriter(writer string) (bool, string) {
-	if writer != codexCarryRelease {
-		return false, fmt.Sprintf("the session was written by %s, and only a session Codex %s wrote is "+
-			"continued", codexReleaseFound(writer), codexCarryRelease)
-	}
-	return true, ""
-}
-
-// codexBoxRefused is why a box whose Codex is not [codexCarryRelease] continues
-// no session, its own copy nor a carried one, the Codex found and the release
-// first: the engine's checks and the run's own gate say it alike
-// ([codexSessionGate]).
-const codexBoxRefused = "this box runs %s, and only Codex %s continues a session, the box's own copy or " +
-	"one carried from another box"
-
-// codexNoRelease is why a box whose Codex named no release this build reads
-// ([releaseOf]: a bare MAJOR.MINOR.PATCH, never a pre-release) continues no
-// session, said by the engine's checks and the run's own gate alike.
-const codexNoRelease = "this box's Codex named no release this build reads, so it continues no session, " +
-	"its own copy nor one carried from another box"
-
-// codexReleaseFound is release as a reason names the Codex found.
-func codexReleaseFound(release string) string {
-	if release == "" {
-		return "a Codex that named no release"
-	}
-	return "Codex " + release
-}
+// ContinuesWriter is [Codex.Continues] judged of the writer alone ([carrier]):
+// the release that LAST ran the session (the record's `--version`), never the
+// rollout's session_meta.cli_version, which names the one that began it: a resume
+// writes no new session_meta (measured on 0.171.0).
+func (c Codex) ContinuesWriter(writer string) (bool, string) { return c.releases().writer(writer) }
 
 // resumeRead reports whether release is the one whose resume this build read,
 // [codexCarryRelease]: it replays the rollout whole, appends the new turn to
@@ -191,7 +145,7 @@ func codexPackAt(paths Paths, staged, dest, nothing, compressed string, at trimP
 	in, capture, errs := q(staged+"/in"), q(staged+"/capture"), q(staged+"/error")
 	repack := fmt.Sprintf(`tar -czf %s -C %s %s < /dev/null > /dev/null 2>> %s`, capture, in, member, errs)
 	line(`pf= pm= pn=0 pz= zw=`)
-	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find %s -type f -name "%s$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
+	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find -H %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find -H %s -type f -name "%s$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
 		q(paths.CodexSessions()), q(paths.CodexNoteHelper()), q(codexCompressedNoHelper),
 		codexMaterialize(paths, `"$sid"`), q(codexCompressedUnread), q(paths.CodexSessions()), codexRolloutHead)
 	line(`if [ -n "$pf" ]; then %s; fi`, codexMemberOf())
@@ -250,8 +204,7 @@ func (p Paths) CodexLiveConfig() string { return p.CodexHome() + "/config.toml" 
 // The script writes the record after it, resumes sid where k is yes, else
 // starts a new thread whose minted id it reports ([reportSession]).
 //
-// It continues only on a box whose Codex (n, the bare release `--version`
-// printed) is exactly [codexCarryRelease], its own copy included: the rollout
+// It continues only under [Codex.releases], its own copy included: the rollout
 // its box HOLDS, unless a carried archive ([Paths.SessionCarried]) holds what
 // the copy does not (a digest not among [Paths.SessionDigests]) or Codex was
 // cut off in the copy ([Session.Replaces]); then the archive is RESTORED
@@ -281,14 +234,8 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$sid $d" %s 2> /dev/null; then h=; fi`,
 			q(paths.SessionDigests()))
 	}
-	// THE BOX'S RELEASE, for the copy it holds as for an archive, held as the
-	// engine's checks hold it ([Codex.Continues], [Codex.continuesInPlace]):
-	// n, the bare release the runner's `codex --version` printed
-	// ([codexReleaseParse]); none continues nothing, nor one not exactly
-	// [codexCarryRelease], older or newer.
-	line(`if [ -z "$h" ] && [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`elif [ -z "$n" ]; then w=%s`, q(codexNoRelease))
-	line(`elif [ "$n" != %s ]; then w="%s"`, codexCarryRelease, fmt.Sprintf(codexBoxRefused, "Codex $n", codexCarryRelease))
+	b.WriteString(Codex{}.releases().gate(session, paths))
+	line(`if [ -n "$w" ]; then :`)
 	line(`elif [ -z "$h" ]; then`)
 	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1 || ! command -v find > /dev/null 2>&1; then w='this box has no tar, gzip and find to restore its archive with'`)
 	line(`  elif ! { %s; }; then w='its archive could not be restored'`, codexRestore(paths, session.ID))
@@ -412,7 +359,7 @@ func codexRestore(paths Paths, thread string) string {
 		"pf=" + q(paths.CodexSessions()) + `/"$pm"`,
 		`mkdir -p "${pf%/*}"`,
 		"to=" + codexReal("pf"),
-		shellword.OverFound("find "+q(paths.CodexSessions())+" \\( -type f -o -type l \\) \\( -name "+q("rollout-*-"+thread+".jsonl")+
+		shellword.OverFound("find -H "+q(paths.CodexSessions())+" \\( -type f -o -type l \\) \\( -name "+q("rollout-*-"+thread+".jsonl")+
 			" -o -name "+q("rollout-*-"+thread+".jsonl.zst")+" \\) -print0", "sh -c "+q(codexReplaced)+` _ "$to"`),
 		"mv " + in + `/"$pm" "$pf"`,
 	}, " && ")

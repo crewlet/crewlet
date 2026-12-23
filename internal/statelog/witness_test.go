@@ -113,10 +113,10 @@ func TestAnUnverifiableRecordIsWitnessedOncePerKey(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	first := &witnessed{}
 	h.witnessedRunner(first)
-	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offerFramed(2, sealedUnder(t, "k9", env(2, "edit", "b", "op-2", 1)))
-	h.fetch.offerFramed(3, sealedUnder(t, "k8", env(3, "edit", "c", "op-3", 1)))
-	h.fetch.offer(4, env(4, "edit", "d", "op-4", 1))
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offerFramed(2, sealedUnder(t, "k9", env(2, "edit", "b", "op-2", nil)))
+	h.fetch.offerFramed(3, sealedUnder(t, "k8", env(3, "edit", "c", "op-3", nil)))
+	h.fetch.offer(4, env(4, "edit", "d", "op-4", nil))
 	if err := h.run(4); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -171,13 +171,13 @@ func TestATamperedRecordIsWitnessedAsTheApplierStops(t *testing.T) {
 		keyID  string
 	}{
 		{"a MAC that fails under a held key", func() []byte {
-			body, _ := json.Marshal(env(1, "edit", "a", "op-1", 1))
+			body, _ := json.Marshal(env(1, "edit", "a", "op-1", nil))
 			framed := probeSeal(body)
 			framed[len(framed)-1] ^= 0xFF
 			return framed
 		}, "k1"},
 		{"bytes that are not a frame", func() []byte {
-			body, _ := json.Marshal(env(1, "edit", "a", "op-1", 1))
+			body, _ := json.Marshal(env(1, "edit", "a", "op-1", nil))
 			return body
 		}, ""},
 	} {
@@ -215,7 +215,7 @@ func TestTheWitnessHearsAtMostTheCappedNumberOfKeys(t *testing.T) {
 	for i := 1; i <= total; i++ {
 		id := fmt.Sprintf("forged-%02d", i)
 		h.fetch.offerFramed(uint64(i), sealedUnder(t, id,
-			env(uint64(i), "edit", id, "op-"+id, 1)))
+			env(uint64(i), "edit", id, "op-"+id, nil)))
 	}
 	if err := h.run(uint64(total)); err != nil {
 		t.Fatalf("run: %v", err)
@@ -237,7 +237,7 @@ func TestARefusalNamesNoKeyForATruncatedFrame(t *testing.T) {
 	h := newApplyHarness(t, probeDomain{})
 	seen := &witnessed{}
 	h.witnessedRunner(seen)
-	framed := sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1))
+	framed := sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil))
 	h.fetch.offerFramed(1, bytes.Clone(framed[:5]))
 	if err := h.run(1); !errors.Is(err, statelog.ErrStopped) {
 		t.Fatalf("run: %v", err)
@@ -301,8 +301,8 @@ func (h *applyHarness) probeRowAt(seq uint64) bool {
 func TestARetainedRecordAppliesOnceItsKeyArrives(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -345,8 +345,8 @@ func TestARetainedRecordAppliesOnceItsKeyArrives(t *testing.T) {
 func TestARetainedRecordThatFailsUnderItsArrivedKeyStopsTheNode(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", 1)))
-	h.fetch.offer(2, env(2, "edit", "b", "op-2", 1))
+	h.fetch.offerFramed(1, sealedUnder(t, "k9", env(1, "edit", "a", "op-1", nil)))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
 	if err := h.run(2); err != nil {
 		t.Fatalf("run: %v", err)
 	}

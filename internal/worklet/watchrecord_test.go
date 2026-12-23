@@ -181,8 +181,8 @@ func TestASeatsVerifiedAnswerIsKeptOnItsItem(t *testing.T) {
 	}
 }
 
-// A WATCH'S END ENCODES AS ITS TIME DID: a record an older build wrote and
-// one this build writes carry the same bytes, and decode to the same end.
+// A WATCH'S END ENCODES AS A TIME DOES, to the microsecond, on the record and on
+// the item, and decodes to the same end.
 func TestAWatchsEndEncodesAsItsTimeDid(t *testing.T) {
 	t.Parallel()
 	rec := watchDefinition("t-w")

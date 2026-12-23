@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/pushdevice"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -24,7 +25,10 @@ var holdNames = map[string][]string{
 
 // companyKeyNames is every name expression a companyKey call passes, with the
 // key it names.
-var companyKeyNames = map[string]string{"iamdomain.BlindKeyName": iamdomain.BlindKeyName}
+var companyKeyNames = map[string]string{
+	"iamdomain.BlindKeyName": iamdomain.BlindKeyName,
+	"pushdevice.SecretName":  pushdevice.SecretName,
+}
 
 // companyKeyHolds is the hold's name for every company key.
 func companyKeyHolds() []string {

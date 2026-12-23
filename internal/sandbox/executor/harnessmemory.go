@@ -250,10 +250,10 @@ type memoryStore struct {
 	// then ([sandbox.MemorySaver]); any other's are taken at the run's end alone.
 	SavedAsItWorks bool
 
-	// Installs, where set, is what the run's script writes into a scope
-	// after the restore, from its request: each file by stored path, with
-	// its content, in a directory the script replaces whole. A restore
-	// writes nothing in such a directory and a take takes nothing from it.
+	// Installs, where set, is what the launch writes into a scope from its
+	// request, held as a home file is ([writeRunSkills]): each skill's file by
+	// stored path, with its content. A restore writes nothing in such a
+	// directory and a take takes nothing from it.
 	Installs func(req sandbox.RunRequest) (map[string]string, error)
 
 	// Pins are the switches the launch sets to turn the store on, or keep it
@@ -629,7 +629,8 @@ var harnessMemory = map[string]memoryStore{
 			"line, by the name the run's brief gives. Leave both out of any other note: it holds everywhere. " +
 			"Each launch sorts `MEMORY.md` itself, wherever a line stood: notes of no project, the run's, the " +
 			"others', each the last changed first. What has no room is in `MEMORY-more.md` beside it: search it " +
-			"too. Keep one line per note and nothing between them, or it is not sorted.",
+			"too. Keep one line per note and nothing between them, or it is not sorted. To drop a note, delete " +
+			"its file: its line goes with it.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -970,11 +971,12 @@ var harnessMemory = map[string]memoryStore{
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
-// row's Never or lies under one, a path of row's Carried excepted, or lies
-// under the executor's own directory.
+// row's Never or lies under one, a path of row's Carried excepted, a record
+// of a hold of a skill ([skillRecord]) or under one, or lies under the
+// executor's own directory.
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
-	if names[0] == workDirName {
+	if names[0] == workDirName || slices.ContainsFunc(names, skillRecord) {
 		return true
 	}
 	for k := 1; k <= len(names); k++ {

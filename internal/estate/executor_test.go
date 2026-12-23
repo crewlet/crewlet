@@ -113,7 +113,15 @@ func sessionOf(handle, turn, conversationKey string) executordomain.Session {
 		Ending:     &ending,
 		AskExcerpt: "what " + handle + " was asked",
 		Summary:    fullSummary(),
+		WorkItem:   "worklet:t-1",
+		WorkedFor:  &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"},
 	}
+}
+
+// endedSinceOf is an ask for the turns of swe ended since, every field set.
+func endedSinceOf() executordomain.EndedSinceAsk {
+	return executordomain.EndedSinceAsk{Handle: "swe", ConversationKey: conversation, WorkItem: "worklet:t-1",
+		After: atLog(3).Packed(), At: crossedAt, Briefed: atLog(4).Packed()}
 }
 
 // captureOf is a capture of one of swe's turns with every field set.
@@ -246,6 +254,16 @@ func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness s
 	s.Harness = harness
 	return executordomain.SearchedHeads{Sessions: []executordomain.Session{s}, Cut: []string{liveTurn},
 		CutUnread: 3}, nil
+}
+
+func (l *logbook) EndedSince(_ context.Context, ask executordomain.EndedSinceAsk,
+	fresh statelog.Freshness) (executordomain.EndedSince, error) {
+	l.asked("ended_since", fresh)
+	if want := endedSinceOf(); !reflect.DeepEqual(ask, want) {
+		return executordomain.EndedSince{}, fmt.Errorf("asked %+v, want %+v", ask, want)
+	}
+	return executordomain.EndedSince{Turns: []executordomain.Session{sessionOf(ask.Handle, endedTurn,
+		ask.ConversationKey)}, Total: 9, Unbriefed: 2, Position: atLog(8)}, nil
 }
 
 func (l *logbook) Session(_ context.Context, handle, turn string,
@@ -398,7 +416,8 @@ func followUpOf(handle string) executordomain.FollowUp {
 		Task: "Check the deploy.", At: crossedAt.Add(time.Hour), Cron: "0 9 * * *", Timezone: "Europe/Paris",
 		Until: crossedAt.Add(48 * time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForCredential,
 			Seat: "ci", Login: "ci-bot", Apps: []iam.Grant{"github"}, Grants: &[]iam.Grant{"github"}},
-		ByKind: string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
+		ByKind:   string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
 		Next: crossedAt.Add(2 * time.Hour), LastFire: crossedAt.Add(time.Minute), LastLabel: "20231114T2214"}
 }
 
@@ -722,6 +741,16 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.SearchedRead())
 	sameHere(t, "searched", searched, hereSearched, err)
 
+	whole(t, "the case's ask for what ended", endedSinceOf())
+	since, err := reads.EndedSince(ctx, endedSinceOf(), executordomain.RelaunchRead())
+	if err != nil || len(since.Turns) != 1 {
+		t.Fatalf("ended since = (%+v, %v)", since, err)
+	}
+	whole(t, "the turns ended since", since)
+	whole(t, "a turn ended since", since.Turns[0])
+	hereSince, err := here.EndedSince(ctx, endedSinceOf(), executordomain.RelaunchRead())
+	sameHere(t, "ended since", since, hereSince, err)
+
 	sessionLevel := statelog.Freshness{Level: statelog.ReadSession}
 	row, err := reads.Session(ctx, "swe", liveTurn, sessionLevel)
 	if err != nil || row.Session.Turn != liveTurn || row.Session.Handle != "swe" || row.Position != atLog(7) {
@@ -968,7 +997,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	ending := fullEnding()
 	whole(t, "the case's ending", ending)
 	end := executordomain.NewEnd{Handle: "swe", Turn: liveTurn, ConversationKey: conversation,
-		WorkKey: "wk-1", Ask: "ship it", Ending: ending}
+		WorkKey: "wk-1", Ask: "ship it", Ending: ending, WorkItem: "worklet:t-1",
+		WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"}}
 	endCall := engineCall("op-end")
 	ended, err := writes.End(ctx, endCall, end)
 	if err != nil || ended.OpID != endCall.OpID || ended.Outcome != statelog.OutcomeApplied {
@@ -1053,7 +1083,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		ConversationKey: conversation, Task: "Check the deploy.", At: crossedAt.Add(time.Hour),
 		Cron: "0 9 * * *", Timezone: "Europe/Paris", Until: crossedAt.Add(48 * time.Hour),
 		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
-			Grants: &[]iam.Grant{iam.GrantWorklet}}}
+			Grants: &[]iam.Grant{iam.GrantWorklet}},
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}}
 	whole(t, "the case's follow-up", newFollowUp)
 	scheduled, err := writes.SetFollowUp(ctx, seat, newFollowUp)
 	if err != nil || !scheduled.Recorded || scheduled.Outcome != statelog.OutcomeApplied ||
@@ -1138,7 +1169,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 			t.Errorf("harness turn %d ran as %+v, want the engine's %+v", i, got, turn)
 		}
 	}
-	for _, want := range []string{"head:linearizable", "searched:consistent_prefix", "session:session",
+	for _, want := range []string{"head:linearizable", "searched:consistent_prefix", "ended_since:linearizable", "session:session",
 		"sessions:consistent_prefix", "search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
 		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
 		"harness_file:linearizable", "followups_working_for:linearizable"} {

@@ -32,15 +32,16 @@ type Scheduling struct {
 	// after a restart the single most recent missed run fires if it falls
 	// inside it, and older ticks are never backfilled.
 	//
-	// The maximum is also the floor for the completion ledger's retention:
-	// deleting a row a tick could still evaluate lets that fire run twice.
+	// The maximum is also how late any fire that had to wait is still sent
+	// (never under internal/schedule's DutyTTL), and so the floor for how long
+	// a fire's claim is kept: one forgotten sooner lets that fire run twice.
 	//
 	// THE MINIMUM IS AT LEAST ONE SECOND. The scheduler reads a zero clamp as
 	// unset and puts its own two minutes back (internal/schedule's
 	// DefaultCatchupMin), so 0 never meant "no floor"; one second is what "no
 	// floor" can honestly be: below it is the schedule's own half-period.
 	CatchupMinSeconds int `yaml:"catchup_min_seconds,omitempty" json:"catchup_min_seconds,omitempty" js:"min=1" desc:"Lower clamp on the missed-tick catchup window (at least 1)."`
-	CatchupMaxSeconds int `yaml:"catchup_max_seconds,omitempty" json:"catchup_max_seconds,omitempty" js:"min=0" desc:"Upper clamp on the missed-tick catchup window."`
+	CatchupMaxSeconds int `yaml:"catchup_max_seconds,omitempty" json:"catchup_max_seconds,omitempty" js:"min=0" desc:"Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under three ticks or 30 seconds)."`
 
 	// WorkPickup is how an idle agent seat is handed its next ready work
 	// item (ADR-0112). Independent of Enabled above, which switches the

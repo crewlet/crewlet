@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -67,6 +68,9 @@ type FakeSandbox struct {
 	// login is what a relaunch had the box do with its login: see
 	// [FakeSandbox.Login].
 	login FakeLogin
+	// given is whether a login that was there to read was seeded into the box, at
+	// its making or since ([loginHolder.LoginGiven]).
+	given bool
 	// reclaimed is a box its provider killed ([FakeProvider.Kill]): unreadable.
 	reclaimed  bool
 	commands   []string
@@ -228,6 +232,8 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		return s.dropRecord(opts.Env), nil
 	case homeClearScript:
 		return s.clearStaged(opts.Env), nil
+	case homeWritableScript:
+		return s.homeWritable(opts.Env), nil
 	}
 	if s.ExecFunc != nil && opts.Stdin != nil {
 		return fakeExecFed(ctx, cmd, opts, s.ExecFunc)
@@ -390,6 +396,22 @@ func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content i
 	return s.writeStream(ctx, p, content, true)
 }
 
+// ReplaceFileStaged is [FakeSandbox.WriteFile] through the staged name stage,
+// refused where stage is taken ([stagedWrites]).
+func (s *FakeSandbox) ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	if err := stagedBeside(p, p, stage); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, link := s.links[path.Clean(stage)]
+	taken := link || s.existsLocked(stage)
+	s.mu.Unlock()
+	if taken {
+		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
+	}
+	return s.writeStream(ctx, p, bytes.NewReader(content), false)
+}
+
 // WriteStream stores what content yields, read whole BEFORE the box's lock is
 // taken (a source is the caller's and may be slow), so a source that fails part
 // way leaves the file as it was, as every real backend's staged write does
@@ -403,7 +425,7 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 // taking the box's own otherwise.
 func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Reader, keep bool) error {
 	s.mu.Lock()
-	_, refused := s.landLocked(p, true)
+	_, refused := s.stageLocked(p)
 	s.mu.Unlock()
 	if refused != nil {
 		return refused
@@ -420,7 +442,7 @@ func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Read
 	if s.closed {
 		return errors.New("sandbox: box is closed")
 	}
-	at, err := s.landLocked(p, true)
+	at, err := s.stageLocked(p)
 	if err != nil {
 		return err
 	}
@@ -465,13 +487,30 @@ func (s *FakeSandbox) openWhole(p string, land fakeLand) (io.ReadCloser, int64, 
 }
 
 // OpenFile streams the file whole, as every real backend does: a machine
-// stream is never refused for its size.
+// stream is never refused for its size, and reads to the end the file has
+// when the read gets there ([fakeGrowing]).
 func (s *FakeSandbox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
-	content, at, err := s.content(p)
+	return s.openGrowing(p, s.landLocked)
+}
+
+// openGrowing is a stream of p as land reaches it, front to back, through
+// [FakeSandbox.Streams] when a test set it ([fakeGrowing]).
+func (s *FakeSandbox) openGrowing(p string, land fakeLand) (io.ReadCloser, error) {
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, err
 	}
-	return s.body(at, content, 0, int64(len(content))), nil
+	at = path.Clean(at)
+	s.mu.Lock()
+	_, there := s.files[at]
+	inode, edits, wrap := s.inodes[at], s.edits[at], s.Streams
+	s.mu.Unlock()
+	var r io.Reader = &fakeGrowing{box: s, path: at, inode: inode, last: content}
+	if wrap != nil {
+		r = wrap(at, r)
+	}
+	return fakeBody{Reader: s.delivering(r), box: s, path: at, absent: !there, inode: inode, edits: edits,
+		opened: content, n: int64(len(content))}, nil
 }
 
 // ReadTail answers the file's last n bytes and its whole size.
@@ -767,6 +806,8 @@ type FakeProvider struct {
 	// WITHOUT the provider's lock, and a non-nil answer fails the Attach: a
 	// runtime slow or silent for one box while it answers the rest.
 	AttachFunc func(ctx context.Context, sandboxID string) error
+	// ConnectFunc is AttachFunc for every Connect.
+	ConnectFunc func(ctx context.Context, sandboxID string) error
 	// KillFunc, when set, is called by every Kill on a live context before
 	// it answers, WITHOUT the provider's lock, and a non-nil answer fails
 	// the Kill unrecorded: a runtime slow or silent on a reclaim.
@@ -810,6 +851,7 @@ func (p *FakeProvider) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	p.next++
 	box := NewFakeSandbox(fmt.Sprintf("box-%d", p.next))
 	box.engineHost = p.HostAlias
+	box.given = anyThere(spec.CredentialFiles)
 	p.boxes[box.id] = box
 	if p.specs == nil {
 		p.specs = map[string]Spec{}
@@ -897,34 +939,71 @@ func (p *FakeProvider) Vanish(sandboxID string, gone bool) {
 // FakeLogin is what a relaunch had a [FakeSandbox] do with its login, and what it
 // is scripted to answer.
 type FakeLogin struct {
-	// Dropped and Seeded are whether it was told to, and with what.
-	Dropped, Seeded bool
-	Paths           []string
-	Files           map[string]string
+	// Dropped and Held are which of the two it was told, and the rest with what.
+	Dropped, Held bool
+	Another       bool
+	// Stepped is how many launches judged its login once their setup steps ran.
+	Stepped int
+	Paths   []string
+	Files   map[string]string
 
-	// Values and Unread are what a drop answers its files held, and Refuse the
-	// error either call answers.
+	// Values and Unread are what either answers a login taken out held, KeptOut the
+	// file HoldLogin answers its login was not put in for, and Refuse the error
+	// either call answers.
 	Values         []string
+	KeptOut        string
 	Unread, Refuse error
 }
 
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
-// credential goes with the login, as in a real box ([dropLogins]).
-func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin, error) {
+// credential goes with the login, as in a real box ([dropLogin]).
+func (s *FakeSandbox) DropLogin(_ context.Context, kept map[string]harnessprofile.FileRule) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.login.Dropped, s.login.Paths = true, slices.Clone(paths)
+	s.login.Dropped, s.login.Paths, s.given = true, slices.Sorted(maps.Keys(kept)), false
 	delete(s.files, path.Clean(GitAccessFile))
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
 }
 
-// SeedLogin implements [loginHolder]: see [FakeSandbox.Login].
-func (s *FakeSandbox) SeedLogin(_ context.Context, files map[string]string,
-	_ map[string]harnessprofile.FileRule, paths []string) error {
+// HoldSeeded implements [loginHolder]: no file of the twin's is a login it was
+// seeded with.
+func (s *FakeSandbox) HoldSeeded(context.Context, map[string]string,
+	map[string]harnessprofile.FileRule, map[string]harnessprofile.FileRule) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.login.Seeded, s.login.Files, s.login.Paths = true, maps.Clone(files), slices.Clone(paths)
-	return s.login.Refuse
+	s.login.Stepped++
+	return droppedLogin{}, nil
+}
+
+// LoginAddresses implements [loginHolder]: as HoldSeeded, none.
+func (s *FakeSandbox) LoginAddresses(string) []string { return nil }
+
+// HoldLogin implements [loginHolder]: see [FakeSandbox.Login].
+func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,
+	_, kept map[string]harnessprofile.FileRule, another bool) (droppedLogin, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.login.Held, s.login.Another = true, another
+	s.login.Files, s.login.Paths = maps.Clone(files), slices.Sorted(maps.Keys(kept))
+	s.given = s.login.KeptOut == "" && s.login.Refuse == nil && anyThere(files)
+	return droppedLogin{values: s.login.Values, unread: s.login.Unread, keptOut: s.login.KeptOut}, s.login.Refuse
+}
+
+// LoginGiven implements [loginHolder].
+func (s *FakeSandbox) LoginGiven() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.given
+}
+
+// anyThere reports whether one of a login's files is on the engine host.
+func anyThere(files map[string]string) bool {
+	for _, source := range files {
+		if _, err := os.Stat(source); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Login is what a relaunch had the box do with its login.
@@ -943,6 +1022,14 @@ func (s *FakeSandbox) ScriptLogin(script FakeLogin) {
 
 // Connect returns a previously created box, resumed.
 func (p *FakeProvider) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
+	p.mu.Lock()
+	connect := p.ConnectFunc
+	p.mu.Unlock()
+	if connect != nil {
+		if err := connect(ctx, sandboxID); err != nil {
+			return nil, err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.vanished[sandboxID] {

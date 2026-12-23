@@ -16,8 +16,8 @@ import (
 // A DECLARATION: each method answers a question the framework asks before it
 // applies anything, and a wrong answer fails silently. The tables decide what a
 // donated snapshot scrubs and an identity claim compares; the arbitrated kinds
-// where an anchor row is written; whether a record installs a gate, whether an
-// unknown version stops the applier or is filed for later.
+// where an anchor row is written; whether a record installs a gate, whether one
+// this build cannot read stops the applier or is filed for later.
 type Domain struct{}
 
 // Name is the register key, the manifest key and the operator's column. NEVER
@@ -76,9 +76,6 @@ func arbitratedKinds() []string {
 	return out
 }
 
-// RecordVersion is the record shape this build reads.
-func (Domain) RecordVersion() int { return RecordVersion }
-
 // RecordFields is every versioned field this build reads.
 func (Domain) RecordFields() statelog.RecordFields { return versionedFields.Clone() }
 
@@ -96,7 +93,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 // harnesses share.
 func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	return statelog.Envelope{
-		V:       env.V,
+		Needs:   env.Needs,
 		Kind:    string(env.Subject.Kind),
 		Subject: env.Subject.framework(),
 		Op:      string(env.Op),
@@ -107,8 +104,8 @@ func frameworkEnvelope(env RecordEnvelope) statelog.Envelope {
 	}
 }
 
-// InstallsGate reports a record whose unknown version must STOP the applier: an
-// eviction by its kind and a purge by its op. A deferred purge is a node that
+// InstallsGate reports a record that must STOP the applier where this build
+// cannot read it: an eviction by its kind and a purge by its op. A deferred purge is a node that
 // goes on serving an artifact every other node has destroyed.
 func (Domain) InstallsGate(env statelog.Envelope) bool {
 	return ObjectKind(env.Kind).InstallsGate() || OpKind(env.Op) == OpPurge

@@ -477,20 +477,18 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 
 // keptReaders is each function of the package that reads a kept record
 // ([keptRecords]) or a memory setup's file before its clear, by its name, with
-// the call that makes the read safe from what a run left there: the shape
-// looked at first ([recordShapes], [shapesOf]), a refusal read as no record
-// ([setupRecordRefused]), or the record staged afresh by the clear of what
-// stood there ([clearLaunchFiles], [memoryListCommand], [readSetupFiles]).
+// the call that makes the read safe from what a run left there: a refusal
+// read as no record ([setupRecordRefused]), or the record staged afresh by
+// the clear of what stood there ([clearLaunchFiles], [memoryListCommand],
+// [readSetupFiles]). A held copy is read by the hold that has just made it:
+// [holdHomeBytes], and [codexHomeConfig] past its own.
 var keptReaders = map[string]string{
-	"Grok.mendHome":         "shapesOf",
-	"Kimi.mendHome":         "shapesOf",
-	"Muse.mendHome":         "shapesOf",
 	"memorySetup":           "setupRecordRefused",
-	"museHold":              "recordShapes",
 	"Runner.checkoutScopes": "setupRecordRefused",
 	"Runner.priorPlaces":    "setupRecordRefused",
 	"Runner.SaveMemory":     "setupRecordRefused",
 	"Runner.takeRow":        "setupRecordRefused",
+	"codexHomeConfig":       "holdHomeShell",
 	"codexThreadsChosen":    "readCodexAnswered",
 	"codexThreadsKept":      "readCodexAnswered",
 	"judgeSetup":            "readSetupFiles",
@@ -501,15 +499,15 @@ var keptReaders = map[string]string{
 	"readSetupFiles":        "clearLaunchFiles",
 }
 
-// EVERY READ OF A KEPT RECORD GOES THROUGH ITS SHAPE: a function that hands a
+// EVERY READ OF A KEPT RECORD GOES THROUGH A GUARD: a function that hands a
 // kept record's path, or one a memory setup reads before its clear, to a read
 // (a box's ReadFile or OpenFile, or a function of the package that reads its
 // argument) is in keptReaders, and calls the guard it is listed with. A read
 // a new function makes plainly fails here, named.
 //
-// Mutation: read a held copy plainly in kimiHomeMCP, or drop recordShapes from
-// a mend: this goes red.
-func TestEveryReadOfAKeptRecordGoesThroughItsShape(t *testing.T) {
+// Mutation: read a held copy plainly in Kimi.WriteConfig, drop the hold from
+// codexHomeConfig, or setupRecordRefused from memorySetup: this goes red.
+func TestEveryReadOfAKeptRecordGoesThroughAGuard(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/h"}
 	kept := map[string]bool{}
@@ -539,8 +537,8 @@ func TestEveryReadOfAKeptRecordGoesThroughItsShape(t *testing.T) {
 		guard, listed := keptReaders[key]
 		switch {
 		case !listed:
-			t.Errorf("%s reads a kept record without looking at its shape: read it through recordShapes, "+
-				"or name it in keptReaders with the call that makes the read safe", key)
+			t.Errorf("%s reads a kept record unguarded: name it in keptReaders with the call that makes "+
+				"the read safe", key)
 		case !calls(funcs[key], guard):
 			t.Errorf("%s reads a kept record and no longer calls %s, its guard", key, guard)
 		}
@@ -649,7 +647,8 @@ func isReader(c *ast.CallExpr, locals, readers map[string]bool) bool {
 // packageReaders is the names of the package's functions that read a file of
 // the box, by a box's ReadFile or OpenFile or by another such function: a
 // name whose every declaration reads, so a method that reads lends its name
-// to no other of that name that does not.
+// to no other of that name that does not. [holdHomeBytes] is none: what it
+// reads is the copy its own hold has just made.
 func packageReaders(funcs map[string]*ast.FuncDecl) map[string]bool {
 	byName := map[string][]*ast.FuncDecl{}
 	for _, fd := range funcs {
@@ -659,7 +658,7 @@ func packageReaders(funcs map[string]*ast.FuncDecl) map[string]bool {
 	for grown := true; grown; {
 		grown = false
 		for name, decls := range byName {
-			if readers[name] {
+			if readers[name] || name == "holdHomeBytes" {
 				continue
 			}
 			all := true
@@ -761,7 +760,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	putAt(t, p.memorySetupCopy(), "a run's\n")
-	putAt(t, p.HermesInstalledSkills(), "")
+	putAt(t, p.HermesPolicy("an-earlier-session"), "")
 	putAt(t, p.BinDir()+"/tool", "#!/bin/sh\n")
 	if err := os.Chmod(p.BinDir(), 0); err != nil {
 		t.Fatal(err)
@@ -780,7 +779,7 @@ func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
 	if raw, err := os.ReadFile(p.Home + "/elsewhere"); err != nil || string(raw) != "a run's\n" {
 		t.Errorf("the clear changed what the link led to: %q, %v", raw, err)
 	}
-	if _, err := os.Stat(p.HermesInstalledSkills()); err != nil {
+	if _, err := os.Stat(p.HermesPolicy("an-earlier-session")); err != nil {
 		t.Errorf("a whole record is gone after the clear: %v", err)
 	}
 	if _, err := os.Stat(p.BinDir() + "/tool"); err != nil {

@@ -24,20 +24,15 @@ func TestTheUsageDomainIsACertifiedDomain(t *testing.T) {
 		return statelogtest.Candidate{
 			Domain:  usage.Domain{},
 			Applier: usage.NewApplier(),
+			// THE RECORD HOLDS EVERYTHING: this domain has no payload beneath it.
+			Record: usage.Record{},
 			// Migrate is nil: the tables ship in the replicated
 			// migration `a_nodes_day_is_replicated`, so a fresh store
 			// already has them — a schema created from test code would
 			// be one the suite proved and the migration did not.
 			Encode: encodeSuiteRecord,
-			// THE VERSIONED-FIELD TABLE: a seat-day's tool calls and what
-			// their cap dropped, at 2; a fire's tick and a schedule-day's
-			// fires its seats did not run, at 3; the repo_read kind and its
-			// four fields, at 4; a seat's code day, at 5, and its failed
-			// checks and ejections, at 6 — each brought by a record that
-			// carries it ([carryingSuiteField]), which fails on the first
-			// row somebody adds without a case. A kind this build's
-			// successor adds is a row keyed on the kind's value, and brings
-			// its record the same way.
+			// EACH VERSIONED FIELD brought by a record that carries it,
+			// which fails on the first row somebody adds without a case.
 			Carrying: carryingSuiteField,
 			Kinds: []string{string(usage.KindSeat), string(usage.KindSchedule),
 				string(usage.KindPerson), string(usage.KindRepoRead), string(usage.KindMeters)},
@@ -50,22 +45,18 @@ func TestTheUsageDomainIsACertifiedDomain(t *testing.T) {
 	})
 }
 
-// carryingSuiteField builds a valid record carrying the named versioned field,
-// with its version left for the encoder to stamp.
-//
-// MAIN'S ROWS (2 and 3) each bring a record carrying that field alone. THE
-// repo_read KIND'S ROWS are each a repository's day (kind, repository and
-// readers ride every one, at version 4) with the row's field set; THE CODE
-// DAY'S is a seat's day carrying its changes and reviews, at version 5, or its
-// failed checks or ejections, at 6. A row added without a case here fails the
-// suite rather than passing unexamined: a record not carrying the field would
-// be stamped below it and reported as the path being wrong, a fixture fault
-// dressed as a domain one.
+// carryingSuiteField builds a valid record carrying the named versioned field and
+// no other it can do without, what it needs left to the encoder: a repository's
+// day carries its kind, repository and readers on every row's record, and a
+// day's failed checks ride its code day. A row added without a case here fails
+// the suite rather than passing unexamined: a record not carrying the field
+// would be reported as the path being wrong, a fixture fault dressed as a domain
+// one.
 func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 	switch field.Name {
 	case "Subject.Kind repo_read", "Subject.Repo", "Record.RepoReads", "Record.RepoName",
 		"Record.RepoReadersElided":
-		rec := suiteRepoRead("suite-carrying", "", 0)
+		rec := suiteRepoRead("suite-carrying", "", nil)
 		switch field.Name {
 		case "Record.RepoName":
 			rec.RepoName = "platform"
@@ -74,13 +65,13 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		}
 		return rec.Encode()
 	case "Subject.Kind meters", "Record.Meters":
-		body, err := encodeSuiteRecord(string(usage.KindMeters), "carrying", "", 0)
+		body, err := encodeSuiteRecord(string(usage.KindMeters), "carrying", "", nil)
 		if err != nil {
 			return nil, err
 		}
 		return body, nil
 	case "Meters.Agents":
-		body, err := encodeSuiteRecord(string(usage.KindMeters), "carrying", "", 0)
+		body, err := encodeSuiteRecord(string(usage.KindMeters), "carrying", "", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +79,7 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		rec.V = 0
+		rec.Needs = nil
 		rec.Meters.Agents = map[string]int64{"0f0a7c1e-1a2b-5c3d-8e4f-000000000009": 90_000}
 		return rec.Encode()
 	case "Record.Code", "Record.Code.ChecksFailed", "Record.Code.Ejections":
@@ -111,7 +102,7 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 	if strings.HasPrefix(field.Name, "Fire.") || field.Name == "Record.Superseded" {
 		kind = usage.KindSchedule
 	}
-	body, err := encodeSuiteRecord(string(kind), "carrying", "", 0)
+	body, err := encodeSuiteRecord(string(kind), "carrying", "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +110,7 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	rec.V = 0
+	rec.Needs = nil
 	switch field.Name {
 	case "Record.Tools":
 		rec.Tools = []usage.ToolCalls{{Server: "github", Tool: "github_get_issue", Calls: 2,
@@ -166,10 +157,11 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 }
 
 // suiteRepoRead is one unit repository's day on the suite's node: one reader,
-// a person's token fetching it, at version (zero for the encoder's stamp).
-func suiteRepoRead(repo, opID string, version int) usage.Record {
+// a person's token fetching it, stating it needs the fields named (nil leaves
+// that to the encoder).
+func suiteRepoRead(repo, opID string, needs []string) usage.Record {
 	return usage.Record{
-		RecordEnvelope: usage.RecordEnvelope{V: version, OpID: opID, Writer: "suite-node",
+		RecordEnvelope: usage.RecordEnvelope{Needs: needs, OpID: opID, Writer: "suite-node",
 			Subject: usage.Subject{Kind: usage.KindRepoRead, Node: "suite-node", Day: "2026-09-23",
 				Repo: repo}},
 		RepoReads: []usage.RepoRead{{PrincipalKind: "operator", Principal: "pat:7", Seat: "maya",
@@ -251,14 +243,14 @@ func (oneSeatDay) UsageForDay(context.Context, store.UsageWindow) (store.UsageDa
 	}}}, nil
 }
 
-// encodeSuiteRecord builds one valid record for an object of either kind, at
-// any version — including one above this build's, which is what a newer peer
-// publishes and this build has to retain — and, at version zero, at whatever
-// the domain's own encoder stamps, which is the writer's path.
-func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
+// encodeSuiteRecord builds one valid record for an object of any kind, stating it
+// needs the fields named, one this build does not read included — which is what a
+// newer peer publishes and this build has to retain. With none named, what it
+// needs is the domain's own encoder's to state, which is the writer's path.
+func encodeSuiteRecord(kind, id, opID string, needs []string) ([]byte, error) {
 	subject := usage.Subject{Kind: usage.Kind(kind), Node: "suite-node", Day: "2026-09-23"}
 	rec := usage.Record{
-		RecordEnvelope: usage.RecordEnvelope{V: version, OpID: opID, Writer: "suite-node"},
+		RecordEnvelope: usage.RecordEnvelope{Needs: needs, OpID: opID, Writer: "suite-node"},
 	}
 	switch usage.Kind(kind) {
 	case usage.KindSeat:
@@ -279,7 +271,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 		rec.Tokens = []usage.Tokens{{Phase: "auxiliary", Worker: "assistant_title",
 			Model: "m", Input: 40, Output: 2, Total: 42, Calls: 1}}
 	case usage.KindRepoRead:
-		return suiteRepoRead(id, opID, version).Encode()
+		return suiteRepoRead(id, opID, needs).Encode()
 	case usage.KindMeters:
 		// A NODE'S DAY IS THE OBJECT, so each id is a node of its own.
 		subject.Node, rec.Writer = "suite-node-"+id, "suite-node-"+id

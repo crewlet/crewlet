@@ -293,7 +293,7 @@ func TestAFolderCycleIsRefusedWhereItIsApplied(t *testing.T) {
 	a, b := artifactsdomain.FolderIDOf("hand-cycle", 0).String(), artifactsdomain.FolderIDOf("hand-cycle", 1).String()
 	e.apply(handRecord(t, artifactsdomain.FolderSubject(), artifactsdomain.OpMove, "hand-loop",
 		artifactsdomain.ScopeSet{Subject: true}, artifactsdomain.FolderMovePayload{
-			V: 1, Folder: a, Parent: b, Root: a, MaxDepth: artifacts.MaxFolderDepth,
+			Folder: a, Parent: b, Root: a, MaxDepth: artifacts.MaxFolderDepth,
 			MaxChildren: artifacts.MaxFolderChildren, Authority: suiteAuthority(),
 		}), monday)
 	if outcome, reason := e.folderVerdict("hand-loop"); outcome != "refused" || reason != "folder_cycle" {
@@ -556,7 +556,7 @@ func TestARecordIntoARemovedFolderIsRefusedWhereItApplies(t *testing.T) {
 	e.apply(handRecord(t, artifactsdomain.FolderSubject(), artifactsdomain.OpRemove, "hand-remove",
 		artifactsdomain.ScopeSet{Terms: []artifactsdomain.ScopeTerm{artifactsdomain.TreeTerm(),
 			artifactsdomain.ArtifactsTerm()}},
-		artifactsdomain.FolderRemovePayload{V: 1, Folder: folder, Authority: suiteAuthority()}), monday)
+		artifactsdomain.FolderRemovePayload{Folder: folder, Authority: suiteAuthority()}), monday)
 	created := newID()
 	p := createPayload(created)
 	p.Folder = folder
@@ -572,7 +572,7 @@ func TestARecordIntoARemovedFolderIsRefusedWhereItApplies(t *testing.T) {
 	e.apply(handCreate(t, filed, "hand-filed", suiteObject("filed", "<p>f</p>"), limits()), monday)
 	e.apply(handRecord(t, artifactsdomain.Subject{Kind: artifactsdomain.KindArtifact, ID: filed},
 		artifactsdomain.OpMove, "hand-move-into", artifactsdomain.ScopeSet{Subject: true},
-		artifactsdomain.MovePayload{V: 1, To: folder, Authority: suiteAuthority()}), monday)
+		artifactsdomain.MovePayload{To: folder, Authority: suiteAuthority()}), monday)
 	if outcome, reason, _ := e.verdict(filed, "hand-move-into"); outcome != "refused" || reason != "folder_gone" {
 		t.Errorf("a move into a removed folder applied as %s %s", outcome, reason)
 	}
@@ -626,7 +626,7 @@ func handFolderCreate(t *testing.T, opID, parent string, depth int, names ...str
 			Name: name, NameKey: key}
 		at = specs[i].ID
 	}
-	p := artifactsdomain.FolderCreatePayload{V: 1, Folders: specs, Owner: "jane", OwnerKind: iam.ActorHuman,
+	p := artifactsdomain.FolderCreatePayload{Folders: specs, Owner: "jane", OwnerKind: iam.ActorHuman,
 		MaxDepth: depth, MaxFolders: artifacts.MaxFolders, MaxChildren: artifacts.MaxFolderChildren,
 		Authority: suiteAuthority()}
 	if parent == "" {

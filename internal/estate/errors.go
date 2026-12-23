@@ -365,7 +365,6 @@ var typedKinds = []typedKind{
 	{"worklet.AlreadyAnsweredError", reflect.TypeFor[*worklet.AlreadyAnsweredError]()},
 	{"worklet.ErrAmbiguous", reflect.TypeFor[*worklet.ErrAmbiguous]()},
 	{"worklet.ErrAmbiguousAnswer", reflect.TypeFor[*worklet.ErrAmbiguousAnswer]()},
-	{"worklet.ErrFutureVersion", reflect.TypeFor[*worklet.ErrFutureVersion]()},
 	{"worklet.MoveStopped", reflect.TypeFor[*worklet.MoveStopped]()},
 	{"worklet.Refusal", reflect.TypeFor[*worklet.Refusal]()},
 	{"worklet.SubtreeStopped", reflect.TypeFor[*worklet.SubtreeStopped]()},
@@ -373,39 +372,33 @@ var typedKinds = []typedKind{
 	{"worklet.TagsFull", reflect.TypeFor[*worklet.TagsFull]()},
 	{"worklet.TextCapError", reflect.TypeFor[*worklet.TextCapError]()},
 
-	{"doclet.ErrFutureVersion", reflect.TypeFor[*doclet.ErrFutureVersion]()},
 	{"doclet.ErrUnknownVersion", reflect.TypeFor[doclet.ErrUnknownVersion]()},
 	{"doclet.InvalidError", reflect.TypeFor[*doclet.InvalidError]()},
 
-	{"chatlet.ErrFutureVersion", reflect.TypeFor[*chatlet.ErrFutureVersion]()},
 	{"chatlet.ErrUnknownVersion", reflect.TypeFor[chatlet.ErrUnknownVersion]()},
 	{"chatlet.InvalidError", reflect.TypeFor[*chatlet.InvalidError]()},
 
 	{"inbox.Refusal", reflect.TypeFor[*inbox.Refusal]()},
 
-	{"search.ErrFutureVersion", reflect.TypeFor[*search.ErrFutureVersion]()},
-
-	{"usage.ErrFutureVersion", reflect.TypeFor[*usage.ErrFutureVersion]()},
-
 	// Gitlet's, every one: BadBundle never crosses today (the node that
 	// stored the bundle answers it), but the list is complete regardless.
 	{"gitlet.BadBundle", reflect.TypeFor[*gitlet.BadBundle]()},
 	{"gitlet.ChartRefusal", reflect.TypeFor[*gitlet.ChartRefusal]()},
-	{"gitlet.ErrFutureVersion", reflect.TypeFor[*gitlet.ErrFutureVersion]()},
 	{"gitlet.ErrGitUnready", reflect.TypeFor[*gitlet.ErrGitUnready]()},
 	{"gitlet.TooWideError", reflect.TypeFor[*gitlet.TooWideError]()},
 
 	{"statelog.CallerOpIDError", reflect.TypeFor[*statelog.CallerOpIDError]()},
 	{"statelog.ErrSkipped", reflect.TypeFor[*statelog.ErrSkipped]()},
+	{"statelog.UnreadError", reflect.TypeFor[*statelog.UnreadError]()},
 	{"statelog.FreshnessError", reflect.TypeFor[*statelog.FreshnessError]()},
 	{"statelog.EvictionRefusal", reflect.TypeFor[*statelog.EvictionRefusal]()},
+	{"statelog.MissingRecord", reflect.TypeFor[*statelog.MissingRecord]()},
 	{"statelog.ReadmissionRefusal", reflect.TypeFor[*statelog.ReadmissionRefusal]()},
 	{"statelog.ReanchorNotApplied", reflect.TypeFor[*statelog.ReanchorNotApplied]()},
 	{"statelog.Refused", reflect.TypeFor[*statelog.Refused]()},
 	{"statelog.Telling", reflect.TypeFor[*statelog.Telling]()},
 	{"statelog.Unavailable", reflect.TypeFor[*statelog.Unavailable]()},
 
-	{"iamdomain.ErrFutureVersion", reflect.TypeFor[*iamdomain.ErrFutureVersion]()},
 	{"iamdomain.ErrTaken", reflect.TypeFor[*iamdomain.ErrTaken]()},
 	{"iamdomain.ErrUnknownVersion", reflect.TypeFor[iamdomain.ErrUnknownVersion]()},
 	{"iamdomain.InvitationRedeemed", reflect.TypeFor[*iamdomain.InvitationRedeemed]()},
@@ -418,19 +411,14 @@ var typedKinds = []typedKind{
 	{"artifactsdomain.BrandContrast", reflect.TypeFor[*artifactsdomain.BrandContrast]()},
 	{"artifactsdomain.BrandIncomplete", reflect.TypeFor[*artifactsdomain.BrandIncomplete]()},
 	{"artifactsdomain.CarriedObjectGone", reflect.TypeFor[*artifactsdomain.CarriedObjectGone]()},
-	{"artifactsdomain.ErrFutureVersion", reflect.TypeFor[*artifactsdomain.ErrFutureVersion]()},
 	{"artifactsdomain.FolderAmbiguous", reflect.TypeFor[*artifactsdomain.FolderAmbiguous]()},
 	{"artifactsdomain.QuotaExceeded", reflect.TypeFor[*artifactsdomain.QuotaExceeded]()},
 	{"artifactsdomain.VersionMoved", reflect.TypeFor[*artifactsdomain.VersionMoved]()},
 
-	{"artifactdata.ErrFutureVersion", reflect.TypeFor[*artifactdata.ErrFutureVersion]()},
 	{"artifactdata.RateLimited", reflect.TypeFor[*artifactdata.RateLimited]()},
 
-	{"accessdomain.ErrFutureVersion", reflect.TypeFor[*accessdomain.ErrFutureVersion]()},
-	{"atlasdomain.ErrFutureVersion", reflect.TypeFor[*atlasdomain.ErrFutureVersion]()},
-	{"advisordomain.ErrFutureVersion", reflect.TypeFor[*advisordomain.ErrFutureVersion]()},
-	{"executordomain.ErrFutureVersion", reflect.TypeFor[*executordomain.ErrFutureVersion]()},
 	{"executordomain.PartOfSkillError", reflect.TypeFor[*executordomain.PartOfSkillError]()},
+	{"executordomain.TakenError", reflect.TypeFor[*executordomain.TakenError]()},
 
 	{"estate.ErrUnserved", reflect.TypeFor[*ErrUnserved]()},
 

@@ -66,7 +66,7 @@ const (
 const kubeStartBudget = 10 * time.Minute
 
 // kubeBoxID is the shape of every box id this backend makes.
-var kubeBoxID = regexp.MustCompile(`^box-[0-9a-f]{12}$`)
+var kubeBoxID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^box-[0-9a-f]{12}$`) })
 
 // KubeSize is a box's CPU and memory.
 type KubeSize struct {
@@ -270,7 +270,8 @@ func (k *KubeBoxes) startHome(ctx context.Context, spec Spec, seat uuid.UUID, si
 // start makes one box for spec at size: its home's claim first where home
 // asks for one (ADR-0204's order, [KubeHomes]), its pod, the claim then owned
 // by the pod, then the Secret its pod mounts and owns (the kubelet waits for a
-// mounted Secret), then the wait for the pod to be ready.
+// mounted Secret), then the wait for the pod to be ready. Taking a kept home, it
+// makes each call again while the API server is away ([kubeHome.ask]).
 func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize,
 	home *kubeHome) (_ Sandbox, err error) {
 	name, err := kubeBoxName()
@@ -278,12 +279,16 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 		return nil, err
 	}
 	claim := k.homeClaim(ctx, name, spec, home)
-	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
-	made, err := k.pods().Create(bounded, k.pod(name, spec, seat, size, claim), metav1.CreateOptions{})
-	cancel()
+	asking, stop := k.asking(ctx, home)
+	defer stop()
+	made, err := k.createPod(asking, home, k.pod(name, spec, seat, size, claim))
 	if err != nil {
-		k.unclaim(context.WithoutCancel(ctx), home, claim)
-		return nil, k.createRefusal(ctx, err)
+		cleanup := context.WithoutCancel(ctx)
+		k.unclaim(cleanup, home, claim, name, "")
+		if kubeAway(err) {
+			k.remove(cleanup, name, "") // ITS ANSWER LOST, it may have landed
+		}
+		return nil, k.createRefusal(asking, err)
 	}
 	k.noteExtras(made)
 	defer func() {
@@ -294,30 +299,36 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			}
 			// UNCLAIMED FIRST: a kept home taken goes back to no owner before its
 			// pod goes, or the collector would delete it with the pod.
-			k.unclaim(cleanup, home, claim)
-			k.remove(cleanup, name, made.UID)
+			if k.unclaim(cleanup, home, claim, name, made.UID) {
+				k.remove(cleanup, name, made.UID)
+			}
 		}
 	}()
 	if claim != nil {
-		taker := ""
+		var taker homeTaker
 		if home.taking() {
-			taker = spec.TurnID
+			taker = homeTaker{turn: spec.TurnID, epoch: spec.SeatEpoch}
 		}
-		if err = k.ownClaim(ctx, claim, made, taker); err != nil {
+		if err = k.ownClaim(asking, home, claim, made, taker); err != nil {
 			return nil, err
+		}
+		if home.taking() {
+			if err = k.endOthersOn(ctx, home, claim.Name, made.Name, taker); err != nil {
+				return nil, err
+			}
 		}
 	}
 	immutable := true
-	bounded, cancel = context.WithTimeout(ctx, kubeCallBudget)
-	_, err = k.api.Core.CoreV1().Secrets(k.opts.Namespace).Create(bounded, &corev1.Secret{
+	bounded, cancel := context.WithTimeout(ctx, k.homeWaits.take)
+	defer cancel()
+	err = k.createSecret(bounded, home, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Labels: k.labels(spec),
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: name, UID: made.UID}},
 		},
 		Type: corev1.SecretTypeOpaque, Immutable: &immutable,
 		Data: map[string][]byte{kubeEnvKey: []byte(kubeExports(name, spec.Env))},
-	}, metav1.CreateOptions{})
-	cancel()
+	})
 	if err != nil {
 		return nil, kubeRefusal(ctx, "store the box's Secret", err)
 	}
@@ -369,7 +380,7 @@ func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
 // did. A box that took another is written taken, as any end does; one gone
 // already, or that took none, writes nothing.
 func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID, turn string, loss executorkeep.BoxLoss) (bool, error) {
-	if !kubeBoxID.MatchString(sandboxID) {
+	if !kubeBoxID().MatchString(sandboxID) {
 		return false, nil
 	}
 	pod, at, err := k.getAt(ctx, sandboxID)
@@ -436,7 +447,7 @@ func (k *KubeBoxes) list(ctx context.Context, purpose string) ([]corev1.Pod, err
 	for _, p := range pods.Items {
 		// A deleting pod is a box already gone, which a sweep would
 		// otherwise delete again until its containers stop.
-		if kubeBoxID.MatchString(p.Name) && p.DeletionTimestamp == nil {
+		if kubeBoxID().MatchString(p.Name) && p.DeletionTimestamp == nil {
 			out = append(out, p)
 		}
 	}
@@ -458,7 +469,7 @@ func (k *KubeBoxes) getAt(ctx context.Context, name string) (*corev1.Pod, time.T
 // any other id is a box that is gone. A pod that ended is deleted at once, so
 // its Secret goes with it.
 func (k *KubeBoxes) reach(ctx context.Context, id string) (*corev1.Pod, error) {
-	if !kubeBoxID.MatchString(id) {
+	if !kubeBoxID().MatchString(id) {
 		return nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
 	}
 	pod, at, err := k.getAt(ctx, id)
@@ -556,7 +567,8 @@ func (k *KubeBoxes) remove(ctx context.Context, name string, uid types.UID) {
 }
 
 // awaitReady watches pod until it is ready, bounded by the start budget. A
-// pod that ended, was deleted or cannot start as written is refused at once.
+// pod that ended, was deleted or cannot start as written is refused at once; an
+// API server away is asked again ([kubeBackOff]).
 // A pod mounting claim also waits on it, home's wait on top of the budget
 // ([kubeHomeWait]).
 func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeHome,
@@ -571,6 +583,7 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeH
 	defer cancel()
 	name, last := pod.Name, pod
 	var err error
+	away := 0
 	for {
 		var stalled error
 		if wait != nil && err == nil && !podReady(last) && !podEnded(last) {
@@ -598,13 +611,18 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeH
 				return nil, notGranted{late}
 			}
 			return nil, late
-		case apierrors.IsResourceExpired(err) || apierrors.IsGone(err):
-			// The watch's version is too old: read the pod again, and decide
-			// on what it says before watching from there.
+		case apierrors.IsResourceExpired(err) || apierrors.IsGone(err) || kubeAway(err):
+			// The watch's version is too old, or the server went away: read the
+			// pod again, and decide on what it says before watching from there.
+			if kubeAway(err) {
+				if away++; !kubeBackOff(bounded, away) {
+					continue // THE BUDGET ENDED, or the caller, as decided above
+				}
+			}
 			read, rcancel := context.WithTimeout(bounded, kubeCallBudget)
 			fresh, rerr := k.pods().Get(read, name, metav1.GetOptions{})
 			rcancel()
-			if rerr != nil && !apierrors.IsNotFound(rerr) {
+			if rerr != nil && !apierrors.IsNotFound(rerr) && !kubeAway(rerr) {
 				return nil, kubeRefusal(ctx, "read the box's pod", rerr)
 			}
 			if rerr == nil {
@@ -631,6 +649,9 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeH
 		}
 		if wait != nil && bounded.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			err = nil // ITS HOME'S NEXT LOOK, not the budget's end
+		}
+		if err == nil {
+			away = 0
 		}
 	}
 }
@@ -700,6 +721,9 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
 		annotations[kubeAnnotateClaim] = claim.Name
 		if r, ok := claimRecord(claim); ok && r.TakenBy != "" {
 			annotations[kubeAnnotateTook] = r.Turn
+		}
+		if spec.SeatEpoch > 0 {
+			annotations[kubeAnnotateEpoch] = strconv.FormatInt(spec.SeatEpoch, 10)
 		}
 		homeVolume = corev1.Volume{Name: "home", VolumeSource: corev1.VolumeSource{
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim.Name}}}
@@ -850,11 +874,17 @@ func kubeRefusal(ctx context.Context, what string, err error) error {
 		return unanswered(ctx, fmt.Errorf("sandbox: the Kubernetes API did not %s: %w", what, err))
 	}
 	wrapped := fmt.Errorf("sandbox: the Kubernetes API refused to %s: %w", what, err)
-	code := status.Status().Code
-	if code == http.StatusTooManyRequests || code >= 500 || code == http.StatusConflict {
+	if kubeBusy(status) {
 		return Because(WhyProviderUnavailable, wrapped)
 	}
 	return Because(WhyConfiguration, wrapped)
+}
+
+// kubeBusy is an answer of the Kubernetes API that the same call may get past a
+// little later: it was busy, or another write landed first.
+func kubeBusy(status apierrors.APIStatus) bool {
+	code := status.Status().Code
+	return code == http.StatusTooManyRequests || code >= 500 || code == http.StatusConflict
 }
 
 // refuseHostLogin refuses a spec that hands an off-host box a login file of
@@ -879,9 +909,12 @@ func podReady(p *corev1.Pod) bool {
 	return false
 }
 
-func podEnded(p *corev1.Pod) bool {
-	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed ||
-		p.DeletionTimestamp != nil
+func podEnded(p *corev1.Pod) bool { return podStopped(p) || p.DeletionTimestamp != nil }
+
+// podStopped is a pod whose processes have all ended: a deleting one's run on
+// for its grace.
+func podStopped(p *corev1.Pod) bool {
+	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
 }
 
 // podStuck is why p can never start as written, or "".

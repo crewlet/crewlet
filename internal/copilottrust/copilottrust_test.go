@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,6 +83,126 @@ func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 				t.Errorf("in a box that is no person's a start keeps %q of %q, want %q", got, listed, tc.want)
 			}
 		})
+	}
+}
+
+// IN A FILE THAT IS NOT THE BOX'S OWN A START DECIDES ITS WORKSPACE'S ENTRIES
+// ALONE: whatever else is listed stays, in its order, and where it trusts the
+// start or the workspace the start is told, by Copilot's own reading in a box that
+// is no person's, and on a direct box only where it names the start's own folder.
+//
+// Mutations, each red: drop an entry elsewhere, or one that is no absolute path;
+// keep one below the workspace; add a start an entry trusts; add one the seat does
+// not trust; read a direct box as any other, or the other way round.
+func TestAStartEditsOnlyItsWorkspacesEntriesOfAFileNotItsOwn(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, repo := filepath.Join(root, "home"), filepath.Join(root, "away", "repo")
+	work := filepath.Join(home, "workspace")
+	app, linked := filepath.Join(work, "app"), filepath.Join(work, "linked")
+	for _, dir := range []string{app, repo} {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = os.Symlink(repo, linked); err != nil {
+		t.Fatal(err)
+	}
+	above := filepath.Dir(repo)
+	for _, tc := range []struct {
+		name   string
+		listed []string
+		run    Run
+		other  Decision // in a box that is no person's
+		direct Decision
+	}{
+		{"no checkout", []string{"/srv/a", app, "rel"}, Run{}, Decision{Folders: []string{"/srv/a", "rel"}, Dropped: []string{app}},
+			Decision{Folders: []string{"/srv/a", "rel"}, Dropped: []string{app}}},
+		{"a trusted start", []string{"/srv/a", work}, Run{Start: app, Trusted: true},
+			Decision{Folders: []string{"/srv/a", app}, Dropped: []string{work}, Added: app},
+			Decision{Folders: []string{"/srv/a", app}, Dropped: []string{work}, Added: app}},
+		{"one listed first", []string{app, "/srv/a", app + "/sub"}, Run{Start: app, Trusted: true},
+			Decision{Folders: []string{app, "/srv/a"}, Dropped: []string{app + "/sub"}},
+			Decision{Folders: []string{app, "/srv/a"}, Dropped: []string{app + "/sub"}}},
+		{"the home, a start not trusted", []string{home}, Run{Start: app},
+			Decision{Folders: []string{home}, Untrusted: home, Above: home}, Decision{Folders: []string{home}}},
+		{"the home, a start trusted", []string{home}, Run{Start: app, Trusted: true},
+			Decision{Folders: []string{home}, Above: home}, Decision{Folders: []string{home}}},
+		{"a linked start's folder", []string{repo}, Run{Start: linked}, Decision{Folders: []string{repo}, Untrusted: repo},
+			Decision{Folders: []string{repo}, Untrusted: repo}},
+		{"a linked start's folder, trusted", []string{repo}, Run{Start: linked, Trusted: true}, Decision{Folders: []string{repo}},
+			Decision{Folders: []string{repo}}},
+		{"above a linked start's folder", []string{above}, Run{Start: linked}, Decision{Folders: []string{above}, Untrusted: above},
+			Decision{Folders: []string{above}}},
+		{"a linked start, trusted", nil, Run{Start: linked, Trusted: true}, Decision{Folders: []string{repo}, Added: repo},
+			Decision{Folders: []string{repo}, Added: repo}},
+	} {
+		tc.run.Workspace, tc.run.Shared = work, true
+		for person, want := range map[bool]Decision{false: tc.other, true: tc.direct} {
+			tc.run.Person = person
+			if got := Decide(tc.listed, tc.run); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s (person %t): a start decides %+v, want %+v", tc.name, person, got, want)
+			}
+		}
+	}
+}
+
+// AN EDIT TOUCHES THE ENTRIES IT NAMES AND NO OTHER BYTE, not the order, spelling or
+// layout of the entries beside them, and what one edit added the next takes out
+// again to the byte.
+//
+// Mutations, each red: write the list anew; add to the first of two spellings; set
+// the added entry apart by nothing; report a change where there is none.
+func TestAnEditOfTheTrustedFoldersTouchesItsOwnEntriesAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		drop      []string
+		add, want string
+		back      string // after the added entry is dropped again; raw where unset
+	}{
+		{name: "on a line", raw: `{"a":1,"trustedFolders":["/b","/a"]}`, add: "/w", want: `{"a":1,"trustedFolders":["/b","/a","/w"]}`},
+		{name: "a line each", raw: "// c\n{\n \"trustedFolders\": [\n  \"/b\",\n  \"\\u002fa\"\n ]\n}\n", add: "/w",
+			want: "// c\n{\n \"trustedFolders\": [\n  \"/b\",\n  \"\\u002fa\",\n  \"/w\"\n ]\n}\n"},
+		{name: "an empty list", raw: `{"trustedFolders":[ ]}`, add: "/w", want: `{"trustedFolders":["/w" ]}`},
+		{name: "two spellings", raw: `{"trusted_folders":["/a"],"trustedFolders":["/b"]}`, add: "/w",
+			want: `{"trusted_folders":["/a"],"trustedFolders":["/b","/w"]}`},
+		{name: "no key", raw: `{"a":1}`, add: "/w", want: `{"trustedFolders":["/w"],"a":1}`, back: `{"trustedFolders":[],"a":1}`},
+		{name: "no file", add: "/w", want: `{"trustedFolders":["/w"]}` + "\n", back: `{"trustedFolders":[]}` + "\n"},
+		{name: "a null", raw: `{"trustedFolders":null}`, add: "/w", want: `{"trustedFolders":["/w"]}`, back: `{"trustedFolders":[]}`},
+		{name: "the first, the middle and the last", raw: `{"trustedFolders":[ "/x", "/b" , "/x","/c", "/x" ],"trusted_folders":["/x"]}`,
+			drop: []string{"/x"}, want: `{"trustedFolders":[ "/b" , "/c" ],"trusted_folders":[]}`},
+		{name: "one out, one in", raw: `{"trustedFolders":["/x", "/b"]}`, drop: []string{"/x"}, add: "/w",
+			want: `{"trustedFolders":["/b","/w"]}`, back: `{"trustedFolders":["/b"]}`},
+		{name: "nothing to do", raw: `{"trustedFolders":["/b", "/b"]}`, drop: []string{"/x"}},
+		{name: "no list, nothing to add", raw: `{"a":1}`, drop: []string{"/x"}},
+	} {
+		got, changed, err := Edit([]byte(tc.raw), tc.drop, tc.add)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		want := tc.want
+		if want == "" {
+			want = tc.raw
+		}
+		if string(got) != want || changed != (tc.want != "") {
+			t.Errorf("%s: the edit answers %q, changed %t; want %q", tc.name, got, changed, want)
+		}
+		if tc.add == "" {
+			continue
+		}
+		back := tc.back
+		if back == "" {
+			back = tc.raw
+		}
+		if got, _, err = Edit(got, []string{tc.add}, ""); err != nil || string(got) != back {
+			t.Errorf("%s: taking the entry out again leaves %q (%v), want %q", tc.name, got, err, back)
+		}
+	}
+	if _, _, err := Edit([]byte(`{"trustedFolders":"/a"}`), nil, "/w"); err == nil {
+		t.Error("a file Copilot could not read was edited")
 	}
 }
 

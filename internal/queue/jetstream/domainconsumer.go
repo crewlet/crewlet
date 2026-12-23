@@ -61,11 +61,12 @@ type DomainConsumer struct {
 
 	// acked is the newest record this reader may have acknowledged: through
 	// this handle, or, by whoever read before it, up to where it was opened or
-	// made anew. No further: an open keeps no consumer that handed over a record
-	// past its place, in this process or an earlier one, and a delete ends what
-	// is still on its way. NEVER THE BROKER'S FLOOR, which steps over what the
-	// log no longer holds, as a log of one record a subject has right above
-	// most places.
+	// made anew. No further: an open keeps a consumer that handed over records
+	// past its place, in this process or an earlier one, only where the log no
+	// longer holds them, and an acknowledgement of one of those counts for
+	// nothing; a delete ends what is still on its way. NEVER THE BROKER'S
+	// FLOOR, which steps over what the log no longer holds, as a log of one
+	// record a subject has right above most places.
 	acked atomic.Uint64
 
 	// pull is the consumer's standing pull (pullrequest.go): the one inbox
@@ -269,7 +270,7 @@ func domainConsumerConfig(name string, after uint64) jetstream.ConsumerConfig {
 		AckWait:       domainConsumerAckWait,
 		MaxAckPending: domainConsumerMaxAckPending,
 		// No MaxDeliver: a record this node cannot apply is a transient
-		// failure the loop retries or a version this build defers, never
+		// failure the loop retries or one this build defers, never
 		// poison, and a spent budget would leave the node silently past it.
 		MaxDeliver: -1,
 	}
@@ -308,20 +309,25 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 				"metadata group that has not settled")
 	})
 	defer stop()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("jetstream: reset the domain consumer %s on %s: %w",
+			c.name, c.stream, err)
+	}
 	// The delete is budgeted and re-asked like the create: an adoption's ctx
 	// has no deadline, leaving the request term (jsapi.RequestTerm, five
 	// seconds) to fail a request the group dropped. Asking twice is safe: a
-	// delete that landed is not-found the second time, the answer wanted.
-	deleteCtx, cancelDelete := context.WithTimeout(ctx, c.q.provisioning().Budget)
-	defer cancelDelete()
-	if err := c.q.provisioning().Ask(deleteCtx,
-		func(ctx context.Context) error {
-			err := c.q.js.DeleteConsumer(ctx, c.stream, c.name)
-			if errors.Is(err, jetstream.ErrConsumerNotFound) {
-				return nil
-			}
-			return err
-		}, nil); err != nil {
+	// delete that landed is not-found the second time, the answer wanted. Each
+	// outlives its caller, the ones after a create included ([outliving]).
+	remove := func(ctx context.Context) error {
+		ctx, cancel := outliving(ctx)
+		defer cancel()
+		err := c.q.deleteConsumer(ctx, c.stream, c.name)
+		if errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return nil
+		}
+		return err
+	}
+	if err := remove(ctx); err != nil {
 		return fmt.Errorf("jetstream: reset the domain consumer %s on %s: %w",
 			c.name, c.stream, err)
 	}
@@ -330,17 +336,25 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	// with its inbox; the new consumer hands them over again.
 	c.dropLocked()
 	c.acked.Store(after)
-	// Through [jsprovision.Place], with a budget of its own: placed by the
-	// same metadata group as the durable consumers beside it, it meets the
-	// same placement refusals and unanswered requests.
+	// Through [jsprovision.Timing.Remake], with a budget of its own: placed by
+	// the same metadata group as the durable consumers beside it, it meets the
+	// same placement refusals and unanswered requests, and what the deleted one
+	// left on the broker's disk besides ([DomainConsumer.asMade]).
 	createCtx, cancelCreate := context.WithTimeout(ctx, c.q.provisioning().Budget)
 	defer cancelCreate()
 	var cons jetstream.Consumer
-	err := c.q.provisioning().Place(createCtx,
+	var unread error
+	err := c.q.provisioning().Remake(createCtx, remove,
 		func(ctx context.Context) error {
 			c.q.noteConsumerProposal()
 			var e error
-			cons, e = c.q.js.CreateConsumer(ctx, c.stream, config)
+			if cons, e = c.q.js.CreateConsumer(ctx, c.stream, config); e != nil {
+				return e
+			}
+			// Within the create's budget, not the one request's term it was asked in.
+			if e = c.asMade(createCtx, cons.CachedInfo(), after); errors.Is(e, errPlaceUnread) {
+				unread, e = e, nil
+			}
 			return e
 		}, func() {
 			c.q.log.Info("jetstream_domain_consumer_awaiting_peers",
@@ -352,8 +366,56 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 		return fmt.Errorf("jetstream: recreate the domain consumer %s on %s at "+
 			"%d: %w", c.name, c.stream, after, err)
 	}
+	if unread != nil {
+		// Kept, its place left unsaid, so the loop's next start looks again.
+		c.cons, c.place = cons, 0
+		return fmt.Errorf("jetstream: made the domain consumer %s on %s again at %d, and %w",
+			c.name, c.stream, after, unread)
+	}
 	c.cons, c.place = cons, after+1
 	return nil
+}
+
+// errPlaceUnread is a consumer made again whose place could not be judged, because what
+// the log still holds there was not read. Making it once more would not have it read.
+var errPlaceUnread = errors.New("could not tell whether it stands there")
+
+// outliving is ctx for a delete whose end the next create has to know: a caller that
+// stops waiting leaves it [resumeBound] more to be answered. A loop halted while it
+// rebuilt its reader gave its delete up unanswered, and the reanchor it was halted for
+// asked for the same delete, was told "not found" with the first still at work, and
+// created over it. A deadline of ctx's ends both.
+func outliving(ctx context.Context) (context.Context, context.CancelFunc) {
+	asked := context.WithoutCancel(ctx)
+	var cancel context.CancelFunc
+	if until, set := ctx.Deadline(); set {
+		asked, cancel = context.WithDeadline(asked, until)
+	} else {
+		asked, cancel = context.WithCancel(asked)
+	}
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(resumeBound, cancel) })
+	return asked, func() { stop(); cancel() }
+}
+
+// asMade is [jsprovision.ErrLeftover] for a consumer just made to resume from after that
+// stands elsewhere, by its create's own answer: it took the deleted one's state file for
+// its own, and past the checkpoint it would skip records no later look asks after. A
+// trimmed log puts a sound one past it too, and unread, neither is known ([errPlaceUnread]).
+//
+// A write of the old state that lands behind this look leaves the place the broker holds
+// as it is, and the next delivery writes that over it. STILL OPEN: an outside single
+// server restarted before that delivery reads the old state. An embedded broker restarts
+// with its node, whose open judges the reader again.
+func (c *DomainConsumer) asMade(ctx context.Context, info *jetstream.ConsumerInfo, after uint64) error {
+	drift, _, unread := c.driftFrom(ctx, info, after)
+	switch {
+	case drift == driftNone:
+		return nil
+	case unread != nil:
+		return fmt.Errorf("%w: %w", errPlaceUnread, unread)
+	}
+	return fmt.Errorf("%w: delivered through %d, acknowledged through %d", jsprovision.ErrLeftover,
+		info.Delivered.Stream, info.AckFloor.Stream)
 }
 
 // dropLocked has the handle name no consumer and ends its pull, with what that held.
@@ -572,10 +634,10 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 
 	attrs := c.driftAttrs(drift, info, first, after)
 	if firstErr != nil {
-		attrs = append(attrs, "stream_first_error", firstErr.Error())
+		attrs = append(attrs, "first_held_error", firstErr.Error())
 	}
 	resetErr := c.Reset(ctx, after)
-	rebuilt := resetErr == nil
+	rebuilt := resetErr == nil || errors.Is(resetErr, errPlaceUnread)
 	if !rebuilt {
 		var err error
 		if rebuilt, err = c.afterFailedRebuild(ctx, drift, info, after, resetErr); err != nil {
@@ -595,10 +657,15 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 	if firstErr != nil {
 		// Still a warning for an acknowledged-past: demoted, the case it
 		// exists for would go unread.
-		detail += "; the stream's first sequence could not be read, so this " +
-			"was judged on raw positions — which is also what a reader the " +
-			"broker placed at a trimmed stream's first surviving record looks " +
-			"like, on a node below the trim floor"
+		detail += "; what the log still holds there could not be read, so this " +
+			"was judged on the positions alone — which is also what a reader " +
+			"looks like that the broker moved past records the log no longer " +
+			"holds, trimmed or replaced by newer ones"
+	}
+	if errors.Is(resetErr, errPlaceUnread) {
+		attrs = append(attrs, "error", resetErr.Error())
+		detail += "; where the new reader stands could not be judged either, " +
+			"so the applier's start looks again"
 	}
 	c.q.log.Log(ctx, drift.level(), "jetstream_domain_consumer_rebuilt",
 		append(attrs, "detail", detail)...)
@@ -613,27 +680,38 @@ func (c *DomainConsumer) driftAttrs(drift consumerDrift, info *jetstream.Consume
 	return []any{"stream", c.stream, "consumer", c.name, "drift", string(drift),
 		"checkpoint", after, "delivered", info.Delivered.Stream,
 		"ack_floor", info.AckFloor.Stream, "in_flight", info.NumAckPending,
-		"stream_first", first}
+		"first_held", first}
 }
 
 // driftFrom is how the consumer info describes disagrees with a checkpoint at
-// `after`, with the stream's first sequence where it was read.
-//
-// Raw positions are judged first, and the first sequence read only when it can
-// change the answer ([consumerDrift.firstMatters]), so the in-flight consumer a
-// busy restart leaves costs no request. When that read fails the skip is not
-// credited and the drift stands: the rebuild it asks for is always correct.
+// `after`, on this consumer's stream ([driftWhere]).
 func (c *DomainConsumer) driftFrom(ctx context.Context, info *jetstream.ConsumerInfo,
 	after uint64) (drift consumerDrift, first uint64, firstErr error) {
 
-	drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream, info.NumAckPending, 0, after)
+	return driftWhere(info.Delivered.Stream, info.AckFloor.Stream, info.NumAckPending, after,
+		func(past uint64) (uint64, error) { return c.q.firstHeld(ctx, c.stream, past) })
+}
+
+// driftWhere is [driftOf] on a stream whose first record past a position `held`
+// reads, with that record where it was read.
+//
+// Raw positions are judged first, and the stream read only when that can change
+// the answer ([consumerDrift.firstMatters]), so the in-flight consumer a busy
+// restart leaves costs no request. When the read fails the skip is not credited
+// and the drift stands: the rebuild it asks for is always correct.
+//
+// READ PAST THE LOWER of the reader and the checkpoint: past a checkpoint ahead of
+// the reader, the records between the two would go unseen, and the reader be kept.
+func driftWhere(delivered, ackFloor uint64, inFlight int, after uint64,
+	held func(past uint64) (uint64, error)) (drift consumerDrift, first uint64, err error) {
+
+	drift = driftOf(delivered, ackFloor, inFlight, 0, after)
 	if drift.firstMatters() {
-		if first, firstErr = c.q.firstSequence(ctx, c.stream); firstErr == nil {
-			drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream,
-				info.NumAckPending, first, after)
+		if first, err = held(min(delivered, after)); err == nil {
+			drift = driftOf(delivered, ackFloor, inFlight, first, after)
 		}
 	}
-	return drift, first, firstErr
+	return drift, first, err
 }
 
 // afterFailedRebuild is what an open does when the rebuild of a consumer that
@@ -664,9 +742,11 @@ func (c *DomainConsumer) afterFailedRebuild(ctx context.Context, drift consumerD
 		// neither gives a record away, and both came from [domainConsumerConfig].
 		//
 		// WHERE THE OLD ONE STANDS IS LEFT UNSAID, so the loop's start puts
-		// it back once the broker can ([DomainConsumer.ResumeAt]).
+		// it back once the broker can ([DomainConsumer.ResumeAt]). So is where one
+		// stands that was made over what the old one left.
 		info := held.CachedInfo()
-		rebuilt = info != nil && !info.Created.Equal(judged.Created)
+		rebuilt = info != nil && !info.Created.Equal(judged.Created) &&
+			!errors.Is(resetErr, jsprovision.ErrLeftover)
 		c.mu.Lock()
 		c.cons, c.place = held, 0
 		if rebuilt {
@@ -807,15 +887,15 @@ func (d consumerDrift) onlyCostsTime() bool {
 	return d == driftBehind || d == driftInFlight
 }
 
-// firstMatters reports whether the stream's first sequence can change what
+// firstMatters reports whether what the stream still holds can change what
 // [driftOf] answers for a consumer whose RAW positions judge as d.
 //
-// The skip ([nextDelivery]) raises every position to at least the same first
-// sequence, so it only brings positions together: agreement, and in-flight
-// (no position past the checkpoint; the count is not a position), hold on any
-// stream. Only a position strictly past the checkpoint or short of it can be
-// one a trimmed prefix explains.
-// [TestTheFirstSequenceIsReadOnlyWhenItCanChangeTheAnswer] holds this in both
+// The skip ([nextDelivery]) raises every position to at least the same record,
+// so it only brings positions together: agreement, and in-flight (no position
+// past the checkpoint; the count is not a position), hold on any stream. Only a
+// position strictly past the checkpoint or short of it can be one that records
+// no longer held explain.
+// [TestTheFirstRecordHeldIsReadOnlyWhenItCanChangeTheAnswer] holds this in both
 // directions.
 func (d consumerDrift) firstMatters() bool {
 	switch d {
@@ -827,9 +907,9 @@ func (d consumerDrift) firstMatters() bool {
 
 // driftOf is how a consumer that has delivered through `delivered`,
 // acknowledged every record through `ackFloor` and holds `inFlight`
-// unacknowledged deliveries stands against a checkpoint at `after`, on a
-// stream whose first surviving sequence is `first` (zero when unknown). Pure
-// over values, so which consumers are kept is tested without a broker.
+// unacknowledged deliveries stands against a checkpoint at `after`, on a stream
+// whose first record past the lower of `delivered` and `after` is `first`, zero
+// when unknown. Pure over values, so it is tested without a broker.
 //
 // The order is the order of harm: acknowledged-past no waiting repairs,
 // delivered-past stalls a strict log for the ack window, in-flight holds
@@ -853,28 +933,72 @@ func driftOf(delivered, ackFloor uint64, inFlight int, first, after uint64) cons
 }
 
 // nextDelivery is the first sequence a consumer positioned after `through`
-// hands over, on a stream whose first surviving sequence is `first`.
+// hands over, where the first record held past the lowest position compared is
+// `first`.
 //
-// The broker skips what the stream no longer holds (a consumer created below
-// the first survivor is placed there and reports its predecessor delivered),
-// so positions differing only below it are the SAME position; treating them as
-// different would rebuild a below-floor node's consumer on every boot into the
-// place it already was.
+// The broker skips what the stream no longer holds, and counts it as handled: a
+// consumer below a trimmed stream's first survivor is placed there, and one whose
+// record in flight is replaced by a newer one on its subject moves past it. So
+// positions with no record between them are the SAME position; treated as
+// different, the consumer would be rebuilt into the place it already was.
 func nextDelivery(through, first uint64) uint64 {
 	return max(through+1, first)
 }
 
-// firstSequence is the first sequence the stream still holds, or zero for one
-// nothing has been written to. It is a READ, sized and re-asked as one — see
-// [askRead].
-func (q *Queue) firstSequence(ctx context.Context, stream string) (uint64, error) {
+// firstHeld is the first record the stream holds past `past`, or the place right after `past`
+// where it holds none there.
+//
+// THE STREAM'S INFO ANSWERS IT, a read sized and re-asked as one ([askRead]), except between
+// two ends with records gone: a log that keeps one record a subject has such gaps, and any log
+// after a purge by subject. Only there is its leader asked for the record itself, which comes
+// with its payload, or for its headers alone where that reply could not cross a leaf's link
+// ([Queue.leaderCarries]).
+//
+// ONE CEILING OVER BOTH, the lookup's: a leader that stops answering between them holds an
+// open no longer than the one read could.
+func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint64, error) {
+	timing := q.provisioning()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
 	s, err := askRead(ctx, q, func(ctx context.Context) (jetstream.Stream, error) {
 		return q.js.Stream(ctx, stream)
 	})
 	if err != nil {
-		return 0, fmt.Errorf("read %s's first sequence: %w", stream, err)
+		return 0, fmt.Errorf("read what %s still holds: %w", stream, err)
 	}
-	return s.CachedInfo().State.FirstSeq, nil
+	state := s.CachedInfo().State
+	switch {
+	case state.FirstSeq > past:
+		return state.FirstSeq, nil
+	case state.LastSeq <= past, state.Msgs == state.LastSeq-state.FirstSeq+1:
+		return past + 1, nil
+	}
+	leader, err := jsapi.NewLeader(q.js, stream)
+	if err != nil {
+		return 0, fmt.Errorf("read what %s holds past %d: %w", stream, past, err)
+	}
+	var next uint64
+	if largest := q.largestMessage(s); q.leaderCarries(largest) {
+		var record jsapi.Message
+		record, err = leader.Carrying(largest, q.link.pace).Next(ctx, ">", past+1)
+		next = record.Sequence
+	} else {
+		var record copyAt
+		record, err = q.copiesOf(stream, leader).next(ctx, past+1)
+		next = record.place.Seq
+	}
+	switch {
+	case errors.Is(err, jsapi.ErrNoMessage), err == nil && next == 0:
+		// NOT TAKEN UP TO THE LOG'S END, which outlives its record: the leader may be one
+		// elected since the info, its copy behind it, and a reader kept on its answer never
+		// hands over what the log holds there. The place right after credits nothing, so
+		// the reader is put back. A record the leader holds and could not read is an error
+		// ([jsapi.Leader.Confirm]).
+		return past + 1, nil
+	case err != nil:
+		return 0, fmt.Errorf("read what %s holds past %d: %w", stream, past, err)
+	}
+	return next, nil
 }
 
 // lookup asks the broker for this node's consumer, as a read — see

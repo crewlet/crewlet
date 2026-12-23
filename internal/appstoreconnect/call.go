@@ -1,8 +1,10 @@
 package appstoreconnect
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -20,14 +22,25 @@ import (
 // The bounds of a generic call's arguments.
 const (
 	maxQueryValueBytes = 1000
-	maxBodyBytes       = 64 << 10
-	maxListLimit       = 200
+	// maxBodyBytes holds a subscription's price in each of Apple's 175
+	// territories, about 75 KiB, with room for longer texts beside them. Sealed
+	// for an approval, a body of it stays within sandbox.MaxHeldArgsBytes.
+	maxBodyBytes = 128 << 10
+	// maxRefs bounds the resources of one call that a read places in an app: an
+	// app's price point takes one each, and two prices in each of Apple's 175
+	// territories are 350. The refusal past it never says to split the call,
+	// since Apple doesn't say whether a second price schedule replaces the first.
+	maxRefs      = 400
+	maxListLimit = 200
 )
 
 var (
 	pathValue = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._~:-]{1,128}$`) })
 	typeName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9]{1,128}$`) })
-	queryKey  = sync.OnceValue(func() *regexp.Regexp {
+	// localID is how a body names a resource it creates itself, in its included
+	// items: Apple's `${new-price}`.
+	localID  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\$\{[^{}]{1,128}\}$`) })
+	queryKey = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,40}(\[[A-Za-z0-9_.]{1,60}\])?$`)
 	})
 	placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([A-Za-z]+)\}`) })
@@ -204,41 +217,50 @@ func (p *Product) place(ctx context.Context, seat *config.RoleAppStoreConnect, m
 	if err != nil {
 		return err
 	}
-	teamWide := false
+	pl := p.placer(m.key, named)
+	pl.climbAll(ctx, seat.Apps)
+	teamWide, teamAt := false, ""
 	for _, r := range named {
 		app := r.ID
 		switch {
 		case r.Type == "apps":
+		case r.Type == appBundle:
+			// HELD, NEVER PLACED BY: the call may still be the team's.
+			if err = p.holdBundle(ctx, seat, m, r.ID); err != nil {
+				return standing(r.at, err)
+			}
+			continue
 		case topology().owned[r.Type]:
-			if app, err = p.placeOwned(ctx, seat, m, r.Type, r.ID); err != nil {
-				return err
+			if app, err = pl.placeOwned(ctx, seat, r.resourceRef); err != nil {
+				return standing(r.at, err)
 			}
 		case referenceTypes[r.Type]:
 			continue
 		default:
-			teamWide = true
-			continue
+			app = teamOwned
 		}
 		if app == teamOwned {
-			teamWide = true
+			if !teamWide {
+				teamWide, teamAt = true, r.at
+			}
 			continue
 		}
 		if m.app == "" {
 			if err := p.placeApp(ctx, seat, m, app); err != nil {
-				return err
+				return standing(r.at, err)
 			}
 			continue
 		}
 		// A SECOND APP of the seat's is in the key's team too, or refused.
 		if err := p.placeApp(ctx, seat, &made{team: m.team, key: m.key}, app); err != nil {
-			return err
+			return standing(r.at, err)
 		}
 	}
 	typ, id := typeAndID(m.path)
 	switch {
 	case teamWide && !seat.TeamResources:
-		return growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("%s names the team's resources no app owns, "+
-			"and this agent's access does not include them (team_resources). No call was made.", m.op.ID))
+		return standing(teamAt, growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("%s names the team's resources "+
+			"no app owns, and this agent's access does not include them (team_resources). No call was made.", m.op.ID)))
 	case m.app != "" || teamWide:
 		return nil
 	case typ == "apps" && id == "":
@@ -254,76 +276,190 @@ func (p *Product) place(ctx context.Context, seat *config.RoleAppStoreConnect, m
 	return nil
 }
 
+// namedRef is a resource a call names, and where in the call's body it stands:
+// "" for one its path or its query names.
+type namedRef struct {
+	resourceRef
+	at string
+}
+
+// standing is err, a refusal of the resource the body names at, saying so.
+func standing(at string, err error) error {
+	var r *growth.Refusal
+	if at == "" || !errors.As(err, &r) {
+		return err
+	}
+	return growth.Refuse(r.Kind, fmt.Sprintf("`body.%s`: %s", at, r.Said))
+}
+
 // namedBy is every resource m names: its path's, its query's ID filters' and
-// its body's data and relationships', to-one and to-many alike.
-func namedBy(m *made) ([]resourceRef, error) {
-	var out []resourceRef
-	add := func(typ, id string) error {
-		if typ == "" || id == "" {
+// its body's.
+func namedBy(m *made) ([]namedRef, error) {
+	var out []namedRef
+	add := func(r namedRef) error {
+		if r.Type == "" || r.ID == "" {
 			return nil
 		}
 		// A TYPE IS ONE WORD of letters and digits, as every one of Apple's is.
-		if !typeName().MatchString(typ) {
-			return invalid("%q is not an App Store Connect resource type.", typ)
+		if !typeName().MatchString(r.Type) || misspelt(r.Type) {
+			return standing(r.at, invalid("%q is not an App Store Connect resource type.", r.Type))
 		}
-		// A LOCAL ID names a resource the body itself creates (`${...}`).
-		if strings.HasPrefix(id, "${") {
+		// A LOCAL ID names a resource the body itself creates.
+		if r.at != "" && localID().MatchString(r.ID) {
 			return nil
 		}
-		if !isID(id) {
-			return invalid("%s ID %q is not an App Store Connect ID.", typ, id)
+		if !isID(r.ID) {
+			return standing(r.at, invalid("%s ID %q is not an App Store Connect ID.", r.Type, r.ID))
 		}
-		if !slices.Contains(out, resourceRef{Type: typ, ID: id}) {
-			out = append(out, resourceRef{Type: typ, ID: id})
+		if !slices.ContainsFunc(out, func(o namedRef) bool { return o.resourceRef == r.resourceRef }) {
+			out = append(out, r)
 		}
 		return nil
 	}
-	if err := add(typeAndID(m.path)); err != nil {
+	typ, id := typeAndID(m.path)
+	if err := add(namedRef{resourceRef: resourceRef{Type: typ, ID: id}}); err != nil {
 		return nil, err
 	}
 	filters := topology().idFilters[m.op.Path]
 	names := slices.Sorted(maps.Keys(m.query))
 	for _, k := range names {
 		f, ok := strings.CutPrefix(k, "filter[")
-		if typ := filters[strings.TrimSuffix(f, "]")]; ok && typ != "" {
+		f = strings.TrimSuffix(f, "]")
+		if typ := cmp.Or(filters[f], filterRefs[f]); ok && typ != "" {
 			for _, id := range strings.Split(m.query.Get(k), ",") {
-				if err := add(typ, strings.TrimSpace(id)); err != nil {
+				if err := add(namedRef{resourceRef: resourceRef{Type: typ, ID: strings.TrimSpace(id)}}); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
-	for _, r := range bodyRefs(m.body) {
-		if err := add(r.Type, r.ID); err != nil {
+	refs, err := bodyRefs(m.op.Path, m.body)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range refs {
+		if err := add(r); err != nil {
 			return nil, err
 		}
+	}
+	placed := 0
+	for _, r := range out {
+		if topology().owned[r.Type] {
+			placed++
+		}
+	}
+	if placed > maxRefs {
+		return nil, invalid("the call names %d resources whose app has to be found before it is made, and it may "+
+			"name at most %d: name fewer.", placed, maxRefs)
 	}
 	return out, nil
 }
 
-// bodyRefs are the resources a write body's data and its relationships name.
-func bodyRefs(body map[string]any) []resourceRef {
-	var out []resourceRef
-	refs := func(v any) {
-		items, ok := v.([]any)
-		if !ok {
-			items = []any{v}
-		}
-		for _, it := range items {
-			r, _ := it.(map[string]any)
-			t, _ := r["type"].(string)
-			id, _ := r["id"].(string)
-			out = append(out, resourceRef{Type: t, ID: id})
+// misspelt reports whether typ is a type an app owns but for its case, which
+// would otherwise be taken for one of the team's.
+func misspelt(typ string) bool {
+	if typ == "apps" || topology().owned[typ] {
+		return false
+	}
+	for t := range topology().owned {
+		if strings.EqualFold(t, typ) {
+			return true
 		}
 	}
-	refs(body["data"])
-	data, _ := body["data"].(map[string]any)
-	rels, _ := data["relationships"].(map[string]any)
-	for _, n := range slices.Sorted(maps.Keys(rels)) {
-		r, _ := rels[n].(map[string]any)
-		refs(r["data"])
+	return strings.EqualFold("apps", typ)
+}
+
+// appBundle is the type of a namedRef naming an app by its bundle ID.
+const appBundle = "bundleId"
+
+// attributeRefs are the attributes of Apple's write bodies that name a
+// resource, and its type. An app's own bundleId is one it is given instead.
+var attributeRefs = map[string]string{
+	"basePricePointId":            "subscriptionPricePoints",
+	"subscriptionPricePointId":    "subscriptionPricePoints",
+	"territoryId":                 "territories",
+	"bundleId":                    appBundle,
+	"classicMatchmakingBundleIds": appBundle,
+}
+
+// filterRefs are the filters of Apple's reads that name a resource without
+// being called after its type, as the topology's idFilters are, and its type.
+var filterRefs = map[string]string{"upfrontPricePointId": "subscriptionPricePoints"}
+
+// HoldsID reports whether a call's attribute or filter called name is held as
+// the resource it names, which specgen checks Apple's document against.
+func HoldsID(name string) bool { return attributeRefs[name] != "" || filterRefs[name] != "" }
+
+// bodyRefs are the resources the body of a write to path names, WHEREVER ONE
+// STANDS: its data, an included item, the relationships of either, to-one and
+// to-many alike, and the attributes attributeRefs lists. Any other object with
+// an ID is a resource in Apple's document, never an attribute. One whose type,
+// ID or attribute is not text can't be placed, and is refused.
+func bodyRefs(path string, body map[string]any) ([]namedRef, error) {
+	var out []namedRef
+	var walk func(at string, v any) error
+	walk = func(at string, v any) error {
+		switch x := v.(type) {
+		case []any:
+			for i, item := range x {
+				if err := walk(fmt.Sprintf("%s[%d]", at, i), item); err != nil {
+					return err
+				}
+			}
+		case map[string]any:
+			if x["id"] != nil {
+				typ, _ := x["type"].(string)
+				id, _ := x["id"].(string)
+				if typ == "" || id == "" {
+					return standing(at, invalid("a resource is named by its `type` and its `id`, each as text."))
+				}
+				out = append(out, namedRef{resourceRef: resourceRef{Type: typ, ID: id}, at: at})
+			}
+			for _, k := range slices.Sorted(maps.Keys(x)) {
+				in := strings.TrimPrefix(at+"."+k, ".")
+				// A RELATIONSHIP MAY SHARE AN ATTRIBUTE'S NAME: a profile's bundleId.
+				_, related := x[k].(map[string]any)
+				related = related && strings.HasSuffix(at, ".relationships")
+				if typ := attributeRefs[k]; typ != "" && !related && (typ != appBundle || path != "/v1/apps/{id}") {
+					ids, ok := textsOf(x[k])
+					if !ok {
+						return standing(in, invalid("a resource's ID is text, or a list of texts."))
+					}
+					for _, id := range ids {
+						out = append(out, namedRef{resourceRef: resourceRef{Type: typ, ID: id}, at: in})
+					}
+				}
+				if err := walk(in, x[k]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}
-	return out
+	if body == nil {
+		return nil, nil
+	}
+	return out, walk("", body)
+}
+
+// textsOf is v as its texts, one or a list of them and none for null, and
+// whether it is that: an empty text, or a list holding anything else, is not.
+func textsOf(v any) ([]string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return nil, true
+	case string:
+		return []string{x}, x != ""
+	case []any:
+		out := make([]string, len(x))
+		for i, item := range x {
+			if out[i], _ = item.(string); out[i] == "" {
+				return nil, false
+			}
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // bodyTarget is the first resource a POST body's relationships name.
@@ -347,6 +483,21 @@ func bodyTarget(body map[string]any) (resourceRef, bool) {
 	return resourceRef{}, false
 }
 
+// holdBundle refuses a bundle ID that is not one of the seat's apps'.
+func (p *Product) holdBundle(ctx context.Context, seat *config.RoleAppStoreConnect, m *made, bundle string) error {
+	apps, err := p.appsOf(ctx, m.team, m.key.client)
+	if err != nil {
+		return uncalled(err)
+	}
+	if !slices.ContainsFunc(apps, func(a appInfo) bool {
+		return a.BundleID == bundle && slices.Contains(seat.Apps, a.ID)
+	}) {
+		return growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("bundle ID %s is not one of this agent's apps' (%s). "+
+			"A person adds an app on the integration's Agents tab. No call was made.", bundle, words.And(seat.Apps)))
+	}
+	return nil
+}
+
 // placeApp places m in app: one of the seat's apps, in the team of its key.
 func (p *Product) placeApp(ctx context.Context, seat *config.RoleAppStoreConnect, m *made, app string) error {
 	if !slices.Contains(seat.Apps, app) {
@@ -355,7 +506,7 @@ func (p *Product) placeApp(ctx context.Context, seat *config.RoleAppStoreConnect
 	}
 	apps, err := p.appsOf(ctx, m.team, m.key.client)
 	if err != nil {
-		return said(err)
+		return uncalled(err)
 	}
 	if !slices.ContainsFunc(apps, func(a appInfo) bool { return a.ID == app }) {
 		return growth.Refuse(growth.RefusedNotFound, fmt.Sprintf("app %s is not in the %s team, whose key this "+

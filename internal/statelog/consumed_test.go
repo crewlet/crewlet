@@ -100,10 +100,8 @@ func TestASnapshotIsAdoptedOnlyWhereItHoldsThisNodesNewestRecord(t *testing.T) {
 func TestEveryRecordConsumedIsNamed(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
-	h.fetch.offer(1, env(1, "edit", "1", "op-1", 1))
-	newer := env(2, "edit", "2", "op-2", 1)
-	newer.V = probeDomain{}.RecordVersion() + 1
-	h.fetch.offer(2, newer)
+	h.fetch.offer(1, env(1, "edit", "1", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "2", "op-2", needsLater))
 	h.fetch.offer(3, barrierEnv())
 	if err := h.run(3); err != nil {
 		t.Fatalf("run: %v", err)

@@ -95,7 +95,7 @@
 //
 // The group is the fleet's, so an ACK IS THE FLEET'S: a record one node acks
 // is a record no node ever sees again. A node that cannot read a record — a
-// newer build's version or envelope, a frame sealed under a key it has not
+// newer build's record or envelope, a frame sealed under a key it has not
 // been given, or a record its translator fails on — has decided nothing about
 // it, and acking it lost the wake a peer would have derived (#838). So such a
 // record is handed back for redelivery with a backoff ([DeferDelay]), counted
@@ -747,7 +747,7 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // handle processes one message, settling it exactly once.
 func (f *Feed) handle(ctx context.Context, msg *Message) {
 	// A RECORD A PEER CAN READ AND THIS NODE CANNOT — met by the opener, or
-	// by the translator's future-version arm below — is DEFERRED to that
+	// by the translator's unread-record arm below — is DEFERRED to that
 	// peer, never acked (#838).
 	if msg.Deferred != nil {
 		f.deferRecord(ctx, msg, msg.Deferred)

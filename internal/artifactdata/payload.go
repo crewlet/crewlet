@@ -18,7 +18,6 @@ import (
 
 // WritePayload is one batch of document ops.
 type WritePayload struct {
-	V         int                 `json:"v"`
 	Write     artifacts.DataWrite `json:"write"`
 	Authority artifacts.Authority `json:"authority"`
 }
@@ -31,8 +30,6 @@ type WritePayload struct {
 // write and a document a teammate has changed since is a conflict rather than
 // their edit silently reverted.
 type UndoPayload struct {
-	V int `json:"v"`
-
 	// Undoes is the position of the write being undone.
 	Undoes int64 `json:"undoes"`
 
@@ -46,21 +43,17 @@ type UndoPayload struct {
 // the store holds that the list omits is dropped, which the applier admits only
 // for a collection holding no live document.
 type ConfigurePayload struct {
-	V           int                    `json:"v"`
 	Collections []artifacts.Collection `json:"collections"`
 	Authority   artifacts.Authority    `json:"authority"`
 }
 
-// PurgePayload removes the store permanently. It names its dependents' step
-// for the operator reading the log: the artifact purge that ran it.
-type PurgePayload struct {
-	V int `json:"v"`
-}
+// PurgePayload removes the store permanently. It carries nothing: the store is
+// the record's subject.
+type PurgePayload struct{}
 
-// Eviction is a node's eviction from this log, or its readmission. PINNED AT
-// [GateRecordVersion] FOR EVER.
+// Eviction is a node's eviction from this log, or its readmission. EVERY
+// BUILD MUST READ IT, so it carries no versioned field.
 type Eviction struct {
-	V          int       `json:"v"`
 	NodeID     string    `json:"node_id"`
 	EvictedBy  string    `json:"evicted_by,omitempty"`
 	EvictedAt  time.Time `json:"evicted_at"`
@@ -69,7 +62,6 @@ type Eviction struct {
 
 // Generation is a reanchor's record.
 type Generation struct {
-	V           int       `json:"v"`
 	Generation  uint32    `json:"generation"`
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
@@ -166,10 +158,6 @@ func EncodeTrimmed(env statelog.Envelope) ([]byte, error) {
 	}
 	return Encode(MutationRecord{
 		RecordEnvelope: RecordEnvelope{
-			// PINNED at the base version for ever: an older node
-			// retains a record it cannot read, and with it every anchor
-			// the record names.
-			V:       baseRecordVersion,
 			Subject: TrimmedSubject(floor), Op: OpTrimmed,
 			Scope: ScopeSet{Subject: true}, Gen: env.Gen, Writer: env.Writer,
 		},

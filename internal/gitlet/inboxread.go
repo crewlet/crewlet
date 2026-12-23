@@ -127,13 +127,14 @@ type InboxNotice struct {
 	Repo      string `json:"repo"`
 	ChangeID  string `json:"change_id"`
 	ChangeRef string `json:"change_ref"`
-	Excerpt   string `json:"excerpt,omitempty"`
+	Excerpt   string `json:"excerpt,omitempty" untrusted:"fence"`
 
 	// Change is what the change says now, read in the page's snapshot;
 	// nil for a change no row holds any more.
 	Change *NoticeChange `json:"change,omitempty"`
 
-	// Read, Snoozed and SnoozedUntil are the person's own mark over it.
+	// Read, Snoozed and SnoozedUntil are the person's own mark over it
+	// ([inbox.Mark]).
 	Read         bool       `json:"read"`
 	Snoozed      bool       `json:"snoozed,omitempty"`
 	SnoozedUntil *time.Time `json:"snoozed_until,omitzero"`

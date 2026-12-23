@@ -29,7 +29,7 @@ func (p Paths) HermesGatewayPID() string { return p.HermesRunHome() + "/gateway.
 
 // HermesSkills is the skill root under [Paths.HermesHome] Hermes lists every
 // `<dir>/SKILL.md` of, beside the box's own skills; a run's skills are
-// installed there by its script ([hermesInstall]).
+// written there as it is launched ([writeRunSkills]).
 func (p Paths) HermesSkills() string { return p.HermesHome() + "/skills" }
 
 // HermesPlugin is where the run's script installs the runner's plugin
@@ -70,7 +70,7 @@ func (p Paths) HermesOverlayFresh() string { return p.WorkDir() + "/hermes-overl
 
 // HermesStage is where WriteConfig stages what the script installs into the
 // Hermes home once the release is known to be one the runner drives: the
-// plugin and the run's skills ([hermesInstall]).
+// plugin ([hermesInstall]).
 func (p Paths) HermesStage() string { return p.WorkDir() + "/hermes-stage" }
 
 // HermesPluginConfig is the plugin's settings for the run: the record and
@@ -169,9 +169,3 @@ func (p Paths) HermesCheckoutSkillsCopied() string {
 // HermesSystem is the system prompt a run launches and renews its session
 // with: the run's own ([Paths.System]) and its checkouts' sections.
 func (p Paths) HermesSystem() string { return p.WorkDir() + "/hermes-system.md" }
-
-// HermesInstalledSkills is the box's list of the skills a Hermes run copied
-// into the home's skills directory, one name a line, which the next run's
-// script removes before copying its own ([hermesInstall]): kept, written
-// afresh beside it and moved over it.
-func (p Paths) HermesInstalledSkills() string { return p.WorkDir() + "/hermes-installed-skills" }

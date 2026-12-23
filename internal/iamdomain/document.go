@@ -19,9 +19,8 @@ import (
 // A name or an address is ALWAYS SEALED, at the writer under the fleet keyring
 // ([Sealer]), because the record lives on the broker and in every deferred
 // table, snapshot and backup. A blind is always the matched form, never the
-// address it came from, which the estate never holds. Every document carries
-// its own version and an Extra map, so a newer build's field round-trips
-// ([jsoncarry]).
+// address it came from, which the estate never holds. Each carries an Extra
+// map, so a newer build's field round-trips ([jsoncarry]).
 
 // DocumentVersion is the document shape THIS BUILD writes.
 const DocumentVersion = 1
@@ -553,14 +552,11 @@ type StatusChange struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// Removal is a person the company no longer has. A GATE: its record stays at
-// the base version for every build ([MutationRecord.readByEveryBuild]) and its
-// shape, pinned at [GateRecordVersion], only grows by addition, because a
-// deferred removal is an off-boarded person still signing in on that node with
-// no later record to correct it.
+// Removal is a person the company no longer has. A GATE, which every build
+// reads ([MutationRecord.readByEveryBuild]): a deferred removal is an
+// off-boarded person still signing in on that node with no later record to
+// correct it.
 type Removal struct {
-	V int `json:"v"`
-
 	// Released are the identifiers this removal gives back, as blinds and
 	// logins, never addresses: the row recording them outlives the person.
 	Released Identifiers `json:"released,omitzero"`
@@ -617,23 +613,21 @@ type Sweep struct {
 	// invitation's redemption, a credential's revocation) and was read on the
 	// log's clock, as the horizons are (ADR-0210). The publisher read each
 	// once, and a zero one collects nothing of its kind. Closed is CARRIED
-	// EVEN ZERO, so every sweep is stamped [LogClockVersion]: a build before
-	// it would judge those instants against Expired.
+	// EVEN ZERO, so every sweep names it: a build that does not read it would
+	// judge those instants against Expired.
 	Expired time.Time `json:"expired,omitzero"`
 	Closed  time.Time `json:"closed"`
 
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// Invalidation ends every session in the company at once. A GATE, its shape
-// pinned at [GateRecordVersion]: a node that deferred it would keep honouring
-// every bearer just invalidated, and no later record repairs that. Its payload
-// stays two fields; anything more (which sessions, whose authority, what
-// policy) belongs on a record allowed to evolve, since a field added here is
-// read only by builds that already have it.
+// Invalidation ends every session in the company at once. A GATE, which every
+// build reads ([MutationRecord.readByEveryBuild]): a node that deferred it would
+// keep honouring every bearer just invalidated, and no later record repairs
+// that. Its payload stays two fields; anything more (which sessions, whose
+// authority, what policy) belongs on a record allowed to evolve, since a field
+// added here is read only by builds that already have it.
 type Invalidation struct {
-	V int `json:"v"`
-
 	// Generation is the NEW value, stated for [Revocation.Epoch]'s reason.
 	Generation uint64 `json:"generation"`
 
@@ -645,16 +639,14 @@ type Invalidation struct {
 }
 
 // Eviction gates a node's records on this log, or readmits it. The node is the
-// record's SUBJECT ([EvictionSubject]). A GATE, its shape pinned at
-// [GateRecordVersion] like a removal's.
+// record's SUBJECT ([EvictionSubject]). A GATE every build reads, like a
+// removal: a node that deferred it would apply records every peer drops.
 //
 // It states no position: the gate drops the node's records above the
 // eviction's own position and counts them again from the readmission's, and
 // only the broker knows where a record lands, after the payload is formed. The
 // applier takes both from the record's position, as every sibling log does.
 type Eviction struct {
-	V int `json:"v"`
-
 	// Readmit makes the record the INVERSE COMMIT rather than a delete, so
 	// the whole history survives a replay and a node evicted, readmitted
 	// and evicted again does not read as one long absence.
@@ -667,12 +659,10 @@ type Eviction struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
-// Generation is a reanchor's own record, its shape pinned at
-// [GateRecordVersion]: an older node retains one it cannot read, and a
-// retained generation is a transition that node never makes.
+// Generation is a reanchor's own record, which every build reads
+// ([MutationRecord.readByEveryBuild]): an older node retains one it cannot, and
+// a retained generation is a transition that node never makes.
 type Generation struct {
-	V int `json:"v"`
-
 	Generation         uint32    `json:"generation"`
 	PrevLastSeqSeen    uint64    `json:"prev_last_seq_seen,omitempty"`
 	NewStreamCreatedAt time.Time `json:"new_stream_created_at,omitzero"`
@@ -947,9 +937,7 @@ func DecodeStatus(data []byte) (StatusChange, error) {
 func EncodeRemoval(r Removal) ([]byte, error) { return jsoncarry.Encode(r, r.Extra) }
 
 // DecodeRemoval reads a removal's payload, keeping every field this build has
-// no home for, and checks no version: a gate is pinned at [GateRecordVersion],
-// so a higher version is no newer shape but a record that must not exist, and
-// the envelope pass has already stopped the applier on it.
+// no home for.
 func DecodeRemoval(data []byte) (Removal, error) {
 	var r Removal
 	extra, err := jsoncarry.Decode(data, &r, removalFields)
@@ -987,8 +975,7 @@ func EncodeInvalidation(i Invalidation) ([]byte, error) {
 }
 
 // DecodeInvalidation reads a company-wide invalidation's payload, keeping
-// every field this build has no home for, and checks no version: it is a gate,
-// so the envelope pass has already refused any other.
+// every field this build has no home for.
 func DecodeInvalidation(data []byte) (Invalidation, error) {
 	var i Invalidation
 	extra, err := jsoncarry.Decode(data, &i, invalidationFields)
@@ -1004,16 +991,13 @@ func DecodeInvalidation(data []byte) (Invalidation, error) {
 func EncodeEviction(e Eviction) ([]byte, error) { return jsoncarry.Encode(e, e.Extra) }
 
 // DecodeEviction reads an eviction's or a readmission's payload, keeping every
-// field this build has no home for, and checks no version: it is a gate, so
-// the envelope pass has already refused any other.
+// field this build has no home for.
 func DecodeEviction(data []byte) (Eviction, error) {
 	var e Eviction
 	extra, err := jsoncarry.Decode(data, &e, evictionFields)
 	if err != nil {
 		return Eviction{}, fmt.Errorf("iamdomain: decode an eviction: %w", err)
 	}
-	// A gate: a node that deferred an eviction would apply records every
-	// peer drops.
 	e.Extra = extra
 	return e, nil
 }
@@ -1023,16 +1007,12 @@ func DecodeEviction(data []byte) (Eviction, error) {
 func EncodeGeneration(g Generation) ([]byte, error) { return jsoncarry.Encode(g, g.Extra) }
 
 // DecodeGeneration reads a reanchor's payload, keeping every field this build
-// has no home for, and refuses one written at a version above
-// [GateRecordVersion], which it is pinned at for ever.
+// has no home for.
 func DecodeGeneration(data []byte) (Generation, error) {
 	var g Generation
 	extra, err := jsoncarry.Decode(data, &g, generationFields)
 	if err != nil {
 		return Generation{}, fmt.Errorf("iamdomain: decode a generation: %w", err)
-	}
-	if g.V > GateRecordVersion {
-		return Generation{}, ErrUnknownVersion{Got: g.V, Want: GateRecordVersion}
 	}
 	g.Extra = extra
 	return g, nil

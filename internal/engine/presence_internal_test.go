@@ -3,7 +3,10 @@ package engine
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -22,11 +25,45 @@ func presenceEngine(t *testing.T, broker *memory.Broker, id string) *Engine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
-	wire, err := newPresenceWire(recordseal.OneKey("k1", "the engine presence suite's key material"))
+	ring := recordseal.OneKey("k1", "the engine presence suite's key material")
+	wire, err := newPresenceWire(ring)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Engine{id: id, backends: &Backends{Queue: q}, presenceWire: wire}
+	people, err := newPeopleWire(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Engine{id: id, backends: &Backends{Queue: q}, presenceWire: wire, peopleWire: people}
+}
+
+// EVERY NODE KNOWS WHO IS USING ANOTHER'S DASHBOARD, so whichever of them
+// notifies people's devices leaves alone the ones who are already looking.
+//
+// Mutation: start only the hub of rooms, or build the channel on another ring,
+// and the other node has heard of nobody.
+func TestEveryNodeKnowsWhoIsUsingAnothersDashboard(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		here, peer := presenceEngine(t, broker, "node-here"), presenceEngine(t, broker, "node-peer")
+		for _, e := range []*Engine{here, peer} {
+			if err := e.armPresence(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { e.stopPresence(context.Background()) })
+			if e.PeopleUsing() == nil {
+				t.Fatal("a node with a broker does not know who is using the dashboard")
+			}
+		}
+		time.Sleep(presence.InUseFor)
+		dana := uuid.MustParse("0f3c1a2e-0000-4000-8000-00000000000d")
+		here.PeopleUsing().Using(dana)
+		synctest.Wait()
+		if at, err := peer.PeopleUsing().LastUse(dana); err != nil || !at.Equal(time.Now()) {
+			t.Fatalf("dana is using one node's dashboard and the other says they last did at %v (%v)", at, err)
+		}
+	})
 }
 
 // EVERY NODE WITH A BROKER RUNS A PRESENCE HUB, sealed under the fleet keyring
@@ -88,7 +125,7 @@ func TestANodeWithNoBrokerRunsNoPresence(t *testing.T) {
 	if err := e.armPresence(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if e.Presence() != nil {
+	if e.Presence() != nil || e.PeopleUsing() != nil {
 		t.Fatal("a node with no broker armed a presence hub")
 	}
 	if deps := ArtifactDataToolDeps(e); deps.Store != nil || deps.Turns != nil {

@@ -52,7 +52,7 @@ func TestAReaderTheBrokerWillNotPlaceIsAFaultOfTheLoop(t *testing.T) {
 	lines := &lineLog{}
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{},
 		func(d *statelog.RunnerDeps) { d.Logger = slog.New(slog.NewJSONHandler(lines, nil)) })
-	h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
 	loop := h.looping(t)
 	until(t, "the write before", func() bool { return h.runner.Committed().Seq >= 1 })
 
@@ -99,7 +99,7 @@ func TestACommitBesideTheLoopIsNoRetryOfAFailedFetch(t *testing.T) {
 	hold := storetest.HoldCommits(t)
 	h := newApplyHarnessOn(t, probeDomain{}, store.Options{WrapDriver: hold.Wrap},
 		func(d *statelog.RunnerDeps) { d.Logger = slog.New(slog.NewJSONHandler(lines, nil)) })
-	h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
+	h.fetch.offer(1, env(1, "edit", "o1", "op-1", nil))
 	loop := h.looping(t)
 	until(t, "the write before the hold", func() bool { return h.runner.Committed().Seq >= 1 })
 

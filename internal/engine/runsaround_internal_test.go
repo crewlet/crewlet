@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -17,14 +18,18 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -113,54 +118,66 @@ func refusedFor(err error) builtin.RunRefusal {
 	return ""
 }
 
-// LIST_RUNS SHOWS A TITLE ONLY FOR THE SAME REQUESTER. A run's task carries its
-// requester's words, so a run of the same seat working for somebody else is
-// shown by its stage and item alone, in `list_runs`' answer and in a launch's
-// brief alike; one of the caller's own requester shows its title, inside the
-// fence of what its turn was asked, its conversation and its start.
+// A RUN IS SHOWN ITS OWN SEAT'S RUNS WHOLE, whoever asked for each: whom it works for,
+// its conversation, its start and its title, inside the fence of what its turn was asked,
+// in `list_runs`' answer and in a launch's brief alike. Another seat's run for another
+// requester is shown by its stage and item alone, since its task carries that requester's
+// words.
 //
-// Mutation: show every run's title (title-for-anyone), and this goes red.
-func TestListRunsShowsATitleOnlyForTheSameRequester(t *testing.T) {
+// Mutations, each red: withhold an own run that works for somebody else; name nobody it
+// works for; show another seat's run whole.
+func TestARunIsShownItsOwnSeatsRunsWhole(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRunsRig(t)
 	job := r.launch(t, "run-a", "ana", "claude-code", "fix the login page\nall of it", "ENG-1")
 	r.launch(t, "run-b", "ana", "claude-code", "add the logout button\nand its tests", "ENG-1")
-	r.launch(t, "run-c", "bob", "claude-code", "bob's private plan", "ENG-2")
+	r.launch(t, "run-c", "bob", "claude-code", "bob's login plan", "ENG-2")
+	r.launchOn(t, "run-q", "qa", "bob", "ENG-1", "")
 	around, err := r.desk.Around(ctx, "run-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(around) != 2 {
-		t.Fatalf("run-a is shown %d runs, want the seat's other two: %+v", len(around), around)
+	if len(around) != 3 {
+		t.Fatalf("run-a is shown %d runs, want its seat's other two and qa's: %+v", len(around), around)
 	}
-	same, other := around[0], around[1]
+	same, own, other := around[0], around[1], around[2]
 	if same.Turn != "run-b" || !same.SameRequester || same.Title != "add the logout button" || same.Item != "ENG-1" ||
-		!same.SameConversation || same.Conversation != "chatlet" || !same.TakesMessages ||
+		!same.SameConversation || same.Conversation != "chatlet" || !same.TakesMessages || same.Started.IsZero() ||
 		same.Label.Source != provenance.SourceExecutorSession || same.Stage != string(sandbox.StageRunning) {
 		t.Errorf("the same requester's run is shown as %+v", same)
 	}
-	if other.Turn != "run-c" || other.SameRequester || other.Title != "" || other.Conversation != "" ||
-		other.Item != "ENG-2" || !other.Started.IsZero() || !other.SameConversation {
-		t.Errorf("another requester's run is shown as %+v, want its stage, its item and that it is in this "+
-			"conversation alone", other)
+	if own.Turn != "run-c" || own.SameRequester || own.Title != "bob's login plan" || own.Conversation != "chatlet" ||
+		own.Item != "ENG-2" || own.Started.IsZero() || own.ForKind != string(executorkeep.WorkedForSeat) ||
+		own.For != "bob" || own.Label.Source != provenance.SourceExecutorSession {
+		t.Errorf("the seat's own run for another requester is shown as %+v, want it whole", own)
+	}
+	if other.Turn != "run-q" || other.OwnSeat || other.Title != "" || other.For != "" || other.Item != "ENG-1" ||
+		!other.Started.IsZero() || other.Stage != string(sandbox.StageRunning) {
+		t.Errorf("another seat's run for another requester is shown as %+v, want its stage and item alone", other)
 	}
 	b := provenance.NewBoundary()
 	brief := prompts.RunsAround(around, b, prompts.RunsMeet{})
-	if strings.Contains(brief, "private plan") || !strings.Contains(brief, "a run for another requester") ||
-		!slices.ContainsFunc(provenance.Fences(brief, b), func(f string) bool {
-			return strings.Contains(f, "add the logout button") && strings.Contains(f, "source=executor_session")
-		}) {
-		t.Errorf("the brief lists the runs as:\n%s", brief)
-	}
 	list := builtin.NewRunTools(r.desk)[0]
 	got, err := list.CallForTurn(turnctx.WithJob(ctx, job), &turnctx.Turn{RunID: "run-a", Boundary: b}, nil)
 	if err != nil || got.Failed {
 		t.Fatalf("list_runs = %+v, %v", got, err)
 	}
-	if strings.Contains(got.Output, "private plan") || !slices.ContainsFunc(provenance.Fences(got.Output, b),
-		func(f string) bool { return strings.Contains(f, "add the logout button") }) {
-		t.Errorf("list_runs answered:\n%s", got.Output)
+	for where, text := range map[string]string{"the brief": brief, "list_runs": got.Output} {
+		fences := provenance.Fences(text, b)
+		for _, title := range []string{"add the logout button", "bob's login plan"} {
+			if !slices.ContainsFunc(fences, func(f string) bool {
+				return strings.Contains(f, title) && strings.Contains(f, "source=executor_session")
+			}) {
+				t.Errorf("%s shows %q in no fence of what its turn was asked:\n%s", where, title, text)
+			}
+		}
+		if strings.Contains(text, "work of run-q") {
+			t.Errorf("%s shows what another seat's run was asked for bob:\n%s", where, text)
+		}
+	}
+	if !strings.Contains(brief, "a run for `bob`, running") || !strings.Contains(brief, "a run for another requester, running") {
+		t.Errorf("the brief does not say whom each run works for:\n%s", brief)
 	}
 }
 
@@ -280,14 +297,14 @@ func (w *waitsRig) answers() []wokenRun {
 // A WAIT PARKS AND IS ANSWERED ON EACH WAY ITS RUN LEAVES. A run's wait is
 // recorded on its job as a question put to nobody, and nothing answers it while
 // the run it waits for holds its slot; once that run parks on a person, ends
-// with its end owed (the first lines of its reviewer's account told only to a
-// run of the same requester), finishes (its turn over and its end owed, or
+// with its end owed (the first lines of its reviewer's account told, whoever it
+// worked for), finishes (its turn over and its end owed, or
 // logged where it could not be owed, its harness's passes after it running), or
 // is gone with nothing on record, the
 // wait's own job is woken once, its holder reading how.
 //
-// Mutation: answer a wait while its run still holds a slot (answer-early), tell
-// another requester's report, or read a finishing run's end off its row alone,
+// Mutation: answer a wait while its run still holds a slot (answer-early), withhold
+// the report of a run that worked for somebody else, or read a finishing run's end off its row alone,
 // and this goes red.
 func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	t.Parallel()
@@ -318,6 +335,7 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 				}
 			}},
 		"ends for another requester": {requester: "bob", left: types.RunLeftEnded, outcome: "completed",
+			report: "landed the logout button\non branch logout",
 			leave: func(_ *testing.T, w *waitsRig, _ string) {
 				w.mu.Lock()
 				defer w.mu.Unlock()
@@ -767,5 +785,240 @@ func TestARunParkedOnItsOwnCallsHasNotLeftItsSeat(t *testing.T) {
 	}
 	if stage := sandbox.StageOf(row); stage != sandbox.StageRunning {
 		t.Errorf("a run parked on its own call is listed as %q, want running", stage)
+	}
+}
+
+// A RUN IS TOLD ITS SEAT'S OWN ENDED TURNS WHOEVER ASKED FOR THEM: asked of the log
+// for the run's conversation and work item, since its turn first read the
+// conversation or, where it read none, since its work began, and after the position
+// its last brief told through; and each told with its words and whom it worked for,
+// another requester's among them. A company that keeps no session tells none.
+//
+// Mutation: withhold another requester's turn or its words, ask from the wrong mark
+// (the row's creation, where the work began before it), or read the log with the
+// switch off, and this goes red.
+func TestARunIsToldItsSeatsEndedTurnsWhoeverAsked(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	began := time.Now().UTC().Add(-time.Minute)
+	r.begin(t, sandbox.PendingRun{TurnID: "run-a", AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+		Harness: "claude-code", Requester: "ana", TaskDescription: "fix the login page", ConversationKey: "chatlet:c1",
+		TraceID: "tr-1", CreatedAt: time.Now().UTC(), WorkSince: began,
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "ENG-1", Key: "ENG-1"},
+		Steer:    sandbox.RunSteer{Seat: r.steers.anchor("run-a", sweAgent, "swe")}})
+	run := mustRow(t, r.store, "run-a")
+	at := func(seq uint64) statelog.Position {
+		return statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: seq}
+	}
+	ended := func(turn, conversation, item string, seq uint64, worked *executorkeep.WorkedFor) executordomain.Session {
+		return executordomain.Session{Handle: "swe", Turn: turn, ConversationKey: conversation, WorkItem: item,
+			WorkedFor: worked, AskExcerpt: "asked " + turn, EndedAtPosition: at(seq),
+			Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, CompletedWork: "landed " + turn}}
+	}
+	item := run.WorkItem.Ref()
+	var asked executordomain.EndedSinceAsk
+	r.desk.ended = func(_ context.Context, ask executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		asked = ask
+		return executordomain.EndedSince{Total: 3, Unbriefed: 2, Position: at(40), Turns: []executordomain.Session{
+			ended("bobs", "chatlet:c1", "", 10, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob"}),
+			ended("items", "chatlet:c9", item, 20, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForOwn}),
+			ended("served", "chatlet:c8", "", 30, nil)}}, nil
+	}
+	got, err := r.desk.Meanwhile(t.Context(), "run-a", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Handle != "swe" || asked.ConversationKey != "chatlet:c1" || asked.WorkItem != item || asked.Briefed != 7 ||
+		asked.After != 0 || !asked.At.Equal(began) {
+		t.Errorf("the log was asked %+v", asked)
+	}
+	if got.Total != 3 || got.Unbriefed != 2 || got.Briefed != 7 || got.Through != at(40).Packed() || len(got.Turns) != 3 {
+		t.Fatalf("the run is told %+v", got)
+	}
+	for i, want := range []struct {
+		turn, kind, name   string
+		conversation, item bool
+	}{{"bobs", "seat", "bob", true, false}, {"items", "own", "", false, true}, {"served", "", "", true, false}} {
+		s := got.Turns[i]
+		if s.Turn != want.turn || s.Ask != "asked "+want.turn || s.CompletedWork != "landed "+want.turn ||
+			s.ForKind != want.kind || s.For != want.name || s.SameConversation != want.conversation ||
+			s.SameItem != want.item {
+			t.Errorf("turn %d is told as %+v, want %+v with its words", i, s, want)
+		}
+	}
+
+	read := at(5).Packed()
+	r.begin(t, sandbox.PendingRun{TurnID: "run-b", AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+		Harness: "claude-code", Requester: "ana", TaskDescription: "carry on", ConversationKey: "chatlet:c1",
+		TraceID: "tr-1", CreatedAt: time.Now().UTC(), Base: &sandbox.ConversationBase{ReadThrough: read},
+		Steer: sandbox.RunSteer{Seat: r.steers.anchor("run-b", sweAgent, "swe")}})
+	if _, err := r.desk.Meanwhile(t.Context(), "run-b", 0); err != nil {
+		t.Fatal(err)
+	}
+	if asked.After != read {
+		t.Errorf("a turn that read its conversation through %d asks after %d", read, asked.After)
+	}
+
+	off := &Company{Config: &config.Company{}}
+	off.Config.TurnEngine.ConversationSession.Enabled = org.Off()
+	r.e.epoch.current.Store(off)
+	if got, err := r.desk.Meanwhile(t.Context(), "run-a", 7); err != nil || got.Total != 0 || len(got.Turns) != 0 {
+		t.Errorf("with the switch off the run is told %+v, %v", got, err)
+	}
+}
+
+// THE BYTES DECIDE HOW MANY ENDED TURNS ARE TOLD, not their number: as many short turns
+// of a busy chat as the read hands over are each told, and leave little of the section
+// unused.
+//
+// Mutation: hand over half as many, and most of the section stays empty.
+func TestTheShortTurnsOfABusyChatFillTheirSection(t *testing.T) {
+	t.Parallel()
+	m := prompts.Meanwhile{Total: executordomain.MaxEndedSince}
+	for i := range executordomain.MaxEndedSince {
+		m.Turns = append(m.Turns, prompts.SeatTurn{TurnEnding: prompts.TurnEnding{Turn: uuid.NewString(),
+			EndedAt: time.Unix(int64(i), 0), Outcome: string(executorkeep.OutcomeCompleted), Delivered: true,
+			Ask: strings.Repeat("a", 100), CompletedWork: strings.Repeat("w", 200)},
+			SameConversation: true, ForKind: "seat", For: "bob", Position: int64(i + 1)})
+	}
+	got := prompts.SeatMeanwhile(m, "swe", provenance.NewBoundary())
+	if told := strings.Count(got, "\n### Turn "); told != len(m.Turns) || len(got) < prompts.MeanwhileMaxBytes*3/4 {
+		t.Errorf("%d of %d short turns are told, in %d of the section's %d bytes", told, len(m.Turns), len(got),
+			prompts.MeanwhileMaxBytes)
+	}
+}
+
+// A STOPPED RUN IS SHOWN IN FLIGHT, finishing, until how it ended is said, and as an
+// ended turn from then on: never in neither list, nor in both.
+//
+// Mutation: drop a run from those in flight once its ending is decided, or keep it there
+// once its row owes its end, and this goes red.
+func TestAStoppedRunIsInFlightUntilItsEndIsSaid(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRunsRig(t)
+	r.launch(t, "run-a", "ana", "claude-code", "fix the login page", "ENG-1")
+	r.launch(t, "run-b", "ana", "claude-code", "add the logout button", "ENG-1")
+	r.desk.ended = func(context.Context, executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		return executordomain.EndedSince{}, nil
+	}
+	shown := func(when, stage string, ended int) {
+		t.Helper()
+		around, err := r.desk.Around(ctx, "run-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		meanwhile, err := r.desk.Meanwhile(ctx, "run-a", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, run := range around {
+			got = run.Stage
+		}
+		if got != stage || len(meanwhile.Turns) != ended {
+			t.Errorf("%s: the run is shown in flight as %q and %d turns are told as ended, want %q and %d",
+				when, got, len(meanwhile.Turns), stage, ended)
+		}
+	}
+	shown("at work", string(sandbox.StageRunning), 0)
+	if _, ok, err := r.store.DecideEnding(ctx, "run-b", sandbox.Decision{Reason: "stopped",
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	shown("its ending decided", string(sandbox.StageFinishing), 0)
+	if _, wrote, err := r.store.OweEnd(ctx, "run-b", []byte(`{"outcome":"stopped"}`), sandbox.EndFacts{}); err != nil || !wrote {
+		t.Fatalf("OweEnd: %v, %v", wrote, err)
+	}
+	shown("its end owed", "", 1)
+}
+
+// A RUN WAITED FOR ENDED AS THE LOG SAYS, also where a later turn's end took its row.
+//
+// Mutation: read a taken row as none, and the wait is answered as if the run had gone
+// with nothing said.
+func TestAWaitedRunsEndIsReadThoughALaterTurnTookItsRow(t *testing.T) {
+	t.Parallel()
+	landed := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, CompletedWork: "landed it"}
+	unread := errors.New("no node answers")
+	for name, c := range map[string]struct {
+		read  executordomain.SessionRead
+		err   error
+		ended bool
+		fails error
+	}{
+		"its row stands": {read: executordomain.SessionRead{Session: executordomain.Session{Ending: &landed}}, ended: true},
+		"its row taken":  {err: fmt.Errorf("read: %w", &executordomain.TakenError{Turn: "run-b", Ending: landed}), ended: true},
+		"no row":         {err: executordomain.ErrNotFound},
+		"not ended":      {},
+		"not read":       {err: unread, fails: unread},
+	} {
+		got, ended, err := endingRead(c.read, c.err)
+		if ended != c.ended || !errors.Is(err, c.fails) || ended && got.CompletedWork != landed.CompletedWork {
+			t.Errorf("%s: the run ended %v as %+v, %v; want %v, %v", name, ended, got, err, c.ended, c.fails)
+		}
+	}
+}
+
+// A TURN WHOSE END IS DECIDED AND NOT YET LOGGED IS TOLD, off its run's row: one in
+// the run's conversation or on its item, whoever asked, counted as ended since the
+// last brief; once where the log has it by then. Not one of other work, one still
+// undecided, or one whose end this build cannot read.
+//
+// Mutation: read the log alone, tell a run's end twice, or tell any run of the seat,
+// and this goes red.
+func TestATurnWhoseEndIsNotLoggedYetIsTold(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	seat := func(turn, requester, item, conversation, end string) {
+		t.Helper()
+		run := sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+			Harness: "claude-code", Requester: requester, TaskDescription: "asked " + turn, ConversationKey: conversation,
+			TraceID: "tr-1", CreatedAt: time.Now().UTC(),
+			Steer: sandbox.RunSteer{Seat: r.steers.anchor(turn, sweAgent, "swe")}}
+		if item != "" {
+			run.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: item, Key: item}
+		}
+		r.begin(t, run)
+		if end == "" {
+			return
+		}
+		if _, wrote, err := r.store.OweEnd(t.Context(), turn, []byte(end), sandbox.EndFacts{}); err != nil || !wrote {
+			t.Fatalf("OweEnd %s: %v, %v", turn, wrote, err)
+		}
+	}
+	const landed = `{"outcome":"completed","completed_work":"landed it"}`
+	seat("run-a", "ana", "ENG-1", "chatlet:c1", "")
+	seat("run-talk", "bob", "", "chatlet:c1", landed)
+	seat("run-item", "bob", "ENG-1", "chatlet:c2", landed)
+	seat("run-both", "ana", "ENG-1", "chatlet:c1", landed)
+	seat("run-other", "ana", "ENG-2", "chatlet:c3", landed)
+	seat("run-works", "ana", "ENG-1", "chatlet:c1", "")
+	seat("run-newer", "ana", "ENG-1", "chatlet:c1", `{"outcome":"an-outcome-of-a-newer-build"}`)
+	r.desk.ended = func(context.Context, executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		return executordomain.EndedSince{Total: 1, Turns: []executordomain.Session{{Handle: "swe", Turn: "run-both",
+			ConversationKey: "chatlet:c1", Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+			EndedAtPosition: statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: 3}}}}, nil
+	}
+	got, err := r.desk.Meanwhile(t.Context(), "run-a", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := map[string]prompts.SeatTurn{}
+	for _, s := range got.Turns {
+		told[s.Turn] = s
+	}
+	if len(got.Turns) != 3 || got.Total != 3 || got.Unbriefed != 2 {
+		t.Errorf("the run is told %d turns of %d, %d since its brief: %+v", len(got.Turns), got.Total, got.Unbriefed, got.Turns)
+	}
+	if s := told["run-talk"]; s.CompletedWork != "landed it" || s.Ask != "asked run-talk" || s.For != "bob" ||
+		!s.SameConversation || s.SameItem || s.Position != 0 {
+		t.Errorf("the turn of its conversation is told as %+v", s)
+	}
+	if s := told["run-item"]; !s.SameItem || s.SameConversation {
+		t.Errorf("the turn on its item is told as %+v", s)
+	}
+	if _, ok := told["run-both"]; !ok {
+		t.Error("the turn the log has by then is not told")
 	}
 }

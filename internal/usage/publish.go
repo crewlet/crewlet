@@ -1314,8 +1314,8 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 //
 // A READER THIS BUILD CANNOT NAME — a principal kind or a way Gitlet on a
 // newer peer recorded in a custody batch this node keeps — is counted with the
-// elided rather than written: this build cannot stamp a record carrying it at
-// the version that holds back the builds it would be lost on, and an answer
+// elided rather than written: this build has no field to name that would hold
+// back the builds it would be lost on, and an answer
 // that names fewer readers than the day had must say so.
 func (p *Publisher) repoReadRecords(day string, reads []store.UsageRepoRead) []Record {
 	var out []Record
@@ -1403,8 +1403,8 @@ func capReads(reads []Read) ([]Read, int) {
 // capTools keeps the [ToolsPerSeatDay] most-called entries and counts the
 // rest, on [capReads]' terms: the most-called survive, the newest breaking a
 // tie, and the survivors go back in key order. Nil for a seat-day that called
-// none, so a record without calls carries no `tools` key and is stamped at the
-// base version. It takes the slice it is handed as its own.
+// none, so a record without calls carries no `tools` key and does not name it.
+// It takes the slice it is handed as its own.
 func capTools(tools []ToolCalls) ([]ToolCalls, int) {
 	if len(tools) == 0 {
 		return nil, 0

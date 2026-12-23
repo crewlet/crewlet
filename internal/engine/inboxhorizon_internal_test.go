@@ -85,7 +85,7 @@ roles:
 		}
 		record := statelog.Record{
 			Envelope: statelog.Envelope{
-				V: rec.V, Kind: string(rec.Subject.Kind),
+				Needs: rec.Needs, Kind: string(rec.Subject.Kind),
 				Subject: statelog.Subject{Kind: string(rec.Subject.Kind), ID: rec.Subject.ID},
 				Op:      string(rec.Op), OpID: rec.OpID, Writer: rec.Writer,
 			},

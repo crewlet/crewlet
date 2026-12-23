@@ -56,7 +56,7 @@ func TestTheLargestRecordHoldsTheLargestPerson(t *testing.T) {
 	}
 	body, err := iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			V: iamdomain.RecordVersion, OpID: statelog.NewOpID(time.Now(), "credentials-revoke"),
+			OpID:    statelog.NewOpID(time.Now(), "credentials-revoke"),
 			Subject: iamdomain.PersonSubject(person), Op: iamdomain.OpUpdate,
 			CreatedAt: time.Now().UTC(), Gen: 1 << 20, Writer: strings.Repeat("n", 64),
 			Scope: iamdomain.PeopleScope(person),

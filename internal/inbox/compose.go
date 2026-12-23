@@ -107,7 +107,7 @@ type SourcePage struct {
 type Subject struct {
 	ID    string `json:"id"`
 	Key   string `json:"key,omitempty"`
-	Title string `json:"title,omitempty"`
+	Title string `json:"title,omitempty" untrusted:"name"`
 }
 
 // Notice is one thing the company told a person, as every source tells it.
@@ -133,13 +133,15 @@ type Notice struct {
 	// change), and Subject which one.
 	Kind    string  `json:"kind"`
 	Subject Subject `json:"subject"`
-	Excerpt string  `json:"excerpt,omitempty"`
+	Excerpt string  `json:"excerpt,omitempty" untrusted:"fence"`
 
 	// Actor is who made what the notice reports, where its source records
 	// it.
 	Actor     string `json:"actor,omitempty"`
 	ActorKind string `json:"actor_kind,omitempty"`
 
+	// Read, Snoozed and SnoozedUntil are the person's own mark over it
+	// ([Mark]).
 	Read         bool       `json:"read"`
 	Snoozed      bool       `json:"snoozed,omitempty"`
 	SnoozedUntil *time.Time `json:"snoozed_until,omitzero"`

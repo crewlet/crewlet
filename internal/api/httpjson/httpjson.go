@@ -608,6 +608,10 @@ const (
 	// they would say which ids exist); the remedy is the same: ask for a new one.
 	CodeResetSpent Code = "reset_spent"
 
+	// CodeTooManyDevices is notifications turned on in one browser more than a
+	// person is told in (pushdevice.MaxDevices). 409: removing one makes room.
+	CodeTooManyDevices Code = "too_many_devices"
+
 	// CodeSeatUnavailable is somebody whose session validated and whose SEAT the
 	// org chart no longer holds.
 	//
@@ -1367,6 +1371,8 @@ var codes = map[Code]string{
 
 	CodeInviteSpent: "This invitation is no longer valid. Ask whoever sent it " +
 		"for a new one.",
+	CodeTooManyDevices: "You already get notifications in as many browsers as one " +
+		"person can. Remove one you no longer use, then turn them on here.",
 	CodeResetSpent: "This password reset link is no longer valid. Ask an " +
 		"admin for a new one.",
 

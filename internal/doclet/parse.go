@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/routing"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // Routing reasons, strongest claim first — which is the order [Parser.Parse]
@@ -435,11 +436,11 @@ func withVia(base notify.Inbound, via string) notify.Inbound {
 // THROUGH THE DOMAIN'S OWN DECODER, so a record a newer build wrote keeps every
 // field it carried, unknown ones included, through a later re-encode.
 //
-// A RECORD AT A VERSION A NEWER BUILD WRITES IS DEFERRED to a peer on that
-// build ([notify.Defer]), never refused: the notify service acks what a parser
+// A RECORD NEEDING A FIELD THIS BUILD DOES NOT READ IS DEFERRED to a peer that
+// reads it ([notify.Defer]), never refused: the notify service acks what a parser
 // refuses on the ONE group every node takes inbound mail from, so the wake was
 // lost to the whole fleet when an older node won its delivery during a roll
-// (crewlet#993). This is the feed's own future-version arm ([Translator]).
+// (crewlet#993). This is the feed's own unread-record arm ([Translator]).
 func recordFromBody(body map[string]any) (MutationRecord, error) {
 	if len(body) == 0 {
 		return MutationRecord{}, fmt.Errorf("doclet: the delivery carries no record")
@@ -449,8 +450,8 @@ func recordFromBody(body map[string]any) (MutationRecord, error) {
 		return MutationRecord{}, fmt.Errorf("doclet: read the delivery: %w", err)
 	}
 	record, err := Decode(data)
-	var future *ErrFutureVersion
-	if errors.As(err, &future) {
+	var unread *statelog.UnreadError
+	if errors.As(err, &unread) {
 		return MutationRecord{}, notify.Defer(notify.DeferNewerRecord, err)
 	}
 	return record, err

@@ -31,7 +31,7 @@ func (r *Runner) SavedMemoryDir() (string, bool) {
 // PASSED OVER IN SILENCE: the job's final take reads it again and names it once.
 func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []string,
 	save sandbox.MemorySave) (sandbox.MemoryTake, error) {
-
+	box = homeFiles(box)
 	row, _ := memoryOf(r.harness.Name())
 	dir, ok := r.SavedMemoryDir()
 	if !ok {
@@ -100,11 +100,6 @@ func joinSentIndexes(row memoryStore, rec memoryLaunch, save sandbox.MemorySave)
 		return p, cut
 	}
 	read := memoryRead{files: map[string]string{}, executable: map[string]bool{}}
-	for _, note := range save.There {
-		if _, cut := index(note); !cut {
-			read.unread = append(read.unread, note) // there, which is all this says
-		}
-	}
 	sent := map[string]bool{}
 	out := slices.DeleteFunc(slices.Clone(save.Files), func(f sandbox.MemorySent) bool {
 		at, cut := index(f.Path)
@@ -117,7 +112,14 @@ func joinSentIndexes(row memoryStore, rec memoryLaunch, save sandbox.MemorySave)
 		}
 		return true
 	})
-	read.leftIndexes(row, rec, false, func(at string) bool { return !sent[at] })
+	// AS THE HELPER JUDGES A REMOVAL: a note the launch restored that is not there, nor
+	// behind a link that is.
+	gone := func(p string) bool {
+		_, restored := rec.Base[p]
+		_, holds := read.files[p]
+		return restored && !holds && !slices.ContainsFunc(save.There, func(at string) bool { return within(p, at) })
+	}
+	read.leftIndexes(row, rec, false, gone, func(at string) bool { return !sent[at] })
 	for at := range sent {
 		content, whole := read.files[at]
 		if !whole && slices.Contains(read.tooLarge, at) {
@@ -131,7 +133,7 @@ func joinSentIndexes(row memoryStore, rec memoryLaunch, save sandbox.MemorySave)
 // TakeSavedMemory is [sandbox.MemorySaver]'s.
 func (r *Runner) TakeSavedMemory(ctx context.Context, box sandbox.Sandbox, scrub []string, room sandbox.MemoryRoom,
 	ended bool, saved map[string]*executorkeep.FileBase) (sandbox.MemoryTake, error) {
-
+	box = homeFiles(box)
 	row, on := memoryOf(r.harness.Name())
 	if !on {
 		return sandbox.MemoryTake{}, nil

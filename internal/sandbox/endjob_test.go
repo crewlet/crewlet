@@ -458,7 +458,7 @@ func TestAStopOfABoxOnAnotherHostEndsItsJobThere(t *testing.T) {
 			t.Fatalf("StopSeat: %v", err)
 		}
 		if _, _, err := host.coordinator.ReadHostedBox(t.Context(), "t2", hosted.LaunchID, hosted.SandboxID,
-			BoxReadStop); err != nil {
+			BoxReadStop, false); err != nil {
 			t.Fatalf("ReadHostedBox of the stop: %v", err)
 		}
 		if host.runner.Asks() != 1 {

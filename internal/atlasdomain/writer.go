@@ -365,7 +365,7 @@ func (w *Writer) purge(ctx context.Context, c Call, subject Subject) (statelog.R
 				return statelog.Decision{}, purgedOr(err, "this %s was purged already", subject.Kind)
 			}
 			return decision(stamp, c.By, subject, OpPurge, scope, c.OpID,
-				Purge{V: GateRecordVersion}, w.now(), 0)
+				Purge{}, w.now(), 0)
 		}))
 }
 
@@ -403,7 +403,7 @@ func (w *Writer) Expire(ctx context.Context, c Call, hour, cutoff time.Time) (st
 				return statelog.Decision{}, fmt.Errorf("%w: %s", ErrNotDue, Bucket(hour))
 			}
 			return decision(stamp, c.By, subject, OpExpire, scope, c.OpID,
-				Expire{V: baseRecordVersion, Through: through}, w.now(), 0)
+				Expire{Through: through}, w.now(), 0)
 		}))
 }
 
@@ -475,7 +475,7 @@ func (w *Writer) Read(ctx context.Context, c Call, in ReadInput) (statelog.Resul
 		at = w.now()
 	}
 	subject, scope := EntrySubject(in.Entry), ScopeSet{Subject: true}
-	payload := Read{V: baseRecordVersion, Source: Source{Kind: in.Source.Kind, Name: in.Source.Name},
+	payload := Read{Source: Source{Kind: in.Source.Kind, Name: in.Source.Name},
 		ObservedAt: at}
 	markers := []marker{{markerEntry, subject.ID}}
 	slots := map[string]bool{}

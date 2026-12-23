@@ -45,11 +45,10 @@ import (
 // [RefusalTooManyChanges].
 
 // The record's format does not move: what a push does to a change is derived
-// from the commands it already carries (the domain landed with these rows, so
-// every build that meets a push record derives them), plus the one field a push
+// from the commands it already carries, as every build that meets one does, plus the one field a push
 // opening a change carries ([PushEntry.Change]). Anything a later apply comes to
-// derive, or a revision to keep beside them — as [PushEntry.WorkingFor] came
-// with version 2 — needs a versionedFields row ([RecordVersion]).
+// derive, or a revision to keep beside them, as [PushEntry.WorkingFor] is,
+// needs a [versionedFields] row.
 
 // SourceDeleted is the close reason (code_changes.close_reason) of a change a
 // push closed by deleting its source branch — the one reason no person wrote.

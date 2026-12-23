@@ -504,11 +504,11 @@ what may be written for it, so the request says when it was filed to wait
   waits predates, and one past the 512 a set keeps, the oldest first. A file a
   late capture makes where nothing says when the last one went is as of its
   landing, for the same reason.
-- **What waits stays until an upgrade ends.** A late record has a version of its
-  own (`HarnessLateRecordVersion`), at least any other a take may write, and is
-  written once every node applying the log reads it. The two are the same while
-  either record may hold a set past the older bounds, since a take cannot know
-  before its plan: beside an older node every take waits.
+- **What waits stays until an upgrade ends.** A late record names a field no other
+  does, beside any other a take may write (`HarnessLateRecordNeeds`), and is written
+  once every node applying the log reads them all. A take cannot know before its plan
+  whether its set is past the older bounds, so it asks for that field always: beside
+  a node that does not read it every take waits.
 - **A file a newer index line names stands.** A late turn that removed a file
   whose line another turn wrote after the filing never saw that line, so the file
   stays with it and is named `changed_meanwhile`.

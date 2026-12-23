@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -13,42 +12,22 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// RecordVersion is the record shape THIS BUILD can decode, never the version
-// it stamps: [Encode] stamps the lowest that reads the record, from
-// [versionedFields], and a record above this is retained.
-//
-//   - 1: the base format: a person's claim, a purge, an expiry, the trimmed
-//     record, and the framework's eviction, generation and barrier.
-//   - 2: an integration's read of one entry (`read`, ADR-0129).
-//   - 3: an agent's claim (ADR-0132), with its seat, turn and evidence.
-//   - 4: a read of a repository's deploy and dependency files (ADR-0133): a
-//     `read` whose source is code, by the repository's name.
-//   - 5: the tool an agent's claim cited, by name, on its source.
-const RecordVersion = 5
-
-// baseRecordVersion is version 1, the base format.
-const baseRecordVersion = 1
-
-// GateRecordVersion is the version every gate-installing record carries for
-// ever: a node's eviction and a purge.
-const GateRecordVersion = 1
-
 // versionedFields is every field or kind an atlas record has gained since the
-// base format, with the version a reader needs to apply it: a new source of
-// claims is a row at `mutation.source.kind`, a new record kind a row at the
-// subject kind. A new vocabulary word needs no row (package doc, "The applier
-// judges no text").
+// base format, which is every one this build reads: a new source of claims is a
+// row at `mutation.source.kind`, a new record kind a row at the subject kind. A
+// new vocabulary word needs no row (package doc, "The applier judges no text").
 //
 // A KIND NO TAG HAS SHIPPED STILL GETS ITS ROW: two builds of a rolling upgrade
 // disagree about it all the same, and a build without the row would fault on
 // the record rather than retain it.
 var versionedFields = statelog.RecordFields{
-	{Name: "Op read", Since: 2, Path: []string{"op"}, Equals: string(OpRead)},
-	{Name: "Claim.Source agent", Since: 3, Op: string(OpClaim), Path: []string{"mutation", "source", "kind"},
+	{Name: "Op read", Path: []string{"op"}, Equals: string(OpRead)},
+	{Name: "Claim.Source agent", Op: string(OpClaim), Path: []string{"mutation", "source", "kind"},
 		Equals: string(atlas.SourceAgent)},
-	{Name: "Read.Source code", Since: 4, Op: string(OpRead), Path: []string{"mutation", "source", "kind"},
+	{Name: "Read.Source code", Op: string(OpRead), Path: []string{"mutation", "source", "kind"},
 		Equals: string(atlas.SourceCode)},
-	{Name: "Claim.Source.Tool", Since: 5, Op: string(OpClaim), Path: []string{"mutation", "source", "tool"}},
+	{Name: "Claim.Source.Tool", Path: []string{"mutation", "source", "tool"}},
+	{Name: "Read.Claims.Source.Tool", Path: []string{"mutation", "claims", "source", "tool"}},
 }
 
 // OpKind is what a record does.
@@ -91,11 +70,12 @@ var OpKinds = []OpKind{
 // Valid reports whether an op off the wire is one this build knows.
 func (o OpKind) Valid() bool { return slices.Contains(OpKinds, o) }
 
-// RecordEnvelope decodes at every version, before V is consulted. Its eight
-// keys are every strict domain's eight and are reserved for the format's life.
+// RecordEnvelope decodes whatever the record needs, before that is asked. Its
+// eight keys are every strict domain's eight and are reserved for the format's life.
 type RecordEnvelope struct {
-	// V is the record version.
-	V int `json:"v"`
+	// Needs names the versioned fields the record carries, stated by the
+	// encoder; none for the base format.
+	Needs []string `json:"needs,omitempty"`
 
 	// OpID is the idempotency key, the broker's message id and the ledger's key.
 	OpID string `json:"op_id,omitempty"`
@@ -138,7 +118,7 @@ type MutationRecord struct {
 	RecordEnvelope
 
 	// Mutation is the typed payload for (Subject.Kind, Op), left as opaque
-	// bytes when the version is above this build's.
+	// bytes when the record needs a field this build does not read.
 	Mutation json.RawMessage `json:"mutation,omitempty"`
 
 	// The actor, as iam.ActorFor records a principal.
@@ -156,29 +136,11 @@ func (r MutationRecord) actor() iam.Actor {
 	return iam.Actor{Name: r.Actor, Kind: r.ActorKind, OperatorID: r.OperatorID}
 }
 
-// ErrFutureVersion reports a record a newer build wrote, naming its subject
-// for the deferral arm that files it.
-type ErrFutureVersion struct {
-	Got     int
-	Want    int
-	Subject Subject
-}
-
-func (e *ErrFutureVersion) Error() string {
-	return fmt.Sprintf("atlasdomain: the record on %s is version %d and this build reads %d: "+
-		"it is retained at its position and reprocessed by a build that knows the shape",
-		e.Subject, e.Got, e.Want)
-}
-
-// DecodeEnvelope is the first pass, and it never fails on version.
+// DecodeEnvelope is the first pass, and it never fails on what a record needs.
 func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	var env RecordEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return RecordEnvelope{}, fmt.Errorf("atlasdomain: decode the record envelope: %w", err)
-	}
-	if env.V <= 0 {
-		return RecordEnvelope{}, fmt.Errorf("atlasdomain: a record carries version %d: every "+
-			"record states its version", env.V)
 	}
 	if err := env.Subject.Validate(); err != nil {
 		return RecordEnvelope{}, err
@@ -186,16 +148,17 @@ func DecodeEnvelope(payload []byte) (RecordEnvelope, error) {
 	return env, nil
 }
 
-// Decode is the second pass, and it may refuse on version. It returns the
-// envelope beside the error whenever the envelope decoded, for the deferral.
+// Decode is the second pass, and it refuses a record needing a field this build
+// does not read ([statelog.UnreadError]). It returns the envelope beside the
+// error whenever the envelope decoded, for the deferral.
 func Decode(payload []byte) (MutationRecord, error) {
 	env, err := DecodeEnvelope(payload)
 	if err != nil {
 		return MutationRecord{}, err
 	}
-	if env.V > RecordVersion {
-		return MutationRecord{RecordEnvelope: env}, &ErrFutureVersion{
-			Got: env.V, Want: RecordVersion, Subject: env.Subject,
+	if unread := versionedFields.Unread(env.Needs); len(unread) > 0 {
+		return MutationRecord{RecordEnvelope: env}, &statelog.UnreadError{
+			Domain: "atlasdomain", Subject: env.Subject.String(), Fields: unread,
 		}
 	}
 	var rec MutationRecord
@@ -208,40 +171,25 @@ func Decode(payload []byte) (MutationRecord, error) {
 	return rec, nil
 }
 
-// Encode renders a record, carrying back whatever a newer build wrote. A zero
-// version is stamped with the lowest that reads the record; a set one is kept,
-// and refused below what the record carries.
-func Encode(rec MutationRecord) ([]byte, error) { return encodeWith(rec, versionedFields) }
-
-// encodeWith is [Encode] under a named field table.
-func encodeWith(rec MutationRecord, fields statelog.RecordFields) ([]byte, error) {
-	stamp := rec.V == 0
-	if stamp {
-		rec.V = baseRecordVersion
-	}
+// Encode renders a record, carrying back whatever a newer build wrote, and
+// states the versioned fields it needs ([statelog.RecordFields.Stamp]). A
+// writer leaves Needs unset; one already stated is kept, as a relay keeps its
+// writer's.
+func Encode(rec MutationRecord) ([]byte, error) {
 	data, err := jsoncarry.Encode(rec, rec.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("atlasdomain: encode the record on %s: %w", rec.Subject, err)
 	}
-	minimum, err := fields.Minimum(string(rec.Op), data)
+	needs, err := versionedFields.Stamp(string(rec.Op), data, rec.Needs, rec.readByEveryBuild())
 	if err != nil {
 		return nil, fmt.Errorf("atlasdomain: stamp the record on %s: %w", rec.Subject, err)
 	}
-	switch {
-	case rec.readByEveryBuild() && minimum > baseRecordVersion:
-		return nil, fmt.Errorf("atlasdomain: the %s record on %s must be readable by every "+
-			"build and it carries %s", rec.Op, rec.Subject,
-			strings.Join(fields.Carried(string(rec.Op), data), ", "))
-	case rec.V >= minimum:
-	case stamp:
-		rec.V = minimum
-		if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
-			return nil, fmt.Errorf("atlasdomain: encode the record on %s: %w", rec.Subject, err)
-		}
-	default:
-		return nil, fmt.Errorf("atlasdomain: the %s record on %s is stamped version %d and "+
-			"carries %s; leave the version unset and the encoder stamps the lowest that reads it",
-			rec.Op, rec.Subject, rec.V, strings.Join(fields.Carried(string(rec.Op), data), ", "))
+	if slices.Equal(needs, rec.Needs) {
+		return data, nil
+	}
+	rec.Needs = needs
+	if data, err = jsoncarry.Encode(rec, rec.Extra); err != nil {
+		return nil, fmt.Errorf("atlasdomain: encode the record on %s: %w", rec.Subject, err)
 	}
 	return data, nil
 }

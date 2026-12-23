@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -443,7 +442,7 @@ func TestAGrokSessionCarriesToAnotherBoxsHome(t *testing.T) {
 	archive, _ := os.ReadFile(from.WorkDir() + "/held")
 	_ = os.WriteFile(to.SessionCarried(), archive, 0o600)
 	gate := grokBoxVersion + grokSessionGate(Session{ID: session, Continues: true,
-		Fresh: "11111111-2222-4333-8444-0000000000a9"}, to, false) + `printf '%s %s %s %s' "$s" "$sf" "$k" "$w"`
+		Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported()), to, false) + `printf '%s %s %s %s' "$s" "$sf" "$k" "$w"`
 	out, err := exec.Command("sh", "-c", gate).Output() //nolint:gosec // the test's own script
 	if err != nil || string(out) != session+" -r yes " {
 		t.Fatalf("the gate answered %q (%v), want the session continued", out, err)
@@ -599,6 +598,18 @@ func TestAGrokSubagentIsOfferedNoGoalTool(t *testing.T) {
 func grokDaemonRun(t *testing.T, launch, after map[string][]byte) (Paths, []byte) {
 	t.Helper()
 	p := museScriptHome(t, nil)
+	return p, grokDaemonRunIn(t, p, "s", launch, after)
+}
+
+// grokDaemonRunIn is [grokDaemonRun] of the run of session in the box home p.
+func grokDaemonRunIn(t *testing.T, p Paths, session string, launch, after map[string][]byte) []byte {
+	t.Helper()
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.SessionRecord(), []byte("id "+session+"\ncontinued no\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	put := func(logs map[string][]byte) {
 		if err := os.MkdirAll(p.GrokDaemonLogs(), 0o700); err != nil {
 			t.Fatal(err)
@@ -613,7 +624,7 @@ func grokDaemonRun(t *testing.T, launch, after map[string][]byte) (Paths, []byte
 	// The one script's word that it measured the logs, carried to its part after exit.
 	gsz := string(runSh(t, grokRunStart(p)+`printf '%s' "$gsz"`))
 	put(after)
-	return p, recordsAdded(t, runSh(t, "gsz="+gsz+"\n"+grokDaemonUsage(p)))
+	return recordsAdded(t, runSh(t, "s="+session+" gsz="+gsz+"\n"+grokDaemonUsage(p)))
 }
 
 // grokDaemonCharged is what grokEvents charges and counts of a run whose
@@ -698,8 +709,8 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 					res.InputTokens, res.CacheReadTokens, res.OutputTokens, requests, res.Turns, tc.in, tc.cache, tc.out,
 					tc.requests)
 			}
-			if n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p); n != tc.capped || !ok || err != nil {
-				t.Errorf("the cap's count read %d (%v, %v), want %d", n, ok, err, tc.capped)
+			if n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p); n.requests != tc.capped || !ok || err != nil {
+				t.Errorf("the cap's count read %+v (%v, %v), want %d", n, ok, err, tc.capped)
 			}
 		})
 	}
@@ -738,7 +749,7 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		}
 	}
 	seen := map[string]bool{}
-	count := func(log []byte) (int, bool, error) {
+	count := func(log []byte) (storeTally, bool, error) {
 		p, _ := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": log})
 		return (Grok{}).storeRequests(t.Context(), shellBox(t), p)
 	}
@@ -758,8 +769,8 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if n, ok, err := count(log); n != want || !ok || err != nil {
-			t.Errorf("%s: the cap's count read %d (%v, %v), want its %d steps", name, n, ok, err, want)
+		if n, ok, err := count(log); n.requests != want || !ok || err != nil {
+			t.Errorf("%s: the cap's count read %+v (%v, %v), want its %d steps", name, n, ok, err, want)
 		}
 		return nil
 	})
@@ -771,8 +782,8 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 			t.Errorf("%s has a row and no recording", name)
 		}
 	}
-	if n, ok, err := count(nil); n != 0 || !ok || err != nil {
-		t.Errorf("an empty log read %d (%v, %v), want no step", n, ok, err)
+	if n, ok, err := count(nil); n.requests != 0 || !ok || err != nil {
+		t.Errorf("an empty log read %+v (%v, %v), want no step", n, ok, err)
 	}
 	var unmarked []byte
 	for l := range bytes.Lines(grokFixture(t, "turn-cap-title.daemon-log.txt")) {
@@ -781,7 +792,7 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		}
 	}
 	if n, _, err := count(unmarked); !errors.Is(err, errGrokUnmarked) {
-		t.Errorf("a log of requests and no step read %d (%v), want unknown", n, err)
+		t.Errorf("a log of requests and no step read %+v (%v), want unknown", n, err)
 	}
 }
 
@@ -808,9 +819,9 @@ func TestAGrokRunThatUsesItsLastTurnIsWithinItsCap(t *testing.T) {
 				t.Errorf("charged %d requests (turns %d), want %d", requests, res.Turns, tc.charged)
 			}
 			n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p)
-			count := sandbox.RequestCount{Requests: n, InFlight: (&grokEvents{}).InFlight()}
-			if !ok || err != nil || n != 3 || count.PastCap(3) {
-				t.Errorf("the cap's count read %d (%v, %v), past a cap of 3: %v; want 3, within it", n, ok, err, count.PastCap(3))
+			count := sandbox.RequestCount{Requests: n.requests, InFlight: (&grokEvents{}).InFlight()}
+			if !ok || err != nil || n.requests != 3 || count.PastCap(3) {
+				t.Errorf("the cap's count read %+v (%v, %v), past a cap of 3: %v; want 3, within it", n, ok, err, count.PastCap(3))
 			}
 		})
 	}
@@ -904,7 +915,7 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 		s := Session{ID: session}
 		req := sandbox.RunRequest{Brief: "Do the task.", System: system}
 		if i > 0 {
-			s = Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}
+			s = Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported())
 			req.Resume = session
 		}
 		if _, err := (Grok{}).WriteConfig(t.Context(), box, req, s, paths); err != nil {
@@ -942,7 +953,7 @@ func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
 	}{
 		"fresh": {sandbox.RunRequest{Brief: "Do the task."}, Session{ID: session}},
 		"resumed": {sandbox.RunRequest{Brief: "Go on.", Resume: session, Limits: sandbox.Limits{MaxTurns: 3}},
-			Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+			Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported())},
 	} {
 		launches := 0
 		script := grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)
@@ -1014,7 +1025,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		s   Session
 	}{
 		"fresh":   {fresh, Session{ID: session}},
-		"resumed": {resumed, Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+		"resumed": {resumed, Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported())},
 	} {
 		var lines []string
 		for line := range strings.Lines(grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)) {
@@ -1094,6 +1105,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			}
 			return sandbox.ExecResult{Stdout: out.String()}, nil
 		}
+		answersHolds(box, [2]string{p.GrokConfig(), p.GrokConfigBox()})
 		if _, err := (Grok{}).WriteConfig(t.Context(), box, fresh, Session{ID: session}, p); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -1116,54 +1128,12 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 // GROK'S SETTINGS THAT DO NOT READ ARE SAID WITHOUT THEIR VALUES, which may be
 // a server's credential.
 //
-// Mutation: say the parser's message, in any of the three.
+// Mutation: say the parser's message.
 func TestGrokSettingsThatAreNoTOMLAreSaidWithoutTheirValue(t *testing.T) {
 	t.Parallel()
-	bad := []byte("key = placeholdervalue\n")
-	_, _, merged := grokMergeConfig(bad, "")
-	_, live := grokLeftOut(nil, bad, nil, nil, "/helper", true)
-	_, kept := grokLeftOut(bad, []byte("x = 1\n"), nil, nil, "/helper", true)
-	for name, err := range map[string]error{"merged": merged, "live": live, "kept": kept} {
-		if err == nil || !strings.Contains(err.Error(), `(line 1, at the key "key")`) || strings.Contains(err.Error(), "placeholdervalue") {
-			t.Errorf("%s: said as %v, want the line and the key alone", name, err)
-		}
-	}
-}
-
-// A CUT-OFF GROK RUN'S MEMORY SWITCH LEAVES THE BOX'S SETTINGS WITH ITS TABLES:
-// the run turned memory_v2.enabled on only where the box's own set no memory
-// key, so there it is taken out, its table too where the box had none, and
-// where the box's own set one, the switch stands as live holds it.
-//
-// Mutation, red: keep the run's switch, or take out the box's own.
-func TestACutOffGrokRunsMemorySwitchLeavesTheBoxsSettings(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name, kept, live string
-		want             map[string]string
-	}{
-		{"the run's alone", "", "[memory_v2]\nenabled = true\n", map[string]string{}},
-		{"beside the box's other key", "[memory_v2]\nbatch_dream_enabled = true\n",
-			"[memory_v2]\nenabled = true\nbatch_dream_enabled = true\n",
-			map[string]string{"memory_v2.batch_dream_enabled": "true"}},
-		{"the box's own", "[memory_v2]\nenabled = false\n", "[memory_v2]\nenabled = false\n",
-			map[string]string{"memory_v2.enabled": "false"}},
-		{"the box's memory key", "[memory]\nenabled = true\n", "[memory]\nenabled = true\n",
-			map[string]string{"memory.enabled": "true"}},
-	} {
-		out, err := grokLeftOut([]byte(c.kept), []byte(c.live+"[paths]\nx = 1\n"), nil, nil, "/helper", true)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		settings := map[string]any{}
-		if _, err := toml.Decode(string(out), &settings); err != nil {
-			t.Fatal(err)
-		}
-		flat := flatSettings(t, settings)
-		delete(flat, "paths.x")
-		if !maps.Equal(flat, c.want) {
-			t.Errorf("%s: the box's settings left %v, want %v", c.name, flat, c.want)
-		}
+	_, _, err := grokMergeConfig([]byte("key = placeholdervalue\n"), "")
+	if err == nil || !strings.Contains(err.Error(), `(line 1, at the key "key")`) || strings.Contains(err.Error(), "placeholdervalue") {
+		t.Errorf("said as %v, want the line and the key alone", err)
 	}
 }
 

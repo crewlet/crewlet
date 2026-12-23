@@ -115,7 +115,7 @@ func (w *Writer) NameBoxArchive(ctx context.Context, c Call, n NewBoxArchive) (s
 	if err := n.validate(); err != nil {
 		return statelog.Result{}, err
 	}
-	p := BoxArchive{V: baseRecordVersion, Handle: n.Handle, Turn: n.Turn, ConversationKey: n.ConversationKey,
+	p := BoxArchive{Handle: n.Handle, Turn: n.Turn, ConversationKey: n.ConversationKey,
 		Act: BoxArchiveName, Object: n.Object.Key.String(), ObjectHash: string(n.Object.Hash),
 		ObjectSize: n.Object.Size, Base: n.Base, BaseKey: n.BaseKey, ImageID: n.ImageID, Harness: n.Harness,
 		Cell: n.Cell, Setup: n.Setup, BoxSince: n.BoxSince.UTC(), Budget: n.Budget, LeftOut: n.LeftOut,
@@ -178,7 +178,7 @@ func (w *Writer) TakeBoxArchive(ctx context.Context, c Call, handle, conversatio
 	if !canonicalTurn(by) || by == turn {
 		return statelog.Result{}, invalid("the taker %q is not another turn's canonical id", by)
 	}
-	p := BoxArchive{V: baseRecordVersion, Handle: handle, Turn: turn, ConversationKey: conversationKey,
+	p := BoxArchive{Handle: handle, Turn: turn, ConversationKey: conversationKey,
 		Act: BoxArchiveTake, Object: object.String(), By: by}
 	subject := ConversationSubject(handle, conversationKey, turn)
 	scope := seatScope(handle)
@@ -228,7 +228,7 @@ func (w *Writer) ReleaseBoxArchive(ctx context.Context, c Call, handle, conversa
 	if !reason.Valid() || reason == executorkeep.BoxReleaseSession || reason == executorkeep.BoxReleaseOverBudget {
 		return statelog.Result{}, invalid("release reason %q is not one a release record names", reason)
 	}
-	p := BoxArchive{V: baseRecordVersion, Handle: handle, Turn: turn, ConversationKey: conversationKey,
+	p := BoxArchive{Handle: handle, Turn: turn, ConversationKey: conversationKey,
 		Act: BoxArchiveRelease, Object: object.String(), Reason: reason}
 	subject := ConversationSubject(handle, conversationKey, turn)
 	scope := seatScope(handle)

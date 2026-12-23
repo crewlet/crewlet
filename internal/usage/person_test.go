@@ -51,35 +51,16 @@ func (e *events) personAsked(at time.Time, handle, role string, input, output in
 	}
 }
 
-// A PERSON'S RECORD IS THE BASE FORMAT, as a seat's and a schedule's are —
-// every kind this build writes but a unit repository's readers, which arrived
-// at version 4.
-//
-// A record is stamped with the LOWEST version that reads it, and a person's day
-// carries nothing the base format lacks: it is version 1 like a seat's, so
-// every node applying the usage log applies it the moment it is published.
+// A PERSON'S RECORD IS THE BASE FORMAT, as a seat's and a schedule's are: it
+// names no versioned field, so every node applying the usage log applies it the
+// moment it is published.
 func TestAPersonsRecordIsTheBaseFormat(t *testing.T) {
 	t.Parallel()
-	stamped := func(r usage.Record) int {
-		t.Helper()
-		body, err := r.Encode()
-		if err != nil {
-			t.Fatalf("encode %s: %v", r.Subject, err)
-		}
-		env, err := usage.DecodeEnvelope(body)
-		if err != nil {
-			t.Fatalf("decode %s: %v", r.Subject, err)
-		}
-		return env.V
+	if got := needsOf(t, personRecord("node-a", "2026-09-23", "maya", "haiku")); len(got) != 0 {
+		t.Errorf("a person's record names %q, want the base format", got)
 	}
-	if v := stamped(personRecord("node-a", "2026-09-23", "maya", "haiku")); v != 1 {
-		t.Errorf("a person's record is stamped %d, want the base format's 1", v)
-	}
-	if v := stamped(seatRecord("node-a", "2026-09-23", "seat-1", "m")); v != 1 {
-		t.Errorf("a seat's record is stamped %d, want the base format's 1", v)
-	}
-	if err := (usage.Domain{}).RecordFields().Check(usage.RecordVersion); err != nil {
-		t.Errorf("the versioned fields disagree with the build's version: %v", err)
+	if got := needsOf(t, seatRecord("node-a", "2026-09-23", "seat-1", "m")); len(got) != 0 {
+		t.Errorf("a seat's record names %q, want the base format", got)
 	}
 	for _, bad := range []usage.Subject{
 		{Kind: usage.KindPerson, Node: "node-a", Day: "2026-09-23"},

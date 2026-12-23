@@ -3610,9 +3610,10 @@ export interface WorkIncomplete {
   /** What is affected. It does NOT say in which direction — that is what
    *  "cannot decode" means. */
   scope: string[];
-  /** The record version this node could not read, which is the one number an
-   *  operator needs to pick a build. */
-  version: number;
+  /** The record fields this node could not read: what an operator needs to
+   *  pick a build. Absent where the lowest record is held for another reason,
+   *  a key this node lacks or an earlier record it cannot apply. */
+  unread?: string[];
 }
 
 /** One aggregate over an answer's whole matched set. */
@@ -5093,10 +5094,11 @@ export interface ChatChannelsAnswer extends ChatServed {
   channels: ChatChannelSummary[];
   /**
    * What waits on the reader, place by place, over every room they may read:
-   * a direct conversation's unread posts, a message naming them or the room,
-   * and a reply in a thread they follow, each once, none in a muted room. The
-   * rows Activity marks unread, so every badge is this one count. Each room is
-   * counted over its newest 100 messages. Empty when `read_state` is false.
+   * the unread posts of a direct conversation or of a room they set to every
+   * message, a message naming them or the room, and a reply in a thread they
+   * follow, each once, none in a muted room: every badge is this one count.
+   * Each room is counted over its newest 100 messages. Empty when
+   * `read_state` is false.
    */
   waiting: ChatWaitingPlace[];
   /** A count in `waiting` stopped at its window, or rooms were left out: a floor. */
@@ -6937,6 +6939,23 @@ export interface WorkInboxNotice {
    *  reached by `task` — asked of this key rather than read off the task,
    *  because a task moved since answers to a new one. See `noticeItem`. */
   subject_key_collision?: boolean;
+  /** That task as it stands NOW (`worklet.NoticeTask`), where the notice says
+   *  what happened then. Absent on a notice that names no task, and once the
+   *  task was deleted permanently. */
+  task_now?: {
+    title: string;
+    status: WorkStatus;
+    status_group: WorkStatusGroup;
+    assignee?: string;
+    /** It is in the trash. */
+    removed: boolean;
+  };
+  /** What the change moved of that task (`worklet.NoticeMoves`), `assignee`
+   *  whom it was handed to. Absent where it moved neither. */
+  moved?: { status_from?: WorkStatus; status_to?: WorkStatus; assignee?: string };
+  /** The change is a comment in a thread they had written in before it,
+   *  whichever reason it reached them under. */
+  reply_to_you: boolean;
   excerpt?: string;
   actor?: string;
   actor_kind?: string;
@@ -6948,6 +6967,7 @@ export interface WorkInboxNotice {
   ask?: WorkAskView;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
 }
 
@@ -7005,6 +7025,7 @@ export interface CodeInboxNotice {
   change?: CodeNoticeChange;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
 }
 
@@ -7060,6 +7081,7 @@ export interface ArtifactInboxNotice {
   thread_state?: ArtifactNoticeThread;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
 }
 
@@ -7087,6 +7109,7 @@ export interface InboxNoticeOf<S extends string, E> {
   actor_kind?: string;
   read: boolean;
   snoozed?: boolean;
+  /** When its snooze ends; with `snoozed` false, when the notice came back. */
   snoozed_until?: string;
   extra: E;
 }

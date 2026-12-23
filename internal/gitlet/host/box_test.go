@@ -682,13 +682,9 @@ func TestABoxPushCarriesWhomItsRunWorksFor(t *testing.T) {
 			if !landed {
 				t.Fatal("no push of the box's landed")
 			}
-			version := 1
-			if tc.want != nil {
-				version = gitlet.WorkingForVersion
-			}
-			if !reflect.DeepEqual(entry.WorkingFor, tc.want) || rec.v != version {
-				t.Errorf("the box's push landed carrying %+v at version %d, want %+v at %d", entry.WorkingFor, rec.v,
-					tc.want, version)
+			if !reflect.DeepEqual(entry.WorkingFor, tc.want) || !rec.names("PushEntry.WorkingFor", tc.want) {
+				t.Errorf("the box's push landed carrying %+v and its record needs %v, want %+v, named where it is "+
+					"somebody", entry.WorkingFor, rec.needs, tc.want)
 			}
 			got, ok := asked.of(entry.PushID)
 			if !ok || !got.Stated() || !reflect.DeepEqual(got.Carrier(), tc.want) {

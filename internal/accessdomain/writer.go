@@ -312,7 +312,7 @@ func (w *Writer) Tell(ctx context.Context, c Call, n NewTold) (statelog.Result, 
 		return statelog.Result{}, err
 	}
 	p := Told{
-		V: baseRecordVersion, Handle: n.Handle, Turn: n.Turn, Digest: n.Digest,
+		Handle: n.Handle, Turn: n.Turn, Digest: n.Digest,
 		Snapshot: snapshot, Changes: changes, Baseline: n.Baseline,
 		RevisionFrom: n.RevisionFrom, RevisionTo: n.RevisionTo, Authors: n.Authors,
 		ReadThrough: n.ReadThrough.Packed(),
@@ -426,7 +426,7 @@ func (w *Writer) Issued(ctx context.Context, c Call, n NewCertificate) (statelog
 		return statelog.Result{}, err
 	}
 	p := Certificate{
-		V: baseRecordVersion, Serial: n.Serial, KeyID: n.KeyID, Handle: n.Handle, Turn: n.Turn,
+		Serial: n.Serial, KeyID: n.KeyID, Handle: n.Handle, Turn: n.Turn,
 		HeldCall: n.HeldCall, Purpose: n.Purpose, HostIDs: n.HostIDs, Principals: n.Principals,
 		ValidAfter: n.ValidAfter.UTC(), ValidBefore: n.ValidBefore.UTC(),
 		PublicKeySHA256: n.PublicKeySHA256, CASHA256: n.CASHA256, Node: n.Node,
@@ -572,7 +572,7 @@ func (w *Writer) RanSealed(ctx context.Context, c Call, n NewCommand,
 		return statelog.Result{}, err
 	}
 	p := Command{
-		V: baseRecordVersion, ID: n.ID, Handle: n.Handle, Turn: n.Turn, HeldCall: n.HeldCall,
+		ID: n.ID, Handle: n.Handle, Turn: n.Turn, HeldCall: n.HeldCall,
 		Host: n.Host, User: n.User, Level: n.Level, CommandSealed: sealed.Sealed,
 		ContentKey: sealed.Key, StdinBytes: n.StdinBytes, StdinSHA256: n.StdinSHA256, Ran: n.Ran,
 		ExitCode: n.ExitCode, DurationMS: n.Duration.Milliseconds(), StdoutBytes: n.StdoutBytes,
@@ -822,7 +822,7 @@ func (w *Writer) VerdictSealed(ctx context.Context, c Call, n NewVerdict,
 		return statelog.Result{}, err
 	}
 	p := Verdict{
-		V: baseRecordVersion, ID: id, Handle: n.Handle, Request: n.Request, Turn: n.Turn,
+		ID: id, Handle: n.Handle, Request: n.Request, Turn: n.Turn,
 		Kind: n.Kind, Rule: n.Rule, By: n.By, ByKind: n.ByKind, Through: n.Through,
 		Asked: n.Asked, Confidence: n.Confidence, Verdict: n.Verdict, Overruled: n.Overruled,
 		Final: n.Final, Sampled: n.Sampled, Digest: n.Digest, Host: n.Host, User: n.User,
@@ -851,7 +851,7 @@ func (w *Writer) Forget(ctx context.Context, c Call, handle string) (statelog.Re
 	return publish(ctx, w.publisher, request(subject, scope, c.OpID, statelog.PatternArbitrated,
 		func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return decision(stamp, c.By, subject, OpForget, scope, c.OpID,
-				Forget{V: baseRecordVersion, Handle: handle}, w.now())
+				Forget{Handle: handle}, w.now())
 		}))
 }
 
@@ -887,7 +887,7 @@ func (w *Writer) Expire(ctx context.Context, c Call, hour, cutoff time.Time) (st
 				return statelog.Decision{}, fmt.Errorf("%w: %s", ErrNotDue, Bucket(hour))
 			}
 			return decision(stamp, c.By, subject, OpExpire, scope, c.OpID,
-				Expire{V: baseRecordVersion, Through: through}, w.now())
+				Expire{Through: through}, w.now())
 		}))
 }
 

@@ -154,7 +154,7 @@ export interface AdvisorNotice {
   cause?: string;
   /** The alarm kind that raised a finding's notice, for a reader without the finding. */
   alarm?: string;
-  /** The raising alarm's words for a company owner; absent where no alarm raised it. */
+  /** The engine's words for a company owner; absent on a finding's notice, which carries its own. */
   title?: string;
   person?: string;
   /** An `oauth_redirect_moved` notice's new URI and the clients still registered without it. */

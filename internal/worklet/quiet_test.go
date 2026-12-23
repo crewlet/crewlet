@@ -163,30 +163,29 @@ func TestAPersonsOpenAskMakesACoAsker(t *testing.T) {
 
 // AN AGENT'S MENTION THAT ASKS NOTHING IS A REFERENCE, through the record it
 // writes (ADR-0113): an agent's "nothing for @qa" stating it asks nothing wakes
-// no agent, at the version that says so, while asking, a person's mention, and
-// an older build's comment with no statement wake qa; the person it names is
-// addressed either way.
+// no agent and names the statement, while asking, a person's mention, and a
+// comment with no statement wake qa; the person it names is addressed either way.
 func TestAnAgentsMentionThatAsksNothingWakesNoAgent(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
 	created := r.createTask("release checklist")
 	for i, c := range []struct {
-		author  string
-		kind    worklet.AuthorKind
-		asks    *bool
-		agents  []string
-		woken   bool
-		version int
+		author string
+		kind   worklet.AuthorKind
+		asks   *bool
+		agents []string
+		woken  bool
+		needs  []string
 	}{
-		// STATED: stamped at the version that keeps the statement in its
-		// notice rows (one that tells qa without waking it keeps that too).
-		{"pm", worklet.AuthorAgent, ptr(false), []string{"qa"}, false, worklet.NoticeWokeVersion},
-		{"pm", worklet.AuthorAgent, ptr(true), []string{"qa"}, true, worklet.NoticeAsksVersion},
-		// AN OLDER BUILD'S, with no statement, and one naming its agents
-		// without a statement: the statement alone makes a reference.
-		{"pm", worklet.AuthorAgent, nil, nil, true, 1},
-		{"pm", worklet.AuthorAgent, nil, []string{"qa"}, true, 5},
-		{"jane", worklet.AuthorHuman, nil, nil, true, 1},
+		{"pm", worklet.AuthorAgent, ptr(false), []string{"qa"}, false,
+			[]string{"Snapshot.CommentAsks", "Snapshot.MentionedAgents"}},
+		{"pm", worklet.AuthorAgent, ptr(true), []string{"qa"}, true,
+			[]string{"Snapshot.CommentAsks", "Snapshot.MentionedAgents"}},
+		// NO STATEMENT, and one naming its agents without a statement: the
+		// statement alone makes a reference.
+		{"pm", worklet.AuthorAgent, nil, nil, true, nil},
+		{"pm", worklet.AuthorAgent, nil, []string{"qa"}, true, []string{"Snapshot.MentionedAgents"}},
+		{"jane", worklet.AuthorHuman, nil, nil, true, nil},
 	} {
 		comment := worklet.Comment{ID: fmt.Sprintf("c-%d", i), Task: created.ID, Author: c.author,
 			AuthorKind: c.kind, Body: "My approval still stands, nothing for @qa or @sara.",
@@ -207,8 +206,8 @@ func TestAnAgentsMentionThatAsksNothingWakesNoAgent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if record.V != c.version {
-			t.Errorf("case %d is stamped version %d, want %d", i, record.V, c.version)
+		if !slices.Equal(record.Needs, c.needs) {
+			t.Errorf("case %d says it needs %q, want %q", i, record.Needs, c.needs)
 		}
 		woken := handles(worklet.Route(worklet.Candidates(record.Notify), everyone, c.author))
 		if got := slices.Contains(woken, "qa"); got != c.woken {

@@ -298,7 +298,7 @@ func (w *Writer) write(ctx context.Context, c Call, id artifacts.ID, in artifact
 	if err != nil {
 		return WriteResult{}, err
 	}
-	payload := WritePayload{V: baseRecordVersion, Write: in, Authority: c.Authority}
+	payload := WritePayload{Write: in, Authority: c.Authority}
 	res, err := w.publisher.Publish(ctx, request(id, opID, statelog.PatternSequenced,
 		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			if err := w.early(ctx, tx, id, in.Ops); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -621,7 +621,7 @@ func (w *Writer) undo(ctx context.Context, c Call, id artifacts.ID, seq int64) (
 	if err != nil {
 		return WriteResult{}, err
 	}
-	payload := UndoPayload{V: baseRecordVersion, Undoes: seq, Ops: ops, Authority: c.Authority}
+	payload := UndoPayload{Undoes: seq, Ops: ops, Authority: c.Authority}
 	res, err := w.publisher.Publish(ctx, request(id, opID, statelog.PatternSequenced,
 		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			if _, marked, err := deletionMarker(ctx, tx, id.String()); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -797,7 +797,7 @@ func (w *Writer) Configure(ctx context.Context, c Call, id artifacts.ID,
 	if err != nil {
 		return WriteResult{}, err
 	}
-	payload := ConfigurePayload{V: baseRecordVersion, Collections: compiled, Authority: c.Authority}
+	payload := ConfigurePayload{Collections: compiled, Authority: c.Authority}
 	res, err := w.publisher.Publish(ctx, request(id, opID, statelog.PatternArbitrated,
 		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			if _, marked, err := deletionMarker(ctx, tx, id.String()); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -871,7 +871,7 @@ func (w *Writer) PurgeArtifactState(ctx context.Context, c Call, opID string, id
 				// publish, and the artifact's purge goes on.
 				return statelog.Decision{}, nil
 			}
-			return w.decision(stamp, c, StoreSubject(id), OpPurge, opID, PurgePayload{V: GateRecordVersion})
+			return w.decision(stamp, c, StoreSubject(id), OpPurge, opID, PurgePayload{})
 		}))
 	if err != nil {
 		return fmt.Errorf("artifactdata: purge the datastore of %s: %w", id, err)
@@ -919,7 +919,7 @@ func (w *Writer) gateNode(ctx context.Context, by iam.Actor, opID, node string, 
 		},
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decision(stamp, c, subject, OpEviction, opID, Eviction{
-				V: GateRecordVersion, NodeID: node, EvictedBy: by.Name, EvictedAt: at,
+				NodeID: node, EvictedBy: by.Name, EvictedAt: at,
 				Readmitted: readmit,
 			})
 		},

@@ -135,13 +135,13 @@ func (Prompt) WorkItem(metadata map[string]string) (types.WorkItem, bool) {
 	}, true
 }
 
-// WakesActor implements [notify.Prompt]: only for the reason that tells an
-// actor a consequence of their own write, a closed blocker's task becoming
-// workable ([Reason.WakesActor], the rule [Route] lets it through by). Read
-// off this copy's routing reason ([MetaVia]), never the event type: every
-// copy of that status change shares the type `status`.
+// WakesActor implements [notify.Prompt]: for the reason that tells an actor a
+// consequence of their own write, a closed blocker's task becoming workable
+// ([Reason.WakesActor], the rule [Route] lets it through by), and for the end of
+// a task its own seat's other runs are to hear of ([MetaEndedIn]). Read off this
+// copy, never the event type: every copy of a status change shares the type `status`.
 func (Prompt) WakesActor(n notify.Inbound) bool {
-	return Reason(n.Metadata[MetaVia]).WakesActor()
+	return Reason(n.Metadata[MetaVia]).WakesActor() || n.Metadata[MetaEndedIn] != ""
 }
 
 // Provenance implements [notify.Prompt]: what the parser stated (the comment,

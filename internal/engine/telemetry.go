@@ -60,6 +60,9 @@ type turnTelemetry struct {
 	// reproduced by a re-run as the key is.
 	workKey   string
 	workSince time.Time
+
+	// wakeIDs is the events the turn was dispatched for ([turnctx.Turn.WakeIDs]).
+	wakeIDs []string
 	// rebasedTo is the instant this attempt's operation ids carry in place of
 	// their identity's start, zero where they carry that start ([rebaseFor],
 	// [turnctx.Turn.RebasedTo]).
@@ -265,6 +268,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 		runID:     req.RunID,
 		workKey:   req.WorkKey,
 		workSince: req.WorkSince,
+		wakeIDs:   wakeIDsOf(req.Events),
 		convKey:   req.ConversationKey,
 		// Off the partition's own events, not a Request field a second
 		// construction site could leave empty; the identity travels on the
@@ -356,6 +360,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			RunID:     t.runID,
 			WorkKey:   t.workKey,
 			WorkSince: t.workSince,
+			WakeIDs:   t.wakeIDs,
 			RebasedTo: t.rebasedTo,
 			// EVERY RUN STARTS ITS OWN CALL LOG ([turnctx.CallLog]), so a
 			// re-run's repeat counts come out as before; the runner seeds a
@@ -825,6 +830,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		runID:     in.Run.TurnID,
 		workKey:   in.Turn.WorkKey,
 		workSince: in.Turn.WorkSince,
+		wakeIDs:   in.Turn.WakeIDs,
 		// EACH CONVERSATION VALUE FROM ITS OWN FIELD: events are tagged with
 		// the conversation it answers on, and the partition it launched from
 		// carries forward so a re-park writes the pair a first launch would.
@@ -881,7 +887,11 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	for _, c := range in.State.Committed {
 		committed = append(committed, types.CommittedChange(c))
 	}
-	t.written = turnctx.WrittenFrom(in.State.Written, in.State.WrittenMany, committed...)
+	// THE ITEMS THE RUN'S CALLS WROTE TOO, off its log: a call made on the bridge
+	// is never in the set the park recorded.
+	items, more := in.Bridged.WrittenItems()
+	t.written = turnctx.WrittenFrom(slices.Concat(in.State.Written, items), in.State.WrittenMany || more,
+		committed...)
 	// WHAT THE RUN PUSHED ON GITLET is code the turn committed, collected here.
 	if len(in.Account.Pushed) > 0 {
 		t.written.Commit(types.CommittedCode)

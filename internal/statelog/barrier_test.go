@@ -314,15 +314,10 @@ func (g *gatedBarrier) LastSeq(ctx context.Context, subject string) (uint64, boo
 	return g.inner.LastSeq(ctx, subject)
 }
 
-// A BARRIER'S RECORD VERSION IS ONE, FOR EVER: a barrier a build cannot decode
-// is deferred, a permanent read outage on that node ([statelog.BarrierVersion]).
-func TestABarriersVersionIsPinnedAtOne(t *testing.T) {
+// A BARRIER DECLARES A SCOPE, the framework's own. That it needs no field is held
+// by the conformance suite (statelogtest.ABarrierWritesNoRow).
+func TestABarrierDeclaresTheFrameworksScope(t *testing.T) {
 	t.Parallel()
-	if statelog.BarrierVersion != 1 {
-		t.Fatalf("BarrierVersion = %d, want 1 — a barrier above a build's own "+
-			"record version is deferred, and a deferred barrier is a permanent "+
-			"read outage on that node", statelog.BarrierVersion)
-	}
 	if statelog.FrameworkScope == "" {
 		t.Fatal("a barrier declares no scope — an empty scope is refused everywhere " +
 			"else and a barrier must not be the exception")

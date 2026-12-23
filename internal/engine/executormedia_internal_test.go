@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -25,20 +26,21 @@ import (
 )
 
 // A TAKE KEEPS ITS MEDIA APART ONLY ONCE EVERY READER READS IT: every node the
-// executor log counts at executordomain.MediaCaptureVersion, every node that
-// may settle a run's row at sandbox.MediaStampVersion, live on its presence,
-// offline on its record; one that recorded nothing is not looked for. A no
-// names the first node below; a standing retirement uncounts an offline node.
+// executor log counts says it reads executordomain.MediaCaptureNeeds, and every
+// node that may settle a run's row is at sandbox.MediaStampVersion, live on its
+// presence, offline on its record; one that recorded nothing is not looked for. A
+// no names the first node below; a retirement uncounts an offline node.
 // ONE THAT HAS NOT SAID IS UNKNOWN, NEVER BELOW: a presence with no status
-// stands on its record, or with none is unsaid, as is a log reader with no row.
+// stands on its record, or with none is unsaid, as is a log reader with no record.
 //
 // Mutation: answer apart whatever, skip a node at zero, count no record or a
 // node with none, read a record over a live presence, read a presence with no
-// status or a log reader at zero as below, honour a retirement a later record
+// status or a log reader that has not said as below, honour a retirement a later record
 // voids, read this node's own presence, or name a node out of order.
 func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	media, stamp := executordomain.MediaCaptureVersion, sandbox.MediaStampVersion
+	all, stamp := readsAll(), sandbox.MediaStampVersion
+	later := append(readsAll(), "Capture.FromANewerBuild")
 	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
 	recorded := time.Now().UTC().Add(-2 * time.Hour)
 	type presence struct {
@@ -46,9 +48,9 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 		roles   placement.RoleSet
 		version int
 	}
-	selfRow, self := mediaRow("data-a", media), presence{"data-a", data, stamp}
+	selfRow, self := mediaRow("data-a", all), presence{"data-a", data, stamp}
 	for name, tc := range map[string]struct {
-		rows   []coord.NodePositions
+		rows   []fieldReader
 		live   []presence
 		gone   []string       // held presence, released it
 		stamps map[string]int // recorded two hours ago
@@ -59,60 +61,65 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 		below                  string // the node a definite no names
 		unread                 bool
 	}{
-		"every node says both": {rows: []coord.NodePositions{selfRow, mediaRow("data-b", media+3)},
+		"every node says both": {rows: []fieldReader{selfRow, mediaRow("data-b", later)},
 			live: []presence{self, {"data-b", data, stamp + 1}, {"seats-c", seats, stamp}}, apart: true},
-		"a live seats-only node that says no stamp": {rows: []coord.NodePositions{selfRow},
+		"a live seats-only node that says no stamp": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"seats-c", seats, 0}}, below: "seats-c"},
-		"a live node saying no status this beat, its record at the stamp": {rows: []coord.NodePositions{
+		"a live node saying no status this beat, its record at the stamp": {rows: []fieldReader{
 			selfRow}, live: []presence{self, {"seats-c", seats, -1}}, stamps: map[string]int{"seats-c": stamp},
 			apart: true},
-		"a live node saying no status this beat, its record below": {rows: []coord.NodePositions{selfRow},
+		"a live node saying no status this beat, its record below": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"seats-c", seats, -1}}, stamps: map[string]int{"seats-c": 0},
 			below: "seats-c"},
-		"a live node saying no status this beat, with no record": {rows: []coord.NodePositions{selfRow},
+		"a live node saying no status this beat, with no record": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"seats-c", seats, -1}}, unread: true},
-		"a live data node with no position row": {rows: []coord.NodePositions{selfRow},
+		"a live data node with no position row": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"data-b", data, stamp}}, unread: true},
-		"a node below beside one unsaid": {rows: []coord.NodePositions{selfRow},
+		"a node below beside one unsaid": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"seats-c", seats, -1}, {"seats-d", seats, 0}}, below: "seats-d"},
-		"a live node whose presence says no stamp, its record one": {rows: []coord.NodePositions{selfRow},
+		"a live node whose presence says no stamp, its record one": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"seats-c", seats, 0}}, stamps: map[string]int{"seats-c": stamp},
 			below: "seats-c"},
-		"an offline seats-only node whose record says zero": {rows: []coord.NodePositions{selfRow},
+		"an offline seats-only node whose record says zero": {rows: []fieldReader{selfRow},
 			live: []presence{self}, gone: []string{"seats-x"}, stamps: map[string]int{"seats-x": 0},
 			below: "seats-x"},
-		"an offline node that recorded nothing": {rows: []coord.NodePositions{selfRow},
+		"an offline node that recorded nothing": {rows: []fieldReader{selfRow},
 			live: []presence{self}, gone: []string{"seats-x"}, apart: true},
-		"an offline node recorded at the stamp": {rows: []coord.NodePositions{selfRow},
+		"an offline node recorded at the stamp": {rows: []fieldReader{selfRow},
 			live: []presence{self}, gone: []string{"seats-x"}, stamps: map[string]int{"seats-x": stamp},
 			apart: true},
-		"a recorded node at zero this store never saw present": {rows: []coord.NodePositions{selfRow},
+		"a recorded node at zero this store never saw present": {rows: []fieldReader{selfRow},
 			live: []presence{self}, stamps: map[string]int{"seats-z": 0}, below: "seats-z"},
-		"an offline node whose retirement stands": {rows: []coord.NodePositions{selfRow},
+		"an offline node whose retirement stands": {rows: []fieldReader{selfRow},
 			live: []presence{self}, gone: []string{"seats-x"}, stamps: map[string]int{"seats-x": 0},
 			retired: []string{"seats-x"}, apart: true},
-		"a retired node that recorded since": {rows: []coord.NodePositions{selfRow},
+		"a retired node that recorded since": {rows: []fieldReader{selfRow},
 			live: []presence{self}, gone: []string{"seats-x"}, stamps: map[string]int{"seats-x": 0},
 			retiredBefore: []string{"seats-x"}, below: "seats-x"},
-		"a retired node live again": {rows: []coord.NodePositions{selfRow},
+		"a retired node live again": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"seats-x", seats, 0}}, retired: []string{"seats-x"}, below: "seats-x"},
-		"an offline data node the log counts, recorded at the stamp": {rows: []coord.NodePositions{selfRow,
-			mediaRow("data-e", media)}, live: []presence{self}, gone: []string{"data-e"},
+		"an offline data node the log counts, recorded at the stamp": {rows: []fieldReader{selfRow,
+			mediaRow("data-e", all)}, live: []presence{self}, gone: []string{"data-e"},
 			stamps: map[string]int{"data-e": stamp}, apart: true},
-		"an offline data node the log counts, recorded nowhere": {rows: []coord.NodePositions{selfRow,
-			mediaRow("data-e", media)}, live: []presence{self}, apart: true},
-		"a log reader below the media version": {rows: []coord.NodePositions{selfRow,
-			mediaRow("data-b", media-1)}, live: []presence{self, {"data-b", data, stamp}}, below: "data-b"},
-		"the first node below in node order": {rows: []coord.NodePositions{selfRow},
+		"an offline data node the log counts, recorded nowhere": {rows: []fieldReader{selfRow,
+			mediaRow("data-e", all)}, live: []presence{self}, apart: true},
+		"a data node whose row is there and that has said nothing": {rows: []fieldReader{selfRow,
+			mediaRow("data-b", nil)}, live: []presence{self, {"data-b", data, stamp}}, unread: true},
+		"a log reader that does not read media": {rows: []fieldReader{selfRow,
+			mediaRow("data-b", readsWithout("Capture.Media"))}, live: []presence{self, {"data-b", data, stamp}},
+			below: "data-b"},
+		"a log reader that does not read the archive's size": {rows: []fieldReader{selfRow,
+			mediaRow("data-b", readsWithout("Capture.ArchiveBytes"))}, live: []presence{self, {"data-b", data, stamp}}, below: "data-b"},
+		"the first node below in node order": {rows: []fieldReader{selfRow},
 			live: []presence{self, {"seats-d", seats, 0}, {"seats-b", seats, 0}}, gone: []string{"seats-c"},
 			below: "seats-b"},
-		"an offline node that applies no executor log, recorded at the stamp": {rows: []coord.NodePositions{
-			selfRow, {NodeID: "data-x", Domains: map[string]coord.DomainPosition{"tracker": {RecordVersion: 1}}}},
+		"an offline node that applies no executor log, recorded at the stamp": {rows: []fieldReader{
+			selfRow, trackerRow("data-x")},
 			live: []presence{self}, stamps: map[string]int{"data-x": stamp}, apart: true},
-		"an offline node that applies no executor log, recorded nowhere": {rows: []coord.NodePositions{
-			selfRow, {NodeID: "data-x", Domains: map[string]coord.DomainPosition{"tracker": {RecordVersion: 1}}}},
+		"an offline node that applies no executor log, recorded nowhere": {rows: []fieldReader{
+			selfRow, trackerRow("data-x")},
 			live: []presence{self}, apart: true},
-		"this node's own presence not saying": {rows: []coord.NodePositions{selfRow},
+		"this node's own presence not saying": {rows: []fieldReader{selfRow},
 			live: []presence{{"data-a", data, -1}}, apart: true},
 		"no node the log counts": {unread: true},
 	} {
@@ -120,9 +127,7 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 			t.Parallel()
 			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
 			for _, row := range tc.rows {
-				if err := fleet.PutPositions(t.Context(), row); err != nil {
-					t.Fatal(err)
-				}
+				row.join(t, fleet)
 			}
 			for _, p := range tc.live {
 				sayStamp(t, leases, p.node, p.roles, p.version)
@@ -157,34 +162,34 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 }
 
 // AN END NAMES THE NODE THAT KEPT ITS BOX ONLY ONCE EVERY LOG READER READS
-// ONE: every node the executor log counts at executordomain.KeptOnEndVersion,
-// read in the media gate's pass; a reader below it (one reading a plaintext
-// count, a version before) or one that has not said keeps the node off every
-// end, so no older applier defers one, which lasts only a rolling upgrade.
+// ONE: every node the executor log counts says it reads
+// executordomain.KeptOnEndNeeds, read in the media gate's pass; a reader that
+// does not, or one that has not said, keeps the node off every end, so no older
+// applier defers one, which lasts only a rolling upgrade.
 //
-// Mutation: answer the readers read whatever, tie it to the plaintext's
-// version, or read a reader at zero as reading it, and a case goes red.
+// Mutation: answer the readers read whatever, tie it to the plaintext's field,
+// or read a reader that has not said as reading it, and a case goes red.
 func TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	keptOn, stamp := executordomain.KeptOnEndVersion, sandbox.MediaStampVersion
+	keptOn, stamp := executordomain.KeptOnEndNeeds(), sandbox.MediaStampVersion
 	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
 	for name, tc := range map[string]struct {
-		rows []coord.NodePositions
+		rows []fieldReader
 		want bool
 	}{
-		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", keptOn),
-			mediaRow("data-b", keptOn+1)}, want: true},
-		"a log reader at the plaintext's": {rows: []coord.NodePositions{mediaRow("data-a", keptOn),
-			mediaRow("data-b", executordomain.PlainCaptureVersion)}},
-		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", keptOn)}},
+		"every log reader reads it": {rows: []fieldReader{mediaRow("data-a", keptOn),
+			mediaRow("data-b", readsAll())}, want: true},
+		"a log reader that reads all but it": {rows: []fieldReader{mediaRow("data-a", keptOn),
+			mediaRow("data-b", readsWithout(keptOn...))}},
+		"a log reader that has not said": {rows: []fieldReader{mediaRow("data-a", keptOn),
+			mediaRow("data-b", nil)}},
+		"a live log reader with no row": {rows: []fieldReader{mediaRow("data-a", keptOn)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
 			for _, row := range tc.rows {
-				if err := fleet.PutPositions(t.Context(), row); err != nil {
-					t.Fatal(err)
-				}
+				row.join(t, fleet)
 			}
 			sayStamp(t, leases, "data-a", data, stamp)
 			sayStamp(t, leases, "data-b", data, stamp)
@@ -199,36 +204,36 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 }
 
 // A BOX IS SEALED TO MOVE ONLY ONCE EVERY LOG READER READS ITS RECORDS: every
-// node the executor log counts at executordomain.BoxArchiveVersion, read in the
-// media gate's pass; a reader below it (the version before, or one reading an
-// end naming its keeping node) or one that has not said seals no box, so no
-// older applier defers the record naming one and leaves it unrestorable.
+// node the executor log counts says it reads executordomain.BoxArchiveNeeds,
+// read in the media gate's pass; a reader that lacks one of them, or one that
+// has not said, seals no box, so no older applier defers the record naming one
+// and leaves it unrestorable.
 //
-// Mutation: tie the answer to the keeping node's version, or read a reader at
-// zero as reading it, and a case goes red.
+// Mutation: ask for one of the fields alone, or read a reader that has not said
+// as reading them, and a case goes red.
 func TestABoxIsSealedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	sealed, stamp := executordomain.BoxArchiveVersion, sandbox.MediaStampVersion
+	sealed, stamp := executordomain.BoxArchiveNeeds(), sandbox.MediaStampVersion
 	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
 	for name, tc := range map[string]struct {
-		rows []coord.NodePositions
+		rows []fieldReader
 		want bool
 	}{
-		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
-			mediaRow("data-b", sealed+1)}, want: true},
-		"a log reader at the version before": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
-			mediaRow("data-b", sealed-1)}},
-		"a log reader at the keeping node's": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
-			mediaRow("data-b", executordomain.KeptOnEndVersion)}},
-		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", sealed)}},
+		"every log reader reads them": {rows: []fieldReader{mediaRow("data-a", sealed),
+			mediaRow("data-b", readsAll())}, want: true},
+		"a log reader that lacks the last of them": {rows: []fieldReader{mediaRow("data-a", sealed),
+			mediaRow("data-b", readsWithout(sealed[len(sealed)-1]))}},
+		"a log reader that lacks the first of them": {rows: []fieldReader{mediaRow("data-a", sealed),
+			mediaRow("data-b", readsWithout(sealed[0]))}},
+		"a log reader that has not said": {rows: []fieldReader{mediaRow("data-a", sealed),
+			mediaRow("data-b", nil)}},
+		"a live log reader with no row": {rows: []fieldReader{mediaRow("data-a", sealed)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
 			for _, row := range tc.rows {
-				if err := fleet.PutPositions(t.Context(), row); err != nil {
-					t.Fatal(err)
-				}
+				row.join(t, fleet)
 			}
 			sayStamp(t, leases, "data-a", data, stamp)
 			sayStamp(t, leases, "data-b", data, stamp)
@@ -252,25 +257,23 @@ func TestABoxIsSealedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 // red.
 func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 	t.Parallel()
-	sealed, stamp := executordomain.BoxArchiveVersion, sandbox.MediaStampVersion
+	sealed, stamp := executordomain.BoxArchiveNeeds(), sandbox.MediaStampVersion
 	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	for name, tc := range map[string]struct {
 		stream  string
 		noStore bool
-		reader  int
+		reader  []string
 		sealed  bool
 	}{
-		"in a bucket, every reader at the version": {reader: sealed, sealed: true},
-		"on the broker":              {stream: "crewlet-objects", reader: sealed},
-		"with no object store":       {noStore: true, reader: sealed},
-		"a reader below the version": {reader: executordomain.KeptOnEndVersion},
+		"in a bucket, every reader reading it": {reader: sealed, sealed: true},
+		"on the broker":                        {stream: "crewlet-objects", reader: sealed},
+		"with no object store":                 {noStore: true, reader: sealed},
+		"a reader that does not read it":       {reader: readsWithout(sealed...)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
-			if err := fleet.PutPositions(t.Context(), mediaRow("data-a", tc.reader)); err != nil {
-				t.Fatal(err)
-			}
+			mediaRow("data-a", tc.reader).join(t, fleet)
 			sayStamp(t, leases, "data-a", data, stamp)
 			e := mediaNode(t, fleet, leases)
 			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
@@ -291,58 +294,66 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 }
 
 // A TAKE COUNTS ITS PLAINTEXT ONLY ONCE EVERY LOG READER READS IT: every node
-// the executor log counts at executordomain.PlainCaptureVersion, read in the
-// media gate's pass, whatever the stamp readers answer; a reader below it, or
-// one that has not said, keeps the count off every capture, so no older
-// applier defers one.
+// the executor log counts says it reads executordomain.PlainCaptureNeeds, read
+// in the media gate's pass, whatever the stamp readers answer; a reader that
+// does not, or one that has not said, keeps the count off every capture, so no
+// older applier defers one.
 //
-// Mutation: answer plain whatever, read a reader at zero as reading it, or
-// tie plain to the media answer, and a case goes red.
+// Mutation: answer plain whatever, read a reader that has not said as reading
+// it, or tie plain to the media answer, and a case goes red.
 func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	logReaderGate(t, executordomain.PlainCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.PlainRead })
+	logReaderGate(t, executordomain.PlainCaptureNeeds(), func(p sandbox.SessionPolicy) bool { return p.PlainRead })
 }
 
 // A TAKE NAMES A SHED ONLY ONCE EVERY LOG READER READS IT: every node the
-// executor log counts at executordomain.ShedCaptureVersion, as the plaintext's
-// gate reads them; a reader below it, or one that has not said, keeps every
-// capture of a shed pack naming none, so no older applier defers the capture
-// and its seat's continuation with it.
+// executor log counts says it reads executordomain.ShedCaptureNeeds, as the
+// plaintext's gate reads them; a reader that does not, or one that has not said,
+// keeps every capture of a shed pack naming none, so no older applier defers the
+// capture and its seat's continuation with it.
 //
-// Mutation: answer shed whatever, read it off another version, or tie it to
-// the media answer, and a case goes red.
+// Mutation: answer shed whatever, read it off another field, or tie it to the
+// media answer, and a case goes red.
 func TestATakeNamesAShedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	logReaderGate(t, executordomain.ShedCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.ShedRead })
+	logReaderGate(t, executordomain.ShedCaptureNeeds(), func(p sandbox.SessionPolicy) bool { return p.ShedRead })
+}
+
+// AN END SAYS WHOM ITS TURN WORKED FOR ONLY ONCE EVERY LOG READER READS IT, as a
+// take names a shed: an older applier would defer the end, and its seat's
+// releases with it.
+//
+// Mutation: answer workedFor whatever, or read it off another field, and a
+// case goes red.
+func TestAnEndSaysWhomItWorkedForOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	logReaderGate(t, executordomain.WorkedForEndNeeds(), func(p sandbox.SessionPolicy) bool { return p.WorkedForRead })
 }
 
 // logReaderGate holds the policy's answer got to the executor log's readers
-// at plain, the version a gated field is stamped at, whatever the stamp
-// readers answer.
-func logReaderGate(t *testing.T, plain int, got func(sandbox.SessionPolicy) bool) {
+// of needs, the fields a gated record states, whatever the stamp readers answer.
+func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy) bool) {
 	stamp := sandbox.MediaStampVersion
 	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
 	for name, tc := range map[string]struct {
-		rows      []coord.NodePositions
+		rows      []fieldReader
 		seatStamp int
 		want      bool
 	}{
-		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", plain),
-			mediaRow("data-b", plain+1)}, seatStamp: stamp, want: true},
-		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", plain),
-			mediaRow("data-b", plain-1)}, seatStamp: stamp},
-		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", plain)},
-			seatStamp: stamp},
-		"every log reader at it, a stamp reader below the media's": {rows: []coord.NodePositions{
-			mediaRow("data-a", plain), mediaRow("data-b", plain)}, seatStamp: 0, want: true},
+		"every log reader reads it": {rows: []fieldReader{mediaRow("data-a", needs),
+			mediaRow("data-b", readsAll())}, seatStamp: stamp, want: true},
+		"a log reader that reads all but it": {rows: []fieldReader{mediaRow("data-a", needs),
+			mediaRow("data-b", readsWithout(needs...))}, seatStamp: stamp},
+		"a log reader that has not said": {rows: []fieldReader{mediaRow("data-a", needs),
+			mediaRow("data-b", nil)}, seatStamp: stamp},
+		"every log reader reads it, a stamp reader below the media's": {rows: []fieldReader{
+			mediaRow("data-a", needs), mediaRow("data-b", needs)}, seatStamp: 0, want: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
 			for _, row := range tc.rows {
-				if err := fleet.PutPositions(t.Context(), row); err != nil {
-					t.Fatal(err)
-				}
+				row.join(t, fleet)
 			}
 			sayStamp(t, leases, "data-a", data, stamp)
 			sayStamp(t, leases, "data-b", data, stamp)
@@ -350,7 +361,7 @@ func logReaderGate(t *testing.T, plain int, got func(sandbox.SessionPolicy) bool
 			e := mediaNode(t, fleet, leases)
 			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
 			if policy := mediaPolicy(t, e); got(policy) != tc.want {
-				t.Errorf("the gate answers %v at version %d, want %v (%+v)", got(policy), plain, tc.want, policy)
+				t.Errorf("the gate answers %v for %q, want %v (%+v)", got(policy), needs, tc.want, policy)
 			}
 		})
 	}
@@ -358,14 +369,15 @@ func logReaderGate(t *testing.T, plain int, got func(sandbox.SessionPolicy) bool
 
 // THE MEDIA GATE'S READS FIT ITS ROOM AT THE FLOOR: every read the policy makes
 // across a link ([executorKeep.Policy]) of a fleet at its widest
-// (coord.MaxMaintenanceParticipants nodes): the activation pointer at its bound
-// ([Engine.servedFleetRevision]), and the gate's ([Engine.readMediaReaders]):
-// each node's presence at its class's bound, its position row, record and
-// retirement at their widest, each reply whole at the floor pace (jsapi.Crossing
-// at objstore.MiBPace), a read term for each read's own round trip. The log's
-// evictions are this node's own rows. The figure is MediaReadersRoom's doc's.
+// (coord.MaxMaintenanceParticipants nodes), the activation pointer
+// ([Engine.servedFleetRevision]) and the gate's ([Engine.readMediaReaders]),
+// each reply whole at the floor pace (jsapi.Crossing at objstore.MiBPace) and a
+// read term for each round trip. The records of what the nodes read count one:
+// few enough are read at once ([saidReadsAtOnce]) that none is asked for twice.
+// The log's evictions are this node's own rows. A second at least stays spare,
+// and the figure is MediaReadersRoom's doc's. [mediaFleet] holds the one listing.
 //
-// Mutation: drop a listing or the pointer, or raise the fleet past the room.
+// Mutation: drop a part, raise coord.MaxReadFields to 96, or ask for every record at once.
 func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	t.Parallel()
 	widest := map[string]int{}
@@ -373,17 +385,39 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		widest[w.Class] = max(widest[w.Class], w.Stored())
 	}
 	cross := func(n int) time.Duration { return jsapi.Crossing(n, objstore.MiBPace) }
-	node := cross(coord.SmallValueBytes) + cross(widest[coord.PositionClass]) +
-		cross(widest[coord.CaptureStampClass]) + cross(widest[coord.RetirementClass])
-	const listings = 4
-	pointer := cross(coord.MaxPointerBytes) + jsprovision.ReadTerm
-	reads := pointer + time.Duration(coord.MaxMaintenanceParticipants)*node + listings*jsprovision.ReadTerm
-	if reads > sandbox.MediaReadersRoom {
-		t.Errorf("the gate's reads take %v at the floor, past its room, %v", reads, sandbox.MediaReadersRoom)
+	fleet := func(class string) time.Duration {
+		return time.Duration(coord.MaxMaintenanceParticipants) * cross(widest[class])
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "26s" {
-		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 26s: "+
-			"restate it", got)
+	if at, again := saidReadsAtOnce*cross(widest[coord.RecordReadsClass]),
+		jsprovision.ReadTerm+jsprovision.ReAsk; at >= again {
+		t.Errorf("%d records at once cross in %v at the floor, and a read is asked again after %v: "+
+			"ask for fewer at once", saidReadsAtOnce, at, again)
+	}
+	var reads time.Duration
+	var parts []string
+	for _, part := range []struct {
+		what  string
+		takes time.Duration
+	}{
+		{"the activation pointer", cross(coord.MaxPointerBytes) + jsprovision.ReadTerm},
+		{"the listing of live nodes", time.Duration(coord.MaxMaintenanceParticipants)*cross(coord.SmallValueBytes) +
+			jsprovision.ReadTerm},
+		{"the register's listing", jsprovision.ReadTerm},
+		{"its position rows", fleet(coord.PositionClass)},
+		{"its capture stamp records", fleet(coord.CaptureStampClass)},
+		{"its retirements", fleet(coord.RetirementClass)},
+		{"what each node reads, by key", fleet(coord.RecordReadsClass) + jsprovision.ReadTerm},
+	} {
+		reads += part.takes
+		parts = append(parts, fmt.Sprintf("%s %v", part.what, part.takes.Round(10*time.Millisecond)))
+	}
+	if spare := sandbox.MediaReadersRoom - reads; spare < time.Second {
+		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
+			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
+	}
+	if got := reads.Round(100 * time.Millisecond).String(); got != "27s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 27s: "+
+			"restate it", got, strings.Join(parts, ", "))
 	}
 }
 
@@ -406,11 +440,8 @@ func TestEveryUnknownKeepsMediaInlineAsUnknown(t *testing.T) {
 		"live nodes that cannot be listed": {leases: func() coord.Backend {
 			return unlistedNodes{coordmemory.New()}
 		}},
-		"capture stamp records that cannot be read": {fleet: func(f *rosterFleet) coord.Fleet {
-			return mediaFleet{rosterFleet: f, stampsErr: failed}
-		}},
-		"retirements that cannot be read": {fleet: func(f *rosterFleet) coord.Fleet {
-			return mediaFleet{rosterFleet: f, retiredErr: failed}
+		"what each node reads that cannot be read": {fleet: func(f *rosterFleet) coord.Fleet {
+			return mediaFleet{rosterFleet: f, readsErr: failed}
 		}},
 		"no node the log counts": {},
 		"no coordination store":  {leases: func() coord.Backend { return nil }},
@@ -421,11 +452,8 @@ func TestEveryUnknownKeepsMediaInlineAsUnknown(t *testing.T) {
 			if tc.leases != nil {
 				leases = tc.leases()
 			}
-			row := mediaRow("data-a", executordomain.MediaCaptureVersion)
 			if name != "no node the log counts" {
-				if err := fleet.PutPositions(t.Context(), row); err != nil {
-					t.Fatal(err)
-				}
+				mediaRow("data-a", readsAll()).join(t, fleet)
 			}
 			e := mediaNode(t, fleet, leases)
 			if tc.fleet != nil {
@@ -487,9 +515,7 @@ func TestReadersNotReadWithinTheirRoomKeepMediaInline(t *testing.T) {
 func TestANodeBelowKeepsMediaInlineLoggedOnceNamingIt(t *testing.T) {
 	logs := captureLogs(t)
 	fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
-	if err := fleet.PutPositions(t.Context(), mediaRow("data-a", executordomain.MediaCaptureVersion)); err != nil {
-		t.Fatal(err)
-	}
+	mediaRow("data-a", readsAll()).join(t, fleet)
 	sayStamp(t, leases, "seats-c", placement.Roles(placement.RoleSeats), 0)
 	e := mediaNode(t, fleet, leases)
 	for range 2 {
@@ -525,11 +551,46 @@ func TestEveryNodeSaysTheCaptureStampItAsksAgainWhole(t *testing.T) {
 	}
 }
 
-// mediaRow is node's position row: the executor log's record version its
-// build reads.
-func mediaRow(node string, record int) coord.NodePositions {
-	return coord.NodePositions{NodeID: node,
-		Domains: map[string]coord.DomainPosition{executordomain.Domain{}.Name(): {RecordVersion: record}}}
+// fieldReader is a node the executor log counts: its position row, and the
+// record it left of what it reads there, or nil for one that has not said.
+type fieldReader struct {
+	row   coord.NodePositions
+	reads []string
+}
+
+// mediaRow is node applying the executor log, saying it reads fields.
+func mediaRow(node string, fields []string) fieldReader {
+	return fieldReader{row: coord.NodePositions{NodeID: node,
+		Domains: map[string]coord.DomainPosition{executordomain.Domain{}.Name(): {}}}, reads: fields}
+}
+
+// trackerRow is node applying the tracker's log and no executor log.
+func trackerRow(node string) fieldReader {
+	return fieldReader{row: coord.NodePositions{NodeID: node,
+		Domains: map[string]coord.DomainPosition{"tracker": {}}}}
+}
+
+// join puts r's row, and its record where it said one, in the fleet's store.
+func (r fieldReader) join(t *testing.T, fleet coord.Fleet) {
+	t.Helper()
+	if err := fleet.PutPositions(t.Context(), r.row); err != nil {
+		t.Fatal(err)
+	}
+	if r.reads == nil {
+		return
+	}
+	if err := fleet.PutRecordReads(t.Context(), coord.RecordReads{Log: executordomain.Domain{}.Name(),
+		NodeID: r.row.NodeID, Fields: slices.Sorted(slices.Values(r.reads))}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readsAll is every field this build reads on the executor log.
+func readsAll() []string { return executordomain.Domain{}.RecordFields().Names() }
+
+// readsWithout is what a build reading everything but fields says.
+func readsWithout(fields ...string) []string {
+	return slices.DeleteFunc(readsAll(), func(name string) bool { return slices.Contains(fields, name) })
 }
 
 // leaveFleet has node hold its presence and give it back, as a node that
@@ -597,36 +658,53 @@ func btoi(b bool) int {
 }
 
 // mediaFleet is a fleet whose capture stamp records and retirements are the
-// case's, each at the instant it names, or fail.
+// case's, each at the instant it names, and whose reads by key may fail.
 type mediaFleet struct {
 	*rosterFleet
-	stamps                []coord.CaptureStampRecord
-	retired               []coord.NodeRetirement
-	stampsErr, retiredErr error
+	stamps   []coord.CaptureStampRecord
+	retired  []coord.NodeRetirement
+	readsErr error
 }
 
-func (f mediaFleet) CaptureStamps(context.Context) ([]coord.CaptureStampRecord, error) {
-	return f.stamps, f.stampsErr
+func (f mediaFleet) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
+	nodes, err := f.rosterFleet.NodeRecords(ctx)
+	nodes.CaptureStamps, nodes.Retirements = f.stamps, f.retired
+	return nodes, err
 }
 
-func (f mediaFleet) NodeRetirements(context.Context) ([]coord.NodeRetirement, error) {
-	return f.retired, f.retiredErr
+// errListedApart refuses a listing of one class of the register: the gate reads
+// the nodes' records in one, which is all its room is counted for.
+var errListedApart = errors.New("the gate listed one class of the register by itself")
+
+func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
+	return nil, errListedApart
+}
+
+func (mediaFleet) NodeRetirements(context.Context) ([]coord.NodeRetirement, error) {
+	return nil, errListedApart
+}
+
+func (f mediaFleet) RecordReadsOf(ctx context.Context, log, node string) (coord.RecordReads, bool, error) {
+	if f.readsErr != nil {
+		return coord.RecordReads{}, false, f.readsErr
+	}
+	return f.rosterFleet.RecordReadsOf(ctx, log, node)
 }
 
 // unreadablePositions is a fleet whose position register cannot be read.
 type unreadablePositions struct{ *rosterFleet }
 
-func (unreadablePositions) Positions(context.Context) ([]coord.NodePositions, error) {
-	return nil, errors.New("the store did not answer")
+func (unreadablePositions) NodeRecords(context.Context) (coord.NodeRecords, error) {
+	return coord.NodeRecords{}, errors.New("the store did not answer")
 }
 
 // silentPositions is a fleet whose position register answers no read before
 // its reader stops waiting.
 type silentPositions struct{ *rosterFleet }
 
-func (silentPositions) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+func (silentPositions) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
 	<-ctx.Done()
-	return nil, ctx.Err()
+	return coord.NodeRecords{}, ctx.Err()
 }
 
 // unlistedNodes is a coordination store whose live nodes cannot be listed.
@@ -643,13 +721,13 @@ func (unlistedNodes) ListLive(context.Context, coord.Class) ([]coord.Lease, erro
 // bound's keeps media apart at the text bound, naming the first such node; a
 // node below media, or readers unread, keep neither.
 //
-// Mutation: read the kept bound at the media's version, answer it without
+// Mutation: read the kept bound at the media's stamp, answer it without
 // media apart, read only live nodes, or name a node out of order.
 func TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt(t *testing.T) {
 	t.Parallel()
-	media, kept := executordomain.MediaCaptureVersion, sandbox.KeptStampVersion
+	kept := sandbox.KeptStampVersion
 	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
-	self := mediaRow("data-a", media)
+	self := mediaRow("data-a", readsAll())
 	type presence struct {
 		node    string
 		roles   placement.RoleSet
@@ -658,7 +736,6 @@ func TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt(t *testing.T) {
 	for name, tc := range map[string]struct {
 		live        []presence
 		stamps      map[string]int
-		rows        []coord.NodePositions
 		apart, keep bool
 		below       string
 	}{
@@ -674,9 +751,7 @@ func TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
-			if err := fleet.PutPositions(t.Context(), self); err != nil {
-				t.Fatal(err)
-			}
+			self.join(t, fleet)
 			for _, p := range tc.live {
 				sayStamp(t, leases, p.node, p.roles, p.version)
 			}
@@ -710,9 +785,7 @@ func TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt(t *testing.T) {
 func TestANodeBelowTheKeptBoundIsLoggedOnceNamingIt(t *testing.T) {
 	logs := captureLogs(t)
 	fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
-	if err := fleet.PutPositions(t.Context(), mediaRow("data-a", executordomain.MediaCaptureVersion)); err != nil {
-		t.Fatal(err)
-	}
+	mediaRow("data-a", readsAll()).join(t, fleet)
 	sayStamp(t, leases, "seats-c", placement.Roles(placement.RoleSeats), sandbox.MediaStampVersion)
 	e := mediaNode(t, fleet, leases)
 	for range 2 {
@@ -737,7 +810,7 @@ func TestANodeBelowTheKeptBoundIsLoggedOnceNamingIt(t *testing.T) {
 
 // AN EVICTED READER IS AGED ON THE EXECUTOR LOG'S CLOCK (ADR-0210): a node an
 // hour ahead of the log still counts a reader the gate evicted moments ago on
-// it, so the reader's version below the media one keeps media inline until
+// it, so a reader that does not read media keeps it inline until
 // the fence window has passed on the log; and a node that runs no executor log
 // reads its clock unread, which uncounts nobody, however old the eviction.
 //
@@ -747,20 +820,14 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
 	const away = "node-away"
-	exec := executordomain.Domain{}.Name()
 	row := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
 		Domains: map[string]coord.DomainPosition{}}
 	for _, running := range identityLogs(t, s) {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
-			Seq: at.Seq, AppliedThrough: at.Seq}
+			Seq: at.Seq, AppliedThrough: at.Seq, StreamCreatedAt: running.runner.KeyedTo()}
 	}
-	below := row.Domains[exec]
-	below.RecordVersion = executordomain.MediaCaptureVersion - 1
-	row.Domains[exec] = below
-	if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
-		t.Fatalf("publish %s's row: %v", away, err)
-	}
+	fieldReader{row: row, reads: readsWithout(executordomain.MediaCaptureNeeds()...)}.join(t, e.backends.Fleet)
 	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{
 		Node: away, OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
 	if err != nil || !res.Complete() {
@@ -784,40 +851,40 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 	}
 }
 
-// THE HARNESS FILES' GATE IS THREE-VALUED: every log reader at
-// executordomain.HarnessRecordVersion reads them; one that said a lower
-// version is below, named; one that has not said is unknown, never below, so
-// its take's files are named for what was not known rather than for an older
-// node that is not there. A late apply's is asked at
-// executordomain.HarnessLateRecordVersion, the same while a record of either may be
-// wide: a reader between the two, where there is one, holds back that alone.
+// THE HARNESS FILES' GATE IS THREE-VALUED: every log reader saying it reads
+// executordomain.HarnessRecordNeeds reads them; one that lacks any is below,
+// named; one that has not said is unknown, never below, so its take's files are
+// named for what was not known rather than for an older node that is not there.
+// A late apply's asks for executordomain.HarnessLateRecordNeeds: a reader that lacks
+// only what those add holds back that alone.
 //
-// Mutation: read a reader at zero as below, or answer reads past one below, and a
-// case goes red.
+// Mutation: read a reader that has not said as below, or answer reads past one
+// below, and a case goes red.
 func TestTheHarnessGateTellsBelowFromUnknown(t *testing.T) {
 	t.Parallel()
-	v, late := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion
+	needs, late := executordomain.HarnessRecordNeeds(), executordomain.HarnessLateRecordNeeds()
 	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	for name, tc := range map[string]struct {
-		rows                 []coord.NodePositions
+		rows                 []fieldReader
 		reads, below, unread bool
 		lateReads            bool
 	}{
-		"every log reader at the late version": {rows: []coord.NodePositions{mediaRow("data-a", late),
-			mediaRow("data-b", late+1)}, reads: true, lateReads: true},
-		"a log reader at no late record's version": {rows: []coord.NodePositions{mediaRow("data-a", late),
-			mediaRow("data-b", v)}, reads: true, lateReads: v >= late},
-		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", v),
-			mediaRow("data-b", v-1)}, below: true},
-		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", late)}, unread: true},
+		"every log reader reads them": {rows: []fieldReader{mediaRow("data-a", late),
+			mediaRow("data-b", readsAll())}, reads: true, lateReads: true},
+		"a log reader that lacks what a late record adds": {rows: []fieldReader{mediaRow("data-a", late),
+			mediaRow("data-b", needs)}, reads: true},
+		"a log reader that lacks one": {rows: []fieldReader{mediaRow("data-a", late),
+			mediaRow("data-b", readsWithout(needs[len(needs)-1]))}, below: true},
+		"a log reader that has not said": {rows: []fieldReader{mediaRow("data-a", late),
+			mediaRow("data-b", nil)}, unread: true},
+		"a log reader that lacks one beside one that has not said": {rows: []fieldReader{mediaRow("data-a", nil),
+			mediaRow("data-b", readsWithout(needs[0]))}, below: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
 			for _, row := range tc.rows {
-				if err := fleet.PutPositions(t.Context(), row); err != nil {
-					t.Fatal(err)
-				}
+				row.join(t, fleet)
 			}
 			sayStamp(t, leases, "data-a", data, sandbox.MediaStampVersion)
 			sayStamp(t, leases, "data-b", data, sandbox.MediaStampVersion)

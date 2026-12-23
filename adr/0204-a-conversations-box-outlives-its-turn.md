@@ -91,6 +91,10 @@
   - `internal/sandbox.TestAKeepRecordsItsHomeOnceItLandedAndOverNoTake`
   - `internal/sandbox.TestATakenHomeIsRecordedTakenHoweverItsTakeEnds`
   - `internal/sandbox.TestATakenHomeIsRecordedTakenByWhateverEndsItsBox`
+  - `internal/sandbox.TestALaunchThatCannotAskForItsHomeEnds`
+  - `internal/sandbox.TestALaunchThatEndsInItsTakeGivesTheHomeBack`
+  - `internal/sandbox.TestAHomeNoLongerThisTakesIsNotGivenBack`
+  - `internal/sandbox.TestAHomeThatCannotBeGivenBackIsNotDeleted`
   - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
   - `internal/sandbox.TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown`
   - `internal/sandbox.TestAFailedSetupsDropWritesTheTakenHomeOnce`
@@ -135,8 +139,9 @@ each the fallback for the one before:
    deleted outside the engine is told from one never kept, and a keep that
    failed leaves none. Every write is a compare-and-swap, and `taken` is
    replaced only by its taker's own reason (storage no node reached, or a last
-   setup not known), which nothing replaces: a deleter that judged the claim
-   before the take lands after it. The taker writes it again at its keep or its
+   setup not known), which nothing replaces, or by `gone` again where the taker
+   gives the home back: a deleter that judged the claim before the take lands
+   after it. The taker writes it again at its keep or its
    drop, and the orphan sweep for a taker that died. While a taken home's box
    lives its claim names the taker, and goes with the box's pod where nothing
    keeps it, so the pod names the turn that left the home, and whatever ends
@@ -213,6 +218,24 @@ credentials again. **The session is always restored from its kept copy**, into
 a kept box too, over the box's own copy, so a turn continued in place and one
 restored elsewhere start from the same scrubbed, possibly trimmed, session.
 
+**A home on a claim is deleted only on an answer about the home**: no node
+reaches it, its last pod did not end, its claim is gone, its last setup is
+not known, or a setup step failed in it. A take that ends on anything else (its
+launch cancelled, a pod the engine may not make, an API server away past the
+wait) says nothing of the home, and a new box would need what failed, so the
+launch ends with that error and gives the home back, for a later turn to take:
+its trigger, delivered again, runs under a new turn id. The look for the home
+waits once for the whole start, in the one cell the run would land in; a
+person's stop, a seat that moved or a drain ends it. **Only until the setup
+begins**: from its first step on, the home may hold a credential the setup
+wrote, so a launch ended there has it deleted, whatever ended it. So does one
+whose turn had taken the home in an earlier launch, whose setup may have begun.
+The claim is nobody's before the pod goes, or the collector deletes it with the
+pod, and only a claim still this take's is written. A give-back that fails
+deletes nothing and is logged. The home stays its taker's: that turn launched
+again has it, and it goes as a claim left behind, or with a pod that still owns
+it.
+
 **The take reads the box's state, never what its keep left.** A reboot or a
 daemon restart between turns leaves the box stopped, and a runtime may lose or
 refuse its container, so the take asks the runtime and the node's disk: a
@@ -247,8 +270,9 @@ never answered as failed, and an ending that cannot write one removes what it
 may have left before it reclaims the box. A launch cut after its take leaves
 the box to nobody: its message comes back as a new turn (ADR-0017), which starts
 from the pushed branch, and the watch deletes a taken box whose taker's row is
-gone or names another. A box a turn has taken is sealed for no asker, that turn's
-own later launches included. An ending that keeps its box, or lets one go it might
+gone or names another. A home on a claim given back before its setup began is the
+exception (above). A box a turn has taken is sealed for no asker, that turn's own
+later launches included. An ending that keeps its box, or lets one go it might
 have kept, marks the turn's row before the turn's end is recorded, without which
 no next turn takes the box. So an ending run again never touches a box a later
 turn took or kept, nor keeps one the end names nobody as keeping, and one whose

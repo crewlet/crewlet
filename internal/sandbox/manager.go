@@ -543,7 +543,7 @@ type SpecInput struct {
 
 	CredentialFiles map[string]string
 	CredentialRules map[string]harnessprofile.FileRule
-	LoginPaths      []string
+	LoginPaths      map[string]harnessprofile.FileRule
 }
 
 // CommitAttribution is the credit a run's own commits carry under this
@@ -571,7 +571,7 @@ func (m *Manager) BuildSpec(in SpecInput) Spec {
 		MaxTurns:        m.maxTurns,
 		CredentialFiles: maps.Clone(in.CredentialFiles),
 		CredentialRules: maps.Clone(in.CredentialRules),
-		LoginPaths:      slices.Clone(in.LoginPaths),
+		LoginPaths:      maps.Clone(in.LoginPaths),
 	}
 	if spec.Placement == "" {
 		spec.Placement = m.placement

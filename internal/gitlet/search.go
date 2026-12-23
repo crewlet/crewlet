@@ -19,7 +19,7 @@ import (
 //
 // THE QUERY CROSSES AS ITS PARTS (codeindex.Query), never a compiled pattern,
 // so node and asker read one search one way and a refusal names what the
-// asker wrote. An estate request: no RecordVersion, no versionedFields row.
+// asker wrote. An estate request: no versionedFields row.
 
 const (
 	// MaxSearchHits is the most lines one search answers: about 128 bytes a

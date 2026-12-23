@@ -15,9 +15,9 @@ import (
 //
 // It is a CLAIM PER TICK, not a leader election: no term, quorum, failure
 // detector or step-down. A node that dies releases the duty by letting its lease
-// lapse, and the next node to tick takes it. A node that stops winning it stops
-// advancing its window ([Scheduler.Tick]); on winning again, catchup evaluates
-// what it skipped, and the ledger absorbs what the previous holder fired.
+// lapse, and the next node to tick takes it. A node told that a peer holds it
+// drops its window ([Scheduler.Tick]) and, on winning again, starts with a
+// catchup pass, whose claims the ledger refuses for what the peer fired.
 
 // dutyTTLTicks is how many missed ticks the duty survives.
 //

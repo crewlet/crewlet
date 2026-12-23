@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/envref"
 )
@@ -54,6 +55,10 @@ type SignInRoute struct {
 	// Skip is the one of MaySign that turns off the signing of the route's calls by
 	// a cloud's keys (CLAUDE_CODE_SKIP_BEDROCK_AUTH); empty for none.
 	Skip string `yaml:"skip,omitempty"`
+
+	// SkipValue is the one value of Skip the harness takes as on, where it takes
+	// one (pi's 1); empty for one that takes any but an off ([switchedOn]).
+	SkipValue string `yaml:"skip_value,omitempty"`
 }
 
 // RegionalService is a service of AWS a harness signs in to beside its model's.
@@ -276,20 +281,39 @@ func (s SignIns) awsRegion() string {
 	return ""
 }
 
-// The regions of the partitions whose hosts end as awsAddress writes them.
-var (
-	awsRegions      = regexp.MustCompile(`^((us|eu|ap|sa|ca|me|af|il|mx)|us-gov)-[a-z]+-[0-9]+$`)
-	awsChinaRegions = regexp.MustCompile(`^cn-[a-z]+-[0-9]+$`)
-)
+// AWSPartition is a partition of AWS whose services' hosts end in Domain. Regions is
+// its regions' names, as an expression both Go and a box's grep -E read.
+type AWSPartition struct{ Regions, Domain string }
 
-// awsAddress is service's own address in region, "" for a region of a partition
-// whose hosts end otherwise, or for what is no region.
+// Address is service's own address in region, one of the partition's.
+func (p AWSPartition) Address(service, region string) string {
+	return "https://" + service + "." + region + "." + p.Domain
+}
+
+// AWSPartitions is the partitions whose hosts are known. Another's region has no
+// address here, and neither does what is no region.
+func AWSPartitions() []AWSPartition {
+	return []AWSPartition{
+		{Regions: `^((us|eu|ap|sa|ca|me|af|il|mx)|us-gov)-[a-z]+-[0-9]+$`, Domain: "amazonaws.com"},
+		{Regions: `^cn-[a-z]+-[0-9]+$`, Domain: "amazonaws.com.cn"},
+	}
+}
+
+var awsRegions = sync.OnceValue(func() []*regexp.Regexp {
+	var out []*regexp.Regexp
+	for _, p := range AWSPartitions() {
+		out = append(out, regexp.MustCompile(p.Regions))
+	}
+	return out
+})
+
+// awsAddress is service's own address in region, "" where it is not known
+// ([AWSPartitions]).
 func awsAddress(service, region string) string {
-	switch {
-	case awsRegions.MatchString(region):
-		return "https://" + service + "." + region + ".amazonaws.com"
-	case awsChinaRegions.MatchString(region):
-		return "https://" + service + "." + region + ".amazonaws.com.cn"
+	for i, p := range AWSPartitions() {
+		if awsRegions()[i].MatchString(region) {
+			return p.Address(service, region)
+		}
 	}
 	return ""
 }
@@ -321,10 +345,18 @@ func (s SignIns) displaces(r SignInRoute, name string) bool {
 // entrySkips reports whether the entry turns off the signing of r's calls, and the
 // agent does not turn it on again.
 func (s SignIns) entrySkips(r SignInRoute) bool {
-	if value, set := s.own[r.Skip]; set && !switchedOn(value) {
+	if value, set := s.own[r.Skip]; set && !r.skips(value) {
 		return false
 	}
-	return r.Skip != "" && switchedOn(s.entry[r.Skip])
+	return r.Skip != "" && r.skips(s.entry[r.Skip])
+}
+
+// skips reports whether value, of r's Skip, turns the signing off.
+func (r SignInRoute) skips(value string) bool {
+	if r.SkipValue != "" {
+		return value == r.SkipValue
+	}
+	return switchedOn(value)
 }
 
 // signsIn reports whether name, one of the agent's, would sign r's calls in as
@@ -468,6 +500,9 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		}
 		if r.Skip != "" && !slices.Contains(r.MaySign, r.Skip) {
 			add("sign_in_routes[%d] skip %q is not one of the route's may_sign", i, r.Skip)
+		}
+		if r.SkipValue != "" && r.Skip == "" {
+			add("sign_in_routes[%d] skip_value is set without skip", i)
 		}
 		if r.Switch != "" && !envref.ValidName(r.Switch) {
 			add("sign_in_routes[%d] %q is not an environment variable name", i, r.Switch)

@@ -152,7 +152,7 @@ func TestHermesNamesASkillAsItsFrontmatterDoes(t *testing.T) {
 }
 
 // A SKILL THE RUN'S SCRIPT INSTALLS IS THE LAUNCH'S, NEVER THE SEAT'S: Hermes's
-// script copies the run's skills into ~/.hermes/skills after the restore, so
+// launch writes the run's skills into ~/.hermes/skills before the restore, so
 // the restore writes nothing in their directories and records them, and a take
 // passes over one as installed, names one the run edited or added to as
 // delivered, and names a seat's skill that takes a delivered skill's name as
@@ -180,14 +180,17 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		if _, err := r.clearMemory(ctx, box, paths, req, ""); err != nil {
 			t.Fatal(err)
 		}
+		writeHermesSkills(t, box, skill)
 		if _, err := r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(filepath.Join(home, dir, "stale.md")); err == nil {
-			t.Error("the restore wrote into the directory the run's script installs a skill in")
+			t.Error("the restore wrote into the directory of a skill of the run's")
 		}
-		for p, content := range installed { // the script's copy
-			put(t, home, p, content)
+		for p, content := range installed {
+			if got := readBoxFile(home, p); got != content {
+				t.Fatalf("the launch wrote %q at %s, want %q", got, p, content)
+			}
 		}
 		take, err := r.TakeMemory(ctx, box, nil, nil, true)
 		if err != nil || len(take.Changes) != 0 || !take.LeftOut.Empty() {
@@ -216,11 +219,14 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		if err != nil || len(files) != 1 {
 			t.Fatalf("hermesInstalls = %v, %v", keysOf(files), err)
 		}
+		writeHermesSkills(t, box, large)
 		if _, err = r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {
 			t.Fatal(err)
 		}
-		for p, content := range files { // the script's copy
-			put(t, home, p, content)
+		for p, content := range files {
+			if got := readBoxFile(home, p); got != content {
+				t.Fatalf("the launch wrote %d bytes at %s, want %d", len(got), p, len(content))
+			}
 		}
 		take, err := r.TakeMemory(ctx, box, nil, nil, true)
 		if err != nil || len(take.Changes) != 0 || !take.LeftOut.Empty() {
@@ -254,8 +260,9 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 // A SHARED SCOPE KEEPS ONLY WHAT AN OWNER IS SHOWN TO OWN (#2612): a box lists
 // what its setup left before anything of the seat's is in it, and a job
 // continuing in it carries that listing by the engine's record, never listing
-// again. Its clear keeps the synced, hub, script-installed and setup skills
-// and Hermes's hidden state, and loses a skill no owner names, whole, with
+// again. Its clear keeps the synced, hub and setup skills and Hermes's hidden
+// state, and loses a skill no owner names, one under a name the run brings
+// among them, whole, with
 // the directory it leaves; the memories and the curator's files (the seat's
 // alone) are emptied. The setup's skill is never taken.
 //
@@ -299,9 +306,9 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 		"skills/fetched-dir/scripts/x.sh":   "echo x\n",
 		"skills/from-setup/SKILL.md":        hermesSkill("from-setup"),
 		"skills/from-setup/ref.md":          "reference\n",
-		installDir + "/SKILL.md":            "an earlier launch's copy\n",
 	}
 	gone := map[string]string{
+		installDir + "/SKILL.md":      "nobody's\n",
 		"skills/stranger/SKILL.md":    hermesSkill("stranger"),
 		"skills/stranger/notes.md":    "another seat's\n",
 		"skills/stranger/.git/HEAD":   "ref: refs/heads/main\n",
@@ -856,7 +863,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 	if err := errors.Join(os.Remove(record), os.WriteFile(record, lastRecord, 0o600)); err != nil {
 		t.Fatal(err) // REPLACED, not written over: the last case may have closed its mode
 	}
-	silent := silentRecordBox{Sandbox: box, record: record}
+	silent := silentRecordBox{homeBox: asHomeBox(box), record: record}
 	if _, err := r.RevertSetup(ctx, silent, last); err == nil || errors.Is(err, sandbox.ErrSetupUnknown) {
 		t.Errorf("a box that did not answer: the revert answered %v, want its read's error", err)
 	}
@@ -864,7 +871,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 
 // silentRecordBox is a box that does not answer a read of record.
 type silentRecordBox struct {
-	sandbox.Sandbox
+	homeBox
 	record string
 }
 
@@ -872,7 +879,7 @@ func (b silentRecordBox) ReadFile(ctx context.Context, p string) ([]byte, error)
 	if p == b.record {
 		return nil, errors.New("the box did not answer")
 	}
-	return b.Sandbox.ReadFile(ctx, p)
+	return b.homeBox.ReadFile(ctx, p)
 }
 
 // A KEPT BOX'S REVERT KEEPS WHAT A CLEAR KEEPS of the harness's own: the

@@ -371,7 +371,7 @@ func (p *Product) renew(ctx context.Context, c *conn, t *token) (renewResult, er
 			err)
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, p.applyBound)
+	ctx, cancel := context.WithTimeout(ctx, growth.ApplyBound)
 	defer cancel()
 	raw, version, found, err := p.deps.Renewals.Held(ctx, t.slot)
 	if err != nil {

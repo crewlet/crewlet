@@ -18,10 +18,10 @@ import (
 // The deferral contract: without an envelope there is no position, no kind, no
 // subject and no scope, so a record a build cannot decode could not be
 // indexed, probed for or reported on — only dropped.
-func TestAFutureRecordYieldsAnEnvelopeAndRefusesItsPayload(t *testing.T) {
+func TestARecordNeedingAnUnreadFieldYieldsAnEnvelopeAndRefusesItsPayload(t *testing.T) {
 	t.Parallel()
 	payload := []byte(`{
-		"v": 99,
+		"needs": ["suite.Unread"],
 		"op_id": "018f-0001",
 		"subject": {"k": "person", "i": "p1"},
 		"op": "update",
@@ -33,7 +33,7 @@ func TestAFutureRecordYieldsAnEnvelopeAndRefusesItsPayload(t *testing.T) {
 	env, err := iamdomain.DecodeEnvelope(payload)
 	if err != nil {
 		t.Fatalf("the envelope pass failed on a newer build's record: %v — it "+
-			"must never fail on version, or the record could only be dropped",
+			"must never fail on what a record needs, or the record could only be dropped",
 			err)
 	}
 	if env.Subject.Kind != iamdomain.KindPerson || env.Subject.ID != "p1" {
@@ -42,20 +42,21 @@ func TestAFutureRecordYieldsAnEnvelopeAndRefusesItsPayload(t *testing.T) {
 	if env.Scope.Root || !slices.Equal(env.Scope.Buckets,
 		[]iamdomain.Bucket{17}) {
 		t.Errorf("the envelope's scope is %+v, and a scope a writer stated in "+
-			"plain buckets must be readable at every version", env.Scope)
+			"plain buckets must be readable by every build", env.Scope)
 	}
 
 	rec, err := iamdomain.Decode(payload)
-	var future *iamdomain.ErrFutureVersion
-	if !errors.As(err, &future) {
-		t.Fatalf("the payload pass answered %v, want a future-version refusal", err)
+	var unread *statelog.UnreadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("the payload pass answered %v, want a refusal naming the field", err)
 	}
 	if rec.Subject != env.Subject {
 		t.Errorf("the refusal came back without the subject the deferral arm "+
 			"has to file the record under: %+v", rec.Subject)
 	}
-	if future.Got != 99 || future.Want != iamdomain.RecordVersion {
-		t.Errorf("the refusal reports %d against %d", future.Got, future.Want)
+	if !slices.Equal(unread.Fields, []string{"suite.Unread"}) ||
+		unread.Subject != env.Subject.String() {
+		t.Errorf("the refusal reports fields %q on %q", unread.Fields, unread.Subject)
 	}
 }
 
@@ -66,7 +67,7 @@ func TestAFutureRecordYieldsAnEnvelopeAndRefusesItsPayload(t *testing.T) {
 // on exactly the records a newer peer had just written.
 func TestARecordRoundTripsThroughThisBuildLosslessly(t *testing.T) {
 	t.Parallel()
-	payload := []byte(`{"v":1,"op_id":"018f-0001",` +
+	payload := []byte(`{"op_id":"018f-0001",` +
 		`"subject":{"k":"person","i":"p1"},"op":"update","scope":[17],` +
 		`"person":"p1","actor":"jane.doe","actor_kind":"person",` +
 		`"a_field_from_a_newer_build":{"deep":[1,2]}}`)
@@ -94,16 +95,14 @@ func TestARecordRoundTripsThroughThisBuildLosslessly(t *testing.T) {
 	}
 }
 
-// A RECORD WITH NO VERSION IS REFUSED, because it cannot be told apart from a
-// newer build's.
-func TestARecordWithNoVersionIsRefused(t *testing.T) {
+// A RECORD WHOSE ENVELOPE NAMES NO SUBJECT IS REFUSED: a record this build could
+// not read would have nothing to be filed under.
+func TestARecordWithNoSubjectIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, payload := range map[string]string{
-		"no version at all":      `{"subject":{"k":"person","i":"p1"},"op":"update"}`,
-		"a zero version":         `{"v":0,"subject":{"k":"person","i":"p1"},"op":"update"}`,
-		"a negative one":         `{"v":-1,"subject":{"k":"person","i":"p1"},"op":"update"}`,
-		"a subject with no kind": `{"v":1,"subject":{"i":"p1"},"op":"update"}`,
-		"not an object":          `["v",1]`,
+		"no subject at all":      `{"op":"update"}`,
+		"a subject with no kind": `{"subject":{"i":"p1"},"op":"update"}`,
+		"not an object":          `["op","update"]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -157,7 +156,7 @@ func TestOnlyARemovalAnInvalidationAndAnEvictionInstallAGate(t *testing.T) {
 func TestTheEnvelopeHasNoFieldThatCouldHoldPersonalData(t *testing.T) {
 	t.Parallel()
 	data, err := json.Marshal(iamdomain.RecordEnvelope{
-		V: 1, Subject: iamdomain.PersonSubject("p1"),
+		Subject: iamdomain.PersonSubject("p1"),
 	})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -168,7 +167,7 @@ func TestTheEnvelopeHasNoFieldThatCouldHoldPersonalData(t *testing.T) {
 	}
 	// The eight reserved keys, and nothing else may join them. Spelled out,
 	// not derived, so adding a field is a decision written down here.
-	want := []string{"v", "subject", "op", "scope"}
+	want := []string{"subject", "op", "scope"}
 	for _, key := range want {
 		if _, ok := named[key]; !ok {
 			t.Errorf("the envelope no longer carries %q, which every build "+
@@ -187,7 +186,7 @@ func TestTheEnvelopeHasNoFieldThatCouldHoldPersonalData(t *testing.T) {
 	// And the two fields that DO name a person live on the mutation half,
 	// which the envelope pass never opens.
 	mutation, err := json.Marshal(iamdomain.MutationRecord{
-		RecordEnvelope: iamdomain.RecordEnvelope{V: 1}, Person: "p1"})
+		Person: "p1"})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}

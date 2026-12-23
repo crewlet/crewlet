@@ -249,9 +249,11 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAKimiRun(t *testing.T) {
 			// Skills.
 			var skills map[string]string
 			seenBy(t, box, "skills", &skills)
-			// A skill below another is its file, copied whole with it, never a skill of its own.
-			if got := slices.Sorted(maps.Keys(skills)); !slices.Equal(got, []string{"mine/SKILL.md", "repo:check/SKILL.md",
-				"repo:check/inner/SKILL.md", "repo:deep/SKILL.md", "repo:deep/notes/SKILL.md", "repo:lint/SKILL.md"}) {
+			// A skill below another is its file, copied whole with it, never a skill of its own; each copy holds the
+			// file that tells a person what it is.
+			if got := slices.Sorted(maps.Keys(skills)); !slices.Equal(got, []string{"mine/SKILL.md", "repo:check/.crewlet-copy",
+				"repo:check/SKILL.md", "repo:check/inner/SKILL.md", "repo:deep/.crewlet-copy", "repo:deep/SKILL.md",
+				"repo:deep/notes/SKILL.md", "repo:lint/.crewlet-copy", "repo:lint/SKILL.md"}) {
 				t.Errorf("skills: Kimi started on %q in the home's skills", got)
 			}
 			if got := skills["repo:check/SKILL.md"]; got != "---\nname: \"repo:check\"\ndescription: Checks.\n---\nKIMI-CHECK\n" {

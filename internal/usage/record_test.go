@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,22 +20,29 @@ import (
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
+// laterKind is a kind a later build adds, and laterKindField the field that
+// build's records of it name.
+const (
+	laterKind      = "a_kind_from_a_later_build"
+	laterKindField = "Subject.Kind " + laterKind
+)
+
 // newerKind is a record a later build writes about a kind this one has never
-// heard of, stamped the way that build would stamp it: above this build's
-// [usage.RecordVersion], and keyed on a field — a team — this build cannot
-// decode, with the identity that build composed from it stated beside.
-func newerKind(t *testing.T, v int) []byte {
+// heard of, naming the kind as that build would, and keyed on a field — a team —
+// this build cannot decode, with the identity that build composed from it stated
+// beside.
+func newerKind(t *testing.T) []byte {
 	t.Helper()
-	return newerKindFor(t, v, "payments")
+	return newerKindFor(t, "payments", laterKindField)
 }
 
-func newerKindFor(t *testing.T, v int, team string) []byte {
+func newerKindFor(t *testing.T, team string, needs ...string) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
-		"v":      v,
+		"needs":  needs,
 		"writer": "node-b",
 		"subject": map[string]any{
-			"kind": "a_kind_from_a_later_build", "node": "node-b", "day": "2026-09-23",
+			"kind": laterKind, "node": "node-b", "day": "2026-09-23",
 			"team": team,
 		},
 		"subject_id": coord.DocumentKey("node-b", "2026-09-23", team),
@@ -61,11 +69,11 @@ func newerKindFor(t *testing.T, v int, team string) []byte {
 // the two teams collide.
 func TestTwoObjectsOfANewerKindAreTwoSubjects(t *testing.T) {
 	t.Parallel()
-	payments, err := usage.Domain{}.Envelope(newerKindFor(t, usage.RecordVersion+1, "payments"))
+	payments, err := usage.Domain{}.Envelope(newerKindFor(t, "payments", laterKindField))
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
-	search, err := usage.Domain{}.Envelope(newerKindFor(t, usage.RecordVersion+1, "search"))
+	search, err := usage.Domain{}.Envelope(newerKindFor(t, "search", laterKindField))
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -104,7 +112,7 @@ func TestAStatedIdentityIsHeldToItsSubject(t *testing.T) {
 		}
 		return out
 	}
-	newer := newerKind(t, usage.RecordVersion+1)
+	newer := newerKind(t)
 	for name, id := range map[string]any{
 		"none":         nil,
 		"another node": coord.DocumentKey("node-c", "2026-09-23", "payments"),
@@ -185,26 +193,30 @@ func TestADecodedRecordCarriesOnlyWhatItHasNoFieldFor(t *testing.T) {
 // promised that a kind a newer build publishes is DEFERRED, and the envelope
 // refused every kind it did not know — so the first record of any kind a
 // later build added would have stopped the usage domain on every node still
-// running this one. A record stamped above this build's version is a newer
+// running this one. A record naming a field this build does not read is a newer
 // build's, so its envelope is read and the record is retained to be applied by
 // a build that knows it.
 func TestANewerBuildsKindIsDeferredNotAStop(t *testing.T) {
 	t.Parallel()
-	payload := newerKind(t, usage.RecordVersion+1)
+	payload := newerKind(t)
 	env, err := usage.Domain{}.Envelope(payload)
 	if err != nil {
 		t.Fatalf("the envelope of a newer build's kind = %v — an unreadable envelope "+
 			"stops this domain's applier on every data node still on this "+
 			"build", err)
 	}
-	if env.Kind != "a_kind_from_a_later_build" || env.Subject.Kind != env.Kind {
+	if env.Kind != laterKind || env.Subject.Kind != env.Kind {
 		t.Fatalf("envelope = %+v, want the newer build's kind carried through", env)
 	}
 	_, err = usage.Decode(payload)
-	var future *usage.ErrFutureVersion
-	if !errors.As(err, &future) {
-		t.Fatalf("decode = %v, want ErrFutureVersion: the record is retained for a "+
-			"build that can apply it, never applied as something it is not", err)
+	var unread *statelog.UnreadError
+	if !errors.As(err, &unread) || !slices.Equal(unread.Fields, []string{laterKindField}) {
+		t.Fatalf("decode = %v, want a refusal naming %s: the record is retained for a "+
+			"build that can apply it, never applied as something it is not", err, laterKindField)
+	}
+	if unread.Subject != env.Subject.String() {
+		t.Errorf("the refusal names the record on %s, want the identity its writer stated, %s",
+			unread.Subject, env.Subject)
 	}
 
 	// THE APPLIER SAYS THE SAME, which is the answer the framework defers on.
@@ -214,20 +226,24 @@ func TestANewerBuildsKindIsDeferredNotAStop(t *testing.T) {
 		Position: statelog.Position{Stream: usage.Domain{}.Stream().Name, Generation: 1, Seq: 1},
 		Payload:  payload,
 	}
-	if err := applyRecord(context.Background(), db, rec); !errors.As(err, &future) {
-		t.Fatalf("apply = %v, want ErrFutureVersion", err)
+	if err := applyRecord(context.Background(), db, rec); !errors.As(err, &unread) {
+		t.Fatalf("apply = %v, want the same refusal", err)
 	}
 }
 
-// AN UNKNOWN KIND AT A VERSION THIS BUILD READS IS A WRITER FAULT.
+// AN UNKNOWN KIND ON A RECORD THIS BUILD READS WHOLE IS A WRITER FAULT.
 //
-// A version this build reads is one whose kinds it knows, so a kind it does not
-// know at that version was written wrong rather than by a later build — and
-// retaining it would wait for a build that is never coming.
-func TestAnUnknownKindAtAKnownVersionIsRefused(t *testing.T) {
+// A build that adds a kind names it on every record of it, so a record naming
+// nothing this build does not read was written wrong rather than by a later
+// build — and retaining it would wait for a build that is never coming.
+func TestAnUnknownKindOnARecordReadWholeIsRefused(t *testing.T) {
 	t.Parallel()
-	if _, err := (usage.Domain{}).Envelope(newerKind(t, usage.RecordVersion)); err == nil {
-		t.Fatal("an unknown kind at this build's own version was read as a record")
+	for name, needs := range map[string][]string{
+		"nothing": nil, "only a field this build reads": {"Record.Tools"},
+	} {
+		if _, err := (usage.Domain{}).Envelope(newerKindFor(t, "payments", needs...)); err == nil {
+			t.Errorf("an unknown kind on a record naming %s was read as a record", name)
+		}
 	}
 }
 
@@ -237,7 +253,7 @@ func TestAnUnknownKindAtAKnownVersionIsRefused(t *testing.T) {
 func TestANewerBuildsKindStillNamesItsNodeAndDay(t *testing.T) {
 	t.Parallel()
 	var body map[string]any
-	if err := json.Unmarshal(newerKind(t, usage.RecordVersion+1), &body); err != nil {
+	if err := json.Unmarshal(newerKind(t), &body); err != nil {
 		t.Fatal(err)
 	}
 	body["subject"].(map[string]any)["day"] = "the twenty-third"

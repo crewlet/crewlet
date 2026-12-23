@@ -1,11 +1,17 @@
 package observe_test
 
 import (
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/observe"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // THE SPEND COLUMNS ARE FILLED BY THE PRODUCTION PATH.
@@ -198,5 +204,37 @@ func TestAFeedRowNamesItsSeatByAgentIDLiveAndStored(t *testing.T) {
 	rec.AgentID = rec.Tags["agent_id"]
 	if row := observe.FeedRow(rec); row.AgentID != "agent-7" {
 		t.Errorf("stored row names agent %q, want agent-7", row.AgentID)
+	}
+}
+
+// A STORED ROW HAS EVERY FIELD A LIVE ONE HAS, under the same name. The event
+// log draws the two in one list and narrows both by one rule, so a field only
+// the live row had dropped every stored row: a meet's link into the log showed
+// nothing once its events were read from the store.
+//
+// The topic is the exception: the store keeps none, and no page narrows by it.
+//
+// Mutation: drop MeetID, or AgentID, from store.EventRecord.
+func TestAStoredRowHasEveryFieldALiveRowHas(t *testing.T) {
+	t.Parallel()
+	names := func(of reflect.Type) map[string]bool {
+		out := map[string]bool{}
+		for i := range of.NumField() {
+			name, _, _ := strings.Cut(of.Field(i).Tag.Get("json"), ",")
+			out[name] = true
+		}
+		return out
+	}
+	stored := names(reflect.TypeFor[store.EventRecord]())
+	live := names(reflect.TypeFor[livestate.FeedRow]())
+	if !live["meet_id"] || !live["topic"] {
+		t.Fatalf("the live row's fields read as %v", slices.Sorted(maps.Keys(live)))
+	}
+	delete(live, "topic")
+	for name := range live {
+		if !stored[name] {
+			t.Errorf("a live row has %q and a stored one does not, so a list narrowed by it "+
+				"drops every stored row", name)
+		}
 	}
 }

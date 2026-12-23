@@ -10,7 +10,7 @@ import (
 // asked to resume, on its stream or its error stream. Asked only of a run that
 // continued one and is known not to have started ([sandbox.Result.NotStarted]), for
 // [sandbox.Result.ResumeRefused]. A harness that starts an empty session
-// instead (Kimi Code) or whose restore already falls back (OpenCode) is none.
+// instead and says nothing of it (Kimi Code) is none.
 type resumeRefuser interface {
 	// resumeRefusals are the lines it refuses in, as its releases were measured
 	// to print them.
@@ -112,26 +112,36 @@ var (
 	_ resumeRefuser = AntigravityCLI{}
 	_ resumeRefuser = Hermes{}
 	_ resumeRefuser = Pi{}
+	_ resumeRefuser = OpenCode{}
 )
 
 // resumeRefusals implements [resumeRefuser]: what the note helper prints of
-// app-server's answer (0.171.0 and 0.179.0), for an id it does not hold and for
-// a rollout whose first line is no header.
+// app-server's answer (0.171.0 and 0.179.0), for an id it does not hold, for
+// a rollout whose first line is no header and for one it reads nothing of.
 func (Codex) resumeRefusals() []resumeRefusal {
-	const opens = "notehelper: resuming the Codex session on this launch's model: codex refused thread "
-	return []resumeRefusal{{opens, "no rollout found for thread id"}, {opens, "does not start with session metadata"}}
+	const step = "notehelper: resuming the Codex session on this launch's model: codex "
+	return []resumeRefusal{{step + "refused thread ", "no rollout found for thread id"},
+		{step + "refused thread ", "does not start with session metadata"}, {opens: step + "reads nothing of thread "}}
 }
 
 // resumeRefusals implements [resumeRefuser]: the helper's end line for an id
-// Qwen Code does not hold (0.28.4 and 0.31.0).
+// Qwen Code does not hold, and for a session it reads nothing of (0.28.4 and 0.31.0).
 func (QwenCode) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{opens: "session/load: Resource not found: session:"}}
+	return []resumeRefusal{{opens: "session/load: Resource not found: session:"},
+		{opens: "session/load: Qwen Code reads nothing of session:"}}
+}
+
+// resumeRefusals implements [resumeRefuser]: what the run's script says of a
+// session OpenCode holds no message of (2.3.2 and 2.6.6). One it does not hold
+// is imported or begun anew before ([openCodeSessionGate]).
+func (OpenCode) resumeRefusals() []resumeRefusal {
+	return []resumeRefusal{{opens: openCodeNothingHeld}}
 }
 
 // resumeRefusals implements [resumeRefuser]: a file Copilot does not read as a
-// session (1.0.129).
+// session, and what the run's script says of one it holds nothing of (1.0.129).
 func (Copilot) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{"Error: Session '", "was found but could not be loaded."}}
+	return []resumeRefusal{{"Error: Session '", "was found but could not be loaded."}, {opens: copilotNothingHeld}}
 }
 
 // resumeRefusals implements [resumeRefuser]: an id Grok Build does not hold and
@@ -151,9 +161,13 @@ func (ClaudeCode) resumeRefusals() []resumeRefusal {
 }
 
 // resumeRefusals implements [resumeRefuser]: a log Muse Code cannot replay, by a
-// line or a schema version it does not read (1.4.25 and 1.5.1).
+// line or a schema version it does not read (1.4.25 and 1.5.1), and one without
+// what it admitted of a rules file (1.4.25, 1.5.1 and 1.5.4, [Muse.ownFields]).
 func (Muse) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{opens: "retained session cannot be replayed: typed resume target is invalid: "}}
+	return []resumeRefusal{
+		{opens: "retained session cannot be replayed: typed resume target is invalid: "},
+		{opens: "retained permission history is incomplete"},
+	}
 }
 
 // resumeRefusals implements [resumeRefuser]: a conversation Antigravity CLI does
@@ -169,9 +183,11 @@ func (Hermes) resumeRefusals() []resumeRefusal {
 }
 
 // resumeRefusals implements [resumeRefuser]: the backstop of [piWholeProgram],
-// for a session file it could not check (1.6.0 and 1.11.0). A missing key exits
+// for a session file it could not check, and what the run's extension says of
+// one pi holds no message of (1.6.0 and 1.11.0). A missing key exits
 // 1 in other words, and a refused key, a rate limit and an unreachable provider
 // exit 0 with the error in the stream (1.11.0).
 func (Pi) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{opens: "Error: Session file is not a valid pi session: "}}
+	return []resumeRefusal{{opens: "Error: Session file is not a valid pi session: "},
+		{opens: "crewlet: Pi holds no message of the session this run continues: "}}
 }

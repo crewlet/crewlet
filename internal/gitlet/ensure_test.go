@@ -175,8 +175,8 @@ func TestADeferredRecordIsAnsweredAsEnsureRepoAnswersIt(t *testing.T) {
 	fine := n.ensure("fine", described("one"), t1)
 	a := n.activate(t2)
 	n.drain()
-	n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id, version,
-		payload, stored_at) VALUES (999999, ?, 'repo', ?, 9, x'7b7d', 0)`,
+	n.exec(`INSERT INTO code_log_deferred (position, subject, subject_kind, subject_id,
+		payload, stored_at) VALUES (999999, ?, 'repo', ?, x'7b7d', 0)`,
 		"crewlet.code.log.repo."+stale.RepoID, stale.RepoID)
 	n.exec(`INSERT INTO code_log_deferred_scope (position, path) VALUES (999999, ?)`,
 		gitlet.RepoPath(stale.RepoID))

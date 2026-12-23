@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -205,6 +207,58 @@ func TestTheReviewNarrowsToWhatContradictsOnePersonsWord(t *testing.T) {
 	whole, err := view.Review("", "", PageMax)
 	if err != nil || whole.Total != 2 {
 		t.Errorf("the whole review lists %d, want the contradiction and the waiting entry: %v", whole.Total, err)
+	}
+}
+
+// AN ITEM'S ID IS THE SAME AT EVERY READ, ITS OWN AMONG ALL, AND SAYS NOTHING
+// OF WHAT WAITS: the Inbox opens the item by it in an address, so a value in it
+// would be in the clear in a browser's history, and an empty part is one an
+// address does not read back.
+//
+// Mutation: spell the facet into the id, and the disputed name is in it.
+func TestAReviewItemsIDIsItsOwnAndHoldsNoValue(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	ok := func(c Claim, err error) Claim {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	ada, cf := PersonSource("ada"), IntegrationSource("cloudflare")
+	host := MustRef(KindHost, "ssh/web-1")
+	view := Fold([]Claim{
+		ok(Exists(host, ada, now.Add(-3*time.Hour))),
+		ok(Says(host, FactName, "Front door", ada, now.Add(-2*time.Hour))),
+		ok(Says(host, FactName, "web-1", cf, now.Add(-time.Hour))),
+		ok(Says(host, FactPort, "22", ada, now.Add(-2*time.Hour))),
+		ok(Says(host, FactPort, "2222", cf, now.Add(-time.Hour))),
+		ok(Exists(MustRef(KindDatastore, "acme/cache"), AgentSource("sre", "turn-1", EvidenceNone), now)),
+	}, coord.LogAt(now))
+	ids := func() []string {
+		t.Helper()
+		review, err := view.Review("", "", PageMax)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, item := range review.Items {
+			out = append(out, item.ID)
+		}
+		return out
+	}
+	first := ids()
+	if len(first) != 3 || first[0] == first[1] || first[1] == first[2] || first[0] == first[2] {
+		t.Fatalf("the ids are %q, want three of them, each its own", first)
+	}
+	if again := ids(); !slices.Equal(again, first) {
+		t.Errorf("a second read answers %q, want %q again", again, first)
+	}
+	for _, id := range first {
+		if _, err := uuid.Parse(id); err != nil {
+			t.Errorf("the id %q is no UUID, so it may hold a value, or a part an address drops", id)
+		}
 	}
 }
 

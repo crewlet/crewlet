@@ -245,6 +245,16 @@ func (a *MeetAnswer) add(rec store.EventRecord) error {
 			return err
 		}
 		a.Outcome = e.Outcome
+	case types.MeetOutcomePosted{}.EventType():
+		var e types.MeetOutcomePosted
+		if err := json.Unmarshal(rec.Payload, &e); err != nil {
+			return err
+		}
+		// THE RECORD SAYS WHERE, and the row what a line names the place by.
+		if a.Meet != nil && a.Meet.OutcomePosted != nil && e.On.Text != "" &&
+			a.Meet.OutcomePosted.Kind == e.On.Kind && a.Meet.OutcomePosted.ID == e.On.ID {
+			a.Meet.OutcomePosted.Text = e.On.Text
+		}
 	}
 	return nil
 }
@@ -277,12 +287,23 @@ func meetRow(m meet.Meet) MeetRow {
 		worksFor = m.WorkingFor.Seat
 	}
 	return MeetRow{
-		ID: m.ID.String(), Summary: m.Summary, Work: refOf(&m.Work), Depth: m.Depth,
+		ID: m.ID.String(), Summary: m.Summary, Work: placeOf(m, &m.Work), Depth: m.Depth,
 		Caller:       MeetCaller{Seat: m.Caller.Seat, TurnID: m.Caller.TurnID, LaunchID: m.Caller.LaunchID, WorksFor: worksFor},
 		Participants: parts, Status: status, Budget: m.Budget, Used: m.Used,
-		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason), OutcomePosted: refOf(m.OutcomePosted),
+		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason), OutcomePosted: placeOf(m, m.OutcomePosted),
 		OpenedAt: isoOrEmpty(m.OpenedAt), LastAt: isoOrEmpty(m.LastAt), ClosedAt: isoOrEmpty(m.ClosedAt),
 	}
+}
+
+// placeOf is r, an object m names, as a line names it: m's own item by the key
+// the meet's turns are charged under, since an id is no word a person knows it
+// by.
+func placeOf(m meet.Meet, r *meet.Ref) *named.Ref {
+	if item := m.WorkItem; item != nil && r != nil && r.Kind == named.WorkItem && r.ID == item.ID {
+		ref := named.Item(item.ID, item.Key)
+		return &ref
+	}
+	return refOf(r)
 }
 
 // refOf is a record's reference as a line names one, or nil for none. Its

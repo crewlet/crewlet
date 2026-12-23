@@ -80,15 +80,15 @@ func TestAKeptBoundRecordIsRefusedOnceAReaderFallsBelow(t *testing.T) {
 	t.Parallel()
 	const (
 		below = "node seats-1 says capture stamp version 1, below the 2 a take at the kept bound is asked again at"
-		log   = "node data-2 reads the executor log to record version 12, below the 13 a capture naming media " +
-			"is stamped at"
+		log   = "node data-2 does not read Capture.Media on the executor log, which a capture naming media " +
+			"may need"
 	)
 	for name, tc := range map[string]struct {
 		unread, media, says string
 		lands               bool
 	}{
 		"a stamp reader below the kept bound": {says: "no longer reads a capture kept past 48 MiB"},
-		"a log reader below the media's version": {media: log,
+		"a log reader that does not read media": {media: log,
 			says: "no longer reads a capture taken at the kept bound, which keeps its media apart"},
 		"readers unread in their room": {unread: "the position register could not be read", lands: true},
 	} {

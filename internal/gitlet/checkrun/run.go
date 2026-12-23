@@ -739,10 +739,10 @@ func summaryOf(s string) string {
 	return cut(opening, gitlet.CheckSummaryBytes)
 }
 
-// counted reports an ending carrying a count of [gitlet.CheckCountsVersion]'s.
+// counted reports an ending carrying a count: Tests, LogLines or TailCut.
 func counted(f gitlet.CheckFinished) bool { return f.Tests != nil || f.LogLines != 0 || f.TailCut }
 
-// uncounted is f without its counts: an ending every data node of an older build reads.
+// uncounted is f without its counts: an ending a data node that reads no count takes.
 func uncounted(f gitlet.CheckFinished) gitlet.CheckFinished {
 	f.Tests, f.LogLines, f.TailCut = nil, 0, false
 	return f

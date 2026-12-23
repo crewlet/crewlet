@@ -125,7 +125,6 @@ func (loggerProbe) Stream() StreamSpec {
 // loggerProbeSpec is the probe's stream, as a runner is handed it.
 func loggerProbeSpec() StreamSpec { return loggerProbe{}.Stream() }
 
-func (loggerProbe) RecordVersion() int                { return 1 }
 func (loggerProbe) RecordFields() RecordFields        { return nil }
 func (loggerProbe) Envelope([]byte) (Envelope, error) { return Envelope{}, nil }
 func (loggerProbe) InstallsGate(Envelope) bool        { return false }

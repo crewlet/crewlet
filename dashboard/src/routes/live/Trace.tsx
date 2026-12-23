@@ -45,6 +45,7 @@ import {
   tsKey,
 } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
+import { eventLogOf } from "~/lib/eventLog.ts";
 import type { EventRecord } from "~/protocol/index.ts";
 import { EngineLine } from "~/components/InlineToken.tsx";
 import { PageActions } from "~/app/frame/PageActions.tsx";
@@ -296,7 +297,10 @@ function Trace({ traceId }: { traceId: string }) {
             // trace id every event carries — paged and windowed like any log.
             // It carried the id as the log's TEXT search, which matches no
             // summary the engine writes, so it opened on an empty log.
-            onClick={() => nav.to(["live", "events"], { trace: traceId })}
+            onClick={() => {
+              const log = eventLogOf({ trace: traceId });
+              nav.to(log.path, log.query);
+            }}
           >
             In the log
           </Button>

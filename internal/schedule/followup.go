@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,37 +106,56 @@ func followUpDispatch(f executordomain.FollowUp, seat *org.Role, agentID uuid.UU
 			ScopeType: types.ScheduleScopeFollowUp, ScopeID: id,
 			TimeoutSeconds: int(org.DefaultScheduleTimeout / time.Second),
 			FollowUp: &types.FollowUpFire{ID: id, Seat: f.Handle, Turn: f.Turn, SetAt: f.ScheduledAt,
-				Task: f.Task, Cron: f.Cron, WorkingFor: f.WorkingFor},
+				Task: f.Task, Cron: f.Cron, WorkingFor: f.WorkingFor, WorkItem: f.WorkItem},
 		}}
 }
 
-// fireFollowUps fires every follow-up due by at, reading every page: a page
-// whose fires cannot be sent yet (a mailbox not confirmed, a claim unknown)
-// stays due for the next tick and never hides the rest. Returns how many were
-// published.
+// fireFollowUps fires every follow-up due by at, reading every page, and returns
+// how many were published. One whose fire cannot be sent yet (a mailbox not
+// confirmed, a claim or a publish unanswered) stays due for the next tick.
+//
+// WITHIN A BUDGET OF THEIR OWN, so no schedule's fire takes it, and those of a
+// seat that had to wait last, as its schedules' fires are ([Scheduler.order]).
 func (s *Scheduler) fireFollowUps(ctx context.Context, company *org.Organization, at time.Time) int {
 	if s.followUps == nil {
 		return 0
 	}
+	asking, cancel := context.WithTimeout(ctx, claimBudget)
+	defer cancel()
 	fired := 0
+	send := func(f executordomain.FollowUp) {
+		if s.note(f.Handle, at, s.fireFollowUp(asking, company, f, at)) == fireSent {
+			fired++
+		}
+	}
+	var last []executordomain.FollowUp
 	var after executordomain.FollowUpCursor
-	for {
+	for asking.Err() == nil {
 		page, err := s.followUps.DueFollowUps(ctx, at, after)
 		if err != nil {
 			log.ErrorContext(ctx, "followup_due_read_failed", "error", err,
 				"detail", "the due follow-ups could not be read; the next tick reads them again")
-			return fired
+			break
 		}
 		if len(page) == 0 {
-			return fired
+			break
 		}
 		for _, f := range page {
-			if s.fireFollowUp(ctx, company, f, at) == fireSent {
-				fired++
+			if _, waited := s.behind[f.Handle]; waited {
+				last = append(last, f)
+			} else if asking.Err() == nil {
+				send(f)
 			}
 		}
 		after = page[len(page)-1].Cursor()
 	}
+	slices.SortStableFunc(last, func(a, b executordomain.FollowUp) int { return s.order(a.Handle, b.Handle) })
+	for _, f := range last {
+		if asking.Err() == nil {
+			send(f)
+		}
+	}
+	return fired
 }
 
 // fireFollowUp sends one due follow-up through the tick's own checks and
@@ -186,21 +206,18 @@ func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization,
 	}
 	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes]. The row stays
 	// due, so the next tick tries it again with no window to hold open.
-	if s.mailboxes != nil {
-		if mailErr := s.mailboxes.ConfirmMailbox(ctx, agentID); mailErr != nil {
-			log.WarnContext(ctx, "followup_fire_deferred", "handle", f.Handle, "followup", f.ID.String(),
-				"fire_label", label, "error", mailErr)
-			return fireDeferred
-		}
+	if s.confirmMailbox(ctx, agentID, f.Handle) != nil {
+		return fireWaits
 	}
 	d := s.dispatcher()
 	wake := followUpDispatch(f, seat, agentID, key, fire)
+	wake.trace = d.trace(ctx)
 	sent := d.dispatch(ctx, wake)
 	if sent.status == dispatchHeld {
-		sent = d.send(ctx, wake, d.trace(ctx))
+		sent = d.send(ctx, wake)
 	}
 	if sent.status != dispatchSent {
-		return fireNotSent
+		return fireWaits
 	}
 	s.recordFollowUpFired(ctx, f, fire, label)
 	return fireSent

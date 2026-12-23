@@ -77,8 +77,8 @@ func (k ObjectKind) Arbitrated() bool {
 	return k.Valid() && k != KindBarrier && k != KindTrimmed
 }
 
-// InstallsGate reports a kind whose unknown version must stop the applier: the
-// eviction alone.
+// InstallsGate reports a kind that must stop the applier where this build
+// cannot read the record: the eviction alone.
 func (k ObjectKind) InstallsGate() bool { return k == KindEviction }
 
 // seatOwned reports a kind whose subject id is a seat's handle, a dot and the

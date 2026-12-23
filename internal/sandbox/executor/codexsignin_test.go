@@ -78,10 +78,10 @@ func TestACodexRunOnAnAPIKeyIsSignedInWithIt(t *testing.T) {
 		"a key":                           {key: codexKey, asked: signedIn},
 		"a key beside a ChatGPT login":    {key: codexKey, login: login, asked: signedIn},
 		"a key, with the seat's tools":    {key: codexKey, tools: loadsBridge, asked: append(slices.Clone(signedIn), "config/read", "mcpServerStatus/list")},
-		"a key, continuing its session":   {key: codexKey, resume: thread, asked: append(slices.Clone(signedIn), "modelProvider/list", "thread/resume")},
+		"a key, continuing its session":   {key: codexKey, resume: thread, asked: append(slices.Clone(signedIn), "modelProvider/list", "thread/resume", "thread/items/list")},
 		"a ChatGPT login alone":           {login: login},
 		"a login beside an empty key":     {login: login},
-		"a login, continuing its session": {login: login, resume: thread, asked: []string{"modelProvider/list", "thread/resume"}},
+		"a login, continuing its session": {login: login, resume: thread, asked: []string{"modelProvider/list", "thread/resume", "thread/items/list"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -94,10 +94,7 @@ func TestACodexRunOnAnAPIKeyIsSignedInWithIt(t *testing.T) {
 				}
 			}
 			if c.resume != "" {
-				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
-					t.Fatal(err)
-				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 			}
 			var env map[string]string
 			if c.key != "" || name == "a login beside an empty key" {

@@ -412,7 +412,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			}
 		}
 	}
-	in.ReanchoredPeers = reanchoredPeers(rows, domain, past, openers, self, evicted)
+	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
 	if floorPast && evicted[floor.By] {
 		in.Abandon(floor.Generation)
 	}
@@ -467,11 +467,11 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	}
 	if which == statelog.ReanchorRepeated {
 		in.Unheld, err = statelog.VoidedTail(ctx, running.domain, running.spec, enc, running.standing(),
-			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, Last: bound, Node: c.nodeID,
-				Evicted: running.evictedPeer(c.log)})
+			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, Last: bound,
+				Node: c.nodeID, Evicted: running.evictedPeer(c.log)})
 		if err != nil {
 			return reanchorUnread(err, "what other nodes wrote to %s in the generations this reanchor would "+
-				"make void couldn't be read. Check the broker and re-run", stream)
+				"make void couldn't be read. %s", stream, statelog.WalkRemedy(err, false))
 		}
 		return nil
 	}
@@ -480,7 +480,7 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	if err != nil {
 		return reanchorUnread(err, "couldn't read whether %s holds records written "+
 			"after the restore that this node's rows lack, and a restored reanchor "+
-			"would apply them on no node. Check the broker and re-run", stream)
+			"would apply them on no node. %s", stream, statelog.WalkRemedy(err, false))
 	}
 	return nil
 }
@@ -680,7 +680,8 @@ func (p pastRows) passed(at coord.DomainPosition) bool {
 // reanchoredPeers names every peer that has already re-anchored this domain's
 // stream past this node's rows, by where it stands or by the generation record of its
 // that is among openers. One definition, because the permission check counts them and
-// the refusal names them.
+// the refusal names them. Apart from them, further: who stands past the rows on a stream
+// deleted since, and re-anchored nothing on the live one.
 //
 // A generation moves only by a reanchor or by adopting the snapshot of a node
 // that ran one, so such a peer holds the fleet's history in it, whatever it
@@ -689,17 +690,25 @@ func (p pastRows) passed(at coord.DomainPosition) bool {
 // stream stands there, so the most-caught-up rule weighs it instead
 // ([statelog.ReanchorInputs]). Nor is an EVICTED peer ([stateLog.evictedOn]).
 func reanchoredPeers(rows []coord.NodePositions, domain string, past pastRows, openers map[uint32]string,
-	self string, evicted map[string]bool) []string {
+	self string, evicted map[string]bool) (reanchored, further []string) {
 
-	reanchored := map[string]bool{}
+	live := map[string]bool{}
 	for _, row := range rows {
 		if at, runs := row.Domains[domain]; runs && past.passed(at) {
-			reanchored[row.NodeID] = true
+			live[row.NodeID] = sameStream(at.StreamCreatedAt, past.created)
 		}
 	}
 	for _, writer := range openers {
-		reanchored[writer] = true
+		live[writer] = true
 	}
-	maps.DeleteFunc(reanchored, func(node string, _ bool) bool { return node == "" || node == self || evicted[node] })
-	return slices.Sorted(maps.Keys(reanchored))
+	for _, node := range slices.Sorted(maps.Keys(live)) {
+		switch {
+		case node == "" || node == self || evicted[node]:
+		case live[node]:
+			reanchored = append(reanchored, node)
+		default:
+			further = append(further, node)
+		}
+	}
+	return reanchored, further
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/pushdevice"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -156,6 +157,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// register: registered whatever Tier A says, so a fleet that removed
 		// platform_mail does not keep what it queued for ever.
 		"platform_mail",
+		// The browsers people are told on, in the ageless positions register:
+		// unswept, one of a person long gone stays, and a keyring key its
+		// address was sealed under can never be retired.
+		"push_devices",
 		// Each seat's trust in a Gitlet repository's config, in the ageless
 		// positions register: unswept, a purged repository's trusts stay for
 		// the life of the deployment (a deleted one keeps them, since a
@@ -335,6 +340,7 @@ func TestEveryRetentionOutlastsTheSweepInterval(t *testing.T) {
 		"home_board":             maintenance.HomeBoardForgetGrace,
 		"assistant_instructions": maintenance.HomeBoardForgetGrace,
 		"platform_mail":          maintenance.PlatformMailExpiredGrace,
+		"push_devices":           pushdevice.MaxUnseen,
 		"kept_homes":             sandbox.KeptBoxMaxAge,
 		"meets":                  meet.Retention,
 		"meets_idle":             meet.IdleClose,

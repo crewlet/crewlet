@@ -145,7 +145,7 @@
 - **An agent seat** holds every app and never admin (ADR-0033).
 - **A person** holds the apps their grants name, through `iam.Expand`. Admin is never part of a ceiling, a grant this build does not know grants nothing, and a person whose stage may not act holds none.
 - **A credential acting as no seat** (a Tier A token, or a service account bound to no seat) that woke the turn with a change on a work item or a page holds the apps its own grants name, never admin, narrowed twice:
-  - by what the node that took its write resolved for it, which a record a later turn reads carries beside the credential's login (`iam.ActorApps`, Worklet's and Doclet's `MutationRecord.ActorApps` at record version 2, `NotificationWriter.Login` and `Apps` on the wake): in Worklet an item's creation and every move of its assignee, whatever they wake, since the work pickup reads both, and any other record only where its wake proves an agent other than the writer may start a turn (the rule the carrier rides by, below); in Doclet a record that wakes somebody. A login, never the token's value. A record that carries none stays at the base version, and a gate never carries any, so a gate stays readable by every build.
+  - by what the node that took its write resolved for it, which a record a later turn reads carries beside the credential's login (`iam.ActorApps`, Worklet's and Doclet's `MutationRecord.ActorApps`, `NotificationWriter.Login` and `Apps` on the wake): in Worklet an item's creation and every move of its assignee, whatever they wake, since the work pickup reads both, and any other record only where its wake proves an agent other than the writer may start a turn (the rule the carrier rides by, below); in Doclet a record that wakes somebody. A login, never the token's value. A gate never carries any, so every build reads it.
   - and by what the node running the call resolves the login to now (`builtin.Requesters.Credential`), per call as a person is read.
   - A `token:` login resolves from that node's own Tier A and nothing else, and any other login from the identity directory and nothing else. A login it cannot place holds none, as a stranger does: one its Tier A does not declare, a service account removed, suspended or bound to a seat. So does a write that carries no apps, which an older build wrote. A credential acting as a person is that person.
   - Nobody is asked anything for a credential: a question its turn's executor puts to "the requester" goes to the seat's lead chain, as one in a turn nobody woke does.
@@ -330,9 +330,9 @@ is refused at its path. So, on a code request, is a credential's app or a carrie
 serving build does not know, which only a newer build composes (the roll windows below).
 
 **On every record a later turn reads, and no other.** `MutationRecord.WorkingFor` rides an agent's
-record that a later turn reads to learn whom it works for, a wake now or a pickup later: Worklet at
-record version 13, Doclet at 4, Chatlet at 3. Gitlet's code records carry it at version 2, on the
-routing and the payload that name their agent, since a code record's actor is the node that
+record that a later turn reads to learn whom it works for, a wake now or a pickup later, in
+Worklet, Doclet and Chatlet. Gitlet's code records carry it on the routing and the payload that name
+their agent, since a code record's actor is the node that
 decided it. Worklet carries it on an item's own creation (a create of
 kind `created`, never the alias a move claims for the item's old key, which nothing reads) and on
 every record whose patch moves the item's assignee, whatever kind it ends with and whatever they
@@ -352,9 +352,10 @@ fallback counted, since a routing that tells only persons wakes no turn (interna
 `wakesASeat`, the one test the code feed relays a record by too). Gitlet also carries it on an
 open, a reopen, a push's entry, a merge and an enqueue whatever they wake, since the engine's later
 records about them and the merge queue's close read it back from the rows those fill. A
-record that carries none, a gate, an erase or a prune always among them, stays at the version every
-build reads, and Worklet's `ActorApps` follow the same rule. Worklet's history row (`tracker_history.working_for`, migration
-0160) and Chatlet's message (`Message.WorkingFor`) keep it from the carrier's first build on,
+record that carries none, a gate, an erase or a prune always among them, needs no build that
+knows the carrier, and Worklet's `ActorApps` follow the same rule. Worklet's history row
+(`tracker_history.working_for`, migration 0160) and Chatlet's message (`Message.WorkingFor`) keep it
+from the carrier's first build on,
 applied on every node from the record, for the reads crewlet#798's piece 4b-ii brings: a replicated
 migration runs on each node when it opens and not at a log position, so a column or a field a later
 build began to fill would hold nothing for the records a node applied before it upgraded and the
@@ -443,7 +444,7 @@ a roll:
   node composes no carrier, so a newer data node reads its actor as stated nobody, and that write
   wakes its colleague for the writing seat until the roll completes; so does a code write an older
   seat node or Gitlet node sends, which a newer node decides by the ceiling it carries alone, as
-  before, and records at code record version 1;
+  before, and its record carries nobody;
 - a node whose build does not know an app a credential's carrier names, or the carrier's kind,
   answers a code write carrying it as it answers a member it does not declare
   (`args.written_for.apps[]`, `args.written_for.kind`), never as malformed, since only a newer build
@@ -459,10 +460,10 @@ a roll:
   change's home found, or the merge queue's landing, ejection or settled close reads no carrier back
   from the rows, so the record it writes carries nobody and the turn it wakes works for the pusher's
   or the enqueuer's seat, or the told seat's own, as before the carrier, until the roll completes;
-  the same record a node of the newer build decides carries the stored carrier on its routing at
-  code record version 2, which every build since the carrier's first reads, so no record version
-  moves. A carrier stored under a kind the deciding node's build does not know rides its record as
-  the row kept it, never rewritten, and a seat node whose build does not know the kind either
+  the same record a node of the newer build decides carries the stored carrier on its routing,
+  a field every build since the carrier's first reads. A carrier stored under a kind the deciding
+  node's build does not know rides its record as the row kept it, never rewritten, and a seat node
+  whose build does not know the kind either
   composes it as a stranger's, the closed end (internal/gitlet's `storedCarrier`);
 - an older seat node reads no carrier off the engine's writer and keys the engine's wakes as one,
   so an ejection or a settled close such a node takes wakes its seat for the told seat's own, until
@@ -523,8 +524,8 @@ thread by design (the partition above).
 
 **An optional field was refused**: a site that forgot it would write for nobody in silence, the
 side entrance this record closes. **A carrier read from a tool's arguments** would let a model name
-anybody. **A carrier on every record** would stamp gates and quiet records at a version older builds
-retain for a field nothing reads.
+anybody. **A carrier on every record** would have older builds stop at gates and
+retain quiet records for a field nothing reads.
 
 ## Amendment: a later read takes whom a write was made for
 
@@ -615,7 +616,8 @@ now, so it joins as before.
 
 The widest carrier, a seat at `iam.MaxLogin` pinned to every grant, is 166 bytes, within Gitlet's
 `MaxCarrierBytes`. Every domain whose records keep a
-carrier stamps one carrying grants at a version of its own (`CarrierGrantsVersion`), so an older
+carrier has its grants as a versioned field of their own (Worklet's `WorkingFor.Grants`), so an
+older
 node retains it rather than keep the carrier without them.
 
 **During a roll**, an older node still reads an ask's or a run's carrier without its grants, as it

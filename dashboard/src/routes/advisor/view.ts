@@ -13,7 +13,7 @@
  * chart's id heads that chart instead (`tokens_per_turn`).
  *
  * A FIGURE NOT MEASURED IS SAID SO, never drawn as a zero: a stat the snapshot
- * does not carry is null.
+ * does not carry is null, and `unread` where its source could not be read.
  */
 
 import { href } from "~/app/router.tsx";
@@ -40,6 +40,8 @@ export type RangeDays = (typeof RANGES)[number];
 /** One figure of the strip. `value` null is a figure not measured. */
 export interface ViewStat extends Omit<AdvisorStat, "value"> {
   value: number | null;
+  /** Its source could not be read, so a null value says nothing of what was measured. */
+  unread?: boolean;
   /** Its parts or context in a few words, said in place of the range it compares with. */
   detail?: string;
 }
@@ -92,13 +94,15 @@ const said = (s: AdvisorStat) => amountWords(s.value, s.unit);
 /** The strip's figures, from the snapshot's stats. */
 export function stripOf(snapshot: AdvisorSnapshot | null): ViewStat[] {
   const by = new Map((snapshot?.stats ?? []).map((s) => [s.key, s]));
-  const missing = (key: string, label: string, unit: StatUnit): ViewStat => ({
+  // `source` is what the engine reads the figure from, as `unread` names it.
+  const missing = (key: string, label: string, unit: StatUnit, source: string): ViewStat => ({
     key,
     label,
     value: null,
     unit,
     was: null,
     better: "down",
+    unread: snapshot?.unread.includes(source) ?? false,
   });
   const open = by.get("open_items");
   const parts = FLOW_PARTS.flatMap((p) => {
@@ -108,7 +112,7 @@ export function stripOf(snapshot: AdvisorSnapshot | null): ViewStat[] {
   const pickup = by.get("pickup_wait_minutes");
   const flow: ViewStat =
     parts.length === 0
-      ? missing("flow_hours", "Waiting, held or blocked", "hours")
+      ? missing("flow_hours", "Waiting, held or blocked", "hours", "flow")
       : {
           key: "flow_hours",
           label: "Waiting, held or blocked",
@@ -127,18 +131,18 @@ export function stripOf(snapshot: AdvisorSnapshot | null): ViewStat[] {
   const wasted = by.get("wasted_turns_percent");
   const turns = by.get("turns");
   return [
-    open ? { ...open, label: "Open work" } : missing("open_items", "Open work", "items"),
+    open ? { ...open, label: "Open work" } : missing("open_items", "Open work", "items", "work"),
     flow,
     capacity
       ? { ...capacity, label: "Lost to model limits" }
-      : missing("capacity_lost_hours", "Lost to model limits", "hours"),
+      : missing("capacity_lost_hours", "Lost to model limits", "hours", "capacity"),
     wasted
       ? {
           ...wasted,
           label: "Wasted wakes",
           ...(turns ? { detail: `of ${fmtCount(turns.value)} turns` } : {}),
         }
-      : missing("wasted_turns_percent", "Wasted wakes", "percent"),
+      : missing("wasted_turns_percent", "Wasted wakes", "percent", "ledger"),
   ];
 }
 
@@ -170,12 +174,16 @@ export function chartColumns(count: number): number {
   return Math.max(1, Math.ceil(count / rows));
 }
 
-/** The company's numbers over `days`, from the snapshot. */
+/**
+ * The company's numbers, from the snapshot, over ITS range: a snapshot stays on
+ * screen while another range is read, and when that read fails. `days` is the range
+ * asked for, before any snapshot.
+ */
 export function snapshotView(snapshot: AdvisorSnapshot | null, days: RangeDays): ViewSnapshot {
   const charts = (snapshot?.charts ?? []).map(chartView);
   const ids = new Set(charts.map((c) => c.id));
   return {
-    days,
+    days: snapshot?.range.days ?? days,
     stats: stripOf(snapshot),
     charted: (snapshot?.stats ?? []).filter((s) => ids.has(s.key)),
     charts,

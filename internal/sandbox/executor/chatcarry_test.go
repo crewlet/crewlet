@@ -171,56 +171,75 @@ func TestAQwenSessionCarriedIntoAFreshBoxIsLoadedUnderItsOwnKey(t *testing.T) {
 	}
 }
 
-// A NEWER QWEN CODE RELEASE LOADS NO CARRIED SESSION. A session 0.28.4 wrote,
-// carried into a box running 0.29.0, is not restored: the helper starts the
-// session minted for it (`new`), the archive is removed, and the run says why,
-// naming the one release a session continues on.
+// A NEWER QWEN CODE RELEASE LOADS A CARRIED SESSION, AN OLDER THAN ITS WRITER NONE.
+// A session 0.28.4 wrote is loaded in a box on 0.29.0; one 0.29.0 wrote, carried into
+// a box on 0.28.4, is not restored: the helper starts the session minted for it
+// (`new`), the archive is removed, and the run says why.
 //
-// Mutations, each red: continue on any release past the start gate; name the
-// session asked for on the fallback.
-func TestANewerQwenReleaseLoadsNoCarriedSession(t *testing.T) {
+// Mutations, each red: hold a carried session to one release alone; judge it by its
+// box alone; name the session asked for on the fallback.
+func TestACarriedQwenSessionLoadsOnItsWritersReleaseAndNewer(t *testing.T) {
 	t.Parallel()
-	standIn := qwenCarryStandIn(t)
-	first, a := qwenBox(t, standIn)
-	_, ran := runToEnd(t, first, a, sandbox.RunRequest{Brief: "begin"})
-	described, body, err := first.OpenCapture(t.Context(), a)
-	if err != nil || body == nil {
-		t.Fatalf("OpenCapture = %v, %v\n%s", body, err, boxFile(t, a, paths(a).Err()))
-	}
-	defer func() { _ = body.Close() }()
-	second, b := qwenBoxAt(t, "0.29.0", standIn)
-	_, res := runToEnd(t, second, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
-		Carried: &sandbox.CarriedSession{Archive: described, Body: body}})
-	if mode := strings.TrimSpace(boxFile(t, b, b.Home()+"/mode")); mode != "new" {
-		t.Fatalf("the helper was told %q on 0.29.0, want new\n%s", mode, boxFile(t, b, paths(b).Err()))
-	}
-	const why = "this build continues Qwen Code sessions only on 0.28.4, and this box runs 0.29.0"
-	if !res.Success || res.Continued || res.SessionID == ran.SessionID || res.FellBack != why {
-		t.Errorf("the run reports success %v, continued %v in session %q because %q; want a successful run "+
-			"in a session of its own because %q", res.Success, res.Continued, res.SessionID, res.FellBack, why)
-	}
-	if left := boxFile(t, b, paths(b).SessionCarried()); left != "" {
-		t.Errorf("the refused archive was left in the box (%d bytes)", len(left))
+	for _, c := range []struct{ from, to, mode, why string }{
+		{"0.28.4", "0.29.0", "load", ""},
+		{"0.29.0", "0.28.4", "new", "this box runs Qwen Code 0.28.4, older than the 0.29.0 that wrote the session"},
+	} {
+		t.Run(c.from+" to "+c.to, func(t *testing.T) {
+			t.Parallel()
+			standIn := qwenCarryStandIn(t)
+			first, a := qwenBoxAt(t, c.from, standIn)
+			_, ran := runToEnd(t, first, a, sandbox.RunRequest{Brief: "begin"})
+			described, body, err := first.OpenCapture(t.Context(), a)
+			if err != nil || body == nil {
+				t.Fatalf("OpenCapture = %v, %v\n%s", body, err, boxFile(t, a, paths(a).Err()))
+			}
+			defer func() { _ = body.Close() }()
+			second, b := qwenBoxAt(t, c.to, standIn)
+			_, res := runToEnd(t, second, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
+				Carried: &sandbox.CarriedSession{Archive: described, Body: body}})
+			if mode := strings.TrimSpace(boxFile(t, b, b.Home()+"/mode")); mode != c.mode {
+				t.Fatalf("the helper was told %q, want %s\n%s", mode, c.mode, boxFile(t, b, paths(b).Err()))
+			}
+			if on := c.why == ""; !res.Success || res.Continued != on || (res.SessionID == ran.SessionID) != on ||
+				!strings.HasPrefix(res.FellBack, c.why) || (on && res.FellBack != "") {
+				t.Errorf("the run reports success %v, continued %v in session %q because %q; want continued %v because %q",
+					res.Success, res.Continued, res.SessionID, res.FellBack, on, c.why)
+			}
+			if left := boxFile(t, b, paths(b).SessionCarried()); left != "" {
+				t.Errorf("the archive was left in the box (%d bytes)", len(left))
+			}
+		})
 	}
 }
 
-// A NEWER RELEASE RUNS ITS BOX'S OWN COPY OF A SESSION FRESH, as it runs a
-// carried one: a box on Qwen Code 0.29.0 that holds the session it is asked
-// to continue, its own run's, starts the session minted for it instead and
-// says why, naming the one release a session continues on.
+// A BOX DOWNGRADED SINCE RUNS ITS OWN COPY OF A SESSION FRESH: on Qwen Code 0.28.4,
+// holding a session 0.29.0 wrote in it, it starts the session minted for the run and
+// says why; the same box still on 0.29.0 resumes it.
 //
-// Mutation, red: hold only a carried archive to the release, so the box's own
-// copy is resumed (`load`).
-func TestANewerReleaseRunsItsBoxsOwnCopyOfASessionFresh(t *testing.T) {
+// Mutation, red: hold only a carried archive to the rule, or read the copy's writer
+// after the launch cleared its record.
+func TestABoxDowngradedSinceRunsItsOwnCopyOfASessionFresh(t *testing.T) {
 	t.Parallel()
-	runner, b := qwenBoxAt(t, "0.29.0", qwenCarryStandIn(t))
-	_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
-	_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID})
-	mode := strings.TrimSpace(boxFile(t, b, b.Home()+"/mode"))
-	const why = "this build continues Qwen Code sessions only on 0.28.4, and this box runs 0.29.0"
-	if mode != "new" || res.Continued || res.SessionID == ran.SessionID || res.FellBack != why {
-		t.Errorf("the second run was told %q, continued %v in %q because %q; want a session of its own "+
-			"because %q", mode, res.Continued, res.SessionID, res.FellBack, why)
+	for release, why := range map[string]string{
+		"0.29.0": "", "0.28.4": "this box runs Qwen Code 0.28.4, older than the 0.29.0 that wrote the session",
+	} {
+		t.Run(release, func(t *testing.T) {
+			t.Parallel()
+			runner, b := qwenBoxAt(t, release, qwenCarryStandIn(t))
+			_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "begin"})
+			record := boxFile(t, b, paths(b).SessionRecord())
+			wrote := strings.Replace(record, "release "+release+"\n", "release 0.29.0\n", 1)
+			if err := b.WriteFile(t.Context(), paths(b).SessionRecord(), []byte(wrote)); err != nil {
+				t.Fatal(err)
+			}
+			_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID})
+			on, mode := why == "", strings.TrimSpace(boxFile(t, b, b.Home()+"/mode"))
+			if (mode == "load") != on || res.Continued != on || (res.SessionID == ran.SessionID) != on ||
+				!strings.HasPrefix(res.FellBack, why) || (on && res.FellBack != "") {
+				t.Errorf("the second run was told %q, continued %v in %q because %q; want continued %v because %q",
+					mode, res.Continued, res.SessionID, res.FellBack, on, why)
+			}
+		})
 	}
 }
 
@@ -250,7 +269,7 @@ func TestASessionAPreReleaseWroteIsNeverContinued(t *testing.T) {
 	_ = body.Close()
 	restored := runner.RestoresUnder(described, "")
 	restores, why := restored.Continues, restored.Why
-	const said = "the session was written by a Qwen Code that named no release this build reads"
+	const said = "the Qwen Code that wrote the session named no release this build reads"
 	if described.Version != "" || restores || !strings.Contains(why, said) ||
 		restored.Loss != executorkeep.LossReleaseFloor {
 		t.Errorf("a 0.28.4-nightly session is described at %q and restores %v (%q); want no release and "+

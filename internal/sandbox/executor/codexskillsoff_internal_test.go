@@ -19,11 +19,11 @@ import (
 func TestACodexHomeCannotSwitchASeatSkillOffUnseen(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/box"}
-	skills := []codexSkill{{name: "crewlet:mcp-github"}}
+	skills := []runSkill{{name: "crewlet:mcp-github"}}
 	file := paths.CodexSkills() + "/crewlet:mcp-github/SKILL.md"
 	for name, tc := range map[string]struct {
 		home    string
-		skills  []codexSkill
+		skills  []runSkill
 		refused string
 	}{
 		"by its name": {"[[skills.config]]\nname = \"crewlet:mcp-github\"\nenabled = false\n", skills, `name "crewlet:mcp-github"`},

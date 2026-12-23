@@ -240,7 +240,7 @@ const (
 //
 // A REASON IS AN ESTATE REQUEST'S, NEVER A RECORD'S: an older asker reads an
 // unknown one as unready and passes no fill for it ([UnreadyReason.PassesFill]);
-// no build carrying the domain lacks index_building ([RecordVersion]).
+// no build carrying the domain lacks index_building.
 func UnreadyReasons() []UnreadyReason {
 	return []UnreadyReason{UnreadySyncing, UnreadyShare, UnreadyNoChart, UnreadyBehindConfig, UnreadyNotHeld,
 		UnreadyNodeFailed, UnreadyIndexBuilding}

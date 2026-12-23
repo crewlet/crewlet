@@ -239,8 +239,7 @@ func vectorOf(e *Engine, page, text string, rev uint64) search.VectorRecord {
 	subject := search.Subject{Source: search.SourcePage, ID: page}
 	return search.VectorRecord{
 		RecordEnvelope: search.RecordEnvelope{
-			V: search.Domain{}.RecordVersion(), OpID: fmt.Sprintf("op-%s-%s", page, text),
-			Subject: subject, Op: search.OpEmbed, CreatedAt: time.Now().UTC(),
+			OpID: fmt.Sprintf("op-%s-%s", page, text), Subject: subject, Op: search.OpEmbed, CreatedAt: time.Now().UTC(),
 			Writer: e.core.Load().nodeID,
 			Scope:  statelog.ScopeSet{Paths: []string{search.ScopePath("ENG", subject)}},
 		},
@@ -435,11 +434,7 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if err != nil {
 		t.Fatalf("read %s's floor: %v", name, err)
 	}
-	now, err := running.log.Clock(t.Context())
-	if err != nil {
-		t.Fatalf("read %s's clock: %v", name, err)
-	}
-	newest, err := newestBelow(t.Context(), running.log.Since, to, now)
+	newest, _, err := running.log.Before(t.Context(), to)
 	if err != nil {
 		t.Fatalf("find the newest record of %s below %d: %v", name, to, err)
 	}

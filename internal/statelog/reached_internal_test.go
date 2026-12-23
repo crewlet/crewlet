@@ -20,7 +20,7 @@ func TestTheReachedPositionPassesNothingThatWritesARow(t *testing.T) {
 	barrier := func(seq uint64) Record {
 		return Record{
 			Envelope: Envelope{
-				V: BarrierVersion, Kind: BarrierKind, Subject: Subject{Kind: BarrierKind},
+				Kind: BarrierKind, Subject: Subject{Kind: BarrierKind},
 				Gen: 1, Scope: ScopeSet{Paths: []string{FrameworkScope}},
 			},
 			Position: at(seq),
@@ -72,8 +72,8 @@ func TestTheReachedPositionPassesNothingThatWritesARow(t *testing.T) {
 			want: 3,
 		},
 		{
-			name: "a barrier at a version this build may not read, which it retains",
-			run:  []Record{as(4, func(r *Record) { r.V = BarrierVersion + 1 }), barrier(5)},
+			name: "a barrier needing a field this build does not read, which it retains",
+			run:  []Record{as(4, func(r *Record) { r.Needs = []string{"barrier.Later"} }), barrier(5)},
 			want: 3,
 		},
 		{

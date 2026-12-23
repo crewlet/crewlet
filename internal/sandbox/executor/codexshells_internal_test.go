@@ -62,7 +62,7 @@ func codexShellsAdded(t *testing.T, awk boxAwk, sid string, main [][]byte, child
 		t.Fatal(err)
 	}
 	r := p.Home + dir + "rollout-2026-12-16T22-19-32-" + sid + ".jsonl"
-	return runSh(t, awk.with(unreadRecordShell+"sid="+sid+"\nbefore=0\nr="+r+"\n"+codexShells(p)))
+	return runSh(t, awk.with(unreadRecordShell+codexNamed+"sid="+sid+"\nbefore=0\nr="+r+"\n"+codexShells(p)))
 }
 
 // codexShellFinished is rollout with its shell's end (exit -1, after the last

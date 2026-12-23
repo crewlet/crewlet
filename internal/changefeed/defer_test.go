@@ -207,7 +207,7 @@ var aFrame = []byte("CRWL\x01k2\x00sealed\nbody\xff")
 // Mutation: ack a deferral below the age (holdBack), and every row is red.
 func TestARecordAPeerCanReadIsHandedBackWithABackoffNeverAcked(t *testing.T) {
 	t.Parallel()
-	newer := changefeed.Defer(changefeed.DeferNewerRecord, errors.New("worklet: record version 3, this build reads 2"))
+	newer := changefeed.Defer(changefeed.DeferNewerRecord, errors.New("worklet: the record needs TaskPatch.Later, which this build does not read"))
 	for name, tc := range map[string]struct {
 		reason     changefeed.DeferReason
 		opener     *changefeed.Deferral
@@ -217,7 +217,7 @@ func TestARecordAPeerCanReadIsHandedBackWithABackoffNeverAcked(t *testing.T) {
 			opener: &changefeed.Deferral{Reason: changefeed.DeferUnknownKey, Err: errors.New("key k2")}},
 		"an envelope a newer build writes": {reason: changefeed.DeferNewerEnvelope,
 			opener: &changefeed.Deferral{Reason: changefeed.DeferNewerEnvelope, Err: errors.New("envelope v2")}},
-		"a record version a newer build writes": {reason: changefeed.DeferNewerRecord, translator: newer},
+		"a record needing a field this build does not read": {reason: changefeed.DeferNewerRecord, translator: newer},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

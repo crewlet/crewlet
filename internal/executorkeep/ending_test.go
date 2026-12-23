@@ -1,6 +1,7 @@
 package executorkeep
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -399,6 +400,44 @@ func TestEveryEngineWordOnAnEndingWritesAsItself(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// AN ID NO SESSION HAS NEVER COSTS A TURN ITS END: the writer refuses an ending that names
+// one, so it is left out first, with what was said of it alone, and an apply takes a
+// record that names one, as an older build's does.
+//
+// Mutation: drop a field from NameableSessions, or its check from Validate, or hold Within
+// to it, and this goes red.
+func TestAnEndingLeavesOutASessionNoRecordMayName(t *testing.T) {
+	t.Parallel()
+	const odd = "s<1"
+	good := SpentSession{Session: "s-1", Loss: LossContextExhausted}
+	summary := wholeSummary()
+	summary.Session = odd
+	for name, tc := range map[string]struct{ named, want Ending }{
+		"a spent session": {Ending{SpentSessions: []SpentSession{{Session: odd, Loss: LossContextExhausted}, good}},
+			Ending{SpentSessions: []SpentSession{good}}},
+		"one runs did not start in": {Ending{Unstarted: &Unstarted{Session: odd, Times: 1}, SpentSessions: []SpentSession{good}},
+			Ending{SpentSessions: []SpentSession{good}}},
+		"the summary's": {Ending{Summary: &summary}, Ending{Summary: func() *Summary {
+			unnamed := summary
+			unnamed.Session = ""
+			return &unnamed
+		}()}},
+	} {
+		tc.named.Outcome, tc.want.Outcome = OutcomeFailed, OutcomeFailed
+		if tc.named.Validate() == nil || !tc.named.Within() {
+			t.Errorf("%s: Validate = %v, Within = %v; want the writer alone to refuse it", name,
+				tc.named.Validate(), tc.named.Within())
+		}
+		got, left := tc.named.NameableSessions()
+		if left != 1 || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: left out %d of %+v, want %+v", name, left, got, tc.want)
+		}
+		if err := got.Validate(); err != nil {
+			t.Errorf("%s: what is left is refused: %v", name, err)
+		}
 	}
 }
 

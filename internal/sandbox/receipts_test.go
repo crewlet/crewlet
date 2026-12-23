@@ -392,29 +392,31 @@ func TestEveryEndingReadPublishesWhatItsJobsHooksRead(t *testing.T) {
 	})
 	t.Run("a verdict landed with its answer lost", func(t *testing.T) {
 		t.Parallel()
-		rig := newCoordRig(t)
-		spy := watchConfirmed(rig.coordinator)
-		launched := rig.launch("t1")
-		serveNote(t, rig.pending, launched.LaunchID, "n1", types.SteerBoundaryToolBatch)
-		thread := sessionShows("take-n1")
-		rig.runner.MainThread = thread.read
-		rig.runner.Finish(wholeAccount())
-		store := silentVerdicts(rig.coordinator)
-		store.silent, store.losing = false, true
-		if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); !errors.Is(err,
-			ErrStoreSilent) {
-			t.Fatalf("a read whose verdict's answer was lost = %v, want it handed back", err)
-		}
-		store.answer()
-		if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
-			t.Fatalf("the read made again: %v", err)
-		}
-		if asked := thread.asks(); len(asked) != 2 || len(asked[1].Takes) != 0 {
-			t.Fatalf("the reads asked %+v, want the second to ask nothing of a note already read", asked)
-		}
-		if got := spy.ids(); !slices.Equal(got, []string{"n1"}) {
-			t.Errorf("the two reads published %v, want the note once", got)
-		}
+		inBubble(t, func(t *testing.T) { // its short room is the landing write's too
+			rig := newCoordRig(t)
+			spy := watchConfirmed(rig.coordinator)
+			launched := rig.launch("t1")
+			serveNote(t, rig.pending, launched.LaunchID, "n1", types.SteerBoundaryToolBatch)
+			thread := sessionShows("take-n1")
+			rig.runner.MainThread = thread.read
+			rig.runner.Finish(wholeAccount())
+			store := silentVerdicts(rig.coordinator)
+			store.silent, store.losing = false, true
+			if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); !errors.Is(err,
+				ErrStoreSilent) {
+				t.Fatalf("a read whose verdict's answer was lost = %v, want it handed back", err)
+			}
+			store.answer()
+			if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
+				t.Fatalf("the read made again: %v", err)
+			}
+			if asked := thread.asks(); len(asked) != 2 || len(asked[1].Takes) != 0 {
+				t.Fatalf("the reads asked %+v, want the second to ask nothing of a note already read", asked)
+			}
+			if got := spy.ids(); !slices.Equal(got, []string{"n1"}) {
+				t.Errorf("the two reads published %v, want the note once", got)
+			}
+		})
 	})
 }
 
@@ -464,37 +466,42 @@ func TestAStopAndALossConfirmAndDenyNothing(t *testing.T) {
 // ended uncharged for it, nor its box reclaimed, and once the store answers the
 // stop's retry confirms the note and ends the run.
 //
+// On the bubble's clock, as the answered verdict has the same short room as the
+// silent one, which a busy machine can take longer than.
+//
 // Mutation: go on past the verdict's silence, and the stop ends with the note
 // unconfirmed.
 func TestAStopWhoseVerdictTheStoreDoesNotAnswerIsKept(t *testing.T) {
 	t.Parallel()
-	rig := newCoordRig(t)
-	spy := watchConfirmed(rig.coordinator)
-	launched := rig.launch("t1")
-	rig.coordinator.countRun("swe", StatusRunning)
-	serveNote(t, rig.pending, launched.LaunchID, "n1", types.SteerBoundaryToolBatch)
-	rig.runner.MainThread = sessionShows("take-n1").read
-	store := silentVerdicts(rig.coordinator)
+	inBubble(t, func(t *testing.T) {
+		rig := newCoordRig(t)
+		spy := watchConfirmed(rig.coordinator)
+		launched := rig.launch("t1")
+		rig.coordinator.countRun("swe", StatusRunning)
+		serveNote(t, rig.pending, launched.LaunchID, "n1", types.SteerBoundaryToolBatch)
+		rig.runner.MainThread = sessionShows("take-n1").read
+		store := silentVerdicts(rig.coordinator)
 
-	rig.stop(t)
-	rig.fireRetries()
-	run, found, err := rig.pending.Get(t.Context(), "t1")
-	if err != nil || !found || run.Stop == nil || run.Stop.Collected {
-		t.Fatalf("the stop whose verdict went unanswered left %+v (found %v, %v), want the stop kept", run.Stop,
-			found, err)
-	}
-	if slices.Contains(rig.provider.KilledIDs(), launched.SandboxID) {
-		t.Fatal("the stop reclaimed the box its verdict is still to be read from")
-	}
+		rig.stop(t)
+		rig.fireRetries()
+		run, found, err := rig.pending.Get(t.Context(), "t1")
+		if err != nil || !found || run.Stop == nil || run.Stop.Collected {
+			t.Fatalf("the stop whose verdict went unanswered left %+v (found %v, %v), want the stop kept", run.Stop,
+				found, err)
+		}
+		if slices.Contains(rig.provider.KilledIDs(), launched.SandboxID) {
+			t.Fatal("the stop reclaimed the box its verdict is still to be read from")
+		}
 
-	store.answer()
-	rig.fireRetries()
-	if _, found, _ := rig.pending.Get(t.Context(), "t1"); found {
-		t.Fatal("the stop is still kept once its verdict landed")
-	}
-	if got := spy.ids(); !slices.Equal(got, []string{"n1"}) {
-		t.Errorf("the stop published %v, want the note its session confirmed", got)
-	}
+		store.answer()
+		rig.fireRetries()
+		if _, found, _ := rig.pending.Get(t.Context(), "t1"); found {
+			t.Fatal("the stop is still kept once its verdict landed")
+		}
+		if got := spy.ids(); !slices.Equal(got, []string{"n1"}) {
+			t.Errorf("the stop published %v, want the note its session confirmed", got)
+		}
+	})
 }
 
 // lostWithServe launches t1, serves it note n1 its session shows taken, and has

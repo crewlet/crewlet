@@ -144,7 +144,7 @@ func TestARunSavesItsNotesOnlyWhereItsBoxCan(t *testing.T) {
 			if err := os.Chmod(filepath.Join(bin, "claude"), 0o700); err != nil { //nolint:gosec // the stand-in runs
 				t.Fatal(err)
 			}
-			cmd := exec.Command("sh", "-c", claudeScript(req, Session{ID: "s"}, p, "", sandbox.JobStopGrace)) //nolint:gosec // the script under test
+			cmd := exec.Command("sh", scriptFile(t, claudeScript(req, Session{ID: "s"}, p, "", sandbox.JobStopGrace))) //nolint:gosec // the script under test
 			cmd.Env, cmd.Stdin = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + p.Home}, strings.NewReader("x")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("the script: %v\n%s", err, out)
@@ -357,28 +357,51 @@ func TestAnIndexInTwoFilesIsSavedAsOne(t *testing.T) {
 // has written of it so far: the notes the save says are there are those that stand.
 //
 // Mutations, each red: read the index as a run's that ended; leave the notes the save
-// names out of what stands; have every note stand.
+// names out of what stands; have every note stand; look for the note itself alone.
 func TestASavesIndexKeepsTheLinesOfNotesThatAreThere(t *testing.T) {
 	t.Parallel()
-	const a, b = "- [A](a.md)\n", "- [B](b.md)\n"
-	r, box, _, _ := restoredBox(t, map[string]string{claudeMemoryIndex: a + b, "a.md": "a", "b.md": "b"})
-	both := []string{cm + "a.md", cm + "b.md"}
+	const a, b = "- [A](a.md)\n", "- [B](team/b.md)\n"
+	r, box, _, _ := restoredBox(t, map[string]string{claudeMemoryIndex: a + b, "a.md": "a", "team/b.md": "b"})
+	both := []string{cm + "a.md", cm + "team/b.md"}
 	for name, tc := range map[string]struct {
 		says  string
 		there []string
 		want  string
 	}{
-		"a line left out":     {a, both, a + b},
-		"cut inside a line":   {a + "- [B](b", both, a + b},
-		"emptied":             {"", both, a + b},
-		"its note gone":       {a, both[:1], a},
-		"a line of a new one": {a + b + "- [C](c.md)\n", append(both, cm+"c.md"), a + b + "- [C](c.md)\n"},
+		"a line left out":      {a, both, a + b},
+		"cut inside a line":    {a + "- [B](te", both, a + b},
+		"emptied":              {"", both, a + b},
+		"its note gone":        {a, both[:1], a},
+		"its note linked away": {a, []string{cm + "a.md", cm + "team"}, a + b},
+		"a line of a new one":  {a + b + "- [C](c.md)\n", append(both, cm+"c.md"), a + b + "- [C](c.md)\n"},
 	} {
 		got, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{There: tc.there,
 			Files: []sandbox.MemorySent{{Path: cm + claudeMemoryIndex, Content: tc.says}}})
 		if err != nil || len(got.Changes) != 1 || got.Changes[0].Captured == nil || *got.Changes[0].Captured != tc.want {
 			t.Errorf("%s: saved %+v, %v; want the index %q", name, got.Changes, err, tc.want)
 		}
+	}
+}
+
+// A NOTE THE JOB SAVED AND THEN PUT BEHIND A LINK IS KEPT AT ITS END, as one the launch
+// restored is: what the take cannot read is no removal.
+//
+// Mutation: look behind the link for what the launch restored alone.
+func TestATakeKeepsASavedNoteBehindALink(t *testing.T) {
+	t.Parallel()
+	r, box, dir, _ := restoredBox(t, map[string]string{"a.md": "a"})
+	away := t.TempDir()
+	put(t, away, "new.md", "new")
+	if err := os.Symlink(away, filepath.Join(dir, "team")); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, true, map[string]*executorkeep.FileBase{
+		cm + "team/new.md": {Digest: executorkeep.FileDigest("new")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(take.Changes) != 0 {
+		t.Errorf("the take says %+v; want nothing of a note behind a link", take.Changes)
 	}
 }
 

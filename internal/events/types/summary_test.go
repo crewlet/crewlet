@@ -111,6 +111,15 @@ func TestSummaries(t *testing.T) {
 		payload: AgentTurnStarted{RoleName: "CTO", WorkItem: &WorkItem{Backend: WorkJira, ID: "10042"}},
 		want:    "CTO started a turn on jira:10042",
 	}, {
+		name:    "a job that finished says so of its seat's executor",
+		payload: ExecutorFinished{RoleName: "Dev"},
+		want:    "Dev's executor finished",
+	}, {
+		// It may still be at work, so nothing says that it finished.
+		name:    "a job given up with its box out of reach is not said to have finished",
+		payload: ExecutorFinished{RoleName: "Dev", Unreached: true},
+		want:    "Dev's executor could not be reached",
+	}, {
 		name:    "a turn on no item claims none",
 		payload: AgentTurnStarted{RoleName: "CTO"},
 		want:    "CTO started a turn",
@@ -296,6 +305,14 @@ func TestSummaries(t *testing.T) {
 		name:    "a revocation of an unnamed kind still reads as a sentence",
 		payload: IAMCredentialRevoked{Credential: "c-1", Owner: "p-1"},
 		want:    "A credential revoked for p-1",
+	}, {
+		name:    "a device added says whose",
+		payload: IAMDeviceAdded{Device: "d-1", Person: "p-1", Login: "jane.doe"},
+		want:    "jane.doe turned notifications on in a browser",
+	}, {
+		name:    "a device removed says who",
+		payload: IAMDeviceRemoved{Device: "d-1", Person: "p-1", By: "jane.doe", OperatorID: "pat:c-1"},
+		want:    "jane.doe turned notifications off in one of their browsers",
 	}, {
 		name:    "a sign-out nobody could be named for names no author",
 		payload: IAMSessionEnded{Person: "p-1", Lineage: "0192aabbccddeeff", Reason: EndLogout},

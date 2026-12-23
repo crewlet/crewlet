@@ -115,22 +115,23 @@ func TestAnArtifactsCreateOfWhatIsThereKeepsBothSentinels(t *testing.T) {
 	}
 }
 
-// AN EXECUTOR RECORD A NEWER BUILD WROTE KEEPS WHAT IT IS ABOUT ACROSS THE
-// WIRE: [executordomain.ErrFutureVersion]'s subject (which a deferral files it
-// under) and its two versions are fields, which its message alone lacks.
+// A RECORD A NEWER BUILD WROTE KEEPS WHAT IT IS ABOUT ACROSS THE WIRE:
+// [statelog.UnreadError]'s subject (which a deferral files it under) and the
+// fields this build does not read are fields of it, which its message alone
+// would lose.
 //
-// Mutation: drop executordomain.ErrFutureVersion from typedKinds and errors.As
-// finds nothing.
-func TestAnExecutorRecordFromANewerBuildKeepsItsSubjectAcrossTheWire(t *testing.T) {
+// Mutation: drop statelog.UnreadError from typedKinds and errors.As finds
+// nothing.
+func TestARecordFromANewerBuildKeepsItsSubjectAcrossTheWire(t *testing.T) {
 	t.Parallel()
-	subject := executordomain.ConversationSubject("swe", "C0FOUNDER/1700000000.000100", "")
-	original := fmt.Errorf("apply: %w",
-		&executordomain.ErrFutureVersion{Got: 3, Want: 1, Subject: subject})
+	unread := &statelog.UnreadError{Domain: "executordomain",
+		Subject: executordomain.ConversationSubject("swe", "C0FOUNDER/1700000000.000100", "").String(),
+		Fields:  []string{"Capture.FromANewerBuild"}}
+	original := fmt.Errorf("apply: %w", unread)
 	got := throughWire(t, original)
-	var future *executordomain.ErrFutureVersion
-	if !errors.As(got, &future) || future.Got != 3 || future.Want != 1 || future.Subject != subject {
-		t.Fatalf("errors.As(*executordomain.ErrFutureVersion) after the wire = %+v, from %v",
-			future, got)
+	var crossed *statelog.UnreadError
+	if !errors.As(got, &crossed) || !reflect.DeepEqual(crossed, unread) {
+		t.Fatalf("errors.As(*statelog.UnreadError) after the wire = %+v, from %v", crossed, got)
 	}
 	if got.Error() != original.Error() {
 		t.Errorf("the message became %q, want %q", got, original)

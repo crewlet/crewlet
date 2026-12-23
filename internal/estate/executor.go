@@ -35,6 +35,8 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.Head, error)
 	Searched(ctx context.Context, handle, conversationKey, harness string,
 		kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error)
+	EndedSince(ctx context.Context, ask executordomain.EndedSinceAsk,
+		fresh statelog.Freshness) (executordomain.EndedSince, error)
 	Session(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
 	Sessions(ctx context.Context, handle, cursor string, limit int,
@@ -181,6 +183,24 @@ var opExecutorSearched = define("executor.searched", opRead, executorDomain, fal
 		}
 		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Kept, a.Fresh)
 	}).cappedAt(executorkeep.SearchedMaxSessions, executordomain.SessionRowMaxBytes)
+
+type executorEndedSinceArgs struct {
+	Ask   executordomain.EndedSinceAsk
+	Fresh statelog.Freshness
+}
+
+// The turns of a seat that ended while one of its runs waited, which that
+// run's next brief tells: a relaunch asks `linearizable`, as it reads its own
+// row. An older data node answers it unknown, unserved, and the router asks the
+// next.
+var opExecutorEndedSince = define("executor.ended_since", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorEndedSinceArgs) (executordomain.EndedSince, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.EndedSince{}, err
+		}
+		return r.EndedSince(ctx, a.Ask, a.Fresh)
+	}).cappedAt(executordomain.MaxEndedSince, executordomain.SessionRowMaxBytes)
 
 type executorSessionArgs struct {
 	Handle string
@@ -836,6 +856,13 @@ func (x ExecutorReads) Searched(ctx context.Context, handle, conversationKey, ha
 func (x ExecutorReads) Session(ctx context.Context, handle, turn string,
 	fresh statelog.Freshness) (executordomain.SessionRead, error) {
 	return call(ctx, x.r, opExecutorSession, nil, executorSessionArgs{Handle: handle, Turn: turn, Fresh: fresh})
+}
+
+// EndedSince answers the turns of a seat that ended while one of its runs
+// waited, at the level fresh asks for ([executordomain.Reader.EndedSince]).
+func (x ExecutorReads) EndedSince(ctx context.Context, ask executordomain.EndedSinceAsk,
+	fresh statelog.Freshness) (executordomain.EndedSince, error) {
+	return call(ctx, x.r, opExecutorEndedSince, nil, executorEndedSinceArgs{Ask: ask, Fresh: fresh})
 }
 
 // Sessions answers one page of a seat's rows, the latest begun first.

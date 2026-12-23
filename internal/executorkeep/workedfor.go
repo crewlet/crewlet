@@ -1,0 +1,53 @@
+package executorkeep
+
+import (
+	"slices"
+	"unicode/utf8"
+)
+
+// WorkedForKind is the kind of whom a turn worked for.
+type WorkedForKind string
+
+const (
+	// WorkedForOwn is the seat's own work: a schedule's fire, a follow-up it
+	// set itself.
+	WorkedForOwn WorkedForKind = "own"
+	// WorkedForSeat is another seat, a person's or an agent's, by its handle.
+	WorkedForSeat WorkedForKind = "seat"
+	// WorkedForCredential is a credential acting as no seat, by its login.
+	WorkedForCredential WorkedForKind = "credential"
+	// WorkedForStranger is somebody the company does not know, who has no name.
+	WorkedForStranger WorkedForKind = "stranger"
+)
+
+// WorkedForKinds is the closed set.
+var WorkedForKinds = []WorkedForKind{WorkedForOwn, WorkedForSeat, WorkedForCredential, WorkedForStranger}
+
+// Valid reports whether k is one of [WorkedForKinds].
+func (k WorkedForKind) Valid() bool { return slices.Contains(WorkedForKinds, k) }
+
+// WorkedFor is whom a turn worked for, as its end records it: said to the
+// seat's other runs, never what decides what they are shown.
+type WorkedFor struct {
+	Kind WorkedForKind `json:"kind"`
+
+	// Name is the seat's handle or the credential's login, "" for the seat's
+	// own work and a stranger.
+	Name string `json:"name,omitempty" untrusted:"name"`
+}
+
+// WorkItemWithin reports whether ref is a work item's reference an end records,
+// "" for none included: at most [WorkItemMaxBytes] of UTF-8, each byte one JSON
+// writes as itself, as the ending's own words are ([plainWord]) and for their
+// reason.
+func WorkItemWithin(ref string) bool {
+	return len(ref) <= WorkItemMaxBytes && utf8.ValidString(ref) && jsonPlain(ref)
+}
+
+// Within reports whether w is one an end records, nil included: a kind a word
+// JSON writes as itself, a newer build's too, and a name within
+// [ActorMaxBytes].
+func (w *WorkedFor) Within() bool {
+	return w == nil || (w.Kind != "" && len(w.Kind) <= WordMaxBytes && plainWord(string(w.Kind)) &&
+		len(w.Name) <= ActorMaxBytes)
+}

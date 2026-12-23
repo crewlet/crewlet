@@ -133,12 +133,10 @@ func Declaration(c Candidate) []error {
 		}
 	}
 
-	// The versioned-field table and the build's version agree: a field above
-	// it makes the build retain, unread, records it wrote; a version no field
-	// introduced would be accepted from a newer peer and applied without the
-	// field it was minted for. Both stay silent until a rolling upgrade.
+	// The versioned-field table can be honoured: every name is one a record can
+	// state and a node can say it reads, within the bound its record has.
 	fields := c.Domain.RecordFields()
-	if err := fields.Check(c.Domain.RecordVersion()); err != nil {
+	if err := fields.Check(); err != nil {
 		add("%s: %w", name, err)
 	}
 	if again := c.Domain.RecordFields(); len(fields) != 0 && len(again) != 0 &&
@@ -147,11 +145,12 @@ func Declaration(c Candidate) []error {
 		add("%s hands out its own versioned-field table — its encoder stamps by it, so a "+
 			"caller's write would change every record: answer with RecordFields.Clone", name)
 	}
-	if len(fields) != 0 && c.Carrying == nil {
+	stated := slices.DeleteFunc(slices.Clone(fields), func(f statelog.VersionedField) bool { return f.Retired })
+	if len(stated) != 0 && c.Carrying == nil {
 		add("%s declares %d versioned field(s) and no record carrying one — the "+
 			"stamp is certified by encoding a record that carries each field, so "+
 			"a table without Carrying is a table nothing checks the paths of",
-			name, len(fields))
+			name, len(stated))
 	}
 
 	// The name is a durable key in three places unaware of each other: the

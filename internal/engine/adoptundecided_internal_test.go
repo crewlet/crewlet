@@ -641,8 +641,8 @@ func usageCheckpoint(t *testing.T, e *Engine, past uint64) {
 	s.haltApplier(running.domain.Name())
 	if err := e.backends.Store.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `
-			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_version)
-			VALUES (?, 0, ?, ?, ?, 0)
+			INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, applied_fields)
+			VALUES (?, 0, ?, ?, ?, '[]')
 			ON CONFLICT (stream) DO UPDATE SET seq = excluded.seq`,
 			running.spec.Name, int64(stats.LastSeq+past),
 			store.EncodeTime(stats.CreatedAt), store.EncodeTime(time.Now().UTC()))
@@ -723,7 +723,8 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			}
 			// A IS PAST B ON THE TRACKER, which claims identity; never by its usage days.
 			for log, past := range map[string]bool{tracker: true, days: false} {
-				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{log: {}}}
+				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{
+					log: {StreamCreatedAt: a.Domain(log).runner.KeyedTo()}}}
 				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
 					t.Errorf("A reads as past B's rows of %s: %v, want %v", log, got, past)
 				}

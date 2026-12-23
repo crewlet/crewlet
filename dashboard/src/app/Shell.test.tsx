@@ -91,7 +91,7 @@ const INCOMPLETE: CoverageFacts = {
   applied_through: 41,
   incomplete: {
     records: 3,
-    version: 4,
+    unread: ["Snapshot.Flow"],
     from: { stream: "CREWLET_WORK_LOG", generation: 1, seq: 42 },
     scope: [],
   },

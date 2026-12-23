@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/pushduty"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/speech"
@@ -74,7 +75,7 @@ type App struct {
 
 	// advisor is the advisor log's two sides and the duty over them
 	// (ADR-0164), nil on a node that reaches no copy; advisorFinding reads
-	// one finding as a person sees it; stopAdvisor ends the duty's loop.
+	// one finding as a person sees it.
 	advisor        AdvisorLog
 	advisorDuty    *duty.Duty
 	advisorFinding func(ctx context.Context, id string) (queries.AdvisorFinding, error)
@@ -82,7 +83,13 @@ type App struct {
 	// advisorWork is the work items a reassignment's re-check reads, nil
 	// where this node reads none.
 	advisorWork AdvisorWork
-	stopAdvisor func()
+
+	// push tells people what is new on their devices, nil on a node that can
+	// send no push message.
+	push *pushduty.Duty
+
+	// stopDuties ends the loop of each duty this node serves ([App.serve]).
+	stopDuties []func()
 
 	// dictation is the recognizer /ws/dictation serves.
 	dictation speech.Streamer
@@ -572,6 +579,14 @@ type Options struct {
 	// else leaves out; `crewlet run` always wires it.
 	Rooms *Rooms
 
+	// People is told whom this node's sockets say is using the dashboard
+	// ([presence.People]). Nil tells nobody, which is a node with no broker.
+	People stream.People
+
+	// Push is what the duty that tells people what is new on their devices
+	// takes of the engine ([Push]). Nil runs none.
+	Push *Push
+
 	// Objectives is the node's service objective meter, which every
 	// committed change the socket pushes is timed into (change visibility,
 	// [stream.Objectives]). Nil records nothing; `crewlet run` always wires
@@ -819,6 +834,7 @@ func New(opts Options) (*App, error) {
 
 		// THE ARTIFACT ROOMS, every half or none ([Rooms]).
 		Rooms:   opts.Rooms.streamRooms(),
+		People:  opts.People,
 		Metrics: opts.Rooms.metrics(),
 		// THE NODE'S OBJECTIVE METER, whatever the company keeps: every
 		// committed change the socket pushes is timed into it, an inbox
@@ -1107,6 +1123,9 @@ func New(opts Options) (*App, error) {
 		if sources.Work != nil {
 			a.advisorWork = sources.Work
 		}
+	}
+	if a.push, err = a.pushDuty(opts.Push, sources); err != nil {
+		return nil, err
 	}
 	a.queries = queries.NewRegistry()
 	queries.Register(a.queries, sources)
@@ -1770,7 +1789,27 @@ func (a *App) Start(ctx context.Context) {
 	a.stream.StartHealthTicks(ctx)
 	a.listens.Join(ctx)
 	a.startInsights(ctx)
-	a.startAdvisor(ctx)
+	if a.advisorDuty != nil {
+		a.serve(ctx, a.advisorDuty.Serve)
+	}
+	if a.push != nil {
+		a.serve(ctx, a.push.Serve)
+	}
+}
+
+// serve runs a duty's loop until Stop, on every node that serves the API: its
+// lease makes one of them do the work.
+func (a *App) serve(ctx context.Context, duty func(context.Context)) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		duty(ctx)
+	}()
+	a.stopDuties = append(a.stopDuties, func() {
+		cancel()
+		<-done
+	})
 }
 
 // Stop ends the tick, disconnects every client and leaves the fleet's
@@ -1781,8 +1820,8 @@ func (a *App) Stop(ctx context.Context) {
 	if a.stopInsights != nil {
 		a.stopInsights()
 	}
-	if a.stopAdvisor != nil {
-		a.stopAdvisor()
+	for _, stop := range a.stopDuties {
+		stop()
 	}
 	for _, stop := range a.stopRooms {
 		stop()

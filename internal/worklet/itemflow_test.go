@@ -47,7 +47,7 @@ func (h *flowHarness) record(subject worklet.Subject, op worklet.OpKind,
 	rec := worklet.MutationRecord{
 		Kind: kind,
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "op-" + strconv.FormatUint(h.seq+1, 10),
+			OpID:    "op-" + strconv.FormatUint(h.seq+1, 10),
 			Subject: subject, Op: op, CreatedAt: at, Writer: "node-a",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
 		},

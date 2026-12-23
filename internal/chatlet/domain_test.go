@@ -142,7 +142,7 @@ func TestTheFrameworksViewOfARecordCarriesBothHalvesOfTheGateQuestion(t *testing
 			t.Parallel()
 			payload, err := chatlet.Encode(chatlet.MutationRecord{
 				RecordEnvelope: chatlet.RecordEnvelope{
-					V: chatlet.RecordVersion, OpID: "op-" + string(tc.op),
+					Needs: []string{"suite.Unread"}, OpID: "op-" + string(tc.op),
 					Subject: tc.subject, Op: tc.op, Gen: 4,
 					Writer: "node-a", Scope: chatlet.ScopeSet{Subject: true},
 				},
@@ -170,11 +170,11 @@ func TestTheFrameworksViewOfARecordCarriesBothHalvesOfTheGateQuestion(t *testing
 					"record no build may be able to read cannot make")
 			}
 			if env.Gen != 4 || env.Writer != "node-a" ||
-				env.OpID != "op-"+string(tc.op) || env.V != chatlet.RecordVersion {
-				t.Errorf("the envelope carries v=%d gen=%d writer=%q op_id=%q — "+
-					"the eviction gate reads the writer, the version decides "+
+				env.OpID != "op-"+string(tc.op) || !slices.Equal(env.Needs, []string{"suite.Unread"}) {
+				t.Errorf("the envelope carries needs=%q gen=%d writer=%q op_id=%q — "+
+					"the eviction gate reads the writer, what it needs decides "+
 					"whether there is a second pass, and an ambiguous publish "+
-					"is resolved by the op id", env.V, env.Gen, env.Writer,
+					"is resolved by the op id", env.Needs, env.Gen, env.Writer,
 					env.OpID)
 			}
 			if got := d.InstallsGate(env); got != tc.gate {
@@ -215,7 +215,7 @@ func TestTheEvictionProbeReadsBothHalvesOfTheGate(t *testing.T) {
 				Scope: chatlet.ScopeSet{Subject: true},
 			},
 			Mutation: mustJSON(t, chatlet.Eviction{
-				V: chatlet.GateRecordVersion, NodeID: "node-b",
+				NodeID:    "node-b",
 				EvictedBy: "op", Readmitted: readmit,
 			}),
 		})

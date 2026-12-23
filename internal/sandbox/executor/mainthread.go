@@ -334,6 +334,7 @@ type mainThreadHarness interface {
 // summary in that walk where it would otherwise walk the record again.
 func (r *Runner) ReadMainThread(ctx context.Context, box sandbox.Sandbox,
 	ask sandbox.MainThreadAsk) sandbox.MainThreadReading {
+	box = homeFiles(box)
 
 	records, confirms := r.harness.(recordConfirmer)
 	confirms = confirms && len(ask.Takes) > 0

@@ -3,6 +3,7 @@ package gitlet
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,14 +156,14 @@ func TestOnlyARulesRefusalOfEveryCommandIsAnAttempt(t *testing.T) {
 	}
 }
 
-// ONLY AN ATTEMPT THAT OFFERED COMMITS STAMPS ITS RECORD at OfferedVersion,
-// through the production encoder: an attempt with none and an ordinary push
-// are stamped the base, and a record holding both an ordinary push and an
-// attempt with commits is stamped OfferedVersion.
+// ONLY AN ATTEMPT THAT OFFERED COMMITS NAMES THE COUNT on its record, through
+// the production encoder: an attempt with none and an ordinary push need
+// nothing, and a record holding both an ordinary push and an attempt with
+// commits names it.
 //
-// Mutations: drop the versionedFields row (stamped the base, red); tag Offered
-// without omitempty (every push stamped OfferedVersion, red).
-func TestOnlyAnAttemptThatOfferedCommitsStampsItsRecord(t *testing.T) {
+// Mutations: drop the versionedFields row (nothing named, red); tag Offered
+// without omitempty (every push names it, red).
+func TestOnlyAnAttemptThatOfferedCommitsNamesTheCount(t *testing.T) {
 	t.Parallel()
 	attempt := func(offered int) PushEntry {
 		e := pushEntry("attempt", Command{Ref: "refs/heads/locked", Old: ZeroOID, New: oid("L"),
@@ -173,23 +174,23 @@ func TestOnlyAnAttemptThatOfferedCommitsStampsItsRecord(t *testing.T) {
 	landed := pushEntry("landed", move("refs/heads/main", oid("A"), oid("B")))
 	for name, tc := range map[string]struct {
 		entries []PushEntry
-		want    int
+		want    []string
 	}{
-		"an attempt that offered two commits": {[]PushEntry{attempt(2)}, OfferedVersion},
-		"an attempt that offered none":        {[]PushEntry{attempt(0)}, baseRecordVersion},
-		"an ordinary push":                    {[]PushEntry{landed}, baseRecordVersion},
-		"an ordinary push and an attempt":     {[]PushEntry{landed, attempt(1)}, OfferedVersion},
+		"an attempt that offered two commits": {[]PushEntry{attempt(2)}, []string{"PushEntry.Offered"}},
+		"an attempt that offered none":        {[]PushEntry{attempt(0)}, nil},
+		"an ordinary push":                    {[]PushEntry{landed}, nil},
+		"an ordinary push and an attempt":     {[]PushEntry{landed, attempt(1)}, []string{"PushEntry.Offered"}},
 	} {
 		body, err := json.Marshal(PushBatch{RepoID: "stamp", Pushes: tc.entries})
 		if err != nil {
 			t.Fatal(err)
 		}
-		encoded, err := Encode(stampRecord(0, OpPush, string(body)))
+		encoded, err := Encode(stampRecord(OpPush, string(body)))
 		if err != nil {
 			t.Fatalf("%s: encode: %v", name, err)
 		}
-		if got := stampOf(t, encoded); got != tc.want {
-			t.Errorf("%s: stamped %d, want %d", name, got, tc.want)
+		if got := needsOf(t, encoded); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: needs %v, want %v", name, got, tc.want)
 		}
 	}
 }

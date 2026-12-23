@@ -162,21 +162,21 @@ func TestWhatIsNotAnAssignment(t *testing.T) {
 	}
 }
 
-// A WHOLE FILE IS READ AS A DOTENV TOOL READS IT (Hermes Agent's tokenizer):
+// A WHOLE FILE IS READ AS A DOTENV TOOL READS IT (python-dotenv, Hermes Agent's):
 // a byte-order mark, comments and blank lines set aside, an `export` prefix,
 // spaces around the name, double quotes with their escapes, single quotes as
 // written, a bare value ending at a `#` after a space and a quoted one at its
-// closing quote, and a name being whatever precedes the first `=` (MY-KEY). A
-// line with no `=` or no name, or a name assigned twice, is refused, and every
+// closing quote, a name being whatever precedes the first `=` (MY-KEY), and of one
+// assigned twice the last. A line with no `=` or no name is refused, and every
 // value FormatAssignment writes reads back.
 //
 // Mutation: keep a comment line or the export prefix, cut a bare value at a
 // `#` with no space before it, leave a double-quoted value's escapes in, or
-// take a line that is no assignment or a name assigned twice.
+// take a line that is no assignment, or the first of a name assigned twice.
 func TestAWholeFileIsReadAsADotenvToolReadsIt(t *testing.T) {
 	t.Parallel()
 	got, err := envfile.ReadFile([]byte("\ufeff# a comment\n\nexport A=1\n  B = two  \nC=\"x \\\"q\\\" \\\\ y\" # note\n" +
-		"D='a # b'\nE=foo#bar\nF=val # trailing\nG=\"open\nMY-KEY=dashed\n"))
+		"D=first\nD='a # b'\nE=foo#bar\nF=val # trailing\nG=\"open\nMY-KEY=dashed\n"))
 	want := map[string]string{"A": "1", "B": "two", "C": `x "q" \ y`, "D": "a # b", "E": "foo#bar", "F": "val", "G": `"open`,
 		"MY-KEY": "dashed"}
 	if err != nil || len(got) != len(want) {
@@ -188,9 +188,8 @@ func TestAWholeFileIsReadAsADotenvToolReadsIt(t *testing.T) {
 		}
 	}
 	for name, content := range map[string]string{
-		"a name assigned twice": "A=1\nexport A=2\n",
-		"a line with no =":      "A=1\nnoequals\n",
-		"no name":               "=value\n",
+		"a line with no =": "A=1\nnoequals\n",
+		"no name":          "=value\n",
 	} {
 		if _, err := envfile.ReadFile([]byte(content)); err == nil {
 			t.Errorf("%s was read", name)

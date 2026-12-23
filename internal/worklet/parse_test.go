@@ -249,7 +249,7 @@ func TestARelayedRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	t.Parallel()
 	w := delivery(t, parseRecord(&worklet.Notify{Kind: worklet.ChangeStatus,
 		Snapshot: worklet.Snapshot{Key: "ENG-1", Project: "ENG", Assignee: "cy"}}))
-	w.Body["v"] = worklet.RecordVersion + 1
+	w.Body["needs"] = []any{unreadField}
 
 	_, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), w,
 		registry(t, "ana", "cy"))
@@ -263,7 +263,7 @@ func TestARelayedRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 func parseRecord(n *worklet.Notify) worklet.MutationRecord {
 	return worklet.MutationRecord{
 		RecordEnvelope: worklet.RecordEnvelope{
-			V: worklet.RecordVersion, OpID: "op-1",
+			OpID:    "op-1",
 			Subject: worklet.TaskSubject("t-1"), Op: worklet.OpPatch,
 			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Writer: "node-a",
 			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},

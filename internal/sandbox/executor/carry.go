@@ -56,7 +56,8 @@ type sessionRecord struct {
 	from string
 	// why is why a run asked to continue a session started a new one
 	// ([sandbox.Result.FellBack]), as the box holds it: bounded by its one
-	// reader, where the result is built ([Runner.Collect]). "" for other runs.
+	// reader, where the result is built ([Runner.Collect]). "" for a run that
+	// continued, whatever the record's line says: a lost session is counted by it.
 	why string
 	// refused is the record's `refused` line, raw: the loss under which the
 	// run's script refused the session and started anew
@@ -76,7 +77,8 @@ type sessionRecord struct {
 	// unchecked is the record's `unchecked` line: what the launch could not
 	// check of its box, or loses, on the harness's release there
 	// ([hermesUnchecked]) or of the session it continues ([piUnchecked],
-	// [piEarlier], [piBehind]); "" where nothing. Hermes's and Pi's write one.
+	// [piEarlier], [piBehind], the Qwen Code helper's gapSaid); "" where nothing.
+	// Hermes's, Pi's and Qwen Code's write one.
 	unchecked string
 }
 
@@ -138,8 +140,11 @@ func parseSessionRecord(text string) sessionRecord {
 			rec.release = value
 		}
 	}
-	if rec.continued && len(from) <= recordFromMax {
-		rec.from = from
+	if rec.continued {
+		rec.why = ""
+		if len(from) <= recordFromMax {
+			rec.from = from
+		}
 	}
 	return rec
 }
@@ -416,6 +421,7 @@ func (r *Runner) archiveOf(rec sessionRecord, path string, size int64) *sandbox.
 // ([scrubTar]) reads what its first read; an agent rewriting it since is the
 // box's doing, which the restorer's checks meet.
 func (r *Runner) OpenCapture(ctx context.Context, box sandbox.Sandbox) (sandbox.SessionArchive, io.ReadCloser, error) {
+	box = homeFiles(box)
 	return r.openCapture(ctx, box, "")
 }
 
@@ -454,6 +460,7 @@ func (r *Runner) openCapture(ctx context.Context, box sandbox.Sandbox, bound str
 // Three answers, as a lease's: it can, it cannot (and why), and an error where
 // the box could not be asked, never read as either.
 func (r *Runner) CheckCarry(ctx context.Context, box sandbox.Sandbox, archive sandbox.SessionArchive) (sandbox.CarryCheck, error) {
+	box = homeFiles(box)
 	carries, ok := r.harness.(carrier)
 	if !ok {
 		return sandbox.CarryCheck{Loss: executorkeep.LossHarnessChanged,
@@ -473,26 +480,22 @@ func (r *Runner) CheckCarry(ctx context.Context, box sandbox.Sandbox, archive sa
 	return check, nil
 }
 
-// inPlaceGate is a [carrier] whose box continues no session, not even the
-// copy it holds, on a release it was not read for: Codex, Kimi Code, Copilot,
-// Muse Code, Hermes Agent, Pi and Antigravity CLI, whose one supported release
-// alone continues a session ([Codex.continuesInPlace], [Kimi.continuesInPlace],
-// [Copilot.continuesInPlace], [Muse.continuesInPlace], [Hermes.continuesInPlace],
-// [Pi.continuesInPlace], [AntigravityCLI.continuesInPlace]).
+// inPlaceGate is a [carrier] whose box is held to its releases' rule for the copy
+// it holds itself, as for one carried to it ([releaseRule]). Not Claude Code: its
+// rule is of what a session loses on its way between boxes ([ClaudeCode.Continues]).
 type inPlaceGate interface {
 	carrier
-	continuesInPlace(box string) (bool, string)
+	releases() releaseRule
 }
 
 // CheckInPlace answers whether box's harness continues the copy of a session
 // the box itself holds ([sandbox.SessionRestorer]), asked before a relaunch
 // in the box chooses the brief that continues it: yes without asking for a
-// harness that holds no release to it, else its release read as
-// [Runner.CheckCarry] reads it and held to its harness's rule
-// ([inPlaceGate]), and then the release that wrote the copy held to the
-// writer's ([carrier.ContinuesWriter]), so a copy a newer release wrote is
-// not continued by a box downgraded since. Three answers, as CheckCarry's.
+// harness that holds no release to it, else its release and the one that wrote
+// the copy held to its harness's rule ([inPlaceGate]), so a copy a newer release
+// wrote is not continued by a box downgraded since. Three answers, as CheckCarry's.
 func (r *Runner) CheckInPlace(ctx context.Context, box sandbox.Sandbox) (sandbox.CarryCheck, error) {
+	box = homeFiles(box)
 	gate, ok := r.harness.(inPlaceGate)
 	if !ok {
 		return sandbox.CarryCheck{Continues: true}, nil
@@ -502,9 +505,6 @@ func (r *Runner) CheckInPlace(ctx context.Context, box sandbox.Sandbox) (sandbox
 		return sandbox.CarryCheck{Why: silent}, err
 	}
 	check := sandbox.CarryCheck{Version: release, ResumeRead: r.resumeRead(release)}
-	if check.Continues, check.Why = gate.continuesInPlace(release); !check.Continues {
-		return check, nil
-	}
 	writer, unknown, err := copyWriter(ctx, box)
 	switch {
 	case err != nil:
@@ -513,28 +513,53 @@ func (r *Runner) CheckInPlace(ctx context.Context, box sandbox.Sandbox) (sandbox
 		check.Continues, check.Why = false, unknown
 		return check, nil
 	}
-	check.Continues, check.Why = gate.ContinuesWriter(writer)
+	check.Continues, check.Why = gate.releases().continues(release, writer)
 	return check, nil
+}
+
+// heldWriter is the release that wrote the copy of the session req continues in
+// box ([copyWriter]), or that it is unknown: the last run left no record, or one
+// of another session. Neither for a run that continues none, and for a harness no
+// release rule holds to its box's own copy.
+func (r *Runner) heldWriter(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (writer string, unknown bool, err error) {
+	if _, ruled := r.harness.(inPlaceGate); !ruled || req.Resume == "" {
+		return "", false, nil
+	}
+	rec, why, err := lastRecord(ctx, box)
+	if err != nil {
+		return "", false, err
+	}
+	if why == "" && (rec.id == "" || rec.id == req.Resume) {
+		writer = releaseOf(rec.release)
+	}
+	return writer, writer == "", nil
 }
 
 // copyWriter is the release that wrote the copy of a session box holds, as
 // [releaseOf] reads it: the release the record of the box's last run names
-// ([Paths.SessionRecord]), the run whose session a relaunch in the box is
-// offered, written before its harness ran. Why it is not known where the box
-// holds no record (a box reads a missing file as empty) or one it refuses;
-// an error where the box could not be asked.
+// ([lastRecord]), the run whose session a relaunch in the box is offered. Why it
+// is not known where that record is not; an error where the box could not be asked.
 func copyWriter(ctx context.Context, box sandbox.Sandbox) (writer, unknown string, err error) {
+	rec, unknown, err := lastRecord(ctx, box)
+	return releaseOf(rec.release), unknown, err
+}
+
+// lastRecord is the record of the session the box's last run ran in
+// ([Paths.SessionRecord]), written before its harness ran. Why it is not known
+// where the box holds none (a box reads a missing file as empty) or one it
+// refuses; an error where the box could not be asked.
+func lastRecord(ctx context.Context, box sandbox.Sandbox) (rec sessionRecord, unknown string, err error) {
 	recorded, refusal, err := readWhole(ctx, box, PathsFor(box).SessionRecord(),
 		"the record of the session its harness ran in")
 	switch {
 	case err != nil:
-		return "", "", fmt.Errorf("executor: reading the record of the box's last run: %w", err)
+		return sessionRecord{}, "", fmt.Errorf("executor: reading the record of the box's last run: %w", err)
 	case refusal != "":
-		return "", copyWriterUnknown + refusal, nil
+		return sessionRecord{}, copyWriterUnknown + refusal, nil
 	case strings.TrimSpace(recorded) == "":
-		return "", copyWriterUnknown + "its last run left no record", nil
+		return sessionRecord{}, copyWriterUnknown + "its last run left no record", nil
 	}
-	return releaseOf(parseSessionRecord(recorded).release), "", nil
+	return parseSessionRecord(recorded), "", nil
 }
 
 // copyWriterUnknown opens why a box continues no copy whose writer it cannot
@@ -637,6 +662,7 @@ type resumeGated interface{ resumeRefusal() executorkeep.Loss }
 // loss ([Runner.ResumeRefusal]); "" for any other line, or none. A record the
 // box refuses to hand over is an error, as one it could not be asked for is.
 func (r *Runner) FellBackRefusal(ctx context.Context, box sandbox.Sandbox) (executorkeep.Loss, error) {
+	box = homeFiles(box)
 	recorded, refusal, err := readWhole(ctx, box, PathsFor(box).SessionRecord(),
 		"the record of the session its harness runs in")
 	switch {
@@ -734,8 +760,7 @@ func releaseReads(version string) bool {
 // taken for a current release's, which a box older than its writer would then
 // continue.
 func writerNamedNoRelease(harness string) string {
-	return fmt.Sprintf("the session was written by a %s that named no release this build reads, so no "+
-		"box continues it", harness)
+	return fmt.Sprintf("the %s that wrote the session named no release this build reads, so no box continues it", harness)
 }
 
 // carriedOlder is the reason a box's release cannot continue a session a newer

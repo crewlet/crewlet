@@ -519,9 +519,8 @@ func (d *checksDecision) changeRead(ctx context.Context, tx *sql.Tx, change stri
 		return &statelog.Unavailable{
 			Reason:   statelog.ReasonDeferred,
 			Position: deferral.Position,
-			Detail: fmt.Sprintf("this node holds a record at version %d it cannot decode, at %s, whose scope "+
-				"covers change %s — a check's write reads that change's rows, which are stale here, and "+
-				"another node can serve it", deferral.Version, deferral.Position, change),
+			Detail: fmt.Sprintf("this node holds %s, whose scope covers change %s — a check's write reads that "+
+				"change's rows, which are stale here, and another node can serve it", deferral.Told(), change),
 		}
 	}
 	if !slices.Contains(d.reads, path) {

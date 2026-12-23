@@ -111,10 +111,12 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	case KindRetention:
 		return applyExpire(ctx, tx, c, payload)
 	}
-	// A kind this build does not know at a version it reads is a writer
-	// publishing a kind it never declared; failing makes that visible.
+	// A kind this build does not know reaches here only when the record names
+	// no field for it: a writer publishing a kind it never declared, which
+	// failing makes visible.
 	return 0, fmt.Errorf("advisordomain: %s is not a kind this build applies, and the record "+
-		"at %s claims version %d", record.Subject.Kind, rec.Position, record.V)
+		"at %s names no field that says so: a kind is declared before it is published",
+		record.Subject.Kind, rec.Position)
 }
 
 // ---- a finding ---------------------------------------------------------- //
@@ -723,8 +725,8 @@ var expiryStatements = []struct {
 }
 
 // applyExpire records the day's expiry once, and removes what is past each
-// retention it names: a statement whose span is zero (an expiry an older
-// build wrote, which carried instants) removes nothing.
+// retention it names: a statement whose span is zero removes nothing, never
+// everything.
 func applyExpire(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
 	e, ok := payload.(Expiry)
 	if !ok {

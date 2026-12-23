@@ -122,8 +122,8 @@ func TestALandingIsDecidedAgainstTheTipItsHomeRead(t *testing.T) {
 // change's merge, so a seat's made in a turn for somebody tells the other
 // authors it merged for that somebody. dev's change into release lands by a
 // merge commit pushed onto release: cto's, in a turn founder woke, routes
-// founder beside cto at version 2, and dev, its owner, is woken by cto for
-// founder; cto's for nobody, and a person's, carry nobody at version 1, and
+// founder beside cto, and dev, its owner, is woken by cto for
+// founder; cto's for nobody, and a person's, carry nobody, and
 // dev is woken by the pusher alone.
 //
 // Mutations: landingPusher reading no carrier, or the landing's decide handing
@@ -143,18 +143,16 @@ func TestALandingTheHomeFoundWakesForWhomItsMergingPushWasMade(t *testing.T) {
 		pusher gitlet.Principal
 		via    gitlet.PushVia
 		f      types.WrittenFor
-		// carries is whom the landing's routing carries, at version v, and
-		// writer who the wake that tells dev of it is written by.
+		// carries is whom the landing's routing carries, and writer who the
+		// wake that tells dev of it is written by.
 		carries *types.WorkingFor
-		v       int
 		writer  types.NotificationWriter
 	}{
 		{"cto's merging push made for founder", "web", cto, gitlet.ViaEngine, types.ForTurn(founder), founder,
-			gitlet.WorkingForVersion,
 			types.NotificationWriter{Kind: iam.ActorAgent, Seat: "cto", WorkingFor: founder}},
-		{"cto's merging push made for nobody", "app", cto, gitlet.ViaEngine, types.ForTurn(nil), nil, 1,
+		{"cto's merging push made for nobody", "app", cto, gitlet.ViaEngine, types.ForTurn(nil), nil,
 			types.NotificationWriter{Kind: iam.ActorAgent, Seat: "cto"}},
-		{"a person's merging push", "api", ada, gitlet.ViaGit, types.ForNobody(), nil, 1,
+		{"a person's merging push", "api", ada, gitlet.ViaGit, types.ForNobody(), nil,
 			types.NotificationWriter{Kind: iam.ActorHuman, Seat: "founder"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,9 +178,10 @@ func TestALandingTheHomeFoundWakesForWhomItsMergingPushWasMade(t *testing.T) {
 			if len(routings) != 1 || !routings[0].Merged || routings[0].Actor != tc.writer.Seat {
 				t.Fatalf("the landing carries %+v, want the change merged by %s", routings, tc.writer.Seat)
 			}
-			if f, v := routings[0].WorkingFor, n.recordAt(res.Position).V; !reflect.DeepEqual(f, tc.carries) ||
-				v != tc.v {
-				t.Errorf("the landing's routing carries %+v at version %d, want %+v at %d", f, v, tc.carries, tc.v)
+			if f, needs := routings[0].WorkingFor, n.recordAt(res.Position).Needs; !reflect.DeepEqual(f, tc.carries) ||
+				!slices.Equal(needs, routingNeeds(tc.carries)) {
+				t.Errorf("the landing's routing carries %+v and its record needs %v, want %+v and %v", f, needs,
+					tc.carries, routingNeeds(tc.carries))
 			}
 			_, relayed, routed := wakesOf(t, feedRecord(t, n, res.Position))
 			switch {

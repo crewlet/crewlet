@@ -77,8 +77,12 @@ func gatedSkillDirs(g gatedCheckout) []skillDir {
 // claims, nil where every checkout is claimed whatever its size: take reserves
 // what handing h costs, saying how where it is not whole, false where even
 // that does not fit, and h then waits for a later firing ([handCheckouts]).
+// lists is whether h's skills may be listed now, beside leftOut, the lines of what
+// the firing leaves out, and what reserves the room for it; where not, they are
+// owed ([owedFile]).
 type claimRoom interface {
 	take(h handedCheckout, said *skips) bool
+	lists(h handedCheckout, leftOut []string) (hold func(), fits bool)
 }
 
 // taken is the skill of the home's found by name, where g answers (nil for

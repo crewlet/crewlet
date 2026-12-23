@@ -61,7 +61,7 @@ func serviceInstruments() []Instrument {
 			Name: TrackerFeedDeferred, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"source", "reason"},
 			Shows: "Change records handed back for a peer that can read them, " +
-				"once per delivery: a version (`newer_record`) or an envelope " +
+				"once per delivery: a field (`newer_record`) or an envelope " +
 				"(`newer_envelope`) a newer build writes, or a frame sealed under " +
 				"a key this node does not hold (`unknown_key`). A rolling upgrade's " +
 				"or a key rotation's ordinary traffic for its minutes; one that " +
@@ -139,6 +139,19 @@ func serviceInstruments() []Instrument {
 				"shown the link to send instead: `full` (1000 mails already waiting), " +
 				"`refused` (a field the hook would refuse, such as a name holding a " +
 				"domain) or `unavailable` (the coordination store did not answer).",
+		},
+
+		// ---- push notifications -----------------------------------------
+		{
+			Name: PushMessages, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"service", "outcome"},
+			Shows: "Attempts to hand a push message to a browser's push service, by whose " +
+				"it is (`google`, `mozilla`, `apple`, `microsoft`, `other`) and what came of " +
+				"it (`delivered`: the service took it; `gone`: it no longer has the browser, " +
+				"which is removed; `refused`: it will not take the message or this node's " +
+				"signature; `retry`: no answer, an outage or a cap). A service with `retry` and no " +
+				"`delivered` is one this node can't reach: its people are told nothing until " +
+				"it can. A run of `refused` from every service is this node's clock.",
 		},
 
 		// ---- the notification service's inbound group ------------------
@@ -583,7 +596,7 @@ func serviceInstruments() []Instrument {
 				"stream refused the text; `changed`, the file was cut or written over " +
 				"while it was read, or read short; `grown`, a file read whole grew " +
 				"meanwhile; `too_large`, past the whole-read cap; `not_regular`; " +
-				"`unreachable`, a path that leads out of the box, loops or is closed by its permissions; " +
+				"`unreachable`, a path that leads out of the box or into the engine's own directory, loops or is closed by its permissions; " +
 				"`unsettled`, a stream still being written whose redaction had settled " +
 				"too little to show its end; `unreached`, a record the run's own script " +
 				"ended before reading). The " +

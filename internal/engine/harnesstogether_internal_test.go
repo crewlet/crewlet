@@ -19,7 +19,7 @@ import (
 // THE STORE A TAKE MEANS NOTHING WITHOUT REACHES THE LOG'S WRITER, which alone
 // decides by it, however the take gets there: applied at once, its store sealed
 // or left out; or after a wait, its store copied to a fresh key, gone, or never
-// filed since an earlier take's waits. A take that waited is of a record version
+// filed since an earlier take's waits. A take that waited is of an entry version
 // a build that would drop the field leaves waiting.
 //
 // Mutations, each red: leave it off the apply, out of the waiting record, or off

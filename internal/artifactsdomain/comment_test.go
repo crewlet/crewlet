@@ -128,9 +128,9 @@ func TestACommentRidesItsThreadsSubjectNeverTheArtifacts(t *testing.T) {
 		if len(path) != 1 || !strings.HasPrefix(path[0], artifactsdomain.ArtifactScope(id.String()).Paths[0]+"/") {
 			t.Errorf("%s is scoped %v, not beneath its artifact", rec.Op, path)
 		}
-		if rec.V != artifactsdomain.CommentVersion {
-			t.Errorf("%s is stamped version %d, want %d: an older build must retain it", rec.Op, rec.V,
-				artifactsdomain.CommentVersion)
+		if needs := []string{"Subject.Kind comment"}; !slices.Equal(rec.Needs, needs) {
+			t.Errorf("%s states it needs %q, want %q: a build without comments must retain it", rec.Op,
+				rec.Needs, needs)
 		}
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(ops)), slices.Sorted(slices.Values(artifactsdomain.CommentOps))) {

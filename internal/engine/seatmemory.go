@@ -46,8 +46,8 @@ func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 	return seatMemoryDelete{
 		writes: e.router.ExecutorWrites(), reads: e.router.ExecutorReads(), now: e.now, with: executor.MemoryGoesWith,
 		readers: func(ctx context.Context) string {
-			return e.executorRecordReaders(ctx, executordomain.HarnessRecordVersion,
-				"a seat's harness files are")
+			return e.executorRecordReaders(ctx, executordomain.HarnessRecordNeeds(),
+				"a seat's harness files")
 		},
 		announce: e.announceSeatMemoryDeleted,
 	}.remove(ctx, by, t)

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -100,6 +102,12 @@ type Presence interface {
 		focus presence.Focus) error
 	Leave(room presence.Room, session string)
 	OnChange(fn func(presence.Change)) (stop func())
+}
+
+// People is who is using the dashboard, as the socket tells it
+// ([presence.People]).
+type People interface {
+	Using(person uuid.UUID)
 }
 
 // Metrics is the recorder the socket's pushes report through.

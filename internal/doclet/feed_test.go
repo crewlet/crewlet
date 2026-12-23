@@ -5,7 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -250,12 +249,12 @@ func TestTheLeadFallbackDropsAHandleTheCompanyNoLongerEmploys(t *testing.T) {
 // answered "no wake".
 //
 // The page's record is real — written through the store, its frame opened —
-// and only its version is moved past what this build decodes, so the envelope
-// still reads and the rules are a newer build's. Answered "no wake", the feed
+// and only what it needs is moved past what this build reads, so the envelope
+// still decodes and the rules are a newer build's. Answered "no wake", the feed
 // acknowledges it for the whole fleet and the watcher's wake is gone (#838);
 // answered with the feed's deferral, a peer on the newer build derives it.
 //
-// Mutation: answer the future-version arm with no wake, and the deferral is
+// Mutation: answer the unread-record arm with no wake, and the deferral is
 // gone.
 func TestAPageRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	t.Parallel()
@@ -265,7 +264,7 @@ func TestAPageRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	if err := json.Unmarshal(r.lastRecord(), &raw); err != nil {
 		t.Fatalf("read the record: %v", err)
 	}
-	raw["v"] = json.RawMessage(strconv.Itoa(doclet.RecordVersion + 1))
+	raw["needs"] = json.RawMessage(`["PagePatch.Later"]`)
 	future, err := json.Marshal(raw)
 	if err != nil {
 		t.Fatalf("re-encode: %v", err)
@@ -294,7 +293,7 @@ func TestAPageRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 func TestARelayedPageRecordANewerBuildWroteIsDeferredToAPeer(t *testing.T) {
 	t.Parallel()
 	future, err := encodeSuiteRecord(string(doclet.KindPage), "page-1", "op-1",
-		doclet.RecordVersion+1)
+		[]string{"PagePatch.Later"})
 	if err != nil {
 		t.Fatalf("encode a newer build's record: %v", err)
 	}

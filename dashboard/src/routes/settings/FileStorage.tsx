@@ -380,9 +380,14 @@ export function FileStorage({ objects, now }: { objects?: FleetObjects; now: num
           <Card.Body padding="md">
             <Callout variant="warning" role="status">
               <span>
-                Unfinished uploads couldn’t be cleared: {reported.collect.sweep_error}. On S3, grant{" "}
-                <InlineCode>s3:ListBucketMultipartUploads</InlineCode> and{" "}
-                <InlineCode close=".">s3:AbortMultipartUpload</InlineCode>
+                Unfinished uploads couldn’t be cleared: {reported.collect.sweep_error}.
+                {reported.backend.startsWith("s3:") && (
+                  <>
+                    {" "}
+                    This needs <InlineCode>s3:ListBucketMultipartUploads</InlineCode> and{" "}
+                    <InlineCode close=".">s3:AbortMultipartUpload</InlineCode>
+                  </>
+                )}
               </span>
             </Callout>
           </Card.Body>

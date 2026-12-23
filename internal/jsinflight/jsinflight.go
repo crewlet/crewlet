@@ -38,12 +38,13 @@
 //
 // # Why one package
 //
-// Two writers publish conditionally to replicated streams — [internal/coord/kv]
-// to the coordination buckets and [internal/queue/jetstream] to the state
-// logs — and the rule is a fact about the server, not about either. Written
-// twice it would drift the way [internal/jsprovision]'s rule did before it was
+// Three writers publish conditionally to replicated streams —
+// [internal/coord/kv] to the coordination buckets, [internal/queue/jetstream]
+// to the state logs and [internal/objstore/natsobj] an object's metadata to the
+// file bucket — and the rule is a fact about the server, not about any. Written
+// more than once it would drift the way [internal/jsprovision]'s rule did before it was
 // a package. It imports the JetStream client and the engine's backoff leaf and
-// nothing else, so either side can take it without taking the other.
+// nothing else, so each can take it without taking the others.
 // [internal/statelog]'s appender reaches the log through the second and reads
 // 10071 alone as a refusal, so 10164 is a compare-and-set answer nowhere else in
 // the tree.

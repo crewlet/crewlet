@@ -68,8 +68,7 @@ func (Pi) MCPCallCeiling() time.Duration { return 0 }
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Pi) ResidentPeak() ResidentPeak { return measuredPeak("1.6.0", 121, 231, 507, 909, 1511) }
 
-// resumesOnLaunchRoute: measured on 1.6.0, the one release supported
-// ([launchRouted]): created on a
+// resumesOnLaunchRoute: measured on 1.6.0 ([launchRouted]): created on a
 // models.json provider whose baseUrl was stub A, `--session` on its file with
 // it at stub B, with another provider name, and with both configured and
 // `--model` naming B's; each resumed request (1935 bytes, the first run's
@@ -88,12 +87,11 @@ func (Pi) NoteInstruction() string { return PiSteerInstruction }
 // and loads it, measured on 1.6.0), whose loads the extension reports.
 func (Pi) HandsSkills() bool { return true }
 
-// piSupported is the one Pi release this build drives, its profile's executor
-// floor ([runnerFloor]), every behaviour here measured on it (the boundary
-// hooks the notes are handed over at, the extension's MCP registration, the
-// session format): an older release is refused at the run's start, a newer
-// one runs with a new session every time, and a session is continued only
-// between boxes on exactly this release ([Pi.Continues], [piSessionGate]).
+// piSupported is the Pi release this runner is written for, its profile's
+// executor floor ([runnerFloor]), every behaviour here measured on it (the
+// boundary hooks the notes are handed over at, the extension's MCP registration,
+// the session format): an older release is refused at the run's start, a newer
+// one runs, and it is the oldest whose sessions are continued ([Pi.releases]).
 func piSupported() string { return runnerFloor(PiName) }
 
 // Session is the session a Pi run works in ([Harness.Session]): the one it
@@ -181,7 +179,7 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	// said, each step whatever came of the other ([everyStep]); a run killed
 	// outright leaves the put-back to the next run's clear ([homeKeeper]).
 	home := Pi{}.checkoutHome(paths)
-	line(`piput() { %s; }`, everyStep(home.restore(), home.saySkipped()))
+	line(`piput() { %s; }`, home.ended(Pi{}.homeRestore(paths)))
 	line(`piquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; piput; exit "$1"; }`)
 	line(`trap piput EXIT; trap 'piquit 143' TERM; trap 'piquit 130' INT; trap 'piquit 129' HUP`)
 	line(`mkdir -p %s %s || exit 1`, q(paths.PiAgentDir()), q(paths.PiCheckoutSkills()))
@@ -211,9 +209,8 @@ at() { [ -n "$n" ] && { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt
 }
 
 // piReleaseRefusal ends the run before anything starts on a box whose Pi names
-// no release ([piReleaseParse]: a pre-release is never the supported one) or
-// one older than [piSupported], saying what it printed and which it needs. A
-// newer release runs, with a new session every time ([piSessionGate]).
+// no release ([piReleaseParse]: a pre-release is none) or one older than
+// [piSupported], saying what it printed and which it needs. A newer one runs.
 func piReleaseRefusal() string {
 	return fmt.Sprintf(`[ -n "$n" ] || { echo "crewlet: this box's pi --version printed '$v', which names no release the pi runner reads (a bare MAJOR.MINOR.PATCH, never a pre-release); it supports Pi %[1]s: install that release in the box image" >&2; exit 1; }
 at %[2]s || { echo "crewlet: this box runs Pi $n, older than %[1]s, the release this build supports: install %[1]s in the box image" >&2; exit 1; }
@@ -247,16 +244,17 @@ func piHolds(file string) string {
 // piWholeProgram exits 0 where pi would continue the session file its first
 // argument names, under the id its second gives, with no message lost, and
 // [piDamaged] where it would not: another header, a parent missing or named by none
-// on the way from its last entry to the root (pi writes null for a root), or a
-// message entry there that holds nothing, on which pi ends. NO MESSAGE IS LOST above
-// the file's first one, the system message holding the whole prompt, nor past what
-// the newest compaction kept; but there pi starts from its default tools and the
-// system messages it still reaches, so the session's are printed for `--tools`: the
-// compaction's own, as every later one changed them, and the rest of [piTools] as
-// off. READ AS PI READS IT, by JSON.parse, lines ending at a newline alone and one
-// that does not parse passed over. Any other exit is no answer.
+// on the way from its last entry to the root (null for a root), or an empty message
+// there, on which pi ends. NO MESSAGE IS LOST above the first, the system message, nor
+// past what the newest compaction kept; but there pi starts from its default tools, so
+// the session's are printed for `--tools`: the compaction's own, as later ones changed
+// them, and the rest of [piTools] as off. READ AS PI READS IT: lines end at a newline
+// alone, and one that does not parse is passed over. Any other exit is no answer.
+// AN ENTRY OF A KIND PI DOES NOT KNOW IS LEFT OUT without a word (1.6.0 and 1.11.0): how
+// many the model would be told are none of [piKinds] is printed last, after a space, and
+// a session with nothing else to tell is no whole one.
 const piWholeProgram = `const fs = require("fs"), [, file, id] = process.argv, up = new Map()
-const own = "` + piTools + `".split(" ")
+const own = "` + piTools + `".split(" "), kinds = "` + piKinds + `".split(" ")
 let head, last, first
 const names = (tools) => (Array.isArray(tools) ? tools : []).map((tool) => String(tool?.name))
 const entry = (line) => {
@@ -269,6 +267,7 @@ const entry = (line) => {
     const message = e.type === "message", said = message && e.message?.role === "system" ? e.message : undefined
     if (message) first ??= { id: e.id, whole: said?.sections?.preamble !== undefined && said.toolsAdded !== undefined }
     up.set(e.id, last = { id: e.id, parent: e.parentId, void: message && e.message == null,
+      odd: !kinds.includes(e.type), told: message ? !said : "` + piTold + `".split(" ").includes(e.type),
       system: said && { added: names(said.toolsAdded), removed: names(said.toolsRemoved) },
       ...(e.type === "compaction" && { kept: e.firstKeptEntryId ?? null,
         tools: e.systemMessage && names(e.systemMessage.toolsAdded) }) })
@@ -287,7 +286,7 @@ for (let n; (n = fs.readSync(fd, piece, 0, piece.length, null)) > 0;) {
 }
 entry(Buffer.concat(parts))
 let whole = head !== undefined && head.type === "session" && head.id === id
-let kept, tools, system = false, reached = false, begun = false
+let kept, tools, system = false, reached = false, begun = false, odd = 0, told = false
 const later = []
 for (let e = last; whole && e !== undefined; e = e.parent === null ? undefined : (e.parent && up.get(e.parent)) || null) {
   if (!e || e.seen || e.void) {
@@ -306,6 +305,10 @@ for (let e = last; whole && e !== undefined; e = e.parent === null ? undefined :
     break
   }
   e.seen = true
+  if (!reached) {
+    if (e.odd) odd++
+    told ||= e.told
+  }
   if (e.system) {
     system = true
     if (kept === undefined) later.push(e.system)
@@ -314,7 +317,17 @@ for (let e = last; whole && e !== undefined; e = e.parent === null ? undefined :
   reached ||= kept !== undefined && e.id === kept
   begun ||= first?.whole && e.id === first.id
 }
+if (odd > 0 && !told) whole = false
+if (whole && odd > 0) process.stdout.write(" " + odd)
 process.exitCode = whole ? 0 : 40`
+
+// piKinds is every kind of entry pi knows in a session's file, on 1.6.0 and 1.11.0
+// alike (read in both), and piTold those but a message it tells the model of.
+const (
+	piKinds = "message thinking_level_change model_change usage compaction branch_summary custom " +
+		"custom_message label session_info context_edit"
+	piTold = "compaction branch_summary custom_message"
+)
 
 // piTools is every tool pi itself brings on [piSupported], its `allToolNames`: one a
 // session never had is named nowhere in its file.
@@ -328,6 +341,10 @@ const piDamaged = 40
 // not be run to its end, which continues the session: only a file read to be
 // damaged is given up.
 const piUnchecked = "the Pi session it continues was not checked for damage: this box's node could not read it"
+
+// piUnknownKinds is what it says, before how many, of a session continued with entries
+// of a kind outside [piKinds] among those the model would be told.
+const piUnknownKinds = "Pi may leave out part of the session it continues, whose entries of a kind this engine does not know number "
 
 // piSavedUnchecked is what a pack on demand says of a session it packed unread
 // ([packUnchecked]), before why.
@@ -363,20 +380,12 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 		line(`%sif ! { mkdir -p %s && piheader "$s" > "$f"; }; then echo 'crewlet: the Pi session'"'"'s file could not be written, so the run does not start' >&2; exit 1; fi`,
 			why, q(paths.PiSessions()))
 	}
-	// THE RELEASE THAT WROTE A SESSION, beside its file, which a later run in
-	// this box reads before it continues its copy.
-	release := func() {
-		line(`printf '%%s\n' "$n" > "$f.release" 2> /dev/null || :`)
-	}
 	if !session.Continues {
 		line(`s=%s k=no w= u= f=%s`, q(session.ID), q(paths.PiSessionFile(session.ID)))
 		start("")
 		line(`set -- "$@" --session "$f"`)
-		release()
 		return b.String()
 	}
-	supported := " and a session is continued only between boxes on Pi " + piSupported() +
-		", the release this build supports"
 	staged := paths.SessionStaging()
 	carried := q(paths.SessionCarried())
 	from := q(staged + "/in/.pi/sessions/" + session.ID + ".jsonl")
@@ -384,6 +393,7 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`  u=`)
 	line(`  %s`, piWhole("a", `"$1"`))
 	line(`  case $? in 0) ;; %d) return 1;; *) u=%s a=;; esac`, piDamaged, q(piUnchecked))
+	line(`  case $a in *' '*) u=%s${a##* } a=${a%% *};; esac`, q(piUnknownKinds))
 	line(`}`)
 	// Whether the session's file here and the archive's end in one line: then
 	// neither held anything after the other.
@@ -403,13 +413,8 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 	// conversation.
 	line(`  mv -f %s "$f"`, from)
 	line(`}`)
-	line(`s=%s k=yes w= u= a= h= b= d= x= m= e= o= f=%s`, q(session.ID), q(paths.PiSessionFile(session.ID)))
-	// EXACTLY THE SUPPORTED RELEASE, the box's and the writer's of the copy
-	// it holds; a carried archive's writer was judged before the launch
-	// ([Pi.Continues]).
-	line(`[ "$n" = %s ] || w="this box runs Pi ${n:-$v},"%s`, piSupported(), q(supported))
-	line(`if [ -z "$w" ] && grep -qF %s "$f" 2> /dev/null; then h=1; x=$(cat "$f.release" 2> /dev/null) || x=; [ "$x" = %s ] || h=; fi`,
-		q(piConversation), piSupported())
+	line(`s=%s k=yes w= u= a= h= b= d= m= e= o= f=%s`, q(session.ID), q(paths.PiSessionFile(session.ID)))
+	line(`if grep -qF %s "$f" 2> /dev/null; then h=1; fi`, q(piConversation))
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
 		line(`if [ -n "$h" ] && [ -s %s ]; then h=; fi`, carried)
@@ -419,11 +424,15 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 			q(paths.SessionDigests()))
 	}
 	damaged := `m='its copy in this box is damaged, and '`
-	line(`if [ -n "$h" ] && ! piwhole "$f"; then h= x= %s; fi`, damaged)
+	line(`if [ -n "$h" ] && ! piwhole "$f"; then h= %s; fi`, damaged)
+	// THE COPY STANDING BY is held to the rule too, its own writer's.
+	line(`if [ -n "$b" ]; then`)
+	b.WriteString(bareReleaseShell("rv") + Pi{}.releases().judge(session.Writer))
+	line(`[ -z "$w" ] || b= w=; fi`)
+	b.WriteString(Pi{}.releases().gate(session, paths))
+	line(`if [ -n "$m" ] && [ ! -s %s ]; then w="${m}no archive of it was carried here"; fi`, carried)
 	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ] && [ -n "$x" ]; then w="its copy in this box was written by Pi $x,"%s`, carried, q(supported))
-	line(`  elif [ ! -s %s ]; then w="${m:-it is not in this box, and }no archive of it was carried here"`, carried)
-	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then e='this box has no tar and gzip to restore its archive with'`)
+	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then e='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! pirestore; then e="${e:-its archive could not be restored}"`)
 	// Continued only once its digest is recorded and read back, for
 	// [claudeSessionGate]'s reason.
@@ -461,7 +470,6 @@ func piSessionGate(session Session, paths Paths, rewired bool) string {
 			q(paths.PiExtensionFresh()), q(paths.PiExtension()))
 	}
 	line(`fi`)
-	release()
 	return b.String()
 }
 
@@ -491,49 +499,14 @@ func (Pi) layout() archiveLayout { return archiveTar }
 // charges is false: its meter counts nothing ([carrier.charges]).
 func (Pi) charges(string, string) bool { return false }
 
-// Continues reports whether a session written by Pi release writer can be
-// continued in a box whose Pi is release box ([carrier]): only both exactly
-// [piSupported]. A release that does not read is no release, the box's as
-// much as the writer's.
-func (p Pi) Continues(box, writer string) (bool, string) {
-	if ok, why := p.ContinuesWriter(writer); !ok {
-		return false, why
-	}
-	return p.continuesInPlace(box)
-}
+// releases is which releases of Pi continue a session ([releaseRule]).
+func (Pi) releases() releaseRule { return releaseRule{harness: "Pi", floor: piSupported()} }
 
-// ContinuesWriter is [Pi.Continues] judged of the writer alone ([carrier]):
-// only a session [piSupported] wrote; one any other release wrote, or one
-// whose writer named no release this build reads, is refused, saying so.
-func (Pi) ContinuesWriter(writer string) (bool, string) {
-	if writer == piSupported() {
-		return true, ""
-	}
-	wrote := fmt.Sprintf("Pi %.64s", writer)
-	if writer == "" {
-		wrote = "a Pi that named no release this build reads"
-	}
-	return false, fmt.Sprintf("the session was written by %s, and a session is continued only between "+
-		"boxes on Pi %s, the release this build supports", wrote, piSupported())
-}
+// Continues is the rule of [Pi.releases] on a session carried to box ([carrier]).
+func (p Pi) Continues(box, writer string) (bool, string) { return p.releases().continues(box, writer) }
 
-// continuesInPlace reports whether a box whose Pi is release box continues a
-// session at all, the copy it holds as much as one carried to it
-// ([inPlaceGate]): only on [piSupported], as the run's own gate holds it
-// ([piSessionGate]), so the engine asks before a relaunch hands the brief
-// that continues the box's copy. A box release that does not read
-// ([releaseReads]: none, a pre-release, a snapshot) is said to be none.
-func (Pi) continuesInPlace(box string) (bool, string) {
-	if box == piSupported() {
-		return true, ""
-	}
-	runs := fmt.Sprintf("this box runs Pi %.64s", box)
-	if !releaseReads(box) {
-		runs = "this box's Pi named no release this build reads"
-	}
-	return false, fmt.Sprintf("%s, and a session is continued only on Pi %s, the release this build supports",
-		runs, piSupported())
-}
+// ContinuesWriter is [Pi.Continues] judged of the writer alone ([carrier]).
+func (p Pi) ContinuesWriter(writer string) (bool, string) { return p.releases().writer(writer) }
 
 // meter is the take's meter of a Pi archive ([carrier.meter]): no figure.
 // This build reads no count or estimate of a Pi session's next request off
@@ -692,6 +665,7 @@ func (Pi) readsCommands() {}
 // removes first ([Pi.artifactDirs]).
 func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	skills := make(map[string]string, len(req.Skills))
 	for _, s := range req.Skills {
 		file, err := skillFile(s.Listed(), s.Description, s.Body)
@@ -760,7 +734,7 @@ func (p Pi) writeExtension(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	settings := piExtensionSettings{System: system, Cap: max(req.Limits.MaxTurns, 0),
 		Required: piRequired(servers), MCPFiles: piMCPFiles(paths), SettingsFiles: piSettingsFiles(paths),
-		Listed: len(skills) > 0, Checkouts: nested}
+		Listed: len(skills) > 0, Checkouts: nested, Record: paths.SessionRecord()}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		settings.Servers = append(settings.Servers, piServer{Name: name, Config: piMCP(servers[name])})
 	}

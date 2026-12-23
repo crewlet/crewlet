@@ -69,8 +69,9 @@ func (k ObjectKind) Valid() bool { return slices.Contains(ObjectKinds, k) }
 // expectation would refuse every one after the first.
 func (k ObjectKind) Arbitrated() bool { return k != KindBarrier && k != KindTrimmed }
 
-// InstallsGate reports a kind whose unknown version must STOP the applier. A
-// purge is this log's other gate, by its op on an ordinary store subject.
+// InstallsGate reports a kind that must STOP the applier where this build
+// cannot read the record. A purge is this log's other gate, by its op on an
+// ordinary store subject.
 func (k ObjectKind) InstallsGate() bool { return k == KindEviction }
 
 // Subject is the object a record is published on.
