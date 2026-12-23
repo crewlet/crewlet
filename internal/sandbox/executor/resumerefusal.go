@@ -115,11 +115,12 @@ var (
 )
 
 // resumeRefusals implements [resumeRefuser]: what the note helper prints of
-// app-server's answer (0.171.0 and 0.179.0), for an id it does not hold and for
-// a rollout whose first line is no header.
+// app-server's answer (0.171.0 and 0.179.0), for an id it does not hold, for
+// a rollout whose first line is no header and for one it reads nothing of.
 func (Codex) resumeRefusals() []resumeRefusal {
-	const opens = "notehelper: resuming the Codex session on this launch's model: codex refused thread "
-	return []resumeRefusal{{opens, "no rollout found for thread id"}, {opens, "does not start with session metadata"}}
+	const step = "notehelper: resuming the Codex session on this launch's model: codex "
+	return []resumeRefusal{{step + "refused thread ", "no rollout found for thread id"},
+		{step + "refused thread ", "does not start with session metadata"}, {opens: step + "reads nothing of thread "}}
 }
 
 // resumeRefusals implements [resumeRefuser]: the helper's end line for an id

@@ -100,6 +100,7 @@ func serveCodexStandIn(socket, record string) int {
 // record/methods: the threads record/threads holds ([standInThreads]), each listed
 // and read; initialize; account/login/start ([standInSignIn]); thread/resume,
 // recorded to record/resumes, refused in record/resume-refused's words;
+// thread/items/list, a thread it reads nothing of where record/reads-nothing exists;
 // thread/turns/list with a turn in flight, then as many token-usage updates as
 // record/steps says (each a model response); turn/steer, recorded to record/steers;
 // turn/interrupt, recorded to record/interrupted. Where record/server-dies exists,
@@ -147,6 +148,10 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 			}
 		case "modelProvider/list":
 			result = map[string]any{"defaultProviderId": "openai", "data": []any{}}
+		case "thread/items/list":
+			if _, err := os.Stat(filepath.Join(record, "reads-nothing")); err == nil {
+				result = map[string]any{"data": []any{}}
+			}
 		case "thread/turns/list":
 			result = map[string]any{"data": turns}
 		case "config/read":

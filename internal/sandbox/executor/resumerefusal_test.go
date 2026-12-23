@@ -77,6 +77,8 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 		"codex, a rollout with no header": {executor.NewCodex(), executor.Codex{}.Output, "",
 			codexSaid + "-32603 failed to read thread: thread-store internal error: failed to read session metadata " +
 				"/w/r.jsonl: rollout /w/r.jsonl does not start with session metadata" + codexEnds, true},
+		"codex, a rollout it reads nothing of": {executor.NewCodex(), executor.Codex{}.Output, "",
+			"notehelper: resuming the Codex session on this launch's model: codex reads nothing of thread " + id + codexEnds, true},
 		"codex, another error of its server": {executor.NewCodex(), executor.Codex{}.Output, "",
 			codexSaid + "-32603 internal error" + codexEnds, false},
 		"qwen code, an unknown id": {executor.NewQwenCode(), executor.QwenCode{}.Output,

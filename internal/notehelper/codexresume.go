@@ -17,6 +17,10 @@ import (
 // model is named here. The thread stays loaded: exec's resume joins it as it
 // stands, and so do the run's later turns (measured on 0.171.0 and 0.179.0,
 // against a stand-in model).
+//
+// A THREAD CODEX READS NOTHING OF IS NOT CONTINUED. Codex leaves out the lines of
+// a rollout it does not know without a word, so a run would answer with no
+// memory of its conversation ([holdsItems]).
 
 // resumeConfig is what -config names for codex-resume: the app-server's
 // socket, the bound on each of its answers in seconds (a load starts every
@@ -71,6 +75,31 @@ func codexResume(ctx context.Context, config string) error {
 	if _, err = a.call(ctx, "thread/resume",
 		map[string]any{"threadId": c.Thread, "excludeTurns": true, "modelProvider": providers.InForce}); err != nil {
 		return fmt.Errorf("codex refused thread %s: %w", c.Thread, err)
+	}
+	return holdsItems(ctx, a, c.Thread)
+}
+
+// holdsItems is an error where Codex says the loaded thread holds no item at
+// all. NONE, NEVER FEWER THAN EXPECTED: a compaction leaves fewer too. One is
+// asked for, so a long history is not sent. Codex's own refusal of the question
+// says nothing of the thread (it answers a session kept in its older form so),
+// nor does an answer that names no list: the run goes on.
+func holdsItems(ctx context.Context, a *appServer, thread string) error {
+	answer, err := a.call(ctx, "thread/items/list", map[string]any{"threadId": thread, "limit": 1})
+	if refused := (*rpcError)(nil); errors.As(err, &refused) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("asking what thread %s holds: %w", thread, err)
+	}
+	var page struct {
+		Items []json.RawMessage `json:"data"`
+	}
+	if err = json.Unmarshal(answer, &page); err != nil {
+		return fmt.Errorf("the answer to thread/items/list: %w", err)
+	}
+	if page.Items != nil && len(page.Items) == 0 {
+		return fmt.Errorf("codex reads nothing of thread %s", thread)
 	}
 	return nil
 }
