@@ -3405,6 +3405,8 @@ One shape, whether it came from the live projection or from the event store, wit
 
 `payload` is present only where the event was fetched by id or by trace: a listing never selects it.
 
+An event about a seat names it as `agent_id`, and an event of a meet the meet as `meet_id`; each is absent otherwise. So a client narrows the live rows it holds to one seat or one meet exactly as `/events?seat=` and `/events?meet_id=` narrow stored ones.
+
 A stored event also carries `node`, the node that **published** it (where the work it describes ran), on every read, listings included. It is not the node that answered with it: a node without the `data` role keeps no event log, and the data node keeping its events in [custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data) holds rows it never published. It is absent only on an event no node published (a test harness's).
 
 Every stored type reaches the activity feed (the snapshot's `events` and each `event` frame) except `auxiliary_spend`, which is accounting rather than activity: what auxiliary calls cost, coalesced per key per flush. It is a row like any other in `GET /events`, a turn's `turn` answer and a trace, and it reaches every spend figure through the rollups; it is never pushed as an `event` frame and never takes a row of the feed (see [Event System](../concepts/event-system.md)). A read merged with the feed or drawn beside it asks `feed_only=true` on `events` and `event_series` and gets the feed's rows alone, as the dashboard's event log, its Live strip and a seat's latest events do.
@@ -3538,7 +3540,7 @@ Single-shot bundle equal to the WebSocket handshake's first envelope: every sect
 
 Each `events` row is the payload-free feed shape: `id`, `type`, `timestamp`, `source`, `actor`, `summary`, `category`, `trace_id`, `span_id`, `parent_span_id`, `topic`, plus:
 
-- **`agent_id`**: the seat the event concerns (the store's own `agent_id`; absent for an event about no seat). It lets a client narrow LIVE rows to one seat exactly as `/events?seat=` narrows stored ones.
+- **`agent_id`** and **`meet_id`**: the seat and the meet the event concerns, as [every event names them](#an-event-on-the-wire).
 - **`refs`**: what `summary` names that a person can open, each `{kind, id, text}` with `text` the words the summary spells it with (absent where it names nothing; see [What a line names](#what-a-line-names)).
 - **`failed`**: `true` when the work the event reports did not succeed: an event carrying its own `failed` field (a phase or turn that died) or an event type that *is* a failure (`executor_failed`, `llm_unavailable`, `budget_exhausted`, `turn.guard_breach`). Deciding it once here spares a dashboard its own type list.
 

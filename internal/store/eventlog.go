@@ -129,6 +129,11 @@ type EventRecord struct {
 	// same name. A copy of the tag, as the promoted column is.
 	AgentID string `json:"agent_id,omitempty"`
 
+	// MeetID is the meet the event belongs to, named on the row for the same
+	// reason: a log narrowed to one meet filters its live rows by it, and
+	// dropped every stored row that did not say it. A copy of the tag, too.
+	MeetID string `json:"meet_id,omitempty"`
+
 	// Node is the node that PUBLISHED the event — the envelope's origin
 	// (events.Event.Node), which is where the work it describes ran — and
 	// NOT the node whose store the row was read from. The two were one until
@@ -1699,7 +1704,7 @@ func (s EventSnapshot) scan(ctx context.Context, withPayload bool, maxBytes int,
 func RecordBytes(rec EventRecord) int {
 	n := len(rec.Payload) + len(rec.ID) + len(rec.Type) + len(rec.Source) + len(rec.Category) +
 		len(rec.Summary) + len(rec.Actor) + len(rec.TraceID) + len(rec.SpanID) + len(rec.ParentSpanID) +
-		len(rec.WorkKey) + len(rec.AgentID) + len(rec.Node)
+		len(rec.WorkKey) + len(rec.AgentID) + len(rec.MeetID) + len(rec.Node)
 	for _, r := range rec.Refs {
 		n += len(r.Kind) + len(r.ID) + len(r.Text)
 	}
@@ -1722,6 +1727,7 @@ func finishRecord(rec *EventRecord, micros int64, tagJSON string) {
 	}
 	rec.Tags = tags
 	rec.AgentID = tags["agent_id"]
+	rec.MeetID = tags["meet_id"]
 	rec.Failed = types.Failed(rec.Type, false, tags["failed"] == "true")
 }
 
