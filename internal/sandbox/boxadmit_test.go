@@ -956,7 +956,7 @@ func TestALaunchsWaitForRoomEndsWithTheLaunch(t *testing.T) {
 // A LAUNCH ASKS WHETHER ITS WAIT FOR ROOM IS OVER ONLY WHILE IT WAITS: one admitted
 // at once never does, and one that waited stops asking with its room.
 //
-// Mutations, each red: ask from before the admission, or go on once it is made.
+// Mutation: go on asking once the admission is made, and this goes red.
 func TestALaunchAsksAfterItsWaitForRoomOnlyWhileItWaits(t *testing.T) {
 	t.Parallel()
 	for name, waits := range map[string]bool{"admitted at once": false, "after a wait": true} {
