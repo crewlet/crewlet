@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,6 +145,94 @@ exit 1
 	want := "crewlet: Claude Code 2.1.330 did not take the sign-in in " + p.ClaudeConfigDir() + ","
 	if said := boxFile(t, box, p.Err()); res.Success || !strings.Contains(said, want) {
 		t.Errorf("the run ended with success %v and says %q, want a failure and %q", res.Success, said, want)
+	}
+}
+
+// A CLAUDE CODE RUN SAYS WHOSE SIGN-IN IT USES WHERE IT IS NOT THE COMPANY'S: its
+// `.claude` is a link out of the box and the company set a Claude Code login for the
+// seat. Its error stream says it once and its record holds that alone. It says
+// nothing where the company set none, where the directory lies in the home, or where
+// a key, a token or a cloud goes before any login file, from the environment or a
+// settings file of the start directory; what signs nothing in is none of those.
+//
+// Mutations, each red: say it of every linked directory, of any login handed, or of
+// a directory in the home; pass over the environment, the settings or a switch
+// that is off; write the record before it.
+func TestAClaudeRunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
+	t.Parallel()
+	const says = "this box's Claude Code directory is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+	login := []string{".claude/.credentials.json"}
+	settings := sandbox.WorkspaceSubdir + "/.claude/settings"
+	for name, tc := range map[string]struct {
+		in     bool // `.claude` lies in the home, a directory or a link that stays in it
+		link   bool
+		logins []string
+		env    map[string]string
+		plant  map[string]string
+		says   string
+	}{
+		"a linked directory and a company login": {logins: login, says: says},
+		"a linked directory and no login":        {},
+		"a linked directory, another's login":    {logins: []string{".codex/auth.json"}},
+		"a directory in the home":                {in: true, logins: login},
+		"a link that stays in the home":          {in: true, link: true, logins: login},
+		"a token beside the login":               {logins: login, env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "placeholder"}},
+		"a key beside the login":                 {logins: login, env: map[string]string{"ANTHROPIC_API_KEY": "placeholder"}},
+		"a gateway's token beside the login":     {logins: login, env: map[string]string{"ANTHROPIC_AUTH_TOKEN": "placeholder"}},
+		"an identity beside the login":           {logins: login, env: map[string]string{"ANTHROPIC_IDENTITY_TOKEN_FILE": "/placeholder"}},
+		"a cloud beside the login":               {logins: login, env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}},
+		"a cloud that is off, a tool's key": {logins: login, says: says,
+			env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "False", "CLAUDE_CODE_USE_VERTEX": "0", "AWS_ACCESS_KEY_ID": "placeholder"}},
+		"a key a checkout's settings fetch": {logins: login,
+			plant: map[string]string{settings + ".json": `{"apiKeyHelper": "true"}`}},
+		"a token of the local settings": {logins: login,
+			plant: map[string]string{settings + ".local.json": "{\n  \"env\": {\n    \"ANTHROPIC_AUTH_TOKEN\" : \"placeholder\"\n  }\n}\n"}},
+		"settings that sign nothing in": {logins: login, says: says,
+			plant: map[string]string{settings + ".json": `{"env": {"NOTE": "apiKeyHelper"}}`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := realBox(t)
+			p := executor.PathsFor(box)
+			writeBoxStandIn(t, box, p.BinDir()+"/claude", `#!/bin/sh
+case "$1" in --version) echo '2.1.330 (Claude Code)'; exit 0;; esac
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+`)
+			if !tc.in || tc.link {
+				leads := t.TempDir()
+				if tc.in {
+					leads = filepath.Join(box.Home(), "elsewhere")
+					if err := os.Mkdir(leads, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(leads, p.ClaudeConfigDir()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plant(t, box, tc.plant)
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Logins: tc.logins, Env: tc.env})
+			errs, record := boxFile(t, box, p.Err()), boxFile(t, box, p.SessionRecord())
+			if !res.Success {
+				t.Fatalf("the run failed: %s\n%s", res.Error, errs)
+			}
+			if !strings.Contains(record, "\nunchecked "+tc.says+"\nrelease ") {
+				t.Errorf("the run's record is\n%s\nwant its unchecked line to be %q", record, tc.says)
+			}
+			var got []string // each line of the error stream that speaks of a sign-in, whole
+			for line := range strings.Lines(errs) {
+				if strings.Contains(line, "sign-in") {
+					got = append(got, strings.TrimSuffix(line, "\n"))
+				}
+			}
+			var want []string
+			if tc.says != "" {
+				want = []string{"crewlet: " + tc.says}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("the run's error stream says %q of a sign-in, want %q", got, want)
+			}
+		})
 	}
 }
 

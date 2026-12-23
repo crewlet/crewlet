@@ -67,10 +67,6 @@ func hermesOwnHome(paths Paths) string {
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
 }
 
-// hermesSignIn is what a run says that signs in with its linked Hermes home's
-// login in place of the company's ([hermesSignInSaid]).
-const hermesSignIn = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
-
 // hermesNotGiven opens what a run says whose Hermes home is the box's own and which
 // has not all of the company's Hermes login ([hermesSignInSaid]).
 const hermesNotGiven = "not given to the run, of the login the company set for the seat: "
@@ -88,15 +84,13 @@ const hermesNotGiven = "not given to the run, of the login the company set for t
 // reason. A FILE THAT IS THERE IS NOT NAMED: the seed may have written it before a
 // setup step made the link. NEVER WHOSE SIGN-IN WINS, which the files decide.
 func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
-	home := paths.HermesHome() + "/"
-	elsewhere := func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, home) }
-	logins := slices.DeleteFunc(slices.Clone(req.Logins), elsewhere)
+	logins := loginsBelow(req.Logins, paths, paths.HermesHome())
 	if len(logins) == 0 {
 		return ""
 	}
 	beside := ""
-	if settings := slices.DeleteFunc(slices.Clone(req.LoginFiles), func(rel string) bool {
-		return elsewhere(rel) || slices.Contains(logins, rel)
+	if settings := slices.DeleteFunc(loginsBelow(req.LoginFiles, paths, paths.HermesHome()), func(rel string) bool {
+		return slices.Contains(logins, rel)
 	}); len(settings) > 0 {
 		beside = strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%SETTINGS%", shellQuoteAll(settings)).Replace(
 			`  [ -n "$hhl" ] || [ -z "$hhk" ] || for hhf in %SETTINGS%; do
@@ -104,7 +98,7 @@ func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
   done
 `)
 	}
-	return strings.NewReplacer("%SIGNIN%", shellword.Quote(hermesSignIn), "%NOT%", shellword.Quote(hermesNotGiven),
+	return strings.NewReplacer("%SIGNIN%", shellword.Quote(signInKept("Hermes home")), "%NOT%", shellword.Quote(hermesNotGiven),
 		"%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins), "%BESIDE%", beside).Replace(`if [ "$hhin" = 1 ]; then unchecked %SIGNIN%; else hhl= hhk=
   for hhf in %LOGINS%; do
     if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="$hhl${hhl:+, }$hhf (a link there leads elsewhere, and Hermes finds what stands where it leads)"

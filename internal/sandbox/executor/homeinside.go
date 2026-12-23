@@ -54,6 +54,25 @@ const linkPlaceShell = `crgone() { crgo=; [ -L "$1" ] || [ ! -e "$1" ] || rmdir 
 rm -rf "$1" || return 1; [ -z "$crgo" ] || echo "crewlet: $1 stood in the place of a link, so it was removed with what it held" >&2; }
 `
 
+// uncheckedShell defines unchecked, which says $1 on the run's error stream and
+// keeps it in $unc for the session record's `unchecked` line ([sessionRecord]):
+// nobody reads the error stream of a run that succeeds.
+const uncheckedShell = "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n"
+
+// signInKept is what a run says that signs in with what its harness's directory,
+// named as a person knows it and linked out of the box, holds in place of the
+// login the company set ([sandbox.RunRequest.Logins]).
+func signInKept(directory string) string {
+	return "this box's " + directory + " is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+}
+
+// loginsBelow is those of files, a login's by their paths in the box's home, whose
+// place is below dir, a directory of it.
+func loginsBelow(files []string, paths Paths, dir string) []string {
+	return slices.DeleteFunc(slices.Clone(files),
+		func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, dir+"/") })
+}
+
 // homeSides is the [homeSide] of each of dirs, a directory of box by a name the
 // caller gives it ([homeInsideShell]); one inside is not named.
 func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string) (map[string]homeSide, error) {

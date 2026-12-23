@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // linkedClaudeHome is a box home whose `.claude` is a link out of it, to a
@@ -496,6 +498,35 @@ func TestAClaudeRunsSelectorMarkFollowsTheBoxsOwnDirectory(t *testing.T) {
 			if err != nil || out != want {
 				t.Errorf("with %q named the mark is judged in %q (%v, %s), want %q", named, out, err, said, want)
 			}
+		}
+	})
+}
+
+// EVERY VARIABLE THAT SIGNS CLAUDE CODE IN KEEPS THE RUN FROM SAYING THAT IT USES
+// THE LINKED DIRECTORY'S SIGN-IN, under every shell; without one it says so.
+//
+// Mutation, red: leave a route's keys, or what may sign, out of the names.
+func TestEveryVariableThatSignsClaudeCodeInKeepsTheSignInUnsaid(t *testing.T) {
+	t.Parallel()
+	names := claudeSignInNames()
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+		"ANTHROPIC_IDENTITY_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+		if !slices.Contains(names, name) {
+			t.Errorf("%s is none of the names: %v", name, names)
+		}
+	}
+	inEveryBoxShell(t, func(t *testing.T, argv []string) {
+		paths, _ := linkedClaudeHome(t, nil)
+		part := "unset " + strings.Join(names, " ") + "\n" + uncheckedShell + "said() { " + claudeSignInSaid(sandbox.RunRequest{Logins: []string{".claude/.credentials.json"}}, paths) + "}\n"
+		for _, name := range names {
+			part += "( export " + name + "=yes; said )\n"
+		}
+		if _, said, err := runClaudeHome(t, argv, paths, true, part); err != nil || said != "" {
+			t.Errorf("with one of %v each it says %q (%v), want nothing", names, said, err)
+		}
+		want := "crewlet: " + signInKept("Claude Code directory") + "\n"
+		if _, said, err := runClaudeHome(t, argv, paths, true, part+"said\n"); err != nil || said != want {
+			t.Errorf("with none it says %q (%v), want %q", said, err, want)
 		}
 	})
 }

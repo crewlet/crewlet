@@ -1,8 +1,12 @@
 package executor
 
 import (
+	"slices"
 	"strings"
+	"sync"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -111,6 +115,45 @@ crinhome "$chd"; case $? in
 *) chno "$chd is a link this box cannot follow" ;;
 esac
 `
+
+// claudeSignInNames is every variable that signs Claude Code in, or may, with none
+// of the switches of a cloud on: those switches, and each key, token or identity
+// its profile names for its own service.
+var claudeSignInNames = sync.OnceValue(func() []string {
+	p, _ := harnessprofile.Builtin(ClaudeCodeName)
+	names := p.CredentialEnvNames(nil)
+	for _, r := range p.SignInRoutes {
+		if r.Switch == "" {
+			names = append(names, r.MaySign...)
+		}
+	}
+	return slices.Compact(slices.Sorted(slices.Values(names)))
+})
+
+// claudeSignInSaid is the part of a run's script that says whose sign-in the run
+// uses ([signInKept]), after [claudeHome]: where the company set a Claude Code
+// login for the seat and the harness is started on the linked directory's, by the
+// one look that decided it (chout). The engine's own log can't say it to the run: a
+// setup step may have made the link once the login was there.
+//
+// ONLY WHERE A LOGIN FILE CAN SIGN THE RUN IN: a key, a token or a cloud goes
+// before one, so where the environment, the start directory's settings or the
+// managed ones hold any ([claudeSignInNames], apiKeyHelper) it says nothing. The
+// home's own settings are the linked directory's, whose sign-in it then is.
+func claudeSignInSaid(req sandbox.RunRequest, paths Paths) string {
+	if len(loginsBelow(req.Logins, paths, paths.ClaudeConfigDir())) == 0 {
+		return ""
+	}
+	names := claudeSignInNames()
+	return `if [ -n "$chout" ]; then chk=
+  for chn in ` + strings.Join(names, " ") + `; do eval "chv=\${$chn:-}"
+    case $chv in '' | 0 | [Nn][Oo] | [Oo][Ff][Ff] | [Ff][Aa][Ll][Ss][Ee]) ;; *) chk=1 ;; esac; done
+  for chf in ` + strings.Join(claudeManagedSettings, " ") + ` "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json"; do
+    ! grep -qE '"(apiKeyHelper|` + strings.Join(names, "|") + `)"[[:space:]]*:' "$chf" 2> /dev/null || chk=1; done
+  [ -n "$chk" ] || unchecked ` + shellword.Quote(signInKept("Claude Code directory")) + `
+fi
+`
+}
 
 // claudeHomeEnded is the part of a run's script that says, its harness over, where
 // the release did not keep its sign-in in the linked `~/.claude` ([claudeHome]):

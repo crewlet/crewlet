@@ -255,14 +255,15 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		line(`if at %s; then set -- "$@" --effort %s; fi`, floorArgs(claudeEffortFloor), shellword.Quote(req.Effort))
 	}
 	b.WriteString(claudeSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
+	// WHERE IT KEEPS ITS STATE, before what the totals read off it, and whose
+	// sign-in it uses, before the record that says so.
+	b.WriteString(claudeHome(paths, true) + uncheckedShell + claudeSignInSaid(req, paths))
 	// THE RECORD, before the harness starts, so a run killed before it reported
 	// anything still says which session it took up, and why it began again
 	// where it did. The release last, as the harness printed it
 	// ([parseSessionRecord]).
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nunchecked %%s\nrelease %%s\n' "$s" "$k" "$w" "$unc" "$v" > %s`,
 		shellword.Quote(paths.SessionRecord()))
-	// WHERE IT KEEPS ITS STATE, before what the totals read off it.
-	b.WriteString(claudeHome(paths, true))
 	b.WriteString(claudeTotalsBefore(paths))
 	// THE RUN'S OWN SERVER CONNECTED AS IT STARTS, or the run ended saying
 	// what switched it off ([claudeGuard]).
