@@ -87,7 +87,8 @@ func TestARemovalWhoseLockWasBrokenTakesNothingMore(t *testing.T) {
 // long as one hold does; a holder come since is waited for from the start.
 //
 // Mutations, each red: count each wait from the start; count a new holder's from
-// the old one's; take a second for a poll.
+// the old one's; take a second for a poll; count one of any digits, or what is no
+// number, as it is.
 func TestALockIsBrokenByWhatARunsFiringsWaitedTogether(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
@@ -96,9 +97,11 @@ func TestALockIsBrokenByWhatARunsFiringsWaitedTogether(t *testing.T) {
 		polls         int
 	}{
 		"the first firing":              {"", "", heldLockBreak},
-		"one that saw it stand 29 s":    {"29", "dead", heldLockPolls},
+		"one that saw it stand 29 s":    {"29", "dead", heldLockBreak - 290},
 		"one that saw it stand 30 s":    {"30", "dead", 0},
 		"one that saw another holder's": {"30", "gone", heldLockBreak},
+		"a clock set far forward":       {"100000000000000000000", "dead", 0},
+		"no number":                     {"-5", "dead", heldLockBreak},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

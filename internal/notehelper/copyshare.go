@@ -216,9 +216,11 @@ const lockGiveUp = 60 * time.Second
 // errLockAwaited is [errLockKept] where a later firing may still have the lock.
 var errLockAwaited = fmt.Errorf("%w", errLockKept)
 
+// readLockWait is the wait recorded, none where the clock was set back since:
+// what is dated after now would end only as the clock is there again.
 func readLockWait(state string) (w lockWait) {
 	raw, err := readBounded(filepath.Join(state, lockWaitFile), maxConfig)
-	if err != nil || json.Unmarshal(raw, &w) != nil {
+	if err != nil || json.Unmarshal(raw, &w) != nil || w.Since.After(time.Now()) {
 		return lockWait{}
 	}
 	return w
@@ -230,7 +232,7 @@ func (w lockWait) stood() string {
 	if w.Since.IsZero() {
 		return ""
 	}
-	return strconv.Itoa(int(max(time.Since(w.Since), 0) / time.Second))
+	return strconv.FormatInt(int64(time.Since(w.Since)/time.Second), 10)
 }
 
 // goOn records one more wait for the lock at lock, and is whether a later firing
