@@ -525,6 +525,31 @@ func TestAnUnhelpedStartWhoseLockAnotherTookWritesNothing(t *testing.T) {
 	}
 }
 
+// A START THAT ISN'T TOLD ITS LOCK IS ITS OWN WRITES NOTHING: the look before its
+// write answers yes, or the start fails, naming the file.
+//
+// Mutation: take any answer but another's lock for a yes, and it goes red.
+func TestAnUnhelpedStartNotToldItsLockIsHeldWritesNothing(t *testing.T) {
+	t.Parallel()
+	for said, look := range map[string]string{"nothing": "exit 0", "a failure": "exit 1", "held, and failed": "echo held; exit 1"} {
+		launch, file, reads := unhelped(t)
+		looked := 0
+		err := launch(func(cmd string) string {
+			if strings.Contains(cmd, "echo lost") {
+				looked++
+				return look
+			}
+			return cmd
+		})
+		if looked != 1 || err == nil || !strings.Contains(err.Error(), file) {
+			t.Errorf("told %s %d times, the start answered %v, want it refused at once, naming %s", said, looked, err, file)
+		}
+		if got, want := readAt(file), reads("stale", true); got != want {
+			t.Errorf("told %s, the start left the file %s, want %s", said, got, want)
+		}
+	}
+}
+
 // A SIGN-IN REFRESHED AS A START WITH NO NOTE HELPER DECIDES ITS FOLDERS IS KEPT: the
 // start reads the file again and decides anew, five times at most, and then fails
 // naming the file, which still holds the newest sign-in. No lock is left.
