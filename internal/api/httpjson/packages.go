@@ -34,7 +34,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"coordtest": true, "costlimit": true, "credential": true, "cron": true,
 		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true,
 		"digitalocean": true, "docindex": true, "doclet": true, "docsgate": true, "e2e": true, "embeddings": true,
-		"engine": true, "enginedocs": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
+		"engine": true, "enginedocs": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
 		"eventfan": true, "eventfantest": true, "events": true, "execstate": true, "expo": true,
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
 		"foldername": true, "github": true, "gitlab": true, "gitproc": true, "gitref": true, "gittest": true, "admob": true, "adsense": true, "googleads": true, "googleanalytics": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
