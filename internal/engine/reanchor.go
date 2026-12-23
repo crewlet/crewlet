@@ -331,7 +331,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	if readErr == nil {
 		for _, row := range rows {
 			if at, runs := row.Domains[domain]; runs && row.NodeID != self &&
-				(at.Generation >= in.Generation || past.passed(at)) {
+				(at.Generation >= in.Generation || past.overtakenBy(at)) {
 				candidates = append(candidates, row.NodeID)
 				through = max(through, at.Generation)
 			}
@@ -584,8 +584,8 @@ type ReanchorView struct {
 	Gone *statelog.GoneRecords
 
 	// Splitting says why a reanchor here would split the fleet, in the
-	// transition's own words: a peer already re-anchored another log
-	// ([statelog.ReanchorInputs.Elsewhere]). Empty when none did, and nothing the
+	// transition's own words: a peer's rows go on, not this node's
+	// ([statelog.ReanchorInputs.Splitting]). Empty when none do, and nothing the
 	// operator passes waives it.
 	Splitting string
 
@@ -647,15 +647,15 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 // own, and on a log REBUILT since the rows came from it every number on the new stream,
 // created then. Its numbers start again, so another node's 1 there is past rows at 3.
 type pastRows struct {
-	own     uint32
-	rebuilt bool
-	created time.Time
+	own            uint32
+	rebuilt        bool
+	keyed, created time.Time
 }
 
 // pastOf is it for rows at generation own keyed to the instant keyed, on a log whose
 // stream was created at created.
 func pastOf(own uint32, keyed, created time.Time) pastRows {
-	return pastRows{own: own, created: created,
+	return pastRows{own: own, keyed: keyed, created: created,
 		rebuilt: statelog.IdentityOf(keyed, created, true) != statelog.StreamSame}
 }
 
@@ -667,9 +667,9 @@ func (p pastRows) after() uint32 {
 	return p.own
 }
 
-// passed is whether a peer standing at at re-anchored the log past the rows, or adopted
-// from one that did. A peer still on a stream the log had before counts by its number where
-// the rows are on one too, and is past none on the live stream.
+// passed is whether at's NUMBER is one past the rows', so that a reanchor of theirs opens
+// none it could be taken for: on the live stream as [pastRows.overtakenBy], and on one the
+// log had before by the number alone, where the rows are on such a one too.
 func (p pastRows) passed(at coord.DomainPosition) bool {
 	if sameStream(at.StreamCreatedAt, p.created) {
 		return at.Generation > p.after()
@@ -677,11 +677,30 @@ func (p pastRows) passed(at coord.DomainPosition) bool {
 	return p.rebuilt && at.Generation > p.own
 }
 
+// overtakenBy is whether a peer standing at at re-anchored the log past the rows, or adopted
+// from one that did: the later history is the peer's. Of two nodes it holds for one at most.
+//
+// NUMBERS ARE COMPARED WITHIN ONE STREAM, since each starts again. Rows of two streams that
+// were both deleted go by which was created later: 1 there was opened after 3 on the one
+// before. At 0 a node re-anchored nothing, so whoever did is past it on any stream. A row
+// that states no stream is weighed by its number.
+func (p pastRows) overtakenBy(at coord.DomainPosition) bool {
+	switch {
+	case sameStream(at.StreamCreatedAt, p.created):
+		return at.Generation > p.after()
+	case !p.rebuilt:
+		return false
+	case at.StreamCreatedAt.IsZero() || sameStream(at.StreamCreatedAt, p.keyed):
+		return at.Generation > p.own
+	}
+	return at.Generation > 0 && (p.own == 0 || at.StreamCreatedAt.After(p.keyed))
+}
+
 // reanchoredPeers names every peer that has already re-anchored this domain's
 // stream past this node's rows, by where it stands or by the generation record of its
 // that is among openers. One definition, because the permission check counts them and
 // the refusal names them. Apart from them, further: who stands past the rows on a stream
-// deleted since, and re-anchored nothing on the live one.
+// deleted since, and re-anchored nothing on the live one, the furthest first.
 //
 // A generation moves only by a reanchor or by adopting the snapshot of a node
 // that ran one, so such a peer holds the fleet's history in it, whatever it
@@ -690,12 +709,12 @@ func (p pastRows) passed(at coord.DomainPosition) bool {
 // stream stands there, so the most-caught-up rule weighs it instead
 // ([statelog.ReanchorInputs]). Nor is an EVICTED peer ([stateLog.evictedOn]).
 func reanchoredPeers(rows []coord.NodePositions, domain string, past pastRows, openers map[uint32]string,
-	self string, evicted map[string]bool) (reanchored, further []string) {
+	self string, evicted map[string]bool) (reanchored []string, further []statelog.FurtherPeer) {
 
-	live := map[string]bool{}
+	live, stands := map[string]bool{}, map[string]coord.DomainPosition{}
 	for _, row := range rows {
-		if at, runs := row.Domains[domain]; runs && past.passed(at) {
-			live[row.NodeID] = sameStream(at.StreamCreatedAt, past.created)
+		if at, runs := row.Domains[domain]; runs && past.overtakenBy(at) {
+			live[row.NodeID], stands[row.NodeID] = sameStream(at.StreamCreatedAt, past.created), at
 		}
 	}
 	for _, writer := range openers {
@@ -707,8 +726,18 @@ func reanchoredPeers(rows []coord.NodePositions, domain string, past pastRows, o
 		case live[node]:
 			reanchored = append(reanchored, node)
 		default:
-			further = append(further, node)
+			// The number it opens next is one past its own.
+			further = append(further, statelog.FurtherPeer{Node: node, Level: stands[node].Generation < past.own})
 		}
 	}
+	slices.SortStableFunc(further, func(a, b statelog.FurtherPeer) int {
+		switch at, by := stands[a.Node], stands[b.Node]; {
+		case pastOf(at.Generation, at.StreamCreatedAt, past.created).overtakenBy(by):
+			return 1
+		case pastOf(by.Generation, by.StreamCreatedAt, past.created).overtakenBy(at):
+			return -1
+		}
+		return 0
+	})
 	return reanchored, further
 }

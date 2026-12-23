@@ -721,21 +721,22 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			if slices.Contains(did, days) != donorDid || !slices.Contains(did, tracker) {
 				t.Fatalf("A re-anchored %v, want the tracker, and the usage days: %v", did, donorDid)
 			}
+			live := a.Domain(tracker).runner.StreamCreatedAt()
+			created := map[string]time.Time{tracker: live, days: a.Domain(days).runner.StreamCreatedAt()}
 			// A IS PAST B ON THE TRACKER, which claims identity; never by its usage days.
 			for log, past := range map[string]bool{tracker: true, days: false} {
 				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{
 					log: {StreamCreatedAt: a.Domain(log).runner.KeyedTo()}}}
-				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
+				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID, created); got != past {
 					t.Errorf("A reads as past B's rows of %s: %v, want %v", log, got, past)
 				}
 			}
 			// WHATEVER NUMBER B HAD OF A STREAM THAT WAS DELETED, and by none past a B on
 			// this one that is further. Mutation: compare the numbers alone.
-			live := a.Domain(tracker).runner.StreamCreatedAt()
 			for on, past := range map[time.Time]bool{live.Add(-time.Hour): true, live: false} {
 				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{
 					tracker: {Generation: 9, StreamCreatedAt: on}}}
-				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
+				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID, created); got != past {
 					t.Errorf("A reads as past B at 9 of the stream created %s: %v, want %v", on, got, past)
 				}
 			}

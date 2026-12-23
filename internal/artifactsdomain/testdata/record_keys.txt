@@ -1,16 +1,31 @@
 artifacts.Audience.id
 artifacts.Audience.kind
+artifacts.AudienceKind company
+artifacts.AudienceKind seat
+artifacts.AudienceKind unit
 artifacts.Authority.actor
 artifacts.Authority.elevated
 artifacts.Authority.limits
 artifacts.Authority.origin
 artifacts.Authority.role
 artifacts.Authority.work_item
+artifacts.Capability assets
+artifacts.Capability db
+artifacts.Capability identity
+artifacts.Capability presence
+artifacts.Capability state
 artifacts.Entry.carried
 artifacts.Entry.content_type
 artifacts.Entry.object
 artifacts.Entry.path
 artifacts.Entry.script
+artifacts.Kind brand
+artifacts.Kind dashboard
+artifacts.Kind design
+artifacts.Kind doc
+artifacts.Kind html
+artifacts.Kind sheet
+artifacts.Kind slides
 artifacts.Limits.artifacts
 artifacts.Limits.company_bytes
 artifacts.Limits.data_bytes
@@ -18,6 +33,11 @@ artifacts.Limits.data_store_bytes
 artifacts.Limits.pending_bytes
 artifacts.Manifest.entry
 artifacts.Manifest.files
+artifacts.Role commenter
+artifacts.Role contributor
+artifacts.Role editor
+artifacts.Role owner
+artifacts.Role viewer
 artifacts.ScriptPolicy.handler_hashes
 artifacts.ScriptPolicy.nonced
 artifacts.ScriptPolicy.unsafe_eval
@@ -26,6 +46,10 @@ artifacts.Share.audience
 artifacts.Share.granted_at
 artifacts.Share.granted_by
 artifacts.Share.role
+artifacts.WriteOrigin api
+artifacts.WriteOrigin bridge
+artifacts.WriteOrigin dashboard
+artifacts.WriteOrigin tool
 artifactsdomain.AssetPayload.authority
 artifactsdomain.AssetPayload.content_type
 artifactsdomain.AssetPayload.name
@@ -137,6 +161,10 @@ artifactsdomain.MutationRecord.actor_kind
 artifactsdomain.MutationRecord.mutation
 artifactsdomain.MutationRecord.operator_id
 artifactsdomain.MutationRecord.turn_id
+artifactsdomain.NotifyReason assignee
+artifactsdomain.NotifyReason mention
+artifactsdomain.NotifyReason owner
+artifactsdomain.NotifyReason participant
 artifactsdomain.PatchPayload.description
 artifactsdomain.PatchPayload.icon
 artifactsdomain.PatchPayload.label
@@ -169,6 +197,16 @@ artifactsdomain.SharePayload.share
 artifactsdomain.StatusPayload.dependents
 artifactsdomain.Subject.i
 artifactsdomain.Subject.k
+artifactsdomain.TermKind artifact
+artifactsdomain.TermKind artifacts
+artifactsdomain.TermKind asset
+artifactsdomain.TermKind brand
+artifactsdomain.TermKind comment
+artifactsdomain.TermKind domain
+artifactsdomain.TermKind folder
+artifactsdomain.TermKind reader
+artifactsdomain.TermKind source
+artifactsdomain.TermKind tree
 artifactsdomain.TransferPayload.to
 artifactsdomain.TransferPayload.to_kind
 artifactsdomain.UnsharePayload.audience
@@ -196,11 +234,26 @@ commentanchor.Anchor.tag
 commentanchor.Anchor.text
 commentanchor.Anchor.x
 commentanchor.Anchor.y
+commentanchor.Kind design
+commentanchor.Kind html
+commentanchor.Kind slides
+commentanchor.Kind version
 commentanchor.Point.x
 commentanchor.Point.y
 iam.Actor.kind
 iam.Actor.name
 iam.Actor.operator_id
+iam.ActorKind agent
+iam.ActorKind human
+iam.ActorKind operator
+iam.ActorKind system
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
 kind artifact
 kind asset
 kind barrier
@@ -253,3 +306,7 @@ types.WorkingFor.apps
 types.WorkingFor.kind
 types.WorkingFor.login
 types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

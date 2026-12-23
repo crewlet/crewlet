@@ -1,4 +1,10 @@
 gitlet.Activated.config_epoch
+gitlet.ActorKind agent
+gitlet.ActorKind config
+gitlet.ActorKind operator
+gitlet.ActorKind system
+gitlet.Approvals none
+gitlet.Approvals one
 gitlet.AskSettle.change_id
 gitlet.AskSettle.repo_id
 gitlet.AskSettle.reviewers
@@ -18,6 +24,16 @@ gitlet.Candidate.target_ref
 gitlet.Candidate.train
 gitlet.CandidateEntry.commit
 gitlet.CandidateEntry.entry_id
+gitlet.Category correctness
+gitlet.Category design
+gitlet.Category docs
+gitlet.Category performance
+gitlet.Category security
+gitlet.Category style
+gitlet.Category tests
+gitlet.ChangeClass comment_only
+gitlet.ChangeClass no_code_change
+gitlet.ChangeClass whitespace_only
 gitlet.ChangeClose.by
 gitlet.ChangeClose.change_id
 gitlet.ChangeClose.reason
@@ -145,6 +161,12 @@ gitlet.CheckKey.target
 gitlet.CheckLog.hash
 gitlet.CheckLog.object
 gitlet.CheckLog.size
+gitlet.CheckPlacement container
+gitlet.CheckPlacement external
+gitlet.CheckPurpose bisect
+gitlet.CheckPurpose candidate
+gitlet.CheckPurpose head
+gitlet.CheckPurpose tip
 gitlet.CheckQueued.base
 gitlet.CheckQueued.by
 gitlet.CheckQueued.candidate_id
@@ -159,17 +181,38 @@ gitlet.CheckQueued.reason
 gitlet.CheckQueued.required
 gitlet.CheckQueued.revision
 gitlet.CheckQueued.skipped
+gitlet.CheckReason abandoned
+gitlet.CheckReason box_failed
+gitlet.CheckReason by_person
+gitlet.CheckReason defs_invalid
+gitlet.CheckReason dequeued
+gitlet.CheckReason exit
+gitlet.CheckReason paths
+gitlet.CheckReason reported
+gitlet.CheckReason runner_lost
+gitlet.CheckReason setup_failed
+gitlet.CheckReason superseded
+gitlet.CheckReason timed_out
 gitlet.CheckReport.junit
 gitlet.CheckReport.sarif
 gitlet.CheckStarted.box
 gitlet.CheckStarted.placement
 gitlet.CheckStarted.runner
 gitlet.CheckStarted.started_at
+gitlet.CheckState cancelled
+gitlet.CheckState errored
+gitlet.CheckState failed
+gitlet.CheckState passed
+gitlet.CheckState queued
+gitlet.CheckState running
+gitlet.CheckState skipped
 gitlet.CheckTests.failed
 gitlet.CheckTests.skipped
 gitlet.CheckTests.total
 gitlet.ChecksSweep.repo_id
 gitlet.ChecksSweep.through
+gitlet.CloseOutcome closed
+gitlet.CloseOutcome not_closed
 gitlet.CloseSettled.repo_id
 gitlet.CloseSettled.routing
 gitlet.CloseSettled.settled
@@ -180,6 +223,9 @@ gitlet.Command.old
 gitlet.Command.reason
 gitlet.Command.ref
 gitlet.Command.result
+gitlet.CommandResult ng
+gitlet.CommandResult noop
+gitlet.CommandResult ok
 gitlet.Comment.anchor
 gitlet.Comment.body
 gitlet.Comment.by
@@ -217,10 +263,14 @@ gitlet.CreateRepo.import
 gitlet.CreateRepo.name
 gitlet.CreateRepo.repo_id
 gitlet.CreateRepo.settings
+gitlet.DeleteSource none
+gitlet.DeleteSource seats
 gitlet.Dequeue.entry_id
 gitlet.Dequeue.principal
 gitlet.Dequeue.repo_id
 gitlet.Dequeue.routing
+gitlet.DirectPush none
+gitlet.DirectPush persons
 gitlet.DispatchedHead.change_id
 gitlet.DispatchedHead.oid
 gitlet.DispatchedHead.revision
@@ -295,6 +345,12 @@ gitlet.FindingResolve.change_id
 gitlet.FindingResolve.findings
 gitlet.FindingResolve.repo_id
 gitlet.FindingResolve.routing
+gitlet.FindingState dismissed
+gitlet.FindingState disputed
+gitlet.FindingState open
+gitlet.FindingState resolved
+gitlet.FindingState superseded
+gitlet.FindingState wont_fix
 gitlet.Generation.by
 gitlet.Generation.from
 gitlet.Generation.generation
@@ -361,6 +417,8 @@ gitlet.LifecycleRecord.config_epoch
 gitlet.LifecycleRecord.reason
 gitlet.LifecycleRecord.repo_id
 gitlet.LifecycleRecord.settings
+gitlet.ManagedBy config
+gitlet.ManagedBy tools
 gitlet.MarkGesture.primary_reasons
 gitlet.MarkGesture.read
 gitlet.MarkGesture.read_through
@@ -387,6 +445,9 @@ gitlet.Merge.repo_id
 gitlet.Merge.routing
 gitlet.Merge.source_ref
 gitlet.Merge.target_ref
+gitlet.MergeBy maintainers
+gitlet.MergeBy persons
+gitlet.MergeBy writers
 gitlet.MergeGate.agents_edit_checks
 gitlet.MergeGate.approvals
 gitlet.MergeGate.approvals_unless
@@ -396,6 +457,12 @@ gitlet.MergeGate.human_paths
 gitlet.MergeGate.landing
 gitlet.MergeGate.merge_by
 gitlet.MergeGate.owners_approve
+gitlet.MergeMethod fast_forward
+gitlet.MergeMethod merge
+gitlet.MergeMethod squash
+gitlet.MergeState clean
+gitlet.MergeState conflict
+gitlet.MergeState unknown
 gitlet.Mergeability.change_id
 gitlet.Mergeability.change_version
 gitlet.Mergeability.chart_epoch
@@ -444,6 +511,8 @@ gitlet.MutationRecord.mutation
 gitlet.MutationRecord.operator_id
 gitlet.Owner.kind
 gitlet.Owner.ref
+gitlet.OwnerKind seat
+gitlet.OwnerKind unit
 gitlet.PackRef.git_checksum
 gitlet.PackRef.hash
 gitlet.PackRef.index_bytes
@@ -452,6 +521,8 @@ gitlet.PackRef.objects
 gitlet.PackRef.pack_id
 gitlet.PackRef.reverse_bytes
 gitlet.PackRef.size
+gitlet.PartyKind agent
+gitlet.PartyKind person
 gitlet.PathOwner.owner
 gitlet.PathOwner.paths
 gitlet.PersonMarks.gesture
@@ -461,6 +532,9 @@ gitlet.Principal.kind
 gitlet.Principal.operator_id
 gitlet.Principal.run
 gitlet.Principal.seat
+gitlet.PrincipalKind agent
+gitlet.PrincipalKind operator
+gitlet.PrincipalKind system
 gitlet.Protection.gate
 gitlet.Purge.name
 gitlet.Purge.reason
@@ -489,8 +563,44 @@ gitlet.PushRule.allow_delete
 gitlet.PushRule.allow_force
 gitlet.PushRule.direct_push
 gitlet.PushRule.pattern
+gitlet.PushVia engine
+gitlet.PushVia expiry
+gitlet.PushVia git
+gitlet.PushVia import
+gitlet.PushVia merge
+gitlet.PushVia mirror
+gitlet.PushVia queue
+gitlet.QueueEndReason asked
+gitlet.QueueEndReason check_failed
+gitlet.QueueEndReason closed
+gitlet.QueueEndReason conflict
+gitlet.QueueEndReason drafted
+gitlet.QueueEndReason gate_unmet
+gitlet.QueueEndReason head_moved
+gitlet.QueueEndReason merged
+gitlet.QueueEndReason not_fast_forward
+gitlet.QueueEndReason repo_mirrored
+gitlet.QueueEndReason retargeted
+gitlet.QueueReason dispatch
+gitlet.QueueReason requeue
+gitlet.QueueReason rerun
 gitlet.QueueSweep.repo_id
 gitlet.QueueSweep.through
+gitlet.Reason changes_requested
+gitlet.Reason checks_failed
+gitlet.Reason conflicted
+gitlet.Reason dequeued
+gitlet.Reason finding_replied
+gitlet.Reason lead_fallback
+gitlet.Reason mention
+gitlet.Reason merged
+gitlet.Reason re_review
+gitlet.Reason ready_to_merge
+gitlet.Reason review_requested
+gitlet.Reason review_submitted
+gitlet.Reason target_broken
+gitlet.Reason thread
+gitlet.Reason watcher
 gitlet.RecordEnvelope.created_at
 gitlet.RecordEnvelope.gen
 gitlet.RecordEnvelope.needs
@@ -499,11 +609,44 @@ gitlet.RecordEnvelope.op_id
 gitlet.RecordEnvelope.scope
 gitlet.RecordEnvelope.subject
 gitlet.RecordEnvelope.writer
+gitlet.Refusal atomic
+gitlet.Refusal bad_ref
+gitlet.Refusal blob_too_large
+gitlet.Refusal busy
+gitlet.Refusal compaction_behind
+gitlet.Refusal default_branch
+gitlet.Refusal expunging
+gitlet.Refusal forged_committer
+gitlet.Refusal not_applied
+gitlet.Refusal not_permitted
+gitlet.Refusal pack_too_large
+gitlet.Refusal pending
+gitlet.Refusal protected_delete
+gitlet.Refusal protected_direct
+gitlet.Refusal protected_force
+gitlet.Refusal push_quota
+gitlet.Refusal ref_conflict
+gitlet.Refusal repo_archived
+gitlet.Refusal repo_deleted
+gitlet.Refusal repo_importing
+gitlet.Refusal repo_mirrored
+gitlet.Refusal repo_refs
+gitlet.Refusal repo_size
+gitlet.Refusal reserved_ref
+gitlet.Refusal stale
+gitlet.Refusal store_full
+gitlet.Refusal tag_moved
+gitlet.Refusal too_many_changes
+gitlet.Refusal unavailable
+gitlet.Refusal unknown
+gitlet.Refusal upload_expired
 gitlet.ReleaseName.name
 gitlet.ReleaseName.repo_id
 gitlet.Rename.from
 gitlet.Rename.repo_id
 gitlet.Rename.to
+gitlet.RepoKind project
+gitlet.RepoKind scratch
 gitlet.RepoSettings.archived
 gitlet.RepoSettings.config_epoch
 gitlet.RepoSettings.default_branch
@@ -541,6 +684,10 @@ gitlet.ReviewerRequest.repo_id
 gitlet.ReviewerRequest.request
 gitlet.ReviewerRequest.routing
 gitlet.ReviewerRequest.withdraw
+gitlet.ReviewerState ended
+gitlet.ReviewerState requested
+gitlet.ReviewerState reviewed
+gitlet.ReviewerState withdrawn
 gitlet.Revise.asked
 gitlet.Revise.base_oid
 gitlet.Revise.base_tree
@@ -575,11 +722,24 @@ gitlet.RunProvenance.work_backend
 gitlet.RunProvenance.work_id
 gitlet.RunProvenance.work_key
 gitlet.RunProvenance.work_project
+gitlet.SearchMode grep
+gitlet.SearchMode indexed
 gitlet.SettingsRecord.repo_id
 gitlet.SettingsRecord.settings
 gitlet.SettledClose.detail
 gitlet.SettledClose.entry_id
 gitlet.SettledClose.outcome
+gitlet.Severity blocker
+gitlet.Severity major
+gitlet.Severity minor
+gitlet.Severity nit
+gitlet.Side new
+gitlet.Side old
+gitlet.SkipReason author
+gitlet.SkipReason below_review
+gitlet.SkipReason no_lead
+gitlet.SkipReason no_seat
+gitlet.SkipReason too_many_reviewers
 gitlet.SkippedOwner.handle
 gitlet.SkippedOwner.owner
 gitlet.SkippedOwner.why
@@ -595,6 +755,9 @@ gitlet.TrainCandidate.candidate_id
 gitlet.TrainCandidate.entries
 gitlet.TrainCandidate.ordinal
 gitlet.TrainCandidate.tip_oid
+gitlet.Verdict approve
+gitlet.Verdict comment
+gitlet.Verdict request_changes
 gitlet.ViewedKeyRecord.key
 gitlet.ViewedKeyRecord.repo_id
 gitlet.ViewedMark.file_digest
@@ -604,6 +767,15 @@ gitlet.ViewedMarks.forget
 gitlet.ViewedMarks.handle
 gitlet.ViewedMarks.unviewed
 gitlet.ViewedMarks.viewed
+gitlet.Visibility company
+gitlet.Visibility unit
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
 kind barrier
 kind change
 kind checks
@@ -677,6 +849,10 @@ statelog.GivenUp.stored_at
 statelog.Position.generation
 statelog.Position.seq
 statelog.Position.stream
+types.WorkBackend github
+types.WorkBackend gitlab
+types.WorkBackend jira
+types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id
 types.WorkItem.key
@@ -685,3 +861,7 @@ types.WorkingFor.apps
 types.WorkingFor.kind
 types.WorkingFor.login
 types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

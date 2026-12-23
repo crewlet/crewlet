@@ -1,3 +1,7 @@
+chatlet.AuthorKind agent
+chatlet.AuthorKind human
+chatlet.AuthorKind operator
+chatlet.AuthorKind system
 chatlet.ChannelCreate.channel_id
 chatlet.ChannelCreate.chart_epoch
 chatlet.ChannelCreate.created_by
@@ -26,6 +30,11 @@ chatlet.Generation.generation
 chatlet.Generation.given_up
 chatlet.Generation.prev_highest
 chatlet.Generation.stream_created_at
+chatlet.Kind dm
+chatlet.Kind group
+chatlet.Kind private
+chatlet.Kind public
+chatlet.Kind unit
 chatlet.Member.fa
 chatlet.Member.h
 chatlet.MemberSet.auto_joined
@@ -87,6 +96,19 @@ chatlet.Reaction.emoji
 chatlet.Reaction.message_id
 chatlet.Reaction.removed
 chatlet.Reaction.v
+chatlet.Reason answer
+chatlet.Reason answerer
+chatlet.Reason awaiting
+chatlet.Reason collective
+chatlet.Reason collective_request
+chatlet.Reason dm
+chatlet.Reason follow
+chatlet.Reason follow_all
+chatlet.Reason mention
+chatlet.Reason named
+chatlet.Reason owing
+chatlet.Reason reply
+chatlet.Reason reply_to_own_root
 chatlet.ReceiptTake.as
 chatlet.ReceiptTake.handle
 chatlet.ReceiptTake.message_id
@@ -109,6 +131,17 @@ chatlet.ScopeTerm.i
 chatlet.ScopeTerm.k
 chatlet.Subject.i
 chatlet.Subject.k
+chatlet.Taken joined
+chatlet.TermKind channel
+chatlet.TermKind domain
+chatlet.TermKind name
+iam.Grant admin
+iam.Grant artifacts
+iam.Grant atlas
+iam.Grant chatlet
+iam.Grant doclet
+iam.Grant gitlet
+iam.Grant worklet
 kind barrier
 kind channel
 kind channelname
@@ -138,3 +171,7 @@ types.WorkingFor.apps
 types.WorkingFor.kind
 types.WorkingFor.login
 types.WorkingFor.seat
+types.WorkingForKind credential
+types.WorkingForKind nobody
+types.WorkingForKind seat
+types.WorkingForKind stranger

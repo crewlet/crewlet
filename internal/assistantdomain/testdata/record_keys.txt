@@ -68,6 +68,9 @@ assistantdomain.ProposalMoved.position
 assistantdomain.ProposalMoved.receipt_sealed
 assistantdomain.ProposalMoved.refusal_code
 assistantdomain.ProposalMoved.to
+assistantdomain.PurgeReason cleared
+assistantdomain.PurgeReason erased
+assistantdomain.PurgeReason retention
 assistantdomain.RecordEnvelope.created_at
 assistantdomain.RecordEnvelope.gen
 assistantdomain.RecordEnvelope.needs
@@ -89,6 +92,10 @@ assistantdomain.StepRecorded.step
 assistantdomain.StepRecorded.tool
 assistantdomain.Subject.i
 assistantdomain.Subject.k
+assistantdomain.TermKind conversation
+assistantdomain.TermKind domain
+assistantdomain.TermKind proposal
+assistantdomain.TermKind turn
 assistantdomain.TurnClosed.cache_read
 assistantdomain.TurnClosed.error_code
 assistantdomain.TurnClosed.input_tokens
@@ -108,6 +115,10 @@ assistantdomain.TurnOpened.turn
 assistantdomain.TurnParked.messages_sealed
 assistantdomain.TurnParked.steps
 assistantdomain.TurnResumed.node
+iam.ActorKind agent
+iam.ActorKind human
+iam.ActorKind operator
+iam.ActorKind system
 kind barrier
 kind conversation
 kind eviction
@@ -147,8 +158,57 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+wire.CardKind brief
+wire.CardKind entity
+wire.CardKind error
+wire.CardKind notice
+wire.CardKind open_in_app
+wire.CardKind open_outside
+wire.CardKind oversize
+wire.CardKind plan
+wire.CardKind proposal
+wire.CardKind table
+wire.FileOrigin attached
+wire.MessageRole assistant
+wire.MessageRole user
+wire.PlanAct ask
+wire.PlanAct browser
+wire.PlanAct fill
+wire.PlanAct missing
+wire.PlanAct prepare
+wire.PlanAct save_key
+wire.PlanAct unconfirmed
+wire.ProposalScope page
+wire.ProposalScope server
+wire.ProposalState applied
+wire.ProposalState applying
+wire.ProposalState approved
+wire.ProposalState declined
+wire.ProposalState executing
+wire.ProposalState expired
+wire.ProposalState failed
+wire.ProposalState proposed
+wire.ProposalState stale
+wire.ProposalState unknown
+wire.StepState done
+wire.StepState failed
+wire.StepState refused
+wire.StepState running
+wire.StepState stopped
+wire.StepState waiting
+wire.TitleSource model
+wire.TitleSource person
 wire.TurnAsked.act
 wire.TurnAsked.plan_id
 wire.TurnAsked.step
 wire.TurnBrowser.plan_id
 wire.TurnBrowser.step
+wire.TurnState budget_exhausted
+wire.TurnState completed
+wire.TurnState expired
+wire.TurnState failed
+wire.TurnState interrupted
+wire.TurnState running
+wire.TurnState stopped
+wire.TurnState superseded
+wire.TurnState waiting_for_approval

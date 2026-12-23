@@ -2,6 +2,10 @@ kind person
 kind schedule
 kind seat
 statelog.ScopeSet.Paths
+types.WakeDisposition absorbed
+types.WakeDisposition breaker_held
+types.WakeDisposition held
+types.WakeDisposition started
 usage.CodeDay.changes_opened
 usage.CodeDay.findings_received
 usage.CodeDay.reviews_given

@@ -36,8 +36,9 @@ type Deriver interface {
 // one transaction on the loop's pinned connection. Nothing to do when the
 // checkpoint names this build's rules, or when there is none (the first write
 // stamps the version). Rows applied from records needing a field this build does
-// not read, which an older build started over a newer one's file opens, are said. A non-[Deriver] derives at zero, so a row naming rules
-// it no longer has is set back to zero.
+// not read, which an older build started over a newer one's file opens, are said.
+// A non-[Deriver] derives at zero, so a row naming rules it no longer has is set
+// back to zero.
 func (r *Runner) rederive(ctx context.Context, w *store.Writer) error {
 	deriver, _ := r.applier.(Deriver)
 	var from, rows int
