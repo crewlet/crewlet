@@ -324,7 +324,7 @@ func (s *lookSurface) source(ctx context.Context, name string, args map[string]a
 	}
 	if read.File != "" {
 		s.mu.Lock()
-		s.shown.Engine(read.Lines)
+		s.shown.Source(read.File, read.Lines)
 		s.files = append(s.files, "Crewlet's source: "+read.File)
 		s.mu.Unlock()
 	}
@@ -501,7 +501,8 @@ You may read Crewlet's own source too, at the release this company runs:
 - Where the documentation does not settle a finding, search the source for the name of its error or alarm
   (search_engine_source) and read around the line that says it (read_engine_source). That shows what the engine was
   doing, what it met there, and what it does next.
-- Answer bug only when the source shows Crewlet doing what it should not. Its cause may name the function or the file.`
+- Answer bug only when the source shows Crewlet doing what it should not. Its cause may name the file you read, and a
+  function by its own name and its file: Take in internal/backup/take.go, not backup.Take.`
 
 // LookService is the look over the duty ([duty.LookPass]).
 type LookService struct {
