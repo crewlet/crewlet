@@ -158,7 +158,7 @@ func TestARunIsToldTheLoginItsBoxIsMeantToHold(t *testing.T) {
 	signedIn.Spec.CredentialFiles, signedIn.Spec.CredentialRules = files, env
 	nobody.Spec.CredentialFiles = map[string]string{".hermes/auth.json": filepath.Join(t.TempDir(), "auth.json")}
 	reqs := []LaunchRequest{signedIn, nobody}
-	for turn, content := range map[string]string{"t-signed-out": "THEME=dark\nCOMPANY=\n", "t-unjudged": "COMPANY=\"no end\n"} {
+	for turn, content := range map[string]string{"t-signed-out": "THEME=dark\nCOMPANY=\n", "t-unjudged": "COMPANY=made-up\nno assignment\n"} {
 		req := launchReq(turn)
 		at := filepath.Join(t.TempDir(), ".env")
 		writeFile(t, at, content)
@@ -167,7 +167,8 @@ func TestARunIsToldTheLoginItsBoxIsMeantToHold(t *testing.T) {
 	}
 	unread := launchReq("t-unread")
 	unread.Spec.CredentialFiles = map[string]string{".hermes/auth.json": t.TempDir()} // A DIRECTORY, there and no file
-	for _, req := range append(reqs, unread) {
+	reqs = append(reqs, unread)
+	for _, req := range reqs {
 		if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
@@ -181,7 +182,7 @@ func TestARunIsToldTheLoginItsBoxIsMeantToHold(t *testing.T) {
 	}
 	for i, run := range started[1:] {
 		if len(run.Logins) != 0 {
-			t.Errorf("run %d was told of %v, want none", i+2, run.Logins)
+			t.Errorf("the run of %s was told of %v, want none", reqs[i+1].Turn.TurnID, run.Logins)
 		}
 	}
 }
