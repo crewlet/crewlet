@@ -228,10 +228,10 @@
       "properties": {
         "deep": {
           "$ref": "#/$defs/AdvisorDeep",
-          "description": "What one investigation by the Advisor's model may spend. It runs nightly, early on Monday before the weekly report, and when an administrator asks."
+          "description": "What one investigation by the Advisor's model may spend. It runs nightly, early on Monday before the weekly report, and when an administrator asks. A look into what causes a finding may spend a quarter of its tokens and half its minutes, up to 6 times a day."
         },
         "model": {
-          "description": "The providers.llm entry the Advisor's model runs on: it explains findings and adds what no rule names, each checked against the engine's records before it is listed. Absent: the Advisor's rules still run, and its model does not.",
+          "description": "The providers.llm entry the Advisor's model runs on: it explains findings, adds what no rule names, and looks by itself into what causes a finding with no ready fix, each checked against the engine's records before it is listed. Absent: the Advisor's rules still run, and its model does not.",
           "type": [
             "string",
             "number",

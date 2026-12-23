@@ -87,6 +87,15 @@ func (d *EngineDocs) Tools() []Tool {
 	})
 }
 
+// Search and Read are the two tools' answers for a run that carries them as tools of its own,
+// the Advisor's look into a finding (internal/advisor/modelpass).
+func (d *EngineDocs) Search(query string) (string, error) { return d.search(Args{"query": query}) }
+
+// Read is a section's text as [ReadEngineDocTool] answers it.
+func (d *EngineDocs) Read(path, section string) (string, error) {
+	return d.read(Args{"path": path, "section": section})
+}
+
 // search is a [SearchEngineDocsTool] call's answer.
 func (d *EngineDocs) search(args Args) (string, error) {
 	ix, err := d.index()

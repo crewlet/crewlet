@@ -25,7 +25,7 @@ func TestTheDeepRunAsksAsTheAdvisor(t *testing.T) {
 	t.Parallel()
 	var asked iam.Principal
 	var how iam.Resolution
-	reads := deepReads{ask: func(ctx context.Context, _ string, _ Params) (any, error) {
+	reads := advisorAsks{ask: func(ctx context.Context, _ string, _ Params) (any, error) {
 		asked, how = iam.From(ctx)
 		return map[string]any{}, nil
 	}}
@@ -42,7 +42,7 @@ func TestTheDeepRunAsksAsTheAdvisor(t *testing.T) {
 // error as asked, and the sentence carries "queries: bad parameters".
 func TestARefusedReadSaysItsOwnSentence(t *testing.T) {
 	t.Parallel()
-	reads := deepReads{ask: func(context.Context, string, Params) (any, error) {
+	reads := advisorAsks{ask: func(context.Context, string, Params) (any, error) {
 		return nil, fmt.Errorf("%w: %q is not one of the four status groups", ErrBadParams, "open")
 	}}
 	_, err := reads.Answer(t.Context(), "work_items", map[string]any{"status_group": "open"})
