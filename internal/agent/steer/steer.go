@@ -462,7 +462,8 @@ type Wake struct {
 	// own wake would decide it: the surface, the trust and the writers.
 	Label provenance.Label
 
-	// OwesAnswer says it asks for an answer, and At is when it was written.
+	// OwesAnswer says it asks for an answer, or, an event, for an act where it
+	// happened, and At is when it was written.
 	OwesAnswer bool
 	At         time.Time
 
@@ -620,6 +621,9 @@ func Joined(turn Turn, w Wake, job string, outcome types.JoinOutcome, at *Readin
 	}
 	if !ev.SentAt.IsZero() {
 		ev.SentAt = ev.SentAt.UTC()
+	}
+	if w.Happened != nil {
+		ev.Happened = w.Happened.Did
 	}
 	if at != nil && outcome != types.JoinUnread {
 		ev.Boundary, ev.Iteration = at.Boundary, at.Iteration
