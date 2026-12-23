@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -382,7 +383,8 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if unaddressed := unaddressedCaveat(before.Task, actor, comment, notify); !unaddressed.IsZero() {
 		caveats = append(caveats, unaddressed)
 	}
-	return ownReceipt(ctx, turn, actor, CommentOnWorkTool, answer, caveats)
+	return posting(named.Item(before.Task.ID, before.Named()), comment.Body)(
+		ownReceipt(ctx, turn, actor, CommentOnWorkTool, answer, caveats))
 }
 
 // ownReceipt answers a write's receipt, which may echo what the caller just

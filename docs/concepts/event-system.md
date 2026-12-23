@@ -669,11 +669,12 @@ scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
 
 # meet: one row per change to a meet's record, its words redacted: the call,
 #       each join, decline and leave (with its reason code), each message,
-#       the close and each participant's verdict on its outcome. The start of
-#       a called seat's turn (meet_start, on its control topic) and each
-#       message's wake (meet_message, one per addressee) are not stored
+#       the close, each participant's verdict on its outcome and where the
+#       outcome was posted. The start of a called seat's turn (meet_start, on
+#       its control topic) and each message's wake (meet_message, one per
+#       addressee) are not stored
 meet_called, meet_joined, meet_declined, meet_left
-meet_message_sent, meet_closed, meet_confirmed
+meet_message_sent, meet_closed, meet_confirmed, meet_outcome_posted
 
 # decision: NOTHING in Crewlet publishes these four. DACI discussion is
 #           behavioural guidance on the org's own chat surfaces, and a

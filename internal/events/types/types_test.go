@@ -39,6 +39,7 @@ func catalogue() []events.Payload {
 		// meet.go
 		MeetMessage{}, MeetStart{},
 		MeetCalled{}, MeetJoined{}, MeetDeclined{}, MeetLeft{}, MeetMessageSent{}, MeetClosed{}, MeetConfirmed{},
+		MeetOutcomePosted{},
 		// budget.go
 		BudgetExhausted{}, BudgetMeters{},
 		// waiting.go
@@ -177,6 +178,7 @@ var wireTypes = []string{
 	"meet_left",
 	"meet_message",
 	"meet_message_sent",
+	"meet_outcome_posted",
 	"meet_start",
 	"notification_skipped",
 	"notifications_coalesced",
@@ -427,6 +429,7 @@ var wireTags = map[string][]string{
 	"meet_closed": {"close_reason", "closed_by", "duration_ms", "meet_id", "message_count", "outcome", "turn_id",
 		"work_key"},
 	"meet_confirmed":                {"meet_id", "reason", "seat", "turn_id", "verdict", "work_key"},
+	"meet_outcome_posted":           {"meet_id", "on", "seat", "turn_id", "work_key"},
 	"provider_fallback":             {"agent_id", "error_kind", "from_harness", "from_provider_key", "from_subscription", "iteration", "phase", "resets_at", "role", "to_provider_key", "turn_id", "work_key"},
 	"seat_provider_parked":          {"agent_handle", "agent_id", "harness", "provider_keys", "resets_at", "retry_at", "role", "said", "subscription"},
 	"seat_provider_released":        {"agent_handle", "agent_id", "reason", "role"},

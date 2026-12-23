@@ -112,6 +112,9 @@ func meetRowBy(by meetWriter, row events.Payload) (events.Payload, error) {
 	case *types.MeetConfirmed:
 		stamp(&r.TurnID, &r.WorkKey)
 		return r, nil
+	case *types.MeetOutcomePosted:
+		stamp(&r.TurnID, &r.WorkKey)
+		return r, nil
 	}
 	return nil, fmt.Errorf("engine: %T is not a meet's row, or is not passed by pointer", row)
 }

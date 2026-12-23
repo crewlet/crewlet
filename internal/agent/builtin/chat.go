@@ -706,7 +706,7 @@ func posted(tool string, written chatlet.Written, channelID, again string) (tool
 		return chatUnknown(tool, written.Outcome,
 			postNext(written.Outcome.Unvouched, again, "Read the room with "+ReadChannelTool)), nil
 	}
-	return jsonResult(postReceipt(written, channelID))
+	return posting(chatlet.NamedRoom(written.Channel), written.Message.Body)(jsonResult(postReceipt(written, channelID)))
 }
 
 // chatWritten is the record a message write wrote: the conversation the message
@@ -1049,7 +1049,7 @@ func (t *sendDM) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		written.Outcome.Outcome))
 	out["position"] = positionOf(statelog.Later(room.Outcome.Position,
 		written.Outcome.Position))
-	return jsonResult(out)
+	return posting(chatlet.NamedRoom(room.Channel), written.Message.Body)(jsonResult(out))
 }
 
 // directOpen is how every send_dm answer about its post begins once the open

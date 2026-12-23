@@ -731,13 +731,17 @@ func (f *ledgerFake) chatWrite(verb string, actor chatlet.Actor) (chatlet.Writte
 }
 
 func (f *ledgerFake) Post(_ context.Context, actor chatlet.Actor, _ string,
-	_ chatlet.NewMessage) (chatlet.Written, error) {
-	return f.chatWrite("post", actor)
+	said chatlet.NewMessage) (chatlet.Written, error) {
+	written, err := f.chatWrite("post", actor)
+	written.Message.Body = said.Body
+	return written, err
 }
 
 func (f *ledgerFake) Reply(_ context.Context, actor chatlet.Actor, _, _ string,
-	_ chatlet.NewMessage) (chatlet.Written, error) {
-	return f.chatWrite("reply", actor)
+	said chatlet.NewMessage) (chatlet.Written, error) {
+	written, err := f.chatWrite("reply", actor)
+	written.Message.Body = said.Body
+	return written, err
 }
 
 func (f *ledgerFake) OpenDirect(_ context.Context, actor chatlet.Actor, _ []string) (
