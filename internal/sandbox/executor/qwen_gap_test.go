@@ -1,0 +1,156 @@
+package executor_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// qwenGap is the update Qwen Code replays before record, whose earlier
+// conversation it could not read (0.28.4 and 0.31.0).
+func qwenGap(record string) map[string]any {
+	return map[string]any{"sessionUpdate": "agent_message_chunk",
+		"content": map[string]any{"type": "text", "text": "⚠️ History gap: earlier conversation was lost before this " +
+			"point (storage interruption) and could not be recovered."},
+		"_meta": map[string]any{"source": "history_gap", "qwenTranscript": map[string]any{"sourceRecordIds": []string{record}}}}
+}
+
+// qwenChatRecords is the capture named, and the uuid of each of its lines.
+func qwenChatRecords(t *testing.T, name string) (held []byte, ids []string) {
+	t.Helper()
+	held, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range bytes.Lines(held) {
+		var record struct {
+			UUID string `json:"uuid"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, record.UUID)
+	}
+	return held, ids
+}
+
+// qwenBriefs is each brief the stand-in was prompted with.
+func (r *qwenHelperRun) qwenBriefs(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, saw := range r.standinSaw(t) {
+		if brief, ok := saw["brief"].(string); ok {
+			out = append(out, brief)
+		}
+	}
+	return out
+}
+
+// A QWEN CODE SESSION THAT LOST A PART IS CONTINUED AND ITS AGENT TOLD: of the
+// loss, of the work so far as a run without the session would be, and of its own
+// brief, whole and last; and the run's session record says so. A gap that a
+// compaction follows hides nothing from the model, which is told that
+// compaction's summary, and every session kept cut to its newest one replays
+// such a gap: that run is prompted with its brief alone.
+//
+// Mutations, each red: take every gap for a loss, or none; look for a compaction
+// anywhere in the file; leave out the history, or the run's own brief.
+func TestAQwenSessionThatLostAPartIsToldItsHistory(t *testing.T) {
+	t.Parallel()
+	const own, history = "Run the probe tools.", "THE WORK SO FAR"
+	const record = "id " + qwenCapturedSession + "\ncontinued yes\nwhy \nfrom 1 2 3\nrelease 0.28.4\n"
+	note, noteIDs := qwenChatRecords(t, "chat-note.jsonl")
+	compacted, ids := qwenChatRecords(t, "chat-compact.jsonl")
+	const compaction = 16 // its one chat_compression record
+	for name, c := range map[string]struct {
+		held  []byte
+		gap   string
+		fresh string
+		lost  bool
+	}{
+		"no gap":                               {held: note, fresh: history},
+		"a gap no compaction follows":          {held: note, gap: noteIDs[12], fresh: history, lost: true},
+		"a gap after the compaction":           {held: compacted, gap: ids[compaction+1], fresh: history, lost: true},
+		"a gap the compaction ends":            {held: compacted, gap: ids[compaction], fresh: history},
+		"a gap before the compaction":          {held: compacted, gap: ids[compaction-3], fresh: history},
+		"a gap at a record the file lacks":     {held: compacted, gap: "00000000-dead", fresh: history, lost: true},
+		"a run handed no brief for a new one":  {held: note, gap: noteIDs[12], lost: true},
+		"a session cut to its newest one only": {held: compacted, gap: ids[compaction], fresh: history},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			recordAt, freshAt := filepath.Join(dir, "session.txt"), filepath.Join(dir, "brief-fresh.md")
+			if err := os.WriteFile(recordAt, []byte(record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.fresh != "" {
+				if err := os.WriteFile(freshAt, []byte(c.fresh+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var replay []map[string]any
+			if c.gap != "" {
+				replay = append(replay, qwenGap(c.gap))
+			}
+			if !strings.HasPrefix(name, "a session cut") {
+				replay = append(replay, map[string]any{"sessionUpdate": "user_message_chunk",
+					"content": map[string]any{"type": "text", "text": "an earlier brief"}})
+			}
+			run := startQwenHelperAs(t, "load", c.held, "", "acp-note.jsonl",
+				map[string]any{"record": recordAt, "freshBrief": freshAt}, "QWEN_FAKE_REPLAY="+string(mustJSON(t, replay)))
+			run.finish(t)
+			briefs := run.qwenBriefs(t)
+			if len(briefs) != 1 {
+				t.Fatalf("the run was prompted with %q, want one brief", briefs)
+			}
+			got, err := os.ReadFile(recordAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.lost {
+				if briefs[0] != own || string(got) != record {
+					t.Errorf("a session that lost nothing was prompted with %q, its record %q", briefs[0], got)
+				}
+				return
+			}
+			if !strings.HasPrefix(briefs[0], "## Part of this session is missing\n") || !strings.HasSuffix(briefs[0], own) {
+				t.Errorf("the prompt does not open with the loss and end with the run's brief: %q", briefs[0])
+			}
+			if told := strings.Contains(briefs[0], history); told != (c.fresh != "") {
+				t.Errorf("the prompt tells the work so far: %v, want %v: %q", told, c.fresh != "", briefs[0])
+			}
+			want := strings.Replace(record, "why \n", "why Qwen Code lost part of the session it continues, so the run was also told its history\n", 1)
+			if string(got) != want {
+				t.Errorf("the run's session record is %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A QWEN CODE SESSION IT READS NOTHING OF IS NOT CONTINUED: Qwen Code leaves out
+// the lines it does not know without a word, and would answer with no memory of
+// the conversation. The run ends before its prompt, saying so.
+//
+// Mutation: prompt it all the same, and this goes red.
+func TestAQwenSessionReadAsEmptyIsNotPrompted(t *testing.T) {
+	t.Parallel()
+	held, _ := qwenChatRecords(t, "chat-note.jsonl")
+	run := startQwenHelperAs(t, "load", held, "", "acp-note.jsonl", nil, "QWEN_FAKE_REPLAY=[]")
+	lines, code := run.finish(t)
+	if briefs := run.qwenBriefs(t); code != 1 || len(briefs) != 0 {
+		t.Errorf("the helper exited %d after the briefs %q, want 1 and none", code, briefs)
+	}
+	ends := typed(lines, "crewlet_qwen_end")
+	want := map[string]any{"message": "session/load: Qwen Code reads nothing of session:" + qwenCapturedSession}
+	if len(ends) != 1 || !bytes.Equal(mustJSON(t, ends[0]["error"]), mustJSON(t, want)) {
+		t.Errorf("the run ended with %v, want the one error %v", ends, want)
+	}
+	if slices.ContainsFunc(lines, func(l map[string]any) bool { return l["type"] == "crewlet_qwen_session" }) {
+		t.Error("the run says it began in the session")
+	}
+}

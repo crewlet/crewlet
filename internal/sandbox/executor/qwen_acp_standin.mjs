@@ -145,6 +145,8 @@
 // loadSession does: the session's history replayed first as session/update
 // (one agent message here, its text replayedHistory), then the load's answer;
 // the load's parameters are logged.
+//   QWEN_FAKE_REPLAY  the updates a load replays, as JSON, in place of the one
+//                     of an earlier answer
 //   QWEN_FAKE_MODELS  what that answer says of models, as JSON: current, the id
 //                     of the one the session is on; offered, each model the box
 //                     offers as [id, model, sign-in]; and refuses, the words
@@ -168,6 +170,9 @@ const start = capture(env.QWEN_FAKE_START)
 
 // replayedHistory is the text of the history a load replays.
 const replayedHistory = "REPLAYED-HISTORY of the loaded session"
+// replayed is the updates it is replayed in, QWEN_FAKE_REPLAY's where that is set.
+const replayed = JSON.parse(env.QWEN_FAKE_REPLAY ?? "null") ??
+  [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: replayedHistory } }]
 const turn = capture(env.QWEN_FAKE_TURN)
 const chatLines = fs.readFileSync(path.join(path.dirname(env.QWEN_FAKE_TURN), "chat-note.jsonl"), "utf8").split("\n")
 const chatTemplate = JSON.parse(chatLines.find((l) => l.includes('"mid_turn_user_message"')))
@@ -704,8 +709,7 @@ process.stdin.on("data", (chunk) => {
       case "session/load":
         session = m.params?.sessionId ?? ""
         log({ load: m.params })
-        send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: replayedHistory } } } })
+        for (const update of replayed) send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update } })
         send({ jsonrpc: "2.0", id: m.id, result: models === null ? {} : { models: { currentModelId: models.current,
           availableModels: models.offered.map(([modelId, baseModelId, authType]) => ({ modelId, name: baseModelId,
             description: null, _meta: { contextLimit: 200000, authType, baseModelId, isRuntime: modelId.startsWith("$runtime|") } })) } } })
@@ -732,8 +736,10 @@ process.stdin.on("data", (chunk) => {
         break
       case "session/prompt":
         if (prompts++ === 0 && background?.blockBrief) blocked(m.id)
-        else if (prompts === 1) replay(m.id)
-        else held(m.id, m.params?.prompt?.[0]?.text ?? "")
+        else if (prompts === 1) {
+          log({ brief: m.params?.prompt?.[0]?.text ?? "" })
+          replay(m.id)
+        } else held(m.id, m.params?.prompt?.[0]?.text ?? "")
         break
       case "qwen/control/session/task/cancel": {
         log({ cancel: m.params })

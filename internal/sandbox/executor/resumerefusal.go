@@ -124,9 +124,10 @@ func (Codex) resumeRefusals() []resumeRefusal {
 }
 
 // resumeRefusals implements [resumeRefuser]: the helper's end line for an id
-// Qwen Code does not hold (0.28.4 and 0.31.0).
+// Qwen Code does not hold, and for a session it reads nothing of (0.28.4 and 0.31.0).
 func (QwenCode) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{opens: "session/load: Resource not found: session:"}}
+	return []resumeRefusal{{opens: "session/load: Resource not found: session:"},
+		{opens: "session/load: Qwen Code reads nothing of session:"}}
 }
 
 // resumeRefusals implements [resumeRefuser]: a file Copilot does not read as a

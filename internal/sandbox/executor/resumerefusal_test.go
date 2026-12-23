@@ -84,6 +84,9 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 		"qwen code, an unknown id": {executor.NewQwenCode(), executor.QwenCode{}.Output,
 			`{"type":"crewlet_qwen_end","error":{"message":"session/load: Resource not found: session:` + id + `"}}` + "\n",
 			"Error handling request {\n  method: 'session/load',\n}\n", true},
+		"qwen code, a session it reads nothing of": {executor.NewQwenCode(), executor.QwenCode{}.Output,
+			`{"type":"crewlet_qwen_end","error":{"message":"session/load: Qwen Code reads nothing of session:` + id + `"}}` + "\n",
+			"", true},
 		"copilot, a file that is no session": {executor.NewCopilot(), executor.Copilot{}.Output, "",
 			"Error: Session '" + id + "' was found but could not be loaded.\n" +
 				"Error: Session file is corrupted (line 1: expected ident at column 2)\n", true},
