@@ -3033,6 +3033,7 @@ removes a field.
 | `binary` | The executable, looked up on `PATH` unless it is a path. |
 | `written_for` | The harness version the profile was written against, printed by `doctor` beside the one installed. |
 | `version_args` | The argv of the version probe. |
+| `prepare_args` | The argv of a start that prepares a home, for a harness whose version probe answers only in a home it has started in before: run where that probe failed, before it is asked again, by `doctor` and by the harness's in-box runner. It must end by itself and call no model. Hermes Agent's `--run-module this`. |
 | `complete_args` | The argv of one completion, before the model and the prompt. |
 | `key_args` | Argv after `complete_args` on a call that signs in with a key (`api-key`, `env`, an `inherit-env` key), for a harness that picks its sign-in on argv: Qwen Code's `--auth-type openai`. Refused on a profile no key signs in. |
 | `subscription_args` | The same on a call that signs in with a login: Qwen Code's `--auth-type qwen-subscription`. Refused on a profile that keeps no login and mints no token. |
@@ -3293,7 +3294,8 @@ boolean its JSON holds there (Grok's `whoami` exits 0 signed out); where the com
 `status_fields` add how it is signed in and as whom (`default: signed in (claude.ai) as ops@example.com`, read from `claude auth status`'s `authMethod` and `email` or `orgName`, the account cut
 to 120 bytes). The harness's own words follow, from `status_text_args` where the profile has them
 (`claude auth status --text`), else from `status_args`. The command exits non-zero unless the
-reading is `signed in`. The check runs in the entry's login home within 10 seconds; a status command
+reading is `signed in`. The check runs in the entry's login home within 10 seconds, and
+five minutes more where the harness prepares a new home first (`prepare_args`); a status command
 reads the harness's own credential file, and only Grok's calls the network (Cursor's account lookup,
 and a refresh of an expired token, under 0.2 s against a stand-in), so one that does not answer in
 time is `unknown` rather than a wedged command.

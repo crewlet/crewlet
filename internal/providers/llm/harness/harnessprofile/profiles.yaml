@@ -3897,6 +3897,13 @@ hermes:
   # body, and a start with no credential.
   written_for: "Hermes Agent 0.23.3, measured on 0.23.3 (`hermes --version`)"
   version_args: ["--version"]
+  # EACH HOME HAS A PYTHON ENVIRONMENT OF ITS OWN where Hermes's installer put
+  # it on the machine, made by the first start there: 12 to 14 s, from the
+  # network. `--version` never makes it, and in a home without one it prints
+  # nothing and exits 1 (all measured on 0.23.3 and 1.0.8). This start makes it
+  # and prints Python's own `this`; an install every home shares, as the vendor's
+  # image has, answers `--version` at once and is never started for it.
+  prepare_args: ["--run-module", "this"]
   # THE DENIAL IS ON ARGV, and `--toolsets` is the whole of it. A top-level
   # flag whose help says it "Applies to -z/--oneshot": `web` resolves to
   # exactly `web_search` and `web_extract` (toolsets.py), and measured, those
@@ -3944,6 +3951,9 @@ hermes:
   #     the usage report below is read from.
   #   - memory.memory_enabled and memory.user_profile_enabled false.
   #     memories/MEMORY.md and USER.md otherwise reach the prompt (measured).
+  #   - updates.check false. Hermes otherwise looks for a newer release from
+  #     each home once a day, on GitHub, and `--version` waits for the answer:
+  #     15 to 61 s (measured), past the doctor's limit.
   #   - gateway.unmanaged_idle_exit_seconds 5. The gateway home_daemon names
   #     (below) ends itself once idle this long; the engine stops it as each
   #     call releases the home, so this only bounds one an engine that died
@@ -3989,6 +3999,8 @@ hermes:
         memory:
           memory_enabled: false
           user_profile_enabled: false
+        updates:
+          check: false
         gateway:
           unmanaged_idle_exit_seconds: 5
         tools:
