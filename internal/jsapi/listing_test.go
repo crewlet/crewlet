@@ -444,6 +444,47 @@ func TestASubjectListingAnswersItsFirstPagesLastSequence(t *testing.T) {
 	}
 }
 
+// A SUBJECT COUNT IS ONE PAGE, whatever the subjects, with the sequence that
+// page states: a listing of a million objects takes one, where the names are
+// ten pages and as many sorts of them all. And a member with no leader counts
+// nothing: its own copy can hold less than the quorum.
+//
+// Mutation: ask the page at the listing's start, and the leader sends the names
+// too; take the leaderless answer, and a count of three passes for the stream's.
+func TestASubjectCountIsOnePagePastTheNames(t *testing.T) {
+	t.Parallel()
+	list := []string{"log.a", "log.b", "log.c", "log.d", "log.e", "log.f", "log.g"}
+	subject := fmt.Sprintf(server.JSApiStreamInfoT, "LOG")
+	f := fakeBroker(t, subject, func(_ int, req []byte) any {
+		page := subjectsPage(list, offsetOf(req), 3)
+		page.State.LastSeq = 9
+		return page
+	})
+	leader, err := jsapi.NewLeader(f.js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, last, err := leader.SubjectCount(t.Context(), "log.>")
+	if err != nil || held != len(list) || last != 9 {
+		t.Fatalf("counted %d through %d (%v), want %d through 9", held, last, err, len(list))
+	}
+	if offsets := f.offsets(t); len(offsets) != 1 || offsets[0] < len(list) {
+		t.Errorf("the count asked the pages at %v, want one past the last name", offsets)
+	}
+
+	alone := fakeBroker(t, subject, func(int, []byte) any {
+		page := subjectsPage(list[:3], 3, 3)
+		page.Cluster.Leader = ""
+		return page
+	})
+	if leader, err = jsapi.NewLeader(alone.js, "LOG"); err != nil {
+		t.Fatal(err)
+	}
+	if held, _, err = leader.SubjectCount(t.Context(), "log.>"); !errors.Is(err, jsapi.ErrLeaderless) {
+		t.Errorf("a member without a leader counted %d (%v), want %v", held, err, jsapi.ErrLeaderless)
+	}
+}
+
 // THE STREAM NAMES ARE ASKED A PAGE AT A TIME, a dropped page asked again —
 // only the metadata leader answers them, and the backup and the mailbox sweep
 // list them — and every stream there throughout is named once.
