@@ -372,8 +372,12 @@ type codexHeldThreads struct {
 func readCodexHeld(ctx context.Context, database sandbox.HarnessMemoryFile, room sandbox.MemoryRoom,
 	ids []string) (codexHeldThreads, error) {
 	rows, err := readStore(ctx, database, room, codexHeldQuery(ids))
-	if err != nil {
+	var refused *storeRefusal
+	switch {
+	case errors.As(err, &refused):
 		return codexHeldThreads{}, err
+	case err != nil:
+		return codexHeldThreads{}, fmt.Errorf("%w: %w", sandbox.ErrMemoryUnanswered, err)
 	}
 	held := codexHeldThreads{chosen: map[string]bool{}}
 	for _, row := range rows {
@@ -468,11 +472,12 @@ func codexThreadsChosen(ctx context.Context, box sandbox.Sandbox, paths Paths, h
 }
 
 // readCodexAnswered reads a report the run's script left at p, an empty one
-// where it left none or what stands there is no report.
+// where it left none or what stands there is no report. A box that does not
+// answer is no report's absence ([sandbox.ErrMemoryUnanswered]).
 func readCodexAnswered(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) (codexAnswered, error) {
 	raw, err := readIfAny(ctx, box, paths, p)
 	if err != nil {
-		return codexAnswered{}, err
+		return codexAnswered{}, fmt.Errorf("%w: %w", sandbox.ErrMemoryUnanswered, err)
 	}
 	var said codexAnswered
 	if err = json.Unmarshal(raw, &said); err != nil {

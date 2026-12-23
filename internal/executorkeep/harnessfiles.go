@@ -630,6 +630,12 @@ const (
 	// with what is kept with it ([LeftOutReason.ForWith]). What the run changed there is not known, and the stored
 	// copy stands.
 	LeftUntaken LeftOutReason = "untaken"
+
+	// LeftUnanswered is a store, or a file kept with one ([Together]), of which
+	// nothing answered whether it may be kept, however often the take asked what
+	// the harness had left. The stored copy stands, and so does what the turn
+	// removed: its text may lie in what was given up.
+	LeftUnanswered LeftOutReason = "unanswered"
 )
 
 // leftOutHolds answers, for each reason, whether a file left out for it is one
@@ -653,6 +659,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftPending:      true,
 	LeftStillRunning: true,
 	LeftUntaken:      true, // not read: a file it changed may lie there
+	LeftUnanswered:   true, // read, and given up: likewise
 
 	LeftEvicted:           false, // the writer's own, for the set's room
 	LeftRemovalHeld:       false, // what holding leaves
@@ -727,7 +734,7 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
-	LeftRebuilt, LeftUntaken}
+	LeftRebuilt, LeftUntaken, LeftUnanswered}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
