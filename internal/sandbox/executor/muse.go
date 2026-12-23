@@ -480,8 +480,8 @@ elif [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
 func musePointer(paths Paths) (start, stop string) {
 	q := shellword.Quote
 	sessions, pointer := q(paths.MuseSessions()), q(paths.CountRecord())
-	start = museChildrenNamed(paths) + `( mf=; while [ -z "$mf" ] && kill -0 $$ 2> /dev/null; do for y in ` + sessions + `/*/*/*/"$s"; do if [ -s "$y/session.jsonl" ] && [ ! -L "$y" ]; then printf '%s\n%s\n' "$y/session.jsonl" "$mb" > ` + pointer + `.next && mv -f ` + pointer + `.next ` + pointer + `; mf=$y; break; fi; done; [ -n "$mf" ] || sleep 0.1; done
-while kill -0 $$ 2> /dev/null; do musechildren "$mf"; sleep ` + spawnedRecordsPoll + `; done ) &
+	start = museChildrenNamed(paths) + `( mf=; while [ -z "$mf" ] && ! gone $$; do for y in ` + sessions + `/*/*/*/"$s"; do if [ -s "$y/session.jsonl" ] && [ ! -L "$y" ]; then printf '%s\n%s\n' "$y/session.jsonl" "$mb" > ` + pointer + `.next && mv -f ` + pointer + `.next ` + pointer + `; mf=$y; break; fi; done; [ -n "$mf" ] || sleep 0.1; done
+while ! gone $$; do musechildren "$mf"; sleep ` + spawnedRecordsPoll + `; done ) &
 mwp=$!
 `
 	stop = `kill "$mwp" 2> /dev/null

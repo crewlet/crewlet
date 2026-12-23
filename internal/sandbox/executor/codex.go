@@ -171,9 +171,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
 		q(paths.CodexHome()))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
-	watch, unwatch := watcher("tpid", `while kill -0 $$ 2> /dev/null; do thread && break; sleep 0.1; done; while kill -0 $$ 2> /dev/null; do rollout && break; sleep 0.1; done; `+
-		`while kill -0 $$ 2> /dev/null; do spawned; `+watcherPoll+`; done`)
-	b.WriteString(goneFunction)
+	watch, unwatch := watcher("tpid", `while ! gone $$; do thread && break; sleep 0.1; done; while ! gone $$; do rollout && break; sleep 0.1; done; `+
+		`while ! gone $$; do spawned; `+watcherPoll+`; done`)
 	// stop: the watcher, the helper, then the app-server, TERM again on each
 	// probe: on TERM it finishes the running turn first, and a second TERM
 	// ends it at once (measured on 0.171.0), all within the job's grace.
@@ -429,7 +428,7 @@ func codexStartHelper(req sandbox.RunRequest, session Session, paths Paths) stri
 	// The helper is executable: the repository gate made it so ([checkoutHome.gate]).
 	return named + fmt.Sprintf(`%[1]s%[2]s%[3]s < /dev/null > /dev/null &
 hpid=$!
-( while kill -0 $$ 2> /dev/null && ! gone "$hpid"; do sleep %[4]s; done; kill -0 $$ 2> /dev/null || exit 0; look=; while %[6]s < /dev/null > /dev/null 2>&1; [ $? = %[7]d ]; do if [ -S %[9]s ] || gone "$apid"; then : > %[8]s; exit 0; fi; [ -z "$look" ] || break; look=1; sleep %[4]s; done; : > %[5]s; [ -S %[9]s ] && %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
+( while ! gone $$ && ! gone "$hpid"; do sleep %[4]s; done; ! gone $$ || exit 0; look=; while %[6]s < /dev/null > /dev/null 2>&1; [ $? = %[7]d ]; do if [ -S %[9]s ] || gone "$apid"; then : > %[8]s; exit 0; fi; [ -z "$look" ] || break; look=1; sleep %[4]s; done; : > %[5]s; [ -S %[9]s ] && %[2]s -interrupt-once < /dev/null > /dev/null || end "$apid" again ) &
 gpid=$!
 `, env, base, flags, codexGuardPoll, q(paths.CodexHelperLost()), codexAlive(paths), codexHoldLost, q(paths.CodexHelperEnded()), sock) + joined
 }

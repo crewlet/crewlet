@@ -153,7 +153,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 func qwenPointer(paths Paths) (start, stop string) {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
-	return watcher("qwp", `while kill -0 $$ 2> /dev/null; do `+qwenOwn(paths)+
+	return watcher("qwp", `while ! gone $$; do `+qwenOwn(paths)+
 		`; if [ -n "$cf" ]; then printf '%s\n%s\n' "$cf" "$n" > `+pointer+`.next && mv -f `+
 		pointer+`.next `+pointer+`; break; fi; sleep 0.1; done; `+watcherIdle)
 }

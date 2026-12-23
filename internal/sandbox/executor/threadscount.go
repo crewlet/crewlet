@@ -244,7 +244,7 @@ func eachWithLines(list, lines, do string) string {
 // `crthreads` ([threadsNamed]) named for the live count: a [watcher] started
 // before the launch, every [spawnedRecordsPoll] seconds, and its stop.
 func threadsWatch() (start, stop string) {
-	return watcher("ctp", `while kill -0 $$ 2> /dev/null; do crthreads; `+watcherPoll+`; done`)
+	return watcher("ctp", `while ! gone $$; do crthreads; `+watcherPoll+`; done`)
 }
 
 // KIMI CODE.

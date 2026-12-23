@@ -74,7 +74,7 @@ func watcher(pid, loop string) (start, stop string) {
 const watcherPoll = "sleep " + spawnedRecordsPoll + " & wait $!"
 
 // watcherIdle is what a [watcher]'s loop does once it has written all it is for.
-const watcherIdle = "while kill -0 $$ 2> /dev/null; do " + watcherPoll + "; done"
+const watcherIdle = "while ! gone $$; do " + watcherPoll + "; done"
 
 // endPrologue opens every run's script: the protocol's variables — endasked (a
 // request came), endhalted (the harness's end is under way), harness (its pid
@@ -84,7 +84,7 @@ const watcherIdle = "while kill -0 $$ 2> /dev/null; do " + watcherPoll + "; done
 // `endharness`), the trap, and only then the pid published as `1 <pid>`
 // ([Paths.JobScript]), moved into place whole. Published after the trap, a
 // request sent through the file always meets the handler, never SIGUSR1's
-// default, which kills. Then [startRefused], [heldRefresh] and [heldStands].
+// default, which kills. Then [startRefused], [heldRefresh], [heldStands] and `gone`.
 //
 // Every name is the protocol's own, apart from the one-letter variables the
 // scripts already keep (s, k, w, h, d, a, b, c, i, z, v).
@@ -95,7 +95,7 @@ func endPrologue(paths Paths, stop time.Duration) string {
 trap endask USR1
 ` + fmt.Sprintf(`printf '%d %%s\n' "$$" > %s && mv -f %s %s
 `, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + startRefused(paths) +
-		heldRefresh(paths) + heldStands(paths)
+		heldRefresh(paths) + heldStands(paths) + goneFunction
 }
 
 // putOnSignal is the shell by which a teardown's signal runs put, a function the

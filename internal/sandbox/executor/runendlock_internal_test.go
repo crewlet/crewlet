@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bufio"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,7 +9,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -125,4 +128,60 @@ func TestAStopAtAnyStepOfAPutBackLeavesNoLock(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A LOOP BESIDE A SCRIPT ENDS WITH IT THOUGH NOTHING REAPED IT: a script killed
+// under a parent that never waits for it is a zombie, which `kill -0` takes for
+// running, and its loops would poll for as long as the box stands; a hold's
+// refresher would keep a dead run's hold live. The test is that parent.
+//
+// Mutation: ask `kill -0` whether the script runs, in either.
+func TestALoopEndsWithItsScriptThoughNothingReapedIt(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		p := Paths{Home: t.TempDir()}
+		putAt(t, p.JobScript(), "")
+		idle, _ := watcher("loop", watcherIdle)
+		mark := shellword.Quote(p.HeldRefresh())
+		for name, loop := range map[string]string{
+			"a watcher":          goneFunction + idle,
+			"a hold's refresher": heldRefresh(p) + "read -r loop _ < " + mark + " || :\n",
+		} {
+			cmd := exec.Command(argv[0], append(argv[1:len(argv):len(argv)], "-c", loop+`echo "$loop"; kill -s KILL $$`)...) //nolint:gosec // the case's own shell
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			said, err := bufio.NewReader(out).ReadString('\n')
+			pid, notPID := strconv.Atoi(strings.TrimSpace(said))
+			if err != nil || notPID != nil || pid <= 1 {
+				t.Fatalf("%s: the script named its loop %q (%v)", name, said, err)
+			}
+			if !procgrouptest.AwaitGone(t, pid, time.Minute) {
+				t.Errorf("%s, pid %d, runs on after its script was killed and not reaped", name, pid)
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+			_ = cmd.Wait()
+		}
+	})
+}
+
+// NO RUN'S SCRIPT ASKS `kill -0` WHETHER IT RUNS ITSELF, which only a loop
+// beside it asks ([goneFunction]).
+//
+// Mutation: have any loop of any harness ask so.
+func TestNoLoopTakesAnUnreapedScriptForRunning(t *testing.T) {
+	t.Parallel()
+	for _, h := range Registered() {
+		// Bounded, so Codex's script starts its helper, and the loop beside it.
+		req := sandbox.RunRequest{Brief: "x", Limits: sandbox.Limits{MaxTurns: 1}}
+		for _, session := range []Session{h.Session(req), {ID: "0b5e0000-0000-4000-8000-0000000000a1", Continues: true}} {
+			if script := h.Script(req, session, Paths{Home: "/box"}, ""); strings.Contains(script, "kill -0 $$") {
+				t.Errorf("%s's script asks `kill -0 $$`", h.Name())
+			}
+		}
+	}
 }
