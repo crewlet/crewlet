@@ -1904,8 +1904,11 @@ var table = []rule{
 		},
 		remedy: "The backend lost or changed bytes it had acknowledged, or will not " +
 			"serve them: check its own health (the NATS bucket OBJ_crewlet_files on " +
-			"the data nodes, or the S3 bucket) and restore those files from a backup, " +
-			"or upload them again (see docs/guides/backup.md). `crewlet objects " +
+			"the data nodes, or the S3 bucket). On NATS another member may still hold " +
+			"those files whole, and they read again once it leads the stream: move the " +
+			"lead with `nats stream cluster step-down OBJ_crewlet_files` (see " +
+			"docs/concepts/object-store.md). Otherwise restore them from a backup, or " +
+			"upload them again (see docs/guides/backup.md). `crewlet objects " +
 			"status` names them, and what was found of each.",
 	},
 	{

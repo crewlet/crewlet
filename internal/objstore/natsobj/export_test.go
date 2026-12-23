@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -106,6 +107,28 @@ func LeaderTerm(b *Backend, filter string) time.Duration { return b.leaderFor(fi
 // MetaSubject and PieceSubject are [metaSubject] and [pieceSubject].
 func MetaSubject(name string) string  { return metaSubject(name) }
 func PieceSubject(nuid string) string { return pieceSubject(nuid) }
+
+// ObjectHeader is [objectHeader], and NameToken [nameToken].
+const ObjectHeader = objectHeader
+
+func NameToken(name string) string { return nameToken(name) }
+
+// NamedPiece is a piece of a put of the object name, on the pieces nuid,
+// carrying data ([objectHeader]).
+func NamedPiece(name, nuid string, data []byte) *nats.Msg {
+	return &nats.Msg{Subject: pieceSubject(nuid), Data: data,
+		Header: nats.Header{objectHeader: []string{nameToken(name)}}}
+}
+
+// PendingOf is the upload of the pieces nuid as a sweep that listed them asks
+// after it ([Backend.pendingOf]).
+func PendingOf(ctx context.Context, b *Backend, nuid string) (objstore.Pending, bool, error) {
+	first, err := b.leaderFor(pieceSubject(nuid)).First(ctx, pieceSubject(nuid))
+	if err != nil {
+		return objstore.Pending{}, false, err
+	}
+	return b.pendingOf(ctx, nuid, first)
+}
 
 // BuffersOf is b's budget of put buffers, and PutBuffersBytes its size, for
 // the case that holds it whole.

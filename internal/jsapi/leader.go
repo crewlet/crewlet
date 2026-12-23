@@ -286,9 +286,9 @@ func MaxReadable(transport int64) int {
 // replyOverhead is the most a message read's reply carries beside the
 // message's own data: the JSON envelope, the subject, the sequence, the time
 // and the headers, base64-encoded — a kibibyte, which every reply the engine
-// reads fits in with room to spare (a piece's headers are none; an object's
-// metadata, its own data, is a few hundred bytes; a state log record's are the
-// few its append carried).
+// reads fits in with room to spare (a piece's are its object's name at most;
+// an object's metadata, its own data, is a few hundred bytes; a state log
+// record's are the few its append carried).
 const replyOverhead = 1 << 10
 
 // Sending is how long the REQUEST of an acknowledged write carrying a message
