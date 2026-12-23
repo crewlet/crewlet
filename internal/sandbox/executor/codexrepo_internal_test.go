@@ -605,7 +605,8 @@ func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 // harness has stopped, and a second stop prints nothing.
 //
 // Mutation: print nothing, print the kept lines on every stop, or leave the
-// piece out of the script's stop, and a check goes red.
+// piece out of the script's put-back or that out of its stop, and a check goes
+// red.
 func TestANestedFiringsSkipReachesTheRunsErrorStreamOnce(t *testing.T) {
 	t.Parallel()
 	p, work := codexRepoBox(t, nil)
@@ -640,14 +641,18 @@ func TestANestedFiringsSkipReachesTheRunsErrorStreamOnce(t *testing.T) {
 				stdout.String(), err, says)
 		}
 	}
-	stops := 0
+	// The script's put-back holds the piece, and its stop runs that put-back.
+	says, stops := 0, 0
 	for line := range strings.Lines(codexScript(sandbox.RunRequest{}, Session{}, p, codexRunTimes())) {
-		if strings.HasPrefix(line, "stop() {") && strings.Contains(line, piece) {
-			stops++
+		if strings.HasPrefix(line, "cput() {") {
+			says += strings.Count(line, piece)
+		}
+		if strings.HasPrefix(line, "stop() {") {
+			stops += strings.Count(line, "; cput; }")
 		}
 	}
-	if stops != 1 {
-		t.Errorf("the script's stop says what the nested hook left out %d times, want once", stops)
+	if says != 1 || stops != 1 {
+		t.Errorf("the put-back says what the nested hook left out %d times and the stop runs it %d times, want once each", says, stops)
 	}
 }
 
