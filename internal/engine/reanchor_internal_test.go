@@ -89,8 +89,9 @@ func TestAReanchorsHighWaterMarkIsReadInItsOwnGeneration(t *testing.T) {
 		node string
 		at   coord.DomainPosition
 	}{
-		// ANOTHER GENERATION, far along its own stream.
-		{"elsewhere", coord.DomainPosition{Generation: own.Generation + 1, Seq: 99_999}},
+		// ANOTHER GENERATION of this node's own stream, so its number alone tells.
+		{"elsewhere", coord.DomainPosition{Generation: own.Generation + 1, Seq: 99_999,
+			StreamCreatedAt: running.runner.KeyedTo()}},
 		// THIS GENERATION ON ANOTHER STREAM: a node that came up with no
 		// rows on a rebuilt log counts it from 1 at the same generation
 		// number, so its sequence says nothing about this node's stream.
@@ -1231,7 +1232,8 @@ func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 	// A PEER'S GENERATION IS READ OFF ITS ROW.
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
 		NodeID: "node-peer", At: time.Now().UTC(),
-		Domains: map[string]coord.DomainPosition{name: {Generation: 3, Seq: 1, AppliedThrough: 1}},
+		Domains: map[string]coord.DomainPosition{name: {Generation: 3, Seq: 1, AppliedThrough: 1,
+			StreamCreatedAt: s.Domain(name).runner.KeyedTo()}},
 	}); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
 	}

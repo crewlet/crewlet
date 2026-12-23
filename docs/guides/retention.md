@@ -382,7 +382,8 @@ node back on a rebuilt log of the vectors or the usage days reads it to tell whe
 it [lacks anything](#a-node-a-peer-re-anchored-past). A row that can't be read says
 neither, and the node asks again.
 
-**A floor belongs to one generation of its log.** Right after a
+**A floor belongs to one log and one generation of it.** One published for a log that
+was deleted since counts for nothing on the new one, whatever its generation. Right after a
 [reanchor](#re-anchoring-a-recreated-or-restored-log) the published floor, its
 terms and its blocking term describe the stream that was left, so the status
 shows that domain with **no conclusion yet** until the trim's first tick on the

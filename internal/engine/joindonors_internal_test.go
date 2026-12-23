@@ -264,8 +264,9 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		return row
 	}
 	passed := coord.NodePositions{NodeID: "passed-too",
-		Domains: map[string]coord.DomainPosition{domain: {Generation: 1}, other: {Generation: 1},
-			vectors: {Generation: 3}, untouched: {}}}
+		Domains: map[string]coord.DomainPosition{
+			domain: {Generation: 1, StreamCreatedAt: live}, other: {Generation: 1, StreamCreatedAt: live},
+			vectors: {Generation: 3, StreamCreatedAt: live}, untouched: {StreamCreatedAt: live}}}
 	unready := func(nodes ...string) *statelog.NoOffer { return &statelog.NoOffer{Unready: nodes} }
 	on := func(stream time.Time) coord.NodePositions {
 		row := holder("")

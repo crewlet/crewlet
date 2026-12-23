@@ -814,7 +814,7 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 	for _, running := range identityLogs(t, s) {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
-			Seq: at.Seq, AppliedThrough: at.Seq}
+			Seq: at.Seq, AppliedThrough: at.Seq, StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	fieldReader{row: row, reads: readsWithout(executordomain.MediaCaptureNeeds()...)}.join(t, e.backends.Fleet)
 	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{

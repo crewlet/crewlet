@@ -723,7 +723,8 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			}
 			// A IS PAST B ON THE TRACKER, which claims identity; never by its usage days.
 			for log, past := range map[string]bool{tracker: true, days: false} {
-				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{log: {}}}
+				row := coord.NodePositions{NodeID: d.b.Node.ID, Domains: map[string]coord.DomainPosition{
+					log: {StreamCreatedAt: a.Domain(log).runner.KeyedTo()}}}
 				if got := a.aheadOf([]coord.NodePositions{row}, d.b.Node.ID); got != past {
 					t.Errorf("A reads as past B's rows of %s: %v, want %v", log, got, past)
 				}

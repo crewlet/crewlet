@@ -1339,7 +1339,18 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 // subject (statelog's floor theorem), so never from memory
 // ([coord.FloorRegister.Floor]).
 func (s *stateLog) trimFloor(ctx context.Context, domain statelog.Domain, generation uint32) (uint64, error) {
-	return readFloorsOf(ctx, s.fleet, []string{domain.Name()}).floor(domain, generation)
+	var created time.Time
+	if running := s.Domain(domain.Name()); running != nil && running.runner != nil {
+		created = running.runner.StreamCreatedAt()
+	}
+	return readFloorsOf(ctx, s.fleet, []string{domain.Name()}).floor(domain, generation, created)
+}
+
+// ofAnotherStream is whether floor was published for another stream of its log than the one
+// created at created, whose numbers it says nothing of. Where either is unnamed it is not,
+// as an unknown refuses.
+func ofAnotherStream(floor coord.TrimFloor, created time.Time) bool {
+	return statelog.IdentityOf(floor.RemovedFrom, created, true) == statelog.StreamRecreated
 }
 
 // publishedFloors is one read of the fleet's published trim floors for every
@@ -1433,14 +1444,17 @@ func (p publishedFloors) row(domain string) (coord.TrimFloor, bool, error) {
 	return got.row, got.found, got.err
 }
 
-// floor is domain's floor at generation out of this read ([floorFor]); an
-// unreadable key is the error, refusing that domain alone.
+// floor is domain's floor at generation out of this read ([floorFor]), for rows of the
+// stream created at created; an unreadable key is the error, refusing that domain alone.
+//
+// ONE OF A LOG DELETED SINCE IS NO FLOOR. One of a log built since counts by its number:
+// the fleet went on there and these rows did not, which a generation above theirs refuses.
 //
 // ON A LOG THAT CLAIMS NO IDENTITY the nodes stand at different generations of
 // one stream, whose sequences are one space, so a floor published above generation
 // counts as it stands. FOR EVERY READER: refused by any one of them, a node that
 // had nothing to re-anchor could serve, write and donate nothing for good.
-func (p publishedFloors) floor(domain statelog.Domain, generation uint32) (uint64, error) {
+func (p publishedFloors) floor(domain statelog.Domain, generation uint32, created time.Time) (uint64, error) {
 	row, found, err := p.row(domain.Name())
 	if err != nil {
 		return 0, err
@@ -1448,7 +1462,8 @@ func (p publishedFloors) floor(domain statelog.Domain, generation uint32) (uint6
 	if !domain.ClaimsIdentity() {
 		generation = max(generation, row.Generation)
 	}
-	return floorFor(row, found, domain.Name(), generation)
+	deleted := ofAnotherStream(row, created) && row.RemovedFrom.Before(created)
+	return floorFor(row, found && !deleted, domain.Name(), generation)
 }
 
 // removed is what the trim removed of domain's stream created at created and ending at
@@ -1495,7 +1510,7 @@ func (s *stateLog) removedOf(domain statelog.Domain) statelog.RemovedOf {
 // log never restored the two agree, beside where the log starts.
 func (p publishedFloors) reach(domain statelog.Domain, generation uint32, created time.Time, last uint64) (uint64, error) {
 	if domain.ClaimsIdentity() {
-		return p.floor(domain, generation)
+		return p.floor(domain, generation, created)
 	}
 	gone, err := p.removed(domain.Name(), created, last)
 	return gone.Below, err
@@ -1633,7 +1648,8 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 	floors publishedFloors) (statelog.ReadmissionBound, error) {
 
 	generation := running.runner.Committed().Generation
-	floor, err := floors.floor(running.domain, generation)
+	created := running.runner.StreamCreatedAt()
+	floor, err := floors.floor(running.domain, generation, created)
 	if err != nil {
 		return statelog.ReadmissionBound{}, err
 	}
@@ -1644,7 +1660,7 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 	}
 	return statelog.ReadmissionBound{
 		Domain: running.domain.Name(), Generation: generation, Floor: floor, First: first,
-		StreamCreatedAt: running.runner.StreamCreatedAt(),
+		StreamCreatedAt: created,
 	}, nil
 }
 
@@ -2000,7 +2016,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 // again, which a reanchor may have moved to another stream since.
 func floored(health statelog.Health, domain statelog.Domain, floors publishedFloors) (statelog.Health, error) {
 	at := health.Position
-	floor, err := floors.floor(domain, at.Generation)
+	floor, err := floors.floor(domain, at.Generation, health.KeyedTo)
 	if err != nil {
 		return health, err
 	}
@@ -2759,9 +2775,16 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if !found || reanchored {
 			generation = fleet[name]
 		}
-		floor, err := floors.reach(domain, generation, stats.CreatedAt, stats.LastSeq)
-		if err != nil {
-			return joinNeed{}, err
+		// ONE ABOVE THE GENERATION THE FLEET IS ON is an evicted node's or a deleted log's:
+		// [stateLog.fleetGenerations] counts the floor itself, by who published it, so a
+		// living node's is in that generation with no row of its own, and what couldn't be
+		// read ended this above. Refused over it, this node could not start, and so not run
+		// the reanchor that is its way on.
+		var floor uint64
+		if row, _, _ := floors.row(name); !domain.ClaimsIdentity() || row.Generation <= generation {
+			if floor, err = floors.reach(domain, generation, stats.CreatedAt, stats.LastSeq); err != nil {
+				return joinNeed{}, err
+			}
 		}
 		// NO GENERATION ASKED FOR ON A LOG EACH NODE RE-ANCHORS FOR ITSELF: donor
 		// and joiner can stand at two of them over one stream, and one that had
@@ -4341,8 +4364,8 @@ func (s *stateLog) opsLedgers() map[string]maintenance.OpsHorizon {
 //
 // UP TO WHAT A TRIM WAS LICENSED TO REMOVE ([coord.TrimFloor.TrimTo]), never the floor: a
 // blocked tick publishes a floor where the log starts, and it's blocked for a node still
-// to be counted, which is the one that asks for these. NOR ONE OF ANOTHER GENERATION than
-// the rows': it was licensed over nodes these rows are not among, which can still be asked.
+// to be counted, which is the one that asks for these. NOR ONE OF ANOTHER GENERATION or
+// stream than the rows': it was licensed over nodes these rows are not among, which can still be asked.
 func (s *stateLog) consumedNames() map[string]func(ctx context.Context) (int64, error) {
 	out := map[string]func(ctx context.Context) (int64, error){}
 	for _, running := range s.running() {
@@ -4352,8 +4375,9 @@ func (s *stateLog) consumedNames() map[string]func(ctx context.Context) (int64, 
 		name, runner := running.domain.Name(), running.runner
 		out[name] = func(ctx context.Context) (int64, error) {
 			floor, published, err := readFloorsOf(ctx, s.fleet, []string{name}).row(name)
+			stance := runner.Stance()
 			if err != nil || !published || floor.TrimTo == 0 ||
-				floor.Generation != runner.Committed().Generation {
+				floor.Generation != stance.At.Generation || ofAnotherStream(floor, stance.KeyedTo) {
 				return 0, err
 			}
 			return runner.PurgeConsumed(ctx, statelog.Position{Stream: running.spec.Name,

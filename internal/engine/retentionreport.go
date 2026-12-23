@@ -120,7 +120,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
 		}
-		if published && (floor.Generation == d.Generation ||
+		if published && !ofAnotherStream(floor, d.CreatedAt) && (floor.Generation == d.Generation ||
 			!running.domain.ClaimsIdentity() && floor.Generation > d.Generation) {
 			// THE FLOOR AND THE CONCLUSION ARE TWO FIELDS OF THE ROW, and
 			// the report carries both: filled from one they were always equal
