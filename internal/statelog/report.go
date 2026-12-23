@@ -497,8 +497,8 @@ const (
 	GenerationCurrent GenerationState = "current"
 
 	// GenerationLeft — the node's position is from a generation the log
-	// has since left, a sequence space that no longer exists; a readmission
-	// is refused on it.
+	// has since left, or from a stream it had before it was built again: a
+	// sequence space that no longer exists; a readmission is refused on it.
 	GenerationLeft GenerationState = "left"
 
 	// GenerationAhead — the node's position is from a generation above the
@@ -634,6 +634,10 @@ type DomainInputs struct {
 	// CreatedAt is when the log was made ([Runner.StreamCreatedAt]), and zero
 	// where that is unknown: how long one no backup covers has gone without.
 	CreatedAt time.Time
+
+	// Rebuilt is that this node's own rows are of a stream the log had before it was
+	// built again, so CreatedAt is that one's and no peer's row is judged by it.
+	Rebuilt bool
 
 	// SnapshotSkip is this node's snapshot loop's own reason for taking
 	// none, empty when it is taking them.
@@ -1023,7 +1027,11 @@ func (in ReportInputs) nodes() []NodeReport {
 	lastSeq := make(map[string]uint64, len(in.Domains))
 	readable := make(map[string]bool, len(in.Domains))
 	generation := make(map[string]uint32, len(in.Domains))
+	created := make(map[string]time.Time, len(in.Domains))
 	for _, d := range in.Domains {
+		if !d.Rebuilt {
+			created[d.Domain] = d.CreatedAt
+		}
 		lastSeq[d.Domain], readable[d.Domain] = d.LastSeq, d.StreamReadable
 		generation[d.Domain] = d.Generation
 	}
@@ -1049,7 +1057,8 @@ func (in ReportInputs) nodes() []NodeReport {
 				switch {
 				case !runs:
 					nd.GenerationState = GenerationUnknown
-				case d.Generation < current:
+				case d.Generation < current,
+					IdentityOf(d.StreamCreatedAt, created[name], true) == StreamRecreated:
 					nd.GenerationState = GenerationLeft
 				case d.Generation > current:
 					nd.GenerationState = GenerationAhead

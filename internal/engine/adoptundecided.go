@@ -28,21 +28,21 @@ import (
 // operator can give up, and holding the newest record on each log a peer did pass, for the
 // donors to answer for. An unread log or estate is an error: unread is not "nothing is lost".
 //
-// The other two logs keep nothing waiting: what is lost of them can be made again.
-// A usage day is published again after an adoption (internal/usage, republish.go),
-// while the node that counted it is up and its event log still holds it, and a vector
-// can be computed again from its page.
+// The other two logs keep nothing waiting, for what they lose can be made again: a usage
+// day is published again after an adoption (internal/usage, republish.go) while its node is
+// up and its event log holds it, and a vector is computed again from its page.
 //
-// From the ends the join has just read, and every log at once ([askEveryLog]). Kept is all
-// of it, or what the logs that answered in time say: one is enough to keep the node out.
+// From the ends the join has just read, and every log at once ([askEveryLog]). Kept is what
+// the logs that answered in time say, enough to keep the node out, and unread the streams
+// of the others, which may have lost more.
 func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,
 	created map[string]time.Time, ends map[string]statelog.LogEnds,
-	fleet map[string]uint32) (kept []statelog.LostRows, holding map[string]statelog.AskedRecord, err error) {
+	fleet map[string]uint32) (kept []statelog.LostRows, holding map[string]statelog.AskedRecord, unread []string, err error) {
 
 	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
 	lost := make([]*statelog.LostRows, len(domains))
 	asks := make([]*statelog.AskedRecord, len(domains))
-	err = askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) (bool, error) {
+	unanswered, err := askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) (bool, error) {
 		name := domain.Name()
 		cp, found, askErr := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
 		if askErr != nil || !found {
@@ -56,7 +56,10 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 		return lost[i] != nil, askErr
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	for _, domain := range unanswered {
+		unread = append(unread, domain.Stream().Name)
 	}
 	holding = map[string]statelog.AskedRecord{}
 	for i, domain := range domains {
@@ -67,7 +70,7 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 			holding[domain.Name()] = *asks[i]
 		}
 	}
-	return kept, holding, nil
+	return kept, holding, unread, nil
 }
 
 // logLateAfter is how long a log may take to answer before this node says which it waits
@@ -77,13 +80,14 @@ const logLateAfter = 5 * time.Second
 
 // askEveryLog runs ask for each domain at once, all inside [statelog.WeighBudget], and
 // answers with every log that failed, in their order. An ask that settles the question by
-// itself needs no other: those still out get until [logLateAfter], and nothing is refused.
+// itself needs no other: those still out get until [logLateAfter], and nothing is refused
+// over them or one that failed, which unanswered names.
 //
 // ONE BUDGET FOR ALL, whatever one of them reads: a boot waits for this, and a log is asked
 // one thing after another, a record more for each generation above the rows'. An answer that
 // late is an error, as every unread log is.
 func askEveryLog(ctx context.Context, domains []statelog.Domain,
-	ask func(ctx context.Context, i int, domain statelog.Domain) (settles bool, err error)) error {
+	ask func(ctx context.Context, i int, domain statelog.Domain) (settles bool, err error)) (unanswered []statelog.Domain, err error) {
 
 	asking, cancel := context.WithTimeout(ctx, statelog.WeighBudget)
 	defer cancel()
@@ -125,7 +129,12 @@ func askEveryLog(ctx context.Context, domains []statelog.Domain,
 		}
 	}
 	if settled {
-		return nil
+		for i, err := range errs {
+			if err != nil {
+				unanswered = append(unanswered, domains[i])
+			}
+		}
+		return unanswered, nil
 	}
 	var failed error
 	for i, err := range errs {
@@ -138,9 +147,9 @@ func askEveryLog(ctx context.Context, domains []statelog.Domain,
 		}
 	}
 	if failed != nil {
-		return fmt.Errorf("engine: ask each log whether this node's rows hold what it lost: %w", failed)
+		return nil, fmt.Errorf("engine: ask each log whether this node's rows hold what it lost: %w", failed)
 	}
-	return nil
+	return nil, nil
 }
 
 // namesOf is the domains' names, in their order.
@@ -267,8 +276,9 @@ func (n joinNeed) notHeld(names []string) []statelog.LostRows {
 func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) {
 	log.ErrorContext(ctx, "statelog_adoption_undecided",
 		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(need.kept),
+		"unread", need.unread,
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
-			"these records. "+why+". Decide whose rows go on. To keep the peer's, stop this node. Then evict "+
+			"these records. "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then evict "+
 			"it, start it, wait until it has taken the snapshot, and readmit it; or "+statelog.MoveAside+" and "+
 			"start it. To keep this node's, stop the peer, evict it, and re-anchor the logs here")
 }

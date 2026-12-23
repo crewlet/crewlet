@@ -128,8 +128,16 @@ type cursorRow struct {
 	// for unknown ([Checkpoint.NewestAt]).
 	newest time.Time
 
-	// void is what the reanchor that placed this checkpoint made void.
-	void voidRange
+	// reanchors are the reanchors these rows stand after.
+	reanchors reanchorRows
+
+	// opener is [Checkpoint.Opener].
+	opener Opener
+}
+
+// checkpoint is the row as every reader of a checkpoint outside the applier holds it.
+func (c cursorRow) checkpoint() Checkpoint {
+	return Checkpoint{At: c.at, KeyedTo: c.created, StoredAt: c.storedAt, NewestAt: c.newest, Opener: c.opener}
 }
 
 // encodeInstant is a broker instant as a checkpoint column holds it: zero for
@@ -150,49 +158,31 @@ func decodeInstant(micros int64) time.Time {
 	return store.DecodeTime(micros)
 }
 
-// voidRange is what the reanchor that placed a checkpoint made VOID, in two
-// rules: the generations strictly between after and before, which it ABANDONED
-// ([ReanchorPlan.From]); and, for a RESTORED reanchor, every record after
-// staleAfter (the generation record it appended) in a generation below before,
-// the one it opened ([ReanchorPlan.StaleAfter]). All zero where no such
-// reanchor placed the checkpoint.
-type voidRange struct {
-	after, before uint32
-	staleAfter    uint64
-}
-
-// abandons reports whether generation gen is one a reanchor abandoned.
-func (v voidRange) abandons(gen uint32) bool { return gen > v.after && gen < v.before }
-
-// overtakes reports whether a record at seq written in generation gen is one a
-// restored reanchor overtook: after its generation record, in a generation
-// below the one it opened.
-func (v voidRange) overtakes(seq uint64, gen uint32) bool {
-	return v.staleAfter > 0 && seq > v.staleAfter && gen < v.before
-}
-
 // readCursor reads this domain's checkpoint, reporting false when the applier
 // has never committed on this stream.
 func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, error) {
-	var gen, seq, created, storedAt, newest, voidAfter, voidBefore, staleAfter int64
+	var gen, seq, created, storedAt, newest int64
 	err := tx.QueryRowContext(ctx, `
-		SELECT generation, seq, stream_created_at, stored_at, newest_stored_at,
-			void_after, void_before, stale_after
+		SELECT generation, seq, stream_created_at, stored_at, newest_stored_at
 		FROM statelog_cursor WHERE stream = ?`,
-		t.stream).Scan(&gen, &seq, &created, &storedAt, &newest, &voidAfter, &voidBefore, &staleAfter)
+		t.stream).Scan(&gen, &seq, &created, &storedAt, &newest)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return cursorRow{at: Position{Stream: t.stream}}, false, nil
 	case err != nil:
 		return cursorRow{}, false, fmt.Errorf("statelog: read the cursor: %w", err)
 	}
+	reanchors, err := readReanchors(ctx, tx, t.stream)
+	if err != nil {
+		return cursorRow{}, false, err
+	}
 	return cursorRow{
-		at:       Position{Stream: t.stream, Generation: uint32(gen), Seq: uint64(seq)},
-		created:  store.DecodeTime(created),
-		storedAt: decodeInstant(storedAt),
-		newest:   decodeInstant(newest),
-		void: voidRange{after: uint32(voidAfter), before: uint32(voidBefore),
-			staleAfter: uint64(staleAfter)},
+		at:        Position{Stream: t.stream, Generation: uint32(gen), Seq: uint64(seq)},
+		created:   store.DecodeTime(created),
+		storedAt:  decodeInstant(storedAt),
+		newest:    decodeInstant(newest),
+		reanchors: reanchors,
+		opener:    reanchors.opener(uint64(seq)),
 	}, true, nil
 }
 
@@ -284,18 +274,18 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 	return nil
 }
 
-// reanchorCursor writes the checkpoint cp a reanchor places, with the [voidRange] it
-// made: generations strictly between from and cp's own, and for a restored reanchor the
-// lower-generation records after staleAfter (zero for no such rule).
+// reanchorCursor writes the checkpoint cp a reanchor places, and the [reanchorRow] of that
+// reanchor: it voids the generations strictly between from and cp's own, and a restored
+// one the lower-generation records after staleAfter (zero for no such rule). cp's [Opener]
+// is the generation record it appended, zero on a log that keeps none. keeps is
+// [ReanchorPlan.keeps].
 //
-// NOT A FLAG ON setCursor: the applier's checkpoint must leave the void range
-// alone, since a node part-way through an abandoned generation keeps voiding it
-// after a restart, while a reanchor must REPLACE it, since an earlier
-// reanchor's range says nothing about the log this one follows. Nor does it
+// NOT A FLAG ON setCursor: the applier's checkpoint leaves those rows alone, since a node
+// part-way through an abandoned generation keeps voiding it after a restart. Nor does it
 // write the derivation: it re-derives no rows, so a created row takes zero,
 // "unknown" ([tables.derivation]).
 func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
-	from uint32, staleAfter uint64, now time.Time) error {
+	from, keeps uint32, staleAfter uint64, now time.Time) error {
 
 	p := cp.At
 	// A CREATED ROW STARTS AT APPLIED VERSION ZERO (no row means nothing
@@ -304,8 +294,8 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
 			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
-			 updated_at, void_after, void_before, stale_after, followed_from, applied_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+			 updated_at, followed_from, applied_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
@@ -313,17 +303,15 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 			stored_at         = excluded.stored_at,
 			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
 			updated_at        = excluded.updated_at,
-			void_after        = excluded.void_after,
-			void_before       = excluded.void_before,
-			stale_after       = excluded.stale_after,
 			followed_from     = excluded.followed_from`,
 		t.stream, int64(p.Generation), int64(p.Seq),
 		store.EncodeTime(cp.KeyedTo), encodeInstant(cp.StoredAt), encodeInstant(later(cp.StoredAt, cp.NewestAt)),
-		store.EncodeTime(now), int64(from), int64(p.Generation), int64(staleAfter), int64(p.Seq+1))
+		store.EncodeTime(now), int64(p.Seq+1))
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}
-	return nil
+	return t.writeReanchor(ctx, tx, reanchorRow{opened: p.Generation, from: from, staleAfter: staleAfter,
+		openerSeq: cp.Opener.Seq, openerAt: cp.Opener.StoredAt}, keeps)
 }
 
 // advanceAnchor records that this node consumed a record at p on subject,

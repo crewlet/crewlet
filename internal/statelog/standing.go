@@ -176,6 +176,37 @@ func GenerationOpeners(ctx context.Context, d Domain, spec StreamSpec, enc Gener
 	return out, nil
 }
 
+// openedBelow is the node, neither this one nor an evicted one, whose record opened a
+// generation below gen on the log before the one at sequence before, and that generation:
+// empty where none did.
+func openedBelow(ctx context.Context, d ReanchorDeps, spec StreamSpec, gen uint32, before uint64) (
+	string, uint32, error) {
+
+	for below := uint32(1); below < gen; below++ {
+		rec, keeps, err := generationAt(ctx, d.Domain, spec, d.Record, d.Stream, below)
+		switch {
+		case err != nil:
+			return "", 0, err
+		case !keeps:
+			return "", 0, nil
+		case rec.payload == nil || rec.seq > before || rec.writer == "" || rec.writer == d.NodeID:
+			continue
+		}
+		if d.PeerEvicted != nil {
+			evicted, err := d.PeerEvicted(ctx, rec.writer)
+			if err != nil {
+				return "", 0, fmt.Errorf("statelog: read whether %s, which opened generation %d of %s, is "+
+					"evicted: %w", rec.writer, below, spec.Name, err)
+			}
+			if evicted {
+				continue
+			}
+		}
+		return rec.writer, below, nil
+	}
+	return "", 0, nil
+}
+
 // openedGeneration is one generation record as the log holds it: seq is zero where its
 // subject holds nothing, and payload nil also where the trim took it between the reads.
 type openedGeneration struct {

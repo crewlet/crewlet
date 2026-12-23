@@ -810,9 +810,9 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 			discard = fs.Bool("discard", false,
 				"re-anchor a RESTORED log although it holds records this "+
 					"node's rows do not (written after the restore, by a node "+
-					"whose rows were the copy's age), accepting that they are "+
-					"applied on no node. Without it the verb refuses and names "+
-					"the newest of them")
+					"whose rows were the copy's age) or has lost some to the trim, "+
+					"accepting that they are applied on no node. Without it the verb "+
+					"refuses and names the newest of them, or which are gone")
 		})
 	if err != nil {
 		return err
@@ -847,7 +847,6 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Case       statelog.ReanchorCase `json:"case"`
 		Cursor     uint64                `json:"cursor"`
 		Nothing    string                `json:"nothing_to_reanchor"`
-		Discards   *statelog.TailRecord  `json:"discards"`
 		Discarding string                `json:"discarding"`
 		Splitting  string                `json:"splitting"`
 		Lacking    string                `json:"lacking"`
@@ -882,7 +881,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		}
 		reanchorStandings(ctx, client, stdout)
 		flags := ""
-		if status.Discards != nil {
+		if status.Discarding != "" {
 			// WHAT IT WOULD DISCARD, before the command that would: the
 			// operator's word is the only thing that lets it, and a command
 			// printed without it would be refused.
@@ -914,6 +913,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Case       statelog.ReanchorCase `json:"case"`
 		Cursor     uint64                `json:"cursor"`
 		Discarded  *statelog.TailRecord  `json:"discarded"`
+		Gone       *statelog.GoneRecords `json:"gone"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -932,15 +932,25 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		from = fmt.Sprintf("from this node's own checkpoint, after sequence %d, "+
 			"with every record of the generation the evicted node abandoned void",
 			answer.Cursor)
+	case answer.Case == statelog.ReanchorRepeated:
+		from = fmt.Sprintf("from this node's own checkpoint again, after sequence %d",
+			answer.Cursor)
 	}
 	fmt.Fprintf(stdout, "%s is re-anchored at generation %d (%s): it is followed "+
 		"%s. Every position below the generation is now comparable and safely "+
 		"stale, and its applier has resumed on this node; no other log moved.\n",
 		answer.Stream, answer.Generation, answer.Case, from)
-	if answer.Discarded != nil {
+	if answer.Discarded != nil && answer.Case == statelog.ReanchorRepeated {
+		fmt.Fprintf(stdout, "The records other nodes wrote in the generations it skips "+
+			"are applied on no node, as you accepted; the newest was %s.\n", *answer.Discarded)
+	} else if answer.Discarded != nil {
 		fmt.Fprintf(stdout, "The records written to it after the restore that this "+
 			"node's rows did not hold are applied on no node, as you accepted; the "+
 			"newest was %s.\n", *answer.Discarded)
+	}
+	if answer.Gone != nil {
+		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it and never in this node's "+
+			"rows: it goes on without them, as you accepted.\n", answer.Gone.From, answer.Gone.To)
 	}
 	return nil
 }
@@ -970,7 +980,8 @@ func reanchorStandings(ctx context.Context, client *nodeClient, stdout io.Writer
 // difference between them and the one fact the operator has to agree with: a
 // recreated log holds none of what the rows came from, a restored one holds a
 // prefix the rows already have, and an abandoned one holds everything the rows
-// are missing in a generation nobody left can vouch for.
+// are missing in a generation nobody left can vouch for. A repeated one is this node's
+// own reanchor done again, from where that one had it.
 //
 // ownCopy is a log each data node follows from its own rows, where no node adopts for
 // a reanchor and a restored log goes on from the first record written since.
@@ -986,6 +997,14 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"CHECKPOINT, after sequence %d, in the generation after the evicted "+
 			"node's; every record written in the generation it abandoned is void "+
 			"here. %s Every other node adopts a snapshot from this one.", cursor, common)
+	}
+	if c == statelog.ReanchorRepeated {
+		return fmt.Sprintf("This log was RESTORED TO BEFORE THIS NODE'S LAST REANCHOR OF IT, "+
+			"and this node's rows had not read the record of that one yet, so it is done AGAIN: "+
+			"the log is followed from THIS NODE'S CHECKPOINT, after sequence %d, and keeps every "+
+			"record it holds that the rows are missing. Only what other nodes wrote in "+
+			"the generations it skips is void here. %s Every other node adopts a snapshot from "+
+			"this one.", cursor, common)
 	}
 	if c == statelog.ReanchorRestored && ownCopy {
 		return fmt.Sprintf("This log was RESTORED from an older copy: it is the "+
