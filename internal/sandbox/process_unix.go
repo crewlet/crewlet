@@ -119,6 +119,17 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 		return nil, fmt.Errorf("sandbox: starting %q: %w", cmd.argv[0], err)
 	}
 	pid := proc.Process.Pid
+	// IDENTIFIED BEFORE ANYTHING CAN REAP IT, while its pid is certainly its own: the
+	// kill may come once it is reaped, when only this tells its group from a later
+	// process's. One that cannot be told is ended now.
+	leader, err := procgroup.Identify(pid)
+	if err != nil {
+		logSignal("kill", pid, procgroup.Kill(pid))
+		_, _ = outPipe.Close(), errPipe.Close()
+		_, _ = proc.Process.Wait()
+		return nil, fmt.Errorf("sandbox: %q was ended as it started, since no later signal to it could be "+
+			"checked: %w", cmd.argv[0], err)
+	}
 	var held *heldReader
 	if feed != nil {
 		held = &heldReader{r: readUnder(ctx, cmd.stdin)}
@@ -153,7 +164,7 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 		return state, stdinUnread(held)
 	case <-ctx.Done():
 	}
-	logSignal("kill", pid, procgroup.Kill(pid))
+	killSession(leader)
 	select {
 	case err := <-done:
 		if err != nil {
@@ -169,6 +180,19 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 			"output open, or it could not be ended itself")
 	}
 	return nil, ctx.Err()
+}
+
+// killSession kills what is left of the session of a command, its leader reaped or
+// not, and never a group that has its pid by now ([procgroup.Leader.Current]).
+func killSession(leader procgroup.Leader) {
+	switch current, err := leader.Current(); {
+	case err != nil:
+		localLog.Warn("local_sandbox_signal_withheld", "signal", "kill", "pgid", leader.PID, "error", err.Error(),
+			"detail", "whether the process group is still the command's could not be read, so the signal is not "+
+				"sent: it may be another's by now")
+	case current:
+		logSignal("kill", leader.PID, procgroup.Kill(leader.PID))
+	}
 }
 
 // copyOutput copies what a command writes until everything that has it open is done

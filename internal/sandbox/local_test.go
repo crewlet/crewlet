@@ -2051,49 +2051,54 @@ func TestAControlCommandThatHangsIsAbandonedWithATimeoutCode(t *testing.T) {
 // CANCELLING the context, the same path in [runHost], whose select has one
 // `<-ctx.Done()` case for both. A grandchild that never records its pid fails
 // the case: the fixture did not come up.
+//
+// And one that has exited, its child holding its output, leaves the group to the
+// kill all the same.
 func TestATimedOutControlCommandTakesItsChildrenWithIt(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "child.pid")
+	const child = `sh -c 'echo $$ > "$DIR/child"; sleep 300' & echo $$ > "$DIR/command"`
+	for name, tc := range map[string]struct {
+		script string
+		exits  bool
+	}{
+		"at work":    {script: child + "; sleep 300"},
+		"has exited": {script: child, exits: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := runHost(ctx, hostCommand{
+					// THE PATH TRAVELS IN THE ENVIRONMENT, quoted where used, never
+					// pasted into the shell source: t.TempDir() can carry a space or a
+					// metacharacter, and a quoting bug must not look like a process
+					// tree that survived its teardown.
+					argv: []string{"/bin/sh", "-c", tc.script},
+					// Never what ends this command: the cancel below is, and a
+					// timeout racing it would make the case flaky.
+					timeout: time.Minute,
+					env:     map[string]string{"PATH": os.Getenv("PATH"), "DIR": dir},
+				})
+				done <- err
+			}()
+			child, command := pidIn(t, filepath.Join(dir, "child")), pidIn(t, filepath.Join(dir, "command"))
+			if tc.exits && !procgrouptest.AwaitGone(t, command, 30*time.Second) {
+				t.Fatal("the command never exited, so the case is the other one")
+			}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := runHost(ctx, hostCommand{
-			// THE PATH TRAVELS IN THE ENVIRONMENT, quoted where used, never
-			// pasted into the shell source: t.TempDir() can carry a space or a
-			// metacharacter, and a quoting bug must not look like a process
-			// tree that survived its teardown.
-			argv: []string{"/bin/sh", "-c", `sh -c 'echo $$ > "$PIDFILE"; sleep 300' & sleep 300`},
-			// Never what ends this command: the cancel below is, and a
-			// timeout racing it would make the case flaky.
-			timeout: time.Minute,
-			env:     map[string]string{"PATH": os.Getenv("PATH"), "PIDFILE": pidFile},
+			cancel()
+			// THE CALLER'S CANCELLATION IS ITS OWN ANSWER, never the timeout's 124,
+			// which reads as a box that timed out or an image that would not start.
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("runHost cancelled by its caller answered %v; want the cancellation", err)
+			}
+			if !procgrouptest.AwaitGone(t, child, 5*time.Second) {
+				t.Fatal("a cancelled control command left its grandchild running")
+			}
 		})
-		done <- err
-	}()
-
-	waitFor(t, 30*time.Second, func() bool { return fileSize(pidFile) > 0 },
-		"the grandchild never recorded its pid, so the fixture never came up")
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("read the grandchild's pid: %v", err)
-	}
-	child, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("pid: %v", err)
-	}
-
-	cancel()
-	// THE CALLER'S CANCELLATION IS ITS OWN ANSWER, never the timeout's 124,
-	// which reads as a box that timed out or an image that would not start.
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("runHost cancelled by its caller answered %v; want the cancellation", err)
-	}
-	if !procgrouptest.AwaitGone(t, child, 5*time.Second) {
-		t.Fatal("a cancelled control command left its grandchild running")
 	}
 }
 
@@ -2179,6 +2184,17 @@ sleep 300`},
 		_, err := os.Stat(filepath.Join(dir, "refused"))
 		return err == nil
 	}, "the process still writes to a command that is over")
+}
+
+// THE KILL OF A COMMAND NEVER REACHES A STRANGER that has its pid by now: it may come
+// once the command is reaped, its output held by a process elsewhere.
+//
+// Mutation: kill the group by its pid alone, and the stranger dies.
+func TestTheKillOfACommandSparesALaterHolderOfItsPid(t *testing.T) {
+	t.Parallel()
+	stranger := startStranger(t)
+	killSession(recycled(stranger))
+	assertUntouched(t, stranger, "after the kill")
 }
 
 func TestControlOutputIsBoundedRatherThanTheEnginesMemory(t *testing.T) {
