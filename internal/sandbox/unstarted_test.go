@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
@@ -420,6 +421,89 @@ func TestAConversationSetAsideStaysTheHeadUntilAFreshRunsModelAnswers(t *testing
 				}
 				if !slices.Equal(ended.SpentSessions, spent) {
 					t.Errorf("the turn's end spends %+v, want %+v", ended.SpentSessions, spent)
+				}
+			})
+		})
+	}
+}
+
+// THE FRESH RUN WAITS FOR ITS ROOM AS ANY LAUNCH DOES: the job that did not start
+// gave its room back, so on a node full since, the relaunch waits, runs in the
+// turn's own box once there is room, and still leaves the session set aside. A stop
+// while it waits ends the turn with nothing run, and that session still the head.
+//
+// Mutation: let the relaunch in without room, drop the mark at the relaunch, or
+// start a job for a row the stop ended, and it goes red.
+func TestTheFreshRunWaitsForRoomAndAStopEndsIt(t *testing.T) {
+	t.Parallel()
+	for name, stopped := range map[string]bool{"room is given back": false, "stopped while it waits": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				budget := NewBoxBudget(memoryRoom(4), nil)
+				rig, logbook, _ := conversingRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+				rig.coordinator.endingKnown = saidItself
+				logbook.endedTurn(t, "b1", "s-base", "the base's transcript")
+				logbook.says("b1", executorkeep.Unstarted{Session: "s-base", Times: 1})
+				first := continuingBase("t2", logbook.readOf("chat:D1"))
+				first.BoxRoom = memoryRoom(3)
+				if _, err := rig.coordinator.Launch(t.Context(), rig.manager, first); err != nil {
+					t.Fatalf("the first launch: %v", err)
+				}
+				jobOf(t, rig, "t2", nil, neverStarted(true), "")
+				before, jobs := rig.get("t2"), len(rig.runner.Started())
+				// CLAIMED FOR ITS RESUME, as the turn that relaunches holds its row.
+				if _, won, err := rig.pending.ClaimForResume(t.Context(), "t2", CompletionTail(before.LaunchID),
+					rigLease); err != nil || !won {
+					t.Fatalf("ClaimForResume = %v, %v", won, err)
+				}
+
+				other, err := budget.Admit(t.Context(), memoryRoom(4), func() { t.Error("the job that did not start holds its room") })
+				if err != nil {
+					t.Fatal(err)
+				}
+				other.Bind("box-other", "job-other")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				again := continuingBase("t2", nil)
+				again.BoxRoom = memoryRoom(3)
+				launched := make(chan error, 1)
+				go func() {
+					_, err := rig.coordinator.Launch(ctx, rig.manager, again)
+					launched <- err
+				}()
+				synctest.Wait()
+				if waits := rig.coordinator.RoomWaits(); waits.Launches != 1 || len(rig.runner.Started()) != jobs ||
+					rig.get("t2").RoomWaitSince.IsZero() {
+					t.Fatalf("on a full node the relaunch waits %+v with %d jobs started, want it waiting and %d", waits,
+						len(rig.runner.Started()), jobs)
+				}
+				if stopped {
+					if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{}); err != nil {
+						t.Fatalf("StopSeat: %v", err)
+					}
+				}
+				budget.Release("box-other")
+				if err := <-launched; (err != nil) != stopped {
+					t.Fatalf("the relaunch returned %v, stopped %v", err, stopped)
+				}
+				if waits := rig.coordinator.RoomWaits(); waits != (RoomWaits{}) {
+					t.Errorf("the relaunch is still counted waiting: %+v", waits)
+				}
+				if stopped {
+					if n := len(rig.runner.Started()); n != jobs {
+						t.Errorf("%d jobs were started, want none after the stop", n-jobs)
+					}
+					if head, _ := logbook.headRow("chat:D1"); head.SessionID != "s-base" {
+						t.Errorf("the conversation's head is session %q, want s-base", head.SessionID)
+					}
+					return
+				}
+				run := rig.get("t2")
+				if m := run.Unstarted; m == nil || !m.Aside || m.Session != "s-base" || run.startedIn() == "s-base" ||
+					run.SandboxID != before.SandboxID || run.BoxRoom != memoryRoom(3) {
+					t.Errorf("the relaunch runs in session %q of box %s holding %v, its row marking %+v; want a fresh one "+
+						"in box %s holding 3, s-base set aside", run.startedIn(), run.SandboxID, run.BoxRoom, m, before.SandboxID)
 				}
 			})
 		})
