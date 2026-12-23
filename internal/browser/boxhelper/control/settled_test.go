@@ -396,6 +396,24 @@ func TestAPressThatGivesAFrameTheFocusSettlesAHoldsStart(t *testing.T) {
 	})
 }
 
+// A CHECK WHOSE ANSWER NOBODY WAITS FOR STOPS: one that waited for a frame as
+// its hold ended, or past its bound, brings no page to the front once the frame
+// answers, where one still waited for does. On the probe, on each Node.
+//
+// Mutations, each red: stop none at a hold's end; none past its bound.
+func TestACheckWhoseAnswerNobodyWaitsForStops(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Stopped map[string]int `json:"stopped"`
+		}
+		probe.Do(map[string]any{"op": "focus_beside"}, &got)
+		if want := map[string]int{"waited": 1, "ended": 0, "left": 0}; !maps.Equal(got.Stopped, want) {
+			t.Errorf("the checks brought the page to the front %v times, want %v", got.Stopped, want)
+		}
+	})
+}
+
 // WHERE NO DOCUMENT HAS THE FOCUS THE PAGE IS GIVEN IT, ELSE WHAT THEY NAME IS
 // JUDGED: brought to the front and none having it still, the page's window takes
 // it, once, and the page itself is the finding, whatever a frame names. Where it

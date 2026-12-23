@@ -516,7 +516,9 @@
 //                                          touched the page, true where it
 //                                          closes a popup, every log entry so
 //                                          far, and what it told the guard:
-//                                          "tab", "resting", "ended", "a press"
+//                                          "tab", "resting", "ended", "left",
+//                                          a check's answer waited for no
+//                                          longer, "a press"
 //                                          or "a release", with " on the page"
 //                                          or " on a frame" where it knew
 //                                          (told)
@@ -609,7 +611,10 @@
 //                                          focus before (gave); the class of a
 //                                          second key once the frame a press
 //                                          landed in has the focus, the first
-//                                          still waiting (entered_late);
+//                                          still waiting (entered_late); how
+//                                          often a check brought the page to
+//                                          the front once A answered, by what
+//                                          became of it meanwhile (stopped);
 //                                          and by check of one key after
 //                                          another, its class and how often
 //                                          each process was asked (keys)
@@ -2396,6 +2401,7 @@ const commands = {
       const guarding = new guard.Guard({ clock, pages, log: () => {}, bounds: config.control })
       guarding.tabbed = () => void n.told.push("tab")
       guarding.ended = () => void n.told.push("ended")
+      guarding.left = () => void n.told.push("left")
       guarding.moving = () => true
       guarding.resting = async () => void n.told.push("resting")
       const lands = (on) => (on === undefined ? "" : on === frames[0] ? " on the page" : " on a frame")
@@ -2938,6 +2944,20 @@ const commands = {
     await checked(slow)
     slow.page.on = "B"
     const { found: entered_late } = await checked(slow)
+    const stopped = {}
+    for (const [name, stop] of Object.entries({
+      waited: () => {},
+      ended: ({ g }) => g.ended(),
+      left: ({ g, record }) => g.left(record),
+    })) {
+      const c = beside(lost)
+      c.g.ended()
+      const check = await checked(c)
+      stop(c)
+      c.answers()
+      await check.done
+      stopped[name] = c.page.fronted
+    }
     // keys is what each check of one key after another asks, a hold ended just
     // before: with the page's own field focused, twice; with nothing, twice;
     // with frame B's; once B says it does not have it, though the page still
@@ -2953,7 +2973,7 @@ const commands = {
       const { class: is } = await c.g.check(c.record)
       keys.push({ class: is, asked: { ...c.page.asked } })
     }
-    return { found, nobody, entered_late, keys }
+    return { found, nobody, entered_late, stopped, keys }
   },
   // field_ids is the guard's ids of fields a, b and a again from next,
   // beside a registry of boot 00000000000000f0 that draws 00000000000000a1

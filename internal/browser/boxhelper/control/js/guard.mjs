@@ -375,9 +375,16 @@ export class Guard {
   }
 
   // ended says a hold ended, after which the model's calls may have moved the
-  // focus of any page, unknown to the guard.
+  // focus of any page, unknown to the guard. A check still under way stops.
   ended() {
     this.hold++
+    this.latest = new WeakMap()
+  }
+
+  // left says the answer of record's check under way is waited for no longer:
+  // it stops, so it does nothing more to a page the person may have left.
+  left(record) {
+    this.latest.delete(record)
   }
 
   // tabbed says a person's Tab was sent record's page. The model's own have

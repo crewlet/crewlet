@@ -706,13 +706,21 @@ export class Input {
   // control.event_ms or the hold.
   async finding(turn, record) {
     if (turn.found !== undefined && turn.on === record) return undefined
-    const read = await this.within(this.guard.check(record))
+    const read = await this.checked(record)
     if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
     turn.on = record
     turn.fresh = true
     return undefined
+  }
+
+  // checked is the guard's finding on record's page, as within answers, the guard
+  // told where none waits for it any longer.
+  async checked(record, how) {
+    const read = await this.within(this.guard.check(record, how))
+    if (read === LATE) this.guard.left(record)
+    return read
   }
 
   // asked is unknown_field naming id, an unknown field's or a document's,
@@ -733,7 +741,7 @@ export class Input {
     if (record === undefined || record.closed) return "no_tab"
     if (record.crashed) return "page_crashed"
     if (this.prompts.dialogOn(record.page)) return "dialog_open"
-    const read = await this.within(this.guard.check(record, { copy: this.bounds.text_chars }))
+    const read = await this.checked(record, { copy: this.bounds.text_chars })
     if (read === LATE || read.error !== undefined) return "no_answer"
     if (!this.holds()) return "not_held"
     turn.found = read.value
