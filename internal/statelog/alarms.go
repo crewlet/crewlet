@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/errorcount"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -68,6 +69,19 @@ const (
 	// starts a new run; one raised sooner is dated from its run's first raise,
 	// so a flapping condition reaches a person as a steady one.
 	RelapseWindow = DeferralGrace
+
+	// SettledAfter is how long an alarm's run lasts before the node counts it as a
+	// condition that stays ([coord.AlarmMark.Settled]), which is what the Advisor
+	// makes a finding of. Past a server's restart, and past the five minutes the
+	// fast burn pair's short window takes to read a fault as over: one gone sooner
+	// is nobody's to look into.
+	SettledAfter = 10 * time.Minute
+
+	// ExplainsFor is how long after it cleared an alarm still explains the lines at
+	// error it caused ([Explains]): as long as a name counts after its last line, and
+	// five minutes for that line to come after the clear, as a retry gives up. For
+	// less, what the alarm explained would read as a fault of its own once it is gone.
+	ExplainsFor = errorcount.Within + 5*time.Minute
 
 	// FloorCacheStale is how old a cached trim floor may be before the node
 	// stops answering from it: four heartbeats, as every cached coordination
@@ -1136,6 +1150,19 @@ type rule struct {
 	// this reading: its instance is neither raised nor cleared ([Unjudged]).
 	unread func(s MCPServerCondition) bool
 
+	// halts marks a condition under which work stands still until a person ends
+	// it: nothing the engine does will, so it is settled as it is raised.
+	halts bool
+
+	// environment marks a state of the machine or of the fleet's shared parts (a
+	// volume, a pool, a clock, a feed, an applier): while it stands on a node, what
+	// fails there looks like the engine's own fault and is put down to it.
+	environment bool
+
+	// explains is the names of the lines at error this condition is made of, or
+	// logs for as long as it stands, on whichever node logs them ([Explains]).
+	explains []string
+
 	// local marks a node-wide condition judged from what a node measures of
 	// itself alone (its own store, recorder and objective meter), which a
 	// node running no state log judges on its own table too ([LocalKinds],
@@ -1151,8 +1178,9 @@ func (rule rule) perEntry() bool { return rule.model != nil || rule.server != ni
 // table is every alarm this engine can raise, in the order they are reported.
 var table = []rule{
 	{
-		kind:  KindApplyLag,
-		title: "A server is falling behind",
+		kind:        KindApplyLag,
+		environment: true,
+		title:       "A server is falling behind",
 		person: "A server is behind on the company's recent changes, so it takes on no new agents. " +
 			"Check it if it does not catch up.",
 		fires: func(r Reading) (string, bool) {
@@ -1171,8 +1199,10 @@ var table = []rule{
 		// Per log, and at once: nothing the node does on its own ends a halt
 		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
 		// [KindReadRefusals], so one stop is one alarm.
-		kind:  KindLogStopped,
-		title: "A server stopped applying changes",
+		kind:        KindLogStopped,
+		halts:       true,
+		environment: true,
+		title:       "A server stopped applying changes",
 		person: "A server can no longer take in some of the company's changes, so it stopped answering for them. " +
 			"Follow the steps in its details.",
 		perLog: true,
@@ -1193,8 +1223,10 @@ var table = []rule{
 		// Per log, on every node that refuses over it: the one whose rows the log
 		// lost may be the only data node there is. After the stall's grace, since a
 		// stream member that has not caught up reads the same after an election.
-		kind:  KindLogTruncated,
-		title: "The message broker is missing recent changes",
+		kind:        KindLogTruncated,
+		halts:       true,
+		environment: true,
+		title:       "The message broker is missing recent changes",
 		person: "No data was deleted, but the message broker is missing changes a server still has. " +
 			"Some changes are refused until somebody picks which to keep.",
 		perLog: true,
@@ -1409,8 +1441,9 @@ var table = []rule{
 	{
 		// Per log: a read refuses on that log's floor, and a floor ahead of this
 		// node is one log's re-anchor.
-		kind:  KindFloorUnknown,
-		title: "A server cannot serve a data log",
+		kind:        KindFloorUnknown,
+		environment: true,
+		title:       "A server cannot serve a data log",
 		person: "A server cannot read a data log's cleanup point, so it refuses reads of that log. " +
 			"If it lasts, check the message broker.",
 		perLog: true,
@@ -1681,8 +1714,9 @@ var table = []rule{
 		// At the stall grace (ADR-0015), to which the feed's schedule is held
 		// ([FeedReopenCeiling]), so a feed down past it has a broker or consumer
 		// still refusing.
-		kind:  KindFeedStopped,
-		title: "A server stopped following changes",
+		kind:        KindFeedStopped,
+		environment: true,
+		title:       "A server stopped following changes",
 		person: "A server's change feed stopped, so agents may be woken late, though nothing is lost. " +
 			"Check the message broker.",
 		fires: func(r Reading) (string, bool) {
@@ -1706,8 +1740,9 @@ var table = []rule{
 			"`changefeed_open_failed` line carries it.",
 	},
 	{
-		kind:  KindMaintenanceOpen,
-		title: "A maintenance window is still open",
+		kind:        KindMaintenanceOpen,
+		environment: true,
+		title:       "A maintenance window is still open",
 		person: "While a capacity maintenance window is open, restarted servers do no work. " +
 			"Finish or cancel the window.",
 		fires: func(r Reading) (string, bool) {
@@ -1737,9 +1772,10 @@ var table = []rule{
 			"it.",
 	},
 	{
-		kind:  KindVolumeLow,
-		local: true,
-		title: "A disk is low on space",
+		kind:        KindVolumeLow,
+		environment: true,
+		local:       true,
+		title:       "A disk is low on space",
 		person: "A disk holding company data may be too full for backups and restores, " +
 			"which then fail partway. " +
 			"Add space to that disk.",
@@ -1754,9 +1790,10 @@ var table = []rule{
 			"store besides, which its detail states in bytes.",
 	},
 	{
-		kind:  KindWALLarge,
-		local: true,
-		title: "A database file has grown large",
+		kind:        KindWALLarge,
+		environment: true,
+		local:       true,
+		title:       "A database file has grown large",
 		person: "A database file has grown large because a backup or reader holds it open, " +
 			"and could fill the disk. " +
 			"Make room on the disk.",
@@ -1781,9 +1818,10 @@ var table = []rule{
 			"no other symptom until the volume fills.",
 	},
 	{
-		kind:  KindPoolStarved,
-		local: true,
-		title: "A server's database is overloaded",
+		kind:        KindPoolStarved,
+		environment: true,
+		local:       true,
+		title:       "A server's database is overloaded",
 		person: "Requests on a server wait for a database connection, so everything there is slower. " +
 			"Allow more connections, or find what holds them.",
 		fires: func(r Reading) (string, bool) {
@@ -1830,8 +1868,9 @@ var table = []rule{
 			"log not yet created.",
 	},
 	{
-		kind:  KindObjectsMissing,
-		title: "Some files cannot be read",
+		kind:     KindObjectsMissing,
+		explains: []string{"artifacts_serve_content_damaged"},
+		title:    "Some files cannot be read",
 		person: "Some company files are missing or damaged in file storage, so they cannot be opened. " +
 			"Restore them from a backup or upload them again.",
 		fires: func(r Reading) (string, bool) {
@@ -1869,8 +1908,9 @@ var table = []rule{
 		// A day old, either bound at four fifths (a seat's own is what one seat
 		// whose memory is not applied meets, the company's what many do), or a
 		// record nobody reads, which no drain ends.
-		kind:  KindHarnessMemoryHeldUp,
-		title: "Saved agent memory is waiting",
+		kind:     KindHarnessMemoryHeldUp,
+		explains: []string{"harness_memory_unread"},
+		title:    "Saved agent memory is waiting",
 		person: "Memory your agents saved has not been stored yet, and some may be lost. Check that every " +
 			"server runs the same version.",
 		fires: func(r Reading) (string, bool) {
@@ -1965,9 +2005,10 @@ var table = []rule{
 		// the detail says which stands past the bound, as that machine's clock is
 		// the one to fix; measured against the member alone, a node read the
 		// member's drift as its own.
-		kind:  KindClockSkew,
-		local: true,
-		title: "A server clock is wrong",
+		kind:        KindClockSkew,
+		environment: true,
+		local:       true,
+		title:       "A server clock is wrong",
 		person: "A server's clock is far off the others', so cleanup may delete files in use " +
 			"and timed decisions go wrong. Turn on time sync there.",
 		fires: func(r Reading) (string, bool) {
@@ -2060,12 +2101,11 @@ var table = []rule{
 					r.BoxMemoryHeld, r.BoxMemoryHeldSeat, spoken(r.BoxMemoryHeldFor), spoken(BoxMemoryHeldAlarm)),
 				r.BoxMemoryHeld > 0 && r.BoxMemoryHeldFor > BoxMemoryHeldAlarm
 		},
-		remedy: "Every box on the node's host holds its run's weight of the box line until the box is " +
-			"gone, a paused one included, and launches wait for it in arrival order; a paused box " +
-			"whose session is kept is reclaimed for the first of them, one holding the only copy of " +
-			"its work is not. Give the node more memory (with node.max_box_runs set, raise it too) and " +
-			"restart it, or move the waiting seats to a cell whose boxes have memory of their own. The " +
-			"wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
+		remedy: "Every run in a box on the node's host holds its weight of the box line while its job is " +
+			"at work, and launches wait for it in arrival order; a finished run holds none, whatever " +
+			"its box is kept for. Give the node more memory (with node.max_box_runs set, raise it too) " +
+			"and restart it, or move the waiting seats to a cell whose boxes have memory of their own. " +
+			"The wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
 			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
 	},
 	{
@@ -2212,8 +2252,9 @@ var table = []rule{
 		// repository's maintainer, the one node that can act on it and whose
 		// receiver refuses most such pushes before a committer sees them; held
 		// from every pass's listing, so it stands as long as pushes are refused.
-		kind:  KindCodeCompactionBehind,
-		title: "Pushes to a repository are refused",
+		kind:     KindCodeCompactionBehind,
+		explains: []string{"code_compaction_invalid", "code_compaction_rejected"},
+		title:    "Pushes to a repository are refused",
 		person: "A repository's storage upkeep has fallen behind, " +
 			"so pushes to it are refused until it catches up. " +
 			"Check the server's log for the cause.",
@@ -2546,8 +2587,10 @@ var table = []rule{
 		// clears a condition: the give-up never ends it. The sandbox judged each
 		// failure, so the rule fires at any count (ADR-0015). Read fleet-wide off
 		// the heartbeat of the node holding the seat, which may evaluate no table.
-		kind:  KindExecutorResumeBlocked,
-		title: "An agent's finished work is stuck",
+		kind:     KindExecutorResumeBlocked,
+		explains: []string{"sandbox_resume_failed"},
+		halts:    true,
+		title:    "An agent's finished work is stuck",
 		person: "An agent's finished work waits, and the agent takes nothing new, until a server is fixed. " +
 			"Fix that server's disk, file limit, keys or version.",
 		fires: func(r Reading) (string, bool) {
@@ -3167,6 +3210,26 @@ func PerModelKinds() []Kind {
 // [PerModelKinds].
 func PerServerKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.server != nil })
+}
+
+// EnvironmentKinds is every alarm about a state of the machine or of the fleet's
+// shared parts, in table order: what fails beside one may be its doing.
+func EnvironmentKinds() []Kind {
+	return kindsWhere(func(r rule) bool { return r.environment })
+}
+
+// Halts reports whether work stands still under kind until a person ends it.
+func Halts(kind Kind) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool { return r.halts }), kind)
+}
+
+// Explains reports whether the line at error named event is put down to kind while it
+// stands, and for [ExplainsFor] after: any line of the node it stands on (here) for an
+// environment kind, and the lines a kind is made of wherever they are logged.
+func Explains(kind Kind, event string, here bool) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool {
+		return r.environment && here || slices.Contains(r.explains, event)
+	}), kind)
 }
 
 // kindsWhere is the table's kinds whose rule holds, in table order.

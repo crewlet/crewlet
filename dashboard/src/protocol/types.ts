@@ -148,6 +148,8 @@ import type {
 } from "../contract/integrations.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { ChangesAnswer } from "../contract/changes.ts";
+import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
   ExecutorSessionAnswer,
@@ -1723,7 +1725,7 @@ export interface ConfigRole {
   token_budget?: TokenBudget;
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
-  llm_triage?: ProviderKeys;
+  llm_intake?: ProviderKeys;
   /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
   contact?: Record<string, string>;
   availability?: string;
@@ -1954,7 +1956,7 @@ export interface WriteResult {
  *
  *      llm: fast                        one provider for every phase
  *      llm: [fast, backup]              a fallback chain for every phase
- *      llm: {default: fast, triage: tiny} a chain per phase
+ *      llm: {default: fast, intake: tiny} a chain per phase
  *
  *  A phase left unset in the mapping form falls back to `default`. */
 export type ProviderKeys = string | string[];
@@ -1963,7 +1965,7 @@ export type PhaseLLM =
   | {
       default?: ProviderKeys;
       review?: ProviderKeys;
-      triage?: ProviderKeys;
+      intake?: ProviderKeys;
     };
 
 /**
@@ -9406,6 +9408,8 @@ export interface QueryMap {
   machine_histories: MachineHistoriesAnswer;
   machine_history: MachineHistoryAnswer;
   issue_reports: IssueReportsAnswer;
+  engine_errors: EngineErrorsAnswer;
+  changes: ChangesAnswer;
   go_live_review: GoLiveReviewAnswer;
   turn_outcomes: TurnOutcomesAnswer;
   diagnostics_insights: InsightsAnswer;

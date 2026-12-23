@@ -37,19 +37,28 @@ func TestTheVectorDomainIsACertifiedDomain(t *testing.T) {
 			// them. A domain that created its tables from test code
 			// would be a schema the suite proved and the migration
 			// did not.
-			Encode: encodeSuiteRecord,
-			// THE VERSIONED-FIELD TABLE. It is empty — every kind this
-			// domain writes is in the base format — so there is no record
-			// to carry; the kind this build's successor adds brings a
-			// Carrying case, which the suite refuses to run without.
-			Kinds: suiteKinds(),
-			Rows:  search.NewRows,
-			Write: suiteWrite,
+			Encode:   encodeSuiteRecord,
+			Carrying: carryingSuiteField,
+			Kinds:    suiteKinds(),
+			Rows:     search.NewRows,
+			Write:    suiteWrite,
 			// NO READ INDEX: the engine registers no barrier for the
 			// vectors log, which grants no linearizable read.
 			NoBarrier: true,
 		}
 	})
+}
+
+// carryingSuiteField is a valid record carrying the named versioned field, its
+// version left to the encoder. A row added without a case fails here.
+func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
+	switch field.Name {
+	case "ReassignRecord.Name":
+		return reassignRecord("7-1f2e3d4c5b6a", 0, 1).Encode()
+	case "MeasureRecord.Name":
+		return measureRecord("7-1f2e3d4c5b6a", 1).Encode()
+	}
+	return nil, fmt.Errorf("no record of this suite carries %s", field.Name)
 }
 
 // suiteWrite is one tick of the domain's own [search.Embedder] — the only

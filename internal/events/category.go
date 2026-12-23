@@ -185,6 +185,9 @@ var categories = map[string]placement{
 	// the ENGINE's, on its own schedule, and NOT FED: see [unfed].
 	"scheduled_backup_ended": {"lifecycle", RateEngine},
 	"backup_tested":          {"lifecycle", RateEngine},
+	// What a node runs on that is not what it was, which the node finds itself. NOT
+	// FED: see [unfed].
+	"node_changed": {"lifecycle", RateEngine},
 	// A person's gesture on a model (Settings › Models & Fleets): a check, a retry,
 	// a credential test or write, a device sign-in, a host login read.
 	"model_acted": {"lifecycle", RateAuthenticated},
@@ -562,6 +565,9 @@ var unfed = map[string]string{
 	"backup_tested": "AN AUDIT, NOT ACTIVITY: a node reading its newest backup back, " +
 		"once a day on each of them with nobody asking. What a person acts on is a " +
 		"node whose backups stay untested, which a finding says",
+	"node_changed": "AN AUDIT, NOT ACTIVITY: a node's release, a setting of its own " +
+		"file or a harness's release that is not what it was. The feed reaches every " +
+		"member, and what a node's file says is for whoever runs the deployment",
 	"code_mirror_pushed": "AN AUDIT, NOT ACTIVITY: what a repository's home " +
 		"published to its push mirror, as often as once a minute for a busy " +
 		"repository, which went where the repository's " +

@@ -899,6 +899,9 @@ func Register(r *Registry, s Sources) {
 		// WHICH MEMBER OF EACH LLM FLEET TAKES WHOSE WORK, from the same
 		// records: everybody's, in two readings that carry the same words.
 		r.Register("llm_fleets", Everybody(), s.llmFleets)
+		// WHAT THE NODES LOGGED AT ERROR, by name, from the same records: an
+		// administrator's, whose the engine's own running is.
+		r.Register("engine_errors", Requires(iam.GrantAdmin), s.engineErrors)
 	}
 	if s.IssueReports != nil {
 		// THE COMPANY'S CHOICE, and an administrator's as the setting is.
@@ -912,6 +915,11 @@ func Register(r *Registry, s Sources) {
 	if s.Insights != nil {
 		// THE COMPANY'S CONSENT and what it shares, an administrator's as the setting is.
 		r.Register("diagnostics_insights", Requires(iam.GrantAdmin), s.insightsReading)
+	}
+	if s.Events != nil {
+		// WHAT CHANGED, which is what whoever reads why something broke asks
+		// first: a node's settings are among it, so it is an administrator's.
+		r.Register("changes", Requires(iam.GrantAdmin), s.changes)
 	}
 	if s.Backups != nil && s.Events != nil && s.Coord != nil && s.NodeStatuses != nil {
 		// THE DEPLOYMENT'S, for retention's reason and more: every row

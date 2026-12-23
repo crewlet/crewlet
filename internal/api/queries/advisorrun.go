@@ -423,7 +423,7 @@ type AdvisorNotices struct {
 // log could be read.
 func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 	now := s.clock()
-	fleet, fleetKnown := s.fleetAlarms(ctx)
+	fleet, fleetKnown := s.noticedAlarms(ctx)
 	held, heldKnown := s.heldConversations(ctx)
 	out := AdvisorNotices{Unread: []string{}}
 	var listed []notice.Listed
@@ -441,8 +441,8 @@ func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
 		out.Unread = append(out.Unread, UnreadFindings)
 	}
-	if !fleetKnown && !slices.Contains(out.Unread, advisor.UnreadAlarms) {
-		out.Unread = append(out.Unread, advisor.UnreadAlarms)
+	if !fleetKnown && !slices.Contains(out.Unread, advisor.UnreadFleetAlarms) {
+		out.Unread = append(out.Unread, advisor.UnreadFleetAlarms)
 	}
 	if !heldKnown {
 		out.Unread = append(out.Unread, advisor.UnreadHolds)

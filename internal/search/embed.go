@@ -1182,12 +1182,12 @@ func opIDFor(rec VectorRecord) string {
 	// publication of it is one operation and the duplicate window collapses a
 	// repeat inside it.
 	if r := rec.Reassign; r != nil {
-		parts = append(parts, fmt.Sprint(r.Index), fmt.Sprint(r.Batch))
+		parts = append(parts, r.Name, fmt.Sprint(r.Batch))
 	}
 	// A MEASUREMENT BY WHAT IT FOUND, so a second one inside the window that
 	// found something different is published rather than collapsed.
 	if m := rec.Measure; m != nil {
-		parts = append(parts, fmt.Sprint(m.Index), fmt.Sprint(m.Probes),
+		parts = append(parts, m.Name, fmt.Sprint(m.Probes),
 			fmt.Sprintf("%+v", m.Measurement))
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))

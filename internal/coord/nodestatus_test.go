@@ -71,20 +71,21 @@ func TestAStatusKeyFromANewerBuildDecodesHarmlessly(t *testing.T) {
 // A STATUS CARRIES THE ALARMS FIRING ON ITS NODE, and "nothing is firing" is a
 // different claim from "this node cannot say". Each mark arrives as published
 // (kind, since, longest-standing-first order) across the lease store's JSON
-// round trip; an evaluated table with nothing firing publishes `[]`, never a
-// nil slice's `null`; no evaluated table publishes no key. A mark naming no
-// kind is dropped; an unparsable since keeps the mark.
+// round trip, beside whether each stays and which have just cleared; an
+// evaluated table with nothing firing publishes `[]`, never a nil slice's
+// `null`; no evaluated table publishes no key. A mark naming no kind is dropped;
+// an unparsable since keeps the mark.
 //
 // Mutation: publish `alarms` without an evaluation, publish a nil list for an
-// evaluated table, read an absent key as evaluated, or drop the since, and
-// this goes red.
+// evaluated table, read an absent key as evaluated, or drop the since, the
+// settled flag or the lapsed kinds, and this goes red.
 func TestAStatusCarriesItsFiringAlarms(t *testing.T) {
 	t.Parallel()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	firing := coord.NodeStatus{InFlight: 1, AlarmsEvaluated: true, Alarms: []coord.AlarmMark{
-		{Kind: "backup_age", Since: since},
+		{Kind: "backup_age", Since: since, Settled: true},
 		{Kind: "apply_lag", Since: since.Add(2 * time.Minute)},
-	}}
+	}, AlarmsLapsed: []coord.AlarmLapse{{Kind: "clock_skew"}, {Kind: "volume_low", Settled: true}}}
 	quiet := coord.NodeStatus{InFlight: 1, AlarmsEvaluated: true}
 	silent := coord.NodeStatus{InFlight: 1}
 

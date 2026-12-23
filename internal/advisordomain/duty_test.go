@@ -20,7 +20,9 @@ func (o observing) Observe(context.Context, time.Time) (duty.Observed, error) {
 	return duty.Observed{Observations: o.observed, Unread: []string{}}, nil
 }
 
-func (observing) Signature(context.Context) (string, error) { return "r1", nil }
+func (observing) Signature(context.Context) (duty.Signature, error) {
+	return duty.Signature{Setup: "r1"}, nil
+}
 
 func (observing) Week(context.Context, time.Time, time.Time) ([]advisor.Metric, []string, error) {
 	return []advisor.Metric{{Key: "turns", Label: "Turns", Value: 12, Unit: advisor.UnitTurns}}, []string{}, nil

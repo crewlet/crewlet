@@ -168,9 +168,9 @@ type Stage1Report struct {
 	// the probe read, which is what a search's cost is proportional to.
 	Lists, Probed int
 
-	// IVFGeneration is the index the probe read: the packed position of the
-	// centroids record that installed it. Zero on a scan.
-	IVFGeneration int64
+	// Index names the index the probe read ([IndexHead.Name]), the same on
+	// every node. Empty on a scan.
+	Index string
 
 	// Stale reports that the index was mid-rollout: rows it had not
 	// re-filed yet were read in full beside the probed lists.
@@ -432,7 +432,7 @@ func planStage1(ctx context.Context, tx *sql.Tx, q SemanticQuery) (stage1Plan, e
 		withArgs: []any{string(lists)},
 		report: Stage1Report{
 			Method: Stage1IVF, Lists: head.Lists, Probed: read,
-			IVFGeneration: head.Generation, Stale: stale != 0,
+			Index: head.Name(), Stale: stale != 0,
 		},
 	}
 	// THE PROBE, over the columns a caller names: the ranked form reads the

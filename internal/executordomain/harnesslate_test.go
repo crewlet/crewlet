@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -507,54 +509,245 @@ func TestAnEarlierTurnsDatabaseTakesItsFilesWithIt(t *testing.T) {
 	}
 }
 
-// A LATE TURN MAKES ITS ROOM IN A FULL SET OUT OF WHAT IS OLDER THAN ITS FILING, and
-// what does not fit then is named on it: nothing written since is pushed out, waited
-// or not, since in order that had pushed the late turn's own out.
+// A LATE TURN MAKES ROOM IN A FULL SET AS IT HAD IN ORDER: out of the older files
+// its harness never loads first, then for a file its harness loads out of the newer
+// ones, which in order had found no room beside it. One it never loads takes none of
+// those, and is named. What a turn filed before it brought is older, though it landed
+// just now.
 //
-// Mutations, each red: push out what was changed since; push out nothing.
-func TestALateTurnPushesOutNothingNewer(t *testing.T) {
+// Mutations, each red: an unloaded file pushes out what is newer; a loaded one does
+// not; take one landed since for one written since; take the newer before the older.
+func TestALateTurnMakesRoomAsInOrder(t *testing.T) {
 	t.Parallel()
-	note := func(path string) executorkeep.FileChange {
+	note := func(path string, loaded bool) executorkeep.FileChange {
 		f := memory(path, nil, some("said"))
-		f.Unloaded = true
+		f.Unloaded = !loaded
 		return f
 	}
-	for _, waited := range []bool{true, false} {
-		t.Run(fmt.Sprintf("the newer waited %v", waited), func(t *testing.T) {
+	for name, c := range map[string]struct {
+		loaded bool          // what the late turn brings
+		waited bool          // the turn that fills the set waited too
+		filed  time.Duration // the late turn's filing, that one's a microsecond in
+		both   bool          // it finds room for both of its files
+	}{
+		"unloaded, against a newer turn's":             {},
+		"unloaded, against a newer one's that waited":  {waited: true},
+		"loaded, against a newer turn's":               {loaded: true, both: true},
+		"loaded, against a newer one's that waited":    {loaded: true, waited: true, both: true},
+		"unloaded, against an older one's that waited": {waited: true, filed: 2 * time.Microsecond, both: true},
+		"loaded, against an older one's that waited":   {loaded: true, waited: true, filed: 2 * time.Microsecond, both: true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n := newWriteNode(t, openExecutorLog(t), "node-a")
 			objects, _ := sessionStore(t, "k1")
 			w := harnessWriter(t, n, objects)
-			applyTurn(t, w, turnOf(newTurnID(), note("notes/old.md")))
+			applyTurn(t, w, turnOf(newTurnID(), note("notes/old.md", false)))
 			taken := takenNow(t, n)
 			var files []executorkeep.FileChange
 			for i := range executorkeep.HarnessSetMaxFiles - 1 {
-				files = append(files, note(fmt.Sprintf("notes/newer-%03d.md", i)))
+				files = append(files, note(fmt.Sprintf("notes/filled-%03d.md", i), false))
 			}
-			newer := turnOf(newTurnID(), files...)
-			if waited {
-				newer = filedAt(newer, taken.Add(time.Microsecond))
+			fills := turnOf(newTurnID(), files...)
+			if c.waited {
+				fills = filedAt(fills, taken.Add(time.Microsecond))
 			}
-			applyTurn(t, w, newer)
-			res := applyTurn(t, w, filedAt(turnOf(newTurnID(), note("notes/a.md"), note("notes/b.md")), taken))
+			applyTurn(t, w, fills)
+			own := []executorkeep.FileChange{note("own/a.md", c.loaded), note("own/b.md", c.loaded)}
+			res := applyTurn(t, w, filedAt(turnOf(newTurnID(), own...), taken.Add(c.filed)))
 
-			set, kept := harnessSet(t, n), 0
-			for _, f := range files {
-				if _, held := fileIn(set, f.Path); held {
-					kept++
-				}
+			want := map[string]executorkeep.LeftOutReason{"notes/old.md": executorkeep.LeftEvicted}
+			if c.both {
+				want["notes/filled-000.md"] = executorkeep.LeftEvicted
+			} else {
+				want["own/b.md"] = executorkeep.LeftOverSet
 			}
-			_, a := fileIn(set, "notes/a.md")
-			_, b := fileIn(set, "notes/b.md")
-			named := map[string]executorkeep.LeftOutReason{}
+			named, set := map[string]executorkeep.LeftOutReason{}, harnessSet(t, n)
 			for _, f := range res.LeftOut.Files {
 				named[f.Path] = f.Why
 			}
-			want := map[string]executorkeep.LeftOutReason{"notes/old.md": executorkeep.LeftEvicted,
-				"notes/b.md": executorkeep.LeftOverSet}
-			if kept != len(files) || !a || b || !maps.Equal(named, want) {
-				t.Errorf("%d of %d newer files stand, its own %v and %v, and it names %v; want all, true, false and %v",
-					kept, len(files), a, b, named, want)
+			if !maps.Equal(named, want) {
+				t.Errorf("the late turn names %v, want %v", named, want)
+			}
+			for _, f := range append(files, own...) {
+				if _, held := fileIn(set, f.Path); held != (want[f.Path] == "") {
+					t.Errorf("the set holds %s %v, want %v", f.Path, held, !held)
+				}
+			}
+		})
+	}
+}
+
+// TURNS THAT WAITED LEAVE THE SET THEY HAD LEFT IN ORDER, over random histories that
+// fill it: files a harness loads, files it never does and, in every second one, files
+// it writes again, which later runs rewrite. All waiting and applied in order, the set
+// is the same, file by file. One of them passed and applied last, every file stands
+// that did in order but those of its own its harness never loads.
+//
+// Mutations, each red: an unloaded file pushes out what is newer; a loaded one does
+// not; take one landed since for one written since.
+func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
+	t.Parallel()
+	const histories, turns, store = 12, 6, "memory/state.sqlite"
+	var unloaded, again atomic.Int64 // histories in order that pushed one out
+	t.Run("histories", func(t *testing.T) {
+		for seed := range uint64(histories) {
+			t.Run(fmt.Sprint(seed), func(t *testing.T) {
+				t.Parallel()
+				r, rewrites := rand.New(rand.NewPCG(seed, 2947)), seed%2 == 1
+				text := func(from, to int) *string {
+					return some(fmt.Sprint(r.Int()) + strings.Repeat("n", from<<10+r.IntN((to-from)<<10)))
+				}
+				objects, _ := sessionStore(t, "k1")
+				kept := storeChange(store, storeBytes(1<<10), sealStore(t, objects, store, storeBytes(1<<10)))
+				first := turnOf(newTurnID(), memory("memory/first.md", nil, some("said")), kept)
+				start := func() (*writeNode, *executordomain.Writer, time.Time) {
+					n := newWriteNode(t, openExecutorLog(t), "node-a")
+					w := harnessWriter(t, n, objects)
+					applyTurn(t, w, first)
+					return n, w, takenNow(t, n)
+				}
+				holds := func(n *writeNode) map[string]string {
+					out := map[string]string{}
+					for _, f := range harnessSet(t, n).Files {
+						out[f.Path] = f.Digest
+					}
+					return out
+				}
+
+				n, w, _ := start()
+				var ran []executordomain.HarnessTurn
+				texts, pushed := map[string]*string{}, map[string]bool{}
+				for i := range turns {
+					given, turn := holds(n), turnOf(newTurnID())
+					for k := range 1 + r.IntN(3) {
+						// MORE THAN A FULL SET HAS FREE, and all of them together less than it holds.
+						from, to := 20, 60
+						if rewrites { // SO THAT THE LOADED ONES ALONE COME TO A FULL SET'S TEXT, and past it
+							from, to = 100, 300
+						}
+						turn.Files = append(turn.Files, memory(fmt.Sprintf("memory/r%d-%d.md", i, k), nil, text(from, to)))
+					}
+					for k := range 4 + r.IntN(6) {
+						turn.Files = append(turn.Files, unloadedOf(memory(fmt.Sprintf("notes/r%d-%d.md", i, k), nil, text(40, 120))))
+					}
+					for k := range 5 {
+						if path := fmt.Sprintf("of/%d.md", k); rewrites && r.IntN(2) == 0 {
+							turn.Files = append(turn.Files, memory(path, texts[given[path]], text(30, 90)))
+						}
+					}
+					for _, f := range turn.Files {
+						texts[f.Digest] = f.Captured
+					}
+					turn.Together = []executorkeep.Together{{Path: store, Digest: kept.Digest, With: []string{"of"}, Again: []string{"of"}}}
+					ran = append(ran, turn)
+					for _, f := range applyTurn(t, w, turn).LeftOut.Files {
+						if f.Why == executorkeep.LeftEvicted {
+							pushed[strings.Split(f.Path, "/")[0]] = true
+						}
+					}
+				}
+				inOrder := holds(n)
+				if pushed["notes"] {
+					unloaded.Add(1)
+				}
+				if pushed["of"] {
+					again.Add(1)
+				}
+
+				n, w, taken := start()
+				for i, turn := range ran {
+					applyTurn(t, w, filedAt(turn, taken.Add(time.Duration(i+1)*time.Microsecond)))
+				}
+				if waited := holds(n); !maps.Equal(waited, inOrder) {
+					t.Errorf("waited and applied in order the set holds\n%v\nwant what it held in order\n%v",
+						slices.Sorted(maps.Keys(waited)), slices.Sorted(maps.Keys(inOrder)))
+				}
+				if rewrites {
+					return // WHAT A LATER RUN REWROTE RESTS ON THE PASSED ONE'S, so the sets differ by right
+				}
+
+				n, w, taken = start()
+				passed := r.IntN(2) // SO THAT WHAT FILLS THE SET IS NEWER, nearly all of it
+				for i, turn := range slices.Concat(ran[:passed], ran[passed+1:], ran[passed:passed+1]) {
+					at := i + 1
+					if i == turns-1 {
+						at = passed + 1
+					} else if i >= passed {
+						at++
+					}
+					applyTurn(t, w, filedAt(turn, taken.Add(time.Duration(at)*time.Microsecond)))
+				}
+				last := holds(n)
+				for path := range inOrder {
+					if last[path] == "" && !strings.HasPrefix(path, fmt.Sprintf("notes/r%d-", passed)) {
+						t.Errorf("%s is gone once turn %d of %d is applied last, want it to stand as in order", path, passed, turns)
+					}
+				}
+			})
+		}
+	})
+	if unloaded.Load() == 0 || again.Load() == 0 {
+		t.Errorf("of %d histories %d pushed out an unloaded file and %d one written again, want some of each", histories,
+			unloaded.Load(), again.Load())
+	}
+}
+
+// A LATE NOTE GETS ITS ROOM FROM A FILE ITS HARNESS WRITES AGAIN, as in order, also
+// where that was written since the filing and where the turn changed it too, the two
+// merged: what is written again never outranks what nothing writes again.
+//
+// Mutations, each red: hold one written since; hold one the turn changed.
+func TestALateNoteTakesTheRoomOfAFileWrittenAgain(t *testing.T) {
+	t.Parallel()
+	const store, again, note = "memory/state.sqlite", "of/again.md", "notes/new.md"
+	line := func(names ...string) *string {
+		var b strings.Builder
+		for _, name := range names {
+			fmt.Fprintf(&b, "- [%s](%s.md) — said\n", name, name)
+		}
+		return new(b.String())
+	}
+	index := func(base, left *string) executorkeep.FileChange {
+		return change(again, executorkeep.ClaudeMemoryIndex, base, left)
+	}
+	for name, c := range map[string]struct{ since, merged bool }{
+		"written before":                       {},
+		"written before, the turn's too":       {merged: true},
+		"written since":                        {since: true},
+		"written since, and the turn's merged": {since: true, merged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			kept := storeChange(store, storeBytes(1<<10), sealStore(t, objects, store, storeBytes(1<<10)))
+			full := []executorkeep.FileChange{kept, index(nil, line("given"))}
+			for i := range executorkeep.HarnessSetMaxFiles - len(full) {
+				full = append(full, memory(fmt.Sprintf("notes/n%03d.md", i), nil, some("said")))
+			}
+			if res := applyTurn(t, w, turnOf(newTurnID(), full...)); !res.LeftOut.Empty() {
+				t.Fatalf("the premise: the full set left out %+v", res.LeftOut)
+			}
+			taken := takenNow(t, n)
+			if c.since {
+				applyTurn(t, w, turnOf(newTurnID(), index(line("given"), line("given", "since"))))
+			}
+			late := turnOf(newTurnID(), memory(note, nil, some("said")))
+			if c.merged {
+				late.Files = append(late.Files, index(line("given"), line("given", "late")))
+			}
+			late.Together = []executorkeep.Together{{Path: store, Digest: kept.Digest, With: []string{"of"}, Again: []string{"of"}}}
+			res := applyTurn(t, w, filedAt(late, taken))
+
+			set := harnessSet(t, n)
+			_, noted := fileIn(set, note)
+			_, held := fileIn(set, again)
+			if !noted || held || len(res.LeftOut.Files) != 1 || res.LeftOut.Files[0].Path != again ||
+				res.LeftOut.Files[0].Why != executorkeep.LeftEvicted {
+				t.Errorf("the note is kept %v, the file written again %v, and %+v is named; want the note in its room, and it named",
+					noted, held, res.LeftOut.Files)
 			}
 		})
 	}

@@ -146,6 +146,8 @@ func applyFinding(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		written, err = applyExplain(ctx, tx, c, k, p)
 	case Release:
 		written, err = applyRelease(ctx, tx, c, k)
+	case Look:
+		written, err = applyLook(ctx, tx, c, k, p)
 	default:
 		return 0, fmt.Errorf("advisordomain: the finding record at %s carries a %T", c.position, payload)
 	}
@@ -179,8 +181,9 @@ func history(ctx context.Context, tx *sql.Tx, c applyContext, finding string, ev
 }
 
 // applyOpen writes a new episode where the key has no non-closed one: its
-// row, the key's row created or moved, and its first history line. The hold
-// is the writer's to judge, at its own clock: the applier reads none.
+// row, which starts with the key's look while that stands, the key's row created
+// or moved, and its first history line. The hold is the writer's to judge, at its
+// own clock: the applier reads none.
 func applyOpen(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, o Opening) (int, error) {
 	if o.Episode == "" || o.Key == "" {
 		return 0, fmt.Errorf("advisordomain: the opening at %s names no episode or key", c.position)
@@ -191,15 +194,19 @@ func applyOpen(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, o Op
 	if e, err := loadEpisode(ctx, tx, o.Episode); err != nil || e.found {
 		return 0, err
 	}
+	look, looked, err := k.standingLook(ctx, tx, c.at())
+	if err != nil {
+		return 0, err
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO advisor_findings (id, key_id, key, class, source, actor, area, severity,
 			subject_kind, subject_id, state, revision, verdict_digest, fix_digest, impact_minutes,
-			impact_tokens, opened_at, revised_at, facts_at, seen_before, body, position)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			impact_tokens, opened_at, revised_at, facts_at, seen_before, body, look, looked_at, position)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		o.Episode, c.record.Subject.ID, o.Key, o.Class, string(o.Source), string(o.Actor), o.Area,
 		string(o.Severity), o.SubjectKind, o.SubjectID, string(StateOpen), o.Revision, o.VerdictDigest,
 		o.FixDigest, nullable(o.ImpactMinutes), nullable(o.ImpactTokens), c.at(), c.at(), c.at(),
-		k.episodes, string(o.Body), c.packed)
+		k.episodes, string(o.Body), look, looked, c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("advisordomain: open episode %s at %s: %w", o.Episode, c.position, err)
 	}
@@ -360,6 +367,30 @@ func applyExplain(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, x
 	return affected(res) + n, err
 }
 
+// applyLook keeps what the model found on the episode it looked into, closed
+// since or not, and until when an episode of the key opens with it.
+func applyLook(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, l Look) (int, error) {
+	e, err := loadEpisode(ctx, tx, l.Episode)
+	if err != nil || !k.found || !e.found || e.keyID != c.record.Subject.ID {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE advisor_findings SET look = ?, looked_at = ?, position = ? WHERE id = ?`,
+		string(c.record.Mutation), c.at(), c.packed, l.Episode)
+	if err != nil {
+		return 0, fmt.Errorf("advisordomain: keep the look into episode %s at %s: %w", l.Episode, c.position, err)
+	}
+	written := affected(res)
+	res, err = tx.ExecContext(ctx, `UPDATE advisor_keys SET looked_episode = ?, look_until = ? WHERE key_id = ?`,
+		l.Episode, store.EncodeTime(c.brokerAt.Add(l.For)), c.record.Subject.ID)
+	if err != nil {
+		return 0, fmt.Errorf("advisordomain: keep key %s's look at %s: %w", c.record.Subject.ID, c.position, err)
+	}
+	written += affected(res)
+	n, err := history(ctx, tx, c, l.Episode, EventLooked, nil)
+	return written + n, err
+}
+
 // applyRelease lifts the key's hold, with a line in the history of the
 // episode whose dismissal set it, where that episode is still kept.
 func applyRelease(ctx context.Context, tx *sql.Tx, c applyContext, k keyState) (int, error) {
@@ -384,9 +415,9 @@ func applyRelease(ctx context.Context, tx *sql.Tx, c applyContext, k keyState) (
 
 // ---- runs, reports, alarms ---------------------------------------------- //
 
-// applyRun writes a run's request or its record. A request creates the run's
-// row once; a record fills it once, and moves the newest run of each class it
-// ran to done.
+// applyRun writes a run's request, its begin or its record. A request or a begin
+// creates the run's row once; a record fills it once, and moves the newest run of
+// each class it ran to done.
 func applyRun(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
 	run := c.record.Subject.ID
 	switch p := payload.(type) {
@@ -397,6 +428,16 @@ func applyRun(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int
 			ON CONFLICT (run_id) DO NOTHING`, run, string(TriggerPerson), p.By, c.at(), string(p.RunKind), c.packed)
 		if err != nil {
 			return 0, fmt.Errorf("advisordomain: request run %s at %s: %w", run, c.position, err)
+		}
+		return affected(res), nil
+	case RunBegun:
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO advisor_runs (run_id, trigger_kind, requested_at, kind, findings, position)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (run_id) DO NOTHING`, run, string(p.Trigger), c.at(), string(p.RunKind),
+			encodeList(p.Findings), c.packed)
+		if err != nil {
+			return 0, fmt.Errorf("advisordomain: begin run %s at %s: %w", run, c.position, err)
 		}
 		return affected(res), nil
 	case RunRecord:

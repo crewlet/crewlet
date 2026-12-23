@@ -183,5 +183,5 @@ func (l harnessLaying) overlay(ctx context.Context, reads harnessLogReads, objec
 	case !instants.Complete:
 		return nil, errors.New("when the set's files were changed may hold a record this build cannot read")
 	}
-	return executordomain.NewHarnessOverlay(set, instants, objects, objects.HarnessKeyID(), time.Now())
+	return executordomain.NewHarnessOverlay(set, instants, objects, time.Now())
 }

@@ -209,7 +209,7 @@ func FleetReading(fleet fleettime.Clock) fleettime.Clock {
 }
 
 // holdsOpen reports whether r, not observing f, says nothing of it: r was cut
-// short, or a cut record may have dropped f.
+// short, or it saw only part of what would show f.
 func (r Reading) holdsOpen(f Finding) bool {
 	return r.Partial || slices.ContainsFunc(r.Cuts, func(c Cut) bool { return c.Holds(f) })
 }
