@@ -20,8 +20,8 @@ import (
 // plugin in a stand-in gateway and fires its turn and its first response
 // (the run's window); where $HOME/clone-src names a directory, copies it to
 // $HOME/clone-dst as a clone during a tool call would and fires the plugin's
-// transform_tool_result for a delegated subagent's call, then twice for the
-// main loop's, recording each answer and the home's skills after them
+// transform_tool_result for a delegated subagent's call, then three times for
+// the main loop's, recording each answer and the home's skills after them
 // (skills-late); then prints a finished run's stream.
 const hermesCheckoutChat = `import importlib.util, json, os, shutil, sys
 home, hermes = os.environ["HOME"], os.environ["HERMES_HOME"]
@@ -55,7 +55,8 @@ if os.path.exists(clone):
     fire = hooks["transform_tool_result"]
     record("nested", {"subagent": fire(session_id="child", tool_name="terminal", result="cloned"),
                       "main-1": fire(session_id="main", tool_name="terminal", result="cloned"),
-                      "main-2": fire(session_id="main", tool_name="terminal", result="cloned")})
+                      "main-2": fire(session_id="main", tool_name="terminal", result="cloned"),
+                      "main-3": fire(session_id="main", tool_name="terminal", result="cloned")})
     record("skills-late", skills())
 sys.stdout.write(open(sys.argv[1]).read())
 `
@@ -215,8 +216,9 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAHermesRun(t *testing.T) {
 	// A checkout cloned during the run.
 	var nested map[string]*string
 	seenBy(t, box, "nested", &nested)
-	if nested["subagent"] != nil || nested["main-2"] != nil {
-		t.Errorf("clone: a subagent's call or a later one was handed %q, %q", deref(nested["subagent"]), deref(nested["main-2"]))
+	if nested["subagent"] != nil || nested["main-2"] != nil || nested["main-3"] != nil {
+		t.Errorf("clone: a subagent's call or a later one was handed %q, %q, %q", deref(nested["subagent"]),
+			deref(nested["main-2"]), deref(nested["main-3"]))
 	}
 	if got, want := deref(nested["main-1"]), "cloned\n\n"+label("late")+"## AGENTS.md\n\nLATE-INSTRUCTIONS\n\n"+
 		"# Left out of the repositories in the workspace\n\n- "+lateLine; got != want {
@@ -295,10 +297,10 @@ func TestAHermesRunWithAShortHookBoundStartsWithoutTheNestedHand(t *testing.T) {
 }
 
 // A HERMES WHOSE OWN CODE MOVED STARTS WITHOUT ITS CHECKOUTS, SAYING WHY
-// ONCE: only checkout handing reads that code, so where a function the runner
-// reads is gone (here, the context discovery) the run starts, hands no
-// checkout at launch or during the run, and its error stream names the
-// release and the function once.
+// ONCE: only checkout handing reads that code, so where a function each of its
+// parts reads is gone (the context discovery and the skill trust) the run
+// starts, hands no checkout at launch or during the run, and its error stream
+// names the release and the functions once.
 //
 // Mutation: skip the check, refuse the run, or leave the nested hand on, and
 // this goes red.
@@ -306,14 +308,8 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 	t.Parallel()
 	runner, box, bin := hermesCheckoutBox(t)
 	p := executor.PathsFor(box)
-	moved := filepath.Join(bin, "py", "agent", "prompt_builder.py")
-	src, err := os.ReadFile(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(moved, []byte(strings.Replace(string(src), "def discover_context_files(", "def found_context_files(", 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	executor.HermesRenamed(t, bin, "agent/prompt_builder.py", "discover_context_files")
+	executor.HermesRenamed(t, bin, "agent/skill_utils.py", "is_project_root_trusted")
 	plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-AGENTS\n"}))
 	late := t.TempDir()
 	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
@@ -341,12 +337,135 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 	errs := boxFile(t, box, p.Err())
 	for _, line := range []string{"crewlet: no repository in the workspace is handed its instructions and " +
 		"skills: Hermes Agent 0.23.3 moved what the runner reads of its code " +
-		"(agent.prompt_builder.discover_context_files is gone)",
+		"(agent.prompt_builder.discover_context_files is gone; agent.skill_utils.is_project_root_trusted is gone)",
 		"crewlet: " + work + "/repo is not handed its instructions and skills, since the run hands no checkout after " +
 			"its launch; read the instruction files at its root for its instructions"} {
 		if strings.Count(errs, line) != 1 {
 			t.Errorf("the run's error stream says %q %d times, want once:\n%s", line, strings.Count(errs, line), errs)
 		}
+	}
+}
+
+// ONE PART OF HERMES'S CODE THAT MOVED COSTS THAT PART ALONE, at launch and of a
+// repository cloned during the run: the instructions, the skills, or the hand of a
+// clone, each said with what moved; and a function that would still take the
+// runner's call is no move, whatever its parameters are named or number (1.1.0's
+// skill walk, which the runner mirrors and never calls, takes several file names).
+// The window's move cuts instructions to Hermes's smallest size. A part that fails
+// costs itself alone too, a clone's once its renders are spent.
+//
+// Mutation: judge a call by its parameters' names, ask for the walk the runner only
+// mirrors, let one part's loss take the other's, render a clone's last try whole, or
+// say nothing of a loss, and a case goes red.
+func TestAMovedPartOfHermesCostsThatPartAlone(t *testing.T) {
+	t.Parallel()
+	const prompts, skills = "agent/prompt_builder.py", "agent/skill_utils.py"
+	const moved = "Hermes Agent moved what the runner reads of its code ("
+	swap := func(module, from, to string) func(*testing.T, string) {
+		return func(t *testing.T, bin string) {
+			t.Helper()
+			src, err := os.ReadFile(filepath.Join(bin, "py", module))
+			if err != nil || strings.Count(string(src), from) != 1 {
+				t.Fatalf("%s holds %q %d times (%v), want once", module, from, strings.Count(string(src), from), err)
+			}
+			executor.HermesModule(t, bin, module, strings.Replace(string(src), from, to, 1))
+		}
+	}
+	gone := func(module, name string) func(*testing.T, string) {
+		return func(t *testing.T, bin string) { t.Helper(); executor.HermesRenamed(t, bin, module, name) }
+	}
+	for name, c := range map[string]struct {
+		change                             func(*testing.T, string)
+		noText, noSkills, noClone, smaller bool
+		fails                              bool   // a part fails rather than moved
+		says                               string // in the error stream, "" for nothing left out
+	}{
+		"1.1.0's skill walk": {change: swap(skills, "def iter_skill_index_files(skills_dir, filename):\n",
+			"def iter_skill_index_files(skills_dir, *filenames, limit=None, stopping=None):\n    filename = filenames[0]\n")},
+		"a parameter renamed that is passed by position": {change: swap(prompts,
+			"def discover_context_files(cwd_path):\n", "def discover_context_files(root, deep=False):\n    cwd_path = root\n")},
+		"the window no longer taken": {smaller: true, change: swap(prompts,
+			"def build_context_files_prompt(cwd=None, skip_soul=False, context_length=None,",
+			"context_length = None\ndef build_context_files_prompt(cwd=None, skip_soul=False,")},
+		"the context discovery gone": {noText: true, change: gone(prompts, "discover_context_files"),
+			says: moved + "agent.prompt_builder.discover_context_files is gone)"},
+		"the context reader asking for more": {noText: true, change: swap(prompts,
+			"def build_context_files_prompt(cwd=None,", "def build_context_files_prompt(session, cwd=None,"),
+			says: moved + "agent.prompt_builder.build_context_files_prompt no longer takes the runner's call: " +
+				"missing a required argument: 'session')"},
+		"the skill trust gone": {noSkills: true, change: gone(skills, "is_project_root_trusted"),
+			says: moved + "agent.skill_utils.is_project_root_trusted is gone)"},
+		"the skill trust failing": {noSkills: true, fails: true, change: swap(skills,
+			"def is_project_root_trusted(root):\n", "def is_project_root_trusted(root):\n    raise ValueError('a value of the box')\n"),
+			says: "Hermes Agent could not say what they bring (ValueError; its error stream is in "},
+		"the window resolver gone": {smaller: true, change: gone("agent/model_metadata.py", "get_model_context_length")},
+		"the hook bound gone": {noClone: true, change: gone("hermes_cli/plugins.py", "_resolve_hook_callback_timeout"),
+			says: "a repository cloned during the run is not handed its instructions and skills: " + moved +
+				"hermes_cli.plugins._resolve_hook_callback_timeout is gone)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, bin := hermesCheckoutBox(t)
+			c.change(t, bin)
+			work, err := filepath.EvalSymlinks(box.Home())
+			if err != nil {
+				t.Fatal(err)
+			}
+			work = filepath.Join(work, "workspace")
+			plant(t, box, piCheckout("workspace/repo", map[string]string{
+				"AGENTS.md":                   "REPO-AGENTS\n" + strings.Repeat("Keep every change small.\n", 1200),
+				".hermes/skills/fix/SKILL.md": hermesSkill("fix", "REPO-FIX")}))
+			late := t.TempDir()
+			for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
+				".hermes/skills/lint/SKILL.md": hermesSkill("lint", "LATE-LINT")}) {
+				plantFile(t, filepath.Join(late, rel), body)
+			}
+			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"), "clone-dst": filepath.Join(work, "late"),
+				".hermes/config.yaml": `{"skills": {"trusted_project_dirs": ["` + work + `/repo", "` + work + `/late"]}}`})
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+			errs := boxFile(t, box, executor.PathsFor(box).Err())
+			if !res.Success {
+				t.Fatalf("the run failed: %s\n%s", res.Error, errs)
+			}
+			var prompt string
+			seenBy(t, box, "prompt", &prompt)
+			if got := strings.Contains(prompt, "REPO-AGENTS"); got == c.noText {
+				t.Errorf("the launch handed the instructions: %v, want %v\n%s", got, !c.noText, errs)
+			}
+			if got := strings.Contains(prompt, "[...truncated"); got != c.smaller {
+				t.Errorf("the instructions were cut: %v, want %v", got, c.smaller)
+			}
+			var home, after map[string]string
+			seenBy(t, box, "skills", &home)
+			if got := strings.Contains(home["repo:fix/SKILL.md"], "REPO-FIX"); got == c.noSkills {
+				t.Errorf("the launch handed the skill: %v, want %v\n%s", got, !c.noSkills, errs)
+			}
+			var nested map[string]*string
+			seenBy(t, box, "nested", &nested)
+			said := deref(nested["main-1"]) + deref(nested["main-2"]) + deref(nested["main-3"])
+			if got, want := strings.Contains(said, "LATE-INSTRUCTIONS"), !c.noText && !c.noClone; got != want {
+				t.Errorf("the clone's instructions were handed: %v, want %v: %q\n%s", got, want, said, errs)
+			}
+			seenBy(t, box, "skills-late", &after)
+			if got, want := strings.Contains(after["late:lint/SKILL.md"], "LATE-LINT"), !c.noSkills && !c.noClone; got != want {
+				t.Errorf("the clone's skill was handed: %v, want %v: %q\n%s", got, want, said, errs)
+			}
+			if c.says == "" && strings.Contains(errs, "crewlet: ") || !strings.Contains(errs, c.says) {
+				t.Errorf("the run's error stream does not say %q alone:\n%s", c.says, errs)
+			}
+			// THE FAILURE WHOLE IS IN THE LAUNCH'S FILE ALONE: it can quote a box's
+			// file, and a gateway's error stream outlives the run.
+			gate := executor.PathsFor(box).HermesCheckouts() + "/gate.err"
+			gateway := boxFileIfAny(executor.PathsFor(box).HermesStderr())
+			if strings.Contains(errs+said+gateway, "a value of the box") {
+				t.Errorf("a failing part's own words were said:\n%s\n%s\n%s", errs, said, gateway)
+			}
+			if c.fails && (!strings.Contains(errs, "its error stream is in "+gate+")") ||
+				!strings.Contains(boxFile(t, box, gate), "ValueError: a value of the box") ||
+				strings.Count(gateway, "crewlet: part of a repository could not be read: ValueError\n") != 1) {
+				t.Errorf("the failure is not in %s, named, and once in the gateway's words:\n%s\n%s", gate, errs, gateway)
+			}
+		})
 	}
 }
 

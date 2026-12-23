@@ -434,10 +434,10 @@ print(json.dumps({"results": out, "rendering": sorted(m._renders), "outlasted": 
 // parallel batch's too) waits on it within its bound; a late result serves a
 // later firing unless what it read changed (then rendered again), its claim
 // taking the home's names of then; a render fails once per bound it outlives,
-// once where it raised, and an answer clears the count; at three the checkout
-// is claimed as left out, said with the last error, else as late; no render
-// starts without the render's reserve, no claim without its own; no firing
-// outlasts the hook bound, a slow stamp or name read included (plugin's _gate).
+// once where it raised, and an answer clears the count; the third alone renders
+// each part apart; at three the checkout is claimed as left out, said with the
+// last error, else as late; no render starts without the render's reserve, no
+// claim without its own; no firing outlasts the hook bound (plugin's _gate).
 //
 // Mutation: undo any of these (a failure per firing finding a render running,
 // a late raise counted twice, an error forgotten), and a row goes red.
@@ -454,6 +454,7 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 		want                                []string // each firing's result, "" for none
 		starts                              int
 		said, unsaid                        string // in the gate the last claim read
+		renders                             string // each render, s whole and a its parts apart, "" unread
 	}{
 		{name: "in time", render: "pass", pauses: "[0]", reserve: 1, want: []string{"cloned\n\nHANDED"}, starts: 1},
 		{name: "a parallel batch waits on one render", render: "time.sleep(0.5)", pauses: "[0]", width: 4, reserve: 1,
@@ -470,7 +471,7 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 		{name: "late at three firings", render: "time.sleep(60)", pauses: "[0, 0, 0]", reserve: 1,
 			want: []string{"", "", "cloned\n\nHANDED"}, starts: 1, said: late},
 		{name: "failing at three firings", render: "raise RuntimeError('boom')", pauses: "[0, 0, 0]", reserve: 1,
-			want: []string{"", "", "cloned\n\nHANDED"}, starts: 3, said: failed},
+			want: []string{"", "", "cloned\n\nHANDED"}, starts: 3, said: failed, renders: "ssa"},
 		{name: "late, then raising, fails once", pauses: "[0, 1.5, 0]", reserve: 1,
 			render: "if len(open(STARTS).read()) == 1:\n        time.sleep(2.5)\n    raise RuntimeError('boom')",
 			want:   []string{"", "", "cloned\n\nHANDED"}, starts: 3, said: failed},
@@ -488,7 +489,7 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 		{name: "an answer clears the failures before it", pauses: "[0, 0, 0, 0]", reserve: 1,
 			render: "n = len(open(STARTS).read())\n    if n == 3:\n        open(STAMP, 'w').write('v2')\n" +
 				"    if n != 3:\n        raise RuntimeError('boom')",
-			want: []string{"", "", "cloned\n\nHANDED", ""}, starts: 4},
+			want: []string{"", "", "cloned\n\nHANDED", ""}, starts: 4, renders: "ssas"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -506,9 +507,9 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 				"def _read(path):\n    try:\n        return open(path).read()\n    except OSError:\n        return \"\"\n" +
 				"def skill_names():\n    " + names + "\n    return {\"home\": _read(TAKEN)}\n" +
 				"def checkout_stamp(root):\n    s = _read(STAMP)\n    if s == \"slow\":\n        time.sleep(5)\n    return s\n" +
-				"def checkout_gate(roots, window):\n    taken = {\"home\": _read(TAKEN)}\n" +
-				"    open(STARTS, \"a\").write(\"s\")\n    " + c.render +
-				"\n    return {\"checkouts\": {roots[0]: {\"text\": \"T\"}}, \"taken\": taken}\n"
+				"def checkout_gate(roots, window, apart=False):\n    taken = {\"home\": _read(TAKEN)}\n" +
+				"    open(STARTS, \"a\").write(\"a\" if apart else \"s\")\n    " + c.render +
+				"\n    return {\"checkouts\": {roots[0]: {\"text\": \"T\", \"skills\": [\"/r/s\"]}}, \"taken\": taken}\n"
 			settings, _ := json.Marshal(map[string]any{"checkouts": map[string]any{"helper": filepath.Join(dir, "helper"),
 				"config": filepath.Join(dir, "nested.json"), "carry": filepath.Join(dir, "carry.py"), "margin": 1,
 				"render_reserve": c.reserve, "claim_reserve": c.reserve / 2}})
@@ -546,6 +547,9 @@ func TestHermesRenderOfALaterCheckoutIsBounded(t *testing.T) {
 			starts, _ := os.ReadFile(filepath.Join(dir, "starts"))
 			if len(starts) != c.starts {
 				t.Errorf("Hermes was asked to render %d times, want %d", len(starts), c.starts)
+			}
+			if c.renders != "" && string(starts) != c.renders {
+				t.Errorf("the renders were %q, want %q", starts, c.renders)
 			}
 			gate, _ := os.ReadFile(filepath.Join(dir, "gate.json"))
 			if c.said != "" && !strings.Contains(string(gate), c.said) {

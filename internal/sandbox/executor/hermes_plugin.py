@@ -25,7 +25,8 @@ Loaded in the run's gateway, it does these things for the run its settings file 
   the run; the plugin never orders itself ahead of another, which would drop that plugin's words.
 
 What it reads of Hermes's own code is listed in the carry script. CHECKOUT_INTERNALS is what its checkout_gate
-reads, checked at every launch: a release that moved a part hands no checkout and marks the hand off (nested-off).
+reads, by the part of a hand each is for, checked at every launch: a part a release moved is left out, said, and the
+others are handed; the hand is marked off (nested-off) where nothing or no later clone can be.
 PLUGIN_INTERNALS is the rest, its hooks and gateway calls too, each with what the run loses, which the launch says.
 
 The routes carry the job's token, so each is read from its file at each use and never logged.
@@ -459,13 +460,16 @@ def _failures(record, now):
 def _start_render(hand, root, window, started, span, record):
     """A worker rendering root (the carry script's checkout_gate) for a firing that started at `started` and gives
     it `span` seconds, its outcome kept in record for whichever firing comes after it, with the stamp of what it
-    read (checkout_stamp, taken first, so a change during the render shows). Called under _lock."""
+    read (checkout_stamp, taken first, so a change during the render shows). The last try renders each part apart, so
+    one that fails takes no other with it. Called under _lock."""
+    last = record["failures"] == _RENDER_TRIES - 1
 
     def work():
         try:
             carry = _carry_module(hand["carry"])
             stamp = carry.checkout_stamp(root)
-            answer, error = carry.checkout_gate([root], int(window) if window else None)["checkouts"][root], None
+            answer, error = carry.checkout_gate([root], int(window) if window else None,
+                                                         apart=last)["checkouts"][root], None
         except Exception as err:  # said as the render's error once it has failed enough
             answer, stamp, error = None, None, "%s: %s" % (type(err).__name__, str(err)[:200])
         late = int((time.monotonic() - started) // span)
@@ -506,8 +510,8 @@ def _gate(hand, roots, window, started, until, claim_by):
     (then rendered afresh) or cannot be told by `until` (then kept, not handed); a render started for a root with
     none (never while one runs); every running render waited on until `until`; a root whose renders failed
     _RENDER_TRIES times claimed as left out, said with the last error, else as late; the rest left out of the gate,
-    so they wait unclaimed. The home's taken names are read for the claim by `claim_by`, else nothing is claimed: a
-    person may have added a skill since a kept answer was rendered."""
+    so they wait unclaimed. Where one brings skills, the home's taken names are read for the claim by `claim_by`,
+    else nothing is claimed: a person may have added a skill since a kept answer was rendered."""
     carry = _carry_module(hand["carry"])
     with _lock:
         kept = [root for root in roots if (_renders.get(root) or {}).get("answer") is not None]
@@ -540,7 +544,7 @@ def _gate(hand, roots, window, started, until, claim_by):
                     "Hermes did not render it within the hand's bound %d times" % _RENDER_TRIES
                 gate["checkouts"][root] = {"text": "", "files": [], "skills": [],
                                            "said": ["the instructions and skills of %s are left out: %s" % (root, why)]}
-    if gate["checkouts"]:
+    if any(answer["skills"] for answer in gate["checkouts"].values()):
         named, taken = _within(claim_by, carry.skill_names)
         gate = gate if named else {"checkouts": {}, "taken": {}}
         gate["taken"] = taken or {}
