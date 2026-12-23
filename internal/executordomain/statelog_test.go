@@ -397,6 +397,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
 			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
 			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}}
+	case "FollowUpSet.WorkItem":
+		// A FOLLOW-UP NAMING THE WORK IT IS ON: an older build retains the
+		// record rather than hold a row whose fires are charged to nothing.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+			WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}}
 	case "RecordEnvelope.Op followup_cancel":
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpCancel, seatScope(id)
 		payload = executordomain.FollowUpCancel{Handle: id, ID: suiteFollowUp(id)}

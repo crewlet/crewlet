@@ -925,7 +925,7 @@ an item wins:
 
 | Basis | When | Where the item comes from |
 |---|---|---|
-| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>` and a GitLab one `<project id>!<iid>` (or `#<iid>` for an issue). A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's) |
+| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a [follow-up](scheduling.md#a-seats-follow-ups) the item of the turn that scheduled it; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>` and a GitLab one `<project id>!<iid>` (or `#<iid>` for an issue). A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's) |
 | `called_by` | the turn hears a meet's message | the item the meet is about, the **calling** turn's, carried on the `meet_message` wake: work in a meet on a task is work on it |
 | `resume` | the turn resumes after its executor parked it | the item the executor's row recorded at launch (the resuming event, a box's completion or a person's chat answer, names none) |
 | `sole_write` | nothing above named an item, and the turn's own writes committed to **exactly one** task | resolved at completion only, because only then is "exactly one" a fact |

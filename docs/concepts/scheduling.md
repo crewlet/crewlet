@@ -615,6 +615,11 @@ outlives the node and the turn that set it
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`
   ([Conversation Sessions](conversation-sessions.md#schedules)).
+- **It is on its turn's work item.** A fire's turn is charged to the item the turn
+  that set it was on, or to none where that turn was on none
+  ([Which work a turn is on](turn-engine.md#which-work-a-turn-is-on)). Like any
+  other message about an item, it waits while another run of the seat works on
+  that item.
 - **Cancelled by the seat or a person.** The seat cancels its own, and no other
   seat's, even one it leads or one that works for it. A person reads a seat's pending ones on its
   **Schedules** tab, or every seat's on the company's **Schedules** page (the

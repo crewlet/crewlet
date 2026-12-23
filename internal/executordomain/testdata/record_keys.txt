@@ -218,6 +218,10 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+types.WorkItem.backend
+types.WorkItem.id
+types.WorkItem.key
+types.WorkItem.project
 types.WorkingFor.apps
 types.WorkingFor.grants
 types.WorkingFor.kind

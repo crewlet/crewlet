@@ -321,9 +321,10 @@
 // # A seat's follow-ups
 //
 // A seat schedules turns of its own ([Writer.SetFollowUp], ADR-0212), a row
-// each while pending, every record on the SEAT's subject: its cap is decided
-// in one snapshot. The scheduler's duty fires the due ones and records each
-// fire ([Writer.FollowUpFired]): a one-shot goes, a recurrence moves to the
-// next fire its writer computed (an applier reads no zones). A cancel, by the
-// seat or a person, or the seat's removal takes one off.
+// each while pending, with the work item its turn was on, every record on the
+// SEAT's subject: its cap is decided in one snapshot. The scheduler's duty
+// fires the due ones and records each fire ([Writer.FollowUpFired]): a one-shot
+// goes, a recurrence moves to the next fire its writer computed (an applier
+// reads no zones). A cancel, by the seat or a person, or the seat's removal
+// takes one off.
 package executordomain

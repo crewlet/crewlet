@@ -129,6 +129,7 @@ var fieldsRead = map[string][]string{
 		"End.Ending.Unstarted",
 		"End.Ending.WentOn",
 		"End.Served",
+		"FollowUpSet.WorkItem",
 		"HarnessFiles.AsOf",
 		"HarnessFiles.LeftOut.Files.Size",
 		"HarnessFiles.Put.Binary",

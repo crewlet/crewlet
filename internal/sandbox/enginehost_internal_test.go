@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -172,5 +173,72 @@ func TestTheContainerIsStartedKnowingTheEngineHostsName(t *testing.T) {
 				t.Fatalf("argv = %v: the operator's run_args must come after the backend's", argv)
 			}
 		})
+	}
+}
+
+// EVERY ADDRESS A RUN IS HANDED IS THE ENGINE HOST'S AS ITS BOX DIALS IT, under either of
+// its job's tokens: each string of a wiring but the few that name something else, and the
+// same field of the request, which holds the first wiring's as its own. What is no address
+// comes back as it was, and the caller's request is not written.
+//
+// Mutations, each red: leave a field's rewrite out; keep a field out of either wiring;
+// give a wiring a field its request has none of; write the caller's.
+func TestEveryAddressARunIsHandedIsTheEngineHosts(t *testing.T) {
+	t.Parallel()
+	const raw, want = "http://127.0.0.1:8000/x", "http://host.docker.internal:8000/x"
+	names := map[string]bool{"Steer.Server": true, "Steer.Tool": true, "SkillLoads.Server": true, "SkillLoads.Tool": true,
+		"Browser.Job": true} // of no address
+	servers := func() reflect.Value {
+		return reflect.ValueOf(map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP, URL: raw}})
+	}
+	// each hands do every string a wiring holds, read off v by the wiring's own fields.
+	var each func(at string, of reflect.Type, v reflect.Value, do func(at string, v reflect.Value))
+	each = func(at string, of reflect.Type, v reflect.Value, do func(string, reflect.Value)) {
+		for i := range of.NumField() {
+			field := of.Field(i)
+			name, f := at+field.Name, v.FieldByName(field.Name)
+			switch {
+			case !f.IsValid() || f.Type() != field.Type:
+				t.Fatalf("a %s holds no %s as a wiring does", v.Type(), name)
+			case field.Type.Kind() == reflect.String:
+				do(name, f)
+			case field.Type.Kind() == reflect.Struct:
+				each(name+".", field.Type, f, do)
+			case field.Type != servers().Type():
+				t.Fatalf("a wiring's %s is a %s, which this case does not read", name, field.Type)
+			}
+		}
+	}
+	wiring := reflect.TypeFor[Wiring]()
+	fill := func(v reflect.Value) {
+		v.FieldByName("MCPServers").Set(servers())
+		each("", wiring, v, func(at string, f reflect.Value) {
+			if f.SetString(raw); names[at] {
+				f.SetString(at)
+			}
+		})
+	}
+	holds := func(who string, v reflect.Value, address string) {
+		each("", wiring, v, func(at string, f reflect.Value) {
+			if is := map[bool]string{false: address, true: at}[names[at]]; f.String() != is {
+				t.Errorf("%s's %s is %q, want %q", who, at, f, is)
+			}
+		})
+		if url := v.FieldByName("MCPServers").Interface().(map[string]MCPServer)["crewlet"].URL; url != address {
+			t.Errorf("%s's server is at %q, want %q", who, url, address)
+		}
+	}
+	req := RunRequest{FreshWiring: &Wiring{}}
+	fill(reflect.ValueOf(&req).Elem())
+	fill(reflect.ValueOf(req.FreshWiring).Elem())
+	box := NewFakeSandbox("aliased")
+	box.engineHost = "host.docker.internal"
+	got := req.DialledFrom(box)
+	holds("the run", reflect.ValueOf(got), want)
+	holds("its other wiring", reflect.ValueOf(*got.FreshWiring), want)
+	holds("the caller's run", reflect.ValueOf(req), raw)
+	holds("the caller's other wiring", reflect.ValueOf(*req.FreshWiring), raw)
+	if alone := (RunRequest{}).DialledFrom(box); alone.FreshWiring != nil {
+		t.Errorf("a run of one session is handed another wiring: %+v", alone.FreshWiring)
 	}
 }

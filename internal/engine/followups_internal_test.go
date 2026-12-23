@@ -38,7 +38,6 @@ import (
 func TestAFollowUpsRecordsWaitForEveryReader(t *testing.T) {
 	t.Parallel()
 	needs := executordomain.FollowUpNeeds()
-	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	for name, tc := range map[string]struct {
 		rows []fieldReader
 		want string
@@ -56,14 +55,7 @@ func TestAFollowUpsRecordsWaitForEveryReader(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
-			for _, row := range tc.rows {
-				row.join(t, fleet)
-			}
-			sayStamp(t, leases, "data-a", data, sandbox.MediaStampVersion)
-			sayStamp(t, leases, "data-b", data, sandbox.MediaStampVersion)
-			e := mediaNode(t, fleet, leases)
-			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			e := beforeReaders(t, tc.rows...)
 			got := e.followUpReaders(t.Context())
 			if (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) {
 				t.Fatalf("the follow-up gate answers %q, want %q", got, tc.want)
@@ -79,6 +71,63 @@ func TestAFollowUpsRecordsWaitForEveryReader(t *testing.T) {
 			set := executordomain.NewFollowUp{ID: uuid.New(), Handle: "swe", Turn: uuid.NewString(), Task: "x"}
 			if _, err := e.SetFollowUp(t.Context(), f.Next, set); !errors.Is(err, builtin.ErrFollowUpsNotYet) {
 				t.Errorf("a seat's set behind the gate answered %v, want %v", err, builtin.ErrFollowUpsNotYet)
+			}
+		})
+	}
+}
+
+// beforeReaders is a node of a fleet whose executor log two data nodes read,
+// data-a and data-b, each as rows say of it.
+func beforeReaders(t *testing.T, rows ...fieldReader) *Engine {
+	t.Helper()
+	fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+	for _, row := range rows {
+		row.join(t, fleet)
+	}
+	data := placement.Roles(placement.RoleData, placement.RoleSeats)
+	sayStamp(t, leases, "data-a", data, sandbox.MediaStampVersion)
+	sayStamp(t, leases, "data-b", data, sandbox.MediaStampVersion)
+	e := mediaNode(t, fleet, leases)
+	e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+	return e
+}
+
+// A FOLLOW-UP'S WORK ITEM WAITS FOR EVERY READER, AND THE FOLLOW-UP DOES NOT:
+// beside a node the executor log counts that reads a follow-up but not its item
+// (executordomain.FollowUpItemNeeds) it is set naming none, so a rolling
+// upgrade never costs a seat its follow-up; only a node that reads no follow-up
+// holds it back.
+//
+// Mutation: gate the item on what a follow-up without one needs, refuse the follow-up
+// where its item must wait, or leave the item out for a fleet that reads it.
+func TestAFollowUpsWorkItemWaitsForEveryReader(t *testing.T) {
+	t.Parallel()
+	item, read := executordomain.FollowUpItemNeeds(), executordomain.FollowUpNeeds()
+	for name, tc := range map[string]struct {
+		// other is what data-b reads beside a data-a of this build.
+		other []string
+		named bool
+		why   string
+	}{
+		"every node reads the item": {other: item, named: true},
+		"a node that lacks the item alone": {other: readsWithout(slices.DeleteFunc(slices.Clone(item), func(f string) bool {
+			return slices.Contains(read, f)
+		})...)},
+		"a node of the follow-ups' first build": {other: read},
+		"a node that reads no follow-up": {other: readsWithout(item...),
+			why: "node data-b does not read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := beforeReaders(t, mediaRow("data-a", readsAll()), mediaRow("data-b", tc.other))
+			task := workletTask
+			n, why := e.followUpAsRead(t.Context(), executordomain.NewFollowUp{ID: uuid.New(), Handle: "swe",
+				Turn: uuid.NewString(), Task: "x", WorkItem: &task})
+			if (why == "") != (tc.why == "") || !strings.Contains(why, tc.why) {
+				t.Errorf("the follow-up waits for %q, want %q", why, tc.why)
+			}
+			if named := n.WorkItem != nil; named != tc.named || named && *n.WorkItem != workletTask {
+				t.Errorf("the follow-up is set on %+v, want its item named: %v", n.WorkItem, tc.named)
 			}
 		})
 	}
