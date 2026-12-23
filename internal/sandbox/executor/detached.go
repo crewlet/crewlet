@@ -1653,7 +1653,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
-		// uncounted is a store that gave no count, which leaves the stream's: requests, a session's title among them, and no agents' steps.
+		// uncounted is a store that gave no count, which leaves the stream's:
+		// requests, a session's title among them, and no agents' steps.
 		uncounted bool
 		// tally is the store's count where a log of its could not be told to
 		// be the run's ([storeTally]).
