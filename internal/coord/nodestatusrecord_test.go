@@ -751,6 +751,10 @@ func TestAStatusRecordCarriesTheErrorsItsNodeLogged(t *testing.T) {
 		many.Errors = append(many.Errors, coord.NodeError{Name: fmt.Sprintf("e%d", i), Component: long, Lines: 1,
 			Said: long})
 	}
+	// AS WRITTEN: the reader holds a list to the bound too, so a row read back proves nothing of it.
+	if wrote, _ := wireOf(t, many)["errors"].([]any); len(wrote) != coord.MaxNodeErrors {
+		t.Errorf("a node with %d errors wrote %d, want the first %d", len(many.Errors), len(wrote), coord.MaxNodeErrors)
+	}
 	got := recorded(t, many).Errors
 	if len(got) != coord.MaxNodeErrors || got[0].Name != "e0" || got[len(got)-1].Name != fmt.Sprintf("e%d", len(got)-1) {
 		t.Fatalf("%d errors crossed as %+v, want the first %d", len(many.Errors), got, coord.MaxNodeErrors)
