@@ -656,6 +656,44 @@ func TestAMessageTheRunsRowDidNotAnswerForArrivesOnce(t *testing.T) {
 	}
 }
 
+// A MEMBER'S LAST MESSAGE THAT COMES BEHIND THE CLOSE IS STILL READ: the row did not
+// answer for it, so the close was decided first. The close ends the run's wait and
+// takes it out of the meet, and the message is on its next job.
+//
+// Mutation: find the run of a meet that is over by its own row alone, or settle what
+// it cannot take yet, and this goes red.
+func TestALastMessageBehindTheCloseReachesTheNextJob(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, m, _ := fullMeetRig(t, false)
+	if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+		t.Fatal(err)
+	}
+	r.collects(t, "run-1")
+	r.parked(t, "run-1")
+	r.recount(t, "run-1")
+	r.runs.store = &silentRuns{PendingStore: r.runs.store}
+
+	// BOTH WAIT ON THE INBOX before it is read, in the order they were written.
+	last := r.tells(t, "swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false, false))
+	closing := r.tells(t, "swe", r.closes(t, m))
+	ran := subscribeBeside(t, r, routesMeets)
+	eventually(t, "the close to end the run's wait", func() bool { return r.e.meetSettled(t.Context(), "swe", closing) })
+	row := mustRow(t, r.store, "run-1")
+	if row.MeetWait == nil || row.MeetWait.Heard == nil || row.MeetWait.Heard.ID != closing.ID.String() ||
+		len(row.Meets) != 0 || r.e.meetSettled(ctx, "swe", last) {
+		t.Fatalf("the run waits with %+v in meets %v, and the last message is settled %v; want the close heard and "+
+			"the message waiting", row.MeetWait, row.Meets, r.e.meetSettled(ctx, "swe", last))
+	}
+	r.carriedOn(t, "run-1")
+	eventually(t, "the last message to be on the next job's record", func() bool {
+		return slices.Contains(r.idsOn(t, "run-1"), last.ID.String()) && r.e.meetSettled(t.Context(), "swe", last)
+	})
+	if got := ran(); len(got) != 0 {
+		t.Errorf("turns ran on %v, want none", got)
+	}
+}
+
 // WHAT COMES AS A JOB THAT ASKED TO WAIT IN A MEET ENDS IS HEARD, before its run is
 // parked: the engine's word, a member's message, the close and a comment each end
 // the wait, and none makes the seat leave the meet as busy or waits for a job the
