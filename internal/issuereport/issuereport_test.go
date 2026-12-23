@@ -1907,6 +1907,33 @@ func TestOnlyABuildAnybodyCanReadMayReport(t *testing.T) {
 	}
 }
 
+// A BUILD'S SOURCE IS THE COMMIT IT WAS BUILT FROM, and a go install's, which records none,
+// what its version names. One whose source nobody else has names none. Mutations: name the
+// tag where a commit is recorded; name a changed tree's commit.
+func TestABuildNamesTheSourceItWasBuiltFrom(t *testing.T) {
+	t.Parallel()
+	const hash = "4fa80e3baf3d"
+	commit := hash + strings.Repeat("a", 28)
+	for name, c := range map[string]struct {
+		version, revision     string
+		modified, moduleCache bool
+		want                  string
+	}{
+		"a release":                        {"v1.2.3", commit, false, false, commit},
+		"the image of main":                {"main-" + hash, commit, false, false, commit},
+		"a clean checkout":                 {"v0.1.1-0.20261106203610-" + hash, commit, false, false, commit},
+		"a go install of a tag":            {"v1.2.3-rc.1", "", false, true, "v1.2.3-rc.1"},
+		"a go install of a pseudo-version": {"v0.1.1-0.20261106203610-" + hash, "", false, true, hash},
+		"a changed tree":                   {"v1.2.3", commit, true, false, ""},
+		"a development build":              {"(devel)", commit, false, false, ""},
+		"no commit":                        {"main-" + hash, "", false, false, ""},
+	} {
+		if got := originOf(c.version, c.revision, c.modified, c.moduleCache).SourceRef(); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // A GO INSTALL RECORDS NO COMMIT: its report leaves the field out, and the relay
 // resolves its version to one. Every other build states its own.
 func TestAModuleBuildSendsNoCommit(t *testing.T) {
