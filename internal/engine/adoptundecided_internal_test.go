@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -856,4 +857,41 @@ func copyAnswered(t *testing.T, e *Engine) string {
 		return err == nil && ok && answered.EstateInstance == instance
 	})
 	return instance
+}
+
+// ONE BUDGET HOLDS EVERY LOG'S ANSWER, for a boot waits for them all and what one log is
+// asked grows with its generations. A log that answers none of it is an error, never "its
+// rows lost nothing".
+//
+// Mutation: give each question its own time, or drop the budget.
+func TestTheLogsAnswerWhatTheRowsHoldInsideOneBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		domains, began := registeredDomains(), time.Now()
+		answered := make([]bool, len(domains))
+		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) error {
+			if i != 1 {
+				answered[i] = true
+				return nil
+			}
+			for range 3 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(statelog.WeighBudget - time.Second):
+				}
+			}
+			return nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), domains[1].Name()) {
+			t.Errorf("a log that never finished answering said %v, want its name and the deadline", err)
+		}
+		if took := time.Since(began); took != statelog.WeighBudget {
+			t.Errorf("the logs were asked for %s, want %s for all of them", took, statelog.WeighBudget)
+		}
+		for i, ok := range answered {
+			if !ok && i != 1 {
+				t.Errorf("%s was not asked", domains[i].Name())
+			}
+		}
+	})
 }

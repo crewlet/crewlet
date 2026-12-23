@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -33,43 +34,32 @@ import (
 // while the node that counted it is up and its event log still holds it, and a vector
 // can be computed again from its page.
 //
-// Every log at once, from the ends the join has just read: a boot waits for this.
+// From the ends the join has just read, and every log at once ([askEveryLog]).
 func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,
 	created map[string]time.Time, ends map[string]statelog.LogEnds,
 	fleet map[string]uint32) (kept []statelog.LostRows, holding map[string]statelog.ConsumedRecord, err error) {
 
-	domains := registeredDomains()
+	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
 	lost := make([]*statelog.LostRows, len(domains))
 	asks := make([]*statelog.ConsumedRecord, len(domains))
-	errs := make([]error, len(domains))
-	var wg sync.WaitGroup
-	for i, domain := range domains {
+	err = askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) error {
 		name := domain.Name()
-		if !domain.ClaimsIdentity() {
-			continue
-		}
 		cp, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
-		if err != nil {
-			errs[i] = err
-			break
+		if err != nil || !found {
+			return err
 		}
-		if !found {
-			continue
+		if passedByAReanchor(domain, cp.At, found, fleet[name]) {
+			asks[i], err = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
+			return err
 		}
-		wg.Go(func() {
-			if passedByAReanchor(domain, cp.At, found, fleet[name]) {
-				asks[i], errs[i] = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
-				return
-			}
-			lost[i], errs[i] = s.lostRows(ctx, domain, logs[name], created[name], ends[name], cp)
-		})
+		lost[i], err = s.lostRows(ctx, domain, logs[name], created[name], ends[name], cp)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	wg.Wait()
 	holding = map[string]statelog.ConsumedRecord{}
 	for i, domain := range domains {
-		if errs[i] != nil {
-			return nil, nil, errs[i]
-		}
 		if lost[i] != nil {
 			kept = append(kept, *lost[i])
 		}
@@ -78,6 +68,32 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 		}
 	}
 	return kept, holding, nil
+}
+
+// askEveryLog runs ask for each domain at once, all inside [statelog.WeighBudget], and
+// answers the first domain's error in their order.
+//
+// ONE BUDGET FOR ALL, whatever one of them reads: a boot waits for this, and a log is asked
+// one thing after another, a record more for each generation above the rows'. An answer that
+// late is an error, as every unread log is.
+func askEveryLog(ctx context.Context, domains []statelog.Domain,
+	ask func(ctx context.Context, i int, domain statelog.Domain) error) error {
+
+	ctx, cancel := context.WithTimeout(ctx, statelog.WeighBudget)
+	defer cancel()
+	errs := make([]error, len(domains))
+	var wg sync.WaitGroup
+	for i, domain := range domains {
+		wg.Go(func() { errs[i] = ask(ctx, i, domain) })
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			return fmt.Errorf("engine: ask %s's log whether this node's rows hold what it lost: %w",
+				domains[i].Name(), err)
+		}
+	}
+	return nil
 }
 
 // lostRows is what the rows at cp hold that log lost, nil where there is none or an

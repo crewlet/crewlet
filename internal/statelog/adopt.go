@@ -637,6 +637,8 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 // transfer, whatever their number: forty-one seconds, one leader read at its worst
 // (the last ask of its thirty and that ask's answer). A log unanswered by then is
 // asked again after the transfer, so a slow broker costs a boot this and no offer.
+//
+// The engine asks every log what its own rows hold that the log lost inside the same.
 const WeighBudget = 41 * time.Second
 
 // weighing is what a join knows of one offer before any transfer: why it is refused,
