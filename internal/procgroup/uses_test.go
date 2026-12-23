@@ -337,6 +337,21 @@ func TestAGrandchildThatEndsDuringAReadingCountsOnce(t *testing.T) {
 	})
 }
 
+// spend has this process use a processor for long enough that its record, in ticks of
+// 10 ms on Linux, user's and system's apart, says it did: a case run alone may not have.
+func spend(t *testing.T) {
+	t.Helper()
+	for {
+		var had unix.Rusage
+		if err := unix.Getrusage(unix.RUSAGE_SELF, &had); err != nil {
+			t.Fatal(err)
+		}
+		if had.Utime.Nano()+had.Stime.Nano() > int64(40*time.Millisecond) {
+			return
+		}
+	}
+}
+
 // readings counts how often a system is read.
 type readings struct {
 	processes
@@ -357,6 +372,7 @@ func (r *readings) marked(name string, values map[string]bool) (scanned, map[int
 //
 // NOT PARALLEL: another case's child ending is a reason to.
 func TestAProcessNobodyWaitsForIsReadOnce(t *testing.T) {
+	spend(t)
 	cmd := exec.CommandContext(t.Context(), "/usr/bin/true")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -400,6 +416,7 @@ func TestNothingIsKeptForAValueForgotten(t *testing.T) {
 //
 // NOT PARALLEL: another case's work would be in this process's own.
 func TestWhatIsUsedForAValueIsWhatItsReapReports(t *testing.T) {
+	spend(t)
 	const name = "CREWLET_PROCGROUP_USES"
 	value := strconv.Itoa(unix.Getpid())
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
