@@ -4,25 +4,30 @@
  *
  * # What a backup from here is
  *
- * `POST /backup?dir=` on the node serving this page, which copies that node's
- * whole durable state — both databases and every stream, the company's sealed
- * credentials included — into a directory ON THAT NODE'S HOST. Nothing is
- * downloaded; `crewlet backup` is a client of the same route. The engine audits
- * it (`backup_requested`), so the history below the button is the record of
- * every backup a person asked for, this one included.
+ * `POST /backup` on the node serving this page, which copies that node's whole
+ * durable state — both databases and every stream, the company's sealed
+ * credentials included — into a directory ON THAT NODE'S HOST: the one `?dir=`
+ * names, or, with none, beside the node's own scheduled backups, which removes it
+ * as newer ones come. Nothing is downloaded; `crewlet backup` is a client of the
+ * same route. The engine audits it (`backup_requested`), so the history below the
+ * button holds this one too.
  *
  * Pure values over the wire types, so the rules are tested without a screen.
  */
 
 import type {
   BackupCover,
-  BackupOutcome,
+  BackupNodeRow,
+  BackupOwed,
   BackupOwnerKind,
   BackupPointRow,
   BackupPolicy,
+  BackupRunRow,
+  BackupScheduleRow,
 } from "~/contract/backups.ts";
 import { RestError } from "~/protocol/rest.ts";
-import { sentence } from "./format.ts";
+import { ago } from "./ago.ts";
+import { fmtBytes, fmtDateTime, sentence } from "./format.ts";
 import { authorityWords, refusalText } from "./refusal.ts";
 
 /**
@@ -43,11 +48,29 @@ export const OWNER_KIND_WORDS: Record<BackupOwnerKind, string> = {
   operator: "Operator acknowledgement",
 };
 
-/** What a requested backup came to. */
-export const OUTCOME_WORDS: Record<BackupOutcome, string> = {
-  applied: "Written",
-  failed: "Failed",
-};
+/**
+ * What a row of the history came to: the word its outcome says, and the sentence
+ * behind it. A test names itself, so a list holding both kinds reads as one, and a
+ * test nobody could run is no word against its backup.
+ */
+export function runOutcome(run: BackupRunRow): {
+  label: string;
+  title: string;
+  tone: "positive" | "critical" | "caution";
+} {
+  const at = fmtDateTime(run.at);
+  if (run.kind !== "test") {
+    return run.outcome === "applied"
+      ? { label: "Written", title: `Manifest written ${at}`, tone: "positive" }
+      : { label: "Failed", title: "Incomplete, not a usable backup", tone: "critical" };
+  }
+  if (run.outcome === "applied") {
+    return { label: "Test passed", title: `Read back and opened ${at}`, tone: "positive" };
+  }
+  return run.refused
+    ? { label: "Test failed", title: "No restore would take this backup", tone: "critical" }
+    : { label: "Test not run", title: "This says nothing about the backup", tone: "caution" };
+}
 
 /** The value of `take` that opens the Take a backup dialog on arrival: what a
  *  notice that a backup is missing links to (`lib/attention.ts`), and the
@@ -59,6 +82,143 @@ export const POLICY_LABELS: Record<BackupPolicy, string> = {
   engine: "Any node's verified copy",
   operator: "Copies an operator confirmed",
 };
+
+/** Where a schedule that owes a backup stands, in a word or few. */
+const OWED_WORDS: Record<Exclude<BackupOwed, "">, string> = {
+  busy: "Waiting for another backup",
+  behind: "Catching up first",
+  stopping: "Stopping",
+  no_room: "No room",
+  failed: "Failed",
+};
+
+/**
+ * Where a node's own backups stand: the words its row says, and whether they
+ * call for somebody. What passes by itself (another backup, a node catching up or
+ * stopping) is no warning, and neither is a schedule a person switched off.
+ */
+export function backupStanding(row: BackupNodeRow): { label: string; warns: boolean } {
+  if (!row.reported) return { label: "Not reported yet", warns: false };
+  const schedule = row.schedule;
+  if (!schedule) return { label: "Off", warns: false };
+  if (schedule.taking) return { label: "Backing up now", warns: false };
+  if (schedule.owed) {
+    return {
+      label: OWED_WORDS[schedule.owed] ?? schedule.owed,
+      warns: schedule.owed === "no_room" || schedule.owed === "failed",
+    };
+  }
+  return { label: schedule.kept === 0 ? "Waiting for its first" : "Up to date", warns: false };
+}
+
+/**
+ * Why a schedule took none and what to do about it, for a state that does not pass
+ * by itself. Undefined for every other, and while one is being taken, which may be
+ * the end of it.
+ */
+export function backupTrouble(schedule: BackupScheduleRow, now: number): string | undefined {
+  if (schedule.taking) return undefined;
+  const due = `Due ${ago(schedule.since, now, { clock: true })} and not taken`;
+  switch (schedule.owed) {
+    case "no_room":
+      return `${due}: ${noRoom(schedule)}`;
+    case "failed":
+      return `${due}: the copy failed. The backup history says why.`;
+    default:
+      return undefined;
+  }
+}
+
+/** What a disk without the room wanted, and what to do about it. */
+function noRoom({ needs, free }: { needs: number; free: number }): string {
+  const short =
+    needs > 0
+      ? `it needs ${fmtBytes(needs)} and the disk has ${fmtBytes(free)} free`
+      : `the disk filled up as it was copied, with ${fmtBytes(free)} free now`;
+  return `${short}. Free some, or name a larger disk as \`backup.dir\` in the node configuration file.`;
+}
+
+/** Why a test restore that is due waits for something that passes by itself. */
+const HELD_UP_WORDS: Partial<Record<BackupOwed, string>> = {
+  busy: "a backup keeps running there",
+  behind: "the node is still catching up with the company's logs",
+  stopping: "the node is on its way down",
+};
+
+/**
+ * What is wrong with a node's test restores, and what to do about it: the word its
+ * row says, and the sentence under it. Undefined where the last one passed, or one
+ * waits for what passes by itself.
+ *
+ * WHAT NEEDS SOMEBODY LEADS. One backup that failed is replaced and tested with
+ * nobody's help, so that is said only where nothing keeps it from happening. What the
+ * node calls unproven is always said, since the Advisor sends a person to this page
+ * for it.
+ */
+export function testTrouble(
+  schedule: BackupScheduleRow,
+  now: number,
+): { label: string; says: string } | undefined {
+  const test = schedule.test;
+  if (test.in_a_row > 1) {
+    return {
+      label: "Failed",
+      says:
+        `The last ${test.in_a_row} backups failed their test restore, so nothing shows that this ` +
+        "node's would restore. The backup history says what was wrong. Check the disk they are on, " +
+        "or name another as `backup.dir` in the node configuration file.",
+    };
+  }
+  const due = `A test restore was due ${ago(test.since, now, { clock: true })} and has not passed`;
+  if (test.owed === "no_room") return { label: "No room", says: `${due}: ${noRoom(test)}` };
+  if (test.owed === "failed") {
+    return { label: "Not run", says: `${due}: it could not be run. The backup history says why.` };
+  }
+  if (test.unproven) {
+    const why = HELD_UP_WORDS[test.owed];
+    return { label: "Overdue", says: why ? `${due}: ${why}.` : `${due}.` };
+  }
+  if (test.refused) {
+    return {
+      label: "Failed",
+      says:
+        `The backup it took ${ago(test.refused, now, { clock: true })} failed its test restore, so ` +
+        "the fleet no longer counts it. Another is taken at once and tested as soon as it is there. " +
+        "The backup history says what was wrong.",
+    };
+  }
+  return undefined;
+}
+
+/**
+ * What keeps a node's backups out of their bucket, and what to do about it: the word its
+ * row says, and the sentence under it, with the bucket's own answer. Undefined where
+ * every one is there, or one is on its way and may be the end of it.
+ *
+ * What the node calls overdue is always said, for [testTrouble]'s reason.
+ */
+export function copyTrouble(
+  schedule: BackupScheduleRow,
+  now: number,
+): { label: string; says: string } | undefined {
+  const copies = schedule.copies;
+  if (!copies || (!copies.overdue && (!copies.failure || copies.copying))) return undefined;
+  const due =
+    `A copy to \`${copies.where}\` was due ${ago(copies.since, now, { clock: true })} ` +
+    "and has not arrived";
+  if (copies.failure) {
+    return {
+      label: "Failed",
+      says:
+        `${due}. The last try said: “${copies.failure}”. Check the bucket, and \`backup.offsite\` in ` +
+        "the node configuration file.",
+    };
+  }
+  return {
+    label: "Overdue",
+    says: copies.copying ? `${due}: it is still being sent.` : `${due}.`,
+  };
+}
 
 /**
  * The oldest of the points some log's trim reads, and how many there are — or
@@ -97,7 +257,8 @@ export function isAbsoluteDir(dir: string): boolean {
 }
 
 /**
- * A directory to offer, beside the newest copy THIS node wrote: its parent,
+ * A directory to offer on a node that runs no schedule, beside the newest copy
+ * THIS node wrote: its parent,
  * with a fresh UTC stamp as the leaf — so the second backup lands next to the
  * first. Empty when this node has never backed up, because inventing a
  * location on somebody's host would be choosing where their credentials go —
@@ -151,6 +312,8 @@ function stamp(now: Date): string {
  * fail an older page over a field it does not print.
  */
 export interface TakenBackup {
+  /** Where it went: the directory asked for, or the one the node chose. */
+  dir: string;
   taken_at: string;
   finished_at: string;
   node_id: string;

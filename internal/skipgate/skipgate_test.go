@@ -1224,6 +1224,168 @@ func TestATestIsTimedByWhenSomePartOfItRan(t *testing.T) {
 	}
 }
 
+// A TEST IS NEVER CREDITED WITH A SILENCE THAT FOLLOWS IT. test2json holds a
+// result back until the binary's next `===` or `---` line and stamps it then,
+// so the last test to finish before a long quiet one is stamped at the quiet
+// one's end. Its Elapsed says it ended sooner; Elapsed is rounded, so a test
+// ends no more than elapsedSlack past it.
+//
+// Mutation: end a test at its stamp, count a table's Elapsed from its start,
+// not take off what its body used, drop the slack, or forget what a test ran
+// before t.Parallel held it, and a case goes red.
+func TestASilenceIsCreditedToTheTestThatRanThroughIt(t *testing.T) {
+	t.Parallel()
+
+	const pkg = "github.com/crewlet/crewlet/internal/a"
+	at := func(seconds float64) string {
+		return time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC).
+			Add(time.Duration(seconds * float64(time.Second))).Format(time.RFC3339Nano)
+	}
+	ev := func(action, test string, stamp float64, elapsed ...float64) string {
+		e := map[string]any{"Time": at(stamp), "Action": action, "Package": pkg, "Test": test}
+		if len(elapsed) > 0 {
+			e["Elapsed"] = elapsed[0]
+		}
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line)
+	}
+	for _, tc := range []struct {
+		name   string
+		events []string
+		shares map[string]float64
+		// busy is what the slowest list times each test and subtest at.
+		busy map[string]float64
+	}{
+		{
+			// Three run at once. TestLast ends at 2 s, and its result comes
+			// with TestQuiet's, 98 s later.
+			name: "a quiet test between two short ones",
+			events: []string{
+				ev("run", "TestFirst", 0), ev("pause", "TestFirst", 0),
+				ev("run", "TestQuiet", 0), ev("pause", "TestQuiet", 0),
+				ev("run", "TestLast", 0), ev("pause", "TestLast", 0),
+				ev("cont", "TestFirst", 0), ev("cont", "TestQuiet", 0), ev("cont", "TestLast", 0),
+				ev("pass", "TestFirst", 1, 1),
+				ev("pass", "TestLast", 100, 2),
+				ev("pass", "TestQuiet", 100, 100),
+			},
+			// [0,1] shared by three, to 2.005 by two, the rest TestQuiet's.
+			shares: map[string]float64{"TestFirst": 0.333, "TestLast": 0.836, "TestQuiet": 98.831},
+			busy:   map[string]float64{"TestFirst": 1, "TestLast": 2.005, "TestQuiet": 100},
+		},
+		{
+			// Held a minute by t.Parallel after a second of its own: its
+			// Elapsed counts both stretches, so three seconds were left.
+			name: "a test that had run before it was held",
+			events: []string{
+				ev("run", "TestHeld", 0), ev("pause", "TestHeld", 1),
+				ev("run", "TestQuiet", 1), ev("pause", "TestQuiet", 1),
+				ev("cont", "TestQuiet", 1), ev("cont", "TestHeld", 61),
+				ev("pass", "TestHeld", 161, 4),
+				ev("pass", "TestQuiet", 161, 160),
+			},
+			shares: map[string]float64{"TestHeld": 1 + 1.5025, "TestQuiet": 160 - 1.5025},
+			busy:   map[string]float64{"TestHeld": 4.005, "TestQuiet": 160},
+		},
+		{
+			// A table whose parallel case ends at 3 s: its body returned at
+			// once, and nothing of its Elapsed is left for the silence.
+			name: "a table of parallel cases",
+			events: []string{
+				ev("run", "TestQuiet", 0), ev("pause", "TestQuiet", 0),
+				ev("run", "TestTable", 0), ev("pause", "TestTable", 0),
+				ev("cont", "TestQuiet", 0), ev("cont", "TestTable", 0),
+				ev("run", "TestTable/a", 0), ev("pause", "TestTable/a", 0), ev("cont", "TestTable/a", 0),
+				ev("pass", "TestTable/a", 3, 3),
+				ev("pass", "TestTable", 100, 0),
+				ev("pass", "TestQuiet", 100, 100),
+			},
+			shares: map[string]float64{"TestTable": 1.5025, "TestQuiet": 98.4975},
+			busy:   map[string]float64{"TestTable": 3.005, "TestTable/a": 3, "TestQuiet": 100},
+		},
+		{
+			// A second of body, a case that runs one more before it is
+			// parallel, and two of cleanups once the case ends at 10 s: the
+			// cleanups are the table's own, and end at 12 s.
+			name: "a table whose cleanups run after its parallel cases",
+			events: []string{
+				ev("run", "TestTable", 0), ev("run", "TestTable/a", 1), ev("pause", "TestTable/a", 2),
+				ev("cont", "TestTable/a", 2),
+				ev("pass", "TestTable/a", 10, 9),
+				ev("pass", "TestTable", 50, 4),
+			},
+			shares: map[string]float64{"TestTable": 12.005},
+			busy:   map[string]float64{"TestTable": 12.005, "TestTable/a": 9},
+		},
+		{
+			// A table whose cases run in turn: t.Run waited for each, so its
+			// Elapsed runs from its start, through them, to its end at 5 s.
+			name: "a table of cases in turn",
+			events: []string{
+				ev("run", "TestQuiet", 0), ev("pause", "TestQuiet", 0),
+				ev("run", "TestTable", 0), ev("pause", "TestTable", 0),
+				ev("cont", "TestQuiet", 0), ev("cont", "TestTable", 0),
+				ev("run", "TestTable/a", 1), ev("pass", "TestTable/a", 2, 1),
+				ev("run", "TestTable/b", 2), ev("pass", "TestTable/b", 5, 2),
+				ev("pass", "TestTable", 100, 5),
+				ev("pass", "TestQuiet", 100, 100),
+			},
+			shares: map[string]float64{"TestTable": 2.5025, "TestQuiet": 97.4975},
+			busy:   map[string]float64{"TestTable": 5.005, "TestTable/a": 1, "TestTable/b": 2.005, "TestQuiet": 100},
+		},
+		{
+			// A body that works on in silence after its case: the silence is
+			// the table's, not the case's.
+			name: "a body quiet after its case",
+			events: []string{
+				ev("run", "TestTable", 0),
+				ev("run", "TestTable/a", 0), ev("pass", "TestTable/a", 60, 1),
+				ev("pass", "TestTable", 60, 60),
+			},
+			shares: map[string]float64{"TestTable": 60},
+			busy:   map[string]float64{"TestTable": 60, "TestTable/a": 1.005},
+		},
+		{
+			// Four milliseconds print as 0.00 s: a thousand such tests are
+			// four seconds of the binary, not none.
+			name: "a test shorter than Elapsed can say",
+			events: []string{
+				ev("run", "TestShort", 0), ev("pass", "TestShort", 0.004, 0),
+			},
+			shares: map[string]float64{"TestShort": 0.004},
+			busy:   map[string]float64{"TestShort": 0.004},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stream := strings.Join(append(tc.events,
+				`{"Time":"`+at(200)+`","Action":"pass","Package":"`+pkg+`","Elapsed":200}`), "\n")
+			r := read(bufio.NewScanner(strings.NewReader(stream)), devNull(t))
+			busy := map[string]float64{}
+			for _, test := range r.timed {
+				busy[test.test] = test.elapsed
+			}
+			for what, sides := range map[string][2]map[string]float64{
+				"share of the wall": {r.topLevel[pkg], tc.shares},
+				"busy time":         {busy, tc.busy},
+			} {
+				got, want := sides[0], sides[1]
+				if len(got) != len(want) {
+					t.Errorf("%s: timed %v, want %v", what, got, want)
+				}
+				for test, w := range want {
+					if d := got[test] - w; d > 0.001 || d < -0.001 {
+						t.Errorf("%s's %s = %.4f s, want %.4f", test, what, got[test], w)
+					}
+				}
+			}
+		})
+	}
+}
+
 // THE TIMINGS NAME EACH PACKAGE'S CPU AS ITS BINARY USED IT, and a package
 // whose binary never ran (no test files) none; a failed package's line is
 // never written, its CPU with it.

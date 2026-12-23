@@ -314,8 +314,9 @@ test("Snooze and Dismiss send the person's answer and read the list again", asyn
   const reads = () => asked.filter((q) => q.name === "advisor_findings").length;
   const before = reads();
   fireEvent.click(screen.getByRole("button", { name: "More for Noisy alarm" }));
+  const dismiss = await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" }));
+    fireEvent.click(dismiss);
   });
   await waitFor(() =>
     expect(sent.find((r) => r.path === `/advisor/findings/${f.id}/decision`)?.body).toEqual({
@@ -496,8 +497,9 @@ test("a snoozed finding is listed apart, says until when, and can be woken", asy
   const change = screen.getByText("What to change").closest("section, [role=region], div")!;
   expect(within(change as HTMLElement).queryByText("Quiet one")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for Quiet one" }));
+  const end = await screen.findByRole("menuitem", { name: "End the snooze" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "End the snooze" }));
+    fireEvent.click(end);
   });
   await waitFor(() =>
     expect(sent.find((r) => r.path === `/advisor/findings/${quiet.id}/decision`)?.body).toEqual({
@@ -583,8 +585,9 @@ test("Ask Crewlet about this drafts a question on the finding's page, never send
   mount(answer, "findings", control);
   await screen.findByText("Slow reviews");
   fireEvent.click(screen.getByRole("button", { name: "More for Slow reviews" }));
+  const ask = await screen.findByRole("menuitem", { name: "Ask Crewlet about this" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask Crewlet about this" }));
+    fireEvent.click(ask);
   });
   expect(asked).toEqual([]);
   expect(about).toHaveLength(1);
@@ -622,8 +625,9 @@ test("a finding's ask action drafts its own question", async () => {
   // A PRESS THAT CHANGES NOTHING IS NO BUTTON ON A ROW: it is in its menu.
   expect(screen.queryByRole("button", { name: /Ask about the cap/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for Capped runs" }));
+  const ask = await screen.findByRole("menuitem", { name: "Ask about the cap" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask about the cap" }));
+    fireEvent.click(ask);
   });
   expect(about).toEqual([{ question, send: false }]);
 });
@@ -635,11 +639,13 @@ test("a dismissal's toast offers Undo, which reopens it", async () => {
   mount(answer);
   await screen.findByText("Wrong one");
   fireEvent.click(screen.getByRole("button", { name: "More for Wrong one" }));
+  const dismiss = await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" }));
+    fireEvent.click(dismiss);
   });
+  const undo = await screen.findByRole("button", { name: "Undo" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    fireEvent.click(undo);
   });
   await waitFor(() =>
     expect(

@@ -339,7 +339,8 @@ keeps its own kind.
 
 A harness can refuse to resume a session before it makes any request of its
 model: Hermes Agent 0.23.3's client drops a resume answer past 8 MiB
-([Hermes Agent](code-sandbox.md#hermes-agent)). Every later launch of that
+([Hermes Agent](code-sandbox.md#hermes-agent)), and Pi refuses a session file
+with no valid header ([Pi](code-sandbox.md#pi)). Every later launch of that
 session is refused the same way, so:
 
 - **The launch failed, with a kind of its own.** Its record says `error_kind`

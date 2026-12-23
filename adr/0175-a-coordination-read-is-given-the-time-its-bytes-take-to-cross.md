@@ -477,15 +477,17 @@ is rows now, each a key of its own and each held to
 
 | Class | Key | Widest |
 |---|---|---|
-| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open | `node_status.<node>` | 11,273 bytes, its key ids at most 4 KiB of them |
+| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, its backups | `node_status.<node>` | 14,698 bytes, its key ids at most 4 KiB of them |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
 | one model entry | `model_status.<node>.<entry>` | 16,342 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | the node's growth signals | `growth_status.<node>` | 15,230 bytes |
-| what the node's machine is doing | `machine_status.<node>` | 10,212 bytes |
+| what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
+| what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 664 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
 alone (35 of each would not fit). So is the machine's: it moves with every
-reading, every 15 seconds, and the node's own row hardly ever does. Each width
+reading, every 15 seconds, and the node's own row hardly ever does. The boxes on
+Kubernetes are a row beside it, since the machine's has no room for them. Each width
 is every text at exactly its bound as stored, which plain text past it reaches
 and escaped text never passes. Every text is held to its bound as stored, so a
 byte JSON writes as six cannot pass it sixfold, and the harness's words a row

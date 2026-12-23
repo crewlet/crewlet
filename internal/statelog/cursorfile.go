@@ -26,6 +26,14 @@ type FileCursor struct {
 	// never passes): a claim about nothing, not a stream created at the epoch.
 	StreamCreatedAt time.Time
 
+	// StoredAt is the broker's instant for the record at the position, zero
+	// where the row names none ([Checkpoint.StoredAt]).
+	StoredAt time.Time
+
+	// NewestAt is the newest broker instant the rows consumed up to the position,
+	// zero for unknown ([Checkpoint.NewestAt]).
+	NewestAt time.Time
+
 	// AppliedVersion is the highest record version the copy's rows on the
 	// stream were applied from — zero where they were applied from none.
 	// Every writer of the row sets it, so a row holding none is refused
@@ -65,7 +73,8 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 	out := map[string]FileCursor{}
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT stream, generation, seq, stream_created_at, applied_version
+			SELECT stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
+				applied_version
 			FROM statelog_cursor`)
 		if err != nil {
 			return err
@@ -73,8 +82,9 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var stream string
-			var generation, seq, created, applied int64
-			if err := rows.Scan(&stream, &generation, &seq, &created, &applied); err != nil {
+			var generation, seq, created, storedAt, newest, applied int64
+			if err := rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
+				&applied); err != nil {
 				return err
 			}
 			out[stream] = FileCursor{
@@ -82,6 +92,8 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 					Stream: stream, Generation: uint32(generation), Seq: uint64(seq),
 				},
 				StreamCreatedAt: store.DecodeTime(created),
+				StoredAt:        decodeInstant(storedAt),
+				NewestAt:        decodeInstant(newest),
 				AppliedVersion:  int(applied),
 			}
 		}
@@ -140,6 +152,11 @@ type Checkpoint struct {
 	At       Position
 	KeyedTo  time.Time
 	StoredAt time.Time
+
+	// NewestAt is the newest broker instant of any record this node consumed up to
+	// the position, zero for unknown. A record at or below the position that is
+	// newer was written after the log was restored from an older copy.
+	NewestAt time.Time
 }
 
 // CheckpointOf reads ONE stream's committed checkpoint row, whole, out of the
@@ -150,12 +167,12 @@ type Checkpoint struct {
 // ([CheckpointDiverged]): a sequence from one read paired with the instant of
 // another's names no record this node ever consumed.
 func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint, bool, error) {
-	var generation, seq, created, storedAt int64
+	var generation, seq, created, storedAt, newest int64
 	err := db.Read(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `
-			SELECT generation, seq, stream_created_at, stored_at
+			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at
 			FROM statelog_cursor WHERE stream = ?`,
-			stream).Scan(&generation, &seq, &created, &storedAt)
+			stream).Scan(&generation, &seq, &created, &storedAt, &newest)
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -167,5 +184,6 @@ func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint
 		At:       Position{Stream: stream, Generation: uint32(generation), Seq: uint64(seq)},
 		KeyedTo:  store.DecodeTime(created),
 		StoredAt: decodeInstant(storedAt),
+		NewestAt: decodeInstant(newest),
 	}, true, nil
 }

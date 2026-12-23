@@ -3,6 +3,7 @@ package statelog_test
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +17,14 @@ import (
 // unheld walks the harness's log back from last, as a restored reanchor does.
 func unheld(t *testing.T, h *applyHarness, last uint64) *statelog.TailRecord {
 	t.Helper()
+	return unheldBy(t, h, h.runner.Committed().Generation, last)
+}
+
+// unheldBy is [unheld] for rows that stand at generation gen.
+func unheldBy(t *testing.T, h *applyHarness, gen uint32, last uint64) *statelog.TailRecord {
+	t.Helper()
 	got, err := statelog.UnheldTail(t.Context(), probeDomain{}, specOf(probeDomain{}), h.estate,
-		statelog.VerifiedLog{Log: h.fetch, Verifier: testVerifier(t, probeDomain{})},
-		h.runner.Committed().Generation, 1, last)
+		statelog.VerifiedLog{Log: h.fetch, Verifier: testVerifier(t, probeDomain{})}, gen, 1, last)
 	if err != nil {
 		t.Fatalf("UnheldTail: %v", err)
 	}
@@ -35,7 +41,7 @@ func barrier(h *applyHarness, seq uint64, storedAt time.Time) {
 // A RESTORED LOG WHOSE NEWEST RECORD THAT WRITES ROWS IS THIS NODE'S OWN HOLDS
 // NOTHING WRITTEN AFTER THE RESTORE.
 //
-// Every record the node applied is named in its ledger by operation, position
+// Every record the node applied is named in its ledger by operation, sequence
 // and broker instant, and the walk steps over barriers — a node whose rows are
 // the copy's age goes on appending them for every linearizable read — to the
 // newest record that writes rows.
@@ -107,6 +113,91 @@ func TestARecordThisNodeRetainedIsHeld(t *testing.T) {
 	}
 	if got := unheld(t, h, 4); got != nil {
 		t.Fatalf("a record this node retained reads as unheld: %v", got)
+	}
+}
+
+// ROWS HOLD WHAT THEY CONSUMED BEFORE A REANCHOR.
+//
+// A reanchor moves the rows to the next generation and leaves them what they held. A
+// log restored from before it ends at records they consumed in the one they left, and
+// a record on the log says nothing of generations: named as unheld, the node's own
+// history would be offered for discarding. What was written since is still named, and
+// so is another record at a sequence, and under an operation, the rows consumed.
+func TestRowsHoldWhatTheyConsumedBeforeAReanchor(t *testing.T) {
+	t.Parallel()
+	const applied, retained, since = 3, 4, 5
+	h := appliedThrough(t, applied)
+	h.fetch.offer(retained, env(retained, "edit", "4", "op-4", 2)) // a version this build cannot read
+	if err := h.run(retained); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if h.retainedCount() != 1 {
+		t.Fatalf("%d record(s) retained, want the one", h.retainedCount())
+	}
+	consumedIn := h.runner.Committed().Generation
+	for last, how := range map[uint64]string{applied: "applied", retained: "retained"} {
+		for _, gen := range []uint32{consumedIn + 1, consumedIn + 4} {
+			if got := unheldBy(t, h, gen, last); got != nil {
+				t.Errorf("rows re-anchored from generation %d to %d read the record they %s as unheld: %v",
+					consumedIn, gen, how, got)
+			}
+		}
+		if got := unheldBy(t, h, consumedIn-1, last); got == nil || got.Seq != last {
+			t.Errorf("rows at generation %d hold %v of a record %s in generation %d",
+				consumedIn-1, got, how, consumedIn)
+		}
+	}
+
+	h.fetch.offerStored(since, otherHistory, env(since, "edit", "5", "op-since", 1))
+	if got := unheldBy(t, h, consumedIn+1, since); got == nil || got.Seq != since {
+		t.Errorf("a record written after the restore reads as %v", got)
+	}
+	// One microsecond can hold two records, so the instant does not stand for the sequence.
+	for seq, version := range map[uint64]int{applied: 1, retained: 2} {
+		h.fetch.offerStored(since, probeStoredAt(seq), env(since, "edit", "5", fmt.Sprintf("op-%d", seq), version))
+		if got := unheldBy(t, h, consumedIn+1, since); got == nil || got.Seq != since {
+			t.Errorf("a record stored in the instant of the one at sequence %d reads as %v", seq, got)
+		}
+	}
+	for seq, version := range map[uint64]int{applied: 1, retained: 2} {
+		h.fetch.offerStored(seq, otherHistory, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), version))
+		if got := unheldBy(t, h, consumedIn+1, seq); got == nil || got.Seq != seq {
+			t.Errorf("another record of operation op-%d at sequence %d reads as %v", seq, seq, got)
+		}
+	}
+	h.fetch.offerStored(applied, probeStoredAt(applied), env(applied, "edit", "3", "op-other", 1))
+	if got := unheldBy(t, h, consumedIn+1, applied); got == nil || got.OpID != "op-other" {
+		t.Errorf("another operation's record at sequence %d, stored in the same instant, reads as %v", applied, got)
+	}
+}
+
+// A RECORD WITH NO KNOWN INSTANT IS HELD BY NOBODY.
+//
+// The instant is what tells two records at one sequence apart, so where neither the
+// log nor the rows name one, agreeing on the sequence and the operation proves nothing.
+func TestARecordWithNoKnownInstantIsNotHeld(t *testing.T) {
+	t.Parallel()
+	const applied, retained = 3, 4
+	h := appliedThrough(t, applied)
+	h.fetch.offer(retained, env(retained, "edit", "4", "op-4", 2))
+	if err := h.run(retained); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE probe_ops SET stored_at = 0`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `UPDATE probe_log_deferred SET stored_at = ?`,
+			store.EncodeTime(time.Time{}))
+		return err
+	}); err != nil {
+		t.Fatalf("forget the instants: %v", err)
+	}
+	for seq, version := range map[uint64]int{applied: 1, retained: 2} {
+		h.fetch.offerStored(seq, time.Time{}, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), version))
+		if got := unheld(t, h, seq); got == nil || got.Seq != seq {
+			t.Errorf("the record at sequence %d, whose instant nobody names, reads as %v", seq, got)
+		}
 	}
 }
 

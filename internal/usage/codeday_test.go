@@ -160,7 +160,7 @@ func TestThePublisherCarriesASeatsCodeDay(t *testing.T) {
 		Fleet: fleettime.New(nil, nil),
 		Store: oneSeatDay{}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
 		NodeID: "node-a", Caught: caught, Generations: unseen,
-		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
+		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err != nil {
 		t.Fatal(err)

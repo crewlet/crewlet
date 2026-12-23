@@ -496,11 +496,11 @@ func TestTheRecoveryPathDrawsItsLineAtTheNextRecord(t *testing.T) {
 		m.Domains[name] = statelog.DomainPosition{Stream: spec.Name, Seq: seq}
 		return m
 	}
-	if err := s.stillUsable(t.Context(), logs, artefactAt(missed)); err != nil {
+	if _, err := s.stillUsable(t.Context(), logs, artefactAt(missed)); err != nil {
 		t.Fatalf("an artefact at %d against a log whose first record is %d was "+
 			"refused: %v", missed, missed+1, err)
 	}
-	if err := s.stillUsable(t.Context(), logs, artefactAt(applied)); err == nil {
+	if _, err := s.stillUsable(t.Context(), logs, artefactAt(applied)); err == nil {
 		t.Fatalf("an artefact at %d against a log whose first record is %d was "+
 			"accepted — record %d is gone and it does not hold it",
 			applied, missed+1, missed)
@@ -845,45 +845,72 @@ func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
 	}
 }
 
-// AN ARTEFACT PAST THE END OF A LOG WHOSE GENERATION THE ASK LEFT OUT IS REFUSED:
-// it was taken before the log lost records, and nothing else about it says so.
-func TestAnArtefactPastTheEndOfALogEachNodeReanchorsIsRefused(t *testing.T) {
+// AN ARTEFACT IS HELD AGAINST EVERY LOG BY THE RECORD AT ITS CHECKPOINT: past the end of
+// a log each node follows from its own rows it is placed below the first record written
+// since, and where another log holds another record there it is refused. Before the
+// transfer a log that does not answer refuses nothing; after it, it does.
+func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
+	quietHeartbeat(s)
+	putVector(t, e, "page", "text", 1)
+	mustApply(t, "a record on the tracker's log", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(time.Now(), "evict"), "node-gone")
+	})
 	artefact := statelog.Manifest{Domains: map[string]statelog.DomainPosition{}}
 	for _, domain := range registeredDomains() {
-		at := s.Domain(domain.Name()).runner.Committed()
-		artefact.Domains[domain.Name()] = statelog.DomainPosition{Stream: at.Stream, Seq: at.Seq,
-			Generation: at.Generation}
-	}
-	if err := s.stillUsable(t.Context(), s.openLogs(), artefact); err != nil {
-		t.Fatalf("the control, an artefact of this node's own positions: %v", err)
-	}
-	own := 0
-	for _, domain := range registeredDomains() {
-		if domain.ClaimsIdentity() {
-			continue
-		}
-		own++
-		name := domain.Name()
-		stats, err := s.Domain(name).log.Stats(t.Context())
+		cp, _, err := statelog.CheckpointOf(t.Context(), s.estate().Reader(), domain.Stream().Name)
 		if err != nil {
-			t.Fatalf("read %s's log: %v", name, err)
+			t.Fatalf("read %s's checkpoint: %v", domain.Name(), err)
 		}
-		past := statelog.Manifest{Domains: maps.Clone(artefact.Domains)}
-		at := past.Domains[name]
-		// Far past it: this node goes on publishing to the log meanwhile.
-		at.Seq = stats.LastSeq + 1_000
-		past.Domains[name] = at
-		if err := s.stillUsable(t.Context(), s.openLogs(), past); err == nil ||
-			!strings.Contains(err.Error(), "past its end") {
-			t.Errorf("an artefact at %d of %s, which ends at %d, answers %v, want a refusal", at.Seq, name,
-				stats.LastSeq, err)
+		artefact.Domains[domain.Name()] = statelog.DomainPosition{Stream: domain.Stream().Name, Seq: cp.At.Seq,
+			Generation: cp.At.Generation, StreamCreatedAt: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt}
+	}
+	if places, err := s.stillUsable(t.Context(), s.openLogs(), artefact); err != nil || len(places) != 0 {
+		t.Fatalf("the control, an artefact of this node's own positions, answers %+v, %v", places, err)
+	}
+	moved := func(name string, move func(*statelog.DomainPosition)) statelog.Manifest {
+		m := statelog.Manifest{Domains: maps.Clone(artefact.Domains)}
+		at := m.Domains[name]
+		move(&at)
+		m.Domains[name] = at
+		return m
+	}
+
+	vectors := search.Domain{}.Name()
+	stats, err := s.Domain(vectors).log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the vectors' log: %v", err)
+	}
+	past := moved(vectors, func(at *statelog.DomainPosition) { at.Seq = stats.LastSeq + 1_000 })
+	places, err := s.stillUsable(t.Context(), s.openLogs(), past)
+	if at := places[vectors].At; err != nil || at.Seq != stats.LastSeq || at.Generation != 1 {
+		t.Errorf("an artefact past the vectors' log, which ends at %d, is placed at %s, %v, want its end in "+
+			"generation 1", stats.LastSeq, at, err)
+	}
+
+	tracker := worklet.Domain{}.Name()
+	if artefact.Domains[tracker].Seq == 0 {
+		t.Fatal("the node's tracker checkpoint is at zero, so no record stands at it")
+	}
+	other := moved(tracker, func(at *statelog.DomainPosition) {
+		at.CheckpointStoredAt = at.CheckpointStoredAt.Add(-time.Hour)
+	})
+	for name, weigh := range map[string]func(context.Context, map[string]*jetstream.DomainLog,
+		statelog.Manifest) (map[string]statelog.Placement, error){"before": s.weighOffer, "after": s.stillUsable} {
+		if _, err := weigh(t.Context(), s.openLogs(), other); err == nil || !strings.Contains(err.Error(), "another record") {
+			t.Errorf("%s the transfer, an artefact of another history of the tracker answers %v, want a refusal", name, err)
 		}
 	}
-	if own == 0 {
-		t.Fatal("no log is re-anchored by each node, so the case asks nothing")
+
+	unanswered, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.weighOffer(unanswered, s.openLogs(), artefact); err != nil {
+		t.Errorf("before the transfer, logs that do not answer refuse the offer: %v", err)
+	}
+	if _, err := s.stillUsable(unanswered, s.openLogs(), artefact); err == nil {
+		t.Error("after the transfer, logs that do not answer let the artefact in")
 	}
 }
 
@@ -1154,11 +1181,12 @@ func (u *oneFloorUnread) Floor(ctx context.Context, domain string) (coord.TrimFl
 }
 
 // A FLOOR PAST THE END OF A LOG EACH NODE RE-ANCHORS FOR ITSELF GOES WITH THE NEXT TRIM,
-// at whatever generation it stands: it is from before the log came back shorter. Kept,
-// every read of that log here is refused as behind, and no node adopts anything, since
-// no snapshot reaches it.
+// at whatever generation it stands: it is from before the log came back shorter. Until
+// then it is no reason to refuse a snapshot or a read of that log as behind.
 //
-// Mutation: carry the row by its generation alone, and the floor stays at 900.
+// Mutations: carry the row by its generation alone, and the floor stays at 900; ask for
+// what the row names, and until the tick no snapshot reaches it; judge the node's health
+// by its floor, and it reads as behind.
 func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 	t.Parallel()
 	days := usage.Domain{}.Name()
@@ -1177,8 +1205,20 @@ func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days, Generation: gen, Floor: stats.LastSeq + 900,
+				Removed: stats.LastSeq + 900, RemovedFrom: stats.CreatedAt.UTC(),
 				At: time.Now().UTC(), By: "node-gone"}); err != nil {
 				t.Fatal(err)
+			}
+			// BEFORE THAT TICK it already asks no donor for more than the log holds.
+			if need, needErr := s.replayable(t.Context(), s.openLogs()); needErr != nil || need.want.Need[days] > stats.LastSeq {
+				t.Errorf("under that floor a join asks for the usage log at %d (%v), past its end at %d",
+					need.want.Need[days], needErr, stats.LastSeq)
+			}
+			if h, healthErr := s.health(t.Context(), running, s.readFloors(t.Context())); healthErr != nil ||
+				h.Floor.State != statelog.FloorOK {
+				t.Errorf("under that floor this node, which holds all the log does, reads as %s (%v)", h.Floor.State, healthErr)
+			} else if keyed := running.runner.KeyedTo(); keyed.IsZero() || !h.KeyedTo.Equal(keyed) {
+				t.Errorf("its health is about the stream of %s and its rows are on that of %s", h.KeyedTo, keyed)
 			}
 			var got coord.TrimFloor
 			waitUntil(t, 20*time.Second, "this node's trim to publish over it", func() bool {

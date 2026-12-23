@@ -23,10 +23,10 @@ import (
 // the log lost, on a log no peer re-anchored past these rows. An unread log or
 // estate is an error: unread is not "nothing is lost".
 //
-// The other two logs keep nothing waiting, since what is lost of them comes back:
-// a missing vector is computed again, and a usage day is published again after an
-// adoption (internal/usage, republish.go), while the node that counted it is up and
-// its event log still holds it.
+// The other two logs keep nothing waiting: what is lost of them can be made again.
+// A usage day is published again after an adoption (internal/usage, republish.go),
+// while the node that counted it is up and its event log still holds it, and a vector
+// can be computed again from its page.
 //
 // Every log at once, from the ends the join has just read: a boot waits for this.
 func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,

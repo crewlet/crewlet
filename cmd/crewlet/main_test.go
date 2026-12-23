@@ -1378,7 +1378,7 @@ func advertisedCommands(t *testing.T, help string) []string {
 // text's `Usage:` block that begins with prefix — the block ending at end.
 //
 // THE FIRST WORD ONLY, because a usage line names the command and then its
-// shape — `crewlet budgets <cmd>`, `crewlet backup -dir PATH` — and the
+// shape — `crewlet budgets <cmd>`, `crewlet backup [-dir PATH]` — and the
 // switch dispatches on the word.
 func advertisedWords(t *testing.T, help, prefix, end string) []string {
 	t.Helper()

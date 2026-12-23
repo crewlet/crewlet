@@ -683,7 +683,7 @@ func TestEveryHermesPackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewHermes().PackSave(t.Context(), box, "node:1", hermesFixtureTitle); err != nil {
 		t.Fatal(err)
 	}
-	if script, want := packedBy(t, box), trimRelVar+"="+shellword.Quote(hermesFloor())+"\n"; !strings.Contains(script, want) {
+	if script, want := packedBy(t.Context(), t, box), trimRelVar+"="+shellword.Quote(hermesFloor())+"\n"; !strings.Contains(script, want) {
 		t.Errorf("a save names no release off its record to trim by: %.400s", script)
 	}
 }

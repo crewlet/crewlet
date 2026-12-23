@@ -340,3 +340,12 @@ const (
 	NodeVolumeUsed      = "crewlet.node.volume.used_bytes"
 	NodeVolumeWritten   = "crewlet.node.volume.written_bytes"
 )
+
+// THE BOXES ON KUBERNETES, on machines no node reads: internal/sandbox asks the
+// cluster what they use, and internal/engine records it on the one node that does.
+const (
+	BoxPodsCPUUsed    = "crewlet.box_pods.cpu.used"
+	BoxPodsMemoryUsed = "crewlet.box_pods.memory.used_bytes"
+	BoxPodsOpen       = "crewlet.box_pods.open"
+	BoxPodsQuotaTaken = "crewlet.box_pods.quota.taken"
+)

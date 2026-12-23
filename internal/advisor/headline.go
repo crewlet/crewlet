@@ -3,6 +3,7 @@ package advisor
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 )
@@ -121,6 +122,32 @@ func headlines() map[Class]headlineFunc {
 		ClassNoVerifiedBackup: func(_ Finding, _ string, n func(string) int64) string {
 			return fmt.Sprintf("No verified backup is recorded, so the engine keeps %s until one is.",
 				countSaid(int(n("logs")), "log", "logs"))
+		},
+		ClassBackupUnproven: func(_ Finding, who string, n func(string) int64) string {
+			if n("failed_tests") > 1 {
+				return fmt.Sprintf("%s's last %d backups failed their test restore.", who, n("failed_tests"))
+			}
+			return fmt.Sprintf("No backup of %s has passed a test restore in the %s since one was due.", who,
+				countSaid(int(n("due_hours")), "hour", "hours"))
+		},
+		ClassBackupUncopied: func(_ Finding, who string, n func(string) int64) string {
+			return fmt.Sprintf("%s has had a backup waiting %s to be copied to its bucket.", who,
+				countSaid(int(n("uncopied_hours")), "hour", "hours"))
+		},
+		ClassBackupNotOffsite: func(_ Finding, _ string, n func(string) int64) string {
+			servers := "server"
+			if held := n("backup_nodes"); held > 1 {
+				servers = fmt.Sprintf("%d servers", held)
+			}
+			return fmt.Sprintf("The only backups Crewlet knows of are on the company's own %s.", servers)
+		},
+		ClassNodeGone: func(_ Finding, who string, n func(string) int64) string {
+			counts := "the message broker still counts it as a member"
+			if logs := n("waiting_logs"); logs > 0 {
+				counts = countSaid(int(logs), "log still keeps", "logs still keep") + " every change for it"
+			}
+			return fmt.Sprintf("%s has been gone for %s, and %s.", who,
+				hoursOrDays(time.Duration(n("gone_hours"))*time.Hour), counts)
 		},
 		ClassSandboxOutOfMemory: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%s's sandbox ran out of memory in %s this week.", who,
