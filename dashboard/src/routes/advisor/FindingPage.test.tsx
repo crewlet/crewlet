@@ -20,6 +20,8 @@ import type {
 import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
 import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
 
+// AN AGE THE PAGE SAYS IS GIVEN WITH A HALF: it counts whole minutes on a clock that may be
+// a second behind this file's (`lib/clock.ts`), so exactly 20 minutes back can read 19.
 const NOW = Date.now();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const ID = "00000000-0000-4000-8000-000000000042";
@@ -246,7 +248,7 @@ const repeated = (...turns: string[]) =>
 
 /** `turn`'s step: a command its box lacks, as the turn's reviewer marked it. */
 const step = (turn: string, name: string): AdvisorStep => ({
-  at: ago(20),
+  at: ago(20.5),
   turn_id: turn,
   seat: "agent-swe",
   name,
