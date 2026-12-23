@@ -363,12 +363,13 @@ func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]
 	if err != nil {
 		return nil, err
 	}
-	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it. Nor is a
-	// lost one, which the drain passes.
-	own, lost := p.writes.OpID(c), p.lostNow(listing)
+	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it. Nor is one
+	// no live node opens, HOWEVER NEW: no launch lays it, and if none ever opens it c's
+	// changes stand on what is stored. If one does, first, the log judges them.
+	own, unopened := p.writes.OpID(c), p.unopened(listing)
 	return slices.DeleteFunc(ahead, func(h coord.HarnessPendingHead) bool {
-		gone, err := lost(h)
-		return h.ID.OpID == own || err == nil && gone
+		shut, err := unopened(h)
+		return h.ID.OpID == own || err == nil && shut
 	}), behind
 }
 

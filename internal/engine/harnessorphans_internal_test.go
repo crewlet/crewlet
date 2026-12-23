@@ -651,6 +651,60 @@ func TestADatabaseBehindALostOneIsTaken(t *testing.T) {
 	}
 }
 
+// NOR IS ONE NO LIVE NODE OPENS AHEAD OF IT BEFORE THAT COUNTS AS LOST, in its first
+// day or an hour after a node starts: the take's database waits with the rest, and
+// is applied once the other is passed. One another node may open, or one with the
+// nodes not read, is ahead, so a database not made from its copy is named.
+//
+// Mutations, each red: count only a lost one as not ahead; count none that does not
+// open here; count one so where the nodes are not read.
+func TestADatabaseBehindOneNoNodeOpensWaitsWithTheRest(t *testing.T) {
+	t.Parallel()
+	const at, content = "db/state.sqlite", "a store's bytes"
+	holding := func(key string) func(*pendingRig) {
+		return func(r *pendingRig) {
+			r.others(map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion, Keys: []string{key}}})
+		}
+	}
+	for name, c := range map[string]struct {
+		nodes func(*pendingRig)
+		want  executorkeep.LeftOutReason
+	}{
+		"no node opens it":     {holding("k3"), executorkeep.LeftPending},
+		"another node does":    {holding("k1"), executorkeep.LeftChangedMeanwhile},
+		"the nodes not read":   {func(r *pendingRig) { r.nodes = silentNodes }, executorkeep.LeftChangedMeanwhile},
+		"this node, not alone": {func(r *pendingRig) { r.ring("k1"); r.log.err = errNoNodeServes }, executorkeep.LeftChangedMeanwhile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			database := func(content string) executorkeep.FileChange {
+				return executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
+					Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Binary: true}
+			}
+			first, waiting := capturedOf(1, 10), database("another's bytes")
+			first.Provenance.Turn, first.Launch, first.MintedAt = "o1", "l", r.now
+			waiting.Object = &executorkeep.SealedObject{ContentKey: "k1", Object: objstore.Object{
+				Key: objstore.KeyAt(r.now), Hash: objstore.HashOf([]byte(content)), Size: 64}}
+			first.Changes = append(first.Changes, waiting)
+			if err := r.file(t.Context(), r.writes.OpID(first), first); err != nil {
+				t.Fatal(err)
+			}
+			r.ring("k2")
+			c.nodes(r)
+			take := r.run("new")
+			take.Changes = append(take.Changes, database(content))
+			take.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: executorkeep.FileDigest(content),
+				Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}}
+			r.take(take)
+			want := map[string]executorkeep.LeftOutReason{"new.md": executorkeep.LeftPending, at: c.want}
+			if said := r.says("new"); !maps.Equal(said, want) || !slices.Equal(r.waiting(), []string{"o1", "new"}) {
+				t.Errorf("the run says %v and %v wait, want %v behind o1", said, r.waiting(), want)
+			}
+		})
+	}
+}
+
 // A DATABASE THAT IS NOT SEALED IN TIME COSTS ITSELF ALONE: the rest of the take has
 // a write's whole time left on the log, with a queue or without one, and where that
 // does not answer the time to be filed.

@@ -123,14 +123,27 @@ func orphaned(h coord.HarnessPendingHead, nodes map[string]*coord.HarnessReads) 
 
 // lostNow answers, for one drain or one take, whether a capture is LOST: past
 // [harnessPendingOrphan], opened by no live node, and found so by this node's turns
-// for [harnessPendingOrphanStood]. The nodes are read at most once, for the first
-// that all else holds of; an error is that they could not be.
+// for [harnessPendingOrphanStood]. The nodes are read for the first that all else
+// holds of ([harnessPending.unopened]).
 func (p harnessPending) lostNow(ctx context.Context) func(coord.HarnessPendingHead) (bool, error) {
-	nodes := sync.OnceValues(func() (map[string]*coord.HarnessReads, error) { return p.nodes(ctx) })
+	unopened := p.unopened(ctx)
 	return func(h coord.HarnessPendingHead) (bool, error) {
 		now := p.writes.now()
-		if now.Sub(h.ID.TakenAt) <= harnessPendingOrphan || opensHere(p.cipher(), h) == nil ||
+		if now.Sub(h.ID.TakenAt) <= harnessPendingOrphan ||
 			p.orphans.stood(h.ID.OpID, now) < harnessPendingOrphanStood {
+			return false, nil
+		}
+		return unopened(h)
+	}
+}
+
+// unopened answers whether no live node opens a capture as they are now, this one
+// among them. The others are read once, for the first that does not open here; an
+// error is that they could not be.
+func (p harnessPending) unopened(ctx context.Context) func(coord.HarnessPendingHead) (bool, error) {
+	nodes := sync.OnceValues(func() (map[string]*coord.HarnessReads, error) { return p.nodes(ctx) })
+	return func(h coord.HarnessPendingHead) (bool, error) {
+		if opensHere(p.cipher(), h) == nil {
 			return false, nil
 		}
 		live, err := nodes()
