@@ -117,12 +117,13 @@ type reconnectWatch struct {
 	// link that flaps would repeat a line only an upgrade ends. An id lasts as
 	// long as the server's process, so one restarted unupgraded is named
 	// again. No lock: a connection's client runs its handlers one at a time.
+	// Nil on an embedded connection, whose server is this build's own.
 	named map[string]bool
 }
 
-// newReconnectWatch is one connection's watch.
-func newReconnectWatch(log *slog.Logger, embedded bool) reconnectWatch {
-	return reconnectWatch{log: log, embedded: embedded, named: map[string]bool{}}
+// newReconnectWatch is the watch of one connection to an external server.
+func newReconnectWatch(log *slog.Logger) reconnectWatch {
+	return reconnectWatch{log: log, named: map[string]bool{}}
 }
 
 // reconnected logs where the member this connection reached is of a release a
@@ -152,10 +153,12 @@ func (w reconnectWatch) reconnected(nc *nats.Conn) {
 }
 
 // nameRelease logs, once for each server, that the one nc reached is of a
-// release a dial refuses ([runsASupportedRelease]).
+// release a dial refuses ([runsASupportedRelease]). An empty id or version is
+// a link that dropped before the client was asked for it, not a server whose
+// version cannot be read: the next reconnect asks again.
 func (w reconnectWatch) nameRelease(nc *nats.Conn) {
 	id, announced := nc.ConnectedServerId(), nc.ConnectedServerVersion()
-	if id == "" || w.named[id] {
+	if id == "" || announced == "" || w.named[id] {
 		return
 	}
 	if err := runsASupportedRelease(serverOf(nc, false), announced); err != nil {

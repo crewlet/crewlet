@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -100,4 +102,40 @@ func requiresASupportedRelease(server string, info []byte) error {
 	// An INFO that does not parse announces no version, which is refused.
 	_ = json.Unmarshal(bytes.TrimPrefix(info, []byte("INFO ")), &announced)
 	return runsASupportedRelease(server, announced.Version)
+}
+
+// serverVersionKey is the metadata a server from 2.11 adds to every stream it
+// describes: its own version, not the stream's.
+const serverVersionKey = "_nats.ver"
+
+// nameHolder logs, once for each server and version, that the leader of a
+// running stream is of a release a dial refuses. The dial sees one server of
+// the cluster, and only a leaf node where one stands between; this sees each
+// server that leads a stream this node looks up at its start.
+//
+// A LOG LINE AND NOT A REFUSAL: while a cluster is upgraded one server at a
+// time, some stream's leader is nearly always an old one, and refusing would
+// keep every node down until the last is done.
+func (q *Queue) nameHolder(stream string, info *jetstream.StreamInfo) {
+	if q.cfg.URL == "" || info == nil || info.Cluster == nil {
+		return
+	}
+	// A server in no cluster names itself.
+	leader := info.Cluster.Leader
+	server := fmt.Sprintf("the server %q, which leads the stream %q,", leader, stream)
+	announced, says := info.Config.Metadata[serverVersionKey]
+	err := runsASupportedRelease(server, announced)
+	if !says {
+		err = fmt.Errorf("%w: %s says no version of its own, as none before 2.11 does: "+
+			"upgrade every server of that cluster", ErrBrokerRelease, server)
+	}
+	if err == nil {
+		return
+	}
+	if _, named := q.holders.LoadOrStore([2]string{leader, announced}, true); named {
+		return
+	}
+	q.log.Error("jetstream_server_release_unsupported",
+		"server", leader, "stream", stream,
+		"version", textcut.Ellipsis(announced, 64), "needed", releasesNeeded, "error", err)
 }

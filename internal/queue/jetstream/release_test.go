@@ -14,6 +14,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
@@ -125,12 +126,16 @@ func TestADialReadsTheReleaseOfTheServerItReached(t *testing.T) {
 // A RECONNECT TO A SERVER OF A REFUSED RELEASE IS NAMED, ONCE FOR EACH SERVER:
 // it cannot be refused any more, and a link that flaps would repeat the line.
 //
+// A link that dropped before the client was asked for the version is no server
+// whose version cannot be read, and says nothing.
+//
 // Mutations: forget which servers were named and the second reconnect logs
-// again; keep one flag for all and the second server is never named.
+// again; keep one flag for all and the second server is never named; judge an
+// empty version and the dropped link is named.
 func TestAReconnectToARefusedReleaseIsNamedOncePerServer(t *testing.T) {
 	t.Parallel()
 	var logged bytes.Buffer
-	watch := newReconnectWatch(slog.New(slog.NewTextHandler(&logged, nil)), false)
+	watch := newReconnectWatch(slog.New(slog.NewTextHandler(&logged, nil)))
 	reconnect := func(version string) (line string, again func() string) {
 		t.Helper()
 		srv := externaltest.Start(t, queue.MaxPayloadBytes)
@@ -164,11 +169,100 @@ func TestAReconnectToARefusedReleaseIsNamedOncePerServer(t *testing.T) {
 	if line, _ = reconnect(server.VERSION); line != "" {
 		t.Errorf("a reconnect to a supported server logged %q", line)
 	}
+	if line, _ = reconnect(""); line != "" {
+		t.Errorf("a link that dropped before its version was read logged %q", line)
+	}
 }
 
-// announcing relays connections to srv, its INFO lines naming version, and
-// answers the relay's host and port: nats-server's own version is a constant.
+// THE SERVER THAT HOLDS THE STREAMS IS JUDGED TOO, by the version it stamps on
+// each stream it describes: the connection's own server may be a leaf node in
+// front of the cluster, or one of several. It is logged and not refused, once
+// for each server and version, and an embedded broker is never judged.
+//
+// Mutations: drop nameHolder from observeStream and nothing is logged; forget
+// which were named and every stream logs a line; read a missing stamp as a
+// supported release and a server before 2.11 passes; drop the URL condition
+// and the embedded row logs.
+func TestAStreamsLeaderOfARefusedReleaseIsNamedOnce(t *testing.T) {
+	t.Parallel()
+	const event = "jetstream_server_release_unsupported"
+	srv := externaltest.Start(t, queue.MaxPayloadBytes)
+	q := newQueueWith(t, Config{URL: "nats://" + srv.HostPort(), Token: externaltest.Token})
+	var logged bytes.Buffer
+	q.log = slog.New(slog.NewTextHandler(&logged, nil))
+	// Each start looks every stream up again; what was named is kept.
+	start := func(q *Queue) string {
+		t.Helper()
+		logged.Reset()
+		q.mu.Lock()
+		clear(q.streams)
+		q.mu.Unlock()
+		if err := q.ensureStreams(t.Context()); err != nil {
+			t.Fatalf("ensure the streams: %v", err)
+		}
+		return logged.String()
+	}
+	if line := start(q); strings.Contains(line, event) {
+		t.Fatalf("a supported server that holds the streams was named: %q", line)
+	}
+
+	// The same server through a relay that stamps an old version of the same
+	// length on every stream, its own INFO left as it is.
+	old := "1." + strings.Repeat("0", len(server.VERSION)-4) + ".0"
+	behind := newQueueWith(t, Config{Token: externaltest.Token,
+		URL: "nats://" + relaying(t, srv, serverVersionKey, server.VERSION, old)})
+	behind.log = q.log
+	behind.holders.Clear()
+	line := start(behind)
+	if got := strings.Count(line, event); got != 1 {
+		t.Errorf("%d lines for one server that holds every stream, want 1: %q", got, line)
+	}
+	for _, says := range []string{"level=ERROR", "version=" + old, "which leads the stream", releasesNeeded} {
+		if !strings.Contains(line, says) {
+			t.Errorf("the line does not say %q: %q", says, line)
+		}
+	}
+	if line = start(behind); strings.Contains(line, event) {
+		t.Errorf("a server already named was named again: %q", line)
+	}
+
+	// Two leaders, one that stamps nothing: only a cluster shows both.
+	led := func(by string, stamps map[string]string) *jetstream.StreamInfo {
+		return &jetstream.StreamInfo{Cluster: &jetstream.ClusterInfo{Leader: by},
+			Config: jetstream.StreamConfig{Metadata: stamps}}
+	}
+	for _, tc := range []struct {
+		q     *Queue
+		by    string
+		stamp map[string]string
+		says  string
+	}{
+		{q, "nats-1", map[string]string{serverVersionKey: "2.14.9"}, "server=nats-1"},
+		{q, "nats-1", map[string]string{serverVersionKey: "2.14.9"}, ""},
+		{q, "nats-2", map[string]string{serverVersionKey: "2.14.9"}, "server=nats-2"},
+		{q, "nats-3", map[string]string{serverVersionKey: "2.14.10"}, ""},
+		{q, "nats-3", nil, "none before 2.11 does"},
+		{&Queue{log: q.log}, "crewlet-0", nil, ""},
+	} {
+		logged.Reset()
+		tc.q.nameHolder("events", led(tc.by, tc.stamp))
+		if line := logged.String(); (tc.says == "") != (line == "") || !strings.Contains(line, tc.says) {
+			t.Errorf("a stream led by %s, stamped %v, logged %q, want %q", tc.by, tc.stamp, line, tc.says)
+		}
+	}
+}
+
+// announcing is a relay of srv whose INFO lines name version: nats-server's
+// own version is a constant.
 func announcing(t *testing.T, srv *externaltest.Server, version string) string {
+	t.Helper()
+	return relaying(t, srv, "version", server.VERSION, version)
+}
+
+// relaying relays connections to srv, the JSON field `field` of what srv says
+// reading `to` where it was `from`, and answers the relay's host and port.
+// Outside an INFO line the two must be of one length, which a message states.
+func relaying(t *testing.T, srv *externaltest.Server, field, from, to string) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -200,8 +294,8 @@ func announcing(t *testing.T, srv *externaltest.Server, version string) string {
 		mu.Unlock()
 		relays.Wait()
 	})
-	was := []byte(`"version":"` + server.VERSION + `"`)
-	is := []byte(`"version":"` + version + `"`)
+	was := []byte(`"` + field + `":"` + from + `"`)
+	is := []byte(`"` + field + `":"` + to + `"`)
 	relays.Go(func() {
 		for {
 			client, err := l.Accept()
@@ -225,8 +319,8 @@ func announcing(t *testing.T, srv *externaltest.Server, version string) string {
 				defer func() { _ = client.Close() }()
 				for from := bufio.NewReader(upstream); ; {
 					line, err := from.ReadBytes('\n')
-					if bytes.HasPrefix(line, []byte("INFO ")) {
-						line = bytes.Replace(line, was, is, 1)
+					if len(is) == len(was) || bytes.HasPrefix(line, []byte("INFO ")) {
+						line = bytes.ReplaceAll(line, was, is)
 					}
 					if _, werr := client.Write(line); err != nil || werr != nil {
 						return

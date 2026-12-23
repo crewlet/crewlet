@@ -1286,8 +1286,8 @@ func (e *embeddedServer) connect(at watched, as processUser) (*nats.Conn, error)
 		// would run on with it dead instead of running out its reconnects.
 		// No member advertises a peer now; this keeps it so if that changes.
 		nats.IgnoreDiscoveredServers(),
-		nats.ReconnectHandler(newReconnectWatch(
-			logging.Get("queue.jetstream"), true).reconnected),
+		nats.ReconnectHandler(reconnectWatch{
+			log: logging.Get("queue.jetstream"), embedded: true}.reconnected),
 		// Async errors through the engine's logger, not raw stderr
 		// ([clientErrors]).
 		nats.ErrorHandler(clientErrors{log: logging.Get("queue.jetstream")}.reported),
@@ -1548,7 +1548,7 @@ func dialOptions(cfg Config, meter *LinkMeter) ([]nats.Option, *infoDialer, erro
 		// of a release a boot refuses, which a boot cannot check
 		// ([reconnectWatch]).
 		nats.ReconnectHandler(newReconnectWatch(
-			logging.Get("queue.jetstream"), false).reconnected),
+			logging.Get("queue.jetstream")).reconnected),
 		// Async errors through the engine's logger, not raw stderr
 		// ([clientErrors]).
 		nats.ErrorHandler(clientErrors{log: logging.Get("queue.jetstream")}.reported),

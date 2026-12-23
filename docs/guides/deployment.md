@@ -840,7 +840,11 @@ Each attempt gets **5 seconds** to connect and 5 more for TLS and the NATS hands
 engine: stream: connect nats: jetstream: an external NATS server must run 2.14.10 or a later 2.14 release, or 2.15.3 or newer: the NATS server at nats://nats-1.internal:4222 runs 2.15.1, which deletes its copy of a whole stream when it cannot read one of that stream's files at a restart, the only copy where one server holds it: upgrade every server of that cluster
 ```
 
-A pre-release counts as older than the release it names, so `2.15.3-RC.1` is refused. The check judges the server a connection is on when its dial completes, so upgrade every server of the cluster: a node that later reconnects to an older one keeps running and logs `jetstream_server_release_unsupported` at `ERROR`, once per connection for each server, naming it and its version.
+A pre-release counts as older than the release it names, so `2.15.3-RC.1` is refused.
+
+The refusal judges only the server a connection is on when its dial completes, which is the leaf node where one stands in front of the cluster. An older server met any other way is logged and not refused, as `jetstream_server_release_unsupported` at `ERROR` with its name and version: one a node reconnects to, once per connection, and one that leads an event stream or a state log when a node starts. A server that leads none of them at that moment is not seen.
+
+**Upgrade every server first, then Crewlet.** Until the last server is done, a node that starts may be refused, so name only the upgraded ones in `stream.url`. A node already running is not stopped.
 
 **Nothing on the way may terminate TCP.** The node reads its own sockets to tell a link still carrying a large message from one carrying nothing (what it read, and what the server's kernel acknowledged), so a buffering proxy between node and servers, a service mesh's sidecar among them, acknowledges for the servers and hides which. Exclude the servers' client port from mesh capture, as a [satellite's leaf link](satellite-nodes.md#what-a-satellite-still-needs) does.
 
