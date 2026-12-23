@@ -249,14 +249,14 @@ var alarmMeaning = map[Kind]string{
 		"naming a model that sits out a limit, with nothing to fall back to. It replaces " +
 		"`llm_limit` for that model.",
 	KindBoxLineShort: "A harness this node's company runs in boxes on its host resumes its " +
-		"largest session at more memory than the line the node keeps for those runs, so a " +
-		"session past the size the line holds starts fresh rather than continuing. It names " +
-		"the harness, that size and the memory to add, and clears once the line holds the " +
-		"run or no seat runs that harness on the node's host.",
-	KindBoxMemoryHeld: "A launch on this node has waited more than " + spoken(BoxMemoryHeldAlarm) + " for its share " +
-		"of the memory the node keeps for its boxes' harness runs, which the runs at work " +
-		"hold. It names how many wait and the seat waiting longest, and clears when no launch " +
-		"has waited that long.",
+		"largest session at more memory than the node has for those runs, so a session past " +
+		"the size that fits starts fresh rather than continuing. It names the harness, that " +
+		"size and the memory to add, and clears once the run fits or no seat runs that " +
+		"harness on the node's host.",
+	KindBoxRoomHeld: "A launch on this node has waited more than " + spoken(BoxRoomHeldAlarm) + " for the " +
+		"memory and processors its run needs, which the runs at work hold. It names how many " +
+		"wait, the seat waiting longest and what the first in line is short of, and clears " +
+		"when no launch has waited that long.",
 	KindRunHoldTurnedAway: "A run this node launched is held open for work its agent left running, and the engine " +
 		"has turned away every report its box made for a whole check interval (two hours unless set otherwise), so " +
 		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +

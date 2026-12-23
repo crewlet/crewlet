@@ -17,9 +17,9 @@ const SubjectAlarm SubjectKind = "alarm"
 // alarmElsewhere is each kind whose condition another class finds, with the setting or the
 // step that ends it: the backups', and the two judged over the alarms' history.
 var alarmElsewhere = map[string]Class{
-	AlarmBackupAge:     ClassNoVerifiedBackup,
-	AlarmPoolStarved:   ClassPoolWaits,
-	AlarmBoxMemoryHeld: ClassBoxMemoryHeld,
+	AlarmBackupAge:   ClassNoVerifiedBackup,
+	AlarmPoolStarved: ClassPoolWaits,
+	AlarmBoxRoomHeld: ClassBoxRoomHeld,
 }
 
 // FleetAlarms is what the live nodes say of their alarms, but for a model entry's and a
