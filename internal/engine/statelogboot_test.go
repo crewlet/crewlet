@@ -61,28 +61,7 @@ func TestANodeWithTheWholeLogAheadOfItDoesNotAsk(t *testing.T) {
 	// A PEER HAS ALREADY WRITTEN to the tracker's log, untrimmed, so it
 	// starts at 1. A barrier is read by any build and writes no rows, so
 	// it changes only the log's bounds.
-	q, ok := backends.Queue.(*jetstream.Queue)
-	if !ok {
-		t.Fatalf("the stream is %T", backends.Queue)
-	}
-	spec := worklet.Domain{}.Stream()
-	if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{
-		Name: spec.Name, Subjects: spec.Subjects,
-		// AT THE FLOOR A BOOT SIZES A LOG TO, a log a peer could make on
-		// a small disk, not the domain's declared ceiling: an existing
-		// stream keeps its own, and that beside a fresh node's floors is
-		// more than a test broker holds (brokertest.StoreMaxBytes), so
-		// the boot would be refused a log for this staging's sake.
-		MaxBytes:      engine.MinDomainCeiling,
-		MaxPerSubject: spec.MaxPerSubject, MaxAge: spec.MaxAge,
-		Duplicates: spec.Duplicates,
-	}); err != nil {
-		t.Fatalf("provision the tracker's log: %v", err)
-	}
-	peerLog, err := q.DomainLog(t.Context(), spec.Name)
-	if err != nil {
-		t.Fatalf("open the tracker's log: %v", err)
-	}
+	peerLog := peersTrackerLog(t, backends)
 	body, err := worklet.EncodeBarrier(statelog.Envelope{
 		V: statelog.BarrierVersion, Kind: statelog.BarrierKind,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind},
@@ -102,7 +81,7 @@ func TestANodeWithTheWholeLogAheadOfItDoesNotAsk(t *testing.T) {
 		t.Fatalf("the peer's signer: %v", err)
 	}
 	if seq, _, err := peerLog.Append(t.Context(),
-		spec.SubjectPrefix+"."+statelog.BarrierKind, "", nil,
+		worklet.Domain{}.Stream().SubjectPrefix+"."+statelog.BarrierKind, "", nil,
 		signer.Seal(body)); err != nil || seq != 1 {
 		t.Fatalf("a peer's first record landed at (%d, %v), want 1", seq, err)
 	}
@@ -128,8 +107,12 @@ func TestANodeTheFleetHasMovedPastAsksForASnapshotAtBoot(t *testing.T) {
 	t.Parallel()
 	boot, company, backends := joinBackends(t)
 	name := worklet.Domain{}.Name()
+	stats, err := peersTrackerLog(t, backends).Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read which stream the peer trims: %v", err)
+	}
 	if err := backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{
-		Domain: name, Generation: 1, BlockedBy: "applied",
+		Domain: name, Generation: 1, BlockedBy: "applied", RemovedFrom: stats.CreatedAt,
 		At: time.Now().UTC(), By: "peer",
 	}); err != nil {
 		t.Fatalf("publish the fleet's floor: %v", err)
@@ -146,6 +129,61 @@ func TestANodeTheFleetHasMovedPastAsksForASnapshotAtBoot(t *testing.T) {
 	if gen := got[0].Generations[name]; gen != 1 {
 		t.Errorf("the ask names generation %d for %s, want the fleet's 1", gen, name)
 	}
+}
+
+// BUT NOT OVER THE FLOOR OF A LOG THAT WAS DELETED SINCE. The register outlives a log, so
+// what a peer published for the one before stands there at whatever generation that one had
+// reached. The new one starts at 0: such a node misses nothing, and comes up.
+//
+// Mutation: read a floor by its generation alone, and the boot itself fails on it.
+func TestANodeBootsBesideTheFloorOfALogDeletedSince(t *testing.T) {
+	t.Parallel()
+	boot, company, backends := joinBackends(t)
+	stats, err := peersTrackerLog(t, backends).Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read which stream the log is now: %v", err)
+	}
+	if err := backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+		Domain: worklet.Domain{}.Name(), Generation: 1, TrimTo: 900, Floor: 900, Removed: 900,
+		RemovedFrom: stats.CreatedAt.Add(-time.Hour), At: time.Now().UTC(), By: "peer",
+	}); err != nil {
+		t.Fatalf("publish the deleted log's floor: %v", err)
+	}
+	asks := tapSnapshotAsks(t, backends)
+
+	newEngine(t, engine.Options{Bootstrap: boot, Company: company, Backends: backends})
+	if got := asks.drain(t); len(got) != 0 {
+		t.Errorf("over the floor of a deleted log a fresh node asked for a snapshot %d time(s) (first ask needs %v), "+
+			"want none", len(got), got[0].Need)
+	}
+}
+
+// peersTrackerLog is the tracker's log as a peer that booted first provisioned it.
+func peersTrackerLog(t *testing.T, backends *engine.Backends) *jetstream.DomainLog {
+	t.Helper()
+	q, ok := backends.Queue.(*jetstream.Queue)
+	if !ok {
+		t.Fatalf("the stream is %T", backends.Queue)
+	}
+	spec := worklet.Domain{}.Stream()
+	if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{
+		Name: spec.Name, Subjects: spec.Subjects,
+		// AT THE FLOOR A BOOT SIZES A LOG TO, a log a peer could make on
+		// a small disk, not the domain's declared ceiling: an existing
+		// stream keeps its own, and that beside a fresh node's floors is
+		// more than a test broker holds (brokertest.StoreMaxBytes), so
+		// the boot would be refused a log for this staging's sake.
+		MaxBytes:      engine.MinDomainCeiling,
+		MaxPerSubject: spec.MaxPerSubject, MaxAge: spec.MaxAge,
+		Duplicates: spec.Duplicates,
+	}); err != nil {
+		t.Fatalf("provision the tracker's log: %v", err)
+	}
+	peerLog, err := q.DomainLog(t.Context(), spec.Name)
+	if err != nil {
+		t.Fatalf("open the tracker's log: %v", err)
+	}
+	return peerLog
 }
 
 // joinBackends opens the estate a boot's join runs against, so a test can

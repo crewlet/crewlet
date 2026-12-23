@@ -322,7 +322,7 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 // can be the very one that asks for its newest record.
 //
 // Mutations: sweep to the floor; sweep the record at the bound too; sweep by a floor of
-// another generation.
+// another generation, or of another stream.
 func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	t.Parallel()
 	e, back, running := trimmedTracker(t)
@@ -340,6 +340,9 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 		t.Helper()
 		floor.Domain, floor.At, floor.By = name, time.Now().UTC(), "node-a"
 		floor.Generation += trackerStands(e).Generation
+		if floor.RemovedFrom.IsZero() {
+			floor.RemovedFrom = running.runner.StreamCreatedAt()
+		}
 		if err := back.Fleet.PutFloor(t.Context(), floor); err != nil {
 			t.Fatalf("%s: publish the floor: %v", when, err)
 		}
@@ -353,6 +356,16 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	sweep("blocked", coord.TrimFloor{Floor: last + 1, BlockedBy: string(statelog.TermApplied)})
 	if held := names(); held != 3 {
 		t.Errorf("after a blocked tick whose floor is past them all the rows name %d records, want all 3", held)
+	}
+	sweep("of a log deleted since", coord.TrimFloor{TrimTo: last, Floor: last,
+		RemovedFrom: running.runner.StreamCreatedAt().Add(-time.Hour)})
+	if held := names(); held != 3 {
+		t.Errorf("after a trim of the log deleted since the rows name %d records, want all 3", held)
+	}
+	sweep("of a log built since", coord.TrimFloor{TrimTo: last, Floor: last,
+		RemovedFrom: running.runner.StreamCreatedAt().Add(time.Hour)})
+	if held := names(); held != 3 {
+		t.Errorf("after a trim of a log built since the rows name %d records, want all 3", held)
 	}
 	sweep("up to the last", coord.TrimFloor{TrimTo: last, Floor: last})
 	if held := names(); held != 2 {

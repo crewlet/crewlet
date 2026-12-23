@@ -121,12 +121,14 @@ func TestAnUnreadableFloorIsAgedFromItsFirstFailingBeat(t *testing.T) {
 func TestAFloorAheadOfThisNodeIsUnknownAndOneBehindIsNot(t *testing.T) {
 	t.Parallel()
 	source := &scriptedFloors{rows: []coord.TrimFloor{
-		{Domain: "tracker", Generation: 3},
-		{Domain: "pages", Generation: 1},
+		{Domain: "tracker", Generation: 3, RemovedFrom: logMade},
+		{Domain: "pages", Generation: 1, RemovedFrom: logMade},
 	}}
 	w := newFloorWatch(source.read)
 	t0 := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	subjects := []floorSubject{{domain: worklet.Domain{}, generation: 2}, {domain: doclet.Domain{}, generation: 2}}
+	// The fleet re-anchored the tracker's log onto one built since these rows' own.
+	subjects := []floorSubject{{domain: worklet.Domain{}, generation: 2, created: logMade.Add(-time.Hour)},
+		{domain: doclet.Domain{}, generation: 2, created: logMade}}
 	w.observe(t.Context(), t0, subjects)
 	w.observe(t.Context(), t0.Add(time.Hour), subjects)
 

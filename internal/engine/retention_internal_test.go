@@ -223,6 +223,37 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	}
 }
 
+// A FLOOR OF A LOG DELETED SINCE IS NOT CARRIED ONTO THE NEW ONE, on either kind of log and
+// at whatever generation the old one had reached: held to its number alone, a higher one
+// stopped the new log's trim for good, and one level with it kept a floor of nothing here.
+// Nor is how long the old one's trim was blocked.
+//
+// Mutation: carry the published row whatever stream it is of.
+func TestATickCarriesNoFloorOfALogDeletedSince(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	blocked := statelog.TrimDecision{BlockedBy: statelog.TermBackupFloor,
+		Terms: []statelog.Term{{Name: statelog.TermBackupFloor}}}
+	for _, domain := range []statelog.Domain{worklet.Domain{}, usage.Domain{}} {
+		for _, generation := range []uint32{1, 4} {
+			r, name := floorFleet(t), domain.Name()
+			old := coord.TrimFloor{Domain: name, Generation: generation, Floor: 900, TrimTo: 900, Removed: 900,
+				BlockedBy: string(statelog.TermBackupFloor), BlockedSince: now.Add(-time.Hour), RemovedFrom: logMade.Add(-time.Hour)}
+			if err := r.publish(t.Context(), domain, 1, blocked, statelog.LogEnds{First: 5, Last: 2_000}, logMade, time.Time{},
+				fleetInputs{at: now, previous: map[string]coord.TrimFloor{name: old}}); err != nil {
+				t.Errorf("%s, over a floor at %d of the log deleted since: %v", name, generation, err)
+				continue
+			}
+			row, found, err := r.fleet.Floor(t.Context(), name)
+			if err != nil || !found || row.Generation != 1 || row.Floor != 5 || row.Removed != 0 ||
+				!row.BlockedSince.Equal(now) || !row.RemovedFrom.Equal(logMade) {
+				t.Errorf("%s, over a floor at %d of the log deleted since, publishes %+v (%v), want the new log's own at 1",
+					name, generation, row, err)
+			}
+		}
+	}
+}
+
 // A BLOCKED TRIM IS SAID WHEN IT STARTS, WHEN ITS TERM CHANGES AND WHEN IT
 // ENDS — not on the ticks between, nor again by a holder that took the duty
 // over mid-block: a healthy fleet lives in a block for weeks (a deployment
@@ -513,7 +544,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 			"that says zero clears every node to publish over them",
 			floors[0].TrimTo, floors[0].Floor)
 	}
-	if got, err := readFloorsOf(ctx, r.fleet, []string{"tracker"}).floor(worklet.Domain{}, 1); err != nil || got != 900 {
+	if got, err := readFloorsOf(ctx, r.fleet, []string{"tracker"}).floor(worklet.Domain{}, 1, time.Time{}); err != nil || got != 900 {
 		t.Fatalf("the fence reads a floor of %d (err %v) after the block, want 900",
 			got, err)
 	}
@@ -766,7 +797,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 			fleet.firstAt, to)
 	}
 	published, err := readFloorsOf(t.Context(), back.Fleet, []string{running.domain.Name()}).floor(running.domain,
-		running.runner.Committed().Generation)
+		running.runner.Committed().Generation, running.runner.StreamCreatedAt())
 	if err != nil || published < to {
 		t.Fatalf("the published floor is %d (err %v), want at least the %d it licensed",
 			published, err, to)
