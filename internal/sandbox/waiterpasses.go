@@ -143,7 +143,7 @@ func (w *Waiter) enterFinishing(ctx context.Context, run PendingRun, box Sandbox
 		// as it stands, and a job marked in its passes is theirs to announce.
 		return pollRunning
 	}
-	return pollDone
+	return pollAnswered
 }
 
 // passesState is how this poll finds a job's passes: over (done, lost, or cut at

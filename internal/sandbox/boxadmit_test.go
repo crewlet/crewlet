@@ -164,6 +164,46 @@ func TestAJobsMemoryGoesToAWaitingLaunchOnceItsNodeKnowsItIsOver(t *testing.T) {
 	}
 }
 
+// A JOB ENTERING ITS HARNESS'S PASSES KEEPS ITS MEMORY, though the poll that finds
+// it there announces its turn's answer: its harness works on until the passes are
+// over, and then the launch waiting for that memory gets it with no collection.
+//
+// Mutation: give a job's memory back with every answer a poll announces, and it
+// goes red.
+func TestAJobEnteringItsPassesKeepsItsMemoryUntilTheyAreOver(t *testing.T) {
+	t.Parallel()
+	rig := budgeted(t)
+	budget := rig.coordinator.boxBudget
+	run := weighed(t, rig, rig.launch("t1"), 7)
+	next := waiting(t, budget, 7)
+	state := JobFinishing
+	rig.polls(&state)
+	rig.runner.PassCeiling = time.Hour
+	rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: time.Hour})
+	if fired := rig.tick(); fired != 1 || rig.get("t1").JobPasses() == nil {
+		t.Fatalf("the premise: the poll fired %d with the passes %+v, want the answer announced and them recorded",
+			fired, rig.get("t1").JobPasses())
+	}
+	// THE POLL THAT FOUND THEM, then one whose recount reads the row in them.
+	for _, when := range []string{"entering its passes", "in its passes"} {
+		if budget.Holds(run.SandboxID) != 7 || budget.Held() != 7 {
+			t.Fatalf("%s the job holds %d of the %d held, want its 7 alone", when,
+				budget.Holds(run.SandboxID), budget.Held())
+		}
+		rig.tick()
+	}
+	state = JobEnded
+	if rig.tick(); budget.Holds(run.SandboxID) != 0 {
+		t.Fatalf("its passes over, the job holds %d still", budget.Holds(run.SandboxID))
+	}
+	if a := <-next; a == nil || a.Weight() != 7 {
+		t.Fatalf("the waiting launch was handed %v, want its 7", a)
+	}
+	if n := len(rig.runner.Collected()); n != 0 {
+		t.Fatalf("the premise: the box was read %d times; want the memory given back with no collection", n)
+	}
+}
+
 // ONLY A JOB AT WORK HOLDS ITS NODE'S MEMORY, which a node that has just started
 // reads off the rows alone: launched and not yet claimed, or in its harness's
 // passes, which run on whatever its turn does. Whatever a box is kept for past its
