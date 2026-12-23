@@ -207,26 +207,7 @@ func TestTheDutyTrainsAnIndexAndItsRolloutConverges(t *testing.T) {
 
 	// AND A NODE THAT RE-ANCHORED ITS COPY OF THE LOG, and so applies it at another
 	// generation than the duty's node, files every row of it and has the measurement.
-	if err := h.peer(1).Replicated().Read(t.Context(), func(tx *sql.Tx) error {
-		head, _, err := search.ReadIndex(t.Context(), tx)
-		if err != nil {
-			return err
-		}
-		var rows, filed int
-		if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*), COALESCE(SUM(ivf_gen = ?), 0)
-			FROM kb_vectors_bin`, head.Generation).Scan(&rows, &filed); err != nil {
-			return err
-		}
-		if head.Generation == measured.Head.Generation || head.Name() != measured.Head.Name() ||
-			!head.MeasuredAt.Equal(now) || rows != measured.Sources || filed != rows {
-			return fmt.Errorf("a peer a generation on holds index %s at %d, measured at %v, with %d of %d rows filed; "+
-				"want %s at another than %d, measured at %v, with all %d", head.Name(), head.Generation,
-				head.MeasuredAt, filed, rows, measured.Head.Name(), measured.Head.Generation, now, measured.Sources)
-		}
-		return nil
-	}); err != nil {
-		t.Error(err)
-	}
+	h.peerFilesEveryRow(measured)
 
 	// AND EVERY RECORD THE DUTY PUBLISHED IS AT THE LOWEST VERSION THAT READS IT: the
 	// two that name the index, and no other, wait for a build that reads the name.
@@ -345,7 +326,7 @@ func boundedDuty(t *testing.T, h *embedHarness, embedder topicalEmbedder, standi
 	t.Helper()
 	duty, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(), Log: search.Domain{}.Stream().Name,
-		Standing: standing, Embedder: embedder, Model: embedModel,
+		Standing: standing, Restored: h.view, Embedder: embedder, Model: embedModel,
 		Corpora:  []search.Corpus{search.TaskCorpus{DB: h.db.Replicated().Reader()}},
 		Now:      now,
 		Budget:   budget,

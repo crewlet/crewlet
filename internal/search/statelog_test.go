@@ -77,6 +77,8 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		Standing: func(context.Context) (search.LogStanding, error) {
 			return search.LogStanding{Current: true}, nil
 		},
+		// A LATER GENERATION OWES A COMPARISON, which finds nothing to publish here.
+		Restored: &emptyLog{},
 		Embedder: embeddings.NewFake(8), Model: "suite-embed",
 		Corpora:  []search.Corpus{oneStaleDocument{}},
 		Now:      func() time.Time { return time.Unix(1_700_000_000, 0).UTC() },
@@ -94,6 +96,22 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		return fmt.Errorf("the embed duty published nothing for a document that " +
 			"had no vector — its log says why")
 	}
+	return nil
+}
+
+// emptyLog is the suite's log as a comparison reads it: no record on it, and none removed.
+type emptyLog struct{ compared store.VectorsCompared }
+
+func (*emptyLog) Newest(context.Context) (map[string]uint64, error) { return nil, nil }
+
+func (*emptyLog) Payload(context.Context, uint64) ([]byte, bool, error) { return nil, false, nil }
+
+func (*emptyLog) Removed(context.Context) (uint64, error) { return 0, nil }
+
+func (l *emptyLog) Compared(context.Context) (store.VectorsCompared, error) { return l.compared, nil }
+
+func (l *emptyLog) SetCompared(_ context.Context, at store.VectorsCompared) error {
+	l.compared = at
 	return nil
 }
 
