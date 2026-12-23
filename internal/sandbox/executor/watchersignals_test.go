@@ -42,33 +42,42 @@ func agyAlone(t *testing.T, run func(p executor.Paths) string) (p executor.Paths
 // AN AGY RUN STOPPED BEFORE ITS AGY STARTS LEAVES NOTHING, under every sh a box
 // may have: neither its run directory, which holds the run's server settings,
 // nor the file of its roots, which a directory other boxes share would keep.
-// The script signals itself where it has written the second.
+// The script signals itself as it makes the first, and where it has written the
+// second.
 //
-// Mutation: leave the signals to the EXIT trap, and dash and busybox leave both.
+// Mutations, each red: leave the signals to the EXIT trap, and dash and busybox
+// leave both; set them once the run directory is made, and every sh leaves it.
 func TestAnAgyRunStoppedBeforeItsAgyStartsLeavesNothing(t *testing.T) {
 	t.Parallel()
-	forEachShell(t, func(t *testing.T, sh boxShell) {
-		for signal, code := range map[string]int{"TERM": 143, "INT": 130, "HUP": 129} {
-			t.Run(signal, func(t *testing.T) {
-				t.Parallel()
-				p, script := agyAlone(t, func(p executor.Paths) string { return ": > " + shellword.Quote(p.Home) + "/started\n" })
-				const written = ` && cat "$ch/roots" > "$gn"`
-				run := startPieces(t, sh, cutInto(t, script, cut{written, written + " && kill -s " + signal + " $$"})).wait()
-				if run.code != code {
-					t.Errorf("the script exited %d, want %d:\n%s", run.code, code, run.stderr)
-				}
-				if _, err := os.Stat(filepath.Join(p.Home, "started")); !os.IsNotExist(err) {
-					t.Fatalf("agy started (%v), so the signal came too late to test anything", err)
-				}
-				if _, err := os.Stat(filepath.Join(p.Home, "crewlet-agy-run")); !os.IsNotExist(err) {
-					t.Errorf("the run directory is left (%v)", err)
-				}
-				if left, err := os.ReadDir(p.AgyGiven()); err != nil || len(left) != 0 {
-					t.Errorf("the roots left are %v (%v), want none", left, err)
+	for when, stopsAt := range map[string]string{
+		"its run directory made": `mkdir -m 700 "$rd"`,
+		"its roots written":      ` && cat "$ch/roots" > "$gn"`,
+	} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				for signal, code := range map[string]int{"TERM": 143, "INT": 130, "HUP": 129} {
+					t.Run(signal, func(t *testing.T) {
+						t.Parallel()
+						p, script := agyAlone(t, func(p executor.Paths) string { return ": > " + shellword.Quote(p.Home) + "/started\n" })
+						run := startPieces(t, sh, cutInto(t, script, cut{stopsAt, stopsAt + " && kill -s " + signal + " $$"})).wait()
+						if run.code != code {
+							t.Errorf("the script exited %d, want %d:\n%s", run.code, code, run.stderr)
+						}
+						if _, err := os.Stat(filepath.Join(p.Home, "started")); !os.IsNotExist(err) {
+							t.Fatalf("agy started (%v), so the signal came too late to test anything", err)
+						}
+						if _, err := os.Stat(filepath.Join(p.Home, "crewlet-agy-run")); !os.IsNotExist(err) {
+							t.Errorf("the run directory is left (%v)", err)
+						}
+						if left, err := os.ReadDir(p.AgyGiven()); err != nil && !os.IsNotExist(err) || len(left) != 0 {
+							t.Errorf("the roots left are %v (%v), want none", left, err)
+						}
+					})
 				}
 			})
-		}
-	})
+		})
+	}
 }
 
 // signalsRecorded is a `kill` that notes, in $FAKE_DIR, each loop beside a
