@@ -138,9 +138,9 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 		told[lead] = u
 	}
-	if fresh := BuildNextTurn(NextTurn{BaseTurn: "t-1"}); strings.Contains(fresh, "went on with") ||
+	if fresh := BuildNextTurn(NextTurn{BaseTurn: "t-1"}); strings.Contains(fresh, "took the box") ||
 		strings.Contains(fresh, "kept on the node") {
-		t.Errorf("a new box nobody took is told its box went on:\n%s", fresh)
+		t.Errorf("a new box nobody took is told another turn took its box:\n%s", fresh)
 	}
 	if fire := BuildNextTurn(NextTurn{BaseTurn: "f-1", Fire: true, Box: NextBoxKept}); !strings.Contains(fire,
 		"in the box your last fire left") {
