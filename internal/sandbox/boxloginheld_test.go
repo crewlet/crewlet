@@ -11,24 +11,34 @@ import (
 )
 
 // A BOX WHOSE OWN COPY IS NO LONGER ITS LOGIN IS SIGNED IN AGAIN by the shared one:
-// a copy that is gone, that its harness emptied, or that names another account. One
-// the harness refreshed stays.
+// a copy that is gone, that its harness emptied, that no longer reads, or that names
+// another account, in a file that names one or none. One the harness refreshed stays.
 //
 // Mutations, each red: judge by the record and the shared login alone; ask only
-// whether the file is there.
+// whether the file is there; take an emptied copy, or one that does not read, for the
+// login where the file names no account.
 func TestABoxThatLostItsLoginIsSignedInAgain(t *testing.T) {
 	t.Parallel()
 	const shared, refreshed = `{"token":"first","account":"a"}`, `{"token":"rotated","account":"a"}`
-	rules := map[string]harnessprofile.FileRule{loginRel: {LoginKeys: []string{"token", "account"},
-		RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}}
-	for name, tc := range map[string]struct{ holds, want string }{
-		"gone":                        {"", shared},
-		"emptied":                     {`{"token":"","account":""}`, shared},
-		"another account's":           {`{"token":"mine","account":"b"}`, shared},
-		"refreshed, the same account": {refreshed, refreshed},
+	accounted := harnessprofile.FileRule{LoginKeys: []string{"token", "account"},
+		RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
+	nameless := harnessprofile.FileRule{LoginKeys: []string{"token", "account"}, RefreshKeys: []string{"token"},
+		Addresses: map[string][]string{"token": {"base_url"}}}
+	for name, tc := range map[string]struct {
+		rule        harnessprofile.FileRule
+		holds, want string
+	}{
+		"gone":                             {accounted, "", shared},
+		"emptied":                          {accounted, `{"token":"","account":""}`, shared},
+		"another account's":                {accounted, `{"token":"mine","account":"b"}`, shared},
+		"refreshed, the same account":      {accounted, refreshed, refreshed},
+		"emptied, no account to tell by":   {nameless, `{"token":"","account":""}`, shared},
+		"cut off, no account to tell by":   {nameless, `{"token":"fir`, shared},
+		"refreshed, no account to tell by": {nameless, refreshed, refreshed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			rules := map[string]harnessprofile.FileRule{loginRel: tc.rule}
 			b := newLoginBox(t, newDirect(t), false)
 			writeFile(t, b.shared, shared)
 			hold := func() {
