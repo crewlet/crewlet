@@ -712,8 +712,7 @@ func TestADatabaseBehindOneNoNodeOpensWaitsWithTheRest(t *testing.T) {
 // Mutations, each red: seal it on all the time before the filing, or on the take's.
 func TestAStoreSealedTooSlowlyCostsTheRestNothing(t *testing.T) {
 	t.Parallel()
-	const at, content, text = "db/state.sqlite", "a store's bytes", "t1.md"
-	digest := executorkeep.FileDigest(content)
+	const at, text = "db/state.sqlite", "t1.md"
 	for name, c := range map[string]struct {
 		alone bool // the company keeps no queue
 		err   error
@@ -737,14 +736,10 @@ func TestAStoreSealedTooSlowlyCostsTheRestNothing(t *testing.T) {
 					by, _ := ctx.Deadline()
 					had = time.Until(by)
 				}
-				take := r.run("t1")
-				take.Changes = append(take.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
-					Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
-				take.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
-					Open: func(ctx context.Context) (io.ReadCloser, error) {
-						<-ctx.Done()
-						return nil, ctx.Err()
-					}}}
+				take := storeTaken(r.run("t1"), func(ctx context.Context) error {
+					<-ctx.Done()
+					return ctx.Err()
+				})
 				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 				defer cancel()
 				left, _, waits := r.queued().ApplyMemory(ctx, take)
@@ -760,6 +755,77 @@ func TestAStoreSealedTooSlowlyCostsTheRestNothing(t *testing.T) {
 			})
 		})
 	}
+}
+
+// NOR DOES IT COST THE ROOM THE REST MAKES TO WAIT, behind a capture that is held.
+//
+// Mutation, red: seal on all the time there is where something is ahead.
+func TestAStoreSealedTooSlowlyLeavesTimeToMakeRoom(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newPendingRig(t)
+		for i := range coord.MaxHarnessPendingCaptures - 1 {
+			r.waits("swe", fmt.Sprintf("f%02d", i), "k1", 10)
+		}
+		r.lostAhead()
+		r.held()
+		var had time.Duration
+		r.log.within = func(ctx context.Context) {
+			by, _ := ctx.Deadline()
+			had = time.Until(by)
+		}
+		take := storeTaken(r.run("new"), func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		left, _, waits := r.queued().ApplyMemory(ctx, take)
+		want := map[string]executorkeep.LeftOutReason{"new.md": executorkeep.LeftPending, "db/state.sqlite": executorkeep.LeftNoRoom}
+		got := map[string]executorkeep.LeftOutReason{}
+		for _, f := range left.Files {
+			got[f.Path] = f.Why
+		}
+		if !maps.Equal(got, want) || !waits || !slices.Equal(r.dropped(), []string{"f00"}) || had <= 0 {
+			t.Errorf("it came to %v, waiting %v, with %v ended in the %s left; want %v, waiting, and f00 ended in time",
+				got, waits, r.dropped(), had, want)
+		}
+	})
+}
+
+// A TAKE WITH LITTLE TIME LEFT STILL ASKS THE STORE, on half of it: one that answers
+// at once costs the run no database.
+//
+// Mutation, red: keep a write's whole time whatever is left.
+func TestAStoreIsSealedInWhatLittleTimeIsLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newPendingRig(t)
+		r.fleet.HoldHarnessPending(0)
+		take := storeTaken(r.run("new"), context.Context.Err)
+		ctx, cancel := context.WithTimeout(t.Context(), harnessPendingWrite/2)
+		defer cancel()
+		left, as, _ := r.queued().ApplyMemory(ctx, take)
+		if !left.Empty() || as != executorkeep.TakeFinal || len(r.seals.stores) != 1 {
+			t.Errorf("it came to %+v as %q with %d databases sealed, want all kept", left, as, len(r.seals.stores))
+		}
+	})
+}
+
+// storeTaken is c with a database its run made, read once asked says nothing.
+func storeTaken(c sandbox.MemoryCapture, asked func(context.Context) error) sandbox.MemoryCapture {
+	const at, content = "db/state.sqlite", "a store's bytes"
+	digest := executorkeep.FileDigest(content)
+	c.Changes = append(c.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
+		Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
+	c.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
+		Open: func(ctx context.Context) (io.ReadCloser, error) {
+			if err := asked(ctx); err != nil {
+				return nil, err
+			}
+			return io.NopCloser(strings.NewReader(content)), nil
+		}}}
+	return c
 }
 
 // A GAP OF TURNS STARTS THE HOUR AGAIN: what this node found before one says

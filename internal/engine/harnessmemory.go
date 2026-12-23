@@ -275,12 +275,14 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	if waits {
 		ahead, behind = w.pending.before(applying, c)
 	}
-	// NEVER ON THE TIME KEPT TO APPLY OR FILE THE REST, which a slow store would cost
-	// c with its database.
-	sealing, sealed := applying, context.CancelFunc(func() {})
-	if behind == nil {
-		sealing, sealed = withoutLast(applying, harnessPendingWrite)
+	// NEVER ON THE TIME KEPT TO APPLY THE REST, OR TO MAKE ITS ROOM TO WAIT, which a
+	// slow store would cost c with its database: a write's, or half of what is left
+	// where that is less, so a prompt store is still asked.
+	keep := harnessPendingWrite
+	if by, ok := applying.Deadline(); ok {
+		keep = min(keep, time.Until(by)/2)
 	}
+	sealing, sealed := withoutLast(applying, keep)
 	c = w.sealStores(sealing, c, ahead)
 	sealed()
 	if behind == nil {
