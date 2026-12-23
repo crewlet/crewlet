@@ -604,7 +604,9 @@
 //                                          (then); beside none that hangs, the
 //                                          finding where no document has the
 //                                          focus and each frame names a field,
-//                                          by its type (nobody); the class of a
+//                                          by its type, or the page takes it
+//                                          (nobody), and what gave the page the
+//                                          focus before (gave); the class of a
 //                                          second key once the frame a press
 //                                          landed in has the focus, the first
 //                                          still waiting (entered_late);
@@ -2726,11 +2728,12 @@ const commands = {
   // frame within, and on the one whose field is the one focused. Each frame
   // names a password field, or a text field where plain. A hangs, or answers
   // errors, until the case lets it answer; gives is on once the page is brought
-  // to the front.
+  // to the front, and takes whether its window takes the focus itself. gave is
+  // each of the two asked of it, in order.
   async focus_beside() {
     const bounds = (await readConfig(folder)).control
-    const beside = ({ at, has, on = "", gives = "", failing = false, hangs = true, plain = false }) => {
-      const page = { at, has, on, asked: {}, pauses: 0, fronted: 0 }
+    const beside = ({ at, has, on = "", gives = "", takes = false, failing = false, hangs = true, plain = false }) => {
+      const page = { at, has, on, asked: {}, pauses: 0, fronted: 0, gave: [] }
       let answer
       const held = new Promise((resolve) => (answer = resolve))
       let hung = hangs
@@ -2741,6 +2744,11 @@ const commands = {
           "Page.createIsolatedWorld": () => ({ executionContextId: 1 }),
           "Runtime.evaluate": ({ expression }) => {
             if (expression === "document") return { result: { objectId: "document" } }
+            if (expression === "window.focus()") {
+              page.gave.push(who)
+              if (takes) Object.assign(page, { has: who, on: "" })
+              return { result: {} }
+            }
             if (expression === guard.FOCUSED) {
               const { has, focused } = says()
               return { result: { value: [has, who !== "page" || page.at !== "none", has && focused] } }
@@ -2778,6 +2786,7 @@ const commands = {
         mainFrame: () => main,
         bringToFront: async () => {
           page.fronted++
+          page.gave.push("front")
           if (page.has === "") Object.assign(page, { has: gives, on: gives === "page" ? "" : gives })
         },
         context: () => ({ newCDPSession: async (frame) => session(frame.name), pages: () => [shown, second] }),
@@ -2918,9 +2927,10 @@ const commands = {
     // Nothing hanging and no document with the focus, each frame names a
     // password field still, or a text field.
     const nobody = {}
-    for (const [name, plain] of [["password", false], ["text", true]]) {
-      const check = await checked(beside({ ...lost, hangs: false, plain }))
-      nobody[name] = { class: check.found, field: check.field ?? "" }
+    for (const [name, as] of Object.entries({ password: {}, text: { plain: true }, taken: { takes: true } })) {
+      const c = beside({ ...lost, hangs: false, ...as })
+      const check = await checked(c)
+      nobody[name] = { class: check.found, field: check.field ?? "", gave: c.page.gave }
     }
     // Frame B says it has the focus only after the key that followed the press.
     const slow = beside({ ...entered, on: "" })

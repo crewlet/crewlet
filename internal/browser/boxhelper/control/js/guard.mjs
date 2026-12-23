@@ -511,12 +511,13 @@ export class Guard {
   // Where no document has the focus the browser took it from its window, and
   // the next key would give it back, perhaps to a frame that names a field still
   // (both pins): the page is brought to the front, which gives it back before
-  // the key, and asked again. Where still none does, as once a page took away
-  // the frame that had it, what the documents name is judged (judged).
+  // the key, or else given it itself, and asked again after each. Where still
+  // none does, what the documents name is judged (judged).
   async settled(record, copy, at) {
     const adrift = this.last.get(record)?.past === true
     let wait = false
     let fronted = false
+    let given = false
     let rested = false
     for (let rounds = 0, most = 1; ; ) {
       const owed = this.owing(record)
@@ -537,6 +538,10 @@ export class Guard {
       } else if (!focus.has && !fronted) {
         fronted = true
         await record.page.bringToFront()
+      } else if (!focus.has && !given) {
+        given = true
+        const contextId = await this.world(record.session, tree, tree.root)
+        await send(record.session, "Runtime.evaluate", { expression: "window.focus()", contextId })
       } else {
         const all = { hold, every: false, frames: new Set() }
         this.answered(record, owed, { ...(silent.size === 0 ? all : {}), tab: false, crossed: false })

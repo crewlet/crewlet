@@ -216,6 +216,7 @@ type passed struct {
 	Field  string         `json:"field"`
 	Asked  map[string]int `json:"asked"`
 	Logged []string       `json:"logged"`
+	Gave   []string       `json:"gave"`
 }
 
 // A TAB IS FOLLOWED THROUGH EVERY FRAME IT MAY PASS: on a page whose frames
@@ -248,14 +249,15 @@ func TestATabIsFollowedThroughEveryFrameItMayPass(t *testing.T) {
 				t.Errorf("a Tab through %s was found %+v, want the password field it ends in", what, p)
 			}
 		}
-		// A page brought to the front is asked a round more.
+		// A page is asked a round more once brought to the front, and once more
+		// where it was given the focus after.
 		for what, page := range map[string]struct {
 			checks []passed
 			rounds []int
 		}{
 			"with nothing focused":                      {got.Still, []int{1, 3, 0}},
 			"a Tab ran off, and brought to the front":   {got.Ended, []int{2}},
-			"that lost the focus for good before a Tab": {got.Adrift, []int{2, 4, 0}},
+			"that lost the focus for good before a Tab": {got.Adrift, []int{3, 5, 0}},
 		} {
 			if len(page.checks) != len(page.rounds) {
 				t.Fatalf("the probe checked a page %s %d times, want %d", what, len(page.checks), len(page.rounds))
@@ -394,13 +396,14 @@ func TestAPressThatGivesAFrameTheFocusSettlesAHoldsStart(t *testing.T) {
 	})
 }
 
-// WHERE NO DOCUMENT HAS THE FOCUS WHAT THEY NAME IS JUDGED: with the page
-// brought to the front and none having it still, a password field a frame names
-// is the finding, and beside a text field of a frame's the page itself is, which
-// hears the key. On the probe, on each Node.
+// WHERE NO DOCUMENT HAS THE FOCUS THE PAGE IS GIVEN IT, ELSE WHAT THEY NAME IS
+// JUDGED: brought to the front and none having it still, the page's window takes
+// it, once, and the page itself is the finding, whatever a frame names. Where it
+// does not, a password field a frame names is, and beside a text field of a
+// frame's the page itself, which hears the key. On the probe, on each Node.
 //
-// Mutations, each red: judge the page alone; take a frame's text field for the
-// focus.
+// Mutations, each red: give the page no focus; judge the page alone; take a
+// frame's text field for the focus.
 func TestWhereNoDocumentHasTheFocusWhatTheyNameIsJudged(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
@@ -411,8 +414,16 @@ func TestWhereNoDocumentHasTheFocusWhatTheyNameIsJudged(t *testing.T) {
 		if p := got.Nobody["password"]; p.Class != "sensitive" {
 			t.Errorf("beside a frame naming its password field, none with the focus, the guard found %+v, want that field", p)
 		}
-		if p := got.Nobody["text"]; p.Class != "safe" || !docID.MatchString(p.Field) {
-			t.Errorf("beside a frame naming its text field, none with the focus, the guard found %+v, want the page's document", p)
+		for what, name := range map[string]string{"naming its text field, none with the focus": "text",
+			"naming its password field, the page having taken the focus": "taken"} {
+			if p := got.Nobody[name]; p.Class != "safe" || !docID.MatchString(p.Field) {
+				t.Errorf("beside a frame %s, the guard found %+v, want the page's document", what, p)
+			}
+		}
+		for name, p := range got.Nobody {
+			if want := []string{"front", "page"}; !slices.Equal(p.Gave, want) {
+				t.Errorf("%s: the page was given the focus by %q, want %q", name, p.Gave, want)
+			}
 		}
 	})
 }
@@ -623,6 +634,46 @@ fetch('/held/stop').then(() => {
 		}
 		if slices.ContainsFunc(g.page.Beacons(0), func(b string) bool { return strings.HasPrefix(b, "secret-") }) {
 			t.Error("text reached the password field")
+		}
+	})
+}
+
+// THE PAGE HEARS THE TEXT A PERSON'S WORD LETS INTO IT: Tabs through the page
+// and a frame of another site and past their end leave no document with the
+// focus; text is then refused unknown_field naming the page's document, and once
+// the person's word is on that, the page hears the text, each time round. On
+// each pin, on the probe's clock.
+//
+// Mutation: give the page no focus.
+func TestThePageHearsTheTextAPersonsWordLetsIntoIt(t *testing.T) {
+	const rounds = 8
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		g := guardOn(t, env)
+		g.page.Serve("/round", `<!doctype html><title>Round</title><style>body{margin:0}</style>
+<input id=a style="position:absolute;left:0;top:0;width:100px;height:40px">
+<iframe src="`+g.page.Other()+`round-frame" style="position:absolute;left:0;top:60px;width:300px;height:80px;border:0"></iframe>
+<script>addEventListener('keydown', (e) => e.key === 'x' && fetch('/beacon/page-heard'))</script>`)
+		g.page.Serve("/round-frame", `<!doctype html><input id=f><script>
+addEventListener('keydown', (e) => e.key === 'x' && fetch('/beacon/frame-heard'))
+fetch('/beacon/round-ready')
+</script>`)
+		g.open(t, "round")
+		awaitBeacon(t, g.page, "round-ready")
+		c := g.panel(t)
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		tab := pressed(browser.KeyTab)
+		said := len(g.page.Beacons(1))
+		for i := range rounds {
+			ok(t, "a click into the page's field and Tabs", c.apply(t, f, clickAt(50, 20), tab, tab, tab, tab, tab), 6)
+			if i == 0 {
+				id := askedFor(t, "text past the page's end", c.apply(t, f, typed("x")), 0, docID)
+				ok(t, "the person's word on the page", c.apply(t, f, word(id)), 1)
+			}
+			ok(t, "text the person let into the page", c.apply(t, f, typed("x")), 1)
+			if heard := g.page.Beacons(said + i + 1)[said+i]; heard != "page-heard" {
+				t.Fatalf("round %d: the text the person let into the page was %s", i+1, heard)
+			}
 		}
 	})
 }
