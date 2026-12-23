@@ -518,6 +518,46 @@ func TestAJobGivenUpUnreachedAndFoundAtWorkIsLeftAtWork(t *testing.T) {
 	}
 }
 
+// A JOB WHOSE TURN'S ANSWER IS READY IS COLLECTED BY A LATE COMPLETION THAT GAVE
+// IT UP, though its harness's own passes keep its box at work: the row says that
+// nothing of it calls the seat's tools any more, which were closed as the answer
+// was announced.
+//
+// Mutation: ask the box alone whether the job is at work, and the answer waits
+// for the passes' end, up to their bound.
+func TestALateUnreachedCompletionCollectsAJobInItsPasses(t *testing.T) {
+	t.Parallel()
+	rig, over, refusing := limited(t)
+	run := rig.launch("t1")
+	late, _ := rig.givenUp(t, rig.silent)
+	rig.silent.Store(false)
+	rig.runner.PassCeiling = time.Hour
+	rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: time.Hour})
+	rig.runner.PollFunc = func(context.Context, Sandbox) (JobState, error) { return JobFinishing, nil }
+	rig.now = rig.now.Add(DefaultPollInterval)
+	if fired := rig.tick(); fired != 1 || rig.get("t1").JobPasses() == nil {
+		t.Fatalf("the control: fired %d, the job's passes %+v; want its answer announced and its passes recorded",
+			fired, rig.get("t1").JobPasses())
+	}
+	answered, completion, _ := rig.heard(t)
+	if err := rig.coordinator.OnEvent(delivery(t.Context(), answered), answered); completion.Unreached ||
+		controlResult(err).Outcome != queue.OutcomeAck {
+		t.Fatalf("the answer's completion says unreached %v and was answered %v, want it refused and owed",
+			completion.Unreached, err)
+	}
+	if got, want := over.said(), []string{"t1/" + run.LaunchID}; !slices.Equal(got, want) {
+		t.Fatalf("the jobs said to be over are %v, want %v", got, want)
+	}
+
+	*refusing = false
+	if err := rig.coordinator.OnEvent(delivery(t.Context(), late), late); err != nil {
+		t.Fatalf("the late completion answered %v", err)
+	}
+	if resumed := len(rig.resumer.calls()); resumed != 1 {
+		t.Errorf("the turn was resumed %d times, want once with its answer", resumed)
+	}
+}
+
 // A JOB GIVEN UP UNREACHED IS STILL ENDED WHERE IT IS TO END: once its turn's
 // deadline has passed, and where its launching node is ending it already, its
 // collection ends it as any job's, and one found finished is collected.

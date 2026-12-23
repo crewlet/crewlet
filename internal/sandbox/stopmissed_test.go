@@ -292,3 +292,40 @@ func TestAHandBackMakesNoStopThatIsNotItsRuns(t *testing.T) {
 		})
 	}
 }
+
+// NOR WHERE THE NODE HOLDING THE CLAIM IS GONE before it hands it back: the run
+// still reads as claimed, so the seat's next holder ends it, its box reclaimed,
+// and the lost node's hand-back, landing late, puts nothing back to work.
+//
+// Mutation: have recovery leave a dead claim be, and the job a person stopped
+// works on.
+func TestAStoppedJobIsEndedWhereItsClaimsNodeIsGone(t *testing.T) {
+	t.Parallel()
+	rig, _ := aGivenUpJob(t)
+	run := rig.get("t1")
+	if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	rig.stop(t)
+	if row := rig.get("t1"); row.Status != StatusResumed || row.Ending != nil {
+		t.Fatalf("the control: the run is %s with the ending %+v, want the stop to leave it claimed",
+			row.Status, row.Ending)
+	}
+
+	next := rig.peer(t)
+	fence := Fence{Owner: "node-b:1", Epoch: rigLease.Epoch + 1}
+	next.lease = leased(fence)
+	if err := next.RecoverSeat(t.Context(), "swe", fence.Owner, fence.Epoch, rigInbox, nil); err != nil {
+		t.Fatalf("RecoverSeat: %v", err)
+	}
+	if !rig.gone("t1") {
+		t.Errorf("the run is %s, want it ended by the seat's next holder", rig.get("t1").Status)
+	}
+	if !slices.Contains(rig.provider.KilledIDs(), run.SandboxID) {
+		t.Errorf("the boxes killed are %v, want the stopped job's %s", rig.provider.KilledIDs(), run.SandboxID)
+	}
+	back := Release{Launch: run.LaunchID, Fence: rigLease, To: StatusRunning}
+	if landed, err := rig.pending.ReleaseClaim(t.Context(), "t1", back); err != nil || landed {
+		t.Errorf("the lost node's late hand-back = %v, %v, want it refused", landed, err)
+	}
+}
