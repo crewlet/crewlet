@@ -273,10 +273,10 @@ func (runsUnread) RunsNow(context.Context) (coord.StoreNow[coord.InRuns], error)
 
 // RunsUnread has the runs' clock not answer the node until the function it
 // returns is called, and is the error it answers.
-func (n *KeptHomesNode) RunsUnread() (answers error, repair func()) {
+func (n *KeptHomesNode) RunsUnread() (repair func(), answers error) {
 	was := n.rig.coordinator.pending
 	n.rig.coordinator.pending = runsUnread{was}
-	return errRefusedCall, func() { n.rig.coordinator.pending = was }
+	return func() { n.rig.coordinator.pending = was }, errRefusedCall
 }
 
 // LeadRead is the error a launch's lead reads the box base left with, its end

@@ -130,7 +130,7 @@ func TestALaunchThatCannotAskForItsHomeEnds(t *testing.T) {
 		homes := f.homes(t, "f1eet/node-1")
 		keepOneFor(t, f, homes, "swe")
 		node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
-		unread, repair := node.RunsUnread()
+		repair, unread := node.RunsUnread()
 		if has, reason, err := node.TakeUnder(t.Context(), "t1", "t2", conversing("t2")); has || !errors.Is(err, unread) {
 			t.Fatalf("the launch = %v (%q, %v); want it ended with the store's own error", has, reason, err)
 		}
