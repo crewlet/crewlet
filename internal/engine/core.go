@@ -422,7 +422,7 @@ func (e *Engine) IAM() *iamdomain.Reader {
 // openDevices builds the browsers people are told on ([pushdevice.Devices]), one
 // for the node: it holds the company's push key and the tokens signed under it.
 func (c *core) openDevices(e *Engine) error {
-	devices, err := pushdevice.New(pushdevice.Options{
+	opts := pushdevice.Options{
 		Records: e.backends.Fleet, Identity: c.iamReader, Cipher: e.cipher, External: e.externalBase,
 		Secret: func(ctx context.Context) (string, error) {
 			// MINTED WHEREVER IT IS MISSING: no row is derived under it that a
@@ -430,7 +430,12 @@ func (c *core) openDevices(e *Engine) error {
 			// back as their browsers do (internal/pushdevice).
 			return e.companyKey(ctx, pushdevice.SecretName, func(context.Context) error { return nil })
 		},
-	})
+	}
+	// A NIL RECORDER STAYS A NIL INTERFACE, as the presence hub's does.
+	if e.metrics != nil {
+		opts.Metrics = e.metrics
+	}
+	devices, err := pushdevice.New(opts)
 	if err != nil {
 		return fmt.Errorf("engine: the browsers people are told on: %w", err)
 	}

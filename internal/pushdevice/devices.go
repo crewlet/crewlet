@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/personpush"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/webpush"
 )
 
@@ -87,7 +88,12 @@ type Records interface {
 	coord.StoreClocks
 }
 
-// Options builds [Devices]. All but Client and Now are required.
+// Metrics is the recorder messages are counted through.
+type Metrics interface {
+	Add(name string, n uint64, attrs metrics.Attrs)
+}
+
+// Options builds [Devices]. All but Client, Now and Metrics are required.
 type Options struct {
 	Records Records
 	// Identity is this node's identity rows (iamdomain.Reader).
@@ -103,6 +109,8 @@ type Options struct {
 	Client *http.Client
 	// Now is the clock tokens are signed on; nil is time.Now.
 	Now func() time.Time
+	// Metrics counts each message by its push service and what became of it.
+	Metrics Metrics
 }
 
 // Devices is the browsers the company's people are told on.
@@ -117,6 +125,10 @@ type Devices struct {
 	// failure is the next caller's to try again.
 	mu      sync.Mutex
 	sending *sending
+
+	// resting is what is left alone for now, and until when: a push service by
+	// its origin, a device by its id ([Devices.Tell]).
+	resting map[string]time.Time
 }
 
 // sending is the company's key and the sender that signs with it.
@@ -141,7 +153,10 @@ func New(o Options) (*Devices, error) {
 	if !ok {
 		return nil, errors.New("pushdevice: the keyring sealed a value that names no key")
 	}
-	return &Devices{o: o, active: active}, nil
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Devices{o: o, active: active, resting: map[string]time.Time{}}, nil
 }
 
 // Available reports whether this node sends push messages at all
@@ -213,7 +228,7 @@ func (d *Devices) List(ctx context.Context, person uuid.UUID) ([]Device, error) 
 	}
 	var out []Device
 	for _, rec := range all {
-		if d.over(ctx, rec, key) == "" {
+		if _, over := d.stands(ctx, rec, key); over == "" {
 			out = append(out, d.shown(ctx, rec))
 		}
 	}
@@ -223,19 +238,25 @@ func (d *Devices) List(ctx context.Context, person uuid.UUID) ([]Device, error) 
 
 // shown is a record as its person's list shows it.
 func (d *Devices) shown(ctx context.Context, rec coord.PushDevice) Device {
-	out := Device{ID: rec.ID, AddedAt: rec.AddedAt.Shown(), SeenAt: rec.SeenAt.Shown()}
-	for _, group := range rec.Groups {
-		// A GROUP A NEWER BUILD ADDED is one this one tells nobody of.
-		if group := personpush.Group(group); group.Valid() {
-			out.Groups = append(out.Groups, group)
-		}
-	}
+	out := Device{ID: rec.ID, Groups: groupsOf(rec), AddedAt: rec.AddedAt.Shown(), SeenAt: rec.SeenAt.Shown()}
 	at, err := open(d.o.Cipher, rec)
 	if err != nil {
 		log.WarnContext(ctx, "push_device_unopened", "device", rec.ID, "person", rec.Person, "error", err.Error())
 		return out
 	}
 	out.Agent, out.Service = at.Agent, at.Subscription.Service()
+	return out
+}
+
+// groupsOf is what a record's device is told. A GROUP A NEWER BUILD ADDED is one
+// this one tells nobody of.
+func groupsOf(rec coord.PushDevice) []personpush.Group {
+	var out []personpush.Group
+	for _, group := range rec.Groups {
+		if group := personpush.Group(group); group.Valid() {
+			out = append(out, group)
+		}
+	}
 	return out
 }
 
@@ -254,7 +275,7 @@ func (d *Devices) TurnOn(ctx context.Context, c Caller, s Stated) (Kept, error) 
 	if err != nil || kept.Off != "" {
 		return kept, err
 	}
-	answer := sending.sender.Send(ctx, s.Subscription, first)
+	answer := d.send(ctx, sending, s.Subscription, first)
 	log.InfoContext(ctx, "push_device_added", "device", kept.ID, "person", c.Person,
 		"service", s.Subscription.Service(), "answer", answer.Outcome, "status", answer.Status, "reason", answer.Reason)
 	switch answer.Outcome {
@@ -376,11 +397,14 @@ func (d *Devices) room(ctx context.Context, person, key string) error {
 	var on int
 	var removed []coord.PushDevice
 	for _, rec := range all {
-		switch {
-		case rec.Person != person:
-		case rec.Removed:
+		if rec.Person != person {
+			continue
+		}
+		if rec.Removed {
 			removed = append(removed, rec)
-		case d.over(ctx, rec, key) == "":
+			continue
+		}
+		if _, over := d.stands(ctx, rec, key); over == "" {
 			on++
 		}
 	}

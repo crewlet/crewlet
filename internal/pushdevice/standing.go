@@ -21,37 +21,38 @@ import (
 // somebody else does.
 const MaxUnseen = 90 * 24 * time.Hour
 
-// over is why a device is over, "" where it is on or this node cannot say. key
-// is the key messages go out under, "" where none do.
+// stands is what this node can say of a device: that it is on, or why it is
+// over, or, where it cannot say, neither. key is the key messages go out under,
+// "" where none do.
 //
 // ONE ITS PERSON REMOVED ENDS WITH THE PERSON ALONE. Its record is what keeps
 // that browser off, so forgotten with their sessions, signing out everywhere
 // would let the browser back on at its next sign-in.
-func (d *Devices) over(ctx context.Context, rec coord.PushDevice, key string) string {
+func (d *Devices) stands(ctx context.Context, rec coord.PushDevice, key string) (on bool, over string) {
 	lineage, err := uuid.Parse(rec.Session.Lineage)
 	if err != nil {
-		return "names no session"
+		return false, "names no session"
 	}
 	identity, err := d.o.Identity.Resolve(ctx, rec.Session.Lineage, rec.Person)
 	if rec.Removed {
 		if v := session.StandingOf(rec.Person, rec.Session.Start, identity, err); v.Row == session.RowGone {
-			return v.Detail
+			return false, v.Detail
 		}
-		return ""
+		return false, ""
 	}
 	v := session.Standing(session.Bearer{Lineage: lineage, Person: rec.Person, Epoch: rec.Session.Epoch,
 		Generation: rec.Session.Generation, StartPosition: rec.Session.Start}, identity, err)
 	switch {
 	case v.Row == session.RowGone && !v.Person.Found:
-		return v.Detail
+		return false, v.Detail
 	case key != "" && rec.Key != key:
-		return "made for a push key the company no longer has"
+		return false, "made for a push key the company no longer has"
 	case v.Row == session.RowEnded:
-		return v.Detail
+		return false, v.Detail
 	}
 	// A SESSION THAT IS GONE WHILE ITS PERSON IS NOT ran out, which ends no
 	// device; a node behind or stalled cannot say, and ends none either.
-	return ""
+	return v.Row == session.RowValid || v.Row == session.RowGone, ""
 }
 
 // Sweep ends every device that is over, forgets the ones removed or unseen for
@@ -75,7 +76,7 @@ func (d *Devices) Sweep(ctx context.Context) (int64, error) {
 	}
 	var ended int64
 	for _, rec := range all {
-		why := d.over(ctx, rec, key)
+		_, why := d.stands(ctx, rec, key)
 		if why == "" && rec.SeenAt.StoodFor(now, MaxUnseen) {
 			why = "not seen for " + MaxUnseen.String()
 		}
