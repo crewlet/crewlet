@@ -289,6 +289,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(guardAfter)
 	line(`lost`)
 	b.WriteString(claudeCapture(paths))
+	line(`chome; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }

@@ -260,6 +260,9 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
 	b.WriteString(copilotUsage())
 	b.WriteString(copilotCapture(paths))
+	// THE HOME'S BACK BEFORE THE SCRIPT EXITS, not by its EXIT trap: in one,
+	// busybox runs no trap of the put-back's own ([heldFree]).
+	line(`cput; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }

@@ -141,6 +141,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(qwenLost())
 	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
+	line(`qrestore; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }
