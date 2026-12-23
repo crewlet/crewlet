@@ -79,8 +79,10 @@ const (
 	// relookEvery is how soon a new difference is looked at again until it is gone
 	// or has stood for lookEvery: twelve looks, so that one between two members'
 	// purges or acknowledgements doesn't pass for a loss. Measured with whole
-	// copies at 1,000 writes a second, a fifth of the looks fell on one. It is
-	// also how soon a short leader held to handOverEvery is looked at again.
+	// copies at 1,000 writes a second, up to a quarter of the looks fell on one,
+	// and the longest unbroken run was 58 looks, some 0.2 s, on a stream expiring
+	// after 2 s: a minute is three hundred times that. It is also how soon a short
+	// leader held to handOverEvery is looked at again.
 	relookEvery = lookEvery / 12
 
 	// handOverEvery is the least time between two hand-overs of one stream to
