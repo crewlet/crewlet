@@ -27,6 +27,8 @@ import (
 type ChatReaderViews interface {
 	Activity(ctx context.Context, viewer string, q chatlet.ActivityQuery,
 		fresh statelog.Freshness) (chatlet.Activity, error)
+	Waiting(ctx context.Context, viewer string, q chatlet.WaitingQuery,
+		fresh statelog.Freshness) (chatlet.WaitingMessages, error)
 	Threads(ctx context.Context, viewer string, q chatlet.ThreadsQuery,
 		fresh statelog.Freshness) (chatlet.FollowedThreads, error)
 	Saved(ctx context.Context, viewer string, q chatlet.SavedQuery,
@@ -45,9 +47,13 @@ func readerMarks(state coord.ChatReadState, measured bool) chatlet.ReaderMarks {
 		return chatlet.ReaderMarks{}
 	}
 	marks := chatlet.ReaderMarks{Known: true, Cursors: state.Cursors,
-		ThreadCursors: state.ThreadCursors, Muted: make(map[string]bool, len(state.Muted))}
+		ThreadCursors: state.ThreadCursors, Muted: make(map[string]bool, len(state.Muted)),
+		Every: make(map[string]bool, len(state.Every))}
 	for _, id := range state.Muted {
 		marks.Muted[id] = true
+	}
+	for _, id := range state.Every {
+		marks.Every[id] = true
 	}
 	for _, m := range state.Threads {
 		ref := chatlet.ThreadRef{ChannelID: m.ChannelID, RootID: m.RootID}

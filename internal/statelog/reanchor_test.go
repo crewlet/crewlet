@@ -738,6 +738,15 @@ func (l *reanchorLog) put(subject, msgID string, body []byte) uint64 {
 	return l.landLocked(subject, msgID, body)
 }
 
+// forget drops the records at seqs, as a broker that lost them, or a trim, leaves the log.
+func (l *reanchorLog) forget(seqs ...uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, seq := range seqs {
+		delete(l.bySeq, seq)
+	}
+}
+
 func (l *reanchorLog) LastSeq(_ context.Context, subject string) (uint64, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -2878,6 +2887,22 @@ func TestARestoredReanchorFollowsFromOneBelowItsOwnRecord(t *testing.T) {
 		}
 		if len(f.consumer.after) != 0 {
 			t.Fatalf("a refused reanchor moved the consumer to %v", f.consumer.after)
+		}
+	})
+
+	// THE BROKER LOST IT: what it wrote is named by nobody, so the word does not cover it.
+	t.Run("over a record lost since, with it", func(t *testing.T) {
+		t.Parallel()
+		f, in := stage(t)
+		f.log.forget(7_001)
+		guard := confirmed()
+		guard.Discard = true
+		_, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
+		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 7001") || !strings.Contains(said, "retention evict") {
+			t.Fatalf("Reanchor over a record lost before its own = %v, want what works for it said", err)
+		}
+		if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 1 || len(f.consumer.after) != 0 {
+			t.Fatalf("a stopped reanchor moved the checkpoint to %s and the consumer to %v", at, f.consumer.after)
 		}
 	})
 

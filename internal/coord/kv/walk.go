@@ -414,7 +414,8 @@ var errIndexLeaderless = errors.New("the key index was answered while the " +
 // each read found.
 //
 // ErrKeyNotFound is an answer: the leader no longer holds the key (aged out,
-// removed, or its marker swept since the index read), so it is rightly absent.
+// removed, or its marker swept since the index read), so it is rightly absent;
+// one it still names and cannot read is an error ([jsapi.ErrUnread]).
 // A marker the leader answers is recorded and dropped by [visitLive]. Anything
 // else fails the listing, above all a read the leader did not answer: the
 // case a replica that is behind would have answered "not found".
@@ -504,7 +505,19 @@ func (r *leaderReader) leaderFor(key string) *jsapi.Leader {
 // message at all is ErrKeyNotFound, and a delete or purge marker is an entry
 // whose Operation says so.
 func (r *leaderReader) last(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
-	msg, err := r.leaderFor(key).Last(ctx, r.pre+key)
+	return r.newest(ctx, key, r.leaderFor(key).Last)
+}
+
+// lastIfNamed is [leaderReader.last] for a key expected to hold nothing
+// ([jsapi.Leader.LastIfNamed]).
+func (r *leaderReader) lastIfNamed(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
+	return r.newest(ctx, key, r.leaderFor(key).LastIfNamed)
+}
+
+func (r *leaderReader) newest(ctx context.Context, key string,
+	last func(context.Context, string) (jsapi.Message, error)) (jetstream.KeyValueEntry, error) {
+
+	msg, err := last(ctx, r.pre+key)
 	if errors.Is(err, jsapi.ErrNoMessage) {
 		return nil, jetstream.ErrKeyNotFound
 	}
@@ -520,7 +533,7 @@ func (r *leaderReader) last(ctx context.Context, key string) (jetstream.KeyValue
 // [jetstream.ErrKeyNotFound], as GetRevision says; a replica also says it of a
 // revision not applied YET, the answer this exists not to give.
 func (r *leaderReader) at(ctx context.Context, key string, revision uint64) (jetstream.KeyValueEntry, error) {
-	msg, err := r.leaderFor(key).At(ctx, revision)
+	msg, err := r.leaderFor(key).At(ctx, r.pre+key, revision)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return nil, jetstream.ErrKeyNotFound

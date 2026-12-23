@@ -392,6 +392,7 @@ var typedKinds = []typedKind{
 	{"statelog.UnreadError", reflect.TypeFor[*statelog.UnreadError]()},
 	{"statelog.FreshnessError", reflect.TypeFor[*statelog.FreshnessError]()},
 	{"statelog.EvictionRefusal", reflect.TypeFor[*statelog.EvictionRefusal]()},
+	{"statelog.MissingRecord", reflect.TypeFor[*statelog.MissingRecord]()},
 	{"statelog.ReadmissionRefusal", reflect.TypeFor[*statelog.ReadmissionRefusal]()},
 	{"statelog.ReanchorNotApplied", reflect.TypeFor[*statelog.ReanchorNotApplied]()},
 	{"statelog.Refused", reflect.TypeFor[*statelog.Refused]()},

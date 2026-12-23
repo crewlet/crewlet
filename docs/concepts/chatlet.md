@@ -209,9 +209,10 @@ over the rooms they may read only:
 - **Activity**: the moments somebody named them (or the whole of a room they are
   in), replies in threads they follow, and reactions to their messages, newest
   first. A reply naming them is listed once, as the mention. A mention or reply is
-  unread above their places for it, in a room they have not muted: exactly what
-  [waits on them](#what-waits-on-a-reader); each row carries the position that
-  marks it read, its thread's place for a reply. A reaction is never unread.
+  unread above their places for it, in a room they have not muted: the mentions
+  and replies among what [waits on them](#what-waits-on-a-reader); each row
+  carries the position that marks it read, its thread's place for a reply. A
+  reaction is never unread.
 - **Threads**: threads they follow, newest reply first, each with its root and
   newest replies.
 - **Saved** and **Sent**: what they saved, and what they said in every room they
@@ -233,18 +234,19 @@ room's and thread's, and Activity's unread rows. A message waits on them when it
 is unread (above both its room's place and, in a thread, the thread's), not
 theirs, not taken back, in a room they have not muted, and addressed to them:
 
-- any post in a direct conversation;
+- any post in a direct conversation, or in a room they set to every message;
 - a message naming them or the whole room, a post or a reply;
 - a reply in a thread they follow: one they started, replied in or were named in,
   or followed by hand, and not one they unfollowed.
 
 Each message counts once, wherever it qualifies twice. The engine counts it room
 by room, in every room they are in and every room they may read where they were
-named or follow a thread, each over its newest 100 messages: what is above their
-place in a room is that room's newest, so the count is exact unless all 100 are,
-and then it is a floor ("100+"). The rail (`chat_channels`) carries it room by
-room and thread by thread, so the badges cannot disagree. Reading a thread, in
-any tab, moves its place and takes its replies out of every count.
+named, follow a thread or asked for every message, each over its newest 100
+messages: what is above their place in a room is that room's newest, so the count
+is exact unless all 100 are, and then it is a floor ("100+"). The rail
+(`chat_channels`) carries it room by room and thread by thread, so the badges
+cannot disagree. Reading a thread, in any tab, moves its place and takes its
+replies out of every count.
 
 ## Search
 

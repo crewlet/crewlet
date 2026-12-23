@@ -434,11 +434,7 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if err != nil {
 		t.Fatalf("read %s's floor: %v", name, err)
 	}
-	now, err := running.log.Clock(t.Context())
-	if err != nil {
-		t.Fatalf("read %s's clock: %v", name, err)
-	}
-	newest, err := newestBelow(t.Context(), running.log.Since, to, now)
+	newest, _, err := running.log.Before(t.Context(), to)
 	if err != nil {
 		t.Fatalf("find the newest record of %s below %d: %v", name, to, err)
 	}

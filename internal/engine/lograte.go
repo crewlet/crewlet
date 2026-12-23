@@ -90,12 +90,7 @@ func bytesPerDayOf(ctx context.Context, log agedLog, stats jetstream.LogStats, l
 		// contain, its first.
 		return nil, nil
 	}
-	if stats.Messages == 0 || stats.FirstSeq > stats.LastSeq {
-		// AN ESTABLISHED LOG HOLDING NOTHING took in nothing for a day:
-		// the trim keeps every record younger than a day.
-		return statelog.PerDay(0), nil
-	}
-	from, err := firstSince(ctx, log, stats, cutoff)
+	from, err := firstSince(ctx, log, statelog.ReplayStrict, stats, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +101,11 @@ func bytesPerDayOf(ctx context.Context, log agedLog, stats jetstream.LogStats, l
 	// reading the day's records would cost tens of thousands of round trips
 	// a tick; the average misstates a rate by a fraction, not a magnitude.
 	count := min(stats.LastSeq+1-from, stats.Messages)
+	if count == 0 {
+		// AN ESTABLISHED LOG HOLDING NOTHING of the day took in nothing for
+		// one: the trim keeps every record younger than a day.
+		return statelog.PerDay(0), nil
+	}
 	bytes := math.Round(float64(count) * float64(stats.Bytes) / float64(stats.Messages))
 	return statelog.PerDay(uint64(bytes)), nil
 }

@@ -2245,7 +2245,7 @@ func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 			s.Msgs, s.FirstSeq, s.LastSeq)
 	}
 	holds("4 deleted, the last", 1, 3)
-	// Not the log's end: the leader's "none" is not believed that far ([Queue.firstHeld]).
+	// Not past the log's end, which a leader's "none" is not taken for ([Queue.firstHeld]).
 	holds("4 deleted, the last", 3, 4)
 
 	// ACROSS A LEAF'S LINK, whose server closes it on a reply as large as this log's largest
@@ -2269,7 +2269,8 @@ func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 // store, so of a log that still holds records past the checkpoint too. The reader had
 // acknowledged them and the rows are older, so kept, it would never hand them over.
 //
-// Mutation: take the answer for the log's end, and the reader is kept.
+// Mutation: take the answer ([jsapi.ErrUnread], as the index still names them) for the
+// log's end, and the reader is kept.
 func TestALeadersNoMessageFoundKeepsNoReader(t *testing.T) {
 	t.Parallel()
 	spec := probeDomain()

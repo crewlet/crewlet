@@ -46,7 +46,7 @@ type RoutingRecipient struct {
 
 	// Excerpt is what the row carried into their inbox; it differs per
 	// recipient (a mention's is the sentence naming them).
-	Excerpt string `json:"excerpt,omitempty"`
+	Excerpt string `json:"excerpt,omitempty" untrusted:"fence"`
 }
 
 // RoutingAnswer is one change's whole routing.

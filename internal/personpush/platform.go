@@ -1,0 +1,51 @@
+package personpush
+
+import (
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/notice"
+)
+
+// Platform is a platform notice as an administrator is told it; false for one
+// that asks nothing of them ([notice.ClassConversationHeld]: the engine holds
+// the conversation and somebody writing on it lets it go) and for one this
+// build has no words for, an alarm of a newer node's.
+func Platform(n notice.Notice) (Item, bool) {
+	if n.Class == notice.ClassConversationHeld {
+		return Item{}, false
+	}
+	item := Item{Source: SourcePlatform, ID: n.Class + "/" + subjectID(n.Subject), Group: GroupNeedsYou,
+		At: n.Since, Title: n.Title, Text: n.Person}
+	kind := n.Subject.Name
+	switch {
+	case n.Class == string(advisor.ClassEngineAlarm) && strings.HasPrefix(kind, "mcp_"):
+		item.Open = toolServersAddress
+	case n.Class == string(advisor.ClassEngineAlarm):
+		item.Open = condition("alarm-" + kind)
+	case n.Finding != nil:
+		// THE FINDING'S WORDS, which name what is wrong and the fix.
+		item.Title, item.Text = n.Finding.Title, n.Finding.Fix
+		item.Open = condition("setup-" + n.Finding.ID)
+	case n.Alarm != "":
+		item.Open = condition("alarm-" + n.Alarm)
+	case n.Class == notice.ClassOAuthRedirectMoved:
+		item.Open = condition("notice-" + n.Class)
+	default:
+		item.Open = condition("notice-" + strings.TrimSuffix(n.Class+"-"+n.Subject.Name, "-"))
+	}
+	return item, item.Title != ""
+}
+
+// subjectID is what a notice is about, by what does not change when it is
+// renamed: a seat's and a schedule's name is only what a person calls it.
+func subjectID(s advisor.Subject) string {
+	if s.Seat == "" && s.Unit == "" {
+		return s.Name
+	}
+	return strings.Join([]string{s.Unit, s.Seat, s.Schedule}, "/")
+}
+
+// condition is the Inbox's row of one condition, by the id the dashboard gives
+// it (dashboard/src/lib/attention.ts).
+func condition(id string) string { return addressOf(conditionAddress, id) }

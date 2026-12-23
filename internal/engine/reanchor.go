@@ -467,11 +467,11 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	}
 	if which == statelog.ReanchorRepeated {
 		in.Unheld, err = statelog.VoidedTail(ctx, running.domain, running.spec, enc, running.standing(),
-			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, Last: bound, Node: c.nodeID,
-				Evicted: running.evictedPeer(c.log)})
+			statelog.RepeatVoids{From: in.Repeats.From, Opens: next, After: in.Position, First: in.FirstSeq, Last: bound,
+				Node: c.nodeID, Evicted: running.evictedPeer(c.log)})
 		if err != nil {
 			return reanchorUnread(err, "what other nodes wrote to %s in the generations this reanchor would "+
-				"make void couldn't be read. Check the broker and re-run", stream)
+				"make void couldn't be read. %s", stream, statelog.WalkRemedy(err, false))
 		}
 		return nil
 	}
@@ -480,7 +480,7 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, c *core,
 	if err != nil {
 		return reanchorUnread(err, "couldn't read whether %s holds records written "+
 			"after the restore that this node's rows lack, and a restored reanchor "+
-			"would apply them on no node. Check the broker and re-run", stream)
+			"would apply them on no node. %s", stream, statelog.WalkRemedy(err, false))
 	}
 	return nil
 }

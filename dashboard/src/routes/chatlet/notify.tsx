@@ -35,9 +35,9 @@ export const NOTIFY_LABEL: Record<ChatNotifyLevel, string> = {
 
 /** What each level means, in a sentence under the choice. */
 export const NOTIFY_MEANS: Record<ChatNotifyLevel, string> = {
-  all: "Each new message here counts as unread for you and shows in Activity.",
+  all: "Every new message here reaches you, and replies in the threads you follow.",
   mentions:
-    "Messages that name you, @channel and direct messages reach you. Everything else is marked unread in the list until you read it.",
+    "Messages that name you or @channel reach you, and replies in the threads you follow. Everything else is marked unread in the list until you read it.",
   muted:
     "Nothing here reaches you. The room stays in your list, dimmed, and a mention of you still shows in Activity.",
 };

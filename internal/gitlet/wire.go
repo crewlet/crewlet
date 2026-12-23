@@ -2389,7 +2389,7 @@ type RoutedRecord struct {
 	RecordID   string            `json:"record_id"`
 	Position   statelog.Position `json:"position"`
 	At         time.Time         `json:"at"`
-	Excerpt    string            `json:"excerpt,omitempty"`
+	Excerpt    string            `json:"excerpt,omitempty" untrusted:"fence"`
 	Recipients []RoutedRecipient `json:"recipients"`
 }
 

@@ -579,6 +579,39 @@ func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 	}
 }
 
+// A SEQUENCE THAT HOLDS NONE IS NOT PASSED OVER, from the log's first on: the log keeps
+// every record between its ends, so the broker lost it, and it may be the very record the
+// reanchor would make void. Below the first the trim took them, which is said apart
+// ([statelog.ReanchorInputs.Gone]).
+//
+// Mutations: step over the one the broker lost; stop at those the trim took.
+func TestARepeatedReanchorStopsAtARecordTheBrokerLost(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		lost  []uint64
+		first uint64
+		stops uint64
+	}{
+		"between its ends":       {lost: []uint64{3}, first: 1, stops: 3},
+		"at its first":           {lost: []uint64{3}, first: 3, stops: 3},
+		"below what it holds":    {lost: []uint64{1, 2, 3}, first: 4},
+		"none, on a trimmed log": {lost: []uint64{1, 2}, first: 3},
+	} {
+		f := newReanchorFixture(t)
+		for range 4 {
+			writtenIn(t, f, 1, "node-c")
+		}
+		f.log.forget(tc.lost...)
+		got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log,
+			statelog.RepeatVoids{From: 1, Opens: 3, First: tc.first, Last: 4, Node: "node-a"})
+		var missing *statelog.MissingRecord
+		if got != nil || errors.As(err, &missing) != (tc.stops > 0) || tc.stops == 0 && err != nil ||
+			missing != nil && missing.Seq != tc.stops {
+			t.Errorf("lost %s: VoidedTail = %+v (%v), want it stopped at %d (0 for not at all)", name, got, err, tc.stops)
+		}
+	}
+}
+
 // THE REPEATED TRANSITION, WHOLE: the consumer and the checkpoint stay at the rows'
 // position, the row voids every generation after the one before the lost reanchor and
 // names the new record, and what lands in the other generation between the reading and
@@ -608,6 +641,20 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		}
 		if at, _ := cursorOf(t, f.estate, probeStream); at.Generation != 2 || len(f.consumer.after) != 0 {
 			t.Fatalf("a refused reanchor moved the checkpoint to %s and the consumer to %v", at, f.consumer.after)
+		}
+	})
+
+	// THE BROKER LOST IT since: the generation is open, and only leaving it gives the
+	// rows up.
+	t.Run("over a record lost since", func(t *testing.T) {
+		t.Parallel()
+		f, in := stage(t)
+		f.log.forget(3)
+		guard := confirmed()
+		guard.Discard = true
+		_, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
+		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 3") || !strings.Contains(said, "retention evict") {
+			t.Fatalf("over a record lost since the reading = %v, want what works for it said", err)
 		}
 	})
 
@@ -929,11 +976,14 @@ func offerAt(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen 
 	h.fetch.offerStored(seq, stored, e)
 }
 
-// restoredFrom re-anchors h's rows, at seq of gen, over a log restored to end at last.
+// restoredFrom re-anchors h's rows, at seq of gen, over a log restored to end at last, a
+// record they hold.
 func restoredFrom(t *testing.T, h *applyHarness, gen uint32, seq, last uint64) {
 	t.Helper()
 	f := newReanchorFixture(t)
-	f.estate, f.log.seq = h.estate, last
+	f.estate, f.log.seq = h.estate, last-1
+	f.log.put("probe.object.last", "op-last", probeBody(t, last, "op-last"))
+	holdRecord(t, h.estate, last, "op-last")
 	in := reanchorInputs()
 	in.KeyedTo, in.Generation, in.Position, in.Highest, in.FirstSeq, in.LastSeq = reanchorCreated, gen, seq, seq, 1, last
 	if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||

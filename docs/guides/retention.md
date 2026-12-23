@@ -123,7 +123,13 @@ after its state: the records' stored instants and the tombstones are its
 broker's. A log whose clock cannot be read is neither published nor purged that
 tick, as when its state cannot be. Where the log answers those but not how old its
 records are, `age_floor` is unreadable and blocks the trim, with the broker's
-answer in the term. A backup is no log's stamp: the node that
+answer in the term. So it is on a strict log whose stream leader lost records, a
+file of its disk gone or damaged, where the window begins: a purge there would
+remove them from the members that still hold them too. That lasts until a member
+that holds them leads (`nats stream cluster step-down <stream> --preferred
+<member>`, on an embedded fleet with the
+[operator key](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool))
+or they are all older than `min_age`. A backup is no log's stamp: the node that
 takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
 it there, at the latest the fleet's time can be, so no node whose beat has
 measured its clock trims on a copy older than `backup_max_age`, whichever way
@@ -1153,6 +1159,11 @@ The verb below treats it as the *restored* case and follows the log from its end
 The walk vouches for a record through the operation ledger, which travels inside every snapshot, so a record held because the adopted-from peer applied it counts. So does one applied before the log's last reanchor, as after a second restore from the same copy. It cannot vouch where the ledger has lost the record's row to its thirty-day sweep (this node's, or the donor's). The ledger records how far back it may have lost rows, and when the named record's operation is older than that, the refusal says so: the rows may hold the record after all. A record a gate dropped writes no row and reads as not held too. In each case the verb can refuse when nothing was written after the restore, and `-discard` then discards nothing. It never follows the log past a record it cannot vouch for without saying so.
 
 **Nor past records that are gone.** Where the restored log was written past this node's checkpoint and trimmed before the reanchor, it starts above the next record these rows need, and nothing on it can name what stood in between. The verb then says which sequences are gone (`Its records from 31 to 35 are gone`) and refuses without `-discard` as well. If another data node's rows hold them, keep them by replacing this node's rows with that node's.
+
+**Nor past a record the broker lost.** Where the walk finds none at a sequence between the log's ends, a trim has just removed it or the broker lost it, and nobody can say what it wrote. The verb names the sequence and refuses. A record the broker lost stops every re-run, `-discard` or not. What works is one of these:
+
+- **Let a stream member that still holds the record lead**, then re-run: `nats stream cluster step-down <stream> --preferred <member>`, on an embedded fleet with the [operator key](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool).
+- **Replace this node's rows** as above, with another data node's or, where no other serves the log, from one backup of the rows and the broker. If the verb had already opened its generation, it says so: then evict this node too, which abandons that generation.
 
 **A second restore can undo a reanchor.** If the node stopped before its rows read the record of its own reanchor, and the broker came back again from a copy older than that, another node may have re-anchored the log meanwhile, under the same generation number. The node stops as it does over any other history (`log_stopped`), or reads as past the log's end while nobody wrote a record in that place. After a `restored` reanchor the verb names the `restored` case again. After a `recreated` or `abandoned` one it names `repeated`: the log is followed from this node's own checkpoint, so what a third node wrote there before it learned of the other reanchor is applied. That can include a write its caller was told is `overtaken` or `abandoned`. Sent again under its own operation id it still lands once; under a fresh one it lands twice, so look at the object before making the change again. Where the restore undid several reanchors this node's rows had not read, all of them are done again. What other nodes wrote past the checkpoint in any generation between the one the rows stood at before and the new one doesn't fit this node's rows, so the verb names the newest such record and refuses, with the same two ways out: `-discard` keeps this node's rows, and moving its database aside takes the other node's. What an evicted node wrote there is void without asking.
 
