@@ -357,7 +357,7 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 // them: in a submodule however deep, in one of another submodule, in one of a second
 // worktree and in one named as git names its own directories; and past what a run
 // may leave among the logs, a pipe nothing writes, a link and a NUL. The commit
-// nobody made is told apart. Held on the machine's own find and grep and on busybox's.
+// nobody made is told apart. Held on the machine's own find, grep and xargs and on busybox's.
 //
 // Mutation: name the depths a submodule's log is at, prune every directory
 // called objects, read what is no plain file, or drop grep's -a, and this goes red.
@@ -365,10 +365,10 @@ func TestACommitIsFoundWhereverInACheckoutItWasMade(t *testing.T) {
 	t.Parallel()
 	busybox, err := exec.LookPath("busybox")
 	if err != nil {
-		t.Fatal("no busybox on PATH: a box may run its find and grep")
+		t.Fatal("no busybox on PATH: a box may run its find, grep and xargs")
 	}
 	applets := t.TempDir()
-	for _, name := range []string{"sh", "find", "grep", "head", "test"} {
+	for _, name := range []string{"sh", "find", "grep", "head", "test", "xargs"} {
 		if err := os.Symlink(busybox, filepath.Join(applets, name)); err != nil {
 			t.Fatal(err)
 		}

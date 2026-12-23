@@ -109,17 +109,20 @@ func MadeCommits(ctx context.Context, box Sandbox, ids []string) ([]string, erro
 // files are never entered below its git directory, nor its objects, told from a
 // submodule of that name by their pack directory. `find` picks the files, plain
 // ones alone, so a pipe among them holds no grep up, and -a has a log with a NUL
-// read as the text it is. Each script reaches its shell by the environment: a
-// `find -exec … +` takes one {}.
+// read as the text it is. Each script reaches its shell by the environment, since
+// one is quoted inside another; a batch that could not run is said, never read as no
+// match ([shellword.OverFound]).
 func madeCommitSearch(workspace string, ids []string) string {
 	var named strings.Builder
 	for _, id := range ids {
 		named.WriteString(` -e " ` + id + ` "`)
 	}
 	return `cd ` + shellword.Quote(workspace) + ` 2>/dev/null || exit ` + fmt.Sprint(madeCommitNoWorkspace) + `
-command -v find >/dev/null && command -v grep >/dev/null || exit 127
+command -v find >/dev/null && command -v grep >/dev/null && command -v xargs >/dev/null || exit 127
 LC_ALL=C; export LC_ALL
 crlines='grep -haF` + named.String() + ` -- "$@" || [ $? = 1 ]'; export crlines
-crlogs='find "$@" -type d -name objects -exec test -d {}/pack \; -prune -o -type f \( -path "*/logs/HEAD" -o -path "*/logs/refs/*" \) -exec sh -c "$crlines" sh {} +'; export crlogs
-{ find . -maxdepth ` + fmt.Sprint(madeCommitDepth) + ` -type d \( -name node_modules -o -name .venv -o -name venv -o -name .cache -o -name __pycache__ \) -prune -o -type d -name .git -prune -exec sh -c 'eval "$crlogs"' sh {} + 2>/dev/null || echo ` + madeCommitPartial + `; } | head -c ` + fmt.Sprint(madeCommitBytes)
+crlogs='` + shellword.OverFound(`find "$@" -type d -name objects -exec test -d {}/pack \; -prune -o -type f \( -path "*/logs/HEAD" -o -path "*/logs/refs/*" \) -print0`,
+		`sh -c "$crlines" _`) + `'; export crlogs
+{ ` + shellword.OverFound(`find . -maxdepth `+fmt.Sprint(madeCommitDepth)+` -type d \( -name node_modules -o -name .venv -o -name venv -o -name .cache -o -name __pycache__ \) -prune -o -type d -name .git -prune -print0`,
+		`sh -c 'eval "$crlogs"' _`) + ` 2>/dev/null || echo ` + madeCommitPartial + `; } | head -c ` + fmt.Sprint(madeCommitBytes)
 }
