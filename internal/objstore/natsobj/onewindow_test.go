@@ -793,3 +793,46 @@ func (s *replayStand) one(ctx context.Context, p *jsapi.Pulls, bound int) error 
 		}
 	}
 }
+
+// A LISTING ACROSS A LINK NAMES EVERY OBJECT, however many pulls it takes. Its
+// pulls were bounded by the window's bytes, and the server never delivers the
+// name that did not fit one: a listing on a healthy broker lost a name a pull,
+// and the collector abandoned the pieces of each. The window is small here, so
+// a few names take several pulls.
+//
+// Mutation: bound a listing's pull by bytes, and this goes red.
+func TestAListingAcrossALinkNamesEveryObject(t *testing.T) {
+	t.Parallel()
+	leaf := leafClient(t)
+	b := openWith(t, leaf, acrossLink())
+	var want []string
+	for i := range 40 {
+		name := objstore.KeyAt(time.Unix(int64(1_700_000_000+i), 0)).Name()
+		if err := b.Put(t.Context(), name, strings.NewReader("held"),
+			objstore.PutMeta{ContentType: "application/octet-stream"}); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, name)
+	}
+	slices.Sort(want)
+	small, err := jsapi.NewWindow(4 << 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	natsobj.SetWindow(b, small)
+	var names []string
+	if err := b.List(deadline(t), func(info objstore.Info) error {
+		names = append(names, info.Name)
+		return nil
+	}); err != nil {
+		t.Errorf("a listing across a link of a healthy bucket: %v", err)
+	}
+	if slices.Sort(names); !slices.Equal(names, want) {
+		t.Errorf("a listing across a link named %d of %d objects", len(names), len(want))
+	}
+	if err := b.Pending(deadline(t), func(p objstore.Pending) error {
+		return fmt.Errorf("the pieces %s of a finished object were answered as an unfinished upload", p.ID)
+	}); err != nil {
+		t.Errorf("a pass over the unfinished uploads across a link: %v", err)
+	}
+}

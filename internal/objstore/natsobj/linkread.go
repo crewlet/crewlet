@@ -17,9 +17,10 @@ import (
 // ([Config.Window]). A pull is the one thing a reader can admit, so it asks
 // every pull itself ([jsapi.Pulls]), its bytes taken from the window first and
 // given back once the pull has ended: a download's pull is one piece
-// ([pieceBound]), a walk's the window, and a message larger than either is
-// pulled again alone at the transport's bound. A slow reader holds nothing of
-// the window: what it has not handed over has already crossed.
+// ([pieceBound]), a walk's the window, a listing's the names that fill it, and
+// a message larger than its pull is pulled again alone at the transport's
+// bound. A slow reader holds nothing of the window: what it has not handed over
+// has already crossed.
 //
 // THE SILENCE IS THE LINK'S ([reading.judge]), as a put's is ([Backend.held]):
 // the consumer is made again when its heartbeats stop on a still link, or once
@@ -72,6 +73,11 @@ func (r *reading) handed(ctx context.Context) (*message, error) {
 // takes of the window: the piece and what the broker counts beside it.
 func pieceBound(want int) int { return want + deliveryOverhead }
 
+// listedName is what one name of a listing is counted at in a pull across a
+// link: the engine's own metadata is about 460 bytes delivered, its subject,
+// headers and reply subject among them.
+const listedName = 512
+
 // fill asks r's next pull, its bytes taken from the link's window first and
 // given back once the pull has ended, and reads it whole into r's hand: one
 // message of the piece a get reads next ([reading.want]), up to the batch of a
@@ -83,17 +89,27 @@ func pieceBound(want int) int { return want + deliveryOverhead }
 // that long past its end.
 func (r *reading) fill(ctx context.Context) error {
 	n, bound := r.batch, r.b.window.Size()
+	limit := bound
 	switch {
+	case r.cfg.DeliverPolicy == jetstream.DeliverLastPerSubjectPolicy:
+		// A LISTING'S PULL IS BOUNDED BY ITS NAMES, NEVER BY BYTES: the
+		// server takes a last-per-subject consumer's next message off its
+		// list before it finds the pull has no room for it, and never
+		// delivers it (nats-server v2.15.3, consumer.go's getNextMsg). A
+		// name a pull lost, and a finished object the collector abandoned.
+		n, limit = min(n, max(bound/listedName, 1)), 0
 	case r.alone:
 		n, bound, r.alone = 1, r.b.transport(), false
+		limit = bound
 	case r.want > 0:
 		n, bound = 1, pieceBound(r.want)
+		limit = bound
 	}
 	if err := r.b.window.Take(ctx, bound); err != nil {
 		return err
 	}
 	defer r.b.window.Give(bound)
-	if err := r.pulls.AskToEnd(n, bound, linkExpiry, linkHeartbeat); err != nil {
+	if err := r.pulls.AskToEnd(n, limit, linkExpiry, linkHeartbeat); err != nil {
 		return err
 	}
 	heard, read := r.heard()
