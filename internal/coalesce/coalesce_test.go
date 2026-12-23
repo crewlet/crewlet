@@ -400,70 +400,9 @@ func TestARefusedBacklogIsBoundedOldestFirst(t *testing.T) {
 	}
 }
 
-// A CHOSEN FLUSH'S REFUSED RECORDS JOIN THE BACKLOG AT ITS END, because they
-// are the newest there are.
-//
-// A chosen flush (FlushWhere: a turn's end, its own buckets) never takes the
-// backlog, so what it hands back is newer than everything already waiting.
-// Put in front, the bound's trim dropped the turn's fresh records as "the
-// oldest" at every turn's end of an outage while the hour-old backlog stayed,
-// and the retry published newest first.
-func TestARefusedChosenFlushIsTheNewestInTheBacklog(t *testing.T) {
-	t.Parallel()
-	pub := &recorder{refuse: true}
-	l := coalesce.NewBounded(pub, tallies(&lines{}), backlogBound)
-	for i := range backlogBound {
-		add(l, "old", i+1)
-		l.Flush(t.Context())
-	}
-	for i, name := range []string{"new-1", "new-2"} {
-		add(l, name, 1000+i)
-		l.FlushWhere(t.Context(), func(k string) bool { return k == name })
-	}
-	pub.setRefuse(false)
-	l.Flush(t.Context())
-	got := pub.records(t)
-	if len(got) != backlogBound {
-		t.Fatalf("published %d after the outage, want the %d the backlog holds",
-			len(got), backlogBound)
-	}
-	if got[0].N != 3 {
-		t.Errorf("the backlog's first record holds %d, want 3 — the two oldest dropped "+
-			"and the rest published oldest first", got[0].N)
-	}
-	tail := got[len(got)-2:]
-	if tail[0].Name != "new-1" || tail[1].Name != "new-2" {
-		t.Errorf("the backlog ends with %s, %s — want the two chosen flushes' records, newest last",
-			tail[0].Name, tail[1].Name)
-	}
-	for i := 1; i < len(got)-2; i++ {
-		if got[i].N < got[i-1].N {
-			t.Fatalf("record %d (%d) published after a newer one (%d)", i, got[i].N, got[i-1].N)
-		}
-	}
-}
-
-// A CHOSEN FLUSH PUBLISHES WHAT IT CHOSE, and nobody else's: every bucket it
-// leaves, and the backlog, wait for the timer they were going to be flushed by.
-func TestAChosenFlushPublishesWhatItChoseAlone(t *testing.T) {
-	t.Parallel()
-	pub := &recorder{}
-	l := coalesce.New(pub, tallies(&lines{}))
-	add(l, "t-1", 1)
-	add(l, "t-2", 1)
-	l.FlushWhere(t.Context(), func(k string) bool { return k == "t-1" })
-	if got := pub.records(t); len(got) != 1 || got[0].Name != "t-1" {
-		t.Fatalf("records = %+v, want t-1's alone", got)
-	}
-	l.Flush(t.Context())
-	if got := pub.records(t); len(got) != 2 || got[1].Name != "t-2" {
-		t.Fatalf("records = %+v, want t-2's on the next flush", got)
-	}
-}
-
-// backlogBound is the backlog cases' bound: past the three records the first
-// case overflows by and the two the second adds, so each trims from a backlog
-// that keeps a run of older records whose order can be checked.
+// backlogBound is the backlog case's bound: past the three records it overflows
+// by, so it trims from a backlog that keeps a run of older records whose order
+// can be checked.
 const backlogBound = 8
 
 // A RUNNING NODE KEEPS 4096 REFUSED RECORDS, the figure MaxPending argues for:
@@ -530,7 +469,6 @@ func TestANilLedgerIsInert(t *testing.T) {
 	var l *coalesce.Ledger[string, count]
 	add(l, "a", 1)
 	l.Flush(t.Context())
-	l.FlushWhere(t.Context(), func(string) bool { return true })
 	l.Run(t.Context())
 	l.Stop(t.Context())
 	folded := false

@@ -270,6 +270,19 @@ type CommentAnchor struct {
 	BlobOID string `json:"blob_oid"`
 }
 
+// place is a as a seat reads it: the file and line, the revision they were read
+// in and, for the base's file, that side. "" for no anchor.
+func (a *CommentAnchor) place() string {
+	if a == nil {
+		return ""
+	}
+	place := fmt.Sprintf("%s:%d, revision %d", a.Path, a.Line, a.Revision)
+	if a.Side == SideOld {
+		place += ", the old side"
+	}
+	return place
+}
+
 // Comment says something on a change: a thread of its own, or a reply to one.
 type Comment struct {
 	RepoID   string `json:"repo_id"`

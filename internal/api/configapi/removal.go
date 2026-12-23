@@ -103,7 +103,7 @@ func (e *RemovalError) Error() string {
 var jobWords = map[config.ProviderJob]string{
 	config.JobExecutor:  "coding",
 	config.JobReview:    "reviewing work",
-	config.JobTriage:    "sorting messages to a busy seat",
+	config.JobTriage:    "deciding what a busy seat takes on",
 	config.JobAssistant: "Ask Crewlet's chat",
 	config.JobAdvisor:   "the Advisor's findings",
 }

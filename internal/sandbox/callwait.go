@@ -141,6 +141,16 @@ func (r PendingRun) WaitsOnRuns() bool {
 	return slices.Contains(Awaiting, r.Status) && (r.WaitsFor != nil || r.MeetWait != nil)
 }
 
+// EndedToWait reports whether run's job asked to wait for another run or in a meet
+// and has ended: parked there ([PendingRun.WaitsOnRuns]), or STILL BEING
+// COLLECTED to park, which lasts minutes and in which it reads nothing more. The
+// one fact its readers share; each adds its own condition, and they differ:
+// [hearsInMeet] and internal/engine's mailCarriesOn.
+func (r PendingRun) EndedToWait() bool {
+	return (r.WaitsFor != nil || r.MeetWait != nil) &&
+		(slices.Contains(Awaiting, r.Status) || r.Status == StatusResumed)
+}
+
 // WaitsOnPerson reports whether run is parked on a person's answer: a question
 // ([Awaiting]) the engine does not carry on itself ([PendingRun.EngineAnswers]).
 func (r PendingRun) WaitsOnPerson() bool {

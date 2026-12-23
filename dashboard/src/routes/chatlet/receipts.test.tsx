@@ -86,7 +86,7 @@ describe("the words", () => {
   // A RUNNING TURN'S TAKE IS ON THE RECEIPT. Mutation: drop `taken` from
   // reachRecipients, count a joined take as answered, or say nothing of a
   // hand-back, and this goes red.
-  test("say a seat's running turn took the message, joined, absorbed or handed back", () => {
+  test("say a seat's running turn took the message, joined, handed back, stopped or unknown", () => {
     const got = reachRecipients(
       {
         recipients: [
@@ -102,7 +102,7 @@ describe("the words", () => {
       (at) => at.slice(11, 16),
       [
         { handle: "pm", as: "joined", at: "2026-01-01T00:01:00Z" },
-        { handle: "qa", as: "absorbed", at: "2026-01-01T00:01:00Z" },
+        { handle: "qa", as: "a_newer_take", at: "2026-01-01T00:01:00Z" },
         { handle: "sre", as: "joined", at: "2026-01-01T00:01:00Z" },
         { handle: "ops", as: "handed_back", at: "2026-01-01T00:01:00Z" },
         { handle: "dev", as: "stopped", at: "2026-01-01T00:03:00Z" },
@@ -119,8 +119,7 @@ describe("the words", () => {
         id: "qa",
         name: "qa",
         reason: undefined,
-        answered: true,
-        answeredAt: "nothing to answer, read in its running work at 00:01",
+        answered: false,
       },
       { id: "sre", name: "sre", reason: undefined, answered: true, answeredAt: "00:02" },
       {

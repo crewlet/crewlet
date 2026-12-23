@@ -324,8 +324,9 @@ func (d *runsDesk) Around(ctx context.Context, turnID string) ([]prompts.RunArou
 	return out, nil
 }
 
-// aroundOf is run as caller's run is shown it: its turn, seat, stage and item,
-// and only where it works for caller's requester its conversation's kind,
+// aroundOf is run as caller's run is shown it: its turn, seat, stage, item and
+// whether it is in caller's conversation, and only where it works for caller's
+// requester its conversation's kind,
 // branch, start and title, the title under what its turn was asked's label
 // ([provenance.ExecutorSession]); another requester's task carries their data
 // (ADR-0109).
@@ -334,13 +335,14 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 		Turn: run.TurnID, Seat: run.AgentHandle, OwnSeat: run.AgentHandle == caller.AgentHandle,
 		Stage: string(sandbox.StageOf(run)), Item: itemOf(run), SameRequester: sandbox.SameRequester(caller, run),
 		TakesMessages: d.takesMessages(run),
+		// THE CALLER'S OWN CONVERSATION, so saying it is there gives nothing away.
+		SameConversation: run.ConversationKey != "" && run.ConversationKey == caller.ConversationKey,
 	}
 	if !out.SameRequester {
 		return out
 	}
 	out.Started, out.Branch = run.CreatedAt, run.Branch
 	out.Conversation = conversationKind(run.ConversationKey)
-	out.SameConversation = run.ConversationKey != "" && run.ConversationKey == caller.ConversationKey
 	out.Title, out.Label = titleOf(run.TaskDescription), provenance.ExecutorSession(run.AgentHandle)
 	return out
 }

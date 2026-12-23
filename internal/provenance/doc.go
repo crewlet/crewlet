@@ -121,8 +121,8 @@
 //
 // # A model that judges for a seat
 //
-// A model that decides something for a seat — the wake triage reading a
-// message that arrived mid-turn — reads somebody else's words. It reads them
+// A model that decides something for a seat — its intake reading a
+// message about new work — reads somebody else's words. It reads them
 // fenced like the seat does, labelled as the trigger labels them, and its
 // system prompt carries [StandingInstruction]; but under a [Boundary] minted
 // for each call rather than the turn's, because a model can echo the token it

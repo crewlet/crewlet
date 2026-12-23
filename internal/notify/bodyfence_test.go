@@ -196,3 +196,30 @@ func TestAPromptlessSourceFencesItsBodyAsANotification(t *testing.T) {
 		t.Errorf("the body reaches the seat outside its fence:\n%s", outside)
 	}
 }
+
+// ONLY WORDS THE ACTOR WROTE ARE A COMMENT, since a run is told the actor wrote
+// them: an event that carries somebody else's words, names no writer, or has
+// none, is declared no comment.
+//
+// Mutation: declare a comment whoever wrote its words, or one with no writer or
+// no words, and a case goes red.
+func TestOnlyWordsTheirActorWroteAreDeclaredAComment(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		author, actor, body string
+		comment             bool
+	}{
+		"the actor's own":  {"ada", "ada", "ship it", true},
+		"somebody else's":  {"ada", "bob", "ship it", false},
+		"nobody's named":   {"", "bob", "ship it", false},
+		"nobody at all":    {"", "", "ship it", false},
+		"an actor unnamed": {"ada", "", "ship it", false},
+		"no words":         {"ada", "ada", " \n", false},
+	} {
+		meta := map[string]string{notify.BodyAuthorField: c.author, notify.ActorField: c.actor}
+		got := notify.Commented(meta, c.body, "main.go:7")
+		if (got != nil) != c.comment || got != nil && got.On != "main.go:7" {
+			t.Errorf("%s: declared %+v, want a comment %v", name, got, c.comment)
+		}
+	}
+}

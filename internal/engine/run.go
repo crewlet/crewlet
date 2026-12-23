@@ -1217,7 +1217,7 @@ type Engine struct {
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).
 	runSteers *runSteers
 	// wakeRouters is this node's routers of its busy seats' held inboxes
-	// (wakerouter.go, ADR-0167).
+	// (wakerouter.go, ADR-3065).
 	wakeRouters seatRouters
 	// runWaits is this node's watches over its seats' runs parked by
 	// `wait_for_run` (runwaits.go, ADR-0176).

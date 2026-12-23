@@ -164,7 +164,7 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 // and its item's charge both read: its phases as their records state them (a
 // phase resumed across a park is paid by the segment it finished in, never
 // twice) and the run it collected: that run's usage. No auxiliary call is in
-// it: a wake triage's spend is the ledger's alone (ADR-0022).
+// it: its spend is the ledger's alone (ADR-0022).
 func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 	return types.TurnTokens{
 		Input:      spend.InputTokens + t.jobInput,
@@ -255,22 +255,18 @@ type turnRecorder interface {
 
 // endSegment closes one segment of a turn — however it ended, so no path can
 // drift into another order — in the order its readers rely on: card fitted,
-// the turn's auxiliary records flushed, end published, charge written.
+// end published, charge written.
 //
-// THE END FOLLOWS ITS COST: the Turn screen refetches once when the turn ends,
-// so every record the ledger holds under the turn (its wake triages, made while
-// its run was parked) must be on the stream before the completion
-// ([auxspend.Ledger.FlushTurn]). THE CHARGE FOLLOWS THE END, so the task's
-// turn row never links a turn still running. The order moves publishing, never
+// THE CHARGE FOLLOWS THE END, so the task's turn row never links a turn still
+// running. The order moves publishing, never
 // measuring: duration and wall time both end at [segmentCharge.ended].
 func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner.Spend,
 	res turn.Result, err error, charge segmentCharge,
 ) {
 	// FROZEN AT ITS MEASURED END, which its record states, before the card
-	// and the flush below delay that record (ADR-0202).
+	// below delays that record (ADR-0202).
 	e.busy.end(tel, charge.ended)
 	ready := e.cardsFor(charge)
-	e.auxSpend.FlushTurn(ctx, tel.runID)
 	e.publishTurnCompleted(ctx, tel, spend, res, err, charge.ended)
 	e.recordTurnSpend(ctx, ready)
 	if !res.Suspended {

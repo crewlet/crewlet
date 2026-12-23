@@ -187,8 +187,8 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 }
 
 // A COLLEAGUE IN A MEET IS ANSWERED IN THE MEET, ONLY WHERE ONE ASKS: a meet's
-// start and a colleague's question owe a meet's answer, off the wire too, and
-// such a wake is never absorbed by a running run; Crewlet's own word, even one
+// start and a colleague's question owe a meet's answer, off the wire too;
+// Crewlet's own word, even one
 // marked as asking, its close and a message asking nothing owe nothing. A tool
 // obligation beside a meet's wins in either order, since a meet tool delivers
 // nothing; and the turn's end names the meet as where it was owed.
@@ -215,10 +215,6 @@ func TestAColleagueInAMeetIsAnsweredInTheMeetOnlyWhereOneAsks(t *testing.T) {
 	} {
 		if got := ReplyFor([]*events.Event{tc.ev}); got.Kind != tc.want {
 			t.Errorf("%s owes %s, want %s", name, got, tc.want)
-		}
-		owes := tc.want == turn.ReplyMeet
-		if got := absorbable(wakeFacts{owes: owesAnything(tc.ev), here: true}); got == owes {
-			t.Errorf("%s: absorbable by a running run %v, want %v", name, got, !owes)
 		}
 	}
 	raw, err := json.Marshal(asked)

@@ -16,7 +16,7 @@ const (
 	// JobReview is a seat's reviewer chain, written flat (`llm_review`) or
 	// inside the `llm` mapping (`llm.review`), as every satellite is.
 	JobReview ProviderJob = "review"
-	// JobTriage is a seat's busy-seat wake triage's chain (ADR-0168).
+	// JobTriage is a seat's chain for its intake (ADR-0169).
 	JobTriage ProviderJob = "triage"
 	// JobAssistant is `assistant.model`, the model Ask Crewlet runs on.
 	JobAssistant ProviderJob = "assistant"
