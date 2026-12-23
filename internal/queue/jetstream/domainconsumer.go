@@ -309,20 +309,24 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 				"metadata group that has not settled")
 	})
 	defer stop()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("jetstream: reset the domain consumer %s on %s: %w",
+			c.name, c.stream, err)
+	}
 	// The delete is budgeted and re-asked like the create: an adoption's ctx
 	// has no deadline, leaving the request term (jsapi.RequestTerm, five
 	// seconds) to fail a request the group dropped. Asking twice is safe: a
 	// delete that landed is not-found the second time, the answer wanted.
-	deleteCtx, cancelDelete := context.WithTimeout(ctx, c.q.provisioning().Budget)
+	remove := func(ctx context.Context) error {
+		err := c.q.deleteConsumer(ctx, c.stream, c.name)
+		if errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return nil
+		}
+		return err
+	}
+	deleteCtx, cancelDelete := outliving(ctx)
 	defer cancelDelete()
-	if err := c.q.provisioning().Ask(deleteCtx,
-		func(ctx context.Context) error {
-			err := c.q.js.DeleteConsumer(ctx, c.stream, c.name)
-			if errors.Is(err, jetstream.ErrConsumerNotFound) {
-				return nil
-			}
-			return err
-		}, nil); err != nil {
+	if err := remove(deleteCtx); err != nil {
 		return fmt.Errorf("jetstream: reset the domain consumer %s on %s: %w",
 			c.name, c.stream, err)
 	}
@@ -331,18 +335,21 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	// with its inbox; the new consumer hands them over again.
 	c.dropLocked()
 	c.acked.Store(after)
-	// Through [jsprovision.Place], with a budget of its own: placed by the
-	// same metadata group as the durable consumers beside it, it meets the
-	// same placement refusals and unanswered requests.
+	// Through [jsprovision.Timing.Remake], with a budget of its own: placed by
+	// the same metadata group as the durable consumers beside it, it meets the
+	// same placement refusals and unanswered requests, and what the deleted one
+	// left on the broker's disk besides ([DomainConsumer.asMade]).
 	createCtx, cancelCreate := context.WithTimeout(ctx, c.q.provisioning().Budget)
 	defer cancelCreate()
 	var cons jetstream.Consumer
-	err := c.q.provisioning().Place(createCtx,
+	err := c.q.provisioning().Remake(createCtx, remove,
 		func(ctx context.Context) error {
 			c.q.noteConsumerProposal()
 			var e error
-			cons, e = c.q.js.CreateConsumer(ctx, c.stream, config)
-			return e
+			if cons, e = c.q.js.CreateConsumer(ctx, c.stream, config); e != nil {
+				return e
+			}
+			return c.asMade(ctx, cons.CachedInfo(), after)
 		}, func() {
 			c.q.log.Info("jetstream_domain_consumer_awaiting_peers",
 				"stream", c.stream, "consumer", c.name,
@@ -355,6 +362,40 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	}
 	c.cons, c.place = cons, after+1
 	return nil
+}
+
+// outliving is ctx for a delete whose end the next create has to know: a caller that
+// stops waiting leaves it [resumeBound] more to be answered. A loop halted while it
+// rebuilt its reader gave its delete up unanswered, and the reanchor it was halted for
+// asked for the same delete, was told "not found" with the first still at work, and
+// created over it. A deadline of ctx's ends both.
+func outliving(ctx context.Context) (context.Context, context.CancelFunc) {
+	asked := context.WithoutCancel(ctx)
+	var cancel context.CancelFunc
+	if until, set := ctx.Deadline(); set {
+		asked, cancel = context.WithDeadline(asked, until)
+	} else {
+		asked, cancel = context.WithCancel(asked)
+	}
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(resumeBound, cancel) })
+	return asked, func() { stop(); cancel() }
+}
+
+// asMade is [jsprovision.ErrLeftover] for a consumer just made to resume from after that
+// stands elsewhere, by its create's own answer: it took the deleted one's state file for
+// its own, and past the checkpoint it would skip records no later look asks after.
+//
+// A write of the old state that lands behind this look leaves the place the broker holds
+// as it is, and the next delivery writes that over it. STILL OPEN: an outside single
+// server restarted before that delivery reads the old state. An embedded broker restarts
+// with its node, whose open judges the reader again.
+func (c *DomainConsumer) asMade(ctx context.Context, info *jetstream.ConsumerInfo, after uint64) error {
+	drift, _, _ := c.driftFrom(ctx, info, after)
+	if drift == driftNone {
+		return nil
+	}
+	return fmt.Errorf("%w: delivered through %d, acknowledged through %d", jsprovision.ErrLeftover,
+		info.Delivered.Stream, info.AckFloor.Stream)
 }
 
 // dropLocked has the handle name no consumer and ends its pull, with what that held.
@@ -676,9 +717,11 @@ func (c *DomainConsumer) afterFailedRebuild(ctx context.Context, drift consumerD
 		// neither gives a record away, and both came from [domainConsumerConfig].
 		//
 		// WHERE THE OLD ONE STANDS IS LEFT UNSAID, so the loop's start puts
-		// it back once the broker can ([DomainConsumer.ResumeAt]).
+		// it back once the broker can ([DomainConsumer.ResumeAt]). So is where one
+		// stands that was made over what the old one left.
 		info := held.CachedInfo()
-		rebuilt = info != nil && !info.Created.Equal(judged.Created)
+		rebuilt = info != nil && !info.Created.Equal(judged.Created) &&
+			!errors.Is(resetErr, jsprovision.ErrLeftover)
 		c.mu.Lock()
 		c.cons, c.place = held, 0
 		if rebuilt {

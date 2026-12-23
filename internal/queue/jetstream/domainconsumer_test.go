@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -3215,7 +3217,236 @@ func (f *silentJS) CreateConsumer(ctx context.Context, _ string,
 		return nil, err
 	}
 	f.creates++
-	return reportingConsumer{info: &jetstream.ConsumerInfo{Config: cfg}}, nil
+	return reportingConsumer{info: madeFrom(cfg)}, nil
+}
+
+// A READER MADE AGAIN RIGHT AFTER ITS DELETE STARTS WHERE IT WAS ASKED TO, whatever the
+// deleted one left on the broker's disk: its state file, which the broker takes for the new
+// one's, or a write of it still under way, over which the create fails. Each is laid there
+// as the first delete is answered, and the broker is the real one.
+//
+// Mutations: the create's answer not judged, and the reader made over the state file skips 2
+// to 4; [jsprovision.Timing.Remake] left at the first create, and the other is refused.
+func TestAReaderMadeOverWhatTheDeletedOneLeftStartsAtItsPlace(t *testing.T) {
+	t.Parallel()
+	const stream = "CREWLET_LEFT_LOG"
+	for name, leave := range map[string]func(dir string, state []byte) error{
+		"its state": func(dir string, state []byte) error {
+			return os.WriteFile(filepath.Join(dir, "o.dat"), state, 0o600)
+		},
+		"a write under way": func(dir string, _ []byte) error {
+			return os.Mkdir(filepath.Join(dir, "o.dat.tmp"), 0o700)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := newQueueWith(t, Config{StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes})
+			if err := q.EnsureDomainStream(t.Context(), DomainStream{Name: stream,
+				Subjects: []string{"crewlet.left.log.>"}, MaxBytes: 16 << 20, Duplicates: time.Minute}); err != nil {
+				t.Fatalf("EnsureDomainStream: %v", err)
+			}
+			log, err := q.DomainLog(t.Context(), stream)
+			if err != nil {
+				t.Fatalf("open the log: %v", err)
+			}
+			cons, err := q.DomainConsumer(t.Context(), stream, "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			dir := filepath.Join(q.cfg.StoreDir, "jetstream", "$G", "streams", stream, "obs", cons.Name())
+			made, err := os.ReadFile(filepath.Join(dir, "o.dat"))
+			if err != nil {
+				t.Fatalf("read the state the broker made the consumer with: %v", err)
+			}
+			appendN(t, log, "crewlet.left.log.task", 4)
+			fetchAll(t, cons, 4)
+			awaitAcknowledged(t, cons, 4)
+			var state []byte
+			waitUntil(t, "the broker to write what the reader read", func() bool {
+				state, err = os.ReadFile(filepath.Join(dir, "o.dat"))
+				return err == nil && !bytes.Equal(state, made)
+			})
+
+			js := &leavingJS{JetStream: q.js, leave: func() error {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					return err
+				}
+				return leave(dir, state)
+			}}
+			q.js = js
+			if err := cons.Reset(t.Context(), 1); err != nil {
+				t.Fatalf("Reset: %v", err)
+			}
+			if js.deletes != 2 {
+				t.Errorf("the consumer was deleted %d time(s), want 2: once more for what the first left", js.deletes)
+			}
+			if got := seqsOf(fetchAll(t, cons, 3)); !slices.Equal(got, []uint64{2, 3, 4}) {
+				t.Errorf("a reader made again at 1 was handed %v, want 2 to 4", got)
+			}
+		})
+	}
+}
+
+// leavingJS has leave run as the first delete it is asked for is answered.
+type leavingJS struct {
+	jetstream.JetStream
+	leave   func() error
+	deletes int
+}
+
+func (f *leavingJS) DeleteConsumer(ctx context.Context, stream, consumer string) error {
+	err := f.JetStream.DeleteConsumer(ctx, stream, consumer)
+	if f.deletes++; f.deletes == 1 && err == nil {
+		return f.leave()
+	}
+	return err
+}
+
+// A RESET'S DELETE OUTLIVES ITS CALLER until it is answered, for [resumeBound] at most: a
+// loop halted while it rebuilds its reader is followed by a reset of the same reader, whose
+// create must not meet the first delete still at work.
+//
+// Mutations: the delete on the caller's own context, and it is given up as the caller is;
+// no bound, and the second waits the provisioning budget out.
+func TestAResetsDeleteOutlivesItsCaller(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		answers bool
+		waits   time.Duration
+	}{
+		"answered":       {answers: true},
+		"never answered": {waits: resumeBound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				js := &haltedDeleteJS{halt: cancel, answers: tc.answers}
+				q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.Default()}
+				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__halted"}
+				began := time.Now()
+				if err := c.Reset(ctx, 3); !errors.Is(err, context.Canceled) {
+					t.Errorf("a reset whose caller was halted answered %v, want that it was canceled", err)
+				}
+				if took := time.Since(began); took != tc.waits {
+					t.Errorf("the reset waited %s for its delete, want %s", took, tc.waits)
+				}
+				if js.givenUp == tc.answers {
+					t.Errorf("the delete was given up: %v, want %v", js.givenUp, !tc.answers)
+				}
+			})
+		})
+	}
+}
+
+// haltedDeleteJS has the caller halted while it waits for a delete's answer.
+type haltedDeleteJS struct {
+	jetstream.JetStream
+	halt    context.CancelFunc
+	answers bool
+	givenUp bool
+}
+
+func (f *haltedDeleteJS) DeleteConsumer(ctx context.Context, _, _ string) error {
+	f.halt()
+	if !f.answers {
+		<-ctx.Done()
+	}
+	f.givenUp = ctx.Err() != nil
+	return ctx.Err()
+}
+
+func (f *haltedDeleteJS) CreateConsumer(ctx context.Context, _ string,
+	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+
+	return reportingConsumer{info: madeFrom(cfg)}, ctx.Err()
+}
+
+// A DELETE STILL AT WORK WHEN ITS WAIT RUNS OUT is what the next reset meets: the reader is
+// gone by name and its state is not, so every create takes the old place until the files
+// go. The reset ends at the place it was asked for, or, where they never go, in an error
+// naming the reader, that place and the one the broker answers.
+//
+// Mutation: the create's answer not judged, and both cases end at once, past the checkpoint.
+func TestAResetBesideADeleteStillAtWorkEndsAtItsPlaceOrSaysWhere(t *testing.T) {
+	t.Parallel()
+	const name = "statelog__slow"
+	for title, tc := range map[string]struct {
+		// ends is how long the first delete is at work.
+		ends time.Duration
+		says []string
+	}{
+		"the files go after the wait": {ends: resumeBound + 2*time.Second},
+		"the files never go": {ends: time.Hour, says: []string{name, "at 1:", "delivered through 4",
+			"acknowledged through 4"}},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				until := time.Now().Add(tc.ends)
+				js := &slowDeleteJS{gone: func() bool { return !time.Now().Before(until) }}
+				q := &Queue{js: js, log: slog.Default()}
+				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: name}
+				halted, halt := context.WithCancel(t.Context())
+				js.halt = halt
+				if err := c.Reset(halted, 1); !errors.Is(err, context.Canceled) {
+					t.Fatalf("the halted loop's reset answered %v, want that it was canceled", err)
+				}
+
+				err := c.Reset(t.Context(), 1)
+				if tc.says == nil {
+					if err != nil || c.place != 2 || c.cons.CachedInfo().Delivered.Stream != 1 {
+						t.Fatalf("the reset beside it answered %v with the reader at %d, want it at 2", err, c.place)
+					}
+					if js.creates < 2 {
+						t.Errorf("the reader was made %d time(s): it never met the old state, so the case is empty", js.creates)
+					}
+					return
+				}
+				if !errors.Is(err, jsprovision.ErrLeftover) || c.cons != nil {
+					t.Fatalf("the reset answered %v and holds %v, want the leftover said and no reader", err, c.cons)
+				}
+				for _, said := range tc.says {
+					if !strings.Contains(err.Error(), said) {
+						t.Errorf("the error lacks %q: %v", said, err)
+					}
+				}
+			})
+		})
+	}
+}
+
+// slowDeleteJS is a broker whose first delete takes the consumer off its stream at once and
+// is at its files until they are gone, which a create meanwhile takes for its own.
+type slowDeleteJS struct {
+	jetstream.JetStream
+	gone             func() bool
+	halt             context.CancelFunc
+	deletes, creates int
+}
+
+func (f *slowDeleteJS) DeleteConsumer(ctx context.Context, _, _ string) error {
+	if f.deletes++; f.deletes > 1 {
+		return jetstream.ErrConsumerNotFound
+	}
+	f.halt()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *slowDeleteJS) CreateConsumer(_ context.Context, _ string,
+	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+
+	f.creates++
+	info := madeFrom(cfg)
+	if !f.gone() {
+		info.Delivered.Stream, info.AckFloor.Stream = 4, 4
+	}
+	return reportingConsumer{info: info}, nil
+}
+
+func (f *slowDeleteJS) Stream(context.Context, string) (jetstream.Stream, error) {
+	return firstSurvivorStream{first: 1}, nil
 }
 
 // A CONSUMER LOST BEFORE IT DELIVERED ANYTHING COMES BACK: its reader's pull is refused
