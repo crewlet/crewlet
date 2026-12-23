@@ -94,9 +94,9 @@ func (r *rebuild) readRows(ctx context.Context, place, read string, n int, each 
 			return r.refused(err)
 		}
 		for _, c := range row.cells {
-			clean, err := r.clean(ctx, c.v)
-			if err != nil {
-				return err
+			clean, readErr := r.clean(ctx, c.v)
+			if readErr != nil {
+				return readErr
 			}
 			if !clean {
 				return errStoreRefused(r.e.name, "its copy holds a value its scrub did not write, in %s", place)
