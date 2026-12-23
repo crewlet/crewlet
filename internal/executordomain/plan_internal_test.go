@@ -32,7 +32,8 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 		}
 	})
 	covered := []string{"executor_sessions", "executor_session_tombs", "executor_seat_removals",
-		"executor_session_serves", "executor_session_media", "executor_session_summaries",
+		"executor_session_serves", "executor_ended_turns", "executor_ended_serves",
+		"executor_session_media", "executor_session_summaries",
 		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
 		"executor_harness_turns", "executor_harness_left_out",
 		"executor_harness_removals", "executor_plan_resets",
@@ -220,6 +221,20 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 			executorPlanned: executorPlanned{servedSinceStatement, []any{seat, key, 1, 0}},
 			indexes:         []string{servesLineIdx, sessionKey},
 		},
+		"a conversation's taken turns ended since": seek(endedConversationIdx, takenConversationSinceStatement,
+			seat, key, 1, 0),
+		"a work item's taken turns ended since": seek(endedItemIdx, takenItemSinceStatement, seat, "worklet:t-1", 1, 0),
+		"the taken served turns ended since":    seek(endedServesLineIdx, takenServedSinceStatement, seat, key, 1, 0),
+
+		// WHAT IS KEPT OF A TURN WHOSE ROW A LATER END TOOK, by its key.
+		"how a turn ended, before its row goes": seek(sessionKey, readEndedStatement, seat, turn),
+		"how a taken turn ended":                seek(endedTurnKey, takenTurnStatement, seat, turn),
+		"a taken turn's end deleted":            seek(endedTurnKey, deleteEndedStatement, seat, turn),
+		"a taken turn's served rows deleted":    seek(endedServesKey, deleteEndedServesStatement, seat, turn),
+		"that a turn served one kept": {
+			executorPlanned: executorPlanned{keepServedStatement, []any{seat, turn, key, 1}},
+			indexes:         []string{servesKey},
+		},
 
 		// THE TURNS A CONVERSATION READS AS SERVED, each joined to its row by
 		// the row's key: the newest that names a session, the newest ends.
@@ -395,6 +410,8 @@ func executorCensuses() map[string]executorPlanned {
 		"a conversation's served sessions": {servedSiblingsCountStatement,
 			[]any{"ana", "chat:room", "turn"}},
 		"a removed seat's served rows deleted": {seatServedStatement, []any{"ana"}},
+		"a removed seat's taken turns":         {seatEndedStatement, []any{"ana"}},
+		"a removed seat's taken served rows":   {seatEndedServesStatement, []any{"ana"}},
 		"a removed seat's media deleted":       {seatMediaDeleteStatement, []any{"ana"}},
 		"a removed seat's summaries deleted":   {seatSummariesStatement, []any{"ana"}},
 		"a removed seat's harness files":       {seatHarnessFilesStatement, []any{"ana"}},

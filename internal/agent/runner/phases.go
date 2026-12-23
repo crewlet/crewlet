@@ -276,10 +276,9 @@ type RunsAround interface {
 	Tools() []tools.Callable
 
 	// Meanwhile is every turn of the seat that ended, since turnID's turn
-	// began, in its conversation or on its work item, but except, whose end the
-	// run is told another way; briefed is the position its last brief told
-	// them through, zero for none.
-	Meanwhile(ctx context.Context, turnID string, briefed int64, except string) (prompts.Meanwhile, error)
+	// began, in its conversation or on its work item; briefed is the position
+	// its last brief told them through, zero for none.
+	Meanwhile(ctx context.Context, turnID string, briefed int64) (prompts.Meanwhile, error)
 }
 
 // Meets is the engine's meet desk as a run's launch reads it.

@@ -23,19 +23,18 @@ type aroundRuns struct {
 
 	// meanwhile is what [aroundRuns.Meanwhile] answers, for the mark it is asked
 	// after; nil for no turn ended.
-	meanwhile func(briefed int64, except string) (prompts.Meanwhile, error)
+	meanwhile func(briefed int64) (prompts.Meanwhile, error)
 }
 
 func (a aroundRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
 	return a.around, nil
 }
 
-func (a aroundRuns) Meanwhile(_ context.Context, _ string, briefed int64,
-	except string) (prompts.Meanwhile, error) {
+func (a aroundRuns) Meanwhile(_ context.Context, _ string, briefed int64) (prompts.Meanwhile, error) {
 	if a.meanwhile == nil {
 		return prompts.Meanwhile{}, nil
 	}
-	return a.meanwhile(briefed, except)
+	return a.meanwhile(briefed)
 }
 
 func (aroundRuns) Tools() []tools.Callable {
@@ -127,15 +126,15 @@ func TestACarriedOnRunIsToldWhatItsSeatDidMeanwhileOnce(t *testing.T) {
 		return prompts.SeatTurn{TurnEnding: prompts.TurnEnding{Turn: ask, Outcome: "completed", Ask: ask},
 			ForKind: "seat", For: "bob", SameConversation: true, Position: position}
 	}
-	read := func(briefed int64, _ string) (prompts.Meanwhile, error) {
+	read := func(briefed int64) (prompts.Meanwhile, error) {
 		return prompts.Meanwhile{Turns: []prompts.SeatTurn{turn(5, "told before"), turn(15, "ended since")},
 			Total: 2, Unbriefed: 1, Briefed: briefed, Through: 20}, nil
 	}
-	failed := func(int64, string) (prompts.Meanwhile, error) { return prompts.Meanwhile{}, errors.New("no log") }
+	failed := func(int64) (prompts.Meanwhile, error) { return prompts.Meanwhile{}, errors.New("no log") }
 	for path, carry := range paths {
 		for name, tc := range map[string]struct {
 			last          int64
-			read          func(int64, string) (prompts.Meanwhile, error)
+			read          func(int64) (prompts.Meanwhile, error)
 			before, since bool
 			through       int64
 		}{
@@ -168,27 +167,17 @@ func TestACarriedOnRunIsToldWhatItsSeatDidMeanwhileOnce(t *testing.T) {
 }
 
 // A CARRIED-ON RUN REACHES THE RUNS AROUND IT NOW: its brief lists them and it is
-// offered their tools, though it was launched alone; and it is asked for the turns
-// ended meanwhile less the run it waited for, whose end its answer tells.
+// offered their tools, though it was launched alone.
 //
-// Mutation: offer a relaunch only what its launch was offered, or ask with nothing
-// left out, and this goes red.
+// Mutation: offer a relaunch only what its launch was offered, and this goes red.
 func TestACarriedOnRunReachesTheRunsAroundItNow(t *testing.T) {
 	t.Parallel()
-	var except string
 	_, req := guarded{basis: keptBasis, prep: noRestart, carry: func(r *runner.Resume) {
 		r.Asked = &runner.Asked{Question: "Waiting for another run: it pushes first", BoxKept: true,
 			Answer: "The run you waited for left its seat: ended.",
 			Waited: &types.RunWaited{Turn: "run-t", Seat: "cto", Left: types.RunLeftEnded, Outcome: "completed"}}
 	}, runs: aroundRuns{around: []prompts.RunAround{{Turn: "t-2", Seat: "cto", OwnSeat: true, Stage: "running",
-		SameRequester: true, Title: "add the logout button", Label: provenance.ExecutorSession("cto")}},
-		meanwhile: func(_ int64, waited string) (prompts.Meanwhile, error) {
-			except = waited
-			return prompts.Meanwhile{}, nil
-		}}}.relaunched(t)
-	if except != "run-t" {
-		t.Errorf("the turns ended meanwhile were asked for less %q, want the run it waited for", except)
-	}
+		SameRequester: true, Title: "add the logout button", Label: provenance.ExecutorSession("cto")}}}}.relaunched(t)
 	if req.Session == nil || !strings.Contains(keptHanded(req.Session).brief, "add the logout button") {
 		t.Error("the carried-on session is not told of the run beside it")
 	}

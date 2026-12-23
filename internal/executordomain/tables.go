@@ -17,6 +17,9 @@ var ReproducibleTables = []string{
 
 	// The other conversations an ended turn served, each reading its row.
 	"executor_session_serves",
+	// The ended turns whose row a later end took, as a waiting run is told
+	// them, and the conversations that no longer read one they served.
+	"executor_ended_turns", "executor_ended_serves",
 
 	// The media objects a turn's row names, which go with its object.
 	"executor_session_media",

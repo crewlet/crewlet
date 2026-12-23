@@ -57,6 +57,11 @@ func TestACarriedOnRunIsToldItsSeatsOwnTurnsWhole(t *testing.T) {
 		strings.Contains(since, "not told here") {
 		t.Errorf("a session holding the last brief is not told only the turns after it:\n%s", since)
 	}
+	// AN END NOT ON THE LOG YET holds no position, and no brief told it.
+	m.Turns = append(m.Turns, seatTurnAt(0, "the fifth ask", "own", ""))
+	if since := SeatMeanwhile(m.SinceBrief(), "swe", b, true); !strings.Contains(since, "the fifth ask") {
+		t.Errorf("a session holding the last brief is not told the turn whose end is not logged yet:\n%s", since)
+	}
 	if said := SeatMeanwhile(Meanwhile{}, "swe", b, true); said != "" {
 		t.Errorf("a run whose seat did nothing is told %q", said)
 	}

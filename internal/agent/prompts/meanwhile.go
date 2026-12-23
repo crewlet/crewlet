@@ -39,7 +39,8 @@ type SeatTurn struct {
 	SameConversation bool
 	SameItem         bool
 
-	// Position is its end's on the executor log.
+	// Position is its end's on the executor log, zero for one decided and not
+	// on it yet, which no brief before this one told whole.
 	Position int64
 }
 
@@ -63,7 +64,7 @@ func (m Meanwhile) SinceBrief() Meanwhile {
 	out := m
 	out.Turns, out.Total = nil, m.Unbriefed
 	for _, t := range m.Turns {
-		if t.Position > m.Briefed {
+		if t.Position == 0 || t.Position > m.Briefed {
 			out.Turns = append(out.Turns, t)
 		}
 	}
@@ -76,8 +77,7 @@ const meanwhileHeader = "## What your seat did while this work waited" +
 	" under way, oldest first, as the engine recorded each." +
 	"\n- **What they did already took effect:** build on it, and do not repeat or undo it unknowingly." +
 	"\n- **You are shown all of it, whoever asked for it:** each says whom it worked for, and what of it to" +
-	" pass on to whom is yours to judge." +
-	"\n- **A turn that a later one carried on from** is told through the later one alone."
+	" pass on to whom is yours to judge."
 
 // SeatMeanwhile is the section telling m under b, for the seat whose handle is
 // seat: "" for no turn. The newest are told while they fit [MeanwhileMaxBytes],
@@ -117,7 +117,7 @@ func notListed(n int, readable bool) string {
 		line = "1 earlier turn that ended in that time is not told here."
 	}
 	if readable {
-		line += " `" + toolname.ListSessions + "` lists your seat's turns, and `" + toolname.ReadSession +
+		line += " `" + toolname.ListSessions + "` lists the sessions your seat keeps, and `" + toolname.ReadSession +
 			"` with a `turn_id` reads one."
 	}
 	return line

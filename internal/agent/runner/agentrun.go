@@ -902,7 +902,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	meets := r.meetTools(around, colleagues)
 	// AND, WHERE A REVIEW SENT THE ROUND BACK, what the seat did since the
 	// run's last brief, as every relaunch is told it ([Runner.besideWork]).
-	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues), nil)
+	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues))
 	user = beside.then(user)
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
 		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), meets))
@@ -1175,7 +1175,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// as a session its harness may hand its model as a summary and, where the
 	// session's count has a bound a box can judge, the held one; their lead
 	// comes once the approved call is made.
-	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues), carry)
+	beside := r.besideWork(ctx, around, runsMeet(meets, colleagues))
 	var kept keptTellings
 	if carry.keeps() {
 		kept = r.keptTellings(ctx, basis, round, state.Round, leadsHeld(carry, state.Round), history, built, fresh,

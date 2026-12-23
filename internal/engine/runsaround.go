@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -330,15 +331,15 @@ func (d *runsDesk) Around(ctx context.Context, turnID string) ([]prompts.RunArou
 }
 
 // Meanwhile is the turns of turnID's seat that ended since that turn first read
-// its conversation, in it or on its work item, but except: WHOEVER ASKED FOR
-// EACH, since a seat's own work is never withheld from it, with whom it worked
-// for as its end recorded it. None for a run with no row. A run whose first
-// launch read no conversation asks from when it began.
-func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64,
-	except string) (prompts.Meanwhile, error) {
+// its conversation, in it or on its work item: WHOEVER ASKED FOR EACH, since a
+// seat's own work is never withheld from it, with whom it worked for as its end
+// recorded it. None for a run with no row, nor where the company keeps no session,
+// whose turns are told of no other's end. A run whose first launch read no
+// conversation asks from when its work began ([takenUpAt]).
+func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) (prompts.Meanwhile, error) {
 
 	rt := d.engine.sandbox.Load()
-	if rt == nil {
+	if rt == nil || !keepsSessions(d.engine.Company()) {
 		return prompts.Meanwhile{}, nil
 	}
 	run, found, err := rt.pending.Get(ctx, turnID)
@@ -346,13 +347,17 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64,
 		return prompts.Meanwhile{}, err
 	}
 	ask := executordomain.EndedSinceAsk{Handle: run.AgentHandle, ConversationKey: run.ConversationKey,
-		At: run.CreatedAt, Briefed: briefed}
+		At: takenUpAt(run), Briefed: briefed}
 	ask.WorkItem, _ = sandbox.WorkedOn(run)
 	if run.Base != nil {
 		ask.After = run.Base.ReadThrough
 	}
-	if except != "" {
-		ask.Except = []string{except}
+	// THE ROWS BEFORE THE LOG: an end logged between the two reads is in both, and
+	// told once; the other way round it would be in neither.
+	owed, err := d.endedUnlogged(ctx, rt.pending, run, ask)
+	if err != nil {
+		return prompts.Meanwhile{}, fmt.Errorf("engine: reading what seat %s's other runs owe the executor log: %w",
+			run.AgentHandle, err)
 	}
 	read, err := d.endedSince(ctx, ask)
 	if err != nil {
@@ -363,6 +368,46 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64,
 		Through: read.Position.Packed()}
 	for _, s := range read.Turns {
 		out.Turns = append(out.Turns, seatTurnOf(s, ask))
+	}
+	for _, s := range owed {
+		if slices.ContainsFunc(read.Turns, func(t executordomain.Session) bool { return t.Turn == s.Turn }) {
+			continue
+		}
+		out.Turns = append(out.Turns, seatTurnOf(s, ask))
+		out.Total++
+		out.Unbriefed++
+	}
+	out.Turns = out.Turns[max(0, len(out.Turns)-executordomain.MaxEndedSince):]
+	return out, nil
+}
+
+// endedUnlogged is the turns of run's seat whose end is decided and not yet on
+// the executor log, among those ask is after, each as its row owes it
+// ([sandbox.PendingRun.OwedEnd]): the log has it only once the run's captures
+// settle and its harness's own passes end, minutes later (ADR-2865). One whose end
+// this build cannot read is left to the log.
+func (d *runsDesk) endedUnlogged(ctx context.Context, pending sandbox.PendingStore, run sandbox.PendingRun,
+	ask executordomain.EndedSinceAsk) ([]executordomain.Session, error) {
+
+	runs, err := pending.ListActiveForSeat(ctx, run.AgentHandle)
+	if err != nil {
+		return nil, err
+	}
+	var out []executordomain.Session
+	for _, other := range runs {
+		ending := owedEnding(other)
+		if other.TurnID == run.TurnID || !ending.Outcome.Valid() {
+			continue
+		}
+		s := executordomain.Session{Handle: other.AgentHandle, Turn: other.TurnID,
+			ConversationKey: other.ConversationKey, Ending: &ending,
+			AskExcerpt: executorkeep.Excerpt(other.TaskDescription, executordomain.AskExcerptMaxBytes)}
+		s.WorkItem, s.WorkedFor = sandbox.WorkedOn(other)
+		if s.WorkItem != "" && s.WorkItem == ask.WorkItem || ask.ConversationKey != "" &&
+			(s.ConversationKey == ask.ConversationKey ||
+				slices.Contains(d.engine.runSteers.served(ctx, other), ask.ConversationKey)) {
+			out = append(out, s)
+		}
 	}
 	return out, nil
 }
@@ -517,8 +562,7 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 	ask := sandbox.Ask{Question: sandbox.RunWaitQuestion(reason), Branch: branch,
 		Context: "This run waits for run " + target + " of " + run.AgentHandle + " to leave its seat's slots; " +
 			"the engine answers it with how that run went.",
-		Wait: &sandbox.RunWait{Turn: target, Seat: run.AgentHandle, Reason: reason, Item: itemOf(run),
-			SameRequester: sandbox.SameRequester(*caller, run)}}
+		Wait: &sandbox.RunWait{Turn: target, Seat: run.AgentHandle, Reason: reason, Item: itemOf(run)}}
 	if invalid := ask.Validate(); invalid != nil {
 		// THE RUN'S BRANCH, the one thing it wrote that the ask checks beside
 		// the reason the tool held already.

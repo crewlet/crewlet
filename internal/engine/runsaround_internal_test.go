@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -17,11 +18,13 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -282,14 +285,14 @@ func (w *waitsRig) answers() []wokenRun {
 // A WAIT PARKS AND IS ANSWERED ON EACH WAY ITS RUN LEAVES. A run's wait is
 // recorded on its job as a question put to nobody, and nothing answers it while
 // the run it waits for holds its slot; once that run parks on a person, ends
-// with its end owed (the first lines of its reviewer's account told only to a
-// run of the same requester), finishes (its turn over and its end owed, or
+// with its end owed (the first lines of its reviewer's account told, whoever it
+// worked for), finishes (its turn over and its end owed, or
 // logged where it could not be owed, its harness's passes after it running), or
 // is gone with nothing on record, the
 // wait's own job is woken once, its holder reading how.
 //
-// Mutation: answer a wait while its run still holds a slot (answer-early), tell
-// another requester's report, or read a finishing run's end off its row alone,
+// Mutation: answer a wait while its run still holds a slot (answer-early), withhold
+// the report of a run that worked for somebody else, or read a finishing run's end off its row alone,
 // and this goes red.
 func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	t.Parallel()
@@ -320,6 +323,7 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 				}
 			}},
 		"ends for another requester": {requester: "bob", left: types.RunLeftEnded, outcome: "completed",
+			report: "landed the logout button\non branch logout",
 			leave: func(_ *testing.T, w *waitsRig, _ string) {
 				w.mu.Lock()
 				defer w.mu.Unlock()
@@ -773,21 +777,24 @@ func TestARunParkedOnItsOwnCallsHasNotLeftItsSeat(t *testing.T) {
 }
 
 // A RUN IS TOLD ITS SEAT'S OWN ENDED TURNS WHOEVER ASKED FOR THEM: asked of the log
-// for the run's conversation and work item, since the run began or its turn first
-// read the conversation, after the position its last brief told through and less the
-// run it waited for; and each told with its words and whom it worked for, another
-// requester's among them.
+// for the run's conversation and work item, since its turn first read the
+// conversation or, where it read none, since its work began, and after the position
+// its last brief told through; and each told with its words and whom it worked for,
+// another requester's among them. A company that keeps no session tells none.
 //
-// Mutation: withhold another requester's turn or its words, or ask from the wrong
-// mark, and this goes red.
+// Mutation: withhold another requester's turn or its words, ask from the wrong mark
+// (the row's creation, where the work began before it), or read the log with the
+// switch off, and this goes red.
 func TestARunIsToldItsSeatsEndedTurnsWhoeverAsked(t *testing.T) {
 	t.Parallel()
 	r := newRunsRig(t)
-	r.launch(t, "run-a", "ana", "claude-code", "fix the login page", "ENG-1")
-	run, _, err := r.store.Get(t.Context(), "run-a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	began := time.Now().UTC().Add(-time.Minute)
+	r.begin(t, sandbox.PendingRun{TurnID: "run-a", AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+		Harness: "claude-code", Requester: "ana", TaskDescription: "fix the login page", ConversationKey: "chatlet:c1",
+		TraceID: "tr-1", CreatedAt: time.Now().UTC(), WorkSince: began,
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "ENG-1", Key: "ENG-1"},
+		Steer:    sandbox.RunSteer{Seat: r.steers.anchor("run-a", sweAgent, "swe")}})
+	run := mustRow(t, r.store, "run-a")
 	at := func(seq uint64) statelog.Position {
 		return statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: seq}
 	}
@@ -805,12 +812,12 @@ func TestARunIsToldItsSeatsEndedTurnsWhoeverAsked(t *testing.T) {
 			ended("items", "chatlet:c9", item, 20, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForOwn}),
 			ended("served", "chatlet:c8", "", 30, nil)}}, nil
 	}
-	got, err := r.desk.Meanwhile(t.Context(), "run-a", 7, "run-t")
+	got, err := r.desk.Meanwhile(t.Context(), "run-a", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if asked.Handle != "swe" || asked.ConversationKey != "chatlet:c1" || asked.WorkItem != item || asked.Briefed != 7 ||
-		asked.After != 0 || !asked.At.Equal(run.CreatedAt) || !slices.Equal(asked.Except, []string{"run-t"}) {
+		asked.After != 0 || !asked.At.Equal(began) {
 		t.Errorf("the log was asked %+v", asked)
 	}
 	if got.Total != 3 || got.Unbriefed != 2 || got.Briefed != 7 || got.Through != at(40).Packed() || len(got.Turns) != 3 {
@@ -833,10 +840,107 @@ func TestARunIsToldItsSeatsEndedTurnsWhoeverAsked(t *testing.T) {
 		Harness: "claude-code", Requester: "ana", TaskDescription: "carry on", ConversationKey: "chatlet:c1",
 		TraceID: "tr-1", CreatedAt: time.Now().UTC(), Base: &sandbox.ConversationBase{ReadThrough: read},
 		Steer: sandbox.RunSteer{Seat: r.steers.anchor("run-b", sweAgent, "swe")}})
-	if _, err := r.desk.Meanwhile(t.Context(), "run-b", 0, ""); err != nil {
+	if _, err := r.desk.Meanwhile(t.Context(), "run-b", 0); err != nil {
 		t.Fatal(err)
 	}
-	if asked.After != read || len(asked.Except) != 0 {
-		t.Errorf("a turn that read its conversation through %d asks after %d, but for %v", read, asked.After, asked.Except)
+	if asked.After != read {
+		t.Errorf("a turn that read its conversation through %d asks after %d", read, asked.After)
+	}
+
+	off := &Company{Config: &config.Company{}}
+	off.Config.TurnEngine.ConversationSession.Enabled = org.Off()
+	r.e.epoch.current.Store(off)
+	if got, err := r.desk.Meanwhile(t.Context(), "run-a", 7); err != nil || got.Total != 0 || len(got.Turns) != 0 {
+		t.Errorf("with the switch off the run is told %+v, %v", got, err)
+	}
+}
+
+// A RUN WAITED FOR ENDED AS THE LOG SAYS, also where a later turn's end took its row.
+//
+// Mutation: read a taken row as none, and the wait is answered as if the run had gone
+// with nothing said.
+func TestAWaitedRunsEndIsReadThoughALaterTurnTookItsRow(t *testing.T) {
+	t.Parallel()
+	landed := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, CompletedWork: "landed it"}
+	unread := errors.New("no node answers")
+	for name, c := range map[string]struct {
+		read  executordomain.SessionRead
+		err   error
+		ended bool
+		fails error
+	}{
+		"its row stands": {read: executordomain.SessionRead{Session: executordomain.Session{Ending: &landed}}, ended: true},
+		"its row taken":  {err: fmt.Errorf("read: %w", &executordomain.TakenError{Turn: "run-b", Ending: landed}), ended: true},
+		"no row":         {err: executordomain.ErrNotFound},
+		"not ended":      {},
+		"not read":       {err: unread, fails: unread},
+	} {
+		got, ended, err := endingRead(c.read, c.err)
+		if ended != c.ended || !errors.Is(err, c.fails) || ended && got.CompletedWork != landed.CompletedWork {
+			t.Errorf("%s: the run ended %v as %+v, %v; want %v, %v", name, ended, got, err, c.ended, c.fails)
+		}
+	}
+}
+
+// A TURN WHOSE END IS DECIDED AND NOT YET LOGGED IS TOLD, off its run's row: one in
+// the run's conversation or on its item, whoever asked, counted as ended since the
+// last brief; once where the log has it by then. Not one of other work, one still
+// undecided, or one whose end this build cannot read.
+//
+// Mutation: read the log alone, tell a run's end twice, or tell any run of the seat,
+// and this goes red.
+func TestATurnWhoseEndIsNotLoggedYetIsTold(t *testing.T) {
+	t.Parallel()
+	r := newRunsRig(t)
+	seat := func(turn, requester, item, conversation, end string) {
+		t.Helper()
+		run := sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+			Harness: "claude-code", Requester: requester, TaskDescription: "asked " + turn, ConversationKey: conversation,
+			TraceID: "tr-1", CreatedAt: time.Now().UTC(),
+			Steer: sandbox.RunSteer{Seat: r.steers.anchor(turn, sweAgent, "swe")}}
+		if item != "" {
+			run.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: item, Key: item}
+		}
+		r.begin(t, run)
+		if end == "" {
+			return
+		}
+		if _, wrote, err := r.store.OweEnd(t.Context(), turn, []byte(end), sandbox.EndFacts{}); err != nil || !wrote {
+			t.Fatalf("OweEnd %s: %v, %v", turn, wrote, err)
+		}
+	}
+	const landed = `{"outcome":"completed","completed_work":"landed it"}`
+	seat("run-a", "ana", "ENG-1", "chatlet:c1", "")
+	seat("run-talk", "bob", "", "chatlet:c1", landed)
+	seat("run-item", "bob", "ENG-1", "chatlet:c2", landed)
+	seat("run-both", "ana", "ENG-1", "chatlet:c1", landed)
+	seat("run-other", "ana", "ENG-2", "chatlet:c3", landed)
+	seat("run-works", "ana", "ENG-1", "chatlet:c1", "")
+	seat("run-newer", "ana", "ENG-1", "chatlet:c1", `{"outcome":"an-outcome-of-a-newer-build"}`)
+	r.desk.ended = func(context.Context, executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		return executordomain.EndedSince{Total: 1, Turns: []executordomain.Session{{Handle: "swe", Turn: "run-both",
+			ConversationKey: "chatlet:c1", Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+			EndedAtPosition: statelog.Position{Stream: executordomain.Domain{}.Stream().Name, Generation: 1, Seq: 3}}}}, nil
+	}
+	got, err := r.desk.Meanwhile(t.Context(), "run-a", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := map[string]prompts.SeatTurn{}
+	for _, s := range got.Turns {
+		told[s.Turn] = s
+	}
+	if len(got.Turns) != 3 || got.Total != 3 || got.Unbriefed != 2 {
+		t.Errorf("the run is told %d turns of %d, %d since its brief: %+v", len(got.Turns), got.Total, got.Unbriefed, got.Turns)
+	}
+	if s := told["run-talk"]; s.CompletedWork != "landed it" || s.Ask != "asked run-talk" || s.For != "bob" ||
+		!s.SameConversation || s.SameItem || s.Position != 0 {
+		t.Errorf("the turn of its conversation is told as %+v", s)
+	}
+	if s := told["run-item"]; !s.SameItem || s.SameConversation {
+		t.Errorf("the turn on its item is told as %+v", s)
+	}
+	if _, ok := told["run-both"]; !ok {
+		t.Error("the turn the log has by then is not told")
 	}
 }

@@ -170,6 +170,16 @@ type Ending struct {
 	KeptOn string `json:"kept_on,omitempty"`
 }
 
+// Told is what a run of the seat is told of a turn once its row is gone: how it
+// ended, where its reply went and its bounded words, not what became of its
+// session. A field added here needs a record version of its own, as one of the
+// log's records does: nodes that keep different fields hold different rows.
+func (e Ending) Told() Ending {
+	return Ending{Outcome: e.Outcome, Decision: e.Decision, Delivered: e.Delivered, DeliveredTo: e.DeliveredTo,
+		DeliveredAlso: e.DeliveredAlso, DeliveryUnknown: e.DeliveryUnknown, CompletedWork: e.CompletedWork,
+		BlockedOn: e.BlockedOn, StoppedBy: e.StoppedBy, StopReason: e.StopReason, Failure: e.Failure}
+}
+
 // SpentSession is a session a launch of a turn could not go on in, and how
 // ([Loss]): [LossContextExhausted], [LossRequestRefused], [LossResumeRefused] or
 // [LossResumeUnstarted] as this build says it, a newer build's loss a value held

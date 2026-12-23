@@ -54,11 +54,9 @@ type besideWork struct {
 }
 
 // besideWork reads [besideWork] for a launch whose list of runs is around and
-// which meet reaches; carry is what carries the round on, nil for a round of
-// its own. A read that fails is said and tells nothing, and leaves the position
-// where it was, so the next brief tells what this one could not.
-func (r *Runner) besideWork(ctx context.Context, around []prompts.RunAround, meet prompts.RunsMeet,
-	carry carried) besideWork {
+// which meet reaches. A read that fails is said and tells nothing, and leaves the
+// position where it was, so the next brief tells what this one could not.
+func (r *Runner) besideWork(ctx context.Context, around []prompts.RunAround, meet prompts.RunsMeet) besideWork {
 
 	fence := r.cfg.Turn.Context.FenceBoundary()
 	out := besideWork{runs: prompts.RunsAround(around, fence, meet)}
@@ -66,11 +64,7 @@ func (r *Runner) besideWork(ctx context.Context, around []prompts.RunAround, mee
 		return out
 	}
 	out.through = r.cfg.Resume.State.EndedThrough
-	var waited string
-	if asked, ok := carry.(*Asked); ok && asked.Waited != nil {
-		waited = asked.Waited.Turn
-	}
-	m, err := r.cfg.Runs.Meanwhile(ctx, r.cfg.Turn.RunID, out.through, waited)
+	m, err := r.cfg.Runs.Meanwhile(ctx, r.cfg.Turn.RunID, out.through)
 	if err != nil {
 		log.WarnContext(ctx, "executor_seat_turns_unread", "turn_id", r.cfg.Turn.RunID, "error", err.Error(),
 			"detail", "the seat's turns that ended while this run waited could not be read, so its brief tells "+

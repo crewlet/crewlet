@@ -990,7 +990,8 @@ type SessionRead struct {
 
 // Session is one turn's row, at the level fresh asks for, and where it was
 // read: what a relaunch of the turn reads to continue its own session, and a
-// person's view of one session. A turn with no row is [ErrNotFound].
+// person's view of one session. A turn with no row is [ErrNotFound], and a
+// [TakenError] where a later turn's end took it.
 //
 // Its scope is read off the row, in the answer's own transaction, since only
 // the row names the turn's conversation; a turn with no row here reads over its
@@ -1016,12 +1017,17 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 		return ConversationScope(handle, key, turn), nil
 	}
 	var (
-		out  *Session
-		head string
+		out   *Session
+		taken *TakenError
+		head  string
 	)
 	answer, err := r.log.Read(ctx, fresh.Resolved(resolve, false), func(tx *sql.Tx) (readErr error) {
-		head = ""
-		if out, readErr = oneSession(ctx, tx, sessionStatement, handle, turn); readErr != nil || out == nil {
+		head, taken = "", nil
+		if out, readErr = oneSession(ctx, tx, sessionStatement, handle, turn); readErr != nil {
+			return readErr
+		}
+		if out == nil {
+			taken, readErr = takenOf(ctx, tx, handle, turn)
 			return readErr
 		}
 		one := []Session{*out}
@@ -1036,6 +1042,8 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 	switch {
 	case err != nil:
 		return SessionRead{}, err
+	case taken != nil:
+		return SessionRead{}, taken
 	case out == nil:
 		return SessionRead{}, fmt.Errorf("%w: %s's turn %s", ErrNotFound, handle, turn)
 	}

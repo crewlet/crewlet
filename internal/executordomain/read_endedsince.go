@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -37,9 +39,6 @@ type EndedSinceAsk struct {
 	// Briefed is the packed position the run's last brief told through, zero
 	// where no brief of it told any.
 	Briefed int64
-
-	// Except are turns told to the run some other way: the run it waited for.
-	Except []string
 }
 
 // EndedSince is the turns [Reader.EndedSince] found.
@@ -57,9 +56,11 @@ type EndedSince struct {
 	Position statelog.Position
 }
 
-// The three ways a turn is one of them, each its id and its end's position. A
-// SEEK EACH, bounded below by the position, never one statement with an OR,
-// which the planner reads the whole seat for.
+// The ways a turn is one of them, each its id and its end's position: by its
+// conversation, by its item and by a conversation it served, each while its row
+// stands and once a later turn's end took it ([keepEnded]). A SEEK EACH, bounded
+// below by the position, never one statement with an OR, which the planner reads
+// the whole seat for.
 const (
 	conversationSinceStatement = `
 		SELECT turn_id, end_seq FROM executor_sessions INDEXED BY ` + conversationIdx + `
@@ -72,12 +73,28 @@ const (
 		CROSS JOIN executor_sessions AS s INDEXED BY ` + sessionKey + `
 		WHERE v.agent_handle = ? AND v.conversation_key = ? AND v.end_seq > ?
 		  AND s.agent_handle = v.agent_handle AND s.turn_id = v.turn_id AND s.ended_at > ?`
+
+	takenConversationSinceStatement = `
+		SELECT turn_id, end_seq FROM executor_ended_turns INDEXED BY ` + endedConversationIdx + `
+		WHERE agent_handle = ? AND conversation_key = ? AND end_seq > ? AND ended_at > ?`
+	takenItemSinceStatement = `
+		SELECT turn_id, end_seq FROM executor_ended_turns INDEXED BY ` + endedItemIdx + `
+		WHERE agent_handle = ? AND work_item = ? AND work_item <> '' AND end_seq > ? AND ended_at > ?`
+	takenServedSinceStatement = `
+		SELECT turn_id, end_seq FROM executor_ended_serves INDEXED BY ` + endedServesLineIdx + `
+		WHERE agent_handle = ? AND conversation_key = ? AND end_seq > ? AND ended_at > ?`
+
+	// takenTurnStatement is one ended turn as [keepEnded] keeps it, by its key.
+	takenTurnStatement = `
+		SELECT conversation_key, end_seq, ended_at, outcome, delivered, ending, ask_excerpt, work_item,
+		       worked_for_kind, worked_for
+		FROM executor_ended_turns INDEXED BY ` + endedTurnKey + ` WHERE agent_handle = ? AND turn_id = ?`
 )
 
 // EndedSince reads the seat's turns that ended after ask's mark in its
 // conversation or on its work item, each once, in one transaction, at the level
-// fresh asks for. A turn a later one of its conversation absorbed has no row
-// and is not among them: the later turn carried on from it (package doc).
+// fresh asks for. EACH OF SEVERAL IN A ROW: one whose row a later turn's end took
+// is told as [keepEnded] kept it, without its session.
 func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 	fresh statelog.Freshness) (EndedSince, error) {
 
@@ -96,6 +113,9 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 			{conversationSinceStatement, ask.ConversationKey},
 			{servedSinceStatement, ask.ConversationKey},
 			{workItemSinceStatement, ask.WorkItem},
+			{takenConversationSinceStatement, ask.ConversationKey},
+			{takenServedSinceStatement, ask.ConversationKey},
+			{takenItemSinceStatement, ask.WorkItem},
 		} {
 			if way.key == "" {
 				continue
@@ -103,9 +123,6 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 			if err := endedInto(ctx, tx, ended, way.statement, ask.Handle, way.key, ask.After, at); err != nil {
 				return fmt.Errorf("executordomain: read %s's turns ended since: %w", ask.Handle, err)
 			}
-		}
-		for _, turn := range ask.Except {
-			delete(ended, turn)
 		}
 		turns := make([]string, 0, len(ended))
 		for turn, seq := range ended {
@@ -118,8 +135,14 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 		out.Total = len(turns)
 		for _, turn := range turns[max(0, len(turns)-MaxEndedSince):] {
 			s, err := oneSession(ctx, tx, sessionStatement, ask.Handle, turn)
+			if err == nil && s == nil {
+				s, err = takenTurn(ctx, tx, ask.Handle, turn)
+			}
 			if err != nil {
 				return err
+			}
+			if s == nil {
+				return fmt.Errorf("executordomain: %s's turn %s is kept as served and on no row", ask.Handle, turn)
 			}
 			out.Turns = append(out.Turns, *s)
 		}
@@ -130,6 +153,50 @@ func (r *Reader) EndedSince(ctx context.Context, ask EndedSinceAsk,
 	}
 	out.Position = answer.Position
 	return out, nil
+}
+
+// takenTurn is handle's turn as [keepEnded] kept it once a later turn's end took its
+// row: a [Session] of how it ended alone, nil where none is kept.
+func takenTurn(ctx context.Context, tx *sql.Tx, handle, turn string) (*Session, error) {
+	var (
+		endSeq, endedAt          int64
+		outcome, ending, forKind string
+		forName                  string
+		delivered                int
+	)
+	s := &Session{Handle: handle, Turn: turn, Ending: &executorkeep.Ending{}}
+	err := tx.QueryRowContext(ctx, takenTurnStatement, handle, turn).Scan(&s.ConversationKey, &endSeq, &endedAt,
+		&outcome, &delivered, &ending, &s.AskExcerpt, &s.WorkItem, &forKind, &forName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("executordomain: read how %s's turn %s ended: %w", handle, turn, err)
+	}
+	if err = json.Unmarshal([]byte(ending), s.Ending); err != nil {
+		return nil, fmt.Errorf("executordomain: %s's turn %s's ending: %w", handle, turn, err)
+	}
+	s.Ending.Outcome, s.Ending.Delivered = executorkeep.Outcome(outcome), delivered == 1
+	s.EndedAt, s.EndedAtPosition = store.DecodeTime(endedAt), statelog.Unpack(Domain{}.Stream().Name, endSeq)
+	if forKind != "" {
+		s.WorkedFor = &executorkeep.WorkedFor{Kind: executorkeep.WorkedForKind(forKind), Name: forName}
+	}
+	return s, nil
+}
+
+// takenOf is the [TakenError] of handle's turn, nil where the seat keeps nothing
+// of its end.
+func takenOf(ctx context.Context, tx *sql.Tx, handle, turn string) (*TakenError, error) {
+	s, err := takenTurn(ctx, tx, handle, turn)
+	if err != nil || s == nil {
+		return nil, err
+	}
+	out := &TakenError{Handle: handle, Turn: turn, Ending: *s.Ending}
+	head, err := headOf(ctx, tx, handle, s.ConversationKey)
+	if err == nil && head != nil {
+		out.CarriedIn = head.Turn
+	}
+	return out, err
 }
 
 // endedInto adds the turns statement answers to ended, each with its end's
