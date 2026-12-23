@@ -101,6 +101,8 @@ func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
 		"muse code, a line it cannot decode": {executor.NewMuse(), executor.Muse{}.Output, "",
 			"retained session cannot be replayed: typed resume target is invalid: retained session log /w/session.jsonl " +
 				"is corrupt at line 2: undecodable physical line\n", true},
+		"muse code, a rules file it no longer knows it admitted": {executor.NewMuse(), executor.Muse{}.Output, "",
+			"retained permission history is incomplete\n", true},
 		"muse code, a dead login": {executor.NewMuse(), executor.Muse{}.Output, "",
 			"your saved login is no longer valid\n", false},
 		"antigravity cli, an unknown id": {executor.NewAntigravityCLI(), executor.AntigravityCLI{}.Output,
