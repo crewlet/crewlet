@@ -1125,6 +1125,10 @@ type Coordinator struct {
 	// ([Coordinator.LaunchStopped]). Under mu.
 	launchStops map[string]launchStop
 
+	// roomStops ends the wait for room on the node of each launch in one,
+	// by turn id ([Coordinator.launchWaits]). Under mu.
+	roomStops map[string]context.CancelFunc
+
 	// finishing are the turns an attempt here is finishing the ending of
 	// ([Coordinator.finishOnce]); frames counts the turns whose resumed frame
 	// runs here ([Coordinator.framing]). Under mu.
@@ -1350,6 +1354,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		holdGen:      map[string]uint64{},
 		signals:      map[signal]uint64{},
 		launchStops:  map[string]launchStop{},
+		roomStops:    map[string]context.CancelFunc{},
 		finishing:    map[string]bool{},
 		frames:       map[string]int{},
 		recovering:   map[string]*seatRecovery{},
@@ -1387,7 +1392,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	// life (keptbox.go).
 	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
-	c.kept.parked, c.kept.taking = map[restingBox]int64{}, map[string]int{}
+	c.kept.parked = map[restingBox]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)
 	c.kept.restores = sync.OnceValue(func() chan struct{} {

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
@@ -49,9 +48,6 @@ func TestAVoluntaryReleaseWaitsForTheSeatsTurn(t *testing.T) {
 			w.seats[0].Placement = placement.SeatPlacement{Node: "node-b"}
 		}},
 		"the node cannot serve its seats": {ReasonUnserviceable, func(w *movingCompany) { w.unfit = true }},
-		"the node is over its share": {ReasonDrain, func(w *movingCompany) {
-			w.f.present("node-b", time.Hour, placement.NodeProfile{})
-		}},
 		"it could not be prepared": {ReasonUnprepared, func(w *movingCompany) {
 			if w.h.Release(w.f.ctx, "ceo", ReasonUnprepared) {
 				w.f.t.Error("a seat was given up under its turn")
@@ -187,9 +183,10 @@ func TestASeatFoundUnpreparedWhileAPassRunsStaysClosed(t *testing.T) {
 	f := newFleet(t)
 	var h *Host
 	var found bool
-	h = f.newHost("node-a", Config{Seats: seatsNamed("ceo"), AtWork: func(string) bool {
-		// ASKED BY THE SHED, which is past the pass's own look at every seat.
-		if found {
+	seats := seatsNamed("ceo", "eng")()
+	h = f.newHost("node-a", Config{Seats: func() []placement.Seat { return seats }, AtWork: func(handle string) bool {
+		// ASKED AS THE PASS GIVES eng UP, which is past its look at ceo.
+		if found && handle == "eng" {
 			found = false
 			h.Release(f.ctx, "ceo", ReasonUnprepared)
 		}
@@ -200,12 +197,13 @@ func TestASeatFoundUnpreparedWhileAPassRunsStaysClosed(t *testing.T) {
 	wantAdmits(t, h, "ceo", true)
 
 	found = true
+	seats[1].Placement = placement.SeatPlacement{Node: "node-b"}
 	h.Sweep(f.ctx)
 	if found {
-		t.Fatal("the premise: the pass asked what is at work")
+		t.Fatal("the premise: the pass asked what is at work on eng")
 	}
 	wantAdmits(t, h, "ceo", false)
-	wantHeld(t, h, "ceo")
+	wantHeld(t, h, "ceo", "eng")
 }
 
 // A STOP AND A FENCED RELEASE WAIT FOR NO TURN: the drain before a stop has waited for
@@ -225,47 +223,80 @@ func TestAStopAndAFencedReleaseWaitForNoTurn(t *testing.T) {
 	wantStrings(t, w.hooks.released(), []string{"ceo:posture", "eng:drain"}, "releases")
 }
 
-// OF THE SEATS ABOVE ITS SHARE A NODE GIVES BACK THOSE WITH NO TURN AT WORK FIRST: one
-// with a turn would hold the shed until that turn is over, with a seat beside it that can
-// go now.
+// A NODE GIVES AWAY ONLY A SEAT WITH NO TURN AT WORK, in place of the one the fleet's order
+// names: that one's turn may have many minutes to go, and another can go now. With every seat at
+// work none is given, nor closed to wait for its turn.
 //
-// Mutation: order them by handle alone, and the pass closes s0 and s1 to wait for them.
-func TestAShedTakesTheSeatsWithNoTurnAtWorkFirst(t *testing.T) {
+// Mutation: go by the order alone, and s0, whose turn is at work, is the one tried each time.
+func TestANodeGivesASeatWithNoTurnAtWork(t *testing.T) {
 	t.Parallel()
 	w := newMovingCompany(t, "s0", "s1", "s2", "s3")
-	w.working["s2"], w.working["s3"] = false, false
-
 	w.f.present("node-b", time.Hour, placement.NodeProfile{})
 	w.h.Sweep(w.f.ctx)
-	wantStrings(t, w.hooks.released(), []string{"s2:drain", "s3:drain"}, "releases")
-	wantAdmits(t, w.h, "s0", true)
-	wantAdmits(t, w.h, "s1", true)
+	wantStrings(t, w.hooks.released(), nil, "releases with every seat at work")
+
+	w.working["s2"] = false
+	w.h.Sweep(w.f.ctx)
+	wantStrings(t, w.hooks.released(), []string{"s2:rebalance"}, "releases")
+	wantStrings(t, w.hooks.admissioned(), nil, "admission edges")
+	for _, handle := range w.h.Held() {
+		wantAdmits(t, w.h, handle, true)
+	}
 }
 
-// THE FIRST TURN TO END MAKES THE ROOM: with every seat of the group at work the pass
-// closes one to wait for it, and once another's turn is over that one goes instead and
-// the closed one takes turns again.
+// ONE WHOSE TURN BEGINS AS IT IS GIVEN AWAY STAYS, AND OPEN: evening the fleet out is worth no
+// cut turn, nor an agent that takes no work until one ends. Its lease goes on naming this node.
 //
-// Mutation: hold on to the seat closed first, and eng, idle, waits for ceo's turn.
-func TestTheFirstSeatToGoIdleMakesTheRoom(t *testing.T) {
+// Mutations: release it all the same; keep it closed, as a seat that has to leave is; name the
+// next node before asking, and the lease says node-b.
+func TestASeatWhoseTurnBeginsAsItIsGivenAwayStaysOpen(t *testing.T) {
 	t.Parallel()
-	w := newMovingCompany(t, "ceo", "eng")
-	w.f.present("node-b", time.Hour, placement.NodeProfile{})
-	w.h.Sweep(w.f.ctx)
-	wantStrings(t, w.hooks.released(), nil, "releases with both at work")
-	wantAdmits(t, w.h, "ceo", false)
-	wantAdmits(t, w.h, "eng", true)
+	f := newFleet(t)
+	hooks, asked := &hookLog{}, map[string]int{}
+	h := f.newHost("node-a", Config{Seats: numberedSeats(4), Hooks: hooks, AtWork: func(handle string) bool {
+		asked[handle]++
+		return asked[handle] > 1 // none as the pass looks, and one as the seat closes
+	}})
+	h.renewNodePresence(f.ctx)
+	h.Sweep(f.ctx)
+	f.present("node-b", time.Hour, placement.NodeProfile{})
 
-	w.working["eng"] = false
-	w.h.Sweep(w.f.ctx)
-	wantStrings(t, w.hooks.released(), []string{"eng:drain"}, "releases")
-	wantAdmits(t, w.h, "ceo", true)
-
-	// AND THE SEAT GIVEN BACK IS A PEER'S TO TAKE.
-	taken, _, err := w.f.store.TryAcquire(w.f.ctx, seatResource("eng"), coord.AcquireOptions{
-		Owner: "node-b:1", TTL: time.Minute, Protocol: coord.ProtocolVersion,
-	})
-	if err != nil || taken == nil {
-		t.Errorf("node-b took eng: %+v, %v, want its lease free", taken, err)
+	clear(asked)
+	wantStrings(t, h.Sweep(f.ctx).Lost, nil, "given")
+	if asked["s0"] != 2 {
+		t.Fatalf("the premise: the pass asked %d times what is at work on s0, want as it looks and as it gives", asked["s0"])
 	}
+	wantStrings(t, hooks.released(), nil, "releases")
+	wantStrings(t, hooks.admissioned(), nil, "admission edges")
+	wantAdmits(t, h, "s0", true)
+	if named := f.lastNode("s0"); named != "node-a" {
+		t.Errorf("s0's lease names %q, want the node that kept it", named)
+	}
+}
+
+// A SEAT THAT IS LEAVING FOR ANOTHER REASON GOES FOR THAT ONE, though the pass had picked it to
+// even the fleet out: reopened as one that may stay, an agent nothing was prepared for would
+// take work.
+//
+// Mutation: take it up as any other, and s1 takes turns.
+func TestASeatThatLeavesAlreadyIsNotReopenedByAGive(t *testing.T) {
+	t.Parallel()
+	w := newMovingCompany(t, "s0", "s1", "s2", "s3")
+	clear(w.working)
+	w.hooks.releaseErr = func(handle string, _ ReleaseReason, _ int) error {
+		if handle == "s0" { // between the pass's two gives
+			w.working["s1"] = true
+			w.h.Release(w.f.ctx, "s1", ReasonUnprepared)
+		}
+		return nil
+	}
+	for _, node := range []string{"node-b", "node-c"} {
+		w.f.present(node, time.Hour, placement.NodeProfile{})
+	}
+	wantStrings(t, w.h.Sweep(w.f.ctx).Lost, []string{"s0"}, "given")
+	wantAdmits(t, w.h, "s1", false)
+
+	w.working["s1"] = false
+	w.h.Sweep(w.f.ctx)
+	wantStrings(t, entriesOf("s1", w.hooks.released()), []string{"s1:unprepared"}, "releases of s1")
 }

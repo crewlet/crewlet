@@ -78,6 +78,7 @@ type attrs struct {
 	Description  string `json:"description"`
 	URL          string `json:"url"`
 	Status       string `json:"status"`
+	SHA          string `json:"sha"`
 	Note         string `json:"note"`
 	NoteableType string `json:"noteable_type"`
 	// CreatedAt is GitLab's instant for the object, a note's place in its

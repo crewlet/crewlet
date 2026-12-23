@@ -185,6 +185,7 @@ type workflowRun struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	HeadBranch string `json:"head_branch"`
+	HeadSHA    string `json:"head_sha"`
 	Actor      user   `json:"actor"`
 	// PullRequests is the pull requests this run belongs to, which is
 	// empty for a run on a branch push. GitHub populates it only for runs

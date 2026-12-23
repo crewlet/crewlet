@@ -10,6 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/procgroup"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
 // A REMOVED SEAT'S BOX USES GO WITH IT, so a handle used again asks the
@@ -77,5 +79,37 @@ func TestWhatARunUsedIsKeptForItsAgent(t *testing.T) {
 	want := []coord.BoxUse{{CPUMillicores: 3999, CPUAverageMillicores: 456, MemoryMiB: 3072}, {MemoryMiB: 1024}}
 	if !slices.Equal(all[0].Boxes, want) {
 		t.Errorf("ceo's runs are kept as %+v, want %+v", all[0].Boxes, want)
+	}
+}
+
+// THE SEATS ARE SPREAD BY WHAT THEIR RUNS CAME TO, averaged over a day at the least
+// and in the units a node says its own room in: two hours of processor time are 88
+// thousandths of a processor, and 3 GiB held for an hour 134 MiB. A seat none of whose
+// runs a node's own machine carried, and a node with no box of its own, say nothing.
+//
+// Mutation: hand over a run's peak, its bytes or its seconds, or a seat that used
+// nothing, and this goes red.
+func TestSeatsAreSpreadByWhatTheirRunsCameTo(t *testing.T) {
+	t.Parallel()
+	e, fleet := boxedEngine(t)
+	ctx := t.Context()
+	e.epoch.current.Store(companyFor(t, "name: Acme\nroles:\n  - name: CEO\n    handle: ceo\n"))
+	e.keepRunUses(ctx, []machine.RunUse{{Agent: "ceo", TurnID: "t1", MostMemory: 3 << 30, Cores: new(2.0),
+		MostCores: new(4.0), Spent: 2 * time.Hour, Held: 3 * (1 << 30) * 3600}})
+	if err := fleet.PutSeatBoxUse(ctx, coord.SeatBoxUse{Seat: seatOf("ghost"),
+		Boxes: []coord.BoxUse{{MemoryMiB: 3000, At: time.Now()}}}); err != nil {
+		t.Fatalf("PutSeatBoxUse: %v", err)
+	}
+	loads, err := e.seatLoads(ctx)
+	if want := (placement.Load{CPU: 88, Memory: 134}); err != nil || len(loads) != 1 || loads[ceoSeat] != want {
+		t.Errorf("the seats' loads are %+v (%v), want ceo's %+v alone", loads, err, want)
+	}
+
+	if room := e.seatsRoom(); room != (placement.Load{}) {
+		t.Errorf("a node that runs no box says it has room for %+v", room)
+	}
+	e.boxMemory.Store(&boxMemory{room: sandbox.BoxRoom{Memory: 3<<30 + 5, CPU: 4000}})
+	if room, want := e.seatsRoom(), (placement.Load{CPU: 4000, Memory: 3072}); room != want {
+		t.Errorf("the node says it has room for %+v, want %+v", room, want)
 	}
 }

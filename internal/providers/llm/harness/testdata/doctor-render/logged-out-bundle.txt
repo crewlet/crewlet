@@ -14,6 +14,6 @@ smoke test    : skipped (-no-smoke)
 local tools   : not declared by profile; probe skipped (-no-smoke)
 web           : allowed; probe skipped (-no-smoke)
 problems:
-  - <binary>  printed no version — the profile may not match this build; it was written for unknown
+  - which release <binary> is was not asked: the "custom" profile names no version command; declare it under providers.llm.sub.overrides.version_args
   - no sign-in for "sub": no credential files in <state>/custom/credentials, and nothing in the environment the harness is given authenticates it — `crewlet llm logout` removed its login, and its configured credential bundle stays out until a login is written again — the "custom" harness declares no login subcommand: sign it in by hand and adopt that login with `crewlet llm login sub -from-host`
   - the "custom" profile reads no usage figures, so budgets for seats on this provider run on estimates

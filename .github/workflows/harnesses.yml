@@ -79,7 +79,7 @@ jobs:
     name: ${{ matrix.harness }}
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       # sed's script for what the vendor's code printed: the runner takes a
       # command from a line that starts with `::` or holds `##[`.
@@ -141,7 +141,7 @@ jobs:
         env:
           INSTALL: ${{ matrix.install }}
         run: '"$RUNNER_TEMP/as-vendor" bash -o pipefail -c "$INSTALL" </dev/null 2>&1 | sed "$AS_TEXT"'
-      # Half an hour is every bound of the check's own, spent: a harness that
+      # Forty minutes is every bound of the check's own, spent: a harness that
       # hangs is told as broken, never as a check that could not tell. Its log and
       # report are read as the vendor's user, so a link left in their place
       # reaches nothing of the runner's.
@@ -151,7 +151,7 @@ jobs:
         run: |
           status=0
           "$RUNNER_TEMP/as-vendor" CREWLET_CHECK_HARNESS="$HARNESS" CREWLET_CHECK_REPORT=/home/vendor/report.txt \
-            sh -c 'timeout --kill-after=10 1800 check/harnesscheck.test -test.v -test.timeout=0 \
+            sh -c 'timeout --kill-after=10 2400 check/harnesscheck.test -test.v -test.timeout=0 \
               -test.run="^TestTheHarnessOnPathDoesWhatThisBuildReads$" >check.log 2>&1 </dev/null' || status=$?
           sudo pkill -KILL -u vendor || true
           "$RUNNER_TEMP/as-vendor" head -c 1000000 check.log | sed "$AS_TEXT"

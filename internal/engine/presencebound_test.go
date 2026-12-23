@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
@@ -22,17 +24,17 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// THE PRESENCE LEASE AT ITS WORST FITS ITS BOUND, AND THE BOUND IS THAT WORST
-// CASE ROUNDED UP.
+// THE PRESENCE LEASE AT ITS WORST FITS ITS BOUND, THAT WORST CASE ROUNDED UP.
 //
 // The store bounds presence (coord.MaxLeaseMetaBytes) and a refused one drops
 // the node from its peers' count, so the bound is derived: seat.PresenceMeta
 // with every input at its limit (every role, the longest broker kind,
 // placement.MaxLabels labels at the key and value limits in the admitted
-// characters the store's encoder spells longest, the held count, a Gitlet
-// budget and every status count at MaxInt, the withdrawal, the longest
-// postures, the widest timestamp, a build cut to coord.MaxBuildBytes, one
-// alarm mark per kind), held to it rounded up to the next KiB both ways.
+// characters the store's encoder spells longest, the held count, the room, a
+// Gitlet budget and every status count at MaxInt, placement.MaxFailed failed
+// seats, every way a node may stand, the longest postures, the widest timestamp, a build cut
+// to coord.MaxBuildBytes, one alarm mark per kind), held to it rounded up to the
+// next KiB both ways.
 // Mutations red: the bound at 4 KiB, HTML escaping, build uncut, MaxLabels up.
 func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 	t.Parallel()
@@ -50,6 +52,13 @@ func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 		Roles:  placement.Roles(placement.Vocabulary()...),
 		Labels: labels,
 		Broker: longest(t, placement.BrokerKinds()...),
+
+		Held: math.MaxInt, Withdrawn: true, Closed: true, Starting: true, Failing: true,
+		Room:   placement.Load{CPU: math.MaxInt64, Memory: math.MaxInt64},
+		Failed: map[uuid.UUID]int{},
+	}
+	for i := range placement.MaxFailed {
+		profile.Failed[uuid.UUID{byte(i)}] = math.MaxInt
 	}
 	widest := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 	status := coord.NodeStatus{
@@ -75,7 +84,7 @@ func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 		status.Alarms = append(status.Alarms, coord.AlarmMark{Kind: string(kind), Since: widest, Settled: true})
 	}
 	budget := int64(math.MaxInt64)
-	meta := seat.PresenceMeta(profile, math.MaxInt, true, &budget, &status)
+	meta := seat.PresenceMeta(profile, &budget, &status)
 
 	worst, err := coord.LeaseMetaBytes(meta)
 	if err != nil {

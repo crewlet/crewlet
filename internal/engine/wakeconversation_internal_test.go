@@ -157,9 +157,9 @@ func TestTheSameWordsFromAnotherThreadAreAnotherMessage(t *testing.T) {
 			t.Parallel()
 			r, takes := busyInThread(t)
 			other := r.chatReply(t, "boss", tc.room, "root-b", prioritize, tc.reason)
-			memo := newRouteMemo()
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
-			if !memo.done(r.job, other.ID.String()) {
+			route := newSeatRoute()
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route)
+			if !route.memo.done(r.job, other.ID.String()) {
 				t.Error("the message is undecided, so every read weighs it again")
 			}
 			if got := slices.Contains(r.filed(t), other.ID.String()); got != tc.joins {
@@ -187,7 +187,7 @@ func TestAPersonsMessageTakenByARunningTurnSaysSoOnItsReceipt(t *testing.T) {
 			r, takes := busyInThread(t)
 			withDirector(r)
 			said := r.chatReply(t, writer, "room-1", "root-a", "@swe use staging", chatlet.ReasonMention)
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			if got := takes.all(); len(got) != 0 || !runsAlone(t, r, said) {
 				t.Fatalf("the receipt says %v before the run read the message, or it was claimed", got)
 			}
@@ -228,7 +228,7 @@ func TestASameThreadDuplicateStillJoinsTheRunningRun(t *testing.T) {
 	t.Parallel()
 	r, takes := busyInThread(t)
 	again := r.chatReply(t, "boss", "room-1", "root-a", "@swe "+prioritize, chatlet.ReasonMention)
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); !slices.Equal(got, []string{again.ID.String()}) {
 		t.Fatalf("the record holds wakes %v, want the duplicate", got)
 	}

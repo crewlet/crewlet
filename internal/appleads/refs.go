@@ -31,19 +31,27 @@ var bulkIDs = map[string]string{"keywordsBulkUpdatePost": "/v1/keywords/", "keyw
 const maxRefs = 200
 
 // refsOf are the objects t names beyond its path, as the paths they read at,
-// or a refusal of an ad account ID other than m's.
+// or a refusal of an ad account ID other than m's, or of an ID that is none.
 func refsOf(m made, t target) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
-	add := func(prefix string, v any) {
+	var bad error
+	add := func(prefix, field string, v any) {
 		id := strings.TrimSpace(idText(v))
 		if v == nil || id == "" || seen[prefix+id] {
+			return
+		}
+		if !isID(id) {
+			// ANOTHER AD ACCOUNT'S REFUSAL is said over this one.
+			if bad == nil {
+				bad = invalid("the body's `%s` is an object's ID: letters, digits and . _ ~ : - only, and never "+
+					"dots alone.", field)
+			}
 			return
 		}
 		seen[prefix+id] = true
 		out = append(out, prefix+id)
 	}
-	var bad error
 	var walk func(parent string, v any)
 	walk = func(parent string, v any) {
 		switch x := v.(type) {
@@ -57,19 +65,19 @@ func refsOf(m made, t target) ([]string, error) {
 				case k == "adAccountId" && m.account != "" && idText(child) != m.account:
 					bad = fmt.Errorf("%w: the body names ad account %v, not %s", ErrOtherAccount, child, m.account)
 				case refPaths[k] != "":
-					add(refPaths[k], child)
+					add(refPaths[k], k, child)
 				case strings.HasSuffix(k, "Ids") && refPaths[strings.TrimSuffix(k, "s")] != "":
 					ids, _ := child.([]any)
 					for _, id := range ids {
-						add(refPaths[strings.TrimSuffix(k, "s")], id)
+						add(refPaths[strings.TrimSuffix(k, "s")], k, id)
 					}
 				case k == "include" && parent == "locationGroup":
 					ids, _ := child.([]any)
 					for _, id := range ids {
-						add("/v1/location-groups/", id)
+						add("/v1/location-groups/", k, id)
 					}
 				case k == "id" && parent == "data" && bulkIDs[t.op.ID] != "":
-					add(bulkIDs[t.op.ID], child)
+					add(bulkIDs[t.op.ID], k, child)
 				default:
 					walk(k, child)
 				}

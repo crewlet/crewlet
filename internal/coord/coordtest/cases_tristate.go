@@ -222,8 +222,8 @@ var tristateCases = []testCase{
 			h.t.Fatalf("ListLive answered %v with no error — a capacity split would divide "+
 				"the seats by a fleet it could not see", leases)
 		}
-		if hints, err := f.PreferredResources(ctx, coord.ClassSeat, "node-a"); err == nil {
-			h.t.Fatalf("PreferredResources answered %v with no error", hints)
+		if hints, err := f.PreferredNodes(ctx, coord.ClassSeat); err == nil {
+			h.t.Fatalf("PreferredNodes answered %v with no error", hints)
 		}
 	}},
 

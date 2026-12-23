@@ -314,11 +314,11 @@ func TestAwkwardResourceNamesSurviveTheStore(t *testing.T) {
 		t.Fatalf("ListLive(%q) = %v, want both seats — the prefix is matched on the "+
 			"RESOURCE, not on the escaped key", coord.ClassSeat, live)
 	}
-	hints, err := s.PreferredResources(ctx, coord.ClassSeat, "node-a")
+	hints, err := s.PreferredNodes(ctx, coord.ClassSeat)
 	if err != nil {
-		t.Fatalf("PreferredResources: %v", err)
+		t.Fatalf("PreferredNodes: %v", err)
 	}
-	if _, ok := hints[dotted]; !ok || len(hints) != 2 {
+	if hints[dotted] != "node-a" || len(hints) != 2 {
 		t.Fatalf("hints = %v, want both seats including %q", hints, dotted)
 	}
 }
@@ -442,12 +442,12 @@ func TestServerSideExpiryHandsTheSeatOver(t *testing.T) {
 	if taken.Preferred != "node-a" {
 		t.Fatalf("placement hint is %q after the lease key expired, want node-a", taken.Preferred)
 	}
-	hints, err := s.PreferredResources(ctx, coord.ClassSeat, "node-a")
+	hints, err := s.PreferredNodes(ctx, coord.ClassSeat)
 	if err != nil {
-		t.Fatalf("PreferredResources: %v", err)
+		t.Fatalf("PreferredNodes: %v", err)
 	}
-	if _, ok := hints["seat:ceo"]; !ok {
-		t.Fatalf("hints for node-a = %v after the lease key expired, want seat:ceo", hints)
+	if hints["seat:ceo"] != "node-a" {
+		t.Fatalf("hints = %v after the lease key expired, want seat:ceo's to name node-a", hints)
 	}
 }
 
@@ -925,9 +925,9 @@ func TestAClassReadMovesOnlyItsOwnClass(t *testing.T) {
 	if err != nil || len(live) != 1 {
 		t.Fatalf("ListLive(node) = %v, %v; want the one presence lease", live, err)
 	}
-	hints, err := s.PreferredResources(ctx, coord.ClassSeat, "node-a")
+	hints, err := s.PreferredNodes(ctx, coord.ClassSeat)
 	if err != nil || len(hints) != 3 {
-		t.Fatalf("PreferredResources(seat) = %v, %v; want the three seat hints", hints, err)
+		t.Fatalf("PreferredNodes(seat) = %v, %v; want the three seat hints", hints, err)
 	}
 }
 

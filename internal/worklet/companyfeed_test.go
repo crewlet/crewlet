@@ -1,6 +1,7 @@
 package worklet_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -122,6 +123,19 @@ func TestTheFeedCursorContinuesWithoutRepeatOrGap(t *testing.T) {
 	}
 	if len(seen) != 7 || pages != 3 {
 		t.Errorf("three pages of three saw %d tasks in %d pages, want 7 in 3", len(seen), pages)
+	}
+}
+
+// A CURSOR PAST THE LARGEST POSITION A LOG HAS (2^63-1) IS NONE, and the one at
+// it is read back as written. Mutation: parse it at 64 bits.
+func TestAFeedCursorPastTheLargestPositionIsRefused(t *testing.T) {
+	t.Parallel()
+	if at, err := worklet.ParseFeedCursor("1:9223372036854775808"); !errors.Is(err, worklet.ErrInvalid) {
+		t.Errorf("a position past the largest was read as %+v, %v", at, err)
+	}
+	const largest = "1:9223372036854775807"
+	if at, err := worklet.ParseFeedCursor(largest); err != nil || at.String() != largest {
+		t.Errorf("the largest position was read as %s, %v", at, err)
 	}
 }
 
