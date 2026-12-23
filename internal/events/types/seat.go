@@ -1,6 +1,7 @@
 package types
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -502,6 +503,11 @@ type AgentTurnJoined struct {
 	WrittenOn     string    `json:"written_on,omitempty"`
 	OwesAnswer    bool      `json:"owes_answer"`
 	SentAt        time.Time `json:"sent_at"`
+
+	// Happened is the engine's sentence on what happened, where the wake is an
+	// event ([NotificationEvent.Did]) and no message: WrittenBy is then who did
+	// it, "" for nobody. "" for a message.
+	Happened string `json:"happened,omitempty"`
 }
 
 // EventType is the "agent_turn_joined" wire type.
@@ -513,22 +519,36 @@ func (e AgentTurnJoined) Role() string { return e.RoleName }
 // AgentID is the instance whose turn the wake joined.
 func (e AgentTurnJoined) AgentID() string { return e.Agent }
 
-// SummaryFor names who wrote the message and what became of it, an outcome this
-// build does not know said as no more than the message having been handed over.
+// SummaryFor names who wrote the message, or what happened and who did it, and
+// what became of it, an outcome this build does not know said as no more than the
+// wake having been handed over. A writer or an actor nobody named is left out.
 func (e AgentTurnJoined) SummaryFor(actor string) string {
+	what, about, tail := "a message", " about its work", ""
+	switch {
+	case e.Happened != "" && e.WrittenBy != "":
+		what, about, tail = "what "+e.WrittenBy+" did", "", ": "+e.Happened
+	case e.Happened != "":
+		what, about, tail = "news", " of its work", ": "+e.Happened
+	case e.WrittenBy != "":
+		what += " from " + e.WrittenBy
+	}
 	switch e.Outcome {
 	case JoinDelivered:
-		return lead(actor, "read a message from "+e.WrittenBy+" about its work")
+		return lead(actor, "read "+what+about+tail)
 	case JoinUnconfirmed:
-		return lead(actor, "was handed a message from "+e.WrittenBy+" and never confirmed reading it")
+		return lead(actor, "was handed "+what+" and never confirmed reading it"+tail)
 	case JoinUnread:
-		return lead(actor, "ended its job before reading a message from "+e.WrittenBy)
+		return lead(actor, "ended its job before reading "+what+tail)
 	case JoinHandedBack:
-		return lead(actor, "handed a message from "+e.WrittenBy+" back to its own turn")
+		return lead(actor, "handed "+what+" back to its own turn"+tail)
 	case JoinStopped:
-		return lead(actor, "was stopped by "+e.WrittenBy+" before answering their message")
+		by, answering := cmp.Or(e.WrittenBy, "somebody"), "answering their message"
+		if e.Happened != "" {
+			answering = "dealing with what they did"
+		}
+		return lead(actor, "was stopped by "+by+" before "+answering+tail)
 	default:
-		return lead(actor, "was handed a message from "+e.WrittenBy)
+		return lead(actor, "was handed "+what+tail)
 	}
 }
 

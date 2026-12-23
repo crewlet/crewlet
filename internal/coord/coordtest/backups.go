@@ -53,7 +53,7 @@ func (h *fleetHarness) acknowledge(stream string, seq uint64, at time.Time) {
 // taken — the two facts the trim's backup term reads off it.
 func (h *fleetHarness) reach(stream string) (uint64, fleettime.Proved, bool) {
 	h.t.Helper()
-	newest, ok := coord.NewestBackupOf(h.backups(), stream)
+	newest, ok := coord.NewestBackupOf(h.backups(), stream, 1, false)
 	if !ok {
 		return 0, fleettime.Proved{}, false
 	}

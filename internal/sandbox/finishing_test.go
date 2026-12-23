@@ -125,7 +125,7 @@ func TestAMessageTheEndingGivesBackShortensThePasses(t *testing.T) {
 			rig.coordinator.pending = moves
 			before := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it"}).JobPasses()
 			after := rig.get("t1").JobPasses()
-			if after == nil || after.ForMail != back || after.Until.Equal(before.Until) == back {
+			if after == nil || (after.Hastened == HasteForMail) != back || after.Until.Equal(before.Until) == back {
 				t.Errorf("the passes read %+v once the turn ended, were %+v; want them brought forward: %v",
 					after, before, back)
 			}
@@ -149,7 +149,7 @@ func (s *movedAs) MoveToFinishing(ctx context.Context, turnID, ending string) (b
 	if err != nil {
 		return false, err
 	}
-	s.forMail = append(s.forMail, run.JobPasses().ForMail)
+	s.forMail = append(s.forMail, run.JobPasses().Hastened == HasteForMail)
 	return s.PendingStore.MoveToFinishing(ctx, turnID, ending)
 }
 
@@ -915,7 +915,7 @@ func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
 			})
 			finishingOn(t, rig.pending, run.LaunchID, bound)
 			if tc.mail {
-				if won, err := rig.pending.HastenPasses(t.Context(), "t1", run.LaunchID, PassesMailWait); err != nil || !won {
+				if won, err := rig.pending.HastenPasses(t.Context(), "t1", run.LaunchID, HasteForMail, PassesMailWait); err != nil || !won {
 					t.Fatalf("HastenPasses = %v, %v", won, err)
 				}
 			}

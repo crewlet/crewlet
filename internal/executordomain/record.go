@@ -216,6 +216,12 @@ const (
 	harnessNarrowEntries = 512
 )
 
+// unstartedVersion stamps an end that says how many runs in a row could not
+// start in a session ([executorkeep.Ending.Unstarted]), which the conversation's
+// next turn reads off the row. An older build retains it: applied without it,
+// a session no run can start in would fail every turn there.
+const unstartedVersion = 28
+
 // workedForVersion stamps an end naming the work item its turn was charged to
 // ([End.WorkItem]) or whom it worked for ([End.WorkedFor]), which the apply
 // keeps on the turn's row. An older build retains it: applied without them, its
@@ -224,7 +230,7 @@ const (
 // written only once every node applying the log reads them (internal/sandbox's
 // SessionPolicy.WorkedForRead, from statelog.Readers), and a rolling upgrade
 // defers no end.
-const workedForVersion = 28
+const workedForVersion = 29
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
@@ -300,6 +306,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "not_continued"}},
 	{Name: "End.Ending.SpentSessions", Since: spentSessionsVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "spent_sessions"}},
+	{Name: "End.Ending.Unstarted", Since: unstartedVersion, Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "unstarted"}},
 	{Name: "Capture.Media", Since: mediaVersion, Op: string(OpCapture), Path: []string{"mutation", "media"}},
 	{Name: "Capture.Trimmed", Since: trimmedVersion, Op: string(OpCapture), Path: []string{"mutation", "trimmed"}},
 	{Name: "End.Ending.Summary", Since: summaryVersion, Op: string(OpEnd),

@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -41,17 +42,18 @@ func TestAWikiWakeFencesWhatSomebodyWrote(t *testing.T) {
 	for name, c := range map[string]struct {
 		delivery types.RawWebhook
 		label    string
-		// comment is whether the source declares it one ([types.ExternalNotification.Comment]).
-		comment bool
+		// comment is whether the source declares it one ([types.ExternalNotification.Comment]),
+		// states whether it states what happened ([types.ExternalNotification.Happened]).
+		comment, states bool
 	}{
 		"a page just created": {pageEvent("page_created", "ENG", storage, acctWriter),
-			"source=page_body trust=colleague authors=agent:writer]", false},
+			"source=page_body trust=colleague authors=agent:writer]", false, false},
 		"a page edited": {pageEvent("page_updated", "ENG", storage, acctWriter),
-			"source=page_body trust=external authors=unknown]", false},
+			"source=page_body trust=external authors=unknown]", false, false},
 		"a comment just made": {commentEvent("comment_created"),
-			"source=page_comment trust=colleague authors=agent:writer]", true},
+			"source=page_comment trust=colleague authors=agent:writer]", true, false},
 		"a comment edited": {commentEvent("comment_updated"),
-			"source=page_comment trust=external authors=unknown]", false},
+			"source=page_comment trust=external authors=unknown]", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -74,6 +76,7 @@ func TestAWikiWakeFencesWhatSomebodyWrote(t *testing.T) {
 			n.Fence = b
 			n.Metadata[notify.RecipientField] = "swe"
 			got := notify.Render(confluence.Prompt{}, *n, registry(t))
+			notifytest.States(t, *n, got, c.states, probe, n.Subject)
 			fences := provenance.Fences(got, b)
 			if len(fences) != 1 {
 				t.Fatalf("the wake carries %d fences of its token, want the body's:\n%s",

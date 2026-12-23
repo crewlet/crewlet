@@ -151,6 +151,9 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 			// under the singleton, because each node owns its copy; see
 			// [maintenance.StatelogJobs].
 			jobs = append(jobs, maintenance.StatelogJobs(core.log.opsLedgers())...)
+			// AND THE NAMES OF THE RECORDS EACH LOG'S ROWS HOLD, below what the
+			// trim removed; see [maintenance.ConsumedJobs].
+			jobs = append(jobs, maintenance.ConsumedJobs(core.log.consumedNames())...)
 			// AND THE CODE LOG'S NOTICES, the core's too: every data node
 			// applies the code log, and its applier writes a notice per
 			// recipient into a DIVERGENT table, so each node sweeps its

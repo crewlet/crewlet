@@ -886,7 +886,8 @@ would not.
 part, which the payload lacks. It costs one read per issue event and two per
 pull request; without a `token` it degrades to the author and assignees the
 payload carries, costing reach only on the watching layer, never the directed
-one.
+one. Whom it reaches this way alone is told what became of an item they take
+part in, never that it is theirs or what to do about it.
 
 Where several reasons name one person, **the first wins**, and the list arrives
 in priority order, so a mentioned author is woken once, as a mention, the

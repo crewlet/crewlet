@@ -202,7 +202,7 @@ type End struct {
 	// WorkItem is the reference of the work item the turn was charged to, ""
 	// for none, and WorkedFor whom it worked for, nil where its end could not
 	// say. A run of the seat carried on later is told of the turn by either
-	// ([Reader.EndedSince]). Record version 28 ([workedForVersion]).
+	// ([Reader.EndedSince]). Record version 29 ([workedForVersion]).
 	WorkItem  string                  `json:"work_item,omitempty"`
 	WorkedFor *executorkeep.WorkedFor `json:"worked_for,omitempty"`
 
@@ -495,6 +495,11 @@ type Generation struct {
 	By          string    `json:"by,omitempty"`
 	PrevHighest uint64    `json:"prev_highest,omitempty"`
 	StreamAt    time.Time `json:"stream_created_at"`
+
+	// From is the generations of this log the re-anchored rows went through, nil from a
+	// build that doesn't say, and GivenUp whose rows the operator accepted losing ([statelog.Decided]).
+	From    []uint32           `json:"from,omitempty"`
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // DecodeMutation reads the typed payload for one record. It dispatches on

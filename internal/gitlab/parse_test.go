@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // The repository: three agent seats with GitLab usernames, and an outsider
@@ -398,6 +401,10 @@ func TestAFailedPipelineReachesWhoeverTriggeredIt(t *testing.T) {
 	if got := routed[0].Metadata["mr_iid"]; got != "42" {
 		t.Fatalf("the merge request reference reads %q", got)
 	}
+	notifytest.States(t, routed[0].Inbound, gitlab.Prompt{}.Build(routed[0].Inbound, nil), true)
+	if facts := routed[0].Happened.Facts; len(facts) == 0 || !strings.HasSuffix(facts[0].Value, "!42") {
+		t.Errorf("the failure's facts are %+v, want its merge request first", facts)
+	}
 }
 
 // ── Everything else ──
@@ -556,5 +563,34 @@ func TestAGitLabWakeIsSequencedOnGitLabsClock(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// SOMEBODY WHO ONLY TAKES PART IS NOT TOLD THE ISSUE WAS THEIRS, NOR TO STOP: whom
+// the thread alone brought a closed issue hears it as one they take part in, while its
+// assignee is told theirs was closed and to stop.
+//
+// Mutation: route the participants under the assignee's sentence, and this goes red.
+func TestAParticipantIsNotToldTheClosedIssueWasTheirs(t *testing.T) {
+	t.Parallel()
+	routed := parse(t, parser(&participants{people: []string{agentSWE, agentQA}}), hook("issue", map[string]any{
+		"object_attributes": attrs("close", nil), "assignees": users(agentSWE)}), nil)
+	if len(routed) != 2 {
+		t.Fatalf("the closed issue reached %v, want its assignee and the participant", targets(routed))
+	}
+	for _, r := range routed {
+		n := r.Inbound
+		n.Fence = provenance.NewBoundary()
+		prompt, partaker := notify.Render(gitlab.Prompt{}, n, nil), r.To.ExternalIDs[0] == agentQA
+		want := "An issue you are assigned to was CLOSED."
+		if partaker {
+			want = "An issue you take part in was closed."
+		}
+		if n.Happened == nil || n.Happened.Did != want || !strings.Contains(prompt, want) {
+			t.Errorf("%s is told %+v, want %q:\n%s", r.To.ExternalIDs[0], n.Happened, want, prompt)
+		}
+		if strings.Contains(prompt, "Stop any in-flight work") == partaker {
+			t.Errorf("%s, partaking %v, is told to stop wrongly:\n%s", r.To.ExternalIDs[0], partaker, prompt)
+		}
 	}
 }

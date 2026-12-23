@@ -95,21 +95,30 @@ func (c *Company) SeatBoxes() iter.Seq[SeatBox] {
 	}
 }
 
-// HostRun is one kind of run a seat's executor makes in the engine host's own
-// memory: a harness, and the cell its box is in, which adds what the cell
-// itself holds for a job (internal/sandbox's JobMemory).
+// HostRun is one kind of run a seat's executor makes on the engine's own host: a
+// harness, the cell its box is in, which adds what the cell itself holds for a job
+// (internal/sandbox's JobMemory), and the memory local.run_args hold that box to
+// ([LocalSandbox.MemoryLimit]), zero where only the host's own bounds it.
 type HostRun struct {
 	Harness string
 	Cell    Placement
+	Limit   int64
+}
+
+// Holds is the most of the host's memory a run that wants n bytes takes: never past
+// its box's own limit.
+func (r HostRun) Holds(n int64) int64 {
+	if r.Limit > 0 {
+		return min(n, r.Limit)
+	}
+	return n
 }
 
 // HostRuns is every kind of run a seat's executor can make on the engine's own
 // host, sorted by harness and then cell: a runner-capable member of an agent
-// seat's executor chain placed in a `direct` box, or in a `container` box whose
-// local.run_args give it no memory of its own ([LocalSandbox.MemoryLimit]),
-// which shares the host's. The node keeps a line of its memory for these runs
-// (internal/nodebudget's Lines.Boxes); a `kubernetes` box holds
-// none of it.
+// seat's executor chain placed in a `direct` or `container` box. The node keeps a
+// line of its memory for these runs (internal/nodebudget's Lines.Boxes); a
+// `kubernetes` box holds none of it.
 func (c *Company) HostRuns() []HostRun {
 	if !c.Providers.Sandbox.Enabled() {
 		return nil
@@ -117,9 +126,9 @@ func (c *Company) HostRuns() []HostRun {
 	on := map[HostRun]bool{}
 	for seat := range c.executorSeats() {
 		for _, key := range c.runners(seat.chain) {
-			if cell := c.EntryCell(key); c.OnHost(cell) {
+			if cell := c.EntryCell(key); OnHost(cell) {
 				entry := c.Providers.LLM[key]
-				on[HostRun{Harness: entry.HarnessName(), Cell: cell}] = true
+				on[c.HostRun(entry.HarnessName(), cell)] = true
 			}
 		}
 	}
@@ -128,20 +137,20 @@ func (c *Company) HostRuns() []HostRun {
 	})
 }
 
-// OnHost reports whether a box in cell holds the engine host's own memory: a
-// `direct` box, or a `container` box local.run_args give no memory of its own
-// ([LocalSandbox.MemoryLimit]). What the node's box line is kept for
-// ([Company.HostRuns]) and a launch is admitted against.
-func (c *Company) OnHost(cell Placement) bool {
-	switch cell {
-	case PlacementDirect:
-		return true
-	case PlacementContainer:
-		held, _ := c.Providers.Sandbox.Local.MemoryLimit()
-		return held == 0
+// HostRun is a run of harness in a box in cell, as the node counts it.
+func (c *Company) HostRun(harness string, cell Placement) HostRun {
+	run := HostRun{Harness: harness, Cell: cell}
+	if cell == PlacementContainer {
+		// A SIZE THE RUNTIME WOULD REFUSE is refused where the document is read.
+		run.Limit, _ = c.Providers.Sandbox.Local.MemoryLimit()
 	}
-	return false
+	return run
 }
+
+// OnHost reports whether a box in cell uses the engine host's own processors and
+// memory, as a `direct` and a `container` one do: what a launch waits for room for
+// (internal/sandbox's BoxBudget).
+func OnHost(cell Placement) bool { return cell == PlacementDirect || cell == PlacementContainer }
 
 // EntryCell is the cell a run launched on providers.llm.<key> is placed in:
 // the entry's own `run_in`, else the catalogue's default — which is how the

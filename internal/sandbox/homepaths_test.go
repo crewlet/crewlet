@@ -16,8 +16,8 @@ const tokenPath, ownPath = ".config/crewlet/token", ".config/crewlet/own"
 // does the workspace's variable, which it may not.
 func homePathsReq(turnID string) LaunchRequest {
 	req := launchReq(turnID)
-	req.Spec.Env = map[string]string{"CLI_OWN_FILE": "/srv/own", WorkspaceVar: "/srv/elsewhere"}
-	req.HomePaths = map[string]string{"CLI_TOKEN_FILE": tokenPath, "CLI_OWN_FILE": ownPath}
+	req.Given = gives(Given{Env: map[string]string{"CLI_OWN_FILE": "/srv/own", WorkspaceVar: "/srv/elsewhere"},
+		HomePaths: map[string]string{"CLI_TOKEN_FILE": tokenPath, "CLI_OWN_FILE": ownPath}})
 	return req
 }
 
@@ -38,6 +38,11 @@ func TestAJobIsHandedEachPathJoinedOntoItsOwnBoxsHome(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	req := homePathsReq("t1")
+	req.given, err = req.Given(t.Context())
+	if err != nil {
+		t.Fatalf("Given: %v", err)
+	}
+	req.Spec.Env = req.given.Env
 
 	direct := mustCreate(t, newDirect(t), Spec{})
 	if err := direct.WriteFile(t.Context(), tokenPath, []byte("the token")); err != nil {
@@ -112,8 +117,8 @@ func TestALaunchHandsItsJobThePathsInTheBoxItGot(t *testing.T) {
 		rig := newCoordRig(t)
 		var relaunched LaunchResult
 		run := askAndAnswer(t, rig, false, func(ctx context.Context, _ PendingRun, asked *AskedRun) {
-			req, paths := continuing(asked), homePathsReq("t1")
-			req.Spec.Env, req.HomePaths = paths.Spec.Env, paths.HomePaths
+			req := continuing(asked)
+			req.Given = homePathsReq("t1").Given
 			res, err := rig.launchVia(ctx, rig.manager, req)
 			if err != nil {
 				t.Errorf("relaunch: %v", err)

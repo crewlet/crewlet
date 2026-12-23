@@ -1,0 +1,15 @@
+# codex 0.171.0 (its rollouts are in ../../0.171.0/codemode) and 0.180.0, each started as a seat's run starts it, on
+# the first model of its own list. That model is "code mode only": its one tool is `exec`, whose input is a
+# JavaScript program, and a stand-in model answered each request with a program calling exec_command once.
+run	the programs' commands	how it ended
+left	sleep 100000; echo "never \\ here" (yield_time_ms 250), echo m	answered, the sleep still going
+finished	sleep 1; echo built (yield_time_ms 250), echo m, sleep 2	answered, the first over during the third
+capped	sleep 100000; echo capped (yield_time_ms 250), true, true	stopped at the run's turn cap
+#
+# Alike on both:
+# - a program's call is no line of its own: a custom_tool_call holds the program, its custom_tool_call_output what the
+#   program printed, here exec_command's whole result, whose session_id says the command had not ended;
+# - every command's end is an item_completed of a CommandExecution, process_id that session_id. One still going when
+#   the turn ended is written as the app-server stops, after task_complete, or turn_aborted in the capped run, with
+#   status "failed" and exit_code -1. One that ended by itself has its own exit_code.
+# Trimmed to the programs, their outputs, the commands' ends and the turn's. Paths scrubbed.

@@ -995,6 +995,11 @@ type Generation struct {
 	// StreamCreatedAt is the new stream's own creation instant, which is
 	// what detected the recreation.
 	StreamCreatedAt time.Time `json:"stream_created_at"`
+
+	// From is the generations of this log the re-anchored rows went through, nil from a
+	// build that doesn't say, and GivenUp whose rows the operator accepted losing ([statelog.Decided]).
+	From    []uint32           `json:"from,omitempty"`
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // Validate refuses a generation this build will not write.

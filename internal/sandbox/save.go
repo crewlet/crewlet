@@ -219,9 +219,9 @@ type saveOutcome struct {
 	// pacedUntil is where a paced save is due again.
 	pacedUntil time.Time
 	// unplaced names the step a failure came at before the save's place was
-	// asked ("handed", "pack", "scrub", "take"), "ledger" for a seat whose
-	// save ledger a newer build owns, which takes no save until it is gone,
-	// "room" for a box that lacked the room to pack ([ErrSaveNoRoom]), or
+	// asked ("handed", [saveUnanswered], "pack", "scrub", "take"), "ledger" for
+	// a seat whose save ledger a newer build owns, which takes no save until it
+	// is gone, "room" for a box that lacked the room to pack ([ErrSaveNoRoom]), or
 	// "spool" for a node whose spools filled their room ([spoolRoomBytes]):
 	// what no stamp's line logs. "" for every other outcome.
 	unplaced string
@@ -233,6 +233,12 @@ type saveOutcome struct {
 	// continues, a spool with no room.
 	loss executorkeep.Loss
 }
+
+// saveUnanswered is [saveOutcome.unplaced] of a save that could not read whether
+// its run's model has answered ([Coordinator.saveAnswered]). Said at EVERY attempt,
+// where the others are once: a box whose stream is never readable keeps its run
+// unsaved for as long as it works.
+const saveUnanswered = "answer"
 
 // saveTaken is what a save task holds once its session is in hand.
 type saveTaken struct {
@@ -375,6 +381,12 @@ func (c *Coordinator) saveInHand(ctx, phase context.Context, job saveJob, out sa
 		return end(saveNothing, err.Error())
 	} else if err != nil {
 		return end(saveFailed, fmt.Sprintf("the job's session was not bound: %v", err))
+	}
+	if row, err = c.saveAnswered(ctx, phase, row, box, runner); errors.Is(err, errNoAnswerYet) {
+		return end(saveNotYet, err.Error())
+	} else if err != nil {
+		out.unplaced = saveUnanswered
+		return end(saveFailed, err.Error())
 	}
 	policy, why := c.savePolicy(ctx)
 	if why != "" {
@@ -985,7 +997,7 @@ func (c *Coordinator) runSave(offerer context.Context, job saveJob, memo *saveMe
 		memo.last, memo.failures, memo.mark = start, 0, out.streamed
 	}
 	failures, nextDue := memo.failures, memo.due(job.interval).Sub(c.now())
-	unlogged := out.unplaced != "" && !memo.logged[out.unplaced]
+	unlogged := out.unplaced != "" && (out.unplaced == saveUnanswered || !memo.logged[out.unplaced])
 	if unlogged {
 		memo.logged[out.unplaced] = true
 	}

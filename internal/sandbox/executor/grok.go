@@ -125,7 +125,8 @@ const grokWebOff = "--disable-web-search"
 // grokRouting is every variable measured to move or sign a Grok run's
 // requests, which reaches `grok` as the box or the entry sets it
 // (TestAGrokRunsRequestsGoWhereAPersonsWould).
-var grokRouting = slices.Concat(routes(roleEndpoint, "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"),
+var grokRouting = slices.Concat(routes(roleEndpoint, "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL",
+	"CURSOR_API_ENDPOINT"),
 	routes(roleSigns, "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND"))
 
 // routing answers [router] with [grokRouting].
@@ -214,7 +215,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// THE GUARD, in the run's directory and environment, before Grok starts.
 	b.WriteString(grokGuard(paths))
 	line(`grokguard || exit 1`)
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Grok.checkoutHome]).
+	// THE CHECKOUTS IN THE WORKSPACE ([Grok.checkoutHome]).
 	line(`mkdir -p %s || exit 1`, q(paths.GrokHome()))
 	b.WriteString(home.gate())
 	b.WriteString(grokNestedOff())
@@ -1254,7 +1255,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: recording the Grok Build run's own MCP servers: %w", err)
 	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts below the start directory theirs ([Grok.checkoutHome]),
+	// the checkouts in the workspace theirs ([Grok.checkoutHome]),
 	// with the nested hook; a box with none starts without them, its gate
 	// saying so, unless notes or loads need it.
 	nested := true
@@ -1264,7 +1265,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if err != nil {
 		return "", err
 	}
-	launch := g.checkoutHome(paths).launchConfig(grokCheckouts(paths), req.ReportedRepos)
+	launch := g.checkoutHome(paths).launchConfig(paths, grokCheckouts(paths), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.GrokCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

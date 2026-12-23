@@ -290,7 +290,7 @@ var detectors = []detector{
 	{ClassWorkHeldByPerson, sourceWork, workHeldByPerson},
 	{ClassMergeNoChecks, sourceMerges, mergeNoChecks},
 	{ClassPoolWaits, sourceEpisodes, poolWaits},
-	{ClassBoxMemoryHeld, sourceEpisodes, boxMemoryHeld},
+	{ClassBoxRoomHeld, sourceEpisodes, boxRoomHeld},
 	{ClassFalseAlarm, sourceEpisodes, falseAlarm},
 	{ClassOutsideUnlinked, sourceUnlinked, outsideUnlinked},
 }
@@ -787,7 +787,7 @@ type seatTurns struct {
 	tokens                int64
 	pickups, pickupsWords int64
 	// started is every started turn, schedules' included, and absorbed the
-	// wakes a completed turn had already read past (ADR-0120).
+	// wakes that told what a completed turn was shown already (ADR-0120).
 	started, absorbed int64
 }
 

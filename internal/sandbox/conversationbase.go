@@ -131,6 +131,10 @@ type BaseSession struct {
 	// box, its run told the box is there.
 	KeptOn string `json:"kept_on,omitempty"`
 
+	// Unstarted is how many runs in a row had ended in it without starting when
+	// the head was read ([executorkeep.ConversationHead.Unstarted]).
+	Unstarted int `json:"unstarted,omitempty"`
+
 	// Extra is every key of the section this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -175,6 +179,7 @@ func NewConversationBase(head executorkeep.ConversationHead, told []string) *Con
 	}
 	if s := head.Session; s != nil && s.HasObject() && isTold[s.Turn] {
 		session := baseSessionOf(*s)
+		session.Unstarted = head.Unstarted
 		base.Session = &session
 	}
 	return base
@@ -243,11 +248,12 @@ func BaseContinuityOf(base BaseSession, own *executorkeep.TurnRow, run *PendingR
 	if loss, why := baseStanding(base, own, run); why != "" {
 		return refusedFor(loss, why)
 	}
-	switch {
-	case run != nil && run.spentBy(base.SessionID) != "":
-		return refusedFor(run.spentBy(base.SessionID), executorkeep.SpentWhy(base.SessionID, run.TurnID,
-			run.spentBy(base.SessionID)))
-	case restorer == nil:
+	if run != nil {
+		if loss, why := run.passedOver(base.SessionID); why != "" {
+			return refusedFor(loss, why)
+		}
+	}
+	if restorer == nil {
 		return refusedFor(executorkeep.LossHarnessChanged, fmt.Sprintf("no runner of this build restores a "+
 			"session %s wrote", base.Harness))
 	}

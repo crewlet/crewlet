@@ -20,14 +20,14 @@ import (
 // can grant it a repository. Never [Engine.CodeUnserved]: it answers only once
 // Gitlet was found absent, so gating on it gives no box git on any node and
 // every checkout clones from an empty base.
-func (e *Engine) launchBoxGit(seat *org.Role, turnID string,
-	run map[string]string) func(launchID string, engineHost sandbox.EngineHost) (sandbox.LaunchEnv, error) {
+func (e *Engine) launchBoxGit(seat *org.Role, turnID string) func(launchID string,
+	engineHost sandbox.EngineHost, run map[string]string) (sandbox.LaunchEnv, error) {
 
 	if _, served := OperatorCode(e); e.boxGitURL == "" || !served {
 		return nil
 	}
 	base := e.boxGitURL
-	return func(launchID string, engineHost sandbox.EngineHost) (sandbox.LaunchEnv, error) {
+	return func(launchID string, engineHost sandbox.EngineHost, run map[string]string) (sandbox.LaunchEnv, error) {
 		return e.boxGitEnv(seat, base, engineHost, host.BoxRunRef{TurnID: turnID, LaunchID: launchID}, run)
 	}
 }

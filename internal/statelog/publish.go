@@ -1232,7 +1232,7 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 		committed.Seq >= at.Seq {
 		return true, "", nil
 	}
-	seq, evicts, found, err := lastStanding(ctx, probe, p.prefix, p.stream,
+	last, found, err := lastStanding(ctx, probe, p.prefix, p.stream,
 		standing{VerifiedReader: p.records, last: p.log}, env.Writer)
 	switch {
 	case err != nil:
@@ -1240,17 +1240,17 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 	case !found:
 		return true, "", nil
 	case committed.Stream == at.Stream && committed.Generation == at.Generation &&
-		seq <= committed.Seq:
+		last.seq <= committed.Seq:
 		return true, "", nil
-	case seq < at.Seq && !evicts:
+	case last.seq < at.Seq && !last.evicts:
 		return true, "", nil
-	case seq < at.Seq:
+	case last.seq < at.Seq:
 		return false, fmt.Sprintf("the log evicts %s at sequence %d, below the copy",
-			env.Writer, seq), nil
+			env.Writer, last.seq), nil
 	}
 	return false, fmt.Sprintf("%s's last standing, at sequence %d, is above both "+
 		"this node's rows and the copy, so what held at the copy cannot be read",
-		env.Writer, seq), nil
+		env.Writer, last.seq), nil
 }
 
 // resolve answers what a durable record at `at` actually produced, for the

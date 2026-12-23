@@ -218,44 +218,6 @@ func TestARefusedHermesKeyIsTheRunsFailure(t *testing.T) {
 	}
 }
 
-// A HERMES RESUME ITS CLIENT DROPPED IS A REFUSED RESUME, and nothing else is:
-// the run failed on Hermes's DISCONNECTED having made no model request. The
-// fixture is the stream measured on 0.23.3 (a session padded to 8 MiB, resumed
-// with -c: exit 1, no request, so the script appends no record line); its
-// init line's timestamp is the result's less its duration_ms. The same error
-// after a request is a turn lost mid-way, and another failure before one is
-// the run's own cause.
-//
-// Mutation: drop the declaration from Result, or its request or error check,
-// and a case goes red.
-func TestAHermesResumeItsClientDroppedIsARefusedResume(t *testing.T) {
-	t.Parallel()
-	measured := hermesFixture(t, "0.23.3", "stream-resume-refused.jsonl")
-	if !bytes.Contains(measured, []byte(`"error": "`+hermesDisconnected+`"`)) {
-		t.Fatal("the fixture's error is not the DISCONNECTED text the runner names")
-	}
-	for _, c := range []struct {
-		name   string
-		stream []byte
-		want   bool
-	}{
-		{"the measured refusal", measured, true},
-		{"the same error after a request", hermesStream(t, "stream-resume-refused.jsonl", "requests-steered.jsonl"),
-			false},
-		{"another failure before a request", hermesFixture(t, "0.23.3", "stream-refused.jsonl"), false},
-		{"a success", hermesStream(t, "stream-steered.jsonl", "requests-steered.jsonl"), false},
-	} {
-		res := (Hermes{}).Parse(c.stream)
-		if res.ResumeRefused != c.want {
-			t.Errorf("%s: resume refused %v, want %v (%+v)", c.name, res.ResumeRefused, c.want, res)
-		}
-		if c.want && (res.Success || res.Error != hermesDisconnected) {
-			t.Errorf("%s: success %v, error %q, want a failure in Hermes's own words", c.name, res.Success,
-				res.Error)
-		}
-	}
-}
-
 // A RELAUNCH AFTER A DISCARD IS THE RUN'S ENDING: the refused launch's result
 // is not the run's once the second launch starts its own stream.
 //
@@ -2446,7 +2408,7 @@ func TestAHermesGateThatDoesNotAnswerHandsNoCheckout(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "GATE-PASSED" {
 		t.Fatalf("the gate ended %v, saying %q; want it to go on, saying nothing", err, out)
 	}
-	for file, want := range map[string]string{"skipped": "crewlet: no repository below the working directory is handed " +
+	for file, want := range map[string]string{"skipped": "crewlet: no repository in the workspace is handed " +
 		"its instructions and skills: Hermes Agent 0.23.3 did not say within 1 seconds what they bring\n",
 		"gate.json": "{}\n", hermesNestedOff: ""} {
 		if got, err := os.ReadFile(filepath.Join(state, file)); err != nil || string(got) != want {

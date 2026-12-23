@@ -248,9 +248,10 @@ func (p *Profile) SignsInWithEnv(env map[string]string) []string {
 // CredentialEnvNames are the variables that sign this harness in for an entry
 // whose env is env: the headless token's and the API key's, the names it signs
 // in by from an entry's env ([Profile.SignInEnv]), a cloud provider's switch
-// or a gateway's token, which authenticate a box as surely as a key does, and,
-// for a harness that reads its model provider's key from its own environment
-// ([Profile.EnvSignIn]), the credential-named variables env sets.
+// or a gateway's token, which authenticate a box as surely as a key does, what
+// signs in a route env leaves on ([SignInRoute.Signs]), and, for a harness that
+// reads its model provider's key from its own environment ([Profile.EnvSignIn]),
+// the credential-named variables env sets.
 //
 // ONE LIST, read by name and never by value, for the two that must agree on
 // it: a launch judging whether anything in a run's environment signs the
@@ -266,6 +267,16 @@ func (p *Profile) CredentialEnvNames(env map[string]string) []string {
 	for _, name := range p.SignInEnv {
 		if !slices.Contains(names, name) {
 			names = append(names, name)
+		}
+	}
+	for _, r := range p.SignInRoutes {
+		if p.EnvSignIn || r.Switch != "" && !switchedOn(env[r.Switch]) {
+			continue
+		}
+		for _, name := range r.Signs {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
 		}
 	}
 	if p.EnvSignIn {
@@ -309,6 +320,7 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 				"entry's identity takes no credential: remove it from identity_env", i, name)
 		}
 	}
+	p.validateSignInRoutes(add)
 	if p.EnvSignIn && len(p.SignInEnv) > 0 {
 		// env_sign_in counts every credential-named variable in an entry's
 		// env, and sign_in_env a fixed list: a profile with both would have
@@ -524,6 +536,12 @@ func (p Profile) cloneSignIn(out *Profile) {
 	}
 	out.SignInEnv = slices.Clone(p.SignInEnv)
 	out.IdentityEnv = slices.Clone(p.IdentityEnv)
+	if p.SignInRoutes != nil {
+		out.SignInRoutes = make([]SignInRoute, len(p.SignInRoutes))
+		for i, r := range p.SignInRoutes {
+			out.SignInRoutes[i] = r.clone()
+		}
+	}
 	out.DeviceLoginArgs = slices.Clone(p.DeviceLoginArgs)
 	if p.DeviceCodePatterns != nil {
 		d := *p.DeviceCodePatterns

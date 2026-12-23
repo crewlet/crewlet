@@ -178,11 +178,13 @@ func TestEveryCodexConfigValueIsATOMLStringThatReadsBack(t *testing.T) {
 }
 
 // ONLY THE ENGINE'S OWN TOOLS ARE REQUIRED AND ALWAYS OFFERED: a seat's other
-// server failing to start leaves the run its tools, and one Codex deferred
-// behind its tool search would hide the bridge's. Every server's url,
-// headers and environment are in the file, and its call bound in seconds.
+// server failing to start leaves the run its tools, and the bridge's are the
+// model's own, neither deferred behind Codex's tool search nor left to the
+// programs it writes. Every server's url, headers and environment are in the
+// file, and its call bound in seconds.
 //
-// Mutation: require every server, or none, and this goes red.
+// Mutation: require every server, or none, or leave the bridge's to either,
+// and this goes red.
 func TestOnlyTheEnginesOwnCodexServerIsRequired(t *testing.T) {
 	t.Parallel()
 	got := codexConfigTOML(map[string]sandbox.MCPServer{
@@ -199,7 +201,7 @@ url = "http://127.0.0.1:7/mcp/run-token"
 tool_timeout_sec = 90
 required = true
 startup_timeout_sec = 60
-omit_tools_from = ["deferred"]
+omit_tools_from = ["code_mode", "deferred"]
 supports_parallel_tool_calls = true
 default_tools_approval_mode = "approve"
 

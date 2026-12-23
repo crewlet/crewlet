@@ -141,7 +141,8 @@ func (r *Runner) ResidentPeak() ResidentPeak { return r.harness.ResidentPeak() }
 // ResidentPeakOn is what a run of the harness named name holds of its node's
 // memory in a box in cell: the harness's declared curve, each point with what
 // the cell holds for a job beside it ([sandbox.JobMemory]). What a node sizes
-// its boxes' line by and weighs a launch at; false for a name no runner has.
+// its boxes' line by and judges a launch's need by; false for a name no runner
+// has.
 func ResidentPeakOn(name string, cell sandbox.Placement) (ResidentPeak, bool) {
 	peak, ok := ResidentPeakOf(name)
 	if !ok {

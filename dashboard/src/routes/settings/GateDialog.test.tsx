@@ -322,11 +322,13 @@ test("a refused eviction offers force, and a forced gesture's finish carries it"
 
 // WHAT AN EVICTION DOES is said before it is pressed, and a readmission,
 // which deletes nothing, says none of it.
-test("an eviction says what becomes deletable and what is kept", () => {
+test("an eviction says what becomes deletable and whose rows can be lost", () => {
   render(<GateDialog node="node-4" evict onHeld={() => {}} onClose={() => {}} />);
   const group = screen.getByRole("group", { name: "When you evict it" });
   expect(group.textContent).toContain("Records it never applied become deletable.");
-  expect(group.textContent).toContain("Its own data is untouched.");
+  expect(group.textContent).toContain(
+    "Rows only it holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.",
+  );
   cleanup();
   render(<GateDialog node="node-4" evict={false} onHeld={() => {}} onClose={() => {}} />);
   expect(screen.queryByRole("group", { name: "When you evict it" })).toBeNull();

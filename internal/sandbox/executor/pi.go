@@ -51,7 +51,6 @@ var (
 	_ sessionJudge          = Pi{}
 	_ skillHolder           = Pi{}
 	_ recordTrimmer         = Pi{}
-	_ resumeRefuser         = Pi{}
 )
 
 // NewPi returns the runner.
@@ -176,7 +175,7 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	b.WriteString(piSessionGate(session, paths, req.FreshWiring != nil && extension != ""))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nunchecked %%s\nrelease %%s\n' "$s" "$k" "$w" "$u" "$v" > %s`,
 		q(paths.SessionRecord()))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Pi.checkoutHome]), and once
+	// THE CHECKOUTS IN THE WORKSPACE ([Pi.checkoutHome]), and once
 	// pi has stopped, on a failure before and on a teardown's signal, the
 	// agent directory's own instruction file back and what a firing left out
 	// said, each step whatever came of the other ([everyStep]); a run killed
@@ -343,24 +342,6 @@ const (
 	piBehind = "the archive of the Pi session carried to this box could not be used, so the run continues from this box's own " +
 		"copy, and what the session did after that may be missing"
 )
-
-// piNotASession opens the one line pi prints on its error stream, before the
-// file's path, where the file `--session` names has no valid header: exit 1, no
-// request and nothing on its own stream (measured on 1.6.0 and 1.11.0). A missing
-// key exits 1 in other words, and a refused key, a rate limit and an unreachable
-// provider exit 0 with the error in the stream (1.11.0).
-const piNotASession = "Error: Session file is not a valid pi session: "
-
-// refusedResume implements [resumeRefuser]: the backstop of [piWholeProgram],
-// for a session it could not check.
-func (Pi) refusedResume(stderr string) string {
-	for line := range strings.Lines(stderr) {
-		if strings.HasPrefix(line, piNotASession) {
-			return "pi refused to resume the session, whose file it does not read as one, so the run never started"
-		}
-	}
-	return ""
-}
 
 // piSessionGate is the part of a run's script that names the session its
 // harness runs in (s), whether it continues the one asked (k) and, where it
@@ -660,13 +641,22 @@ func (Pi) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true}
 }
 
-// routing answers [router] with nothing: a Pi run's calls go where its
-// models.json says, and any credential-named variable signs it in
-// (env_sign_in). Measured on 1.6.0 with no network: ANTHROPIC_BASE_URL,
-// OPENAI_BASE_URL and OPENROUTER_BASE_URL at a stand-in, its anthropic, openai
-// and openrouter models still dialled api.anthropic.com, api.openai.com and
-// openrouter.ai.
-func (Pi) routing() []routeVar { return nil }
+// piRouting is every variable 1.6.0's provider modules, and the cloud SDKs they
+// call, read where a model's calls go from: Azure's address or resource name, a
+// cloud's region, project or profile and its file, the SDKs' endpoints for Bedrock
+// and Vertex, a Cloudflare account and gateway, Kimi's sign-in host, a llama.cpp
+// server. Any credential-named variable signs a run in (env_sign_in). No other
+// provider's address moves by one: with no network, ANTHROPIC_BASE_URL,
+// OPENAI_BASE_URL and OPENROUTER_BASE_URL at a stand-in, its models still dialled
+// their own hosts.
+var piRouting = routes(roleEndpoint,
+	"AWS_CONFIG_FILE", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+	"AWS_PROFILE", "AWS_REGION", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_RESOURCE_NAME",
+	"CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID", "GCLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
+	"GOOGLE_CLOUD_PROJECT", "GOOGLE_VERTEX_BASE_URL", "KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST", "LLAMA_BASE_URL")
+
+// routing answers [router] with [piRouting].
+func (Pi) routing() []routeVar { return piRouting }
 
 // Pins is the run's state directory and posture, over whatever the seat's env,
 // the image or a profile set: PI_CODING_AGENT_DIR ([Paths.PiAgentDir]); and no
@@ -715,7 +705,7 @@ func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 		skills[at] = s.Listed()
 	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts below the start directory theirs ([Pi.checkoutHome]); a box
+	// the checkouts in the workspace theirs ([Pi.checkoutHome]); a box
 	// with none starts without them, its gate saying so.
 	var nested *piNestedHand
 	if err := writeNoteHelper(ctx, box, paths.PiNoteHelper()); err == nil {
@@ -723,7 +713,7 @@ func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	} else if !errors.Is(err, errNoHelperBuild) {
 		return "", err
 	}
-	launch := p.checkoutHome(paths).launchConfig(piCheckouts(), req.ReportedRepos)
+	launch := p.checkoutHome(paths).launchConfig(paths, piCheckouts(), req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.PiCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

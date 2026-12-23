@@ -194,17 +194,27 @@ func CountedBackups(points []BackupPoint, operatorOnly bool) []BackupPoint {
 // overall would answer "no backup" for every log it leaves out, which, with
 // acknowledgements filed per log, is all but the last one acknowledged. An
 // UNVERIFIED point is skipped ([BackupPoint.Verified]).
-func NewestBackupOf(points []BackupPoint, stream string) (BackupPoint, bool) {
+//
+// THE LATEST GENERATION FIRST, up to the one the log is at (present): a node a reanchor
+// passed goes on backing up rows the log no longer continues from, and one above was
+// abandoned with its node. Not on a log every node re-anchors for itself (eachOwn), whose
+// generations are its nodes' own.
+func NewestBackupOf(points []BackupPoint, stream string, present uint32, eachOwn bool) (BackupPoint, bool) {
 	var best BackupPoint
 	var found bool
 	for _, p := range points {
 		if !p.Verified {
 			continue
 		}
-		if _, covers := p.Streams[stream]; !covers {
+		at, covers := p.Streams[stream]
+		if !covers || !eachOwn && at.Generation > present {
 			continue
 		}
-		if !found || p.At.After(best.At) {
+		newer := p.At.After(best.At)
+		if held := best.Streams[stream].Generation; found && !eachOwn && at.Generation != held {
+			newer = at.Generation > held
+		}
+		if !found || newer {
 			best, found = p, true
 		}
 	}

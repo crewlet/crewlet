@@ -86,7 +86,7 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 	e.installSecrets(map[string]string{"EXPO_TOKEN_QA": "fake-qa-token", "SHARED_EXPO": "fake-shared-token"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("qa")
-	run := e.runEnvironment(t.Context(), c, seat, seatSandbox(c, "qa"), nil, e.boxDefaults(c.Config, "qa"))
+	run := launchEnvironment(t.Context(), e, c, seat, seatSandbox(c, "qa"), nil, e.boxDefaults(c.Config, "qa"))
 	if _, kept := run.env["EXPO_TOKEN"]; kept || run.credentials["EXPO_TOKEN"] != "fake-qa-token" {
 		t.Errorf("env = %v, credentials = %v: want the agent's own token alone", run.env, run.credentials)
 	}
@@ -139,12 +139,12 @@ func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 	e.installSecrets(map[string]string{"DIGITALOCEAN_TOKEN_SRE": "fake-agent-token", "DO_MODEL_ACCESS_KEY": "fake-model-key"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("sre")
-	run := e.runEnvironment(t.Context(), c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
+	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
 	member, err := c.Models.Head(seat, phase.Execute)
 	if err != nil {
 		t.Fatalf("executor chain: %v", err)
 	}
-	executor := newExecutorRun(member.Provider.(*harness.Provider), run)
+	executor := newExecutorEnv(member.Provider.(*harness.Provider), run)
 	if executor.env["DIGITALOCEAN_ACCESS_TOKEN"] == "fake-agent-token" ||
 		!slices.Equal(executor.withheld, []string{"DIGITALOCEAN_ACCESS_TOKEN"}) {
 		t.Errorf("env = %v, withheld = %v: want the agent's token withheld from the model's name",
@@ -205,12 +205,12 @@ func TestAGitHubAppTokenNeverSignsCopilotIn(t *testing.T) {
 	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_BUILDER": "ghs_fake-installation-token"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("builder")
-	run := e.runEnvironment(t.Context(), c, seat, nil, nil, e.boxDefaults(c.Config, "builder"))
+	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "builder"))
 	member, err := c.Models.Head(seat, phase.Execute)
 	if err != nil {
 		t.Fatalf("executor chain: %v", err)
 	}
-	executor := newExecutorRun(member.Provider.(*harness.Provider), run)
+	executor := newExecutorEnv(member.Provider.(*harness.Provider), run)
 	if _, handed := executor.env[github.BoxTokenEnv]; handed ||
 		!slices.Equal(executor.withheld, []string{github.BoxTokenEnv}) {
 		t.Errorf("env = %v, withheld = %v: want the app's token withheld from Copilot's sign-in name",

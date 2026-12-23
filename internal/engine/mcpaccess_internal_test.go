@@ -107,7 +107,7 @@ func TestABoxIsGivenOnlyAServerItsSeatIsGranted(t *testing.T) {
 		"ceo": {"notes", "search"},
 		"dev": {"notes"},
 	} {
-		got, withheld := sandboxMCP(config.EnvOnly(), company, company.Org.AgentSeatByHandle(handle), gate, nil)
+		got, withheld := sandboxMCP(t.Context(), config.EnvOnly(), company, company.Org.AgentSeatByHandle(handle), gate, nil)
 		names := slices.Sorted(maps.Keys(got))
 		if !slices.Equal(names, want) || len(withheld) != 0 {
 			t.Errorf("%s's box is given %v (withheld %+v), want %v", handle, names, withheld, want)

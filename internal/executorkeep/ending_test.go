@@ -224,12 +224,12 @@ func TestAnEndingsDeliveredToIsHeldToTheSurfaceRule(t *testing.T) {
 // Mutation: word SpentWhy without its loss and a case goes red.
 func TestASpentSessionsWhySaysHowItWasSpent(t *testing.T) {
 	t.Parallel()
-	for _, loss := range []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused} {
+	for _, loss := range []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossResumeUnstarted} {
 		why := SpentWhy("s-1", "t-1", loss)
 		if !strings.Contains(why, "s-1") || !strings.Contains(why, "t-1") || !strings.Contains(why, loss.Words()) {
 			t.Errorf("SpentWhy(%s) = %q, want the session, the turn and %q", loss, why, loss.Words())
 		}
-		for _, other := range []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused} {
+		for _, other := range []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossResumeUnstarted} {
 			if other != loss && strings.Contains(why, other.Words()) {
 				t.Errorf("SpentWhy(%s) = %q, also saying %q", loss, why, other.Words())
 			}
@@ -399,5 +399,28 @@ func TestEveryEngineWordOnAnEndingWritesAsItself(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A COUNT OF RUNS THAT DID NOT START NAMES ITS SESSION AND STAYS IN ITS BOUND,
+// zero, which clears it, included.
+//
+// Mutation: drop a bound from Unstarted.Within, or its check from Validate, and
+// a case goes red.
+func TestACountOfRunsThatDidNotStartIsHeldToItsBounds(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		count Unstarted
+		ok    bool
+	}{
+		"cleared":       {Unstarted{Session: "s-1"}, true},
+		"at its bound":  {Unstarted{Session: "s-1", Times: UnstartedLimit}, true},
+		"past it":       {Unstarted{Session: "s-1", Times: UnstartedLimit + 1}, false},
+		"below zero":    {Unstarted{Session: "s-1", Times: -1}, false},
+		"of no session": {Unstarted{Times: 1}, false},
+	} {
+		if err := (Ending{Outcome: OutcomeFailed, Unstarted: &tc.count}).Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: Validate = %v, want it taken: %v", name, err, tc.ok)
+		}
 	}
 }

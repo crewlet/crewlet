@@ -28,9 +28,9 @@ var grokSkillWalk = checkoutWalk{Through: true, Every: true, Depth: 6}
 // 4,000,000-byte file reached the model whole); and the skills and commands
 // of [grokVendors], listed by Grok's rule (skillname.GrokListed), beside the
 // home's, which are the run's skills directory and paths.Home's own vendor
-// directories (W is the box home). Never its MCP servers, hooks, settings,
-// agents or plugins: a trusted session runs a checkout's hooks and servers,
-// and the run starts none a seat did not declare.
+// directories, the home being where the run starts. Never its MCP servers,
+// hooks, settings, agents or plugins: a trusted session runs a checkout's hooks
+// and servers, and the run starts none a seat did not declare.
 func grokCheckouts(paths Paths) checkoutSpec {
 	var spec checkoutSpec
 	for _, name := range grokInstructionNames {
@@ -57,9 +57,9 @@ func grokCheckouts(paths Paths) checkoutSpec {
 
 // checkoutHome is where a Grok Build run keeps its checkouts'
 // instructions and skills ([checkoutHome]): ~/.grok/AGENTS.md, which 1.0
-// reads whole before W's own AGENTS.md (measured), the home's own held beside
-// the run; and ~/.grok/skills, each copied as `<repository>:<skill>`, listed
-// as Grok rewrites that name.
+// reads whole before the AGENTS.md of the directory it starts in (measured),
+// the home's own held beside the run; and ~/.grok/skills, each copied as
+// `<repository>:<skill>`, listed as Grok rewrites that name.
 func (Grok) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.GrokCheckouts(), helper: paths.GrokNoteHelper(), launch: paths.GrokCheckoutLaunch(),
 		agents: []string{paths.GrokHome() + "/AGENTS.md"}, held: paths.GrokHomeInstructions(),

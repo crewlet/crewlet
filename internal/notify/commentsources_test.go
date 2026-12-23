@@ -15,16 +15,16 @@ import (
 // parserMethod is a notification parser's one method, as every source spells it.
 var parserMethod = regexp.MustCompile(`(?s)\) Parse\([^{]*\[\]notify\.Routed, error\) \{`)
 
-// EVERY SOURCE SAYS WHETHER ITS WAKES CAN BE COMMENTS. Only a declared comment
-// reaches a run about whose work it is ([types.ExternalNotification.Comment]),
-// so a source that forgets its declaration has its comments run beside the work
-// they are about, and one that declares its events hands a run words that do not
-// say what happened. Which of its wakes are comments each source's own parser
-// test holds.
+// EVERY SOURCE SAYS WHETHER ITS WAKES CAN BE COMMENTS, AND WHETHER IT STATES ITS
+// EVENTS. Only a declared comment ([types.ExternalNotification.Comment]) or a
+// stated event ([types.ExternalNotification.Happened]) reaches a run about whose
+// work it is, so a source that forgets has its wakes run beside the work they
+// are about, and one that declares its events comments hands a run words that do
+// not say what happened. Which wake is which each source's own test holds.
 //
-// Mutation: drop a source's declaration, add one to a source of events, or add a
-// parser this list does not name, and this goes red.
-func TestEverySourceSaysWhetherItsWakesCanBeComments(t *testing.T) {
+// Mutation: drop a source's declaration or its statement, add one to a source of
+// events alone, or add a parser this list does not name, and this goes red.
+func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	t.Parallel()
 	want := map[string]bool{
 		"artifactsdomain": true, "chatlet": true, "confluence": true, "doclet": true, "github": true,
@@ -32,7 +32,7 @@ func TestEverySourceSaysWhetherItsWakesCanBeComments(t *testing.T) {
 		// EVENTS ALONE, whoever wrote what they quote.
 		"accessreview": false, "alarmwake": false, "atlaswake": false, "datadog": false,
 	}
-	parses, declares := map[string]bool{}, map[string]bool{}
+	parses, declares, states := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	root := filepath.Join(sourcetree.Root(t), "internal")
 	if err := sourcetree.Walk(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -46,6 +46,9 @@ func TestEverySourceSaysWhetherItsWakesCanBeComments(t *testing.T) {
 		parses[pkg] = parses[pkg] || parserMethod.Match(source)
 		declares[pkg] = declares[pkg] || strings.Contains(string(source), "notify.Commented(") ||
 			strings.Contains(string(source), "&types.NotificationComment{}")
+		if strings.Contains(string(source), "notify.Happening(") {
+			states[pkg] = true
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -58,5 +61,12 @@ func TestEverySourceSaysWhetherItsWakesCanBeComments(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("the sources declare comments as %v, want %v", got, want)
+	}
+	// A CHAT'S WAKES ARE ALL MESSAGES, and an access review and an atlas drift
+	// each ask for work, which their parsers say.
+	stating := map[string]bool{"alarmwake": true, "artifactsdomain": true, "confluence": true, "datadog": true,
+		"doclet": true, "github": true, "gitlab": true, "gitlet": true, "jira": true, "worklet": true}
+	if !maps.Equal(states, stating) {
+		t.Errorf("the sources that state their events are %v, want %v", states, stating)
 	}
 }

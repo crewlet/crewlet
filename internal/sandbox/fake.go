@@ -21,6 +21,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -63,6 +64,9 @@ type FakeSandbox struct {
 	touches []time.Time
 	paused  bool
 	closed  bool
+	// login is what a relaunch had the box do with its login: see
+	// [FakeSandbox.Login].
+	login FakeLogin
 	// reclaimed is a box its provider killed ([FakeProvider.Kill]): unreadable.
 	reclaimed  bool
 	commands   []string
@@ -888,6 +892,53 @@ func (p *FakeProvider) Vanish(sandboxID string, gone bool) {
 	} else {
 		delete(p.vanished, sandboxID)
 	}
+}
+
+// FakeLogin is what a relaunch had a [FakeSandbox] do with its login, and what it
+// is scripted to answer.
+type FakeLogin struct {
+	// Dropped and Seeded are whether it was told to, and with what.
+	Dropped, Seeded bool
+	Paths           []string
+	Files           map[string]string
+
+	// Values and Unread are what a drop answers its files held, and Refuse the
+	// error either call answers.
+	Values         []string
+	Unread, Refuse error
+}
+
+// DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
+// credential goes with the login, as in a real box ([dropLogins]).
+func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.login.Dropped, s.login.Paths = true, slices.Clone(paths)
+	delete(s.files, path.Clean(GitAccessFile))
+	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
+}
+
+// SeedLogin implements [loginHolder]: see [FakeSandbox.Login].
+func (s *FakeSandbox) SeedLogin(_ context.Context, files map[string]string,
+	_ map[string]harnessprofile.FileRule, paths []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.login.Seeded, s.login.Files, s.login.Paths = true, maps.Clone(files), slices.Clone(paths)
+	return s.login.Refuse
+}
+
+// Login is what a relaunch had the box do with its login.
+func (s *FakeSandbox) Login() FakeLogin {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.login
+}
+
+// ScriptLogin has the box answer a relaunch's word on its login as script says.
+func (s *FakeSandbox) ScriptLogin(script FakeLogin) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.login = script
 }
 
 // Connect returns a previously created box, resumed.

@@ -1182,6 +1182,17 @@ type Profile struct {
 	// every model its vendor ships next.
 	IdentityEnv []string `yaml:"identity_env,omitempty"`
 
+	// SignInRoutes is where this harness's calls go by its environment, each with
+	// what signs them in there: whose sign-in an agent's address or key stands in
+	// place of is read off it ([Profile.SignIns]). Every variable a runner
+	// declares to sign a run in is in it or in the lists above.
+	SignInRoutes []SignInRoute `yaml:"sign_in_routes,omitempty"`
+
+	// ProviderNamedBy is what names the route a run's model is on, for a harness
+	// of many providers: [ProviderNamedByModel], or a variable. Empty where
+	// neither does.
+	ProviderNamedBy string `yaml:"provider_named_by,omitempty"`
+
 	// TokenPrefix and APIKeyPrefix are how the vendor's headless token and
 	// its API key begin (`sk-ant-oat01-`, `sk-ant-api03-`): shown in a
 	// credential's hint, telling a key pasted where a token belongs, and finding

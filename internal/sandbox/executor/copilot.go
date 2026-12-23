@@ -252,7 +252,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// ([Copilot.liveRecord]).
 	line(`printf '%%s\n%%s\n' "$ev" "$el" > %s.next && mv -f %s.next %s`, q(paths.CountRecord()),
 		q(paths.CountRecord()), q(paths.CountRecord()))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Copilot.checkoutHome]), beside the
+	// THE CHECKOUTS IN THE WORKSPACE ([Copilot.checkoutHome]), beside the
 	// person's own instruction directories (pi, ps).
 	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; ps=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS+1}`)
 	b.WriteString(Copilot{}.checkoutHome(paths).prepare())
@@ -298,9 +298,11 @@ var copilotProviders = slices.Concat(
 )
 
 // copilotHosts is where Copilot's GitHub sign-in and API requests go
-// (`copilot help environment`, 1.0.129), left as the box or the entry sets
-// them: the agent's gh reads GH_HOST too.
-var copilotHosts = routes(roleEndpoint, "COPILOT_GH_HOST", "GH_HOST")
+// (`copilot help environment`, 1.0.129, and two API addresses that help leaves
+// out, measured), left as the box or the entry sets them: the agent's gh reads
+// GH_HOST too.
+var copilotHosts = routes(roleEndpoint, "COPILOT_GH_HOST", "GH_HOST", "COPILOT_API_URL",
+	"COPILOT_DEBUG_GITHUB_API_URL")
 
 // routing answers [router] with [copilotProviders] and [copilotHosts].
 func (Copilot) routing() []routeVar { return slices.Concat(copilotProviders, copilotHosts) }
@@ -766,7 +768,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return "", err
 		}
 	}
-	launch := c.checkoutHome(paths).launchConfig(copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(paths, copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CopilotCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

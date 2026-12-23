@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -37,26 +38,27 @@ func TestATrackerWakeFencesWhatSomebodyWrote(t *testing.T) {
 		record func() worklet.MutationRecord
 		roster []string
 		label  string
-		// comment is whether the source declares it one ([types.ExternalNotification.Comment]).
-		comment bool
+		// comment is whether the source declares it one ([types.ExternalNotification.Comment]),
+		// states whether it states what happened ([types.ExternalNotification.Happened]).
+		comment, states bool
 	}{
 		"a comment": {func() worklet.MutationRecord {
 			return askRecord(t, worklet.TaskPatch{Comment: &comment}, worklet.Wake{
 				Kind: worklet.ChangeComment, After: filed, Comment: &comment,
 			})
-		}, []string{"ana", "cy"}, "source=work_comment trust=colleague authors=agent:ana]", true},
+		}, []string{"ana", "cy"}, "source=work_comment trust=colleague authors=agent:ana]", true, false},
 		"a new task's description": {func() worklet.MutationRecord {
 			record := parseRecord(worklet.Wake{Kind: worklet.ChangeCreated, After: filed}.Notify(nil))
 			record.Op, record.Mutation = worklet.OpCreate, created
 			return record
-		}, []string{"ana", "cy"}, "source=work_description trust=colleague authors=agent:ana]", false},
+		}, []string{"ana", "cy"}, "source=work_description trust=colleague authors=agent:ana]", false, true},
 		"an assignment's reason": {func() worklet.MutationRecord {
 			before := filed
 			before.Assignee = ""
 			return parseRecord(worklet.Wake{
 				Kind: worklet.ChangeAssignee, Before: before, After: filed, Excerpt: attack,
 			}.Notify(nil))
-		}, []string{"ana", "cy"}, "source=change_note trust=colleague authors=agent:ana]", false},
+		}, []string{"ana", "cy"}, "source=change_note trust=colleague authors=agent:ana]", false, true},
 		// A TASK FILED AS A QUESTION carries its ask as a remark, not a
 		// description, though the change is a create: the one body whose
 		// source cannot be read off the kind.
@@ -74,12 +76,12 @@ func TestATrackerWakeFencesWhatSomebodyWrote(t *testing.T) {
 			}.Notify(nil))
 			record.Op, record.Mutation = worklet.OpCreate, mutation
 			return record
-		}, []string{"ana", "cy"}, "source=work_comment trust=colleague authors=agent:ana]", false},
+		}, []string{"ana", "cy"}, "source=work_comment trust=colleague authors=agent:ana]", false, true},
 		"a person the roster no longer holds": {func() worklet.MutationRecord {
 			return askRecord(t, worklet.TaskPatch{Comment: &comment}, worklet.Wake{
 				Kind: worklet.ChangeComment, After: filed, Comment: &comment,
 			})
-		}, []string{"cy"}, "source=work_comment trust=colleague authors=human:ana]", true},
+		}, []string{"cy"}, "source=work_comment trust=colleague authors=human:ana]", true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -104,6 +106,7 @@ func TestATrackerWakeFencesWhatSomebodyWrote(t *testing.T) {
 			n.Fence = b
 			n.Metadata[notify.RecipientField] = "cy"
 			got := notify.Render(worklet.Prompt{}, n, firstPartyRegistry(t, c.roster...))
+			notifytest.States(t, n, got, c.states, probe, n.Subject)
 			fences := provenance.Fences(got, b)
 			if len(fences) != 1 {
 				t.Fatalf("the wake carries %d fences of its token, want the body's:\n%s",

@@ -97,9 +97,10 @@ type kimiStep struct {
 }
 
 // kimiError is a turn's error: its code (`provider.rate_limit`,
-// `loop.max_steps_exceeded`, …) and words.
+// `loop.max_steps_exceeded`, …), its name and its words.
 type kimiError struct {
 	Code    string `json:"code"`
+	Name    string `json:"name"`
 	Message string `json:"message"`
 }
 
@@ -129,9 +130,12 @@ type kimiRecord struct {
 }
 
 // The turn errors read as a spent plan or rate limit and as the turn cap
-// (2.7.2's error codes, measured).
+// (2.7.2's error codes, measured). kimiQuotaSpent is a NAME: a used-up quota has
+// been a class of its own since (2.10.2, measured), whose code,
+// `provider.api_error`, is any failure's of the provider.
 const (
 	kimiRateLimit   = "provider.rate_limit"
+	kimiQuotaSpent  = "APIProviderQuotaExhaustedError"
 	kimiMaxSteps    = "loop.max_steps_exceeded"
 	kimiMaxStepsEnd = "max_steps"
 )
@@ -184,8 +188,8 @@ type kimiEvents struct {
 	lastLine string
 	turns    int
 
-	// limit is the last rate limit's line in the session's record
-	// ([limitReporter]), failed the last failed turn's.
+	// limit is the last rate limit's or used-up quota's line in the session's
+	// record ([limitReporter]), failed the last failed turn's.
 	limit, failed string
 
 	// ended is whether the driver's `crewlet.end` was read, asked whether it
@@ -654,7 +658,7 @@ func (d *kimiEvents) recordEnded(f kimiFrame, line []byte) {
 		return
 	}
 	d.failed = boundedEvent(line)
-	if f.Error.Code == kimiRateLimit {
+	if f.Error.Code == kimiRateLimit || f.Error.Name == kimiQuotaSpent {
 		d.limit = d.failed
 	}
 }
@@ -675,7 +679,7 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 				d.answer += "\n\n" + it.Text
 			}
 		}
-		d.transcript.add(text)
+		d.transcript.said(text)
 	case "user_message":
 		if strings.HasPrefix(it.ItemID, kimiNotePrefix) {
 			d.transcript.add(activityline.Words(activityline.TagSteer, firstLine(it.Text, transcriptDetailLimit)))
@@ -799,10 +803,10 @@ func (d *kimiEvents) runSpend() (runSpend, bool) {
 		output: u.Output}, true
 }
 
-// limitReport is the run's last rate limit's line ([limitReporter]): a turn's
-// end in the session's record with error code `provider.rate_limit`, whose
-// words are the service's (a 429's body; not measured against Moonshot's
-// service).
+// limitReport is the line of the run's last rate limit or used-up quota
+// ([limitReporter]): a turn's end in the session's record whose error is one
+// ([kimiRateLimit], [kimiQuotaSpent]), in the service's words (a 429's body; not
+// measured against Moonshot's service).
 func (d *kimiEvents) limitReport() string { return d.limit }
 
 // reportedWindow is the least context window the session stated

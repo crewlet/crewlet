@@ -1014,7 +1014,8 @@ func worstRow(t *testing.T) PendingRun {
 			Entry:         plain(executorkeep.EntryMaxBytes),
 			ArchiveFormat: 99, Home: plain(1024), Workspace: plain(1024), ContextTokens: math.MaxInt64,
 			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt,
-			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes)}},
+			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes),
+			Unstarted: executorkeep.UnstartedLimit}},
 		func(b *ConversationBase, pad string) {
 			b.Extra = map[string]json.RawMessage{"pad": json.RawMessage(`"` + pad + `"`)}
 		})
@@ -1114,6 +1115,8 @@ func worstRow(t *testing.T) PendingRun {
 		BoxSince: coord.StoredOn[coord.InRuns](worstAt), Capture: capture, Kept: capture, Saving: &save, Base: &base,
 		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: plain(executorkeep.SessionIDMaxBytes),
 			Loss: executorkeep.Loss(plain(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
+		Unstarted: &UnstartedMark{Unstarted: executorkeep.Unstarted{Session: plain(executorkeep.SessionIDMaxBytes),
+			Times: executorkeep.UnstartedLimit}, Launch: launchID, Aside: true, Entry: plain(64), Answered: true},
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
 		OwedEnd:      end, EndRecorded: true, BoxDone: true,
@@ -1157,7 +1160,7 @@ func worstRow(t *testing.T) PendingRun {
 		// failure at its bound.
 		Passes: &RunPasses{Launch: uuid.NewString(), Passes: worstPasses(),
 			Since: coord.StoredOn[coord.InRuns](worstAt), Until: coord.StoredOn[coord.InRuns](worstAt),
-			ForMail: true, Over: PassStopped, Why: markup(PassWhyMax), Collected: true, CollectedAt: worstAt,
+			Hastened: HasteForMail, Over: PassStopped, Why: markup(PassWhyMax), Collected: true, CollectedAt: worstAt,
 			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
 				Epoch: math.MaxInt64},
 			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,
@@ -1172,9 +1175,9 @@ func worstRow(t *testing.T) PendingRun {
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
-		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
-		// began waiting for it.
-		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,
+		// THE ROOM ITS BOX HOLDS on its node, and when its launch began waiting
+		// for it.
+		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
 		// time counts its park from.
 		ParkedAt: worstAt, ClaimedAt: worstAt,

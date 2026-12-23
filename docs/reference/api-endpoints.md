@@ -7721,8 +7721,10 @@ page handed out. Also served as the `executor_sessions` query.
     place holds it after all (the log took its record although the run's own
     record held it refused) and is sent without `went_on`.
   - `spent_sessions`: the sessions a launch spent, each its `session` id and its
-    `loss` (`context_exhausted`, `request_refused` or `resume_refused`); no
-    launch continues them.
+    `loss` (`context_exhausted`, `request_refused`, `resume_refused` or
+    `resume_unstarted`); no launch continues them.
+  - `unstarted`: how many runs in a row (`times`) ended in `session`
+    before their turn began, with nothing to say why, up to 2; 0 clears the count.
 
   The prose among them, and `ask_excerpt` (the first kibibyte of what the turn
   was asked), are a model's or a person's words, **redacted at this read**,

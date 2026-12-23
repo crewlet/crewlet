@@ -313,7 +313,7 @@ func (d *grokEvents) Line(line []byte) {
 // transcript's line.
 func (d *grokEvents) flush() {
 	if text := strings.TrimSpace(d.prose.String()); text != "" {
-		d.transcript.add(text)
+		d.transcript.said(text)
 		if !d.following {
 			d.answer = text
 		}

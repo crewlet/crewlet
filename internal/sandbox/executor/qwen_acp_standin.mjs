@@ -28,6 +28,8 @@
 //                     nothing
 //   QWEN_FAKE_CHAT_SEED a chat file of Qwen Code's laid in place before the
 //                     prompt is answered
+//   QWEN_FAKE_TELEMETRY_SEED the file beside it that 0.31.0 records requests
+//                     in, laid likewise
 //   QWEN_FAKE_TURN_MARK a file written as a turn after the brief's opens to
 //                     drain a note (drain), which a test's bridge holds the
 //                     note back for
@@ -416,6 +418,10 @@ async function replay(promptID) {
       if (env.QWEN_FAKE_CHAT_SEED) {
         fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
         fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
+      }
+      if (env.QWEN_FAKE_TELEMETRY_SEED) {
+        fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+        fs.writeFileSync(chatFile().replace(/\.jsonl$/, ".telemetry.json"), replace(fs.readFileSync(env.QWEN_FAKE_TELEMETRY_SEED, "utf8"), from))
       }
       if (background?.fold?.brief) await foldTurn(background.fold)
       if (owedReply) reply()
