@@ -97,6 +97,12 @@ func (l *Ledger) Claim(ctx context.Context, run schedule.Run) (bool, error) {
 	return n > 0, nil
 }
 
+// Record writes run where its identity has no row.
+func (l *Ledger) Record(ctx context.Context, run schedule.Run) error {
+	_, err := l.Claim(ctx, run)
+	return err
+}
+
 // minuteClaimedSQL asks for any row of one minute, whatever its runner.
 //
 // The four columns are the leading columns of the table's primary key, so the

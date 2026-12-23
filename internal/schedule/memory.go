@@ -42,6 +42,12 @@ func (m *MemoryLedger) Claim(_ context.Context, run Run) (bool, error) {
 	return true, nil
 }
 
+// Record writes run where its identity has no row.
+func (m *MemoryLedger) Record(ctx context.Context, run Run) error {
+	_, err := m.Claim(ctx, run)
+	return err
+}
+
 // MinuteClaimed reports whether any identity of the minute is claimed, for
 // any runner or for none.
 func (m *MemoryLedger) MinuteClaimed(_ context.Context, minute FireMinute) (bool, error) {

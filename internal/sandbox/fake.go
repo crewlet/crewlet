@@ -939,35 +939,54 @@ func (p *FakeProvider) Vanish(sandboxID string, gone bool) {
 // FakeLogin is what a relaunch had a [FakeSandbox] do with its login, and what it
 // is scripted to answer.
 type FakeLogin struct {
-	// Dropped and Seeded are whether it was told to, and with what.
-	Dropped, Seeded bool
-	Paths           []string
-	Files           map[string]string
+	// Dropped and Held are which of the two it was told, and the rest with what.
+	Dropped, Held bool
+	Another       bool
+	// Stepped is how many launches judged its login once their setup steps ran.
+	Stepped int
+	Paths   []string
+	Files   map[string]string
 
-	// Values and Unread are what a drop answers its files held, and Refuse the
-	// error either call answers.
+	// Values and Unread are what either answers a login taken out held, KeptOut the
+	// file HoldLogin answers its login was not put in for, and Refuse the error
+	// either call answers.
 	Values         []string
+	KeptOut        string
 	Unread, Refuse error
 }
 
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
-// credential goes with the login, as in a real box ([dropLogins]).
-func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin, error) {
+// credential goes with the login, as in a real box ([dropLogin]).
+func (s *FakeSandbox) DropLogin(_ context.Context, kept map[string]harnessprofile.FileRule) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.login.Dropped, s.login.Paths, s.given = true, slices.Clone(paths), false
+	s.login.Dropped, s.login.Paths, s.given = true, slices.Sorted(maps.Keys(kept)), false
 	delete(s.files, path.Clean(GitAccessFile))
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
 }
 
-// SeedLogin implements [loginHolder]: see [FakeSandbox.Login].
-func (s *FakeSandbox) SeedLogin(_ context.Context, files map[string]string,
-	_ map[string]harnessprofile.FileRule, paths []string) error {
+// HoldSeeded implements [loginHolder]: no file of the twin's is a login it was
+// seeded with.
+func (s *FakeSandbox) HoldSeeded(context.Context, map[string]string,
+	map[string]harnessprofile.FileRule, map[string]harnessprofile.FileRule) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.login.Seeded, s.login.Files, s.login.Paths = true, maps.Clone(files), slices.Clone(paths)
-	s.given = s.given || anyThere(files)
-	return s.login.Refuse
+	s.login.Stepped++
+	return droppedLogin{}, nil
+}
+
+// LoginAddresses implements [loginHolder]: as HoldSeeded, none.
+func (s *FakeSandbox) LoginAddresses(string) []string { return nil }
+
+// HoldLogin implements [loginHolder]: see [FakeSandbox.Login].
+func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,
+	_, kept map[string]harnessprofile.FileRule, another bool) (droppedLogin, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.login.Held, s.login.Another = true, another
+	s.login.Files, s.login.Paths = maps.Clone(files), slices.Sorted(maps.Keys(kept))
+	s.given = s.login.KeptOut == "" && s.login.Refuse == nil && anyThere(files)
+	return droppedLogin{values: s.login.Values, unread: s.login.Unread, keptOut: s.login.KeptOut}, s.login.Refuse
 }
 
 // LoginGiven implements [loginHolder].

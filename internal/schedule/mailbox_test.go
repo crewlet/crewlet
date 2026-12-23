@@ -48,8 +48,7 @@ func (m *refusingMailboxes) ConfirmMailbox(_ context.Context, seat uuid.UUID) er
 
 // A FIRE WHOSE SEAT'S MAILBOX IS NOT CONFIRMED IS SENT ON A LATER TICK. It is
 // not claimed, so no claim is spent on a fire that never reaches the seat, and
-// the tick keeps its window open, so the next one finds it again; the
-// colleague whose fire was sent is not sent it a second time.
+// it waits by itself: the colleague whose fire was sent is not asked about again.
 func TestAFireWhoseMailboxIsNotConfirmedIsSentOnALaterTick(t *testing.T) {
 	t.Parallel()
 	boxes := refuseMailboxes("qa-dev")
@@ -66,20 +65,23 @@ func TestAFireWhoseMailboxIsNotConfirmedIsSentOnALaterTick(t *testing.T) {
 				"never reached its seat is one no later tick sends", row)
 		}
 	}
-	if got := h.lastTick(); !got.Equal(tickAt(8, 59, 30)) {
-		t.Fatalf("the window moved to %v with a fire still deferred in it", got)
+	if got := h.waiting(); got != 1 {
+		t.Fatalf("%d fires wait, want the one whose mailbox was refused", got)
 	}
 
 	if got := h.tick(tickAt(9, 0, 40)); got != 0 {
 		t.Fatalf("a tick while the mailbox is still refused fired %d", got)
+	}
+	if got := h.ledger.count(); got != 1 {
+		t.Fatalf("%d claims, want the colleague's alone", got)
 	}
 	boxes.admit()
 	if got := h.tick(tickAt(9, 0, 50)); got != 1 {
 		t.Fatalf("the tick after the mailbox was confirmed fired %d, want the deferred one", got)
 	}
 	requireTopics(t, h.q.inboxTopics(), seatInbox("qa-lead"), seatInbox("qa-dev"))
-	if got := h.lastTick(); !got.Equal(tickAt(9, 0, 50)) {
-		t.Fatalf("the window is at %v after every fire in it was sent, want it moved on", got)
+	if got := h.waiting(); got != 0 {
+		t.Fatalf("%d fires still wait after every one was sent", got)
 	}
 }
 
@@ -122,12 +124,13 @@ func TestAFireDeferredPastTheCatchupCeilingIsRecordedMissed(t *testing.T) {
 	})
 	h.seed(tickAt(8, 59, 30))
 	h.tick(tickAt(9, 0, 30))
-	if got := h.lastTick(); !got.Equal(tickAt(8, 59, 30)) {
-		t.Fatalf("the window moved to %v with a fire still deferred in it", got)
-	}
 	h.tick(tickAt(9, 2, 0))
-	if got := h.lastTick(); !got.Equal(tickAt(9, 2, 0)) {
-		t.Fatalf("the window is held at %v past the catchup ceiling", got)
+	if got := h.waiting(); got != 1 {
+		t.Fatalf("%d fires wait at the ceiling, want 1: past it, not at it, a fire is too late", got)
+	}
+	h.tick(tickAt(9, 2, 10))
+	if got := h.waiting(); got != 0 {
+		t.Fatalf("%d fires still wait past the catchup ceiling", got)
 	}
 	rows := h.ledger.rows(t)
 	if len(rows) != 1 || rows[0].TargetHandle != "qa" || rows[0].Outcome != OutcomeSkippedCatchup {

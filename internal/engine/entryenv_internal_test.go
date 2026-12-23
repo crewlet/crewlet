@@ -2,6 +2,7 @@ package engine
 
 import (
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -289,6 +290,9 @@ roles:
 	}, homePaths: map[string]string{"CLI_TOKEN_FILE": ".config/crewlet/token", "CLAUDE_CODE_USE_VERTEX": ".config/crewlet/x"}})
 	if want := map[string]string{"CLI_TOKEN_FILE": ".config/crewlet/token"}; !maps.Equal(run.homePaths, want) {
 		t.Errorf("the box file variables = %v, want %v: none under a sign-in name", run.homePaths, want)
+	}
+	if vars := run.entryVars; !slices.Contains(vars, "ANTHROPIC_API_KEY") || slices.Contains(vars, "CLI_ZONE") {
+		t.Errorf("the entry is said to bring %v, want its key and nothing of an integration's", vars)
 	}
 	if value, present := run.env["CLI_TOKEN_FILE"]; present {
 		t.Errorf("a box file's variable was laid before the box is known, as %q", value)

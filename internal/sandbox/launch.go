@@ -533,6 +533,11 @@ type Given struct {
 	// sign-in was configured with.
 	NoLogin bool
 
+	// EntryVars is the names of the variables of Env the run's entry brings, the
+	// agent setting none of them: what the entry signs in by among them goes where
+	// the entry says, never where the box's login file does ([Coordinator.settleAddresses]).
+	EntryVars []string
+
 	// HomePaths is each variable the job is handed a path in its box under,
 	// to that path relative to the box's home: a file a CLI is pointed at by
 	// its absolute path, which differs by backend and so is joined only once
@@ -1349,14 +1354,28 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, err
 	}
+	settled, err := c.settleAddresses(ctx, req, box, !reused)
+	if err != nil {
+		c.abandon(ctx, m, req, fence, box.ID())
+		return LaunchResult{}, err
+	}
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
-	// as no step at launch clones from Gitlet ([SetupStep]).
+	// as no step at launch clones from Gitlet ([SetupStep]). ONCE ITS LOGIN IS
+	// SETTLED, since a login taken out takes this file along ([removeLoginFiles]).
 	if gitAccess != "" {
 		if err = ApplySetup(ctx, box, []SetupStep{GitAccessStep(gitAccess)}, nil); err != nil {
 			c.abandon(ctx, m, req, fence, box.ID())
 			return LaunchResult{}, fmt.Errorf("sandbox: writing the run's Gitlet credential into its box: %w", err)
 		}
+	}
+	if !reused {
+		dropped = settled
+	}
+	if dropped.keptOut != "" {
+		// NOT SIGNED IN BY ITS ENTRY, so neither its usage, its limits nor a refusal
+		// is the entry's sign-in's.
+		req.given.SignInID = NoSignIn
 	}
 	var read *BoxFacts
 	if !reused && req.ReadBox {
@@ -1511,7 +1530,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
-		SeededLogin:  loginSeeded(req, box),
+		SeededLogin:  launchSeeded(req, box),
 		GitOwn:       added.GitOwn,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the

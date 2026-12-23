@@ -1,0 +1,404 @@
+package harnessprofile
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/crewlet/crewlet/internal/envfile"
+)
+
+// Brought is what one copy of a mixed file brings the home it is put in, which goes
+// out of it again with the login: NAMES AND DIGESTS, never a value, so a box's record
+// of it holds nothing of the file's.
+type Brought struct {
+	// Keys is each login key a `.env` file sets. Each signs in to a service of its
+	// own, so one a setup step set beside them is the agent's and stays. None for
+	// another format: its harness writes its login there itself, so all of it goes.
+	Keys []string `json:"keys,omitempty"`
+
+	// Settings is the path to each value beside the login that is no object, sorted.
+	Settings [][]string `json:"settings,omitempty"`
+
+	// Addresses is the digest of each address a `.env` file names, by its variable,
+	// one without its key too: that key may come in the environment.
+	Addresses map[string]string `json:"addresses,omitempty"`
+}
+
+// Brings is what content, a copy of the file, brings a home it is put in whole.
+func (r FileRule) Brings(content []byte) (Brought, error) {
+	if !r.Mixed() {
+		return Brought{}, nil
+	}
+	doc, err := r.decode(content)
+	if err != nil {
+		return Brought{}, fmt.Errorf("reading %s for what it brings: %w", r.Name, err)
+	}
+	var by Brought
+	if r.dotenv() {
+		by.Keys = slices.DeleteFunc(slices.Sorted(slices.Values(r.LoginKeys)), func(key string) bool {
+			_, held := doc[key]
+			return !held
+		})
+		by.Addresses = digestsOf(doc, r.names)
+	}
+	for _, path := range r.loginPaths() {
+		dropKey(doc, path)
+	}
+	by.Settings = settingPaths(doc, nil)
+	return by, nil
+}
+
+// SignsInAs reports whether home, a home's copy, is still the sign-in that shared,
+// the shared copy, is, both read less what by, what the home was given, does not
+// name: the same account ([FileRule.SameAccount]), each key at the address it came
+// with. Another service's key beside them says nothing of it. A copy whose tokens are
+// gone ([FileRule.TokenKeys]) is no sign-in, whatever account the file names or does
+// not, and neither is one that does not read, of a mixed file or one with those.
+func (r FileRule) SignsInAs(home, shared []byte, by Brought) bool {
+	if !r.dotenv() {
+		if r.Mixed() || len(r.TokenKeys) > 0 {
+			h, err := r.decode(home)
+			if err != nil {
+				return false
+			}
+			if s, err := r.decode(shared); err == nil && len(r.signedOut(h, s)) > 0 {
+				return false
+			}
+		}
+		return r.SameAccount(home, shared)
+	}
+	now, err := r.Brings(shared)
+	if err != nil || !slices.Equal(now.Keys, by.Keys) || !maps.Equal(now.Addresses, by.Addresses) {
+		return false
+	}
+	named, err := r.addressesBeside(home, by)
+	return err == nil && maps.Equal(named, by.Addresses) && r.SameAccountOf(home, shared, by)
+}
+
+// SameAccountOf is [FileRule.SameAccount] of the keys by names alone.
+func (r FileRule) SameAccountOf(home, shared []byte, by Brought) bool {
+	if !r.dotenv() {
+		return r.SameAccount(home, shared)
+	}
+	held := r
+	held.IdentityKeys = slices.DeleteFunc(slices.Clone(r.IdentityKeys), func(key string) bool {
+		return slices.Contains(r.LoginKeys, key) && !slices.Contains(by.Keys, key)
+	})
+	return held.SameAccount(home, shared)
+}
+
+// addressesBeside is the digest of each address content names for a login that by
+// is, by its variable: of its keys, and where by names one.
+func (r FileRule) addressesBeside(content []byte, by Brought) (map[string]string, error) {
+	doc, err := r.decode(content)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s for its addresses: %w", r.Name, err)
+	}
+	keys := setOf(by.Keys)
+	return digestsOf(doc, func(name string) bool {
+		_, brought := by.Addresses[name]
+		return brought || r.goesWith(name, keys, doc)
+	}), nil
+}
+
+// Without takes a login out of content, a copy of the file, with what it came with:
+// rest is what stays, in content's layout, and taken what went. by is what the login
+// brought, nil where nobody wrote that down, when every login key goes. An address
+// of a key that so goes, which the login did not bring, is commented out
+// ([commentedOut]) and dropped names it, sorted; a key that stays keeps its own. rest
+// is nil where nothing stays, as of any login file.
+func (r FileRule) Without(content []byte, by *Brought) (rest, taken []byte, dropped []string, err error) {
+	if !r.Mixed() {
+		return nil, content, nil, nil
+	}
+	doc, err := r.decode(content)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("reading %s for its settings: %w", r.Name, err)
+	}
+	going := r.loginPaths()
+	if by == nil {
+		by = &Brought{}
+	} else {
+		if r.dotenv() {
+			going = nil
+			for _, key := range by.Keys {
+				going = append(going, []string{key})
+			}
+		}
+		going = append(going, by.Settings...)
+	}
+	out := map[string]any{}
+	for _, path := range going {
+		moveKey(out, doc, path)
+	}
+	r.dropAddresses(doc, out, out)
+	if len(out) == 0 && len(doc) > 0 {
+		return content, nil, nil, nil
+	}
+	if taken, err = r.encode(out, nil); err != nil {
+		return nil, nil, nil, err
+	}
+	var notes []byte
+	if r.dotenv() {
+		notes, dropped = commentedOut(content, func(line envLine) bool {
+			_, gone := out[line.name]
+			return gone && r.names(line.name) && by.Addresses[line.name] != digestOf(line.value())
+		})
+	}
+	if len(doc) == 0 {
+		return notes, taken, dropped, nil
+	}
+	if rest, err = r.encode(doc, content); err != nil {
+		return nil, nil, nil, err
+	}
+	return withNotes(rest, notes), taken, dropped, nil
+}
+
+// Onto is home, a home's copy of a mixed file, signed in by shared: all of shared,
+// its settings with its login, over what home holds beside it. A login of home's
+// own goes, but in a `.env` file, where another service's key stays with its
+// address. An address there of a key shared brings is commented out where shared
+// does not set it alike, since that key goes where shared says, or by default;
+// dropped names those, sorted.
+func (r FileRule) Onto(home, shared []byte) (out []byte, dropped []string, err error) {
+	doc, err := r.decode(home)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the home's %s: %w", r.Name, err)
+	}
+	from, err := r.decode(shared)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the shared %s: %w", r.Name, err)
+	}
+	if !r.dotenv() {
+		for _, path := range r.loginPaths() {
+			dropKey(doc, path)
+		}
+		overlay(doc, from)
+		out, err = r.encode(doc, home)
+		return out, nil, err
+	}
+	was := maps.Clone(doc)
+	r.dropAddresses(doc, from, nil)
+	overlay(doc, from)
+	notes, dropped := commentedOut(home, func(line envLine) bool {
+		_, sets := from[line.name]
+		return r.names(line.name) && doc[line.name] != was[line.name] && (!sets || line.value() != from[line.name])
+	})
+	if out, err = r.encode(doc, home); err != nil {
+		return nil, nil, err
+	}
+	return withNotes(out, notes), dropped, nil
+}
+
+// LessAddresses is content, a copy of a `.env` file, with each address there of a
+// key of keys, which a launch hands its run beside the file, commented out
+// ([commentedOut]), and their names sorted; content itself for none. One that own
+// names is the launch's own and stays, as does one of a key the file holds a value
+// of: the two are one sign-in, and the file's. LINE BY LINE, never decoded: the file
+// is not the engine's, so one [envfile.ReadFile] refuses loses the address too, and
+// every other line stays as it is.
+func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte, names []string) {
+	if len(r.Addresses) == 0 {
+		return content, nil
+	}
+	lines, held := envLines(content), map[string]any{}
+	for _, line := range lines {
+		if line.set {
+			held[line.name] = line.name
+		}
+	}
+	brought := setOf(slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return held[key] != nil }))
+	said := map[string]bool{}
+	for _, line := range lines {
+		if line.name == "" || slices.Contains(own, line.name) || !r.goesWith(line.name, brought, held) {
+			if note := string(bytes.TrimRight(line.text, "\r\n")); strings.HasPrefix(note, commentMark) {
+				if said[note] {
+					continue
+				}
+				said[note] = true
+			}
+			rest = append(rest, line.text...)
+			continue
+		}
+		names = append(names, line.name)
+		if note := line.note(); !said[note] {
+			said[note] = true
+			rest = append(append(rest, note...), line.ending()...)
+		}
+	}
+	if names == nil {
+		return content, nil
+	}
+	slices.Sort(names)
+	return rest, slices.Compact(names)
+}
+
+// names reports whether name is an address or endpoint of any key's.
+func (r FileRule) names(name string) bool {
+	for _, declared := range r.Addresses {
+		if standsIn(declared, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// goesWith reports whether name is an address of a key that keys holds, and no other
+// key's, which doc holds beside it: AN ADDRESS BELONGS TO THE KEY BESIDE IT that
+// signs its route in, before one that only may ([FileRule.MaySign]).
+func (r FileRule) goesWith(name string, keys, doc map[string]any) bool {
+	goes := false
+	for key, declared := range r.Addresses {
+		if !standsIn(declared, name) {
+			continue
+		}
+		if heldValue(keys[key]) {
+			goes = true
+		} else if heldValue(doc[key]) && !standsIn(r.MaySign[key], name) {
+			return false
+		}
+	}
+	return goes
+}
+
+// dropAddresses moves each address in doc of a key that keys holds
+// ([FileRule.goesWith]) into out, nil to keep none.
+func (r FileRule) dropAddresses(doc, keys, out map[string]any) {
+	// THE KEYS AS THEY ARE NOW: out may be keys, and gains the addresses.
+	keys = maps.Clone(keys)
+	for _, name := range slices.Sorted(maps.Keys(doc)) {
+		if r.goesWith(name, keys, doc) {
+			moveKey(out, doc, []string{name})
+		}
+	}
+}
+
+func standsIn(declared []string, name string) bool {
+	return slices.ContainsFunc(declared, func(d string) bool { return stands(d, name) })
+}
+
+// setOf is names as the keys of a document that holds each.
+func setOf(names []string) map[string]any {
+	set := map[string]any{}
+	for _, name := range names {
+		set[name] = name
+	}
+	return set
+}
+
+// digestsOf is the digest of each value of doc whose name take picks, nil for none.
+func digestsOf(doc map[string]any, take func(name string) bool) map[string]string {
+	var out map[string]string
+	for name, value := range doc {
+		if !heldValue(value) || !take(name) {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = digestOf(value)
+	}
+	return out
+}
+
+func digestOf(value any) string {
+	sum := sha256.Sum256([]byte(fmt.Sprint(value)))
+	return hex.EncodeToString(sum[:])
+}
+
+// commentMark opens a line Crewlet commented out of a `.env` file. NEVER DELETED: the
+// file may be a person's own, kept behind a link, and the setting theirs to restore.
+const commentMark = "# Commented out by Crewlet, as a run signs in at its entry's address: "
+
+// commentedOut is each line of content that commentMark opens, then each that out
+// picks, commented out, every one once; and the names out picked, sorted.
+func commentedOut(content []byte, out func(envLine) bool) (notes []byte, names []string) {
+	var kept, made []string
+	for _, line := range envLines(content) {
+		if text := string(bytes.TrimRight(line.text, "\r\n")); strings.HasPrefix(text, commentMark) {
+			kept = append(kept, text)
+		} else if line.name != "" && out(line) {
+			made, names = append(made, line.note()), append(names, line.name)
+		}
+	}
+	said := map[string]bool{}
+	for _, note := range append(kept, made...) {
+		if !said[note] {
+			said[note] = true
+			notes = append(append(notes, note...), '\n')
+		}
+	}
+	slices.Sort(names)
+	return notes, slices.Compact(names)
+}
+
+// withNotes is content, a `.env` file's variables, with notes below them.
+func withNotes(content, notes []byte) []byte {
+	if len(notes) == 0 {
+		return content
+	}
+	if len(content) > 0 && content[len(content)-1] != '\n' {
+		content = append(content, '\n')
+	}
+	return append(content, notes...)
+}
+
+// envLine is one line of a `.env` file with its ending: the variable it assigns, ""
+// for none, and whether to a value.
+type envLine struct {
+	text []byte
+	name string
+	set  bool
+}
+
+// note is the line commented out, without its ending.
+func (l envLine) note() string {
+	return commentMark + strings.TrimSpace(strings.TrimPrefix(string(l.text), "\ufeff"))
+}
+
+// value is what the line assigns, "" where the engine's reader refuses it.
+func (l envLine) value() any {
+	vars, err := envfile.ReadFile(bytes.TrimPrefix(l.text, []byte("\ufeff")))
+	if err != nil {
+		return ""
+	}
+	return vars[l.name]
+}
+
+func (l envLine) ending() []byte { return l.text[len(bytes.TrimRight(l.text, "\r\n")):] }
+
+// envAssignment is a line of a `.env` file that assigns a variable, as a dotenv
+// reader takes it: exported or not, its name quoted or not. BUILT AT FIRST USE:
+// every start of the binary, a hook's included, pays for what a package builds.
+var envAssignment = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:\x{FEFF})?\s*(?:export\s+)?'?([^\s='#]+)'?\s*=\s*(.*)`)
+})
+
+// envLines is content line by line, each ended by "\n", "\r" or both.
+func envLines(content []byte) []envLine {
+	var lines []envLine
+	for len(content) > 0 {
+		end := len(content)
+		if at := bytes.IndexAny(content, "\r\n"); at >= 0 {
+			end = at + 1
+			if content[at] == '\r' && end < len(content) && content[end] == '\n' {
+				end++
+			}
+		}
+		line := envLine{text: content[:end]}
+		if m := envAssignment().FindSubmatch(bytes.TrimRight(line.text, "\r\n")); m != nil {
+			value := strings.TrimSpace(string(m[2]))
+			line.name = string(m[1])
+			line.set = value != "" && value != `''` && value != `""` && !strings.HasPrefix(value, "#")
+		}
+		lines, content = append(lines, line), content[end:]
+	}
+	return lines
+}
