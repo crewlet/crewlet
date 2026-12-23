@@ -65,9 +65,9 @@ func (s *stateLog) evictedOn(ctx context.Context, domain statelog.Domain,
 
 // evictedPeer is [stateLog.evictedOn] of one node, as a reanchor asks it of a record's
 // writer ([statelog.RepeatVoids.Evicted]).
-func (l *runningLog) evictedPeer(s *stateLog) func(context.Context, string) (bool, error) {
+func (d *runningLog) evictedPeer(s *stateLog) func(context.Context, string) (bool, error) {
 	return func(ctx context.Context, node string) (bool, error) {
-		out, err := s.evictedOn(ctx, l.domain, l.spec, l.standing(), []string{node})
+		out, err := s.evictedOn(ctx, d.domain, d.spec, d.standing(), []string{node})
 		return out[node], err
 	}
 }
