@@ -126,6 +126,58 @@ func TestAKeptHomeWhoseSetupChangedIsToldSoAtItsTake(t *testing.T) {
 	})
 }
 
+// A LAUNCH ITS LEAD ALREADY LOST ASKS FOR NO CREDENTIALS: the lead waited for the cell
+// holding its conversation's home and was not told, so the launch ends before what its
+// box is given is read, and makes none. One whose lead asked that cell once goes on,
+// and so does one that takes no home from it: in a cell that keeps its boxes on the
+// node's disk, or with the box left on a node.
+//
+// Mutations, each red: read what the box is given first; end a launch whose lead did
+// not wait; or end one that takes no home from the cell.
+func TestALaunchItsLeadAlreadyLostAsksForNoCredentials(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("the cluster did not answer")
+	for name, tc := range map[string]struct {
+		asked, onDisk bool
+		keptOn        string
+		lost          bool
+	}{
+		"its lead waited":                   {lost: true},
+		"its lead asked once":               {asked: true},
+		"its cell keeps on the node's disk": {onDisk: true},
+		"its last box was left on a node":   {keptOn: "node-9"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _, _, _, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+					if tc.onDisk {
+						return p
+					}
+					return &selfRecordingProvider{keepingProvider: p, own: newKeptStore()}
+				})
+				read := frozenReadOf(logbook, logbook.endedTurn(t, "b1", "s-base", "b1's"))
+				read.Session.KeptOn = tc.keptOn
+				req := continuingBase("t2", read)
+				req.Session = runnerWrote(t, rig, read, "t2", nil)
+				req.Session.HomeUnread = &HomeUnread{Waited: !tc.asked, Err: silent}
+				given := 0
+				req.Given = func(context.Context) (Given, error) { given++; return Given{}, nil }
+				_, err := rig.coordinator.Launch(t.Context(), m, req)
+				if jobs := len(rig.runner.Started()); tc.lost && (!errors.Is(err, silent) || given != 0 || jobs != 0) {
+					t.Errorf("the launch = %v, what its box is given read %d times, %d jobs; want it ended by its "+
+						"lead with nothing read", err, given, jobs)
+				} else if !tc.lost && (err != nil || given != 1 || jobs != 1) {
+					t.Errorf("the launch = %v, what its box is given read %d times, %d jobs; want one job", err, given, jobs)
+				}
+				if tc.lost && !rig.gone("t2") {
+					t.Error("its run is still on record")
+				}
+			})
+		})
+	}
+}
+
 // homeOnlyCell is a cell recording its kept boxes itself whose take keeps the
 // home alone, as a kept kubernetes home's new pod does ([homeKeeper]).
 type homeOnlyCell struct {

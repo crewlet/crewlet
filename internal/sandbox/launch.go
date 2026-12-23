@@ -1248,8 +1248,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// bound, and before anything of the box exists, since it is made with these
 	// ([LaunchRequest.Given]). What a cell still waits for to make the box, a
 	// kubernetes pod its node, runs on their time. NOT FOR A LAUNCH THAT ENDED
-	// IN ITS WAIT, whose credentials nobody would use ([Coordinator.launchOver]).
-	if err = c.launchOver(ctx, req); err == nil && req.Given != nil {
+	// IN ITS WAIT, whose credentials nobody would use ([Coordinator.launchOver]),
+	// its lead's wait for a home among them ([Coordinator.lostAtLead]).
+	if err = c.launchOver(ctx, req); err == nil {
+		err = c.lostAtLead(ctx, m, req, opened)
+	}
+	if err == nil && req.Given != nil {
 		if req.given, err = req.Given(ctx); err != nil {
 			err = fmt.Errorf("sandbox: what the run's box is given: %w", err)
 		}

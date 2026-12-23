@@ -13,7 +13,7 @@ import (
 // ([Coordinator.KeptBoxOf]), which says whether the run may find it, and by the
 // launch, which takes it. Where the API holding it does not answer, only the
 // cell the launch would take is asked again, and a lead whose wait ran out ends
-// the launch ([keptTake].err), so the start waits once.
+// the launch ([Coordinator.lostAtLead]), so the start waits once.
 
 // HomeReader is who a turn's home is looked for on behalf of.
 type HomeReader struct {
@@ -48,6 +48,22 @@ func (u *HomeUnread) Error() string {
 }
 
 func (u *HomeUnread) Unwrap() error { return u.Err }
+
+// lostAtLead ends req's launch where its lead waited for the home it would take and
+// was not told of it ([HomeUnread.Waited]), nil for any other: waiting as long again
+// would only hold the turn twice as long. Asked by [Coordinator.Launch] before it reads
+// what its box is given, which nobody would use.
+func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequest, opened PendingRun) error {
+	want := req.Session
+	if hostRecordsIn(m) == nil || want == nil || !want.Base || want.HomeUnread == nil || !want.HomeUnread.Waited {
+		return nil
+	}
+	keeper := keeperIn(m, req.Spec.Placement)
+	if !c.takesLeft(keeper, opened) || recordsHome(keeper, opened) == nil {
+		return nil
+	}
+	return c.homeUnread(ctx, req, want.HomeUnread).err
+}
 
 // homeLeft is the record of the home turn left in a cell keeping its own
 // records, as by reads it: from the cell by's launch takes, then the others it

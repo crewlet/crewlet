@@ -304,6 +304,10 @@ func (n *KeptHomesNode) TakeUnder(ctx context.Context, base, turn string, spec S
 	req.Fence, req.Draining = n.Fence, n.Draining
 	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
 	defer req.holds.end()
+	// AS ITS LAUNCH ASKS FIRST ([Coordinator.Launch]).
+	if err := n.rig.coordinator.lostAtLead(ctx, n.manager, req, opened); err != nil {
+		return false, "", err
+	}
 	took := n.rig.coordinator.takeKept(ctx, n.manager, req, opened)
 	return took.box != nil, took.reason, took.err
 }
