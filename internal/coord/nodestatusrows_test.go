@@ -138,16 +138,14 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 // widestHarnessKeys is how many of the longest key ids a node's own row says.
 const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyIDBytes + len(`"",`))
 
-// EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it:
-// a node's own row with every runner cell, infra text and server at what its
-// writer keeps, an MCP row with every count, text and note at its most, a
-// model row likewise, a growth row of two full lists, a machine row of every
-// volume holding every thing and every box it may name, a row of the boxes on
-// Kubernetes under every bound a quota has, and an error row of every name it may
-// hold, every text stored at exactly its bound.
-// Each row's texts are held to their bounds AS STORED, so the whole row is held
-// to the sum, under coord.MaxNodeStatusRowBytes; an MCP row past it only by its
-// unlisted keys, which are cut by count.
+// EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it: a node's
+// own row with every runner cell, infra text and server at what its writer keeps, an
+// MCP row with every count, text and note at its most, a model row likewise, a growth
+// row of two full lists, a machine row of every volume holding every thing and every
+// box it may name, a row of the boxes on Kubernetes under every bound a quota has, and
+// an error row of every name it may hold. Each text is at exactly its bound AS STORED,
+// so the whole row is held to the sum, under coord.MaxNodeStatusRowBytes; an MCP row
+// past it only by its unlisted keys, which are cut by count.
 //
 // Mutation: raise MaxGrowthSignals to 35, and the growth row is refused
 // (16,652 bytes).
