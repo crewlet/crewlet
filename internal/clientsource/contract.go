@@ -537,6 +537,8 @@ var contract = []Entry{
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessMemoryLeftOut", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessMemoryUnmerged", ReadInterface,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 
 	// followups.ts
 	{"FOLLOWUP_SCOPE", ReadScalar, "internal/api/queries.TestTheFollowUpsScreenReadsWhatTheAnswerSends"},

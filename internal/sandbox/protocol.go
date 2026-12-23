@@ -1869,6 +1869,31 @@ type Wiring struct {
 	Browser    BrowserWiring
 }
 
+// DialledFrom is w as box dials it: each address in it a loopback one's of the engine
+// host by the name box reaches it by ([EngineAddress]), which is not the box's own. THE
+// WHOLE OF W IS COPIED, never a field at a time: a route left out of one of a run's two
+// wirings has its launch refused.
+func (w Wiring) DialledFrom(box Sandbox) Wiring {
+	w.MCPServers = EngineServers(box, w.MCPServers)
+	for _, at := range []*string{&w.Steer.URL, &w.Hold, &w.SkillLoads.URL, &w.Browser.URL} {
+		*at = EngineAddress(box, *at)
+	}
+	return w
+}
+
+// DialledFrom is r with both its wirings as box dials them ([Wiring.DialledFrom]): the
+// one its session continues on, which r holds as fields of its own, and FreshWiring.
+func (r RunRequest) DialledFrom(box Sandbox) RunRequest {
+	own := Wiring{MCPServers: r.MCPServers, Steer: r.Steer, Hold: r.Hold, SkillLoads: r.SkillLoads,
+		Browser: r.Browser}.DialledFrom(box)
+	r.MCPServers, r.Steer, r.Hold, r.SkillLoads, r.Browser = own.MCPServers, own.Steer, own.Hold, own.SkillLoads,
+		own.Browser
+	if r.FreshWiring != nil {
+		r.FreshWiring = new(r.FreshWiring.DialledFrom(box))
+	}
+	return r
+}
+
 // BrowserWiring is where a run's browser relay posts its browser's screen:
 // the URL of the bridge's browser routes for the job, the endpoint the box
 // already dials with the routes' suffix, and the job's launch, which its

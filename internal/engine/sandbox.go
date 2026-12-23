@@ -1180,7 +1180,7 @@ func refusedRepliesOf(refusals []sandbox.RoundRefusal) []turn.RefusedReply {
 func resumedTurn(run sandbox.PendingRun, seat *org.Role, organization *org.Organization,
 	holds *turnctx.Holds) *turnctx.Turn {
 	return &turnctx.Turn{
-		RunID: run.TurnID, WorkKey: run.WorkKey, WorkSince: run.WorkSince,
+		RunID: run.TurnID, WorkKey: run.WorkKey, WorkSince: run.WorkSince, WakeIDs: run.WakeIDs,
 		Seat: seat, Org: organization,
 		Depth: run.DelegationDepth, Chain: run.DelegationChain,
 		Holds: holds,
@@ -1728,7 +1728,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
-		TaskLeft:     e.taskLeftFor(in.Run),
+		TaskLeft:     e.taskLeftFor(in.Run.AgentHandle, in.Run.TurnID, in.Run.WorkItem, takenUpAt(in.Run), in.Run.WakeIDs),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
 		Sessions:     e.sessions,
@@ -2586,7 +2586,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 		// other fact about the seat here. The engine's current company is
 		// the next epoch once an apply lands mid-turn, and a renamed
 		// company derives a different id for the same seat.
-		TurnID: t.RunID, WorkKey: t.WorkKey, WorkSince: t.WorkSince,
+		TurnID: t.RunID, WorkKey: t.WorkKey, WorkSince: t.WorkSince, WakeIDs: t.WakeIDs,
 		AgentID: t.AgentID(), AgentHandle: t.Handle(), Role: role,
 		Depth: t.Depth, Chain: t.Chain,
 		TraceID: runTrace.TraceID, SpanID: runTrace.SpanID,

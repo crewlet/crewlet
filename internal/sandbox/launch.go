@@ -78,6 +78,9 @@ type TurnRef struct {
 	// for the same reason — see [PendingRun.WorkSince].
 	WorkSince time.Time
 
+	// WakeIDs is the events it was dispatched for ([PendingRun.WakeIDs]).
+	WakeIDs []string
+
 	AgentID     string
 	AgentHandle string
 	Role        string
@@ -1048,6 +1051,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	row := PendingRun{
 		TurnID: req.Turn.TurnID, WorkKey: req.Turn.WorkKey,
 		WorkSince:   req.Turn.WorkSince,
+		WakeIDs:     slices.Clone(req.Turn.WakeIDs),
 		AgentHandle: req.Turn.AgentHandle,
 		AgentID:     req.Turn.AgentID, Role: req.Turn.Role,
 		// WRITTEN WITH THE ROW, before the box exists, because every

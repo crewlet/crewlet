@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -73,5 +74,38 @@ func TestABridgedCallRecordsWhatItCommitted(t *testing.T) {
 		if got := rows[i+1].WroteItem; got == nil || *got != filed(id) {
 			t.Errorf("filing %s is recorded with the item %+v, want it whole", id, got)
 		}
+	}
+}
+
+// remarking is a seat tool that posts the words it is given on an item.
+type remarking struct{}
+
+func (remarking) Name() string               { return "comment_on_work_item" }
+func (remarking) Description() string        { return "comments on a work item" }
+func (remarking) Parameters() map[string]any { return map[string]any{"type": "object"} }
+func (remarking) Call(_ context.Context, args map[string]any) (tools.Result, error) {
+	body, _ := args["body"].(string)
+	return tools.Result{Output: "said", Posted: tools.Posted{On: named.Item("t-1", "ENG-1"), Words: body}}, nil
+}
+
+// A BRIDGED CALL'S RECORD SAYS WHERE IT POSTED AND WHAT, as its tool did, and a
+// read's says nothing: the engine reads a meet's outcome off it.
+//
+// Mutation: drop Posted from the surface's result or from the bridge's Call.
+func TestABridgedCallRecordsWhereItPosted(t *testing.T) {
+	t.Parallel()
+	g := newGated(t, remarking{})
+	session := dial(t, g.url)
+	callTool(t, session, "read_page", map[string]any{"text": "one"})
+	callTool(t, session, "comment_on_work_item", map[string]any{"body": "Two parts."})
+
+	rows := g.ledger.rows()
+	if len(rows) != 2 {
+		t.Fatalf("%d rows, want 2", len(rows))
+	}
+	want := tools.Posted{On: named.Item("t-1", "ENG-1"), Words: "Two parts."}
+	if rows[0].Posted != (tools.Posted{}) || rows[1].Posted != want {
+		t.Errorf("the read says it posted %+v and the comment %+v, want nothing and %+v", rows[0].Posted,
+			rows[1].Posted, want)
 	}
 }

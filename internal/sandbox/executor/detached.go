@@ -933,45 +933,9 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// system text from; the notes instruction is the harness's to add
 	// ([noteReader]).
 	req.System = finalSystem(req.System, paths, req.ReportedRepos)
-	// And the servers as this box dials them: their URLs, the tool bridge's
-	// included, are in the engine host's network, and a loopback one reaches
-	// nothing from inside a container ([sandbox.EngineAddress]). Here, because
-	// every run reaches its harness's config through this one call.
-	req.MCPServers = sandbox.EngineServers(box, req.MCPServers)
-	// The notes route too, which a harness may poll by URL from inside the box
-	// (OpenCode's plugin, [OpenCode.WriteConfig]). A copy, as req is this
-	// call's own.
-	if req.Steer.Set() {
-		req.Steer.URL = sandbox.EngineAddress(box, req.Steer.URL)
-	}
-	// And its skill route, which OpenCode's plugin posts each load to
-	// ([OpenCode.WriteConfig]), for the same reason.
-	if req.SkillLoads.Set() {
-		req.SkillLoads.URL = sandbox.EngineAddress(box, req.SkillLoads.URL)
-	}
-	// And where its browser's relay posts, which the relay dials from inside
-	// the box as the harness dials the bridge ([relayStep]): a container box's
-	// alias for the host, or a kubernetes box's published address as written.
-	if req.Browser.Set() {
-		req.Browser.URL = sandbox.EngineAddress(box, req.Browser.URL)
-	}
-	// AND THE SAME UNDER THE JOB'S OTHER TOKEN, for a session the run's script
-	// starts of its own ([sandbox.RunRequest.FreshWiring]): dialled from the
-	// same box, so held to the same addresses. A copy, as req is.
-	if f := req.FreshWiring; f != nil {
-		wired := sandbox.Wiring{MCPServers: sandbox.EngineServers(box, f.MCPServers), Steer: f.Steer,
-			SkillLoads: f.SkillLoads, Browser: f.Browser}
-		if wired.Steer.Set() {
-			wired.Steer.URL = sandbox.EngineAddress(box, wired.Steer.URL)
-		}
-		if wired.SkillLoads.Set() {
-			wired.SkillLoads.URL = sandbox.EngineAddress(box, wired.SkillLoads.URL)
-		}
-		if wired.Browser.Set() {
-			wired.Browser.URL = sandbox.EngineAddress(box, wired.Browser.URL)
-		}
-		req.FreshWiring = &wired
-	}
+	// Every address of the job's as this box dials it, under either of its tokens.
+	// Here, because every run reaches its harness's config through this one call.
+	req = req.DialledFrom(box)
 	// THE SEAT'S MEMORY SCOPE EMPTIED BEFORE THE CONFIG IS WRITTEN, so what the
 	// config delivers into it is all it holds when the launch lists it, and is
 	// never taken for the seat's ([Runner.restoreMemory]); what the box's setup

@@ -648,6 +648,10 @@ type Call struct {
 	// ([toolloop.ToolResult.Read]), for the run's record of what its turn read.
 	Read []provenance.Author
 
+	// Posted is where the call put words people read, and the words
+	// ([toolloop.ToolResult.Posted]), which may be a closed meet's outcome.
+	Posted crewletmcp.Posted
+
 	// Source is whose tool the call named ([toolloop.ToolResult.Source]); empty
 	// where nothing resolved it.
 	Source string
@@ -2351,6 +2355,7 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 		Origin: res.Origin, Server: res.Server, Source: res.Source, Held: res.Held,
 		Digest: digest, CallID: r.callID, Committed: r.written.Since(r.before),
 		Wrote: wrote, WroteItem: r.written.ItemAmong(wrote), Abandoned: abandoned, Read: res.Read,
+		Posted: res.Posted,
 	}, r.until)
 	return answer{result: toolsession.Result{Output: res.Output, Failed: res.Failed, Images: res.Images},
 		own: own}, after

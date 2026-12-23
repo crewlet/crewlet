@@ -39,6 +39,7 @@ func catalogue() []events.Payload {
 		// meet.go
 		MeetMessage{}, MeetStart{},
 		MeetCalled{}, MeetJoined{}, MeetDeclined{}, MeetLeft{}, MeetMessageSent{}, MeetClosed{}, MeetConfirmed{},
+		MeetOutcomePosted{},
 		// budget.go
 		BudgetExhausted{}, BudgetMeters{},
 		// waiting.go
@@ -177,6 +178,7 @@ var wireTypes = []string{
 	"meet_left",
 	"meet_message",
 	"meet_message_sent",
+	"meet_outcome_posted",
 	"meet_start",
 	"notification_skipped",
 	"notifications_coalesced",
@@ -427,6 +429,7 @@ var wireTags = map[string][]string{
 	"meet_closed": {"close_reason", "closed_by", "duration_ms", "meet_id", "message_count", "outcome", "turn_id",
 		"work_key"},
 	"meet_confirmed":                {"meet_id", "reason", "seat", "turn_id", "verdict", "work_key"},
+	"meet_outcome_posted":           {"meet_id", "on", "seat", "turn_id", "work_key"},
 	"provider_fallback":             {"agent_id", "error_kind", "from_harness", "from_provider_key", "from_subscription", "iteration", "phase", "resets_at", "role", "to_provider_key", "turn_id", "work_key"},
 	"seat_provider_parked":          {"agent_handle", "agent_id", "harness", "provider_keys", "resets_at", "retry_at", "role", "said", "subscription"},
 	"seat_provider_released":        {"agent_handle", "agent_id", "reason", "role"},
@@ -460,7 +463,7 @@ var wireTags = map[string][]string{
 	"executor_asked":                {"agent_handle", "agent_id", "audience", "conversation_key", "decision", "held", "held_call", "launch_id", "question", "question_context", "role", "sandbox_id", "turn_id", "work_item", "work_key"},
 	"seat_paused":                   {"agent_handle", "agent_id", "operator_id", "paused_at", "paused_by", "paused_by_kind", "reason", "role", "stop_running"},
 	"seat_resumed":                  {"agent_handle", "agent_id", "operator_id", "paused_at", "paused_by", "paused_by_kind", "resumed_by", "resumed_by_kind", "role"},
-	"seat_memory_deleted":           {"agent_handle", "agent_id", "deleted_by", "deleted_by_kind", "entry", "harness", "operator_id", "path", "position", "records_kept", "role"},
+	"seat_memory_deleted":           {"agent_handle", "agent_id", "deleted_by", "deleted_by_kind", "entry", "harness", "operator_id", "path", "position", "records_kept", "role", "unmerged"},
 	"session_plans_reset":           {"agent_handle", "agent_id", "conversation_key", "named_turn", "operator_id", "position", "reset_by", "reset_by_kind", "role"},
 	"seat_access_drift_restored":    {"after", "agent_handle", "before", "integration", "lane", "restored_at"},
 	"seat_grant_changed":            {"agent_handle", "at", "by", "change", "detail", "grant", "integration", "lane", "request"},

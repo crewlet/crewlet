@@ -107,6 +107,8 @@ type (
 	Callable = mcp.Callable
 	// Result is what one call produced.
 	Result = mcp.Result
+	// Posted is where a result says its call put words people read.
+	Posted = mcp.Posted
 	// Annotations are a tool's behavioural hints, tri-state.
 	Annotations = mcp.Annotations
 	// Refusal is a first-party failure's machine-readable class.

@@ -1043,6 +1043,8 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	ledger.marks, ledger.seat = e.connectMarks, s.Handle
 	// AND WHOM ITS BOX'S FALLBACK TO A FRESH SESSION IS TOLD: the run's meets.
 	ledger.fellBack = e.sayFellBack
+	// AND WHO FINDS A MEET'S OUTCOME in what its calls post.
+	ledger.posted = e.outcomePosted
 	s.Launch, s.LastSeq, s.CallIDMeta, s.CallCeiling = job.LaunchID, job.LastSeq, job.CallIDMeta, job.CallCeiling
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)

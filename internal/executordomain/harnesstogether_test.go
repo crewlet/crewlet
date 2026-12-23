@@ -169,6 +169,9 @@ func TestATurnsMemoryLandsWithItsStoreOrNotAtAll(t *testing.T) {
 			if i := slices.IndexFunc(res.LeftOut.Files, func(f executorkeep.LeftOut) bool { return f.Why != c.why }); i >= 0 {
 				t.Errorf("%+v is left out, want every one as %q", res.LeftOut.Files[i], c.why)
 			}
+			if kept := unmergedOf(t, n); len(kept) != 0 {
+				t.Errorf("the set keeps %+v to merge, texts that mean nothing without their store", kept)
+			}
 		})
 	}
 }

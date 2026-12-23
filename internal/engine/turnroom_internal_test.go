@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // roomRig is [besideRigCapped]'s engine on a node that keeps room for its boxes' runs:
@@ -245,6 +246,67 @@ func (r *roomRig) launch(ctx context.Context, turnID string) error {
 		BoxRoom: r.needs,
 	})
 	return err
+}
+
+// A TASK THAT ENDS WHILE ITS MAIL WAITS FOR ROOM STARTS A TURN ONLY ON SOMEBODY'S WORDS:
+// an assignment is dropped once there is room, and a person's comment starts its turn,
+// whose work began with the comment, before the end, so its first brief says so
+// ([Engine.taskLeftFor]). The notice of the end starts none of its own.
+//
+// Mutations: judge mail before it waits alone, and the assignment starts a turn on a task
+// that is over; drop every wake of a task that is over, and the words are lost.
+func TestATaskThatEndsWhileItsMailWaitsForRoomStartsATurnOnWordsAlone(t *testing.T) {
+	t.Parallel()
+	open := itemTask("t-1", worklet.StatusInProgress)
+	before := open
+	before.Assignee = ""
+	for name, c := range map[string]struct {
+		notice *worklet.Notify
+		starts bool
+	}{
+		"an assignment":    {notice: worklet.Wake{Kind: worklet.ChangeAssignee, Before: before, After: open}.Notify(nil)},
+		"a person's words": {notice: personMention("t-1", "c-1"), starts: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var started []Request
+				r := newRoomRig(t, 1, func(r *routerRig, d *Dispatcher) {
+					d.StaleWakes = r.e.dropStaleWakes
+					d.Turn = func(_ context.Context, req Request) (turn.Result, error) {
+						started = append(started, req)
+						return turn.Result{Decision: phase.Done}, nil
+					}
+				})
+				r.e.wakeTasks = &staleTasks{tasks: map[string]worklet.Task{"t-1": open}}
+				busy := r.another(t)
+				ev := r.tracked(t, "op-1", "lead", c.notice, 40)
+				synctest.Wait()
+				if waited := r.routed(routeWaited, ruleRoom); waited != 1 || len(started) != 0 {
+					t.Fatalf("the premise: %d wakes wait for room and %d turns started, want the one waiting", waited, len(started))
+				}
+				end, over := endedItem(endings["cancelled"])
+				r.e.wakeTasks = over
+				r.tracked(t, "op-2", "lead", end, 41)
+				synctest.Wait()
+
+				busy.Release()
+				synctest.Wait()
+				if !c.starts {
+					if len(started) != 0 {
+						t.Errorf("a turn started on %v, want none on a task that is over", wakeIDsOf(started[0].Events))
+					}
+					return
+				}
+				if len(started) != 1 || !slices.Equal(wakeIDsOf(started[0].Events), []string{ev.ID.String()}) {
+					t.Fatalf("%d turns started, want one on the words alone", len(started))
+				}
+				if !started[0].WorkSince.Equal(ev.Timestamp) {
+					t.Errorf("the turn's work began at %s, want when the words were written, %s", started[0].WorkSince, ev.Timestamp)
+				}
+			})
+		})
+	}
 }
 
 // uncountedRuns is a run store that cannot say what the fleet's runs hold.
