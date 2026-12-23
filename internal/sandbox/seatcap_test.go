@@ -316,8 +316,9 @@ func TestARunLeavingReadmitsWhatWaitedOnItAndNeverWhatAnotherHolds(t *testing.T)
 		t.Fatalf("SetStatus(t1): %v", err)
 	}
 	c.syncSeat(ctx, "swe")
-	if got := holds.readmitted(); !slices.Equal(got, []string{"swe/" + RunKey("t1"), "swe/" + AnyRunKey}) {
-		t.Fatalf("t1 leaving readmitted %v, want its own key and the seat's: t3 still serves a", got)
+	left := []string{"swe/" + RunKey("t1"), "swe/" + MeetWordKey("t1"), "swe/" + AnyRunKey}
+	if got := holds.readmitted(); !slices.Equal(got, left) {
+		t.Fatalf("t1 leaving readmitted %v, want its own keys and the seat's: t3 still serves a", got)
 	}
 
 	if err := rig.pending.SetStatus(ctx, "t3", StatusAwaiting, rigLease); err != nil {
@@ -326,7 +327,8 @@ func TestARunLeavingReadmitsWhatWaitedOnItAndNeverWhatAnotherHolds(t *testing.T)
 	c.syncSeat(ctx, "swe")
 	got := holds.readmitted()
 	slices.Sort(got)
-	if want := []string{"swe/a", "swe/c", "swe/" + AnyRunKey, "swe/" + RunKey("t3")}; !slices.Equal(got, want) {
+	want := []string{"swe/a", "swe/c", "swe/" + MeetWordKey("t3"), "swe/" + AnyRunKey, "swe/" + RunKey("t3")}
+	if !slices.Equal(got, want) {
 		t.Fatalf("t3 leaving readmitted %v, want %v", got, want)
 	}
 }
@@ -412,7 +414,8 @@ func TestARunWaitingOnAnotherKeepsItsKeysUntilItResumesOrEnds(t *testing.T) {
 	c := rig.coordinator
 	waiter := PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: "a",
 		WaitsFor: &RunWait{Turn: "t2", Seat: "swe", Reason: "its branch first"}}
-	keys, seat := []string{"swe/a", "swe/" + RunKey("t1")}, []string{"swe/" + AnyRunKey}
+	keys := []string{"swe/a", "swe/" + MeetWordKey("t1"), "swe/" + RunKey("t1")}
+	seat := []string{"swe/" + AnyRunKey}
 	readmitted := func() []string {
 		got := holds.readmitted()
 		slices.Sort(got)
@@ -426,7 +429,7 @@ func TestARunWaitingOnAnotherKeepsItsKeysUntilItResumesOrEnds(t *testing.T) {
 	if got := readmitted(); !slices.Equal(got, seat) {
 		t.Fatalf("a run parking on another, and answered, readmitted %v, want the seat's own key alone", got)
 	}
-	for _, key := range []string{"a", RunKey("t1")} {
+	for _, key := range []string{"a", RunKey("t1"), MeetWordKey("t1")} {
 		if busy, err := c.KeyBusy(ctx, "swe", key); err != nil || !busy {
 			t.Errorf("the waiting run's key %s is busy %v (%v), want held", key, busy, err)
 		}
@@ -487,7 +490,7 @@ func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
 	holds := rig.withHold()
 	c := rig.coordinator
 	run := PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: "a", Status: StatusResumed}
-	keys := []string{"swe/a", "swe/b", "swe/" + RunKey("t1")}
+	keys := []string{"swe/a", "swe/b", "swe/" + MeetWordKey("t1"), "swe/" + RunKey("t1")}
 	readmitted := func() []string {
 		got := holds.readmitted()
 		slices.Sort(got)
@@ -500,7 +503,7 @@ func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
 	c.heldRuns["t1"] = heldRun{handle: "swe", conversations: []string{"a", "b"}}
 	c.mu.Unlock()
 	land(c, c.writingCount(run, StatusResumed, StatusFinishing))
-	moved := []string{"swe/a", "swe/b", "swe/" + AnyRunKey, "swe/" + RunKey("t1")}
+	moved := []string{"swe/a", "swe/b", "swe/" + MeetWordKey("t1"), "swe/" + AnyRunKey, "swe/" + RunKey("t1")}
 	if got := readmitted(); !slices.Equal(got, moved) {
 		t.Fatalf("a run moving to finishing handed back %v, want %v to be judged again", got, moved)
 	}
@@ -512,7 +515,7 @@ func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
 			t.Errorf("the run finishing on %s = %q, %v, want found %v", conversation, got.TurnID, found, want)
 		}
 	}
-	for _, key := range []string{"a", RunKey("t1")} {
+	for _, key := range []string{"a", RunKey("t1"), MeetWordKey("t1")} {
 		if busy, err := c.KeyBusy(ctx, "swe", key); err != nil || !busy {
 			t.Errorf("the finishing run's key %s is busy %v (%v), want held", key, busy, err)
 		}
@@ -536,7 +539,8 @@ func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
 		t.Fatalf("SetStatus(t3): %v", err)
 	}
 	c.syncSeat(ctx, "swe")
-	if got, want := readmitted(), []string{"swe/c", "swe/" + AnyRunKey, "swe/" + RunKey("t3")}; !slices.Equal(got, want) {
+	want := []string{"swe/c", "swe/" + MeetWordKey("t3"), "swe/" + AnyRunKey, "swe/" + RunKey("t3")}
+	if got := readmitted(); !slices.Equal(got, want) {
 		t.Errorf("a recount finding the run finishing handed back %v, want %v", got, want)
 	}
 	c.syncSeat(ctx, "swe")
@@ -548,5 +552,42 @@ func TestAFinishingRunKeepsItsKeysAcrossItsMoveUntilItEnds(t *testing.T) {
 	}
 	if count := c.SeatCount("swe"); count.Holding != 0 || count.Waiting != 1 {
 		t.Errorf("after a recount the seat counts %+v, want the finishing run waiting, no slot held", count)
+	}
+}
+
+// A RUN'S NEXT JOB HANDS BACK WHAT WAITED ON THE LAST: what waited aside behind a
+// run while it was collected and took nothing is read again as its turn's next
+// job opens, which takes it, and never only at the run's end. The first job,
+// behind which nothing waits, hands back nothing.
+//
+// Mutation: hand it back only as a run leaves or comes back from a wait, and the
+// next job hands back nothing.
+func TestARunsNextJobHandsBackWhatWaitedOnTheLast(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.withCap(2)
+	holds := rig.withHold()
+	c := rig.coordinator
+	run := PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: "a"}
+	if err := enter(c, "t1", "a"); err != nil {
+		t.Fatal(err)
+	}
+	land(c, c.writingCount(run, StatusRunning, StatusResumed))
+	if got := holds.readmitted(); len(got) != 0 {
+		t.Fatalf("a run starting, or being collected, readmitted %v, want nothing", got)
+	}
+	next, err := c.reservingCount(run, StatusResumed, StatusLaunching)
+	if err != nil {
+		t.Fatalf("the turn's next job was refused: %v", err)
+	}
+	land(c, next)
+	got := holds.readmitted()
+	slices.Sort(got)
+	if want := []string{"swe/a", "swe/" + MeetWordKey("t1"), "swe/" + RunKey("t1")}; !slices.Equal(got, want) {
+		t.Fatalf("the turn's next job readmitted %v, want %v", got, want)
+	}
+	land(c, c.writingCount(run, StatusLaunching, StatusRunning))
+	if got := holds.readmitted(); len(got) != 0 {
+		t.Errorf("the job starting readmitted %v again", got)
 	}
 }

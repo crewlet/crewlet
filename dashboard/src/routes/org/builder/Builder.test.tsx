@@ -919,9 +919,9 @@ describe("checking the draft", () => {
       unit: "",
       from: "",
       to: "",
-      message: `${seat}'s wake triage runs on providers.llm.default, the model its executor runs on`,
+      message: `${seat}'s intake runs on providers.llm.default, the model its executor runs on`,
       class: "models.shared_triage",
-      person: "The wake triage runs on the same model as the agent's own work.",
+      person: "The intake runs on the same model as the agent's own work.",
     });
     const advise = (answer: Record<string, unknown>) =>
       json({
@@ -965,7 +965,7 @@ describe("checking the draft", () => {
         );
     const said = [
       "Agents run their work directly on the engine's own server. / Open Models",
-      "The wake triage runs on the same model as the agent's own work. 2 agents / CEO, Designer / Open Models",
+      "The intake runs on the same model as the agent's own work. 2 agents / CEO, Designer / Open Models",
     ];
     const banner = await screen.findByRole("group", { name: "Warnings about the configuration" });
     fireEvent.click(

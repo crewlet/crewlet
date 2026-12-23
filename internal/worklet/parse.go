@@ -362,8 +362,13 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		metadata[notify.BodyAuthorField] = record.Actor
 		metadata[notify.BodyAuthorKindField] = string(record.ActorKind)
 	}
+	var declared *types.NotificationComment
+	if saysOnlyItsWords(record) {
+		declared = notify.Commented(metadata, body, "")
+	}
 	subject := subjectLine(snapshot, record.Subject, record.Notify.Kind)
 	return notify.Inbound{
+		Comment:     declared,
 		Source:      Source,
 		EventType:   string(record.Notify.Kind),
 		Sender:      record.Actor,
@@ -379,6 +384,15 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		Writer: notify.FirstPartyWriter(iam.ActorKind(record.ActorKind), record.Actor, record.ActorApps,
 			record.WorkingFor),
 	}
+}
+
+// saysOnlyItsWords reports a comment just made whose words are all it did: no
+// decision asked, and none answered by a choice or with a promise to report. The
+// one field a comment moves is its writer's own watch ([Notify.movedKinds]).
+func saysOnlyItsWords(record MutationRecord) bool {
+	n := record.Notify
+	return n.Kind == ChangeComment && askedDecision(record) == nil &&
+		(n.Answered == nil || (n.Answered.Choice == nil && n.Answered.Inform == nil))
 }
 
 // wakeBody is what a woken seat reads of a change: the WHOLE text the card's

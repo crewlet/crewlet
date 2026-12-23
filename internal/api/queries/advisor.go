@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/gather"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -189,6 +190,18 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		ev.AlarmsUnread = true
 	} else {
 		ev.Backup = backupEvidence(s.latestAlarms())
+	}
+	if ev.Own, err = s.ownBackups(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_own_backups_unreadable", "error", err.Error())
+		ev.OwnUnread = true
+	}
+	if ev.Gone, err = s.goneNodes(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_gone_nodes_unreadable", "error", err.Error())
+		ev.GoneUnread = true
+	}
+	if ev.Defects, err = s.untoldDefects(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_engine_defects_unreadable", "error", err.Error())
+		ev.DefectsUnread = true
 	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
@@ -369,6 +382,57 @@ func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
 		return advisor.Backup{Standing: true, Logs: logs}
 	}
 	return advisor.Backup{}
+}
+
+// ownBackups is what the live nodes say of their own backups, by id. ONE THAT HAS SAID
+// NOTHING YET leaves the source unread, as a node just started does: read as clear, it
+// would close what the last run found of it.
+func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
+	if s.Coord == nil || s.NodeStatuses == nil {
+		return advisor.OwnBackups{}, errors.New("queries: this node reads no status record to tell how the " +
+			"nodes' backups stand")
+	}
+	nodes, err := s.backupNodes(ctx)
+	if err != nil {
+		return advisor.OwnBackups{}, err
+	}
+	var out advisor.OwnBackups
+	// WHERE THE COMPANY GOES BY ITS OPERATOR'S WORD, that word is that a backup has
+	// left its node.
+	elsewhere := s.BackupFloor == config.BackupFloorOperator
+	for _, n := range nodes {
+		if !n.said {
+			return advisor.OwnBackups{}, fmt.Errorf("queries: %s has not said yet how its backups stand", n.id)
+		}
+		if n.backups == nil {
+			continue
+		}
+		if tests := n.backups.Tests; tests.Unproven {
+			out.Unproven = append(out.Unproven, advisor.UnprovenBackups{Node: n.id, Failed: tests.InARow,
+				Due: tests.Since, NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
+		}
+		if n.backups.Kept > 0 {
+			out.Beside++
+		}
+		if copies := n.backups.Copies; copies != nil {
+			elsewhere = true
+			if copies.Overdue {
+				out.Uncopied = append(out.Uncopied, advisor.UncopiedBackups{Node: n.id, Since: copies.Since})
+			}
+		}
+	}
+	if elsewhere {
+		out.Beside = 0
+	}
+	return out, nil
+}
+
+// goneNodes is whom the fleet still counts that is not there, as the engine reads it.
+func (s Sources) goneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
+	if s.GoneNodes == nil {
+		return nil, errors.New("queries: this node can't tell which nodes the fleet still counts are gone")
+	}
+	return s.GoneNodes(ctx)
 }
 
 // AccessFixAnswer is `advisor_access`: the change that grants an agent one

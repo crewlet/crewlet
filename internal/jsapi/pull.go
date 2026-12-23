@@ -113,11 +113,12 @@ var ErrPullRefused = errors.New("jsapi: pull refused")
 // reads that error as a request nobody answered still does.
 var ErrPullUnserved = fmt.Errorf("jsapi: nobody serves the consumer's pulls: %w", nats.ErrNoResponders)
 
-// ErrDeliveryLost is a delivery whose consumer counted one before it that
-// never reached the reader: a reader that went on past it would take the next
-// delivery for the one it lost, and a message missing from a read reads to its
-// reader as one that is not there.
-var ErrDeliveryLost = errors.New("jsapi: a delivery the consumer counted never arrived")
+// ErrDeliveryLost is a delivery that is not the next in its consumer's own
+// count: one before it never reached the reader, or the consumer was made anew
+// and stands elsewhere. A reader that went on past it would take the delivery
+// for the one it lost, and a message missing from a read reads to its reader as
+// one that is not there.
+var ErrDeliveryLost = errors.New("jsapi: a delivery is not the next the consumer counted")
 
 // EventKind is what one word on a pull's inbox is ([Event]).
 type EventKind string

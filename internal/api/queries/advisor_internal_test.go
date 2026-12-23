@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -13,13 +14,16 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -123,10 +127,11 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 	} {
 		s := Sources{FleetTime: fleettime.New(nil, nil), Work: c.work, Usage: c.usage, AlarmsEvaluated: c.evaluated,
 			Alarms: func() []statelog.Alarm { return standing }}
-		// WHAT THIS NODE NEVER READS, with no event log, advisor log or flow record.
+		// WHAT THIS NODE NEVER READS, with no event log, advisor log, flow record or
+		// status records.
 		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
-			FailuresUnread: true, MarksUnread: true}
+			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true, DefectsUnread: true}
 		c.want(&want)
 		if got := s.advisorEvidence(t.Context(), &config.Company{}, now); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: evidence %+v, want %+v", c.name, got, want)
@@ -500,6 +505,149 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 			slices.Equal(n.Nodes, []string{"node-a"})
 	}) {
 		t.Errorf("the notices are %+v, want node-a's clock skew at apple_search_ads", got)
+	}
+}
+
+// THE ADVISOR GOES BY EACH NODE'S OWN WORD of its backups, by id: one that says
+// nothing shows they would restore, or that none reaches its bucket, is evidence, with
+// what it came to, and one that says neither is not, however old its last test or copy
+// looks from here. A live node that has said nothing leaves the source unread, one that
+// holds no company data asks nothing of it.
+//
+// Mutations: judge the age here, and a node whose clock is behind is a finding; pass
+// over the silent node, and its finding closes at its every restart.
+func TestTheAdvisorGoesByEachNodesWordOfItsBackups(t *testing.T) {
+	t.Parallel()
+	fleet, records := coordmemory.New(), coordmemory.NewFleet()
+	due := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	live := func(node string, role placement.NodeRole, backups *coord.BackupSchedule) {
+		t.Helper()
+		lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+			Owner: node + ":1", TTL: time.Minute,
+			Meta: map[string]any{"roles": []string{string(role)}}})
+		if err != nil || lease == nil {
+			t.Fatalf("claim %s's presence: %v, %v", node, lease, err)
+		}
+		if backups == nil {
+			return
+		}
+		if err := coordtest.PutNodeStatus(t.Context(), records, coord.NodeStatusRecord{Node: node,
+			Epoch: lease.Epoch, Backups: backups}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live("data-3", placement.RoleData, &coord.BackupSchedule{Tests: coord.BackupTests{Since: due, Unproven: true,
+		Owed: string(backupschedule.SkipNoRoom)}})
+	live("data-2", placement.RoleData, &coord.BackupSchedule{Tests: coord.BackupTests{Since: due, InARow: 2,
+		Refused: due, Unproven: true}})
+	live("data-1", placement.RoleData, &coord.BackupSchedule{Kept: 5, Tests: coord.BackupTests{Since: due.Add(-99 * time.Hour)},
+		Copies: &coord.BackupCopies{Since: due.Add(-99 * time.Hour), Failure: "access denied"}})
+	live("data-4", placement.RoleData, &coord.BackupSchedule{Kept: 5, Copies: &coord.BackupCopies{Since: due, Overdue: true}})
+	live("seats-1", placement.RoleSeats, nil)
+	s := Sources{FleetTime: fleettime.New(nil, nil), Coord: fleet, NodeStatuses: records}
+	got, err := s.ownBackups(t.Context())
+	if want := (advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-2", Failed: 2, Due: due},
+		{Node: "data-3", Due: due, NoRoom: true}}, Uncopied: []advisor.UncopiedBackups{{Node: "data-4", Since: due}},
+	}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the nodes' word reads %+v (%v), want %+v", got, err, want)
+	}
+	live("data-0", placement.RoleData, nil)
+	if got, err := s.ownBackups(t.Context()); err == nil {
+		t.Errorf("with a data node that has said nothing yet the word reads %+v, want it unread", got)
+	}
+}
+
+// THE ADVISOR IS HANDED EVERY NODE THE ENGINE CALLS GONE, however short a while, with what
+// still counts it: how long is long is the rule's to say. A read that fails leaves the
+// source unread, so what the last run found of a gone node stands.
+//
+// Mutations: hand over none; take the failed read for nobody gone.
+func TestTheAdvisorIsHandedEveryGoneNode(t *testing.T) {
+	t.Parallel()
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{},
+		GoneNodes: func(context.Context) ([]advisor.GoneNode, error) {
+			return []advisor.GoneNode{{Node: "data-2", Silent: time.Minute, Logs: 14},
+				{Node: "data-3", Silent: 26 * time.Hour, Member: true}}, nil
+		}}
+	want := []advisor.GoneNode{{Node: "data-2", Silent: time.Minute, Logs: 14},
+		{Node: "data-3", Silent: 26 * time.Hour, Member: true}}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.GoneUnread ||
+		!slices.Equal(got.Gone, want) {
+		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Gone, got.GoneUnread, want)
+	}
+	s.GoneNodes = func(context.Context) ([]advisor.GoneNode, error) { return nil, errors.New("no quorum") }
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); !got.GoneUnread {
+		t.Errorf("a read that failed handed the Advisor %+v as read", got.Gone)
+	}
+}
+
+// THE ADVISOR IS HANDED EVERY DEFECT THE PROJECT HAS NOT HEARD OF, and a record it could
+// not read is unread: what the last run found stands.
+//
+// Mutation: take the failed read for an engine with no defect.
+func TestTheAdvisorIsHandedTheEnginesOwnDefects(t *testing.T) {
+	t.Parallel()
+	want := []issuereport.Defect{{Fingerprint: "aa", Title: "The engine panicked", FirstAt: time.Now()}}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, IssueReports: untoldDefects{defects: want}}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); got.DefectsUnread ||
+		!slices.Equal(got.Defects, want) {
+		t.Errorf("the Advisor is handed %+v (unread %t), want %+v", got.Defects, got.DefectsUnread, want)
+	}
+	s.IssueReports = untoldDefects{err: errors.New("no quorum")}
+	if got := s.advisorEvidence(t.Context(), &config.Company{}, time.Now()); !got.DefectsUnread {
+		t.Errorf("a read that failed handed the Advisor %+v as read", got.Defects)
+	}
+}
+
+// untoldDefects is a reporter whose company has defects the project has not heard of.
+type untoldDefects struct {
+	IssueReportReader
+	defects []issuereport.Defect
+	err     error
+}
+
+func (r untoldDefects) Untold(context.Context) ([]issuereport.Defect, error) { return r.defects, r.err }
+
+// BACKUPS ARE BESIDE THEIR DATA ONLY WHERE NO NODE COPIES ANY: one that does holds the
+// whole company, whatever the others do, and an operator whose word the company goes by
+// takes them off themselves. A node with none yet has nothing beside anything.
+//
+// Mutations: ask it of every node; count a node that has taken none.
+func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
+	t.Parallel()
+	off := (*coord.BackupSchedule)(nil)
+	none, held := &coord.BackupSchedule{}, &coord.BackupSchedule{Kept: 5}
+	copied := &coord.BackupSchedule{Kept: 5, Copies: &coord.BackupCopies{Where: "s3://acme-backups/data-1/"}}
+	for name, tc := range map[string]struct {
+		nodes []*coord.BackupSchedule
+		floor config.BackupFloor
+		want  int
+	}{
+		"a node on its own":          {[]*coord.BackupSchedule{held}, "", 1},
+		"one that has taken none":    {[]*coord.BackupSchedule{none}, "", 0},
+		"no schedule anywhere":       {[]*coord.BackupSchedule{off, off}, "", 0},
+		"some of three":              {[]*coord.BackupSchedule{held, off, held}, config.BackupFloorEngine, 2},
+		"one of two copies its own":  {[]*coord.BackupSchedule{held, copied}, "", 0},
+		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, 0},
+	} {
+		fleet, records := coordmemory.New(), coordmemory.NewFleet()
+		for i, backups := range tc.nodes {
+			node := fmt.Sprintf("data-%d", i)
+			lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+				Owner: node + ":1", TTL: time.Minute,
+				Meta: map[string]any{"roles": []string{string(placement.RoleData)}}})
+			if err != nil || lease == nil {
+				t.Fatalf("%s: claim %s's presence: %v, %v", name, node, lease, err)
+			}
+			if err := coordtest.PutNodeStatus(t.Context(), records, coord.NodeStatusRecord{Node: node,
+				Epoch: lease.Epoch, At: time.Now(), Backups: backups}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := Sources{FleetTime: fleettime.New(nil, nil), Coord: fleet, NodeStatuses: records, BackupFloor: tc.floor}
+		if got, err := s.ownBackups(t.Context()); err != nil || got.Beside != tc.want {
+			t.Errorf("%s: %d nodes' backups are beside their data (%v), want %d", name, got.Beside, err, tc.want)
+		}
 	}
 }
 

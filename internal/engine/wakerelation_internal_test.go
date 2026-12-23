@@ -35,7 +35,7 @@ import (
 // or render the carried write as the requester, and a case goes red.
 func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 	t.Parallel()
-	r := newTriageRig(t)
+	r := newChartRig(t)
 	withSeats(r)
 	run := sandbox.PendingRun{AgentHandle: "swe", Requester: "lead", ConversationKey: "chat:C1"}
 	chiefUnder := func(grants ...iam.Grant) *types.WorkingFor {
@@ -229,7 +229,7 @@ func TestAWakeFilesItsWritersNameAndAccountAtTheirBound(t *testing.T) {
 func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	r := newTriageRig(t, decisionRun("input", "a fact the work needs"))
+	r := newChartRig(t)
 	asked := r.post(t, "lead", "chat:C1", "please keep the EU region", 7)
 	fact := r.post(t, "boss", "chat:C1", "the customer is on the EU region", 8)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
@@ -258,7 +258,7 @@ func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
 
 	merged := newRouterRig(t)
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
-		Sender: "lead", Body: "and also this", Addressed: true,
+		Sender: "lead", Body: "and also this", Addressed: true, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "lead"},
 		Messages: []types.CoalescedMessage{
 			{Sender: "lead", Body: "please keep the EU region", SourceEventType: "post",

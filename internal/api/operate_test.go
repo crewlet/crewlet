@@ -471,7 +471,7 @@ func TestOperateMembersOnANodeWithoutTheDirectoryIsUnavailable(t *testing.T) {
 
 // AN OPERATE BACKUP IS WRITTEN UNDER THE DIRECTORY TIER A NAMES, in a new
 // directory of its own, and recorded as the operate grant's: the caller names
-// no path on this host.
+// no path on this host, and is answered none.
 func TestAnOperateBackupIsWrittenUnderItsStagingDirectory(t *testing.T) {
 	t.Parallel()
 	w := newOperateWorld(t, api.Options{})
@@ -482,6 +482,9 @@ func TestAnOperateBackupIsWrittenUnderItsStagingDirectory(t *testing.T) {
 	if filepath.Dir(w.backup.dir) != w.boot.Operate.StagingDir() {
 		t.Errorf("the backup went to %q, want a new directory under %q", w.backup.dir,
 			w.boot.Operate.StagingDir())
+	}
+	if strings.Contains(got.body, w.boot.Operate.StagingDir()) {
+		t.Errorf("the answer names the path on this host: %s", got.body)
 	}
 }
 

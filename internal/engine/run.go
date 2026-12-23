@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/codesearch"
@@ -724,14 +725,21 @@ type Engine struct {
 
 	// storeCopies is every loop that copies this node's databases, which the teardown
 	// joins last ([Engine.waitCopies]): the snapshot loop ([Engine.startSnapshots]),
-	// ended by the state log's stop, and the backup schedule's. On the engine, not
+	// ended by the state log's stop, and the backup schedule's two. On the engine, not
 	// the core, so a boot that failed before publishing its core joins them too.
 	storeCopies sync.WaitGroup
 
-	// backups is this node's backup service ([Engine.Backups]), and backupLoop its
-	// schedule's, nil on a node that runs none.
+	// backups is this node's backup service, ownBackups the schedule it backs
+	// itself up on and backupLoop that schedule's, both nil on a node that runs
+	// none ([Engine.Backups]).
 	backups    *backup.Service
+	ownBackups atomic.Pointer[backupschedule.Schedule]
 	backupLoop *loop
+
+	// ownCopies is what copies those backups to a bucket and copyLoop its loop, nil on
+	// a node told of none (backupcopies.go).
+	ownCopies atomic.Pointer[backupschedule.Copier]
+	copyLoop  *loop
 
 	// native is the half of this node's durable state only a company can say
 	// anything about: the tracker's and knowledge base's read and write sides
@@ -797,7 +805,7 @@ type Engine struct {
 	// log; nil elsewhere.
 	custody *observe.Custody
 
-	// issueReports is the opt-in defect reporter (ADR-0101); nil on an engine
+	// issueReports finds the engine's own defects (ADR-0101); nil on an engine
 	// with no broker, which has nothing to detect.
 	issueReports *issuereport.Reporter
 	// endIssueSender stops the sender [Engine.startIssueSender] started.
@@ -1107,9 +1115,16 @@ type Engine struct {
 	// waits, nil where it takes none ([Engine.harnessPendingWaits]).
 	harnessWaiting atomic.Pointer[harnessPendingSample]
 
+	// machineHistory keeps what every node's machine did, where this node holds that
+	// duty ([Engine.startMachineHistory]): nil on a node that may not.
+	machineHistory *machineHistory
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
+	// boxPods is what its last pass read of the boxes on Kubernetes, nil on a
+	// node that reads none ([Engine.sayBoxPods]).
+	boxPods atomic.Pointer[coord.BoxPods]
 
 	// codeRepos runs this node's reconciles of code.repos beside the applies
 	// that ask for them ([codeReconciler]): never nil, idle on a node hosting
@@ -1202,7 +1217,7 @@ type Engine struct {
 	// its record, from launch to the turn's end (runsteer.go, ADR-0067).
 	runSteers *runSteers
 	// wakeRouters is this node's routers of its busy seats' held inboxes
-	// (wakerouter.go, ADR-0167).
+	// (wakerouter.go, ADR-3065).
 	wakeRouters seatRouters
 	// runWaits is this node's watches over its seats' runs parked by
 	// `wait_for_run` (runwaits.go, ADR-0176).
@@ -1375,8 +1390,8 @@ type Options struct {
 	Recovered func()
 
 	// NextStart is what this node keeps on its disk between processes for its
-	// issue reports: the setting's copy and a crash's output, opened once by
-	// the process before the engine ([issuereport.OpenNextStart]). Nil keeps
+	// issue reports, a crash's output and a migration that failed, opened once
+	// by the process before the engine ([issuereport.OpenNextStart]). Nil keeps
 	// nothing.
 	NextStart *issuereport.NextStart
 
@@ -2584,6 +2599,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startFlowDuty(ctx)
 	// And the watch duty, held where the flow duty is.
 	e.startWatchDuty(ctx)
+	// And what every node's machine did, kept by one of them.
+	e.startMachineHistory(ctx)
 	// Before notifications, because a feed publishes onto the inbound edge the
 	// service consumes: started after, changes committed in between would reach
 	// the record and wake nobody.
@@ -2861,10 +2878,11 @@ func (e *Engine) Start(ctx context.Context) error {
 	return nil
 }
 
-// publishLifecycle puts one node's start or stop into the audit event log, best
-// effort and unattributed to any seat: the envelope's source is this node,
-// which tells one member's pair from another's. On a bound of its own
-// ([lifecycleContext]), never a step of the stop's allowance.
+// publishLifecycle puts what this node did into the audit event log (its start,
+// its stop, a backup of its own schedule's), best effort and unattributed to any
+// seat: the envelope's source is this node, which tells one member's from
+// another's. On a bound of its own ([lifecycleContext]), never a step of the
+// stop's allowance.
 func (e *Engine) publishLifecycle(ctx context.Context, ev *events.Event) {
 	if e.backends == nil || e.backends.Queue == nil {
 		return
@@ -2877,8 +2895,7 @@ func (e *Engine) publishLifecycle(ctx context.Context, ev *events.Event) {
 	if err := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
 			"error", err.Error(),
-			"detail", "the audit log has no line for this node's start or stop; "+
-				"the engine log does")
+			"detail", "the audit log has no line for it; the engine log does")
 	}
 }
 
@@ -3217,10 +3234,13 @@ func (e *Engine) teardown(ctx context.Context) {
 	// ([Engine.stopping]), and from here the one a hold given back by a loop
 	// stopped below is charged to ([Engine.tearingDown]).
 	ctx = seat.WithStopBudget(ctx, e.tearingDown(ctx))
-	// The backup schedule told at once and joined last ([Engine.waitCopies]), so
-	// a copy it is in ends beside the rest of the stop rather than after it.
-	if e.backupLoop != nil {
-		e.backupLoop.cancel()
+	// The backup schedule and its copies' loop told at once and joined last
+	// ([Engine.waitCopies]), so a copy either is in ends beside the rest of the stop
+	// rather than after it.
+	for _, l := range []*loop{e.backupLoop, e.copyLoop} {
+		if l != nil {
+			l.cancel()
+		}
 	}
 	// First, the claim gate's watch, which reads the logs, router and fleet view
 	// everything below takes down, and whose one gesture (asking the host for a
@@ -3264,6 +3284,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopDelegatedSweep()
 	e.stopFlowDuty()
 	e.stopWatchDuty()
+	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
+	e.stopMachineHistory()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache

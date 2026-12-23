@@ -115,7 +115,8 @@
 // measurement of the package.
 //
 // A test's seconds are its SHARE of its binary's wall ([shares]), read from
-// the stamps test2json puts on its events ([span]): every stretch of the run
+// the stamps test2json puts on its events ([span]), a result's held to what the
+// test's own Elapsed allows ([span.ended]): every stretch of the run
 // is divided equally among the tests and subtests running in it, each
 // crediting its top-level test. Running means from `run` or a resuming `cont`
 // to `pause` or a result, never the time t.Parallel held a test for a slot,
@@ -201,6 +202,11 @@ type span struct {
 	// subtests: its last subtest's `run`, and the result after it.
 	lastChildRun, lastChildEnd time.Time
 	children                   []interval
+	// parallel is whether it called t.Parallel, so that it runs once its
+	// parent's body has returned, and inBody the last moment its own body is
+	// known to have been running, which its subtests' events tell.
+	parallel bool
+	inBody   time.Time
 }
 
 // interval is one stretch of wall time.
@@ -215,11 +221,36 @@ func (s *span) at(action string, now time.Time) {
 			s.running = true
 		}
 	case "pause", "pass", "fail", "skip":
+		s.parallel = s.parallel || action == "pause"
 		if s.running {
 			s.own = append(s.own, interval{s.started, now})
 			s.running = false
 		}
 	}
+}
+
+// elapsedSlack is the most a result's Elapsed can fall short of its test's
+// time: the testing package prints it rounded to a hundredth of a second.
+const elapsedSlack = 5 * time.Millisecond
+
+// ended is when a test whose result is stamped stamp ended: the stamp, or
+// sooner where its Elapsed leaves no time until then. test2json holds a result
+// back until the binary's next `===` or `---` line, since the test's output may
+// follow it, and stamps it only then: taken at its stamp, the last test to
+// finish before a quiet one ran all through the silence.
+//
+// Elapsed is the time its body ran, subtests run in turn included, stopped
+// while t.Parallel held it, and then its cleanups' where it had parallel
+// subtests; never its wait on those. So what of it the body is not known to
+// have used is what was left once the test last resumed or its last subtest
+// ended.
+func (s *span) ended(elapsed float64, stamp time.Time) time.Time {
+	left := time.Duration(elapsed*float64(time.Second)) + elapsedSlack
+	for _, iv := range s.own {
+		left -= iv.to.Sub(iv.from)
+	}
+	left -= max(0, s.inBody.Sub(s.started))
+	return minTime(maxTime(s.started, s.lastChildEnd).Add(max(0, left)), stamp)
 }
 
 // parentOf is the span of the test test is a direct subtest of: the LONGEST
@@ -345,13 +376,20 @@ func shares(nodes []node) map[string]float64 {
 	return out
 }
 
-// childRun and childEnded read a direct subtest's `run` and its result,
-// handing the parent that subtest's busy stretches.
+// childRun, childPaused and childEnded read a direct subtest's `run`, its
+// `pause` and its end, the last handing the parent that subtest's busy
+// stretches. t.Run returns to the parent's body at a subtest's pause, or at the
+// end of one that never paused.
 func (s *span) childRun(now time.Time) { s.lastChildRun = now }
 
-func (s *span) childEnded(now time.Time, busy []interval) {
-	s.lastChildEnd = now
-	s.children = append(s.children, busy...)
+func (s *span) childPaused(now time.Time) { s.inBody = now }
+
+func (s *span) childEnded(now time.Time, child *span) {
+	s.lastChildEnd = maxTime(s.lastChildEnd, now)
+	if !child.parallel {
+		s.inBody = now
+	}
+	s.children = append(s.children, child.busy()...)
 }
 
 // ran is the test's own running stretches, merged, once it has its result:
@@ -768,19 +806,26 @@ func read(in *bufio.Scanner, out io.Writer) report {
 					sp = &span{}
 					spans[key] = sp
 				}
-				sp.at(e.Action, e.Time)
+				now := e.Time
+				if e.Action == "pass" || e.Action == "fail" || e.Action == "skip" {
+					now = sp.ended(e.Elapsed, e.Time)
+				}
+				sp.at(e.Action, now)
 				parentName, parent := parentOf(spans, e.Package, e.Test)
 				switch e.Action {
 				case "run":
 					if parent != nil {
-						parent.childRun(e.Time)
+						parent.childRun(now)
+					}
+				case "pause":
+					if parent != nil {
+						parent.childPaused(now)
 					}
 				case "pass", "fail", "skip":
 					if !sp.started.IsZero() {
-						busy := sp.busy()
-						elapsed = seconds(busy)
+						elapsed = seconds(sp.busy())
 						if parent != nil {
-							parent.childEnded(e.Time, busy)
+							parent.childEnded(now, sp)
 						}
 						nodes[e.Package] = append(nodes[e.Package], node{name: e.Test, parent: parentName, ran: sp.ran()})
 					}

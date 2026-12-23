@@ -48,3 +48,39 @@ func TestASaveItsBoxHasNoRoomForWaitsNeverDoubled(t *testing.T) {
 		}
 	})
 }
+
+// A SAVE PACKED UNCHECKED LANDS, AND ITS LAUNCH SAYS SO ONCE: what its pack could not
+// check of the session ([SessionArchive.Unchecked]) is a warning with why, on the
+// launch's first such save and no later one; one checked says nothing.
+//
+// Mutation: warn at every save, at none, or before one lands.
+func TestASavePackedUncheckedLandsAndIsSaidOnceForItsLaunch(t *testing.T) {
+	logs := captureLogs(t)
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := savingRig(t, memory.NewFleet(), newTakerStore())
+		run := rig.launchKept(t, "t1")
+		warned := func() int {
+			n := 0
+			for line := range strings.Lines(logs.String()) {
+				if strings.Contains(line, "executor_session_save_unchecked") && strings.Contains(line, "its box has 200") {
+					n++
+				}
+			}
+			return n
+		}
+		for i, c := range []struct {
+			unchecked string
+			want      int
+		}{{"", 0}, {"the check needs 300, and its box has 200", 1}, {"the check needs 300, and its box has 200", 1}} {
+			rig.runner.Session.Archive.Unchecked = c.unchecked
+			rig.runner.Stream(rig.provider.Box(run.SandboxID), 64)
+			rig.now = rig.now.Add(rigSaveInterval)
+			if !offerOf(t, rig, "t1") || len(rig.runner.Takes()) != i+1 {
+				t.Fatalf("save %d started nothing or left %d taken, want %d", i+1, len(rig.runner.Takes()), i+1)
+			}
+			if got := warned(); got != c.want {
+				t.Errorf("after save %d the launch warned %d times, want %d", i+1, got, c.want)
+			}
+		}
+	})
+}

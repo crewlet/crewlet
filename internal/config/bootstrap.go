@@ -1416,7 +1416,7 @@ type Stream struct {
 	// writes and its seats' reads take a day. Before the first boot neither log
 	// exists, so it sets this field from the reference company's day: twice the
 	// mutation log's ceiling, that day's least. Every company pays its ask: below
-	// about 653 GiB free it comes out of the other logs' share (at 100 GiB the
+	// about 654 GiB free it comes out of the other logs' share (at 100 GiB the
 	// mutation log is created at 9.0 GiB rather than 11.0; docs/guides/replication.md).
 	CodeLogMaxBytes int64 `yaml:"code_log_max_bytes,omitempty" json:"code_log_max_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"Byte ceiling on the code log, the ordered stream a repository's refs, packs and settings move on; unset derives two thirds of the mutation log's ceiling, set or derived, 1 GiB..1 TiB. Reserved whether or not the company hosts code: one that hosts none and is short of broker room sets 1073741824 before the first boot."`
 
@@ -1467,10 +1467,11 @@ type Stream struct {
 
 	// AdvisorLogMaxBytes is the byte ceiling on the advisor log.
 	//
-	// UNSET TAKES 64 MiB ([DefaultAdvisorLogMaxBytes]), sized by what the Advisor
-	// records. Crossing it refuses the append: the Advisor records nothing new and a
-	// person's decision on a finding is refused.
-	AdvisorLogMaxBytes int64 `yaml:"advisor_log_max_bytes,omitempty" json:"advisor_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history; unset takes 64 MiB, 64 MiB..64 GiB."`
+	// UNSET TAKES 512 MiB ([DefaultAdvisorLogMaxBytes]), sized by what the Advisor
+	// records and by how many nodes there are, scaled down to its 64 MiB floor where
+	// the broker is short. Crossing it refuses the append: the Advisor records nothing
+	// new, the machines' history stops and a person's decision on a finding is refused.
+	AdvisorLogMaxBytes int64 `yaml:"advisor_log_max_bytes,omitempty" json:"advisor_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history, and what each node's machine did; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."`
 
 	// TrackerRetention is when the log may be trimmed; the trim stops, deliberately,
 	// when a term it depends on is unknown.

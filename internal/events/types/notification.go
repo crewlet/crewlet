@@ -210,6 +210,14 @@ type ExternalNotification struct {
 	// surface: absent decodes as nothing owed, like Addressed.
 	Owes string `json:"owes,omitempty"`
 
+	// Comment is set, by the source's own parser, where the notification is a
+	// comment or a message its actor has just written: the salient body is
+	// their words and all of what happened. NIL IS EVERYTHING ELSE, a source
+	// that declares nothing among it: an issue closed, a verdict, somebody
+	// else's edit. Only a declared one is handed to a run already working on
+	// it, where the rest of what happened would not be read (ADR-3065).
+	Comment *NotificationComment `json:"comment,omitempty"`
+
 	// Writer is who wrote the record a first-party notification announces
 	// ([NotificationWriter]), and nil on a vendor's. On a coalesced event it
 	// is the latest constituent's, as Sender is, and each constituent keeps
@@ -231,6 +239,20 @@ type ExternalNotification struct {
 	// LATEST constituent; workers iterate this list so every sender in the
 	// merged conversation is observed, not just the last one.
 	Messages []CoalescedMessage `json:"messages,omitempty"`
+}
+
+// NotificationComment is a comment as its source declares it
+// ([ExternalNotification.Comment]).
+type NotificationComment struct {
+	// On is the part of its item the comment was written on, as the source
+	// names it: a file and line, a passage it quotes. Empty for a comment on
+	// the item as a whole. NOT ITS WRITER'S WORDS: whoever named the file chose
+	// them, so a reader is shown it apart from the comment.
+	On string `json:"on,omitempty" untrusted:"name"`
+
+	// Unplaced says the comment is, or may be, on one part of its item and the
+	// source does not name it, so its reader is told to look.
+	Unplaced bool `json:"unplaced,omitempty"` //wiregate:absent-is-false its place is named, or it is on the whole item
 }
 
 // EventType is the "external_notification" wire type.

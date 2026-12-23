@@ -114,7 +114,7 @@ type Role struct {
 	// in-box runner serves a seat: only a harness with one can be its executor
 	// ([ExecutorHarnesses]), and any harness can be its reviewer.
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
-	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works, and with sandbox.concurrency auto decides whether new work starts beside its runs."`
+	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs or waits for one to finish."`
 
 	// MCPEnv is this seat's TOOL credentials, keyed by server name then by
 	// variable: environment variables for a stdio server, HTTP headers for

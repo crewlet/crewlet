@@ -12,26 +12,30 @@ import (
 
 // A RECORD'S SCOPE: every object its apply may write, stated by the writer and
 // readable at every version. A run's record writes the per-class table every
-// run shares, so a run is scoped to the runs as a whole.
+// run shares, so a run is scoped to the runs as a whole; and a minute of the
+// machines adds to the rows the minutes before it wrote, so each is scoped to
+// them all.
 //
 //	ad               the whole domain: a gate, an expiry, or an unreadable scope
 //	ad/f/<key id>    one finding key, its episodes and their history
 //	ad/r             the runs and the newest run of each class
 //	ad/w/<week>      one week's report
 //	ad/a/<series>    one alarm series and its episodes
+//	ad/m             what every machine did
 
 const (
-	pathDomain  = "ad"
-	pathFinding = "f"
-	pathRuns    = "r"
-	pathReport  = "w"
-	pathAlarm   = "a"
+	pathDomain   = "ad"
+	pathFinding  = "f"
+	pathRuns     = "r"
+	pathReport   = "w"
+	pathAlarm    = "a"
+	pathMachines = "m"
 )
 
 // TermKind is what a scope term names.
 type TermKind string
 
-// The five term kinds.
+// The six term kinds.
 const (
 	// TermFinding is one finding key, by [KeyID].
 	TermFinding TermKind = "finding"
@@ -45,12 +49,15 @@ const (
 	// TermAlarm is one alarm series, by [AlarmSeriesID].
 	TermAlarm TermKind = "alarm"
 
+	// TermMachines is what every machine did.
+	TermMachines TermKind = "machines"
+
 	// TermDomain is everything on this log.
 	TermDomain TermKind = "domain"
 )
 
-// TermKinds are the five.
-var TermKinds = []TermKind{TermFinding, TermRuns, TermReport, TermAlarm, TermDomain}
+// TermKinds are the six.
+var TermKinds = []TermKind{TermFinding, TermRuns, TermReport, TermAlarm, TermMachines, TermDomain}
 
 // Valid reports whether a term kind off the wire is one this build knows.
 func (t TermKind) Valid() bool { return slices.Contains(TermKinds, t) }
@@ -63,8 +70,8 @@ const MaxScopeTerms = 1
 type ScopeTerm struct {
 	Kind TermKind `json:"k"`
 
-	// ID is the key id, week or series the term names; empty for TermRuns
-	// and TermDomain.
+	// ID is the key id, week or series the term names; empty for TermRuns,
+	// TermMachines and TermDomain.
 	ID string `json:"i,omitempty"`
 }
 
@@ -80,6 +87,8 @@ func (t ScopeTerm) Path() string {
 		return join(pathDomain, pathReport, t.ID)
 	case TermAlarm:
 		return join(pathDomain, pathAlarm, t.ID)
+	case TermMachines:
+		return join(pathDomain, pathMachines)
 	}
 	return pathDomain
 }
@@ -171,7 +180,7 @@ func (s ScopeSet) Validate() error {
 			if t.ID == "" {
 				return fmt.Errorf("advisordomain: a %s term names its object", t.Kind)
 			}
-		case TermRuns, TermDomain:
+		case TermRuns, TermMachines, TermDomain:
 		default:
 			return fmt.Errorf("advisordomain: scope term kind %q is not one this build writes", t.Kind)
 		}
@@ -190,6 +199,8 @@ func subjectPath(s Subject) string {
 		return ScopeTerm{Kind: TermReport, ID: s.ID}.Path()
 	case KindAlarm:
 		return ScopeTerm{Kind: TermAlarm, ID: s.ID}.Path()
+	case KindMachines:
+		return ScopeTerm{Kind: TermMachines}.Path()
 	case KindBarrier, KindTrimmed:
 		// Neither writes a row of this domain's.
 		return statelog.FrameworkScope
@@ -207,6 +218,11 @@ func DomainScope() statelog.ScopeSet { return statelog.ScopeSet{Paths: []string{
 // KeyScope is the closure of a read about one finding key.
 func KeyScope(key string) statelog.ScopeSet {
 	return statelog.ScopeSet{Paths: []string{ScopeTerm{Kind: TermFinding, ID: KeyID(key)}.Path()}}
+}
+
+// MachinesScope is the closure of a read about what the machines did.
+func MachinesScope() statelog.ScopeSet {
+	return statelog.ScopeSet{Paths: []string{ScopeTerm{Kind: TermMachines}.Path()}}
 }
 
 // RunsScope is the closure of a read about the runs.

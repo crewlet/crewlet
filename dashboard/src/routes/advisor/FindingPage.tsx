@@ -14,7 +14,8 @@
  * A REPEATED STEP IS SHOWN AS EACH TURN MET IT ([Steps]), read off the turns'
  * own records: the finding counts them and keeps no word a tool printed. Where
  * most of their reviews call it a bug in Crewlet, the fix is an issue to file,
- * drafted here from those steps ([DraftIssue]).
+ * drafted here from those steps ([DraftIssue]). A bug the engine found in itself
+ * is drafted from the engine's own record of it ([DefectReport]).
  *
  * WHERE IT STANDS IS ITS TAG: Open, Snoozed until a time (with End the
  * snooze), Applied, or how it closed. A dismissed one offers Reopen, which
@@ -25,7 +26,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Button, Callout, Link, Tag, Text, Timeline, TimelineItem } from "@crewlethq/ui";
 import { QueryState } from "~/components/common.tsx";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
-import { IssueDraft, IssueDrafts } from "~/components/IssueDraft.tsx";
+import { IssueDrafts, StepIssueDraft } from "~/components/IssueDraft.tsx";
 import { StepMarkRow } from "~/components/StepMarkRow.tsx";
 import { usePageLabels } from "~/app/Shell.tsx";
 import { href } from "~/app/router.tsx";
@@ -37,6 +38,7 @@ import { marked } from "~/ui/Problems.tsx";
 import { ApplyPanel } from "./ApplyPanel.tsx";
 import { useFinding, useFindingSteps } from "./api.ts";
 import { useAskAbout, useDecisions } from "./decisions.tsx";
+import { DefectReport } from "./DefectReport.tsx";
 import {
   ActionButton,
   AtlasFix,
@@ -71,6 +73,9 @@ const EVENTS: Readonly<Record<string, string>> = {
 
 /** The class whose finding rests on steps its turns' reviews marked. */
 const STEP_REPEATED = "step.repeated";
+
+/** The class of a bug the engine found in itself. */
+const ENGINE_DEFECT = "engine.defect";
 
 export function FindingPage({ id }: { id: string }) {
   const read = useFinding(id);
@@ -234,7 +239,10 @@ function Finding({ finding: f, reload }: { finding: AdvisorFindingDetail; reload
         ) : null}
       </section>
 
-      {offered ? <DraftIssue finding={offered} steps={steps.data} /> : null}
+      {f.class === ENGINE_DEFECT ? <DefectReport finding={f} about={draftOf(f.id)} /> : null}
+      {offered && f.class !== ENGINE_DEFECT ? (
+        <DraftIssue finding={offered} steps={steps.data} />
+      ) : null}
 
       {f.history.length > 0 ? (
         <section className="col gap-2" aria-labelledby="advisor-history">
@@ -378,7 +386,7 @@ function DraftIssue({
         The draft issue
       </Text>
       {about ? (
-        <IssueDraft about={draftOf(f.id)} mark={about} counted={counted} />
+        <StepIssueDraft about={draftOf(f.id)} mark={about} counted={counted} />
       ) : (
         <Text as="p" variant="caption" tone="secondary">
           Its steps have left the event log, so there is nothing to draft an issue from.

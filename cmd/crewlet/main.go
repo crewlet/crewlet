@@ -280,10 +280,12 @@ Usage:
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state
-  crewlet backup -dir PATH    Copy this node's store and stream estate, through
-                              the running engine, to a path on ITS host
+  crewlet backup [-dir PATH]  Copy this node's store and stream estate, through
+                              the running engine, to a path on ITS host, or
+                              beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
-                              engine stopped (-dry-run reports, -force replaces)
+                              engine stopped (-dry-run reports, -force replaces),
+                              or one from its bucket by the address -list prints
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to
@@ -1106,12 +1108,12 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 	// folds in, so they describe the node this run starts.
 	logBootstrapAdvisories(log, boot)
 	// What the last process left for issue reports, before anything here can
-	// crash: its crash output moves aside for the first revision to judge,
-	// and this process's is armed if the node last applied the setting on.
+	// crash: its crash output moves aside for the first revision to hand over,
+	// and this process's gets a file of its own.
 	nextStart, nextErr := issuereport.OpenNextStart(filepath.Dir(boot.Store.Path), issuereport.OriginOf(version.String()))
 	if nextErr != nil {
 		log.Warn("issue_reports_next_start_unread", "error", nextErr.Error(),
-			"hint", "the node could not read or arm its crash output; a crash of this process may go unreported")
+			"hint", "the node could not read or arm its crash output; a crash of this process may go unrecorded")
 	}
 
 	// The engine owns the process signals exclusively: a graceful drain is
@@ -1186,7 +1188,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 			return engine.New(ctx, opts)
 		}, log)
 	if err != nil {
-		// A migration that stopped the start is kept for the next successful one to report.
+		// A migration that stopped the start is kept for the next successful one to record.
 		if keepErr := nextStart.MigrationFailed(err); keepErr != nil {
 			log.Warn("issue_reports_migration_unkept", "error", keepErr.Error())
 		}
@@ -2040,6 +2042,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Each node's MCP, model and runner rows, on its status record
 			// beside its presence, counted against Coord's.
 			NodeStatuses: e.Backends().Fleet,
+			SeatUses:     e.Backends().Fleet,
 			Plane:        e.Backends().Fleet,
 			// Each person's Home board, the fleet's record, so it follows
 			// them to whichever node serves their browser.
@@ -2159,6 +2162,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// trim's policy (Tier A, fixed for this process).
 			Backups:     e.Backends().Fleet,
 			BackupFloor: boot.Stream.TrackerRetention.Floor(),
+			// Whom the logs and the broker still count that is not there, for the Advisor.
+			GoneNodes:   e.GoneNodes,
 			NodeID:      nodeID,
 			Incarnation: e.Node().Owner(),
 			// Artifacts, decided per artifact and shaped by the reader's role;

@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/words"
@@ -81,6 +82,13 @@ type Evidence struct {
 	Ledger []usage.TurnLedgerRow
 	// Backup is the node's backup alarm as its latest evaluation stands.
 	Backup Backup
+	// Own is what the live nodes say of the backups each takes of itself.
+	Own OwnBackups
+	// Gone is every data node the fleet still counts that is not there.
+	Gone []GoneNode
+	// Defects is every defect the engine found in itself in the last week that the
+	// project has not been told of.
+	Defects []issuereport.Defect
 	// Paused is every agent seat the engine paused for a failure (ADR-0117).
 	Paused []PausedSeat
 	// Runs is every executor run in the window that ended for memory or on
@@ -126,7 +134,7 @@ type Evidence struct {
 	// classes raise nothing and the answer names it.
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
-	UnlinkedUnread, FailuresUnread, MarksUnread                                        bool
+	UnlinkedUnread, FailuresUnread, MarksUnread, OwnUnread, GoneUnread, DefectsUnread  bool
 }
 
 // source is the record a detector reads.
@@ -165,6 +173,12 @@ const (
 	sourceFailures
 	// sourceMarks is the reviews' phase records, [Evidence.Marks].
 	sourceMarks
+	// sourceOwn is what the nodes say of their own backups, [Evidence.Own].
+	sourceOwn
+	// sourceGone is whom the fleet counts against who is there, [Evidence.Gone].
+	sourceGone
+	// sourceDefects is the company's record of the engine's defects, [Evidence.Defects].
+	sourceDefects
 )
 
 // unread reports whether ev could not read src.
@@ -202,6 +216,12 @@ func (ev Evidence) unread(src source) bool {
 		return ev.FailuresUnread
 	case sourceMarks:
 		return ev.MarksUnread
+	case sourceOwn:
+		return ev.OwnUnread
+	case sourceGone:
+		return ev.GoneUnread
+	case sourceDefects:
+		return ev.DefectsUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -241,6 +261,11 @@ var detectors = []detector{
 	{ClassPickupStillWaiting, sourceLedger, pickupStillWaiting},
 	{ClassRedeliveredSeen, sourceLedger, redeliveredSeen},
 	{ClassNoVerifiedBackup, sourceAlarms, noVerifiedBackup},
+	{ClassBackupUnproven, sourceOwn, backupUnproven},
+	{ClassBackupUncopied, sourceOwn, backupUncopied},
+	{ClassBackupNotOffsite, sourceOwn, backupNotOffsite},
+	{ClassNodeGone, sourceGone, nodeGone},
+	{ClassEngineDefect, sourceDefects, engineDefect},
 	{ClassApprovalRubberStamp, sourceWork, approvalRubberStamp},
 	{ClassSandboxOutOfMemory, sourceRuns, sandboxOutOfMemory},
 	{ClassInboundSilent, sourceWork, inboundSilent},
@@ -426,6 +451,15 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	}
 	if ev.MarksUnread {
 		answer.Unread = append(answer.Unread, UnreadMarks)
+	}
+	if ev.OwnUnread {
+		answer.Unread = append(answer.Unread, UnreadOwnBackups)
+	}
+	if ev.GoneUnread {
+		answer.Unread = append(answer.Unread, UnreadGoneNodes)
+	}
+	if ev.DefectsUnread {
+		answer.Unread = append(answer.Unread, UnreadDefects)
 	}
 	return answer
 }

@@ -227,30 +227,37 @@ func holdRoutes(t *testing.T, c *Cluster, i, redials int) {
 func TestThePortProbeSeesAHeldPort(t *testing.T) {
 	t.Parallel()
 	var lc net.ListenConfig
-	held, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("take a port: %v", err)
-	}
-	port := held.Addr().(*net.TCPAddr).Port
+	var port int
+	released := false
+	// MORE THAN ONE PORT, for the released half: a port this test lets go is
+	// anybody's, so one reported taken may be. A probe that never passes
+	// reports every one.
+	for attempt := 0; !released && attempt < ClusterStartAttempts; attempt++ {
+		held, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("take a port: %v", err)
+		}
+		port = held.Addr().(*net.TCPAddr).Port
 
-	switch free, err := PortFree(t.Context(), "127.0.0.1", port); {
-	case err != nil:
-		t.Fatalf("probing a held port reported a failure rather than an answer: %v", err)
-	case free:
-		t.Fatalf("the probe reports port %d free while this test holds it — a "+
-			"probe that cannot see a held port is a probe that never fires",
-			port)
+		switch free, err := PortFree(t.Context(), "127.0.0.1", port); {
+		case err != nil:
+			t.Fatalf("probing a held port reported a failure rather than an answer: %v", err)
+		case free:
+			t.Fatalf("the probe reports port %d free while this test holds it — a "+
+				"probe that cannot see a held port is a probe that never fires",
+				port)
+		}
+		if err := held.Close(); err != nil {
+			t.Fatalf("release the port: %v", err)
+		}
+		if released, err = PortFree(t.Context(), "127.0.0.1", port); err != nil {
+			t.Fatalf("probing a released port reported a failure: %v", err)
+		}
 	}
-	if err := held.Close(); err != nil {
-		t.Fatalf("release the port: %v", err)
-	}
-	switch free, err := PortFree(t.Context(), "127.0.0.1", port); {
-	case err != nil:
-		t.Fatalf("probing a released port reported a failure: %v", err)
-	case !free:
-		t.Fatalf("the probe reports port %d taken after it was released — a "+
+	if !released {
+		t.Fatalf("the probe reports %d ports taken after each was released — a "+
 			"probe that never passes would restart every cluster four times",
-			port)
+			ClusterStartAttempts)
 	}
 
 	// AND A PROBE THAT COULD NOT ANSWER SAYS SO, rather than reporting the
@@ -356,57 +363,51 @@ func TestABrokerDeathIsRetriedOnlyWhenAPortWasTaken(t *testing.T) {
 //
 // t.Cleanup runs when the TEST ends, not when an attempt fails, so a factory
 // returning nil on error leaves its members holding route listeners through the
-// retry: the contention [withFreshPorts] exists to escape.
+// retry: the contention [withFreshPorts] exists to escape. So one attempt starts
+// a real member and fails, and the next asks that member whether it was stopped:
+// THE MEMBER AND NOT ITS PORT, which another process may hold by then.
 //
-// So this drives it: the first attempt starts a real member and fails, the
-// second asks whether that member's route port is bindable, which it is only
-// if the factory handed the partial cluster back. TestAFailedStartCanHandBack
-// WhatItStarted pins the enabling properties, not a factory regressing to
-// `return nil, err`.
+// Mutation: hand back nil with the error, or leave the partial cluster up, and
+// this goes red.
 func TestAFailedAttemptsListenersAreGoneBeforeTheNextAttempt(t *testing.T) {
 	t.Parallel()
 
-	var startedPort, attempts int
-	freeOnRetry := false
-
-	c := withFreshPorts(t.Context(), t, "partial-teardown probe", func(ctx context.Context, name string) (*Cluster, error) {
-		attempts++
-		if attempts > 1 {
-			free, err := PortFree(ctx, "127.0.0.1", startedPort)
-			if err != nil {
-				t.Fatalf("probe the first attempt's route port: %v", err)
-			}
-			freeOnRetry = free
+	var member *js.Server
+	stopped := false
+	withFreshPorts(t.Context(), t, "partial-teardown probe", func(ctx context.Context, name string) (*Cluster, error) {
+		if member != nil {
+			stopped = member.Death() == nil
 			return &Cluster{}, nil
 		}
 		// ONE MEMBER, THEN A FAILURE AFTER IT — a factory fails on the
 		// member it is up to, never on the first, so the value it hands
 		// back is never empty. That is the whole defect.
-		partial := &Cluster{}
-		startedPort = freePorts(ctx, t, 1)[0]
-		cfg := memberConfig(js.Config{}, name, 0, 1, startedPort, []string{routeURL(startedPort)})
-		cfg.ClusterHost = "127.0.0.1"
-		if err := partial.start(ctx, t, cfg, 0); err != nil {
-			t.Fatalf("start the member this case needs: %v", err)
+		partial, err := halfBuilt(ctx, t, name)
+		if err != nil {
+			return partial, err
 		}
+		member = partial.Servers[0]
 		// Retryable on purpose: errNotRetryable would end the run here
 		// and there would be no second attempt to measure.
 		return partial, errors.New("the member after this one lost its port")
 	})
 
-	if attempts != 2 {
-		t.Fatalf("the factory ran %d time(s), want 2: the first attempt's "+
-			"failure did not produce a retry, so nothing was measured", attempts)
+	if !stopped {
+		t.Error("the failed attempt's member was still up when the retry ran, so " +
+			"the next attempt draws its ports from a machine still holding the " +
+			"old ones — which is the contention the retry exists to escape")
 	}
-	if c == nil {
-		t.Fatal("withFreshPorts returned no cluster after a successful attempt")
-	}
-	if !freeOnRetry {
-		t.Errorf("route port %d was still held when the retry ran: the failed "+
-			"attempt's member was not shut down, so the next attempt draws "+
-			"its ports from a machine still holding the old ones — which is "+
-			"the contention the retry exists to escape", startedPort)
-	}
+}
+
+// halfBuilt is an attempt with one member up: what a factory holds as the
+// member after it fails. A route port that member lost to another process is
+// this attempt's own failure, for [withFreshPorts] to try again on.
+func halfBuilt(ctx context.Context, t *testing.T, name string) (*Cluster, error) {
+	t.Helper()
+	port := freePorts(ctx, t, 1)[0]
+	partial := &Cluster{}
+	return partial, partial.start(ctx, t,
+		memberConfig(js.Config{}, name, 0, 1, port, []string{routeURL(port)}), 0)
 }
 
 // AND THE TWO PROPERTIES THAT MAKE THAT POSSIBLE: shutdown is safe to call
@@ -433,13 +434,8 @@ func TestAFailedStartCanHandBackWhatItStarted(t *testing.T) {
 	// AND A HALF-BUILT ONE IS STILL A CLUSTER. start appends to Servers
 	// before it can fail on the member after, so the value a factory
 	// discards is never empty — which is the whole defect.
-	partial := &Cluster{}
-	port := freePorts(t.Context(), t, 1)[0]
-	cfg := memberConfig(js.Config{}, newClusterName(), 0, 1, port, []string{routeURL(port)})
-	cfg.ClusterHost = "127.0.0.1"
-	if err := partial.start(t.Context(), t, cfg, 0); err != nil {
-		t.Fatalf("start a member: %v", err)
-	}
+	partial := withFreshPorts(t.Context(), t, "half-built cluster",
+		func(ctx context.Context, name string) (*Cluster, error) { return halfBuilt(ctx, t, name) })
 	if len(partial.Servers) != 1 {
 		t.Fatal("a member that started is not recorded, so a failed attempt " +
 			"has nothing to hand back and nothing to shut down")

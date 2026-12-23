@@ -45,7 +45,7 @@ seat's copy of the harness can see, and how its answer is read back.
 > ([Check the vendor's terms](#check-the-vendors-terms)). In return you
 > get the vendor's own harness for every model it ships, the day it ships:
 > its loop, tool calling and cache. A seat's phase runs in that loop, which calls
-> the seat's tools over MCP; a cheap side call (a summary, a triage) is a launch of
+> the seat's tools over MCP; a cheap side call (a summary, an intake decision) is a launch of
 > its own. See [Auxiliary work and latency](#auxiliary-work-and-latency).
 
 ---
@@ -405,8 +405,8 @@ its launch, or from when the last in-flight seat tool call returned, to its next
 tool call or exit — process launch, model answers and the harness's own retries
 and backoff. The seat's tools are not on the clock (each has its own deadline), so
 a run driving a phase through many requests and calls is never cut for length, only
-for a stretch with no progress the engine could see. A text function (a summary, a
-triage) is one stretch from launch to exit. Ten minutes because a stretch is at
+for a stretch with no progress the engine could see. A text function (a summary, an
+intake decision) is one stretch from launch to exit. Ten minutes because a stretch is at
 least one answer of a current model, thinking against a 128K-token output cap,
 which runs that long at the tail; two minutes was measured cutting off the calls
 doing the most work. The launch comes on top of the first stretch. On breach the
@@ -640,7 +640,7 @@ for it:
 - **No effort and no thinking switch.** Thinking is the harness's configuration of
   the model, or the model you pick; change a model that spends its whole answer
   thinking with `model`.
-- **No output cap.** A caller needing a short answer (a wake triage, a
+- **No output cap.** A caller needing a short answer (an intake decision, a
   summary) asks in its prompt, the one channel every harness reads, and
   [token budgets](../getting-started/quickstart.md#token-budgets-optional) bound
   what a seat spends.
@@ -684,7 +684,7 @@ roles:
   - name: Engineer
     llm: [opus, claude-key]         # the executor: the plan first, the key when it is spent
     llm_review: sonnet              # the reviewer, on a cheaper model
-    llm_triage: haiku               # a busy seat's wake triage and intake
+    llm_triage: haiku               # what a busy seat takes on, with sandbox.concurrency: auto
 ```
 
 **Entries on the same `state_dir` share one login** (one `crewlet llm login`), one set of per-seat homes and one generation, so a call on one entry never wipes a live call on another. The default `state_dir` is per provider key so unrelated entries do not collide; entries that should share must say so.
@@ -707,15 +707,14 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-The turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester, and, on a seat set to `sandbox.concurrency: auto`, whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
+The turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` is asked only on a seat set to `sandbox.concurrency: auto`: whether [new work starts beside its runs](code-sandbox.md#a-seat-can-decide-what-it-takes-on), the one side call a turn waits on before it starts, and whether the seat joins a [meet](meets.md) it is called to. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
-| A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
 | A working seat's intake (`llm_triage`, `sandbox.concurrency: auto`), the whole decision | 90 s |
 | The same seat's answer to a meet's call | 30 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the triage holds the seat's router until it answers, the intake its inbox, and a meet's call its caller's run. A call cut off degrades rather than fails: the triage leaves the wake for a turn of its own, the intake starts the work, and the seat joins the meet. A slow side model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the intake holds the seat's inbox until it answers, and a meet's call its caller's run. A call cut off degrades rather than fails: the intake starts the work, and the seat joins the meet. A slow side model quietly does less.
 
 **Point `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 
@@ -954,7 +953,7 @@ Copilot), and Kimi Code accepts a `.git` file only when its first line is
 Code, Qwen Code, Hermes and Copilot's instruction files. A `seed_files` entry may not claim the path.
 
 **Not every walk ends there, so each profile closes the rest itself.** These
-profiles drive the engine host's own calls (the reviewer, wake triage and the
+profiles drive the engine host's own calls (the reviewer, a seat's intake and the
 other side passes, `llm_review` and `llm_triage`), never a seat's executor run:
 what a profile switches off below (a memory, a background workflow, a turn
 summary) is off for those judgement calls alone, and a seat's run keeps its
@@ -986,8 +985,8 @@ run it from the state directory you deploy with.
 
 ### Concurrency within a seat
 
-A seat's calls on this host can run at once (its reviewer beside its wake's
-triage, or two of its turns), and they share that seat's home. Pruning is keyed to the seat's
+A seat's calls on this host can run at once (its reviewer beside its
+intake, or two of its turns), and they share that seat's home. Pruning is keyed to the seat's
 in-flight count crossing zero: the first concurrent call wipes and seeds, the
 last to finish wipes again. Each call takes one of the entry's `max_concurrent`
 slots while its harness lives, as does a seat's auxiliary command (an export, a
@@ -1012,7 +1011,7 @@ the seat's one login home and run in turn.
 sequenceDiagram
     participant P as Reviewer (seat A)
     participant W as Workspace
-    participant S as Wake triage (seat A)
+    participant S as Intake (seat A)
     participant B as Reviewer (seat B)
     P->>W: acquire(A) — in-flight 0→1
     W->>W: prune A/home, seed settings + credentials
@@ -1107,7 +1106,7 @@ off from is announced against the turn as `provider_fallback`, as a call's is.
 
 **The run names the model exactly as the entry's other calls do.** An entry's
 `model` is in its harness's own grammar, and every call the entry makes on this
-host (reviewer, wake triage, fallback), like an
+host (reviewer, intake, fallback), like an
 executor run, hands it to the harness as written (`${VAR}` resolved, through the
 profile's `model_args`). For `opencode` the grammar is `<provider>/<model>`,
 split at the first slash, so one value serves both:
@@ -1403,7 +1402,7 @@ A profile declares each of the two kinds its harness has:
 | Call | First | Then | Then |
 |---|---|---|---|
 | A seat's run — every harness run of a phase, the seat's tools served to it (an `llm.Request` with `Agent` set) | `append_system_prompt` | `system_prompt` | the transcript |
-| Every other call: a side pass the engine runs on the seat's behalf — the wake triage | `system_prompt` | `append_system_prompt` | the transcript |
+| Every other call: a side pass the engine runs on the seat's behalf — its intake | `system_prompt` | `append_system_prompt` | the transcript |
 
 **A seat keeps the vendor's prompt**: it is written for an agent and moves with
 every model the vendor ships, and the seat's prompt follows it. **A side pass
@@ -1952,7 +1951,7 @@ For one harness run, the phase's tools are served as an MCP server named `crewle
 
 **Each listed tool's schema is also a resource**, `crewlet-tool:///<tool>`, for a harness that names a tool to its model alone and has the model read its schema: Antigravity CLI, whose model reads it with `read_resource` on a phase with no file tool. A read answers only a tool the run lists, so a model reads nothing it could not call.
 
-**A profile with no `mcp` block cannot be handed tools.** Its entry still answers a text function (a triage, classifier, summary), and a seat's phase on it is refused, naming `overrides.mcp`. Every built-in profile has one; `custom` starts without.
+**A profile with no `mcp` block cannot be handed tools.** Its entry still answers a text function (an intake decision, a summary), and a seat's phase on it is refused, naming `overrides.mcp`. Every built-in profile has one; `custom` starts without.
 
 ### Every call passes the phase's gates
 
@@ -3174,8 +3173,8 @@ of each harness is held to its profile by
 `internal/config.TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads`.
 
 A seat's field is written as one model or one fleet, never a chain: a fallback it named is dropped,
-and the confirm names each one dropped. The job with a fixed deadline (the wake
-triage, [Auxiliary work and latency](#auxiliary-work-and-latency)) says so on its
+and the confirm names each one dropped. The job with a fixed deadline (the seat's
+intake, [Auxiliary work and latency](#auxiliary-work-and-latency)) says so on its
 row, and its picker takes any model. A helper's model takes effect when a
 node applies the revision, with no restart: Ask Crewlet and the Advisor read it from the revision the
 node runs on every call, and the dashboard asks again when the node applies one.

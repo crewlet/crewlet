@@ -35,7 +35,7 @@ const (
 	// FixDraftIssue is a likely bug in Crewlet, which no setting fixes: an issue
 	// for Crewlet's own tracker, drafted on the finding's page out of what the
 	// finding rests on, for a person to read, edit and file. The engine files
-	// nothing on it, and what it can prove by itself is internal/issuereport's.
+	// nothing on it: what it may send by itself is internal/issuereport's.
 	FixDraftIssue FixKind = "draft_issue"
 )
 
@@ -55,7 +55,8 @@ type Fix struct {
 	// URL is where an external_step is taken, where the vendor named one.
 	URL string `json:"url,omitempty"`
 	// Page is the dashboard page an open_page fix is taken on, and Target
-	// what that page opens on: an item's key, a seat's handle.
+	// what that page opens on: an item's key, a seat's handle. On a fix that
+	// tells the project of a defect the engine found, Target is its fingerprint.
 	Page   Page   `json:"page,omitempty"`
 	Target string `json:"target,omitempty"`
 	// Prompt is the question an ask_crewlet fix asks Ask Crewlet, in

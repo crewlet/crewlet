@@ -7,20 +7,25 @@
 /** Why this build sends nothing whatever the setting says, or nothing for one that may. */
 export type IssueReportInert = "development" | "modified" | "no_commit";
 
-/** How far a report got. `held` was kept in the company's record and never sent. */
-export type IssueReportStatus = "sending" | "filed" | "duplicate" | "failed" | "held";
+/**
+ * What became of a defect: kept for the company because it sends no reports
+ * (`unsent`), kept because nobody outside may read of it (`held`), or how far its
+ * report got.
+ */
+export type IssueReportStatus = "unsent" | "sending" | "filed" | "duplicate" | "failed" | "held";
 
-/** One report the company sent. */
+/** One defect the engine found in itself. */
 export interface IssueReportRow {
   class: string;
   title: string;
   fingerprint: string;
-  first_sent: string;
-  last_sent: string;
+  /** When it was first and last recorded, which one that goes on is again after a while. */
+  first_at: string;
+  last_at: string;
   status: IssueReportStatus;
   /** The issue the relay named, "" where it named none. */
   issue: string;
-  /** The exact report, as it went out or, held, as it was kept. */
+  /** The exact report, as it went out or as it was kept. */
   payload: unknown;
 }
 
