@@ -285,7 +285,7 @@ func TestAShortCopyIsReportedUntilItIsWhole(t *testing.T) {
 	later := noon.Add(lookEvery)
 	start := func(until time.Time) *record {
 		r := newRecord("a")
-		for at := noon; !at.After(until); at = at.Add(relookEvery) {
+		for at := noon; !at.After(until); at = at.Add(relookEvery) { //fixedwait:stated the instants the test looks at
 			r.look(copies(short, false), copies(whole, false), at)
 		}
 		return r
