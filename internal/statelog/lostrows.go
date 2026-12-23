@@ -76,7 +76,7 @@ func RowsTheLogLost(ctx context.Context, log CheckpointLog, node NodeEstate, cre
 		lost.From = ends.Last + 1
 		return lost, nil
 	}
-	check, _, err := compareRecord(ctx, log, cp, ends)
+	check, _, err := compareRecord(ctx, log, cp, ends, nil)
 	if err != nil || check != checkpointDiverged {
 		return nil, err
 	}

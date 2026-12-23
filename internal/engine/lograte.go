@@ -18,8 +18,8 @@ import (
 // trim term satisfied.
 //
 // THE LOG IS ITS OWN MEASUREMENT: `min_age` is at least a day, so the trailing
-// day is all still in it, found by [ageFloorOf]'s search on the broker's stored
-// instants and priced at the log's average record size. Nothing is sampled or
+// day is all still in it, found by the broker's stored
+// instants ([firstSince]) and priced at the log's average record size. Nothing is sampled or
 // persisted, so every node derives the same number from its first tick, and a
 // restart or a lease move loses no series.
 
@@ -45,9 +45,8 @@ const logRateCreatedAllowance = 2 * objstore.AssumedClockSkew
 
 // rateLog is what measuring a log's intake reads, as narrowly as it reads it.
 type rateLog interface {
+	agedLog
 	Stats(ctx context.Context) (jetstream.LogStats, error)
-	At(ctx context.Context, seq uint64) (subject string, payload []byte,
-		storedAt time.Time, ok bool, err error)
 }
 
 // measureRate is one log's intake over the trailing day: a rate (zero
@@ -76,17 +75,12 @@ func measureRate(ctx context.Context, log rateLog, clock logClock,
 	if err != nil {
 		return nil, fmt.Errorf("read the log's clock: %w", err)
 	}
-	return bytesPerDayOf(stats, onLog.At(), func(seq uint64) (time.Time, bool, error) {
-		_, _, storedAt, ok, err := log.At(ctx, seq)
-		return storedAt, ok, err
-	})
+	return bytesPerDayOf(ctx, log, stats, onLog.At())
 }
 
-// bytesPerDayOf is the arithmetic over anything probed by sequence, apart
-// from the broker for [ageFloorOf]'s reason: every case is a table test.
-// logNow is the log's clock.
-func bytesPerDayOf(stats jetstream.LogStats, logNow time.Time,
-	at func(seq uint64) (time.Time, bool, error)) (*uint64, error) {
+// bytesPerDayOf is [measureRate]'s arithmetic, over the state and the clock it read:
+// every case is a table test. logNow is the log's clock.
+func bytesPerDayOf(ctx context.Context, log agedLog, stats jetstream.LogStats, logNow time.Time) (*uint64, error) {
 
 	cutoff := logNow.Add(-logRateWindow)
 	if stats.CreatedAt.IsZero() ||
@@ -101,13 +95,13 @@ func bytesPerDayOf(stats jetstream.LogStats, logNow time.Time,
 		// the trim keeps every record younger than a day.
 		return statelog.PerDay(0), nil
 	}
-	from, err := ageFloorOf(stats.FirstSeq, stats.LastSeq, stats.Messages, cutoff, at)
+	from, err := firstSince(ctx, log, stats, cutoff)
 	if err != nil {
 		return nil, err
 	}
 	// FROM IS THE FIRST RECORD OF THE DAY, or one past the head. A strict
 	// log is contiguous, so the day runs from there to the head, clamped
-	// against a record purged mid-search. It is priced at the average
+	// against a record purged since the state was read. It is priced at the average
 	// record size: the broker counts bytes only for the whole stream, and
 	// reading the day's records would cost tens of thousands of round trips
 	// a tick; the average misstates a rate by a fraction, not a magnitude.
@@ -117,7 +111,7 @@ func bytesPerDayOf(stats jetstream.LogStats, logNow time.Time,
 }
 
 // measureRates records every strict log's intake, on the tick and never on a
-// report: the search is a handful of broker round trips per log, and a report
+// report: it takes a few broker round trips per log, and a report
 // is built on every operator request and dashboard poll. It runs at once when
 // the loop starts, so a booted node has a rate before its first beat; the
 // alarm heartbeat compares it every [statelog.AlarmInterval].

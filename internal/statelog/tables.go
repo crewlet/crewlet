@@ -284,11 +284,9 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 	return nil
 }
 
-// reanchorCursor writes the checkpoint a reanchor places at p, keyed to
-// created, naming the log's record at p by storedAt (zero where there is none),
-// with the [voidRange] it made: generations strictly between from and p's own,
-// and for a restored reanchor the lower-generation records after staleAfter
-// (zero for no such rule).
+// reanchorCursor writes the checkpoint cp a reanchor places, with the [voidRange] it
+// made: generations strictly between from and cp's own, and for a restored reanchor the
+// lower-generation records after staleAfter (zero for no such rule).
 //
 // NOT A FLAG ON setCursor: the applier's checkpoint must leave the void range
 // alone, since a node part-way through an abandoned generation keeps voiding it
@@ -296,9 +294,10 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 // reanchor's range says nothing about the log this one follows. Nor does it
 // write the derivation: it re-derives no rows, so a created row takes zero,
 // "unknown" ([tables.derivation]).
-func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, p Position,
-	created, storedAt time.Time, from uint32, staleAfter uint64, now time.Time) error {
+func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
+	from uint32, staleAfter uint64, now time.Time) error {
 
+	p := cp.At
 	// A CREATED ROW STARTS AT APPLIED VERSION ZERO (no row means nothing
 	// was ever applied on the stream); a replaced row keeps its own, since
 	// a reanchor keeps every row.
@@ -318,7 +317,7 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, p Position,
 			void_before       = excluded.void_before,
 			stale_after       = excluded.stale_after`,
 		t.stream, int64(p.Generation), int64(p.Seq),
-		store.EncodeTime(created), encodeInstant(storedAt), encodeInstant(storedAt),
+		store.EncodeTime(cp.KeyedTo), encodeInstant(cp.StoredAt), encodeInstant(later(cp.StoredAt, cp.NewestAt)),
 		store.EncodeTime(now), int64(from), int64(p.Generation), int64(staleAfter))
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)

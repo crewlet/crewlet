@@ -413,6 +413,10 @@ type LogStats struct {
 	// CreatedAt is the creation instant the stream's identity is keyed to
 	// ([statelog.StreamCreatedAt]), which is what detects a recreated one.
 	CreatedAt time.Time
+
+	// OldestAge is how old the first record held is by the leader that answered, the
+	// clock that stamped it; zero where the log holds none.
+	OldestAge time.Duration
 }
 
 // Clock reads the log's clock now: the timestamp its stream's leader puts on
@@ -451,6 +455,9 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 	}
 	if info.Config.MaxBytes > 0 {
 		stats.MaxBytes = uint64(info.Config.MaxBytes)
+	}
+	if info.State.Msgs > 0 && !info.State.FirstTime.IsZero() && !info.TimeStamp.IsZero() {
+		stats.OldestAge = max(0, info.TimeStamp.Sub(info.State.FirstTime))
 	}
 	return stats, nil
 }

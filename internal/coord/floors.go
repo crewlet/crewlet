@@ -87,6 +87,12 @@ type TrimFloor struct {
 	Removed     uint64    `json:"removed,omitempty"`
 	RemovedFrom time.Time `json:"removed_from,omitzero"`
 
+	// RemovedAt is the broker's instant of the newest record below Removed, on a log each
+	// data node re-anchors for itself alone. Rows past Removed that never consumed one so
+	// new are of the history a restore took away, which the log no longer shows once
+	// what was written since is trimmed.
+	RemovedAt time.Time `json:"removed_at,omitzero"`
+
 	// BlockedBy names the term that came lowest and permitted nothing, or
 	// that could not be read. Empty while the trim is advancing.
 	BlockedBy string `json:"blocked_by,omitempty"`
@@ -202,6 +208,10 @@ func (f TrimFloor) Validate() error {
 	if f.Removed > 0 && f.RemovedFrom.IsZero() {
 		return fmt.Errorf("coord: the trim floor for %s says records were removed below %d of "+
 			"no stream, which names no records", f.Domain, f.Removed)
+	}
+	if f.Removed == 0 && !f.RemovedAt.IsZero() {
+		return fmt.Errorf("coord: the trim floor for %s dates the newest record removed to %s and "+
+			"says none was", f.Domain, f.RemovedAt.UTC().Format(time.RFC3339Nano))
 	}
 	if f.Floor < f.TrimTo {
 		return fmt.Errorf("coord: the trim floor for %s licenses removing up to "+
