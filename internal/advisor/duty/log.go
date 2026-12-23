@@ -277,6 +277,18 @@ type ScopeRecord struct {
 	Reason  string          `json:"reason,omitempty"`
 }
 
+// errUntold is a write the log answered nothing certain of.
+var errUntold = errors.New("the advisor's log did not say whether it took the write: it is written again, and kept once")
+
+// taken is a write's error, [errUntold] where the log could not say whether it took it: a
+// caller that took that for done would lose a record nobody holds.
+func taken(res statelog.Result, err error) error {
+	if err == nil && res.Outcome == statelog.OutcomeUnknown {
+		return errUntold
+	}
+	return err
+}
+
 // RecordRun publishes how r ended.
 func (l advisorLog) RecordRun(ctx context.Context, r Run) error {
 	scopes := make([]ScopeRecord, 0, len(r.Scopes))
@@ -305,7 +317,7 @@ func (l advisorLog) RecordRun(ctx context.Context, r Run) error {
 	model := json.RawMessage("null")
 	if r.Model != nil {
 		if model, err = json.Marshal(r.Model); err != nil {
-			return err
+			return fmt.Errorf("%w: a run's summary that does not encode: %w", advisordomain.ErrInvalid, err)
 		}
 	}
 	status := advisordomain.RunDone
@@ -315,9 +327,9 @@ func (l advisorLog) RecordRun(ctx context.Context, r Run) error {
 	case RunInterrupted:
 		status = advisordomain.RunInterrupted
 	}
-	_, err = l.writes.RecordRun(ctx, l.call("advisor_run"), advisordomain.RunRecord{
+	err = taken(l.writes.RecordRun(ctx, l.call("advisor_run"), advisordomain.RunRecord{
 		Run: r.ID, Trigger: advisordomain.Trigger(r.Trigger), By: r.By, StartedAt: r.StartedAt,
-		EndedAt: r.EndedAt, Status: status, Classes: classes, Model: model, RunKind: r.Kind})
+		EndedAt: r.EndedAt, Status: status, Classes: classes, Model: model, RunKind: r.Kind}))
 	// A RUN RECORDED FIRST STANDS: an earlier attempt that landed unanswered,
 	// or the next holder closing a run it found nobody held.
 	if errors.Is(err, advisordomain.ErrExists) {
@@ -367,8 +379,8 @@ func (l advisorLog) WriteReport(ctx context.Context, r advisor.Report) error {
 	if err != nil {
 		return err
 	}
-	_, err = l.writes.WriteReport(ctx, l.call("advisor_report"),
-		advisordomain.Report{Week: r.Week, From: r.From, To: r.To, Body: body})
+	err = taken(l.writes.WriteReport(ctx, l.call("advisor_report"),
+		advisordomain.Report{Week: r.Week, From: r.From, To: r.To, Body: body}))
 	if errors.Is(err, advisordomain.ErrExists) {
 		return nil
 	}
@@ -412,18 +424,18 @@ func spent(model json.RawMessage) bool {
 
 // BeginLook writes that run begins to look into findings.
 func (l advisorLog) BeginLook(ctx context.Context, run string, findings []string) error {
-	_, err := l.writes.BeginRun(ctx, l.call("advisor_look_begin"), advisordomain.RunBegun{Run: run,
-		Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook, Findings: findings})
-	return err
+	return taken(l.writes.BeginRun(ctx, l.call("advisor_look_begin"), advisordomain.RunBegun{Run: run,
+		Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook, Findings: findings}))
 }
 
 // KeepLook writes what a look into one finding came to. A finding that closed meanwhile
 // keeps it for the next episode of its key; one the log holds no more is let go.
-func (l advisorLog) KeepLook(ctx context.Context, k advisor.Looked) error {
-	_, err := l.writes.Look(ctx, l.call("advisor_look"), k.Key, advisordomain.Look{Episode: k.ID, Run: k.Run,
+func (l advisorLog) KeepLook(ctx context.Context, given time.Time, k advisor.Looked) error {
+	call := advisordomain.Call{By: l.by, OpID: statelog.DeriveOpID(given, "advisor_look", k.Run, k.ID)}
+	err := taken(l.writes.Look(ctx, call, k.Key, advisordomain.Look{Episode: k.ID, Run: k.Run,
 		Severity: advisordomain.Severity(k.Severity), VerdictDigest: k.VerdictDigest,
 		Outcome: advisordomain.LookOutcome(k.Outcome), Cause: k.Cause, Advice: k.Advice, Read: k.Read,
-		For: advisor.LookStands})
+		For: advisor.LookStands}))
 	if errors.Is(err, advisordomain.ErrNotFound) {
 		return nil
 	}

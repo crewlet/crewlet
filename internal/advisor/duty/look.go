@@ -20,7 +20,8 @@ import (
 //
 // ITS RUN IS WRITTEN BEFORE IT SPENDS, and the log is the one record of what looks have
 // cost. A look whose holder stopped is closed as interrupted by whoever holds the lease next,
-// and counts as one that failed.
+// and counts as one that failed. What it found is paid for, so an answer the log did not say
+// it took is written again until it does, and no other look starts before.
 
 // LookPass is the look into findings, nil where none runs on this node.
 type LookPass interface {
@@ -44,6 +45,15 @@ type lookState struct {
 	// asked is when this holder last asked what is to be looked into, by its own clock, zero
 	// where it is to ask at its next tick.
 	asked time.Time
+	// waiting is each answer the log has not said it took.
+	waiting []answer
+}
+
+// answer is what a look came to for one finding, and when it was given, by this node's clock:
+// the same each time it is written, so it is kept once.
+type answer struct {
+	given  time.Time
+	looked advisor.Looked
 }
 
 // askLook has the next tick ask what is to be looked into.
@@ -60,12 +70,16 @@ func (d *Duty) lookFlight() *flight {
 	return d.look.flying
 }
 
-// cancelLook stops the look in flight here, if any, and waits for it.
+// cancelLook stops the look in flight here, if any, and waits for it. Its answers that wait
+// for the log are let go with it: the next holder may have had others by now.
 func (d *Duty) cancelLook() {
 	if f := d.lookFlight(); f != nil {
 		f.cancel()
 		<-f.done
 	}
+	d.look.mu.Lock()
+	defer d.look.mu.Unlock()
+	d.look.waiting = nil
 }
 
 // WaitLook waits for the look in flight here, if any: for a caller that needs its record
@@ -76,15 +90,16 @@ func (d *Duty) WaitLook() {
 	}
 }
 
-// lookInto starts a look beside the tick where a finding is due one. No look starts while
-// one flies, while a deep run does, which reads more than it would, while the log has not
-// taken the record of the last, or once a long tick has outlived its claim.
-func (d *Duty) lookInto(ctx context.Context, now time.Time) error {
+// lookInto starts a look where a finding is due one, which flies beside the tick under
+// flights. No look starts while one flies, while a deep run does, which reads more than it
+// would, while the log has not taken what the last came to, or once the claim may have run
+// out.
+func (d *Duty) lookInto(ctx, flights context.Context, now time.Time) error {
 	if d.Look == nil || !d.Look.Assigned() || d.deepFlying() || d.lookFlight() != nil || !d.holds(now) {
 		return nil
 	}
 	d.look.mu.Lock()
-	early := !d.look.asked.IsZero() && now.Sub(d.look.asked) < LookEvery
+	early := len(d.look.waiting) > 0 || !d.look.asked.IsZero() && now.Sub(d.look.asked) < LookEvery
 	d.look.mu.Unlock()
 	if early {
 		return nil
@@ -102,14 +117,14 @@ func (d *Duty) lookInto(ctx context.Context, now time.Time) error {
 	d.look.mu.Unlock()
 	plan := advisor.PlanLooks(live, looks, advisor.FleetReading(d.Fleet).DeadlinesPassedBy())
 	for _, l := range plan.GivenUp {
-		if err := d.keepLook(ctx, l); err != nil {
+		if err := d.keepLook(ctx, answer{given: now, looked: l}); err != nil {
 			return fmt.Errorf("give up looking into %s: %w", l.ID, err)
 		}
 	}
 	if len(plan.Into) == 0 {
 		return nil
 	}
-	return d.startLook(ctx, now, plan.Into)
+	return d.startLook(ctx, flights, now, plan.Into)
 }
 
 // looksSoFar is the looks the log holds, each that nobody holds any more closed as
@@ -150,17 +165,28 @@ func (d *Duty) keeps(run string) bool {
 	return kept
 }
 
-// startLook begins a look into findings and flies it beside the tick.
-func (d *Duty) startLook(ctx context.Context, now time.Time, findings []advisor.Lookable) error {
+// LookUnbegunSaid is what a look says of why it never ran, where the log did not say whether
+// it took its begin.
+const LookUnbegunSaid = "The Advisor's log did not answer as this look began, so it never ran."
+
+// startLook begins a look into findings and flies it beside the tick, under flights.
+func (d *Duty) startLook(ctx, flights context.Context, now time.Time, findings []advisor.Lookable) error {
 	id, started := d.NewID(), advisor.FleetReading(d.Fleet).Started()
 	ids := make([]string, len(findings))
 	for i, f := range findings {
 		ids[i] = f.ID
 	}
 	if err := d.Log.BeginLook(ctx, id, ids); err != nil {
-		return fmt.Errorf("begin a look into %d findings: %w", len(ids), err)
+		err = fmt.Errorf("begin a look into %d findings: %w", len(ids), err)
+		if errors.Is(err, advisordomain.ErrInvalid) {
+			return err
+		}
+		// IT MAY STAND THERE AS BEGUN, and would be closed as one that stopped and spent.
+		return errors.Join(err, d.conclude(ctx, Run{ID: id, Trigger: TriggerEvent, StartedAt: started,
+			EndedAt: d.ended(started), Status: RunFailed, Kind: advisordomain.RunKindLook,
+			Model: map[string]any{"status": string(advisor.PassFailed), "reason": LookUnbegunSaid, "spent": false}}))
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(flights)
 	f := &flight{cancel: cancel, done: make(chan struct{})}
 	d.look.mu.Lock()
 	d.look.flying = f
@@ -173,11 +199,10 @@ func (d *Duty) startLook(ctx context.Context, now time.Time, findings []advisor.
 		case runCtx.Err() != nil:
 			// STOPPED: the lease was lost or the duty stops, and the next holder closes it.
 		case !d.holds(d.Now().UTC()):
-			log.WarnContext(ctx, "advisor_look_not_recorded", "run", id,
-				"error", "the advisor's lease went unrenewed past its TTL during the look, so the next holder closes it")
+			log.WarnContext(flights, "advisor_look_not_recorded", "run", id, "error", leaseUnrenewed)
 		default:
-			if err := d.conclude(ctx, run); err != nil {
-				log.WarnContext(ctx, "advisor_look_not_recorded", "run", id, "error", err.Error())
+			if err := d.conclude(flights, run); err != nil {
+				log.WarnContext(flights, "advisor_look_not_recorded", "run", id, "error", err.Error())
 			}
 		}
 		d.look.mu.Lock()
@@ -187,18 +212,23 @@ func (d *Duty) startLook(ctx context.Context, now time.Time, findings []advisor.
 	return nil
 }
 
+// leaseUnrenewed is why a look past its claim's TTL says nothing more.
+const leaseUnrenewed = "the advisor's lease went unrenewed past its TTL during the look, so the next holder closes it"
+
 // runLook is one look, each answer kept as it is given.
 func (d *Duty) runLook(ctx context.Context, now time.Time, started fleettime.Started, id string,
 	findings []advisor.Lookable) Run {
 
 	run := Run{ID: id, Trigger: TriggerEvent, StartedAt: started, Status: RunDone, Kind: advisordomain.RunKindLook}
 	summary, err := d.Look.Look(ctx, now, findings, func(l advisor.Looked) {
+		given := d.Now().UTC()
 		// NONE ONCE THE LEASE MAY BE A PEER'S, which closes this look and starts another.
-		if !d.holds(d.Now().UTC()) {
+		if !d.holds(given) {
+			log.WarnContext(ctx, "advisor_look_answer_not_recorded", "finding", l.ID, "error", leaseUnrenewed)
 			return
 		}
 		l.Run = id
-		if kerr := d.keepLook(ctx, l); kerr != nil {
+		if kerr := d.keepLook(ctx, answer{given: given, looked: l}); kerr != nil {
 			log.WarnContext(ctx, "advisor_look_answer_not_recorded", "finding", l.ID, "error", kerr.Error())
 		}
 	})
@@ -211,16 +241,33 @@ func (d *Duty) runLook(ctx context.Context, now time.Time, started fleettime.Sta
 	return run
 }
 
-// keepLook writes what a look came to, and where the log refuses it, its outcome alone: an
-// answer that is not kept is paid for again.
-func (d *Duty) keepLook(ctx context.Context, l advisor.Looked) error {
-	err := d.Log.KeepLook(ctx, l)
-	if err == nil {
-		return nil
+// keepLook writes what a look came to. An answer that is not kept is paid for again, so where
+// the log refuses its words its outcome alone is written, and one the log did not say it took
+// waits as it is for the next tick.
+func (d *Duty) keepLook(ctx context.Context, a answer) error {
+	err := d.Log.KeepLook(ctx, a.given, a.looked)
+	if errors.Is(err, advisordomain.ErrInvalid) {
+		log.WarnContext(ctx, "advisor_look_words_refused", "finding", a.looked.ID, "error", err.Error())
+		a.looked.Cause, a.looked.Advice, a.looked.Read = "", "", nil
+		err = d.Log.KeepLook(ctx, a.given, a.looked)
 	}
-	l.Cause, l.Advice, l.Read = "", "", nil
-	if again := d.Log.KeepLook(ctx, l); again != nil {
-		return errors.Join(err, again)
+	if err != nil && !errors.Is(err, advisordomain.ErrInvalid) && ctx.Err() == nil {
+		d.look.mu.Lock()
+		defer d.look.mu.Unlock()
+		d.look.waiting = append(d.look.waiting, a)
 	}
-	return nil
+	return err
+}
+
+// keepWaiting writes again each answer that waits for the log.
+func (d *Duty) keepWaiting(ctx context.Context) error {
+	d.look.mu.Lock()
+	waiting := d.look.waiting
+	d.look.waiting = nil
+	d.look.mu.Unlock()
+	var errs []error
+	for _, a := range waiting {
+		errs = append(errs, d.keepLook(ctx, a))
+	}
+	return errors.Join(errs...)
 }

@@ -231,8 +231,8 @@ const InterruptedSaid = "The engine stopped during this run, so it did not finis
 
 // closeUnowned closes every run whose holder stopped mid-run (package doc, "A
 // run whose holder stopped"), and reports whether it took one over, which then
-// runs beside the tick.
-func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (bool, error) {
+// runs beside the tick, under flights.
+func (d *Duty) closeUnowned(ctx, flights context.Context, now time.Time, last cadence) (bool, error) {
 	unowned, err := d.Log.Unowned(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read the runs nobody holds: %w", err)
@@ -268,7 +268,7 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (b
 	}
 	u := unowned[resume]
 	log.InfoContext(ctx, "advisor_deep_run_taken_over", "run", u.Run)
-	d.startDeep(ctx, now, TriggerSchedule, "", []string{u.Run},
+	d.startDeep(flights, now, TriggerSchedule, "", []string{u.Run},
 		&Run{StartedAt: begun(u, advisor.FleetReading(d.Fleet).Started()), Status: RunDone})
 	return true, errors.Join(errs...)
 }
@@ -388,8 +388,9 @@ const (
 
 // pressed answers every press waiting with one run, recorded under each
 // press's own id, so a press during a run joins the next. A press this
-// holder already ran waits for its record, never run again.
-func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) error {
+// holder already ran waits for its record, never run again. Its investigation
+// flies under flights.
+func (d *Duty) pressed(ctx, flights context.Context, now time.Time, requests []Request) error {
 	d.deep.mu.Lock()
 	requests = slices.DeleteFunc(requests, func(r Request) bool {
 		_, ran := d.deep.unrecorded[r.Run]
@@ -426,7 +427,7 @@ func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) e
 		if perr := d.Log.Progress(ctx, first.Run, rules.StartedAt, checksSaid(d.Now().UTC(), rules)); perr != nil {
 			log.WarnContext(ctx, "advisor_progress_not_recorded", "run", first.Run, "error", perr.Error())
 		}
-		d.startDeep(ctx, now, TriggerPerson, first.By, ids, &rules)
+		d.startDeep(flights, now, TriggerPerson, first.By, ids, &rules)
 		return d.Log.Expire(ctx, now)
 	}
 	rules.Model = withSkipped(rules.Model, skipped, why, last.last[DeepScope].Shown())
@@ -490,42 +491,45 @@ func hoursAgo(d time.Duration) string {
 // request that started it waiting, and the next tick would run it again from
 // the start, spending its whole budget each time. Its record is written again
 // as failed, saying why in a few words: the record that cannot be refused. One
-// the log could not take at all (it was unreachable) is kept here and recorded
-// again on every tick that holds the lease, which never runs it again.
+// the log did not say it took (it was unreachable, or its answer was lost) is
+// kept here as it ended and recorded again on every tick that holds the lease,
+// which never runs it again.
 
 // maxFailedWords bounds what a failed record says of why.
 const maxFailedWords = 240
 
 // conclude records run, and where the log refuses its record, records it as
-// failed saying why, its scopes kept and then without them; where neither is
-// taken, it is kept for the next tick to record.
+// failed saying why, its scopes kept and then without them. One the log did not
+// say it took is kept for the next tick to record, and none is once ctx has
+// ended: a step stopped as its lease was lost leaves the run to the next holder.
 func (d *Duty) conclude(ctx context.Context, run Run) error {
-	err := d.Log.RecordRun(ctx, run)
+	err := ctx.Err()
+	if err != nil {
+		return err
+	}
+	if err = d.Log.RecordRun(ctx, run); errors.Is(err, advisordomain.ErrInvalid) {
+		log.WarnContext(ctx, "advisor_run_not_recorded", "run", run.ID, "error", err.Error())
+		run.Status = RunFailed
+		run.Model = map[string]any{"status": string(advisor.PassFailed),
+			"reason": cutWords("The run's record could not be kept, so it is recorded as failed: " + err.Error())}
+		if err = d.Log.RecordRun(ctx, run); errors.Is(err, advisordomain.ErrInvalid) {
+			run.Scopes, run.Classes = nil, nil
+			err = d.Log.RecordRun(ctx, run)
+		}
+	}
 	if err == nil {
 		d.recorded(run.ID)
 		return nil
 	}
-	log.WarnContext(ctx, "advisor_run_not_recorded", "run", run.ID, "error", err.Error())
-	failed := run
-	failed.Status = RunFailed
-	failed.Model = map[string]any{"status": string(advisor.PassFailed),
-		"reason": cutWords("The run's record could not be kept, so it is recorded as failed: " + err.Error())}
-	ferr := d.Log.RecordRun(ctx, failed)
-	if ferr != nil {
-		failed.Scopes, failed.Classes = nil, nil
-		ferr = d.Log.RecordRun(ctx, failed)
-	}
-	if ferr != nil {
+	if ctx.Err() == nil {
 		d.deep.mu.Lock()
 		if d.deep.unrecorded == nil {
 			d.deep.unrecorded = map[string]Run{}
 		}
-		d.deep.unrecorded[run.ID] = failed
+		d.deep.unrecorded[run.ID] = run
 		d.deep.mu.Unlock()
-		return errors.Join(err, ferr)
 	}
-	d.recorded(run.ID)
-	return nil
+	return fmt.Errorf("record the run %s: %w", run.ID, err)
 }
 
 // recorded forgets a run kept for its record, once the log took it.

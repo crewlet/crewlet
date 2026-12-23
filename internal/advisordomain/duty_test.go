@@ -156,8 +156,22 @@ func TestALooksRecordsAreOnesTheLogKeeps(t *testing.T) {
 	}
 	gone := advisor.Looked{ID: advisordomain.EpisodeID(idleKey, writerClock), Key: idleKey, Run: none,
 		VerdictDigest: live[0].VerdictDigest, Severity: advisor.SeverityCosts, Outcome: advisor.LookUnclear}
-	if err := log.KeepLook(t.Context(), gone); err != nil {
+	if err := log.KeepLook(t.Context(), writerClock, gone); err != nil {
 		t.Errorf("a look into a finding the log does not hold: %v, want it let go", err)
+	}
+
+	// WRITTEN AGAIN AS IT WAS, as where nobody could tell whether the first landed, an answer
+	// stands on its finding once.
+	_, before := n.finding(live[0].ID)
+	again := advisor.Looked{ID: live[0].ID, Key: live[0].Key, Run: looks[0].ID, VerdictDigest: live[0].VerdictDigest,
+		Severity: advisor.SeverityBlocks, Outcome: advisor.LookUnclear, Cause: "Nothing it read says."}
+	for range 2 {
+		if err := log.KeepLook(t.Context(), writerClock, again); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, after := n.finding(live[0].ID); len(after) != len(before)+1 {
+		t.Errorf("its history has %d lines more, want one for the answer written twice", len(after)-len(before))
 	}
 }
 

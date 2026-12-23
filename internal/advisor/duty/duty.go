@@ -40,8 +40,14 @@
 // its request, which the next holder runs (ADR-0166).
 //
 // A holder writes only what it provably owns: its last successful claim is
-// younger than [LeaseTTL]. A renewal that fails for that long stops its deep
-// run, and a deep run ending past it records nothing, for the next holder.
+// younger than [LeaseTTL]. The claim is renewed every [Tick], beside a step that
+// runs for longer (a model pass has [ModelPassFor]). Where a peer has the lease,
+// or no renewal has succeeded for its TTL, the step, the deep run and the look in
+// flight all end, and record nothing, for the next holder.
+//
+// What the log refuses is written again without what it refused. Any other failure
+// says nothing of whether the log took the write, so the same record, and the same
+// answer of a look, is written at every tick until it does, and is kept once.
 //
 // # Every step has a deadline
 //
@@ -66,6 +72,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
@@ -81,7 +88,8 @@ var log = logging.Get("advisor.duty")
 const Tick = time.Minute
 
 // LeaseTTL is how long a holder's claim lasts unrenewed: three ticks, so a node
-// that stops is replaced within three minutes and a slow tick never loses it.
+// that stops is replaced within three minutes, and a renewal that fails has another
+// before the claim runs out.
 const LeaseTTL = 3 * Tick
 
 // RulePassEvery is the rule pass's backstop when nothing changes: the evidence
@@ -211,7 +219,8 @@ type Log interface {
 	Requested(ctx context.Context) ([]Request, error)
 	// Record publishes one transition decided at now.
 	Record(ctx context.Context, t advisor.Transition, now time.Time) error
-	// RecordRun publishes how one run ended.
+	// RecordRun publishes how one run ended, once: [advisordomain.ErrInvalid] is a record
+	// the log will never take, and any other error may have been taken.
 	RecordRun(ctx context.Context, r Run) error
 	// Expire publishes the day's retention at now, once a day.
 	Expire(ctx context.Context, now time.Time) error
@@ -239,9 +248,10 @@ type Log interface {
 	Looks(ctx context.Context) ([]advisor.LookRun, error)
 	// BeginLook writes that run begins to look into findings.
 	BeginLook(ctx context.Context, run string, findings []string) error
-	// KeepLook writes what a look into one finding came to; one the log no
-	// longer holds is let go.
-	KeepLook(ctx context.Context, l advisor.Looked) error
+	// KeepLook writes what a look into one finding came to, given at given: however often it
+	// is written so, it is kept once. A finding the log no longer holds is let go, and its
+	// errors are [Log.RecordRun]'s.
+	KeepLook(ctx context.Context, given time.Time, l advisor.Looked) error
 }
 
 // Line is one line of a deep run's progress: when, what it says, what step it
@@ -379,61 +389,120 @@ func (d *Duty) Serve(ctx context.Context) {
 	}
 }
 
-// Step is one tick: claim the lease, run what is due, then look into what has come of age.
+// Step is one tick: claim the lease, then do what is due while it is held.
 func (d *Duty) Step(ctx context.Context) error {
-	if d.Claim != nil {
-		at := d.Now().UTC()
-		held, err := d.Claim(ctx)
-		if err != nil {
-			// UNRENEWED FOR ITS TTL the lease may be a peer's, which closes
-			// or resumes what flies here: it stops.
-			if !d.holds(d.Now().UTC()) {
-				d.cancelDeep()
-				d.cancelLook()
-			}
-			return fmt.Errorf("claim the advisor's lease: %w", err)
-		}
-		if !held {
-			// A peer runs it, and this node's signature would be stale when
-			// it next takes over: forget it. What flies here is the new
-			// holder's to run again.
-			d.signature = Signature{}
-			d.claimed(time.Time{})
-			d.cancelDeep()
-			d.cancelLook()
-			return nil
-		}
+	held, err := d.renew(ctx)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("claim the advisor's lease: %w", err)
+	case held:
+		held, err = d.tick(ctx)
+	}
+	if !held {
+		// A PEER RUNS IT, OR MAY: what flies or waits here is its to close and to run again,
+		// and this node's signature would be stale by the time it holds the lease next.
+		d.signature = Signature{}
+		d.cancelDeep()
+		d.cancelLook()
+	}
+	return err
+}
+
+// renew claims the lease, or claims it again, and answers whether it is provably this
+// holder's: a claim nobody answered leaves it so for the rest of its TTL.
+func (d *Duty) renew(ctx context.Context) (bool, error) {
+	if d.Claim == nil {
+		return true, nil
+	}
+	at := d.Now().UTC()
+	held, err := d.Claim(ctx)
+	switch {
+	case err != nil:
+		return d.holds(d.Now().UTC()), err
+	case held:
 		d.claimed(at)
+	default:
+		d.claimed(time.Time{})
 	}
-	if d.deepFlying() {
-		// THE LEASE IS RENEWED, and nothing else starts beside the deep run.
-		return nil
+	return held, nil
+}
+
+// errLeaseLost is a step stopped as its lease was lost.
+var errLeaseLost = errors.New("the advisor's lease was lost during a step, which stopped: the next holder runs it again")
+
+// tick does what is due, renewing the lease beside it, and answers whether it is still held.
+// A step takes minutes where the model passes, many times the lease's TTL: were the lease to
+// run out under it, a peer would run the same again, and a look beside it would lose its
+// answers. What starts here flies under ctx, and the rest ends with the lease.
+func (d *Duty) tick(ctx context.Context) (bool, error) {
+	step, stop := context.WithCancel(ctx)
+	defer stop()
+	held := true
+	var renewing sync.WaitGroup
+	if d.Claim != nil {
+		renewing.Go(func() { held = d.keepRenewing(step, stop) })
 	}
-	ran := d.runDue(ctx, d.Now().UTC())
-	// WHAT RAN TOOK ITS TIME, minutes where the model passed, so the look reads the clock anew.
-	return errors.Join(ran, d.lookInto(ctx, d.Now().UTC()))
+	err := d.writeKept(step)
+	// NOTHING STARTS BESIDE A DEEP RUN.
+	if !d.deepFlying() {
+		err = errors.Join(err, d.runDue(step, ctx, d.Now().UTC()))
+		// WHAT RAN TOOK ITS TIME, minutes where the model passed, so the look reads the clock anew.
+		err = errors.Join(err, d.lookInto(step, ctx, d.Now().UTC()))
+	}
+	stop()
+	renewing.Wait()
+	if !held {
+		return false, errLeaseLost
+	}
+	return true, err
+}
+
+// keepRenewing renews the lease every [Tick] until step ends, and ends it with stop where the
+// lease is lost. It answers whether the lease is still held.
+func (d *Duty) keepRenewing(step context.Context, stop context.CancelFunc) bool {
+	t := time.NewTicker(Tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-step.Done():
+			return true
+		case <-t.C:
+		}
+		held, err := d.renew(step)
+		if !held {
+			stop()
+			return false
+		}
+		if err != nil && step.Err() == nil {
+			log.WarnContext(step, "advisor_lease_not_renewed", "error", err.Error())
+		}
+	}
+}
+
+// writeKept writes again what the log did not say it took: a look's answers, then how each
+// run ended.
+func (d *Duty) writeKept(ctx context.Context) error {
+	return errors.Join(d.keepWaiting(ctx), d.recordKept(ctx))
 }
 
 // runDue runs what is due at now: what people pressed, else the rules, the model pass and the
-// deep run, each by its cadence.
-func (d *Duty) runDue(ctx context.Context, now time.Time) error {
-	kept := d.recordKept(ctx)
+// deep run, each by its cadence. A deep run flies under flights.
+func (d *Duty) runDue(ctx, flights context.Context, now time.Time) error {
 	all, err := d.Log.Requested(ctx)
 	if err != nil {
-		return errors.Join(kept, fmt.Errorf("read the requested runs: %w", err))
+		return fmt.Errorf("read the requested runs: %w", err)
 	}
 	if len(all) > 0 {
-		return errors.Join(kept, d.pressed(ctx, now, all))
+		return d.pressed(ctx, flights, now, all)
 	}
 	last, err := d.cadence(ctx)
 	if err != nil {
-		return errors.Join(kept, fmt.Errorf("read when each group last ran: %w", err))
+		return fmt.Errorf("read when each group last ran: %w", err)
 	}
-	resumed, unowned := d.closeUnowned(ctx, now, last)
+	resumed, unowned := d.closeUnowned(ctx, flights, now, last)
 	if resumed {
-		return errors.Join(kept, unowned)
+		return unowned
 	}
-	kept = errors.Join(kept, unowned)
 	signature, err := d.Read.Signature(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "advisor_signature_unread", "error", err.Error())
@@ -446,19 +515,19 @@ func (d *Duty) runDue(ctx context.Context, now time.Time) error {
 		rules, trigger = true, TriggerEvent
 	}
 	if d.deepDue(last) {
-		d.startDeep(ctx, now, TriggerSchedule, "", []string{d.NewID()}, nil)
-		return kept
+		d.startDeep(flights, now, TriggerSchedule, "", []string{d.NewID()}, nil)
+		return unowned
 	}
 	model := d.Model != nil && d.Model.Assigned() && last.before(string(advisor.GroupModel), d.slot(last.at()))
 	if !rules && !model {
-		return errors.Join(kept, d.report(ctx, now))
+		return errors.Join(unowned, d.report(ctx, now))
 	}
 	// TAKEN BY THE RUN THAT READS IT: a model pass alone reads none of it.
 	if err == nil && rules {
 		d.signature = signature
 	}
 	run := d.run(ctx, now, rules, model, trigger, "", d.NewID())
-	return errors.Join(kept, d.conclude(ctx, run), d.Log.Expire(ctx, now), d.report(ctx, now))
+	return errors.Join(unowned, d.conclude(ctx, run), d.Log.Expire(ctx, now), d.report(ctx, now))
 }
 
 // report writes the last whole week's report once it is due: on the Monday
