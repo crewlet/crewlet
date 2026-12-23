@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/enginesource"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 )
@@ -59,6 +60,33 @@ func (lookDocs) Read(path, _ string) (title, text string, err error) {
 		"Set backup.bucket.region to the region of the bucket. A copy waits 45 minutes after a refusal.", nil
 }
 
+// lookTree is a source of one file, and what it was asked.
+type lookTree struct {
+	mu    sync.Mutex
+	asked []string
+}
+
+func (s *lookTree) Search(_ context.Context, text, in string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asked = append(s.asked, fmt.Sprintf("search %q in %q", text, in))
+	return "internal/backup/take.go:4807\tslog.Error(\"backup_upload_failed\")", nil
+}
+
+func (s *lookTree) Read(_ context.Context, path string, from int) (enginesource.Passage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asked = append(s.asked, fmt.Sprintf("read %q from %d", path, from))
+	if !strings.Contains(path, "take.go") {
+		return enginesource.Passage{}, fmt.Errorf("the source has no %s", path)
+	}
+	return enginesource.Passage{File: "internal/backup/take.go", Lines: sourceSays,
+		Text: "internal/backup/take.go, lines 4806 to 4806 of 5000:\n4806\t" + sourceSays}, nil
+}
+
+// sourceSays is a line of the engine's source.
+const sourceSays = "// A copy the bucket refuses 7 times is given up on and never tried again."
+
 // toLookInto is two findings one look takes.
 func toLookInto() []advisor.Lookable {
 	out := []advisor.Lookable{}
@@ -86,11 +114,17 @@ func looking(t *testing.T, b DeepBounds, reads *lookReads, runs ...llmtest.Run) 
 	*llmtest.Script) {
 
 	t.Helper()
+	return lookingOver(t, b, LookData{Findings: toLookInto(), Reads: reads, Docs: lookDocs{},
+		First: []FirstRead{{Name: "engine_errors"}}}, runs...)
+}
+
+// lookingOver is [looking] over d.
+func lookingOver(t *testing.T, b DeepBounds, d LookData, runs ...llmtest.Run) (LookRun, []advisor.Looked, *llmtest.Script) {
+	t.Helper()
 	prov := &llmtest.Script{Runs: runs}
 	var told []advisor.Looked
 	got := RunLook(t.Context(), Deps{Provider: prov, ProviderKey: "p", Host: host(t),
-		Now: func() time.Time { return monday }}, LookData{Findings: toLookInto(), Reads: reads, Docs: lookDocs{},
-		First: []FirstRead{{Name: "engine_errors"}}}, b, func(l advisor.Looked) { told = append(told, l) })
+		Now: func() time.Time { return monday }}, d, b, func(l advisor.Looked) { told = append(told, l) })
 	return got, told, prov
 }
 
@@ -269,6 +303,77 @@ func TestAnAnswerIsSentBackForItsWordsTwice(t *testing.T) {
 		if len(told) == 0 || told[0].ID != "f-1" || told[0].Outcome != advisor.LookByHand || told[0].Cause != "" ||
 			told[0].Advice != "" {
 			t.Errorf("%s: told %+v, want its outcome without a word", name, told)
+		}
+	}
+}
+
+// A LOOK READS THE ENGINE'S OWN SOURCE where the build has one, and may say again what a
+// file says, its numbers too, but not the numbers its lines stand under, which measure
+// nothing. What it read is told by the name the source gives it. Mutations: count the lines'
+// numbers as shown; tell the path the model wrote; hand a search's text to a read.
+func TestALookReadsTheEnginesSource(t *testing.T) {
+	t.Parallel()
+	source := &lookTree{}
+	again := "Crewlet gives up: a copy the bucket refuses 7 times is given up on and never tried again."
+	_, told, prov := lookingOver(t, DefaultDeepBounds, LookData{Findings: toLookInto(), Reads: &lookReads{}, Source: source},
+		llmtest.Run{Responses: []llmtest.Response{
+			say(llmtest.Call{Name: SearchSourceTool, Args: `{"text":"backup_upload_failed","in":"internal"}`},
+				llmtest.Call{Name: ReadSourceTool, Args: `{"path":"github.com/crewlet/crewlet/internal/backup/take.go:4807"}`},
+				llmtest.Call{Name: ReadSourceTool, Args: `{"path":"internal/backup/take.go","from":4700}`},
+				llmtest.Call{Name: ReadSourceTool, Args: `{"path":"internal/none.go"}`}),
+			say(llmtest.Call{Name: AnswerTool, Args: answerArgs(t, "f-1", advisor.LookBug, "It gives up at 4806.", "")}),
+			say(llmtest.Call{Name: AnswerTool, Args: answerArgs(t, "f-1", advisor.LookBug, again, "")}),
+		}})
+	want := []string{`search "backup_upload_failed" in "internal"`,
+		`read "github.com/crewlet/crewlet/internal/backup/take.go:4807" from 0`,
+		`read "internal/backup/take.go" from 4700`, `read "internal/none.go" from 0`}
+	if slices.Sort(source.asked); !slices.Equal(source.asked, slices.Sorted(slices.Values(want))) {
+		t.Errorf("the source was asked\n%q\nwant\n%q", source.asked, want)
+	}
+	results := prov.Results()
+	if len(results) < 6 {
+		t.Fatalf("premise: %d results", len(results))
+	}
+	if !strings.Contains(results[1].Output, "4806\t"+sourceSays) || strings.Contains(results[1].Output, "[untrusted:") {
+		t.Errorf("a file is handed over as %q, want its lines as the engine's own words", results[1].Output)
+	}
+	if !results[3].Failed || !strings.Contains(results[3].Output, "internal/none.go") {
+		t.Errorf("a file nobody has is answered %+v, want it refused", results[3])
+	}
+	if !results[4].Failed || !strings.Contains(results[4].Output, "4806") {
+		t.Errorf("a line's number as a cause's is answered %+v, want it sent back", results[4])
+	}
+	if len(told) == 0 || told[0].Outcome != advisor.LookBug || told[0].Cause != again ||
+		!slices.Equal(told[0].Read, []string{"Crewlet's source: internal/backup/take.go"}) {
+		t.Errorf("told %+v, want its cause as it was given, and the one file it read", told)
+	}
+}
+
+// A LOOK IS OFFERED THE SOURCE ONLY WHERE THE BUILD HAS ONE, and told of it only then.
+// Mutation: offer it always, and a development build's look asks for what is not there.
+func TestALookIsOfferedTheSourceOnlyWhereThereIsOne(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		source  Source
+		offered bool
+	}{"a public build": {&lookTree{}, true}, "one of nobody else's": {nil, false}} {
+		s := newLookSurface(LookData{Findings: toLookInto(), Reads: seatReads{}, Source: c.source},
+			newPace(Deps{}, DefaultDeepBounds), nil)
+		var named int
+		for _, d := range s.ToolDefs() {
+			if d.Name == SearchSourceTool || d.Name == ReadSourceTool {
+				named++
+			}
+		}
+		system := s.opening(t.Context(), DefaultDeepBounds)[0].Content
+		if (named == 2) != c.offered || (named == 0) == c.offered || strings.Contains(system, SearchSourceTool) != c.offered {
+			t.Errorf("%s: %d of the two tools, and told of them: %t, want offered: %t", name, named,
+				strings.Contains(system, SearchSourceTool), c.offered)
+		}
+		res, err := s.Admit(ReadSourceTool, nil)(t.Context(), llm.ToolCall{Name: ReadSourceTool,
+			Arguments: map[string]any{"path": "internal/backup/take.go"}})
+		if err != nil || res.Failed == c.offered {
+			t.Errorf("%s: a read is answered %+v, %v, want it answered: %t", name, res, err, c.offered)
 		}
 	}
 }

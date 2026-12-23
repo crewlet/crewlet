@@ -55,7 +55,7 @@ func firstLookReads(findings []advisor.Lookable) []modelpass.FirstRead {
 }
 
 // advisorLookData is what one look reads: the company it is charged to, the allowlisted
-// reads, the first of them, and the engine's documentation.
+// reads, the first of them, and the engine's documentation and source.
 func (s Sources) advisorLookData(ask AskQuestion) func(ctx context.Context, now time.Time,
 	findings []advisor.Lookable) (modelpass.LookData, error) {
 
@@ -68,7 +68,8 @@ func (s Sources) advisorLookData(ask AskQuestion) func(ctx context.Context, now 
 			return modelpass.LookData{}, errNoCompanyYet
 		}
 		return modelpass.LookData{Company: company, Servers: s.lookServers(ctx, findings), Findings: findings,
-			Docs: s.EngineDocs, Reads: advisorAsks{ask: ask, may: lookReads}, First: firstLookReads(findings)}, nil
+			Docs: s.EngineDocs, Source: s.EngineSource, Reads: advisorAsks{ask: ask, may: lookReads},
+			First: firstLookReads(findings)}, nil
 	}
 }
 
