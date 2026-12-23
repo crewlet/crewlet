@@ -587,7 +587,16 @@ test("findings of one class about the company are each named by their own headli
       headline: `Crewlet first met this bug of its own 2 days ago: ${what}.`,
       severity: "note",
       subject: { kind: "company", id: "", name: "", seat: "", unit: "", schedule: "" },
-      stats: [{ key: "first_met_hours", label: "First met", value: 48, unit: "hours", was: null, better: null }],
+      stats: [
+        {
+          key: "first_met_hours",
+          label: "First met",
+          value: 48,
+          unit: "hours",
+          was: null,
+          better: null,
+        },
+      ],
     });
   const { answer } = engine([bug("a panic in the scheduler"), bug("a lost message")]);
   mount(answer);
