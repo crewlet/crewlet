@@ -401,7 +401,7 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 	asks("readmitted", from+1, true)
 
 	known := mine
-	known.Seq, known.StoredAt = 899, stored.Add(-time.Second)
+	known.Seq = 899
 	other := mine
 	other.Node = "node-c"
 	reanchor(from+2, "node-x", known, other)
