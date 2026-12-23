@@ -153,8 +153,6 @@ func (s ShapeReport) Passed() bool { return s.Recall >= s.Floor && s.HeadMisses 
 
 // IndexSummary is the corpus's index as an evaluation reports it.
 type IndexSummary struct {
-	// Name is the index's, the same on every node ([IndexHead.Name]).
-	Name  string
 	Model string
 	Dim   int
 	// Lists is zero for a verdict that the corpus has none; Why says
@@ -226,7 +224,7 @@ func Eval(ctx context.Context, tx *sql.Tx, opts EvalOptions) (EvalReport, error)
 	}
 	if indexed {
 		rep.Index = &IndexSummary{
-			Name: head.Name(), Model: head.Model, Dim: head.Dim,
+			Model: head.Model, Dim: head.Dim,
 			Lists: head.Lists, Probes: head.Probes, TrainedOn: head.TrainedOn,
 			Measurement: head.Measurement, Why: head.Why,
 		}

@@ -549,7 +549,7 @@ func (e *Embedder) publishIndex(ctx context.Context, dim int, index IndexRecord)
 // ONLY THOSE BATCHES, and that is complete for every holder, not only this
 // one: this node has applied the whole log (the step's precondition), so a
 // row it holds unfiled is a row whose batch never landed, and a holder
-// replaying the log holds the same rows at the same positions — every batch
+// replaying the log holds the same rows at the same sequences. Every batch
 // that did land is on the log under its own subject, which nothing but a
 // re-publication of the same batch can replace.
 func (e *Embedder) rollout(ctx context.Context, head IndexHead) (int, error) {
