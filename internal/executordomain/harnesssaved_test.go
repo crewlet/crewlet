@@ -532,3 +532,45 @@ func TestAnIndexIsAnsweredByTheLinesItLacks(t *testing.T) {
 		})
 	}
 }
+
+// A TEXT STAYS BESIDE THE SET UNTIL THE NOTE THAT HOLDS IT IS IN IT: a job that merged it
+// into a note its capture left out, by name or past what it names, has it in its box
+// alone, and one that merged it into the note as stored is done with it.
+//
+// Mutations, each red: take every merged text for landed; pass over the files counted
+// without a name.
+func TestAMergedTextStaysUntilItsNoteIsKept(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	for name, tc := range map[string]struct {
+		left  executorkeep.LeftOuts
+		files []executorkeep.FileChange
+		stays bool
+	}{
+		"left out by name": {left: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: path,
+			Why: executorkeep.LeftTooLarge}}}, stays: true},
+		"left out unnamed":    {left: executorkeep.LeftOuts{More: 1}, stays: true},
+		"another left out":    {left: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/b.md", Why: executorkeep.LeftTooLarge}}}},
+		"the note is as kept": {},
+		"the note is written": {left: executorkeep.LeftOuts{More: 1},
+			files: []executorkeep.FileChange{memory(path, some("theirs"), some("both"))}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			for _, change := range []executorkeep.FileChange{memory(path, nil, some("launched")),
+				memory(path, some("launched"), some("theirs")), memory(path, some("launched"), some("left"))} {
+				applyTurn(t, w, turnOf(newTurnID(), change))
+			}
+			take := savedBy("l1", newTurnID(), false, tc.files...)
+			take.LeftOut = tc.left
+			take.Job.Past = []executordomain.HarnessUnmergedText{{Path: path, Digest: executorkeep.FileDigest("left")}}
+			applyTurn(t, w, take)
+			if got := len(unmergedOf(t, n)) == 1; got != tc.stays {
+				t.Errorf("the merged text is kept beside the set: %t, want %t", got, tc.stays)
+			}
+		})
+	}
+}

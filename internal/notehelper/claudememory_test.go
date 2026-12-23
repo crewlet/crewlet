@@ -672,3 +672,106 @@ func TestAnIndexInTwoFilesIsSavedWhole(t *testing.T) {
 	last("one half has room", "e.md", "f.md", "g.md")
 	last("the next save", memoryIndexMore, memoryIndexName)
 }
+
+// A KEPT TEXT IS OVER NO SOONER THAN THE NOTE IT WENT INTO IS SAVED: not while the note is
+// too large to save or behind a link, again with a note that waits, and never by a save
+// after one whose answer nobody saw or that another's text stands against: the run's
+// end says those.
+//
+// Mutations, each red: say it whatever became of the note; forget it once said; say it
+// again after an answer that never came; say it again beside a text that stands.
+func TestAMergeIsOverWithItsNote(t *testing.T) {
+	const digest = "abcdef0123"
+	rig := func(t *testing.T) (r *memoryRig, merge func()) {
+		t.Helper()
+		r = newMemoryRig(t)
+		file := filepath.Join(r.m.c.Merge, "1-b.md")
+		r.file(file, "left behind")
+		open, _ := json.Marshal([]memoryText{{Path: "team/b.md", Digest: digest, File: file, Kept: true}})
+		r.file(filepath.Join(r.m.c.State, "open.json"), string(open))
+		r.note("team/b.md", "launched")
+		r.begin()
+		r.batch()
+		return r, func() {
+			t.Helper()
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// said is what each save says is over, by how many texts, and texts how many are left.
+	check := func(t *testing.T, r *memoryRig, said []int, texts int) {
+		t.Helper()
+		var got []int
+		for _, save := range r.asked() {
+			got = append(got, len(save.Past))
+		}
+		if !slices.Equal(got, said) || len(r.state().Texts) != texts {
+			t.Errorf("the saves say %v texts are over and %+v are left; want %v and %d", got, r.state().Texts, said, texts)
+		}
+	}
+	t.Run("saved", func(t *testing.T) {
+		r, merge := rig(t)
+		r.note("team/b.md", "both")
+		merge()
+		r.batch()
+		r.batch()
+		check(t, r, []int{1}, 0)
+	})
+	t.Run("too large", func(t *testing.T) {
+		r, merge := rig(t)
+		r.note("team/b.md", strings.Repeat("x", memoryFileBytes+1))
+		r.note("a.md", "another")
+		merge()
+		r.batch()
+		r.batch()
+		check(t, r, []int{0}, 1)
+	})
+	t.Run("behind a link", func(t *testing.T) {
+		r, merge := rig(t)
+		away := filepath.Join(t.TempDir(), "team")
+		if err := errors.Join(os.Rename(filepath.Join(r.dir, "team"), away),
+			os.Symlink(away, filepath.Join(r.dir, "team"))); err != nil {
+			t.Fatal(err)
+		}
+		merge()
+		r.batch()
+		check(t, r, nil, 1)
+	})
+	t.Run("the note waits", func(t *testing.T) {
+		r, merge := rig(t)
+		r.answer = func(memorySave) memorySaved {
+			if len(r.asked()) == 1 {
+				return memorySaved{Later: []string{"team/b.md"}}
+			}
+			return memorySaved{}
+		}
+		r.note("team/b.md", "both")
+		merge()
+		r.batch()
+		r.batch()
+		check(t, r, []int{1, 1}, 0)
+	})
+	t.Run("another stands", func(t *testing.T) {
+		r, merge := rig(t)
+		r.answer = standsOnce("team/b.md", "0123456789", "theirs")
+		r.note("team/b.md", "both")
+		merge()
+		r.batch()
+		r.batch()
+		check(t, r, []int{1}, 2)
+	})
+	t.Run("no answer", func(t *testing.T) {
+		r, merge := rig(t)
+		r.hold = make(chan struct{})
+		defer close(r.hold)
+		r.m.wait, r.m.short = 100*time.Millisecond, 100*time.Millisecond
+		r.note("team/b.md", "both")
+		merge()
+		for range memorySlow + 2 {
+			r.at = r.at.Add(time.Hour)
+			_, _ = r.m.fire(t.Context(), "PostToolBatch", true)
+		}
+		check(t, r, []int{1, 1, 1, 1}, 1)
+	})
+}

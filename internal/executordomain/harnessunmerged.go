@@ -361,7 +361,14 @@ func (p *harnessPlanner) refusedStill(t HarnessTurn, f executorkeep.FileChange) 
 // landed reports whether k is a text the capture holds in its own ([HarnessJob.Past])
 // and that one is in the set after this plan.
 func (p *harnessPlanner) landed(t HarnessTurn, k HarnessUnmergedText) bool {
-	return t.Job != nil && slices.Contains(t.Job.Past, k) && !p.lostHere(k.Path)
+	return t.Job != nil && slices.Contains(t.Job.Past, k) && !p.lostHere(k.Path) && !t.mayLack(k.Path)
+}
+
+// mayLack reports whether t's capture left out the file at path, or some it does not
+// name, where path is none it holds.
+func (t HarnessTurn) mayLack(path string) bool {
+	return slices.ContainsFunc(t.LeftOut.Files, func(f executorkeep.LeftOut) bool { return f.Path == path }) ||
+		t.LeftOut.More > 0 && !slices.ContainsFunc(t.Files, func(f executorkeep.FileChange) bool { return f.Path == path })
 }
 
 // roomForUnmerged is what the record that carries of the turn's new texts drops of

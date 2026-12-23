@@ -202,3 +202,28 @@ func TestALaunchHandsTheLinesAnOldIndexHas(t *testing.T) {
 		t.Errorf("the launch hands %+v; want %+v", got, want)
 	}
 }
+
+// A TEXT WAITS WITH THE NOTE THAT HOLDS IT: a save whose record has no room for the note
+// does not say the text merged into it is over.
+//
+// Mutation, red: say it of every text the box names.
+func TestAMergedTextWaitsWithItsNote(t *testing.T) {
+	t.Parallel()
+	log := &standingLog{}
+	log.outcome = statelog.OutcomeApplied
+	w := writesOver(&log.harnessLog, &harnessSeals{}, true)
+	w.log = log
+	half := executordomain.HarnessInlineMaxBytes/2 + 1
+	c := savedOf("one", map[string]int{"a.md": half, "b.md": half + 1})
+	c.Job.Past = []sandbox.MemoryText{{Path: "a.md", Digest: "in a"}, {Path: "b.md", Digest: "in b"}}
+	saved, err := w.SaveMemory(t.Context(), c)
+	if err != nil || !slices.Equal(saved.Later, []string{"b.md"}) {
+		t.Fatalf("SaveMemory = %+v, %v; want b.md to wait", saved, err)
+	}
+	if past := log.turns[0].Job.Past; len(past) != 1 || past[0].Path != "a.md" {
+		t.Errorf("the save says %+v is over, want the text in a.md alone", past)
+	}
+	if len(c.Job.Past) != 2 {
+		t.Errorf("the capture's own texts are now %+v", c.Job.Past)
+	}
+}

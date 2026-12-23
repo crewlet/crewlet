@@ -106,7 +106,8 @@ type memoryFile struct {
 // text the engine keeps beside the notes rather than as the note, an earlier run's or
 // one this run's note replaced unmerged. ByPerson is a note a person removed, and Gone
 // one that was not there as the run began, its text an earlier run's. Lines is that File
-// holds the lines of an index the run's own lacks.
+// holds the lines of an index the run's own lacks. AtEnd is a kept text whose merge the
+// engine may not hold, so the run's end alone says it is over.
 type memoryText struct {
 	Path   string `json:"path"`
 	Digest string `json:"digest,omitempty"`
@@ -118,6 +119,7 @@ type memoryText struct {
 	ByPerson bool `json:"by_person,omitempty"`
 	Gone     bool `json:"gone,omitempty"`
 	Lines    bool `json:"lines,omitempty"`
+	AtEnd    bool `json:"at_end,omitempty"`
 }
 
 // memoryState is what one firing leaves the next.
@@ -324,9 +326,7 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 	for p, f := range s.Files {
 		// A NOTE BEHIND A LINK IS NOT GONE: it is as it was last seen, and the run's
 		// end says what became of it.
-		if _, still := now[p]; !still && slices.ContainsFunc(unread, func(u string) bool {
-			return p == u || strings.HasPrefix(p, u+"/")
-		}) {
+		if _, still := now[p]; !still && behindLink(p, unread) {
 			now[p], behind[p] = f, true
 		}
 	}
@@ -372,6 +372,7 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 	case errors.Is(sendErr, errMemorySlow) && s.Slow >= memorySlow:
 		// THE ENGINE HAS THE FILES, and what it made of them goes to the run's end.
 		s.took(sent, nil)
+		s.leave(func(t memoryText) bool { return req.ends(t) })
 		sendErr = nil
 	case errors.Is(sendErr, errMemorySlow):
 		s.Slow++
@@ -387,11 +388,28 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 	return sendErr
 }
 
+// behindLink reports whether p is, or lies below, an entry of unread.
+func behindLink(p string, unread []string) bool {
+	return slices.ContainsFunc(unread, func(u string) bool { return p == u || strings.HasPrefix(p, u+"/") })
+}
+
+// ends reports whether req says t, a text kept beside the notes, is over.
+func (req memorySave) ends(t memoryText) bool {
+	return t.Kept && slices.Contains(req.Past, memoryPast{Path: t.Path, Digest: t.Digest})
+}
+
+// leave has the run's end say of each text over holds for that it is over.
+func (s *memoryState) leave(over func(memoryText) bool) {
+	for i, t := range s.Texts {
+		s.Texts[i].AtEnd = t.AtEnd || over(t)
+	}
+}
+
 // mergedNow is each text of s the agent was told of and removed, by its place.
 func (s *memoryState) mergedNow() []int {
 	var out []int
 	for i, t := range s.Texts {
-		if !t.Told || t.File == "" {
+		if !t.Told || t.File == "" || t.AtEnd {
 			continue
 		}
 		if _, err := os.Lstat(t.File); errors.Is(err, fs.ErrNotExist) {
@@ -459,7 +477,10 @@ func (s *memoryState) request(dir string, changed map[string]bool, merged []int,
 		sends := slices.ContainsFunc(req.Files, func(f memorySent) bool { return f.Path == t.Path })
 		done := slices.Contains(merged, i)
 		if t.Kept {
-			if done {
+			// NEVER AHEAD OF THE NOTE THAT HOLDS IT, or the text would be in the box alone.
+			was, had := s.Files[t.Path]
+			f, still := now[t.Path]
+			if done && (sends || had == still && was == f && !behindLink(t.Path, unread)) {
 				req.Past = append(req.Past, memoryPast{Path: t.Path, Digest: t.Digest})
 			}
 			continue
@@ -493,15 +514,18 @@ func (s *memoryState) took(sent map[string]memoryFile, later []string) {
 }
 
 // settle has s's texts be what they are once req was answered: one the save merged is
-// over, and one it replaced unmerged is kept beside the notes until its file goes.
+// over, and one it replaced unmerged is kept beside the notes until its file goes. One
+// merged into a note that waits is asked again with it, and one merged into a note
+// another's stands in the place of is over at the run's end.
 func (s *memoryState) settle(req memorySave, answer memorySaved) {
 	left := func(p string) bool {
 		return slices.Contains(answer.Later, p) ||
 			slices.ContainsFunc(answer.Standing, func(at memoryStanding) bool { return at.Path == p })
 	}
+	s.leave(func(t memoryText) bool { return req.ends(t) && left(t.Path) && !slices.Contains(answer.Later, t.Path) })
 	s.Texts = slices.DeleteFunc(s.Texts, func(t memoryText) bool {
 		if t.Kept {
-			return slices.Contains(req.Past, memoryPast{Path: t.Path, Digest: t.Digest})
+			return req.ends(t) && !left(t.Path)
 		}
 		h, handed := req.Handed[t.Path]
 		return handed && h.Merged && !left(t.Path)

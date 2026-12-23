@@ -94,6 +94,7 @@ func (w harnessMemoryWrites) SaveMemory(ctx context.Context, c sandbox.MemoryCap
 	}
 	var later []string
 	c.Changes, later = oneRecordOf(c.Changes)
+	c.Job = withoutLater(c.Job, later)
 	final := c
 	final.State = executorkeep.TakeFinal
 	turn := harnessTurnOf(c, c.Changes, time.Time{})
@@ -113,6 +114,16 @@ func (w harnessMemoryWrites) SaveMemory(ctx context.Context, c sandbox.MemoryCap
 		saved.Standing = append(saved.Standing, sandbox.MemoryStanding(s))
 	}
 	return saved, nil
+}
+
+// withoutLater is j without each text a file of later holds now: it stays beside the
+// set until that file is saved.
+func withoutLater(j *sandbox.MemoryJob, later []string) *sandbox.MemoryJob {
+	out := *j
+	out.Past = slices.DeleteFunc(slices.Clone(out.Past), func(t sandbox.MemoryText) bool {
+		return slices.Contains(later, t.Path)
+	})
+	return &out
 }
 
 // oneRecordOf is what of changes one record holds inline, smallest first, and the
