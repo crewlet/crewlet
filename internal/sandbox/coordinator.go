@@ -1110,6 +1110,10 @@ type Coordinator struct {
 	// [Coordinator.waitOwed].
 	signals map[signal]uint64
 
+	// stops are the persons' stops of each seat this node has made or is
+	// making, by handle (stopmissed.go). Under mu.
+	stops map[string]seatStops
+
 	// launchStops are the stops decided on this node's runs while still
 	// LAUNCHING, by turn id, for the launching frame to take
 	// ([Coordinator.LaunchStopped]). Under mu.
@@ -1335,6 +1339,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		holdDirty:    map[string]bool{},
 		holdGen:      map[string]uint64{},
 		signals:      map[signal]uint64{},
+		stops:        map[string]seatStops{},
 		launchStops:  map[string]launchStop{},
 		finishing:    map[string]bool{},
 		frames:       map[string]int{},
@@ -4733,6 +4738,10 @@ func (c *Coordinator) handingBackLocked(run PendingRun, detail string, failed fa
 		c.blockedAnsweredLocked(earlier, false)
 	}
 	cr.write = c.writingCountLocked(run, StatusResumed, cr.release.To)
+	cr.stops = c.stopsMadeLocked(run.AgentHandle)
+	if a := c.live[run.TurnID]; a != nil {
+		cr.stops = a.stops
+	}
 	c.releases[run.TurnID] = cr
 	return cr, moved
 }

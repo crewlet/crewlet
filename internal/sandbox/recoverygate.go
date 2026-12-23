@@ -46,10 +46,13 @@ type passCarry struct {
 }
 
 // liveAttempt counts the claims of one run the recovery gate let through and
-// whose attempts have not returned, and names the seat they are of. Under mu.
+// whose attempts have not returned, and names the seat they are of; stops is how
+// many stops of the seat this node had made as the first of them began
+// ([Coordinator.stopMissedLocked]). Under mu.
 type liveAttempt struct {
 	handle string
 	n      int
+	stops  uint64
 }
 
 // beginRecovery marks handle's seat as recovering on this node: from here every
@@ -143,12 +146,21 @@ func (c *Coordinator) claimGateLocked(handle, turnID string) (done func(), err e
 	if c.recovering[handle] != nil {
 		return nil, fmt.Errorf("sandbox: claiming run %s of seat %q: %w", turnID, handle, ErrSeatRecovering)
 	}
+	return c.attemptLocked(handle, turnID, c.stopsMadeLocked(handle)), nil
+}
+
+// attemptLocked counts an attempt of this node's on turnID's run as live until
+// the attempt calls the done it returns, once. stops is what it counts the
+// seat's stops from; attempts live together count from the earliest of theirs.
+// The caller holds c.mu.
+func (c *Coordinator) attemptLocked(handle, turnID string, stops uint64) (done func()) {
 	a := c.live[turnID]
 	if a == nil {
-		a = &liveAttempt{handle: handle}
+		a = &liveAttempt{handle: handle, stops: stops}
 		c.live[turnID] = a
 	}
 	a.n++
+	a.stops = min(a.stops, stops)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -158,7 +170,7 @@ func (c *Coordinator) claimGateLocked(handle, turnID string) (done func(), err e
 				delete(c.live, turnID)
 			}
 		})
-	}, nil
+	}
 }
 
 // liveHereLocked reports whether an attempt of this node's that the recovery

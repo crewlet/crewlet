@@ -465,10 +465,11 @@ type RunStop struct {
 // the engine driving it, launching or running.
 //
 // NOT THE OTHERS. A RESUMED run's turn is running or about to: its own fence
-// stops it at the next round ([Coordinator.StopSeat]). A running run whose job a
-// collection read ([LaunchRecord.Collected]) is the same turn one step later,
-// and the store refuses a stop ([PendingStore.DecideEnding]). A PARKED run does
-// no work, and its answer waits behind the pause like any delivery.
+// stops it at the next round ([Coordinator.StopSeat]), and a claim that goes back
+// to a job at work instead makes the stop then (stopmissed.go). A running run
+// whose job a collection read ([LaunchRecord.Collected]) is the same turn one step
+// later, and the store refuses a stop ([PendingStore.DecideEnding]). A PARKED run
+// does no work, and its answer waits behind the pause like any delivery.
 var Stoppable = []string{StatusLaunching, StatusRunning}
 
 // StopCollection is what a stop's ending read of its run's box before
