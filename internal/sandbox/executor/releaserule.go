@@ -129,17 +129,17 @@ func (r releaseRule) judge(writer string) string {
 		before, after, _ := strings.Cut(why, mark)
 		return q(before) + `"$rv"` + q(after)
 	}
-	return `rx=${rv%%.*} rz=${rv#*.}; ry=${rz%%.*} rz=${rz#*.}` + "\n" +
-		fmt.Sprintf(`if [ -z "$rv" ] || [ ${#rx} -gt %[1]d ] || [ ${#ry} -gt %[1]d ] || [ ${#rz} -gt %[1]d ]; then w=%[2]s`+"\n",
+	return `rvx=${rv%%.*} rvz=${rv#*.}; rvy=${rvz%%.*} rvz=${rvz#*.}` + "\n" +
+		fmt.Sprintf(`if [ -z "$rv" ] || [ ${#rvx} -gt %[1]d ] || [ ${#rvy} -gt %[1]d ] || [ ${#rvz} -gt %[1]d ]; then w=%[2]s`+"\n",
 			ruleReleaseDigits, q(r.boxUnread())) +
 		fmt.Sprintf("elif %s; then w=%s\n", releaseBelow(r.floor), said(r.boxBelow(mark))) +
 		fmt.Sprintf("elif %s; then w=%s; fi\n", releaseBelow(writer), said(r.boxOlder(mark, writer)))
 }
 
-// releaseBelow is the shell condition that the release rx.ry.rz is older than
+// releaseBelow is the shell condition that the release rvx.rvy.rvz is older than
 // floor, each number compared as one.
 func releaseBelow(floor string) string {
 	n, _ := releaseNumbers(floor)
-	return fmt.Sprintf(`{ [ "$rx" -lt %[1]d ] || { [ "$rx" -eq %[1]d ] && { [ "$ry" -lt %[2]d ] || `+
-		`{ [ "$ry" -eq %[2]d ] && [ "$rz" -lt %[3]d ]; }; }; }; }`, n[0], n[1], n[2])
+	return fmt.Sprintf(`{ [ "$rvx" -lt %[1]d ] || { [ "$rvx" -eq %[1]d ] && { [ "$rvy" -lt %[2]d ] || `+
+		`{ [ "$rvy" -eq %[2]d ] && [ "$rvz" -lt %[3]d ]; }; }; }; }`, n[0], n[1], n[2])
 }
