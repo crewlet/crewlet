@@ -220,6 +220,11 @@ type ReanchorInputs struct {
 	// records may be missing: the newest one the rows consumed, or the stream's creation.
 	Lacks, LacksUnread bool
 	LacksSince         time.Time
+
+	// RemovedAt is, on such a domain, the instant of the newest record the trim removed
+	// of this stream ([Removed.NewestAt]). The new checkpoint accounts for it, or what
+	// the operator accepted going on without would be found missing again.
+	RemovedAt time.Time
 }
 
 // Lacking is the refusal of a reanchor that would go on without records only a peer's
@@ -335,9 +340,9 @@ const (
 	// past it and holds another record there ([ReanchorInputs.Diverged]).
 	// Its records are a PREFIX of the rows' history, so the checkpoint goes
 	// at the log's END, or where each node follows its own rows, one below the
-	// first record written since ([ReanchorInputs.Start]): replayed into a higher generation they outrank
-	// every row's version and roll every object back to the copy. What
-	// copy-age nodes wrote to the restored log sits below the end, so a
+	// first record written since ([ReanchorInputs.Start]): replayed into a
+	// higher generation they outrank every row's version and roll every object
+	// back to the copy. What copy-age nodes wrote to the restored log sits below the end, so a
 	// reanchor over any these rows lack runs only on the operator's word
 	// ([ReanchorInputs.Unheld], [ReanchorGuard.Discard]).
 	ReanchorRestored ReanchorCase = "restored"
@@ -712,7 +717,7 @@ type ReanchorConsumer interface {
 // names, once the checkpoint has committed. [Runner.Reanchored] is the
 // implementation.
 type ReanchorRunner interface {
-	Reanchored(at Position, created, storedAt time.Time) error
+	Reanchored(cp Checkpoint) error
 }
 
 // ReanchorDeps is everything the transition needs that it does not own.
@@ -962,17 +967,21 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		}
 	}
 
+	placed := Checkpoint{At: at, KeyedTo: in.StreamCreatedAt, StoredAt: names}
+	if !in.RemovedAt.IsZero() {
+		placed.NewestAt = AppliedInstant(in.RemovedAt)
+	}
+
 	// THE ONE CHECKPOINT, alone in its transaction.
 	if err := d.DB.Tx(post, func(tx *sql.Tx) error {
-		return t.reanchorCursor(post, tx, at, in.StreamCreatedAt, names, plan.From,
-			plan.StaleAfter, d.Now())
+		return t.reanchorCursor(post, tx, placed, plan.From, plan.StaleAfter, d.Now())
 	}); err != nil {
 		return ReanchorPlan{}, fmt.Errorf("statelog: move %s's checkpoint into "+
 			"generation %d: %w", d.Domain.Name(), gen, err)
 	}
 
 	// THE APPLIER, re-keyed to what just committed.
-	if err := d.Runner.Reanchored(at, in.StreamCreatedAt, names); err != nil {
+	if err := d.Runner.Reanchored(placed); err != nil {
 		return ReanchorPlan{}, fmt.Errorf("statelog: re-key %s's applier to %s: %w",
 			d.Domain.Name(), at, err)
 	}

@@ -289,6 +289,10 @@ type Sources struct {
 	Advisor      AdvisorLog
 	AdvisorModel modelpass.Models
 
+	// Machines is the same log's reads of what each node's machine did, nil where
+	// Advisor is, which leaves both questions of it unregistered.
+	Machines MachineLog
+
 	// MCPChecks reads each MCP server's latest test, which a server's
 	// detail answers. Nil answers none.
 	MCPChecks MCPCheckReader
@@ -1288,6 +1292,11 @@ func Register(r *Registry, s Sources) {
 		r.Register("advisor_report", Requires(iam.GrantAdmin), s.advisorReport)
 		r.Register("advisor_snapshot", Requires(iam.GrantAdmin), s.advisorSnapshot)
 		r.Register("advisor_capacity", Requires(iam.GrantAdmin), s.advisorCapacity)
+	}
+	if s.Machines != nil {
+		// WHAT EACH NODE'S MACHINE DID, the reader's of the fleet it is of.
+		r.Register("machine_histories", Requires(iam.GrantAdmin), s.machineHistories)
+		r.Register("machine_history", Requires(iam.GrantAdmin), s.machineHistory)
 	}
 	if s.Config != nil {
 		// ADMIN'S, all four. Reading the config document exposes the

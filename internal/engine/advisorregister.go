@@ -71,7 +71,8 @@ func advisorRegistrations() []registration {
 		// The framework's one horizon: a person's decision is re-asked by the
 		// person, and the duty's writes on its next tick.
 		OpsRetention: statelog.OpsRetention,
-		// Not derived from the disk: its default is its floor
+		// Not derived from the disk, and scaled down to its floor where the
+		// broker is short, as the atlas log's is
 		// ([config.DefaultAdvisorLogMaxBytes]).
 		Ceiling: func(stream config.Stream, _ int64) domainCeiling {
 			bytes, derived := stream.AdvisorMaxBytes()

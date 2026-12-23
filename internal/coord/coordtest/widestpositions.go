@@ -136,7 +136,8 @@ func WidestPositionsRecords() []PositionsWidest {
 		}})
 
 	floor := coord.TrimFloor{Domain: plain(coord.MaxDomainNameBytes), Generation: math.MaxUint32,
-		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
+		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt,
+		RemovedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
 		BlockedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
 	for range coord.MaxTrimTerms {
 		floor.Terms = append(floor.Terms, coord.TrimTerm{Name: plain(coord.MaxTrimTermNameBytes),

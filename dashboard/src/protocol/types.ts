@@ -55,7 +55,12 @@ import type { LogPosition } from "./session.ts";
 import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
-import type { MACHINE_HOLDINGS, OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
+import type {
+  MACHINE_HOLDINGS,
+  MACHINE_WINDOWS,
+  OBJECT_FINDINGS,
+  OBJECTS_STATES,
+} from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
@@ -2542,6 +2547,82 @@ export interface MachineSystem {
   kernel?: string;
   arch?: string;
   booted_at?: string;
+}
+
+/** How long a stretch of a machine's history one answer is of. */
+export type MachineWindow = (typeof MACHINE_WINDOWS)[number];
+
+/** From when until when what a machine did is kept. */
+export interface MachineStretch {
+  from: string;
+  until: string;
+}
+
+/** `GET /fleet/history`: every node whose machine has a history, gone or not, the last heard of first. */
+export interface MachineHistoriesAnswer {
+  nodes: (MachineStretch & { node: string })[];
+  /** Every one there is, where the list stops short of it. */
+  total: number;
+}
+
+/** One figure at each step of a history, null where no reading of that step had it. */
+export type MachineColumn = (number | null)[];
+
+/** What each step's readings had of a figure on average, and the highest of them. */
+export interface MachineLine {
+  average: MachineColumn;
+  highest: MachineColumn;
+}
+
+/** [MachineShare] over the steps. */
+export interface MachineShareLines {
+  cores?: MachineLine;
+  memory_mib?: MachineLine;
+}
+
+/**
+ * `GET /fleet/history/{node}`: what a node's machine did, in steps
+ * (`queries.MachineHistory`). EVERY LIST IS AS LONG AS `at`, which leaves out a step
+ * with no reading; a figure no step had is ABSENT. Units are [MachineReading]'s but
+ * for a size, which is in MiB; `cores`, `room_mib` and `swap_total_mib` are the least
+ * there was in a step.
+ */
+export interface MachineHistoryAnswer extends MachineStretch {
+  node: string;
+  step_seconds: number;
+  /** All there is of this machine, however little of it this stretch shows. */
+  kept: MachineStretch;
+  /** When each step began. */
+  at: string[];
+  readings: number[];
+  cpu?: {
+    cores?: MachineColumn;
+    used?: MachineLine;
+    iowait?: MachineLine;
+    steal?: MachineLine;
+    load_average?: MachineLine;
+  };
+  memory?: {
+    room_mib?: MachineColumn;
+    used_mib?: MachineLine;
+    swap_total_mib?: MachineColumn;
+    swap_used_mib?: MachineLine;
+  };
+  network?: { in_bytes_per_second?: MachineLine; out_bytes_per_second?: MachineLine };
+  pressure?: { cpu?: MachineLine; memory?: MachineLine; io?: MachineLine };
+  crewlet?: {
+    engine?: MachineShareLines;
+    runs?: MachineShareLines & { count?: MachineLine };
+    checks?: MachineShareLines & { count?: MachineLine };
+  };
+  volumes?: {
+    mount: string;
+    holds: (MachineHolding | string)[];
+    room_mib?: MachineColumn;
+    used_mib?: MachineLine;
+    read_bytes_per_second?: MachineLine;
+    written_bytes_per_second?: MachineLine;
+  }[];
 }
 
 /** One alarm firing on a node, as the fleet's node row carries it. */
@@ -9291,6 +9372,8 @@ export interface QueryMap {
   seat_activity: SeatActivityAnswer;
   fleet: FleetAnswer;
   fleet_broker: FleetBrokerAnswer;
+  machine_histories: MachineHistoriesAnswer;
+  machine_history: MachineHistoryAnswer;
   issue_reports: IssueReportsAnswer;
   engine_errors: EngineErrorsAnswer;
   go_live_review: GoLiveReviewAnswer;

@@ -255,10 +255,10 @@ func (d divergedLog) err(stream string) error {
 	// "AT OR BELOW", NEVER "PAST": a log written exactly to the checkpoint's
 	// sequence holds nothing past it.
 	return fmt.Errorf("%w: this node's checkpoint on %s is at sequence %d, on the "+
-		"record the broker stored at %s, and the log holds, at or below %d, one stored "+
-		"at %s that these rows never consumed — the broker was restored from a copy "+
-		"older than they are and has been written since, so the log continues a "+
-		"history they are not; nothing past the checkpoint is applied, neither a "+
+		"record the broker stored at %s, and the log holds, or held until it was "+
+		"trimmed, at or below %d, one stored at %s that these rows never consumed — the "+
+		"broker was restored from a copy older than they are and has been written since, "+
+		"so the log continues a history they are not; nothing past the checkpoint is applied, neither a "+
 		"read nor a write can be answered from these rows, and an operator "+
 		"re-anchors them with `crewlet retention reanchor -stream %s` (the restored "+
 		"case) or replaces them with a peer's",
