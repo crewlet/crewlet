@@ -34,11 +34,17 @@ func takenIndex(t *testing.T, r *Runner, box sandbox.Sandbox, stored string, end
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
+	return mergedIndex(t, take, cm+claudeMemoryIndex, stored)
+}
+
+// mergedIndex is [takenIndex] of the index at index in take.
+func mergedIndex(t *testing.T, take sandbox.MemoryTake, index, stored string) (*executorkeep.FileChange, string) {
+	t.Helper()
 	changes := changesByPath(take)
-	if c, ok := changes[cm+executorkeep.ClaudeIndexMore]; ok {
+	if c, ok := changes[filepath.Join(filepath.Dir(index), executorkeep.ClaudeIndexMore)]; ok {
 		t.Fatalf("the take hands on the engine's own file: %+v", c)
 	}
-	change, ok := changes[cm+claudeMemoryIndex]
+	change, ok := changes[index]
 	if !ok {
 		return nil, stored
 	}
@@ -229,55 +235,148 @@ func TestOnlyARunThatEndedTakesALineOutOfItsIndex(t *testing.T) {
 	}
 }
 
-// A NOTE STANDS BY ITS PATH IN THE LISTING ALONE, whatever is known of its text: a
-// read may name a note it did not read, or could not. Mutation, red: ask for its
-// text. And only one the launch restored is gone where the listing lacks it: one it
-// had to leave out keeps its line. Mutation, red: take that one's too.
-func TestANoteStandsByItsPathAlone(t *testing.T) {
+// A LINE GOES ONLY WITH A NOTE THE TAKE REMOVES. A note stands by its path in the
+// listing alone, whatever is known of its text, and one the launch did not restore,
+// or the take cannot say is gone, stands too: its scope became a checkout, a link
+// hides it, the harness keeps the memory where the launch does not put such a
+// file, or the listing was cut short of it.
+//
+// Mutations, each red: ask for a note's text; take the line of one never restored;
+// read a scope in a checkout as listed; judge a note without what a link holds,
+// without what the launch put at the stated place, without the listing's end;
+// pass over an index of a listing cut short.
+func TestALineGoesOnlyWithANoteTheTakeRemoves(t *testing.T) {
 	t.Parallel()
-	const a, b, c, d = "- [A](a.md) — a\n", "- [B](b.md) — b\n", "- [C](c.md) — c\n", "- [Left out](d.md) — d\n"
-	const gone = "- [Gone](gone.md) — g\n"
-	row, _ := memoryOf(ClaudeCodeName)
-	read := memoryRead{files: map[string]string{cm + claudeMemoryIndex: "", cm + "a.md": ""},
-		tooLarge: []string{cm + "b.md"}, unread: []string{cm + "c.md"}}
-	read.leftIndexes(row, memoryLaunch{First: map[string]string{cm + claudeMemoryIndex: a + b + c + gone + d},
-		Base: map[string]executorkeep.FileBase{cm + "a.md": {}, cm + "b.md": {}, cm + "c.md": {}, cm + "gone.md": {}}}, false,
-		func(string) bool { return false })
-	if got := read.files[cm+claudeMemoryIndex]; got != a+b+c+d {
-		t.Errorf("the index reads as\n%s\nwant the line of each note listed:\n%s", got, a+b+c+d)
+	const a, b, c = "- [A](a.md) — a\n", "- [B](b.md) — b\n", "- [C](c.md) — c\n"
+	const team, gone = "- [T](team/t.md) — t\n- [U](team/u.md) — u\n", "- [Gone](gone.md) — its note was never stored\n"
+	const agents = "- [Agents](agents.md) — ours\n- [Data](data.json) — figures\n"
+	silent := map[string]func(t *testing.T, dir string){
+		"emptied": func(t *testing.T, dir string) { put(t, dir, claudeMemoryIndex, "") },
+		"missing": func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, claudeMemoryIndex)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, tc := range map[string]struct {
+		dir   string   // the index's, stored
+		text  string   // the index, as stored
+		notes []string // beside it, as stored
+		at    string   // where in the home the harness keeps it, dir where ""
+		run   func(t *testing.T, dir string)
+		want  string
+	}{
+		"known by its path alone": {dir: claudeAutoMemoryStored, text: a + b + c + "- [Removed](r.md) — r\n" + gone,
+			notes: []string{"a.md", "b.md", "c.md", "r.md"}, want: a + b + c + gone,
+			run: func(t *testing.T, dir string) {
+				put(t, dir, "b.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+				for _, n := range []string{"c.md", "r.md"} {
+					if err := os.Remove(filepath.Join(dir, n)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				link(t, "a.md", filepath.Join(dir, "c.md"))
+			}},
+		"its scope a checkout": {dir: claudeProjectAgentStored + "/reviewer", text: a + b + gone, notes: []string{"a.md", "b.md"},
+			want: a + b + gone,
+			run: func(t *testing.T, dir string) {
+				if err := os.Mkdir(filepath.Join(filepath.Dir(dir), ".git"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		"behind a link": {dir: claudeAutoMemoryStored, text: a + team, notes: []string{"a.md", "team/t.md", "team/u.md"}, want: a + team,
+			run: func(t *testing.T, dir string) {
+				elsewhere := filepath.Join(filepath.Dir(dir), "elsewhere")
+				if err := os.Rename(filepath.Join(dir, "team"), elsewhere); err != nil {
+					t.Fatal(err)
+				}
+				link(t, elsewhere, filepath.Join(dir, "team"))
+			}},
+		"not put at a stated place": {dir: claudeAutoMemoryStored, text: a + agents, notes: []string{"a.md", "agents.md", "data.json"},
+			at: "notes", want: a + agents, run: func(*testing.T, string) {}},
+	} {
+		for how, silence := range silent {
+			for _, ended := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %s, ended %v", name, how, ended), func(t *testing.T) {
+					t.Parallel()
+					r, box, _ := memoryBox(t)
+					index := tc.dir + "/" + claudeMemoryIndex
+					mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: index, Content: tc.text})
+					for _, n := range tc.notes {
+						mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: tc.dir + "/" + n, Content: "a note\n"})
+					}
+					dir := filepath.Join(PathsFor(box).Home, tc.dir)
+					if tc.at != "" {
+						dir = filepath.Join(PathsFor(box).Home, tc.at)
+						saidAt(t, box, "~/"+tc.at+"/")
+					}
+					launchClaudeMemory(t, r, box, mem)
+					if tc.at != "" {
+						saidAt(t, box, "~/"+tc.at+"/")
+					}
+					if got := readBoxFile(dir, claudeMemoryIndex); got != tc.text {
+						t.Fatalf("the premise: the launch laid\n%s", got)
+					}
+					tc.run(t, dir)
+					silence(t, dir)
+					take, err := r.TakeMemory(t.Context(), box, nil, nil, ended)
+					if err != nil {
+						t.Fatalf("TakeMemory: %v", err)
+					}
+					if _, got := mergedIndex(t, take, index, tc.text); got != tc.want {
+						t.Errorf("the index is stored as\n%s\nwant\n%s", got, tc.want)
+					}
+				})
+			}
+		}
+	}
+	// cutShort is a find that ends early, short of MEMORY.md and the newest note.
+	const cutShort = `find() { case " $* " in *" -print0 "*) command find "$@" | tr '\000' '\n' | ` +
+		`grep -v -e '/MEMORY\.md$' -e '/n299\.md$' | tr '\n' '\000'; return 1 ;; esac; command find "$@"; }; eval "$2"`
+	for _, ended := range []bool{false, true} {
+		t.Run(fmt.Sprintf("its listing cut short, ended %v", ended), func(t *testing.T) {
+			t.Parallel()
+			r, box, dir := memoryBox(t)
+			stored, laid := laidIndex(300)
+			mem := memoryOfFiles(laid)
+			for i := range 300 {
+				mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: fmt.Sprintf("%sn%03d.md", cm, i), Content: "a note\n"})
+			}
+			launchClaudeMemory(t, r, box, mem)
+			const saved = "- [New](new.md) — new\n"
+			put(t, dir, executorkeep.ClaudeIndexMore, readBoxFile(dir, executorkeep.ClaudeIndexMore)+saved)
+			take, err := r.TakeMemory(t.Context(), underShellBox{homeBox: asHomeBox(box), argv: []string{"sh", "-c", cutShort, "sh"}},
+				nil, nil, ended)
+			if err != nil {
+				t.Fatalf("TakeMemory: %v", err)
+			}
+			if why := leftByPath(take)[claudeAutoMemoryStored]; why != executorkeep.LeftUnlisted {
+				t.Fatalf("the premise: the scope is left out as %q, want %q", why, executorkeep.LeftUnlisted)
+			}
+			_, got := mergedIndex(t, take, cm+claudeMemoryIndex, stored)
+			for line := range strings.Lines(stored + saved) {
+				if !strings.Contains(got, line) {
+					t.Fatalf("the index is stored with %d lines, short of %q", strings.Count(got, "\n"), line)
+				}
+			}
+		})
 	}
 }
 
-// A LISTING THAT ENDED BEFORE A FILE OF THE INDEX SAYS NOTHING OF IT, nor of a note
-// it does not name, though the run ended by itself; and of a scope the take does
-// not read, or a first take's place, nothing is made up. Mutations, each red: read
-// the file not reached as empty; a note not reached as gone; put lines back where
-// the launch laid none.
-func TestAnIndexTheListingDidNotReachKeepsItsLines(t *testing.T) {
+// OF A SCOPE THE TAKE READS NOTHING OF, or a first take's place, no index is made
+// up. Mutation, red: put lines back where the launch laid none.
+func TestAnIndexTheTakeDoesNotReadIsNotMadeUp(t *testing.T) {
 	t.Parallel()
 	row, _ := memoryOf(ClaudeCodeName)
-	const index, more = cm + claudeMemoryIndex, cm + executorkeep.ClaudeIndexMore
-	const saved = "- [New](new.md) — new\n"
+	const index = cm + claudeMemoryIndex
 	_, laid := laidIndex(300)
 	first, rest := executorkeep.CutClaudeIndex(laid.Content)
-	rec := memoryLaunch{First: map[string]string{index: first}, More: map[string]string{index: rest},
-		Base: map[string]executorkeep.FileBase{}}
-	for i := range 300 {
-		rec.Base[fmt.Sprintf("%sn%03d.md", cm, i)] = executorkeep.FileBase{}
-	}
-	never := func(string) bool { return false }
-	read := memoryRead{files: map[string]string{more: rest + saved, cm + "new.md": "new\n"},
-		unlisted: []string{strings.TrimSuffix(cm, "/")}}
-	read.leftIndexes(row, rec, true, never)
-	if got := read.files[index]; got != laid.Content+saved {
-		t.Errorf("with MEMORY.md not reached the index reads as %d lines, want the 300 laid and the one saved", strings.Count(got, "\n"))
-	}
 	for _, ended := range []bool{false, true} {
-		var none memoryRead
-		none.files = map[string]string{}
-		none.leftIndexes(row, memoryLaunch{First: rec.First, More: rec.More}, ended, func(string) bool { return true })
-		if len(none.files) != 0 {
-			t.Errorf("a scope not read gives an index of %d bytes, ended %v", len(none.files[index]), ended)
+		read := memoryRead{files: map[string]string{}}
+		read.leftIndexes(row, memoryLaunch{First: map[string]string{index: first}, More: map[string]string{index: rest}}, ended,
+			func(string) bool { return false }, func(string) bool { return true })
+		if len(read.files) != 0 {
+			t.Errorf("a scope not read gives an index of %d bytes, ended %v", len(read.files[index]), ended)
 		}
 	}
 }
