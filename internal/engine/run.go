@@ -352,6 +352,10 @@ type Engine struct {
 	// over. See budgetpark.go.
 	budgetParks budgetParks
 
+	// runsUsed is what each seat's last runs used, as this node last read it
+	// (boxroom.go).
+	runsUsed runsUsed
+
 	// floorWaits is every delivery whose launch parked its seat for below its
 	// floor, by seat and the ids of the delivery's events, with the window the
 	// park waited on, for the next launch to read. See budgetpark.go.
@@ -1232,6 +1236,10 @@ type Engine struct {
 	// meetListens is this node's held waits in meets, by seat and meet: each
 	// handed the next message for its job's run (meetlisten.go).
 	meetListens meetListens
+
+	// wakeTasks is the tracker a state notice is judged moot on ([Engine.moot],
+	// [Engine.dropStaleWakes]); nil is the router's, and a case hands its own.
+	wakeTasks taskReader
 
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).
@@ -2687,6 +2695,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.Beside == nil {
 		d.Beside = e.beside
 	}
+	if d.Room == nil {
+		d.Room = e.takeRoom
+	}
 	if d.Intake == nil {
 		d.Intake = e.intake
 	}
@@ -3926,6 +3937,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// wake made for the same whom.
 	res.WorkedThrough = workedThroughKeys(threadOf(req.Ask()), blocks.ThreadContextAnswered,
 		tel.workingFor)
+	res.ShownThrough = shownThroughKeys(threadOf(req.Ask()), blocks.ThreadContextShown, blocks.ThreadContextAnswered)
 	// The box closes the moment the turn returns: no later step reads a note, and
 	// one offered from here on is answered `closed`, or filed on the run's record
 	// where the turn launched one.

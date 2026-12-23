@@ -1014,7 +1014,8 @@ func worstRow(t *testing.T) PendingRun {
 			Entry:         plain(executorkeep.EntryMaxBytes),
 			ArchiveFormat: 99, Home: plain(1024), Workspace: plain(1024), ContextTokens: math.MaxInt64,
 			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt,
-			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes)}},
+			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes),
+			Unstarted: executorkeep.UnstartedLimit}},
 		func(b *ConversationBase, pad string) {
 			b.Extra = map[string]json.RawMessage{"pad": json.RawMessage(`"` + pad + `"`)}
 		})
@@ -1114,6 +1115,8 @@ func worstRow(t *testing.T) PendingRun {
 		BoxSince: coord.StoredOn[coord.InRuns](worstAt), Capture: capture, Kept: capture, Saving: &save, Base: &base,
 		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: plain(executorkeep.SessionIDMaxBytes),
 			Loss: executorkeep.Loss(plain(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
+		Unstarted: &UnstartedMark{Unstarted: executorkeep.Unstarted{Session: plain(executorkeep.SessionIDMaxBytes),
+			Times: executorkeep.UnstartedLimit}, Launch: launchID, Aside: true, Entry: plain(64), Answered: true},
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
 		OwedEnd:      end, EndRecorded: true, BoxDone: true,
@@ -1157,7 +1160,7 @@ func worstRow(t *testing.T) PendingRun {
 		// failure at its bound.
 		Passes: &RunPasses{Launch: uuid.NewString(), Passes: worstPasses(),
 			Since: coord.StoredOn[coord.InRuns](worstAt), Until: coord.StoredOn[coord.InRuns](worstAt),
-			ForMail: true, Over: PassStopped, Why: markup(PassWhyMax), Collected: true, CollectedAt: worstAt,
+			Hastened: HasteForMail, Over: PassStopped, Why: markup(PassWhyMax), Collected: true, CollectedAt: worstAt,
 			Collector: &PassCollector{ID: plain(maxIncarnationBytes), Owner: plain(maxIncarnationBytes),
 				Epoch: math.MaxInt64},
 			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,

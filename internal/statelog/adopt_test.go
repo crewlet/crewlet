@@ -95,6 +95,11 @@ type joinHarness struct {
 	// verification's reads grew beside it.
 	debrisAtReopen []string
 
+	// holding is what the joiner asks the donor's rows to hold, and holds the donor's
+	// answer, both nil by default.
+	holding map[string]statelog.AskedRecord
+	holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
+
 	// broker is the one the donor serves on, for a case that stands up
 	// another.
 	broker *js.Queue
@@ -196,6 +201,12 @@ func newJoinHarnessFrom(t *testing.T, from joinDonor) *joinHarness {
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.Conn(), nil },
 		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
+		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
+			if h.holds == nil {
+				return nil, nil
+			}
+			return h.holds(ctx, asked)
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -232,6 +243,7 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 			return statelog.OfferRequest{
 				Need:        map[string]uint64{"probe": 4_000},
 				Generations: map[string]uint32{"probe": 1},
+				Holding:     h.holding,
 			}, nil
 		},
 		Hold: func(_ context.Context, at map[string]statelog.DomainPosition) (func(), error) {
@@ -1012,6 +1024,7 @@ func (h *joinHarness) addDonor(t *testing.T, nodeID string) {
 		Dial:   func(context.Context) (*nats.Conn, error) { return h.broker.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

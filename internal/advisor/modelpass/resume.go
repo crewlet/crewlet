@@ -11,17 +11,19 @@ import (
 // than the duty's lease, and a holder that loses the lease stops it, leaving
 // the person's request for the next holder. Each time where it stands moves
 // (an item answered, a lead added, a read asked) the run writes a checkpoint:
-// its agenda with each verdict, and each read it asked by the name it was
-// cited under. The next holder starts from the newest: an item already
-// answered keeps its verdict, and the run answers only the open ones, told
-// which reads were made before so it reads again only what they need. The
-// answers themselves are not kept, so nothing is cited from a read this
-// holder did not make.
+// its agenda with each verdict, each read it asked by the name it was cited
+// under, and what it had spent. The next holder starts from the newest: an
+// item already answered keeps its verdict, and the run answers only the open
+// ones within what is left of its bounds, told which reads were made before so
+// it reads again only what they need. The answers themselves are not kept, so
+// nothing is cited from a read this holder did not make.
 
 // Checkpoint is where a deep run stands.
 type Checkpoint struct {
 	Agenda []AgendaItem `json:"agenda"`
 	Reads  []KeptRead   `json:"reads"`
+	// SoFar is what the run had spent, the runs before it included.
+	SoFar Spent `json:"so_far"`
 }
 
 // KeptRead is one read a run asked: the name it was cited under, and what to
@@ -77,9 +79,9 @@ func lastRead(reads []KeptRead) int {
 	return n
 }
 
-// resumedSaid is what a resumed run is told of where it stands: which items
-// keep their verdicts, and the reads made before.
-func resumedSaid(c *Checkpoint, carried int) string {
+// resumedSaid is what a run that goes on from c is told of where it stands, "" for a nil c: how
+// many items keep their verdicts, where its own reads begin, and what the run before wrote.
+func (s *deepSurface) resumedSaid(c *Checkpoint, carried int) string {
 	if c == nil {
 		return ""
 	}
@@ -87,12 +89,8 @@ func resumedSaid(c *Checkpoint, carried int) string {
 	fmt.Fprintf(&b, "\nThis investigation was taken over by another server. %d agenda items keep the verdict "+
 		"given before; answer the open ones.", carried)
 	if len(c.Reads) > 0 {
-		b.WriteString(" Before the takeover it read:")
-		for _, r := range c.Reads {
-			fmt.Fprintf(&b, " %s (%s);", r.As, askedAs(r.Name, r.Params))
-		}
-		fmt.Fprintf(&b, " those answers are not kept, so read again only what an open item needs. Your reads "+
+		fmt.Fprintf(&b, " What it read before is not kept, so read again only what an open item needs. Your reads "+
 			"are cited from read_%d on.", lastRead(c.Reads)+1)
 	}
-	return b.String()
+	return b.String() + "\n" + wroteSaid(s.reading.boundary, s.agenda, c.Reads)
 }

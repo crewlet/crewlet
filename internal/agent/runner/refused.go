@@ -10,18 +10,19 @@ import (
 // Refused is a run whose job's CONTINUED session was refused before the model
 // wrote a word ([Resume.Refused]): its provider refused the request the session
 // makes (sandbox.Result.RequestRefused), its harness refused to resume it
-// (sandbox.Result.ResumeRefused), or it no longer fits its model's context
+// (sandbox.Result.ResumeRefused), two runs in a row could not start in it
+// (sandbox.RunEnding.Unstarted), or it no longer fits its model's context
 // (sandbox.Result.ContextExhausted).
 //
-// None says anything of the round's work, and every later launch of that
-// session meets it again. So the session is retired (internal/sandbox's
-// sessionSpent) and the executor relaunched for the same round in a fresh
-// session, ONCE whatever the cause: the relaunch is recorded as a follow-up,
-// and a follow-up refused again is collected rather than relaunched forever (a
-// provider's refusal ending the turn with its message, [Resume.RequestRefused]).
+// None says anything of the round's work, and a later launch of that session
+// meets it again. So no launch of the turn continues it (internal/sandbox's
+// passedOver) and the round is relaunched in a fresh session, ONCE whatever the
+// cause: a follow-up refused again is collected (a provider's refusal ending
+// the turn with its message, [Resume.RequestRefused]).
 type Refused struct {
 	// Cause is how the session was refused: [executorkeep.LossRequestRefused],
-	// [executorkeep.LossResumeRefused] or [executorkeep.LossContextExhausted].
+	// [executorkeep.LossResumeRefused], [executorkeep.LossResumeUnstarted] or
+	// [executorkeep.LossContextExhausted].
 	Cause executorkeep.Loss
 
 	// Said is the provider's message, redacted; empty for any other cause.
@@ -37,12 +38,14 @@ func (r Refused) Reseed() string {
 	switch r.Cause {
 	case executorkeep.LossResumeRefused:
 		why = "its harness could not resume that session"
+	case executorkeep.LossResumeUnstarted:
+		why = "that session could not be opened, twice in a row"
 	case executorkeep.LossContextExhausted:
 		why = "that session no longer fits its model's context"
 	}
 	out := "## A run before you on this task could not start its work\n\n" +
 		"It continued an earlier session of this conversation, and " + why + ", so it did nothing. " +
-		"That session is retired and you are in a new one: what earlier turns did reaches you " +
+		"You are in a new session: what earlier turns did reaches you " +
 		"through this brief, not a transcript.\n\n"
 	if r.BoxKept {
 		out += "If a working tree is in front of you, read `git status`, `git diff` and `git log` " +

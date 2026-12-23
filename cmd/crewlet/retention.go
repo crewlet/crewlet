@@ -852,6 +852,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	}
 	if node == "" || *confirm != node {
 		fmt.Fprintf(stderr, "usage: crewlet retention %s <node-id> -confirm <node-id>\n", verb)
+		if evict {
+			fmt.Fprintf(stderr, "%s\n", rowsGivenUp)
+		}
 		return fmt.Errorf("an eviction stops a machine's records applying anywhere "+
 			"in the fleet and a readmission lets them apply again; repeat the "+
 			"node id in -confirm to run %s", verb)
@@ -1015,6 +1018,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stdout, "  %s stays COUNTED for about %s, so a live node is "+
 			"certain to have read its own tombstone before the trim passes it.\n",
 			node, evictionFenceWindow)
+		fmt.Fprintf(stdout, "  %s\n", rowsGivenUp)
 	}
 	after, afterErr := retentionFloors(client)
 	if err := errors.Join(beforeErr, afterErr); err != nil {
@@ -1174,6 +1178,12 @@ func waitAdvice(refusal string) string {
 	}
 	return ""
 }
+
+// rowsGivenUp is what an eviction decides about the node's own rows, said before it is
+// confirmed and again once it is done. The dashboard's dialog and docs/guides/retention.md
+// say the same.
+const rowsGivenUp = "Rows only that node holds can be lost: it keeps them until it takes " +
+	"another node's snapshot, which replaces them."
 
 // evictionFenceWindow is how long an evicted node stays counted, as this
 // command says it.

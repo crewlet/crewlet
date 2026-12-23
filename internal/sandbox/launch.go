@@ -1231,7 +1231,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, err
 	}
 	defer admission.Release()
-	admission.For(opened.LaunchID)
+	admission.OpenedAs(opened.LaunchID)
 	// WHAT THE BOX IS GIVEN, READ NOW: past the wait for room, which has no
 	// bound, and before anything of the box exists, since it is made with these
 	// ([LaunchRequest.Given]). What a cell still waits for to make the box, a

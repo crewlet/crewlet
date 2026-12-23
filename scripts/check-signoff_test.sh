@@ -220,6 +220,38 @@ else
 	echo "FAIL the rebase remedy must name an ancestor of HEAD, got '$remedy'"
 fi
 
+# --- the job asks about the main its run merges with ------------------------
+
+# ci.yml's OWN COMMAND, read from it and run where the job stands: on the commit
+# GitHub makes of a pull request and main. What main took since the pull request
+# opened is not its author's to repair, and a squash can leave a commit there
+# unsigned.
+#
+# Mutation: name the event's base again -> the first case is red. Mutation: name
+# the two sides the other way round, which judges nothing -> the second is.
+job="$TMPROOT/job.sh"
+{
+	printf '#!/usr/bin/env bash\nset -eu\n'
+	sed -n 's|^ *run: \(scripts/check-signoff\.sh .*\)$|\1|p' "$SCRIPT_DIR/../.github/workflows/ci.yml"
+} >"$job"
+chmod +x "$job"
+
+r="$(newrepo job)"
+commit "$r" "feat: squashed onto main without its trailer"
+git -C "$r" checkout -q -b change
+commit "$r" "feat: my own signed work
+
+Signed-off-by: Test Author <author@example.com>"
+git -C "$r" checkout -q --detach main
+git -C "$r" merge -q --no-ff -m "Merge change into main" change
+ln -s "$SCRIPT_DIR" "$r/scripts"
+CHECK="$job" check "the job judges no commit main holds already" pass "$r"
+git -C "$r" checkout -q change
+commit "$r" "feat: my own unsigned work"
+git -C "$r" checkout -q --detach main
+git -C "$r" merge -q --no-ff -m "Merge change into main" change
+CHECK="$job" check "the job judges the pull request's own commits" fail "$r"
+
 # --- refusals: a skip is not a pass ---------------------------------------
 
 r="$(newrepo zeros)"

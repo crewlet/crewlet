@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The objects, and the two shapes a record carries them in.
@@ -681,6 +682,11 @@ type Generation struct {
 	Reason              string    `json:"reason,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// From is the generations of this log the re-anchored rows went through, nil from a
+	// build that doesn't say, and GivenUp whose rows the operator accepted losing ([statelog.Decided]).
+	From    []uint32           `json:"from,omitempty"`
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // TaskPatch is the typed patch: a nil field is unchanged.

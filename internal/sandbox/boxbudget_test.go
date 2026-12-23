@@ -18,7 +18,7 @@ func admitting(ctx context.Context, t *testing.T, b *sandbox.BoxBudget, needs sa
 	t.Helper()
 	queued, done := make(chan struct{}), make(chan *sandbox.BoxAdmission, 1)
 	go func() {
-		a, err := b.Admit(ctx, needs, func() { close(queued) })
+		a, err := b.Admit(ctx, needs, nil, func() { close(queued) })
 		if err != nil {
 			done <- nil
 			return
@@ -44,12 +44,12 @@ func TestARunThatDoesNotFitWaitsInOrderAndAHeavyOneIsNeverPassed(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
-	first, err := b.Admit(ctx, memoryRoom(6), nil)
+	first, err := b.Admit(ctx, memoryRoom(6), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first.Bind("box-1", "job-1")
-	small, err := b.Admit(ctx, memoryRoom(2), nil)
+	small, err := b.Admit(ctx, memoryRoom(2), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestARunThatDoesNotFitWaitsInOrderAndAHeavyOneIsNeverPassed(t *testing.T) {
 	if b.Held() != memoryRoom(10) {
 		t.Errorf("the budget holds %+v, want the room's 10", b.Held())
 	}
-	if _, err := b.Admit(ctx, memoryRoom(11), nil); !errors.Is(err, sandbox.ErrBoxTooHeavy) {
+	if _, err := b.Admit(ctx, memoryRoom(11), nil, nil); !errors.Is(err, sandbox.ErrBoxTooHeavy) {
 		t.Errorf("a launch heavier than the room answered %v, want ErrBoxTooHeavy", err)
 	}
 }
@@ -83,7 +83,7 @@ func TestARunThatDoesNotFitWaitsInOrderAndAHeavyOneIsNeverPassed(t *testing.T) {
 func TestAWaiterThatGivesUpLetsThoseBehindItIn(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
-	held, err := b.Admit(t.Context(), memoryRoom(6), nil)
+	held, err := b.Admit(t.Context(), memoryRoom(6), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAWaiterThatGivesUpLetsThoseBehindItIn(t *testing.T) {
 func TestARecountHealsARunWhoseBoxWentWithoutARelease(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
-	a, err := b.Admit(t.Context(), memoryRoom(7), nil)
+	a, err := b.Admit(t.Context(), memoryRoom(7), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,13 +142,13 @@ func TestARecountHealsARunWhoseBoxWentWithoutARelease(t *testing.T) {
 func TestARecountLeavesAloneABoxThatMovedAfterItsListing(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
-	gone, err := b.Admit(t.Context(), memoryRoom(3), nil)
+	gone, err := b.Admit(t.Context(), memoryRoom(3), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gone.Bind("box-gone", "job-gone")
 	mark := b.Mark()
-	fresh, err := b.Admit(t.Context(), memoryRoom(4), nil)
+	fresh, err := b.Admit(t.Context(), memoryRoom(4), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestARecountLeavesAloneABoxThatMovedAfterItsListing(t *testing.T) {
 // at is memory held in box for job, as a launch's attach binds it.
 func at(t *testing.T, b *sandbox.BoxBudget, box, job string, memory int64) {
 	t.Helper()
-	a, err := b.Admit(t.Context(), memoryRoom(memory), nil)
+	a, err := b.Admit(t.Context(), memoryRoom(memory), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +280,7 @@ type boxTold struct {
 }
 
 func (m *boxTold) BoxWaited(bool, time.Duration) {}
+func (m *boxTold) PodWaited(time.Duration)       {}
 func (m *boxTold) BoxHeld(held sandbox.BoxRoom)  { m.held = held }
 func (m *boxTold) BoxCorrected(bytes int64)      { m.corrected += bytes }
 
@@ -332,17 +333,17 @@ func TestARecountCountsALaunchOnceBeforeItsHoldIsBound(t *testing.T) {
 			b := sandbox.NewBoxBudget(memoryRoom(10), nil)
 			b.Recount(b.Mark(), nil)
 			if tc.missed > 0 {
-				before, err := b.Admit(t.Context(), memoryRoom(tc.missed), nil)
+				before, err := b.Admit(t.Context(), memoryRoom(tc.missed), nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				before.Bind("box", "job-1")
 			}
-			a, err := b.Admit(t.Context(), memoryRoom(6), nil)
+			a, err := b.Admit(t.Context(), memoryRoom(6), nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.For("job-2")
+			a.OpenedAs("job-2")
 			if got := b.Recount(b.Mark(), says("box", "job-2", 6)); got != tc.corrected || b.Held() != memoryRoom(6) {
 				t.Errorf("before the bind a recount corrected %d and holds %+v, want %d and 6", got, b.Held(), tc.corrected)
 			}
@@ -363,11 +364,11 @@ func TestARecountCountsByTheRowOnceAnAdmissionIsGivenBack(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
 	b.Recount(b.Mark(), nil)
-	a, err := b.Admit(t.Context(), memoryRoom(6), nil)
+	a, err := b.Admit(t.Context(), memoryRoom(6), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.For("job")
+	a.OpenedAs("job")
 	a.Release()
 	if got := b.Recount(b.Mark(), says("box", "job", 6)); got != 6 || b.Holds("box") != memoryRoom(6) || b.Held() != memoryRoom(6) {
 		t.Errorf("a recount corrected %d and holds %+v, want the row's 6 counted again", got, b.Held())
@@ -379,7 +380,7 @@ func TestARecountCountsByTheRowOnceAnAdmissionIsGivenBack(t *testing.T) {
 func TestANodeKeepingNoRoomAdmitsEveryLaunch(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(sandbox.BoxRoom{}, nil)
-	a, err := b.Admit(t.Context(), memoryRoom(1<<40), nil)
+	a, err := b.Admit(t.Context(), memoryRoom(1<<40), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +405,7 @@ func TestARunWaitsForWhicheverRoomIsShort(t *testing.T) {
 			sandbox.BoxRoom{Memory: 2}},
 	} {
 		b := sandbox.NewBoxBudget(room, nil)
-		first, err := b.Admit(t.Context(), tc.first, nil)
+		first, err := b.Admit(t.Context(), tc.first, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -429,7 +430,7 @@ func TestUnreadCoresHoldNoRunBack(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
 	for _, box := range []string{"box-1", "box-2"} {
-		a, err := b.Admit(t.Context(), sandbox.BoxRoom{Memory: 5, CPU: 64000}, func() {
+		a, err := b.Admit(t.Context(), sandbox.BoxRoom{Memory: 5, CPU: 64000}, nil, func() {
 			t.Errorf("%s waited for processors nobody counted", box)
 		})
 		if err != nil {

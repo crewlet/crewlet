@@ -102,9 +102,9 @@ func TestABoxNeverAttachedIsReclaimedByItsHostOnceTheRunIsOver(t *testing.T) {
 func TestALaunchReadsWaitingForRoomOnlyUntilItIsAdmitted(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		budget := NewBoxBudget(memoryRoom(4), nil)
+		budget := NewBoxBudget(memoryRoom(4), nil, nil)
 		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-		held, err := budget.Admit(t.Context(), memoryRoom(4), nil)
+		held, err := budget.Admit(t.Context(), memoryRoom(4), nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

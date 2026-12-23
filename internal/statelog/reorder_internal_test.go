@@ -118,8 +118,8 @@ func TestTheReorderBufferStopsWhenAHoleWillNotClose(t *testing.T) {
 	if cause := stopCauseOf(err); cause != StopHole {
 		t.Errorf("the stop's cause is %q, want %s: the alarm's advice follows it", cause, StopHole)
 	}
-	// THE TWO BELOW THE HOLE AT 3 TOO: the ending loop gives back what is held, no more.
+	// NONE IS RELEASED, the two below the hole at 3 included: the loop that ends drops them all.
 	if len(b.held) != 4 {
-		t.Errorf("%d records are held as the loop stops, want all 4 to be given back", len(b.held))
+		t.Errorf("%d records are held as the loop stops, want all 4", len(b.held))
 	}
 }

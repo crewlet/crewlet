@@ -61,7 +61,7 @@ type Dispatcher struct {
 	Completions ledgerstore.Completions
 
 	// SeenThrough is how far each seat's completed turns read each
-	// conversation (ADR-0120); nil absorbs nothing.
+	// conversation (ADR-0120); nil absorbs nothing by position.
 	SeenThrough *ledgerstore.SeenThrough
 
 	// Dropped keeps a copy of each delivery dropped as joined to a run, for that
@@ -139,6 +139,12 @@ type Dispatcher struct {
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error
 	HoldAside func(ctx context.Context, handle string, full func() bool) bool
 
+	// Room takes what the run of a delivery's turn needs of the node, once nothing
+	// else keeps the turn from starting, held until the turn's launch takes it, or
+	// answers what the delivery waits aside under until the node has it
+	// (turnroom.go). Nil asks for none.
+	Room func(ctx context.Context, handle string, evs []*events.Event) (*sandbox.RoomClaim, besideAnswer)
+
 	// Intake is asked last, of a delivery about to start a turn: whether a
 	// seat that decides what it takes on starts it now, an answer naming no
 	// key, or lets it wait aside for its running runs (intake.go). Started is
@@ -150,9 +156,10 @@ type Dispatcher struct {
 	// Meet decides a delivery of a meet's message by the meet's delivery
 	// order, before the screening acts on it: decided with the result for
 	// every rule but the turn the order starts, which the dispatch then runs
-	// as any other. Not decided for every other delivery. Nil decides none.
+	// as any other, in the room it was given. Not decided for every other
+	// delivery. Nil decides none.
 	Meet func(ctx context.Context, handle string, evs []*events.Event, c inbox.Conditions,
-		screening inbox.Screening) (queue.Result, bool)
+		screening inbox.Screening) (*sandbox.RoomClaim, queue.Result, bool)
 
 	// Budget parks the seat when one of its capped token windows is
 	// refusing, or leaves less room than the delivery's launch needs, and
@@ -222,9 +229,10 @@ type Dispatcher struct {
 	DelegatedRequests func(ctx context.Context, handle string, evs []*events.Event) []*events.Event
 
 	// StaleWakes drops each wake about work the seat holds whose item was
-	// finished, removed or handed on since ([Engine.dropStaleWakes]). Nil
-	// drops none.
-	StaleWakes func(ctx context.Context, handle string, evs []*events.Event) []*events.Event
+	// finished, removed or handed on since, and names of those left the ones that
+	// tell that end: for a run at work on the item, and never for a turn
+	// ([Engine.dropStaleWakes]). Nil drops none and names none.
+	StaleWakes func(ctx context.Context, handle string, evs []*events.Event) (left, ends []*events.Event)
 
 	// Observe publishes an engine-side observability event.
 	//
@@ -561,6 +569,11 @@ type holding struct {
 	// answering it, as the last pass of the gates read them: what the turn
 	// it starts is told ([Request.EarlierRuns]).
 	earlier map[uuid.UUID][]steer.EarlierRun
+
+	// room is what the turn's run was given, nil for none: a meet's message by the
+	// last pass of the gates ([Dispatcher.Meet]), any other once, after the first
+	// ([Dispatcher.Room]).
+	room *sandbox.RoomClaim
 }
 
 // gates passes evs through every gate that can keep a turn from starting on
@@ -584,8 +597,10 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
 	// park it and a seat at its cap defer it, and the meet's delivery order
 	// queues nothing ([Dispatcher.Meet]).
-	if d.Meet != nil {
-		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+	if d.Meet != nil && calledIntoMeet(evs) {
+		held.room.Release() // An earlier pass's: this one asks as if it held none.
+		room, result, decided := d.Meet(ctx, handle, evs, conditions, screening)
+		if held.room = room; decided {
 			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
 				// The deferral quiesces the seat's consumer: noted, the next
 				// lease renew resumes it, which nothing else would.
@@ -694,34 +709,44 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		}
 		d.narrow(ctx, handle, held, surviving)
 	}
+	// ENDS ARE THE NOTICES THAT THEIR ITEM IS OVER: no answer and no turn's work,
+	// and a run at work on the item hears them ([Dispatcher.waitBeside]). So they
+	// stay in the delivery to there, and asks is what it holds besides.
+	var ends []*events.Event
 	if d.StaleWakes != nil {
-		if surviving = d.StaleWakes(ctx, handle, surviving); len(surviving) == 0 {
+		if surviving, ends = d.StaleWakes(ctx, handle, surviving); len(surviving) == 0 {
 			return nil, queue.Ack(), true
 		}
 		d.narrow(ctx, handle, held, surviving)
 	}
+	asks := without(surviving, ends)
 
-	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT.
-	//
-	// A run parked on a question does not hold its seat, so the reply
-	// reaches here on the ordinary path looking like any message. This is
-	// the ONLY offer: a seat a run holds has its inbox held, and an answer
-	// to another of its runs waits there to be offered here when it lifts.
-	// (Offered only while the seat was HELD, the one state a parked run is
-	// never in, every answer was consumed as an unrelated turn.)
+	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT. A run parked on a
+	// question does not hold its seat, so the reply reaches here on the ordinary
+	// path looking like any message. This is the ONLY offer: a seat a run holds
+	// has its inbox held, and an answer to another of its runs waits there to be
+	// offered here when it lifts.
 	//
 	// AFTER THE LEDGER: it has already said which events were worked, and a
 	// trigger that produced a turn must not also be spliced into somebody's
-	// executor.
-	if screening.OfferAsSandboxAnswer {
-		disposition, cause := d.answered(ctx, handle, surviving)
+	// executor. WITHOUT THE NOTICES OF AN END, which are nobody's words: beside a
+	// person's message one would lend it its own instant and text.
+	if screening.OfferAsSandboxAnswer && len(asks) > 0 {
+		disposition, cause := d.answered(ctx, handle, asks)
 		switch disposition {
 		case sandbox.AnswerConsumed:
 			// Spent on the run it answered: the answer is recorded on
 			// the run, the coordinator owns its resume from here, and no
 			// turn runs on it here.
-			d.SpendAnswer(ctx, handle, surviving)
-			return nil, queue.Ack(), true
+			d.SpendAnswer(ctx, handle, asks)
+			if len(ends) == 0 {
+				return nil, queue.Ack(), true
+			}
+			// THE RUN CARRIES ON, and an end told beside its answer is news to
+			// it: that notice goes on alone, and the ledger holds the answer if
+			// the delivery comes back.
+			surviving, asks = ends, nil
+			d.narrow(ctx, handle, held, surviving)
 		case sandbox.AnswerDeferred:
 			// STILL OWED TO A RUN and not recorded against it (its runs
 			// could not be read, or the record written): it comes back.
@@ -771,6 +796,14 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		// a wake is asked about once per job ([routeMemo]).
 		return d.gates(ctx, handle, surviving, held)
 	}
+	// NO RUN IS AT WORK ON WHAT ENDED, so its notice is let go of: it starts no turn.
+	if len(ends) > 0 {
+		noteUnheard(ctx, handle, ends)
+		if surviving = asks; len(surviving) == 0 {
+			return nil, queue.Ack(), true
+		}
+		d.narrow(ctx, handle, held, surviving)
+	}
 
 	// A HELD CONVERSATION starts no turn: its wakes are settled unrun and
 	// counted, and a person writing on it is what lifts the hold.
@@ -778,6 +811,16 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		return nil, d.settleHeld(ctx, handle, surviving), true
 	}
 	return surviving, queue.Result{}, false
+}
+
+// without is evs less each of gone, by id.
+func without(evs, gone []*events.Event) []*events.Event {
+	if len(gone) == 0 {
+		return evs
+	}
+	return slices.DeleteFunc(slices.Clone(evs), func(ev *events.Event) bool {
+		return ev != nil && slices.ContainsFunc(gone, func(g *events.Event) bool { return g.ID == ev.ID })
+	})
 }
 
 // narrow leaves held answerable for surviving alone and settles what a gate
@@ -811,9 +854,21 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	if len(evs) == 0 {
 		return queue.Ack()
 	}
+	// THE ROOM ITS RUN WAS GIVEN goes back however this ends, unless its launch
+	// took it.
+	defer func() { held.room.Release() }()
 	surviving, outcome, settled := d.gates(ctx, handle, evs, held)
 	if settled {
 		return outcome
+	}
+	// ROOM FOR ITS RUN, held for the turn until its launch takes it: before the
+	// seat is asked, so that what it takes on has room to start. A meet's turn was
+	// given its own as it was decided, and never stands in line.
+	if d.Room != nil && !calledIntoMeet(surviving) {
+		var at besideAnswer
+		if held.room, at = d.Room(ctx, handle, surviving); at.Key != "" {
+			return d.waitAside(ctx, handle, surviving, at, "there is no room for its run yet")
+		}
 	}
 	// WHETHER THE SEAT TAKES IT ON NOW, last: once nothing else keeps a turn
 	// from starting here, so no model is asked about work that would start none.
@@ -931,6 +986,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// Held from the mint, before anything below can publish under it — the
 	// turn's own start is the first thing that does. See [holding].
 	held.runID = req.RunID
+	held.room.Bind(req.RunID)
 	// THE PARTITION, not the identity: this records that N events were
 	// MERGED, and merging is what the partition key decides. The two differ
 	// for a direct message's thread reply, where the record would otherwise
@@ -1036,6 +1092,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 						"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 					return result
 				}
+			}
+			// AND A QUOTA ANOTHER NODE'S BOX FILLED FIRST: what this turn
+			// started on keeps the wait it had in the line for room, where
+			// its redelivery asks again.
+			if errors.Is(err, sandbox.ErrNoRoom) {
+				held.room.KeepPlace()
 			}
 			// Nothing this turn did can be proven to have left the
 			// engine, and nothing about the failure says it will recur,
@@ -1602,12 +1664,12 @@ func infrastructureFailure(err error) bool {
 // A partial overlap matters: a redelivery of (A, B) after (A, B, C) was worked
 // drops A and B and runs C.
 //
-// TWO KEYS PER CHAT MESSAGE, either of which drops it: the delivery's own, and
-// the message's identity on its chat backend, which a LATER turn records when
-// its thread block showed it waiting (workedthrough.go): a failed message
-// coming round behind newer mail is not answered again, out of order. It
-// reports the events covered ONLY by the second key, so the skip record says a
-// later turn answered them in their thread.
+// A CHAT MESSAGE HAS MORE KEYS THAN ITS DELIVERY'S OWN, any of which drops it:
+// its identity on its chat backend, which a LATER turn records when its thread
+// block showed it waiting (workedthrough.go), so a failed message coming round
+// behind newer mail is not answered again, out of order; and, where it asks the
+// seat for nothing, that a later turn was shown it at all. It reports which one
+// covered each event, for the skip record.
 func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause) {
 	out, skipped, _, _ := d.dropWorkedTelling(ctx, handle, evs)
 	return out, skipped
@@ -1649,6 +1711,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			given = append(given, ev.ID)
 		}
 		chat, edit, isChat := chatKeyOf(ev)
+		shown, hasShown := shownKeyOf(ev)
 		switch {
 		case worked[workkey.Derive([]string{ev.ID.String()})]:
 			drops[ev.ID] = skipWorked
@@ -1656,6 +1719,8 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			drops[ev.ID] = skipEditInThread
 		case isChat && worked[chat]:
 			drops[ev.ID] = skipInThread
+		case hasShown && worked[shown]:
+			drops[ev.ID] = skipShown
 		case d.absorbed(ctx, handle, ev, marks):
 			drops[ev.ID] = skipAbsorbed
 		}
@@ -1833,12 +1898,16 @@ func (d *Dispatcher) givenBackBy(ctx context.Context, handle, trigger string,
 
 // deliveryKeys is every completion-ledger key that drops ev's delivery
 // ([Dispatcher.dropWorked]): its own, and a chat message's identity on its
-// backend. ONE FUNCTION, so a wake the router hands a running run is claimed by
-// exactly the keys its delivery is dropped by (wakerouter.go).
+// backend, answered or, where it asks nothing, shown. ONE FUNCTION, so a wake
+// the router hands a running run is claimed by exactly the keys its delivery is
+// dropped by (wakerouter.go).
 func deliveryKeys(ev *events.Event) []string {
 	keys := []string{workkey.Derive([]string{ev.ID.String()})}
 	if chat, _, ok := chatKeyOf(ev); ok {
 		keys = append(keys, chat)
+	}
+	if shown, ok := shownKeyOf(ev); ok {
+		keys = append(keys, shown)
 	}
 	return keys
 }
@@ -1889,7 +1958,7 @@ func (d *Dispatcher) recordWorked(ctx context.Context, handle string, req Reques
 		// AND THE MESSAGES IT ANSWERED WITHOUT BEING WOKEN FOR THEM — the
 		// waiting messages its thread block showed it. See
 		// workedthrough.go.
-		keys = append(keys, res.WorkedThrough...)
+		keys = append(append(keys, res.WorkedThrough...), res.ShownThrough...)
 		for _, key := range keys {
 			if err := d.Completions.Record(ctx, handle, key, "", now); err != nil {
 				log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err)
@@ -2211,6 +2280,8 @@ func (d *Dispatcher) noteSkipped(ctx context.Context, handle string, all, surviv
 			reason = "a later turn was shown this message waiting in its thread and answered it there"
 		case skipEditInThread:
 			reason = "a later turn was shown this edit waiting in its thread and answered it there"
+		case skipShown:
+			reason, disposition = "a completed turn was shown this message in its thread, and it asks nothing", types.DispositionAbsorbed
 		case skipAbsorbed:
 			reason, disposition = "a completed turn already read its conversation past it, and it asks nothing", types.DispositionAbsorbed
 		case skipJoined:

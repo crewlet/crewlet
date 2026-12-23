@@ -71,18 +71,18 @@ case "$(printf %s "${QWEN_DEBUG_LOG_FILE-}" | tr -d '[:space:]' | tr '[:upper:]'
 `
 }
 
-// qwenRecallWords reads the chat file's new lines and then the debug log's, and
-// prints the marks of a recall given up ([sideMark]) and of one lost and sent
-// again ([lostRequestMark]).
+// qwenRecallWords reads the session's new records ([qwenNewLines]) and then the
+// debug log's lines, and prints the marks of a recall given up ([sideMark]) and of
+// one lost and sent again ([lostRequestMark]).
 //
-// EACH FAILED REQUEST IS ONE LINE IN THE LOG, WHOSEVER IT WAS, and one in the chat
-// file where it was the main agent's or a subagent's, retried or not: so those the
-// chat file lacks are the recall's ([qwenLost] marks the others), one refused with
+// EACH FAILED REQUEST IS ONE LINE IN THE LOG, WHOSEVER IT WAS, and one record of the
+// session's where it was the main agent's or a subagent's, retried or not: so those
+// the records lack are the recall's ([qwenLost] marks the others), one refused with
 // a status or never connected left out of both. One the run's stop cut off is in
-// neither; one whose sign-in had expired is in the chat file alone, never sent. `Retry aborted by signal` is a
-// recall given up as it waited to send again: after a refusal it bills nothing,
-// after a connection that broke it leaves the last one unanswered. The other two
-// are one cut off before its reply and inside it.
+// neither; one whose sign-in had expired is in the records alone, never sent.
+// `Retry aborted by signal` is a recall given up as it waited to send again: after
+// a refusal it bills nothing, after a connection that broke it leaves the last one
+// unanswered. The other two are one cut off before its reply and inside it.
 const qwenRecallWords = `function over() { if (e) l += t; e = 0 }
 /` + unreadRecordERE + `/ { u = 1; next }
 /^[{].*"event.name":"qwen-code.api_error"/ { if (!/"status_code":/ && !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|login credentials are no longer valid/) c++; next }
@@ -100,12 +100,12 @@ e && /statusCode: / { t = 0 }
 // added to its chat file (cf, past its line n). Where the log was not kept or is
 // gone, a run that started with a memory may have asked for one: on a release not
 // measured that is [sideUnreadMark], on one measured [recallLogMissingMark]. Then
-// the log's files go. unreadRecordShell is its caller's.
+// the log's files go. unreadRecordShell and [qwenNewLines] are its caller's.
 func qwenRecallRead() string {
 	q := shellword.Quote
 	say := func(mark string) string { return `printf '\n%s\n' ` + q(mark) }
 	return `if [ -n "$cf" ] && [ -n "$(crpast "${n:-0}" "$cf" | tail -n 1)" ]; then
-if [ -n "$qr" ] && crthere "$ql"; then { crpast "${n:-0}" "$cf"; ! crrecord "$ql" || crpast "$qp" "$ql"; } | awk ` +
+if [ -n "$qr" ] && crthere "$ql"; then { qwnew; ! crrecord "$ql" || crpast "$qp" "$ql"; } | awk ` +
 		q(qwenRecallWords+`END { over(); l -= c; if (g > 0 && l > 0) { side = 1; l -= g }; if (u) print "\n" `+awkString(lostUnreadMark)+
 			`; if (l > 0) print "\n" `+awkString(lostRequestMark)+`; if (side) print "\n" `+awkString(sideMark)+` }`) + `
 elif [ -n "$qm" ]; then

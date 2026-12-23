@@ -274,7 +274,7 @@ COMPANY ?=
 .PHONY: help build crewlet install fmt tidy image schema derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
-        require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test chromium node playwright-tree \
+        require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test keep-issue-test chromium node playwright-tree \
         gitlab-up gitlab-down \
         snapshot clean require-node
 
@@ -796,7 +796,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test keep-issue-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
 	@status=0; \
 	$(MAKE) dashboard-test || status=1; \
 	$(MAKE) test TEST_SHARD= || status=1; \
@@ -844,8 +844,8 @@ tidy-check: ## fail if go.mod / go.sum are not tidy (ci: build + vet)
 # repaired by REWRITING the commits (`git rebase --signoff`), which costs
 # nothing before a push and forces a force-push once a review has started.
 #
-# The range is origin/main..HEAD here; ci.yml passes the pull request's own
-# base and head instead, because a fork's origin is the fork.
+# The range is origin/main..HEAD here; ci.yml passes the two sides of the merge
+# commit its run checks out instead, because a fork's origin is the fork.
 signoff-check: ## fail if a commit on this branch is not signed off (ci: sign-off)
 	@scripts/check-signoff.sh
 
@@ -859,8 +859,8 @@ signoff-test: ## run the sign-off gate's own suite (ci: sign-off)
 
 # The ADR number gate: a record a pull request adds under adr/ takes that pull
 # request's number (adr/README.md). It needs the number, which a checkout does
-# not know, so `make check` runs only its suite; ci.yml passes the pull
-# request's own base, head and number.
+# not know, so `make check` runs only its suite; ci.yml passes it, with the two
+# sides of the merge commit its run checks out.
 # ADR_BASE is the main the pull request targets; a fork's clone sets
 # ADR_BASE=upstream/main, since its origin's main may lag and judge others'
 # records. Prefixed, since `?=` takes an exported variable of the same name.
@@ -925,6 +925,13 @@ speech-pin-test: ## run the sherpa-onnx pin check's own suite (ci: build + vet)
 # in a few seconds. It needs git, curl, python3 and sha256sum (or shasum).
 docs-changed-test: ## run the docs site comparison's own suite (ci: build + vet)
 	@scripts/docs-changed_test.sh
+
+# The OWN SUITE of scripts/keep-issue.cjs, which keeps each scheduled check's
+# one issue (pins.yml, harnesses.yml): script no Go test reaches, whose wrong
+# answer opens another issue every run, or closes one that still holds. It runs
+# the real script against a stand-in for GitHub: no network, under a second.
+keep-issue-test: require-node ## run the scheduled checks' issue script's own suite (ci: build + vet)
+	@node --test scripts/keep-issue_test.mjs
 
 # The OWN SUITE of the floor Node's recipe (scripts/node.sh) and of its weekly
 # pin check (scripts/node-pin-check.sh), for git-test's reasons: shell no Go
@@ -1191,7 +1198,8 @@ require-npm: ## fail unless npm is on PATH (every dashboard target and the suite
 
 require-node: ## fail unless node is on PATH (the e2e client replay, the OpenCode plugin and Kimi Code driver probes, and the box helper's and the browser screen's cases need it)
 	@command -v node >/dev/null 2>&1 || { \
-	  echo "node is not on PATH, and four of the suite's gates need it."; \
+	  echo "node is not on PATH, and scripts/keep-issue.cjs's suite and four of"; \
+	  echo "  the test suite's gates need it."; \
 	  echo "  internal/e2e's client replay runs the dashboard's own protocol"; \
 	  echo "  module over the frames a real engine produced,"; \
 	  echo "  internal/sandbox/executor runs the OpenCode plugins and"; \

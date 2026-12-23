@@ -77,6 +77,32 @@ func TestEveryDomainGetsANodeLocalLedgerSweepAndNoAnchorSweep(t *testing.T) {
 	}
 }
 
+// EACH NODE SWEEPS THE NAMES OF ITS OWN RECORDS, WITH NO HORIZON: how far the log was
+// trimmed bounds them, so a job with a cutoff would forget a record a peer still asks for.
+func TestTheNamesOfRecordsAreSweptOnEveryNodeWithoutAnAge(t *testing.T) {
+	t.Parallel()
+	swept := map[string]int{}
+	sweep := func(name string) func(context.Context) (int64, error) {
+		return func(context.Context) (int64, error) { swept[name]++; return 7, nil }
+	}
+	jobs := maintenance.ConsumedJobs(map[string]func(context.Context) (int64, error){
+		"tracker": sweep("tracker"), "pages": sweep("pages")})
+	if len(jobs) != 2 || jobs[0].Name != "pages_consumed" || jobs[1].Name != "tracker_consumed" {
+		t.Fatalf("two logs produced %+v, want one sweep each", jobs)
+	}
+	for _, j := range jobs {
+		if j.Scope != maintenance.NodeLocal || j.Horizon != nil {
+			t.Errorf("%s runs at %v scope with a horizon of %v, want every node and none", j.Name, j.Scope, horizonOf(j))
+		}
+		if n, err := j.Run(t.Context(), time.Now(), time.Now()); err != nil || n != 7 {
+			t.Errorf("%s = %d, %v, want its own log's 7", j.Name, n, err)
+		}
+	}
+	if swept["tracker"] != 1 || swept["pages"] != 1 {
+		t.Errorf("the jobs swept %v, want each log once", swept)
+	}
+}
+
 // horizonOf is what a job's horizon answers now, and zero for a job that
 // carries none.
 func horizonOf(j maintenance.Job) time.Duration {

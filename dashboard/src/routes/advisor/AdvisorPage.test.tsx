@@ -51,6 +51,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
     path: "",
     entries: null,
     explanation: null,
+    look: null,
     state: "open",
     close_reason: null,
     ineffective: null,
@@ -273,6 +274,40 @@ test("each row says its numbers and what became of it, and Details when it was c
     .find((li) => li.textContent?.includes("Fresh one"))!;
   fireEvent.click(within(fresh).getByRole("button", { name: /Details/ }));
   expect(await within(fresh).findByText(/checked 4 minutes ago/)).toBeDefined();
+});
+
+// A CAUSE THE ADVISOR'S MODEL FOUND IS SAID ON THE LIST, so a reader knows which findings
+// are explained without opening each, and Details say it in place of the model's
+// explanation, which only retells the numbers. A look that found none adds nothing.
+//
+// Mutations, each red: mark one that found no cause; say the explanation beside it.
+test("a row says a cause was found, and Details say which", async () => {
+  const look = (outcome: string, cause: string) => ({
+    at: ago(20.5),
+    outcome,
+    cause,
+    advice: "",
+    read: [],
+  });
+  const { answer } = engine([
+    finding({
+      title: "Explained one",
+      explanation: "It came up 14 times.",
+      look: look("by_hand", "The sign-in ran out."),
+    }),
+    finding({ title: "Unclear one", look: look("unclear", "The disk has room.") }),
+  ]);
+  mount(answer);
+  await screen.findByText("Explained one");
+  expect(screen.getAllByText(/cause found/)).toHaveLength(1);
+  const row = screen
+    .getAllByRole("listitem")
+    .find((li) => li.textContent?.includes("Explained one"))!;
+  expect(row.textContent).toContain("cause found 20 minutes ago");
+  fireEvent.click(within(row).getByRole("button", { name: /Details/ }));
+  expect(await within(row).findByText("The Advisor's model looked into it:")).toBeDefined();
+  expect(row.textContent).toContain("The sign-in ran out.");
+  expect(row.textContent).not.toContain("It came up 14 times.");
 });
 
 test("a fix's press says what it does and opens its Apply in place, on a re-check", async () => {

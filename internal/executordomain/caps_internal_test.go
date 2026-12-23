@@ -140,6 +140,7 @@ func worstEnding() executorkeep.Ending {
 		LastWord: &executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62},
 		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: worst(executorkeep.SessionIDMaxBytes),
 			Loss: executorkeep.Loss(word)}}, executorkeep.SpentMaxSessions),
+		Unstarted: &executorkeep.Unstarted{Session: worst(executorkeep.SessionIDMaxBytes), Times: executorkeep.UnstartedLimit},
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{{Loss: executorkeep.Loss(word),
 			Instead: executorkeep.Instead(word), LostTurn: worst(executorkeep.TurnIDMaxBytes),
 			OlderTurn: worst(executorkeep.TurnIDMaxBytes), Detail: worst(executorkeep.UnkeptReasonMaxBytes)}},

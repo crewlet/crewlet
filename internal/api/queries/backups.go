@@ -284,8 +284,13 @@ func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 			logs[stream] = true
 		}
 	}
+	var generations map[string]uint32
+	if s.LogGenerations != nil {
+		generations = s.LogGenerations(ctx)
+	}
 	for stream := range logs {
-		if newest, ok := coord.NewestBackupOf(countedPoints, stream); ok {
+		present, shared := generations[stream]
+		if newest, ok := coord.NewestBackupOf(countedPoints, stream, present, !shared); ok {
 			read[coord.BackupPointKey(newest)] = true
 		}
 	}

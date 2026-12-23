@@ -1048,9 +1048,17 @@ codex:
   #   default_tools_approval_mode
   #                            "approve": a headless run asks nobody, and an
   #                            unapproved call is refused.
-  #   omit_tools_from          ["deferred"]: without it codex offers the
-  #                            server's tools only behind its tool_search
-  #                            tool, and the model saw none of them.
+  #   omit_tools_from          ["code_mode", "deferred"]: the server's tools
+  #                            are the model's own on every model. Without
+  #                            "deferred" codex offers them only behind its
+  #                            tool_search tool, and the model saw none of
+  #                            them. Without "code_mode" a model codex's own
+  #                            catalogue marks code_mode_only (every one it
+  #                            lists but one, on 0.171.0 and 0.180.0) calls
+  #                            them from inside a program: the rollout showed
+  #                            the program and no call of the server's, and
+  #                            each call named an id of its own (measured on
+  #                            0.180.0), so no call joined its request.
   #
   # A failed run's stdout says why in two events, by field: an `error` with a
   # message, and `turn.failed` with the same. The items around them carry
@@ -1111,7 +1119,7 @@ codex:
       - "-c"
       - 'mcp_servers.crewlet.default_tools_approval_mode="approve"'
       - "-c"
-      - 'mcp_servers.crewlet.omit_tools_from=["deferred"]'
+      - 'mcp_servers.crewlet.omit_tools_from=["code_mode","deferred"]'
     tool_timeout_seconds: 600
     concurrency: at_once
     failure_events:
@@ -1598,7 +1606,7 @@ qwen-code:
     - sentinel: "[API Error: 429"
   # A SEAT'S RUN ENDS ON A SPENT QUOTA ONLY IN ITS HELPER'S LIMIT LINE. Over
   # ACP, Qwen Code flattens every 429 to "Rate limit exceeded. Try again
-  # later." (0.28.4), and only the session's chat file keeps the provider's
+  # later." (0.28.4), and only its records of requests keep the provider's
   # words, in the error record of each failed request. The helper quotes the
   # record of the request that failed last, and only once Qwen Code failed the
   # turn on the 429 (the executor's limitGate reads the line only from a run
@@ -3839,12 +3847,21 @@ kimi-code:
   # ends an executor run's record, which the in-box runner adds to its stream
   # from the session's wire.jsonl once the run is over (kimi.go, kimiUsage).
   # Measured against a stand-in model, NOT Moonshot's service: a 429 ends the
-  # turn on `provider.rate_limit` with the body's words.
+  # turn on `provider.rate_limit` with the body's words. On 2.10.2 one whose body
+  # names a used-up quota (`insufficient_quota`, or Moonshot's
+  # `exceeded_current_quota_error`) is a class of its own, asked once and never
+  # again: it ends the turn on `provider.api_error`, a 500's code, and the
+  # error's name alone tells it.
   limit_events:
     - in: record
       match:
         - {path: ["type"], equals: "turn.ended"}
         - {path: ["error", "code"], equals: "provider.rate_limit"}
+      said_path: ["error", "message"]
+    - in: record
+      match:
+        - {path: ["type"], equals: "turn.ended"}
+        - {path: ["error", "name"], equals: "APIProviderQuotaExhaustedError"}
       said_path: ["error", "message"]
   auth_events:
     - in: record
