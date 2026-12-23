@@ -2359,6 +2359,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// answered by a sound data node. Two gates because the remedies differ
 		// ([Engine.SeatsServiceable]).
 		SeatsServiceable: e.SeatsServiceable,
+		BrokerLink:       e.BrokerLink,
 		Profile:          e.profile,
 		// What this node is doing, advertised on every heartbeat: only the node
 		// running a seat knows its in-flight count and drain state, and /health
