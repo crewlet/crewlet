@@ -26,11 +26,11 @@ const (
 	// territories, about 75 KiB, with room for longer texts beside them. Sealed
 	// for an approval, a body of it stays within sandbox.MaxHeldArgsBytes.
 	maxBodyBytes = 128 << 10
-	// maxRefs bounds the resources one call may name, territories and other
-	// reference data aside: each is placed before the call is made, an app's
-	// price point by a read of its own. A price in each of Apple's 175
-	// territories fits.
-	maxRefs      = 200
+	// maxRefs bounds the resources of one call that a read places in an app: an
+	// app's price point takes one each, and two prices in each of Apple's 175
+	// territories are 350. The refusal past it never says to split the call,
+	// since Apple doesn't say whether a second price schedule replaces the first.
+	maxRefs      = 400
 	maxListLimit = 200
 )
 
@@ -342,13 +342,13 @@ func namedBy(m *made) ([]namedRef, error) {
 	}
 	placed := 0
 	for _, r := range out {
-		if !referenceTypes[r.Type] {
+		if topology().owned[r.Type] {
 			placed++
 		}
 	}
 	if placed > maxRefs {
-		return nil, invalid("the call names %d resources, and at most %d are checked before it is made: split it.",
-			placed, maxRefs)
+		return nil, invalid("the call names %d resources whose app has to be found before it is made, and it may "+
+			"name at most %d: name fewer.", placed, maxRefs)
 	}
 	return out, nil
 }

@@ -177,27 +177,56 @@ func TestEveryResourceABodyNamesIsHeldToTheAgentsApps(t *testing.T) {
 	}
 }
 
-// ONE CALL NAMES AT MOST 200 RESOURCES, its territories aside: an offer and
-// its price in each of 199 territories are read together, and one more is
-// refused before a request is made.
+// ONE CALL NAMES AT MOST 400 RESOURCES THAT A READ PLACES: a price schedule of
+// 400 price points is taken with a read of each, its territories aside, and one
+// of 401 is refused before a request is made. Resources no app owns need no
+// read, and are not counted.
 //
-// Mutation: drop the bound, or count the territories, and this fails.
+// Mutation: move the bound either way, or count every resource the call names,
+// and this fails.
 func TestACallNamesABoundedNumberOfResources(t *testing.T) {
 	t.Parallel()
-	for prices, want := range map[int]growth.RefusalKind{199: "", 200: growth.RefusedInvalid} {
-		var territories []string
-		for i := range prices {
-			territories = append(territories, fmt.Sprintf("T%03d", i))
+	for points, want := range map[int]growth.RefusalKind{400: "", 401: growth.RefusedInvalid} {
+		s := &store{answers: map[string]string{}}
+		err := prepare(t, s, false, appstoreconnect.ToolPublish, "appPriceSchedules_createInstance", "", s.schedule(points))
+		reads := 0
+		for _, k := range s.kids {
+			if strings.Contains(k, "/appPricePoints/") {
+				reads++
+			}
 		}
-		s := &store{}
-		err := prepare(t, s, false, appstoreconnect.ToolPublish, "subscriptionPromotionalOffers_updateInstance", "PO1",
-			offerPrices(territories...))
-		if refusal(err) != want || (err != nil) != (want != "") || (want == "") != (len(s.prices) == 1) ||
-			want != "" && len(s.kids) != 0 {
-			t.Errorf("an offer of %d prices = %v after %d requests and %d reads of the prices, want refusal %q",
-				prices, err, len(s.kids), len(s.prices), want)
+		if refusal(err) != want || (err != nil) != (want != "") || want == "" && reads != points || want != "" && len(s.kids) != 0 {
+			t.Errorf("a schedule of %d price points = %v after %d requests, %d of them for a price point, want refusal %q",
+				points, err, len(s.kids), reads, want)
 		}
 	}
+	var testers []any
+	for i := range 401 {
+		testers = append(testers, named("betaTesters", fmt.Sprintf("T%d", i)))
+	}
+	s := &store{}
+	err := prepare(t, s, true, appstoreconnect.ToolPublish, "betaGroups_betaTesters_createToManyRelationship", "G1",
+		object{"data": testers})
+	if err != nil || s.asked("betaTesters") {
+		t.Errorf("a group given 401 testers = %v after the requests %v, want it taken with no read of a tester", err, s.kids)
+	}
+}
+
+// schedule is the body of a price schedule of app 111's with a price at each of
+// that many price points, A0, A1 and on, which s then answers as the app's.
+func (s *store) schedule(points int) object {
+	var prices, included []any
+	for i := range points {
+		id, price := fmt.Sprintf("A%d", i), fmt.Sprintf("${price-%d}", i)
+		s.answers["/v3/appPricePoints/"+id] = `{"data": {"type": "appPricePoints", "id": "` + id +
+			`", "relationships": {"app": {"data": {"type": "apps", "id": "111"}}}}}`
+		prices = append(prices, named("appPrices", price))
+		included = append(included, object{"type": "appPrices", "id": price,
+			"relationships": object{"appPricePoint": related(named("appPricePoints", id))}})
+	}
+	return object{"data": object{"type": "appPriceSchedules", "relationships": object{
+		"app": related(named("apps", "111")), "baseTerritory": related(named("territories", "USA")),
+		"manualPrices": related(prices)}}, "included": included}
 }
 
 // offerPrices is the body of a change to the promotional offer PO1, a price point

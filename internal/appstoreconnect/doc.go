@@ -61,7 +61,8 @@
 // point's ID, and an app's bundle ID, which is held to the seat's apps and
 // places nothing. One the body itself creates, under an ID of Apple's
 // `${new-price}` shape, is in no app yet and passes. One call names at most
-// maxRefs, and a resource whose type or ID can't be read is refused.
+// maxRefs that a read places, and a resource whose type or ID can't be read is
+// refused.
 //
 // Placement reads up the resource's to-one links to its app where its
 // instance read can include one, which is exact; it searches down from the
