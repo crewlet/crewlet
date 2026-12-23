@@ -45,6 +45,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 
@@ -203,10 +204,47 @@ def _continues(session, pinned):
             child[1] != "tool" and pinned not in markers)
 
 
+# Where a process keeps the hooks this plugin first registered in it: a module of its own, since Hermes drops the
+# plugin's from sys.modules as it reloads it.
+_KEPT = "crewlet_runner_hooks"
+
+
+class _Hooks:
+    """The hooks of one registration, in order, each a (name, callback)."""
+
+    def __init__(self):
+        self.all = []
+
+    def register_hook(self, name, callback):
+        self.all.append((name, callback))
+
+
 def register(ctx):
-    settings = _settings()
-    if not settings:
-        return
+    """Registers the run's hooks: THE SAME ONES EACH TIME HERMES LOADS THE PLUGIN IN A PROCESS. Hermes unloads and
+    loads every plugin of a running gateway again where one is installed, as its own default plugins are in the
+    background of a new home's first run (measured on 1.1.0: once before the turn and once inside it). Hooks made
+    anew would know nothing of the turn, so no later checkout is handed in it, and beside what the earlier loads
+    left running a lost request is marked once a load and a note is steered again in the gateway's next turn.
+    UNDER A LOCK OF THE PROCESS'S OWN: Hermes loads under its plugin manager's, and a gateway can have a manager for
+    each profile."""
+    fresh = types.ModuleType(_KEPT)
+    fresh.lock = threading.Lock()
+    kept = sys.modules.setdefault(_KEPT, fresh)
+    with kept.lock:
+        if not hasattr(kept, "hooks"):
+            settings = _settings()
+            if not settings:
+                return
+            hooks = _Hooks()
+            _hook_up(hooks, settings)
+            kept.hooks = hooks.all
+    for name, callback in kept.hooks:
+        ctx.register_hook(name, callback)
+
+
+def _hook_up(ctx, settings):
+    """The run's hooks, registered with ctx, and what works beside them: the lost requests' log handler and the
+    notes' poll."""
     record = settings.get("record")
     skills = settings.get("skills") or {}
     skills_file = settings.get("skills_url_file")

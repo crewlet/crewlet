@@ -18,7 +18,8 @@ import (
 // stand-in's interpreter and modules: it records in $HOME/seen the system
 // prompt the run launched with and the home's skills; loads the run's
 // plugin in a stand-in gateway and fires its turn and its first response
-// (the run's window); where $HOME/clone-src names a directory, copies it to
+// (the run's window); where $HOME/reload is, loads the plugin again, as Hermes
+// does within a turn; where $HOME/clone-src names a directory, copies it to
 // $HOME/clone-dst as a clone during a tool call would and fires the plugin's
 // transform_tool_result for a delegated subagent's call, then three times for
 // the main loop's, recording each answer and the home's skills after them
@@ -39,15 +40,20 @@ def skills():
 record("prompt", os.environ.get("HERMES_EPHEMERAL_SYSTEM_PROMPT"))
 record("skills", skills())
 spec = importlib.util.spec_from_file_location("crewlet_plugin", os.path.join(hermes, "plugins", "crewlet-runner", "__init__.py"))
-plugin = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(plugin)
 hooks = {}
 class Ctx:
     def register_hook(self, name, fn, **kw):
         hooks[name] = fn
-plugin.register(Ctx())
+def load():
+    plugin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    hooks.clear()
+    plugin.register(Ctx())
+load()
 hooks["pre_llm_call"](session_id="main")
 hooks["post_api_request"](session_id="main", context_length=262144, usage={}, response={})
+if os.path.exists(os.path.join(home, "reload")):
+    load()
 clone = os.path.join(home, "clone-src")
 if os.path.exists(clone):
     src, dst = open(clone).read(), open(os.path.join(home, "clone-dst")).read()
@@ -343,6 +349,33 @@ func TestAHermesWhoseReadCodeMovedStartsWithoutItsCheckouts(t *testing.T) {
 		if strings.Count(errs, line) != 1 {
 			t.Errorf("the run's error stream says %q %d times, want once:\n%s", line, strings.Count(errs, line), errs)
 		}
+	}
+}
+
+// A HERMES THAT LOADS THE RUN'S PLUGIN AGAIN WITHIN ITS TURN STILL HANDS A LATER
+// CLONE: a release that installs its default plugins in the background of a new
+// home's first run has the gateway load every plugin again, whenever the install
+// is done.
+//
+// Mutation: make the hooks anew at each load, and nothing is said of the clone.
+func TestAHermesThatReloadsItsPluginsWithinTheTurnStillHandsALaterClone(t *testing.T) {
+	t.Parallel()
+	runner, box, _ := hermesCheckoutBox(t)
+	late := t.TempDir()
+	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n"}) {
+		plantFile(t, filepath.Join(late, rel), body)
+	}
+	plant(t, box, map[string]string{"reload": "", "clone-src": filepath.Join(late, "late"),
+		"clone-dst": filepath.Join(box.Home(), "workspace", "late")})
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
+	errs := boxFile(t, box, executor.PathsFor(box).Err())
+	if !res.Success {
+		t.Fatalf("the run failed: %s\n%s", res.Error, errs)
+	}
+	var nested map[string]*string
+	seenBy(t, box, "nested", &nested)
+	if got := deref(nested["main-1"]); !strings.Contains(got, "LATE-INSTRUCTIONS") {
+		t.Errorf("the main loop's next result was %q, without the clone's instructions\n%s", got, errs)
 	}
 }
 

@@ -429,6 +429,83 @@ for pause in json.loads(sys.argv[4]):
 print(json.dumps({"results": out, "rendering": sorted(m._renders), "outlasted": outlasted}))
 `
 
+// hermesReloadProbe loads the plugin argv[1] three times in one process, the first
+// two at once, under the settings argv[2], and prints what is there once: the notes' polls, the marks in
+// the record for one lost request, and the open file argv[3] after a request the
+// first load's hooks saw sent and the last's saw answered.
+const hermesReloadProbe = `import importlib.util, json, logging, os, sys, threading
+os.environ["CREWLET_HERMES_PLUGIN"] = sys.argv[2]
+both = threading.Barrier(2)
+def meet(settings):
+    try:
+        both.wait(1)
+    except threading.BrokenBarrierError:
+        pass
+    return settings()
+def load():
+    hooks = {}
+    class Ctx:
+        def register_hook(self, name, fn, **kw):
+            hooks.setdefault(name, []).append(fn)
+    spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    settings = m._settings
+    m._settings = lambda: meet(settings)
+    m.register(Ctx())
+    return hooks
+def fire(hooks, name, **kw):
+    for fn in hooks[name]:
+        fn(**kw)
+loads = []
+at_once = [threading.Thread(target=lambda: loads.append(load())) for _ in range(2)]
+for t in at_once:
+    t.start()
+for t in at_once:
+    t.join()
+first = loads[0]
+fire(first, "pre_api_request", api_request_id="r1")
+last = load()
+logging.getLogger("agent.stream_diag").warning("Stream drop on attempt 1/3")
+lost = open(json.load(open(sys.argv[2]))["record"]).read().count("request_lost")
+fire(last, "post_api_request", api_request_id="r1", usage={}, response={})
+print(json.dumps({"polls": sum(t.name == "crewlet-notes" for t in threading.enumerate()), "lost": lost,
+                  "open": open(sys.argv[3]).read(), "hooks": {n: len(f) for n, f in last.items()} ==
+                  {n: len(f) for n, f in first.items()}}))
+sys.stdout.flush()
+os._exit(0)
+`
+
+// A PLUGIN HERMES LOADS AGAIN IN A RUNNING GATEWAY GOES ON AS ONE: its notes are
+// polled once, a lost request is marked once, and a request sent before the load
+// and answered after it is no longer open.
+//
+// Mutation: make the hooks anew at each load, and all three go red; register none
+// at a later load, and the open request stays; let two loads in at once, and the
+// notes are polled twice.
+func TestAHermesPluginLoadedAgainGoesOnAsOne(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
+	plugin, _ := hermesPluginOf(t, sandbox.RunRequest{})
+	dir := t.TempDir()
+	open := filepath.Join(dir, "open")
+	settings, err := json.Marshal(map[string]any{"record": filepath.Join(dir, "record"), "open": open,
+		"notes_url_file": filepath.Join(dir, "none")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(python, "-I", "-c", hermesReloadProbe, plugin, filepath.Join(dir, "settings.json"), open).Output()
+	if err != nil {
+		t.Fatalf("the plugin loaded again: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(out)), `{"polls": 1, "lost": 1, "open": "", "hooks": true}`; got != want {
+		t.Errorf("a plugin loaded three times does %s, want %s", got, want)
+	}
+}
+
 // HERMES'S RENDER OF A LATER CHECKOUT IS BOUNDED, NEVER STARTED TWICE, AND
 // SAID ONCE IT KEEPS FAILING: every firing finding a render running (a
 // parallel batch's too) waits on it within its bound; a late result serves a

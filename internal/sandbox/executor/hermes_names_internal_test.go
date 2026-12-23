@@ -48,7 +48,8 @@ for path in sys.argv[1:3]:
         elif isinstance(node, ast.Assign) and ast.unparse(node.value) == "mcp_config()":
             held[node.targets[0].id] = carry.MCP_PLACES
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("register_hook", "rpc"):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and \
+                node.func.attr in ("register_hook", "rpc") and isinstance(node.args[0], ast.Constant):
             module = "gateway" if node.func.attr == "rpc" else "hermes_cli.plugins"
             read.add((module, repr(ast.literal_eval(node.args[0]))))
         if isinstance(node, ast.Call):
