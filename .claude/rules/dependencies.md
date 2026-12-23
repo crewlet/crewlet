@@ -8,6 +8,7 @@ paths:
   - "scripts/*-pin*"
   - "scripts/{git,chromium,node}.sh"
   - "scripts/playwright-tree*.sh"
+  - "scripts/keep-issue*"
   - "internal/config/toolservers_test.go"
   - "internal/mcp/catalogue/**"
   - ".claude/worktrees/*/{go.mod,go.sum,Dockerfile,docker-compose.yml}"
@@ -18,6 +19,7 @@ paths:
   - ".claude/worktrees/*/scripts/*-pin*"
   - ".claude/worktrees/*/scripts/{git,chromium,node}.sh"
   - ".claude/worktrees/*/scripts/playwright-tree*.sh"
+  - ".claude/worktrees/*/scripts/keep-issue*"
   - ".claude/worktrees/*/internal/config/toolservers_test.go"
   - ".claude/worktrees/*/internal/mcp/catalogue/**"
 ---
@@ -47,3 +49,4 @@ Dependabot watches every manifest (the workflows, `go.mod`, `dashboard/package.j
 - The Chromiums the suite drives: `chromium-pin.env` (the Chrome for Testing pins), `chromium.sh` (the one recipe that fetches them), `chromium-pin-check.sh` (the weekly check above), and their suite `chromium-pin_test.sh`.
 - The floor Node, the oldest the box helper supports: `node-pin.env` (the release's pins), `node.sh` (the one recipe that fetches it, keeping its npm), `node-pin-check.sh` (the weekly check above, with `node-release-keys.asc`), and their suite `node-pin_test.sh`.
 - The Playwright tree the suite installs: `playwright-tree.sh` (the one recipe that installs `internal/browser/boxhelper/tree`'s lock with npm, for `make playwright-tree`), and its suite `playwright-tree_test.sh`.
+- The one script the scheduled checks keep their issues with, `keep-issue.cjs`, and its suite `keep-issue_test.mjs` (`make keep-issue-test`).
