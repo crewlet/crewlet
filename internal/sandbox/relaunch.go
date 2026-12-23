@@ -174,7 +174,7 @@ func (s *CoordStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptO
 		return fmt.Errorf("sandbox: run %s's result is %d bytes, past the %d the store holds", run.TurnID,
 			len(raw), RowBytes)
 	}
-	_, _, err = s.runs.MutateSandboxRunPart(ctx, run.TurnID, coord.RunOutcome,
+	_, _, err = s.runs.MutateSandboxRunPart(ctx, run.TurnID, coord.RunResult,
 		func(coord.Record, bool) ([]byte, error) { return raw, nil })
 	if err != nil {
 		return fmt.Errorf("sandbox: keep run %s's result: %w", run.TurnID, err)
@@ -185,7 +185,7 @@ func (s *CoordStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptO
 // Outcome reads the result kept of run's job. See the contract on
 // [PendingStore].
 func (s *CoordStore) Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error) {
-	record, found, err := s.runs.SandboxRunPart(ctx, run.TurnID, coord.RunOutcome)
+	record, found, err := s.runs.SandboxRunPart(ctx, run.TurnID, coord.RunResult)
 	switch {
 	case err != nil:
 		return KeptOutcome{}, false, fmt.Errorf("sandbox: read run %s's kept result: %w", run.TurnID, err)
