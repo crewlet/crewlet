@@ -527,14 +527,15 @@ func TestACarriedOnRunReadsWhatBecameOfItsTask(t *testing.T) {
 	}
 }
 
-// A TURN'S FIRST BRIEF SAYS THAT ITS TASK ENDED AFTER WHAT STARTED THE TURN: its message
-// may have waited for room or for a run of its conversation, and the notice of the end
-// was news to no run. What started the turn is not told it again, and a tracker that does
-// not answer keeps no turn from launching.
+// A TURN'S FIRST BRIEF SAYS THAT ITS TASK IS OVER, and whether it was before the words that
+// started the turn or came after them: they may be about a finished task, or have waited
+// for room or for a run of their conversation, the notice of the end being news to no run.
+// What started the turn is not told it again, and a tracker that does not answer keeps no
+// turn from launching.
 //
 // Mutations, each red: read it for a relaunch alone; tell an end that started the turn;
-// or go by when the turn began, by which every such end is old.
-func TestAFirstBriefSaysItsTaskEndedWhileItsMessageWaited(t *testing.T) {
+// go by when the turn began, by which every such end is old; or leave out one over before.
+func TestAFirstBriefSaysItsTaskIsOver(t *testing.T) {
 	t.Parallel()
 	asked := time.Now().UTC().Add(-time.Hour)
 	over := itemTask("t-1", worklet.StatusCancelled)
@@ -543,10 +544,12 @@ func TestAFirstBriefSaysItsTaskEndedWhileItsMessageWaited(t *testing.T) {
 	for name, c := range map[string]struct {
 		tasks *staleTasks
 		since time.Time
-		told  bool
+		told  string
 	}{
-		"ended while it waited": {tasks: &staleTasks{tasks: tasks}, since: asked, told: true},
-		"started by that end":   {tasks: &staleTasks{tasks: tasks}, since: over.StatusEnteredAt},
+		"ended while it waited": {tasks: &staleTasks{tasks: tasks}, since: asked, told: "after"},
+		"over when it was written": {tasks: &staleTasks{tasks: tasks}, since: over.StatusEnteredAt.Add(time.Minute),
+			told: "before"},
+		"started by that end": {tasks: &staleTasks{tasks: tasks}, since: over.StatusEnteredAt},
 		"still its seat's": {tasks: &staleTasks{tasks: map[string]worklet.Task{
 			"t-1": itemTask("t-1", worklet.StatusInProgress)}}, since: asked},
 		"not read": {tasks: &staleTasks{failing: map[string]bool{"t-1": true}}, since: asked},
@@ -564,8 +567,11 @@ func TestAFirstBriefSaysItsTaskEndedWhileItsMessageWaited(t *testing.T) {
 			if len(started) != 1 {
 				t.Fatalf("the turn started %d jobs, want its first", len(started))
 			}
-			if told := strings.Contains(started[0].Brief, "ENG-1 was set to cancelled after this work was asked for"); told != c.told {
-				t.Errorf("the first brief says that its task ended: %v, want %v\n%s", told, c.told, started[0].Brief)
+			for _, when := range []string{"before", "after"} {
+				said := "ENG-1 was set to cancelled " + when + " this work was asked for"
+				if told := strings.Contains(started[0].Brief, said); told != (when == c.told) {
+					t.Errorf("the first brief says %q: %v, want its task told as ended %q\n%s", said, told, c.told, started[0].Brief)
+				}
 			}
 		})
 	}

@@ -22,13 +22,17 @@ type TaskLeft struct {
 	// By is who made the change, or gave the task to Holder, "" where the task's
 	// history as read does not say.
 	By string
+
+	// Before says it was over before the turn's work began.
+	Before bool
 }
 
-// LeftSeat is how detail's task ended for seat since a turn of it began at
-// since, false where it did not: a task still the seat's, one that never was
-// (a turn a mention started works on somebody else's), one over by the time the
-// turn began, that very end having started it included, and one the turn itself
-// ended, which is no news to it.
+// LeftSeat is how detail's task ended for seat, whose turn's work began at since,
+// false where it did not: a task still the seat's, one that never was (a turn a
+// mention started works on somebody else's) or was handed on by then, one whose end
+// started the turn, and one the turn itself ended, which is no news to it. ONE OVER
+// BY THEN IS TOLD ([TaskLeft.Before]): words about a finished or a removed task
+// start a turn, and need not say that it is over.
 //
 // detail is read with its history, WHICH ALONE SAYS THE SEAT HELD THE TASK and which
 // turn moved it. The history is one page: a hand-over behind it is not seen, so FALSE IS
@@ -56,7 +60,8 @@ func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, 
 		if !made(entry) {
 			continue
 		}
-		if turn != "" && entry.TurnID == turn || !entry.At.After(since) {
+		if left.Before = entry.At.Before(since); turn != "" && entry.TurnID == turn || entry.At.Equal(since) ||
+			left.Before && ended.IsZero() {
 			return TaskLeft{}, false
 		}
 		left.By = entry.Actor
@@ -67,9 +72,10 @@ func LeftSeat(detail TaskDetail, seat, turn string, since time.Time) (TaskLeft, 
 		}
 		return left, true
 	}
-	if !ended.After(since) {
+	if ended.IsZero() || ended.Equal(since) {
 		return TaskLeft{}, false
 	}
+	left.Before = ended.Before(since)
 	return left, true
 }
 

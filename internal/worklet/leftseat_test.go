@@ -11,11 +11,13 @@ import (
 
 // A TASK LEFT ITS SEAT WHERE SOMEBODY ELSE ENDED IT WHILE THE SEAT'S TURN WORKED ON
 // IT, read off the task's own history as the tracker writes it. What the turn did
-// itself, what was so before it began, a task the seat never held, and one it holds
-// again are no such news.
+// itself, the end that started it, a hand-over from before it began, a task the seat
+// never held, and one it holds again are no such news. A task that was over before is
+// told as one that was.
 //
 // Mutations: leave out the turn, and a run is told its own hand-over as somebody's;
-// leave out the instant, and one started on a finished task is told it just ended;
+// leave out the instant, and one started on a finished task is told it just ended; tell
+// nothing of what was over before, and it works on a finished task unknowing;
 // judge the holder alone, and a run a mention started is told it lost a task it never
 // had; name who took the task from the seat, and a colleague is told to have given it to
 // somebody they never named.
@@ -52,11 +54,11 @@ func TestATaskLeavesItsSeatByWhatOthersDidMeanwhile(t *testing.T) {
 		"never the seat's":       {holder: "qa", steps: []step{handOver("", "ops")}},
 		"cancelled":              {holder: "swe", steps: []step{{patch: set(worklet.StatusCancelled), kind: worklet.ChangeStatus}}, want: &worklet.TaskLeft{Status: worklet.StatusCancelled}},
 		"finished by the turn":   {holder: "swe", steps: []step{{turn: "turn-1", patch: set(worklet.StatusDone), kind: worklet.ChangeStatus}}},
-		"finished before":        {holder: "swe", steps: []step{{patch: set(worklet.StatusDone), kind: worklet.ChangeStatus}}, late: true},
+		"finished before":        {holder: "swe", steps: []step{{patch: set(worklet.StatusDone), kind: worklet.ChangeStatus}}, late: true, want: &worklet.TaskLeft{Status: worklet.StatusDone, Before: true}},
 		"somebody's, finished":   {holder: "qa", steps: []step{{patch: set(worklet.StatusDone), kind: worklet.ChangeStatus}}, want: &worklet.TaskLeft{Status: worklet.StatusDone}},
 		"removed":                {holder: "swe", steps: []step{{remove: true}}, want: &worklet.TaskLeft{Removed: true}},
 		"removed by the turn":    {holder: "swe", steps: []step{{turn: "turn-1", remove: true}}},
-		"removed before":         {holder: "swe", steps: []step{{remove: true}}, late: true},
+		"removed before":         {holder: "swe", steps: []step{{remove: true}}, late: true, want: &worklet.TaskLeft{Removed: true, Before: true}},
 		"begun on its hand-over": {holder: "swe", steps: []step{handOver("", "qa")}, onIt: true},
 		"begun on its finish":    {holder: "qa", steps: []step{{patch: set(worklet.StatusDone), kind: worklet.ChangeStatus}}, onIt: true},
 		"begun on its removal":   {holder: "swe", steps: []step{{remove: true}}, onIt: true},
@@ -175,13 +177,16 @@ func TestAnEndBehindTheHistoryReadNamesNobody(t *testing.T) {
 	finished.Status, finished.StatusGroup = worklet.StatusDone, worklet.GroupDone
 	finished.StatusEnteredAt = began.Add(time.Minute)
 	for name, c := range map[string]struct {
-		task worklet.Task
-		want worklet.TaskLeft
+		task  worklet.Task
+		since time.Time
+		want  worklet.TaskLeft
 	}{
-		"removed":  {removed, worklet.TaskLeft{Key: "ENG-1", Removed: true}},
-		"finished": {finished, worklet.TaskLeft{Key: "ENG-1", Status: worklet.StatusDone}},
+		"removed":  {removed, began, worklet.TaskLeft{Key: "ENG-1", Removed: true}},
+		"finished": {finished, began, worklet.TaskLeft{Key: "ENG-1", Status: worklet.StatusDone}},
+		"finished before": {finished, began.Add(time.Hour),
+			worklet.TaskLeft{Key: "ENG-1", Status: worklet.StatusDone, Before: true}},
 	} {
-		got, left := worklet.LeftSeat(worklet.TaskDetail{Task: c.task}, "swe", "turn-1", began)
+		got, left := worklet.LeftSeat(worklet.TaskDetail{Task: c.task}, "swe", "turn-1", c.since)
 		if !left || got != c.want {
 			t.Errorf("a task %s behind the history read left its seat: %v as %+v, want %+v", name, left, got, c.want)
 		}

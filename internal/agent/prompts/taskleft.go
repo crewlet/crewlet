@@ -22,6 +22,9 @@ type TaskLeft struct {
 
 	// By is who did it, "" where that is not known.
 	By string
+
+	// Before says it was finished or removed before the work was asked for.
+	Before bool
 }
 
 // Section is l as its brief tells it, under the fence token b: STATEMENTS of the
@@ -44,6 +47,10 @@ func (l TaskLeft) Section(b provenance.Boundary) string {
 			did, now = "was handed to "+provenance.Neutralise(b, l.Holder)+by, ""
 		}
 	}
-	return heading + "\n\n" + provenance.Neutralise(b, l.Key) + " " + did + " after this work was asked for" + now +
+	when := " after this work was asked for"
+	if l.Before {
+		when = " before this work was asked for"
+	}
+	return heading + "\n\n" + provenance.Neutralise(b, l.Key) + " " + did + when + now +
 		". Read this as a record of the work's state and weigh it against the task before you carry on."
 }

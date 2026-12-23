@@ -68,11 +68,12 @@ func takenUpAt(run sandbox.PendingRun) time.Time {
 }
 
 // taskLeftFor is the read of how item, the task handle's turn works on, ended for the
-// seat after since, when that work began ([worklet.LeftSeat]), for every brief the turn
-// launches on. THE FIRST TOO: a message may wait for its turn, for room or a run of its
-// conversation, and the notice of an end that came meanwhile is let go where no run is
-// at work on the task. A later one's may have found the run waiting, its box gone, or
-// its record full. Nil for a turn on no task of the tracker.
+// seat, before or after since, when that work began ([worklet.LeftSeat]), for every brief
+// the turn launches on. THE FIRST TOO: words about a task that is over start a turn, a
+// message may wait for its turn, for room or a run of its conversation, and the notice of
+// an end that came meanwhile is let go where no run is at work on the task. A later one's
+// may have found the run waiting, its box gone, or its record full. Nil for a turn on
+// no task of the tracker.
 func (e *Engine) taskLeftFor(handle, turn string, item *types.WorkItem,
 	since time.Time) func(context.Context) (*prompts.TaskLeft, error) {
 
@@ -95,7 +96,7 @@ func (e *Engine) taskLeftFor(handle, turn string, item *types.WorkItem,
 			return nil, nil
 		}
 		return &prompts.TaskLeft{Key: left.Key, Finished: string(left.Status), Removed: left.Removed,
-			Holder: left.Holder, By: left.By}, nil
+			Holder: left.Holder, By: left.By, Before: left.Before}, nil
 	}
 }
 
