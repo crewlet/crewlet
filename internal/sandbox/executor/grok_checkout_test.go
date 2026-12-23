@@ -89,9 +89,9 @@ func boxHome(t *testing.T, box sandbox.Sandbox) string {
 	return real
 }
 
-// WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A GROK RUN: of a checkout at
-// ~/repo (W is the box home) holding every kind a trusted Grok Build 1.0
-// session started in it loads, and more, each instruction file and each file
+// WHAT A CHECKOUT BRINGS A GROK RUN, which starts in the home: of a checkout in
+// the workspace, where every clone goes, holding every kind a trusted Grok Build
+// 1.0 session started in it loads, and more, each instruction file and each file
 // of .grok/rules and .claude/rules is handed whole under its root in
 // ~/.grok/AGENTS.md (after the home's own, which is back after the run), its
 // skills of .grok, .agents and .cursor (nested too) and its .claude command
@@ -99,11 +99,11 @@ func boxHome(t *testing.T, box sandbox.Sandbox) string {
 // hook, setting, agent or plugin) reaches what grok starts on. A clone during
 // the run is handed at the main loop's next call, once, never to a
 // subagent's; no copy outlives the run. Mutation: drop the gate or the nested
-// hook, hand a rules subdirectory or another name, hand to a subagent, or keep
-// the copies, and a check goes red.
-func TestWhatACheckoutBelowTheStartDirectoryBringsAGrokRun(t *testing.T) {
+// hook, look for checkouts in the home, hand a rules subdirectory or another
+// name, hand to a subagent, or keep the copies, and a check goes red.
+func TestWhatACheckoutBringsAGrokRun(t *testing.T) {
 	t.Parallel()
-	repo := piCheckout("repo", map[string]string{
+	repo := piCheckout("workspace/repo", map[string]string{
 		"Agents.md": "REPO-AGENTS-CAMEL\n", "CLAUDE.md": "REPO-CLAUDE\n", "CLAUDE.local.md": "REPO-LOCAL\n",
 		"AGENTS.md": "REPO-AGENTS\n", ".claude/CLAUDE.md": "REPO-DOT-CLAUDE\n", ".grok/rules/style.md": "REPO-RULE\n",
 		".claude/rules/c.md":                 "REPO-CLAUDE-RULE\n",
@@ -140,14 +140,14 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAGrokRun(t *testing.T) {
 				plantFile(t, filepath.Join(late, rel), body)
 			}
 			plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
-				"clone-dst": filepath.Join(box.Home(), "late")})
+				"clone-dst": sandbox.Workspace(box.Home()) + "/late"})
 			if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
 				t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
 			}
-			home := boxHome(t, box)
+			work := sandbox.Workspace(boxHome(t, box))
 
 			// Instructions, whole, after the home's own.
-			section := "for `repo` with root " + home + "/repo\n\nREPO-AGENTS-CAMEL\n\n\nREPO-CLAUDE\n\n\nREPO-LOCAL\n\n\n" +
+			section := "for `repo` with root " + work + "/repo\n\nREPO-AGENTS-CAMEL\n\n\nREPO-CLAUDE\n\n\nREPO-LOCAL\n\n\n" +
 				"REPO-AGENTS\n\n\nREPO-DOT-CLAUDE\n\n\nREPO-RULE\n\n\nREPO-CLAUDE-RULE\n"
 			want := section
 			if own != "" {
@@ -179,8 +179,8 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAGrokRun(t *testing.T) {
 			if got := grokNestedSeen(t, box, "nested-sub"); got != "" {
 				t.Errorf("clone: a subagent's call was handed %q", got)
 			}
-			wantLate := "for `late` with root " + home + "/late\n\n## From: " + home + "/late/AGENTS.md\nLATE-INSTRUCTIONS\n" +
-				"\n\n# Skills of " + home + "/late\n\nEach is a set of local instructions to follow, stored in its " +
+			wantLate := "for `late` with root " + work + "/late\n\n## From: " + work + "/late/AGENTS.md\nLATE-INSTRUCTIONS\n" +
+				"\n\n# Skills of " + work + "/late\n\nEach is a set of local instructions to follow, stored in its " +
 				"`SKILL.md` file; to use one, read that file.\n- late-fix: Fixes late. (file: " + p.GrokSkills() +
 				"/late:fix/SKILL.md)"
 			if got := grokNestedSeen(t, box, "nested-1"); got != wantLate {
@@ -257,7 +257,7 @@ func TestAGrokRunPutsTheHomesInstructionsBackHoweverItEnds(t *testing.T) {
 				t.Parallel()
 				runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": grokCheckoutStandIn})
 				p := executor.PathsFor(box)
-				plant(t, box, piCheckout("repo", map[string]string{"AGENTS.md": "REPO\n",
+				plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO\n",
 					".grok/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"}))
 				const settings = "[compat.claude]\nmcps = false\n"
 				plant(t, box, map[string]string{"mode": mode, ".grok/config.toml": settings})
@@ -273,7 +273,7 @@ func TestAGrokRunPutsTheHomesInstructionsBackHoweverItEnds(t *testing.T) {
 				}
 				awaitOver(t, runner, box, handle, time.Minute, "the stand-in ends at once or asks its script to")
 				if mode != "gate" {
-					want := "for `repo` with root " + boxHome(t, box) + "/repo\n\nREPO\n"
+					want := "for `repo` with root " + sandbox.Workspace(boxHome(t, box)) + "/repo\n\nREPO\n"
 					if own != "" {
 						want = own + "\n\n" + want
 					}
@@ -333,9 +333,9 @@ func TestAGrokCopyAHomeSkillHidesIsSaidOnce(t *testing.T) {
 		plantFile(t, filepath.Join(late, rel), body)
 	}
 	plant(t, box, map[string]string{"clone-src": filepath.Join(late, "late"),
-		"clone-dst": filepath.Join(box.Home(), "late")})
+		"clone-dst": sandbox.Workspace(box.Home()) + "/late"})
 	runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
-	line := "the skill " + boxHome(t, box) + "/late/.grok/skills/deploy is left out: the home's " + p.GrokSkills() +
+	line := "the skill " + sandbox.Workspace(boxHome(t, box)) + "/late/.grok/skills/deploy is left out: the home's " + p.GrokSkills() +
 		"/late-deploy, which Grok Build lists as late-deploy, takes the name late-deploy it would list the copy under"
 	if got := grokNestedSeen(t, box, "nested-1"); !strings.Contains(got, "- "+line) {
 		t.Errorf("the hook's answer after the clone was %q, want the line in it", got)

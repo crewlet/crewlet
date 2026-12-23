@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -32,6 +33,7 @@ func TestAnAlertFencesTheMonitorsMessage(t *testing.T) {
 	n.Fence = b
 	n.Metadata[notify.RecipientField] = "backend-lead"
 	got := notify.Render(Prompt{}, n, nil)
+	notifytest.States(t, n, got, true, probe, "API latency", "Triggered")
 	fences := provenance.Fences(got, b)
 	if len(fences) != 1 {
 		t.Fatalf("the wake carries %d fences of its token, want the message's:\n%s",

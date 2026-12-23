@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -41,12 +40,6 @@ type Message struct {
 	// Ack acknowledges this delivery. Called only AFTER the transaction
 	// that consumed it commits, and never inside one.
 	Ack func() error
-
-	// Release hands this delivery back for immediate redelivery, instead of Ack,
-	// on a strict log's record the loop will NOT consume: one held from before a doubt,
-	// or when the loop ends ([Runner.Run]). Never inside a transaction. Nil: the record waits
-	// out its ack window and a strict log stands still behind it.
-	Release func() error
 }
 
 // Fetcher delivers a domain's records in stream order. Deliberately narrow: a
@@ -61,8 +54,8 @@ type Fetcher interface {
 	// bound a pull by count and bytes, the in-flight ceiling ([FetchMessages])
 	// honours maxMessages.
 	//
-	// EXCEPT ACROSS A FAILURE: a failing call hands back whatever it held, since
-	// the loop gives back every record from before a failed fetch ([Runner.Run]).
+	// EXCEPT ACROSS A FAILURE: a failing call drops whatever it held, as the loop
+	// drops every record from before a failed fetch. ResumeAt has them delivered again.
 	Fetch(ctx context.Context, maxMessages, maxBytes int, wait time.Duration) ([]Message, error)
 
 	// Pending is how many records this consumer has not yet handed to a Fetch:
@@ -73,11 +66,10 @@ type Fetcher interface {
 	Pending(ctx context.Context) (uint64, error)
 
 	// ResumeAt has the next Fetch begin with the first record after `after` and go on
-	// in the log's order, whatever was delivered before it; what was is not delivered
-	// again behind it. Free where nothing was fetched since the consumer was placed there.
-	//
-	// FOR A COMPACTED LOG, whose loop can't tell a record that arrives late from a copy
-	// of one it applied ([Runner.unwind]).
+	// in the log's order, whatever was delivered before it, and whether or not the
+	// broker still holds the consumer; what was is not delivered again behind it.
+	// Asked at every loop's start and after every failed fetch ([Runner.unwind]), so
+	// it leaves alone a consumer that stands there already.
 	ResumeAt(ctx context.Context, after uint64) error
 }
 
@@ -586,8 +578,8 @@ func (r *Runner) ReachedOn() (at Position, keyedTo time.Time) {
 //     checkpoint applies until the log holds the record the checkpoint names;
 //   - sends reached back to the checkpoint, since an uncommitted barrier may be
 //     gone from the log;
-//   - counts the doubt ([Runner.doubts]), so the loop gives back everything
-//     held from before it and an older verification does not settle it.
+//   - counts the doubt ([Runner.doubts]), so the loop drops everything held from
+//     before it and an older verification does not settle it.
 func (r *Runner) doubtLocked() {
 	r.verify = true
 	r.doubts++
@@ -1737,12 +1729,10 @@ func (r *Runner) Run(ctx context.Context) error {
 	var buffer reorderBuffer
 	defer func() {
 		// It ends first: it writes on the connection closed next, and a commit
-		// closed under it is one nobody can say landed.
-		taken, _ := beside.settle()
-		// WHAT IS HELD GOES BACK, as this runner may run again on the same consumer
-		// (a rejoin that found no donor): kept, the broker counts it as delivered, and
-		// the next loop reads drained and behind until the ack window ends.
-		r.giveBack(ctx, slices.Concat(taken, tail, buffer.held))
+		// closed under it is one nobody can say landed. What it and the loop held
+		// is unacknowledged, and the next loop reads on from the checkpoint
+		// ([Runner.unwind]).
+		_, _ = beside.settle()
 		if w != nil {
 			_ = w.Close()
 		}
@@ -1759,7 +1749,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	var pause time.Duration
 	// trusted is the doubt ([Runner.doubts]) everything held was delivered under.
 	// Each step that can wait compares it with the runner's count after; a doubt
-	// meanwhile sends what is held back through the unwind at the top.
+	// meanwhile drops what is held, in the unwind at the top.
 	var trusted uint64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -1795,8 +1785,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		} else if committed && r.recoveredOn(ctx, sideBeside) {
 			pause = 0
 		}
-		// A doubt since the loop last trusted what it holds: everything in hand, the
-		// reorder buffer and the transaction beside goes back to the broker ([Runner.unwind]).
+		// A doubt since the loop last trusted what it holds: everything in hand, in the
+		// reorder buffer and beside is dropped, and the log read again from the
+		// checkpoint ([Runner.unwind]).
 		// Kept, it would be applied past a verification that compared only the
 		// checkpoint, and deduplicated against another history's records at the
 		// same sequences, mixing two histories undetectably.
@@ -1824,7 +1815,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		run, level, err := r.nextRun(ctx, tail, &buffer)
 		if err != nil {
 			// A failed fetch may be a broker restored under this node: what is held
-			// goes back ([Runner.doubtLocked]) and what follows the checkpoint is
+			// dropped ([Runner.doubtLocked]) and what follows the checkpoint is
 			// verified first.
 			r.mu.Lock()
 			r.doubtLocked()
@@ -1844,7 +1835,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			pause = 0
 		}
 		if r.doubted() != trusted {
-			// A doubt while fetching: given back with the rest, at the top.
+			// A doubt while fetching: dropped with the rest, at the top.
 			tail = run
 			continue
 		}
@@ -1882,7 +1873,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			pause = 0
 		}
 		if r.doubted() != trusted {
-			// A doubt while verifying settled nothing: the run is given back.
+			// A doubt while verifying settled nothing: the run is dropped.
 			continue
 		}
 		// Reached as far as the run carries barriers, now that what follows the
@@ -1914,7 +1905,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			continue
 		}
 		if r.doubted() != trusted {
-			// A doubt while waiting (a stalled fsync's seconds): given back.
+			// A doubt while waiting (a stalled fsync's seconds): dropped.
 			continue
 		}
 		consumed, err := r.applyRun(ctx, w, run)
@@ -2398,8 +2389,7 @@ func (r *Runner) reprocessOne(ctx context.Context, w *store.Writer, rec Record) 
 // LEVEL says the run, committed whole, leaves this node holding everything the
 // log held when it closed (the broker had nothing more, the reorder buffer
 // nothing above a hole); it latches [Runner.Drained]. An error comes back with
-// the run so far, so the loop holds every record until it consumes or gives it
-// back.
+// the run so far, so the loop holds every record until it consumes or drops it.
 func (r *Runner) nextRun(ctx context.Context, tail []Record, buffer *reorderBuffer) (run []Record, level bool, err error) {
 	run = tail
 	// A run its budget ended leaves barriers in hand and their readers waiting.
@@ -2433,8 +2423,7 @@ func (r *Runner) nextRun(ctx context.Context, tail []Record, buffer *reorderBuff
 		}
 		batch, err := r.fetch.Fetch(ctx, FetchMessages, FetchBytes, wait)
 		if err != nil {
-			// The run so far comes back for the loop to give back ([Runner.Run]):
-			// dropped, it would be a hole for an ack window.
+			// The run so far comes back for the loop to drop and count ([Runner.unwind]).
 			if ctx.Err() != nil {
 				return run, false, ctx.Err()
 			}
@@ -2442,12 +2431,6 @@ func (r *Runner) nextRun(ctx context.Context, tail []Record, buffer *reorderBuff
 		}
 		records, err := r.decode(ctx, batch)
 		if err != nil {
-			// The loop ends with this batch in no run: it goes back whole ([Runner.Run]).
-			back := make([]Record, len(batch))
-			for i, m := range batch {
-				back[i] = Record{Position: Position{Stream: r.spec.Name, Seq: m.Seq}, release: m.Release}
-			}
-			r.giveBack(ctx, back)
 			return run, false, err
 		}
 		// Contiguous from the REACHED position, not the checkpoint: records
@@ -2571,7 +2554,6 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 			StoredAt: AppliedInstant(m.StoredAt),
 			verdict:  verdict,
 			ack:      m.Ack,
-			release:  m.Release,
 		})
 	}
 	return out, nil

@@ -319,7 +319,7 @@ func TestNoReadWaitsOnACommitThatWritesNoRow(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	n := running(newWiredNodeWith(t, soloBroker(t, js.Config{SyncAlways: true}), "node-r",
-		store.Options{WrapDriver: hold.Wrap}))
+		wiredOptions{store: store.Options{WrapDriver: hold.Wrap}}))
 	ctx, cancel := context.WithTimeout(t.Context(), wiredOpBudget)
 	defer cancel()
 	const writes = 3
@@ -398,7 +398,7 @@ func TestAReadPastAnotherNodesBarrierIsServed(t *testing.T) {
 	t.Parallel()
 	q := soloBroker(t, js.Config{SyncAlways: true})
 	hold := storetest.HoldCommits(t)
-	a := running(newWiredNodeWith(t, q, "node-a", store.Options{WrapDriver: hold.Wrap}))
+	a := running(newWiredNodeWith(t, q, "node-a", wiredOptions{store: store.Options{WrapDriver: hold.Wrap}}))
 	b := running(newWiredNode(t, q, "node-b"))
 	ctx, cancel := context.WithTimeout(t.Context(), wiredOpBudget)
 	defer cancel()
@@ -451,11 +451,13 @@ func TestAReadPastAnotherNodesBarrierIsServed(t *testing.T) {
 	}
 }
 
-// AN APPLIER THAT ENDS HANDS BACK WHAT IT HELD. A rejoin that finds no donor runs the
-// same runner again on the same consumer: a record the first loop kept is in flight to
-// the broker until its ack window ends, so the next one reads drained, stands behind,
-// and admits no seat for half a minute.
-func TestAnApplierThatEndsHandsBackWhatItHeld(t *testing.T) {
+// AN APPLIER RUN AGAIN READS WHAT THE LAST LOOP HELD, having acknowledged none of it. A
+// rejoin that finds no donor runs the same runner again on the same consumer, to which
+// those records are in flight until the ack window ends: the next loop would read
+// drained, stand behind, and admit no seat for half a minute.
+//
+// Mutation: the next loop reads on from where the consumer stands, and waits for good.
+func TestAnApplierRunAgainReadsWhatTheLastLoopHeld(t *testing.T) {
 	t.Parallel()
 	for name, stage := range map[string]func(t *testing.T, h *applyHarness, hold *storetest.CommitHold) (held []uint64){
 		"the run in its own transaction": func(t *testing.T, h *applyHarness, hold *storetest.CommitHold) []uint64 {
@@ -500,13 +502,13 @@ func TestAnApplierThatEndsHandsBackWhatItHeld(t *testing.T) {
 				t.Fatalf("the applier stopped with %v", err)
 			}
 			for _, seq := range held {
-				if released, acked := h.fetch.releaseCount(seq), h.fetch.ackCount(seq); released != 1 || acked != 0 {
-					t.Errorf("the record at %d was handed back %d time(s) and acknowledged %d, want 1 and 0",
-						seq, released, acked)
+				if acked := h.fetch.ackCount(seq); acked != 0 {
+					t.Errorf("the record at %d was acknowledged %d time(s) by a loop that did not commit it",
+						seq, acked)
 				}
 			}
 
-			// THE SAME RUNNER AGAIN, over a broker that delivers only what it was handed.
+			// THE SAME RUNNER AGAIN, over a broker that delivers each record once.
 			if name == "a record above a hole" {
 				h.fetch.offer(2, env(2, "edit", "o2", "op-2", 1))
 			}
@@ -519,9 +521,9 @@ func TestAnApplierThatEndsHandsBackWhatItHeld(t *testing.T) {
 	}
 }
 
-// A BATCH THAT STOPS THE LOOP GOES BACK WHOLE, the records it could read beside the one
-// it could not: none is in the loop's hand yet.
-func TestABatchThatStopsTheLoopIsHandedBack(t *testing.T) {
+// A BATCH THAT STOPS THE LOOP IS NOT ACKNOWLEDGED, neither the record it could not read
+// nor those beside it: the build that can read it is handed them all.
+func TestABatchThatStopsTheLoopIsNotAcknowledged(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
 	scopeless := env(2, "edit", "b", "op-2", 1)
@@ -529,20 +531,18 @@ func TestABatchThatStopsTheLoopIsHandedBack(t *testing.T) {
 	h.fetch.offerTogether(1, env(1, "edit", "a", "op-1", 1), scopeless, env(3, "edit", "c", "op-3", 1))
 	halted(t, h, statelog.ErrStopped)
 	for _, seq := range []uint64{1, 2, 3} {
-		if released, acked := h.fetch.releaseCount(seq), h.fetch.ackCount(seq); released != 1 || acked != 0 {
-			t.Errorf("the record at %d was handed back %d time(s) and acknowledged %d, want 1 and 0",
-				seq, released, acked)
+		if acked := h.fetch.ackCount(seq); acked != 0 {
+			t.Errorf("the record at %d was acknowledged %d time(s), want none", seq, acked)
 		}
 	}
 }
 
-// A LOG WITH GAPS LOSES NO RECORD TO A RESTART. Records a loop held come back from the
-// broker behind the newer ones a request had already taken, and a compacted log's loop
-// has no hole to wait at: it applied the newer ones, its checkpoint passed the others,
-// and it acknowledged them as copies, their rows missing for good.
+// A LOG WITH GAPS LOSES NO RECORD TO A RESTART. Records a loop held are delivered again
+// behind the newer ones, and a compacted log's loop has no hole to wait at: it applied
+// the newer ones, its checkpoint passed the others, and it acknowledged them as copies,
+// their rows missing for good.
 //
-// Mutations: the records handed back in place of the consumer, and every case lacks 2
-// and 3; a placement that failed taken for one that didn't, and the last case does.
+// Mutations: the consumer left where it stands, and every case lacks 2 and 3; a placement that failed taken for one that didn't, and the last case does.
 func TestACompactedLogLosesNoRecordToARestart(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -557,7 +557,6 @@ func TestACompactedLogLosesNoRecordToARestart(t *testing.T) {
 			t.Parallel()
 			hold := storetest.HoldCommits(t)
 			h := newApplyHarnessOn(t, compactedDomain{}, store.Options{WrapDriver: hold.Wrap}, nil)
-			h.fetch.behind = true
 			h.fetch.offer(1, env(1, "edit", "o1", "op-1", 1))
 			loop := h.looping(t)
 			until(t, "the write before", func() bool { return h.fetch.ackCount(1) >= 1 })

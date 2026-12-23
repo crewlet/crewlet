@@ -200,6 +200,12 @@ func inbound(alert Alert, via string) notify.Inbound {
 		Subject:   subject(alert),
 		Body:      alert.Body,
 		Metadata:  meta,
+		Happened: notify.Happening(happened(alert.Transition),
+			types.NotificationFact{Label: "Monitor", Value: subject(alert)},
+			types.NotificationFact{Label: "State", Value: meta[TransitionField]},
+			types.NotificationFact{Label: "Alert", Value: meta[LinkField]},
+			types.NotificationFact{Label: "Priority", Value: meta[PriorityField]},
+			types.NotificationFact{Label: "Scope", Value: meta[ScopeField]}),
 	}
 }
 

@@ -384,6 +384,9 @@ type transcriptLines struct {
 	// steps counts the calls the lines tell ([transcriptLines.call]), every one
 	// of them whatever the record's bound leaves out of the text.
 	steps runstep.Tally
+	// answered is whether the lines tell the model's own words or any call
+	// ([sandbox.Result.ModelAnswered]).
+	answered bool
 	// behind is the calls whose command's end is still to be told, by the id it
 	// will be told under ([transcriptLines.left], [transcriptLines.unfinished]).
 	behind peakMap[string, behindCall]
@@ -401,6 +404,7 @@ type behindCall struct {
 // was given ([whatGiven]). A live reading, which counts requests alone, counts no
 // step.
 func (t *transcriptLines) call(seq int, tool, subject string, input []byte) {
+	t.answered = true
 	given := activityline.Redact(subject)
 	for _, l := range activityline.Call(seq, tool, given) {
 		t.add(l)
@@ -522,6 +526,14 @@ func exitFailure(code int, printed string) string {
 func (t *transcriptLines) hand(res *sandbox.Result) {
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = t.result()
 	res.Steps, res.StepsDropped = t.steps.Steps()
+	res.ModelAnswered = t.answered
+}
+
+// said adds text, the model's own words. A harness's words for a refused request
+// go by [transcriptLines.add], or an outage would read as an answer.
+func (t *transcriptLines) said(text string) {
+	t.answered = t.answered || strings.TrimSpace(text) != ""
+	t.add(text)
 }
 
 // add adds entry in its own words, trimmed. One with NO WORDS IS NONE: it

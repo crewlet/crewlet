@@ -54,7 +54,7 @@ func Coalesce(prompts Prompts, evs []types.ExternalNotification, at []time.Time)
 	})
 	merged.Owes = mergedOwes(ordered)
 	// A DIGEST OF SEVERAL IS NO ONE'S COMMENT, whatever its latest is.
-	merged.Comment = nil
+	merged.Comment, merged.Happened = nil, nil
 	return merged, true
 }
 

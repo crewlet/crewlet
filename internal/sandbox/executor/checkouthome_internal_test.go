@@ -53,9 +53,13 @@ func TestACheckoutSpecReachesTheHelperInTheShapeItReads(t *testing.T) {
 			Instructions json.RawMessage `json:"instructions"`
 			SkillDirs    json.RawMessage `json:"skillDirs"`
 			FiringLimit  *int            `json:"firingLimit"`
+			Workdir      string          `json:"workdir"`
 		}
-		if err := json.Unmarshal(checkoutHome{}.launchConfig(c.spec, nil), &launch); err != nil {
+		if err := json.Unmarshal(checkoutHome{}.launchConfig(Paths{Home: "/home/u"}, c.spec, nil), &launch); err != nil {
 			t.Fatal(err)
+		}
+		if launch.Workdir != "/home/u/workspace" {
+			t.Errorf("%s: the launch config searches %q, want the workspace every clone goes into", c.name, launch.Workdir)
 		}
 		if got := string(launch.Instructions); got != c.instructions {
 			t.Errorf("%s: the launch config's instructions are %s, want %s", c.name, got, c.instructions)
@@ -71,7 +75,7 @@ func TestACheckoutSpecReachesTheHelperInTheShapeItReads(t *testing.T) {
 		ListedAs   string          `json:"listedAs"`
 		HomeSkills json.RawMessage `json:"homeSkills"`
 	}
-	if err := json.Unmarshal(checkoutHome{}.launchConfig(kimiCheckouts(Paths{Home: "/home/u"}), nil), &kimi); err != nil {
+	if err := json.Unmarshal(checkoutHome{}.launchConfig(Paths{Home: "/home/u"}, kimiCheckouts(Paths{Home: "/home/u"}), nil), &kimi); err != nil {
 		t.Fatal(err)
 	}
 	if want := `[{"dir":"/home/u/.agents/skills","recursive":true,"every":true,"depth":8},` +
@@ -108,7 +112,7 @@ func candidateHome(t *testing.T, names []string) (h checkoutHome, agent, work st
 		t.Fatal(err)
 	}
 	writeHostProgram(t, h.helper, bin, 0o600)
-	if err = os.WriteFile(h.launch, h.launchConfig(codexCheckouts(codexProjectDocMaxBytes), nil), 0o600); err != nil {
+	if err = os.WriteFile(h.launch, h.launchConfig(Paths{Home: home}, codexCheckouts(codexProjectDocMaxBytes), nil), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	real, err := filepath.EvalSymlinks(work)
@@ -411,13 +415,13 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 	paths := Paths{Home: "/home/u"}
 	keys := func(h checkoutHome, spec checkoutSpec) []string {
 		var config map[string]any
-		if err := json.Unmarshal(h.launchConfig(spec, []string{"repo"}), &config); err != nil {
+		if err := json.Unmarshal(h.launchConfig(paths, spec, []string{"repo"}), &config); err != nil {
 			t.Fatal(err)
 		}
 		return slices.Sorted(maps.Keys(config))
 	}
 	plain := []string{"agents", "copied", "firingLimit", "first", "importInstructions", "instructions", "limit",
-		"nestedSkillsOnly", "reserved", "skillDirs", "skillSep", "skills", "state"}
+		"nestedSkillsOnly", "reserved", "skillDirs", "skillSep", "skills", "state", "workdir"}
 	for name, c := range map[string]struct {
 		home  checkoutHome
 		spec  checkoutSpec

@@ -52,7 +52,9 @@ func (e *Engine) stopWaitingWatch(ctx context.Context) {
 
 // heardWaiting is one announcement: queue the person's message on the seat's
 // indicator only when this node runs the seat and the seat is busy. An idle
-// seat picks it up at once, so a queued line would only flash.
+// seat picks it up at once, so a queued line would only flash. RUNS IT, not may
+// start a turn on it: a seat this node is giving up starts none, and its mail waits
+// for the turn still at work all the same ([seat.Host.Release]).
 func (e *Engine) heardWaiting(ctx context.Context, subject string, payload []byte) {
 	seat, ok := topics.SeatFromWaiting(subject)
 	if !ok {
@@ -62,7 +64,7 @@ func (e *Engine) heardWaiting(ctx context.Context, subject string, payload []byt
 	if !ok {
 		return
 	}
-	if _, owned := e.node.Host().MayStart(handle); !owned || !e.seatBusy(handle) {
+	if !e.node.Host().Provable(handle) || !e.seatBusy(handle) {
 		return
 	}
 	notice, err := notify.DecodeWaitingNotice(payload)

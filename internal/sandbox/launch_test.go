@@ -38,6 +38,11 @@ func launchReq(turnID string) LaunchRequest {
 	}
 }
 
+// gives is a launch's [LaunchRequest.Given] answering g.
+func gives(g Given) func(context.Context) (Given, error) {
+	return func(context.Context) (Given, error) { return g, nil }
+}
+
 // launchWorkSince is when the launching turn's unit of work began.
 var launchWorkSince = time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 
@@ -291,8 +296,8 @@ func TestTheHarnessIsToldItsTaskAndItsEnvironment(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.Setup = []SetupStep{{Name: "git-auth", Brief: "git is already authenticated."}}
-	req.MCPServers = map[string]MCPServer{"linear": {Name: "linear"}}
+	req.Given = gives(Given{Setup: []SetupStep{{Name: "git-auth", Brief: "git is already authenticated."}},
+		MCPServers: map[string]MCPServer{"linear": {Name: "linear"}}})
 
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -340,11 +345,11 @@ func TestARunIsToldWhatEachServerInItsBoxIsFor(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.MCPServers = map[string]MCPServer{
+	req.Given = gives(Given{MCPServers: map[string]MCPServer{
 		"jira": {Name: "jira", Transport: TransportStdio, Command: "jira-mcp",
 			Description: "Tracks the team's issues and sprints"},
 		"linear": {Name: "linear", Transport: TransportStdio, Command: "linear-mcp", Description: "  "},
-	}
+	}})
 	// THE BRIDGE'S SERVERS AS THE ENGINE NAMES THEM: no description of their
 	// own, since each says it on its endpoint.
 	req.Opened = func(job OpenedJob) (Opening, error) {
@@ -475,8 +480,8 @@ func TestARunIsToldHowToAskAPersonForTheToolsItIsListed(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.MCPServers = map[string]MCPServer{"jira": {Name: "jira", Transport: TransportStdio,
-		Command: "jira-mcp", Tools: []string{"jira_add_comment"}}}
+	req.Given = gives(Given{MCPServers: map[string]MCPServer{"jira": {Name: "jira", Transport: TransportStdio,
+		Command: "jira-mcp", Tools: []string{"jira_add_comment"}}}})
 	req.Opened = func(job OpenedJob) (Opening, error) {
 		return Opening{Servers: map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP,
 			URL: "https://engine.example.com/mcp/" + job.LaunchID, AlwaysLoaded: true,
@@ -673,7 +678,7 @@ func TestAJobRecordsTheSignInItWasHandedAndWhyItFollows(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.SignInID = "3f9a1c0e22b1d4"
+	req.Given = gives(Given{SignInID: "3f9a1c0e22b1d4"})
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -682,7 +687,7 @@ func TestAJobRecordsTheSignInItWasHandedAndWhyItFollows(t *testing.T) {
 	}
 
 	again := launchReq("t1")
-	again.SignInID = "77c0de11aa90"
+	again.Given = gives(Given{SignInID: "77c0de11aa90"})
 	again.Continue = &Continuation{Brief: "continue", Reason: FollowUpSignInReplaced}
 	if _, err := rig.launchVia(t.Context(), rig.manager, again); err != nil {
 		t.Fatalf("relaunch: %v", err)
@@ -790,9 +795,9 @@ func TestALaunchNamesItsJobBeforeItsBoxExists(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 	req := launchReq("t1")
-	req.MCPServers = map[string]MCPServer{
+	req.Given = gives(Given{MCPServers: map[string]MCPServer{
 		"jira": {Name: "jira", Transport: TransportStdio, Command: "jira-mcp"},
-	}
+	}})
 	// THE TURN'S NOTES RIDE THE ROW THE LAUNCH OPENS: the seat anchor, and
 	// the brief's note read by the job the write names.
 	req.SteerSeat = []byte("sealed-seat")

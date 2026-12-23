@@ -80,7 +80,8 @@ func servingInstruments() []Instrument {
 				"apply it. Only the maintenance duty's holder reports it, as " +
 				"it does the three beside it, each read every quarter of an " +
 				"hour. Above zero for longer than an upgrade takes, no node " +
-				"applies it: the `harness_memory_still_waits` lines say why.",
+				"applies it: the `harness_memory_still_waits` and " +
+				"`harness_memory_passed_over` lines say why.",
 		},
 		{
 			Name: HarnessMemoryWaitingBytes, Kind: KindGauge, Unit: UnitBytes,

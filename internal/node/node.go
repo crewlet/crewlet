@@ -336,6 +336,7 @@ func New(cfg Config) (*Node, error) {
 		Seats:             cfg.Seats,
 		Ready:             cfg.SeatsAdmitted,
 		Serviceable:       cfg.SeatsServiceable,
+		AtWork:            n.atWork,
 		Profile:           cfg.Profile,
 		Status:            cfg.Status,
 		GitBackground:     cfg.GitBackground,

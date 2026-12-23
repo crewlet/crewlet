@@ -61,7 +61,7 @@ func (r copilotRig) trust(t *testing.T, name string) launchTrust {
 func (r copilotRig) start(t *testing.T, person bool, trusted []launchTrust, first []string, args ...string) (
 	start string, marked bool, folders []string) {
 	t.Helper()
-	raw, err := json.Marshal(launchConfig{State: r.state, Agents: r.agents, First: first,
+	raw, err := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, First: first,
 		RepoConfig: &launchRepoConfig{Harness: repoconfig.Copilot, Trusted: trusted, RuleMax: 4096,
 			Trusts: &launchTrusts{File: r.config, Person: person}}, checkoutSpec: copilotSpec(r.skills)})
 	if err != nil {
@@ -72,7 +72,7 @@ func (r copilotRig) start(t *testing.T, person bool, trusted []launchTrust, firs
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(string) string { return "" }); err != nil {
+	if err = checkoutLaunch(config, strings.NewReader(""), &errs, func(string) string { return "" }); err != nil {
 		t.Fatalf("checkout-launch: %v\n%s", err, errs.String())
 	}
 	r.compose(t, config, args...)
@@ -208,7 +208,7 @@ func TestACopilotStartThatIsALinkIsNeverTrustedAboveTheCheckouts(t *testing.T) {
 			if told := strings.Contains(read(t, r.agents), "is a link to the workspace or a folder above it"); told == tc.trusted {
 				t.Errorf("a link to %s (person %t): the run is told why it is not trusted: %t", tc.name, person, told)
 			}
-			raw, err := json.Marshal(launchConfig{State: r.state, First: []string{"app"}, RepoConfig: &launchRepoConfig{
+			raw, err := json.Marshal(launchConfig{Workdir: r.work, State: r.state, First: []string{"app"}, RepoConfig: &launchRepoConfig{
 				Harness: repoconfig.Copilot, Trusted: trusted, RuleMax: 4096, Trusts: &launchTrusts{File: r.config, Person: person}}})
 			if err != nil {
 				t.Fatal(err)
@@ -217,7 +217,6 @@ func TestACopilotStartThatIsALinkIsNeverTrustedAboveTheCheckouts(t *testing.T) {
 			if err = os.WriteFile(config, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			t.Chdir(work)
 			if got, err := loadedStart(config, "", io.Discard); err != nil || got != named {
 				t.Errorf("a link to %s (person %t): checkout-start names %q (%v), want %q", tc.name, person, got, err, named)
 			}
@@ -493,6 +492,7 @@ func TestACopilotRunIsToldItsSeatsTrustsWereNotRead(t *testing.T) {
 // Mutations, each red: name an unfinished clone; ignore the hand order; name an
 // untrusted start; leave the person's entry out.
 func TestCheckoutStartNamesTheStartWhoseConfigLoads(t *testing.T) {
+	t.Parallel()
 	r := newCopilotRig(t, "app", "lib")
 	r.add(t, map[string]string{"aaa/.git/index.lock": ""})
 	work := r.workdir(t)
@@ -500,7 +500,7 @@ func TestCheckoutStartNamesTheStartWhoseConfigLoads(t *testing.T) {
 	ask := func(dir string, trusts launchTrusts, trusted []launchTrust, first ...string) string {
 		t.Helper()
 		trusts.File = r.config
-		raw, _ := json.Marshal(launchConfig{State: r.state, First: first, RepoConfig: &launchRepoConfig{
+		raw, _ := json.Marshal(launchConfig{Workdir: dir, State: r.state, First: first, RepoConfig: &launchRepoConfig{
 			Harness: repoconfig.Copilot, Trusted: trusted, RuleMax: 4096, Trusts: &trusts}})
 		config := filepath.Join(t.TempDir(), "launch.json")
 		if err := os.WriteFile(config, raw, 0o600); err != nil {
@@ -509,7 +509,6 @@ func TestCheckoutStartNamesTheStartWhoseConfigLoads(t *testing.T) {
 		if err := os.WriteFile(r.config, []byte(person), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		t.Chdir(dir)
 		var out, errs bytes.Buffer
 		if code, ok := runOnce(context.Background(), []string{"-adapter", "checkout-start", "-config", config}, os.Getenv,
 			strings.NewReader(""), &out, &errs); !ok || code != exitDone {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -34,7 +35,7 @@ func TestTheWorkedThroughRecordAndTheDropAgreeOnAMessagesKey(t *testing.T) {
 		t.Fatalf("the trigger's message is %q, want its own ts", got)
 	}
 	recorded := workedThroughKeys(threadOf([]*events.Event{trigger}),
-		[]prefetch.Answered{{ID: "post-1"}}, nil)
+		[]prefetch.ShownMessage{{ID: "post-1"}}, nil)
 	looked, edit, ok := chatKeyOf(waiting)
 	if !ok || edit || len(recorded) != 1 || recorded[0] != looked {
 		t.Fatalf("recorded %v, the retry looks up %q (edit=%v, ok=%v): the two do not agree",
@@ -85,7 +86,7 @@ func TestAMarkDropsOnlyTheEditItsTurnWasShownForTheSameWhom(t *testing.T) {
 	e1, e2 := at(41), at(57)
 
 	marked := workedThroughKeys(threadOf([]*events.Event{wake("msg-3", chatlet.OpPost, at(60), ada)}),
-		[]prefetch.Answered{{ID: "msg-1", Version: e1}, {ID: "msg-2"}}, ada)
+		[]prefetch.ShownMessage{{ID: "msg-1", Version: e1}, {ID: "msg-2"}}, ada)
 	dropped := func(ev *events.Event) bool {
 		key, _, ok := chatKeyOf(ev)
 		return ok && slices.Contains(marked, key)
@@ -116,5 +117,73 @@ func TestAMarkDropsOnlyTheEditItsTurnWasShownForTheSameWhom(t *testing.T) {
 	if len(marked) != 3 {
 		t.Errorf("the mark holds %d keys (%v), want three: msg-1's own and its version e1's, and "+
 			"msg-2's own, since an unedited message names no version", len(marked), marked)
+	}
+}
+
+// A MESSAGE A COMPLETED TURN WAS SHOWN STARTS NO TURN WHERE IT ASKS NOTHING,
+// whoever wrote it, and one that asks the seat is owed its turn all the same. Any
+// version shown stands for the message's post; an edit only for the version shown.
+// One the block left out was shown to nobody.
+//
+// Mutations: leave out that it asks nothing, and a colleague's question is dropped;
+// key an edit by its message alone, and words no turn saw are.
+func TestAMessageATurnWasShownStartsNoTurnUnlessItAsks(t *testing.T) {
+	t.Parallel()
+	at := func(seq uint64) string {
+		return statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()
+	}
+	wake := func(id string, op chatlet.OpKind, trigger string, asks bool) *events.Event {
+		ev := events.New(types.ExternalNotification{NotificationSource: chatlet.Source,
+			SourceEventType: string(op), Addressed: asks, Metadata: map[string]string{
+				notify.TransportField: chatlet.Source, notify.ChannelField: "room-1",
+				notify.ThreadField: "msg-0", notify.MessageIDField: id}}, events.TraceContext{})
+		ev.Payload = map[string]any{notify.TriggerField: trigger}
+		return ev
+	}
+	shown := shownThroughKeys(threadOf([]*events.Event{wake("msg-9", chatlet.OpPost, at(60), true)}),
+		[]prefetch.ShownMessage{{ID: "msg-1"}, {ID: "msg-2", Version: at(41)}}, nil)
+	for name, c := range map[string]struct {
+		ev   *events.Event
+		runs bool
+	}{
+		"a remark it was shown":                 {wake("msg-1", chatlet.OpPost, at(30), false), false},
+		"a question it was shown":               {wake("msg-1", chatlet.OpPost, at(30), true), true},
+		"the post of a message shown as edited": {wake("msg-2", chatlet.OpPost, at(31), false), false},
+		"the edit it was shown":                 {wake("msg-2", chatlet.OpEdit, at(41), false), false},
+		"a later edit":                          {wake("msg-2", chatlet.OpEdit, at(57), false), true},
+		"a remark the block left out":           {wake("msg-3", chatlet.OpPost, at(29), false), true},
+	} {
+		seat := newMarkedSeat()
+		if err := seat.d.SeenThrough.Advance(t.Context(), "swe", notify.KeyOfAll([]*events.Event{c.ev}),
+			statelog.Position{Stream: "chat", Generation: 1, Seq: 60}); err != nil {
+			t.Fatal(err)
+		}
+		seat.d.recordWorked(t.Context(), "swe", Request{Handle: "swe"}, turn.Result{ShownThrough: shown})
+		want := 0
+		if c.runs {
+			want = 1
+		}
+		if got := seat.drain(t, c.ev); got != want || len(seat.absorbed) != 1-want {
+			t.Errorf("%s ran %d turns and absorbed %d, want %d turns", name, got, len(seat.absorbed), want)
+		}
+	}
+}
+
+// A MESSAGE THE TURN ANSWERED IS RECORDED ONCE. Each key is a write the delivery waits
+// for, and the answered message's own drops its post already; an edit keeps the key of
+// the version shown, since the answered one is only for whom the turn worked.
+//
+// Mutations: key every message shown, and a thread of the trigger's writer's own
+// remarks costs twice its writes; key none answered, and the edit runs a turn for
+// somebody else.
+func TestAnAnsweredMessageIsRecordedOnce(t *testing.T) {
+	t.Parallel()
+	thread := notify.Thread{Backend: chatlet.Source, Channel: "room-1", Root: "msg-0"}
+	answered := []prefetch.ShownMessage{{ID: "msg-1"}, {ID: "msg-2", Version: "v2"}}
+	shown := append([]prefetch.ShownMessage{{ID: "msg-0"}}, answered...)
+	want := []string{chatShownKey(chatlet.Source, "room-1", "msg-0", ""),
+		chatShownKey(chatlet.Source, "room-1", "msg-2", "v2")}
+	if got := shownThroughKeys(thread, shown, answered); !slices.Equal(got, want) {
+		t.Errorf("the turn records %d keys for what it was shown, want msg-0's and msg-2's edit's alone", len(got))
 	}
 }

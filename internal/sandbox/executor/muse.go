@@ -188,7 +188,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		q(paths.SessionRecord()))
 	b.WriteString(museWiring(paths))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Muse.checkoutHome]), once the
+	// THE CHECKOUTS IN THE WORKSPACE ([Muse.checkoutHome]), once the
 	// plugin whose hook hands a later one is installed.
 	line(`mkdir -p %s %s || exit 1`, q(paths.MuseConfig()), q(paths.MuseSkills()))
 	b.WriteString(home.gate())
@@ -1142,7 +1142,7 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	rules, skills := museForeignOn(settings)
 	spec := museCheckouts(paths, skills)
 	spec.Skipped = skipped
-	launch := Muse{}.checkoutHome(paths).launchConfig(spec, req.ReportedRepos)
+	launch := Muse{}.checkoutHome(paths).launchConfig(paths, spec, req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.MuseCheckoutLaunch(), launch); err != nil {
 		return fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

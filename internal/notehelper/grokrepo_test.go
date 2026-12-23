@@ -46,17 +46,17 @@ func grokSpec(skills, home string) checkoutSpec {
 // grokHome is the home a grokRun's spec names beside its skills.
 func (r repoRun) grokHome() string { return filepath.Join(filepath.Dir(r.work), "home") }
 
-// grokLaunch runs checkout-launch in r's working directory under Grok's
+// grokLaunch runs checkout-launch over r's workspace under Grok's
 // spec, and is what it said.
 func (r repoRun) grokLaunch(t *testing.T) string {
 	t.Helper()
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: grokSpec(r.skills, r.grokHome())})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: grokSpec(r.skills, r.grokHome())})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return errs.String()
@@ -478,13 +478,13 @@ func TestGroksFormsKeepTheirShapeOnTheWire(t *testing.T) {
 func TestAGrokLaunchWithARulesTreeHandsIt(t *testing.T) {
 	t.Parallel()
 	r := newRepoRun(t, map[string]string{"repo/.git/": "", "repo/.grok/rules/r.md": "RULE\n"})
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: grokSpec(r.skills, r.grokHome())})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: grokSpec(r.skills, r.grokHome())})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	if got, want := read(t, r.agents), "for `repo` with root "+filepath.Join(r.workdir(t), "repo")+"\n\nRULE\n"; got != want {

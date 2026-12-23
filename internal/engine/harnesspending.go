@@ -259,8 +259,8 @@ func (p harnessPending) kept(ctx context.Context) bool {
 }
 
 // file files c to wait under opID, or says why it may not: [pendingFull] for want
-// of room. THE NEWEST IS REFUSED at every bound, and the oldest dropped only where
-// no live node opens it ([harnessPending.makeRoom]): what waits is applied in the
+// of room. THE NEWEST IS REFUSED at every bound, and an older one dropped only
+// where no live node opens it ([harnessPending.makeRoom]): what waits is applied in the
 // order it was taken, the later capture's word last.
 func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryCapture) error {
 	leave, err := p.filing.enter(ctx)
@@ -321,7 +321,7 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 // pendingFull refuses a capture for want of room: how much too much it would be,
 // at each bound, nought or less where that one has room. BOTH ARE JUDGED, though
 // one alone refuses it, so what is ended for room makes it at both
-// ([harnessPending.inTheWay]).
+// ([harnessPending.mayEnd]).
 type pendingFull struct {
 	captures, seat int
 	company        int64
@@ -363,9 +363,13 @@ func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]
 	if err != nil {
 		return nil, err
 	}
-	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it.
-	own := p.writes.OpID(c)
-	return slices.DeleteFunc(ahead, func(h coord.HarnessPendingHead) bool { return h.ID.OpID == own }), behind
+	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it. Nor is a
+	// lost one, which the drain passes.
+	own, lost := p.writes.OpID(c), p.lostNow(listing)
+	return slices.DeleteFunc(ahead, func(h coord.HarnessPendingHead) bool {
+		gone, err := lost(h)
+		return h.ID.OpID == own || err == nil && gone
+	}), behind
 }
 
 // waiting is the heads of handle's captures of harness, oldest first. A RECORD
@@ -394,19 +398,35 @@ type pendingEnd struct {
 
 // drain applies what waits of handle's memory of harness, in the order it was
 // taken, and answers the operation of each it ended. IT STOPS AT THE FIRST THAT
-// CANNOT BE ENDED, answering why: applied before it, a later capture would lose
-// to it what both changed. An ended one still filed, its run's row not marked
-// yet ([harnessPending.settle]), holds nothing up.
+// CANNOT BE ENDED, answering why, EXCEPT THAT IT PASSES A LOST ONE
+// ([harnessPending.lostNow]), which goes on waiting for its key: applied after a
+// later one it takes nothing from it (internal/executordomain's
+// TestATurnLosesNothingToAnEarlierOneAppliedAfterIt), only its own changes of what
+// both changed. One that some node may still apply is waited for, so that those are
+// kept. An ended one still filed, its run's row not marked yet
+// ([harnessPending.settle]), holds nothing up.
 func (p harnessPending) drain(ctx context.Context, handle, harness string) (ended []string, _ error) {
 	heads, err := p.waiting(ctx, handle, harness)
 	if err != nil {
 		return nil, err
 	}
+	lost := p.lostNow(ctx)
 	for _, h := range heads {
 		if err = ctx.Err(); err != nil {
 			return ended, err
 		}
 		end, err := p.attempt(ctx, h)
+		if errors.Is(err, errPendingNotHere) {
+			gone, asked := lost(h)
+			if gone {
+				log.WarnContext(ctx, "harness_memory_passed_over", "seat", handle, "harness", harness, "run", h.Turn,
+					"taken_at", h.ID.TakenAt, "detail", err.Error())
+				continue
+			}
+			if asked != nil { // NOT KNOWN TO BE OPENED ELSEWHERE OR NOT, so nothing ends for room on it
+				err = fmt.Errorf("%s, and whether another does is not known: %w", err.Error(), asked)
+			}
+		}
 		if err == nil {
 			ended = append(ended, h.ID.OpID)
 			err = p.settle(ctx, h, end)

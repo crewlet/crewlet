@@ -1,6 +1,7 @@
 package alarmwake
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -93,6 +94,14 @@ func (Prompt) Provenance(notify.Inbound, notify.Parties) notify.Provenance {
 	return notify.Provenance{Source: provenance.SourceAlert}
 }
 
+// did is what each change is: the sentence its prompt opens on, and what a run
+// already working on the alarm is told ([notify.Happening]). A change a newer
+// build adds is told to no run, so it runs as a turn of its own.
+var did = map[statelog.TransitionChange]string{
+	statelog.TransitionFired:   "An alarm fired.",
+	statelog.TransitionCleared: "An alarm cleared.",
+}
+
 // Build implements [notify.Prompt].
 func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 	meta := n.Metadata
@@ -100,6 +109,7 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 	change := statelog.TransitionChange(meta[ChangeField])
 
 	var b strings.Builder
+	b.WriteString(cmp.Or(did[change], "An alarm changed ("+string(change)+").") + "\n\n")
 	b.WriteString("**Alarm:** `" + kind + "` on node `" + node + "`")
 	if domain != "" {
 		b.WriteString(", on the `" + domain + "` log")
@@ -107,28 +117,18 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 	if entry := meta[EntryField]; entry != "" {
 		b.WriteString(", for the " + entryNoun(statelog.Kind(kind)) + " `" + entry + "`")
 	}
-	b.WriteString("\n**What happened:** ")
-	at, since := meta[AtField], meta[SinceField]
-	switch change {
-	case statelog.TransitionFired:
-		b.WriteString("it fired")
-		if at != "" {
-			b.WriteString(" at " + at)
-		}
-		b.WriteString(".")
-	case statelog.TransitionCleared:
-		b.WriteString("it cleared")
-		if at != "" {
-			b.WriteString(" at " + at)
-		}
-		if stood := stoodFor(since, at); stood != "" {
-			b.WriteString(", having stood since " + since + " (" + stood + ")")
-		}
-		b.WriteString(".")
-	default:
-		b.WriteString("it changed (" + string(change) + ")")
-		if at != "" {
-			b.WriteString(" at " + at)
+	if at, since := meta[AtField], meta[SinceField]; at != "" {
+		b.WriteString("\n**When:** ")
+		switch change {
+		case statelog.TransitionFired:
+			b.WriteString("it fired at " + at)
+		case statelog.TransitionCleared:
+			b.WriteString("it cleared at " + at)
+			if stood := stoodFor(since, at); stood != "" {
+				b.WriteString(", having stood since " + since + " (" + stood + ")")
+			}
+		default:
+			b.WriteString("it changed at " + at)
 		}
 		b.WriteString(".")
 	}

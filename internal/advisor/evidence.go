@@ -787,7 +787,7 @@ type seatTurns struct {
 	tokens                int64
 	pickups, pickupsWords int64
 	// started is every started turn, schedules' included, and absorbed the
-	// wakes a completed turn had already read past (ADR-0120).
+	// wakes that told what a completed turn was shown already (ADR-0120).
 	started, absorbed int64
 }
 

@@ -869,11 +869,16 @@ func (s *stateLog) haltApplier(name string) bool {
 	return running
 }
 
+// readerLeftToTheLoop is what a log's reader that could not be reset costs: time.
+const readerLeftToTheLoop = "this log's reader could not be put at the checkpoint now; " +
+	"the applier puts it there when it resumes, before it reads, and asks until the " +
+	"broker has, so this node's rows wait for that and no record is lost"
+
 // resumeApplier starts one domain's loop again after [stateLog.haltApplier],
 // first resetting its consumer to the checkpoint the rows keep, as a rejoin
 // does: a record buffered against the checkpoint a reanchor just rewrote would
-// reach the resumed loop. A failed reset costs only redeliveries the loop
-// drops, and is logged.
+// reach the resumed loop. A failed reset is logged and leaves it to the loop,
+// which starts by putting its reader there ([statelog.Fetcher]).
 func (s *stateLog) resumeApplier(ctx context.Context, name string) {
 	running := s.Domain(name)
 	at, _, _, err := statelog.CursorFor(ctx, s.estate().Reader(), running.spec.Name)
@@ -883,9 +888,7 @@ func (s *stateLog) resumeApplier(ctx context.Context, name string) {
 	if err != nil {
 		log.WarnContext(ctx, "statelog_consumer_not_reset",
 			"domain", name, "checkpoint", at.String(), "error", err.Error(),
-			"detail", "the loop resumes from its checkpoint regardless, and drops "+
-				"what the consumer hands over below it, so this costs "+
-				"redeliveries rather than correctness")
+			"detail", readerLeftToTheLoop)
 	}
 	s.launchApplier(name)
 }
@@ -2533,13 +2536,11 @@ func (s *stateLog) restoreEstate(ctx context.Context) error {
 // resetConsumers re-keys every domain's runner to the checkpoint the
 // replicated file now keeps ([statelog.Runner.Rejoined], against the instant
 // live names) and moves its consumer there: a runner keyed to the replaced
-// history stops again on it, and the broker will not move a consumer's start,
-// so one left behind redelivers every record between. A failure is a line, not
-// a failed call: correctness is the checkpoint's, so a stale consumer costs
-// redeliveries ([jetstream.DomainConsumer] rebuilds a handle whose reset
-// failed), and an unrun re-key leaves the verdict to the relaunched loop
-// ([statelog.Runner.Run]) or the next heartbeat
-// ([statelog.Runner.RecreationStale]).
+// history stops again on it, and a consumer left behind would deliver every
+// record between. A failure is a line, not a failed call: the relaunched loop
+// puts its reader at the checkpoint before it fetches ([statelog.Fetcher]), and
+// an unrun re-key leaves the verdict to that loop ([statelog.Runner.Run]) or the
+// next heartbeat ([statelog.Runner.RecreationStale]).
 func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (time.Time, error)) {
 	for _, running := range s.running() {
 		name := running.domain.Name()
@@ -2566,10 +2567,8 @@ func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (t
 		if err != nil {
 			log.WarnContext(ctx, "statelog_consumer_not_reset",
 				"domain", name, "checkpoint", at.String(), "error", err.Error(),
-				"detail", "the consumer is rebuilt at its previous position by "+
-					"the next fetch, so this costs redeliveries rather than "+
-					"correctness; the applier re-derives its verdicts from the "+
-					"checkpoint it loads when it resumes")
+				"detail", readerLeftToTheLoop+"; it re-derives its verdicts "+
+					"from the checkpoint it loads")
 		}
 	}
 }
@@ -2586,7 +2585,8 @@ func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (t
 func (s *stateLog) requestRejoin(now time.Time) {
 	s.rejoinMu.Lock()
 	defer s.rejoinMu.Unlock()
-	if s.rejoin == nil || s.rejoining {
+	rejoin := s.rejoin
+	if rejoin == nil || s.rejoining {
 		return
 	}
 	lost := !s.estateOpen()
@@ -2604,7 +2604,7 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		}
 		asked := err == nil && ask
 		if asked {
-			err = s.rejoin(s.run)
+			err = rejoin(s.run)
 		}
 		s.rejoinMu.Lock()
 		defer s.rejoinMu.Unlock()

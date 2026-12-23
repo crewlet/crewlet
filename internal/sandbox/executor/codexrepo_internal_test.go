@@ -100,7 +100,7 @@ func runCodexRepoGate(t *testing.T, p Paths, work, path string, repos ...string)
 	if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	launch := Codex{}.checkoutHome(p).launchConfig(codexCheckouts(codexProjectDocMaxBytes), repos)
+	launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), repos)
 	if err := os.WriteFile(p.CodexCheckoutLaunch(), launch, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +728,7 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 			}
 			cut := "#!" + sh + "\nhead -c 5 \"$1\" > \"$2\"\nkill -KILL $PPID\n"
 			writeHostProgram(t, filepath.Join(bin, "cp"), []byte(cut), 0o700)
-			launch := Codex{}.checkoutHome(p).launchConfig(codexCheckouts(codexProjectDocMaxBytes), nil)
+			launch := Codex{}.checkoutHome(p).launchConfig(p, codexCheckouts(codexProjectDocMaxBytes), nil)
 			if err := os.MkdirAll(filepath.Dir(p.CodexCheckoutLaunch()), 0o700); err != nil {
 				t.Fatal(err)
 			}

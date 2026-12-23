@@ -1943,17 +1943,18 @@ var table = []rule{
 					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
 					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
 		},
-		remedy: "The `harness_memory_still_waits` lines name each seat and why. An upgrade left " +
-			"unfinished: finish it, since nothing is applied while a node reads records older than " +
-			"these. A key it is sealed under that no node holds, which this alarm names: put it back in " +
-			"`secrets.keys`, the same on every node. An executor log that refuses writes has an alarm of " +
-			"its own. What waits is applied within a quarter of an hour once it can be. Until then what its " +
-			"seat learns next waits behind it: past the seat's or the company's bound a newer run's memory " +
-			"is refused and named on that run. What still waits after 29 days is dropped, and so is, after a day " +
-			"and once either bound is reached, what no live node can open. The seat's Memory page names " +
-			"its files, or only counts them where no node could open it. A record that cannot be " +
-			"read is removed by itself a day after it was taken, and until then no unused file is deleted from " +
-			"the object store. " +
+		remedy: "The `harness_memory_still_waits` and `harness_memory_passed_over` lines name each seat and " +
+			"why. An upgrade left unfinished: finish it, since nothing is applied while a node reads " +
+			"records older than these. A key it is sealed under that no node holds, which this alarm " +
+			"names: put it back in `secrets.keys`, the same on every node. An executor log that refuses " +
+			"writes has an alarm of its own. What waits is applied within a quarter of an hour once it can " +
+			"be. Until then what its seat learns next waits behind it, except behind what is over a day old " +
+			"and no live node was found able to open for an hour: past the seat's or the company's bound a " +
+			"newer run's memory is refused and named on that run. What still waits after 29 days is dropped, and so is, where a " +
+			"newer run's memory needs its room, what no live node can open. The seat's Memory page names " +
+			"its files, or only counts them where no node could open it. A record that cannot be read is " +
+			"removed by itself a day after it was taken, and until then no unused file is deleted from the " +
+			"object store. " +
 			"With no data node running nothing raises this alarm, since a data node's reading does.",
 	},
 	{

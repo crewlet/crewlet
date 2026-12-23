@@ -590,6 +590,13 @@ func withVia(base notify.Inbound, via string) notify.Inbound {
 	}
 	meta[RoutedViaField] = via
 	base.Metadata = meta
+	if base.Comment == nil && via != ViaMention {
+		// Never a mention outside a new comment: an ask of its own, which a
+		// turn takes up.
+		base.Happened = notify.Happening(happened(via, meta["event_type"]),
+			types.NotificationFact{Label: "Page", Value: base.Subject},
+			types.NotificationFact{Label: "Link", Value: meta["url"]})
+	}
 	return base
 }
 

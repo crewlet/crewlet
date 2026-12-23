@@ -19,8 +19,10 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
@@ -493,6 +495,45 @@ func TestAnIntakeIsToldWhoWroteTheWorkAndWhatIsLeftOfEachBudget(t *testing.T) {
 	r.e.epoch.current.Store(&Company{Org: &org.Organization{Name: "Acme"}})
 	if in := r.e.workIntake(ctx, company, "swe", burst[:1], runs, 3); len(in.Budgets) != 2 {
 		t.Errorf("a seat a revision removed as it was asked is told of the budgets %+v, want those it had", in.Budgets)
+	}
+}
+
+// A SEAT DECIDES ABOUT AN EVENT KNOWING WHAT HAPPENED: what its source says
+// happened and what it names, who did it, and the words it carries where there are
+// any, cut as a message's are.
+//
+// Mutation: hand the intake the event's writer and words alone, and this goes red.
+func TestAnIntakeOnAnEventSaysWhatHappened(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, _, _ := intakeRig(t)
+	runs, err := r.e.workingRuns(ctx, "swe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const did = "An issue you are assigned to was CLOSED."
+	for name, body := range map[string]string{"with no words": "", "with words": "the old description"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ev := events.New(types.ExternalNotification{NotificationSource: "worklet", SourceEventType: "status",
+				Sender: "boss", Body: body, Addressed: true,
+				Happened: notify.Happening(did, types.NotificationFact{Label: "Issue", Value: "ENG-7"}),
+				Writer:   &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "boss"}}, events.TraceContext{})
+			in := r.e.workIntake(ctx, r.e.Company(), "swe", []*events.Event{ev}, runs, 3)
+			token := provenance.NewBoundary()
+			msg := prompts.BuildIntake(token, in)
+			for _, want := range []string{did + "\n- Issue: \"ENG-7\"\n", "Done by ", "a person who leads the seat."} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("the intake is not told %q:\n%s", want, msg)
+				}
+			}
+			newWork, _, _ := strings.Cut(msg, "\n## What the seat is working on")
+			fences := provenance.Fences(newWork, token)
+			if body == "" && len(fences) != 0 ||
+				body != "" && (len(fences) != 1 || !strings.Contains(fences[0], body)) {
+				t.Errorf("the words %q are shown in the fences %q", body, fences)
+			}
+		})
 	}
 }
 

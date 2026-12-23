@@ -1,0 +1,552 @@
+package harnesscheck
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
+	"github.com/crewlet/crewlet/internal/mcprelay"
+	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
+	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
+	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+const (
+	// harnessVar names the harness on PATH the check is of, by its
+	// providers.llm name: unset, nothing is checked.
+	harnessVar = "CREWLET_CHECK_HARNESS"
+	// reportVar names the file what was found is written to, for the issue the
+	// workflow keeps.
+	reportVar = "CREWLET_CHECK_REPORT"
+	// keepVar names a directory the boxes are made in and left in, for whoever
+	// reads what the harness wrote; its path is to be short ([check.box]).
+	keepVar = "CREWLET_CHECK_KEEP"
+)
+
+// TestMain runs this test binary as what a run starts it as: a direct box's
+// supervisor, or the relay the doctor's harness reaches its tools through. One
+// the workflow built is stamped with the note helpers beside it, as an engine
+// is; any other builds its own, where it has a harness to check.
+func TestMain(m *testing.M) {
+	jobsupervisor.DispatchIfSupervisor()
+	mcprelay.DispatchIfRelay()
+	if helpersource.Digest() != "" || os.Getenv(harnessVar) == "" {
+		os.Exit(m.Run())
+	}
+	os.Exit(helperbuild.WithHelpers(m.Run))
+}
+
+// THE HARNESS ON PATH DOES WHAT THIS BUILD READS OF IT, whatever its release:
+// each fact a subtest of its own, broken or declined (the package doc).
+//
+// Mutation: have a runner read a usage field its harness does not write, or
+// drop the flag that names its hooks, and `spend` or `note` goes red.
+func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
+	name := os.Getenv(harnessVar)
+	if name == "" {
+		t.Skipf("%s names no harness on PATH to check", harnessVar)
+	}
+	c := newCheck(t, name)
+	defer c.write(t)
+	c.fact(t, "host", func(f *fact) { f.answersOnTheHost(t) })
+
+	first := c.box(t)
+	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})
+	c.model.source = clonable(t, first)
+	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
+	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
+	if run.err != nil || !run.Success {
+		return // each fact below would say so again in words of its own
+	}
+	c.fact(t, "release", func(f *fact) {
+		if run.HarnessVersion == "" {
+			f.broke("the run recorded no release: `--version` printed nothing this build reads one from")
+		}
+	})
+	c.fact(t, "instructions", func(f *fact) {
+		if !run.held(standingWord) {
+			f.broke("no request held the seat's standing instructions")
+		}
+	})
+	c.fact(t, "repository", func(f *fact) {
+		if !run.held(checkoutWord) {
+			f.broke("no request held the instructions of the repository checked out in the run's workspace")
+		}
+	})
+	c.fact(t, "clone", func(f *fact) {
+		if !run.held(cloneWord) {
+			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+
+				"the command that cloned it printed %.300q", run.printed(shellWord))
+		}
+	})
+	c.fact(t, "whole", func(f *fact) {
+		for _, line := range run.said {
+			f.broke("the run said of itself: %s", line)
+		}
+	})
+	c.fact(t, "shell", func(f *fact) {
+		if run.printed(shellWord) == "" {
+			f.broke("the model asked for a command and never read its output: %s", c.model.why(shellWord))
+		}
+	})
+	c.fact(t, "tools", func(f *fact) {
+		if run.printed(toolWord) == "" {
+			f.broke("the model asked for the seat's %s, which was called %d times, and never read its answer: %s",
+				checkToolName, run.bridge.tool.called(), c.model.why(toolWord))
+		}
+	})
+	c.fact(t, "spend", func(f *fact) { f.charged(run) })
+
+	taken := c.take(t, first, run)
+	c.fact(t, "session", func(f *fact) {
+		var refused *sandbox.UnrestorableError
+		switch {
+		case errors.As(taken.err, &refused):
+			f.declined("%s", refused.Why)
+		case taken.err != nil:
+			f.broke("the run's session could not be taken: %v", taken.err)
+		}
+	})
+	if taken.err == nil {
+		c.continued(t, taken)
+	}
+
+	c.fact(t, "note", func(f *fact) {
+		if !c.runner.ReadsNotes() {
+			f.declined("its runner takes no notes")
+			return
+		}
+		box := c.box(t)
+		told := c.run(t, box, "note", sandbox.RunRequest{Brief: noteBrief}, withNote)
+		f.ended(told, noteAnswer)
+		switch take, read := told.bridge.inbox.handed(); {
+		case take == nil:
+			f.broke("the harness never asked for the note waiting for the run")
+		case !told.held(noteWord):
+			f.broke("the harness was handed the note and no later request held it")
+		case !read:
+			f.confirmed(box, told, *take, taken.resumeRead)
+		}
+	})
+
+	c.fact(t, "cap", func(f *fact) {
+		capped := c.run(t, c.box(t), "cap", sandbox.RunRequest{Brief: capBrief, Limits: sandbox.Limits{MaxTurns: turnCap}})
+		switch asked := capped.agentRequests(); {
+		case asked > turnCap+capSlack:
+			f.broke("a run held to %d requests made %d", turnCap, asked)
+		case capped.err != nil:
+			f.broke("the run could not be made: %v", capped.err)
+		case capped.Success:
+			f.broke("a run held to %d requests made %d and ended as if it had finished", turnCap, asked)
+		case asked < turnCap:
+			f.broke("a run held to %d requests failed after %d: %.600s", turnCap, asked, capped.Error)
+		}
+	})
+
+	// LAST, since a call that meets a limit sits the entry out.
+	c.fact(t, "limit", func(f *fact) {
+		f.limited(c.run(t, c.box(t), "limit", sandbox.RunRequest{Brief: limitBrief}))
+		said, err := c.provider.Complete(t.Context(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: limitBrief}}})
+		switch {
+		case err == nil:
+			f.broke("a plain call whose account is spent answered %.300q", said.Content)
+		case llm.KindOf(err) != llm.KindRateLimit:
+			f.broke("a plain call whose account is spent failed as if it were not: %.600v", err)
+		}
+	})
+}
+
+// continued carries taken into a second box and holds what the harness does
+// there: whether it goes on in the session, and whether it says where it would
+// have summarised it.
+func (c *check) continued(t *testing.T, taken takenSession) {
+	second := c.box(t)
+	check, err := c.runner.CheckCarry(t.Context(), second, taken.archive)
+	c.fact(t, "continue", func(f *fact) {
+		switch {
+		case err != nil:
+			f.broke("the box could not be asked whether it continues the session: %v", err)
+			return
+		case !check.Continues:
+			f.declined("%s", check.Why)
+			return
+		}
+		run := c.run(t, second, "continue", sandbox.RunRequest{Brief: goOnBrief, FreshBrief: freshBrief,
+			Resume:  taken.archive.SessionID,
+			Carried: &sandbox.CarriedSession{Archive: taken.archive, Body: bytes.NewReader(taken.body)}})
+		f.ended(run, secondAnswer)
+		switch {
+		case !run.Continued:
+			f.broke("the run started a session of its own: %s", run.FellBack)
+		case !run.held(firstBrief) || !run.held(firstAnswer) || !run.held(toolWord):
+			f.broke("the run said it continued the session, and its requests do not hold all of it: the first brief %t, "+
+				"its answer %t, the tool's answer %t", run.held(firstBrief), run.held(firstAnswer), run.held(toolWord))
+		}
+	})
+	c.fact(t, "count", func(f *fact) {
+		switch count := taken.count; {
+		case count == nil:
+			f.declined("its runner counts no session")
+		case count.Mark == sandbox.CountRelease:
+			f.declined("this build has not read how this release counts a session")
+		case count.Mark != "":
+			f.broke("the session could not be counted: %s", count.Mark)
+		}
+	})
+	c.fact(t, "point", func(f *fact) {
+		third := c.box(t)
+		point, err := c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
+			Release: check.Version, Model: c.rig.model, Anchor: taken.anchor, Env: c.env(third)})
+		switch {
+		case err != nil:
+			f.broke("the box could not be asked where its harness summarises a session: %v", err)
+		case point.Mark == sandbox.PointRelease || point.Mark == sandbox.PointPair:
+			f.declined("%s", point.Why)
+		case point.Mark != "":
+			f.broke("the box says no point at which its harness summarises a session (%s): %s", point.Mark, point.Why)
+		case taken.count != nil && taken.count.Mark == "" && !point.SendsWhole(taken.count, taken.anchor, goOnBrief):
+			f.broke("a session of a few lines would be read as one its harness may summarise: counted at %d tokens "+
+				"under %q, against a point of %d under %q", taken.count.Tokens, taken.anchor, point.Tokens, point.Anchor)
+		}
+	})
+}
+
+// check is one harness, driven as the engine drives it.
+type check struct {
+	name     string
+	harness  executor.Harness
+	runner   *executor.Runner
+	provider *harness.Provider
+	rig      rig
+	server   *wiretest.Server
+	model    *script
+
+	mu      sync.Mutex
+	release string
+	found   []finding
+}
+
+func newCheck(t *testing.T, name string) *check {
+	t.Helper()
+	rigged, ok := rigs[name]
+	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent}}
+	i := slices.IndexFunc(executor.Registered(), func(h executor.Harness) bool { return h.Name() == name })
+	if i < 0 || !ok {
+		t.Fatalf("%s=%q names no harness this build drives: one of %s", harnessVar, name,
+			strings.Join(executor.Names(), ", "))
+	}
+	c.harness = executor.Registered()[i]
+	c.runner = executor.New(c.harness)
+	if rigged.listed != nil {
+		c.fact(t, "models", func(f *fact) {
+			model, err := rigged.listed(t)
+			if err != nil {
+				f.broke("it names no model of its own to run on: %v", err)
+				return
+			}
+			rigged.model = model
+			t.Logf("its own first model, which every run names: %s", model)
+		})
+	}
+	c.server = wiretest.Serve(t, modelID(rigged.model), c.model.reply)
+	c.rig = rigged.at(c.server.URL)
+	state := t.TempDir()
+	var err error
+	c.provider, err = harness.New(harness.Config{Key: "check", Harness: name, Model: c.rig.model, Env: c.rig.env,
+		Auth: c.rig.auth, StateDir: state, Overrides: c.rig.overrides(t, name, state), Timeout: 2 * time.Minute,
+		MaxConcurrent: 1})
+	if err != nil {
+		t.Fatalf("harness.New: %v", err)
+	}
+	return c
+}
+
+// modelID is the model of a `provider/model` name, as its provider lists it.
+func modelID(name string) string { return name[strings.LastIndex(name, "/")+1:] }
+
+// box is a new direct box a person set the harness up in, its path short: one
+// harness's socket sits in its home, and a socket's path holds 107 bytes.
+func (c *check) box(t *testing.T) sandbox.Sandbox {
+	t.Helper()
+	keep := os.Getenv(keepVar)
+	if keep != "" {
+		if err := os.MkdirAll(keep, 0o700); err != nil {
+			t.Fatalf("%s: %v", keepVar, err)
+		}
+	}
+	state, err := os.MkdirTemp(keep, "box") //nolint:usetesting // t.TempDir is named for the test, past a socket path's bound
+	if err != nil {
+		t.Fatalf("a directory for the box: %v", err)
+	}
+	if keep == "" {
+		t.Cleanup(func() { _ = os.RemoveAll(state) })
+	}
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: state})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if keep == "" {
+		t.Cleanup(func() { box.Close(context.WithoutCancel(t.Context())) })
+	}
+	// A job's shell is a login one, whose system profile may set PATH again.
+	writeFile(t, filepath.Join(box.Home(), ".profile"), "export PATH="+shellword.Quote(os.Getenv("PATH"))+"\n")
+	for path, body := range c.rig.home {
+		writeFile(t, filepath.Join(box.Home(), path), strings.ReplaceAll(body, "{HOME}", box.Home()))
+	}
+	for _, path := range c.rig.shared {
+		link(t, path, box.Home())
+	}
+	if err = c.runner.Install(t.Context(), box); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	return box
+}
+
+// repository makes one at a path, holding files.
+func repository(t *testing.T, box sandbox.Sandbox, at string, files map[string]string) {
+	t.Helper()
+	for path, body := range files {
+		writeFile(t, filepath.Join(at, path), body+"\n")
+	}
+	made, err := box.Exec(t.Context(), `cd `+shellword.Quote(at)+` && git init -q && git add . &&
+git -c user.name=check -c user.email=check@example.com -c commit.gpgsign=false commit -q -m made`, sandbox.ExecOptions{})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("a repository for the run: %v (%d, %s)", err, made.ExitCode, made.Stderr)
+	}
+}
+
+// clonable is a repository outside the box, for the run to clone. Its word is in
+// its instructions and its skill's description, under each name a harness reads
+// either by: which of the two a run is handed of a later clone is its harness's.
+func clonable(t *testing.T, box sandbox.Sandbox) string {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "source")
+	const skill = "---\nname: " + cloneName + "\ndescription: " + cloneRule + "\n---\n" + cloneRule
+	repository(t, box, at, map[string]string{"AGENTS.md": cloneRule, "CLAUDE.md": cloneRule,
+		".agents/skills/" + cloneName + "/SKILL.md": skill, ".claude/skills/" + cloneName + "/SKILL.md": skill})
+	return at
+}
+
+// link has home hold path as the account's own home does, where that has it.
+func link(t *testing.T, path, home string) {
+	t.Helper()
+	own, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("the home the harness was installed in: %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(own, path)); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	at := filepath.Join(home, path)
+	if err = errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.Symlink(filepath.Join(own, path), at)); err != nil {
+		t.Fatalf("setting the harness up: %v", err)
+	}
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	err := os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = os.WriteFile(path, []byte(body), 0o600)
+	}
+	if err != nil {
+		t.Fatalf("setting the harness up: %v", err)
+	}
+}
+
+// ran is one run and every request its harness made in it.
+type ran struct {
+	sandbox.Result
+	err    error
+	bridge *bridge
+	asked  []wiretest.Asked
+	// said is what its script and the engine's helpers say on its error stream,
+	// each line something the run went without.
+	said []string
+}
+
+// env is what the engine starts a job in box with: the entry's own variables and
+// the box's workspace.
+func (c *check) env(box sandbox.Sandbox) map[string]string {
+	env := map[string]string{sandbox.WorkspaceVar: sandbox.Workspace(box.Home())}
+	maps.Copy(env, c.provider.SandboxEnv())
+	return env
+}
+
+// runWait bounds one run: a harness starts in seconds and its model answers at
+// once, so a run still going then is stuck.
+const runWait = 3 * time.Minute
+
+// withNote has a note waiting for the run as it starts.
+const withNote = true
+
+// run launches req in box as the engine would, waits for it and collects it. One
+// still going when its time is up is killed: it would ask the stand-in beside the
+// next run, and never let it close.
+func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...bool) ran {
+	t.Helper()
+	before := len(c.server.Asked())
+	out := ran{bridge: serveBridge(t, c.name, slices.Contains(told, withNote))}
+	req = out.bridge.wire(req)
+	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
+	ctx, stop := context.WithTimeout(t.Context(), runWait)
+	defer stop()
+	handle, err := c.runner.Start(ctx, box, req)
+	if err == nil {
+		if err = c.over(ctx, box, handle); err == nil {
+			out.Result, err = c.runner.Collect(ctx, box, handle, queue.NewAnswerBudget(nil))
+		} else {
+			err = errors.Join(err, box.KillJob(context.WithoutCancel(ctx), handle.CommandID))
+		}
+	}
+	out.err, out.asked = err, c.server.Asked()[before:]
+	c.mu.Lock()
+	c.release = cmp.Or(c.release, out.HarnessVersion)
+	c.mu.Unlock()
+	raw, _ := box.ReadFile(context.WithoutCancel(t.Context()), executor.PathsFor(box).Err())
+	for line := range strings.Lines(string(raw)) {
+		for _, name := range []string{"crewlet: ", "notehelper: "} {
+			if words, ours := strings.CutPrefix(strings.TrimSpace(line), name); ours {
+				out.said = append(out.said, words)
+			}
+		}
+	}
+	c.log(t, what, out, raw)
+	return out
+}
+
+// over waits for the run in box to be.
+func (c *check) over(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) error {
+	for {
+		if state, err := c.runner.Poll(ctx, box, handle); err != nil || state.Over() {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the run was still going after %s: %w", runWait, ctx.Err())
+		case <-time.After(200 * time.Millisecond): //fixedwait:liveness
+		}
+	}
+}
+
+// requestsLogged is how many of a run's requests are printed: more than any run
+// of the check's makes, but one that is held to no cap.
+const requestsLogged = 40
+
+// log prints what a run did, for whoever reads why a fact is broken.
+func (c *check) log(t *testing.T, what string, r ran, errs []byte) {
+	t.Helper()
+	t.Logf("%s: err %v; success %v, continued %v, release %q, session %q, answer %.200q, error %.400q", what, r.err,
+		r.Success, r.Continued, r.HarnessVersion, r.SessionID, r.Text, r.Error)
+	for i, a := range r.asked {
+		if i == requestsLogged {
+			t.Logf("  and %d requests more", len(r.asked)-i)
+			break
+		}
+		names := make([]string, 0, len(a.Reply.Calls))
+		for _, call := range a.Reply.Calls {
+			names = append(names, call.Tool.Name)
+		}
+		t.Logf("  request %d over %s for %q offered %d tools: %d in, %d out, called %v, said %.60q", i+1, a.Request.API,
+			a.Request.Model, len(a.Request.Tools), a.Reply.In, a.Reply.Out, names, a.Reply.Text)
+	}
+	if refused := c.server.Refused(); len(refused) > 0 {
+		t.Logf("  the stand-in had no answer for: %s", strings.Join(slices.Compact(slices.Sorted(slices.Values(refused))), ", "))
+	}
+	if !r.Success || len(r.said) > 0 {
+		t.Logf("  its error stream ends: %s", tail(errs, 2000))
+	}
+}
+
+// tail is the last most bytes of raw.
+func tail(raw []byte, most int) []byte { return raw[max(0, len(raw)-most):] }
+
+// held reports whether any request of the run held words.
+func (r ran) held(words string) bool {
+	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool { return a.Request.Holds(words) })
+}
+
+// printed is the whole result of the call that brought the model words.
+func (r ran) printed(words string) string {
+	for _, a := range r.asked {
+		for _, result := range a.Request.Results {
+			if strings.Contains(result, words) {
+				return result
+			}
+		}
+	}
+	return ""
+}
+
+// agentRequests is how many requests the run's agent made, a title's or a
+// summary's left out: those offered a tool.
+func (r ran) agentRequests() int {
+	n := 0
+	for _, a := range r.asked {
+		if len(a.Request.Tools) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// takenSession is a run's session as a capture keeps it.
+type takenSession struct {
+	archive sandbox.SessionArchive
+	body    []byte
+	count   *sandbox.ResumedCount
+	anchor  string
+	err     error
+	// resumeRead is whether this build read how its release resumes one
+	// ([sandbox.TakenSession.ResumeRead]).
+	resumeRead bool
+}
+
+// take takes the session of r, box's last run, as the engine's capture does.
+func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
+	t.Helper()
+	taken, err := c.runner.TakeSession(t.Context(), box, sandbox.SessionTake{
+		Session: r.SessionID, MaxBytes: executorkeep.SessionMaxBytes, Scrub: []string{key},
+		Spool: sandbox.SessionSpool{Dir: t.TempDir(), Take: func(int64) error { return nil }, Give: func(int64) {},
+			Rebuild: func(context.Context, int64) (func(), error) { return func() {}, nil }, Spooled: func() {}},
+	})
+	if err == nil && taken.Body == nil {
+		err = errors.New("the box holds none")
+	}
+	if err != nil {
+		return takenSession{err: err}
+	}
+	out := takenSession{archive: taken.Archive, resumeRead: taken.ResumeRead}
+	out.body, out.err = io.ReadAll(taken.Body)
+	_ = taken.Body.Close()
+	if taken.Count != nil {
+		out.count = taken.Count()
+	}
+	if taken.CountAnchor != nil {
+		out.anchor = taken.CountAnchor()
+	}
+	return out
+}

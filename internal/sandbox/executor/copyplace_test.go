@@ -28,15 +28,14 @@ func TestACopyNeverTakesAPersonsEntryInTheRunsSkills(t *testing.T) {
 		name  string
 		box   func(t *testing.T) (*executor.Runner, sandbox.Sandbox)
 		skill func(p executor.Paths) string
-		work  string
 	}{
 		{"grok", func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 			return standInBox(t, executor.NewGrok(), map[string]string{"grok": grokCheckoutStandIn})
-		}, executor.Paths.GrokSkills, ""},
-		{"kimi", kimiCheckoutBox, executor.Paths.KimiSkills, "workspace"},
+		}, executor.Paths.GrokSkills},
+		{"kimi", kimiCheckoutBox, executor.Paths.KimiSkills},
 		{"muse", func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 			return standInBox(t, executor.NewMuse(), map[string]string{"muse": museCheckoutStandIn})
-		}, executor.Paths.MuseSkills, "workspace"},
+		}, executor.Paths.MuseSkills},
 	} {
 		for _, kind := range []string{"a directory without SKILL.md", "a skill under another name", "a plain file",
 			"a link leading nowhere"} {
@@ -66,13 +65,13 @@ func TestACopyNeverTakesAPersonsEntryInTheRunsSkills(t *testing.T) {
 					}
 				}
 				skill := map[string]string{".agents/skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Deploys.\n---\n"}
-				plant(t, box, piCheckout(filepath.Join(h.work, "late"), skill))
+				plant(t, box, piCheckout(sandbox.WorkspaceSubdir+"/late", skill))
 				later := t.TempDir()
 				for rel, body := range piCheckout("later", skill) {
 					plantFile(t, filepath.Join(later, rel), body)
 				}
 				plant(t, box, map[string]string{"clone-src": filepath.Join(later, "later"),
-					"clone-dst": filepath.Join(box.Home(), h.work, "later")})
+					"clone-dst": sandbox.Workspace(box.Home()) + "/later"})
 				intact := func(when string) {
 					t.Helper()
 					for _, name := range names {

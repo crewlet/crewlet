@@ -41,9 +41,9 @@ type waitingCapture struct {
 // [harnessPendingWait], and answers what of the rest a launch may lay, which has
 // what the drain left of that time, and [harnessPendingAsk] at least. READ BEFORE
 // THE SET IS, by its caller: one another node applies between the two is in the set,
-// and laid again there changes nothing nobody changed since. ONE THIS DRAIN ENDED IS NEVER LAID, though it may be filed still
-// ([harnessPending.settle]): the set has it, less what a person deleted since, and
-// laid again it would bring that back.
+// and laid again there changes nothing nobody changed since. ONE THIS DRAIN ENDED IS
+// NEVER LAID, though it may be filed still ([harnessPending.settle]): the set has
+// it, less what a person deleted since, and laid again it would bring that back.
 func (p harnessPending) beforeLaunch(ctx context.Context, handle, harness string) harnessLaying {
 	started := time.Now()
 	draining, cancel := context.WithTimeout(ctx, harnessPendingWait)
@@ -115,7 +115,7 @@ func (l harnessLaying) memory(ctx context.Context, reads harnessLogReads, object
 }
 
 // laidOver is a set with captures laid over it: how many changed it, how many files
-// those left out, and why each other is not laid.
+// those left out or pushed out at its bounds, and why each other is not laid.
 type laidOver struct {
 	set           executordomain.HarnessSet
 	laid, leftOut int

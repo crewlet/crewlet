@@ -190,11 +190,11 @@ func serviceInstruments() []Instrument {
 				"of it, and again each time the seat weighs it and lets it wait), " +
 				"and `started` for each related to no " +
 				"run, which starts a turn beside them. `rule` names what decided: " +
-				"for a comment on the run's work, whoever wrote it, its " +
+				"for a comment on the run's work or an event about it, whoever caused it, its " +
 				"`conversation`, `work_item` or `wrote` (a " +
 				"record the run created or wrote); `lead` for a message a lead of " +
-				"the seat put to it about none of its runs' work; what kept such a " +
-				"comment from the run: `paused` while the seat or its " +
+				"the seat put to it about none of its runs' work; what kept either " +
+				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
 				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
 				"for a wake waiting on a run other than " +
@@ -522,6 +522,7 @@ func serviceInstruments() []Instrument {
 				"`capture_late`, `release_floor`, `box_refused`, " +
 				"`restore_failed`, `box_lost`, `unstated`, and the deliberate " +
 				"`context_exhausted`, `request_refused`, `resume_refused`, " +
+				"`resume_unstarted`, " +
 				"`roots_withheld`, `history_too_large`, " +
 				"`harness_changed`, `budget_floor`, `entry_changed`, `node_memory`), " +
 				"`instead` " +
@@ -532,7 +533,7 @@ func serviceInstruments() []Instrument {
 				"`unread`, kept and not read, which the launch's " +
 				"`executor_session_summary_unhanded` line says why of). Every launch that had a session " +
 				"to continue is also an event of the `session_carry` " +
-				"objective, bad for every reason but the deliberate nine. A " +
+				"objective, bad for every reason but the deliberate ones. A " +
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",

@@ -19,7 +19,7 @@ import (
 // and checkout-launch or hermes-nested claims them through that gate
 // ([checkoutGate]), handing each whole where the room left allows, else by
 // the files to read, else not yet ([hermesRoom]). The package doc's
-// "Checkouts below the working directory" has the contract.
+// "Checkouts in the workspace" has the contract.
 
 // budgetHermes is the [launchBudget] form of Hermes Agent's ephemeral system
 // prompt, the launch's channel.
@@ -140,8 +140,7 @@ func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) stri
 }
 
 // peekConfig is what hermes-peek reads of a launch's or a nested adapter's
-// config: the state, the working directory (a launch's is its own) and the
-// checkouts handed first.
+// config: the state, the workspace and the checkouts handed first.
 type peekConfig struct {
 	State   string   `json:"state"`
 	Workdir string   `json:"workdir"`
@@ -210,15 +209,9 @@ func hermesPeek(path string) ([]string, error) {
 	if c.State == "" {
 		return nil, errors.New("the config names no state")
 	}
-	work := c.Workdir
-	if work == "" {
-		var cwd string
-		if cwd, err = os.Getwd(); err != nil {
-			return nil, err
-		}
-		if work, err = filepath.EvalSymlinks(cwd); err != nil {
-			return nil, err
-		}
+	work, err := workdir(c.Workdir)
+	if err != nil {
+		return nil, err
 	}
 	roots := []string{}
 	if _, err = os.Lstat(filepath.Join(c.State, endedMarker)); err == nil {

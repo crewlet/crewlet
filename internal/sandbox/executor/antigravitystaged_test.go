@@ -14,17 +14,19 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// plantAgyWeb puts the checkout web in home, with a rule Antigravity CLI loads,
-// and answers a seat's trust of it as it stands.
+// plantAgyWeb puts the checkout web in the workspace of home, where every clone
+// goes, with a rule Antigravity CLI loads, and answers a seat's trust of it as it
+// stands.
 func plantAgyWeb(t *testing.T, home string) sandbox.RepoConfigTrusted {
 	t.Helper()
+	root := sandbox.Workspace(home) + "/web"
 	for rel, body := range map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/index": "DIRC",
 		".git/refs/heads/main":  strings.Repeat("0", 40) + "\n",
 		".git/config":           "[remote \"origin\"]\n\turl = https://github.com/acme/web.git\n",
 		".agents/rules/kept.md": "---\ntrigger: always_on\n---\nThe web rule.\n"} {
-		plantFile(t, filepath.Join(home, "web", rel), body)
+		plantFile(t, filepath.Join(root, rel), body)
 	}
-	return sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/web", Digest: agyDigest(t, home+"/web")}
+	return sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/web", Digest: agyDigest(t, root)}
 }
 
 // agyTrusts is what an Antigravity CLI run whose seat trusts trusted is launched
@@ -126,7 +128,7 @@ func TestTwoAgyRunsOverOneHomeEachRecordTheirRoots(t *testing.T) {
 				t.Fatalf("the records left are %q, want one for each conversation", names)
 			}
 			given := executor.PathsFor(runs[0].box).AgyGiven()
-			for id, want := range map[string]string{first: runs[0].box.Home() + "/web\n", second: ""} {
+			for id, want := range map[string]string{first: sandbox.Workspace(runs[0].box.Home()) + "/web\n", second: ""} {
 				if got, err := os.ReadFile(filepath.Join(given, id)); err != nil || string(got) != want {
 					t.Errorf("the roots recorded for %s are %q (%v), want its own run's, %q", id, got, err, want)
 				}

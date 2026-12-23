@@ -389,8 +389,8 @@ whole carrier to an agent writer's key, escaped (`notify.ForSeparator`), a crede
 included: a turn works for one
 writer and for one whom, so one seat's writes for two requesters are two turns. One deliberate
 exception keeps the thread as its key: ADR-0120's seen-through mark (`notify.KeyOfAll`, the thread and
-never the thread split by writer). A completed turn absorbs a later wake at or below its mark that
-obliges the seat to nothing, whatever that wake's writer or carrier. Absorption only drops a wake and
+never the thread split by writer). A completed turn absorbs a wake that
+obliges the seat to nothing and tells what the turn was shown, whatever that wake's writer or carrier. Absorption only drops a wake and
 runs nothing for anybody, so nothing widens; but two requesters are two turns only for wakes that
 oblige the seat. The woken turn reads
 the carrier off the first constituent (internal/engine's `workingForIn`), which the partition makes

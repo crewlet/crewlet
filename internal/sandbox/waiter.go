@@ -816,6 +816,9 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	}
 	w.keepReading(run, state)
 	switch state {
+	case pollAnswered:
+		// ITS ROOM STAYS: its harness works on ([Waiter.pollPasses] gives it back).
+		return w.announce(ctx, run, read)
 	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		// ITS ROOM GOES BACK ON THE VERDICT, never on the collection: that
 		// takes a turn's slot and the seat's control topic, both of which a
@@ -834,7 +837,7 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 // will take it: its box is out of reach or gone, or its job was read back.
 func (w *Waiter) keepReading(run PendingRun, state pollState) {
 	switch state {
-	case pollRunning, pollDone:
+	case pollRunning, pollDone, pollAnswered:
 		w.readings.Advance(run)
 	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		w.readings.Forget(run.TurnID, run.LaunchID)
@@ -1017,6 +1020,7 @@ type pollState int
 const (
 	pollRunning       pollState = iota // not yet, or a transient error: retry next pass
 	pollDone                           // the job finished
+	pollAnswered                       // the turn's answer is due, the job at work on in its harness's passes
 	pollGone                           // the box could not be reached for the give-up window
 	pollLostJob                        // the job went with the engine that last saw it running
 	pollLostBox                        // the box is gone from where it ran, its job with it

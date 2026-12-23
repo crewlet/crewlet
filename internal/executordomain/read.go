@@ -392,9 +392,26 @@ func (h Head) Kept() executorkeep.ConversationHead {
 	}
 	if h.Session != nil {
 		session := h.Session.Kept()
-		kept.Session = &session
+		kept.Session, kept.Unstarted = &session, h.unstarted()
 	}
 	return kept
+}
+
+// unstarted is how many runs in a row ended in the head's session without
+// starting ([executorkeep.Unstarted]): the newest end that says of it, the
+// head's own included. One that says nothing leaves the count as it was.
+func (h Head) unstarted() int {
+	var at int64
+	times := 0
+	for _, s := range append([]Session{*h.Session}, h.Endings...) {
+		if s.Ending == nil || s.Ending.Unstarted == nil || s.Ending.Unstarted.Session != h.Session.SessionID {
+			continue
+		}
+		if ended := s.EndedAtPosition.Packed(); ended >= at {
+			at, times = ended, s.Ending.Unstarted.Times
+		}
+	}
+	return times
 }
 
 // RelaunchRead is the level a relaunch reads its turn's row at, and so the

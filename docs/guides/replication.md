@@ -433,26 +433,40 @@ below it; nothing node-side can make the broker redeliver a record it was told
 was applied.
 
 So at every boot the node compares the two, and a consumer that disagrees with
-the rows is deleted and created again at the checkpoint. Each rebuild is logged as
-`jetstream_domain_consumer_rebuilt`, naming the `drift`:
+the rows is deleted and created again at the checkpoint. Each rebuild, at a boot or
+later, is logged as `jetstream_domain_consumer_rebuilt`, naming the `drift`:
 
 | `drift` | What it means | What it would have cost |
 |---|---|---|
 | `acknowledged_past_checkpoint` (a `WARN`) | The broker was told records past the checkpoint were applied, so this node's replicated database is older than its reader (deleted, or restored from a backup). | The node never hydrates, and every write on the missing objects refuses `behind`. On the vector log, where nothing checks for gaps, the skipped records' rows are just missing. |
-| `delivered_past_checkpoint` | Records past the checkpoint were handed to a process that has since stopped. | The node stays behind until the 30-second ack window returns them. |
-| `in_flight_for_a_gone_reader` | Deliveries at or below the checkpoint are held for a process that has since stopped. | Each holds a slot of the in-flight ceiling for 30 seconds; when they fill it, nothing new arrives. |
+| `delivered_past_checkpoint` | Records past the checkpoint were handed to a process that has since stopped, or dropped with a fetch that failed. | The node stays behind until the 30-second ack window returns them. |
+| `in_flight_for_a_gone_reader` | Deliveries at or below the checkpoint are held for a process that has since stopped, or were dropped with a fetch that failed. | Each holds a slot of the in-flight ceiling for 30 seconds; when they fill it, nothing new arrives. |
 | `behind_checkpoint` | The rows moved without the reader, as when adopting a snapshot at boot. | Every record in between is delivered only to be dropped. |
+| `delivery_count_differs` (a running node only) | The broker counts other deliveries than reached the node: one was lost on its way, or the reader was made anew behind it. | The node stays behind until the 30-second ack window returns the lost one. |
+| `consumer_gone` (a running node only) | The broker no longer holds the reader. | Nothing more arrives. |
 
 A clean restart logs none of these.
 
-**The vector and usage logs have gaps**, since they keep one record a subject, so an
-applier cannot tell that one is still missing: a record delivered late, behind newer
-ones, would be taken for a copy and its row never written. So on these two the reader
-is also put back at the checkpoint, without a restart, each time the applier starts
-again or gives up what it held (`statelog_apply_unwound`). On every log a fetch fails
-at a delivery that is not the next the reader counted: one before it never arrived, as
-when the connection dropped under it, or the reader was made anew behind the node.
-`statelog_apply_retrying` names it, and the fetch is retried.
+**A running node holds its reader to the checkpoint too**, on every log: each time a
+fetch fails, each time the applier starts again, and when the log's end is read below
+what the node held. The broker may count as delivered
+a record the node never received, as when the connection dropped or the reader's leader
+moved while it was on its way, and sends it again only after the ack window. Until then
+the node's rows would stand still; on the vector and usage logs, which keep one record a
+subject and so have gaps, it would arrive behind newer ones, be taken for a copy, and its
+row never be written. A reader standing at the checkpoint with nothing in flight is left
+alone. Any other is moved back there by the consumer's own leader, logged as
+`jetstream_domain_consumer_moved` with its `drift`, once the last fetch's request has ended,
+about half a second at most. One that can't be moved is rebuilt, and the line says why in
+`not_moved`: the broker holds none, the node may have acknowledged past the checkpoint, the
+move got no answer (a NATS server before 2.14 never gives one, which costs 1.5 seconds each
+time), or the last move handed over nothing in order. Either line again and again on one log is a broker
+that loses its deliveries. While the broker does not say where the reader stands, the node
+changes nothing and asks again, 250 milliseconds later at first and 5 seconds at most.
+
+A fetch also fails at a delivery that is not the next the reader counted: one before it
+never arrived, or the reader was made anew behind the node. `statelog_apply_retrying`
+names the failure.
 
 A node below the trim floor is not ahead of its rows either, although its reader
 reports records past the checkpoint as read: the broker moves a reader over the
@@ -468,7 +482,7 @@ answering either can fail. Then:
   broker which reader it now holds, keeps that one, and logs
   `jetstream_domain_consumer_rebuild_failed` as a `WARN`. Neither drift handed
   over a record past the checkpoint, so this costs what the table says and loses
-  nothing. The next boot rebuilds it.
+  nothing. The applier's start puts it back.
 - **`acknowledged_past_checkpoint` and `delivered_past_checkpoint`**: the boot
   fails and names the domain. A node left on that reader could wait for ever.
 - **Any drift where the broker holds no reader after the failure, or cannot say
@@ -1054,8 +1068,7 @@ Every line the state log writes about its own work carries `component=statelog`,
 | `statelog_apply_retrying` | `WARN` | The applier hit a failure it retries in place. Written once, when the run starts. |
 | `statelog_apply_faulted` | `ERROR` | The failure outlived the retry budget (30 seconds): this node's rows stop moving, its reads refuse and it takes its copy of that domain out of service (that domain's operations go to the other data nodes; its seats stay) until a retry succeeds. Written once per run, when it crosses the budget. Meanwhile the node's status and every refused read name the current error, and `crewlet.statelog.apply.retries` counts the attempts. |
 | `statelog_apply_recovered` | `INFO` | The run is over, with how long it lasted (`after`) and the last error: every part that failed has succeeded again (a fetch answered, a checkpoint verification settled, the checkpoint transaction committed), or a transaction of the loop's own committed, which ends the run whatever failed. A commit beside the loop does not end a run a failed fetch began. A later failure starts a new run, written again from `statelog_apply_retrying`. |
-| `statelog_apply_unwound` | `INFO` | The applier gave up, unapplied, every record held past its checkpoint (`records`; `position` is the checkpoint), because the log may since be another history: a fetch failed, or the log's end was read below what the node held. They go back to the broker, which redelivers them; on the vector and usage logs the reader goes back to the checkpoint instead, and is handed them again from there. The record at the checkpoint is compared with the log's before anything past it applies, so a broker restored from an older copy stops the domain with `statelog_log_diverged` instead of applying two histories into one copy. |
-| `statelog_release_failed` | `WARN` | Records given back could not be handed to the broker (`records`, the first at `position`), so it redelivers them only after their 30-second acknowledgement window, and a strict log waits behind them. |
+| `statelog_apply_unwound` | `INFO` | The applier gave up, unapplied, every record held past its checkpoint (`records`; `position` is the checkpoint), because the log may since be another history: a fetch failed, or the log's end was read below what the node held. The log's reader goes back to the checkpoint, and the node is handed them again from there. The record at the checkpoint is compared with the log's before anything past it applies, so a broker restored from an older copy stops the domain with `statelog_log_diverged` instead of applying two histories into one copy. |
 | `statelog_applier_stopped` | `ERROR` | The applier stopped for good (a gate this build cannot read, a hole that will not close, a recreated stream, a record from a generation this node never entered), naming the stream, the position its rows froze at and why. Every read of that domain refuses and the node takes its copy out of service: its operations go to the other data nodes, its seats stay; a domain that gates seat admission (the tracker, the knowledge base, chat) admits a new seat only on a data node whose copies of each are sound. Resumed by a build that can read what this one could not, at its next boot; for a recreated stream by [`crewlet retention reanchor`](retention.md#re-anchoring-a-recreated-or-restored-log) of that stream, in place with no restart; for a log a peer re-anchored by the snapshot this node [adopts on its own](retention.md#a-node-a-peer-re-anchored-past). No command ends a stop at a record that fails its signature under a key this node holds the right material for, at one whose envelope no build can read, or at one the broker lost: every restart and every other data node meets it again, and deleting the log loses everything written after it. Written once per stop. Every stop raises the `log_stopped` [alarm](../reference/alarms.md), which says what to check first, but two this node repairs itself: a log a peer re-anchored, unless the snapshot this node asks for [needs somebody](retention.md#a-node-a-peer-re-anchored-past), and a recreated stream while no heartbeat has confirmed it (a confirmed one waits for that reanchor). |
 | `statelog_adopted` | `INFO` | The node replaced its replicated database with a peer's snapshot, naming the donor, the artefact's `sha256` (the donor's `statelog_snapshot_sent` carries the same) and when it was taken (`taken_at`), which is how old the installed history is. |
 | `statelog_copy_placed` | `WARN` | Beside `statelog_adopted`, for each log each node follows from its own rows (the vectors' and the usage log) that was restored from an older copy after the snapshot was made: the log (`domain`), the snapshot's own checkpoint on it (`copy_seq`), and the checkpoint and generation the node follows it from instead (`cursor`, `generation`), one below the first record written since the restore. |

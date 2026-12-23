@@ -16,13 +16,13 @@ func (r repoRun) launchImporting(t *testing.T) (string, string) {
 	t.Helper()
 	spec := checkoutSpec{Instructions: []instructionSlot{{Names: []string{"CLAUDE.md"}},
 		{Names: []string{".claude/CLAUDE.md"}}, {Names: []string{"CLAUDE.local.md"}}}, ImportInstructions: true}
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: spec})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: spec})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch: %v\n%s", err, errs.String())
 	}
 	got, err := os.ReadFile(r.agents)

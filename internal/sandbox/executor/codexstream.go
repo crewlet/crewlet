@@ -311,7 +311,7 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 		if !d.following {
 			d.keepAnswer(text)
 		}
-		d.transcript.add(text)
+		d.transcript.said(text)
 	case item.Type == "error":
 		// A WARNING, never a failure (measured: a model's fallback metadata,
 		// a reroute): the run goes on.

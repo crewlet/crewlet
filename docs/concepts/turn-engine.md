@@ -615,7 +615,8 @@ sequenceDiagram
 steering.** Whoever writes in the run's conversation, about its work item, or
 about a record the run created or wrote (a review of the change it opened), the
 seat's router hands their message over from the inbox as a wake, rendered as
-that writer's message rather than a note, and so it does a lead's message to the
+that writer's message rather than a note. So it does what happens to that work (a
+failed check, a review, a closed issue), told as the engine's statement, and a lead's message to the
 seat wherever it was written. The engine says who wrote it and whose permissions
 the run holds; the agent folds it into the work or hands it back to run as its
 writer's own turn ([Who reaches a running run](code-sandbox.md#who-reaches-a-running-run),

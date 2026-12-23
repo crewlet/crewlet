@@ -233,6 +233,9 @@ func intakeWork(fence provenance.Boundary, w IntakeWork) string {
 			return line + "\n" + provenance.Neutralise(fence, text)
 		}
 	}
+	if m.Happened != nil {
+		return intakeEvent(fence, *m, w.Age)
+	}
 	line := intakeWriter(fence, *m)
 	if w.Age != "" {
 		line += " It was sent " + w.Age + " ago."
@@ -248,19 +251,51 @@ func intakeWork(fence provenance.Boundary, w IntakeWork) string {
 	return line + "\n" + m.Label.Fence(fence, m.Text)
 }
 
-// intakeWriter is the sentence on who wrote m: what kind of writer they are and
-// how they stand to the seat, the engine's facts.
+// intakeEvent is m, an event ([steer.Wake.Happened]), as [eventMessage] tells a
+// run of one: what happened and what it names in the engine's lines, who did it
+// and how they stand to the seat, and only the words it carries in a fence.
+func intakeEvent(fence provenance.Boundary, m steer.Wake, age string) string {
+	said := eventLines(*m.Happened, fence, "not shown here")
+	line := ""
+	if somebodyDid(m) {
+		line = "Done by " + intakeActor(fence, m) + ". "
+	}
+	if age != "" {
+		line += "It was sent " + age + " ago. "
+	}
+	if m.OwesAnswer {
+		line += "It asks for an answer or an act where it happened."
+	} else {
+		line += "It asks for no answer."
+	}
+	said = append(said, line)
+	if m.Text != "" {
+		said = append(said, eventText(m, fence))
+	}
+	return strings.Join(said, "\n")
+}
+
+// intakeWriter is the sentence on who wrote m, the engine's fact.
 func intakeWriter(fence provenance.Boundary, m steer.Wake) string {
-	writer := WakeWriter(m, fence)
 	switch m.Relation {
 	case steer.RelationSelf:
 		return "It is the seat's own record of something it did."
 	case steer.RelationEngine:
 		return "It is the engine's own record: nobody wrote it."
-	case steer.RelationOutside:
-		return "It is from " + writer + ", who is outside the company."
 	}
-	said := "It is from " + writer
+	return "It is from " + intakeActor(fence, m) + "."
+}
+
+// intakeActor is who wrote m, or did what it tells of: what kind of actor they
+// are and how they stand to the seat.
+func intakeActor(fence provenance.Boundary, m steer.Wake) string {
+	said := wakeActor(m, fence)
+	switch m.Relation {
+	case steer.RelationSelf, steer.RelationEngine:
+		return said
+	case steer.RelationOutside:
+		return said + ", who is outside the company"
+	}
 	switch m.ByKind {
 	case iam.ActorHuman:
 		said += ", a person"
@@ -270,9 +305,9 @@ func intakeWriter(fence provenance.Boundary, m steer.Wake) string {
 		said += ", a credential of the company"
 	}
 	if m.Relation == steer.RelationLead {
-		return said + " who leads the seat."
+		return said + " who leads the seat"
 	}
-	return said + " in the company."
+	return said + " in the company"
 }
 
 // intakeRun is one run the seat is working on, its task in the fence of what a

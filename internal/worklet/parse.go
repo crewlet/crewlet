@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/changefeed"
@@ -55,6 +56,10 @@ const (
 	// `status` record whose wake names `assignee` here too, so its new holder
 	// reads that the task was assigned to them.
 	MetaMoved = "moved"
+
+	// MetaHeaderShows says the change is one any later turn on the task is shown
+	// ([headerShows]): "true", or absent.
+	MetaHeaderShows = "header_shows"
 
 	// MetaObject and MetaObjectID are WHAT the change was about, since one of
 	// the two routable kinds is not a task. The prompt keys its opener on the
@@ -134,6 +139,24 @@ func StateNotice(n *types.ExternalNotification) (Reason, bool) {
 		return "", false
 	}
 	return reason, true
+}
+
+// ShownByAnyTurn reports a wake that says nothing a later turn on its task is not
+// shown whatever woke it ([headerShows]): one a turn that read past it may stand
+// for (ADR-0120). A wake of an older build, which never says so, is not one.
+func ShownByAnyTurn(n *types.ExternalNotification) bool {
+	return n != nil && n.NotificationSource == Source && n.Metadata[MetaHeaderShows] == "true"
+}
+
+// TellsAnEnd reports a wake whose own change finished, cancelled or removed its
+// task: what somebody at work on it is told, where any other notice of a task that
+// has ended since tells nothing any more.
+func TellsAnEnd(n *types.ExternalNotification) bool {
+	if n == nil || n.NotificationSource != Source {
+		return false
+	}
+	return ChangeKind(n.SourceEventType) == ChangeRemoved ||
+		(slices.Contains(metaMoved(n.Metadata), ChangeStatus) && Status(n.Metadata[MetaStatus]).Group().Finished())
 }
 
 // Parser turns a mutation record into the notifications it implies; it
@@ -228,6 +251,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		// same answer reaches the item's watchers under their own reasons
 		// and obliges none of them to post anywhere.
 		inbound.Owes = Owes(inbound.Metadata)
+		inbound.Happened = happenedTo(record, inbound)
 		out = append(out, notify.Routed{
 			Inbound: inbound,
 			To:      notify.Recipient{Handle: c.Handle},
@@ -311,6 +335,9 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		}
 		metadata[MetaMoved] = strings.Join(names, ",")
 	}
+	if headerShows(record) {
+		metadata[MetaHeaderShows] = "true"
+	}
 	if record.Notify.CommentID != "" {
 		metadata[MetaCommentID] = record.Notify.CommentID
 	}
@@ -384,6 +411,29 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		Writer: notify.FirstPartyWriter(iam.ActorKind(record.ActorKind), record.Actor, record.ActorApps,
 			record.WorkingFor),
 	}
+}
+
+// happenedTo states what record did for the recipient in is for, nil for a
+// comment and for what asks for a turn: a mention outside a comment, a question
+// put to the seat and its answer, whose prompt writes the answering call out,
+// and a change to anything but a task.
+func happenedTo(record MutationRecord, in notify.Inbound) *types.NotificationEvent {
+	meta := in.Metadata
+	reason, object := Reason(meta[MetaVia]), ObjectKind(meta[MetaObject])
+	switch {
+	case in.Comment != nil, object != "" && object != KindTask && object != KindFlow,
+		reason == ReasonMention, reason == ReasonAsked, reason == ReasonAnswered, askedDecision(record) != nil,
+		record.Notify.Answered != nil:
+		return nil
+	}
+	did, _ := happened(record.Notify.Kind, meta, reason)
+	facts := []types.NotificationFact{{Label: "Task", Value: in.Subject},
+		{Label: "What happened", Value: changeLead(meta, "")}, {Label: "Status", Value: meta[MetaStatus]},
+		{Label: "Assignee", Value: meta[MetaAssignee]}}
+	for line := range strings.Lines(meta[MetaDeltas]) {
+		facts = append(facts, types.NotificationFact{Label: "Changed", Value: strings.TrimPrefix(line, "- ")})
+	}
+	return notify.Happening(did, facts...)
 }
 
 // saysOnlyItsWords reports a comment just made whose words are all it did: no

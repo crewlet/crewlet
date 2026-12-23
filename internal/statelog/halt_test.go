@@ -198,9 +198,9 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 }
 
 // A HALT OUTLIVES THE RUN IT ENDED. A rejoin that found no donor starts every
-// loop again over the same rows, and the broker redelivers the record that
-// stopped one only after its acknowledgement window: until then nothing has been
-// repaired, so the alarm may not clear. The record that moves the checkpoint does.
+// loop again over the same rows, and until the broker hands one a record it can
+// apply nothing has been repaired, so the alarm may not clear. The record that
+// moves the checkpoint does.
 //
 // Mutation: clear the stop as a run starts, and the halt is gone while the rows
 // stand still.
@@ -210,9 +210,13 @@ func TestAHaltOutlivesTheRunItEnded(t *testing.T) {
 	h.fetch.offerFramed(2, []byte("not a frame"))
 	halted(t, h, statelog.ErrStopped)
 
+	// NOTHING PAST THE CHECKPOINT YET, as from a member that is catching up.
+	h.fetch.mu.Lock()
+	delete(h.fetch.log, 2)
+	h.fetch.mu.Unlock()
 	fetched := h.fetch.fetchCount()
 	loop := h.looping(t)
-	// PAST ITS START, reading the log, with the record not delivered again.
+	// PAST ITS START, reading the log.
 	until(t, "the second run fetching", func() bool { return h.fetch.fetchCount() > fetched+1 })
 	if halt, stands := h.runner.Halted(time.Now()); !stands || halt.Cause != statelog.StopForged {
 		t.Fatalf("Halted = %+v (%v) in a second run that applied nothing, want the first one's", halt, stands)

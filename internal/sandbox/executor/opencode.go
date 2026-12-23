@@ -625,7 +625,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// ([OpenCode.Pack]).
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([OpenCode.checkoutHome]), before
+	// THE CHECKOUTS IN THE WORKSPACE ([OpenCode.checkoutHome]), before
 	// the server that reads their sections and skills starts.
 	b.WriteString(openCodeCheckoutsGate(paths))
 
@@ -1802,15 +1802,25 @@ func (OpenCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true}
 }
 
-// routing answers [router] with nothing: an OpenCode run's calls go where its
-// configuration's provider says, the provider its model names being the
-// entry's route ([harnessprofile.Profile.ModelNamesProvider]), and any
-// credential-named variable signs it in (env_sign_in). Measured on 2.3.2 with
-// no network (its catalogue fetched first): ANTHROPIC_BASE_URL,
-// OPENAI_BASE_URL and OPENROUTER_BASE_URL at a stand-in, its anthropic, openai
-// and openrouter models still dialled api.anthropic.com, api.openai.com and
-// openrouter.ai.
-func (OpenCode) routing() []routeVar { return nil }
+// openCodeRouting is every variable 2.3.2's provider plugins and its catalogue's
+// addresses take a part of where a model's calls go from: an Azure resource, a
+// cloud's region, project or profile and its file, a Cloudflare account and
+// gateway, and the hosts of Databricks, Snowflake, Neon and GitLab; and
+// ANTHROPIC_BASE_URL, for its claude-agent provider, the box's Claude Code. The
+// provider is the one its model names
+// ([harnessprofile.Profile.ModelNamesProvider]), and any credential-named variable
+// signs it in (env_sign_in). No other provider's address moves by one: with no
+// network, ANTHROPIC_BASE_URL, OPENAI_BASE_URL and OPENROUTER_BASE_URL at a
+// stand-in, its models still dialled their own hosts.
+var openCodeRouting = routes(roleEndpoint,
+	"ANTHROPIC_BASE_URL", "AWS_CONFIG_FILE", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_REGION",
+	"AZURE_COGNITIVE_SERVICES_RESOURCE_NAME", "AZURE_RESOURCE_NAME", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID",
+	"DATABRICKS_HOST", "GCLOUD_PROJECT", "GCP_PROJECT", "GITLAB_INSTANCE_URL", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_PROJECT",
+	"GOOGLE_VERTEX_LOCATION", "GOOGLE_VERTEX_PROJECT", "NEON_AI_GATEWAY_BASE_URL", "SNOWFLAKE_ACCOUNT",
+	"VERTEX_LOCATION")
+
+// routing answers [router] with [openCodeRouting].
+func (OpenCode) routing() []routeVar { return openCodeRouting }
 
 // Pins is nothing: OpenCode compacts near its model's own window, and its run's
 // layout is written into its configuration ([OpenCode.WriteConfig]).
@@ -2077,8 +2087,10 @@ type openCodeEvents struct {
 	readBound  int
 	transcript transcriptLines
 	// seq numbers the run's tool calls ([activityline]).
-	seq     int
-	errText string
+	seq int
+	// errText is the last error the stream carried, and errEvent its event
+	// whole, by whose `error.type` a spent plan is told ([sandbox.Result.Event]).
+	errText, errEvent string
 	// overflowed is whether the last error the stream carried is OpenCode's
 	// own for a conversation past its model's context.
 	overflowed bool
@@ -2191,7 +2203,7 @@ func (d *openCodeEvents) Line(line []byte) {
 			if !d.following {
 				d.answer(ev.Part.MessageID, chunk)
 			}
-			d.transcript.add(chunk)
+			d.transcript.said(chunk)
 		}
 	case openCodeWaitEvent:
 		var agents []string
@@ -2222,7 +2234,7 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.tool(d.seq, ev)
 	case "error":
 		d.ended = true
-		d.errText = errorText(ev.Error)
+		d.errText, d.errEvent = errorText(ev.Error), boundedEvent(line)
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
 	case openCodeShellEvent:
@@ -2602,7 +2614,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 	// for the later ones, so a count off them would be right only by luck. None
 	// reported counts as the one call the engine asked for.
 	if !success {
-		res.Error = d.errText
+		res.Error, res.Event = d.errText, d.errEvent
 		if d.countLost {
 			res.Error = openCodeCountLostWords
 		}

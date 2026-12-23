@@ -156,6 +156,91 @@ func testAReleaseGivesBackPassesItsClaimDidNotRead(t *testing.T, s sandbox.Pendi
 	}
 }
 
+// A LAUNCH WAITING FOR ROOM BRINGS FORWARD THE PASSES OF AN ANSWER NOBODY CLAIMED,
+// and those alone: never a run's whose answer was claimed or whose ending is
+// decided, which hold nothing up, never twice, and never for a reason no build
+// names.
+func testAWaitingLaunchHastensAnUnclaimedAnswersPasses(t *testing.T, s sandbox.PendingStore) {
+	hasten := func(turnID, launch string, why sandbox.PassHaste) (bool, error) {
+		return s.HastenPasses(t.Context(), turnID, launch, why, time.Minute)
+	}
+	launch := mustLaunched(t, s, run("t1"))
+	mustFinishing(t, s, "t1", launch)
+	before := mustGet(t, s, "t1").JobPasses()
+	if won, err := hasten("t1", launch, "whim"); err == nil || won {
+		t.Fatalf("a reason no build names hastened the passes: %v, %v", won, err)
+	}
+	if won, err := hasten("t1", launch, sandbox.HasteForRoom); err != nil || !won {
+		t.Fatalf("HastenPasses = %v, %v, want an unclaimed answer's passes brought forward", won, err)
+	}
+	after := mustGet(t, s, "t1").JobPasses()
+	if after.Hastened != sandbox.HasteForRoom || !after.Until.Before(before.Until) || !after.Since.Equal(before.Since) {
+		t.Fatalf("the hastened passes read %+v, want their bound alone brought forward from %v, for room", after, before.Until)
+	}
+	if won, err := hasten("t1", launch, sandbox.HasteForRoom); err != nil || won {
+		t.Fatalf("a second launch moved the passes' bound again: %v, %v", won, err)
+	}
+	claimed := mustLaunched(t, s, run("t2"))
+	mustFinishing(t, s, "t2", claimed)
+	mustClaim(t, s, "t2")
+	ending := mustLaunched(t, s, run("t3"))
+	mustFinishing(t, s, "t3", ending)
+	decide(t, s, "t3", everyJob(sandbox.Fence{}, sandbox.Active))
+	for turnID, launch := range map[string]string{"t2": claimed, "t3": ending} {
+		if won, err := hasten(turnID, launch, sandbox.HasteForRoom); err != nil || won {
+			t.Errorf("%s: a waiting launch hastened passes that hold up no answer: %v, %v", turnID, won, err)
+		}
+	}
+}
+
+// PASSES ARE HASTENED FOR ONE REASON, the first: a message moves none a launch
+// brought forward, nor a launch any a message did, though each asks for sooner, so
+// they end when the first reason said and are said as cut for it.
+func testTheFirstReasonPassesAreHastenedForStands(t *testing.T, s sandbox.PendingStore) {
+	hasten := func(turnID, launch string, why sandbox.PassHaste, within time.Duration) bool {
+		t.Helper()
+		won, err := s.HastenPasses(t.Context(), turnID, launch, why, within)
+		if err != nil {
+			t.Fatalf("HastenPasses %s: %v", turnID, err)
+		}
+		return won
+	}
+	stands := func(turnID string, first sandbox.RunPasses) {
+		t.Helper()
+		if p := mustGet(t, s, turnID).JobPasses(); p.Hastened != first.Hastened || !p.Until.Equal(first.Until) {
+			t.Errorf("%s: the passes read %+v after a second reason, want the first's kept: %+v", turnID, p, first)
+		}
+	}
+	// ROOM, then a message once the answer is claimed.
+	launch := mustLaunched(t, s, run("t1"))
+	mustFinishing(t, s, "t1", launch)
+	if !hasten("t1", launch, sandbox.HasteForRoom, time.Minute) {
+		t.Fatal("a waiting launch did not hasten the passes")
+	}
+	first := *mustGet(t, s, "t1").JobPasses()
+	mustClaim(t, s, "t1")
+	if hasten("t1", launch, sandbox.HasteForMail, time.Second) {
+		t.Error("a message moved passes hastened for room")
+	}
+	stands("t1", first)
+	// A MESSAGE, then room once the claim is handed back unread.
+	launch = mustLaunched(t, s, run("t2"))
+	mustFinishing(t, s, "t2", launch)
+	claimed := mustClaim(t, s, "t2")
+	if !hasten("t2", launch, sandbox.HasteForMail, time.Minute) {
+		t.Fatal("a waiting message did not hasten the passes")
+	}
+	first = *mustGet(t, s, "t2").JobPasses()
+	mustRelease(t, s, claimed)
+	if row := mustGet(t, s, "t2"); row.Status != sandbox.StatusRunning {
+		t.Fatalf("the premise: the run handed back reads %s, want running", row.Status)
+	}
+	if hasten("t2", launch, sandbox.HasteForRoom, time.Second) {
+		t.Error("a waiting launch moved passes hastened for a message")
+	}
+	stands("t2", first)
+}
+
 // A WAITING MESSAGE BRINGS THE PASSES' BOUND FORWARD, ONCE: only for a run whose
 // turn is over or resumed, never one whose answer waits, never later than the
 // bound it had, and never again for a second message, or a conversation with quick
@@ -163,7 +248,7 @@ func testAReleaseGivesBackPassesItsClaimDidNotRead(t *testing.T, s sandbox.Pendi
 func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) {
 	hasten := func(turnID, launch string, within time.Duration) bool {
 		t.Helper()
-		won, err := s.HastenPasses(t.Context(), turnID, launch, within)
+		won, err := s.HastenPasses(t.Context(), turnID, launch, sandbox.HasteForMail, within)
 		if err != nil {
 			t.Fatalf("HastenPasses %s: %v", turnID, err)
 		}
@@ -191,7 +276,7 @@ func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) 
 		t.Fatal("the first waiting message did not hasten the passes")
 	}
 	hastened := mustGet(t, s, "t1").JobPasses()
-	if !hastened.ForMail || !hastened.Until.Before(before.Until) || !hastened.Since.Equal(before.Since) {
+	if hastened.Hastened != sandbox.HasteForMail || !hastened.Until.Before(before.Until) || !hastened.Since.Equal(before.Since) {
 		t.Fatalf("the hastened passes read %+v, want their bound alone brought forward from %v", hastened, before.Until)
 	}
 	if hasten("t1", launch, time.Second) {
@@ -211,7 +296,7 @@ func testAWaitingMessageHastensPassesOnce(t *testing.T, s sandbox.PendingStore) 
 	launch = mustLaunched(t, s, run("t3"))
 	mustFinishing(t, s, "t3", launch)
 	mustClaim(t, s, "t3")
-	if !hasten("t3", launch, time.Minute) || !mustGet(t, s, "t3").JobPasses().ForMail {
+	if !hasten("t3", launch, time.Minute) || mustGet(t, s, "t3").JobPasses().Hastened != sandbox.HasteForMail {
 		t.Fatal("a waiting message did not hasten a resumed run's passes")
 	}
 }
