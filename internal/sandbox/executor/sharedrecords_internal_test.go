@@ -95,6 +95,40 @@ func TestAQwenRunIsChargedTheUsageLinesThatNameItsHome(t *testing.T) {
 	}
 }
 
+// ONLY A QWEN RUN'S OWN LINES SAY WHETHER THEY COUNT IT ALONE: in a ~/.qwen two
+// homes share, another box's line, of a release that says so or of one that does
+// not, neither takes the session's earlier runs off a total that leaves them out
+// nor leaves them in one that counts them.
+//
+// Mutation: ask a line whether it is its run's alone before whose it is, and the
+// first row goes red; ask only the last line, and the second does.
+func TestAnotherBoxsUsageLineSaysNothingOfAQwenRunsOwn(t *testing.T) {
+	t.Parallel()
+	boxes := siblingBoxes(t, true)
+	paths := PathsFor(boxes[0])
+	line := func(home, scoped string) string {
+		return `{"sessionId":"s","project":"` + home + `/workspace",` + scoped +
+			`"models":{"m":{"requests":3,"inputTokens":30,"outputTokens":15,"cachedTokens":0}}}` + "\n"
+	}
+	const alone = `"runScoped":true,`
+	own, other := paths.Home, PathsFor(boxes[1]).Home
+	earlier := recordSpend{spend: runSpend{input: 10, output: 5}, requests: 1}
+	for _, c := range []struct {
+		name, file        string
+		requests, in, out int
+	}{
+		{"its own says so, another's does not", line(other, "") + line(own, alone), 3, 30, 15},
+		{"another's says so, its own does not", line(own, "") + line(other, alone), 2, 20, 10},
+	} {
+		put(t, paths.WorkDir(), filepath.Base(paths.QwenUsageBefore()), "0\n")
+		put(t, paths.QwenDir(), "usage_record.jsonl", c.file)
+		total, err := QwenCode{}.usageTotal(t.Context(), homeFiles(boxes[0]), paths, &earlier)
+		if err != nil || total.why != "" || total.requests != c.requests || total.spend.input != c.in || total.spend.output != c.out {
+			t.Errorf("%s: the total reads %+v (%v), want %d requests, %d in, %d out", c.name, total, err, c.requests, c.in, c.out)
+		}
+	}
+}
+
 // A CODEX RUN READS NO OTHER SESSION'S ROLLOUT: two homes may lead to one
 // ~/.codex, so another run's rollout, or the person's, is written there while
 // this one works. One with a request out, a line torn mid-write and a shell at
