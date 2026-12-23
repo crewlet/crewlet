@@ -217,7 +217,7 @@ const memoryThreadsWait = 15 * time.Second
 // (extensions/ad_hoc/notes), which it only reads.
 func codexMemoryThreads() *memoryThreads {
 	return &memoryThreads{Store: codexMemoryDatabase, Texts: codexSummariesDir, File: Paths.CodexRemembered,
-		With:  []string{codexMemoryDir + "/memory_summary.md", codexSummariesDir, codexBaselineFile(codexMemoryDir)},
+		With:  []string{codexMemoryDir + "/memory_summary.md", codexSummariesDir, codexBaselineFile},
 		Ready: codexThreadsReady, Kept: codexThreadsKept, Chosen: codexThreadsChosen}
 }
 
@@ -283,6 +283,39 @@ type codexAnswered struct {
 	Whole         bool     `json:"whole"`
 }
 
+// codexSeen is what a run's wait for Codex's memory found that its take keeps
+// nothing of ([codexMemoriesWait]), in words: work on a memory in Codex's older
+// format, by the jobs Codex recorded of it, or what it knew nothing of, which is
+// why the run's spend is marked. A run torn down before that is marked cut instead.
+// WORDS FOR THE LOG ALONE, so a box that does not answer costs the memory nothing.
+func codexSeen(ctx context.Context, box sandbox.Sandbox, paths Paths) []string {
+	raw, err := readIfAny(ctx, box, paths, paths.codexMemorySeen())
+	if err != nil {
+		return []string{"what else codex's memory did in the box could not be read: " + firstLine(err.Error(), transcriptDetailLimit)}
+	}
+	var seen struct {
+		Older bool   `json:"older"`
+		Store string `json:"store"`
+		State string `json:"state"`
+	}
+	_ = json.Unmarshal(raw, &seen) // what a run left there that is no report says nothing
+	const cannot = "so the end of codex's memory work could not be told, and the run's spend is marked"
+	var said []string
+	if seen.Older {
+		said = append(said, "the run kept memory in codex's older format, in "+codexMemoryDirs[0]+"/, which stays in "+
+			"its box: only what it keeps in "+codexMemoryDir+"/ is the seat's")
+	}
+	switch {
+	case seen.Store != "":
+		said = append(said, fmt.Sprintf("codex's home holds a memory database this build does not know, %q, %s",
+			firstLine(seen.Store, transcriptDetailLimit), cannot))
+	case seen.State != "":
+		said = append(said, fmt.Sprintf("codex says a job of its memory is in a state this build does not know, %q, %s",
+			firstLine(seen.State, transcriptDetailLimit), cannot))
+	}
+	return said
+}
+
 // codexThreadsKept is [memoryThreads.Kept] for Codex. Whole is kept. SO IS ONE
 // WHOSE EVERY THREAD CODEX REFUSED FROM A FILE OF ITS OWN, where it then
 // answered for the run's own: it has the request, so each refusal was that
@@ -322,7 +355,7 @@ func codexThreadsKept(ctx context.Context, box sandbox.Sandbox, paths Paths, han
 		lost = append(lost, fmt.Sprintf("the seat's stored database names %d more in a form this build does not read",
 			handed.Unread))
 	}
-	return strings.Join(lost, "; "), nil
+	return strings.Join(append(lost, codexSeen(ctx, box, paths)...), "; "), nil
 }
 
 // namedThreads is the first of ids, of many in all, as words.
@@ -507,7 +540,7 @@ func codexPlaceThreads(paths Paths) string {
 // in and before the run's thread starts, and never stops the run.
 func codexAskThreads(paths Paths) string {
 	return `if [ -n "$cm" ]; then
-` + codexRememberAsk(paths, paths.codexRememberedAnswer(), "endbefore") + `fi
+` + codexRememberAsk(paths, paths.codexRememberIDs(), paths.codexRememberedAnswer(), "endbefore") + `fi
 `
 }
 
@@ -518,16 +551,16 @@ func codexAskOwnThread(paths Paths) string {
 	return `if [ -n "$cm" ] && [ -n "$tid" ] && [ -z "$endasked" ] && ` +
 		`grep -q '"answered":0,"refused":[1-9][0-9]*,"placed":0,.*"whole":false' ` + shellword.Quote(paths.codexRememberedAnswer()) + `; then
 printf '%s\n' "$tid" > ` + shellword.Quote(paths.codexRememberIDs()) + `
-` + codexRememberAsk(paths, paths.codexRememberedControl(), "break") + `fi
+` + codexRememberAsk(paths, paths.codexRememberIDs(), paths.codexRememberedControl(), "break") + `fi
 `
 }
 
-// codexRememberAsk runs codex-remember over the threads the script named, its
+// codexRememberAsk runs codex-remember over the threads named at ids, its
 // report at answer, in the background, so an end request is taken while it
 // waits; then runs ended.
-func codexRememberAsk(paths Paths, answer, ended string) string {
+func codexRememberAsk(paths Paths, ids, answer, ended string) string {
 	raw, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(codexRememberWait), "threads": paths.codexRememberIDs()}) // strings and ints cannot fail to encode
+		"wait_seconds": waitSeconds(codexRememberWait), "threads": ids}) // strings and ints cannot fail to encode
 	return `printf '%s\n' ` + shellword.Quote(string(raw)) + ` > "$rr/codex-remember.json"
 "$rh" -adapter codex-remember -config "$rr/codex-remember.json" < /dev/null > ` + shellword.Quote(answer) + ` &
 cpid=$!

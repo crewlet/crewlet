@@ -401,13 +401,17 @@ func harnessOf(t *testing.T, name string) executor.Harness {
 }
 
 // statedStream is runner's stream of a run of two requests ([requestStreams]),
-// Claude Code's result and Codex's turn stating what they spent, without which
-// the run has a gap of its own.
+// Claude Code's result and Codex's turn stating what they spent, and Codex's
+// server logging both replies, without which the run has a gap of its own.
 func statedStream(runner string) string {
-	return strings.NewReplacer(
+	stream := strings.NewReplacer(
 		`"result":"done"`, `"result":"done","usage":{"input_tokens":2,"output_tokens":2}`,
 		`"payload":{"turn_id":"t",`, `"payload":{"turn_id":"t","turn_token_usage":{"input_tokens":2,"output_tokens":2},`,
 	).Replace(requestStreams[runner](2))
+	if runner == executor.CodexName {
+		stream += strings.Repeat("\n"+`{"type":"crewlet.codex_request","thread_id":"","model":"m","tokens":{"input_tokens":1,"output_tokens":1}}`, 2)
+	}
+	return stream
 }
 
 // A MARK NEVER REPLACES A RUN'S RESULT, for every runner: with the mark after the

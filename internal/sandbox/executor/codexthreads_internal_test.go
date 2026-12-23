@@ -76,23 +76,30 @@ func threadsDatabase(t *testing.T) string {
 }
 
 // A RUN WHOSE CODEX MAY HAVE DROPPED WHAT NOBODY REMOVED KEEPS NOTHING MADE FROM
-// ITS DATABASE, no change and no removal, each named, saying why and how many
-// threads were read, and keeps its note all the same; one whose threads were read keeps it, naming each that was refused. Where
+// ITS DATABASE, no change and no removal, each named with why, and keeps its note
+// all the same; one whose threads were read keeps it, naming each refused. Where
 // Codex refused every one from files of its own, its answer for the run's own
 // thread tells which: each thread's own loss, or a Codex with no such request.
-// Where it refused every file the launch wrote, no answer makes it the threads'.
 //
 // Mutations, each red: keep a memory nobody was asked about, one whose asking
 // stopped short, one of a Codex that refuses the run's own thread too, or every
-// file the launch wrote; keep none where that thread was answered; name no
-// refused thread; or leave the note out with the rest.
+// file the launch wrote; keep none where that thread was answered; name no refused
+// thread, unknown database or state, or work in Codex's older format; or leave the
+// note out with the rest.
 func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 	t.Parallel()
 	body := threadsDatabase(t)
 	const refusedAll = `{"threads":3,"answered":0,"refused":3,"placed":0,"refusal":"-32600 unknown variant","whole":false}`
 	const placed = `{"threads":3,"answered":0,"refused":3,"placed":3,"placed_refused":3,"refusal":"no field","whole":false}`
-	for name, c := range map[string]struct{ answer, control, why, unheard string }{
-		"read": {answer: `{"threads":3,"answered":3,"whole":true}`},
+	const whole = `{"threads":3,"answered":3,"whole":true}`
+	for name, c := range map[string]struct{ answer, control, seen, why, unheard string }{
+		"read": {answer: whole, seen: "{}"},
+		"beside a database unknown": {answer: whole, seen: `{"store":"memories_2.sqlite"}`,
+			unheard: `a memory database this build does not know, "memories_2.sqlite", so the end of codex's memory work`},
+		"a job's state unknown": {answer: whole, seen: `{"state":"resting"}`,
+			unheard: `in a state this build does not know, "resting", so the end of codex's memory work`},
+		"read, beside a memory in the older format": {answer: whole, seen: `{"older":true}`,
+			unheard: "in codex's older format, in memories/, which stays in its box"},
 		"one refused": {answer: `{"threads":3,"answered":2,"refused":1,"refusal":"gone","refused_ids":["t-2"],"whole":true}`,
 			unheard: "refused 1 of the 3 threads the memory is of, and may drop what it learned there: t-2 (the first: gone)"},
 		"every file the launch wrote refused": {answer: placed, control: `{"threads":1,"answered":1,"whole":true}`,
@@ -113,7 +120,7 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 			room := (&storeRoom{}).memoryRoom(t.TempDir())
 			launchThreads(t, r, box, body, room)
 			for p, said := range map[string]string{paths.codexRememberedAnswer(): c.answer,
-				paths.codexRememberedControl(): c.control} {
+				paths.codexRememberedControl(): c.control, paths.codexMemorySeen(): c.seen} {
 				if said != "" {
 					put(t, filepath.Dir(p), filepath.Base(p), said)
 				}
@@ -143,14 +150,15 @@ func TestARunWhoseThreadsWereNotReadKeepsNothingMadeFromThem(t *testing.T) {
 	}
 }
 
-// mutedBox is a box that stops answering commands once muted.
+// mutedBox is a box that, once muted, answers no command naming of.
 type mutedBox struct {
 	sandbox.Sandbox
 	muted bool
+	of    string
 }
 
 func (b *mutedBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	if b.muted {
+	if b.muted && strings.Contains(cmd, b.of) {
 		return sandbox.ExecResult{}, errors.New("the box did not answer")
 	}
 	return b.Sandbox.Exec(ctx, cmd, opts)
@@ -158,9 +166,10 @@ func (b *mutedBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOption
 
 // WHAT NOTHING ANSWERED IS NEITHER KEPT NOR REFUSED: a box that stops answering
 // once its files were taken, or a node with no room left to read the run's database
-// in, leaves it unanswered, and asked again it is kept.
+// in, leaves it unanswered, and asked again it is kept. One silent only on what else
+// Codex's memory did there costs the log its words, never the memory.
 //
-// Mutations, each red: take either for Codex's refusal.
+// Mutations, each red: take either for Codex's refusal; refuse the memory for the words.
 func TestAMemoryNothingAnsweredForIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	body := threadsDatabase(t)
@@ -194,6 +203,11 @@ func TestAMemoryNothingAnsweredForIsAskedAgain(t *testing.T) {
 			box.muted, full = false, false
 			if asked, err := take.Asked(t.Context()); err != nil || len(asked.Stores) != 1 {
 				t.Errorf("asked again, the take came to %+v (%v), want its database kept", asked, err)
+			}
+			box.muted, box.of = true, paths.codexMemorySeen()
+			if asked, err := take.Asked(t.Context()); err != nil || len(asked.Stores) != 1 ||
+				!strings.Contains(asked.Unheard, "could not be read: ") {
+				t.Errorf("with what else it did unread, the take came to %+v (%v), want its database kept, saying so", asked, err)
 			}
 		})
 	}
@@ -451,6 +465,41 @@ func TestADatabaseThatStandsIsNotTakenForLost(t *testing.T) {
 		if (err == nil) != (c.why == "") || err != nil && !strings.Contains(err.Error(), "("+c.why+")") || said != "" {
 			t.Errorf("a database that was %s came to %q (%v), want it refused for %q", became, said, err, c.why)
 		}
+	}
+}
+
+// A LAUNCH AFTER A PERSON DELETED THE DATABASE IS READY: none of its threads are
+// handed over, and what is left of the memory is kept as any. A set that holds
+// files of threads and no database that names them, or whose database the launch
+// did not put back, is not, and says which.
+//
+// Mutations, each red: take a set with no database for one that is not ready; or
+// one whose threads nothing names for one that is.
+func TestALaunchAfterItsDatabaseWasDeletedIsReady(t *testing.T) {
+	t.Parallel()
+	database, note := sandbox.HarnessMemoryFile{Path: codexMemoryDatabase}, sandbox.HarnessMemoryFile{Path: codexMemoryDir + "/MEMORY.md"}
+	for name, c := range map[string]struct {
+		files []sandbox.HarnessMemoryFile
+		why   string
+	}{
+		"all of it deleted":          {},
+		"the database and its files": {files: []sandbox.HarnessMemoryFile{note}},
+		"a summary nothing names":    {files: []sandbox.HarnessMemoryFile{note, {Path: codexSummariesDir + "/a.md"}}, why: "no database that names them"},
+		"a database never put back":  {files: []sandbox.HarnessMemoryFile{note, database}, why: "was not restored"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			why, err := codexMemoryThreads().ready(t.Context(), box, paths,
+				sandbox.RunRequest{Memory: &sandbox.HarnessMemory{Files: c.files}}, &memoryLaunch{})
+			if err != nil || (why == "") != (c.why == "") || !strings.Contains(why, c.why) {
+				t.Fatalf("the launch is not ready for %q (%v), want %q", why, err, c.why)
+			}
+			if _, err = os.Stat(paths.CodexRemembered()); (err == nil) != (c.why == "") {
+				t.Errorf("the threads are named to Codex: %v, want that where the launch is ready alone", err)
+			}
+		})
 	}
 }
 

@@ -6,9 +6,9 @@ import (
 	"slices"
 )
 
-// codexLayers is what the layers Codex loads beside the box home's say of the
-// two settings the run's copy of the home's is written knowing: its shell
-// policy ([codexShellPolicyOver]) and the vendor's analytics
+// codexLayers is what the layers Codex loads beside the box home's say of what
+// the run's copy of the home's is written knowing: its shell policy
+// ([codexShellPolicyOver]) and the settings Crewlet has a default for
 // ([codexDefaults]). The guard reads them ([codexGuard]); the zero value is
 // layers nobody read.
 type codexLayers struct {
@@ -22,6 +22,9 @@ type codexLayers struct {
 	// trusted repository's and the machine's managed one, never the run's own
 	// command line.
 	above []map[string]any
+	// remembers is whether Crewlet turns Codex's memory on where nobody answers
+	// ([codexRemembers]).
+	remembers bool
 }
 
 // shellPolicy is the policy of the layers under the home.
@@ -57,7 +60,7 @@ func (r codexConfigRead) layers() codexLayers {
 		return out
 	}
 	var policies []map[string]any
-	analytics := map[string]any{}
+	analytics, features := map[string]any{}, map[string]any{}
 	out := codexLayers{read: true}
 	for i, layer := range slices.Backward(loaded) {
 		policy := table(layer.Config.ShellPolicy)
@@ -65,14 +68,16 @@ func (r codexConfigRead) layers() codexLayers {
 		case layer.DisabledReason != "" || i == home || layer.Name.Type == "sessionFlags":
 		case i > home:
 			policies = append(policies, policy)
-			for key, value := range table(layer.Config.Analytics) {
-				analytics[key] = value
+			maps.Copy(analytics, table(layer.Config.Analytics))
+			for name, value := range layer.Config.Features {
+				features[name] = value
 			}
 		case policy != nil:
 			out.above = append(out.above, policy)
 		}
 	}
-	out.below = map[string]any{codexShellPolicyKey: codexShellPolicyMerged(policies...), codexAnalyticsKey: analytics}
+	out.below = map[string]any{codexShellPolicyKey: codexShellPolicyMerged(policies...), codexAnalyticsKey: analytics,
+		codexFeaturesKey: features}
 	return out
 }
 
@@ -124,15 +129,6 @@ func (r codexConfigRead) withOrganization(managed codexConfigRead) codexConfigRe
 	result.Config.Features = features
 	r.Result = &result
 	return r
-}
-
-// names reports whether a layer Codex loads, the command line's aside, holds
-// feature, whatever it sets it to.
-func (r codexConfigRead) names(feature string) bool {
-	return r.Result != nil && slices.ContainsFunc(r.Result.Layers, func(l codexConfigLayer) bool {
-		v, ok := l.Config.Features[feature]
-		return ok && string(v) != "null" && l.DisabledReason == "" && l.Name.Type != "sessionFlags"
-	})
 }
 
 // file is where a layer beside the home's is set, for a person to find it.

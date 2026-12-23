@@ -127,7 +127,7 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 		// keeper's cell where it keeps none, and the two kinds of note at the
 		// most they may take together.
 		Memory: SeatMemory{
-			Keepers:    []string{"Antigravity CLI", "Claude Code", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
+			Keepers:    []string{"Antigravity CLI", "Claude Code", "Codex", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
 			Unkept:     true,
 			UnkeptCell: true,
 			Note:       strings.Repeat("note", MemoryNoteTokens/2),

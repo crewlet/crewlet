@@ -55,9 +55,6 @@ type codexGuarded struct {
 	// hooksOff is what switches the nested hook off ([codexHooksSwitchedOff]).
 	hooksOff []string
 	layers   codexLayers
-	// memoryTool is whether a layer names the memory feature by its old name,
-	// or one was not read, which the run then pins ([codexMemoryToolOff]).
-	memoryTool bool
 }
 
 // codexGuard refuses req's run where a layer of Codex's configuration other
@@ -85,7 +82,7 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	}
 	if err != nil {
 		if len(servers) == 0 {
-			return codexGuarded{docLimit: codexProjectDocMaxBytes, memoryTool: true, said: fmt.Sprintf("crewlet: the box's Codex could "+
+			return codexGuarded{docLimit: codexProjectDocMaxBytes, said: fmt.Sprintf("crewlet: the box's Codex could "+
 				"not be asked which project_doc_max_bytes it reads for the start directory (%v), so each "+
 				"repository's instructions are handed within its default, %d bytes", err, codexProjectDocMaxBytes)}, nil
 		}
@@ -129,7 +126,6 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	}
 	out.docLimit, out.layers = read.docLimit(), read.layers()
 	out.layers.read = out.layers.read && !unread
-	out.memoryTool = !out.layers.read || read.names(codexMemoryTool)
 	out.hooksOff = codexHooksSwitchedOff(read, requirements, paths.CodexHome()+"/config.toml")
 	return out, nil
 }
@@ -309,7 +305,7 @@ type codexConfigLayer struct {
 	} `json:"name"`
 	Config struct {
 		MCPServers map[string]json.RawMessage `json:"mcp_servers"`
-		// The two the run's copy of the home's is written knowing
+		// What the run's copy of the home's is written knowing
 		// ([codexLayers]), decoded apart: a disabled layer may hold any shape.
 		ShellPolicy json.RawMessage `json:"shell_environment_policy"`
 		Analytics   json.RawMessage `json:"analytics"`

@@ -176,10 +176,11 @@ func TestAQwenRunIsHandedNoSessionWhileItsDreamIsNotDue(t *testing.T) {
 }
 
 // A QWEN CODE SESSION OF ANY RELEASE IS SEARCHED, since the dream reads it as
-// text, but no other harness's or format's; a Hermes one is held to the release
-// whose store it is taken into.
+// text, and a Codex one, whose memory reads its home's of any, but no other
+// harness's or format's; a Hermes one is held to the release whose store it is
+// taken into.
 //
-// Mutation: hold Qwen Code's to the release a resume needs, or drop a check.
+// Mutation: hold either's to the release a resume needs, or drop a check.
 func TestARunnerSearchesTheSessionsItsHarnessReads(t *testing.T) {
 	t.Parallel()
 	qwen := sandbox.SessionArchive{Harness: executor.QwenCodeName, Format: executor.QwenArchiveFormat, Version: "0.31.0"}
@@ -189,6 +190,9 @@ func TestARunnerSearchesTheSessionsItsHarnessReads(t *testing.T) {
 	hermes := sandbox.SessionArchive{Harness: executor.HermesName, Format: executor.HermesArchiveFormat, Version: "0.23.3"}
 	old := hermes
 	old.Version = "0.1.0"
+	codex := sandbox.SessionArchive{Harness: executor.CodexName, Format: executor.Codex{}.ArchiveFormat(), Version: "0.1.0"}
+	older := codex
+	older.Format--
 	for _, tc := range []struct {
 		name    string
 		runner  *executor.Runner
@@ -200,6 +204,8 @@ func TestARunnerSearchesTheSessionsItsHarnessReads(t *testing.T) {
 		{"qwen, another format", executor.NewQwenCode(), format, false},
 		{"hermes, its release", executor.NewHermes(), hermes, true},
 		{"hermes, another release", executor.NewHermes(), old, false},
+		{"codex, a release it resumes none of", executor.NewCodex(), codex, true},
+		{"codex, another format", executor.NewCodex(), older, false},
 		{"a runner that searches none", executor.NewClaudeCode(), qwen, false},
 	} {
 		if got := tc.runner.TakesSearched(tc.archive); got != tc.want {

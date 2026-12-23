@@ -409,7 +409,7 @@ func TestAStoredSkillFileTheLaunchSkippedIsNamedBesideItsSkill(t *testing.T) {
 func TestEveryFileARowNamesApartHoldsTextOrIsDeclaredState(t *testing.T) {
 	t.Parallel()
 	// Each path a row names that may hold a note's text.
-	text := []string{"MEMORY.md", "USER.md", ".archive", "observations"}
+	text := []string{"MEMORY.md", "USER.md", ".archive", "observations", codexMemoryDatabase}
 	named := 0
 	for harness, row := range harnessMemory {
 		paths := Paths{Home: "/home/user"}

@@ -42,10 +42,6 @@ func (p Paths) CodexNoteHelper() string { return p.WorkDir() + "/notehelper" }
 // starts Codex without its nested hook ([codexScript]).
 func (p Paths) CodexHooksOffBy() string { return p.WorkDir() + "/codex-hooks-off-by" }
 
-// CodexMemoryPin is [codexMemoryToolOff] where the run's server is to be
-// started with it, empty where not ([codexGuarded]).
-func (p Paths) CodexMemoryPin() string { return p.WorkDir() + "/codex-memory-pin" }
-
 // CodexLogHandedBack is which of [codexServerLogNames] the script hands the
 // model's commands at the box's own value, one a line ([codexLogHandedBack]).
 func (p Paths) CodexLogHandedBack() string { return p.WorkDir() + "/codex-log-handed-back" }

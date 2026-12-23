@@ -202,8 +202,8 @@ func MemoryNoteFits(note string) bool { return approxTokens(note) <= MemoryNoteT
 // TestTheExecutorPromptStaysUnderBudget's reference fills, so a runner turned
 // on fails internal/sandbox/executor's roll of them rather than passing the
 // budget unmeasured. Counted in runes, not tokens, so a short name fails too.
-// The six keepers' names fill it.
-const MemoryKeepersRunes = 79
+// The seven keepers' names fill it.
+const MemoryKeepersRunes = 86
 
 // MemoryKeepersFit reports whether keepers, listed, are within
 // [MemoryKeepersRunes]. Exported for internal/sandbox/executor's test, which

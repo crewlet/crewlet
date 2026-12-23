@@ -323,8 +323,7 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	// SO DOES EACH PATH A LAUNCH HAD CODEX READ THE THREAD AT for the seat's
 	// memory ([codexRememberedPlaced]), which its database names for good: linked
 	// to the file itself, whatever place it was linked to before.
-	line(`  [ -z "$rf" ] || ! to=%[4]s || cat %[1]s/%[2]s 2> /dev/null | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && ln -sf "$to" "$pm"; } 2> /dev/null || :; fi;; esac; done`,
-		q(paths.CodexSessions()), codexRememberedPlaced, codexRolloutDays+codexRolloutHead, codexReal("rf"))
+	line(`  %s`, codexKnownPaths(paths))
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones the rollout
 	// replays: Codex hands a resumed thread's model the developer message its
 	// first turn recorded, whatever config.toml or thread/resume now says
@@ -358,6 +357,14 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	b.WriteString(codexIndented(codexInstallConfig(paths, config)))
 	line(`fi`)
 	return b.String()
+}
+
+// codexKnownPaths is the shell that links each path a launch had Codex read the
+// thread in sid at ([codexRememberedPlaced]) to the real path of rf, its rollout
+// ([codexReal]), where there is one.
+func codexKnownPaths(paths Paths) string {
+	return fmt.Sprintf(`[ -z "$rf" ] || ! to=%[4]s || cat %[1]s/%[2]s 2> /dev/null | while IFS= read -r pm; do case "$pm" in %[3]s"$sid".jsonl) pm=%[1]s/$pm; if [ -L "$pm" ] || [ ! -e "$pm" ]; then { mkdir -p "${pm%%/*}" && ln -sf "$to" "$pm"; } 2> /dev/null || :; fi;; esac; done`,
+		shellword.Quote(paths.CodexSessions()), codexRememberedPlaced, codexRolloutDays+codexRolloutHead, codexReal("rf"))
 }
 
 // The reasons a continued Codex session is not renewed to the run's standing

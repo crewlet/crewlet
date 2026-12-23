@@ -281,6 +281,50 @@ func TestAnEndWhileARunReadsItsRecordsChargesNothingTwice(t *testing.T) {
 	}
 }
 
+// A REQUEST LOST IS MARKED ONCE, whichever of a run's two readings of the log finds
+// it: the answer's, or the one made again once a run held for its memory is over,
+// which alone sees what the memory lost. The first is made in the shell the
+// harness runs in, whose variables end with it.
+//
+// Mutations, each red: write what the second reading finds whatever the first
+// did, or keep what the first found in a variable; or write nothing it finds.
+func TestARequestLostIsMarkedOnceOfARunHeld(t *testing.T) {
+	t.Parallel()
+	const lost = `{"level":"WARN","fields":{"message":"stream disconnected - retrying sampling request","sampling_error":"cut"},` +
+		`"target":"codex_core::responses_retry"}` + "\n"
+	held := "(answered; echo > \"$finishing\") & wait \"$!\"; "
+	for name, c := range map[string]struct {
+		before, script string
+		marks          int
+	}{
+		"by the run, then held":     {before: lost, script: held + "finish\n", marks: 1},
+		"by its memory":             {script: held + "cat lost >> \"$log\"; finish\n", marks: 1},
+		"by both":                   {before: lost, script: held + "cat lost >> \"$log\"; finish\n", marks: 1},
+		"by neither":                {script: held + "finish\n"},
+		"by a run that is not held": {before: lost, script: "finish\n", marks: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			put(t, filepath.Dir(paths.CodexServerLog()), filepath.Base(paths.CodexServerLog()),
+				codexAcceptedAt(askedRoot, "gpt-run", 200)+"\n"+c.before)
+			put(t, paths.Home, "lost", lost)
+			put(t, filepath.Dir(paths.Result()), filepath.Base(paths.Result()), "")
+			_, said, code := codexShell(t, paths.Home, "exec > '"+paths.Result()+"'\nsid="+askedRoot+" tid= before=0 packed= again= finishing='"+paths.Finishing()+
+				"' log='"+paths.CodexServerLog()+"'\n"+codexFinish(paths)+c.script)
+			stream, err := os.ReadFile(paths.Result())
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := string(stream)
+			if got := strings.Count(out, lostRequestMark); code != 0 || got != c.marks || strings.Contains(out, lostUnreadMark) {
+				t.Errorf("the script ended %d (%s) and marked a request lost %d times, want %d:\n%s", code, said, got, c.marks, out)
+			}
+		})
+	}
+}
+
 // CODEX'S OWN LOG IS READ: every request of a run whose memory summarised two
 // earlier threads and wrote the memory in two rounds, as 0.171.0 logged them
 // beside a stub model (testdata/codex/0.171.0/memory), the run's own reply
