@@ -12,8 +12,9 @@
 //
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
 // that is handed its repository's instructions, and those of one it clones,
-// reaches its shell and the seat's tools, takes a person's note, is charged what
-// it spent and is held to its cap; its session, kept with every field its harness
+// reaches its shell and the seat's tools, takes a person's note, tells in its
+// transcript what a colleague said to it in a meet, is charged what it spent and is
+// held to its cap; its session, kept with every field its harness
 // wrote and carried into another box, remembered there; an account its provider
 // says is spent, read as one; and the doctor's own probes on the engine's host.
 // What one harness alone does is its runner's suite's. What a runner reads of its
