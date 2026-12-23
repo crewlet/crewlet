@@ -813,9 +813,10 @@ func (w *Workspace) seed(
 			continue
 		}
 		// A MIXED FILE IS SEEDED AS ITS LOGIN AND WHERE THAT GOES
-		// ([harnessprofile.FileRule.SeatLogin]), so no other setting in the shared copy reaches a seat home on the engine
-		// host, where nothing sandboxes it (Kimi Code 2.7.2 runs a home's
-		// config.toml [[hooks]]); a box is handed the file whole.
+		// ([harnessprofile.FileRule.SeatLogin]), so no other setting in the
+		// shared copy reaches a seat home on the engine host, where nothing
+		// sandboxes it (Kimi Code 2.7.2 runs a home's config.toml [[hooks]]);
+		// a box is handed the file whole.
 		handed, seedErr := w.profile.FileRule(name).SeatLogin(content)
 		if seedErr != nil {
 			return generation{}, fmt.Errorf("harness: seeding %q: %w", dst, seedErr)
