@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // The repository: three agent seats with GitLab usernames, and an outsider
@@ -562,5 +563,34 @@ func TestAGitLabWakeIsSequencedOnGitLabsClock(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// SOMEBODY WHO ONLY TAKES PART IS NOT TOLD THE ISSUE WAS THEIRS, NOR TO STOP: whom
+// the thread alone brought a closed issue hears it as one they take part in, while its
+// assignee is told theirs was closed and to stop.
+//
+// Mutation: route the participants under the assignee's sentence, and this goes red.
+func TestAParticipantIsNotToldTheClosedIssueWasTheirs(t *testing.T) {
+	t.Parallel()
+	routed := parse(t, parser(&participants{people: []string{agentSWE, agentQA}}), hook("issue", map[string]any{
+		"object_attributes": attrs("close", nil), "assignees": users(agentSWE)}), nil)
+	if len(routed) != 2 {
+		t.Fatalf("the closed issue reached %v, want its assignee and the participant", targets(routed))
+	}
+	for _, r := range routed {
+		n := r.Inbound
+		n.Fence = provenance.NewBoundary()
+		prompt, partaker := notify.Render(gitlab.Prompt{}, n, nil), r.To.ExternalIDs[0] == agentQA
+		want := "An issue you are assigned to was CLOSED."
+		if partaker {
+			want = "An issue you take part in was closed."
+		}
+		if n.Happened == nil || n.Happened.Did != want || !strings.Contains(prompt, want) {
+			t.Errorf("%s is told %+v, want %q:\n%s", r.To.ExternalIDs[0], n.Happened, want, prompt)
+		}
+		if strings.Contains(prompt, "Stop any in-flight work") == partaker {
+			t.Errorf("%s, partaking %v, is told to stop wrongly:\n%s", r.To.ExternalIDs[0], partaker, prompt)
+		}
 	}
 }

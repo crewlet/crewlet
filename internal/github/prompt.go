@@ -53,9 +53,10 @@ var addressedEvents = map[string]bool{
 	CommentMention:     true,
 }
 
-// Addressed implements [notify.Prompt].
+// Addressed implements [notify.Prompt]: never one who only takes part, whom
+// nobody asked.
 func (Prompt) Addressed(n notify.Inbound) bool {
-	return addressedEvents[n.Metadata["event_type"]]
+	return addressedEvents[n.Metadata["event_type"]] && n.Metadata[TakesPartField] == ""
 }
 
 // WakesActor implements [notify.Prompt]: only a failed workflow run.
@@ -137,6 +138,10 @@ func (Prompt) Provenance(n notify.Inbound, parties notify.Parties) notify.Proven
 func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	var b strings.Builder
 	switch reason := n.Metadata["event_type"]; {
+	case n.Metadata[TakesPartField] != "":
+		// THE THREAD ALONE BROUGHT THEM: every shape below tells a seat what
+		// became of its own item and what to do about it.
+		watching(&b, n, parties)
 	case reason == PRReviewRequested:
 		reviewRequested(&b, n, parties)
 	case reason == PRAssigned || reason == IssueAssigned:
@@ -181,7 +186,7 @@ var did = map[string]string{
 	PRApproved:     "Your pull request has been APPROVED.",
 	PRMerged:       "Your pull request has been MERGED.",
 	WorkflowFailed: "A workflow run you triggered has FAILED.",
-	IssueClosed:    "An issue you are assigned to was CLOSED. Stop any in-flight work on it.",
+	IssueClosed:    "An issue you are assigned to was CLOSED.",
 
 	PRClosed:                            "A pull request you take part in was closed without being merged.",
 	PRReviewed:                          "A pull request you take part in was reviewed, with no verdict.",
@@ -190,8 +195,28 @@ var did = map[string]string{
 	prStateChange("converted_to_draft"): "A pull request you take part in was turned back into a draft.",
 }
 
-// opening is the sentence n's prompt opens on ([did]).
-func opening(n notify.Inbound) string { return did[n.Metadata["event_type"]] + "\n\n" }
+// didToOthers is [did] for somebody who only takes part ([TakesPartField]), where
+// it says what the item is to the seat it is about: a run told a pull request is
+// its own, or an issue it holds was closed, would act on work that is not.
+var didToOthers = map[string]string{
+	PRChangesRequested: "A reviewer requested changes on a pull request you take part in.",
+	PRApproved:         "A pull request you take part in was approved.",
+	PRMerged:           "A pull request you take part in was merged.",
+	IssueClosed:        "An issue you take part in was closed.",
+}
+
+// happened is what the event meta describes did, as its recipient is told it; ""
+// for one with no sentence.
+func happened(meta map[string]string) string {
+	reason := meta["event_type"]
+	if meta[TakesPartField] != "" && didToOthers[reason] != "" {
+		return didToOthers[reason]
+	}
+	return did[reason]
+}
+
+// opening is the sentence n's prompt opens on ([happened]).
+func opening(n notify.Inbound) string { return happened(n.Metadata) + "\n\n" }
 
 // reviewRequested: somebody wants this seat to look at a diff.
 func reviewRequested(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
@@ -328,13 +353,13 @@ func mentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 func issueClosed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	b.WriteString(opening(n))
 	writeRef(b, "Issue", n)
-	b.WriteString("**Closed by:** " + senderLabel(n, parties) + "\n")
+	b.WriteString("**Closed by:** " + senderLabel(n, parties) + "\n\nStop any in-flight work on it.\n")
 }
 
 // watching: thread activity on something this seat merely follows.
 func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	reason := n.Metadata["event_type"]
-	if did[reason] != "" {
+	if happened(n.Metadata) != "" {
 		b.WriteString(opening(n))
 	} else {
 		b.WriteString("Activity on the code host reached you: " + orElse(reason, "an update") + ".\n\n")
@@ -415,6 +440,10 @@ func ItemRef(metadata map[string]string) string {
 	}
 	return ""
 }
+
+// TakesPartField is the metadata key set where the thread's participants list
+// alone brought the event to its recipient.
+const TakesPartField = "takes_part"
 
 // RepoIDField is the metadata key carrying the repository's numeric id: the
 // one part of an item's identity a rename or a transfer does not change.
