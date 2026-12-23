@@ -21,10 +21,12 @@ import (
 // busybox's at the first, bash and mksh after some tries). It then begins again
 // as the same process, by the same mark, so once the limit is past the lease is
 // renewed, there was never a second one, and it still ends with its script,
-// or as it is told to.
+// or as it is told to. However often it began again, it holds no more
+// descriptors: it is held to 64 here and to the limit for 200 beginnings, or for
+// the one that bash and mksh, which wait between their tries, come to.
 //
 // Mutations, each red: let it end there; begin it again once it was told to
-// end, or its script ended.
+// end, or its script ended; leave open what a failed fork left.
 func TestARunsLeaseOutlastsAProcessLimit(t *testing.T) {
 	t.Parallel()
 	underEveryShell(t, func(t *testing.T, argv []string) {
@@ -48,7 +50,7 @@ func leaseOutlastsTheLimit(t *testing.T, argv []string, told bool) {
 	if strings.Count(script, again) != 1 {
 		t.Fatal("the refresher begins again some other way, so the case can't tell when")
 	}
-	script = strings.Replace(script, again, `[ -n "$hrz" ] || : > "`+went+`"; `+again, 1)
+	script = strings.Replace(script, again, `[ -n "$hrz" ] || echo >> "`+went+`"; `+again, 1)
 	cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", script+"read -r over\n")...) //nolint:gosec // the case's own shell
 	over, err := cmd.StdinPipe()
 	if err != nil {
@@ -88,10 +90,22 @@ func leaseOutlastsTheLimit(t *testing.T, argv []string, told bool) {
 	if err = unix.Prlimit(pid, unix.RLIMIT_NPROC, nil, &before); err != nil {
 		t.Fatal(err)
 	}
+	if err = unix.Prlimit(pid, unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 64, Max: 64}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err = unix.Prlimit(pid, unix.RLIMIT_NPROC, &unix.Rlimit{Cur: 1, Max: before.Max}, nil); err != nil {
 		t.Fatal(err)
 	}
-	until("the shell gives up at the limit", func() bool { _, none := os.Stat(went); return none == nil })
+	times := 200
+	if shell := filepath.Base(argv[0]); shell == "bash" || shell == "mksh" {
+		times = 1
+	}
+	until("the shell gave up at the limit and began again often enough", func() bool {
+		if len(refreshers(nonce)) == 0 {
+			t.Fatalf("the refresher ended after beginning again %d times", strings.Count(readAt(went), "\n"))
+		}
+		return strings.Count(readAt(went), "\n") >= times
+	})
 	aged(t, entry, time.Hour)
 	lapsed, err := os.Stat(entry)
 	if err != nil {

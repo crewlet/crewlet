@@ -433,13 +433,14 @@ func heldRefresh(paths Paths) string {
 	//
 	// IT BEGINS AGAIN WHERE ITS SHELL GIVES UP, the lease else ending with the run
 	// at work: one failed fork, in a box at its process limit, exits dash and
-	// busybox's sh, a longer limit bash too. As it exits it runs itself again in
-	// its own process, which takes no fork: so there is never a second one, its mark
-	// still names it, and it needs nobody to look for it. Told to end, its script
-	// gone or no `sleep` to run, it ends (hrz).
+	// busybox's sh, a longer limit bash too. As it exits it runs itself again in its
+	// own process, which takes no fork: so there is never a second one, and its mark
+	// still names it. Told to end, its script gone or no `sleep` to run, it ends
+	// (hrz). It closes 3 to 9 first: a failed `$( )` leaves its pipe open there, and
+	// some hundreds of them, handed on by each exec, would end it.
 	loop := goneFunction + fmt.Sprintf(`hm=$3 hx=$5 hs=$6 hw=$7 hrz=; trap '[ -n "$hrz" ] || exec sh -c "eval \"\$1\"" crewlet-held-refresh "$@"; `+
 		`[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
-		`trap 'hrz=1; exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&-; `+
+		`trap 'hrz=1; exit 0' HUP INT TERM; echo "$$" >&3; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; `+
 		`hrn=0 hrl=; while ! gone "$hs"; do hrw=$(date +%%s) || hrw=; hra=$hrl; %[7]s; `+
 		`if [ "$hrn" -le 0 ] || [ "$hrg" -ge %[1]d ] || [ "$hrg" -lt 0 ]; then hrn=%[1]d hrl=$hrw; for hrr in "$hw"/*%[2]s; do `+
 		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
