@@ -2970,7 +2970,7 @@ func (s *stateLog) weighOffer(ctx context.Context, logs map[string]*jetstream.Do
 	if unread != nil && refused == nil {
 		log.WarnContext(ctx, "statelog_offer_unweighed",
 			"node", s.nodeID, "donor", m.NodeID, "error", unread.Error(),
-			"detail", "a log could not be read before the transfer, so whether this "+
+			"detail", "a log or its trim floor could not be read before the transfer, so whether this "+
 				"snapshot follows it is asked again once it has arrived")
 	}
 	return places, refused
@@ -3059,9 +3059,19 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 			from = out.place.At.Seq
 		}
 	}
-	floor, err := floors().reach(domain, at.Generation, stats.CreatedAt, stats.LastSeq)
+	read := floors()
+	published, _, err := read.row(name)
 	if err != nil {
 		return logWeighed{unread: err}
+	}
+	// ONE ABOVE THE ARTEFACT'S GENERATION WAS READ, AND REFUSES: a peer opened that
+	// generation since, or one evicted since, and no transfer changes either.
+	floor, err := read.reach(domain, at.Generation, stats.CreatedAt, stats.LastSeq)
+	if err != nil {
+		return logWeighed{refused: fmt.Errorf("%s's artefact is at generation %d and the published "+
+			"floor at %d, so what follows its rows may be gone from the log. Where the node that "+
+			"opened that generation is evicted, re-anchor %s on the donor (`crewlet retention reanchor`), and the "+
+			"snapshot it takes next is one to adopt", name, at.Generation, published.Generation, at.Stream)}
 	}
 	// The floor is included here, unlike the behind test: a position
 	// the trim may delete will be gone by the time this node replays.

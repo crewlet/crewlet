@@ -683,7 +683,7 @@ crewlet retention reanchor -stream CREWLET_TRACKER_LOG
 1. **Evict the peer**, from any remaining node. The eviction is the one write a node the peer re-anchored past still makes, so it lands even though that node refuses everything else. The command reports the stranded logs as `pending`, because the node's applier is stopped and applies the record only after step 2.
 2. From then on an evicted node's position row, and any trim floor it published, counts toward neither the generation the fleet is on nor the reanchor guards. Every data node reads the peer's standing off the log itself (a stranded node's applier never reaches the eviction record), so the nodes stop asking for a donor at the peer's generation.
 3. **Re-anchor the most caught-up remaining node.** `reanchor` names the `abandoned` case: the log is the one these rows are keyed to and still holds everything they are missing, but it continues in a generation only the evicted peer held. The reanchor opens the generation **after** the peer's (its number was used, and its record holds that generation's subject) and follows the log from this node's own checkpoint. Every record written in the generation it skips is **void**: consumed, applied into no row, because it was decided from rows nobody holds. Records other nodes wrote in this node's own generation before learning of the peer's move are kept.
-4. Every other node then adopts from the re-anchored one, as above.
+4. Every other node then adopts from the re-anchored one, as above. Until then a node that needs a snapshot takes none: where the evicted peer published a trim floor at its generation, every copy from before the reanchor is refused before it is transferred.
 
 #### Evicting a peer from a log that was built again
 

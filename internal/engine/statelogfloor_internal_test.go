@@ -855,7 +855,10 @@ func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
 // AN ARTEFACT IS HELD AGAINST EVERY LOG BY THE RECORD AT ITS CHECKPOINT: past the end of
 // a log each node follows from its own rows it is placed below the first record written
 // since, and where another log holds another record there it is refused. Before the
-// transfer a log that does not answer refuses nothing; after it, it does.
+// transfer a log or a floor that does not answer refuses nothing; after it, it does. A floor
+// above the artefact's generation answered, and refuses before a byte is transferred.
+//
+// Mutation: file that floor under what could not be read.
 func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -918,6 +921,25 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 	}
 	if _, err := s.stillUsable(unanswered, s.openLogs(), artefact); err == nil {
 		t.Error("after the transfer, logs that do not answer let the artefact in")
+	}
+
+	at := artefact.Domains[tracker]
+	if err := s.fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker, Generation: at.Generation + 1,
+		TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"}); err != nil {
+		t.Fatalf("publish the floor an evicted peer left: %v", err)
+	}
+	unread := &stateLog{nodeID: s.nodeID, fleet: &oneFloorUnread{fleetRegister: s.fleet, domain: tracker}}
+	if _, err := unread.weighOffer(t.Context(), s.openLogs(), artefact); err != nil {
+		t.Errorf("before the transfer, a floor that does not answer refuses the offer: %v", err)
+	}
+	if _, err := unread.stillUsable(t.Context(), s.openLogs(), artefact); err == nil {
+		t.Error("after the transfer, a floor that does not answer lets the artefact in")
+	}
+	for name, weigh := range map[string]func(context.Context, map[string]*jetstream.DomainLog,
+		statelog.Manifest) (map[string]statelog.Placement, error){"before": s.weighOffer, "after": s.stillUsable} {
+		if _, err := weigh(t.Context(), s.openLogs(), artefact); err == nil || !strings.Contains(err.Error(), "re-anchor "+at.Stream) {
+			t.Errorf("%s the transfer, a floor above the artefact's generation answers %v, want a refusal", name, err)
+		}
 	}
 }
 
