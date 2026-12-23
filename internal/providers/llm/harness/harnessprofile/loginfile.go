@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 
@@ -276,8 +277,11 @@ type envLine struct {
 }
 
 // envAssignment is a line of a `.env` file that assigns a variable, as a dotenv
-// reader takes it: exported or not, its name quoted or not.
-var envAssignment = regexp.MustCompile(`^(?:\x{FEFF})?\s*(?:export\s+)?'?([^\s='#]+)'?\s*=\s*(.*)`)
+// reader takes it: exported or not, its name quoted or not. BUILT AT FIRST USE:
+// every start of the binary, a hook's included, pays for what a package builds.
+var envAssignment = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:\x{FEFF})?\s*(?:export\s+)?'?([^\s='#]+)'?\s*=\s*(.*)`)
+})
 
 // envLines is content line by line, each ended by "\n", "\r" or both.
 func envLines(content []byte) []envLine {
@@ -291,7 +295,7 @@ func envLines(content []byte) []envLine {
 			}
 		}
 		line := envLine{text: content[:end]}
-		if m := envAssignment.FindSubmatch(bytes.TrimRight(line.text, "\r\n")); m != nil {
+		if m := envAssignment().FindSubmatch(bytes.TrimRight(line.text, "\r\n")); m != nil {
 			value := strings.TrimSpace(string(m[2]))
 			line.name = string(m[1])
 			line.set = value != "" && value != `''` && value != `""` && !strings.HasPrefix(value, "#")
