@@ -961,41 +961,39 @@ func TestEverythingUnderALeaseEndsWithinIt(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		level string
-		act   func(*testing.T, *fixture) time.Duration
+		act   func(*testing.T, *fixture)
 	}{
-		"an act": {"operate", func(t *testing.T, fx *fixture) time.Duration {
+		"an act": {"operate", func(t *testing.T, fx *fixture) {
 			pause := fx.call(metaads.ToolPause, map[string]any{"level": "campaign", "ids": []any{"501"}})
 			hold, err := fx.p.Prepare(t.Context(), pause)
 			if err != nil {
 				t.Fatal(err)
 			}
-			start := time.Now()
 			if _, err := fx.p.Apply(t.Context(), pause, hold.Binding); err == nil {
 				t.Error("a write past the lease's bound answered no error")
 			}
-			took := time.Since(start)
 			if last := fx.audit.last(); last.step != growth.StepFailed || last.rec.Failure != growth.FailureUnknownOutcome {
 				t.Errorf("the cut write is recorded as %+v, want failed with its outcome unknown", last)
 			}
-			return took
 		}},
-		"a renewal": {"read", func(t *testing.T, fx *fixture) time.Duration {
+		"a renewal": {"read", func(t *testing.T, fx *fixture) {
 			fx.f.expires[readToken] = now.Add(5 * 24 * time.Hour).Unix()
-			start := time.Now()
 			if _, err := fx.p.Prove(t.Context()); err != nil {
 				t.Error(err)
 			}
-			return time.Since(start)
 		}},
 	} {
 		// ON THE BUBBLE'S CLOCK, which moves only once the write is held, so the
-		// bound never runs out before the request leaves. Meta answers long after.
+		// bound never runs out before the request leaves and nothing else takes
+		// time. Meta answers long after.
 		synctest.Test(t, func(t *testing.T) {
 			f := newMeta(t)
 			f.hang = make(chan struct{})
 			time.AfterFunc(10*growth.ApplyBound, func() { close(f.hang) })
 			fx := fixtureOver(t, f, httpxtest.InProcess(t, f), "https://graph.example.com", c.level, false)
-			if took := c.act(t, fx); took != growth.ApplyBound {
+			start := time.Now()
+			c.act(t, fx)
+			if took := time.Since(start); took != growth.ApplyBound {
 				t.Errorf("%s ended after %s, want it cut at %s", name, took, growth.ApplyBound)
 			}
 		})
