@@ -26,8 +26,8 @@ import (
 // Not the library's Consume / Messages: its prefetch keeps requests standing
 // ahead of the reader, holding records in flight whether or not an applier
 // runs, and needs a Stop nothing on the applier's side calls. Here only a fetch
-// sends a request, one at a time, and the buffer is the handle's, so the next
-// runner over it takes what the last left. A handle given up for good is
+// sends a request, one at a time, and the buffer is the handle's: what one fetch
+// leaves is the next one's. A handle given up for good is
 // released ([puller.release]); a failed pull drops its buffer with the
 // failure ([puller.fetch]); a status ends the request whose own reply subject
 // (`<inbox>.<n>`) it arrived on, never the oldest ([puller.deliver]).
@@ -42,6 +42,15 @@ import (
 // attachment's read of what a consumer holds now is not presumed gone at all
 // ([puller.ask]).
 const pullGrace = time.Second
+
+// lateEnd is how long past a request's own wait [puller.ended] still listens for the
+// status that ends it, which the server times from when it got the request. The status is
+// the proof; without one the request is taken for ended, as after a dropped connection.
+//
+// A HUNDRED MILLISECONDS, far above a round trip on a loaded fleet: the log's rows stand
+// still for it. A server later than this serves the old request first, which the new
+// pull's count shows ([puller.outOfStep]).
+const lateEnd = 100 * time.Millisecond
 
 // puller is one consumer's standing pull.
 type puller struct {
@@ -192,6 +201,43 @@ func (p *puller) countsWith(info *jetstream.ConsumerInfo) bool {
 func (p *puller) outOfStep(meta *nats.MsgMetadata) bool {
 	handedOver := !p.begun && meta.Sequence.Consumer == p.arrived+meta.NumDelivered
 	return meta.Sequence.Consumer != p.arrived+1 && !handedOver
+}
+
+// ended waits until the server serves no request of p's any more, and reports whether that
+// was within the given time: each has filled, had its status, or outstood its wait by
+// [lateEnd]. The inbox stays, since that is where a status arrives; what else does is
+// buffered, for a caller about to drop it with the pull.
+//
+// NOTHING ENDS A REQUEST EARLIER: there is no message for it, and dropping the inbox does
+// not do it on a server with a leaf listener, which serves a request under two seconds old
+// without asking whether anybody listens.
+func (p *puller) ended(ctx context.Context, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	timer := time.NewTimer(within)
+	defer timer.Stop()
+	for {
+		now := time.Now()
+		wakeAt := deadline
+		p.mu.Lock()
+		p.requests = slices.DeleteFunc(p.requests, func(r *standingRequest) bool {
+			gone := r.until.Add(lateEnd - pullGrace)
+			if gone.After(now) && gone.Before(wakeAt) {
+				wakeAt = gone
+			}
+			return !gone.After(now)
+		})
+		standing := len(p.requests) > 0
+		p.mu.Unlock()
+		if !standing || !now.Before(deadline) || ctx.Err() != nil {
+			return !standing
+		}
+		timer.Reset(time.Until(wakeAt))
+		select {
+		case <-p.wake:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	}
 }
 
 // close ends the standing inbox. What it had buffered is dropped with it,
@@ -386,10 +432,10 @@ func (p *puller) deliver(msg *nats.Msg) {
 // outlives this call goes on delivering into the buffer, and the next fetch
 // takes what it delivered.
 //
-// A CONTEXT THAT ENDS leaves everything delivered in the buffer: the records
-// are in flight against the consumer whoever holds them, and the next fetch
-// on this handle — the next runner's — takes them at once, where returned
-// beside the error they would be dropped by a caller that is stopping.
+// A CONTEXT THAT ENDS leaves everything delivered in the buffer, in flight
+// against the consumer: a caller that is stopping would drop what it was
+// returned beside the error. A loop that starts puts its reader back instead,
+// and the buffer goes with the pull ([DomainConsumer.ResumeAt]).
 func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 	wait time.Duration) ([]*nats.Msg, error) {
 

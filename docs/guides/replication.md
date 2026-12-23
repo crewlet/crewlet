@@ -433,27 +433,36 @@ below it; nothing node-side can make the broker redeliver a record it was told
 was applied.
 
 So at every boot the node compares the two, and a consumer that disagrees with
-the rows is deleted and created again at the checkpoint. Each rebuild is logged as
-`jetstream_domain_consumer_rebuilt`, naming the `drift`:
+the rows is deleted and created again at the checkpoint. Each rebuild, at a boot or
+later, is logged as `jetstream_domain_consumer_rebuilt`, naming the `drift`:
 
 | `drift` | What it means | What it would have cost |
 |---|---|---|
 | `acknowledged_past_checkpoint` (a `WARN`) | The broker was told records past the checkpoint were applied, so this node's replicated database is older than its reader (deleted, or restored from a backup). | The node never hydrates, and every write on the missing objects refuses `behind`. On the vector log, where nothing checks for gaps, the skipped records' rows are just missing. |
-| `delivered_past_checkpoint` | Records past the checkpoint were handed to a process that has since stopped. | The node stays behind until the 30-second ack window returns them. |
-| `in_flight_for_a_gone_reader` | Deliveries at or below the checkpoint are held for a process that has since stopped. | Each holds a slot of the in-flight ceiling for 30 seconds; when they fill it, nothing new arrives. |
+| `delivered_past_checkpoint` | Records past the checkpoint were handed to a process that has since stopped, or dropped with a fetch that failed. | The node stays behind until the 30-second ack window returns them. |
+| `in_flight_for_a_gone_reader` | Deliveries at or below the checkpoint are held for a process that has since stopped, or were dropped with a fetch that failed. | Each holds a slot of the in-flight ceiling for 30 seconds; when they fill it, nothing new arrives. |
 | `behind_checkpoint` | The rows moved without the reader, as when adopting a snapshot at boot. | Every record in between is delivered only to be dropped. |
+| `delivery_count_differs` (a running node only) | The broker counts other deliveries than reached the node: one was lost on its way, or the reader was made anew behind it. | The node stays behind until the 30-second ack window returns the lost one. |
+| `consumer_gone` (a running node only) | The broker no longer holds the reader. | Nothing more arrives. |
 
 A clean restart logs none of these.
 
 **A running node holds its reader to the checkpoint too**, on every log: each time a
-fetch fails and each time the applier starts again. The broker may count as delivered
+fetch fails, each time the applier starts again, and when the log's end is read below
+what the node held. The broker may count as delivered
 a record the node never received, as when the connection dropped or the reader's leader
 moved while it was on its way, and sends it again only after the ack window. Until then
 the node's rows would stand still; on the vector and usage logs, which keep one record a
 subject and so have gaps, it would arrive behind newer ones, be taken for a copy, and its
 row never be written. A reader standing at the checkpoint with nothing in flight is left
-alone; any other is moved back there, and one the broker no longer holds is made anew.
-While the broker does not say which it is, the node changes nothing and asks again.
+alone. Any other is moved back there by the consumer's own leader, logged as
+`jetstream_domain_consumer_moved` with its `drift`, once the last fetch's request has ended,
+about half a second at most. One that can't be moved is rebuilt, and the line says why in
+`not_moved`: the broker holds none, the node may have acknowledged past the checkpoint, the
+move got no answer (a NATS server before 2.14 never gives one, which costs 1.5 seconds each
+time), or the last move handed over nothing in order. Either line again and again on one log is a broker
+that loses its deliveries. While the broker does not say where the reader stands, the node
+changes nothing and asks again, 250 milliseconds later at first and 5 seconds at most.
 
 A fetch also fails at a delivery that is not the next the reader counted: one before it
 never arrived, or the reader was made anew behind the node. `statelog_apply_retrying`
@@ -473,7 +482,7 @@ answering either can fail. Then:
   broker which reader it now holds, keeps that one, and logs
   `jetstream_domain_consumer_rebuild_failed` as a `WARN`. Neither drift handed
   over a record past the checkpoint, so this costs what the table says and loses
-  nothing. The next boot rebuilds it.
+  nothing. The applier's start puts it back.
 - **`acknowledged_past_checkpoint` and `delivered_past_checkpoint`**: the boot
   fails and names the domain. A node left on that reader could wait for ever.
 - **Any drift where the broker holds no reader after the failure, or cannot say

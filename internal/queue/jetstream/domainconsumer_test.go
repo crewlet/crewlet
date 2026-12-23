@@ -1,6 +1,7 @@
 package jetstream
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -472,6 +473,28 @@ func openDomain(t *testing.T, stream, prefix string) (*Queue, *DomainLog) {
 		Name: stream, Subjects: []string{prefix + ".>"},
 		MaxBytes: 16 << 20, Duplicates: time.Minute,
 	})
+	log, err := q.DomainLog(t.Context(), stream)
+	if err != nil {
+		t.Fatalf("open %s: %v", stream, err)
+	}
+	return q, log
+}
+
+// openLeafDomain is [openDomain] on a member that SERVES LEAVES, as a data node does in a
+// fleet with non-data nodes: such a server serves a request under two seconds old without
+// asking whether anybody still listens for its answer.
+func openLeafDomain(t *testing.T, stream, prefix string) (*Queue, *DomainLog) {
+	t.Helper()
+	q := newQueueWith(t, Config{
+		ServerName: "member", LeafHost: "127.0.0.1", LeafPort: AnyPort,
+		StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: testFleetAuth(),
+	})
+	if err := q.EnsureDomainStream(t.Context(), DomainStream{
+		Name: stream, Subjects: []string{prefix + ".>"},
+		MaxBytes: 16 << 20, Duplicates: time.Minute,
+	}); err != nil {
+		t.Fatalf("EnsureDomainStream: %v", err)
+	}
 	log, err := q.DomainLog(t.Context(), stream)
 	if err != nil {
 		t.Fatalf("open %s: %v", stream, err)
@@ -1163,20 +1186,7 @@ func TestAClosedHandleHandsBackWhatItHeld(t *testing.T) {
 // nodes, since such a server finds a request's reply across a link too.
 func TestAClosedHandlesStandingRequestDoesNotTakeTheNextRecord(t *testing.T) {
 	t.Parallel()
-	q := newQueueWith(t, Config{
-		ServerName: "member", LeafHost: "127.0.0.1", LeafPort: AnyPort,
-		StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: testFleetAuth(),
-	})
-	if err := q.EnsureDomainStream(t.Context(), DomainStream{
-		Name: "CREWLET_LATER_LOG", Subjects: []string{"crewlet.later.log.>"},
-		MaxBytes: 16 << 20, Duplicates: time.Minute,
-	}); err != nil {
-		t.Fatalf("EnsureDomainStream: %v", err)
-	}
-	log, err := q.DomainLog(t.Context(), "CREWLET_LATER_LOG")
-	if err != nil {
-		t.Fatalf("open the log: %v", err)
-	}
+	q, log := openLeafDomain(t, "CREWLET_LATER_LOG", "crewlet.later.log")
 	first, err := q.DomainConsumer(t.Context(), "CREWLET_LATER_LOG", "node-a", 0)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -1806,20 +1816,24 @@ func TestAConsumerMadeAnewUnderItsReaderFailsTheFetch(t *testing.T) {
 
 // A READER AT ITS CHECKPOINT IS LEFT ALONE, its pull and its count with it: a pull ends
 // whenever the consumer's leader moves, on every idle log at once. One that owes the
-// reader anything is moved by its own leader, and hands it over: only a place the broker
-// refuses to move it to costs the metadata group a delete and a create.
+// reader anything is moved by its own leader, and hands it over. Only a place below what the
+// reader acknowledged costs the metadata group a delete and a create: one still on its way
+// would count for the record handed over again.
 //
 // Mutations: put back whatever it holds, and the first case pays for it; the state the
 // broker answers not asked for, and each of the others stands until the ack window ends;
-// a refused move taken for the reader's place, and the last case is handed 3 again.
+// what it acknowledged not looked at, or forgotten at a move, and the last ones are asked to
+// move.
 func TestAReaderAtItsCheckpointIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		// owe has the broker hold something of the reader's, which has 1 to 3.
 		owe func(t *testing.T, log *DomainLog, cons *DomainConsumer)
 		// opened is the checkpoint the consumer was made for, and after the one it goes
-		// back to.
+		// back to; reopened has another handle read it from 3 on, as a domain started again
+		// in one process does.
 		opened, after  uint64
+		reopened       bool
 		moved, rebuilt int
 		want           []uint64
 	}{
@@ -1847,13 +1861,34 @@ func TestAReaderAtItsCheckpointIsLeftAlone(t *testing.T) {
 			},
 			moved: 1, after: 3, want: []uint64{4, 5},
 		},
+		"the log's last record, consumed and not acknowledged": {
+			owe: func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
+				appendN(t, log, "crewlet.alone.log.task", 1)
+				fetchUnacked(t, cons, 1)
+			},
+			moved: 1, after: 4, want: []uint64{5},
+		},
 		"records it consumed past where it goes back to": {
-			owe:   func(*testing.T, *DomainLog, *DomainConsumer) {},
-			moved: 1, after: 1, want: []uint64{2, 3, 4},
+			owe:     func(*testing.T, *DomainLog, *DomainConsumer) {},
+			rebuilt: 1, after: 1, want: []uint64{2, 3, 4},
+		},
+		"records it consumed before it was last moved": {
+			owe: func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
+				appendN(t, log, "crewlet.alone.log.task", 1)
+				fetchUnacked(t, cons, 1)
+				if err := cons.ResumeAt(t.Context(), 3); err != nil {
+					t.Fatalf("the move before: %v", err)
+				}
+			},
+			rebuilt: 1, after: 1, want: []uint64{2, 3, 4, 5},
 		},
 		"records from before the consumer's start": {
 			owe:    func(*testing.T, *DomainLog, *DomainConsumer) {},
-			opened: 2, moved: 1, rebuilt: 1, after: 1, want: []uint64{2, 3, 4},
+			opened: 2, rebuilt: 1, after: 1, want: []uint64{2, 3, 4},
+		},
+		"records consumed through the handle before": {
+			owe:      func(*testing.T, *DomainLog, *DomainConsumer) {},
+			reopened: true, rebuilt: 1, after: 1, want: []uint64{2, 3, 4},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1866,6 +1901,11 @@ func TestAReaderAtItsCheckpointIsLeftAlone(t *testing.T) {
 			}
 			fetchAll(t, cons, 3-int(tc.opened))
 			awaitAcknowledged(t, cons, 3)
+			if tc.reopened {
+				if cons, err = q.DomainConsumer(t.Context(), "CREWLET_ALONE_LOG", "node-a", 3); err != nil {
+					t.Fatalf("open again: %v", err)
+				}
+			}
 			tc.owe(t, log, cons)
 
 			asked := &askedJS{JetStream: q.js}
@@ -1886,21 +1926,343 @@ func TestAReaderAtItsCheckpointIsLeftAlone(t *testing.T) {
 	}
 }
 
-// askedJS counts the moves a consumer's leader is asked for, and leaves the first unheard
-// where unheard says so: carried out by nobody, as by a server that does not know it.
+// A GAP ABOVE THE CHECKPOINT IS NOT AN ACKNOWLEDGEMENT. On a log that keeps one record a
+// subject the broker's floor steps over a replaced record, to the one in flight behind it,
+// so it stands past a checkpoint nothing was acknowledged past, and the reader is moved.
+//
+// Mutation: take the broker's floor for what the reader acknowledged, and it is made anew.
+func TestAReaderBehindAGapIsMoved(t *testing.T) {
+	t.Parallel()
+	const stream = "CREWLET_GAPPED_LOG"
+	q := domainQueue(t, DomainStream{
+		Name: stream, Subjects: []string{"crewlet.gapped.log.>"},
+		MaxBytes: 16 << 20, Duplicates: time.Minute, MaxPerSubject: 1,
+	})
+	log, err := q.DomainLog(t.Context(), stream)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	cons, err := q.DomainConsumer(t.Context(), stream, "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	appendN(t, log, "crewlet.gapped.log.kept", 1)
+	kept := fetchUnacked(t, cons, 1)
+	appendN(t, log, "crewlet.gapped.log.replaced", 2)
+	if got := seqsOf(fetchUnacked(t, cons, 1)); !slices.Equal(got, []uint64{3}) {
+		t.Fatalf("the reader was handed %v behind the gap at 2, want 3", got)
+	}
+	if err := kept[0].Ack(); err != nil {
+		t.Fatalf("acknowledge 1: %v", err)
+	}
+	waitUntil(t, "the broker's floor to pass the gap", func() bool {
+		info, err := consumerInfo(t, cons)
+		return err == nil && info.AckFloor.Stream == 2
+	})
+
+	asked := &askedJS{JetStream: q.js}
+	q.js = asked
+	creates := consumerCreates(t, q, stream)
+	if err := cons.ResumeAt(t.Context(), 1); err != nil {
+		t.Fatalf("ResumeAt: %v", err)
+	}
+	if n := creates(cons.Name()); n != 0 || asked.moves != 1 {
+		t.Errorf("the consumer was made anew %d time(s) and asked to move %d time(s), want 0 and 1", n, asked.moves)
+	}
+	appendN(t, log, "crewlet.gapped.log.next", 1)
+	if got := seqsOf(fetchAll(t, cons, 2)); !slices.Equal(got, []uint64{3, 4}) {
+		t.Errorf("a reader put back at 1 was handed %v, want 3 and 4", got)
+	}
+}
+
+// askedJS counts the moves a consumer's leader is asked for. The first is carried out by
+// nobody where unheard, as by a server that does not know it, and every one is answered with
+// the consumer as it is and not carried out where stays.
 type askedJS struct {
 	jetstream.JetStream
-	moves   int
-	unheard bool
+	moves          int
+	unheard, stays bool
 }
 
 func (f *askedJS) ResetConsumerToSequence(ctx context.Context, stream, consumer string,
 	seq uint64) (*jetstream.ConsumerResetResponse, error) {
 
-	if f.moves++; f.moves == 1 && f.unheard {
+	f.moves++
+	switch {
+	case f.moves == 1 && f.unheard:
 		return nil, nats.ErrTimeout
+	case f.stays:
+		cons, err := f.JetStream.Consumer(ctx, stream, consumer)
+		if err != nil {
+			return nil, err
+		}
+		return &jetstream.ConsumerResetResponse{ConsumerInfo: cons.CachedInfo(), ResetSeq: seq}, nil
 	}
 	return f.JetStream.ResetConsumerToSequence(ctx, stream, consumer, seq)
+}
+
+// A PLACE THE LOG HAS NOT REACHED IS WAITED FOR, by a reader moved there as by one made
+// there: what is written below it is never handed over, so a node whose rows are past the
+// log's end refuses their reads ([statelog.Health.Established]).
+func TestAPlaceTheLogHasNotReachedIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	const stream = "CREWLET_AHEAD_LOG"
+	for name, place := range map[string]func(t *testing.T, q *Queue, cons *DomainConsumer) *DomainConsumer{
+		"moved there": func(t *testing.T, q *Queue, cons *DomainConsumer) *DomainConsumer {
+			asked := &askedJS{JetStream: q.js}
+			q.js = asked
+			if err := cons.ResumeAt(t.Context(), 5); err != nil || asked.moves != 1 {
+				t.Fatalf("ResumeAt past the log's end answered %v after %d move(s), want 1", err, asked.moves)
+			}
+			return cons
+		},
+		"made there": func(t *testing.T, q *Queue, _ *DomainConsumer) *DomainConsumer {
+			cons, err := q.DomainConsumer(t.Context(), stream, "node-b", 5)
+			if err != nil {
+				t.Fatalf("open past the log's end: %v", err)
+			}
+			return cons
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openDomain(t, stream, "crewlet.ahead.log")
+			cons, err := q.DomainConsumer(t.Context(), stream, "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			appendN(t, log, "crewlet.ahead.log.task", 3)
+			fetchUnacked(t, cons, 3)
+			cons = place(t, q, cons)
+			appendN(t, log, "crewlet.ahead.log.task", 4)
+			if got := seqsOf(fetchAll(t, cons, 2)); !slices.Equal(got, []uint64{6, 7}) {
+				t.Errorf("a reader placed after 5 on a log that ended at 3 was handed %v, want 6 and 7", got)
+			}
+		})
+	}
+}
+
+// A READER IS MOVED ONLY ONCE NO REQUEST OF ITS OLD PULL STANDS. The broker serves that one
+// first, so it would take the records put back to an inbox nobody reads, and the reader
+// would have none of them before the ack window ends. A request that stands longer than an
+// applier's has the reader rebuilt, which ends it.
+//
+// Mutation: the move asked for at once, and the next fetch of each case fails: the records
+// put back went to the old request, and what follows them is out of the new pull's count.
+func TestAReaderIsMovedOnceItsOldRequestEnded(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		stands         time.Duration
+		moved, rebuilt int
+	}{
+		"the applier's":          {stands: statelog.FetchWait, moved: 1},
+		"one that stands longer": {stands: 20 * time.Second, rebuilt: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openLeafDomain(t, "CREWLET_OLDPULL_LOG", "crewlet.oldpull.log")
+			cons, err := q.DomainConsumer(t.Context(), "CREWLET_OLDPULL_LOG", "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			appendN(t, log, "crewlet.oldpull.log.task", 3)
+			fetchUnacked(t, cons, 3)
+			asked := &askedJS{JetStream: q.js}
+			q.js = asked
+			creates := consumerCreates(t, q, "CREWLET_OLDPULL_LOG")
+
+			p, err := cons.standing()
+			if err != nil {
+				t.Fatalf("the standing pull: %v", err)
+			}
+			p.mu.Lock()
+			_, err = p.request(10, 0, tc.stands)
+			p.mu.Unlock()
+			if err != nil {
+				t.Fatalf("leave a request standing: %v", err)
+			}
+			if err := cons.ResumeAt(t.Context(), 0); err != nil {
+				t.Fatalf("ResumeAt: %v", err)
+			}
+			if got := seqsOf(fetchAll(t, cons, 3)); !slices.Equal(got, []uint64{1, 2, 3}) {
+				t.Errorf("the reader was handed %v once put back at 0, want 1 to 3", got)
+			}
+			if n := creates(cons.Name()); n != tc.rebuilt || asked.moves != tc.moved {
+				t.Errorf("the consumer was made anew %d time(s) and asked to move %d time(s), want %d and %d",
+					n, asked.moves, tc.rebuilt, tc.moved)
+			}
+		})
+	}
+}
+
+// A REQUEST HAS ENDED ONCE ITS STATUS SAYS SO, or, where none comes, [lateEnd] past its own
+// wait. One that stands longer than its caller waits has not, and a caller that stops hears
+// so at once.
+//
+// Mutation: the wait taken for the end, and the second case leaves before a status that is
+// only a round trip late.
+func TestAnOldRequestIsWaitedOut(t *testing.T) {
+	t.Parallel()
+	const beat = 100 * time.Millisecond
+	for name, tc := range map[string]struct {
+		stands time.Duration
+		// status is when the server says the request ended, and stops when the caller
+		// does; zero is never.
+		status, stops time.Duration
+		ended         bool
+		took          time.Duration
+	}{
+		"its status comes":        {stands: statelog.FetchWait, status: beat, ended: true, took: beat},
+		"no status comes":         {stands: statelog.FetchWait, ended: true, took: statelog.FetchWait + lateEnd},
+		"it stands longer":        {stands: 20 * time.Second, took: requestsEnd},
+		"the caller stops before": {stands: statelog.FetchWait, stops: beat, took: beat},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				p := &puller{inbox: "_INBOX.old", wake: make(chan struct{}, 1),
+					send: func(string, string, []byte) error { return nil }}
+				p.mu.Lock()
+				r, err := p.request(10, 0, tc.stands)
+				p.mu.Unlock()
+				if err != nil {
+					t.Fatalf("request: %v", err)
+				}
+				if tc.status > 0 {
+					time.AfterFunc(tc.status, func() {
+						p.deliver(&nats.Msg{Subject: r.reply, Header: nats.Header{"Status": {"408"}}})
+					})
+				}
+				ctx := t.Context()
+				if tc.stops > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.stops)
+					defer cancel()
+				}
+				began := time.Now()
+				if ended := p.ended(ctx, requestsEnd); ended != tc.ended {
+					t.Errorf("the request had ended: %t, want %t", ended, tc.ended)
+				}
+				if took := time.Since(began); took != tc.took {
+					t.Errorf("it was waited for %s, want %s", took, tc.took)
+				}
+			})
+		})
+	}
+}
+
+// ONE LOSS MOVES ITS READER ONCE. A reader that a move left with nothing in order is made
+// anew, whatever its server answered: moved again and again, it would never go on. A move
+// that handed records over is done, and the next loss has its own.
+//
+// Mutations: a move after a move that brought nothing, and the second case makes none anew;
+// a move never forgotten, and the first case does; the pull's count taken from the move's
+// answer, and the second is handed 3 with 1 and 2 missing.
+func TestALossMovesItsReaderOnce(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		stays          bool
+		moved, rebuilt int
+	}{
+		"each move places it":                            {moved: 2},
+		"its server answers a move and carries out none": {stays: true, moved: 1, rebuilt: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openDomain(t, "CREWLET_ONCE_LOG", "crewlet.once.log")
+			cons, err := q.DomainConsumer(t.Context(), "CREWLET_ONCE_LOG", "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			appendN(t, log, "crewlet.once.log.task", 5)
+			fetchUnacked(t, cons, 2)
+			asked := &askedJS{JetStream: q.js, stays: tc.stays}
+			q.js = asked
+			creates := consumerCreates(t, q, "CREWLET_ONCE_LOG")
+
+			if err := cons.ResumeAt(t.Context(), 0); err != nil {
+				t.Fatalf("ResumeAt after the first loss: %v", err)
+			}
+			got, fetchErr := cons.Fetch(t.Context(), 2, 0, 10*time.Second)
+			if tc.stays && !errors.Is(fetchErr, jsapi.ErrDeliveryLost) {
+				t.Fatalf("a reader that was not moved was handed %v (%v)", seqsOf(got), fetchErr)
+			}
+			if !tc.stays {
+				if fetchErr != nil || !slices.Equal(seqsOf(got), []uint64{1, 2}) {
+					t.Fatalf("a reader moved back to 0 was handed %v (%v), want 1 and 2", seqsOf(got), fetchErr)
+				}
+				other, err := cons.q.js.Consumer(t.Context(), cons.stream, cons.name)
+				if err != nil {
+					t.Fatalf("look the consumer up: %v", err)
+				}
+				if _, err := other.Next(jetstream.FetchMaxWait(10 * time.Second)); err != nil {
+					t.Fatalf("take the delivery to lose: %v", err)
+				}
+				if got, err := cons.Fetch(t.Context(), 1, 0, 10*time.Second); !errors.Is(err, jsapi.ErrDeliveryLost) {
+					t.Fatalf("the fetch behind the second loss answered %v (%v)", seqsOf(got), err)
+				}
+			}
+			if err := cons.ResumeAt(t.Context(), 0); err != nil {
+				t.Fatalf("ResumeAt after the second loss: %v", err)
+			}
+			if got := seqsOf(fetchAll(t, cons, 5)); !slices.Equal(got, []uint64{1, 2, 3, 4, 5}) {
+				t.Errorf("the reader was handed %v once put back at 0, want 1 to 5", got)
+			}
+			if n := creates(cons.Name()); n != tc.rebuilt || asked.moves != tc.moved {
+				t.Errorf("the consumer was made anew %d time(s) and asked to move %d time(s), want %d and %d",
+					n, asked.moves, tc.rebuilt, tc.moved)
+			}
+		})
+	}
+}
+
+// A FETCH THAT FAILS OTHERWISE SAYS NOTHING AGAINST THE MOVE: a leader that changes ends the
+// first pull after one, and may take a delivery with it. The reader is moved again, where a
+// rebuild would wait for the metadata group.
+//
+// Mutation: count every failed fetch against the move, and the consumer is made anew.
+func TestALeaderChangeAfterAMoveIsMovedAgain(t *testing.T) {
+	t.Parallel()
+	q, log := openDomain(t, "CREWLET_ENDED_LOG", "crewlet.ended.log")
+	cons, err := q.DomainConsumer(t.Context(), "CREWLET_ENDED_LOG", "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	appendN(t, log, "crewlet.ended.log.task", 2)
+	fetchUnacked(t, cons, 2)
+	asked := &askedJS{JetStream: q.js}
+	q.js = asked
+	creates := consumerCreates(t, q, "CREWLET_ENDED_LOG")
+	if err := cons.ResumeAt(t.Context(), 0); err != nil {
+		t.Fatalf("ResumeAt after the first loss: %v", err)
+	}
+
+	other, err := q.js.Consumer(t.Context(), cons.stream, cons.name)
+	if err != nil {
+		t.Fatalf("look the consumer up: %v", err)
+	}
+	if _, err := other.Next(jetstream.FetchMaxWait(10 * time.Second)); err != nil {
+		t.Fatalf("take the delivery to lose: %v", err)
+	}
+	p, err := cons.standing()
+	if err != nil {
+		t.Fatalf("the standing pull: %v", err)
+	}
+	p.deliver(&nats.Msg{Subject: p.inbox + ".0", Header: nats.Header{
+		"Status": {"409"}, "Description": {"Leadership Change"}}})
+	if got, err := cons.Fetch(t.Context(), 2, 0, 10*time.Second); err == nil || errors.Is(err, jsapi.ErrDeliveryLost) {
+		t.Fatalf("the fetch its leader's change ended answered %v (%v)", seqsOf(got), err)
+	}
+	if err := cons.ResumeAt(t.Context(), 0); err != nil {
+		t.Fatalf("ResumeAt after the leader's change: %v", err)
+	}
+	if got := seqsOf(fetchAll(t, cons, 2)); !slices.Equal(got, []uint64{1, 2}) {
+		t.Errorf("the reader was handed %v once put back at 0, want 1 and 2", got)
+	}
+	if n := creates(cons.Name()); n != 0 || asked.moves != 2 {
+		t.Errorf("the consumer was made anew %d time(s) and asked to move %d time(s), want 0 and 2",
+			n, asked.moves)
+	}
 }
 
 // AN ANSWER OLDER THAN WHAT THE READER HOLDS DOES NOT KEEP ITS CONSUMER: a member that
@@ -1927,13 +2289,13 @@ func TestAnOlderAnswerDoesNotKeepAReadersConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the standing pull: %v", err)
 	}
-	if stands, err := cons.standsAt(t.Context(), older, p, 2); err != nil || !stands {
-		t.Fatalf("a drained reader's consumer does not stand at its checkpoint (%v)", err)
+	if drift, _, err := cons.standsAt(t.Context(), older, p, 2); err != nil || drift != driftNone {
+		t.Fatalf("a drained reader's consumer does not stand at its checkpoint: %q (%v)", drift, err)
 	}
 	appendN(t, log, "crewlet.older.log.task", 1)
 	fetchUnacked(t, cons, 1)
-	if stands, err := cons.standsAt(t.Context(), older, p, 2); err != nil || stands {
-		t.Fatalf("an answer from before the third record kept the consumer that delivered it (%v)", err)
+	if drift, _, err := cons.standsAt(t.Context(), older, p, 2); err != nil || drift != driftMiscounted {
+		t.Fatalf("an answer from before the third record was judged %q (%v), want %q", drift, err, driftMiscounted)
 	}
 }
 
@@ -1941,31 +2303,37 @@ func TestAnOlderAnswerDoesNotKeepAReadersConsumer(t *testing.T) {
 // just lost the lead can answer for the consumer as it was, standing at the checkpoint,
 // while the one that leads now delivered a record nobody received, lost the consumer, or
 // goes on from an earlier place. Nothing then stands still longer than it takes a record
-// to be written, or the ack window to end.
+// to be written, or the ack window to end: the last case's, a second long here.
 //
 // Mutation: a delivery out of the pull's count taken as it comes, and the reader is handed
 // 5 with 4 missing, or 2 again.
 func TestAReaderKeptOnAnOldAnswerGoesBackAtTheNextDelivery(t *testing.T) {
 	t.Parallel()
 	const stream = "CREWLET_OLD_LOG"
-	for name, since := range map[string]func(t *testing.T, log *DomainLog, cons *DomainConsumer){
-		"a record nobody received": func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
-			appendN(t, log, "crewlet.old.log.task", 1)
-			other, err := cons.q.js.Consumer(t.Context(), cons.stream, cons.name)
-			if err != nil {
-				t.Fatalf("look the consumer up: %v", err)
-			}
-			if _, err := other.Next(jetstream.FetchMaxWait(10 * time.Second)); err != nil {
-				t.Fatalf("take the delivery to lose: %v", err)
-			}
-		},
-		"the consumer lost": func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
+	lost := func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
+		appendN(t, log, "crewlet.old.log.task", 1)
+		other, err := cons.q.js.Consumer(t.Context(), cons.stream, cons.name)
+		if err != nil {
+			t.Fatalf("look the consumer up: %v", err)
+		}
+		if _, err := other.Next(jetstream.FetchMaxWait(10 * time.Second)); err != nil {
+			t.Fatalf("take the delivery to lose: %v", err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		since func(t *testing.T, log *DomainLog, cons *DomainConsumer)
+		// idle has nothing written after it.
+		idle bool
+	}{
+		"a record nobody received":                       {since: lost},
+		"a record nobody received, and nothing after it": {since: lost, idle: true},
+		"the consumer lost": {since: func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
 			appendN(t, log, "crewlet.old.log.task", 1)
 			if err := cons.q.js.DeleteConsumer(t.Context(), cons.stream, cons.name); err != nil {
 				t.Fatalf("delete the consumer: %v", err)
 			}
-		},
-		"the consumer at an earlier place": func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
+		}},
+		"the consumer at an earlier place": {since: func(t *testing.T, log *DomainLog, cons *DomainConsumer) {
 			appendN(t, log, "crewlet.old.log.task", 1)
 			if err := cons.q.js.DeleteConsumer(t.Context(), cons.stream, cons.name); err != nil {
 				t.Fatalf("delete the consumer: %v", err)
@@ -1974,7 +2342,7 @@ func TestAReaderKeptOnAnOldAnswerGoesBackAtTheNextDelivery(t *testing.T) {
 				domainConsumerConfig(cons.name, 1)); err != nil {
 				t.Fatalf("make the consumer at an earlier place: %v", err)
 			}
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1986,11 +2354,18 @@ func TestAReaderKeptOnAnOldAnswerGoesBackAtTheNextDelivery(t *testing.T) {
 			appendN(t, log, "crewlet.old.log.task", 3)
 			fetchAll(t, cons, 3)
 			awaitAcknowledged(t, cons, 3)
+			if tc.idle {
+				window := domainConsumerConfig(cons.Name(), 0)
+				window.AckWait = time.Second
+				if _, err := q.js.UpdateConsumer(t.Context(), stream, window); err != nil {
+					t.Fatalf("shorten the consumer's ack window: %v", err)
+				}
+			}
 			old, err := q.js.Consumer(t.Context(), stream, cons.Name())
 			if err != nil {
 				t.Fatalf("look the consumer up: %v", err)
 			}
-			since(t, log, cons)
+			tc.since(t, log, cons)
 
 			live := q.js
 			q.js = oldAnswerJS{JetStream: live, old: old}
@@ -2003,7 +2378,11 @@ func TestAReaderKeptOnAnOldAnswerGoesBackAtTheNextDelivery(t *testing.T) {
 			}
 			q.js = live
 
-			appendN(t, log, "crewlet.old.log.task", 1)
+			want := []uint64{4}
+			if !tc.idle {
+				appendN(t, log, "crewlet.old.log.task", 1)
+				want = append(want, 5)
+			}
 			if got, fetchErr := cons.Fetch(t.Context(), 10, 0, 10*time.Second); fetchErr == nil {
 				t.Fatalf("a reader kept where its consumer no longer stood was handed %v, want the "+
 					"fetch to fail", seqsOf(got))
@@ -2011,8 +2390,8 @@ func TestAReaderKeptOnAnOldAnswerGoesBackAtTheNextDelivery(t *testing.T) {
 			if err := cons.ResumeAt(t.Context(), 3); err != nil {
 				t.Fatalf("ResumeAt: %v", err)
 			}
-			if got := seqsOf(fetchAll(t, cons, 2)); !slices.Equal(got, []uint64{4, 5}) {
-				t.Errorf("the reader was handed %v once put back at 3, want 4 and 5", got)
+			if got := seqsOf(fetchAll(t, cons, len(want))); !slices.Equal(got, want) {
+				t.Errorf("the reader was handed %v once put back at 3, want %v", got, want)
 			}
 		})
 	}
@@ -2107,6 +2486,117 @@ func (f *heldDeleteJS) DeleteConsumer(ctx context.Context, stream, consumer stri
 	return f.JetStream.DeleteConsumer(ctx, stream, consumer)
 }
 
+// A MOVE NOBODY ANSWERED MAY LAND BEHIND THE NEXT ONE, with a rebuild that failed between
+// the two. A loop that applies the record after its checkpoint, drops those before it and
+// puts its reader back at a failure then has some records twice, skips none, and is through
+// after one more failure.
+//
+// Mutation: the pull's count not held to the consumer's, and what the late move set back is
+// handed over again with nothing said.
+func TestAMoveThatLandsBehindTheNextOneIsHealed(t *testing.T) {
+	t.Parallel()
+	const stream = "CREWLET_OVERTAKEN_LOG"
+	for name, tc := range map[string]struct {
+		// applied is the checkpoint the first move lands at, and failures the fetches that
+		// fail for it.
+		applied  uint64
+		failures int
+	}{
+		"before a record is handed over": {applied: 1},
+		"with one applied":               {applied: 2, failures: 1},
+		"with all but the last applied":  {applied: 4, failures: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openDomain(t, stream, "crewlet.overtaken.log")
+			cons, err := q.DomainConsumer(t.Context(), stream, "node-a", 0)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			appendN(t, log, "crewlet.overtaken.log.task", 5)
+			fetchUnacked(t, cons, 5)
+
+			live := q.js
+			asked := &askedJS{JetStream: live, unheard: true}
+			q.js = refusedDeleteJS{asked}
+			if err := cons.ResumeAt(t.Context(), 1); err == nil {
+				t.Fatal("ResumeAt reported a reader neither moved nor rebuilt")
+			}
+			if err := cons.ResumeAt(t.Context(), 1); err != nil || asked.moves != 2 {
+				t.Fatalf("the second ResumeAt answered %v after %d move(s), want 2", err, asked.moves)
+			}
+			q.js = live
+
+			cursor, failures, landed := uint64(1), 0, false
+			for cursor < 5 {
+				if cursor == tc.applied && !landed {
+					if _, err := live.ResetConsumerToSequence(t.Context(), stream, cons.Name(), 2); err != nil {
+						t.Fatalf("land the first move: %v", err)
+					}
+					landed = true
+				}
+				batch, fetchErr := cons.Fetch(t.Context(), 1, 0, 10*time.Second)
+				if fetchErr != nil {
+					if failures++; failures > tc.failures {
+						t.Fatalf("fetch failure %d at %d, want %d: %v", failures, cursor, tc.failures, fetchErr)
+					}
+					if err := cons.ResumeAt(t.Context(), cursor); err != nil {
+						t.Fatalf("ResumeAt: %v", err)
+					}
+				}
+				for _, msg := range batch {
+					if msg.Seq > cursor+1 {
+						t.Fatalf("the reader was handed %d at %d", msg.Seq, cursor)
+					}
+					cursor = max(cursor, msg.Seq)
+					if err := msg.Ack(); err != nil {
+						t.Fatalf("ack: %v", err)
+					}
+				}
+			}
+			if failures != tc.failures {
+				t.Errorf("%d fetch(es) failed for the move that landed late, want %d", failures, tc.failures)
+			}
+		})
+	}
+}
+
+// refusedDeleteJS refuses every delete of a consumer, which stays.
+type refusedDeleteJS struct{ jetstream.JetStream }
+
+func (refusedDeleteJS) DeleteConsumer(context.Context, string, string) error {
+	return &jetstream.APIError{Code: 500, ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF),
+		Description: "consumer delete failed"}
+}
+
+// A READER ITS OPEN COULD NOT REBUILD IS PLACED AS THE APPLIER STARTS: the open keeps it
+// where it stood, below the checkpoint, and nothing is fetched from there.
+//
+// Mutation: take the kept one for a reader in place, and it hands over 1 to 3.
+func TestAReaderItsOpenCouldNotRebuildIsPlacedAtTheStart(t *testing.T) {
+	t.Parallel()
+	const stream = "CREWLET_KEPT_LOG"
+	q, log := openDomain(t, stream, "crewlet.kept.log")
+	if _, err := q.DomainConsumer(t.Context(), stream, "node-a", 0); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	appendN(t, log, "crewlet.kept.log.task", 3)
+	live := q.js
+	q.js = refusedDeleteJS{live}
+	cons, err := q.DomainConsumer(t.Context(), stream, "node-a", 3)
+	if err != nil {
+		t.Fatalf("open again at 3, the rebuild refused: %v", err)
+	}
+	q.js = live
+	if err := cons.ResumeAt(t.Context(), 3); err != nil {
+		t.Fatalf("ResumeAt: %v", err)
+	}
+	appendN(t, log, "crewlet.kept.log.task", 1)
+	if got := seqsOf(fetchAll(t, cons, 1)); !slices.Equal(got, []uint64{4}) {
+		t.Errorf("a reader kept below the checkpoint was handed %v once started at 3, want 4", got)
+	}
+}
+
 // A MOVE NOBODY ANSWERED THAT LANDED IS FOUND BY THE NEXT CALL, which keeps the consumer:
 // the reader's own pull and count went with the first, so nothing says it stands elsewhere.
 //
@@ -2160,40 +2650,58 @@ func (f *unheardMoveJS) ResetConsumerToSequence(ctx context.Context, stream, con
 // NO ANSWER DECIDES NOTHING: a reader the broker says nothing of is neither kept nor made
 // anew. A rebuild is a write of the metadata group, which may be what doesn't answer, and
 // the loop asks again. An answer decides, whichever it is; one from a consumer that stands
-// elsewhere and is not moved, refused or unheard, has it made anew.
+// elsewhere and is not moved, refused or unheard, has it made anew. Each move and each
+// rebuild is a line of the log that says why, a warning where the rows went backwards.
 //
-// Mutations: no answer taken for a consumer that is gone, and each silent case deletes and
+// Mutations: no answer taken for a consumer that is gone, and the refused lookup deletes and
 // creates; taken for one in place, and none of them says so; an unheard move waited for as
-// long as the call may take, and its rebuild has no time left.
+// long as the call may take, and its rebuild has no time left; a reader put back unsaid.
 func TestNoAnswerNeitherKeepsNorRebuildsAReader(t *testing.T) {
 	t.Parallel()
-	at := func(delivered uint64) *jetstream.ConsumerInfo {
+	at := func(delivered, acknowledged uint64) *jetstream.ConsumerInfo {
 		return &jetstream.ConsumerInfo{Delivered: jetstream.SequenceInfo{Stream: delivered},
-			AckFloor: jetstream.SequenceInfo{Stream: delivered}}
+			AckFloor: jetstream.SequenceInfo{Stream: acknowledged}}
 	}
 	noLeader := &jetstream.APIError{Code: 503, ErrorCode: 10008, Description: "JetStream system temporarily unavailable"}
+	refused := &jetstream.APIError{Code: 500, ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF), Description: "failed"}
 	for name, tc := range map[string]struct {
-		js             *silentJS
+		js *silentJS
+		// acked is the newest record the reader acknowledged.
+		acked          uint64
 		decides        bool
 		moved, rebuilt int
+		// says is what the one line the reader is put back under holds; none is no line.
+		says []string
 	}{
 		"the lookup is never answered":          {js: &silentJS{lookup: nats.ErrTimeout}},
+		"the lookup is refused":                 {js: &silentJS{lookup: refused}},
+		"the first sequence is refused":         {js: &silentJS{held: at(5, 3), first: refused}},
 		"the lookup's group has no leader":      {js: &silentJS{lookup: noLeader}},
-		"the first sequence is never answered":  {js: &silentJS{held: at(5), first: nats.ErrTimeout}},
-		"the consumer stands at the checkpoint": {js: &silentJS{held: at(3)}, decides: true},
-		"the consumer stands past it":           {js: &silentJS{held: at(5)}, decides: true, moved: 1},
-		"past it, and its move is refused": {js: &silentJS{held: at(5), move: jetstream.ErrConsumerInvalidReset},
-			decides: true, moved: 1, rebuilt: 1},
-		"past it, and nobody answers its move": {js: &silentJS{held: at(5), move: nats.ErrTimeout},
-			decides: true, moved: 1, rebuilt: 1},
-		"the broker says the consumer isn't its": {js: &silentJS{lookup: jetstream.ErrConsumerNotFound}, decides: true, rebuilt: 1},
+		"the first sequence is never answered":  {js: &silentJS{held: at(5, 3), first: nats.ErrTimeout}},
+		"the consumer stands at the checkpoint": {js: &silentJS{held: at(3, 3)}, decides: true},
+		"the consumer stands past it": {js: &silentJS{held: at(5, 3)}, decides: true, moved: 1,
+			says: []string{"jetstream_domain_consumer_moved", "INFO", "delivered_past_checkpoint"}},
+		"past it, and its move is refused": {js: &silentJS{held: at(5, 3), move: jetstream.ErrConsumerInvalidReset},
+			decides: true, moved: 1, rebuilt: 1,
+			says: []string{"jetstream_domain_consumer_rebuilt", "INFO", "delivered_past_checkpoint", "invalid reset"}},
+		"past it, and nobody answers its move": {js: &silentJS{held: at(5, 3), move: nats.ErrTimeout},
+			decides: true, moved: 1, rebuilt: 1,
+			says: []string{"jetstream_domain_consumer_rebuilt", "INFO", "did not move it: context deadline exceeded"}},
+		"past it, and the reader acknowledged it": {js: &silentJS{held: at(5, 5)}, acked: 5, decides: true, rebuilt: 1,
+			says: []string{"jetstream_domain_consumer_rebuilt", "WARN", "acknowledged_past_checkpoint", "past there, through 5"}},
+		"past it, and only the broker's floor is": {js: &silentJS{held: at(5, 4)}, acked: 3, decides: true, moved: 1,
+			says: []string{"jetstream_domain_consumer_moved", "INFO", "delivered_past_checkpoint", "ack_floor=4"}},
+		"the broker says the consumer isn't its": {js: &silentJS{lookup: jetstream.ErrConsumerNotFound}, decides: true, rebuilt: 1,
+			says: []string{"jetstream_domain_consumer_rebuilt", "INFO", "consumer_gone"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				q := &Queue{js: tc.js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.Default()}
-				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__silent",
-					want: domainConsumerConfig("statelog__silent", 0)}
+				var logged bytes.Buffer
+				q := &Queue{js: tc.js, cfg: Config{ClusterName: "crewlet-test"},
+					log: slog.New(slog.NewTextHandler(&logged, nil))}
+				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__silent"}
+				c.noteAcked(tc.acked)
 				err := c.ResumeAt(t.Context(), 3)
 				if decided := err == nil; decided != tc.decides {
 					t.Errorf("ResumeAt answered %v, want decided %v", err, tc.decides)
@@ -2201,6 +2709,14 @@ func TestNoAnswerNeitherKeepsNorRebuildsAReader(t *testing.T) {
 				if tc.js.moves != tc.moved || tc.js.deletes != tc.rebuilt || tc.js.creates != tc.rebuilt {
 					t.Errorf("the consumer was asked to move %d time(s), deleted %d and made %d, want %d, %d and %d",
 						tc.js.moves, tc.js.deletes, tc.js.creates, tc.moved, tc.rebuilt, tc.rebuilt)
+				}
+				if tc.says == nil && logged.Len() > 0 {
+					t.Errorf("a reader left as it was is a line of the log: %s", logged.String())
+				}
+				for _, said := range tc.says {
+					if line := logLine(t, &logged, tc.says[0]); !strings.Contains(line, said) {
+						t.Errorf("the line the reader was put back under lacks %q: %s", said, line)
+					}
 				}
 			})
 		})
@@ -2234,8 +2750,7 @@ func TestAReaderIsPutBackThoughTheMetadataGroupLostItsLeader(t *testing.T) {
 				js := &silentJS{held: &jetstream.ConsumerInfo{Delivered: jetstream.SequenceInfo{Stream: 5}},
 					move: tc.move, leaderless: func() bool { return time.Since(began) < election }}
 				q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.Default()}
-				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__leaderless",
-					want: domainConsumerConfig("statelog__leaderless", 0)}
+				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__leaderless"}
 				for c.ResumeAt(t.Context(), 3) != nil {
 					time.Sleep(statelog.ApplyRetryBeat) // as the loop paces its first retry
 				}

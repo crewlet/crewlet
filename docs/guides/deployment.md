@@ -834,6 +834,8 @@ Each attempt gets **5 seconds** to connect and 5 more for TLS and the NATS hands
 
 **The servers must wait as long for a node's CONNECT.** A NATS server cuts a connection whose CONNECT has not arrived within its authorization timeout (2 seconds by default, counted from when it took the connection). The CONNECT follows the server's INFO across the link, so behind a deep queue it arrives later and a node whose connection dropped there is cut before it can authenticate, every time. Set `authorization { timeout: 5 }` in every server's configuration.
 
+**Run NATS server 2.14 or newer.** An older one doesn't know the request that moves a data node's reader back to its checkpoint after a lost delivery: the node waits 1.5 seconds for its answer each time, then deletes the reader and creates it again, which needs the cluster's metadata leader ([what moves a reader](replication.md#a-node-resumes-from-its-rows-never-from-its-reader)).
+
 **Nothing on the way may terminate TCP.** The node reads its own sockets to tell a link still carrying a large message from one carrying nothing (what it read, and what the server's kernel acknowledged), so a buffering proxy between node and servers, a service mesh's sidecar among them, acknowledges for the servers and hides which. Exclude the servers' client port from mesh capture, as a [satellite's leaf link](satellite-nodes.md#what-a-satellite-still-needs) does.
 
 **A connection the client gives up on is a node restart.** Reconnecting for ever covers a server that goes away and comes back, not the cases where the NATS client closes the connection *for good*:
