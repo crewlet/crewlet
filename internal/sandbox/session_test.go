@@ -1415,7 +1415,7 @@ func TestALostRunsBoxOnAnotherHostIsAskedOfThatHost(t *testing.T) {
 		host, _, _ := keepingRig(t)
 		live := host.launchKept(t, "t2")
 		if _, _, err := host.coordinator.ReadHostedBox(t.Context(), "t2", live.LaunchID, live.SandboxID,
-			BoxReadLoss); !errors.Is(err, ErrBoxNotHosted) {
+			BoxReadLoss, false); !errors.Is(err, ErrBoxNotHosted) {
 			t.Fatalf("a loss read of a live job was answered %v, want it refused", err)
 		}
 	})

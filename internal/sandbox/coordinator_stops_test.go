@@ -381,7 +381,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		call: func(t *testing.T, rig *coordRig) {
 			run, _, _ := rig.pending.Get(t.Context(), "t1")
 			if _, _, err := rig.coordinator.ReadHostedBox(t.Context(), "t1", run.LaunchID,
-				run.SandboxID, BoxReadCollect); err != nil {
+				run.SandboxID, BoxReadCollect, false); err != nil {
 				t.Logf("ReadHostedBox: %v", err)
 			}
 		},

@@ -166,7 +166,8 @@ type ExecutorFinished struct {
 	// Unreached says the job was given up, its box out of reach for the poll's
 	// give-up window, rather than seen over: it may still be working. Kept
 	// here, since the seat's holder closes the tools of a job that is over as
-	// this reaches it, and nothing else tells the two apart.
+	// this reaches it, and ends what a collected job left running, and nothing
+	// else tells the two apart.
 	Unreached bool `json:"unreached"`
 }
 

@@ -242,6 +242,46 @@ func TestAReadThatEndsAJobGivesItsMemoryBack(t *testing.T) {
 	}
 }
 
+// A JOB GIVEN UP AND FOUND AT WORK HOLDS ITS MEMORY AGAIN, at once and through
+// every pass after. The poll that gave it up let its memory go, its box out of
+// reach, and nothing on its row says that it is not at work; its collection found
+// it so and left it, so the node must not start more beside it than fits.
+//
+// Mutation: hand the claim back and say nothing to the budget, and no pass counts
+// the job again for as long as it works.
+func TestAJobGivenUpAndFoundAtWorkHoldsItsMemoryAgain(t *testing.T) {
+	t.Parallel()
+	rig := budgeted(t)
+	silent := rig.silencer()
+	holdsMemory(t, rig, rig.launch("t1"), 6)
+	budget := rig.coordinator.boxBudget
+	ev, _ := rig.givenUp(t, silent)
+	if budget.Held() != (BoxRoom{}) {
+		t.Fatalf("the control: the budget holds %+v for a job given up, want nothing", budget.Held())
+	}
+
+	silent.Store(false)
+	if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); err != nil {
+		t.Fatalf("collecting the job given up: %v", err)
+	}
+	if row := rig.get("t1"); row.Status != StatusRunning {
+		t.Fatalf("the control: the row is %s, want the job left at work", row.Status)
+	}
+	if budget.Held() != memoryRoom(6) {
+		t.Errorf("the budget holds %+v for the job found at work, want its 6", budget.Held())
+	}
+	rig.tick()
+	if budget.Held() != memoryRoom(6) {
+		t.Errorf("a pass later the budget holds %+v for the job at work, want its 6", budget.Held())
+	}
+
+	rig.runner.Finish(Result{Success: true})
+	rig.tick()
+	if budget.Held() != (BoxRoom{}) {
+		t.Errorf("the budget holds %+v once the job is over, want nothing", budget.Held())
+	}
+}
+
 // A PASS HEALS A BOX TORN DOWN WITHOUT ITS RELEASE: the budget is
 // recounted from the runs the pass listed, so room no row names is given
 // back and a waiting launch let in, rather than held for good.

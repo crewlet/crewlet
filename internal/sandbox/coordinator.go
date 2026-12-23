@@ -2079,6 +2079,10 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// THE CLAIM AS THE READ LEAVES IT, marked once its box answered
 	// ([Coordinator.collect]): every later hand-back carries it.
 	run, result, end, err := c.collect(ctx, run)
+	if errors.Is(err, errJobAtWork) {
+		c.leftAtWork(ctx, run)
+		return run, Result{}, false, nil
+	}
 	if err != nil {
 		// ONE VERDICT ON THE READ'S FAILURE ([collectVerdict]), acted on as it is,
 		// never re-judged at a later clock reading. A read only the box's host
@@ -2165,6 +2169,21 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	}
 	run.Launch = c.publishCollected(ctx, run, result)
 	return run, result, true, nil
+}
+
+// leftAtWork gives back the claim of a job given up with its box out of reach
+// that its collection found at work ([errJobAtWork]): uncounted, and ending the
+// run of failed collections, since the box answered. The completion is settled
+// and nothing is owed for it: the job is its waiter's again, which announces it
+// at once when it is over ([Waiter.announcing]).
+func (c *Coordinator) leftAtWork(ctx context.Context, run PendingRun) {
+	run.BoxAnswered = true
+	log.InfoContext(ctx, "sandbox_collect_job_at_work", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent", run.AgentHandle, "sandbox_id", run.SandboxID,
+		"detail", "the job was given up with its box out of reach, and its box answers now with the job at "+
+			"work; nothing of it is ended, and its completion is announced once it is over")
+	// A claim that did not go back was ended and announced by the hand-back itself.
+	_ = c.unclaimAt(ctx, run, collectUnrevertedDetail, failure{}, nil, BudgetWindow{})
 }
 
 // collectFailed answers a collection that could not read its box back: ask
@@ -2471,6 +2490,21 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		if !ended {
 			ended = true
 			c.markEndedAtDeadline(ctx, run)
+		}
+	}
+	if run.ClaimedUnreached && !capped && !run.ToolsOver() {
+		// GIVEN UP WITH ITS BOX OUT OF REACH, which answers now: asked before
+		// anything of the job is ended, and left as it is where it is at work,
+		// ITS ROOM HELD AGAIN, which the poll that gave it up let go. A poll that
+		// cannot say ends nothing either: a read that failed.
+		state, pollErr := runner.Poll(ctx, box, run.Handle())
+		if pollErr != nil {
+			return Result{}, false, fmt.Errorf("sandbox: asking whether run %s's job is still at work: %w",
+				run.TurnID, pollErr)
+		}
+		if !state.Over() {
+			c.boxBudget.JobAtWork(run.SandboxID, BoxHold{Launch: run.LaunchID, Room: run.BoxRoom})
+			return Result{}, false, errJobAtWork
 		}
 	}
 	switch {

@@ -84,7 +84,8 @@ type BoxBudget struct {
 	bound map[string]BoxHold
 	// over is the job each box was last in, where this node knows it is over and
 	// the box's row may not say so yet ([BoxBudget.JobOver]): no recount gives the
-	// box that job's room back.
+	// box that job's room back. One found at work after all is taken out
+	// ([BoxBudget.JobAtWork]).
 	over map[string]string
 	// counted is whether a recount has read what the node's runs hold since this
 	// budget was made ([BoxBudget.Counted]).
@@ -277,6 +278,26 @@ func (b *BoxBudget) JobOver(box, launch string) {
 	}
 }
 
+// JobAtWork has box hold its room for hold's launch again: its job was taken for
+// over ([BoxBudget.JobOver]) as its box went out of reach, and is at work after
+// all. A box at work on a later launch keeps what it holds for that one.
+func (b *BoxBudget) JobAtWork(box string, hold BoxHold) {
+	if !b.keeps() || box == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if over, known := b.over[box]; !known || over != hold.Launch {
+		return
+	}
+	delete(b.over, box)
+	if hold.Room != (BoxRoom{}) {
+		b.bound[box] = hold
+	}
+	b.movedLocked(box)
+	b.heldChangedLocked()
+}
+
 // Release gives back the room box holds, the box gone and its job with it.
 func (b *BoxBudget) Release(box string) {
 	if !b.keeps() || box == "" {
@@ -420,7 +441,7 @@ func (b *BoxBudget) giveBackLocked(box, launch string) {
 	b.heldChangedLocked()
 }
 
-// movedLocked records that box was bound, or its job over, now.
+// movedLocked records that box was bound, or its job over or at work after all, now.
 func (b *BoxBudget) movedLocked(box string) {
 	b.gen++
 	b.changed[box] = b.gen

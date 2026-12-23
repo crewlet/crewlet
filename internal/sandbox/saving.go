@@ -55,9 +55,9 @@ func (r PendingRun) capturesMayLand(now time.Time) bool {
 // ([PendingRun.seenOver]), or a collection whose read failed
 // ([LaunchRecord.CollectFailures]), which a claimed completion alone makes. What
 // a save's license reads. Every arm is the launch's own: the next launch clears
-// each, and a claim handed back leaves the job over, since one that clears its
+// each. A claim handed back leaves the job over, since one that clears its
 // failures ([Release.BoxAnswered]) writes how its harness ended, or is a lost
-// job's.
+// job's; one that found the job at work does not ([errJobAtWork]).
 func (r PendingRun) jobOver() bool { return r.seenOver() || r.Launch.CollectFailures > 0 }
 
 // seenOver reports whether the row KNOWS its current job is over: a FINAL

@@ -147,6 +147,13 @@ func (e *boxAnsweredError) Error() string { return e.err.Error() }
 
 func (e *boxAnsweredError) Unwrap() error { return e.err }
 
+// errJobAtWork is a collection's read of a job given up with its box out of
+// reach ([PendingRun.ClaimedUnreached]) that reached the box and found the job
+// at work: nothing of it was ended or read. No failure, of the box or of the
+// job: the claim goes back uncounted and the completion is settled, the job
+// being its waiter's to announce once it is over ([Coordinator.leftAtWork]).
+var errJobAtWork = errors.New("sandbox: the job given up with its box out of reach is still at work")
+
 // ErrBoxNotAsked is a box read this node could not put to the box's host at all
 // — its broker unreachable, or no time left to ask: no evidence about the box,
 // and none about its host.
@@ -367,6 +374,11 @@ type BoxReadRequest struct {
 	LaunchID  string  `json:"launch_id"`
 	SandboxID string  `json:"sandbox_id"`
 	Read      BoxRead `json:"read"`
+	// Unreached says the completion a collection is made for had given the job
+	// up with its box out of reach ([PendingRun.ClaimedUnreached]), so the host
+	// asks whether the job is still at work before it ends anything of it
+	// ([BoxReadReply.AtWork]).
+	Unreached bool `json:"unreached,omitempty"`
 
 	// unread is every member of the request as it crossed that this build
 	// does not declare ([BoxReadRequest.UnmarshalJSON]): a request that
@@ -500,6 +512,11 @@ type BoxReadReply struct {
 	// request's share of its asker's wait ran out while it waited for one.
 	// Ask again; the host is there.
 	Busy bool `json:"busy,omitempty"`
+	// AtWork is a host that found the job at work and left it so
+	// ([errJobAtWork]): answered only to a request that says the job was given
+	// up unreached ([BoxReadRequest.Unreached]), so every asker that hears it
+	// knows it.
+	AtWork bool `json:"at_work,omitempty"`
 }
 
 // Answers is the id of the request this reply answers.
@@ -515,6 +532,8 @@ func (r BoxReadReply) Err() error {
 		return hostSaid("sandbox: node "+r.Node+" found the box gone", r.Error, ErrBoxGone)
 	case r.Refused != "":
 		return hostSaid("sandbox: node "+r.Node+" refused the read", r.Refused, ErrBoxNotHosted)
+	case r.AtWork:
+		return hostSaid("sandbox: node "+r.Node+" left the job as it found it", r.Error, errJobAtWork)
 	case r.Withdrawn:
 		return hostSaid("sandbox: node "+r.Node+" stopped as it read the box", r.Error, ErrBoxHostSilent)
 	case r.Unsettled:
@@ -578,12 +597,14 @@ func (f *flaggedFailure) Unwrap() error { return f.kind }
 // the host's words alone.
 func AnswerBoxRead(ctx context.Context, host *Coordinator, req BoxReadRequest) BoxReadReply {
 	reply := BoxReadReply{Version: BoxReadWireVersion, Request: req.ID, Node: host.node}
-	result, ended, err := host.ReadHostedBox(ctx, req.TurnID, req.LaunchID, req.SandboxID, req.Read)
+	result, ended, err := host.ReadHostedBox(ctx, req.TurnID, req.LaunchID, req.SandboxID, req.Read, req.Unreached)
 	switch {
 	case errors.Is(err, ErrBoxNotHosted):
 		reply.Refused = err.Error()
 	case errors.Is(err, ErrBoxGone):
 		reply.Gone, reply.Error = true, err.Error()
+	case errors.Is(err, errJobAtWork):
+		reply.AtWork, reply.Error = true, err.Error()
 	case err != nil && errors.Is(ctx.Err(), context.Canceled):
 		// THE HOST STOPPING, not the box, nor its store: a step it cut
 		// fails with the cancellation's own error, which storeSilent leaves
@@ -775,9 +796,9 @@ func (c *Coordinator) hostStoreSeen(ctx context.Context, run PendingRun, failed 
 // read the run's own protocol is not making: no running job's box is paused and
 // no job ended that is not decided stopped or lost, or claimed past a cap (this
 // node's clock, [LaunchRecord.EndedAtDeadline], [LaunchRecord.beingEnded]),
-// each read ending its job first ([Coordinator.endJob]).
+// each read ending its job first ([Coordinator.endJob]); unreached is the request's.
 func (c *Coordinator) ReadHostedBox(ctx context.Context, turnID, launchID, sandboxID string,
-	read BoxRead) (Result, bool, error) {
+	read BoxRead, unreached bool) (Result, bool, error) {
 
 	if !read.Valid() {
 		return Result{}, false, fmt.Errorf("%w: %q is no read this build makes", ErrBoxNotHosted, read)
@@ -826,6 +847,7 @@ func (c *Coordinator) ReadHostedBox(ctx context.Context, turnID, launchID, sandb
 		}
 		return Result{Kept: kept}, false, nil
 	}
+	run.ClaimedUnreached = unreached
 	return c.readBoxFor(ctx, run, read, true)
 }
 

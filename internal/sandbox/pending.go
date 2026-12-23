@@ -1694,8 +1694,9 @@ type PendingRun struct {
 
 	// ClaimedUnreached is TRANSIENT, never persisted: whether the completion THIS
 	// claim was taken for had given its job up with its box out of reach
-	// ([types.ExecutorFinished.Unreached]), so the job may be at work
-	// ([Release.SeenOver]).
+	// ([types.ExecutorFinished.Unreached]), so the job may be at work: its
+	// collection asks before it ends anything of it ([errJobAtWork]), and a
+	// failed one says nothing of it ([Release.SeenOver]).
 	ClaimedUnreached bool `json:"-"`
 
 	// Collected is TRANSIENT: set on a claimed row by the completion tail once

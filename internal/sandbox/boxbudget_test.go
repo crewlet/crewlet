@@ -257,8 +257,8 @@ func TestAJobsEndIsRememberedPastAListingOlderThanTheJob(t *testing.T) {
 // A LATE WORD OF AN EARLIER JOB FREES NOTHING OF THE ONE AT WORK in the same
 // box: a poll started before the box's next launch may answer after it.
 //
-// Mutation: free what the box holds whichever job is said to be over, and it
-// goes red.
+// Mutations, each red: free what the box holds whichever job is said to be over,
+// or hold a job's room again whichever one was.
 func TestALateWordOfAnEarlierJobFreesNothingOfTheOneAtWork(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
@@ -266,6 +266,10 @@ func TestALateWordOfAnEarlierJobFreesNothingOfTheOneAtWork(t *testing.T) {
 	b.JobOver("box", "job-1")
 	if b.Holds("box") != memoryRoom(7) {
 		t.Errorf("the box holds %+v after a late word of its earlier job, want the 7 of the one at work", b.Holds("box"))
+	}
+	b.JobAtWork("box", sandbox.BoxHold{Launch: "job-1", Room: memoryRoom(9)})
+	if held := b.Holds("box"); held != memoryRoom(7) {
+		t.Errorf("an earlier job found at work late has the box hold %+v, want the later job's 7", held)
 	}
 	b.JobOver("box", "job-2")
 	if b.Held() != memoryRoom(0) {

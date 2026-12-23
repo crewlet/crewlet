@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -376,5 +377,186 @@ func TestAJobHeardOverDuringItsTakeoverIsSaidOverAgain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// killed counts the jobs the rig's boxes are told to kill from here on.
+func (r *coordRig) killed() *int {
+	n := new(int)
+	r.provider.Made = func(box *FakeSandbox) {
+		box.KillJobFunc = func(context.Context, string) error { *n++; return nil }
+	}
+	return n
+}
+
+// A JOB GIVEN UP UNREACHED AND FOUND AT WORK IS LEFT AT WORK. Its completion went
+// out while its box was silent, and its seat could start no turn, so the
+// completion is kept and goes out again once the seat may, long after the box
+// answered again. Its collection asks the box before it ends anything: a job at
+// work goes back to its waiter, no failure counted and its tools untouched, and
+// is collected whole once it is over. A box that does not say is a collection
+// that failed, and ends nothing.
+//
+// Mutation: collect the job as any other's, and the job at work is killed and
+// its turn goes on with half a result.
+func TestAJobGivenUpUnreachedAndFoundAtWorkIsLeftAtWork(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		poll   error // what the box answers when asked of the job
+		failed int   // the failed collections on the record after
+	}{
+		"its box says it is at work": {},
+		"its box does not say":       {poll: errors.New("exec: i/o timeout"), failed: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, over, refusing := limited(t)
+			killed := rig.killed()
+			rig.launch("t1")
+			ev, _ := rig.givenUp(t, rig.silent)
+			*refusing = false
+			if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); controlResult(err).Outcome == queue.OutcomeAck {
+				t.Fatalf("a collection that could not reach the box answered %v, want it asked again", err)
+			}
+			*refusing = true // its seat reaches its models' limit
+			if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); controlResult(err).Outcome != queue.OutcomeAck {
+				t.Fatalf("the refused completion answered %v, want it acknowledged and kept", err)
+			}
+			*killed = 0
+
+			rig.silent.Store(false)
+			rig.now = rig.now.Add(DefaultPollInterval)
+			if fired := rig.tick(); fired != 0 {
+				t.Fatalf("the control: fired %d for a job found at work, want 0", fired)
+			}
+			if tc.poll != nil {
+				rig.runner.PollFunc = func(context.Context, Sandbox) (JobState, error) { return "", tc.poll }
+			}
+			*refusing = false
+			rig.coordinator.Readmit(conditionLimit)
+			rig.coordinator.inflight.Wait()
+
+			if *killed != 0 || len(rig.resumer.calls()) != 0 {
+				t.Fatalf("the kept completion killed the job at work %d times and resumed its turn %d times, "+
+					"want neither", *killed, len(rig.resumer.calls()))
+			}
+			row := rig.get("t1")
+			if row.Status != StatusRunning || row.Launch.CollectFailures != tc.failed || row.ToolsOver() {
+				t.Errorf("the row is %s with %d failed collections, its tools over %v; want it running with %d, "+
+					"its job at work", row.Status, row.Launch.CollectFailures, row.ToolsOver(), tc.failed)
+			}
+			if got := over.said(); len(got) != 0 {
+				t.Errorf("a job at work was said to be over: %v", got)
+			}
+			if tc.poll != nil {
+				return
+			}
+
+			rig.runner.Finish(Result{Success: true, Text: "shipped it"})
+			rig.now = rig.now.Add(DefaultPollInterval / 2)
+			if fired := rig.tick(); fired != 1 {
+				t.Fatalf("fired %d as the job was found finished, want 1", fired)
+			}
+			ev, _, _ = rig.heard(t)
+			if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); err != nil {
+				t.Fatalf("collecting the finished job: %v", err)
+			}
+			if resumed := rig.resumer.calls(); len(resumed) != 1 || resumed[0].Ended.Text != "shipped it" {
+				t.Fatalf("the turn was resumed with %+v, want once, with the whole of the job's result", resumed)
+			}
+		})
+	}
+}
+
+// A JOB GIVEN UP UNREACHED IS STILL ENDED WHERE IT IS TO END: once its turn's
+// deadline has passed, and where its launching node is ending it already, its
+// collection ends it as any job's, and one found finished is collected.
+//
+// Mutation: leave every job given up unreached that its box says is at work, and
+// one past its deadline works on with no bound.
+func TestAJobGivenUpUnreachedIsStillEndedWhereItIsToEnd(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		deadline time.Duration // from the job's launch; none where zero
+		before   func(*testing.T, *limitedRig, PendingRun)
+		ended    bool // whether the engine cut the job off
+	}{
+		"its turn past its deadline": {deadline: 10 * time.Minute, ended: true,
+			before: func(_ *testing.T, rig *limitedRig, _ PendingRun) { rig.now = rig.now.Add(15 * time.Minute) }},
+		"its launching node ending it": {ended: true,
+			before: func(t *testing.T, rig *limitedRig, run PendingRun) {
+				if marked, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", run.LaunchID); err != nil || !marked {
+					t.Fatalf("MarkEndedAtTurnCap = %v, %v", marked, err)
+				}
+			}},
+		"finished since": {
+			before: func(_ *testing.T, rig *limitedRig, _ PendingRun) { rig.runner.Finish(Result{Success: true}) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, _, refusing := limited(t)
+			killed := rig.killed()
+			var run PendingRun
+			if tc.deadline > 0 {
+				run = rig.launchUntil("t1", rig.now.Add(tc.deadline))
+			} else {
+				run = rig.launch("t1")
+			}
+			ev, completion := rig.givenUp(t, rig.silent)
+			if !completion.Unreached {
+				t.Fatal("the control: the job was not given up unreached")
+			}
+			*refusing = false
+			rig.silent.Store(false)
+			tc.before(t, rig, run)
+
+			if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); err != nil {
+				t.Fatalf("collecting the job: %v", err)
+			}
+			resumed := rig.resumer.calls()
+			if len(resumed) != 1 || *killed == 0 {
+				t.Fatalf("the job was killed %d times and its turn resumed %d times, want it ended and its turn "+
+					"resumed once", *killed, len(resumed))
+			}
+			if resumed[0].Success == tc.ended {
+				t.Errorf("the turn was resumed with a run whose success is %v, want its job cut off %v",
+					resumed[0].Success, tc.ended)
+			}
+		})
+	}
+}
+
+// A RUN'S NEXT HOLDER HEARS OF ITS FINISHED JOB AT ONCE. What the last holder
+// heard went with it where it crashed, its delivery in hand coming back only
+// once the broker gives it up, and the next one served the run's box its tools
+// again as it took the run over, so the announcement does not wait for a
+// schedule that has grown to minutes.
+//
+// Mutation: keep the schedule as it stood across the move, and the poll after it
+// fires nothing.
+func TestARunsNextHolderHearsOfItsFinishedJobAtOnce(t *testing.T) {
+	t.Parallel()
+	rig, _, _ := limited(t)
+	rig.launch("t1")
+	rig.runner.Finish(Result{Success: true})
+	for range reannounceCeilingPolls {
+		rig.tick()
+		rig.now = rig.now.Add(DefaultPollInterval)
+	}
+	if fired := rig.tick(); fired != 0 {
+		t.Fatalf("the control: fired %d between two turns of the schedule, want 0", fired)
+	}
+
+	if moved, err := rig.pending.ClaimOwnership(t.Context(), "t1", "node-b:1", rigLease.Epoch+1); err != nil || !moved {
+		t.Fatalf("ClaimOwnership = %v, %v", moved, err)
+	}
+	if fired := rig.tick(); fired != 1 {
+		t.Fatalf("fired %d as the run's next holder took it over, want 1", fired)
+	}
+	if fired := rig.tick(); fired != 0 {
+		t.Fatalf("fired %d again under the same holder, want the schedule", fired)
+	}
+	if _, _, public := rig.heard(t); public != 1 {
+		t.Fatalf("the event stream recorded the job's completion %d times, want once", public)
 	}
 }
