@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"slices"
 	"strconv"
 	"testing"
@@ -187,11 +188,42 @@ func TestWhatIsBesideASkillsChangeIsNeverNil(t *testing.T) {
 		none bool
 	}{"skills/a/SKILL.md": {kind: FileSkill}, "skills/.usage.json": {kind: FileSkill},
 		"MEMORY.md": {kind: FileMemory, none: true}} {
-		got := SkillFilesBeside(map[string]string{"skills/b/SKILL.md": "d"},
-			[]FileChange{{Path: path, Kind: c.kind, Captured: &x}})
+		got := FilesBeside(map[string]string{"skills/b/SKILL.md": "d"},
+			[]FileChange{{Path: path, Kind: c.kind, Captured: &x}}, nil)
 		if (got == nil) != c.none || len(got) != 0 {
 			t.Errorf("beside a change to %s is %#v, want none, nil %v", path, got, c.none)
 		}
+	}
+}
+
+// BESIDE A STORE'S CHANGE ARE THE FILES KEPT WITH IT THAT THE TURN LEFT, those its
+// harness writes again too, and none of a store it left alone. One changed is among
+// the changes, and is not named twice. Without the store's change they are named no
+// more, and a turn that did not say still does not.
+//
+// Mutations, each red: name every store's files, or one of the changes; name none
+// where no skill is changed; read nothing said as nothing given.
+func TestBesideAStoresChangeAreTheFilesKeptWithIt(t *testing.T) {
+	t.Parallel()
+	given := map[string]string{"one.db": "d", "of/a.md": "a", "of/b.md": "b", "of/gen/x.md": "x", "two.db": "d",
+		"by/a.md": "a", "free.md": "f"}
+	kept := []Together{{Path: "one.db", With: []string{"of"}, Again: []string{"of/gen"}}, {Path: "two.db", With: []string{"by"}}}
+	store, text := FileChange{Path: "one.db", Binary: true}, FileChange{Path: "of/a.md"}
+	beside := FilesBeside(given, []FileChange{store, text}, kept)
+	if want := map[string]string{"of/b.md": "b", "of/gen/x.md": "x"}; !maps.Equal(beside, want) {
+		t.Errorf("beside the store and a file of it are %v, want %v", beside, want)
+	}
+	if got := FilesBeside(given, []FileChange{text}, kept); got != nil {
+		t.Errorf("beside a file of a store left alone are %v, want none said", got)
+	}
+	if got := FilesBeside(nil, []FileChange{store}, kept); got == nil || len(got) != 0 {
+		t.Errorf("beside a store given with nothing are %#v, want none and said so", got)
+	}
+	if got := StillBeside(beside, []FileChange{text}, kept); len(got) != 0 {
+		t.Errorf("with the store's change gone %v are named still, want none", got)
+	}
+	if got := StillBeside(nil, []FileChange{store}, kept); got != nil {
+		t.Errorf("a turn that did not say what it was given says %#v, want nil", got)
 	}
 }
 

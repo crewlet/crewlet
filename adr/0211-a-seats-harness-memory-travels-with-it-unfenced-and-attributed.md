@@ -137,6 +137,8 @@
   - `internal/api/queries.TestWhatEveryTakeLeavesOutIsOneLine`
   - `internal/api/queries.TestMemoryThatWaitsIsSaidOnItsSeatsPage`
   - `internal/executordomain.TestTheOverlayIsWhatTheDrainStores`
+  - `internal/executordomain.TestTheOverlayIsWhatTheDrainStoresOverRandomHistories`
+  - `internal/executordomain.TestAStoreIsKeptOnlyWithTheFilesItWasWrittenWith`
   - `internal/executordomain.TestAnOverlayRefusesASetWrittenBetweenItsReads`
   - `internal/engine.TestALaunchIsGivenWhatStillWaits`
   - `internal/engine.TestALaunchThatCannotLayStartsFromTheStoredSet`
@@ -348,6 +350,13 @@ store is ever evicted. A file merged by entry keeps the entry's rule.
 The loss reaches past the one file where a turn's files hang together, so
 those are judged together:
 
+- **A database and the files kept with it stand together.** The files name what
+  the database holds, so where the set would not hold the turn's own, no change of
+  them lands; and where another turn or a person changed, removed or made one of
+  them since the turn was given them, that stands and the turn's database does not
+  (`changed_meanwhile`). So a take names each it was given and left (`Beside`), as
+  it does a skill's. One gone that the harness writes again is no such change: a
+  full set pushes those out. The cost is a database lost for one file of its group.
 - **What the turn removed waits for what it changed.** A turn that moves a
   note's text into another file and deletes the note would lose the text where
   the other file is left out, so then every file and entry it removed stands as

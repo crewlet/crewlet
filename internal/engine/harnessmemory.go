@@ -422,10 +422,7 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 		}
 		kept = append(kept, f)
 	}
-	if given != nil {
-		given = executorkeep.SkillFilesBeside(given, kept)
-	}
-	c.Changes, c.LeftOut, c.Beside = kept, left, given
+	c.Changes, c.LeftOut, c.Beside = kept, left, executorkeep.StillBeside(given, kept, c.Together)
 	return c
 }
 

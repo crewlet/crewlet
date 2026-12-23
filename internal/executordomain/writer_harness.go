@@ -57,9 +57,10 @@ type HarnessTurn struct {
 	Files      []executorkeep.FileChange
 	LeftOut    executorkeep.LeftOuts
 
-	// Beside is what else the turn's box was given of each skill Files changes,
-	// by path and digest ([executorkeep.SkillFilesBeside]): with it a skill is
-	// judged whole ([harnessPlanner.splitSkills]). NIL AND EMPTY DIFFER: empty
+	// Beside is what else the turn's box was given of each skill Files changes and
+	// with each store, by path and digest ([executorkeep.FilesBeside]): with it a
+	// skill is judged whole ([harnessPlanner.splitSkills]), and a store with what is
+	// kept with it ([harnessPlanner.splitStores]). NIL AND EMPTY DIFFER: empty
 	// says the box was given nothing else of them, nil, which the wire leaves
 	// off, is an older build's, whose files are judged one by one. For the
 	// decision alone: no record carries it.
@@ -324,18 +325,18 @@ func (w harnessPlans) checkKnown(t HarnessTurn) error {
 }
 
 // checkBeside refuses files beside a capture's changes that no capture names:
-// more than a set holds, one at no path or with no digest, and one of no skill
-// the capture changes or that its changes name too.
+// more than a set holds, one at no path or with no digest, and one of no skill and
+// with no store the capture changes, or that its changes name too.
 func checkBeside(t HarnessTurn) error {
 	if len(t.Beside) > executorkeep.HarnessSetMaxFiles {
 		return invalid("the capture names %d files beside its changes, past the %d a set holds", len(t.Beside),
 			executorkeep.HarnessSetMaxFiles)
 	}
-	beside := executorkeep.SkillFilesBeside(t.Beside, t.Files)
+	beside := executorkeep.FilesBeside(t.Beside, t.Files, t.Together)
 	for path, digest := range t.Beside {
 		if _, ok := beside[path]; !ok || !executorkeep.ValidHarnessPath(path) {
-			return invalid("file %q beside the capture's changes is at no path or in no skill they change, or is "+
-				"one of them", path)
+			return invalid("file %q beside the capture's changes is at no path, in no skill and with no store "+
+				"they change, or is one of them", path)
 		}
 		if !(executorkeep.FileBase{Digest: digest}).Within() {
 			return invalid("file %q beside the capture's changes names digest %q, which is none", path, digest)
@@ -1197,6 +1198,46 @@ func (p *harnessPlanner) splitSkills(t HarnessTurn) map[string]bool {
 	return out
 }
 
+// splitStores is every store t changed whose files ([HarnessTurn.Together]) the set
+// does not hold as t's box was given them or as t left them: another turn or a
+// person changed one, removed it or made one anew meanwhile. The store was written
+// with the others, so that change stands and the store's is left out, judged as a
+// skill is ([harnessPlanner.splitSkills]). None where t does not say what its box
+// was given. ONE GONE THAT ITS HARNESS WRITES AGAIN from the store splits nothing:
+// a full set pushes those out.
+func (p *harnessPlanner) splitStores(t HarnessTurn) map[string]bool {
+	out := map[string]bool{}
+	if t.Beside == nil {
+		return out
+	}
+	given, left := maps.Clone(t.Beside), maps.Clone(t.Beside)
+	for _, f := range t.Files {
+		given[f.Path], left[f.Path] = "", f.Digest
+		if f.Base != nil {
+			given[f.Path] = f.Base.Digest
+		}
+	}
+	for _, at := range t.Together {
+		if _, changed := given[at.Path]; !changed {
+			continue
+		}
+		met := func(path, stored string) {
+			if at.Holds(path) && stored != given[path] && stored != left[path] {
+				out[at.Path] = true
+			}
+		}
+		for path := range given {
+			if p.stored(path) == nil && !executorkeep.WrittenAgain(t.Together, path) {
+				met(path, "")
+			}
+		}
+		for _, f := range p.snap.set.Files {
+			met(f.Path, f.Digest)
+		}
+	}
+	return out
+}
+
 // together leaves out every change of t's to files that mean nothing without a
 // store the set, this plan applied, would not hold as the turn left it
 // ([HarnessTurn.Together]): it was changed or deleted meanwhile, by a turn or a
@@ -1622,7 +1663,7 @@ func (p *harnessPlanner) overtaken(f executorkeep.FileChange, m executorkeep.Mer
 // the capture already left out.
 func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	p.stand(t)
-	split := p.splitSkills(t)
+	split, apart := p.splitSkills(t), p.splitStores(t)
 	p.leftOut.Join(t.LeftOut)
 	for _, f := range t.LeftOut.Files {
 		if p.stored(f.Path) == nil {
@@ -1654,6 +1695,9 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			continue
 		case lined[f.Path] && f.Removed() && f.Base != nil && p.stored(f.Path) != nil:
 			p.lose(f, executorkeep.LeftChangedMeanwhile, p.stored(f.Path).Size)
+			continue
+		case f.Binary && apart[f.Path] && p.storeMoves(f):
+			p.loseWith(f, executorkeep.LeftChangedMeanwhile)
 			continue
 		case f.Binary:
 			p.applyStore(t, f)
@@ -1780,6 +1824,19 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 		return
 	}
 	p.puts = append(p.puts, put)
+}
+
+// storeMoves reports whether f, a store's change, would leave another copy than the
+// one stored, or none.
+func (p *harnessPlanner) storeMoves(f executorkeep.FileChange) bool {
+	stored, base := "", ""
+	if was := p.stored(f.Path); was != nil {
+		stored = was.Digest
+	}
+	if f.Base != nil {
+		base = f.Base.Digest
+	}
+	return f.Digest != base && f.Digest != stored
 }
 
 // removeFile plans one file's removal, or a skill directory's: every file

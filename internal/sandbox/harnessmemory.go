@@ -63,9 +63,9 @@ type MemoryTake struct {
 	Changes []executorkeep.FileChange
 	LeftOut executorkeep.LeftOuts
 
-	// Beside is what else the launch restored of each skill Changes changes, by
-	// path and digest ([executorkeep.SkillFilesBeside]): a skill is judged whole
-	// where the take is applied (internal/executordomain's HarnessTurn).
+	// Beside is what else the launch restored of each skill Changes changes, and
+	// with each store, by path and digest ([executorkeep.FilesBeside]): either is
+	// judged whole where the take is applied (internal/executordomain's HarnessTurn).
 	Beside map[string]string
 
 	// Stores holds the content of each change that keeps a store
@@ -138,6 +138,7 @@ func (t MemoryTake) Asked(ctx context.Context) (MemoryTake, error) {
 		delete(stores, f.Path)
 	}
 	t.Changes, t.LeftOut, t.Stores = kept, left, stores
+	t.Beside = executorkeep.StillBeside(t.Beside, kept, t.Together)
 	return t, nil
 }
 

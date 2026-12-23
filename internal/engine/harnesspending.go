@@ -566,13 +566,14 @@ func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPendi
 			f.Object = &fresh
 			now := c
 			now.LeftOut, now.Changes = left, slices.Concat(kept, []executorkeep.FileChange{f}, c.Changes[i+1:])
+			now.Beside = executorkeep.StillBeside(c.Beside, now.Changes, c.Together)
 			if err = p.rewrite(ctx, entry, now); err != nil {
 				return c, err
 			}
 		}
 		kept = append(kept, f)
 	}
-	c.Changes, c.LeftOut = kept, left
+	c.Changes, c.LeftOut, c.Beside = kept, left, executorkeep.StillBeside(c.Beside, kept, c.Together)
 	return c, nil
 }
 
