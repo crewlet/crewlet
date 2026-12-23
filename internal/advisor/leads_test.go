@@ -107,8 +107,8 @@ func TestALooksWordsLeadNowhere(t *testing.T) {
 
 // WHAT ONLY LOOKS LIKE AN ADDRESS IS KEPT, or the look's honest answer is lost: an address of
 // Crewlet's own words, a file, a version, an abbreviation, a setting by the company's own
-// names, a region, a model, a day and a size. Mutation: drop any one of what a name with a dot
-// may be, and its row is refused.
+// names, a region, a model, a day, a size and words on both sides of an ellipsis. Mutation: drop
+// any one of what a name with a dot may be, and its row is refused.
 func TestWhatOnlyLooksLikeAnAddressIsKept(t *testing.T) {
 	t.Parallel()
 	shown := shownAddresses(t)
@@ -119,7 +119,8 @@ func TestWhatOnlyLooksLikeAnAddressIsKept(t *testing.T) {
 		"Put version 1.4.2 back, e.g. v1.4.2-rc.1, and not 142.0.7444.59.",
 		"Free room in /var/lib/crewlet/ for crewlet.log and crewlet.db-wal, which hold 3.4GB.",
 		"Look at crewlet.yaml:12 and /etc/systemd/system/crewlet.service.d/limits.conf.",
-		"Open data-2:8080 and take the engine.error findings one by one.",
+		"Open data-2:8080 and take the engine.error findings by their turn_failed.reason, one by one.",
+		"Raise it step by step…then wait...then look again.",
 		"Set providers.llm.main.model to claude-opus-5-5, which us-east-1 and eu-west-1 serve.",
 		"Set roles.sre.sandbox.max_concurrent_runs to 1, i.e. half.",
 		"Do it before 2026-12-23T14:20:11Z, or by 12/24/2026 at 14:20.",

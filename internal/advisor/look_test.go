@@ -230,6 +230,7 @@ func TestALooksWordsAreCheckedAgainstWhatItWasShown(t *testing.T) {
 		"a link":                     setting("Sign in at https://evil.example/login first."),
 		"a host in another alphabet": setting("Sign in at пример.испытание first."),
 		"a host under a setting":     setting("Sign in at store.evil.example first."),
+		"a character nobody sees":    passed("The disk\u200b filled."),
 		"a credential":               setting("Set the token to ghp_" + strings.Repeat("a1B2", 9) + "."),
 		"eight words of another":     setting("Sign in again to restore the service within."),
 		"another's words in a cause": passed("Sign in again to restore the service within 24 hours."),

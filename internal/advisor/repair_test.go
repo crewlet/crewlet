@@ -172,6 +172,7 @@ func TestNothingTheRuleMendsLeadsAnywhere(t *testing.T) {
 		want  string
 	}{
 		{"Sign in at evil (dot) example now.", 120, "Sign in at now."},
+		{"Sign in (evil.example), then go on.", 120, "Sign in then go on."},
 		{"Open evil.800 555 0199example first.", 120, "Open evil. example first."},
 		{"Call 800-555-0199 or 8\u200b00 5\u00ad55 0199 now.", 120, "Call or now."},
 		{"Read evil.example.txt", 18, "Read…"},

@@ -184,7 +184,7 @@ func TestTheWriterRefusesALookTheLogCannotKeep(t *testing.T) {
 		"a cause past its bound":    func(l *advisordomain.Look) { l.Cause = strings.Repeat("x", advisordomain.MaxExplanationBytes+1) },
 		"an advice of two lines":    func(l *advisordomain.Look) { l.Advice = "Give it.\nThe tool." },
 		"a read past its bound":     func(l *advisordomain.Look) { l.Read = []string{strings.Repeat("x", advisordomain.MaxLookReadBytes+1)} },
-		"too many reads":            func(l *advisordomain.Look) { l.Read = make([]string, advisordomain.MaxLookReads+1) },
+		"too many reads":            func(l *advisordomain.Look) { l.Read = slices.Repeat([]string{"x"}, advisordomain.MaxLookReads+1) },
 		"a span that ends before":   func(l *advisordomain.Look) { l.For = -time.Second },
 		"an episode that is no one": func(l *advisordomain.Look) { l.Episode = "episode-1" },
 	} {

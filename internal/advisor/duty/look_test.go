@@ -499,6 +499,7 @@ func TestNoLookWithoutAModelOrBesideADeepRun(t *testing.T) {
 	d2.Deep = deep
 	l2.requested = []duty.Request{{Run: "pressed", By: "owner", Kind: advisordomain.RunKindDeep}}
 	step(t, d2)
+	d2.WaitLook()
 	if len(p2.looks()) != 0 {
 		t.Fatalf("beside a deep run: %v", p2.looks())
 	}
