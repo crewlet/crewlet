@@ -36,7 +36,8 @@ type outcome struct {
 // inputAnswer is the probe's answer about its input: what its call answered,
 // each record sent, each call made on the stand-in page, each batch it told
 // the screen drew, each event's word to the prompts that it touched the page,
-// true where it closes a popup, each entry logged, and its clock.
+// true where it closes a popup, each entry logged, what it told the guard, and
+// its clock.
 type inputAnswer struct {
 	Answered string `json:"answered"`
 	Sent     []struct {
@@ -55,7 +56,7 @@ type inputAnswer struct {
 	} `json:"drew"`
 	Touched []bool           `json:"touched"`
 	Logged  []map[string]any `json:"logged"`
-	Tabs    int              `json:"tabs"`
+	Told    []string         `json:"told"`
 	Now     int64            `json:"now"`
 }
 

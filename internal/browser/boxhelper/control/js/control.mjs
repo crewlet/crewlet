@@ -46,7 +46,7 @@ class Control {
       changed: () => view.changed(),
       asked: (page) => view.asked(page),
     })
-    this.guard = new Guard({ pages: view.pages, log: s.io.log, bounds: s.launch.control })
+    this.guard = new Guard({ clock: s.clock, pages: view.pages, log: s.io.log, bounds: s.launch.control })
     // report is the live hold's, as it gathers; unsent is each report whose
     // job's relay was not linked as it ended, {job, report}, oldest first.
     this.report = undefined

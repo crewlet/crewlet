@@ -142,24 +142,52 @@ const UNPASTE = `function () {
   view.addEventListener("mouseup", unpaste, true)
 }`
 
+// OWNERS are the nodes a frame is drawn in, which a hit test ends at where the
+// point lies on its border or it could not enter the frame.
+const OWNERS = new Set(["IFRAME", "FRAME", "OBJECT", "EMBED", "FENCEDFRAME"])
+
+// landing is {on}, the frame whose process draws what a press or a release at
+// x, y on record's page lands on, the page's main frame for its own content, or
+// {} where that cannot be read, which is logged.
+export async function landing(record, x, y, log) {
+  if (record.session === undefined) return {}
+  const opened = []
+  try {
+    return { on: drawnBy(await locate(record, record.session, x, y, opened, 0)) }
+  } catch (err) {
+    log("hit_failed", { error: describe(err) })
+    return {}
+  } finally {
+    for (const session of opened) session.detach().catch(() => {})
+  }
+}
+
+// drawnBy is landing's on for hit (locate).
+function drawnBy(hit) {
+  return hit === undefined || OWNERS.has(hit.name) ? undefined : hit.frame
+}
+
 // unpaste arms the frame a middle press at x, y on record's page lands in
 // (UNPASTE), where the browser sends its release, let go anywhere, as the
 // frame the press made the focus's; armed for a press never sent, it waits
-// for the next middle release there. A point that cannot be read is logged,
-// its press sent as any other, as popup reads one.
+// for the next middle release there. It answers {on}, where the press lands, as
+// landing does. A point that cannot be read is logged, its press sent as any
+// other, as popup reads one.
 export async function unpaste(record, x, y, log) {
-  if (record.session === undefined) return
+  if (record.session === undefined) return {}
   const opened = []
   try {
     const hit = await locate(record, record.session, x, y, opened, 0)
-    if (hit === undefined) return
+    if (hit === undefined) return {}
     const { executionContextId } = await send(hit.session, "Page.createIsolatedWorld", {
       frameId: hit.frameId,
       worldName: WORLD,
     })
     await call(hit.session, hit.node, executionContextId, UNPASTE, [])
+    return { on: drawnBy(hit) }
   } catch (err) {
     log("hit_failed", { error: describe(err) })
+    return {}
   } finally {
     for (const session of opened) session.detach().catch(() => {})
   }
@@ -172,17 +200,19 @@ export async function unpaste(record, x, y, log) {
 // picker; {held, frameId} for interactive content inside a colour input's
 // label, held the node pressed, whose release elsewhere in the label opens
 // the picker (lands); or undefined where the press opens neither or cannot
-// be read.
+// be read; and on, where it lands, as landing answers: {on, opens}.
 // bounds is launch.json's control: options, value_bytes and label_chars. A
 // point is whole CSS pixels of the viewport, where the mouse is sent.
 export async function popup(record, x, y, bounds, log) {
-  if (record.session === undefined) return undefined
+  if (record.session === undefined) return {}
   const opened = []
   let offer
+  let on
   try {
     const hit = await locate(record, record.session, x, y, opened, 0)
-    if (hit === undefined) return undefined
-    if (hit.name !== "SELECT") return await picker(hit)
+    if (hit === undefined) return {}
+    on = drawnBy(hit)
+    if (hit.name !== "SELECT") return { on, opens: await picker(hit) }
     const { executionContextId } = await send(hit.session, "Page.createIsolatedWorld", {
       frameId: hit.frameId,
       worldName: WORLD,
@@ -192,7 +222,7 @@ export async function popup(record, x, y, bounds, log) {
       bounds.value_bytes,
       bounds.label_chars * 2,
     ])
-    if (read === null) return undefined
+    if (read === null) return { on }
     offer = {
       session: hit.session,
       frameId: hit.frameId,
@@ -201,10 +231,10 @@ export async function popup(record, x, y, bounds, log) {
       options: read.options,
       cut: read.cut,
     }
-    return offer
+    return { on, opens: offer }
   } catch (err) {
     log("hit_failed", { error: describe(err) })
-    return undefined
+    return { on }
   } finally {
     // Every session the hit test opened is let go but the one an offer keeps,
     // a listbox's and a failed read's among them.
@@ -311,15 +341,16 @@ export function drop(offer) {
   offer?.owned?.detach().catch(() => {})
 }
 
-// locate is the node a press at x, y lands on in session's frame: {session,
-// frameId, node, name, x, y}, x and y the point the mouse lands on in that
-// frame's viewport. The browser's hit test reads whole pixels of the
+// locate is the node a press at x, y lands on in frame, session's: {session,
+// frame, frameId, node, name, x, y}, frameId that of the frame in frame's
+// process that holds it, x and y the point the mouse lands on in frame's
+// viewport. The browser's hit test reads whole pixels of the
 // document, so the point is read at its ceiling, where the mouse lands, the
 // frame's scroll added; a frame drawn in another process is entered at the
 // point's place in its owner's content box, at the box's pixel-snapped
 // origin, or scaled where the owner is transformed. A point on an owner's
 // border or padding is the owner's, as the mouse's is.
-async function locate(record, session, x, y, opened, depth) {
+async function locate(record, session, x, y, opened, depth, frame = record.page.mainFrame()) {
   const { cssLayoutViewport: viewport } = await send(session, "Page.getLayoutMetrics")
   const px = Math.round(Math.ceil(x) + viewport.pageX)
   const py = Math.round(Math.ceil(y) + viewport.pageY)
@@ -327,6 +358,7 @@ async function locate(record, session, x, y, opened, depth) {
   const { node } = await send(session, "DOM.describeNode", { backendNodeId: at.backendNodeId })
   const hit = {
     session,
+    frame,
     frameId: at.frameId,
     node: at.backendNodeId,
     name: node.nodeName,
@@ -342,19 +374,19 @@ async function locate(record, session, x, y, opened, depth) {
   if (x < Math.min(...xs) || x >= Math.max(...xs) || y < Math.min(...ys) || y >= Math.max(...ys)) return hit
   const inner = await frameSession(record, node.frameId, opened)
   if (inner === undefined) return hit
-  const { cssLayoutViewport: v } = await send(inner, "Page.getLayoutMetrics")
+  const { cssLayoutViewport: v } = await send(inner.session, "Page.getLayoutMetrics")
   const width = Math.max(...xs) - Math.min(...xs)
   const height = Math.max(...ys) - Math.min(...ys)
   const scaled = Math.abs(width - v.clientWidth) > 1 || Math.abs(height - v.clientHeight) > 1
   const fx = scaled ? ((x - Math.min(...xs)) * v.clientWidth) / width : x - Math.round(q[0])
   const fy = scaled ? ((y - Math.min(...ys)) * v.clientHeight) / height : y - Math.round(q[1])
-  return locate(record, inner, fx, fy, opened, depth + 1)
+  return locate(record, inner.session, fx, fy, opened, depth + 1, inner.frame)
 }
 
-// frameSession is a session of the out-of-process frame whose id is frameId,
-// found among the page's frames by each one's own frame tree: a frame drawn in
-// its page's process has no session of its own, and the hit test already
-// entered it. All are asked at once, so one that hangs holds up no press
+// frameSession is the out-of-process frame whose id is frameId, {frame,
+// session}, found among the page's frames by each one's own frame tree: a frame
+// drawn in its page's process has no session of its own, and the hit test
+// already entered it. All are asked at once, so one that hangs holds up no press
 // but one on itself. The session is kept in opened, as is each that has yet to
 // answer.
 async function frameSession(record, frameId, opened) {
@@ -364,7 +396,7 @@ async function frameSession(record, frameId, opened) {
     const session = await context.newCDPSession(frame)
     if (found === undefined) opened.push(session)
     const { frameTree } = found === undefined ? await send(session, "Page.getFrameTree") : {}
-    if (frameTree?.frame.id === frameId) return (found = session)
+    if (frameTree?.frame.id === frameId) return (found = { frame, session })
     session.detach().catch(() => {})
     throw new Error("the session of another frame")
   }

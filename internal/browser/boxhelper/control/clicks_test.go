@@ -123,6 +123,12 @@ func (c *panel) latest(t *testing.T, tab string, match func(browser.FrameMeta) b
 // answers its outcome.
 func (c *panel) apply(t *testing.T, f browser.FrameMeta, events ...browser.Event) outcome {
 	t.Helper()
+	c.send(f, events...)
+	return c.outcome(t, c.seq)
+}
+
+// send sends the hold's next batch of events, each point made on f.
+func (c *panel) send(f browser.FrameMeta, events ...browser.Event) {
 	c.seq++
 	for i := range events {
 		if events[i].Frame != nil {
@@ -130,7 +136,6 @@ func (c *panel) apply(t *testing.T, f browser.FrameMeta, events ...browser.Event
 		}
 	}
 	c.relay.Send(batchOf(c.epoch, c.seq, f.Boot, events...))
-	return c.outcome(t, c.seq)
 }
 
 // outcome is the answer to the hold's batch seq.

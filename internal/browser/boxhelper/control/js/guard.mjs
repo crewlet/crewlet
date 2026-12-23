@@ -9,7 +9,7 @@
 // the document of a safe focus that takes keys alone (p), whose own key
 // listeners may draw a field the guard cannot read. A person's word on an id
 // lets their typing in there for one hold, as long as the guard names it so:
-// until its document goes (documentId) or, that unread, until Playwright tells
+// until its document goes (documentKey) or, that unread, until Playwright tells
 // the page that a frame navigated or went (unread).
 // internal/browser/boxhelper/control's package doc carries the argument.
 
@@ -109,6 +109,14 @@ const INDICATOR = "-webkit-calendar-picker-indicator"
 // drawn in its parent's process; any other failure to open one is a frame the
 // guard could not ask (Unsettled).
 const SHARED = "it is a part of the parent frame's session"
+// PAUSE_MS is how long a round waits for frames whose answers the finding may
+// do without (settled): a frame that lives answers between two of its tasks,
+// and past a tenth of a second a person sees their typing lag. It decides
+// nothing: a frame that may have the focus is waited for however long it
+// takes.
+const PAUSE_MS = 100
+// CLASSES are the classes of a finding, each letting less in than the last.
+const CLASSES = ["safe", "unknown", "sensitive"]
 
 // FOLLOW answers the element focused under from, a document or a shadow root,
 // through the open shadow roots script sees, or null.
@@ -121,7 +129,10 @@ const TOP = `(${FOLLOW})(document)`
 const IN_ROOT = `function () { return (${FOLLOW})(this) }`
 
 // FACTS answers what the element says of itself in the guard's world, each
-// word its first most characters, its labels' together.
+// word its first most characters, its labels' together; whether it is the one
+// a document names where nothing in it is focused, its body (rest); and
+// whether that document says it has the focus (has), itself or in a frame
+// within, and the element that it is the one focused (focused).
 const FACTS = `function (most) {
   const cut = (s) => (typeof s === "string" ? s.slice(0, most) : "")
   const native = this instanceof HTMLInputElement ? "input" : this instanceof HTMLTextAreaElement ? "textarea" : ""
@@ -149,6 +160,9 @@ const FACTS = `function (most) {
     role: cut(this.getAttribute("role")),
     inside: inside(this) || inside(this.shadowRoot),
     popup: this instanceof HTMLSelectElement && !this.multiple && this.size <= 1,
+    rest: this === document.body || this === document.documentElement,
+    has: document.hasFocus(),
+    focused: this.matches(":focus"),
   }
 }`
 
@@ -284,30 +298,39 @@ function text(v) {
   return typeof v === "string" ? v : ""
 }
 
-// Unsettled is a check that could not ask every frame of the page drawn in
-// another process, so it cannot say where the browser has the focus: no key
-// goes on it, nor does a person's word let one.
+// SILENT is what frameSession answers for a frame that has yet to answer.
+const SILENT = Symbol("silent")
+
+// Unsettled is a check that could not ask a frame of the page that may have the
+// focus, so it cannot say where a key would go: none goes on it, nor does a
+// person's word let one.
 class Unsettled extends Error {}
 
 // Guard is one supervisor's guard. pages is the live view's registry, whose
 // boot field ids run in and which draws a new one once they run out; bounds
 // is launch.json's control.
 export class Guard {
-  constructor({ pages, log, bounds }) {
+  constructor({ clock, pages, log, bounds }) {
+    this.clock = clock
     this.pages = pages
     this.log = log
     this.bounds = bounds
     // worlds are the guard's world of each frame a session shows, by
     // session, {loader, context} by frame id, kept while the frame keeps
-    // its document; frames are the sessions of a page's frames in another
-    // process, {session, tree} by frame, kept while the frame lives, tree
-    // the frame's as last asked. tabs counts what may have started a Tab
-    // through a page (tabbed), and still is its count as a page's focus last
-    // settled, by page.
+    // its document; frames are a page's frames in another process, {session,
+    // tree, has, names, asking} by frame, kept while the frame lives: its tree
+    // and where it said its focus was (focused), as last answered, and the
+    // question it has yet to answer. latest is the last check of each page,
+    // past which an earlier one stops, and last what its last finding was come
+    // to by, {ways, past} (focus), and hold as it was.
     this.worlds = new WeakMap()
     this.frames = new WeakMap()
-    this.tabs = 0
-    this.still = new WeakMap()
+    this.latest = new WeakMap()
+    this.last = new WeakMap()
+    // owed is what each page's frames owe an answer for (owing), hold the holds
+    // that ended.
+    this.owed = new WeakMap()
+    this.hold = 0
     // ids are the ids of unknown fields and documents, by key, the last
     // FIELDS_KEPT used, numbered in boot; overrides the person's words, {job,
     // epoch, boot, ids}, of one hold; endings, by page, {count}, how many of
@@ -319,6 +342,7 @@ export class Guard {
     this.boot = undefined
     this.overrides = undefined
     this.checks = 0
+    this.groups = 0
   }
 
   // check is the field focused on record's page: {class, named, typed,
@@ -328,14 +352,18 @@ export class Guard {
   // a copy reads there (selected), at most copy code points, as copied {text,
   // cut} or {sensitive: true}, unless the field is sensitive. A descent that
   // fails is tried once more on fresh worlds and sessions, then is unknown,
-  // logged without a word of the page, or, Unsettled, throws.
+  // logged without a word of the page, or, Unsettled, throws. One a later
+  // check overtook answers nothing.
   async check(record, { copy } = {}) {
     if (record.session === undefined) return this.unknown(record, pageKey(record))
+    const turn = ++this.checks
+    this.latest.set(record, turn)
     for (let attempt = 1; ; attempt++) {
-      const at = { key: pageKey(record) }
+      const at = { key: pageKey(record), turn }
       try {
-        return await this.settled(record, copy, at)
+        return (await this.near(record, copy, at)) ?? (await this.settled(record, copy, at))
       } catch (err) {
+        if (this.latest.get(record) !== turn) return undefined
         this.forget(record)
         if (attempt > 1) {
           this.log("guard_failed", { error: describe(err) })
@@ -346,97 +374,346 @@ export class Guard {
     }
   }
 
-  // settled is the descent's finding once the browser has settled where the
-  // focus of record's page is. The browser hears of a focus crossing into
-  // another process from the processes themselves, and each one's messages
-  // and answers to DevTools keep their order (Chromium's channel-associated
-  // interfaces, both pins), so the page is asked, then its frames in other
-  // processes, then the page again, by the descent: each answer comes after
-  // the word sent before it. Where no element is focused a Tab may still be
-  // on its way: each frame lets its own focus go before it passes the Tab on,
-  // one frame a round at the least, so after as many rounds as it has frames
-  // to pass (round) none has it, and nothing is focused.
-  async settled(record, copy, at) {
-    const { tabs } = this
-    let tree = await frameTree(record.session)
-    let passes = await this.round(record)
-    let found = await this.descend(record, copy, at, tree)
-    if (at.none && passes > 1 && this.still.get(record) !== tabs) {
-      for (let pass = 1; pass < passes; pass++) {
-        tree = await frameTree(record.session)
-        passes = Math.max(passes, await this.round(record))
-      }
-      found = await this.descend(record, copy, at, tree)
+  // ended says a hold ended, after which the model's calls may have moved the
+  // focus of any page, unknown to the guard.
+  ended() {
+    this.hold++
+  }
+
+  // tabbed says a person's Tab was sent record's page. The model's own have
+  // come to rest by a hold's first key: its tools answer a while after each.
+  tabbed(record) {
+    this.owed.set(record, { ...this.owing(record), tab: true })
+  }
+
+  // moving is whether a person's Tab sent record's page may be on its way still,
+  // no press sent since (resting).
+  moving(record) {
+    const owed = this.owing(record)
+    return owed.tab && !owed.crossed && record.session !== undefined
+  }
+
+  // resting looks, before a press is sent record's page, whether a Tab on its way
+  // (moving) came to rest: an element the press then puts the focus on would not
+  // say so. It decides nothing where that is not read within PAUSE_MS.
+  async resting(record) {
+    const owed = this.owing(record)
+    const page = async () => ({ session: record.session, tree: await frameTree(record.session) })
+    const descent = async () => this.descend(record, {}, await page(), { passed: new Set() })
+    const way = await this.paused(descent().catch(() => undefined))
+    if (way?.sure) this.answered(record, owed, { tab: false })
+  }
+
+  // pressed says a press is sent record's page, landing in the frame on
+  // (hit.mjs), or undefined where that was not read. On the page's own content
+  // it has the focus there, wherever the model's calls left it.
+  pressed(record, on) {
+    const own = on === record.page.mainFrame()
+    if (own) this.owed.set(record, { ...this.owing(record), hold: this.hold })
+    this.released(record, on)
+  }
+
+  // released says a release is sent record's page, landing as pressed says: the
+  // browser sends it where it lands, not where its press did.
+  released(record, on) {
+    const owed = this.owing(record)
+    const frames = new Set(owed.frames)
+    if (on !== undefined && on !== record.page.mainFrame()) frames.add(on)
+    this.owed.set(record, { ...owed, every: owed.every || on === undefined, frames, crossed: owed.tab })
+  }
+
+  // owing is what was sent record's page that its frames in other processes may
+  // yet turn into a move of the focus the page does not know of, each settled
+  // by an answer given since: hold, the holds that had ended as every frame last
+  // answered or a press landed on the page's own content; every, a press whose
+  // frame was not read; frames, those one landed in, a release alike; tab, a
+  // person's Tab, every frame's until it came to rest (settled), and crossed, a
+  // press sent before that was known. A move the page's own process begins it knows of as
+  // it answers.
+  owing(record) {
+    let owed = this.owed.get(record)
+    if (owed === undefined) {
+      owed = { hold: undefined, every: false, frames: new Set(), tab: false, crossed: false }
+      this.owed.set(record, owed)
     }
-    this.still.set(record, tabs)
-    return found
+    return owed
   }
 
-  // tabbed says a Tab may be on its way through a page: one a person sends,
-  // or, at a hold's end, any the model sends until the next.
-  tabbed() {
-    this.tabs++
+  // answered is what record's frames owe once change of owed is settled, or
+  // undefined, nothing settled, where more was sent since owed was read.
+  answered(record, owed, change) {
+    if (this.owed.get(record) !== owed) return undefined
+    const left = { ...owed, ...change }
+    this.owed.set(record, left)
+    return left
   }
 
-  // round asks every frame of record's page drawn in another process for its
-  // tree, kept for the descent, and answers in how many rounds a Tab passes
-  // through them all: one a frame, and one more for each inside another, which
-  // passes it back there. One that answers with an error is Unsettled, unless
-  // it is gone; one that never does outlasts the caller's bound.
-  async round(record) {
-    let kept = this.frames.get(record)
-    if (kept === undefined) this.frames.set(record, (kept = new Map()))
+  // near is the finding with no frame asked but those a press landed in and
+  // those the page's own way to the focus leads through: where that ends at an
+  // element with the focus, the page's or a frame's; or, nothing sent that a
+  // frame owes an answer for, where all that the last finding was come to by
+  // says what it said. Undefined where every frame is to be asked (settled).
+  async near(record, copy, at) {
+    let owed = this.owing(record)
+    const { hold } = this
+    if (owed.hold !== hold || owed.every || owed.crossed) return undefined
+    const kept = this.framesOf(record)
+    const frames = record.page.frames()
+    const pressed = [...owed.frames].filter((frame) => frames.includes(frame))
+    await Promise.all(pressed.map((frame) => this.ask(record, kept, frame, true)))
+    owed = this.answered(record, owed, { frames: new Set() })
+    if (owed === undefined) return undefined
+    const tree = await frameTree(record.session)
+    const first = await this.descend(record, at, { session: record.session, tree }, { copy, passed: new Set() })
+    if (this.latest.get(record) !== at.turn || first === undefined) return undefined
+    const ways = [first]
+    if (first.sure) {
+      this.answered(record, owed, { tab: false })
+    } else {
+      const last = this.last.get(record)
+      if (owed.tab || pressed.length > 0 || last?.hold !== hold || !same(first, last.ways[0])) return undefined
+      for (const was of last.ways.slice(1)) {
+        const f = kept.get(was.frame)
+        if (f === undefined || !(await this.ask(record, kept, was.frame, true))) return undefined
+        const now = await this.descend(record, at, f, { copy, passed: new Set() })
+        if (now === undefined || !same(now, was)) return undefined
+        ways.push({ ...now, frame: was.frame })
+      }
+    }
+    if (this.latest.get(record) !== at.turn) return undefined
+    this.last.set(record, { ways, past: first.past, hold })
+    return judged(ways).found
+  }
+
+  // settled is the finding once the browser has settled where the focus of
+  // record's page is. It hears of a focus crossing into another process from
+  // the processes themselves, whose messages and answers to DevTools keep
+  // their order (Chromium's channel-associated interfaces, both pins), so the
+  // page is asked, then its frames in other processes, then the page again:
+  // each answer comes after the word sent before it. A silent frame is done
+  // without where another document has the focus and nothing is owed.
+  //
+  // A person's Tab came to rest once an element has the focus, or the page says
+  // it lost it, the Tab having run off its end: on its way the page still has
+  // it, or names the frame it left (both pins), unless it had lost it before
+  // (adrift). One the page kept for itself looks like one on its way, so that is
+  // given up past as many rounds as it has frames to pass (crossings).
+  //
+  // Where no document has the focus the browser took it from its window, and
+  // the next key would give it back, perhaps to a frame that names a field still
+  // (both pins): the page is brought to the front, which gives it back before
+  // the key, and asked again. Where still none does, as once a page took away
+  // the frame that had it, what the documents name is judged (judged).
+  async settled(record, copy, at) {
+    const adrift = this.last.get(record)?.past === true
+    let wait = false
+    let fronted = false
+    let rested = false
+    for (let rounds = 0, most = 1; ; ) {
+      const owed = this.owing(record)
+      const { hold } = this
+      const tree = await frameTree(record.session)
+      const silent = await this.round(record, tree, wait)
+      if (silent.size === 0) rounds++
+      most = Math.max(most, crossings(this.framesOf(record)))
+      const focus = await this.focus(record, copy, at, tree, silent, fronted)
+      if (this.latest.get(record) !== at.turn) return undefined
+      rested ||= !owed.crossed && (focus?.sure === true || (focus?.past === true && !adrift))
+      const moving = owed.tab && !rested
+      const owes = moving || owed.every || owed.hold !== hold || (fronted && !focus?.has)
+      if (focus === undefined || (silent.size > 0 && owes)) {
+        wait = true
+      } else if (moving && rounds < most) {
+        rounds += await this.drained(record, tree, most - rounds - 1, !owed.crossed, adrift)
+      } else if (!focus.has && !fronted) {
+        fronted = true
+        await record.page.bringToFront()
+      } else {
+        const all = { hold, every: false, frames: new Set() }
+        this.answered(record, owed, { ...(silent.size === 0 ? all : {}), tab: false, crossed: false })
+        this.last.set(record, { ...focus, hold })
+        return focus.found
+      }
+    }
+  }
+
+  // drained has the page, then every frame of it in another process, say whether
+  // it has the focus (focused), most times over at most, so a Tab passes a frame
+  // a round (settled) at less than a finding costs, and answers how often. With
+  // early it stops once a Tab came to rest, or a frame fails, which is asked
+  // anew after.
+  async drained(record, tree, most, early, adrift) {
+    const said = async (session, frames) => focused(session, await this.world(session, frames, frames.root))
+    const frames = [...this.framesOf(record).values()].filter((f) => f.session !== undefined && f.tree !== undefined)
+    for (let i = 0; i < most; i++) {
+      const page = await said(record.session, tree)
+      const answers = await Promise.all(frames.map((f) => said(f.session, f.tree).catch(() => undefined)))
+      const lost = !page.has && !page.names && !adrift
+      if (early && (lost || [page, ...answers].some((a) => a === undefined || a.sure))) return i + 1
+    }
+    return Math.max(most, 0)
+  }
+
+  // focus is where the focus of record's page is, {found, ways, has, sure,
+  // past}: the finding of the ways descended (judged), whether a document has
+  // the focus then, and an element of it, and whether the page itself said it
+  // lost it, naming nothing. The page names the way down, and each frame says
+  // for itself whether it has the focus (FOCUSED), since the page may never
+  // hear: a Tab that runs off its end can drop the frame it was in without
+  // telling the browser, which then tells the page nothing once the next Tab
+  // goes back in there (both pins). A frame that has it off the page's way is
+  // descended too; and lost, none having it, so is each that names an element
+  // still. Undefined where a frame on the way is silent.
+  async focus(record, copy, at, tree, silent, lost) {
+    const passed = new Set()
+    const first = await this.descend(record, at, { session: record.session, tree }, { copy, silent, passed })
+    if (first === undefined) return undefined
+    const ways = [first]
+    const others = async (had) => {
+      for (const [frame, f] of this.framesOf(record)) {
+        if (silent.has(frame) || f.has !== had || !(had || f.names) || passed.has(f.tree.root)) continue
+        const other = await this.descend(record, at, f, { copy, silent, passed })
+        if (other === undefined) return false
+        ways.push({ ...other, frame })
+      }
+      return true
+    }
+    if (!(await others(true))) return undefined
+    if (lost && !ways.some((way) => way.has) && !(await others(false))) return undefined
+    const { found, has, sure } = judged(ways)
+    return { found, ways, has, sure, past: first.past }
+  }
+
+  // round asks every frame of record's page drawn in another process where the
+  // focus is (ask), and answers which are silent: they have yet to answer, or
+  // answered an error. With wait it waits for every one, and throws an error.
+  // tree is the page's own frames; no session is tried for a frame the page or a
+  // frame that answered shows, being drawn there.
+  async round(record, tree, wait) {
+    const kept = this.framesOf(record)
     const main = record.page.mainFrame()
     const frames = record.page.frames().filter((frame) => frame !== main)
-    for (const [frame, { session }] of kept) {
+    for (const [frame, f] of kept) {
       if (frames.includes(frame)) continue
       kept.delete(frame)
-      session.detach().catch(() => {})
+      f.session?.detach().catch(() => {})
     }
-    const asked = await Promise.allSettled(frames.map((frame) => this.ask(record, kept, frame)))
-    const failed = asked.find((a) => a.status === "rejected")
-    if (failed !== undefined) throw new Unsettled(`a frame did not say where the focus is: ${describe(failed.reason)}`)
-    const inside = (frame) => {
-      for (let up = frame.parentFrame(); up !== null; up = up.parentFrame()) if (kept.has(up)) return true
-      return false
+    const silent = new Set()
+    let failed
+    const all = async (some) => {
+      if (some.length === 0) return
+      const asked = some.map(async (frame) => {
+        silent.add(frame)
+        try {
+          if (await this.ask(record, kept, frame, wait)) silent.delete(frame)
+        } catch (err) {
+          failed ??= err
+        }
+      })
+      await this.paused(Promise.all(asked), wait)
+      if (wait && failed !== undefined) throw failed
     }
-    return kept.size + [...kept.keys()].filter(inside).length
+    await all(frames.filter((frame) => kept.has(frame)))
+    const shown = new Set(tree.loaders.keys())
+    for (const [frame, f] of kept) if (!silent.has(frame)) for (const id of f.tree.loaders.keys()) shown.add(id)
+    if (shown.size !== frames.length + 1) await all(frames.filter((frame) => !kept.has(frame)))
+    return new Set(silent)
   }
 
-  // ask reads the tree of record's frame on a session of its own, opened the
-  // first time and kept, or, for one drawn in its parent's process, which has
-  // none, does nothing: a session shows its frames. A frame's session ends as
-  // it goes, or goes on to another process, before Playwright hears which, so
-  // once one fails the page is asked, whose answer comes after that word: a
-  // frame gone is passed, and one still there asked again on a session anew.
-  async ask(record, kept, frame) {
+  // framesOf are the frames kept of record's page.
+  framesOf(record) {
+    if (!this.frames.has(record)) this.frames.set(record, new Map())
+    return this.frames.get(record)
+  }
+
+  // paused answers as p does, or nothing PAUSE_MS on unless wait.
+  async paused(p, wait) {
+    if (wait) return p
+    let timer
+    const past = new Promise((resolve) => {
+      timer = this.clock.setTimeout(resolve, PAUSE_MS)
+    })
+    const said = await Promise.race([p, past])
+    this.clock.clearTimeout(timer)
+    return said
+  }
+
+  // ask has record's frame say where the focus is (say), kept in kept, and
+  // answers whether it did. While it has yet to answer an earlier question it
+  // is asked nothing more, so a frame that hangs is waited for once: it is
+  // silent, or, with wait, asked anew once it answered, since that answer may
+  // be older than the page's. One it cannot ask is Unsettled.
+  async ask(record, kept, frame, wait) {
+    for (let before = kept.get(frame)?.asking; before !== undefined; before = kept.get(frame)?.asking) {
+      if (!wait) return false
+      await before.catch(() => {})
+    }
+    const f = kept.get(frame) ?? {}
+    kept.set(frame, f)
+    f.asking = this.say(record, kept, frame, f)
+    try {
+      await f.asking
+      return true
+    } catch (err) {
+      throw new Unsettled(`a frame did not say whether it has the focus: ${describe(err)}`)
+    } finally {
+      f.asking = undefined
+    }
+  }
+
+  // say reads the tree of record's frame and where its focus is into f (focused),
+  // on a session of its own, opened the first time, or drops it from kept
+  // where it is drawn in its parent's process, which has none: a session shows
+  // its frames. A frame's session ends as it goes, or goes on to another
+  // process, before Playwright hears which, and between two it has none either
+  // (SHARED), so once one fails the page is asked, whose answer comes after that
+  // word: a frame gone is dropped, and one still there asked again on a session
+  // anew.
+  async say(record, kept, frame, f) {
     for (let attempt = 1; ; attempt++) {
       try {
-        if (!kept.has(frame)) kept.set(frame, { session: await record.page.context().newCDPSession(frame) })
-        const f = kept.get(frame)
-        f.tree = await frameTree(f.session)
+        f.session ??= await record.page.context().newCDPSession(frame)
+        if (this.frames.get(record) !== kept) throw new Error("the page was forgotten meanwhile")
+        const known = this.worlds.get(f.session)?.get(f.tree?.root)?.context
+        const said = known === undefined ? undefined : focused(f.session, known).catch(() => undefined)
+        const tree = await frameTree(f.session)
+        const context = await this.world(f.session, tree, tree.root)
+        const answer = context === known ? await said : undefined
+        Object.assign(f, answer ?? (await focused(f.session, context)), { tree })
         return
       } catch (err) {
-        kept.get(frame)?.session.detach().catch(() => {})
-        kept.delete(frame)
-        if (describe(err).includes(SHARED)) return
+        f.session?.detach().catch(() => {})
+        f.session = undefined
         await frameTree(record.session)
-        if (frame.isDetached()) return
+        const shared = attempt > 1 && describe(err).includes(SHARED)
+        if (shared || frame.isDetached()) {
+          f.has = false
+          return void kept.delete(frame)
+        }
         if (attempt > 1) throw err
       }
     }
   }
 
-  // descend follows record's focus to the field and classifies it, tree the
-  // page's own frames, each element described at depth 0, which names its
-  // shadow roots and its frame, the deepest element reached kept in at, and
-  // none there whether no element is focused where it ended, every object it
-  // holds in one group released after.
-  async descend(record, copy, at, tree) {
-    const group = `crewlet-guard-${++this.checks}`
+  // descend follows the focus of record's page from a document, from's {session,
+  // tree}, to the field and classifies it, each element described at depth 0,
+  // which names its shadow roots and its frame, the deepest element reached
+  // kept in at, every object it holds in one group released after: {found, key,
+  // has, sure, past}: the finding, its element's key or a document's with
+  // nothing focused, its body or no element named, and whether the document it
+  // ends in has the focus: sure where an element of it says so, its word else,
+  // which it gives of a frame within too; past, that from's own names nothing
+  // and says it lost it. passed gathers the frames on the way, copy is check's.
+  // A frame silent names ends it undefined; without silent each frame on the
+  // way is asked alone (near).
+  async descend(record, at, from, { copy, silent, passed }) {
+    const group = `crewlet-guard-${++this.groups}`
     const touched = new Set()
+    // lost is whether the document in frameId, naming nothing, says the page
+    // lost the focus.
+    const lost = (frameId, has) => !has && frameId === from.tree.root
     try {
-      let session = record.session
+      let { session, tree } = from
       touched.add(session)
       let frameId = tree.root
       let context = await this.world(session, tree, frameId)
@@ -444,17 +721,26 @@ export class Guard {
       let frames = 0
       let roots = 0
       for (;;) {
-        at.none = object === undefined
+        passed.add(frameId)
         if (object === undefined) {
+          const key = await documentKey(session, tree, frameId, context, group)
           const found = { class: "safe", named: false, typed: false, inserts: false, picker: "" }
-          return { ...found, field: await this.documentId(session, tree, frameId, context, group) }
+          const { has } = await focused(session, context)
+          found.field = this.idOf(key, "p")
+          return { found, key, has, sure: false, past: lost(frameId, has) }
         }
         const { node } = await send(session, "DOM.describeNode", { objectId: object.objectId, depth: 0 })
         const key = nodeKey(tree, frameId, node)
         at.key = key
+        // unread is a field past which the guard cannot go, whose document's
+        // word on the focus is all there is.
+        const unread = async () => {
+          const { has } = await focused(session, context)
+          return { found: this.unknown(record, key), key, has, sure: false, past: false }
+        }
         const closed = node.shadowRoots?.find((r) => r.shadowRootType === "closed")
         if (closed !== undefined) {
-          if (++roots > this.bounds.guard_roots) return this.unknown(record, key)
+          if (++roots > this.bounds.guard_roots) return unread()
           const { object: root } = await send(session, "DOM.resolveNode", {
             backendNodeId: closed.backendNodeId,
             executionContextId: context,
@@ -466,10 +752,11 @@ export class Guard {
             continue
           }
         } else if (node.frameId !== undefined && OWNERS.has(node.localName)) {
-          if (++frames > this.bounds.guard_frames) return this.unknown(record, key)
+          if (++frames > this.bounds.guard_frames) return unread()
           if (!tree.loaders.has(node.frameId)) {
-            const entered = await this.frameSession(record, node.frameId)
-            if (entered === undefined) return this.unknown(record, key)
+            const entered = await this.frameSession(record, node.frameId, silent)
+            if (entered === SILENT) return undefined
+            if (entered === undefined) return unread()
             session = entered.session
             touched.add(session)
             tree = entered.tree
@@ -490,11 +777,18 @@ export class Guard {
         if (found.class === "unknown") {
           found.field = node.localName === "fencedframe" ? this.unread(record, key) : this.idOf(key)
         }
-        if (keysOnly(found)) found.field = await this.documentId(session, tree, frameId, context, group)
+        if (keysOnly(found)) {
+          found.field = this.idOf(await documentKey(session, tree, frameId, context, group), "p")
+        }
         if (copy !== undefined && found.class !== "sensitive") {
           found.copied = await this.selected(session, context, object, copy, group)
         }
-        return found
+        const rest = facts.rest === true
+        const inner = () => focusedIn(session, context, node, group, this.bounds.guard_roots)
+        const on = facts.has && (facts.focused || (await inner()))
+        const sure = on && !(rest && keysOnly(found))
+        const has = sure || (facts.has && (rest || node.localName === "fencedframe"))
+        return { found, key, has, sure, past: rest && keysOnly(found) && lost(frameId, has) }
       }
     } finally {
       for (const session of touched) send(session, "Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => {})
@@ -561,17 +855,6 @@ export class Guard {
     return this.idOf(`${key} after ${ended.count}`)
   }
 
-  // documentId is the id (p) of the document frameId holds in tree, read in
-  // the guard's world context of it: named as an element of it is, by its own
-  // node, which a navigation within it (its history, a fragment) keeps, the
-  // same script listening, as document.open does, and which a javascript:
-  // address replaces under the same loader, telling no one (both pins).
-  async documentId(session, tree, frameId, context, group) {
-    const { objectId } = await evaluate(session, context, group, "document")
-    const { node } = await send(session, "DOM.describeNode", { objectId, depth: 0 })
-    return this.idOf(nodeKey(tree, frameId, node), "p")
-  }
-
   // world is the guard's world in frameId on session, made once per frame
   // and document: tree, the session's frames now, says which document each
   // holds, and a frame no longer there is forgotten.
@@ -588,14 +871,22 @@ export class Guard {
   }
 
   // frameSession is {session, tree} of record's frame frameId, drawn in
-  // another process, found by its tree's root as last asked, or once all are
-  // asked again, for a frame that came since.
-  async frameSession(record, frameId) {
-    const find = () => [...this.frames.get(record).values()].find((f) => f.tree?.root === frameId)
-    const known = find()
-    if (known !== undefined) return known
-    await this.round(record)
-    return find()
+  // another process, found by its tree's root as it answered; SILENT where a
+  // silent frame may be it, which is no field a person's word lets a key into;
+  // or undefined where none is it, all asked again for a frame that came since.
+  // Without silent the frame alone is asked anew, SILENT where none was it, or
+  // it says it does not have the focus.
+  async frameSession(record, frameId, silent) {
+    const kept = this.framesOf(record)
+    const find = (past) => [...kept].find(([frame, f]) => !past.has(frame) && f.tree?.root === frameId)
+    const known = find(silent ?? new Set())
+    if (silent === undefined) {
+      return known !== undefined && (await this.ask(record, kept, known[0], true)) && known[1].has ? known[1] : SILENT
+    }
+    if (known !== undefined) return known[1]
+    if (silent.size > 0) return SILENT
+    await this.round(record, await frameTree(record.session), true)
+    return find(silent)?.[1]
   }
 
   // forget drops what the guard keeps of record's page, every frame's
@@ -603,9 +894,8 @@ export class Guard {
   forget(record) {
     const kept = this.frames.get(record)
     this.frames.delete(record)
-    for (const { session } of kept?.values() ?? []) session.detach().catch(() => {})
+    for (const { session } of kept?.values() ?? []) session?.detach().catch(() => {})
     if (record.session !== undefined) this.worlds.delete(record.session)
-    this.still.delete(record)
   }
 
   // idOf is the id of the field or document key names, letter (f a field's,
@@ -686,6 +976,45 @@ function nodeKey(tree, frameId, node) {
   return `${frameId} ${tree.loaders.get(frameId)} ${node.backendNodeId}`
 }
 
+// documentKey names the document frameId holds in tree, read in the guard's
+// world context of it: by its own node, as an element of it is, which a
+// navigation within it (its history, a fragment) keeps, the same script
+// listening, as document.open does, and which a javascript: address replaces
+// under the same loader, telling no one (both pins).
+async function documentKey(session, tree, frameId, context, group) {
+  const { objectId } = await evaluate(session, context, group, "document")
+  const { node } = await send(session, "DOM.describeNode", { objectId, depth: 0 })
+  return nodeKey(tree, frameId, node)
+}
+
+// crossings is how many rounds a Tab passes through every one of kept's frames
+// in: one a frame, and one more for each inside another, which passes it back
+// there.
+function crossings(kept) {
+  const inside = (frame) => {
+    for (let up = frame.parentFrame(); up !== null; up = up.parentFrame()) if (kept.has(up)) return true
+    return false
+  }
+  return kept.size + [...kept.keys()].filter(inside).length
+}
+
+// same is whether two descents of one document (descend) came to one end.
+function same(a, b) {
+  return a.key === b.key && a.has === b.has && a.sure === b.sure
+}
+
+// judged is the way of ways (descend) whose finding stands: of those that end
+// at an element with the focus, else of those whose document has it, else of
+// all, the one that lets least in; of one class the last, a frame's own word
+// before the page's, but the first, the page's, where none has the focus, since
+// the page hears the key then.
+function judged(ways) {
+  const by = [(way) => way.sure, (way) => way.has, () => true]
+  const some = by.map((of) => ways.filter(of)).find((of) => of.length > 0)
+  const strict = (way) => CLASSES.indexOf(way.found.class)
+  return some.reduce((a, b) => (strict(b) > strict(a) || (strict(b) === strict(a) && b.has) ? b : a))
+}
+
 // frameTree is session's frames: its root's id and each frame's document,
 // its loader, by frame id.
 async function frameTree(session) {
@@ -714,6 +1043,27 @@ async function onIndicator(session, context, node, group) {
   return (await value(session, object, INNER, [], group)) === INDICATOR
 }
 
+// focusedIn is whether an element that node's own user-agent shadow root draws,
+// or such an element's own, at most most deep, is the one focused, where node
+// itself does not say so (:focus, both pins): a date input's picker indicator, a
+// media element's controls.
+async function focusedIn(session, context, node, group, most) {
+  for (let depth = 0; depth < most; depth++) {
+    const root = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent")
+    if (root === undefined) return false
+    const { object } = await send(session, "DOM.resolveNode", {
+      backendNodeId: root.backendNodeId,
+      executionContextId: context,
+      objectGroup: group,
+    })
+    const inner = await element(session, object, "function () { return this.activeElement }", group)
+    if (inner === undefined) return false
+    if (await value(session, inner, `function () { return this.matches(":focus") }`, [], group)) return true
+    node = (await send(session, "DOM.describeNode", { objectId: inner.objectId, depth: 0 })).node
+  }
+  return false
+}
+
 // evaluate is the node expression names in the guard's world context, the
 // element focused unless told otherwise, held in group, or undefined.
 async function evaluate(session, context, group, expression = TOP) {
@@ -724,6 +1074,30 @@ async function evaluate(session, context, group, expression = TOP) {
   })
   if (exceptionDetails !== undefined) throw new Error("the guard's own expression threw in the page")
   return result?.objectId === undefined ? undefined : result
+}
+
+// FOCUSED answers whether a document has the focus, itself or in a frame
+// within, whether it names an element of its own, not its body, which it names
+// where nothing is focused, unless that is a field, and whether that element is
+// the one focused.
+export const FOCUSED = `(() => {
+  const { activeElement: e, body, documentElement } = document
+  const names = body?.isContentEditable === true || ![null, body, documentElement].includes(e)
+  const has = document.hasFocus()
+  return [has, names, has && names && e.matches(":focus")]
+})()`
+
+// focused is FOCUSED of the document of the guard's world context, {has,
+// names, sure}.
+async function focused(session, context) {
+  const { result, exceptionDetails } = await send(session, "Runtime.evaluate", {
+    expression: FOCUSED,
+    contextId: context,
+    returnByValue: true,
+  })
+  if (exceptionDetails !== undefined) throw new Error("the guard's own expression threw in the page")
+  const [has, names, sure] = result.value
+  return { has, names, sure }
 }
 
 // element is fn's element called on object, held in group, or undefined.

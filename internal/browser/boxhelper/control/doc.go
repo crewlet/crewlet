@@ -151,12 +151,12 @@
 // answer for it: in an isolated world of its own per frame and document, it
 // follows the focus through open shadow roots, closed ones DevTools shows and
 // frames, one of another process on a session of its own kept while it lives.
-// It judges a key only once the browser has settled where the focus is, asking
-// the page, its frames in other processes and the page again (guard.mjs's
-// settled); one that does not answer refuses the key. Past [GuardFrames] frames
-// or [GuardRoots] closed roots, in a frame it cannot enter, with no session of
-// the page, or where a check fails twice, logged without a word of the page,
-// the field is unknown.
+// It judges a key only once the browser has settled where the focus is, by the
+// page and by each frame in another process that may have taken it unknown to
+// the page (guard.mjs's owing, settled), one that is silent refusing the key.
+// Past [GuardFrames] frames or [GuardRoots] closed roots, in a frame it cannot
+// enter, with no session of the page, or where a check fails twice, the field is
+// unknown.
 //
 // What the element says of itself in that world classes it. Sensitive: an input
 // of type password, a computed -webkit-text-security but none, an autocomplete
@@ -179,7 +179,7 @@
 //
 // Each key, text and copy event but a held key's up, which types nothing, waits
 // for the guard's finding on the page in view, never asked under a dialog open
-// there (dialog_open), read within control.event_ms (page_unresponsive), the
+// there (dialog_open), read within control.event_ms (no_answer), the
 // hold checked after (not_held): at a batch's first of them and at each copy,
 // with its selection, and kept while that page stays in view until an event
 // that may move the focus (input.mjs's moves), and for text, whose words a
@@ -193,7 +193,7 @@
 // or a fenced frame or field the guard could not read once named: elsewhere the
 // browser would commit it at a selection the focus left, perhaps in another
 // field. Elsewhere it goes a key a call, committing nothing there, the view and
-// guard read before each, the rest going by the new focus's rules: into a date
+// the focus read before each, the rest going by a new one's rules: into a date
 // or time input's segments, an unknown field taking none (a canvas) once named,
 // and, where the focus takes keys alone, its document's listeners, which may
 // draw a field the guard cannot read, once a confirm_field names that document.
