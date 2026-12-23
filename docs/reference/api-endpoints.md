@@ -8032,10 +8032,12 @@ held:
 | `summary` | The row names no object, for a reason `none` lists, and keeps its session's newest compaction summary apart ([Code Sandbox](../concepts/code-sandbox.md#a-sessions-newest-summary-kept-apart)): the entries are that summary alone, one `summary` entry, and `why` says why the session is not kept. A summary gone or not opening is `none`, its `why` saying so |
 
 A store that did not answer is `503 unavailable` with a `Retry-After`, and a
-turn the seat keeps no row of is `404 not_found`, saying how a row goes: its
-turn recorded none, or its row went with the end of a later turn of its
-conversation that was handed it, past the retention, or with the seat. Absent
-on a node with no object store, where the rows are still listed.
+turn the seat keeps no row of is `404 not_found`. Where a later turn's end took
+the row, it names the turn that carries the conversation on, whose session to
+read; else it says how a row goes: its turn recorded none, or its row went with
+the end of a later turn of its conversation that was handed it, past the
+retention, or with the seat. Absent on a node with no object store, where the
+rows are still listed.
 
 **A session released while it is read is said as released.** Reading a
 session holds nothing, so between the read of its row and the end of its

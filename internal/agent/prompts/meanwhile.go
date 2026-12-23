@@ -20,7 +20,7 @@ const KeyMeanwhile = "seat_meanwhile"
 // MeanwhileMaxBytes bounds the section: 16,000 bytes, about four thousand
 // tokens, one turn's accounts at their recorded bounds (about 11 kB) beside
 // several ordinary ones. A brief tells it once a relaunch, beside the round's
-// calls. A turn past it is counted, and read with the seat's session tools.
+// calls. A turn past it is counted.
 const MeanwhileMaxBytes = 16_000
 
 // SeatTurn is one ended turn of the seat: how it ended, what it bears on and

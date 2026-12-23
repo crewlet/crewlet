@@ -20,9 +20,10 @@ import (
 // and those on its work item.
 
 // MaxEndedSince is how many of them [Reader.EndedSince] returns, the newest:
-// EIGHT, a brief's section a run reads whole at a few hundred bytes a turn; the
-// rest are counted, each readable with the seat's own session tools.
-const MaxEndedSince = 8
+// SIXTEEN, as [MaxEndings]. Each short turn of a busy chat counts, and at some 850
+// bytes a turn sixteen fill the brief's section (prompts.MeanwhileMaxBytes, 16,000
+// bytes), so the bytes decide how many are told; the rest are counted.
+const MaxEndedSince = 16
 
 // EndedSinceAsk is what [Reader.EndedSince] is asked: the seat, the run's
 // conversation and work item (either "" for none), and from when.

@@ -855,6 +855,72 @@ func TestARunIsToldItsSeatsEndedTurnsWhoeverAsked(t *testing.T) {
 	}
 }
 
+// THE BYTES DECIDE HOW MANY ENDED TURNS ARE TOLD, not their number: as many short turns
+// of a busy chat as the read hands over are each told, and leave little of the section
+// unused.
+//
+// Mutation: hand over half as many, and most of the section stays empty.
+func TestTheShortTurnsOfABusyChatFillTheirSection(t *testing.T) {
+	t.Parallel()
+	m := prompts.Meanwhile{Total: executordomain.MaxEndedSince}
+	for i := range executordomain.MaxEndedSince {
+		m.Turns = append(m.Turns, prompts.SeatTurn{TurnEnding: prompts.TurnEnding{Turn: uuid.NewString(),
+			EndedAt: time.Unix(int64(i), 0), Outcome: string(executorkeep.OutcomeCompleted), Delivered: true,
+			Ask: strings.Repeat("a", 100), CompletedWork: strings.Repeat("w", 200)},
+			SameConversation: true, ForKind: "seat", For: "bob", Position: int64(i + 1)})
+	}
+	got := prompts.SeatMeanwhile(m, "swe", provenance.NewBoundary())
+	if told := strings.Count(got, "\n### Turn "); told != len(m.Turns) || len(got) < prompts.MeanwhileMaxBytes*3/4 {
+		t.Errorf("%d of %d short turns are told, in %d of the section's %d bytes", told, len(m.Turns), len(got),
+			prompts.MeanwhileMaxBytes)
+	}
+}
+
+// A STOPPED RUN IS SHOWN IN FLIGHT, finishing, until how it ended is said, and as an
+// ended turn from then on: never in neither list, nor in both.
+//
+// Mutation: drop a run from those in flight once its ending is decided, or keep it there
+// once its row owes its end, and this goes red.
+func TestAStoppedRunIsInFlightUntilItsEndIsSaid(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRunsRig(t)
+	r.launch(t, "run-a", "ana", "claude-code", "fix the login page", "ENG-1")
+	r.launch(t, "run-b", "ana", "claude-code", "add the logout button", "ENG-1")
+	r.desk.ended = func(context.Context, executordomain.EndedSinceAsk) (executordomain.EndedSince, error) {
+		return executordomain.EndedSince{}, nil
+	}
+	shown := func(when, stage string, ended int) {
+		t.Helper()
+		around, err := r.desk.Around(ctx, "run-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		meanwhile, err := r.desk.Meanwhile(ctx, "run-a", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, run := range around {
+			got = run.Stage
+		}
+		if got != stage || len(meanwhile.Turns) != ended {
+			t.Errorf("%s: the run is shown in flight as %q and %d turns are told as ended, want %q and %d",
+				when, got, len(meanwhile.Turns), stage, ended)
+		}
+	}
+	shown("at work", string(sandbox.StageRunning), 0)
+	if _, ok, err := r.store.DecideEnding(ctx, "run-b", sandbox.Decision{Reason: "stopped",
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	shown("its ending decided", string(sandbox.StageFinishing), 0)
+	if _, wrote, err := r.store.OweEnd(ctx, "run-b", []byte(`{"outcome":"stopped"}`), sandbox.EndFacts{}); err != nil || !wrote {
+		t.Fatalf("OweEnd: %v, %v", wrote, err)
+	}
+	shown("its end owed", "", 1)
+}
+
 // A RUN WAITED FOR ENDED AS THE LOG SAYS, also where a later turn's end took its row.
 //
 // Mutation: read a taken row as none, and the wait is answered as if the run had gone

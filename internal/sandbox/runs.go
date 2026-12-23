@@ -43,8 +43,8 @@ const (
 	// StageAnswered is a run whose question is answered and whose resume waits.
 	StageAnswered RunStage = "answered"
 	// StageFinishing is a run whose harness runs its own passes after its turn
-	// ([RunPasses]): it takes no message, and its turn's answer is collected
-	// or on its way.
+	// ([RunPasses]), or, as another run is shown it, whose ending is decided: it
+	// takes no message, and its turn's answer is collected or on its way.
 	StageFinishing RunStage = "finishing"
 )
 

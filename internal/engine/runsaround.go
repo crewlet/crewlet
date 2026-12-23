@@ -194,10 +194,13 @@ func (d *runsDesk) runsAround(ctx context.Context, turnID string) (*sandbox.Pend
 	return &caller, out, nil
 }
 
-// inFlight reports whether run is one a run of turn other than it is shown:
-// in a stage, its ending undecided.
+// inFlight reports whether run is one a run of turn other than it is shown: in a
+// stage, how it ended not yet said. A STOPPED OR LOST RUN'S ending is decided before
+// its box is read for its end, and it stays in flight until its row owes that end or
+// the log has it, when it is told as ended ([runsDesk.Meanwhile]).
 func inFlight(run sandbox.PendingRun, turn string) bool {
-	return run.TurnID != turn && run.Ending == nil && sandbox.StageOf(run) != ""
+	said := len(run.OwedEnd) > 0 || run.EndRecorded
+	return run.TurnID != turn && !said && sandbox.StageOf(run) != ""
 }
 
 // workOf is the work other seats' runs are found on for caller's run: its
@@ -449,7 +452,7 @@ func seatTurnOf(s executordomain.Session, ask executordomain.EndedSinceAsk) prom
 func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	out := prompts.RunAround{
 		Turn: run.TurnID, Seat: run.AgentHandle, OwnSeat: run.AgentHandle == caller.AgentHandle,
-		Stage: string(sandbox.StageOf(run)), Item: itemOf(run), SameRequester: sandbox.SameRequester(caller, run),
+		Stage: string(stageAround(run)), Item: itemOf(run), SameRequester: sandbox.SameRequester(caller, run),
 		TakesMessages: d.takesMessages(run),
 		// THE CALLER'S OWN CONVERSATION, so saying it is there gives nothing away.
 		SameConversation: run.ConversationKey != "" && run.ConversationKey == caller.ConversationKey,
@@ -461,6 +464,15 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	out.Conversation = conversationKind(run.ConversationKey)
 	out.Title, out.Label = titleOf(run.TaskDescription), provenance.ExecutorSession(run.AgentHandle)
 	return out
+}
+
+// stageAround is run's stage as another run is shown it: finishing once its ending
+// is decided, whatever its box still does.
+func stageAround(run sandbox.PendingRun) sandbox.RunStage {
+	if run.Ending != nil {
+		return sandbox.StageFinishing
+	}
+	return sandbox.StageOf(run)
 }
 
 // takesMessages reports whether run reads a message between its steps now:
