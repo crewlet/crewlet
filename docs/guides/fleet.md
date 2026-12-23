@@ -585,8 +585,9 @@ holds its share down by the stuck seats, and re-raises that alarm until the
 teardown succeeds or it is restarted.
 
 **A seat that stops matching is handed back.** Narrow a selector under a node
-holding the seat, or change that node's labels, and it releases the seat at the
-next sweep: the in-flight turn finishes, then an eligible peer picks it up.
+holding the seat, or change that node's labels, and from the next sweep the node
+starts no new turn on it: a turn already at work finishes first, however long it
+has to go, then the node releases the seat and an eligible peer picks it up.
 
 **A placement narrows a seat, not a node.** A satellite that runs seats is
 eligible for every *unpinned* seat too and takes its share of them. If a seat

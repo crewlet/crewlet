@@ -18,19 +18,19 @@ import (
 // one method, not a check each path makes, because turns arrive by more than the
 // mailbox: an executor finishing in its box resumes on the seat's CONTROL topic
 // and a recorded answer resumes from the sandbox coordinator's timer, and
-// neither passed the ownership check, the slot or the drain's closed gate, so a
-// draining node kept starting full turns. Whatever road, it is admitted here or
-// it does not start. In order:
+// neither passed the ownership check, the slot or the drain's closed gate.
+// Whatever road, it is admitted here or it does not start. In order:
 //
 //  1. FRESH OWNERSHIP ([seat.Host.MayStart]): no minutes of work on a seat a peer may own.
 //  2. A CONCURRENCY SLOT ([gate]): waits at its ceiling, refuses at once while draining.
 //  3. THE SEAT'S CAP, ONE TURN PER CONVERSATION, after the slot so a draining node says so.
-//  4. THE DRAIN'S CUT: the context is cancelled if a drain finds acks lost.
+//  4. OWNERSHIP AGAIN, now that the turn counts as at work ([Node.atWork]).
+//  5. THE DRAIN'S CUT: the context is cancelled if a drain finds acks lost.
 
 // ErrSeatNotOwned is a turn refused because this node cannot prove it still
-// holds the seat. The work belongs to whichever node does, and the caller hands
-// it back for that node to take.
-var ErrSeatNotOwned = errors.New("node: this node cannot prove it holds the seat")
+// holds the seat, or is giving it up. The work belongs to whichever node holds it
+// next, and the caller hands it back for that node to take.
+var ErrSeatNotOwned = errors.New("node: this node cannot prove it holds the seat, or is giving it up")
 
 // ErrSeatFull is a turn refused because the seat runs as many turns on this
 // node as its cap ([Config.SeatTurns]), ErrConversationBusy one refused
@@ -223,8 +223,26 @@ func (n *Node) AdmitTurn(ctx context.Context, handle, conversation string) (cont
 			}
 			continue
 		}
-		return n.admitted(ctx, held, fromMailbox), held.release(free, fromMailbox), nil
+		admitted, release := n.admitted(ctx, held, fromMailbox), held.release(free, fromMailbox)
+		// ASKED AGAIN, NOW THAT THE TURN COUNTS as at work: the wait for a slot can
+		// outlast the renew that let it in, and a seat given up meanwhile
+		// ([seat.Host.Release]) found no turn here to wait for.
+		if _, ok := n.host.MayStart(handle); !ok {
+			release()
+			return nil, nil, fmt.Errorf("%w %q", ErrSeatNotOwned, handle)
+		}
+		return admitted, release, nil
 	}
+}
+
+// atWork reports whether a turn of handle's is at work on this node: admitted and not
+// yet released, whichever road it came by. What a seat being given up is kept for
+// ([seat.Config.AtWork]). A delivery still waiting for its slot or its seat is none: it
+// has done nothing yet, and goes back to the queue as the mailbox detaches.
+func (n *Node) atWork(handle string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.running[handle] != nil
 }
 
 // waitForSeat waits for one of a seat's running turns to be released (freed
