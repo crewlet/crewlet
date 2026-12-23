@@ -19,8 +19,9 @@ import (
 // the duty minted ("last plus one") can be minted twice by a publish of unknown
 // outcome or a lease moving mid-training, and a replay would hold the second's
 // centroids under the number every live node filed its rows against the first's.
-// A position is minted once by the broker, identically everywhere: two trainings
-// are two generations, and a row filed under the earlier is stale, not wrong.
+// Its sequence is minted once by the broker, and the generation before it is each
+// node's own ([indexName]): on every node two trainings are two positions, and a
+// row filed under the earlier is stale, not wrong.
 
 // The re-filing is records too: a node re-filing itself would do it at one log
 // point live and another on replay, and a snapshot between would carry half of
