@@ -139,9 +139,9 @@ func (OpenCode) resumeRefusals() []resumeRefusal {
 }
 
 // resumeRefusals implements [resumeRefuser]: a file Copilot does not read as a
-// session (1.0.129).
+// session, and what the run's script says of one it holds nothing of (1.0.129).
 func (Copilot) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{"Error: Session '", "was found but could not be loaded."}}
+	return []resumeRefusal{{"Error: Session '", "was found but could not be loaded."}, {opens: copilotNothingHeld}}
 }
 
 // resumeRefusals implements [resumeRefuser]: an id Grok Build does not hold and

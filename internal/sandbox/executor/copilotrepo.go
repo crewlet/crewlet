@@ -168,6 +168,15 @@ const (
 	copilotRefusedMark  = "crewlet.refused"
 )
 
+// copilotUnheldEvent is the line a run's script prints where Copilot holds
+// nothing of the session it was to continue: the extension refused the run's one
+// prompt (copilot_steer.js), so no turn of it began, whatever Copilot's stream
+// opened with ([turnWatch]). copilotNothingHeld is what the run then says.
+const (
+	copilotUnheldEvent = "crewlet.resume_unheld"
+	copilotNothingHeld = "crewlet: Copilot holds no message of the session this run continues: "
+)
+
 // copilotStaticBlocked is the warningType of Copilot 1.0.129's refusal of a
 // launch, or of a request, whose static context passes the model's budget
 // (measured, section 13).

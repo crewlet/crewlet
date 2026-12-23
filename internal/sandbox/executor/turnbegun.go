@@ -49,6 +49,8 @@ func (Pi) beforeTurn() []string { return []string{"session"} }
 type turnWatch struct {
 	before []string
 	begun  bool
+	// none is the run's script saying no turn began ([copilotUnheldEvent]).
+	none bool
 }
 
 // newTurnWatch is the watch of h's stream.
@@ -62,7 +64,10 @@ func newTurnWatch(h Harness) turnWatch {
 // line reads one whole line of the stream.
 func (w *turnWatch) line(line []byte) {
 	line = bytes.TrimSpace(line)
-	if w.begun || len(line) == 0 || line[0] != '{' {
+	if w.none || len(line) == 0 || line[0] != '{' {
+		return
+	}
+	if w.begun && !bytes.Contains(line, []byte(copilotUnheldEvent)) {
 		return
 	}
 	// The key each harness names its events under.
@@ -74,6 +79,13 @@ func (w *turnWatch) line(line []byte) {
 	}
 	if json.Unmarshal(line, &ev) != nil {
 		w.begun = true
+		return
+	}
+	if looseString(ev.Type) == copilotUnheldEvent {
+		w.begun, w.none = false, true
+		return
+	}
+	if w.begun {
 		return
 	}
 	name := firstNonBlank(looseString(ev.Type), looseString(ev.Event), looseString(ev.Method), looseString(ev.Payload))

@@ -539,6 +539,8 @@ func (d *copilotEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagNote, how))
 	case copilotRefusedMark:
 		d.refused = copilotRefusal(data)
+	case copilotUnheldEvent:
+		d.refused = copilotNothingHeld + data.Session
 	case copilotBridgeGuardMark:
 		d.guarded = true
 	case copilotUsageMark:

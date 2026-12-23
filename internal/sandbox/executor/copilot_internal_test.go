@@ -1552,7 +1552,8 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 		m := regexp.MustCompile(`const config = \{"url":"http://engine/mcp/tok/steer","cap":7,"state":"` +
 			regexp.QuoteMeta(paths.CopilotNotesState()) + `","run":"([^"]+)","helper":"","nested":"","attempt":"` +
 			regexp.QuoteMeta(paths.CopilotAttempt()) + `","kept":"","sessions":"","armed":"","ending":"` +
-			regexp.QuoteMeta(paths.CopilotEnding()) + `","graceMs":5000\}`).FindStringSubmatch(ext)
+			regexp.QuoteMeta(paths.CopilotEnding()) + `","graceMs":5000,"record":"` +
+			regexp.QuoteMeta(paths.SessionRecord()) + `","unheld":"` + regexp.QuoteMeta(paths.CopilotUnheld()) + `"\}`).FindStringSubmatch(ext)
 		if m == nil || strings.Contains(ext, copilotExtensionConfig) {
 			t.Fatalf("the extension's settings are not its own:\n%s", firstLine(ext[strings.Index(ext, "const config"):], 200))
 		}
@@ -1612,7 +1613,7 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
 		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotSettingsAside(), paths.CopilotEnding(),
-		paths.CopilotMapSeen()}) ||
+		paths.CopilotMapSeen(), paths.CopilotUnheld()}) ||
 		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir(), paths.CopilotPoint(),
 			paths.CopilotMirror()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
