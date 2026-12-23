@@ -924,7 +924,7 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, r
 	next, asks := e.readSeat(ctx, handle, subject, group, route.memo)
 	route.mu.Unlock()
 	if len(asks) > 0 {
-		e.askMakers(handle, route, asks)
+		e.askMakers(ctx, handle, route, asks)
 	}
 	return next
 }

@@ -447,9 +447,7 @@ func TestASearchForACommitThatHangsEndsInTheBox(t *testing.T) {
 	t.Parallel()
 	r := newMadeRig(t, gittest.NewClient(t))
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "grep"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	sandbox.WriteExecutable(t, filepath.Join(bin, "grep"), "#!/bin/sh\nexec sleep 60\n")
 	made, err := sandbox.MadeCommits(t.Context(), shellBox{home: r.box.home, bin: bin}, []string{r.base})
 	if err == nil {
 		t.Errorf("a search that hung answered %v", made)

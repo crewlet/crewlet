@@ -56,7 +56,8 @@ func (e *Engine) findMaker(handle string, runs []sandbox.PendingRun, ev *events.
 	}) {
 		return false
 	}
-	maker, id := "", ev.ID.String()
+	var maker string
+	id := ev.ID.String()
 	if at := slices.IndexFunc(runs, func(run sandbox.PendingRun) bool { return memo.holds(run, id) }); at >= 0 {
 		maker = runs[at].TurnID
 	} else {
@@ -94,14 +95,15 @@ const makerKey = "commit-maker"
 // It ends early as the seat's last run leaves, and with the node's routers
 // ([Engine.stopRouters]), which hands nothing back: the event was acknowledged to
 // nobody, and the inbox's own end returns it.
-func (e *Engine) askMakers(handle string, route *seatRoute, asks boxAsks) {
+func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute, asks boxAsks) {
 	routers := &e.wakeRouters
 	routers.mu.Lock()
 	defer routers.mu.Unlock()
 	if routers.stopped || routers.asked[handle] != nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	// PAST THE READ THAT ASKED, which waits for no answer.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	if routers.asked == nil {
 		routers.asked = map[string]context.CancelFunc{}
 	}

@@ -196,7 +196,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			return besideAnswer{}, fmt.Errorf("engine: filing what is about %s's runs' work on them", handle)
 		}
 		if len(asks) > 0 {
-			e.askMakers(handle, route, asks)
+			e.askMakers(ctx, handle, route, asks)
 			return besideAnswer{Key: makerKey, Again: true}, nil
 		}
 	}
