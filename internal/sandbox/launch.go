@@ -381,6 +381,11 @@ type LaunchRequest struct {
 	// node takes the pause into its copy before it lists.
 	Fence func() error
 
+	// Draining answers why once the launch's node drains, nil before, and ends
+	// its wait for a cluster that does not answer ([Coordinator.waitOver]). Nil
+	// asks nothing.
+	Draining func() error
+
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
 	// person's authority to send the turn a note is decided on
 	// ([RunSteer.Seat]) — and BriefNotes the notes the job's brief carries,

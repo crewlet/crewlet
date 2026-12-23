@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/seat"
 )
@@ -41,6 +42,7 @@ func TestAMessageGoesBackWhereTheDispatcherHandsItBack(t *testing.T) {
 		"it had acted":               {res: turn.Result{Acted: true}, err: broke, left: 7, done: 7, want: queue.OutcomeAck},
 		"it broke":                   {err: broke, left: 7, done: 7, want: queue.OutcomeNak, back: true},
 		"its seat moved":             {err: fmt.Errorf("runner: %w", seat.ErrSeatMoved), left: 7, done: 7, want: queue.OutcomeDefer, back: true},
+		"its node drained":           {err: fmt.Errorf("runner: %w", node.ErrDraining), left: 7, done: 7, want: queue.OutcomeDefer, back: true},
 		"on its last delivery":       {err: broke, done: 7, want: queue.OutcomeNak},
 		"beside one already settled": {err: broke, left: 7, want: queue.OutcomeNak, back: true},
 	} {

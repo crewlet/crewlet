@@ -224,7 +224,9 @@ not known, or a setup step failed in it. A take that ends on anything else (its
 launch cancelled, a pod the engine may not make, an API server away past the
 wait) says nothing of the home, and a new box would need what failed, so the
 launch ends with that error and gives the home back, for a later turn to take:
-its trigger, delivered again, runs under a new turn id. **Only until the setup
+its trigger, delivered again, runs under a new turn id. The look for the home
+waits once for the whole start, in the one cell the run would land in; a
+person's stop, a seat that moved or a drain ends it. **Only until the setup
 begins**: from its first step on, the home may hold a credential the setup
 wrote, so a launch ended there has it deleted, whatever ended it. So does one
 whose turn had taken the home in an earlier launch, whose setup may have begun.

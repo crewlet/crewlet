@@ -649,7 +649,7 @@ func TestAnApplyThatMovesTheBoxRootMovesTheRecordWithIt(t *testing.T) {
 		n := old.boot(t, nil)
 		kept, _, _ := n.keep(t)
 		there := func() bool {
-			_, found, err := n.rig.coordinator.KeptBoxOf(context.Background(), "t2", "node-a")
+			_, found, err := n.rig.coordinator.KeptBoxOf(context.Background(), "t2", "node-a", HomeReader{})
 			if err != nil {
 				t.Fatalf("KeptBoxOf: %v", err)
 			}

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/period"
@@ -92,6 +93,10 @@ type agentLauncher struct {
 	// relaunches read their job's record instead. Read by
 	// [agentLauncher.refusedIn].
 	delivery []uuid.UUID
+
+	// fence is the turn's, built with the launcher as the turn's own is: what
+	// the probe, which is handed none, asks while it waits for a cluster.
+	fence func() error
 
 	// run is the launch past the turn's fence, nil for [agentLauncher.launch]:
 	// a case's stand-in for the sandbox.
@@ -539,7 +544,8 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// THE SAME FENCE, asked again once the run's row exists — see
 		// [sandbox.LaunchRequest.Fence]: a stop that lands while this
 		// launch is being built either finds the row or is refused here.
-		Fence: req.Fence,
+		Fence:    req.Fence,
+		Draining: e.draining,
 	}))
 	holds.settle(err)
 	if err != nil {
@@ -1458,7 +1464,17 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	}
 	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, notes: notes,
-		relaunchRefusedIn: relaunchRefusedIn}
+		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle)}
+}
+
+// draining is [node.ErrDraining] once this node drains, nil before: what a
+// launch's wait for something outside the node ends by
+// ([sandbox.LaunchRequest.Draining]).
+func (e *Engine) draining() error {
+	if e.ShuttingDown() {
+		return node.ErrDraining
+	}
+	return nil
 }
 
 // agentPlacement is the cell an executor entry runs in: its own `run_in`, then

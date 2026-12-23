@@ -988,12 +988,12 @@ func hermesConfigIn(t *testing.T, box sandbox.Sandbox, linked bool, config strin
 // Its record says it once, and its error stream, naming neither home nor login; a run
 // handed no Hermes login says nothing, nor does one whose Hermes home is the box's
 // own, its session store alone a link out of it. Where a file of that login alone is
-// a link, it names the files the run was not given and what is there, and never whose
-// sign-in it uses.
+// a link, it names the files the run was not given and what is there, none that it
+// was given, and never whose sign-in it uses.
 //
 // Mutations, each red: say it of every linked home; of every run with a login; of
 // any login handed; where only a file of the home leads out; on the error stream
-// alone; name no file, or not those the box lacks, or those of a login all there.
+// alone; name no file, or not those the box lacks, or one the box has.
 func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 	t.Parallel()
 	const says = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
@@ -1009,11 +1009,12 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 		says   int
 		names  string // the files not given, "" for nothing said
 	}{
-		"a linked home and a company login": {home: true, logins: login, says: 1},
-		"a linked home and no login":        {home: true},
-		"a linked home, another's login":    {home: true, logins: []string{".codex/auth.json"}},
-		"the box's own home":                {logins: login},
-		"the box's own home, its store out": {store: true, logins: login},
+		"a linked home and a company login":   {home: true, logins: login, says: 1},
+		"a linked home and no login":          {home: true},
+		"a linked home, another's login":      {home: true, logins: []string{".codex/auth.json"}},
+		"the box's own home":                  {logins: login},
+		"the box's own home, its store out":   {store: true, logins: login},
+		"the box's own home, the login there": {holds: login, logins: login},
 		"its .env a link": {links: login[:1], logins: login,
 			names: ".hermes/.env" + link + ", .hermes/auth.json (not in this box)"},
 		"its auth.json a link": {links: login[1:], logins: login,
@@ -1032,15 +1033,16 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 				}
 			}
 			person := t.TempDir()
+			content := map[string]string{login[0]: "KEY=1\n", login[1]: "{}"}
 			for _, rel := range tc.links {
 				at := filepath.Join(person, filepath.Base(rel))
-				if err := errors.Join(os.WriteFile(at, []byte(map[string]string{".env": "THEIRS=1\n", "auth.json": "{}"}[filepath.Base(rel)]),
-					0o600), os.Symlink(at, filepath.Join(box.Home(), rel))); err != nil {
+				if err := errors.Join(os.WriteFile(at, []byte(content[rel]), 0o600),
+					os.Symlink(at, filepath.Join(box.Home(), rel))); err != nil {
 					t.Fatal(err)
 				}
 			}
 			for _, rel := range tc.holds {
-				plant(t, box, map[string]string{rel: "{}"})
+				plant(t, box, map[string]string{rel: content[rel]})
 			}
 			res, errs, record := hermesGuardedWith(t, runner, box, tc.logins)
 			if !res.Success {
@@ -1055,10 +1057,19 @@ func TestARunSaysWhoseSignInItUsesWhereItIsNotTheCompanys(t *testing.T) {
 			if got := strings.Count(errs, says); got != tc.says {
 				t.Errorf("the run's error stream says it %d times, want %d:\n%s", got, tc.says, errs)
 			}
+			var want []string
+			if tc.names != "" {
+				want = []string{tc.names}
+			}
 			for where, said := range map[string]string{"record": record, "error stream": errs} {
-				if tc.names == "" && strings.Contains(said, notGiven) ||
-					tc.names != "" && strings.Count(said, notGiven+tc.names) != 1 {
-					t.Errorf("the run's %s does not name the files not given as %q once:\n%s", where, tc.names, said)
+				var got []string // each such message to its end, the record joining them by "; "
+				for _, message := range strings.Split(strings.ReplaceAll(said, "; ", "\n"), "\n") {
+					if _, names, ok := strings.Cut(message, notGiven); ok {
+						got = append(got, names)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("the run's %s names the files not given as %q, want %q:\n%s", where, got, want, said)
 				}
 			}
 		})
