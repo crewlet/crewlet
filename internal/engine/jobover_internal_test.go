@@ -146,10 +146,13 @@ func TestAFinishedJobsToolsCloseBeforeItsTurnMayResume(t *testing.T) {
 
 // A JOB ITS RECORD SAYS IS OVER IS NOT SERVED ITS TOOLS AGAIN by the node that
 // takes its run over. The run's row reads running while its turn waits to go on,
-// as it does for a job at work, so the takeover asks what the row says of the job.
+// as it does for a job at work, so the takeover asks what the row says of the
+// job; and a job given up with its box out of reach, which may be at work, is
+// served again though its collection failed.
 //
 // Mutation: drop any arm of [sandbox.PendingRun.ToolsOver], or its check from
-// reopenAgentRun, and that case's box is answered again.
+// reopenAgentRun, and that case's box is answered again; count a failed
+// collection as an arm, and the job given up is refused.
 func TestAJobItsRecordSaysIsOverIsNotServedAgain(t *testing.T) {
 	t.Parallel()
 	claim := func(t *testing.T, pending sandbox.PendingStore, row sandbox.PendingRun) sandbox.PendingRun {
@@ -161,7 +164,17 @@ func TestAJobItsRecordSaysIsOverIsNotServedAgain(t *testing.T) {
 		}
 		return claimed
 	}
+	failed := func(seenOver bool) func(*testing.T, sandbox.PendingStore, sandbox.PendingRun) (bool, error) {
+		return func(t *testing.T, pending sandbox.PendingStore, row sandbox.PendingRun) (bool, error) {
+			claimed := claim(t, pending, row)
+			return pending.ReleaseClaim(t.Context(), row.TurnID, sandbox.Release{Launch: row.LaunchID,
+				To: claimed.ClaimedFrom, Fence: leaseOf(row), CollectFailedAt: time.Now().UTC(), SeenOver: seenOver})
+		}
+	}
+	const givenUp = "given up unreached, its collection failed"
 	for name, over := range map[string]func(*testing.T, sandbox.PendingStore, sandbox.PendingRun) (bool, error){
+		givenUp:                            failed(false),
+		"seen over, its collection failed": failed(true),
 		"collected, its resume held for the seat's budget": func(t *testing.T, pending sandbox.PendingStore, row sandbox.PendingRun) (bool, error) {
 			claimed := claim(t, pending, row)
 			return pending.ReleaseClaim(t.Context(), row.TurnID, sandbox.Release{Launch: row.LaunchID,
@@ -206,6 +219,12 @@ func TestAJobItsRecordSaysIsOverIsNotServedAgain(t *testing.T) {
 			run.restart()
 			run.e.reopenAgentRun(t.Context(), row)
 
+			if name == givenUp {
+				if got := boxAnswer(t, run.endpoint); got == http.StatusUnauthorized {
+					t.Errorf("the box of a job that may be at work is answered %d after a restart", got)
+				}
+				return
+			}
 			if got := boxAnswer(t, run.endpoint); got != http.StatusUnauthorized {
 				t.Errorf("the box of a job that is over is answered %d after a restart, want %d", got,
 					http.StatusUnauthorized)

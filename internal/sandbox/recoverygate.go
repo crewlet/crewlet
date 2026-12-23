@@ -28,11 +28,14 @@ var ErrSeatRecovering = errors.New("sandbox: the seat's recovery pass is under w
 
 // seatRecovery is a recovery pass of one seat under way on this node: how many
 // are (one per holding; counted rather than flagged, so a second pass, which
-// nothing makes, cannot end the first one's mark), and the claims the gate
-// refused meanwhile that the pass carries at its end ([passCarry]). Under mu.
+// nothing makes, cannot end the first one's mark), the claims the gate refused
+// meanwhile that the pass carries at its end ([passCarry]), and over, the job
+// each run's completion heard meanwhile said is over, by turn id
+// ([Coordinator.sayOver]). Under mu.
 type seatRecovery struct {
 	passes  int
 	carried []passCarry
+	over    map[string]string
 }
 
 // passCarry is one claim the recovery gate refused that the pass carries once
@@ -92,6 +95,41 @@ func (c *Coordinator) endRecovery(ctx context.Context, handle string) {
 			"seat", handle, "carried", len(r.carried),
 			"detail", "claims of the seat's runs refused while its recovery pass ran are carried now that it "+
 				"is done: each completion re-fired, each owed answer's next attempt armed")
+	}
+}
+
+// sayOver says that a completion's job is over ([CoordinatorOptions.JobOver]).
+// Heard while a recovery pass of the seat serves the run's box its calls again,
+// it is kept for the pass to say once more ([Coordinator.sayOverAgain]), KEPT
+// BEFORE IT IS SAID: whichever of the two follows the opening closes it.
+func (c *Coordinator) sayOver(handle, turnID, launch string) {
+	if c.jobOver == nil {
+		return
+	}
+	c.mu.Lock()
+	if r := c.recovering[handle]; r != nil {
+		if r.over == nil {
+			r.over = map[string]string{}
+		}
+		r.over[turnID] = launch
+	}
+	c.mu.Unlock()
+	c.jobOver(turnID, launch)
+}
+
+// sayOverAgain says once more that run's job is over, where a completion said so
+// since the seat's recovery pass began: asked once the pass has served the run's
+// box its calls ([CoordinatorOptions.Recovered]), which it decided on a row read
+// before that completion was heard.
+func (c *Coordinator) sayOverAgain(run PendingRun) {
+	var launch string
+	c.mu.Lock()
+	if r := c.recovering[run.AgentHandle]; r != nil {
+		launch = r.over[run.TurnID]
+	}
+	c.mu.Unlock()
+	if launch != "" && launch == run.LaunchID {
+		c.jobOver(run.TurnID, run.LaunchID)
 	}
 }
 

@@ -48,6 +48,7 @@ func releaseFor(run PendingRun, failed failure, hold *Refusal) Release {
 	return Release{
 		Launch: run.LaunchID, To: claimedFrom(run), Charge: run.Charge,
 		Published: run.Launch.Published, CollectFailedAt: failed.collectFailed, ResumeFailedAt: failed.resumeFailed,
+		SeenOver:  !failed.collectFailed.IsZero() && !run.ClaimedUnreached,
 		Clock:     failed.clock,
 		Collected: run.Collected, CollectedAt: run.Launch.CollectedAt, BoxAnswered: run.BoxAnswered,
 		HarnessEnd: run.BoxHarnessEnd, Fence: fenceOf(run), Hold: hold,
@@ -279,6 +280,7 @@ func (c *Coordinator) claimCompletion(ctx context.Context, ev types.ExecutorFini
 		}
 	}()
 	run, won, err = c.pending.ClaimForResume(ctx, turnID, CompletionTail(launch), fence)
+	run.ClaimedUnreached = ev.Unreached
 	answered = true
 	c.mu.Lock()
 	c.claimDoneLocked(turnID)

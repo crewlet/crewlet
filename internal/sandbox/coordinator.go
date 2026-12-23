@@ -445,11 +445,12 @@ type CoordinatorOptions struct {
 
 	// JobOver is called for each completion of a job this node hears as its
 	// seat's holder ([Coordinator.OnCompleted]), before the turn's admission is
-	// asked, so more than once per job, and for an earlier job of a run launched
-	// again: it is idempotent and takes the job, not the run. It exists for what
-	// Ended does. A completion can wait for hours on its seat's conditions, and
-	// what is left of a job that is over calls nothing meanwhile. Nil closes
-	// nothing before the collection.
+	// asked, but one given up unreached; and once more after Recovered for a job
+	// heard over while that ran. So it comes more than once per job, and for an
+	// earlier job of a run launched again: it is idempotent and takes the job, not
+	// the run. It exists for what Ended does. A completion can wait for hours on
+	// its seat's conditions, and what is left of a job that is over calls nothing
+	// meanwhile. Nil closes nothing before the collection.
 	JobOver func(runID, launchID string)
 
 	// Recovered is told of each run this node takes over still RUNNING in its
@@ -1849,8 +1850,8 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 	// interval after its end at most, or minutes while its box's host does not
 	// answer. A job given up unreached may still be working, and keeps its tools
 	// until its collection ends it.
-	if c.jobOver != nil && !ev.Unreached {
-		c.jobOver(ev.TurnID, ev.LaunchID)
+	if !ev.Unreached {
+		c.sayOver(ev.AgentHandle, ev.TurnID, ev.LaunchID)
 	}
 	// ADMITTED BEFORE THE CLAIM, held through the resume ([TurnGate]). A refusal
 	// leaves the run unclaimed and running, and the waiter announces again
@@ -6119,9 +6120,10 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 		// WHAT THE BOX CALLS IS SERVED HERE NOW ([CoordinatorOptions.Recovered])
 		// unless a newer lease owns the run; an unanswered fence is no such
 		// evidence, and what is served acts only while this node holds the seat,
-		// just granted.
+		// just granted. CLOSED AGAIN where the job's end was heard meanwhile.
 		if c.recovered != nil && served {
 			c.recovered(ctx, run)
+			c.sayOverAgain(run)
 		}
 	case StatusAnswered:
 		// AN ANSWER THE PREVIOUS OWNER RECORDED AND NEVER RESUMED WITH (it

@@ -824,9 +824,10 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
 		// so the coordinator frees the seat and settles the run (its
 		// collection fails to reach the box too) instead of it hanging. It
-		// SAYS SO, unless the row knows the job is over: such a job may still
-		// be working ([types.ExecutorFinished.Unreached]).
-		return w.announceAs(ctx, run, read, state == pollGone && !run.jobOver())
+		// SAYS SO, unless the row knows the job's tools are over
+		// ([PendingRun.ToolsOver]): such a job may still be working
+		// ([types.ExecutorFinished.Unreached]).
+		return w.announceAs(ctx, run, read, state == pollGone && !run.ToolsOver())
 	}
 	return false
 }
@@ -851,9 +852,10 @@ func (w *Waiter) announce(ctx context.Context, run PendingRun, read time.Time) b
 }
 
 // announceAs is [Waiter.announce] for a job seen over or, with unreached, one
-// given up with its box out of reach ([types.ExecutorFinished.Unreached]).
+// given up with its box out of reach ([types.ExecutorFinished.Unreached]) that
+// this waiter never saw over ([Waiter.announcing]).
 func (w *Waiter) announceAs(ctx context.Context, run PendingRun, read time.Time, unreached bool) bool {
-	first, due := w.announcing(run, unreached)
+	unreached, first, due := w.announcing(run, unreached)
 	if !due {
 		return false
 	}

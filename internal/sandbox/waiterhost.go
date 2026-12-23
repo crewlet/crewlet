@@ -313,7 +313,7 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now
 		// once the hold lifts, by a later pass.
 		return
 	}
-	first, due := w.announcing(run, false)
+	_, first, due := w.announcing(run, false)
 	if !due {
 		return
 	}

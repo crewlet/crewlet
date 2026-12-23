@@ -404,7 +404,7 @@ func (c *Coordinator) keepHeldOnRow(run PendingRun, trigger *events.Event, hold 
 // [LaunchRecord.RefusalOwed]); every other answer is returned as it is. Every
 // acknowledged refusal is recorded, not one marked [ErrUnannounced], a store's
 // silence, [SeatLost] or [Draining], nor that of a job given up unreached, which
-// may still be working: the record would call it over ([PendingRun.jobOver]), and
+// may still be working: the record would call it over ([PendingRun.ToolsOver]), and
 // its waiter announces it again while its box is out of reach. Where the record
 // does not land the refusal is not acknowledged: the answer is the store's
 // silence, or this node's ended context. See the package doc, "Owed refusals".

@@ -46,18 +46,21 @@ type announced struct {
 // before, from the waiter's interval to [reannounceCeilingPolls] of them. It is
 // due at once again where it says what its seat's holder has not heard, on whose
 // word that holder closes the job's tools: a job given up unreached is now seen
-// over, or the run has a new holder, which may have opened them again. A new job
-// of the same turn starts again.
-func (w *Waiter) announcing(run PendingRun, unreached bool) (first, due bool) {
+// over, or the run has a new holder, which may have opened them again. asGivenUp
+// is unreached as the announcement says it: false for a job this waiter announced
+// as seen over, whose box going silent since says nothing of it.
+func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, due bool) {
 	now := w.now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	last, seen := w.announced[run.TurnID]
+	seen = seen && last.launch == run.LaunchID
+	unreached = unreached && (!seen || last.unreached)
 	over, holder := run.announcesOver(), Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}
-	if !seen || last.launch != run.LaunchID || last.over != over {
+	if !seen || last.over != over {
 		w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, unreached: unreached,
 			holder: holder, at: now, times: 1}
-		return true, true
+		return unreached, true, true
 	}
 	ceiling := w.interval * reannounceCeilingPolls
 	wait := w.interval << min(last.times-1, 16)
@@ -66,12 +69,12 @@ func (w *Waiter) announcing(run PendingRun, unreached bool) (first, due bool) {
 	}
 	unheard := (last.unreached && !unreached) || last.holder != holder
 	if !unheard && now.Sub(last.at) < wait {
-		return false, false
+		return unreached, false, false
 	}
-	last.unreached, last.holder = last.unreached && unreached, holder
+	last.unreached, last.holder = unreached, holder
 	last.at, last.times = now, last.times+1
 	w.announced[run.TurnID] = last
-	return false, true
+	return unreached, false, true
 }
 
 // unannounce forgets an announcement that did not go out, so the next poll
