@@ -152,9 +152,12 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 		names, err := takeOutAddresses(ctx, box, rel, rule, brought, own)
 		if err != nil {
 			slices.Sort(addresses)
-			return dropped, fmt.Errorf("sandbox: %q in box %s may name another address for the sign-in the run's entry "+
-				"brings, and it could not be read or put right; keep none of %s there, and set the address in the "+
-				"entry's env (providers.llm): %w", rel, box.ID(), strings.Join(slices.Compact(addresses), ", "), err)
+			return dropped, fmt.Errorf("sandbox: %q in box %s may set an address for the sign-in the run's entry brings, "+
+				"and the engine could not read it or comment that out: something in the box, such as a setup step, made "+
+				"it, or a directory on its way, one the box's user cannot read and write. Have the setup steps leave it "+
+				"a file that user can read and write, or a link to one, or remove it; set %s at the entry "+
+				"(providers.llm: its env or its login's file): %w", rel, box.ID(),
+				strings.Join(slices.Compact(addresses), ", "), err)
 		}
 		addressTakenOut(ctx, log, box.ID(), rel, names)
 	}
