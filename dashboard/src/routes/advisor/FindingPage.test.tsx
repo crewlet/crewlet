@@ -831,9 +831,9 @@ test("a finding with no ready fix lists what changed before it", async () => {
   const listed = await changedBefore();
   const rows = await within(listed).findAllByRole("listitem");
   expect(rows.map((r) => r.textContent)).toEqual([
-    "node-b40 minutes agobackup.dir went from /srv/a to /srv/b",
-    "node-b41 minutes agoStarted",
-    "maya55 minutes agoConfig revision activated: a bigger model for the writers",
+    "node-b40m agobackup.dir went from /srv/a to /srv/b",
+    "node-b41m agoStarted",
+    "maya55m agoConfig revision activated: a bigger model for the writers",
   ]);
   expect(within(rows[0]!).getByText("backup.dir").tagName).toBe("CODE");
   expect(within(rows[0]!).getByRole("link").getAttribute("href")).toContain(

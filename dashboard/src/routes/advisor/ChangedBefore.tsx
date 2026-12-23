@@ -7,12 +7,13 @@
  */
 
 import { useState } from "react";
-import { Button, Link, Text } from "@crewlethq/ui";
+import { Button, Link, RelativeTime, Text } from "@crewlethq/ui";
 import { href } from "~/app/router.tsx";
-import { AgoTime } from "~/components/AgoTime.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
 import type { ChangeRow, ChangesAnswer } from "~/contract/changes.ts";
+import { useNow } from "~/lib/clock.ts";
+import { fmtDateTime } from "~/lib/format.ts";
 import type { AdvisorFindingDetail } from "~/protocol/advisorFindings.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { useChangesBefore } from "./api.ts";
@@ -92,10 +93,16 @@ function Changed({ change: c }: { change: ChangeRow }) {
           </Link>
         )}
         <span className="t-caption muted">
-          <AgoTime value={c.at} />
+          <CameAt at={c.at} />
         </span>
       </div>
       <div className="t-caption">{marked(c.said)}</div>
     </li>
   );
+}
+
+/** When a change came, against the one clock: its tick re-renders this alone. */
+function CameAt({ at }: { at: string }) {
+  const now = useNow();
+  return <RelativeTime value={at} now={now} title={fmtDateTime(at)} />;
 }

@@ -31,9 +31,8 @@ func TestTheReleaseALaunchsHarnessRanAtIsToldOnce(t *testing.T) {
 	t.Parallel()
 	for release, told := range map[string]int{"2.1.310": 1, "": 0, "latest; rm -rf /": 0} {
 		spy := &releaseSpy{}
-		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Releases = spy })
-		rig.launch("t1")
-		run := rig.get("t1")
+		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Releases, o.Node = spy, "node-a" })
+		run := rig.launchWith("t1", func(r *PendingRun) { r.LaunchNode, r.Placement = "node-a", string(Direct) })
 		rig.now = rig.now.Add(time.Hour) // It ends an hour after it began.
 		rig.coordinator.countRun("swe", StatusRunning)
 		rig.runner.Finish(Result{Success: true, Text: "done", HarnessVersion: release})
@@ -53,8 +52,9 @@ func TestTheReleaseALaunchsHarnessRanAtIsToldOnce(t *testing.T) {
 		if told == 0 {
 			continue
 		}
-		want := HarnessRan{Harness: run.Harness, Release: release, RunIn: run.Placement, Node: run.LaunchNode, Began: run.Launch.StartedAt}
-		if got := spy.runs[0]; got != want || got.Harness == "" || got.Began.Equal(time.Time{}) {
+		want := HarnessRan{Harness: "claude-code", Release: release, RunIn: string(Direct), Node: "node-a",
+			Began: run.Launch.StartedAt}
+		if got := spy.runs[0]; got != want || got.Began.Equal(time.Time{}) {
 			t.Errorf("it is told %+v, want %+v", got, want)
 		}
 	}
