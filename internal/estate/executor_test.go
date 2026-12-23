@@ -86,6 +86,7 @@ func fullEnding() executorkeep.Ending {
 		LastWord: &executorkeep.CapturePlace{LaunchSeq: 2, CaptureSeq: 1},
 		SpentSessions: []executorkeep.SpentSession{{Session: "s-ran-out",
 			Loss: executorkeep.LossContextExhausted}},
+		Unstarted: &executorkeep.Unstarted{Session: "s-did-not-start", Times: 1},
 		NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossCaptureLate,
 			Instead: executorkeep.InsteadOlder,
 			Older:   &executorkeep.CapturePlace{LaunchSeq: 1, CaptureSeq: 2}, Detail: "a newer capture was being kept"}},

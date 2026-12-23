@@ -27,7 +27,7 @@ func museSpec(skills string, home ...string) checkoutSpec {
 	return spec
 }
 
-// museLaunch runs checkout-launch in r's working directory under Muse's spec
+// museLaunch runs checkout-launch over r's workspace under Muse's spec
 // and budget, the home file opening with own ("" for no own file): what it
 // said on its error stream.
 func (r repoRun) museLaunch(t *testing.T, own string, home ...string) string {
@@ -38,14 +38,14 @@ func (r repoRun) museLaunch(t *testing.T, own string, home ...string) string {
 			t.Fatal(err)
 		}
 	}
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents,
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents,
 		Budget: &launchBudget{Form: budgetMuse, Own: ownFile}, checkoutSpec: museSpec(r.skills, home...)})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return errs.String()

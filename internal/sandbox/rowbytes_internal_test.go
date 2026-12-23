@@ -1116,7 +1116,7 @@ func worstRow(t *testing.T) PendingRun {
 		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: plain(executorkeep.SessionIDMaxBytes),
 			Loss: executorkeep.Loss(plain(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
 		Unstarted: &UnstartedMark{Unstarted: executorkeep.Unstarted{Session: plain(executorkeep.SessionIDMaxBytes),
-			Times: executorkeep.UnstartedLimit}, Launch: launchID, Aside: true},
+			Times: executorkeep.UnstartedLimit}, Launch: launchID, Aside: true, Entry: plain(64), Answered: true},
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
 		Summary:      worstSummary(t),
 		OwedEnd:      end, EndRecorded: true, BoxDone: true,

@@ -373,12 +373,12 @@ func TestALaunchRefusesAListingRuleItDoesNotKnow(t *testing.T) {
 	r := newRepoRun(t, nil)
 	spec := museSpec(r.skills)
 	spec.ListedAs = "hermes"
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: spec})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: spec})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := checkoutLaunch(config, r.work, strings.NewReader(""), &bytes.Buffer{}, os.Getenv)
+	err := checkoutLaunch(config, strings.NewReader(""), &bytes.Buffer{}, os.Getenv)
 	if err == nil || !strings.Contains(err.Error(), "listedAs") {
 		t.Fatalf("the launch with listedAs hermes returned %v, want it refused naming listedAs", err)
 	}

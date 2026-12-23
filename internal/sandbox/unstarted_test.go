@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -601,6 +602,102 @@ func TestARunLostAfterItAnsweredClearsTheCount(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// EVERY READ THAT ENDS A RUN ASKS WHETHER ITS MODEL ANSWERED, not its collection
+// alone: a person's stop, a loss whose round is carried on, and one whose turn's
+// end was owed before its box was read. A run counted against the session is
+// cleared by the answer, on the row its round goes on from and in what the turn's
+// end says, and stands where there was none.
+//
+// Mutation: take the ask out of any of the three reads, or publish a lost run's end
+// off the row as it stood before its read, and that case goes red.
+func TestEveryReadThatEndsARunAsksWhetherItsModelAnswered(t *testing.T) {
+	t.Parallel()
+	failed := executorkeep.Ending{Outcome: executorkeep.OutcomeFailed}
+	lose := func(t *testing.T, rig *coordRig, shown Result) {
+		t.Helper()
+		run := rig.get("t2")
+		rig.runner.Lose(shown)
+		if marked, err := rig.pending.MarkLost(t.Context(), "t2", run.LaunchID, JobLoss{Cause: LossEngineRestarted,
+			Node: run.LaunchNode, At: rig.now}); err != nil || !marked {
+			t.Fatalf("MarkLost = %v, %v", marked, err)
+		}
+	}
+	decide := func(t *testing.T, rig *coordRig) PendingRun {
+		t.Helper()
+		run, _, err := rig.pending.DecideEnding(t.Context(), "t2", Decision{Reason: "ended",
+			License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true})
+		if err != nil {
+			t.Fatalf("DecideEnding: %v", err)
+		}
+		return run
+	}
+	said := func(rig *coordRig, logbook *conversationLog) *executorkeep.Unstarted {
+		return logbook.endingOf("t2").Unstarted
+	}
+	for name, end := range map[string]func(t *testing.T, rig *coordRig, logbook *conversationLog, shown Result) *executorkeep.Unstarted{
+		"stopped by a person": func(t *testing.T, rig *coordRig, logbook *conversationLog, shown Result) *executorkeep.Unstarted {
+			rig.runner.Finish(shown)
+			if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+				t.Fatalf("StopSeat: %v", err)
+			}
+			rig.fireRetries() // the job is ended and read off the stop's frame
+			rig.awaitKeeps()
+			rig.fireRetries()
+			return said(rig, logbook)
+		},
+		"lost, its round carried on": func(t *testing.T, rig *coordRig, _ *conversationLog, shown Result) *executorkeep.Unstarted {
+			lose(t, rig, shown)
+			var row *executorkeep.Unstarted
+			rig.resumer.during = func(context.Context, PendingRun) { row = rig.get("t2").endUnstarted() }
+			payload, ev := rig.completion("t2")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			return row
+		},
+		"lost, its end owed": func(t *testing.T, rig *coordRig, logbook *conversationLog, shown Result) *executorkeep.Unstarted {
+			lose(t, rig, shown)
+			if _, err := rig.coordinator.OweEnd(t.Context(), "t2", failed, EndFacts{}); err != nil {
+				t.Fatalf("OweEnd: %v", err)
+			}
+			if err := rig.coordinator.finishEnding(t.Context(), decide(t, rig), Fence{}, true, false); err != nil {
+				t.Fatalf("finishEnding: %v", err)
+			}
+			return said(rig, logbook)
+		},
+	} {
+		for _, answered := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, answered %v", name, answered), func(t *testing.T) {
+				t.Parallel()
+				inBubble(t, func(t *testing.T) {
+					rig, logbook, _ := conversingRigWith(t, func(o *CoordinatorOptions) {
+						taking(thisProcess, newTakerStore())(o)
+						o.Saves = memory.NewFleet()
+					})
+					rig.runner.SavesSessions = true
+					logbook.endedTurn(t, "b1", "s-base", "the base's transcript")
+					logbook.says("b1", executorkeep.Unstarted{Session: "s-base", Times: 1})
+					if _, err := rig.coordinator.Launch(t.Context(), rig.manager,
+						continuingBase("t2", logbook.readOf("chat:D1"))); err != nil {
+						t.Fatalf("the launch: %v", err)
+					}
+					rig.suspend("t2")
+					rig.runner.Session.Archive.SessionID = "s-base"
+					got := end(t, rig, logbook, Result{Continued: true, ModelAnswered: answered})
+					rig.awaitKeeps()
+					want := executorkeep.Unstarted{Session: "s-base", Times: 1}
+					if answered {
+						want.Times = 0
+					}
+					if got == nil || *got != want {
+						t.Errorf("the run's end says %+v of its session, want %+v", got, want)
+					}
+				})
+			})
+		}
 	}
 }
 

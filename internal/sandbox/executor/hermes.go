@@ -199,7 +199,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// left serving the next client with its own environment and plugin
 	// settings (measured on 0.23.3).
 	line(`endgw`)
-	// THE CHECKOUTS BELOW THE START DIRECTORY, as Hermes's own code reads them,
+	// THE CHECKOUTS IN THE WORKSPACE, as Hermes's own code reads them,
 	// in the system prompt the session gate renews and the client launches
 	// with ([hermesCheckouts]).
 	b.WriteString(home.gate())

@@ -726,6 +726,44 @@ func (d *DB) SetUsageRepublished(ctx context.Context, answered UsageAnswered) er
 	return nil
 }
 
+// VectorsCompared is what the embedding duty last compared with the vectors' log and
+// found nothing of lost: the log's generation, and which copy of the replicated estate
+// the node held.
+type VectorsCompared struct {
+	Generation     uint32
+	EstateInstance string
+}
+
+// VectorsCompared reads it, the zero value where nothing was ever compared.
+func (d *DB) VectorsCompared(ctx context.Context) (VectorsCompared, error) {
+	if d == nil || d.sql == nil {
+		return VectorsCompared{}, ErrNoEstate
+	}
+	var out VectorsCompared
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT generation, estate_instance FROM vectors_compared WHERE id = 1`).
+		Scan(&out.Generation, &out.EstateInstance)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return VectorsCompared{}, fmt.Errorf("store: read what the vectors were last compared under: %w", err)
+	}
+	return out, nil
+}
+
+// SetVectorsCompared records that no vector is left which the log had lost by at.
+func (d *DB) SetVectorsCompared(ctx context.Context, at VectorsCompared) error {
+	if d == nil || d.sql == nil {
+		return ErrNoEstate
+	}
+	if _, err := d.sql.ExecContext(ctx, `
+		INSERT INTO vectors_compared (id, generation, estate_instance) VALUES (1, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET generation = excluded.generation,
+			estate_instance = excluded.estate_instance`,
+		at.Generation, at.EstateInstance); err != nil {
+		return fmt.Errorf("store: write what the vectors were compared under: %w", err)
+	}
+	return nil
+}
+
 // UsageDayWindow reads the window this node's usage publisher first cut the
 // company day `label` on ([DB.PinUsageDay]), and false when it has cut none.
 //

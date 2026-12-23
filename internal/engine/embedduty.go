@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -79,6 +80,10 @@ type embedDuty struct {
 	// corpora are read from.
 	log *runningLog
 	db  *store.DB
+
+	// fleet holds the floor the trim published for that log, which says what it
+	// removed ([restoredVectors]).
+	fleet coord.Fleet
 
 	// renewal is how a running tick keeps the duty's lease: renewed four
 	// times an [embedDutyTTL], so a renewal the store refuses or holds on to
@@ -169,6 +174,7 @@ func (e *Engine) newEmbedDuty(s *stateLog) *embedDuty {
 		metrics:   e.metrics,
 		log:       running,
 		db:        e.backends.Store,
+		fleet:     s.fleet,
 		renewal:   newDutyRenewal(embedDutyName, embedDutyTTL),
 		budget:    embedTickBudget,
 		done:      make(chan struct{}),
@@ -360,6 +366,7 @@ func (d *embedDuty) tick(ctx context.Context) tickReport {
 		Estate:   d.db.Replicated().Reader(),
 		Log:      d.log.spec.Name,
 		Standing: d.standing,
+		Restored: restoredVectors{log: d.log, db: d.db, fleet: d.fleet},
 		Embedder: provider,
 		Model:    model,
 		Corpora:  d.corpora,

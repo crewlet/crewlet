@@ -174,7 +174,7 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	b.WriteString(piSessionGate(session, paths, req.FreshWiring != nil && extension != ""))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nunchecked %%s\nrelease %%s\n' "$s" "$k" "$w" "$u" "$v" > %s`,
 		q(paths.SessionRecord()))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Pi.checkoutHome]), and once
+	// THE CHECKOUTS IN THE WORKSPACE ([Pi.checkoutHome]), and once
 	// pi has stopped, on a failure before and on a teardown's signal, the
 	// agent directory's own instruction file back and what a firing left out
 	// said, each step whatever came of the other ([everyStep]); a run killed
@@ -672,7 +672,7 @@ func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 		skills[at] = s.Listed()
 	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts below the start directory theirs ([Pi.checkoutHome]); a box
+	// the checkouts in the workspace theirs ([Pi.checkoutHome]); a box
 	// with none starts without them, its gate saying so.
 	var nested *piNestedHand
 	if err := writeNoteHelper(ctx, box, paths.PiNoteHelper()); err == nil {
@@ -680,7 +680,7 @@ func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	} else if !errors.Is(err, errNoHelperBuild) {
 		return "", err
 	}
-	launch := p.checkoutHome(paths).launchConfig(piCheckouts(), req.ReportedRepos)
+	launch := p.checkoutHome(paths).launchConfig(paths, piCheckouts(), req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.PiCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

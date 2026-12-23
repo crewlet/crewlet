@@ -74,7 +74,7 @@ func writeClaudeCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return false, err
 	}
 	home := ClaudeCode{}.checkoutHome(paths)
-	if err := box.WriteFile(ctx, paths.ClaudeCheckoutLaunch(), home.launchConfig(claudeCheckouts, req.ReportedRepos)); err != nil {
+	if err := box.WriteFile(ctx, paths.ClaudeCheckoutLaunch(), home.launchConfig(paths, claudeCheckouts, req.ReportedRepos)); err != nil {
 		return false, fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	manifest, err := json.MarshalIndent(claudeSkillsManifest{Name: claudeCheckoutsPluginName,

@@ -2399,7 +2399,7 @@ func TestAHermesGateThatDoesNotAnswerHandsNoCheckout(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "GATE-PASSED" {
 		t.Fatalf("the gate ended %v, saying %q; want it to go on, saying nothing", err, out)
 	}
-	for file, want := range map[string]string{"skipped": "crewlet: no repository below the working directory is handed " +
+	for file, want := range map[string]string{"skipped": "crewlet: no repository in the workspace is handed " +
 		"its instructions and skills: Hermes Agent 0.23.3 did not say within 1 seconds what they bring\n",
 		"gate.json": "{}\n", hermesNestedOff: ""} {
 		if got, err := os.ReadFile(filepath.Join(state, file)); err != nil || string(got) != want {
