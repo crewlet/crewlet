@@ -31,9 +31,7 @@ import (
 // The broker says nothing of such a file. It answers a read of the newest
 // metadata "no message found", or makes the listing's consumer at the stream's
 // end, or steps over the name and goes on counting it as still to come. The
-// file is one that opens and fails every read, as a bad disk's does, on a
-// member just restarted, which holds no message in memory. The bucket's
-// ceiling is small enough for blocks of 32 kB, so a few objects fill several.
+// file is one that opens and fails every read, as a bad disk's does.
 //
 // Mutation: drop [natsobj.Backend]'s look at what a listing left out, and this
 // goes red; believe the leader's "no message found" for a name left out, and
@@ -52,34 +50,8 @@ func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir := brokertest.TempDir(t)
-			start := func() (*js.Server, *natsobj.Backend) {
-				srv, err := js.StartServer(t.Context(), js.Config{ServerName: "member", StoreDir: dir,
-					StoreMaxBytes: brokertest.StoreMaxBytes})
-				if err != nil {
-					t.Fatalf("start the member: %v", err)
-				}
-				t.Cleanup(srv.Shutdown)
-				return srv, openWith(t, client(t, srv), natsobj.Config{MaxBytes: 127_000, Replicas: 1})
-			}
-			srv, b := start()
-			var want, blocks []string
-			for i := 0; len(blocks) < 3; i++ {
-				name := fmt.Sprintf("files/kept-%02d", i)
-				if err := b.Put(t.Context(), name, bytes.NewReader(bytes.Repeat([]byte{byte(i)}, 6<<10)),
-					objstore.PutMeta{}); err != nil {
-					t.Fatal(err)
-				}
-				want, blocks = append(want, name), blockFiles(t, dir)
-			}
-			srv.Shutdown()
-			_, b = start()
+			b, want, mend := brokenBucket(t, c.broken)
 			natsobj.SetStall(b, 2*natsobj.QuietWait)
-			broken := c.broken(blocks)
-			var mend []func()
-			for _, file := range broken {
-				mend = append(mend, unreadable(t, file))
-			}
 
 			var names []string
 			err := b.List(deadline(t), func(info objstore.Info) error {
@@ -87,8 +59,7 @@ func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 				return nil
 			})
 			if err == nil {
-				t.Errorf("with %d of %d files unreadable a listing passed naming %d of %d objects",
-					len(broken), len(blocks), len(names), len(want))
+				t.Errorf("a listing passed naming %d of %d objects", len(names), len(want))
 			}
 			var pending []objstore.Pending
 			err = b.Pending(deadline(t), func(p objstore.Pending) error {
@@ -96,15 +67,12 @@ func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 				return nil
 			})
 			if err == nil || len(pending) != 0 {
-				t.Errorf("with %d of %d files unreadable the pieces of %d finished objects were answered "+
-					"as unfinished uploads (%v): the collector abandons them", len(broken), len(blocks),
-					len(pending), err)
+				t.Errorf("a pass over the unfinished uploads answered the pieces of %d finished objects, "+
+					"and ended %v: the collector abandons them", len(pending), err)
 			}
 
 			// AND IT IS THE FILES ALONE: readable again, every name is listed.
-			for _, m := range mend {
-				m()
-			}
+			mend()
 			names = nil
 			if err := b.List(deadline(t), func(info objstore.Info) error {
 				names = append(names, info.Name)
@@ -117,6 +85,95 @@ func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 				t.Fatalf("with every file readable again a listing named %q, want %q", names, want)
 			}
 		})
+	}
+}
+
+// AN UPLOAD THAT ARRIVES MEANWHILE ENDS NO SHORT LISTING. A name the broker
+// steps over stays counted as still to come only until it has read to the
+// stream's end. The next upload's name then says that nothing follows it, so a
+// bucket in use passed its short listing as whole where an idle one waited.
+//
+// Uploads arrive until the listing ends, however long the broker takes to read
+// to the end, each deleting the one before it, so they never fill the bucket.
+func TestAnUploadMeanwhileEndsNoShortListing(t *testing.T) {
+	t.Parallel()
+	b, want, _ := brokenBucket(t, func(blocks []string) []string { return blocks[1:2] })
+	ended, stopped := make(chan struct{}), make(chan error, 1)
+	upload := func(i int) error {
+		if err := b.Put(t.Context(), fmt.Sprint("files/new-", i), strings.NewReader("x"), objstore.PutMeta{}); err != nil {
+			return err
+		}
+		return b.Delete(t.Context(), fmt.Sprint("files/new-", i-1))
+	}
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-ended:
+				stopped <- nil
+				return
+			case <-time.After(20 * time.Millisecond): //fixedwait:simulated the time between two uploads
+			}
+			if err := upload(i); err != nil {
+				stopped <- err
+				return
+			}
+		}
+	}()
+	kept := 0
+	err := b.List(deadline(t), func(info objstore.Info) error {
+		if strings.HasPrefix(info.Name, "files/kept-") {
+			kept++
+		}
+		return nil
+	})
+	close(ended)
+	if perr := <-stopped; perr != nil {
+		t.Fatalf("an upload meanwhile: %v", perr)
+	}
+	if err == nil {
+		t.Fatalf("a listing passed naming %d of the %d objects held before it", kept, len(want))
+	}
+	if !strings.Contains(err.Error(), "the broker left out") {
+		t.Fatalf("a listing with uploads arriving ended %v, want it to name an object left out", err)
+	}
+}
+
+// brokenBucket is a bucket of finished objects kept in three files, those broken
+// picks among them, oldest first, unreadable until mend: on a member just
+// restarted, which holds no message in memory. The bucket's ceiling is small
+// enough for files of 32 kB.
+func brokenBucket(t *testing.T, broken func(blocks []string) []string) (b *natsobj.Backend, want []string, mend func()) {
+	t.Helper()
+	dir := brokertest.TempDir(t)
+	start := func() (*js.Server, *natsobj.Backend) {
+		srv, err := js.StartServer(t.Context(), js.Config{ServerName: "member", StoreDir: dir,
+			StoreMaxBytes: brokertest.StoreMaxBytes})
+		if err != nil {
+			t.Fatalf("start the member: %v", err)
+		}
+		t.Cleanup(srv.Shutdown)
+		return srv, openWith(t, client(t, srv), natsobj.Config{MaxBytes: 127_000, Replicas: 1})
+	}
+	srv, b := start()
+	var blocks []string
+	for i := 0; len(blocks) < 3; i++ {
+		name := fmt.Sprintf("files/kept-%02d", i)
+		if err := b.Put(t.Context(), name, bytes.NewReader(bytes.Repeat([]byte{byte(i)}, 6<<10)),
+			objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		want, blocks = append(want, name), blockFiles(t, dir)
+	}
+	srv.Shutdown()
+	_, b = start()
+	var each []func()
+	for _, file := range broken(blocks) {
+		each = append(each, unreadable(t, file))
+	}
+	return b, want, func() {
+		for _, back := range each {
+			back()
+		}
 	}
 }
 
