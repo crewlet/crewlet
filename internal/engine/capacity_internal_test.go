@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -3177,11 +3178,10 @@ func TestADatalessMemberMustAcknowledgeASeal(t *testing.T) {
 // store is what that node's boot leaves.
 func bootSeatHost(t *testing.T, e *Engine, backend coord.Backend) []string {
 	t.Helper()
+	seats := []placement.Seat{{ID: uuid.New(), Handle: "ceo"}, {ID: uuid.New(), Handle: "cto"}}
 	host, err := seat.New(seat.Config{
 		Backend: backend, Owner: e.incarnation, NodeID: e.id, Profile: e.profile,
-		Seats: func() []placement.Seat {
-			return []placement.Seat{{Handle: "ceo"}, {Handle: "cto"}}
-		},
+		Seats: func() []placement.Seat { return seats },
 		Ready: e.seatsAdmitted,
 	})
 	if err != nil {

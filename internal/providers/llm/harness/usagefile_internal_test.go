@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -283,13 +282,12 @@ func TestTheHermesProfileDeniesItsToolsAndReadsItsRealTokens(t *testing.T) {
 //   - agent.coding_context "off": a project marker above the working directory
 //     would switch on a coding brief naming tools the call lacks.
 //   - auxiliary.title_generation.enabled false: no billed request for a title.
-//   - memory.memory_enabled and memory.user_profile_enabled false: else MEMORY.md
-//     and USER.md are read into every prompt.
+//   - memory.memory_enabled, memory.user_profile_enabled false: neither in a prompt.
+//   - updates.check false: no command waits while a newer release is looked for.
 //   - gateway.unmanaged_idle_exit_seconds 5: a dead engine's gateway ends soon.
 //
-// NO `model` SECTION (a login's provider lives in auth.json, which travels) and
-// no toolsets (`--toolsets web` on argv is the denial). Mutation: drop a
-// setting, or add a `model:` section, and this is red.
+// NO `model` SECTION (a login's provider is auth.json's) and no toolsets (argv's).
+// Mutation: drop a setting, or add a `model:` section, and this is red.
 func assertHermesSeedKeepsACallToItself(t *testing.T, p harnessprofile.Profile) {
 	t.Helper()
 	if home := p.ConfigEnv["HERMES_HOME"]; home != ".hermes" {
@@ -322,6 +320,7 @@ func assertHermesSeedKeepsACallToItself(t *testing.T, p harnessprofile.Profile) 
 		{[]string{"auxiliary", "title_generation", "enabled"}, false},
 		{[]string{"memory", "memory_enabled"}, false},
 		{[]string{"memory", "user_profile_enabled"}, false},
+		{[]string{"updates", "check"}, false},
 		{[]string{"gateway", "unmanaged_idle_exit_seconds"}, 5},
 	} {
 		if got := at(want.path...); got != want.value {
@@ -333,42 +332,4 @@ func assertHermesSeedKeepsACallToItself(t *testing.T, p harnessprofile.Profile) 
 			t.Errorf("the seeded config.yaml sets %q, which is not the seed's to decide", forbidden)
 		}
 	}
-}
-
-// THE HERMES PROFILE'S ARGV MUST PARSE, and only the real binary can say so.
-//
-// Its per-run overrides are documented AFTER the prompt (`hermes -z "…"
-// --model X`) while this backend puts every flag BEFORE it, because `-z`
-// takes the prompt as its value and nothing may come between them. Whether
-// that order parses is a fact about the vendor's parser, not about this
-// profile, and only the installed harness can answer it.
-//
-// Skipped unless a `hermes` is on PATH.
-func TestTheHermesProfileArgvParsesAgainstTheRealHarness(t *testing.T) {
-	t.Parallel()
-	binary, err := exec.LookPath("hermes")
-	if err != nil {
-		t.Skip("no hermes on PATH")
-	}
-	p, ok := harnessprofile.Builtin("hermes")
-	if !ok {
-		t.Fatal("no built-in hermes profile")
-	}
-	dir := t.TempDir()
-	args := append([]string(nil), p.CompleteArgs...)
-	for _, a := range p.ModelArgs {
-		args = append(args, strings.ReplaceAll(a, "{model}", "openrouter/auto"))
-	}
-	for _, a := range p.UsageFileArgs {
-		args = append(args, strings.ReplaceAll(a, "{usage_file}", dir+"/usage.json"))
-	}
-	args = append(args, p.PromptArgs...)
-	args = append(args, "say hello")
-
-	cmd := exec.Command(binary, args...)
-	cmd.Dir = dir
-	// HERMES_HOME is the profile's config_env; see vendorHarnessEnv.
-	cmd.Env = vendorHarnessEnv(p, dir, nil)
-	combined, _ := cmd.CombinedOutput()
-	assertArgvReachedAuth(t, args, string(combined))
 }

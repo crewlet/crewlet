@@ -3,7 +3,6 @@ package seat
 import (
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 )
@@ -78,9 +77,6 @@ func TestAReclaimAtANewEpochClosesTheOldFence(t *testing.T) {
 	if _, err := f.store.Release(f.ctx, seatResource("ceo"), "peer:1", first+1); err != nil {
 		t.Fatalf("peer release: %v", err)
 	}
-	// Past the backoff dropLostSeat set, so this node may claim again.
-	f.clock.Advance(2 * time.Minute)
-	h.renewNodePresence(f.ctx)
 	h.Sweep(f.ctx)
 
 	second, held := h.EpochFor("ceo")

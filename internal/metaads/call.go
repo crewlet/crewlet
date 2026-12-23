@@ -38,6 +38,9 @@ var (
 	digitsOnly  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,24}$`) })
 )
 
+// isID reports whether v has the shape of an object's ID, never dots alone.
+func isID(v string) bool { return !growth.DotsOnly(v) && pathValue().MatchString(v) }
+
 // reservedParams are the parameters no tool sends: the credentials the engine
 // adds itself, a method override, which would turn a read into a delete, a
 // batch, which would reach anything, and a JSONP callback.
@@ -184,8 +187,8 @@ func fillPath(template string, raw any) (string, string, error) {
 			used, node = used+1, "act_"+v
 			return v
 		}
-		if !pathValue().MatchString(v) {
-			bad = invalid("`path.%s` is the object's ID: letters, digits and . _ ~ : - only.", name)
+		if !isID(v) {
+			bad = invalid("`path.%s` is the object's ID: letters, digits and . _ ~ : - only, and never dots alone.", name)
 			return ph
 		}
 		used, node = used+1, v

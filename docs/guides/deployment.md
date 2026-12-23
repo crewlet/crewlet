@@ -834,7 +834,17 @@ Each attempt gets **5 seconds** to connect and 5 more for TLS and the NATS hands
 
 **The servers must wait as long for a node's CONNECT.** A NATS server cuts a connection whose CONNECT has not arrived within its authorization timeout (2 seconds by default, counted from when it took the connection). The CONNECT follows the server's INFO across the link, so behind a deep queue it arrives later and a node whose connection dropped there is cut before it can authenticate, every time. Set `authorization { timeout: 5 }` in every server's configuration.
 
-**Run NATS server 2.14 or newer.** An older one doesn't know the request that moves a data node's reader back to its checkpoint after a lost delivery: the node waits 1.5 seconds for its answer each time, then deletes the reader and creates it again, which needs the cluster's metadata leader ([what moves a reader](replication.md#a-node-resumes-from-its-rows-never-from-its-reader)).
+**Run NATS server 2.14.10 or a later 2.14 release, or 2.15.3 or newer.** An older one deletes its copy of a whole stream when it cannot read one of that stream's files at a restart. On a single server that is the only copy, and the next node to boot gets a new, empty stream. 2.15.0 to 2.15.2 still do this. A node refuses to start on such a server, and on one whose version it cannot read:
+
+```text
+engine: stream: connect nats: jetstream: an external NATS server must run 2.14.10 or a later 2.14 release, or 2.15.3 or newer: the NATS server at nats://nats-1.internal:4222 runs 2.15.1, which deletes its copy of a whole stream when it cannot read one of that stream's files at a restart, the only copy where one server holds it: upgrade every server of that cluster
+```
+
+A pre-release counts as older than the release it names, so `2.15.3-RC.1` is refused.
+
+The refusal judges only the server a connection is on when its dial completes, which is the leaf node where one stands in front of the cluster. An older server met any other way is logged and not refused, as `jetstream_server_release_unsupported` at `ERROR` with its name and version: one a node reconnects to, once per connection, and one that leads an event stream or a state log when a node starts. A server that leads none of them at that moment is not seen.
+
+**Upgrade every server first, then Crewlet.** Until the last server is done, a node that starts may be refused, so name only the upgraded ones in `stream.url`. A node already running is not stopped.
 
 **Nothing on the way may terminate TCP.** The node reads its own sockets to tell a link still carrying a large message from one carrying nothing (what it read, and what the server's kernel acknowledged), so a buffering proxy between node and servers, a service mesh's sidecar among them, acknowledges for the servers and hides which. Exclude the servers' client port from mesh capture, as a [satellite's leaf link](satellite-nodes.md#what-a-satellite-still-needs) does.
 
@@ -1187,7 +1197,8 @@ store it keeps, in a directory of each engine process's own under the
 process's temporary directory (`$TMPDIR`, else `/tmp`). Every spool of one
 process shares one fixed room of 481.17 MiB and every rebuild another of
 800 MiB, so two engines on one host need it twice, beside what their runs and
-tool servers write there. Nothing checks the room at boot: a take whose spool finds the disk
+tool servers write there, and the 25 MB of [Crewlet's own source](advisor.md#looking-into-a-finding)
+one keeps once the Advisor's model has looked into it. Nothing checks the room at boot: a take whose spool finds the disk
 full keeps nothing, and the turn's next launch continues the newest kept
 session ([A session's spools on its
 node](../concepts/code-sandbox.md#a-sessions-spools-on-its-node)).
@@ -1231,8 +1242,9 @@ against the engine's memory; a `container` box's count against the machine's. Th
 node starts a run only where it has room for what the runs before it used
 ([How many runs a node takes](#how-many-runs-a-node-takes)). Size it for the rest
 too: its host-run harness calls (each `providers.llm` entry's `max_concurrent` of
-them, at 120–630 MiB a call) and a build larger than its agent's last runs made,
-which nothing counts (see [Replica count](#replica-count)). A `container` box can be bounded
+them, at 120–630 MiB a call) and a build larger than its agent's last runs made (see
+[Replica count](#replica-count)). What those take holds the next run back, and stops
+none already at work. A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
 killed inside its container and nowhere else. A browser seat's box holds
 its browser beside the harness, 300 to 600 MiB as measured
@@ -1456,12 +1468,14 @@ the git lanes do.
 
 No setting names a number of runs. A node starts a run in a box on its own machine
 where it has room for it, in memory and in processors, beside the runs at work
-there; one that does not fit waits its turn. Each is counted by what its agent's
-last runs used ([A launch waits for room on its
-node](../concepts/code-sandbox.md#a-launch-waits-for-room-on-its-node)).
+there and whatever else the machine is doing; the message for one that does not fit
+waits on its agent's inbox. Each run is counted by what its agent's last runs used
+([A message waits for room on its
+node](../concepts/code-sandbox.md#a-message-waits-for-room-on-its-node)).
 
-The room is all the engine leaves. Where the machine runs something else too, give
-the agents' runs less of it, in Tier A:
+The room is all the engine leaves. The node sees by itself what another program
+takes now; to keep some for what one may take later, give the agents' runs less of
+the machine, in Tier A:
 
 | Setting | The most the runs are given at once | Unset |
 |---|---|---|
@@ -1473,18 +1487,22 @@ the agents' runs less of it, in Tier A:
 - **They decide when a run starts, and stop none that grows.** What holds a running
   box is the kernel: a `container` box's own `--memory` and `--cpus`, or the limit on
   the engine's container or unit for `direct` boxes.
-- **A check of a change is not counted.** `gitlet.max_checks` says how many of those
-  run at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)).
-- **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, within
-  their namespace's quota ([Kubernetes boxes](../concepts/code-sandbox.md#kubernetes-boxes)).
+- **A check of a change is not one of the runs.** `gitlet.max_checks` says how many of
+  those go at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)),
+  and what they use counts as any other program's does.
+- **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, and a
+  message for one waits for [room in their namespace's
+  quota](../concepts/code-sandbox.md#a-message-waits-for-room-in-the-boxes-quota).
 - A node whose `max_memory_mib` is less than one run takes does not start, and
   refuses a later revision that needs more, naming the least that would do. The room
   is measured once, as the node starts.
 
 `crewlet.executor.box_room.memory_bytes` and `.cores` show how much is held, and
-`.wait` how long launches waited. One waiting past ten minutes raises
+`.wait` how long runs waited to start. One waiting past ten minutes raises
 `box_room_held`, naming the seat waiting longest and what the first in line is short
-of; a node whose launches keep waiting is the Advisor's `sandbox.box_room_held`. A
+of; a node whose agents keep waiting is the Advisor's `sandbox.box_room_held`.
+Agents waiting so for the quota of boxes on Kubernetes raise `box_quota_held`, and
+the Advisor's `sandbox.box_quota_held` for the company. A
 harness whose largest resumed session the node has no room for raises
 `box_line_short`, naming the largest session it resumes there and the memory to add
 ([Alarms](../reference/alarms.md)).

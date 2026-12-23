@@ -571,6 +571,14 @@ func (r *Runner) boxRelease(ctx context.Context, box sandbox.Sandbox, carries ca
 // too, follows shell of its own.
 type startsFrom interface{ startsFrom(paths Paths) string }
 
+// releaseReader is a [Harness] whose release is read by shell of its own, in place
+// of its bare version command ([releaseAsk]): it prints what the command would, or
+// ends non-zero, its error stream opening on why. releaseWait is how long it has.
+type releaseReader interface {
+	releaseShell(paths Paths) string
+	releaseWait() time.Duration
+}
+
 // releaseIn is [Runner.boxRelease] of h, whose carrier is carries.
 func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carrier) (release, silent string, err error) {
 	paths := PathsFor(box)
@@ -579,7 +587,11 @@ func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carr
 		return "", "", err
 	}
 	ask := "PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; ` + version
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(ask), sandbox.ExecOptions{TimeoutSec: harnessVersionWait.Seconds()})
+	wait := harnessVersionWait
+	if r, ok := h.(releaseReader); ok {
+		wait = r.releaseWait()
+	}
+	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(ask), sandbox.ExecOptions{TimeoutSec: wait.Seconds()})
 	if err != nil {
 		return "", "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
 	}

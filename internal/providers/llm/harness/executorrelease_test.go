@@ -163,11 +163,11 @@ func TestAProbeThatDidNotFinishFailed(t *testing.T) {
 	}{
 		"ended well":             {rawResult{}, ""},
 		"refused":                {rawResult{exitCode: 2}, "exited 2"},
-		"out of time":            {rawResult{timedOut: true}, "did not finish within 10s"},
-		"out of time and killed": {rawResult{timedOut: true, exitCode: -1}, "did not finish within 10s"},
+		"out of time":            {rawResult{timedOut: true}, "did not finish within 7s"},
+		"out of time and killed": {rawResult{timedOut: true, exitCode: -1}, "did not finish within 7s"},
 		"cut inside a line":      {rawResult{cutLine: true}, "did not finish: its stdout ended inside a line"},
 	} {
-		if got := probeFailed(&tc.res); (tc.want == "") != (got == "") || !strings.HasPrefix(got, tc.want) {
+		if got := probeFailed(&tc.res, 7*time.Second); (tc.want == "") != (got == "") || !strings.HasPrefix(got, tc.want) {
 			t.Errorf("%s: the probe failed as %q, want %q", name, got, tc.want)
 		}
 		said := probeMeans(&tc.res, "/bin/one", "sub", "it is likely another")

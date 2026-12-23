@@ -54,6 +54,11 @@ func (r BoxRoom) past(room BoxRoom) BoxRoom {
 // the whole of it, and so runs alone rather than never.
 func (r BoxRoom) Within(room BoxRoom) BoxRoom { return r.minus(r.past(room)) }
 
+// most is the larger of each of r and o.
+func (r BoxRoom) most(o BoxRoom) BoxRoom {
+	return BoxRoom{Memory: max(r.Memory, o.Memory), CPU: max(r.CPU, o.CPU)}
+}
+
 // LogValue is r on a log line.
 func (r BoxRoom) LogValue() slog.Value {
 	return slog.GroupValue(slog.Int64("memory_mib", r.Memory>>20), slog.Int64("cpu_millicores", r.CPU))
@@ -65,9 +70,11 @@ func (r BoxRoom) LogValue() slog.Value {
 var ErrBoxTooHeavy = errors.New("sandbox: the run needs more room than the node has for its boxes")
 
 // BoxMeter is told what the budget measures: each wait and how it ended, what is
-// held whenever it moves, and the bytes each correction a recount made moved.
+// held whenever it moves, and the bytes each correction a recount made moved; and each
+// wait of a turn whose box is a pod, for room the budget has no say in.
 type BoxMeter interface {
 	BoxWaited(granted bool, waited time.Duration)
+	PodWaited(waited time.Duration)
 	BoxHeld(held BoxRoom)
 	BoxCorrected(bytes int64)
 }
@@ -98,6 +105,11 @@ type BoxBudget struct {
 	granted map[*BoxAdmission]BoxRoom
 	// queue is the waiting admissions, in arrival order.
 	queue []*boxWaiter
+	// others is what of the room anything but the runs at work was last found to use
+	// ([BoxBudget.Observe]), and watch is told whenever a turn that found no room may
+	// now ([Coordinator.callForRoom]), under mu.
+	others BoxRoom
+	watch  func()
 }
 
 // BoxHold is what a box holds of its node's machine: the room of the job in it, by
@@ -114,10 +126,14 @@ type boxWaiter struct {
 }
 
 // BoxAdmission is one launch's hold: given back by [BoxAdmission.Release] where
-// the launch opens no box, or moved onto the run by [BoxAdmission.Bind].
+// the launch opens no box, or moved onto the run by [BoxAdmission.Bind]. turn is the
+// launch's, under the budget's mu ([BoxAdmission.For]).
 type BoxAdmission struct {
 	b     *BoxBudget
 	holds BoxRoom
+	turn  string
+	// launch is the job it was opened as, once a row names one ([BoxAdmission.OpenedAs]).
+	launch string
 }
 
 // NewBoxBudget is a budget of room told to meter (nil measures nothing).
@@ -128,6 +144,14 @@ func NewBoxBudget(room BoxRoom, meter BoxMeter) *BoxBudget {
 		meter.BoxHeld(BoxRoom{})
 	}
 	return b
+}
+
+// tell has watch called, under the budget's lock, whenever a turn that found no room
+// may have some now.
+func (b *BoxBudget) tell(watch func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.watch = watch
 }
 
 // Room is what the budget admits against; the zero room where it keeps none.
@@ -144,31 +168,46 @@ func (b *BoxBudget) keeps() bool { return b.Room().Memory > 0 }
 // Admit waits, within ctx and in arrival order, for the room needs asks,
 // calling waiting once where it has to wait. A budget with no room of its own
 // admits at once and holds nothing.
-func (b *BoxBudget) Admit(ctx context.Context, needs BoxRoom, waiting func()) (*BoxAdmission, error) {
+//
+// had is what the launch's turn has held since it started ([Coordinator.ClaimRoom]),
+// nil for none, given up for this admission: needs within it are admitted at once,
+// the wait counted as the turn took it, and more is asked for HOLDING NOTHING, or
+// two launches could each wait for what the other holds.
+func (b *BoxBudget) Admit(ctx context.Context, needs BoxRoom, had *BoxAdmission,
+	waiting func()) (*BoxAdmission, error) {
+
 	if !b.keeps() {
 		return &BoxAdmission{}, nil
 	}
 	if needs.Memory <= 0 || needs.CPU < 0 || needs.past(b.room) != (BoxRoom{}) {
+		had.Release()
 		return nil, fmt.Errorf("%w: %d bytes and %d millicores of %d and %d", ErrBoxTooHeavy, needs.Memory,
 			needs.CPU, b.room.Memory, b.room.CPU)
 	}
 	began := b.now()
 	b.mu.Lock()
-	if len(b.queue) == 0 && b.fitsLocked(needs) {
+	held, holds := b.granted[had]
+	delete(b.granted, had)
+	if holds && needs.past(held) == (BoxRoom{}) || len(b.queue) == 0 && b.fitsLocked(needs) {
 		a := b.grantLocked(needs)
+		b.dispatchLocked()
 		b.mu.Unlock()
-		b.waited(true, began)
+		if !holds {
+			b.waited(true, b.now().Sub(began))
+		}
 		return a, nil
 	}
 	w := &boxWaiter{needs: needs, ready: make(chan *BoxAdmission, 1)}
 	b.queue = append(b.queue, w)
+	b.dispatchLocked()
+	b.heldChangedLocked()
 	b.mu.Unlock()
 	if waiting != nil {
 		waiting()
 	}
 	select {
 	case a := <-w.ready:
-		b.waited(true, began)
+		b.waited(true, b.now().Sub(began))
 		return a, nil
 	case <-ctx.Done():
 		b.mu.Lock()
@@ -182,9 +221,120 @@ func (b *BoxBudget) Admit(ctx context.Context, needs BoxRoom, waiting func()) (*
 			b.dropLocked(w)
 		}
 		b.mu.Unlock()
-		b.waited(false, began)
+		b.waited(false, b.now().Sub(began))
 		return nil, ctx.Err()
 	}
+}
+
+// turnRoom is the room a turn about to start asks for its run in one place, the node's
+// machine or the boxes' namespace ([podRoom.lacks]): what it needs, beside what each turn
+// before it in line needs, and what it is to leave free. further is whether its agent has
+// a run going.
+type turnRoom struct {
+	needs, leaves RunRoom
+	beside        []RunRoom
+	further       bool
+}
+
+// fits reports whether t's run has room now.
+func (b *BoxBudget) fits(t turnRoom) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lacksLocked(t) == (BoxRoom{})
+}
+
+// take holds what t's run needs where it has room now, and is nil where it has not.
+func (b *BoxBudget) take(t turnRoom) *BoxAdmission {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.lacksLocked(t) != (BoxRoom{}) {
+		return nil
+	}
+	return b.grantLocked(t.needs.Host)
+}
+
+// lacks is how much more room t's run needs than there is.
+func (b *BoxBudget) lacks(t turnRoom) BoxRoom {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lacksLocked(t)
+}
+
+// lacksLocked is how much more room t's run needs than there is; a run that needs
+// none lacks none. The launches waiting go first: each holds its seat and the
+// node's turn, where a turn not started holds nothing.
+//
+// WHAT ELSE USES THE MACHINE COUNTS TOO, since a launch's word is only on what runs
+// at work may take: its memory against every turn, and its processors only against
+// an agent's further run, since a busy machine slows runs down and ends none, and an
+// idle agent kept waiting by one run's build would answer nobody. Never with nothing
+// held, so that one run can always go.
+func (b *BoxBudget) lacksLocked(t turnRoom) BoxRoom {
+	if t.needs.Host == (BoxRoom{}) {
+		return BoxRoom{}
+	}
+	all := b.heldLocked()
+	for _, ahead := range t.beside {
+		all = all.plus(ahead.Host)
+	}
+	for _, w := range b.queue {
+		all = all.plus(w.needs)
+	}
+	if all != (BoxRoom{}) {
+		all.Memory += b.others.Memory
+		if t.further {
+			all.CPU += b.others.CPU
+		}
+	}
+	return all.plus(t.leaves.Host).plus(t.needs.Host).past(b.room)
+}
+
+// BoxUsed is what a box on the node's machine was found to use, and the turn it was made
+// for.
+type BoxUsed struct {
+	Box, Turn string
+	Uses      BoxRoom
+}
+
+// Observe takes what the node's machine was found to have free for its runs, and what
+// each box on it uses: whatever of the room is neither free nor used by a run at work,
+// as far as it holds it, something else has. A box still being set up is its launch's,
+// found by the turn. A figure not measured is math.MaxInt64, and used is nil where the
+// boxes could not be listed, which hold nothing back.
+func (b *BoxBudget) Observe(free BoxRoom, used []BoxUsed) {
+	if !b.keeps() {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	others := BoxRoom{Memory: b.room.Memory - min(free.Memory, b.room.Memory),
+		CPU: b.room.CPU - min(free.CPU, b.room.CPU)}
+	for box, hold := range b.bound {
+		others = others.minus(hold.Room.found(used, func(u BoxUsed) bool { return u.Box == box }))
+	}
+	for a, holds := range b.granted {
+		others = others.minus(holds.found(used, func(u BoxUsed) bool {
+			_, bound := b.bound[u.Box]
+			return !bound && a.turn != "" && u.Turn == a.turn
+		}))
+	}
+	b.others = others.most(BoxRoom{})
+	b.heldChangedLocked()
+}
+
+// found is what of r, a hold, the boxes that are its were found to use, all of it where
+// none could be listed.
+func (r BoxRoom) found(used []BoxUsed, its func(BoxUsed) bool) BoxRoom {
+	if used == nil {
+		return r
+	}
+	var uses BoxRoom
+	for _, u := range used {
+		if its(u) {
+			uses = uses.plus(BoxRoom{Memory: min(r.Memory, u.Uses.Memory), CPU: min(r.CPU, u.Uses.CPU)})
+		}
+	}
+	return BoxRoom{Memory: min(r.Memory, uses.Memory), CPU: min(r.CPU, uses.CPU)}
 }
 
 // Short is how much more room the admission at the head of the queue needs
@@ -209,6 +359,29 @@ func (b *BoxBudget) Holds(box string) BoxRoom {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.bound[box].Room
+}
+
+// For names the turn a's launch is of, by which its box is found while it is being set
+// up, before a holds it by its id ([BoxBudget.Observe]).
+func (a *BoxAdmission) For(turn string) {
+	if a == nil || a.b == nil {
+		return
+	}
+	a.b.mu.Lock()
+	defer a.b.mu.Unlock()
+	a.turn = turn
+}
+
+// OpenedAs names the job a's launch was opened as, whose row names its box a moment
+// before the hold moves onto it ([BoxAdmission.Bind]): a recount in between counts a
+// alone.
+func (a *BoxAdmission) OpenedAs(launch string) {
+	if a == nil || a.b == nil {
+		return
+	}
+	a.b.mu.Lock()
+	defer a.b.mu.Unlock()
+	a.launch = launch
 }
 
 // Bind moves a's hold onto box for launch, whose job is started in it. The box
@@ -375,10 +548,21 @@ func (b *BoxBudget) Counted() bool {
 	return b.counted
 }
 
-// atWorkLocked is what held has box holding, nothing for a job known over.
+// admittedLocked reports whether an admission not bound yet stands for launch.
+func (b *BoxBudget) admittedLocked(launch string) bool {
+	for a := range b.granted {
+		if launch != "" && a.launch == launch {
+			return true
+		}
+	}
+	return false
+}
+
+// atWorkLocked is what held has box holding, nothing for a job known over or one
+// whose launch's admission holds its room still ([BoxAdmission.OpenedAs]).
 func (b *BoxBudget) atWorkLocked(box string, held map[string]BoxHold) BoxHold {
 	hold := held[box]
-	if over, known := b.over[box]; known && over == hold.Launch {
+	if over, known := b.over[box]; known && over == hold.Launch || b.admittedLocked(hold.Launch) {
 		return BoxHold{}
 	}
 	return hold
@@ -392,6 +576,16 @@ func (b *BoxBudget) Held() BoxRoom {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.heldLocked()
+}
+
+// Others is what of the room anything but the runs at work was last found to use.
+func (b *BoxBudget) Others() BoxRoom {
+	if b == nil {
+		return BoxRoom{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.others
 }
 
 // fitsLocked reports whether needs fits beside what is held.
@@ -459,17 +653,29 @@ func (b *BoxBudget) dropLocked(w *boxWaiter) {
 		}
 	}
 	b.dispatchLocked()
+	b.heldChangedLocked()
 }
 
+// heldChangedLocked says what is held now, and has the turns waiting for room
+// judged again.
 func (b *BoxBudget) heldChangedLocked() {
 	if b.meter != nil {
 		b.meter.BoxHeld(b.heldLocked())
 	}
+	if b.watch != nil {
+		b.watch()
+	}
 }
 
-func (b *BoxBudget) waited(granted bool, began time.Time) {
+func (b *BoxBudget) waited(granted bool, waited time.Duration) {
 	if b.meter != nil {
-		b.meter.BoxWaited(granted, b.now().Sub(began))
+		b.meter.BoxWaited(granted, waited)
+	}
+}
+
+func (b *BoxBudget) podWaited(waited time.Duration) {
+	if b != nil && b.meter != nil {
+		b.meter.PodWaited(waited)
 	}
 }
 

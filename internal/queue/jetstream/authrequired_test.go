@@ -301,7 +301,7 @@ func TestTheAddressesBehindOneNameAreDialledInRandomOrder(t *testing.T) {
 }
 
 // THE INFO JUDGED IS THE ONE OF THE SERVER THE CLIENT IS ON, by the server_id
-// it names, not the dialer's newest connection (see heldToAuthentication). A
+// it names, not the dialer's newest connection (see heldToItsInfo). A
 // client on no server is refused as having lost its connection, and once the
 // dial has asked, the dialer records nothing more.
 //
@@ -400,7 +400,7 @@ func TestTheINFOJudgedIsTheOneOfTheServerTheClientIsOn(t *testing.T) {
 			t.Fatalf("connect: %v", err)
 		}
 		nc.Close()
-		_, err = heldToAuthentication(nc, recorded, srv.URL())
+		_, err = heldToItsInfo(nc, recorded, srv.URL())
 		if err == nil || errors.Is(err, ErrUnauthenticatedBroker) {
 			t.Fatalf("err = %v, want a refusal for a lost connection, not a "+
 				"finding about a server that authenticates", err)

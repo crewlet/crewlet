@@ -79,9 +79,9 @@ func TestAHeldSeatsRunIsHandedNothingUntilTheLift(t *testing.T) {
 			for i, writer := range []string{"ceo", "lead", "boss"} {
 				want = append(want, r.post(t, writer, "chat:C1", "and mind the EU region", uint64(7+i)).ID.String())
 			}
-			memo := newRouteMemo()
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+			route := newSeatRoute()
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
 			if got := r.filed(t); len(got) != 0 {
 				t.Fatalf("a held seat's run was handed %v, want nothing until the lift", got)
 			}
@@ -89,7 +89,7 @@ func TestAHeldSeatsRunIsHandedNothingUntilTheLift(t *testing.T) {
 				t.Errorf("counted %v while it was held, want each message once, %v", got, want)
 			}
 			tc.lift(ctx, r.e)
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
 			if got := r.filed(t); !slices.Equal(got, want) {
 				t.Errorf("after the lift the run's record holds %v, want %v in that order", got, want)
 			}
@@ -206,14 +206,14 @@ func TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun(t *testing.T) {
 			counts := r.routedCounts(t)
 			tc.keeps(t, r)
 			ev := r.post(t, "ceo", tc.conversation, "and mind the EU region", 7)
-			memo := newRouteMemo()
+			route := newSeatRoute()
 			for range 2 {
-				r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+				r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route)
 			}
 			if got, want := counts(), (map[string]uint64{tc.want: 1}); !maps.Equal(got, want) {
 				t.Errorf("counted %v, want %v", got, want)
 			}
-			if got := memo.done(r.job, ev.ID.String()); got != tc.decided {
+			if got := route.memo.done(r.job, ev.ID.String()); got != tc.decided {
 				t.Errorf("decided for the job %v, want %v", got, tc.decided)
 			}
 		})
@@ -237,7 +237,7 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	for i := range holds + 1 {
 		said = append(said, r.post(t, "ceo", "chat:C1", "ok", uint64(7+i)))
 	}
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 	var want []string
 	for _, ev := range said[:holds] {
 		want = append(want, ev.ID.String())
@@ -250,7 +250,7 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 	}
 	for i, writer := range []string{"lead", "boss"} {
 		ev := r.post(t, writer, "chat:C1", "stop, wrong region", uint64(100+i))
-		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 		if got := r.filed(t); !slices.Contains(got, ev.ID.String()) {
 			t.Errorf("%s's message found no room on the run's record behind the colleague's %d", writer, holds)
 		}
@@ -266,7 +266,7 @@ func TestAMessagePastARunsCapIsLeftToATurnOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := counts()["refused/wakes_spent"]
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); slices.Contains(got, closed.ID.String()) {
 		t.Error("the requester's event took room kept for what they say")
 	}
@@ -322,7 +322,7 @@ func TestAMessageAboutTwoRunsWorkJoinsOneOfThem(t *testing.T) {
 			}
 			// A FRESH MEMO EACH READ, as after a restart: the records say who took it.
 			for range 3 {
-				r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 			}
 			for turn, holds := range want {
 				if got := len(wakeItems(mustRow(t, r.store, turn).Steer.Notes)); got != holds {

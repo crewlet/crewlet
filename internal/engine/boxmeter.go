@@ -90,10 +90,12 @@ func (e *Engine) meterBoxes(ctx context.Context, claim schedule.DutyFunc) bool {
 
 // sayBoxPods says what the boxes on Kubernetes use together: to the fleet on this
 // node's status record ([Engine.statusRecordRows]), and to a collector by its
-// gauges. Nil, from a pass that read none, WITHDRAWS both: a node the duty has left
-// would go on saying its last reading beside the new holder's.
+// gauges. Nil, from a pass that read none, WITHDRAWS both, at once: a node the duty has
+// left would go on saying its last reading beside the new holder's.
 func (e *Engine) sayBoxPods(pods *coord.BoxPods) {
-	e.boxPods.Store(pods)
+	if was := e.boxPods.Swap(pods); (was == nil) != (pods == nil) {
+		e.statusRowsMoved()
+	}
 	g := machineGauges{e.metrics}
 	now := cmp.Or(pods, &coord.BoxPods{})
 	for purpose, open := range map[string]int{"run": now.Runs, "check": now.Checks} {

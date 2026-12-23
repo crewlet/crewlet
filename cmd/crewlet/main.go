@@ -1951,6 +1951,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	if err != nil {
 		return nil, err
 	}
+	// ONE INDEX OF THE DOCUMENTATION, built at its first search, for the assistant
+	// and the Advisor.
+	docs := engineDocs()
 	// The contextcheck exemption is for the two push ticks this constructor
 	// registers (roster re-send, health frame): each makes a bounded context
 	// of its own, correct per [api.tickReadBudget] and
@@ -2065,8 +2068,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// What whatever runs the engine withholds, refused where each is
 			// read (ADR-0209).
 			Withheld: engine.WithheldFeatures(e),
-			// What the Advisor's model pass runs on (ADR-0164).
+			// What the Advisor's model runs on (ADR-0164), the documentation it looks a
+			// problem up in, the one index the assistant searches, and the engine's source.
 			AdvisorModel: engine.AdvisorModels(e),
+			EngineDocs:   docs,
+			EngineSource: engineSource(),
 			// The company's one knowledge backend, behind the seam a seat's
 			// own turn searches through. Nil when none is configured, leaving
 			// the question unregistered rather than answering an empty search
@@ -2268,7 +2274,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// The Dashboard Assistant, after the hand-over above: the writes a person
 	// may propose are the operator surface's verdict. Its service is closed
 	// by every return path without a surface, and by the surface's stop.
-	assistantSvc, err := mountAssistant(ctx, boot, e, &opts)
+	assistantSvc, err := mountAssistant(ctx, boot, e, docs, &opts)
 	if err != nil {
 		return nil, err
 	}

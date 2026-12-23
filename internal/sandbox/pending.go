@@ -1080,7 +1080,7 @@ type PendingRun struct {
 
 	// RoomWaitSince is when the launching run began waiting for room on its
 	// node ([BoxBudget]), which every reader of the run shows; zero where it
-	// waits for none. Cleared by the attach that names its box.
+	// waits for none, and once it is admitted.
 	RoomWaitSince time.Time `json:"room_wait_since,omitzero"`
 
 	// Placement is which configured backend holds this run's box.
@@ -2666,8 +2666,9 @@ type PendingStore interface {
 	ReleaseBox(ctx context.Context, turnID string) error
 
 	// MarkRoomWait stamps a launching run as waiting, since at, for room on
-	// its node ([PendingRun.RoomWaitSince]); a run past launching is left as it
-	// stands. The attach naming its box clears it.
+	// its node ([PendingRun.RoomWaitSince]), a zero at as waiting no more; a run
+	// past launching is left as it stands. The attach naming its box clears it
+	// too, for a clear that did not land.
 	MarkRoomWait(ctx context.Context, turnID string, at time.Time) error
 
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE

@@ -210,6 +210,16 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/sessions.go:sessionLabel": {vendor, []string{
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
 	}},
+	// WHAT THE ADVISOR'S MODEL READS OF THE COMPANY, and what it wrote of it before: a logged
+	// error quotes a vendor, a work item what a customer typed, and no read says which, so all
+	// of it is an outsider's.
+	"internal/advisor/modelpass/reading.go:fenced": {vendor, []string{
+		"internal/advisor/modelpass.TestALookReadsEveryAnswerAsSomebodyElsesWords",
+		"internal/advisor/modelpass.TestADeepRunReadsEveryAnswerAsSomebodyElsesWords",
+		"internal/advisor/modelpass.TestThePassReadsAFindingAModelWroteAsSomebodyElsesWords",
+		"internal/advisor/modelpass.TestAReportsSummaryIsKeptOnlyWhereItsNumbersAreTheReports",
+		"internal/advisor/modelpass.TestATakeoverReadsWhatTheRunBeforeWroteAsSomebodyElsesWords",
+	}},
 	"internal/assistant/catalog/writes.go:answersRun": {vendor, []string{
 		"internal/agent/builtin.TestAnExecutorsAskIsReadAtOneTrustThroughEveryDoor",
 		"internal/assistant.TestARunAnswersReceiptIsReadAtTheRunsTrust",

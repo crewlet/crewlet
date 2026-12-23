@@ -272,8 +272,8 @@ func TestEveryHarnessChildWritesIntoRegularFiles(t *testing.T) {
 	if _, err := ask(t, p, llm.Request{}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if v, err := p.probeVersion(t.Context()); err != nil || v == "" {
-		t.Fatalf("probeVersion = %q, %v", v, err)
+	if v, failed, err := p.probeVersion(t.Context()); err != nil || v == "" {
+		t.Fatalf("probeVersion = %q, %q, %v", v, failed, err)
 	}
 	if _, err := p.LoginStatus(t.Context()); err != nil {
 		t.Fatalf("LoginStatus: %v", err)

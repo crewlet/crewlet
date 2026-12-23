@@ -69,7 +69,7 @@ Crewlet checks the token before it keeps it and on every pass: your app's, an Em
 | `operate` | Also make, at once, a change that raises no spend and shows nobody anything new, and ask for any spend or anything customers see |
 | `administer` | Also ask for account changes, production events and archives or deletes, which Meta cannot undo |
 
-A seat names the ad accounts it may touch (`ad_accounts`, required while on). Every object a call names, in its path, its parameters or a filter, is read for the ad account Meta answers it belongs to and refused outside the seat's; a Page, app, pixel or Instagram account a change names must be connected to that ad account. What no ad account owns (the business portfolio, Pages, pixels, catalogs, apps, billing) is reached only by a seat given `business_resources: true`. A list that can name another ad account's objects answers the seat's alone, and a field expansion (`fields=adsets{...}`) is refused.
+A seat names the ad accounts it may touch (`ad_accounts`, required while on). Every object a call names, in its path, its parameters or a filter, is read for the ad account Meta answers it belongs to and refused outside the seat's; a Page, app, pixel or Instagram account a change names must be connected to that ad account. What no ad account owns (the business portfolio, Pages, pixels, catalogs, apps, billing) is reached only by a seat given `business_resources: true`. A list that can name another ad account's objects answers the seat's alone, and a field expansion (`fields=adsets{...}`) is refused. An ID in a path is letters, digits and `. _ ~ : -`, never dots alone; any other is refused.
 
 ## The agents' tools
 

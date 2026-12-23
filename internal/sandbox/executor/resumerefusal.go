@@ -161,9 +161,13 @@ func (ClaudeCode) resumeRefusals() []resumeRefusal {
 }
 
 // resumeRefusals implements [resumeRefuser]: a log Muse Code cannot replay, by a
-// line or a schema version it does not read (1.4.25 and 1.5.1).
+// line or a schema version it does not read (1.4.25 and 1.5.1), and one without
+// what it admitted of a rules file (1.4.25, 1.5.1 and 1.5.4, [Muse.ownFields]).
 func (Muse) resumeRefusals() []resumeRefusal {
-	return []resumeRefusal{{opens: "retained session cannot be replayed: typed resume target is invalid: "}}
+	return []resumeRefusal{
+		{opens: "retained session cannot be replayed: typed resume target is invalid: "},
+		{opens: "retained permission history is incomplete"},
+	}
 }
 
 // resumeRefusals implements [resumeRefuser]: a conversation Antigravity CLI does

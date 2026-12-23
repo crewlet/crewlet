@@ -58,18 +58,6 @@ func getBytes(t *testing.T, b *s3obj.Backend, name string, off, n int64) ([]byte
 	return io.ReadAll(r)
 }
 
-// waitFor polls cond until it holds, failing the case with what after the
-// deadline.
-func waitFor(t *testing.T, within time.Duration, what string, cond func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(within); !cond(); {
-		if time.Now().After(deadline) {
-			t.Fatalf("after %v: %s", within, what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // openInProcess is a backend over srv reached in process
 // ([s3fake.Server.InProcess]), for a case in a synctest bubble: there the
 // bucket's latency and pace are the bubble's clock and the reader's own work
@@ -359,112 +347,91 @@ func TestARangeOfAnObjectReplacedMidReadFailsTheRead(t *testing.T) {
 	}
 }
 
-// A RANGE THAT FAILS ENDS THE RANGES AFTER IT AT ONCE, while every range
-// before it still lands and is handed out: the read cannot get past the
-// failure, so a range behind it moving its bytes — and holding a connection
-// and a spare buffer — is paying for nothing. And once a range has failed
-// the read asks for no range more, and puts no buffer to a new one.
+// A RANGE THAT FAILS ENDS THE RANGES AFTER IT AT ONCE, while every range before
+// it still lands and is handed out: the read cannot get past the failure, so a
+// range behind it would hold a connection and a spare buffer for nothing. Nor
+// is a range asked for once one has failed, or a buffer put to a new one.
 //
-// The third range is answered 412 — the object replaced under it — while the
-// fourth and fifth, asked beside it, are still crossing from the bucket at a
-// second a range and the reader has stopped at the start of the second. Both
-// must leave the bucket before the reader moves; once it does, it is handed
-// the second range and then the failure, and nothing past the third is ever
-// asked for again.
+// The third range is refused (412, the object replaced under it) while the
+// fourth and fifth are still crossing at a second a range, and the reader then
+// stops at the start of the second: both must have left the bucket before it
+// goes on. IN A BUBBLE ([openInProcess]): on a loaded machine's clock the two
+// landed by themselves first, so the bucket held nothing while the read had
+// yet to hear of the refusal, and it rightly asked for the sixth.
 func TestAFailedRangeEndsTheRangesAfterIt(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	// A SECOND A RANGE, so the ranges behind the failed one are still on
 	// their way unless something ends them.
 	srv.ConnBytesPerSecond = part
-	b, other := open(t, srv, ""), open(t, srv, "")
-	old := seeded(6*part, 10)
-	putBytes(t, b, "failing", old)
+	synctest.Test(t, func(t *testing.T) {
+		b, other := openInProcess(t, srv), openInProcess(t, srv)
+		old := seeded(6*part, 10)
+		putBytes(t, b, "failing", old)
 
-	var (
-		fourth, fifth = make(chan struct{}), make(chan struct{})
-		failed        = make(chan struct{})
-		settled       = make(chan struct{})
-		once          [3]sync.Once
-		late          atomic.Int64
-	)
-	srv.GetHook = func(_ string, start int64) {
-		select {
-		case <-settled:
-			if start > 2*part {
+		var refused atomic.Bool
+		var late atomic.Int64
+		srv.GetHook = func(_ string, start int64) {
+			switch {
+			case refused.Load():
 				late.Add(1)
-			}
-			return
-		default:
-		}
-		switch start {
-		case 3 * part:
-			once[0].Do(func() { close(fourth) })
-		case 4 * part:
-			once[1].Do(func() { close(fifth) })
-		case 2 * part:
-			// THE FOURTH AND FIFTH READ THE OBJECT BEFORE IT IS
-			// REPLACED, so they are moving its bytes when the third
-			// fails.
-			for _, ch := range []chan struct{}{fourth, fifth} {
-				select {
-				case <-ch:
-				case <-time.After(30 * time.Second):
-					t.Error("the fourth and fifth ranges were never asked for beside the third")
-					return
+			case start == 2*part:
+				// THE FOURTH AND FIFTH READ THE OBJECT BEFORE IT IS
+				// REPLACED, so they are moving its bytes when the third
+				// fails: the bubble's clock moves only once both are.
+				time.Sleep(50 * time.Millisecond)
+				if n := srv.GetsInHand(); n != 5 {
+					t.Errorf("the third range was refused with %d gets in the bucket's hand; want the "+
+						"first two, the fourth and the fifth beside it", n)
 				}
-			}
-			time.Sleep(50 * time.Millisecond)
-			once[2].Do(func() {
 				putBytes(t, other, "failing", bytes.Repeat([]byte{0xee}, len(old)))
-				close(failed)
-			})
+				refused.Store(true)
+			}
 		}
-	}
 
-	r, err := b.Get(readCtx(t), "failing", 0, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	first := make([]byte, part)
-	if _, err := io.ReadFull(r, first); err != nil {
-		t.Fatalf("the first range: %v", err)
-	}
-	select {
-	case <-failed:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the third range was never asked for")
-	}
-	waitFor(t, 500*time.Millisecond, "the ranges after a failed one were still at the bucket", func() bool {
-		return srv.GetsInHand() == 0
+		r, err := b.Get(readCtx(t), "failing", 0, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Close() }()
+		first := make([]byte, part)
+		if _, err := io.ReadFull(r, first); err != nil {
+			t.Fatalf("the first range: %v", err)
+		}
+		// THE READER STOPS HERE: the second range has landed, and the fourth
+		// and fifth would take four tenths of a second more.
+		time.Sleep(100 * time.Millisecond)
+		if n := srv.GetsInHand(); n != 0 {
+			t.Fatalf("%d gets were still in the bucket's hand half a second after the third range failed; "+
+				"want the ranges after it ended at once", n)
+		}
+
+		rest, err := io.ReadAll(r)
+		if err == nil || !strings.Contains(err.Error(), "changed while it was read") {
+			t.Fatalf("past its first range the read answered %d bytes, %v; want the second range and "+
+				"then the failure", len(rest), err)
+		}
+		if !bytes.Equal(rest, old[part:2*part]) {
+			t.Fatalf("before its failure the read handed out %d bytes; want the second range whole", len(rest))
+		}
+		synctest.Wait()
+		if n := late.Load(); n != 0 {
+			t.Fatalf("%d ranges were asked for after one had failed; want none", n)
+		}
+		// THE THIRD, FOURTH AND FIFTH RANGES' BUFFERS, until Close: the
+		// second's went back to the node once it was handed out, rather than
+		// to a range the read would never reach.
+		if held := s3obj.SparesHeld(b); held != s3obj.PartsInFlight-1 {
+			t.Fatalf("a read whose third range failed held %d spares once the second was handed "+
+				"out, want %d", held, s3obj.PartsInFlight-1)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if held := s3obj.SparesHeld(b); held != 0 {
+			t.Fatalf("a closed read kept %d of the node's spare part buffers", held)
+		}
 	})
-	close(settled)
-
-	rest, err := io.ReadAll(r)
-	if err == nil || !strings.Contains(err.Error(), "changed while it was read") {
-		t.Fatalf("past its first range the read answered %d bytes, %v; want the second range and "+
-			"then the failure", len(rest), err)
-	}
-	if !bytes.Equal(rest, old[part:2*part]) {
-		t.Fatalf("before its failure the read handed out %d bytes; want the second range whole", len(rest))
-	}
-	if n := late.Load(); n != 0 {
-		t.Fatalf("%d ranges past the failed one were asked for after it failed", n)
-	}
-	// THE THIRD, FOURTH AND FIFTH RANGES' BUFFERS, until Close: the
-	// second's went back to the node once it was handed out, rather than
-	// to a range the read would never reach.
-	if held := s3obj.SparesHeld(b); held != s3obj.PartsInFlight-1 {
-		t.Fatalf("a read whose third range failed held %d spares once the second was handed "+
-			"out, want %d", held, s3obj.PartsInFlight-1)
-	}
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if held := s3obj.SparesHeld(b); held != 0 {
-		t.Fatalf("a closed read kept %d of the node's spare part buffers", held)
-	}
 }
 
 // A RANGE READ AHEAD IS HANDED OUT AS IT LANDS, a piece at a time, never only
@@ -477,83 +444,107 @@ func TestAFailedRangeEndsTheRangesAfterIt(t *testing.T) {
 // The bucket begins the second range only once the reader has drained the
 // first, and sends it at a pace that takes four seconds: the reader's next
 // Read must answer with the piece that has landed rather than wait for the
-// rest.
+// rest. In a bubble ([openInProcess]), where no reader comes four seconds late.
 func TestARangeReadAheadIsHandedOutAsItLands(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	srv.ConnBytesPerSecond = 16 << 10
-	drained := make(chan struct{})
-	srv.GetHook = func(_ string, start int64) {
-		if start == part {
-			select {
-			case <-drained:
-			case <-time.After(30 * time.Second):
-				t.Error("the reader never drained its first range")
+	synctest.Test(t, func(t *testing.T) {
+		drained := make(chan struct{})
+		srv.GetHook = func(_ string, start int64) {
+			if start == part {
+				select {
+				case <-drained:
+				case <-t.Context().Done(): // the case failed first
+				}
 			}
 		}
-	}
-	b := open(t, srv, "")
-	data := seeded(2*part, 7)
-	putBytes(t, b, "paced", data)
+		b := openInProcess(t, srv)
+		data := seeded(2*part, 7)
+		putBytes(t, b, "paced", data)
 
-	r, err := b.Get(readCtx(t), "paced", 0, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	first := make([]byte, part)
-	if _, err := io.ReadFull(r, first); err != nil || !bytes.Equal(first, data[:part]) {
-		t.Fatalf("the first range read %v; want its bytes", err)
-	}
-	close(drained)
-	next := make([]byte, part)
-	n, err := r.Read(next)
-	if err != nil || n == 0 || !bytes.Equal(next[:n], data[part:part+n]) {
-		t.Fatalf("the second range's first Read = %d bytes, %v; want the bytes that had landed", n, err)
-	}
-	if n == part {
-		t.Fatalf("the second range was handed out only once all %d of its bytes had landed, "+
-			"where a piece of it had landed seconds before", part)
-	}
+		r, err := b.Get(readCtx(t), "paced", 0, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Close() }()
+		first := make([]byte, part)
+		if _, err := io.ReadFull(r, first); err != nil || !bytes.Equal(first, data[:part]) {
+			t.Fatalf("the first range read %v; want its bytes", err)
+		}
+		close(drained)
+		next := make([]byte, part)
+		n, err := r.Read(next)
+		if err != nil || n == 0 || !bytes.Equal(next[:n], data[part:part+n]) {
+			t.Fatalf("the second range's first Read = %d bytes, %v; want the bytes that had landed", n, err)
+		}
+		if n == part {
+			t.Fatalf("the second range was handed out only once all %d of its bytes had landed, "+
+				"where a piece of it had landed seconds before", part)
+		}
+	})
 }
 
 // CLOSING A LARGE READ STOPS ITS RANGES: every range in flight is cancelled —
-// the bucket holds no get of it within a second — and every spare buffer the
-// read held is back with the node by the time Close returns. A download whose
-// client went away would otherwise go on paying for up to four ranges, and
-// hold their buffers from every other read and upload on the node.
+// Close waits for none to land, and the bucket holds no get of it any more —
+// and every spare buffer the read held is back with the node by the time Close
+// returns. A download whose client went away would otherwise go on paying for
+// up to four ranges, and hold their buffers from every other read and upload
+// on the node.
+//
+// In a bubble ([openInProcess]), where the ranges are half way whenever the
+// case looks, and Close takes no time unless it waits for them to land.
 func TestClosingALargeReadStopsItsRanges(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	// A SECOND A RANGE, so every range the read asked for is still on its
 	// way when it is closed.
 	srv.ConnBytesPerSecond = part
-	b := open(t, srv, "")
-	putBytes(t, b, "closed", seeded(6*part, 4))
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		putBytes(t, b, "closed", seeded(6*part, 4))
 
-	r, err := b.Get(readCtx(t), "closed", 0, -1)
+		r := inFlight(t, srv, b, "closed")
+		began := time.Now()
+		if err := r.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if took := time.Since(began); took != 0 {
+			t.Fatalf("Close took %v; want the ranges in flight cancelled, not waited for", took)
+		}
+		if held := s3obj.SparesHeld(b); held != 0 {
+			t.Fatalf("a closed read kept %d of the node's spare part buffers", held)
+		}
+		synctest.Wait()
+		if n := srv.GetsInHand(); n != 0 {
+			t.Fatalf("the bucket still holds %d gets of a closed read", n)
+		}
+		if _, err := r.Read(make([]byte, 1)); err == nil {
+			t.Fatal("a closed read answered a read")
+		}
+	})
+}
+
+// inFlight is a read of name whose reader has taken its first range and
+// stopped, with the ranges behind the second half way across: for a case in a
+// bubble, over a bucket sending a second a range. The read widens once its
+// reader has waited for half of the first range, and asks for those ranges
+// then.
+func inFlight(t *testing.T, srv *s3fake.Server, b *s3obj.Backend, name string) io.ReadCloser {
+	t.Helper()
+	r, err := b.Get(readCtx(t), name, 0, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// THE FIRST RANGE WHOLE, waited on: the read widens as it ends.
 	if _, err := io.ReadFull(r, make([]byte, part)); err != nil {
 		t.Fatalf("the first range: %v", err)
 	}
-	waitFor(t, 10*time.Second, "the read never had its ranges in flight", func() bool {
-		return srv.GetsInHand() >= s3obj.PartsInFlight-1
-	})
-	if err := r.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+	synctest.Wait()
+	if n := srv.GetsInHand(); n != s3obj.PartsInFlight-1 {
+		t.Fatalf("a read whose reader took its first range had %d gets in the bucket's hand; want the %d "+
+			"behind the second", n, s3obj.PartsInFlight-1)
 	}
-	if held := s3obj.SparesHeld(b); held != 0 {
-		t.Fatalf("a closed read kept %d of the node's spare part buffers", held)
-	}
-	waitFor(t, time.Second, "the bucket still holds gets of a closed read", func() bool {
-		return srv.GetsInHand() == 0
-	})
-	if _, err := r.Read(make([]byte, 1)); err == nil {
-		t.Fatal("a closed read answered a read")
-	}
+	return r
 }
 
 // NO RANGE IS STILL BEING WRITTEN WHEN CLOSE RETURNS: every buffer a read held
@@ -570,30 +561,21 @@ func TestClosingALargeReadStopsItsRanges(t *testing.T) {
 func TestAClosedReadFillsNoBufferAfterClose(t *testing.T) {
 	srv := s3fake.Start(t, "files")
 	srv.ConnBytesPerSecond = part
-	b := open(t, srv, "")
-	putBytes(t, b, "filling", seeded(6*part, 11))
-	s3obj.LateToLetGo(b, 300*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		b := openInProcess(t, srv)
+		putBytes(t, b, "filling", seeded(6*part, 11))
+		s3obj.LateToLetGo(b, 300*time.Millisecond)
 
-	r, err := b.Get(readCtx(t), "filling", 0, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.ReadFull(r, make([]byte, part)); err != nil {
-		t.Fatalf("the first range: %v", err)
-	}
-	waitFor(t, 10*time.Second, "the read never had its ranges in flight", func() bool {
-		return srv.GetsInHand() >= s3obj.PartsInFlight-1
+		r := inFlight(t, srv, b, "filling")
+		if err := r.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if n := goroutinesIn("s3obj.(*wideRead).fill("); n != 0 {
+			t.Fatalf("%d ranges were still filling their buffers when Close returned, and those "+
+				"buffers were kept for the node's next spares", n)
+		}
+		putBytes(t, b, "drawn", seeded((s3obj.PartsInFlight+1)*part, 12))
 	})
-	// PART WAY INTO THEIR BODIES: some of every range's buffer written.
-	time.Sleep(100 * time.Millisecond)
-	if err := r.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if n := goroutinesIn("s3obj.(*wideRead).fill("); n != 0 {
-		t.Fatalf("%d ranges were still filling their buffers when Close returned, and those "+
-			"buffers were kept for the node's next spares", n)
-	}
-	putBytes(t, b, "drawn", seeded((s3obj.PartsInFlight+1)*part, 12))
 }
 
 // goroutinesIn is how many goroutines have frame — a function's name as a

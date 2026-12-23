@@ -203,11 +203,21 @@ func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string,
 // runMeetStart admits and runs the started turn runID of handle in m, on the
 // meet's conversation, one hop past its caller. Refused admission, or held since
 // the call, the seat leaves the meet, and why.
+//
+// ITS CALL TOOK ITS RUN'S ROOM ALREADY, where every other turn asks for room once it has
+// one of the node's slots. So it lets the room go before it waits for a slot and asks
+// again once it has one, now or not at all: held meanwhile, that room could be what the
+// launch holding the slot waits for, and neither would ever go on.
 func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, runID string,
 	evs []*events.Event) {
 
 	ctx = tracing.WithRemote(ctx, triggerTrace(evs))
-	admitted, done, err := e.admitResume(ctx, handle, m.Conversation, sandbox.ResumeAnswer)
+	letGo := false
+	admitted, done, err := e.admitHolding(ctx, handle, m.Conversation, sandbox.ResumeAnswer, func() {
+		if rt := e.sandbox.Load(); rt != nil {
+			letGo = rt.coordinator.LetRoomGo(runID)
+		}
+	})
 	if err != nil {
 		// A REFUSAL HANDS BACK NO CONTEXT, and one refused as the node stops
 		// has its lifetime ended: the leave is written regardless.
@@ -222,6 +232,14 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 	if v, held := meetHeld(e.conditionsFor(nil)(handle)); held {
 		e.leaveMeetSeat(ctx, m.ID, handle, cmp.Or(v.why, meet.ReasonUnavailable))
 		return
+	}
+	if letGo {
+		room, err := e.meetRunRoom(ctx, handle, runID)
+		if err != nil {
+			e.leaveMeetSeat(ctx, m.ID, handle, claimRefusal(err))
+			return
+		}
+		defer room.Release()
 	}
 	depth, chain := delegationOf(evs)
 	req := Request{

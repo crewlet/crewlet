@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // executorRelease holds the harness a direct box runs, this host's own, to its
@@ -43,12 +45,13 @@ func (p *Provider) executorRelease(ctx context.Context, opts DiagnoseOptions, ve
 			"providers.llm.%s", p.profile.Binary, version, runner.Floor, p.key)
 	}
 	if len(runner.ProbeArgs) > 0 {
-		res, err := p.probe(ctx, runner.ProbeArgs)
+		limit := p.startLimit(probeTimeout)
+		res, err := p.probe(ctx, runner.ProbeArgs, limit)
 		said := string(p.profile.Binary) + " " + strings.Join(runner.ProbeArgs, " ")
 		if err != nil {
 			return "release: " + version, fmt.Sprintf("`%s` could not be started: %v", said, err)
 		}
-		switch failed := probeFailed(res); {
+		switch failed := probeFailed(res, limit); {
 		case failed != "" && runner.ProbeCause != "":
 			return "release: " + version, "`" + said + "` " + failed + probeMeans(res, p.binaryPath(), p.key, runner.ProbeCause)
 		case failed != "":
@@ -77,13 +80,14 @@ func probeMeans(res *rawResult, path, key, cause string) string {
 		"providers.llm.%s %s: %s", path, lastLines(res.stderr, probeSaidLines), key, so, cause)
 }
 
-// probeFailed is how a probe failed, or "" for one that ended well. ONE THAT RAN
-// OUT OF ITS TIME FAILED TOO, and is said so: a virtual environment's own hermes
-// took up to 8.9 s to refuse, its launcher 0.32 s at most to answer (measured).
-func probeFailed(res *rawResult) string {
+// probeFailed is how a probe given limit failed, or "" for one that ended well.
+// ONE THAT RAN OUT OF ITS TIME FAILED TOO, and is said so: a virtual environment's
+// own hermes took up to 8.9 s to refuse, its launcher 0.32 s at most to answer in
+// a home it had prepared (measured).
+func probeFailed(res *rawResult, limit time.Duration) string {
 	switch {
 	case res.timedOut:
-		return fmt.Sprintf("did not finish within %s", probeTimeout)
+		return fmt.Sprintf("did not finish within %s", limit)
 	case res.unfinished() != "":
 		return "did not finish: " + res.unfinished()
 	case res.exitCode != 0:
@@ -96,7 +100,8 @@ func probeFailed(res *rawResult) string {
 // Hermes's whole refusal of a command it does not know, or a traceback's error.
 const probeSaidLines = 3
 
-// lastLines is text's last n lines that are not blank, as one.
+// lastLines is text's last n lines that are not blank, as one, scrubbed of
+// anything shaped like a credential.
 func lastLines(text string, n int) string {
 	var lines []string
 	for line := range strings.Lines(text) {
@@ -107,7 +112,7 @@ func lastLines(text string, n int) string {
 	if len(lines) == 0 {
 		return "nothing"
 	}
-	return strings.Join(lines[max(0, len(lines)-n):], " ")
+	return redact.Secrets(strings.Join(lines[max(0, len(lines)-n):], " "))
 }
 
 // binaryPath is the program this process finds for the harness, its name where
@@ -119,15 +124,35 @@ func (p *Provider) binaryPath() string {
 	return string(p.profile.Binary)
 }
 
-// probe runs the harness with args as the version probe runs it
-// ([Provider.probeVersion]), to its end or the limit it has.
-func (p *Provider) probe(ctx context.Context, args []string) (*rawResult, error) {
+// startLimit is how long a start that has limit in a home the harness knows may
+// take in one it may never have started in ([harnessprofile.Profile.PrepareArgs]).
+// Cut short there it would never end: each start would begin the home again.
+func (p *Provider) startLimit(limit time.Duration) time.Duration {
+	if len(p.profile.PrepareArgs) == 0 {
+		return limit
+	}
+	return limit + harnessprofile.PrepareWait
+}
+
+// probe runs the harness with args in the probe's own home ([Provider.probeEnv]),
+// to its end or limit.
+//
+// THROUGH run, like every other child here: cmd.Output waits for the output
+// pipes to reach EOF, and a harness's forked helper inherits them, so a helper
+// holding a pipe open kept Wait blocked past the limit.
+func (p *Provider) probe(ctx context.Context, args []string, limit time.Duration) (*rawResult, error) {
+	// MADE WHEN IT IS MISSING: the doctor may be the first command to run
+	// the harness from this state_dir at all.
 	captures, err := p.ws.capturesDir()
 	if err != nil {
 		return nil, err
 	}
 	return run(ctx, invocation{
-		binary: p.profile.Binary, args: args, env: p.probeEnv(), timeout: probeTimeout,
+		binary: p.profile.Binary, args: args,
+		// THE SAME ALLOWLISTED ENVIRONMENT A REAL CALL GETS. Omitting it
+		// does not run the probe with no environment — it runs it with
+		// the ENGINE's, see [Provider.probeEnv].
+		env: p.probeEnv(), timeout: limit,
 		grace: p.termGrace, outDir: captures, setting: p.stateSetting(), hooks: p.hooks, janitor: &p.janitor,
 	})
 }
