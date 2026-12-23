@@ -285,12 +285,13 @@ type Sources struct {
 
 	// Advisor is the advisor log's reads (ADR-0164), nil on a node that
 	// reaches no copy, which leaves the findings, the run and the notices
-	// unregistered. AdvisorModel is what the Advisor's model runs on, and EngineDocs the
-	// engine's documentation its look into a finding searches, nil where this process
-	// carries none.
+	// unregistered. AdvisorModel is what the Advisor's model runs on, and EngineDocs and
+	// EngineSource the engine's documentation and source its look into a finding searches,
+	// each nil where this build has none.
 	Advisor      AdvisorLog
 	AdvisorModel modelpass.Models
 	EngineDocs   modelpass.Docs
+	EngineSource modelpass.Source
 
 	// Machines is the same log's reads of what each node's machine did, nil where
 	// Advisor is, which leaves both questions of it unregistered.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/assistantapi"
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -15,12 +16,15 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/enginesource"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/reference"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tabular"
+	"github.com/crewlet/crewlet/internal/version"
 )
 
 // assistantOwnURLs are the addresses this deployment is reached at, whose
@@ -33,6 +37,16 @@ func assistantOwnURLs(a config.API) []string {
 // engineDocs is the documentation the assistant and the Advisor search, each
 // generated page holding this build's own tables (internal/reference).
 func engineDocs() *catalog.EngineDocs { return catalog.NewEngineDocs(reference.Expand) }
+
+// engineSource is Crewlet's own source at this build, which the Advisor's model looks a
+// fault up in, nil where the build has no public source.
+func engineSource() modelpass.Source {
+	ref := issuereport.OriginOf(version.String()).SourceRef()
+	if ref == "" {
+		return nil
+	}
+	return enginesource.At(ref)
+}
 
 // mountAssistant builds the Dashboard Assistant over this node's engine and
 // hands its routes, its grants and their dispatcher to opts. It runs after

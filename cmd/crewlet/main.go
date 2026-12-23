@@ -2068,10 +2068,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// What whatever runs the engine withholds, refused where each is
 			// read (ADR-0209).
 			Withheld: engine.WithheldFeatures(e),
-			// What the Advisor's model runs on (ADR-0164), and the documentation it
-			// looks a problem up in, the one index the assistant searches.
+			// What the Advisor's model runs on (ADR-0164), the documentation it looks a
+			// problem up in, the one index the assistant searches, and the engine's source.
 			AdvisorModel: engine.AdvisorModels(e),
 			EngineDocs:   docs,
+			EngineSource: engineSource(),
 			// The company's one knowledge backend, behind the seam a seat's
 			// own turn searches through. Nil when none is configured, leaving
 			// the question unregistered rather than answering an empty search
