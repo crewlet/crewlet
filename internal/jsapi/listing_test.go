@@ -316,6 +316,63 @@ func TestASubjectPageNobodyAnsweredTeachesTheNextListingItsTerm(t *testing.T) {
 	}
 }
 
+// A READER GIVEN A BOUND ASKS A PAGE FOR THAT LONG, THREE TIMES AT MOST, never
+// for less than its client's own bound nor past the lookup ceiling: a page that
+// takes ten seconds to sort, asked a second at a time, had the leader sort it
+// five times at once. What it learns stays its own. In a bubble, as above.
+//
+// Mutation: start its first page at the read term, or keep the client's bound.
+func TestAReaderGivenABoundAsksAPageForThatLong(t *testing.T) {
+	t.Parallel()
+	const own = 5 * time.Second
+	for _, c := range []struct {
+		name          string
+		within, lasts time.Duration
+		asks          int
+	}{
+		{"longer_than_the_clients", 15 * time.Second, 15 * time.Second, 3},
+		{"shorter_than_the_clients", time.Second, own, 2},
+		{"past_the_lookup_ceiling", time.Hour, jsprovision.LookupBudget, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			srv, js := leaderServerFor(t, jetstream.WithDefaultTimeout(own))
+			leader, err := jsapi.NewLeader(js, "LOG")
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := jsapitest.Hold(t, srv, jsapitest.StreamInfo("LOG"))
+			asks := func(l *jsapi.Leader, lasts time.Duration) int {
+				t.Helper()
+				synctest.Test(t, func(t *testing.T) {
+					began := time.Now()
+					_, _, err := l.SubjectCount(t.Context(), "log.>")
+					if !jsprovision.Unanswered(t.Context(), err) {
+						t.Fatalf("a count nobody answered ended %v rather than as silence", err)
+					}
+					if took := time.Since(began); took != lasts {
+						t.Errorf("a count nobody answered ended after %v, want %v", took, lasts)
+					}
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				n, err := held.Fence(ctx, js.Conn())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			if n := asks(leader.Within(c.within), c.lasts); n != c.asks {
+				t.Errorf("a count given %v was asked %d times, want %d", c.within, n, c.asks)
+			}
+			if n := asks(leader, own); n != 3 {
+				t.Errorf("the reader it was made from then asked %d times inside %v, want 3: "+
+					"at none, two and four seconds", n, own)
+			}
+		})
+	}
+}
+
 // A PAGE ANSWERED AFTER A DROPPED REQUEST TOOK WHAT ITS OWN REQUEST TOOK.
 //
 // The term a reader gives its next page is what the page before it took, and
