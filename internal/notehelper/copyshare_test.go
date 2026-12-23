@@ -88,7 +88,7 @@ func treeOf(t *testing.T, dir string) map[string]string {
 //
 // Mutations, each red: write the list after the files; land SKILL.md in its
 // turn; leave what a failed landing landed; take it back without the lock;
-// take the taken name too; leave the list as written; drop from it the
+// take back one changed since; leave the list as written; drop from it the
 // directories an earlier copy left.
 func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 	t.Cleanup(func() { renameCopy = renameNoReplace })
@@ -111,6 +111,9 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 		"finds a name taken":        {at: "data", wrong: theirs, err: os.ErrExist, kept: true, files: map[string]string{"z/data": "THEIRS"}},
 		"finds a name taken as it finishes a killed landing": {killed: true, at: "data", wrong: theirs, err: os.ErrExist, kept: true,
 			files: map[string]string{"a": "A", "z/data": "THEIRS"}},
+		"fails once one that landed was changed": {at: "SKILL.md", wrong: func(to, _ string) error {
+			return errors.Join(os.WriteFile(filepath.Join(filepath.Dir(to), "a"), []byte("EDITED"), 0o600), syscall.EIO)
+		}, err: syscall.EIO, kept: true, files: map[string]string{"a": "EDITED"}},
 		"loses the lock": {at: "data", wrong: func(_, lock string) error { return os.WriteFile(lock, []byte("another"), 0o600) },
 			files: map[string]string{"a": "A", "z/data": "DATA", copyMark: copyMarkText}},
 	} {
