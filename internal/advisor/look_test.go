@@ -200,6 +200,7 @@ func TestALooksWordsAreCheckedAgainstWhatItWasShown(t *testing.T) {
 		"unclear, and no words":   {Outcome: advisor.LookUnclear},
 		"sizes, shares and times": {Outcome: advisor.LookPassed, Cause: "It had 734 MB (700MB as the disk counts) free, 3.4% of it, at 14:20 on data-2, after 1,200 errors."},
 		"a file of the engine's":  {Outcome: advisor.LookPassed, Cause: "The database crewlet.db outgrew turn-9."},
+		"a file of its source":    {Outcome: advisor.LookBug, Cause: "What internal/backup/take.go removes first is the newest copy."},
 		"the engine's own words":  {Outcome: advisor.LookPassed, Cause: "Every kind of work waits until there is room on it again."},
 		"seven words of another":  {Outcome: advisor.LookByHand, Cause: cause, Advice: "Sign in again to restore the service."},
 		"what a person is to see": {Outcome: advisor.LookByHand, Cause: cause, Advice: "Open turn-9 on data-2 in us-east-1."},

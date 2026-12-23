@@ -218,9 +218,9 @@ func endsNoHost(labels []string) bool {
 // fileEndings end the names of files the engine, its host and its source keep. None ends a
 // host's name ([TestNoFileEndingIsAHostsEnd]), so a page's, a script's and a process id's
 // (.md, .py, .sh, .pid) are not here.
-var fileEndings = []string{"bak", "blk", "cfg", "conf", "crt", "csr", "css", "csv", "db", "env", "gz", "html", "idx",
-	"ini", "js", "json", "jsonl", "key", "lock", "log", "pack", "patch", "pem", "service", "sock", "socket",
-	"tar", "tgz", "timer", "tmp", "toml", "ts", "tsx", "txt", "wal", "xml", "yaml", "yml", "zst"}
+var fileEndings = []string{"bak", "blk", "cfg", "conf", "crt", "csr", "css", "csv", "db", "env", "go", "gz", "html",
+	"idx", "ini", "js", "json", "jsonl", "key", "lock", "log", "mjs", "mod", "pack", "patch", "pem", "service", "sock",
+	"socket", "sql", "tar", "tgz", "timer", "tmp", "toml", "ts", "tsx", "txt", "wal", "xml", "yaml", "yml", "zst"}
 
 // telephone is the first telephone number in text, as [asRead] reads it, "" where it has none.
 // Digits behind a plus, or with a prefix in parentheses, are one whatever else they could be,

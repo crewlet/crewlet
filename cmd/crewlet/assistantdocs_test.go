@@ -14,6 +14,15 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
+// A BUILD NOBODY ELSE HAS OFFERS NO SOURCE, as this test's own is: the nearest public one
+// would mislead whoever looked a fault up in it. Mutation: ask for it all the same.
+func TestADevelopmentBuildOffersNoSource(t *testing.T) {
+	t.Parallel()
+	if got := engineSource(); got != nil {
+		t.Errorf("this build offers %+v as its source, want none", got)
+	}
+}
+
 // A SERVED NODE'S ASSISTANT SEARCHES THIS BUILD'S OWN TABLES: the catalogue the
 // node mounts offers the documentation, its generated pages whole where the tree
 // commits a marker. The catalogue can do neither for itself: it may not import

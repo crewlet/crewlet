@@ -844,8 +844,8 @@ tidy-check: ## fail if go.mod / go.sum are not tidy (ci: build + vet)
 # repaired by REWRITING the commits (`git rebase --signoff`), which costs
 # nothing before a push and forces a force-push once a review has started.
 #
-# The range is origin/main..HEAD here; ci.yml passes the pull request's own
-# base and head instead, because a fork's origin is the fork.
+# The range is origin/main..HEAD here; ci.yml passes the two sides of the merge
+# commit its run checks out instead, because a fork's origin is the fork.
 signoff-check: ## fail if a commit on this branch is not signed off (ci: sign-off)
 	@scripts/check-signoff.sh
 
@@ -859,8 +859,8 @@ signoff-test: ## run the sign-off gate's own suite (ci: sign-off)
 
 # The ADR number gate: a record a pull request adds under adr/ takes that pull
 # request's number (adr/README.md). It needs the number, which a checkout does
-# not know, so `make check` runs only its suite; ci.yml passes the pull
-# request's own base, head and number.
+# not know, so `make check` runs only its suite; ci.yml passes it, with the two
+# sides of the merge commit its run checks out.
 # ADR_BASE is the main the pull request targets; a fork's clone sets
 # ADR_BASE=upstream/main, since its origin's main may lag and judge others'
 # records. Prefixed, since `?=` takes an exported variable of the same name.
