@@ -52,6 +52,7 @@ type schema struct {
 	Type       string            `json:"type"`
 	Enum       []string          `json:"enum"`
 	Items      *schema           `json:"items"`
+	OneOf      []schema          `json:"oneOf"`
 	Properties map[string]schema `json:"properties"`
 	Required   []string          `json:"required"`
 	Maximum    int               `json:"maximum"`
@@ -497,4 +498,88 @@ func (s *spec) idFilters() map[string]map[string]string {
 		}
 	}
 	return out
+}
+
+// notHeld are the attributes and filters ending in Id or Ids that no call is
+// held by, and what each is.
+var notHeld = map[string]string{
+	// THE SUBMISSION IS HELD, NOT THESE: it is the team's (team_resources), and
+	// Apple's document does not say what resource its challengeIds are of.
+	"challengeIds":   "the challenges a player's score or achievement counts for",
+	"offerId":        "the code an offer is given",
+	"placeId":        "a place in Apple Maps",
+	"playerId":       "a player of a matchmaking test",
+	"productId":      "the code a product is given",
+	"scopedPlayerId": "a Game Center player",
+	"seedId":         "the team's prefix of a bundle ID",
+	"specId":         "the specification an asset library's image or video meets",
+}
+
+// maxNesting bounds how deep a body's schemas nest: Apple's deepest is eight.
+const maxNesting = 16
+
+// unheld is every write attribute and read filter ending in Id or Ids that is
+// neither held, as held says, nor in notHeld, each with an operation taking it.
+func (s *spec) unheld(held func(name string) bool) ([]string, error) {
+	ops, err := s.operations()
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]string{}
+	for _, e := range ops {
+		see := func(kind, name string) {
+			if (strings.HasSuffix(name, "Id") || strings.HasSuffix(name, "Ids")) && !held(name) && notHeld[name] == "" {
+				found[kind+" "+name] = e.ID
+			}
+		}
+		var o operation
+		if err := json.Unmarshal(s.Paths[e.Path][strings.ToLower(e.Method)], &o); err != nil {
+			return nil, fmt.Errorf("specgen: %s %s: %w", e.Method, e.Path, err)
+		}
+		for _, prm := range o.Parameters {
+			if f, ok := strings.CutPrefix(prm.Name, "filter["); ok {
+				see("filter", strings.TrimSuffix(f, "]"))
+			}
+		}
+		if o.RequestBody == nil {
+			continue
+		}
+		for _, c := range o.RequestBody.Content {
+			if err := s.attributes(c.Schema, false, 0, func(name string) { see("attribute", name) }); err != nil {
+				return nil, fmt.Errorf("specgen: the body of %s: %w", e.ID, err)
+			}
+		}
+	}
+	out := make([]string, 0, len(found))
+	for _, name := range sortedKeys(found) {
+		out = append(out, name+" ("+found[name]+")")
+	}
+	return out, nil
+}
+
+// attributes calls see with the name of every attribute a body of schema sc
+// holds, however deep; in is whether sc stands inside a resource's attributes.
+func (s *spec) attributes(sc schema, in bool, depth int, see func(name string)) error {
+	if depth > maxNesting {
+		return fmt.Errorf("nests past %d schemas", maxNesting)
+	}
+	sc = s.resolve(sc)
+	inner := slices.Clone(sc.OneOf)
+	if sc.Items != nil {
+		inner = append(inner, *sc.Items)
+	}
+	for _, i := range inner {
+		if err := s.attributes(i, in, depth+1, see); err != nil {
+			return err
+		}
+	}
+	for name, p := range sc.Properties {
+		if in {
+			see(name)
+		}
+		if err := s.attributes(p, in || name == "attributes", depth+1, see); err != nil {
+			return err
+		}
+	}
+	return nil
 }

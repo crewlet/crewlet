@@ -55,3 +55,36 @@ func TestATypeIsFoundThroughTheParentItIsMadeUnder(t *testing.T) {
 		t.Errorf("a price point is found through %s, want %s", got, want)
 	}
 }
+
+// EVERY ID A CALL MAY GIVE IS HELD OR KNOWN: an attribute ending in Id or Ids,
+// however deep it stands and in an included item too, and a filter, are listed
+// unless placement holds them or they are known to name no resource. A
+// relationship is held by its type, whatever it is called.
+//
+// Mutation: read a body's own attributes alone, leave out an included item, a
+// list's items or the filters, or list a relationship, and this fails.
+func TestEveryIDACallMayGiveIsHeldOrKnown(t *testing.T) {
+	s, err := readSpec(strings.NewReader(`{"components": {"schemas": {"Item": {"properties": {"attributes": {"properties":
+		{"itemId": {}, "place": {"properties": {"placeId": {}, "spotId": {}}}}}}}}}, "paths": {
+		"/v1/things": {"post": {"operationId": "things_create", "tags": ["T"], "requestBody": {"content": {"application/json":
+			{"schema": {"properties": {
+				"data": {"properties": {
+					"attributes": {"properties": {"name": {}, "heldId": {}, "lineIds": {"type": "array", "items": {}},
+						"changes": {"type": "array", "items": {"properties": {"pointId": {}}}}}},
+					"relationships": {"properties": {"ownerId": {"properties": {"data": {}}}}}}},
+				"included": {"type": "array", "items": {"oneOf": [{"$ref": "#/components/schemas/Item"}]}}}}}}}},
+		"get": {"operationId": "things_list", "tags": ["T"], "parameters": [{"name": "filter[otherId]"},
+			{"name": "filter[heldId]"}, {"name": "filter[name]"}, {"name": "limit"}]}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.unheld(func(name string) bool { return name == "heldId" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "attribute itemId (things_create), attribute lineIds (things_create), attribute pointId (things_create), " +
+		"attribute spotId (things_create), filter otherId (things_list)"
+	if strings.Join(got, ", ") != want {
+		t.Errorf("the IDs neither held nor known are %q, want %q", got, want)
+	}
+}

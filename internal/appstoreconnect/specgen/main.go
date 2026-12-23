@@ -6,9 +6,10 @@
 //	go run ./internal/appstoreconnect/specgen -spec openapi.oas.json shapes > internal/appstoreconnect/shapes_gen.go
 //
 // check lists the operations the document adds to the operation table, which
-// each need a class, and those it no longer has; topology prints the resource
-// types an app owns and the reads that place one in its app; shapes prints
-// each read's request shape.
+// each need a class, and those it no longer has, and the attributes and filters
+// that may name a resource no call is held by; topology prints the resource
+// types an app owns and the reads that place one in its app; shapes prints each
+// read's request shape.
 package main
 
 import (
@@ -108,8 +109,19 @@ func check(s *spec) error {
 	for _, g := range gone {
 		fmt.Println("gone:", g)
 	}
-	if len(added)+len(gone) > 0 {
+	unheld, err := s.unheld(appstoreconnect.HoldsID)
+	if err != nil {
+		return err
+	}
+	for _, u := range unheld {
+		fmt.Println("unheld:", u)
+	}
+	switch {
+	case len(added)+len(gone) > 0:
 		return fmt.Errorf("specgen: the operation table does not match the document")
+	case len(unheld) > 0:
+		return fmt.Errorf("specgen: an ID above is neither held (attributeRefs, filterRefs) nor known to name no " +
+			"resource (notHeld)")
 	}
 	return nil
 }

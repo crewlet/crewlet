@@ -381,6 +381,10 @@ var attributeRefs = map[string]string{
 // being called after its type, as the topology's idFilters are, and its type.
 var filterRefs = map[string]string{"upfrontPricePointId": "subscriptionPricePoints"}
 
+// HoldsID reports whether a call's attribute or filter called name is held as
+// the resource it names, which specgen checks Apple's document against.
+func HoldsID(name string) bool { return attributeRefs[name] != "" || filterRefs[name] != "" }
+
 // bodyRefs are the resources the body of a write to path names, WHEREVER ONE
 // STANDS: its data, an included item, the relationships of either, to-one and
 // to-many alike, and the attributes attributeRefs lists. Any other object with
