@@ -122,8 +122,8 @@ type InboxNotice struct {
 	Ask *AskView `json:"ask,omitempty"`
 
 	// Read, Snoozed and SnoozedUntil are this person's own mark over the
-	// row, from their [Person] record. A notice the person has never
-	// touched is neither.
+	// row, from their [Person] record ([inbox.Mark]). A notice the person has
+	// never touched is neither.
 	Read         bool       `json:"read"`
 	Snoozed      bool       `json:"snoozed,omitempty"`
 	SnoozedUntil *time.Time `json:"snoozed_until,omitzero"`

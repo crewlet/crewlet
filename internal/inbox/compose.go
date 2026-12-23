@@ -140,6 +140,8 @@ type Notice struct {
 	Actor     string `json:"actor,omitempty"`
 	ActorKind string `json:"actor_kind,omitempty"`
 
+	// Read, Snoozed and SnoozedUntil are the person's own mark over it
+	// ([Mark]).
 	Read         bool       `json:"read"`
 	Snoozed      bool       `json:"snoozed,omitempty"`
 	SnoozedUntil *time.Time `json:"snoozed_until,omitzero"`
