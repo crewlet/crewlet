@@ -12,7 +12,8 @@ import (
 // per seat, so every node knows what the seat's next box may need (ADR-0194) and
 // how much of a node the seat takes up (internal/seat/placement). In the positions
 // register, which no clock ages: a use is read only within its reader's horizon,
-// and a removed seat's record goes with it.
+// and a removed seat's record goes with it. One that cannot be decoded reads as its
+// seat's with nothing in it, which its next run fills again.
 type BoxUses interface {
 	// SeatBoxUse is seat's record, false where none is kept.
 	SeatBoxUse(ctx context.Context, seat uuid.UUID) (SeatBoxUse, bool, error)
