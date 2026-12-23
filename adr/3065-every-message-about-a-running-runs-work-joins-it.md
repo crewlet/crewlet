@@ -10,7 +10,7 @@
   - `internal/engine.TestOnlyACapOrAHoldKeepsAWakeAboutItsWorkFromARun`
   - `internal/engine.TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem`
   - `internal/engine.TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn`
-  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough`
+  - `internal/engine.TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther`
   - `internal/engine.TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn`
   - `internal/engine.TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy`
   - `internal/engine.TestARouterLivesWhileItsSeatIsBusyAndEndsWithTheEngine`
@@ -180,7 +180,7 @@ Of several equally close, the first listed takes it, and the next only where the
 
 **A wake is filed as an item on the run's record**, sealed, keyed by exactly the keys its delivery is dropped by. The store dedupes by wake id, so a read made again files nothing twice. A read claims every wake of its item, so wakes share one only while all of them can be shown together, and an item with the requester's or a lead's word is handed over before the others.
 
-**The claim is the read.** Once a step of the run is shown to have read the wake, its keys are recorded worked by the run's turn, its delivery is skipped `joined`, naming that turn, and the seat's seen-through mark for its thread moves to it ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). A wake filed and never read runs as a turn of its own.
+**The claim is the read.** Once a step of the run is shown to have read the wake, its keys are recorded worked by the run's turn, and its delivery is skipped `joined`, naming that turn. The read speaks for that wake alone: it moves no seen-through mark, which only a completed turn moves ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)), since a wake the run's record had no room for can stand below the one it read. A wake filed and never read, or refused, runs as a turn of its own.
 
 **A read wake binds the turn as its own trigger would**: every answer it owes, one per surface or item, is held by the delivery check and the review.
 

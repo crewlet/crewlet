@@ -712,13 +712,13 @@ func asideOf(ev *events.Event) steer.Wake {
 }
 
 // unjoinedDrops is every way dispatch drops a delivery no run's read joined: its
-// conversation read past it by a claim of a later message, its own key recorded
+// conversation read past it by a completed turn of a later message, its own key recorded
 // by its own turn or by the run it answered, its chat message answered in its
 // thread by a later turn.
 var unjoinedDrops = map[string]func(*testing.T, *routerRig, *events.Event){
 	"its conversation read past it": func(t *testing.T, r *routerRig, _ *events.Event) {
-		later := asideOf(r.publish(t, "lead", "chat:C1", "and one more thing", 8, false))
-		r.runs.claim(t.Context(), identityOfRun(mustRow(t, r.store, "run-1")), []steer.Wake{later})
+		later := r.publish(t, "lead", "chat:C1", "and one more thing", 8, false)
+		(&Dispatcher{SeenThrough: r.seen}).advanceSeen(t.Context(), "swe", []*events.Event{later})
 	},
 	"worked by its own turn": func(t *testing.T, r *routerRig, ev *events.Event) {
 		if err := r.ledger.Record(t.Context(), "swe", deliveryKeys(ev)[0], "", time.Now().UTC()); err != nil {
@@ -840,17 +840,13 @@ func TestNoHandBackFollowsADropWhicheverKeyDroppedIt(t *testing.T) {
 
 // A CLAIM DOES NOT HIDE AN EARLIER DROP: the run's read is confirmed only after
 // dispatch dropped the delivery, so its join lands beside the key that dropped
-// it, which another turn wrote. But for a conversation read past the message: a
-// claim moves that mark itself, and a message it absorbs asks nothing.
+// it, which another turn wrote.
 //
 // Mutation: look at the keys of unjoined deliveries alone, and every case but
 // one its own turn worked is taken: that one guards the rule.
 func TestAClaimAfterADropDoesNotLetTheMessageBeHandedBack(t *testing.T) {
 	t.Parallel()
 	for name, drop := range unjoinedDrops {
-		if name == "its conversation read past it" {
-			continue
-		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()

@@ -3600,16 +3600,18 @@ the job's session showing its hook took the item or by OpenCode's plugin, the
 engine records every delivery the wake stands for as worked by the turn in the
 completion ledger, so it starts no turn of its own when the seat's inbox is let
 go (its `turn_trigger_skipped` has the disposition `joined` and names the turn),
-a person's line showing it queued behind the seat moves to the turn's, the
-seat's [seen-through mark](event-system.md#inbox-batching--coalescing) for its
-thread moves to its record, and the turn is held to the answer it owes as to
-its own trigger's, by the delivery check and the review, each writer's beside
+a person's line showing it queued behind the seat moves to the turn's, and the
+turn is held to the answer it owes as to its own trigger's, by the delivery
+check and the review, each writer's beside
 the rest, one per surface or item (the row keeps the first under `reply`, read
 by every build, and the rest under `reply_also`, which an older build carries
 unread; a launch owing more than the 43 its sources can, `MaxOwedAnswers`, is
 refused for good, never written short, and its trigger is abandoned and
 recorded rather than retried); and it publishes
-`agent_turn_joined` `delivered`. A wake served and never confirmed, or never
+`agent_turn_joined` `delivered`. The read speaks for that wake alone: it moves no
+[seen-through mark](event-system.md#inbox-batching--coalescing), so an earlier
+message of its thread that the run's record had no room for still runs. A wake
+served and never confirmed, or never
 served, is not recorded worked: its delivery runs as a turn of its own once the
 run is over, and its job's end reports it `unconfirmed` or `unread`. A relaunch
 removes the job's unread wakes; a read one is the turn's, kept for every later

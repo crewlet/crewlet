@@ -565,8 +565,8 @@ func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 
 // wakeFor is ev as the run's record holds it ([steer.Wake]): its id and keys
 // ([deliveryKeys]), its writer as o names them, where it was written (its
-// thread's stamped key and its record's position, which the claim reads its
-// conversation through), the obligation a turn of its own would carry
+// thread's stamped key and its record's position, which a hand-back holds to its
+// conversation's mark), the obligation a turn of its own would carry
 // ([ReplyFor]), and its words and label as the turn's own ask would read them
 // ([turnAskFor]), beside its item's title and the part of it the words were
 // written on. False for a wake carrying none of its writer's words. By

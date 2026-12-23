@@ -481,17 +481,16 @@ func TestARequestersFollowUpJoinsTheRunOnceAndItsDeliveryIsSkippedNamingTheTurn(
 	}
 }
 
-// A WAKE THE RUN READ BINDS ITS TURN AS ITS OWN TRIGGER WOULD, AND READS ITS
-// CONVERSATION THROUGH IT. The resumed turn owes the answer the read wake
-// owes (its delivery check and review hold it to it), and the seat's
-// seen-through mark for the wake's conversation moves to the wake's record at
-// the claim, so a later message there at or below it that asks nothing is
-// absorbed (ADR-0120). A wake the run never read owes the turn nothing and
-// moves no mark.
+// A WAKE THE RUN READ BINDS ITS TURN AS ITS OWN TRIGGER WOULD, AND SPEAKS FOR NO
+// OTHER. The resumed turn owes the answer the read wake owes (its delivery check
+// and review hold it to it); the seat's seen-through mark for the conversation
+// stays a completed turn's to move (ADR-0120), so an earlier message there that
+// asks nothing, and that the run was never handed, runs as a turn of its own. A
+// wake the run never read owes the turn nothing.
 //
 // Mutation: drop the read wakes' obligations from turnReply (what the resume
-// asks), or the claim's seeThrough, and this goes red.
-func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T) {
+// asks), or move the mark at the claim, and this goes red.
+func TestAWakeTheRunReadBindsItsTurnAndSpeaksForNoOther(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
@@ -499,9 +498,6 @@ func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	if got := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")); !got.Equal(turn.NoReply()) {
 		t.Fatalf("a wake no step read binds the turn to %v, want nothing", got)
-	}
-	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
-		t.Fatalf("a wake no step read moved the conversation's mark to %v", mark)
 	}
 	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
 	viewHolds(t, box, 1)
@@ -515,15 +511,70 @@ func TestAWakeTheRunReadBindsItsTurnAndReadsItsConversationThrough(t *testing.T)
 		ReplyFor([]*events.Event{followUp}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn whose run read the follow-up owes %v, want the follow-up's own %v", got, want)
 	}
-	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); mark.Seq != 7 {
-		t.Fatalf("the conversation's mark is %v after the run read the record at 7", mark)
+	if mark, _ := r.seen.Mark(ctx, "swe", "chat:C1", "chat"); !mark.IsZero() {
+		t.Errorf("the run's read of the record at 7 moved the conversation's mark to %v", mark)
 	}
 	older := r.publish(t, "lead", "chat:C1", "fyi, the build is green", 6, false)
 	d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
-	if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{older}); len(surviving) != 0 ||
-		skipped[older.ID] != skipAbsorbed {
-		t.Errorf("a message asking nothing below the read wake's record runs (%d left, cause %v)",
-			len(surviving), skipped[older.ID])
+	if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{older}); len(surviving) != 1 {
+		t.Errorf("a message the run was never handed is dropped (%v) for one it read after it", skipped[older.ID])
+	}
+}
+
+// WHAT A RUN'S RECORD REFUSED RUNS, THOUGH THE RUN READS A LATER WAKE OF ITS
+// CONVERSATION. The run's shared room is spent, so an event, or a colleague's
+// remark that asks nothing, stays on the inbox; the requester's next comment takes
+// the room kept for it and a step reads it. That comment's delivery is dropped as
+// the run's, and the one before it, which nobody has read, is not.
+//
+// Mutation: move the conversation's seen-through mark at the claim, and both are
+// dropped unread.
+func TestWhatARunsRecordRefusedRunsThoughTheRunReadsALaterWake(t *testing.T) {
+	t.Parallel()
+	const at = 100
+	for name, refuse := range map[string]func(*testing.T, *routerRig) *events.Event{
+		"a remark": func(t *testing.T, r *routerRig) *events.Event {
+			return r.publish(t, "ceo", "chat:C1", "fyi, the build is green", at, false)
+		},
+		"an event": func(t *testing.T, r *routerRig) *events.Event {
+			ev := events.New(types.ExternalNotification{NotificationSource: "worklet", SourceEventType: "status",
+				Sender: "ceo", Happened: notify.Happening("The issue this work is about was CLOSED."),
+				Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "ceo"}}, events.TraceContext{})
+			ev.Payload = map[string]any{notify.ConversationField: "chat:C1", notify.PartitionField: "chat:C1",
+				notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: at}.String()}
+			if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
+				t.Fatal(err)
+			}
+			return ev
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newChartRig(t)
+			const items = sandbox.MaxJobWakes - sandbox.KeptJobWakes
+			for i := range items * sandbox.MaxItemWakes {
+				r.post(t, "ceo", "chat:C1", "ok", uint64(7+i))
+			}
+			memo := newRouteMemo()
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+			refused := refuse(t, r)
+			if obliges(refused) {
+				t.Fatal("it asks the seat for something, so no mark could drop it")
+			}
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+			later := r.post(t, "lead", "chat:C1", "stop, wrong region", at+1)
+			r.readWakes(t, items+1)
+			if filed := r.filed(t); slices.Contains(filed, refused.ID.String()) || !slices.Contains(filed, later.ID.String()) {
+				t.Fatalf("the record holds %v, want the later comment and not what it had no room for", filed)
+			}
+			d := &Dispatcher{Completions: r.ledger, SeenThrough: r.seen, Ledgered: inbox.Ledgered}
+			surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{refused, later})
+			if len(surviving) != 1 || surviving[0].ID != refused.ID || skipped[later.ID] != skipJoined {
+				t.Errorf("%d deliveries run and %v are skipped, want the unread one run and the read one joined",
+					len(surviving), skipped)
+			}
+		})
 	}
 }
 
