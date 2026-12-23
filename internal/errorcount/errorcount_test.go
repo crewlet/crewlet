@@ -70,6 +70,8 @@ func TestANameIsCountedOverTheLastHour(t *testing.T) {
 		}
 	}
 
+	// Nobody asks for the count between these two, so the first is still there to go on from.
+	logs("code_repos_not_applied", "gitlet", "timeout")
 	at(5 * time.Hour)
 	logs("code_repos_not_applied", "gitlet", "read-only")
 	again := began.Add(5 * time.Hour)
@@ -121,7 +123,10 @@ func TestANameKeepsComingBackUntilAnHourWithoutIt(t *testing.T) {
 	if at(11*time.Hour + 30*time.Minute); !recurring() || c.Counts()[0].Lines != 1 {
 		t.Errorf("one more within the hour, and it counts %+v", c.Counts())
 	}
-	at(12 * time.Hour)
+	if logs(event, "gitlet", ""); !recurring() {
+		t.Errorf("its second line of the hour, and it counts %+v", c.Counts())
+	}
+	at(12*time.Hour + 30*time.Minute)
 	if logs(event, "gitlet", ""); recurring() {
 		t.Error("an hour passed without it, and its next line finds it coming back")
 	}
