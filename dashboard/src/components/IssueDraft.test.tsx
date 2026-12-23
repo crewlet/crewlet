@@ -12,7 +12,7 @@ import type { StepMark } from "~/lib/phases.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { context, openFrame, setDraft } from "~/routes/artifacts/draftTesting.ts";
 import { healthFrame } from "~/test/health.ts";
-import { IssueDraft, IssueDrafts } from "./IssueDraft.tsx";
+import { IssueDrafts, StepIssueDraft } from "./IssueDraft.tsx";
 
 afterEach(() => {
   cleanup();
@@ -42,7 +42,7 @@ function mount(last: string, counted?: StepsCounted, about = "finding/1") {
   const page = (words: string, count?: StepsCounted) => (
     <ClientContext.Provider value={{ store, socket }}>
       <IssueDrafts>
-        <IssueDraft about={about} mark={mark(words)} counted={count} />
+        <StepIssueDraft about={about} mark={mark(words)} counted={count} />
       </IssueDrafts>
     </ClientContext.Provider>
   );
@@ -134,8 +134,8 @@ test("the drafts on a page are one draft Ask Crewlet reads and sets", () => {
     render(
       <ClientContext.Provider value={{ store, socket: new LiveSocket(store) }}>
         <IssueDrafts>
-          <IssueDraft about="turn/0" place={100} mark={mark("exit code 1")} />
-          <IssueDraft about="turn/1" place={101} mark={mark("exit code 2")} />
+          <StepIssueDraft about="turn/0" place={100} mark={mark("exit code 1")} />
+          <StepIssueDraft about="turn/1" place={101} mark={mark("exit code 2")} />
         </IssueDrafts>
       </ClientContext.Provider>,
     );

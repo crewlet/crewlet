@@ -191,7 +191,7 @@
 //
 // # A turn serves every conversation its run read
 //
-// A run that read a wake of another conversation (ADR-0167) holds its context,
+// A run that read a wake of another conversation (ADR-3065) holds its context,
 // so the turn's `end` names each ([End.Served]) and the apply writes a SERVED
 // ROW per conversation beside the turn's one row, whose one object everything
 // counts once. Each conversation's reads union its served rows ([headOf]),

@@ -408,11 +408,11 @@ func (e *Embedder) republishIndex(ctx context.Context, c comparison, dim int) (i
 	}
 	var missing []int
 	for n := range record.Rollout {
-		if _, held := c.newest[logSubject(ReassignSubject(head.Generation, n))]; !held {
+		if _, held := c.newest[logSubject(ReassignSubject(head.Name(), n))]; !held {
 			missing = append(missing, n)
 		}
 	}
-	return e.publishBatches(ctx, head.Generation, missing, len(record.Rollout))
+	return e.publishBatches(ctx, head.Name(), missing, len(record.Rollout))
 }
 
 // readIndexRecord is the installed index as the record that installed it said it, with

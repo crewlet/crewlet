@@ -4517,7 +4517,7 @@
               "type": "array"
             }
           ],
-          "description": "Cheap model that triages a wake from somebody other than the requester while the seat's run works, and with sandbox.concurrency auto decides whether new work starts beside its runs."
+          "description": "Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs or waits for one to finish."
         },
         "manages": {
           "description": "Seat handles or unit keys this seat manages; a unit key expands to its seats.",

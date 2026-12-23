@@ -32,7 +32,8 @@ function mount(windows: BudgetWindow[]) {
 // Mutation: print `w.refused_at` and `w.resets_at` as they came, or the
 // window's key in the label, and these fail.
 test("a full window says when it last refused and when it resets, in words", () => {
-  const refused = new Date(Date.now() - 36 * 60_000).toISOString();
+  // Half a minute past, since the page's clock may be a second behind this one.
+  const refused = new Date(Date.now() - 36.5 * 60_000).toISOString();
   const { container } = mount([
     {
       period: "day",

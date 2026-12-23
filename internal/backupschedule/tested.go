@@ -129,8 +129,19 @@ func (s *Schedule) recall(ctx context.Context) memory {
 // remember writes m for the next look.
 func (s *Schedule) remember(ctx context.Context, m memory) {
 	path := filepath.Join(s.opts.Dir, memoryFile)
+	if err := writeWhole(path, m); err != nil {
+		// IN AN HOUR, not at the next look, which would read what the last one left
+		// and test the same backup again.
+		s.tests.retry = s.opts.Now().Add(retryMost)
+		s.opts.Log.WarnContext(ctx, "backup_test_unrecorded", "file", path, "error", err,
+			"retry_in", retryMost.String())
+	}
+}
+
+// writeWhole writes v at path as JSON, whole or not at all.
+func writeWhole(path string, v any) error {
 	part := path + ".part"
-	body, err := json.Marshal(m)
+	body, err := json.Marshal(v)
 	if err == nil {
 		err = os.WriteFile(part, body, 0o600)
 	}
@@ -139,12 +150,8 @@ func (s *Schedule) remember(ctx context.Context, m memory) {
 	}
 	if err != nil {
 		_ = os.Remove(part)
-		// IN AN HOUR, not at the next look, which would read what the last one left
-		// and test the same backup again.
-		s.tests.retry = s.opts.Now().Add(retryMost)
-		s.opts.Log.WarnContext(ctx, "backup_test_unrecorded", "file", path, "error", err,
-			"retry_in", retryMost.String())
 	}
+	return err
 }
 
 // show is where the tests stand from now on.

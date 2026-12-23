@@ -254,7 +254,7 @@ func TestARemovalSaysWhereAnUnwrittenJobMoves(t *testing.T) {
 			t.Errorf("%v is not marked introduced", row)
 		}
 		if row["seat"] == "pm" && row["ref"] == "triage" &&
-			row["message"] != "pm's sorting messages to a busy seat will run on sonnet" {
+			row["message"] != "pm's deciding what a busy seat takes on will run on sonnet" {
 			t.Errorf("message = %q", row["message"])
 		}
 	}

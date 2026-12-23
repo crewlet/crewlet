@@ -1799,7 +1799,7 @@ func (h *embedHarness) drain() {
 	last, records := h.readLog(h.consumed + 1)
 	if err := h.db.Replicated().Tx(h.t.Context(), func(tx *sql.Tx) error {
 		for _, rec := range records {
-			if err := h.applyRecord(tx, rec); err != nil {
+			if err := h.applyRecord(tx, rec, 0); err != nil {
 				return err
 			}
 		}
@@ -1890,8 +1890,28 @@ func (h *embedHarness) readLog(from uint64) (uint64, []logRecord) {
 	}
 }
 
-// applyRecord applies one record read off the log in tx.
-func (h *embedHarness) applyRecord(tx *sql.Tx, rec logRecord) error {
+// peer is another data node's estate with the whole log applied, on a node that
+// re-anchored its copy of it that many times more than the writer.
+func (h *embedHarness) peer(reanchored uint32) *store.DB {
+	h.t.Helper()
+	db := openReplicated(h.t)
+	_, records := h.readLog(1)
+	if err := db.Replicated().Tx(h.t.Context(), func(tx *sql.Tx) error {
+		for _, rec := range records {
+			if err := h.applyRecord(tx, rec, reanchored); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		h.t.Fatalf("apply the log on a peer: %v", err)
+	}
+	return db
+}
+
+// applyRecord applies one record read off the log in tx, on a node that re-anchored
+// its copy of the log that many times more than the record's writer.
+func (h *embedHarness) applyRecord(tx *sql.Tx, rec logRecord, reanchored uint32) error {
 	seq := rec.seq
 	// THE FRAME FIRST, exactly as the framework's loop does it: a record is
 	// signed on its way to the appender, and what a domain decodes is the
@@ -1910,7 +1930,7 @@ func (h *embedHarness) applyRecord(tx *sql.Tx, rec logRecord) error {
 	record := statelog.Record{
 		Envelope: env,
 		Position: statelog.Position{
-			Stream: search.Domain{}.Stream().Name, Generation: env.Gen, Seq: seq,
+			Stream: search.Domain{}.Stream().Name, Generation: env.Gen + reanchored, Seq: seq,
 		},
 		Payload: body, StoredAt: rec.storedAt,
 	}

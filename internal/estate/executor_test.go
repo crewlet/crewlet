@@ -561,7 +561,9 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 			Unloaded: true, Binary: true, StateFile: true}},
 		LeftOut: harnessLeftOuts(),
 		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
-		Unless:  "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
+		Together: []executorkeep.Together{{Path: "memory.sqlite", Digest: executorkeep.FileDigest(captured),
+			With: []string{"summaries"}, Again: []string{"summaries"}}},
+		Unless: "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
@@ -607,8 +609,8 @@ func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
 }
 
 func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
-	handle, harness, path, with string) (executordomain.HarnessResult, error) {
-	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s:%s", handle, harness, path, with), c), nil
+	handle, harness, path string, with []string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s:%s", handle, harness, path, strings.Join(with, "+")), c), nil
 }
 
 func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
@@ -1003,6 +1005,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	turn := harnessTurnOf("claude-code")
 	whole(t, "the case's harness turn", turn)
 	whole(t, "the case's turn provenance", turn.Provenance)
+	whole(t, "the case's store its files are kept with", turn.Together[0])
 	whole(t, "the case's file change", turn.Files[0])
 	whole(t, "the case's file base", *turn.Files[0].Base)
 	whole(t, "the case's base entry", turn.Files[0].Base.Entries[0])
@@ -1019,8 +1022,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a harness write on a node with no object store crossed as %v", err)
 	}
 	for name, write := range map[string]func() (executordomain.HarnessResult, error){
-		"remove_harness_file:swe:claude-code:memory/b.md:memory/of-b": func() (executordomain.HarnessResult, error) {
-			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md", "memory/of-b")
+		"remove_harness_file:swe:claude-code:memory/b.md:memory/of-b+b.txt": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md", []string{"memory/of-b", "b.txt"})
 		},
 		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")

@@ -53,7 +53,7 @@ func (Prompt) ConversationIdentity(metadata map[string]string, _ string) string 
 // it is stamped: its identity ([Prompt.ConversationIdentity]) namespaced by
 // this source ([notify.Prompts.Conversation]). A turn's remark on the artifact
 // records it (internal/agent/builtin), and a running run's router finds a wake
-// about the artifact by it, exactly (ADR-0167).
+// about the artifact by it, exactly (ADR-3065).
 func ArtifactConversation(id string) string {
 	return notify.Namespaced(Source, Prompt{}.ConversationIdentity(map[string]string{MetaArtifact: id}, ""))
 }
@@ -88,7 +88,7 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 		b.WriteString("\n**Current version:** " + head)
 	}
 	if label := meta[MetaLabel]; label != "" {
-		b.WriteString("\n**Where:** " + label)
+		b.WriteString("\n**Where:** " + provenance.OneLine(n.Fence, label, provenance.MaxPlaceRunes))
 	}
 	b.WriteString("\n")
 	if n.Body != "" {

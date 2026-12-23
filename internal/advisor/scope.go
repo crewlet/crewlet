@@ -22,7 +22,9 @@ var sourceWords = map[source]string{
 	sourceUnlinked: UnreadUnlinked,
 	sourceFailures: UnreadFailures,
 	sourceMarks:    UnreadMarks,
-	sourceUnproven: UnreadBackupTests,
+	sourceOwn:      UnreadOwnBackups,
+	sourceGone:     UnreadGoneNodes,
+	sourceDefects:  UnreadDefects,
 }
 
 // unreadWordOf is the unread word of the source f's class reads, false for a

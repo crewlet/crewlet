@@ -27,7 +27,6 @@ import {
 import { fmtBytes, fmtCores, fmtPct, openSentence } from "~/lib/format.ts";
 import { numberFormat } from "~/lib/formatters.ts";
 import type {
-  MachineCPU,
   MachineHolding,
   MachineMemory,
   MachineReading,
@@ -56,14 +55,18 @@ export interface InUse {
 
 const TWO_PLACES: Intl.NumberFormatOptions = Object.freeze({ maximumFractionDigits: 2 });
 
-/** The processors the node may use: "8 cores", "1.5 cores". */
-const coresWords = ({ cores: n }: MachineCPU) =>
+/** How many processors: "8 cores", "1.5 cores". */
+export const coresWords = (n: number) =>
   `${numberFormat(undefined, TWO_PLACES).format(n)} ${n === 1 ? "core" : "cores"}`;
 
 export function cpuInUse(m: MachineReading | undefined): InUse | null {
   const cpu = m?.cpu;
   if (cpu?.used === undefined) return null;
-  return { used: cpu.used, of: cpu.cores, words: `${fmtCores(cpu.used)} of ${coresWords(cpu)}` };
+  return {
+    used: cpu.used,
+    of: cpu.cores,
+    words: `${fmtCores(cpu.used)} of ${coresWords(cpu.cores)}`,
+  };
 }
 
 /**
@@ -117,9 +120,9 @@ export function InUseCell({ of }: { of: InUse | null }) {
 }
 
 /** A share of the time: a tenth of a percent where it is under ten. */
-const timeShare = (n: number) => (n === 0 ? "0%" : fmtPct(n, 1, n < 0.1 ? 1 : 0));
+export const timeShare = (n: number) => (n === 0 ? "0%" : fmtPct(n, 1, n < 0.1 ? 1 : 0));
 
-const rate = (bytesPerSecond: number) => `${fmtBytes(bytesPerSecond)}/s`;
+export const rate = (bytesPerSecond: number) => `${fmtBytes(bytesPerSecond)}/s`;
 
 /** The parts that were measured, each with its words, joined; "" where none was. */
 function measured(parts: readonly (readonly [number | undefined, (n: number) => string])[]) {
@@ -159,8 +162,8 @@ function lines({ cpu, memory, network, pressure, system }: MachineReading, now: 
   return out;
 }
 
-/** A bar for one thing the machine can run out of, and a line under it. */
-function Bar({
+/** A bar for one thing that can run out, and a line under it. */
+export function Bar({
   label,
   of,
   whole,
@@ -223,7 +226,7 @@ export function MachineCard({ machine, now }: { machine?: MachineReading; now: n
           <div className="col gap-4">
             <div className="grid grid-auto-lg">
               {machine.cpu && (
-                <Bar label="CPU" of={cpuInUse(machine)} whole={coresWords(machine.cpu)}>
+                <Bar label="CPU" of={cpuInUse(machine)} whole={coresWords(machine.cpu.cores)}>
                   {machine.cpu.limited && LIMITED}
                 </Bar>
               )}

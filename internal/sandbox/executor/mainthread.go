@@ -177,7 +177,7 @@ const (
 // file asking none or a short one, at the worst of the ten readers
 // (TestABoxReadsSummaryIsBudgeted): within their share ([summaryBaseBytes]),
 // counted at 320 KiB; past it to [summaryReadMaxBytes], under the large slot,
-// live (the collector at every 1% of growth), counted at 4.5 MiB.
+// at any instant, a buffer beside the one it grows into, counted at 4.5 MiB.
 const (
 	summaryBaseHeldBytes  = 320 << 10
 	summaryLargeHeldBytes = 4608 << 10

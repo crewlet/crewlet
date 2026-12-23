@@ -172,7 +172,7 @@ func TestAnEndingSettlesARecordHoldingWakesAlone(t *testing.T) {
 	spy := watchEnds(rig)
 	launched := rig.launch("t1")
 	if _, err := rig.pending.FileWake(t.Context(), "t1", WakeFiling{Launch: launched.LaunchID,
-		Wake: SealedWake{ID: "w-1", Sealed: []byte("sealed:w-1")}}); err != nil {
+		Wake: SealedWake{ID: "w-1", Sealed: []byte("sealed:w-1"), Units: 64}}); err != nil {
 		t.Fatalf("filing the wake: %v", err)
 	}
 

@@ -204,10 +204,17 @@ func inboundOf(record MutationRecord, payload any, recordID string, c Concern) n
 	if r.Title != "" {
 		subject = subject.Words(": " + r.Title)
 	}
+	var declared *types.NotificationComment
+	if said, ok := payload.(Comment); ok && record.Op == OpComment {
+		// Never a review, a close or a request with a note: what each did is
+		// more than its words.
+		declared = notify.Commented(meta, body, said.Anchor.place())
+	}
 	return notify.Inbound{
 		Source:      Source,
 		EventType:   string(record.Op),
 		Sender:      r.Actor,
+		Comment:     declared,
 		Subject:     subject.Text,
 		SubjectRefs: subject.Refs,
 		Body:        body,

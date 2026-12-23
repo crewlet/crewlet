@@ -120,7 +120,7 @@ func TestATitleIsChargedAndRecordedInOneDay(t *testing.T) {
 func TestAnUnreportedAssistantRunIsRecordedInItsChargesDay(t *testing.T) {
 	t.Parallel()
 	r := newSeamRig(&answeringProvider{in: 300, out: 30}, nil)
-	member, err := seamMember(r.seam, r.provider, dev, turnUse)
+	member, err := seamMember(r.seam, r.provider, dev, intakeUse)
 	if err != nil {
 		t.Fatalf("recordedMembers: %v", err)
 	}

@@ -522,7 +522,7 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	report := coord.IssueReport{Fingerprint: strings.Repeat("f", 64),
 		Class: "a." + plain(coord.MaxCatalogueClassBytes-2), Status: coord.IssueReportDuplicate,
-		FirstSent: widestAt, ClaimedAt: widestAt, Issue: escaped(coord.MaxIssueReportAddressBytes),
+		FirstAt: widestAt, ClaimedAt: widestAt, Issue: escaped(coord.MaxIssueReportAddressBytes),
 		Payload: storedJSON(coord.MaxIssueReportPayloadBytes)}
 	anyOpen := func(coord.IssueReport) bool { return true }
 	add(PositionsWidest{Class: coord.IssueReportClass, Key: coord.IssueReportKey(report.Fingerprint),

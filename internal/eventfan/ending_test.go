@@ -17,9 +17,8 @@ import (
 // A turn past the read's cap loses its ending, and what is recovered beside
 // its opening is its last [eventfan.TurnClosingEvents] rows. The review phase
 // is the record a reader who came for "how did it end" wants, and everything
-// stamped after it sits between it and the end: the stop's record, the wake
-// triage spends of a turn that took sixteen messages while its executor ran
-// (flushed before its completion), the two completions and a colleague's
+// stamped after it sits between it and the end: the stop's record, the records
+// of sixteen messages the turn's run took, the two completions and a colleague's
 // answer — twenty rows. Twenty recovered rows, this bound's old value, dropped
 // the review for every one of them.
 func TestALongTurnsRecoveredEndingHoldsItsReview(t *testing.T) {
@@ -44,13 +43,12 @@ func TestALongTurnsRecoveredEndingHoldsItsReview(t *testing.T) {
 		"agent_turn_completed", "turn_completed", // the completions
 		"meet_message_sent", // a word said in a meet
 	}
-	// The wake triage spends, one record per message's model and entry: the
-	// ledger flushes them before the completions.
-	triage := make([]string, 16)
-	for i := range triage {
-		triage[i] = "auxiliary_spend"
+	// One record per message the run took.
+	joined := make([]string, 16)
+	for i := range joined {
+		joined[i] = "agent_turn_joined"
 	}
-	ending = slices.Insert(ending, 1, triage...)
+	ending = slices.Insert(ending, 1, joined...)
 	for n, typ := range ending {
 		row(opening+1+n, fmt.Sprintf("end-%02d", n), typ)
 	}

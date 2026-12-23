@@ -287,15 +287,20 @@ func TestAGitletNodesChecksAreBoxesOnItsMachine(t *testing.T) {
 	}
 }
 
-// machineSeries is every `crewlet.node` series rec holds, by its name and
-// attributes: a gauge's value, a counter's total.
+// machineSeries is every `crewlet.node` series rec holds ([seriesUnder]).
 func machineSeries(rec *metrics.Recorder) map[string]float64 {
+	return seriesUnder(rec, "crewlet.node.")
+}
+
+// seriesUnder is every series rec holds under prefix, by the rest of its name and
+// its attributes: a gauge's value, a counter's total.
+func seriesUnder(rec *metrics.Recorder, prefix string) map[string]float64 {
 	out := map[string]float64{}
 	for _, s := range rec.Read() {
-		if !strings.HasPrefix(s.Name, "crewlet.node.") {
+		name, under := strings.CutPrefix(s.Name, prefix)
+		if !under {
 			continue
 		}
-		name := strings.TrimPrefix(s.Name, "crewlet.node.")
 		for _, key := range slices.Sorted(maps.Keys(s.Attrs)) {
 			name += " " + s.Attrs[key]
 		}

@@ -378,7 +378,7 @@ func (e *Embedder) measure(ctx context.Context, dim int, head IndexHead) (int, e
 		return 0, err
 	}
 	e.deps.Logger.InfoContext(ctx, "search_index_measured",
-		"generation", head.Generation, "sources", set.corpus.Codes.Len(),
+		"index", head.Name(), "sources", set.corpus.Codes.Len(),
 		"probes", choice.Probes, "was", head.Probes,
 		"recall", choice.Measurement.Recall, "floor", choice.Measurement.Floor,
 		"worst_shape", string(choice.Measurement.Shape),
@@ -387,7 +387,7 @@ func (e *Embedder) measure(ctx context.Context, dim int, head IndexHead) (int, e
 	if !choice.Worthwhile(head.Lists) {
 		return e.trainFrom(ctx, dim, set, head.Generation)
 	}
-	subject := MeasureSubject(head.Generation)
+	subject := MeasureSubject(head.Name())
 	if err := e.append(ctx, subject, VectorRecord{
 		RecordEnvelope: RecordEnvelope{
 			Subject:   subject,
@@ -395,7 +395,7 @@ func (e *Embedder) measure(ctx context.Context, dim int, head IndexHead) (int, e
 			CreatedAt: e.deps.Now().UTC(),
 			Scope:     statelog.ScopeSet{Paths: []string{IndexScopePath(subject)}},
 		},
-		Measure: &MeasureRecord{Index: head.Generation, Probes: choice.Probes,
+		Measure: &MeasureRecord{Name: head.Name(), Probes: choice.Probes,
 			Measurement: choice.Measurement},
 	}); err != nil {
 		return 0, err
@@ -585,21 +585,21 @@ func (e *Embedder) rollout(ctx context.Context, head IndexHead) (int, error) {
 		batches = append(batches, n)
 	}
 	slices.Sort(batches)
-	published, err := e.publishBatches(ctx, head.Generation, batches, len(ranges))
+	published, err := e.publishBatches(ctx, head.Name(), batches, len(ranges))
 	if err != nil {
 		return published, err
 	}
 	e.deps.Logger.InfoContext(ctx, "search_index_rollout",
-		"generation", head.Generation, "batches", published, "of", len(ranges))
+		"index", head.Name(), "batches", published, "of", len(ranges))
 	return published, nil
 }
 
 // publishBatches writes one reassign record for each of batches of the rollout of the
-// index at generation, which has of in all.
-func (e *Embedder) publishBatches(ctx context.Context, generation int64, batches []int, of int) (int, error) {
+// index named index ([IndexHead.Name]), which has of in all.
+func (e *Embedder) publishBatches(ctx context.Context, index string, batches []int, of int) (int, error) {
 	published := 0
 	for _, n := range batches {
-		subject := ReassignSubject(generation, n)
+		subject := ReassignSubject(index, n)
 		if err := e.append(ctx, subject, VectorRecord{
 			RecordEnvelope: RecordEnvelope{
 				Subject:   subject,
@@ -607,7 +607,7 @@ func (e *Embedder) publishBatches(ctx context.Context, generation int64, batches
 				CreatedAt: e.deps.Now().UTC(),
 				Scope:     statelog.ScopeSet{Paths: []string{IndexScopePath(subject)}},
 			},
-			Reassign: &ReassignRecord{Index: generation, Batch: n, Batches: of},
+			Reassign: &ReassignRecord{Name: index, Batch: n, Batches: of},
 		}); err != nil {
 			return published, err
 		}

@@ -51,20 +51,16 @@ func (r *Reporter) unread() {
 	r.moving.Store(r.cfg.Fleet != nil)
 }
 
-// watchFleet keeps the shadow current while the reporter is on, until ctx
-// ends. Off, it reads nothing.
+// watchFleet keeps the shadow current until ctx ends.
 func (r *Reporter) watchFleet(ctx context.Context) {
 	ticker := time.NewTicker(shadowInterval)
 	defer ticker.Stop()
 	for {
-		if r.active.Load() {
-			r.readFleet(ctx)
-		}
+		r.readFleet(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case <-r.enabled:
 		}
 	}
 }
@@ -83,6 +79,6 @@ func (r *Reporter) readFleet(ctx context.Context) {
 	shadowed, moving := err != nil || shadowing(fleet.Alarms), err != nil || fleet.Moving
 	wasShadowed, wasMoving := r.shadow.Swap(shadowed), r.moving.Swap(moving)
 	if wasShadowed != shadowed || wasMoving != moving {
-		log.Info("issue_reports_shadow", "shadowed", shadowed, "moving", moving)
+		log.Debug("issue_reports_shadow", "shadowed", shadowed, "moving", moving)
 	}
 }

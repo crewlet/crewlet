@@ -678,12 +678,20 @@ need and nothing more.
 
 ### Removing a data node for good
 
-There is nothing to drain for the files. On `nats` the node is a broker member:
-stop it, then remove it from the broker's membership as
-[A member that is gone for good](#a-member-that-is-gone-for-good) describes, and
-the broker re-places its copies of every stream (the files' included) on the
-remaining members, where there are enough. On `s3` it held no object. See
-[Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+There is nothing to drain for the files. Stop the node, then end both things
+that go on counting it:
+
+1. **The broker's membership**, where the node is a member: remove it as
+   [A member that is gone for good](#a-member-that-is-gone-for-good) describes,
+   and the broker re-places its copies of every stream (the files' included, on
+   `nats`) on the remaining members, where there are enough. On `s3` it held no
+   object. See
+   [Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+2. **The state logs**, which keep every change it has not applied until it is
+   [evicted](retention.md#eviction).
+
+The [Advisor](advisor.md) lists a node gone for an hour or more with either left
+to do.
 
 **Upgrade one node at a time, and let each one finish.** Leases carry a
 protocol version, and a node refuses to claim seats while any live presence or
@@ -922,10 +930,16 @@ what is using the machine listed under it. `GET /fleet` carries every figure
 to an assistant or an agent, and each node exports its own as `crewlet.node.*`
 [metrics](../reference/metrics.md).
 
+**What each machine did is kept for 30 days**, a node that is gone included. A
+node's page draws its last hour, day, week or month: CPU and memory with Crewlet's
+own part of them, each disk, the network and how long work waited. A server that
+died has left the table, so it's listed under it, with when it was last heard of,
+and its page opens on its last hour. Ask Crewlet reads the same history
+([`GET /fleet/history`](../reference/api-endpoints.md#what-each-nodes-machine-did)).
+
 - **A node held to less CPU or memory than its machine has is measured against
   that**: a container's limit, a service's, or the processors it is pinned to. On
-  Kubernetes this needs no metrics server. A box that runs as a pod of its own is
-  not in its node's figures.
+  Kubernetes this needs no metrics server.
 - **What uses the machine is told apart**: the engine, each box a run or a change's
   check works in, by whose it is, and everything else there. A box's figures count
   all that was started in it, and the engine's count none of that. On macOS its
@@ -946,13 +960,22 @@ to an assistant or an agent, and each node exports its own as `crewlet.node.*`
   cannot say what it holds. A figure that ought to read and does not is on that
   node's `machine_unread` log line.
 
+**Boxes on Kubernetes have a card of their own** under the nodes, since they run on
+the cluster's machines and are in no node's figures: how many are open, the CPU and
+memory they use together, and how much of their namespace's quota is taken. The quota
+counts what each box [asks for and may grow
+to](../concepts/code-sandbox.md#kubernetes-boxes), not what it uses, and a run whose
+box needs more than is left of it waits until one ends. What they use now needs a
+metrics server in the cluster. What the cluster's machines do isn't shown, since the
+engine may only read its boxes' namespace.
+
 ### The health tools
 
 Two read-only tools give an assistant or agent the same view:
 
 | Tool | What it answers |
 |---|---|
-| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
+| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
 | `code_status` | The Gitlet nodes, each as it states itself: cache bytes against budget, repositories held, copies evicted and repaired over the last hour and day, and the fleet's hottest repositories (each node's own count served and its copy there; the hottest twenty of the hour and of the day). `repo`: one repository on every Gitlet node. Paged by node id as `fleet_health` is (`limit` 1 to 100, 25 by default; `next` back as `cursor`); the hot list rides the first page alone; with `node`, the answer is that Gitlet node with its own hot list. A page asks only its own Gitlet nodes (read off the presence leases) and waits only for them; the first page asks every Gitlet node, for the hot list. A node that does not answer holds up only the pages that list it. A page's `coverage` names each of its nodes that did not answer inside the fleet read budget; `complete` says whether every node it lists answered (on the first page, every Gitlet node). A fleet whose presence cannot be read is refused `unavailable`, as `fleet_health` refuses it. Offered where the company hosts code. |
 
 **They set no thresholds.** What is wrong is the [alarm table's](../reference/alarms.md) to say: `fleet_health` reports each node's alarms as the node raised them, beside its heartbeat facts, and judges nothing else (many turns or draining with nothing firing is reported with nothing firing). `code_status` reports what nodes counted; a cache past its budget is two numbers, never a flag.

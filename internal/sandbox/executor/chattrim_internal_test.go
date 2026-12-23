@@ -296,7 +296,7 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 		if _, err := NewQwenCode().PackSave(t.Context(), box, "node:1", session); err != nil {
 			t.Fatal(err)
 		}
-		if script := packedBy(t, box); !strings.Contains(script, c.want) {
+		if script := packedBy(t.Context(), t, box); !strings.Contains(script, c.want) {
 			t.Errorf("a save of a run %s names no start %q off its record: %.400s", name, c.want, script)
 		}
 	}

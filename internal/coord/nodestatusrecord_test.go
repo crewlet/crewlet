@@ -39,7 +39,7 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), "growth" and "machine".
+// their key files it), "growth", "machine" and "box_pods".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
@@ -65,8 +65,9 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 		case coord.NodeStatusGrowth:
 			delete(obj, "epoch")
 			out["growth"] = obj
-		case coord.NodeStatusMachine:
-			out["machine"] = obj["machine"]
+		case coord.NodeStatusMachine, coord.NodeStatusBoxPods:
+			delete(obj, "epoch")
+			maps.Copy(out, obj)
 		}
 	}
 	if mcp != nil {
@@ -116,7 +117,9 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 				row(coord.NodeStatusGrowth, "", body)
 			}
 		case "machine":
-			row(coord.NodeStatusMachine, "", map[string]any{"machine": value})
+			row(coord.NodeStatusMachine, "", map[string]any{key: value})
+		case "box_pods":
+			row(coord.NodeStatusBoxPods, "", map[string]any{key: value})
 		default:
 			own[key] = value
 		}
@@ -215,13 +218,13 @@ func TestAStatusRecordCarriesTheResumesWaitingForAnOperator(t *testing.T) {
 	}
 }
 
-// A NODE SAYS WHERE ITS BACKUP SCHEDULE AND ITS TEST RESTORES STAND, read back as
-// written whether it owes one or not, and says nothing where it runs none: another
-// node draws a server with no schedule from the silence, so an empty one must not
-// travel as a schedule that never took a backup.
+// A NODE SAYS WHERE ITS BACKUP SCHEDULE, ITS TEST RESTORES AND ITS COPIES STAND, read
+// back as written whether it owes one or not, and says nothing where it runs none:
+// another node draws a server with no schedule from the silence, and one with no bucket
+// from its copies', so an empty one must not travel as one that never took a backup.
 //
-// Mutation: leave either owed part or the tests off the wire, or write a zero
-// Newest as the year one, and a case goes red.
+// Mutation: leave either owed part, the tests or the copies off the wire, or write a
+// date that is not there as the year one, and a case goes red.
 func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 3, 11, 12, 0, 0, 891, time.UTC)
@@ -236,6 +239,11 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	untested.Tests = coord.BackupTests{Passed: at.Add(-72 * time.Hour), Since: at.Add(-48 * time.Hour),
 		Owed: "no_room", Needs: 1<<53 + 1, Free: 3 << 30, Unproven: true}
 	refused.Tests = coord.BackupTests{Refused: at.Add(-2 * time.Hour), InARow: 1, Since: at.Add(-time.Hour)}
+	named, copied, waiting := paid, paid, paid
+	named.Copies = &coord.BackupCopies{Where: "s3://acme-backups/n1/"}
+	copied.Copies = &coord.BackupCopies{Where: "s3://acme-backups/n1/", Kept: 9, Newest: paid.Newest, Copying: at}
+	waiting.Copies = &coord.BackupCopies{Where: "s3://acme-backups/n1/", Kept: 1, Newest: at.Add(-31 * time.Hour),
+		Since: at.Add(-25 * time.Hour), Failure: "access denied", Overdue: true}
 	for name, s := range map[string]*coord.BackupSchedule{
 		"one that is up to date":  &paid,
 		"one that is taking one":  &taking,
@@ -243,6 +251,9 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 		"one that tested its own": &tested,
 		"one that owes a test":    &untested,
 		"one a test refused":      &refused,
+		"one with a bucket":       &named,
+		"one that copied its own": &copied,
+		"one that owes a copy":    &waiting,
 		"one that has taken none": {Dir: paid.Dir, Interval: 90 * time.Minute, Next: at},
 		"one switched off":        nil,
 	} {
@@ -250,8 +261,12 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 		if got := recorded(t, want); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: read back %+v, want %+v", name, got.Backups, s)
 		}
-		if _, sent := wireOf(t, want)["backups"]; sent != (s != nil) {
+		written, sent := wireOf(t, want)["backups"]
+		if sent != (s != nil) {
 			t.Errorf("%s: a schedule was written: %t", name, sent)
+		}
+		if strings.Contains(fmt.Sprint(written), "0001-01-01") {
+			t.Errorf("%s: a date that is not there was written: %v", name, written)
 		}
 	}
 	if got := decoded(t, map[string]any{"epoch": 2, "backups": "off"}); got.Backups != nil {
@@ -782,6 +797,61 @@ func TestAStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 	if got := decoded(t, map[string]any{"epoch": 2, "machine": map[string]any{"cpu": map[string]any{"cores": 2},
 		"a_later_builds": 1}}); got.Machine == nil || got.Machine.CPU.Cores != 2 {
 		t.Errorf("a row with a figure this build does not know read as %+v, want the rest of it", got.Machine)
+	}
+}
+
+// THE NODE THAT COUNTS THE BOXES ON KUBERNETES SAYS WHAT THEY USE TOGETHER, and
+// what it has not got is absent: a use nothing measured is not nothing used, and a
+// quota that could not be read is not a namespace that has none. Of two nodes'
+// readings the newer is the fleet's, by the clock both read them on.
+//
+// Mutation: drop omitempty from a figure or from the quota, or answer the first
+// reading found, and a case goes red.
+func TestAStatusRecordCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		pods coord.BoxPods
+		says string
+	}{
+		"every figure": {coord.BoxPods{At: at, Runs: 5, Checks: 1, Measured: 4, Cores: new(3.25),
+			Memory: new(int64(1<<53 + 1)), Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 6, Hard: 20},
+				RequestsMemory: &coord.QuotaTaken{Used: 6 << 30, Hard: 40 << 30}}},
+			`"runs":5,"checks":1,"measured":4,"cores":3.25,"memory_bytes":9007199254740993,"quota":{"pods":` +
+				`{"used":6,"hard":20},"requests_memory_bytes":{"used":6442450944,"hard":42949672960}}`},
+		"none measured, their quota not read": {coord.BoxPods{At: at, Runs: 2}, `"runs":2,"checks":0,"measured":0`},
+		"none open, in a namespace with no quota": {coord.BoxPods{At: at, Cores: new(0.0), Memory: new(int64(0)),
+			Quota: &coord.BoxQuota{}}, `"runs":0,"checks":0,"measured":0,"cores":0,"memory_bytes":0,"quota":{}`},
+	} {
+		want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, BoxPods: &c.pods}
+		if got := recorded(t, want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: read back %+v, want %+v", name, got.BoxPods, want.BoxPods)
+		}
+		rows, err := want.Rows()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		says := `{"box_pods":{"at":"2026-12-22T20:00:00Z",` + c.says + `},"epoch":2}`
+		if got := string(rows[0].Value); got != says {
+			t.Errorf("%s: the row holds %s, want %s", name, got, says)
+		}
+	}
+
+	for name, body := range map[string]any{"no reading": nil, "one of another shape": "five"} {
+		if got := decoded(t, map[string]any{"epoch": 2, "box_pods": body}); got.BoxPods != nil {
+			t.Errorf("a row holding %s read as %+v, want a node not saying", name, got.BoxPods)
+		}
+	}
+
+	older, newer := &coord.BoxPods{At: at, Runs: 1}, &coord.BoxPods{At: at.Add(time.Second), Runs: 2}
+	for _, two := range [][2]*coord.BoxPods{{older, newer}, {newer, older}} {
+		got := coord.LatestBoxPods(map[string]coord.NodeStatusRecord{"n1": {BoxPods: two[0]}, "n2": {BoxPods: two[1]}, "n3": {}})
+		if got != newer {
+			t.Errorf("of two nodes' readings %+v is the fleet's, want the newer", got)
+		}
+	}
+	if got := coord.LatestBoxPods(map[string]coord.NodeStatusRecord{"n1": {}}); got != nil {
+		t.Errorf("a fleet none of whose nodes counts the boxes says %+v, want nothing", got)
 	}
 }
 

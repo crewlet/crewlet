@@ -631,10 +631,10 @@ type CoordinatorOptions struct {
 	// nothing). Nil answers the zero fence, held.
 	Lease func(handle string) (fence Fence, held bool)
 
-	// Spent records a recorded answer's deliveries as WORKED in the completion
-	// ledger, so a later copy of the delivery is dropped, WHATEVER ITS TYPE (an
-	// answer by turn runs no turn, so a filter on the ledger's turn set missed
-	// it). CALLED THE MOMENT THE ANSWER LEAVES THE RUN: when a turn TAKES it
+	// Spent records the deliveries of a recorded answer, or of the message a run
+	// waiting in a meet was carried on with, as WORKED in the completion ledger,
+	// so a later copy of the delivery is dropped, WHATEVER ITS TYPE (an answer by
+	// turn runs no turn, so a filter on the ledger's turn set missed it). CALLED THE MOMENT THE ANSWER LEAVES THE RUN: when a turn TAKES it
 	// ([ResumeRequest.Begin]) and before an ending or decline hands it back (the
 	// next holder's reap also spends a taken answer). Not when the turn returns:
 	// the node can stop mid-turn after its reply reached the person. A spent
@@ -4113,6 +4113,12 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 				return fmt.Errorf("sandbox: run %s is no longer the claim that carries it on: the seat's "+
 					"next holder fenced the row", run.TurnID)
 			}
+			// AND THE MESSAGE HEARD IS SPENT AT THE TAKE, as an answer is: its delivery
+			// may be waiting to be tried again, its writer never told that the row had it,
+			// and past the next job's opening nothing on the row would recognise it.
+			if wait := run.MeetWait; wait != nil && wait.Heard != nil {
+				c.spendIDs(ctx, run.AgentHandle, []string{wait.Heard.ID})
+			}
 		default:
 			c.markResumeBegun(ctx, run, carry)
 		}
@@ -4464,21 +4470,27 @@ func (c *Coordinator) spend(ctx context.Context, handle string, answer RecordedA
 // broke after it began (never retried), or died holding it ([Coordinator.reapTail]);
 // never the take alone, which a turn breaking before reaching anybody gives back
 // (the refusal may then be let go, sending the delivery back as an ordinary
-// message; spent at the take it was lost). BY ID ALONE, all a refusal keeps; an
-// unparseable id is skipped.
+// message; spent at the take it was lost). BY ID ALONE, all a refusal keeps.
 func (c *Coordinator) spendRefused(ctx context.Context, run PendingRun) {
-	refusal, refused := run.Refused()
-	if !refused || c.spent == nil {
+	if refusal, refused := run.Refused(); refused {
+		c.spendIDs(ctx, run.AgentHandle, refusal.EventIDs)
+	}
+}
+
+// spendIDs is [CoordinatorOptions.Spent] for the deliveries ids name; one that
+// does not parse is skipped.
+func (c *Coordinator) spendIDs(ctx context.Context, handle string, ids []string) {
+	if c.spent == nil {
 		return
 	}
-	evs := make([]*events.Event, 0, len(refusal.EventIDs))
-	for _, id := range refusal.EventIDs {
+	evs := make([]*events.Event, 0, len(ids))
+	for _, id := range ids {
 		if parsed, err := uuid.Parse(id); err == nil {
 			evs = append(evs, &events.Event{ID: parsed})
 		}
 	}
 	if len(evs) > 0 {
-		c.spent(ctx, run.AgentHandle, evs)
+		c.spent(ctx, handle, evs)
 	}
 }
 
