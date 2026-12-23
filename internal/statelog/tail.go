@@ -3,6 +3,7 @@ package statelog
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -47,6 +48,39 @@ func (r TailRecord) String() string {
 		r.Kind, r.Subject, r.Seq, writer, r.OpID)
 }
 
+// MissingRecord is a sequence between the ends of a log that keeps every record between them
+// ([ReplayStrict], as every domain that claims an identity keeps its own) which holds none:
+// the broker lost it, or a trim took it since the ends were read.
+type MissingRecord struct {
+	Stream string
+	Seq    uint64
+}
+
+func (m *MissingRecord) Error() string {
+	return fmt.Sprintf("%s holds no record at %d, between its ends when they were read: a trim removed "+
+		"it since, or the broker lost it", m.Stream, m.Seq)
+}
+
+// WalkRemedy is what to do about a reanchor whose walk over the log ended on fault
+// ([UnheldTail], [VoidedTail]), opened saying that its generation is on the log already.
+//
+// A RECORD THE BROKER LOST IS NOT READ BY ASKING AGAIN, nor by the discard flag, which
+// accepts what the walk names and not what nobody can: so that one names what does help.
+func WalkRemedy(fault error, opened bool) string {
+	var missing *MissingRecord
+	if !errors.As(fault, &missing) {
+		return "Check the broker and re-run"
+	}
+	evict := ""
+	if opened {
+		evict = ", and evict this node (crewlet retention evict), which abandons the generation it opened"
+	}
+	return fmt.Sprintf("%s holds no record at %d. Re-run once in case a trim just removed it. If the broker "+
+		"lost it, a re-run refuses every time, with the discard flag too: let a stream member that still holds "+
+		"it lead and re-run, or replace this node's rows with another node's (stop it, "+MoveAside+
+		" and start it again)%s", missing.Stream, missing.Seq, evict)
+}
+
 // UnheldTail walks a log back from last to first and answers its newest record
 // that writes rows and that this node's rows, at generation gen, do not hold,
 // or nil when they hold it (or there is none); this file's doc says why that
@@ -54,9 +88,7 @@ func (r TailRecord) String() string {
 //
 // A record whose envelope does not decode is an error: whether it writes rows
 // cannot be told, and a reanchor refuses rather than guesses. So is a sequence that
-// holds none: first and last are the ends of a log that keeps every record between
-// them ([ReplayStrict], as every domain that claims an identity keeps its own), so the
-// broker lost that one, or a trim took it since the ends were read. log is a
+// holds none, between the log's ends first and last ([MissingRecord]). log is a
 // [VerifiedLog], since the broker holds signed frames that decode as nothing.
 func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader,
 	gen uint32, first, last uint64) (*TailRecord, error) {
@@ -71,9 +103,8 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", t.stream, seq, readErr)
 		}
 		if !ok {
-			return nil, fmt.Errorf("statelog: %s holds no record at %d, between its ends when "+
-				"they were read (%d and %d), so whether one there writes rows cannot be told: "+
-				"a trim removed it since, or the broker lost it", t.stream, seq, first, last)
+			return nil, fmt.Errorf("statelog: whether a record there writes rows cannot be told: %w",
+				&MissingRecord{Stream: t.stream, Seq: seq})
 		}
 		env, decodeErr := d.Envelope(payload)
 		if decodeErr != nil {
@@ -118,10 +149,11 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 }
 
 // RepeatVoids is which records of a log a reanchor done again makes void: those of a generation
-// strictly between From and Opens ([reanchorRow]) standing past After, up to Last.
+// strictly between From and Opens ([reanchorRow]) standing past After, up to Last. First is
+// the log's first sequence as it was read: below it the trim left none.
 type RepeatVoids struct {
-	From, Opens uint32
-	After, Last uint64
+	From, Opens        uint32
+	After, First, Last uint64
 
 	// Node is the node re-anchoring, and Evicted whether the fleet evicted a peer, nil
 	// where the domain evicts nobody.
@@ -137,7 +169,8 @@ type RepeatVoids struct {
 // over a restore that took the later one. By what a record SAYS, never its place: one in
 // a lower generation is history these rows go on along. Two kinds go unnamed: an evicted
 // node's, whose generation is abandoned ([ReanchorInputs.Abandoned]), and an opener of
-// this node's own, which no other node's rows rest on.
+// this node's own, which no other node's rows rest on. A sequence from the log's first on
+// that holds none is an error ([MissingRecord]), since what it said cannot be told.
 func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
 	v RepeatVoids) (*TailRecord, error) {
 
@@ -147,8 +180,12 @@ func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEn
 		if err != nil {
 			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, err)
 		}
+		if !ok && seq < v.First {
+			break
+		}
 		if !ok {
-			continue
+			return nil, fmt.Errorf("statelog: which generation a record there was written in cannot be told: %w",
+				&MissingRecord{Stream: spec.Name, Seq: seq})
 		}
 		env, err := d.Envelope(payload)
 		if err != nil {

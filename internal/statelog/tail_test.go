@@ -234,8 +234,36 @@ func TestASequenceThatHoldsNoneIsAnError(t *testing.T) {
 	got, err := statelog.UnheldTail(t.Context(), probeDomain{}, specOf(probeDomain{}), h.estate,
 		statelog.VerifiedLog{Log: h.fetch, Verifier: testVerifier(t, probeDomain{})},
 		h.runner.Committed().Generation, 1, 5)
-	if err == nil || got != nil || !strings.Contains(err.Error(), "holds no record at 4") {
+	var missing *statelog.MissingRecord
+	if !errors.As(err, &missing) || got != nil || missing.Seq != 4 || missing.Stream != probeStream {
 		t.Fatalf("UnheldTail over a log with nothing at 4 = %v, %v, want an error naming it", got, err)
+	}
+}
+
+// A REANCHOR STOPPED BY A RECORD THE BROKER LOST SAYS WHAT WORKS: asked again, the walk
+// stops there every time, on the operator's word too, so "check the broker and re-run" is
+// for one that could not be read. Once the generation is open, giving the rows up leaves
+// it to be abandoned.
+//
+// Mutation: say the same of both.
+func TestALostRecordsRemedyIsNotToAskAgain(t *testing.T) {
+	t.Parallel()
+	const again, evict = "Check the broker and re-run", "crewlet retention evict"
+	lost := fmt.Errorf("walk: %w", &statelog.MissingRecord{Stream: probeStream, Seq: 4})
+	for _, opened := range []bool{false, true} {
+		if got := statelog.WalkRemedy(errors.New("no answer"), opened); got != again {
+			t.Errorf("a record nobody could read is answered %q, want %q", got, again)
+		}
+		got := statelog.WalkRemedy(lost, opened)
+		for _, want := range []string{probeStream + " holds no record at 4", "with the discard flag too",
+			"let a stream member that still holds it lead", statelog.MoveAside} {
+			if !strings.Contains(got, want) {
+				t.Errorf("a lost record is answered %q, want it to say %q", got, want)
+			}
+		}
+		if strings.Contains(got, again) || strings.Contains(got, evict) != opened {
+			t.Errorf("a lost record with the generation opened=%v is answered %q, want the eviction named only then", opened, got)
+		}
 	}
 }
 
