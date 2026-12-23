@@ -642,9 +642,10 @@ const maxListing = 64 << 10
 // listingCut ends a firing's listings cut at [maxListing].
 const listingCut = "(The rest of this listing passes its 64 KiB bound and is not shown.)"
 
-// listingBudget is what is left of one firing's bound on its listings, the
+// listingBudget is one firing's bound on its listings, what is left of it, the
 // line a cut ends with, naming that bound, and whether they were cut.
 type listingBudget struct {
+	bound   int
 	left    int
 	cutLine string
 	cut     bool
@@ -664,7 +665,7 @@ func newListingBudgetWithin(bound int) *listingBudget {
 		cutLine = fmt.Sprintf("(The rest of this listing passes the %d bytes this answer had room for and is not shown.)",
 			bound)
 	}
-	b := &listingBudget{left: bound - len(cutLine) - len("\n\n"), cutLine: cutLine}
+	b := &listingBudget{bound: bound, left: bound - len(cutLine) - len("\n\n"), cutLine: cutLine}
 	b.cut = b.left < 0
 	return b
 }
@@ -682,11 +683,20 @@ func (b *listingBudget) take(block string) string {
 		return block
 	}
 	b.cut = true
-	kept := block[:max(b.left, 0)]
+	kept := block[:min(max(b.left, 0), len(block))]
 	if i := strings.LastIndexByte(kept, '\n'); i >= 0 {
 		return kept[:i] + "\n" + b.cutLine
 	}
 	return b.cutLine
+}
+
+// listingCost is what block takes of a bound on listings: its bytes and the blank
+// line before it, nothing for "".
+func listingCost(block string) int {
+	if block == "" {
+		return 0
+	}
+	return len(block) + len("\n\n")
 }
 
 // appendNonEmpty is blocks with each of more that is not "".
@@ -703,12 +713,22 @@ func appendNonEmpty(blocks []string, more ...string) []string {
 // what the firing left out ([skippedListing]) within b, in the order they
 // are shown (each checkout's, then the left out), the left-out lines taken
 // first: a checkout is claimed for good, so a file or skill it was not
-// handed is the model's to find only by the line naming it.
+// handed is the model's to find only by the line naming it. Where all of it
+// fits the bound, none is cut for the cut line's own room.
 func (b *listingBudget) listings(handed []handedCheckout, skipped []string) (skills []string, left string) {
-	left = b.take(skippedListing(skipped))
+	left = skippedListing(skipped)
 	skills = make([]string, len(handed))
+	all := listingCost(left)
 	for i, h := range handed {
-		skills[i] = b.take(skillsListing(h))
+		skills[i] = skillsListing(h)
+		all += listingCost(skills[i])
+	}
+	if all <= b.bound {
+		return skills, left
+	}
+	left = b.take(left)
+	for i, listing := range skills {
+		skills[i] = b.take(listing)
 	}
 	return skills, left
 }

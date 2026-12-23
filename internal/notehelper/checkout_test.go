@@ -1604,6 +1604,36 @@ func TestOneFiringsListingIsBound(t *testing.T) {
 	}
 }
 
+// A LIST THAT JUST FITS IS HANDED WHOLE, WHATEVER THE LAST BYTES OF ITS ROOM: from
+// the room that holds it and the blank line before it on, it is there whole and
+// says of no cut; in less it is cut, within its room.
+//
+// Mutations, each red: slice a list past its end where one byte more is left than
+// it is long; cut one for the cut line's own room.
+func TestAListThatJustFitsIsHandedWhole(t *testing.T) {
+	t.Parallel()
+	h := handedCheckout{name: "repo", root: "/w/repo", skills: []handedSkill{
+		{name: "repo:a", description: "A.", path: "/h/skills/repo:a/SKILL.md"},
+		{name: "repo:b", description: "B.", path: "/h/skills/repo:b/SKILL.md"}}}
+	whole := skillsListing(h)
+	for room := range len(whole) + 2*len(listingCut) {
+		b := newListingBudgetWithin(room)
+		skills, _ := b.listings([]handedCheckout{h}, nil)
+		if fits := room >= len(whole)+len("\n\n"); fits != (skills[0] == whole) {
+			t.Errorf("in %d bytes for a list of %d the answer is %q", room, len(whole), skills[0])
+		}
+		if skills[0] != "" && len(skills[0])+len("\n\n") > room {
+			t.Errorf("the answer holds %d bytes in a room of %d", len(skills[0])+2, room)
+		}
+	}
+	// Beside a longer one, at the byte the slice passed the first one's end.
+	b := newListingBudgetWithin(maxListing)
+	b.left = len(whole) + 1
+	if got := b.take(whole); !strings.HasSuffix(got, "\n"+listingCut) || !strings.Contains(got, "repo:a") {
+		t.Errorf("a list one byte short of its place reads %q, want it cut after a whole line", got)
+	}
+}
+
 // A COPY FOR SKILLS NO RENAME LEADS TO FROM THE STATE IS BUILT BESIDE THEM:
 // where the rename out of the run's state crosses a filesystem, two mounts of
 // one disk included, a copy is built again in the staging beside the skills
