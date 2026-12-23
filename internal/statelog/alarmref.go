@@ -276,6 +276,11 @@ var alarmMeaning = map[Kind]string{
 	KindReadingCountsOver: "The step or request counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
+	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
+		"another member for a minute or longer. The member compares its count with the others' " +
+		"at every election it wins and once a minute. The alarm names the stream missing the " +
+		"most, how many messages and who holds them, and stands until the copy holds as much " +
+		"again. An external cluster's copies are its operator's, and raise nothing.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +
 		"broker member leading the coordination store's position register, and the alarm " +

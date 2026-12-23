@@ -333,6 +333,7 @@ const (
 	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
+	KindStreamCopyShort           Kind = "stream_copy_short"
 
 	// The runs in boxes on the node's machine and the room it has for them
 	// (docs/guides/deployment.md, "The boxes' line"): a harness whose largest
@@ -673,6 +674,17 @@ type Reading struct {
 	// node without `data`, measured off a clock row its own that never joins
 	// the median, leaving the member's half to the data nodes.
 	ClockSkewApart bool
+
+	// ShortCopies is how many streams this node's embedded broker holds fewer
+	// messages of than another member, as internal/shortcopy judged it;
+	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
+	// ShortCopyMember who holds them and ShortCopyFor how long it has stood. Zero
+	// where there is none.
+	ShortCopies      int
+	ShortCopyStream  string
+	ShortCopyMember  string
+	ShortCopyMissing uint64
+	ShortCopyFor     time.Duration
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -2090,6 +2102,27 @@ var table = []rule{
 			"a clock row of its own in the same register every heartbeat and is measured against " +
 			"that median, which its row never joins, so it raises this alarm about its own clock " +
 			"and leaves the member's to the data nodes. See docs/guides/deployment.md.",
+	},
+	{
+		// Not local: a node without the data role holds no copy.
+		kind:        KindStreamCopyShort,
+		environment: true,
+		title:       "A server's copy of company data is incomplete",
+		person: "A server lost part of its copy of the company's shared data. Another server still " +
+			"has it: keep that one running.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("this node's broker holds fewer messages of %d stream(s) than another member's: "+
+					"%s lacks %d that %s holds, for %s", r.ShortCopies, r.ShortCopyStream, r.ShortCopyMissing,
+					r.ShortCopyMember, spoken(r.ShortCopyFor)),
+				r.ShortCopies > 0
+		},
+		remedy: "Keep the member the alarm names running, and restart no other member while this stands: it may " +
+			"hold the only whole copy. A file of this node's stream store went missing or could not be read, so " +
+			"look at the volume under stream.store_dir and at the node's log around its last start. The broker " +
+			"does not refill such a copy by itself. The node gives up a stream's lead while a fuller copy " +
+			"is up (stream_lead_handed_over); with that member down it can lead, and what it lacks then " +
+			"reads as never written. The alarm clears once this copy holds as much again. See " +
+			"docs/guides/deployment.md, A member whose copy is short.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
