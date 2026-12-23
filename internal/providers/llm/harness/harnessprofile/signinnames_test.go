@@ -10,8 +10,9 @@ import (
 // namedRoute is one route as its harness's release has it, each field its names
 // apart by a space: where its calls go, the places and endpoints other programs
 // read too, what signs them in by itself, and what only an address or the agent's
-// switch makes a sign-in, with the one of them that skips signing. Its regional
-// service is its variable, name and what it goes before.
+// switch makes a sign-in, with the one of them that skips signing and its value
+// where the harness takes one alone. Its regional service is its variable, name and
+// what it goes before.
 type namedRoute struct{ address, endpoint, regional, place, signs, maySign, skip string }
 
 // namedRoutes is every name of every route, KEPT BY HAND as read from each
@@ -73,6 +74,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"openai": {
 			address: "CODEX_REFRESH_TOKEN_URL_OVERRIDE CODEX_REVOKE_TOKEN_URL_OVERRIDE CODEX_AUTHAPI_BASE_URL CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL",
 			signs:   "CODEX_API_KEY CODEX_ACCESS_TOKEN OPENAI_FEDERATION_RULE_ID OPENAI_IDENTITY_TOKEN_FILE OPENAI_IDENTITY_TOKEN_SOURCE OPENAI_SPIFFE_AUDIENCE OPENAI_SPIFFE_ID",
+			maySign: "OPENAI_WORKLOAD_IDENTITY_CONTEXT",
 		},
 	},
 	// 0.28.4's bundle.
@@ -249,7 +251,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 			place:    "AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE AWS_CONFIG_FILE",
 			signs:    "AWS_BEARER_TOKEN_BEDROCK",
 			maySign:  "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEDROCK_SKIP_AUTH",
-			skip:     "AWS_BEDROCK_SKIP_AUTH",
+			skip:     "AWS_BEDROCK_SKIP_AUTH 1",
 		},
 		"google-vertex": {
 			endpoint: "GOOGLE_VERTEX_BASE_URL",
@@ -320,7 +322,8 @@ func TestEveryRouteHoldsTheNamesItsReleaseReads(t *testing.T) {
 				regional = strings.Join(append([]string{at.Variable, at.Service}, at.Over...), " ")
 			}
 			held[r.ID] = namedRoute{address: strings.Join(r.Address, " "), endpoint: strings.Join(r.Endpoint, " "),
-				regional: regional, place: strings.Join(r.Place, " "), signs: strings.Join(r.Signs, " "), maySign: strings.Join(r.MaySign, " "), skip: r.Skip}
+				regional: regional, place: strings.Join(r.Place, " "), signs: strings.Join(r.Signs, " "), maySign: strings.Join(r.MaySign, " "),
+				skip: strings.TrimSpace(r.Skip + " " + r.SkipValue)}
 		}
 		for id := range maps.Keys(held) {
 			if _, named := routes[id]; !named {

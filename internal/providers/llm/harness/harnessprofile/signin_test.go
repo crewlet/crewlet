@@ -48,6 +48,10 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip": "SKIP_AUTH"}}},
 			want:      `sign_in_routes[0] skip "SKIP_AUTH"`,
 		},
+		"a value of a switch no route names": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip_value": "1"}}},
+			want:      "sign_in_routes[0] skip_value is set without skip",
+		},
 		"a provider named on a harness of one": {
 			overrides: map[string]any{"provider_named_by": "model"},
 			want:      "provider_named_by is set without env_sign_in",

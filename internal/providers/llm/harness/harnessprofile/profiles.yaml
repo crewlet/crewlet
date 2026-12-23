@@ -1191,8 +1191,8 @@ codex:
   # is asked whose it is before a run's first call (0.180.0), or an
   # agent identity's run is registered. No variable moves a model call (measured on
   # 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too, as does a workload's
-  # identity: any one of its five selects it over every other sign-in (0.180.0's
-  # login crate).
+  # identity: any one of its five selects it over every other sign-in, and its
+  # context is read only beside them (0.180.0's login crate).
   identity_env: ["CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_AUTHAPI_BASE_URL",
     "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"]
   sign_in_routes:
@@ -1200,7 +1200,8 @@ codex:
        address: [CODEX_REFRESH_TOKEN_URL_OVERRIDE, CODEX_REVOKE_TOKEN_URL_OVERRIDE, CODEX_AUTHAPI_BASE_URL,
          CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL],
        signs: [CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID, OPENAI_IDENTITY_TOKEN_FILE,
-         OPENAI_IDENTITY_TOKEN_SOURCE, OPENAI_SPIFFE_AUDIENCE, OPENAI_SPIFFE_ID]}
+         OPENAI_IDENTITY_TOKEN_SOURCE, OPENAI_SPIFFE_AUDIENCE, OPENAI_SPIFFE_ID],
+       may_sign: [OPENAI_WORKLOAD_IDENTITY_CONTEXT]}
   api_key_prefix: "sk-"
   login_args: ["login"]
   status_args: ["login", "status"]
@@ -4736,7 +4737,7 @@ pi:
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_CONFIG_FILE],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, AWS_BEDROCK_SKIP_AUTH],
-       skip: AWS_BEDROCK_SKIP_AUTH}
+       skip: AWS_BEDROCK_SKIP_AUTH, skip_value: "1"}
     - {id: llama.cpp, address: [LLAMA_BASE_URL], signs: [LLAMA_API_KEY]}
     - {id: google-vertex, endpoint: [GOOGLE_VERTEX_BASE_URL],
        place: [GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],
