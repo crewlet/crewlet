@@ -10323,7 +10323,7 @@ bucket](../concepts/object-store.md#moving-the-files-to-a-bucket).
 
 | Parameter | Meaning |
 |-----------|---------|
-| `target` | Required. Absolute path **on the engine's host** to a Tier A file whose `store.objects` block names the bucket (`backend: s3`): the file every node runs with after the move. Its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses this API. |
+| `target` | Required. Absolute path **on the engine's host** to a Tier A file, a regular file of at most 1 MiB or a link to one, whose `store.objects` block names the bucket (`backend: s3`): the file every node runs with after the move. Its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses this API. |
 | `final` | `true` runs the final pass, which seals the `nats` bucket and moves the fleet's record. Without it the pass only copies. |
 
 ```json
@@ -10349,7 +10349,7 @@ references](../concepts/object-store.md#live-retired-derived-and-expendable-refe
 
 It is **synchronous** and runs to its end even if the client gives up, for the backup's reason. It needs `admin` and a recent proof of identity, like every deployment control. Refusals:
 
-- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path, does not load, names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, one still running seats or stopping with a run's results left to keep, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
+- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path or not a regular file of at most 1 MiB, does not load (each fault by its setting, [kind](cli.md#crewlet-validate) and line, never the file's values), names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, one still running seats or stopping with a run's results left to keep, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
   see](../concepts/object-store.md#what-a-build-cannot-see)). A final pass copies only what this build's tables name, and the store it leaves behind is deleted after it.
 - **503 `objects_migration_failed`**, with a `Retry-After`: the fleet's store, the bucket or the coordination store stopped answering. The body's `report` counts what was copied; the stores' own words are in this node's log. Run it again; after a final pass whose `report` says `sealed`, before any node leaves maintenance mode.
 
