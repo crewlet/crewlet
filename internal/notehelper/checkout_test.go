@@ -277,8 +277,8 @@ func TestTheWorkspaceTheConfigNamesIsSearched(t *testing.T) {
 			return read(t, filepath.Join(r.state, "handed")), err
 		}, "repo\n"},
 		"hermes-peek": {func(config string) (string, error) {
-			roots, err := hermesPeek(config)
-			return strings.Join(roots, " "), err
+			waits, err := hermesPeek(config, false)
+			return strings.Join(waits.roots, " "), err
 		}, root},
 		"checkout-start": {func(config string) (string, error) { return loadedStart(config, "", io.Discard) }, root},
 	} {

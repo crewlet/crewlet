@@ -54,9 +54,17 @@ func hermesCheckouts(paths Paths) checkoutSpec {
 // and the home's skills, each copy `<repository>:<skill>`. A launch's gate is
 // [hermesLaunchHome]'s.
 func (Hermes) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{box: paths.Box, state: paths.HermesCheckouts(), helper: paths.HermesNoteHelper(),
+	h := checkoutHome{box: paths.Box, state: paths.HermesCheckouts(), helper: paths.HermesNoteHelper(),
 		launch: paths.HermesCheckoutLaunch(), sections: paths.HermesCheckoutSections(), skills: paths.HermesSkills(),
 		copied: paths.HermesCheckoutSkillsCopied()}
+	// EACH CHECKOUT STILL WAITING AS THE RUN ENDS (one with no room, or none for its
+	// skills, one past the copy bound, one Hermes could not render) named in the skip
+	// log, once, with what it lacks and the files to read, from the launch's gate.
+	q := shellword.Quote
+	h.sayWaits = fmt.Sprintf(`if [ -f %[1]s/nested.json ] && [ ! -e %[1]s/waits-said ]; then : > %[1]s/waits-said; `+
+		`%[2]s -adapter hermes-peek -left -config %[3]s < %[4]s >> %[5]s || :; fi; `,
+		q(h.state), q(h.helper), q(h.launch), q(h.gateFile()), q(h.skipped()))
+	return h
 }
 
 // hermesLaunchHome is [Hermes.checkoutHome] with the gate a launch of model
@@ -64,11 +72,6 @@ func (Hermes) checkoutHome(paths Paths) checkoutHome {
 func hermesLaunchHome(paths Paths, model string) checkoutHome {
 	h := Hermes{}.checkoutHome(paths)
 	h.gateCmd = hermesGateCommand(paths, model, hermesGateWait)
-	// EACH CHECKOUT THE LAUNCH LEFT FOR A FIRING where none will come (one that
-	// waited for room or the copy bound, or every one Hermes could not render)
-	// named in the skip log with the files to read, from the launch's gate.
-	h.afterLaunch = fmt.Sprintf(`if [ -e "$rr/%s" ]; then "$rh" -adapter hermes-peek -left -config %s < %s >> "$rr/skipped"; fi`,
-		hermesNestedOff, shellword.Quote(paths.HermesCheckoutLaunch()), shellword.Quote(h.gateFile()))
 	return h
 }
 

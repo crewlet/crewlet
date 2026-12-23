@@ -384,7 +384,7 @@ type flags struct {
 	slot                  int
 	// pi-nested's and hermes-nested's: the characters the answer, or the
 	// tool's result, has left; hermes-peek's: the skip log's line for each
-	// checkout a launch left with no firing to come.
+	// checkout still waiting as the run ends.
 	room int
 	left bool
 	// codex-renew's: the rollout of the session the run continues.

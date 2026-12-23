@@ -23,7 +23,7 @@ import (
 // the helper's sections (sections); the skills directory copies go into, each
 // built in state/staging ([checkoutHome.staging]), with the list the run's end
 // removes; for a gated spec, gateCmd, writing what checkout-launch reads, and
-// afterLaunch, run once it has claimed.
+// sayWaits, adding to the skip log what still waits as the run ends.
 type checkoutHome struct {
 	state, helper, launch string
 	agents                []string
@@ -32,7 +32,7 @@ type checkoutHome struct {
 	box                   string // [Paths.Box]
 	skills, copied        string
 	skillsOwn             bool // skills is the run's own, never a directory of the home's others may link to
-	gateCmd, afterLaunch  string
+	gateCmd, sayWaits     string
 	// fallback lists, a path a line, the files a harness loads in the home
 	// file's absence (Muse's foreign rules), the first opening the file the
 	// run makes; homeText keeps the text that file opens with.
@@ -503,9 +503,6 @@ func (h checkoutHome) prepare() string {
 	} else {
 		line(`  %s`, h.gateCmd) // which writes the gate, an empty one where the harness cannot answer
 		line(`  %s`, fmt.Sprintf(launch, q(h.gateFile())))
-		if h.afterLaunch != "" {
-			line(`  %s`, h.afterLaunch)
-		}
 	}
 	line(`  hk=1`)
 	line(`else`)
@@ -643,13 +640,13 @@ const checkoutEndedWait = codexNestedTimeout
 func (h checkoutHome) ended(restore string) string { return everyStep(restore, h.saySkipped()) }
 
 // saySkipped is the shell printing what the run's nested hook left out
-// (internal/notehelper's skippedLog) to the run's error stream once the
-// harness has stopped, and removing it, so a second run of it, or of the
+// (internal/notehelper's skippedLog), and what still waited for it (sayWaits), to
+// the run's error stream once the harness has stopped, and removing it, so a second run of it, or of the
 // script's end, says no line twice: no harness shows a hook's stderr in the
 // run's output (measured: Codex 0.171.0, and 0.172.0, keep it nowhere; Claude
 // Code 2.1.330 only in its session transcript).
 func (h checkoutHome) saySkipped() string {
-	return fmt.Sprintf(`if [ -f %[1]s ] && [ ! -L %[1]s ] && [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`,
+	return h.sayWaits + fmt.Sprintf(`if [ -f %[1]s ] && [ ! -L %[1]s ] && [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`,
 		shellword.Quote(h.skipped()))
 }
 

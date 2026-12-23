@@ -47,12 +47,16 @@ func (b launchBudget) known() bool {
 // ([claimRoom]): the system prompt counts bytes, a tool result Python's
 // characters. sep is what the next block's separator costs (a blank line, or
 // nothing where no text precedes it); where names the channel for a checkout
-// it names; whole holds the roots handed whole.
+// it names; whole holds the roots handed whole. listed is what of left the skills
+// to list hold, their own bytes in it skills ([hermesRoom.lists]); cut whether they
+// pass it all the same; tells whether the answer names what the firing left out.
 type hermesRoom struct {
-	left, sep int
-	count     func(string) int
-	where     string
-	whole     map[string]bool
+	left, sep      int
+	count          func(string) int
+	where          string
+	whole          map[string]bool
+	listed, skills int
+	cut, tells     bool
 }
 
 // hermesLaunchRoom is the room the ephemeral prompt leaves the launch's
@@ -76,7 +80,7 @@ func hermesLaunchRoom(b launchBudget) (*hermesRoom, error) {
 // answer following the result after a blank line.
 func newNestedRoom(room int) *hermesRoom {
 	return &hermesRoom{left: room, sep: len("\n\n"), count: utf8.RuneCountInString, where: "this tool result",
-		whole: map[string]bool{}}
+		whole: map[string]bool{}, tells: true}
 }
 
 // hermesLabel opens a checkout's block, as every runner's sections do.
@@ -97,18 +101,19 @@ func (r *hermesRoom) hermesNamed(h handedCheckout) string {
 // fits, else named, said, else nothing, and h waits; a checkout with no
 // instructions takes none, while any room is left.
 func (r *hermesRoom) take(h handedCheckout, said *skips) bool {
-	if r.left <= 0 {
+	free := r.left - r.listed
+	if free <= 0 {
 		return false
 	}
 	if h.text == "" {
 		return true
 	}
-	if cost := r.count(hermesLabel(h)+h.text) + r.sep; cost <= r.left {
+	if cost := r.count(hermesLabel(h)+h.text) + r.sep; cost <= free {
 		r.left, r.sep = r.left-cost, len("\n\n")
 		r.whole[h.root] = true
 		return true
 	}
-	if cost := r.count(r.hermesNamed(h)) + r.sep; cost <= r.left {
+	if cost := r.count(r.hermesNamed(h)) + r.sep; cost <= free {
 		r.left, r.sep = r.left-cost, len("\n\n")
 		said.say("the instructions of %s are named, not handed: whole they pass what %s has room for", h.root, r.where)
 		return true
@@ -116,11 +121,36 @@ func (r *hermesRoom) take(h handedCheckout, said *skips) bool {
 	return false
 }
 
+// hermesListingRoom is the room, in characters, a list of skills longer than it is
+// cut in ([hermesRoom.lists]); a shorter one waits until it fits. Hermes keeps no
+// result under 8,000 characters whole on every model, so half of that leaves an
+// ordinary answer its own, and a list is never owed for good for its length.
+const hermesListingRoom = 4 << 10
+
+// lists is whether h's skills are listed whole in what is left beside leftOut, the
+// lines the answer names, and the line of a cut; or cut, the first the answer lists
+// and [hermesListingRoom] left. hold reserves it: a skill is copied, and no longer
+// owed, only where the answer then names it.
+func (r *hermesRoom) lists(h handedCheckout, leftOut []string) (hold func(), fits bool) {
+	skills := r.skills + listingCost(skillsListing(h))
+	all := skills + listingCost(newListingBudgetWithin(maxListing-1).cutLine)
+	if r.tells {
+		all += listingCost(skippedListing(leftOut))
+	}
+	bound := min(r.left, maxListing)
+	cut := all > bound
+	if cut && (r.listed > 0 || r.left < hermesListingRoom) {
+		return nil, false
+	}
+	return func() { r.listed, r.skills, r.cut = min(all, bound), skills, cut }, true
+}
+
 // hermesAnswer is what a Hermes run is handed of the checkouts claimed: each
 // one's instructions as its room took them ([hermesRoom.take]), then the
 // skills copied ([skillsListing]) and what was left out ([skippedListing]),
 // within what the room has left and [maxListing], the left out taken first
-// ([listingBudget.listings]); "" for nothing.
+// ([listingBudget.listings]), but after skills it has room for whole; "" for
+// nothing.
 func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) string {
 	var blocks []string
 	for _, h := range handed {
@@ -132,11 +162,10 @@ func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) stri
 			blocks = append(blocks, r.hermesNamed(h))
 		}
 	}
-	if r.left < len(listingCut)+len("\n\n") {
-		return strings.Join(blocks, "\n\n") // no room even to say a listing is cut
-	}
 	// IN BYTES, which no character count passes, from what the blocks left.
-	skills, left := newListingBudgetWithin(min(maxListing, r.left)).listings(handed, skipped)
+	b := newListingBudgetWithin(min(maxListing, r.left))
+	b.skillsFirst = r.listed > 0 && !r.cut
+	skills, left := b.listings(handed, skipped)
 	return strings.Join(appendNonEmpty(appendNonEmpty(blocks, skills...), left), "\n\n")
 }
 
@@ -153,20 +182,19 @@ type peekConfig struct {
 // its skills ([owedFile]), in [checkoutNames]' order, none once the run is ended.
 // It claims nothing, so the gate the run's Hermes then answers for them is read
 // before any claim.
-// With -left it prints instead, for a launch whose run has no nested hand,
-// the skip log's line for each, from the launch's gate on stdin
-// ([hermesLeft]). Exit 1 where it cannot say.
+// With -left it prints instead, once the run is ended, the skip log's line for
+// each, from the launch's gate on stdin ([hermesLeft]). Exit 1 where it cannot say.
 func runHermesPeek(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
-	roots, err := hermesPeek(f.config)
+	waits, err := hermesPeek(f.config, f.left)
 	switch {
 	case err != nil:
 	case f.left:
 		var gate *checkoutGate
 		if gate, err = readGate(stdin); err == nil {
-			_, err = io.WriteString(stdout, hermesLeft(roots, gate))
+			_, err = io.WriteString(stdout, hermesLeft(waits, gate))
 		}
 	default:
-		err = json.NewEncoder(stdout).Encode(map[string][]string{"roots": roots})
+		err = json.NewEncoder(stdout).Encode(map[string][]string{"roots": waits.roots})
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: naming the checkouts a firing may claim: %v\n", err)
@@ -175,19 +203,28 @@ func runHermesPeek(_ context.Context, f flags, stdin io.Reader, stdout, stderr i
 	return exitDone
 }
 
-// hermesLeft is the skip log's line for each checkout at roots a launch left
-// for a firing where none will come, naming the files to read for its
-// instructions as a firing's named block does ([hermesRoom.hermesNamed]): the
-// ones the gate read them from, the instruction files at its root where the
-// gate answers nothing for it (Hermes could not render it), none where the
-// gate found no instructions there.
-func hermesLeft(roots []string, gate *checkoutGate) string {
+// hermesLeft is the skip log's line for each checkout of waits, which no firing
+// will hand now: one owed its skills lacks those alone; another's names the files to
+// read for its instructions as a firing's named block does ([hermesRoom.hermesNamed]):
+// the ones the gate read them from, the instruction files at its root where the
+// gate answers nothing for it (Hermes could not render it, or it was cloned since),
+// none where the gate found no instructions there.
+func hermesLeft(waits hermesWaits, gate *checkoutGate) string {
+	why := "since the run ended before a tool call could hand them"
+	if waits.off {
+		why = "since the run hands no checkout after its launch"
+	}
 	var b strings.Builder
-	for _, root := range roots {
-		b.WriteString("crewlet: " + root + " is not handed its instructions and skills, since the run hands no " +
-			"checkout after its launch")
+	for _, root := range waits.roots {
+		owed := slices.Contains(waits.owed, root)
+		lacks := "its instructions and skills"
+		if owed {
+			lacks = "its skills"
+		}
+		b.WriteString("crewlet: " + root + " is not handed " + lacks + ", " + why)
 		g, held := gate.Checkouts[root]
 		switch {
+		case owed:
 		case !held:
 			b.WriteString("; read the instruction files at its root for its instructions")
 		case len(g.Files) > 0:
@@ -198,34 +235,46 @@ func hermesLeft(roots []string, gate *checkoutGate) string {
 	return b.String()
 }
 
-// hermesPeek is [runHermesPeek]'s roots under the config at path.
-func hermesPeek(path string) ([]string, error) {
+// handOffFile, in a run's checkout state, marks a run that hands no checkout after
+// its launch (internal/sandbox/executor's hermesNestedOff).
+const handOffFile = "nested-off"
+
+// hermesWaits is the checkouts [runHermesPeek] names, those of them owed their skills
+// alone, and whether the run hands none after its launch.
+type hermesWaits struct {
+	roots, owed []string
+	off         bool
+}
+
+// hermesPeek is what waits under the config at path: nothing once the run is
+// ended, but for left, which asks what waited then.
+func hermesPeek(path string, left bool) (hermesWaits, error) {
+	none := hermesWaits{roots: []string{}}
 	raw, err := readBounded(path, maxConfig)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	var c peekConfig
 	if err = json.Unmarshal(raw, &c); err != nil {
-		return nil, fmt.Errorf("the config: %w", err)
+		return none, fmt.Errorf("the config: %w", err)
 	}
 	if c.State == "" {
-		return nil, errors.New("the config names no state")
+		return none, errors.New("the config names no state")
 	}
 	work, err := workdir(c.Workdir)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
-	roots := []string{}
-	if _, err = os.Lstat(filepath.Join(c.State, endedMarker)); err == nil {
-		return roots, nil
+	if _, err = os.Lstat(filepath.Join(c.State, endedMarker)); err == nil && !left {
+		return none, nil
 	}
 	seen, err := readHanded(filepath.Join(c.State, "handed"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return none, err
 	}
 	owed, err := readNames(filepath.Join(c.State, owedFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return none, err
 	}
 	was := map[string]bool{}
 	for _, name := range seen {
@@ -233,14 +282,22 @@ func hermesPeek(path string) ([]string, error) {
 	}
 	names, err := checkoutNames(work, c.First)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
+	waits := none
+	_, off := os.Lstat(filepath.Join(c.State, handOffFile))
+	waits.off = off == nil
 	for _, name := range names {
-		if root := filepath.Join(work, name); !was[name] && cloneFinished(root) {
-			roots = append(roots, root)
+		root := filepath.Join(work, name)
+		if was[name] || !cloneFinished(root) {
+			continue
+		}
+		waits.roots = append(waits.roots, root)
+		if slices.Contains(owed, name) {
+			waits.owed = append(waits.owed, root)
 		}
 	}
-	return roots, nil
+	return waits, nil
 }
 
 // runHermesNested is one firing of a Hermes run's nested hand, which the

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2378,6 +2379,42 @@ def parse_frontmatter(content):
             front[key.strip()] = value.strip().strip('"')
     return front, content[end + 4:]
 `
+
+// A HERMES RUN SAYS ONCE WHAT STILL WAITED AS IT ENDED: a checkout owed its skills
+// and one never claimed, each by what it lacks, on the run's error stream, and
+// nothing of one handed whole nor on a second run of the script's end.
+//
+// Mutations, each red: ask the helper nothing as the run ends; say it at each end.
+func TestAHermesRunSaysOnceWhatStillWaitedAsItEnded(t *testing.T) {
+	t.Parallel()
+	p, work := codexRepoBox(t, map[string]string{"done/.git/": "", "late/.git/": "", "never/.git/": ""})
+	h := hermesLaunchHome(p, "m")
+	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(h.helper), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeHostProgram(t, h.helper, bin, 0o700)
+	putAt(t, h.launch, string(h.launchConfig(p, hermesCheckouts(p), nil)))
+	for name, text := range map[string]string{"nested.json": "{}", "gate.json": "{}", "handed": "done\nlate\n", "owed": "late\n"} {
+		putAt(t, h.state+"/"+name, text)
+	}
+	if work, err = filepath.EvalSymlinks(work); err != nil {
+		t.Fatal(err)
+	}
+	const why = ", since the run ended before a tool call could hand them"
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	for _, want := range []string{"crewlet: " + work + "/late is not handed its skills" + why + "\n" +
+		"crewlet: " + work + "/never is not handed its instructions and skills" + why +
+		"; read the instruction files at its root for its instructions\n", ""} {
+		out, err := exec.Command(sh, "-c", h.ended(h.restore())).CombinedOutput()
+		if err != nil || string(out) != want {
+			t.Errorf("the run's end said %q (%v), want %q", out, err, want)
+		}
+	}
+}
 
 // A HERMES GATE THAT DOES NOT ANSWER HANDS NO CHECKOUT, NEVER HANGS THE RUN:
 // past its wait the gate's Hermes is killed and the script goes on with an
