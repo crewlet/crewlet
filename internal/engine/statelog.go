@@ -2582,7 +2582,8 @@ func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (t
 func (s *stateLog) requestRejoin(now time.Time) {
 	s.rejoinMu.Lock()
 	defer s.rejoinMu.Unlock()
-	if s.rejoin == nil || s.rejoining {
+	rejoin := s.rejoin
+	if rejoin == nil || s.rejoining {
 		return
 	}
 	lost := !s.estateOpen()
@@ -2600,7 +2601,7 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		}
 		asked := err == nil && ask
 		if asked {
-			err = s.rejoin(s.run)
+			err = rejoin(s.run)
 		}
 		s.rejoinMu.Lock()
 		defer s.rejoinMu.Unlock()
