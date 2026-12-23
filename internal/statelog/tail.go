@@ -149,11 +149,10 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 }
 
 // RepeatVoids is which records of a log a reanchor done again makes void: those of a generation
-// strictly between From and Opens ([reanchorRow]) standing past After, up to Last. First is
-// the log's first sequence as it was read: below it the trim left none.
+// strictly between From and Opens ([reanchorRow]) standing past After, up to Last.
 type RepeatVoids struct {
-	From, Opens        uint32
-	After, First, Last uint64
+	From, Opens uint32
+	After, Last uint64
 
 	// Node is the node re-anchoring, and Evicted whether the fleet evicted a peer, nil
 	// where the domain evicts nobody.
@@ -169,8 +168,9 @@ type RepeatVoids struct {
 // over a restore that took the later one. By what a record SAYS, never its place: one in
 // a lower generation is history these rows go on along. Two kinds go unnamed: an evicted
 // node's, whose generation is abandoned ([ReanchorInputs.Abandoned]), and an opener of
-// this node's own, which no other node's rows rest on. A sequence from the log's first on
-// that holds none is an error ([MissingRecord]), since what it said cannot be told.
+// this node's own, which no other node's rows rest on. A sequence that holds none is an
+// error ([MissingRecord]), since what it said cannot be told: never one the trim took,
+// since only a log that still holds what follows the rows is repeated ([RepeatOf]).
 func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
 	v RepeatVoids) (*TailRecord, error) {
 
@@ -179,9 +179,6 @@ func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEn
 		subject, payload, storedAt, ok, err := log.At(ctx, seq)
 		if err != nil {
 			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, err)
-		}
-		if !ok && seq < v.First {
-			break
 		}
 		if !ok {
 			return nil, fmt.Errorf("statelog: which generation a record there was written in cannot be told: %w",
