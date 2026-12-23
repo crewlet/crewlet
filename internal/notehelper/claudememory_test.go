@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -515,6 +516,69 @@ func TestALinkedMemoryDirectoryIsNotEmpty(t *testing.T) {
 	if code := runClaudeMemory(t.Context(), flags{config: file, left: true}, strings.NewReader(""), &errs, &errs,
 		nil); code != exitError {
 		t.Errorf("the look before the run exited %d (%s), want a failure its script reads", code, errs.String())
+	}
+}
+
+// A NOTE A RUN PUT BEHIND A LINK IS NOT REMOVED, itself or with its directory: no save
+// says so, and one that sends the index says the note is there, so its line stays. One
+// removed for good beside them is.
+//
+// Mutations, each red: take what the look passes over for gone; leave it out of what
+// is there.
+func TestANoteBehindALinkIsNotRemoved(t *testing.T) {
+	r := newMemoryRig(t)
+	for _, name := range []string{"a.md", "team/b.md", "gone.md"} {
+		r.note(name, name)
+	}
+	r.note("MEMORY.md", "- [A](a.md)\n- [B](team/b.md)\n")
+	r.begin()
+	away := t.TempDir()
+	for _, name := range []string{"a.md", "team"} {
+		at := filepath.Join(r.dir, name)
+		if err := os.Rename(at, filepath.Join(away, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(away, name), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.batch()
+	if len(r.asked()) != 0 {
+		t.Fatalf("notes behind a link were saved: %+v", r.asked())
+	}
+	if err := os.Remove(filepath.Join(r.dir, "gone.md")); err != nil {
+		t.Fatal(err)
+	}
+	r.note("MEMORY.md", "")
+	r.batch()
+	if len(r.asked()) != 1 || !slices.Equal(paths(r.asked()[0]), []string{"gone.md", "MEMORY.md"}) ||
+		!r.asked()[0].Files[0].Removed || !slices.Equal(r.asked()[0].There, []string{"a.md", "team", "team/b.md"}) {
+		t.Errorf("the save was %+v; want gone.md removed, the index sent, and both linked notes there", r.asked())
+	}
+}
+
+// A MERGE IN A NOTE BEHIND A LINKED DIRECTORY WAITS FOR THE RUN'S END: no save reads
+// through the link, as no take does.
+//
+// Mutation, red: send a merged note wherever it lies.
+func TestAMergeBehindALinkWaits(t *testing.T) {
+	r := newMemoryRig(t)
+	r.answer = standsOnce("team/b.md", "abcdef0123", "theirs")
+	r.begin()
+	r.note("team/b.md", "mine")
+	r.batch()
+	text := r.state().Texts[0].File
+	if text == "" {
+		t.Fatal("the agent was told of no text")
+	}
+	away := filepath.Join(t.TempDir(), "team")
+	if err := errors.Join(os.Rename(filepath.Join(r.dir, "team"), away), os.Symlink(away, filepath.Join(r.dir, "team")),
+		os.Remove(text)); err != nil {
+		t.Fatal(err)
+	}
+	r.batch()
+	if len(r.asked()) != 1 {
+		t.Errorf("a merge behind a link was saved: %+v", r.asked()[1:])
 	}
 }
 

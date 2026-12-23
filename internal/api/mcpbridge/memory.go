@@ -46,8 +46,9 @@ type MemorySave struct {
 	Handed map[string]MemoryHanded `json:"handed,omitempty"`
 	Past   []MemoryText            `json:"past,omitempty"`
 
-	// There is each note the directory holds, changed or not, sent beside an index: a
-	// line it lacks of one of these is not taken for removed while the run works.
+	// There is each note the directory holds, changed or not, and each link in it, sent
+	// beside an index: a line it lacks of one of these is not taken for removed while
+	// the run works.
 	There []string `json:"there,omitempty"`
 }
 

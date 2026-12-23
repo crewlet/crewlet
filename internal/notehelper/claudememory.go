@@ -221,7 +221,7 @@ func (m memorySaver) start() error {
 	if err != nil {
 		return err
 	}
-	files, err := lookAt(dir)
+	files, _, err := lookAt(dir)
 	if err != nil {
 		return err
 	}
@@ -316,9 +316,19 @@ func lockMemory(lock *os.File, must bool, within time.Duration) bool {
 
 // save sends what changed since s, where its pause is over, and takes the answer into s.
 func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState) error {
-	now, err := lookAt(dir)
+	now, unread, err := lookAt(dir)
 	if err != nil {
 		return err
+	}
+	behind := map[string]bool{}
+	for p, f := range s.Files {
+		// A NOTE BEHIND A LINK IS NOT GONE: it is as it was last seen, and the run's
+		// end says what became of it.
+		if _, still := now[p]; !still && slices.ContainsFunc(unread, func(u string) bool {
+			return p == u || strings.HasPrefix(p, u+"/")
+		}) {
+			now[p], behind[p] = f, true
+		}
 	}
 	merged := s.mergedNow()
 	changed := map[string]bool{}
@@ -347,10 +357,11 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 			}
 		}
 	}
+	maps.DeleteFunc(changed, func(p string, _ bool) bool { return behind[p] })
 	if len(changed) == 0 && len(merged) == 0 || event != claudeFinishEvent && m.now().Before(s.Next) {
 		return nil
 	}
-	req, sent, err := s.request(dir, changed, merged, now)
+	req, sent, err := s.request(dir, changed, merged, now, unread)
 	if err != nil || len(req.Files)+len(req.Past) == 0 {
 		return err
 	}
@@ -393,8 +404,8 @@ func (s *memoryState) mergedNow() []int {
 // request is the save of changed, with what the agent was handed and merged of it, and
 // each file sent as it was read. The index goes last, and a save past its room leaves
 // the rest for the next.
-func (s *memoryState) request(dir string, changed map[string]bool, merged []int, now map[string]memoryFile) (
-	memorySave, map[string]memoryFile, error) {
+func (s *memoryState) request(dir string, changed map[string]bool, merged []int, now map[string]memoryFile,
+	unread []string) (memorySave, map[string]memoryFile, error) {
 
 	req, sent := memorySave{Files: []memorySent{}, Handed: map[string]memoryHanded{}}, map[string]memoryFile{}
 	order := slices.SortedFunc(maps.Keys(changed), func(a, b string) int {
@@ -440,8 +451,9 @@ func (s *memoryState) request(dir string, changed map[string]bool, merged []int,
 	})
 	if slices.ContainsFunc(req.Files, func(f memorySent) bool { return memoryIndexOther(f.Path) != "" }) {
 		// AN INDEX MID-WORK MAY LACK A LINE IT WILL HOLD AGAIN: the engine keeps the
-		// line of each note that is there.
-		req.There = slices.DeleteFunc(slices.Sorted(maps.Keys(now)), func(p string) bool { return memoryIndexOther(p) != "" })
+		// line of each note that is there, or behind a link.
+		req.There = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(slices.AppendSeq(
+			slices.Clone(unread), maps.Keys(now))))), func(p string) bool { return memoryIndexOther(p) != "" })
 	}
 	for i, t := range s.Texts {
 		sends := slices.ContainsFunc(req.Files, func(f memorySent) bool { return f.Path == t.Path })
@@ -652,20 +664,28 @@ func (m memorySaver) send(ctx context.Context, req memorySave, slow int) (memory
 }
 
 // lookAt is each regular file under dir, by its path from there, none where the
-// directory is not made yet. No link is followed: a take follows none.
-func lookAt(dir string) (map[string]memoryFile, error) {
-	out := map[string]memoryFile{}
+// directory is not made yet, and each entry that is neither one nor a directory, which
+// says nothing of what lies behind it. No link is followed: a take follows none.
+func lookAt(dir string) (out map[string]memoryFile, unread []string, err error) {
+	out = map[string]memoryFile{}
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 		// NEVER READ AS EMPTY, which would say every note was removed.
-		return nil, errors.New("the memory directory is a link or a file, so its notes are kept at the run's end alone")
+		return nil, nil, errors.New("the memory directory is a link or a file, so its notes are kept at the run's end alone")
 	}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			return nil
 		case err != nil:
 			return err
-		case !d.Type().IsRegular():
+		case d.IsDir():
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		} else if !d.Type().IsRegular() {
+			unread = append(unread, filepath.ToSlash(rel))
 			return nil
 		}
 		info, err := d.Info()
@@ -678,11 +698,10 @@ func lookAt(dir string) (map[string]memoryFile, error) {
 			return fmt.Errorf("the memory directory holds over %d files, so its notes are kept at the run's end alone",
 				memoryFiles)
 		}
-		rel, err := filepath.Rel(dir, p)
 		out[filepath.ToSlash(rel)] = memoryLook(info)
-		return err
+		return nil
 	})
-	return out, err
+	return out, unread, err
 }
 
 // memoryLook is a file by what tells that it changed.

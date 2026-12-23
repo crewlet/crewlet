@@ -77,7 +77,8 @@ type MemorySave struct {
 	Handed map[string]MemoryHanded
 	Past   []MemoryText
 
-	// There is each note the memory holds, changed or not, beside an index.
+	// There is each note the memory holds, changed or not, beside an index, and each
+	// link there, behind which notes may lie.
 	There []string
 }
 
