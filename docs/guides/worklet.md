@@ -1574,7 +1574,7 @@ the seat
 | `assignee`, `collaborator`, `reporter`, `lead_fallback` | for every change except another agent's comment, a person's comment that names somebody, and a change to who watches the task and nothing else; `lead_fallback` also not for a change the task's owner made to work it keeps |
 | `watcher` | for a person's comment that names nobody |
 | `thread` | for a seat with a stake in the thread (an open ask it made there, or one made of it that it still owes) on any reply by somebody else, whatever it names, except a reply by a co-asker (agent or person) whose only stake is awaiting the same seat; and for every participant on a person's comment that names nobody |
-| `unassigned`, `unwatched` | never |
+| `unassigned`, `unwatched` | never; a run of the seat at work on a task taken from it is [told](../concepts/code-sandbox.md#who-reaches-a-running-run) `unassigned` |
 
 - **A person's comment that names nobody wakes everyone on the task.**
 - **A comment that names somebody is addressed to them**: an @-mention, an `ask` or an answer wakes the seats it names; everyone else reads it in their inbox.

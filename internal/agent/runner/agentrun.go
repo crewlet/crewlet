@@ -881,6 +881,8 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// first launch, which nothing has carried on yet.
 	user = user.Then(prompts.KeyAnswersBefore,
 		r.turnsAnswers(round, history, r.cfg.Turn.Context.FenceBoundary()).section.Text)
+	left := r.taskLeft(ctx)
+	user = user.Then(prompts.KeyTaskLeft, left)
 
 	// EVERY LAUNCH ASKS WHICH SESSION IT CONTINUES (continued.go): a
 	// relaunch — a reviewer's send-back, in a segment that collected the
@@ -928,7 +930,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		// it is held, and as one its harness may hand its model as a summary,
 		// the launch picking between them in its box ([firstRequest.judged]).
 		briefs.kept, briefs.keptHolds, briefs.exact = r.keptTellings(ctx, basis, collected,
-			round, nil, history, built, fresh, "").led(ctx, r, withLost(r.sendBackLead(notes).Text, contSection),
+			round, nil, history, built, fresh, "").led(ctx, r, withLost(withTaskLeft(r.sendBackLead(notes).Text, left), contSection),
 			reviewLead(history))
 		// THE COLLECTED JOB'S STATE AS ITS SESSION HOLDS IT ([Resume.parked]):
 		// the session this continues is that job's, and holds the skills its
@@ -1230,7 +1232,8 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// THE COPY'S TELLING, judged on its lead: what follows the lead, then the
 	// notes, what the copy may lack of those the turn has read and the ones
 	// this brief is the first to read ([Runner.inPlaceNotes]).
-	lead := carry.continuation(fence)
+	left := r.taskLeft(ctx)
+	lead := withTaskLeft(carry.continuation(fence), left)
 	picked, inPlaceHolds, summed := inPlace.led(ctx, r, lead)
 	continued := picked.led(lead)
 	// AND, WHERE THE LAUNCH JUDGES THE COPY'S FIRST REQUEST IN ITS BOX, the
@@ -1252,7 +1255,8 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// remembers none of it. Each a section of its own, so the prompt published
 	// as the phase's opening frame where the box starts a session of its own
 	// keeps its outline ([prompts.Prompt.Then]).
-	head := user.Then(prompts.KeyAnswersBefore, answers.section.Text).Then(prompts.KeyCarriedOn, carry.reseed(fence))
+	head := user.Then(prompts.KeyAnswersBefore, answers.section.Text).Then(prompts.KeyCarriedOn, carry.reseed(fence)).
+		Then(prompts.KeyTaskLeft, left)
 	reseedWith := func(section string) prompts.Prompt {
 		return head.Then(prompts.KeyLostSession, section).Then(prompts.KeyRoundSoFar, prompts.CalledBefore(freshTold))
 	}

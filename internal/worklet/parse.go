@@ -148,15 +148,23 @@ func ShownByAnyTurn(n *types.ExternalNotification) bool {
 	return n != nil && n.NotificationSource == Source && n.Metadata[MetaHeaderShows] == "true"
 }
 
-// TellsAnEnd reports a wake whose own change finished, cancelled or removed its
-// task: what somebody at work on it is told, where any other notice of a task that
-// has ended since tells nothing any more.
+// TellsAnEnd reports a wake whose own change ended the task for its seat: it
+// finished, cancelled or removed it, or handed it on from the seat ([handedOn]).
+// It is what somebody at work on the task is told, where any other notice of a
+// task that has ended since tells nothing any more.
 func TellsAnEnd(n *types.ExternalNotification) bool {
 	if n == nil || n.NotificationSource != Source {
 		return false
 	}
-	return ChangeKind(n.SourceEventType) == ChangeRemoved ||
+	return ChangeKind(n.SourceEventType) == ChangeRemoved || HandedOn(n) ||
 		(slices.Contains(metaMoved(n.Metadata), ChangeStatus) && Status(n.Metadata[MetaStatus]).Group().Finished())
+}
+
+// HandedOn reports a wake telling its seat that a task it held is no longer its:
+// it never starts a turn ([ReasonUnassigned]), and only a run of the seat at work
+// on the task hears it.
+func HandedOn(n *types.ExternalNotification) bool {
+	return n != nil && n.NotificationSource == Source && Reason(n.Metadata[MetaVia]) == ReasonUnassigned
 }
 
 // Parser turns a mutation record into the notifications it implies; it
@@ -224,13 +232,14 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	heard := Heard(candidates, registryHas(reg), record.Actor)
 	routed := routing.Waking(heard)
 	held := routing.Held(heard, routed)
-	if len(routed) == 0 && len(held) == 0 {
+	handed := handedOn(candidates, reg, record.Actor)
+	if len(routed) == 0 && len(held) == 0 && len(handed) == 0 {
 		p.logger.DebugContext(ctx, "tracker_change_reaches_nobody",
 			"task", record.Notify.Snapshot.Key, "kind", string(record.Notify.Kind))
 		return nil, nil
 	}
 
-	out := make([]notify.Routed, 0, len(routed)+len(held))
+	out := make([]notify.Routed, 0, len(routed)+len(held)+len(handed))
 	for _, c := range held {
 		// TOLD AND NOT WOKEN: the notice row is the applier's; this is the
 		// held wake's record, under the reason the seat was told.
@@ -240,7 +249,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			To: notify.Recipient{Handle: c.Handle}, Held: true,
 			WakeID: changefeed.WakeID(wakeKey(record), c.Handle)})
 	}
-	for _, c := range routed {
+	for _, c := range slices.Concat(routed, handed) {
 		inbound := base
 		inbound.Metadata = withVia(base.Metadata, string(c.Reason))
 		// WHAT STARTS THE TURN THIS WAKES: the item, under this
@@ -265,6 +274,28 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		})
 	}
 	return out, nil
+}
+
+// handedOn is the agent seat actor took a task from, whose queue gets the notice
+// though it starts no turn: a run at work on the task hears it there, and dispatch
+// drops it where none is ([TellsAnEnd]). Its inbox row or held wake stands beside
+// it. A person has no run to tell.
+func handedOn(candidates []routing.Candidate[Reason], reg *notify.Registry,
+	actor string) []routing.Candidate[Reason] {
+
+	var out []routing.Candidate[Reason]
+	for _, c := range candidates {
+		if c.Reason != ReasonUnassigned || !c.Hears(actor, Reason.WakesActor) {
+			continue
+		}
+		if reg != nil {
+			if party, ok := reg.ByHandle(c.Handle); !ok || party.Human {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // wakeKey is what a record's wakes are derived from: its operation id, or a

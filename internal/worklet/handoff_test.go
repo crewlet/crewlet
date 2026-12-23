@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -512,5 +514,64 @@ func TestALeadIsOfferedUnownedWorkByWhatItsWriteMoved(t *testing.T) {
 	n = worklet.Wake{Kind: worklet.ChangeStatus, Before: unowned, After: raised}.Notify(leads)
 	if got = handles(worklet.Route(worklet.Candidates(n), everyone, "ana")); len(got) != 0 {
 		t.Errorf("a priority written beside its status as it was reaches %v, want nobody", got)
+	}
+}
+
+// A SEAT A TASK WAS TAKEN FROM GETS THE NOTICE ON ITS QUEUE, whoever holds the task
+// now, though it starts no turn: a run of the seat at work on the task hears it there.
+// It says whether somebody else has the task. Nobody is told of what they did
+// themselves, and a person, who has no run, and a seat that is gone get none.
+//
+// Mutations: route only what starts a turn, and the seat's queue gets nothing; ask
+// neither for the actor nor for the chart, and the other rows go red.
+func TestAHandOffReachesTheQueueOfTheSeatItLeft(t *testing.T) {
+	t.Parallel()
+	before := worklet.Task{ID: "t-1", Key: "ENG-1", Project: "ENG", Title: "wire it",
+		Status: worklet.StatusInProgress, Assignee: "cy"}
+	for name, c := range map[string]struct {
+		to, actor string
+		human     bool
+		staff     []string
+		says      string
+	}{
+		"to a colleague": {to: "bo", actor: "ana", staff: []string{"ana", "bo", "cy"},
+			says: "went to somebody else"},
+		"to nobody":                {actor: "ana", staff: []string{"ana", "bo", "cy"}, says: "nobody holds it now"},
+		"by itself":                {to: "bo", actor: "cy", staff: []string{"ana", "bo", "cy"}},
+		"from a seat that is gone": {to: "bo", actor: "ana", staff: []string{"ana", "bo"}},
+		"from a person":            {to: "bo", actor: "ana", human: true, staff: []string{"ana", "bo"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			after := before
+			after.Assignee = c.to
+			record := parseRecord(worklet.Wake{Kind: worklet.ChangeAssignee, Before: before, After: after}.Notify(nil))
+			record.Actor = c.actor
+			o := &org.Organization{Name: "nimbus"}
+			for _, handle := range c.staff {
+				o.Roles = append(o.Roles, &org.Role{Name: strings.ToUpper(handle), DeclaredHandle: handle})
+			}
+			if c.human {
+				o.Roles = append(o.Roles, &org.Role{Name: "CY", DeclaredHandle: "cy", Kind: org.KindHuman})
+			}
+			o.Normalize()
+			routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record),
+				notify.NewRegistry(o, nil))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			said := ""
+			for _, r := range routed {
+				if r.To.Handle == "cy" && !r.Held {
+					if r.Metadata[worklet.MetaVia] != string(worklet.ReasonUnassigned) || r.Happened == nil {
+						t.Fatalf("the notice is routed as %q and states %v", r.Metadata[worklet.MetaVia], r.Happened)
+					}
+					said += r.Happened.Did
+				}
+			}
+			if (said != "") != (c.says != "") || !strings.Contains(said, c.says) {
+				t.Errorf("the seat's queue gets %q, want what says %q", said, c.says)
+			}
+		})
 	}
 }

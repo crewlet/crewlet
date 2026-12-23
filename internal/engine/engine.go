@@ -374,6 +374,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Context:      in.Context,
 		Reply:        in.Reply,
 		PickupAnswer: in.PickupAnswer,
+		TaskLeft:     in.TaskLeft,
 		Endings:      in.Endings,
 		// Rendered at the dispatch and frozen with the endings (capability.go).
 		Access:            in.Access,
@@ -471,6 +472,11 @@ type RunnerInput struct {
 	// handed it ([Engine.pickupAnswerFor]); required where Reply names an
 	// item, nil otherwise.
 	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
+
+	// TaskLeft reads how the turn's task ended for its seat while the turn was
+	// under way ([Engine.taskLeftFor]); nil on a dispatch, whose task its wake was
+	// just judged on.
+	TaskLeft func(ctx context.Context) (*prompts.TaskLeft, error)
 
 	// Budget is the shared token counter this turn charges. Nil is the
 	// embedded single-node case, where no counter is shared with anyone.

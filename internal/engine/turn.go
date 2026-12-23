@@ -1688,7 +1688,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			drops[ev.ID] = skipInThread
 		case hasShown && worked[shown]:
 			drops[ev.ID] = skipShown
-		case d.absorbed(ctx, handle, ev, marks):
+		case d.absorbed(ctx, handle, ev, marks) && !d.tellsEnd(ctx, handle, ev):
 			drops[ev.ID] = skipAbsorbed
 		}
 	}
