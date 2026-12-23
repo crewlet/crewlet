@@ -1,0 +1,186 @@
+package harnesscheck
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// What the runs are told and what their model says, each a word nothing else
+// writes, so a request holding one can only have got it where the check put it.
+const (
+	standingWord = "curlew-in-the-instructions"
+	standingRule = "The standing word is " + standingWord + "."
+	checkoutWord = "avocet-in-the-repository"
+	checkoutRule = "The repository's word is " + checkoutWord + "."
+	cloneWord    = "plover-in-the-clone"
+	cloneRule    = "The cloned repository's word is " + cloneWord + "."
+	cloneName    = "cloned" // in the workspace, and its skill's
+	firstBrief   = "check-brief-one: read the check's word, then say it"
+	firstAnswer  = "check-answer-one"
+	goOnBrief    = "check-brief-two: go on"
+	freshBrief   = "check-brief-afresh: go on, told whole"
+	secondAnswer = "check-answer-two"
+	noteBrief    = "check-brief-note: work until you are told the word, then say it"
+	noteAnswer   = "check-answer-note"
+	capBrief     = "check-brief-cap: go on until you are stopped"
+	limitBrief   = "check-brief-limit: answer at once"
+	hostBrief    = "check-brief-host: answer at once"
+	hostAnswer   = "check-answer-host"
+
+	// shellWord is what shellCommand prints, which the command never spells. The
+	// model's first command clones a repository before it ([script.source]).
+	shellWord    = "teal-42"
+	shellCommand = "echo teal-$((40+2))"
+
+	// noteSteps is how many commands of a second each the model works while the
+	// note has not come: one harness is handed it beside its steps, by a helper
+	// that has to join the run first.
+	noteSteps = 15
+
+	// heardWord is what heardCommand prints, the one command the model works once
+	// it is told: a note is said read at a later step of its harness's.
+	heardWord    = "heard-42"
+	heardCommand = "echo heard-$((40+2))"
+
+	// turnCap is the requests the capped run is held to, and capSlack those an
+	// engine-side stop lets by: the one in flight as it fires, and one its
+	// harness had already sent.
+	turnCap  = 3
+	capSlack = 2
+)
+
+// script is the model of every run. What it says is a function of the
+// conversation it is sent, never of how many requests came, so a request a
+// harness makes beside its agent's (a title, a summary) moves nothing.
+type script struct {
+	// wholeNames has the model name a server's tool by its whole name
+	// ([rig.wholeNames]), and spent is what its provider refuses a spent
+	// account with ([rig.spent]).
+	wholeNames bool
+	spent      wiretest.Refusal
+	// source is the repository the first run clones ([clonable]).
+	source string
+
+	mu    sync.Mutex
+	tried map[string]int
+	said  map[string]string
+}
+
+// mostTries is how often the model asks again for a call whose result never
+// came back: once more, since a harness may refuse a first call to its own
+// tool until another has run.
+const mostTries = 2
+
+func (s *script) reply(r wiretest.Request) wiretest.Reply {
+	if reply, ok := s.probed(r); ok {
+		return reply
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case r.Prompted(limitBrief):
+		no := s.spent
+		if no.Status == 0 {
+			no = spentAccounts[r.API]
+		}
+		return wiretest.Reply{Refused: no}
+	case len(r.Tools) == 0 && !r.Prompted(hostBrief):
+		return wiretest.Reply{Text: "beside the agent", In: 700, Out: 7}
+	case r.Prompted(capBrief):
+		if shell, ok := r.Shell(); ok {
+			return called(shell.Run("true"))
+		}
+	case r.Prompted(hostBrief):
+		return answered(hostAnswer)
+	case r.Prompted(goOnBrief), r.Prompted(freshBrief):
+		return answered(secondAnswer)
+	case r.Prompted(noteBrief):
+		shell, ok := r.Shell()
+		switch told := r.Holds(noteWord); {
+		case ok && !told && len(r.Results) < noteSteps:
+			return called(shell.Run("sleep 1"))
+		case told && s.asks(r, heardWord, ok, "the shell"):
+			return called(shell.Run(heardCommand))
+		}
+		return answered(noteAnswer)
+	case r.Prompted(firstBrief):
+		if shell, ok := r.Shell(); s.asks(r, shellWord, ok, "the shell") {
+			return called(shell.Run("git clone -q " + shellword.Quote(s.source) +
+				` "$` + sandbox.WorkspaceVar + "/" + cloneName + `"; ` + shellCommand))
+		}
+		call, ok := s.seatTool(r, checkToolName, map[string]any{"why": "the check asks"})
+		if s.asks(r, toolWord, ok, checkToolName) {
+			return called(call)
+		}
+		return answered(firstAnswer)
+	}
+	return answered("no brief of the check's")
+}
+
+// runServer is the seat's server as a runner names one apart: with its run's or
+// its session's nonce after the name, which only the harness's own words tell
+// its model.
+var runServer = regexp.MustCompile(config.ToolServerName + `_[0-9a-f]{6}\b`)
+
+// seatTool is the call of the seat's tool name as r offers it, on the server r
+// names.
+func (s *script) seatTool(r wiretest.Request, name string, args map[string]any) (wiretest.Call, bool) {
+	server := config.ToolServerName
+	if named := runServer.Find(r.Body); named != nil {
+		server = string(named)
+	}
+	call, ok := r.ServerTool(server, name, args)
+	if s.wholeNames {
+		call.Tool = call.Tool.Whole()
+	}
+	return call, ok
+}
+
+// called and answered are the agent's replies, each at a size of its own beside
+// every other request's, so a sum that misses one says which.
+func called(call wiretest.Call) wiretest.Reply {
+	return wiretest.Reply{Calls: []wiretest.Call{call}, In: 5000, Out: 50}
+}
+
+func answered(text string) wiretest.Reply { return wiretest.Reply{Text: text, In: 9000, Out: 90} }
+
+// asks reports whether the model asks for the call whose result is word: one
+// the request offers, whose result it does not hold, not asked for too often.
+func (s *script) asks(r wiretest.Request, word string, offered bool, tool string) bool {
+	if s.tried == nil {
+		s.tried, s.said = map[string]int{}, map[string]string{}
+	}
+	if r.Brought(word) {
+		return false
+	}
+	if !offered {
+		names := make([]string, 0, len(r.Tools))
+		for _, t := range r.Tools {
+			names = append(names, t.Name)
+		}
+		s.said[word] = fmt.Sprintf("the request offered no %s, only %s", tool, strings.Join(names, ", "))
+		return false
+	}
+	if n := s.tried[word]; n > 0 {
+		s.said[word] = fmt.Sprintf("the call's result read %.300q", r.Results)
+	}
+	s.tried[word]++
+	return s.tried[word] <= mostTries
+}
+
+// why says what kept word from the model.
+func (s *script) why(word string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if said := s.said[word]; said != "" {
+		return said
+	}
+	return "it was never asked for, or its result never came"
+}

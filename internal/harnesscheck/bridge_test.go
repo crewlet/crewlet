@@ -1,0 +1,200 @@
+package harnesscheck
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/runtoken"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/tools"
+)
+
+// bridge is a real tool bridge with one run's session open on it: one tool of
+// the seat's, and, where the run is to be told one, a person's note waiting from
+// its start.
+type bridge struct {
+	endpoint string
+	tool     *checkTool
+	inbox    *noteInbox
+}
+
+// serveBridge opens a session for a run of harness, with a note waiting for it
+// where told says so.
+func serveBridge(t *testing.T, harness string, told bool) *bridge {
+	t.Helper()
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	served, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil),
+		Material: runtoken.OneKey("k", "harness-check-key"), BaseURL: server.URL})
+	if err != nil {
+		t.Fatalf("mcpbridge.New: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle(mcpbridge.PathPrefix+"{token}", served.Handler())
+	mux.Handle(mcpbridge.SteerPattern, served.SteerHandler())
+	server.Config.Handler = mux
+
+	b := &bridge{tool: &checkTool{}, inbox: &noteInbox{harness: harness, empty: !told}}
+	registry := tools.NewRegistry()
+	if err = registry.Register(b.tool, tools.OriginBuiltin); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	seat := &org.Role{Name: "Engineer", DeclaredHandle: "dev"}
+	turn := &turnctx.Turn{RunID: checkRun, Seat: seat,
+		Org: &org.Organization{Name: "Nimbus", Roles: []*org.Role{seat}}}
+	b.endpoint = served.Open(t.Context(), &mcpbridge.Session{
+		RunID: checkRun, Launch: checkLaunch, Handle: "dev", Role: "Engineer",
+		Surface: tools.NewSurface("execute", registry.Snapshot(), []string{checkToolName}).ForTurn(turn),
+		Ledger:  ledger{}, Steer: b.inbox,
+	})
+	if b.endpoint == "" {
+		t.Fatal("the bridge minted no endpoint for the run")
+	}
+	return b
+}
+
+const (
+	checkRun    = "harness-check"
+	checkLaunch = "harness-check-1"
+	checkClock  = "harness-check-clock"
+)
+
+// wire hands req the bridge as a launch does: its server and its notes.
+func (b *bridge) wire(req sandbox.RunRequest) sandbox.RunRequest {
+	req.MCPServers = map[string]sandbox.MCPServer{config.ToolServerName: {
+		Name: config.ToolServerName, Transport: sandbox.TransportHTTP, URL: b.endpoint,
+		AlwaysLoaded: true, Tools: []string{checkToolName}, CallTimeout: time.Minute,
+	}}
+	req.Steer = sandbox.SteerWiring{Server: config.ToolServerName, Tool: mcpbridge.SteerTool,
+		URL: mcpbridge.SteerURL(b.endpoint)}
+	return req
+}
+
+// checkTool is the seat's one tool, whose answer is a word the model was never
+// told, so a request holding it is one the call reached the tool and came back.
+type checkTool struct {
+	mu    sync.Mutex
+	calls int
+}
+
+const (
+	checkToolName = "read_check_word"
+	toolWord      = "heron-over-the-tool"
+)
+
+func (c *checkTool) Name() string        { return checkToolName }
+func (c *checkTool) Description() string { return "Answers the check's word." }
+func (c *checkTool) Parameters() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{"why": map[string]any{"type": "string"}}}
+}
+
+func (c *checkTool) Call(context.Context, map[string]any) (tools.Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	return tools.Result{Output: toolWord}, nil
+}
+
+func (c *checkTool) called() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+// noteInbox is a run's inbox holding one note, or none, handed the way its
+// harness takes one: in the answer to the first hook that asks, or to the poll
+// of its plugin.
+type noteInbox struct {
+	harness string
+	empty   bool
+
+	mu sync.Mutex
+	// take is the serve as the job's record keeps it, none until a hook or a
+	// poll took the note, and read a plugin's word that its model has it.
+	take *sandbox.AskedTake
+	read bool
+}
+
+const (
+	noteID   = "6f1f4c1e-6f0a-4f0e-9d3b-2f7a3c5d8e10"
+	noteTake = "5e2d1c0b-9a87-4f65-b432-10fedcba9876"
+	noteWord = "plover-in-the-note"
+	noteText = "## A note from ada, sent while this turn was running\n\nThe word is " + noteWord + "."
+)
+
+func (i *noteInbox) Take(_ context.Context, event string, _ *sandbox.NoteCall) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.empty || i.take != nil {
+		return ""
+	}
+	answer := executor.HookAnswer(i.harness, event, noteTake, []executor.HookNote{{By: "ada", Message: noteText}})
+	if answer == "" {
+		return ""
+	}
+	boundary := types.SteerBoundaryToolBatch
+	if event == mcpbridge.SteerEventFinish {
+		boundary = types.SteerBoundaryFinish
+	}
+	i.serve(sandbox.AskedTake{Take: noteTake, Boundary: boundary})
+	return answer
+}
+
+// serve keeps take as handed now.
+func (i *noteInbox) serve(take sandbox.AskedTake) {
+	take.At = incarnation.Instant{At: time.Now().UTC(), Clock: checkClock}
+	i.take = &take
+}
+
+func (i *noteInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, <-chan struct{}) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.empty || after > 0 {
+		return nil, make(chan struct{})
+	}
+	inbox := executor.InboxID(i.harness, checkLaunch, noteID)
+	i.serve(sandbox.AskedTake{Take: inbox, Boundary: types.SteerBoundaryStep, Digest: executor.ItemDigest(noteText)})
+	return []mcpbridge.SteerNote{{Seq: 1, ID: noteID, Message: noteText, Inbox: inbox}}, make(chan struct{})
+}
+
+func (i *noteInbox) Read(_ context.Context, ids []string, _ map[string]time.Time) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.read = i.read || slices.Contains(ids, noteID)
+	return nil
+}
+func (i *noteInbox) Again(context.Context, []string) (map[string]string, []string, error) {
+	return nil, nil, nil
+}
+func (i *noteInbox) Cancelled(context.Context, sandbox.NoteCall) {}
+func (i *noteInbox) Folded(context.Context, []string)            {}
+func (i *noteInbox) Close()                                      {}
+
+// handed is the serve of the note, nil where the harness never asked for it,
+// and whether its plugin said its model has it.
+func (i *noteInbox) handed() (*sandbox.AskedTake, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.take, i.read
+}
+
+// ledger takes every call and keeps none: what the check reads of a call is
+// what the model was handed.
+type ledger struct{}
+
+func (ledger) Begin(context.Context, string, mcpbridge.Begun) error    { return nil }
+func (ledger) Record(context.Context, string, mcpbridge.Call) error    { return nil }
+func (ledger) Withdraw(context.Context, string, mcpbridge.Begun) error { return nil }
