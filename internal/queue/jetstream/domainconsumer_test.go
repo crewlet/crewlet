@@ -2244,6 +2244,18 @@ func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 	holds("4 deleted, the last", 1, 3)
 	// Not the log's end: the leader's "none" is not believed that far ([Queue.firstHeld]).
 	holds("4 deleted, the last", 3, 4)
+
+	// ACROSS A LEAF'S LINK, whose server closes it on a reply as large as this log's largest
+	// record could make, the headers alone say it.
+	held = jsapitest.Hold(t, ns, subject, nats.Token(leaderReadsToken))
+	q.link.leaf = true
+	holds("4 deleted, across a leaf's link", 1, 3)
+	holds("4 deleted, across a leaf's link", 3, 4)
+	q.link.leaf = false
+	if n := heldBefore(t, q, held, subject); n != 0 {
+		t.Errorf("the leader was asked for %d record(s) whose reply could close a leaf's link, want none", n)
+	}
+	held.Release()
 	if err := log.Purge(t.Context(), 3); err != nil {
 		t.Fatalf("trim: %v", err)
 	}

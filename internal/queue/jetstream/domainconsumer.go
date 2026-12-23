@@ -883,7 +883,8 @@ func nextDelivery(through, first uint64) uint64 {
 // THE STREAM'S INFO ANSWERS IT, a read sized and re-asked as one ([askRead]), except between
 // two ends with records gone: a log that keeps one record a subject has such gaps, and any log
 // after a purge by subject. Only there is its leader asked for the record itself, which comes
-// with its payload.
+// with its payload, or for its headers alone where that reply could not cross a leaf's link
+// ([Queue.leaderCarries]).
 //
 // ONE CEILING OVER BOTH, the lookup's: a leader that stops answering between them holds an
 // open no longer than the one read could.
@@ -908,9 +909,16 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 	if err != nil {
 		return 0, fmt.Errorf("read what %s holds past %d: %w", stream, past, err)
 	}
-	next, err := leader.Carrying(q.largestMessage(s), q.link.pace).Next(ctx, ">", past+1)
+	var next uint64
+	if largest := q.largestMessage(s); q.leaderCarries(largest) {
+		var record jsapi.Message
+		record, err = leader.Carrying(largest, q.link.pace).Next(ctx, ">", past+1)
+		next = record.Sequence
+	} else {
+		next, err = q.copiesOf(stream, leader).next(ctx, past+1)
+	}
 	switch {
-	case errors.Is(err, jsapi.ErrNoMessage):
+	case errors.Is(err, jsapi.ErrNoMessage), err == nil && next == 0:
 		// NOT BELIEVED UP TO THE LOG'S END: the server answers this for every error of its
 		// store (nats-server's jsMsgGetRequest), and a reader kept on it never hands over
 		// what the log holds there. The place right after credits nothing, so the reader is
@@ -919,7 +927,7 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 	case err != nil:
 		return 0, fmt.Errorf("read what %s holds past %d: %w", stream, past, err)
 	}
-	return next.Sequence, nil
+	return next, nil
 }
 
 // lookup asks the broker for this node's consumer, as a read — see
