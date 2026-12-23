@@ -277,8 +277,8 @@ func TestTheWorkspaceTheConfigNamesIsSearched(t *testing.T) {
 			return read(t, filepath.Join(r.state, "handed")), err
 		}, "repo\n"},
 		"hermes-peek": {func(config string) (string, error) {
-			roots, err := hermesPeek(config)
-			return strings.Join(roots, " "), err
+			waits, err := hermesPeek(config, false)
+			return strings.Join(waits.roots, " "), err
 		}, root},
 		"checkout-start": {func(config string) (string, error) { return loadedStart(config, "", io.Discard) }, root},
 	} {
@@ -1601,6 +1601,36 @@ func TestOneFiringsListingIsBound(t *testing.T) {
 	}
 	if last := before[strings.LastIndexByte(before, '\n')+1:]; !strings.HasSuffix(last, "SKILL.md)") {
 		t.Errorf("the listing is cut inside a line: it ends %q", last)
+	}
+}
+
+// A LIST THAT JUST FITS IS HANDED WHOLE, WHATEVER THE LAST BYTES OF ITS ROOM: from
+// the room that holds it and the blank line before it on, it is there whole and
+// says of no cut; in less it is cut, within its room.
+//
+// Mutations, each red: slice a list past its end where one byte more is left than
+// it is long; cut one for the cut line's own room.
+func TestAListThatJustFitsIsHandedWhole(t *testing.T) {
+	t.Parallel()
+	h := handedCheckout{name: "repo", root: "/w/repo", skills: []handedSkill{
+		{name: "repo:a", description: "A.", path: "/h/skills/repo:a/SKILL.md"},
+		{name: "repo:b", description: "B.", path: "/h/skills/repo:b/SKILL.md"}}}
+	whole := skillsListing(h)
+	for room := range len(whole) + 2*len(listingCut) {
+		b := newListingBudgetWithin(room)
+		skills, _ := b.listings([]handedCheckout{h}, nil)
+		if fits := room >= len(whole)+len("\n\n"); fits != (skills[0] == whole) {
+			t.Errorf("in %d bytes for a list of %d the answer is %q", room, len(whole), skills[0])
+		}
+		if skills[0] != "" && len(skills[0])+len("\n\n") > room {
+			t.Errorf("the answer holds %d bytes in a room of %d", len(skills[0])+2, room)
+		}
+	}
+	// Beside a longer one, at the byte the slice passed the first one's end.
+	b := newListingBudgetWithin(maxListing)
+	b.left = len(whole) + 1
+	if got := b.take(whole); !strings.HasSuffix(got, "\n"+listingCut) || !strings.Contains(got, "repo:a") {
+		t.Errorf("a list one byte short of its place reads %q, want it cut after a whole line", got)
 	}
 }
 

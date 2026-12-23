@@ -642,12 +642,16 @@ const maxListing = 64 << 10
 // listingCut ends a firing's listings cut at [maxListing].
 const listingCut = "(The rest of this listing passes its 64 KiB bound and is not shown.)"
 
-// listingBudget is what is left of one firing's bound on its listings, the
+// listingBudget is one firing's bound on its listings, what is left of it, the
 // line a cut ends with, naming that bound, and whether they were cut.
 type listingBudget struct {
+	bound   int
 	left    int
 	cutLine string
 	cut     bool
+	// skillsFirst takes the skills before what was left out, where they were
+	// given their room ([hermesRoom.lists]).
+	skillsFirst bool
 }
 
 func newListingBudget() *listingBudget { return newListingBudgetWithin(maxListing) }
@@ -664,7 +668,7 @@ func newListingBudgetWithin(bound int) *listingBudget {
 		cutLine = fmt.Sprintf("(The rest of this listing passes the %d bytes this answer had room for and is not shown.)",
 			bound)
 	}
-	b := &listingBudget{left: bound - len(cutLine) - len("\n\n"), cutLine: cutLine}
+	b := &listingBudget{bound: bound, left: bound - len(cutLine) - len("\n\n"), cutLine: cutLine}
 	b.cut = b.left < 0
 	return b
 }
@@ -682,11 +686,20 @@ func (b *listingBudget) take(block string) string {
 		return block
 	}
 	b.cut = true
-	kept := block[:max(b.left, 0)]
+	kept := block[:min(max(b.left, 0), len(block))]
 	if i := strings.LastIndexByte(kept, '\n'); i >= 0 {
 		return kept[:i] + "\n" + b.cutLine
 	}
 	return b.cutLine
+}
+
+// listingCost is what block takes of a bound on listings: its bytes and the blank
+// line before it, nothing for "".
+func listingCost(block string) int {
+	if block == "" {
+		return 0
+	}
+	return len(block) + len("\n\n")
 }
 
 // appendNonEmpty is blocks with each of more that is not "".
@@ -703,12 +716,27 @@ func appendNonEmpty(blocks []string, more ...string) []string {
 // what the firing left out ([skippedListing]) within b, in the order they
 // are shown (each checkout's, then the left out), the left-out lines taken
 // first: a checkout is claimed for good, so a file or skill it was not
-// handed is the model's to find only by the line naming it.
+// handed is the model's to find only by the line naming it. Where all of it
+// fits the bound, none is cut for the cut line's own room.
 func (b *listingBudget) listings(handed []handedCheckout, skipped []string) (skills []string, left string) {
-	left = b.take(skippedListing(skipped))
+	left = skippedListing(skipped)
 	skills = make([]string, len(handed))
+	all := listingCost(left)
 	for i, h := range handed {
-		skills[i] = b.take(skillsListing(h))
+		skills[i] = skillsListing(h)
+		all += listingCost(skills[i])
+	}
+	if all <= b.bound {
+		return skills, left
+	}
+	if !b.skillsFirst {
+		left = b.take(left)
+	}
+	for i, listing := range skills {
+		skills[i] = b.take(listing)
+	}
+	if b.skillsFirst {
+		left = b.take(left)
 	}
 	return skills, left
 }
@@ -731,7 +759,8 @@ func readNested(path string) (nestedConfig, error) {
 }
 
 // owedFile is the file under a run's checkout state naming each checkout handed
-// without its skills, another run holding the lock of the directory they go to.
+// without its skills: another run held the lock of the directory they go to, or
+// the answer had no room to list them ([claimRoom]).
 const owedFile = "owed"
 
 // handCheckouts claims, under state's lock, each checkout under work no launch
@@ -808,6 +837,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 	// THE ANSWER'S ROOM DECIDES LAST: a checkout that waits spends none of
 	// it ([claimRoom]); a gated spec's files are the gate's, so only the
 	// room charges them, and an ungated one's only the firing ([fitClaim]).
+	// Skills it has no room to list are owed, not copied unnamed.
 	answers := func(name string) bool {
 		if spec.room == nil {
 			return fitClaim(work, name, limit, spec, firing, parts, said)
@@ -818,6 +848,19 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 			h.text, h.files = g.Text, g.Files
 		}
 		return spec.room.take(h, said)
+	}
+	lists := func(name string, planned []plannedSkill, leftOut []string) (hold func(), fits bool) {
+		if spec.room == nil {
+			return func() {}, true
+		}
+		h := handedCheckout{name: name, root: filepath.Join(work, name)}
+		if _, again := was[name]; !again && spec.gate != nil {
+			leftOut = slices.Concat(leftOut, spec.gate.Checkouts[h.root].Said)
+		}
+		for _, p := range planned {
+			h.skills = append(h.skills, p.listed(spec))
+		}
+		return spec.room.lists(h, slices.Concat(said.lines, leftOut))
 	}
 	for _, name := range names {
 		tag, again := was[name]
@@ -856,17 +899,22 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		if (past || !room.fits(planned)) && room.used {
 			continue
 		}
-		waits := len(planned) > 0 && !lockable()
-		if again && waits || !again && !answers(name) {
-			continue
-		}
 		if !again {
+			if !answers(name) {
+				continue
+			}
 			tags.take(name)
 			claimed = append(claimed, name)
 		}
-		if waits {
-			owing = append(owing, name)
-			continue
+		if len(planned) > 0 {
+			hold, fits := lists(name, planned, planSaid.lines)
+			if !fits || !lockable() {
+				if !again {
+					owing = append(owing, name)
+				}
+				continue
+			}
+			hold()
 		}
 		said.sayAll(planSaid.lines)
 		if past {

@@ -456,6 +456,15 @@ func planEntry(d skillDir, realRoot, name string, bare, unnamed bool) (plannedSk
 	return p, cost, err
 }
 
+// listed is p as the run lists its copy in spec.Skills.
+func (p plannedSkill) listed(spec checkoutSpec) handedSkill {
+	name := p.name
+	if rule, ok := listingRules[spec.ListedAs]; ok {
+		name = rule.shown(p.name)
+	}
+	return handedSkill{name: name, description: p.description, path: filepath.Join(spec.Skills, p.name, "SKILL.md")}
+}
+
 // copyPlanned copies p to spec.Skills, built in staging, crash-safe (the
 // file's header), saying each entry left out of it, and is it as listed.
 func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging string, said *skips) (handedSkill, error) {
@@ -466,9 +475,9 @@ func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging
 	if why := homeHolds(spec, p.name); why != "" {
 		return handedSkill{}, errors.New(why)
 	}
-	listed, key := p.name, p.name
+	key := p.name
 	if rule, ok := listingRules[spec.ListedAs]; ok {
-		listed, key = rule.shown(p.name), rule.key(p.name)
+		key = rule.key(p.name)
 	}
 	if spec.Copied != "" && spec.copies == nil {
 		if err := appendLines(spec.Copied, []string{p.name}); err != nil {
@@ -519,7 +528,9 @@ func copyPlanned(ctx context.Context, p plannedSkill, spec checkoutSpec, staging
 	for _, note := range p.notes {
 		said.say("the skill %s is copied without %s", p.src, note)
 	}
-	return handedSkill{name: listed, description: p.description, path: filepath.Join(final, "SKILL.md"), lines: list.lines}, nil
+	skill := p.listed(spec)
+	skill.lines = list.lines
+	return skill, nil
 }
 
 // copyItem is one entry of a skill's copy: its path relative to the skill,
