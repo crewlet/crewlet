@@ -3038,6 +3038,10 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// from every settle path, so a run that failed before it ever
 		// had a box closes its session too.
 		Ended: e.bridge.Close,
+		// AND A JOB'S WITH THE JOB, its completion waiting for its turn or not:
+		// by the job, so an earlier one's late completion leaves the tools of
+		// the job working now alone. See [sandbox.CoordinatorOptions.JobOver].
+		JobOver: e.bridge.CloseJob,
 		// AND IS SERVED AGAIN wherever the run is taken over while its box
 		// works: this node after a restart, or the seat's next holder —
 		// see [sandbox.CoordinatorOptions.Recovered].

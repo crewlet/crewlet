@@ -313,11 +313,11 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now
 		// once the hold lifts, by a later pass.
 		return
 	}
-	first, due := w.announcing(run)
+	_, first, due := w.announcing(run, false)
 	if !due {
 		return
 	}
-	if err := w.publishCompletion(ctx, run, first, read); err != nil {
+	if err := w.publishCompletion(ctx, run, first, read, false); err != nil {
 		w.unannounce(run.TurnID)
 		log.WarnContext(ctx, "sandbox_completion_publish_failed", "turn_id", run.TurnID,
 			"error", err.Error())

@@ -239,9 +239,10 @@
 //
 // A job's tokens carry NO EXPIRY (runtoken's Lifelong). What ends one is the
 // job's opening on the node holding the run's seat, asked on every request
-// ([Bridge.held]): the run's end closes it, a relaunch replaces it, the seat
-// leaving takes it, and a job id is never minted again. A CAPPED RUN TOO: the
-// holder's collection after the cap closes its opening before ending the job
+// ([Bridge.held]): the job's end closes it ([Bridge.CloseJob]), as the run's
+// does, a relaunch replaces it, the seat leaving takes it, none is opened again
+// for a job its row says is over, and a job id is never minted again. A CAPPED
+// RUN TOO: its collection closes its opening before ending the job
 // (internal/sandbox's Coordinator.collect). An expiry at the cap would be read
 // on each node's own clock, refusing the run's calls before its cap on a node
 // running ahead, and with a bare 401, which a harness reads as a refused
@@ -1024,15 +1025,30 @@ func (b *Bridge) routeOf(s *Session) (route, error) {
 // ([binding.endKeeping]). A call whose entry was still being written is
 // answered not run.
 func (b *Bridge) Close(runID string) {
+	b.closeWhere(runID, func(*binding) bool { return true })
+}
+
+// CloseJob ends run runID's session as [Bridge.Close] does, where the session is
+// job launch's: what a job's completion closes, which may come late or twice,
+// after the run was launched again. BY THE JOB, so that completion leaves the
+// job working now its tools.
+func (b *Bridge) CloseJob(runID, launch string) {
+	b.closeWhere(runID, func(opened *binding) bool { return opened.id == launch })
+}
+
+// closeWhere ends run runID's opening where it is one which picks.
+func (b *Bridge) closeWhere(runID string, which func(*binding) bool) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	opened := b.runs[runID]
-	delete(b.runs, runID)
-	if opened != nil {
-		delete(b.sessions, opened.id)
+	if opened == nil || !which(opened) {
+		b.mu.Unlock()
+		return
 	}
+	delete(b.runs, runID)
+	delete(b.sessions, opened.id)
 	b.mu.Unlock()
 	opened.end(runEnded)
 }

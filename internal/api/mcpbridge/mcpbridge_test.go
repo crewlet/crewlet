@@ -934,6 +934,53 @@ func TestASupersededBoxsTokenNoLongerResolves(t *testing.T) {
 	}
 }
 
+// A JOB'S END CLOSES ITS OWN TOKENS AND NO OTHER JOB'S. Both of the job's tokens
+// are refused once it is over, its own and the one for a session its box starts
+// itself; and the end of an earlier job of the run, which may be heard late or
+// twice, leaves the job working now its tools.
+//
+// Mutation: close the run's session whatever job it serves, and the job working
+// now is refused; close nothing, and the ended job's tokens go on being answered.
+func TestAJobsEndClosesItsOwnTokensAndNoOtherJobs(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	missed := func(url string) bool {
+		_, reason := f.bridge.Miss(strings.TrimPrefix(url, f.server.URL+mcpbridge.PathPrefix))
+		return reason != ""
+	}
+	f.open(t)
+	second := &mcpbridge.Session{
+		RunID: "run-1", Launch: "job-2", Handle: "dev", Role: "Engineer",
+		Surface: f.surface, Ledger: f.ledger,
+	}
+	own := f.bridge.Open(t.Context(), second)
+	other := f.bridge.FreshEndpoint(second)
+
+	f.bridge.CloseJob("run-1", "job-1")
+	f.bridge.CloseJob("run-2", "job-2")
+	if missed(own) || missed(other) {
+		t.Fatal("the end of another job closed the tools of the job working now")
+	}
+
+	f.bridge.CloseJob("run-1", "job-2")
+	f.bridge.CloseJob("run-1", "job-2")
+	for name, url := range map[string]string{"its own token": own, "its other token": other} {
+		res, err := f.server.Client().Post(url, "application/json",
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		if err != nil {
+			t.Fatalf("post: %v", err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s is answered %d once its job is over, want %d", name, res.StatusCode,
+				http.StatusUnauthorized)
+		}
+	}
+	if live := f.bridge.Live(); live != 0 {
+		t.Errorf("%d sessions live once the run's job is over, want none", live)
+	}
+}
+
 // A BOX'S TOKEN OUTLIVES THE PROCESS THAT MINTED IT. A detached run calls for as
 // long as its harness runs, and the node may restart meanwhile: the new process
 // holds no session until it takes the run's seat back and opens the run's JOB

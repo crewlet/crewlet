@@ -164,6 +164,11 @@ type Release struct {
 	// the run of failures from the first. Zero otherwise.
 	CollectFailedAt time.Time
 
+	// SeenOver, beside CollectFailedAt, is whether the completion the claim was
+	// taken for said its job was over ([PendingRun.ClaimedUnreached] is false):
+	// recorded on [LaunchRecord.SeenOver], since the count alone does not say it.
+	SeenOver bool
+
 	// ResumeFailedAt, when set, is when the job's resume failed: counted onto
 	// [LaunchRecord.ResumeFailures] the same way. Zero for any other release,
 	// a resume held on a condition included, which is a wait.
@@ -460,10 +465,11 @@ type RunStop struct {
 // the engine driving it, launching or running.
 //
 // NOT THE OTHERS. A RESUMED run's turn is running or about to: its own fence
-// stops it at the next round ([Coordinator.StopSeat]). A running run whose job a
-// collection read ([LaunchRecord.Collected]) is the same turn one step later,
-// and the store refuses a stop ([PendingStore.DecideEnding]). A PARKED run does
-// no work, and its answer waits behind the pause like any delivery.
+// stops it at the next round ([Coordinator.StopSeat]), and a claim that goes back
+// to a job at work instead makes the stop then (stopmissed.go). A running run
+// whose job a collection read ([LaunchRecord.Collected]) is the same turn one step
+// later, and the store refuses a stop ([PendingStore.DecideEnding]). A PARKED run
+// does no work, and its answer waits behind the pause like any delivery.
 var Stoppable = []string{StatusLaunching, StatusRunning}
 
 // StopCollection is what a stop's ending read of its run's box before
@@ -1693,6 +1699,13 @@ type PendingRun struct {
 	// redelivery; inferring it from other fields is unsound, since a reused run
 	// keeps its old question.
 	ClaimedFrom string `json:"-"`
+
+	// ClaimedUnreached is TRANSIENT, never persisted: whether the completion THIS
+	// claim was taken for had given its job up with its box out of reach
+	// ([types.ExecutorFinished.Unreached]), so the job may be at work: its
+	// collection asks before it ends anything of it ([errJobAtWork]), and a
+	// failed one says nothing of it ([Release.SeenOver]).
+	ClaimedUnreached bool `json:"-"`
 
 	// Collected is TRANSIENT: set on a claimed row by the completion tail once
 	// THIS claim's collection read the box back, so whichever hand-back follows
@@ -4246,6 +4259,14 @@ type LaunchRecord struct {
 	CollectFailures     int        `json:"collect_failures,omitempty"`
 	CollectFailingSince time.Time  `json:"collect_failing_since,omitzero"`
 	CollectFailingOn    *RowWindow `json:"collect_failing_on,omitempty"`
+
+	// SeenOver is whether a completion claimed for this job said the job was over, rather
+	// than given up with its box out of reach ([types.ExecutorFinished.Unreached]), and its
+	// collection could not read the box. ON THE JOB'S RECORD because nothing else on it
+	// says so then: CollectFailures counts the failed collections of a job at work behind
+	// an outage too, whose next holder must serve it its tools again
+	// ([PendingRun.ToolsOver]). WRITTEN BY THE RELEASE ([Release.SeenOver]).
+	SeenOver bool `json:"seen_over,omitempty"`
 
 	// ResumeFailures is how many resumes of this job's turn failed, and
 	// ResumeFailingSince when the first failed: the run [Coordinator.resumeAndSettle]

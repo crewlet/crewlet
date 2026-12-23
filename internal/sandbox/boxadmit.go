@@ -254,9 +254,9 @@ func (c *Coordinator) recountBoxes(ctx context.Context, mark uint64, runs []Pend
 // what holds the box's room ([BoxBudget]): launched into it and not claimed, or
 // in its harness's own passes, which run on whatever the turn does. Claimed,
 // parked, read back or paused, the job is over: a collection ends what is left of
-// it before it reads the box ([Coordinator.readBox]). A job its node found over
-// under a row still reading as running is the budget's to know
-// ([BoxBudget.JobOver]).
+// it before it reads the box ([Coordinator.readBox]), or hands its claim back
+// where it finds the job at work ([errJobAtWork]). A job its node found over under
+// a row still reading as running is the budget's to know ([BoxBudget.JobOver]).
 func (r PendingRun) jobAtWork() bool {
 	if p := r.JobPasses(); p != nil {
 		return p.Over == "" && !p.Collected

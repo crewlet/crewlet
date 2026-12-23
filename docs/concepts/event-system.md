@@ -626,7 +626,9 @@ executor_launched        # names the providers.llm entry the launch picked
                            # and its model (provider_key, model), and a
                            # browser seat's browser, ready or withheld (browser)
 executor_asked
-executor_finished
+executor_finished       # a run's job is over, or was given up with its box
+                           # out of reach (unreached) and may still be at work:
+                           # published again once that job is found over
 executor_failed         # a run failed, once, naming the job it ended
                            # (launch_id): published under an id and an
                            # instant its ending recorded on the run's row, so
