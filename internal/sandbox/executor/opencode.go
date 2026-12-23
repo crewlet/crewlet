@@ -413,25 +413,30 @@ const (
 	openCodeSaveNeedBase   = 128 << 20
 )
 
-// openCodeSaveRoom defines crewlet_size (a file's bytes, 0 where it is none),
-// crewlet_save_room, which prints the room a save's export may take off
+// openCodeSaveRoom is [saveRoom] at an OpenCode save's need.
+var openCodeSaveRoom = saveRoom("export", openCodeSaveNeedFactor, openCodeSaveNeedBase)
+
+// saveRoom defines crewlet_size (a file's bytes, 0 where it is none),
+// crewlet_save_room, which prints the room a save's pack may take off
 // crewlet_memory's lines on its input ([sandbox.MemoryDomainScript]): the
 // domain's limit less what its kernel cannot reclaim, capped by the machine's
 // MemAvailable, else MemAvailable alone, else nothing; and crewlet_save_fits
-// DB WAL, which fails, saying both figures, where the export's need exceeds a
-// room read: in awk, whose numbers hold every byte count a box has, where a
-// shell's may be 32 bits (mksh). AN UNREAD ROOM REFUSES NOTHING: the node's
-// one pack slot still serializes such a pack where its box shares the node's
-// memory.
-var openCodeSaveRoom = `crewlet_size() { if [ -f "$1" ]; then ls -Lln "$1" | awk '{print $5}'; else echo 0; fi; }
+// FILE [WAL], which fails, saying both figures, where the need, factor times
+// their bytes plus base, exceeds a room read: in awk, whose numbers hold every
+// byte count a box has, where a shell's may be 32 bits (mksh). AN UNREAD ROOM
+// REFUSES NOTHING: the node's one pack slot still serializes such a pack where
+// its box shares the node's memory.
+func saveRoom(what string, factor, base int) string {
+	return `crewlet_size() { if [ -f "$1" ]; then ls -Lln "$1" | awk '{print $5}'; else echo 0; fi; }
 crewlet_save_room() {
 awk -F= '$1=="limit"{l=$2} $1=="held"{h=$2} $1=="avail_kb"{a=$2}
 END{n=""; if (l ~ /^[0-9]+$/ && h ~ /^-?[0-9]+$/) n=l-h; if (a ~ /^[0-9]+$/) {v=a*1024; if (n=="" || v<n) n=v}; if (n!="") {if (n<0) n=0; printf "%.0f\n", n}}'
 }
 crewlet_save_fits() {
-room=$(crewlet_save_room); need=$(awk -v d="${1:-0}" -v w="${2:-0}" 'BEGIN{printf "%.0f\n", ` + strconv.Itoa(openCodeSaveNeedFactor) + ` * (d + w) + ` + strconv.Itoa(openCodeSaveNeedBase) + `}')
-[ -z "$room" ] || awk -v n="$need" -v r="$room" 'BEGIN{exit !(n + 0 <= r + 0)}' || { echo "crewlet: the save's export needs about $need bytes of memory, and its box has $room" >&2; return 1; }
+room=$(crewlet_save_room); need=$(awk -v d="${1:-0}" -v w="${2:-0}" 'BEGIN{printf "%.0f\n", ` + strconv.Itoa(factor) + ` * (d + w) + ` + strconv.Itoa(base) + `}')
+[ -z "$room" ] || awk -v n="$need" -v r="$room" 'BEGIN{exit !(n + 0 <= r + 0)}' || { echo "crewlet: the save's ` + what + ` needs about $need bytes of memory, and its box has $room" >&2; return 1; }
 }`
+}
 
 // openCodeNotHeld matches OpenCode's answer to `session.get` on an id its
 // database does not hold: its NotFoundError, printed as "Session not found:

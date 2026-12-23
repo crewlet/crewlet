@@ -52,6 +52,11 @@ type SealedWake struct {
 	// ([RunNote.Sealed]), so no store writer can say a wake is anybody's.
 	Sealed []byte `json:"sealed"`
 
+	// Units is how long the wake is as the run's model is shown it, in UTF-16
+	// units, by its filer's measure: what an item is held to
+	// ([MaxWakeItemUnits]), so a wake is never on an item that could not show it.
+	Units int `json:"units"`
+
 	// At is when the store filed it, on the clock of the node that did.
 	At time.Time `json:"at"`
 
@@ -151,6 +156,40 @@ type WakeFiling struct {
 	// Meet is how filing the wake moves the run's [PendingRun.Meets], in the
 	// same write; zero for none.
 	Meet MeetMove
+
+	// Room is what of the record's room the wake may fill, by whose it is.
+	Room WakeRoom
+}
+
+// WakeRoom is what of a run's room for wakes one may fill ([WakeFiling.Room]).
+type WakeRoom string
+
+const (
+	// RoomShared is what everybody shares, a wake that names no room's.
+	RoomShared WakeRoom = ""
+	// RoomMeet is a meet's message's: the shared room, and the item kept for
+	// the meets of a run in one ([MeetJobWakes]).
+	RoomMeet WakeRoom = "meet"
+	// RoomKept is the run's requester's and the seat's leads': all of it.
+	RoomKept WakeRoom = "kept"
+)
+
+// Valid reports whether r is a room this build names.
+func (r WakeRoom) Valid() bool { return r == RoomShared || r == RoomMeet || r == RoomKept }
+
+// limits is how many wake items a job and a turn of run may hold for a wake of r
+// to open one or join the newest. A MEET'S ITEM IS KEPT WHILE THE RUN IS IN A MEET
+// alone, so a run in none leaves it to everybody.
+func (r WakeRoom) limits(run PendingRun) (job, turn int) {
+	job, turn = MaxJobWakes, MaxTurnWakes
+	if r == RoomKept {
+		return job, turn
+	}
+	job, turn = job-KeptJobWakes, turn-KeptTurnWakes
+	if r == RoomShared && len(run.Meets) > 0 {
+		job, turn = job-MeetJobWakes, turn-MeetTurnWakes
+	}
+	return job, turn
 }
 
 // MeetMove is the change a meet's message makes to the meets a run is in as
@@ -183,30 +222,35 @@ func (m MeetMove) apply(run *PendingRun) bool {
 // turn of its own.
 var ErrWakeClosed = errors.New("sandbox: the run takes no wake for that job now")
 
-// ErrWakesSpent is a wake for a job holding [MaxJobWakes] wake items, or a turn
-// holding [MaxTurnWakes], that it cannot join. The wake is left to a turn of
-// its own.
+// ErrWakesSpent is a wake for a job or a turn holding every wake item its writer
+// may fill ([MaxJobWakes], [MaxTurnWakes], less what is kept from it,
+// [WakeFiling.Room]), that it cannot join. The wake is left to a turn of its own.
 var ErrWakesSpent = errors.New("sandbox: the run holds every wake item it may")
 
-// ErrWakeTooLarge is a wake sealed past [MaxWakeItemBytes], refused before
-// anything is written.
-var ErrWakeTooLarge = errors.New("sandbox: a wake is sealed past what one wake item holds")
+// ErrWakeTooLarge is a wake sealed past [MaxWakeItemBytes], or longer as it is
+// shown than [MaxWakeItemUnits], refused before anything is written.
+var ErrWakeTooLarge = errors.New("sandbox: a wake is past what one wake item holds")
 
 // FileWake files a wake for a run's job. See the contract on [PendingStore].
 //
 // ONE LIVE WRITE, pinned to the job and [PendingRun.TakesItems]: the wake joins the
 // job's newest wake item while that waits served to nobody ([joinable]), else
 // it opens one, within [MaxJobWakes] for the job and [MaxTurnWakes] for the
-// turn. NO FENCE, as a note's filing takes none ([CoordStore.FileNote]).
+// turn, less the room kept from its writer ([WakeFiling.Room]). NO FENCE, as a
+// note's filing takes none ([CoordStore.FileNote]).
 func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error) {
 	wake := filing.Wake
 	switch {
-	case filing.Launch == "" || !validWakeID(wake.ID) || len(wake.Sealed) == 0:
-		return RunNote{}, fmt.Errorf("sandbox: a wake for run %s names its job, its seal, and an id of 1 to %d "+
-			"bytes of the id charset", turnID, MaxWakeIDBytes)
+	case filing.Launch == "" || !validWakeID(wake.ID) || len(wake.Sealed) == 0 || wake.Units <= 0 ||
+		!filing.Room.Valid():
+		return RunNote{}, fmt.Errorf("sandbox: a wake for run %s names its job, its seal, how long it is as shown, "+
+			"the room it may fill, and an id of 1 to %d bytes of the id charset", turnID, MaxWakeIDBytes)
 	case len(wake.Sealed) > MaxWakeItemBytes:
 		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s is sealed in %d bytes, past the %d a wake item "+
 			"holds: %w", wake.ID, turnID, len(wake.Sealed), MaxWakeItemBytes, ErrWakeTooLarge)
+	case wake.Units > MaxWakeItemUnits:
+		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s is shown in %d UTF-16 units, past the %d one answer "+
+			"shows: %w", wake.ID, turnID, wake.Units, MaxWakeItemUnits, ErrWakeTooLarge)
 	case (filing.Meet.Join || filing.Meet.Leave) && (filing.Meet.ID == uuid.Nil || filing.Meet.Join == filing.Meet.Leave):
 		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s moves the run into or out of one named meet, "+
 			"not both", wake.ID, turnID)
@@ -241,7 +285,9 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			full = true
 			return false
 		}
-		if newest >= 0 && joinable(notes[newest], wake) {
+		jobs, turns := filing.Room.limits(*run)
+		// NOR INTO A KEPT ITEM, which another's wakes would fill.
+		if newest >= 0 && job <= jobs && turn <= turns && joinable(notes[newest], wake) {
 			joined := notes[newest]
 			section := *joined.Wake
 			section.Wakes = append(slices.Clone(section.Wakes), wake)
@@ -250,7 +296,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			run.Steer.Notes = notes
 			return true
 		}
-		if job >= MaxJobWakes || turn >= MaxTurnWakes {
+		if job >= jobs || turn >= turns {
 			spent = true
 			return false
 		}
@@ -288,20 +334,27 @@ func (n RunNote) holdsWake(id string) bool {
 	return n.IsWake() && slices.ContainsFunc(n.Wake.Wakes, func(w SealedWake) bool { return w.ID == id })
 }
 
+// HoldsWake reports whether r's record holds the wake named id, in any item and
+// whatever the run's status: filed for it, read or not, or handed back by it.
+func (r PendingRun) HoldsWake(id string) bool {
+	return slices.ContainsFunc(r.Steer.Notes, func(n RunNote) bool { return n.holdsWake(id) })
+}
+
 // joinable reports whether wake may join item, its job's newest wake item: one
 // waiting that nothing served, no hook and no poll, with room under
-// [MaxItemWakes] and [MaxWakeItemBytes]. A wake joining an item once served
+// [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits]: A READ CLAIMS EVERY
+// WAKE OF ITS ITEM, so each must be shown with the rest. A wake joining an item once served
 // would reach no harness: a hook serves an item once, and a poll's harness has
 // admitted it as it was.
 func joinable(item RunNote, wake SealedWake) bool {
 	if !item.Waiting() || item.Served != "" || len(item.Serves) > 0 || len(item.Wake.Wakes) >= MaxItemWakes {
 		return false
 	}
-	size := len(wake.Sealed)
+	size, units := len(wake.Sealed), wake.Units
 	for _, w := range item.Wake.Wakes {
-		size += len(w.Sealed)
+		size, units = size+len(w.Sealed), units+wakeSeparatorUnits+w.Units
 	}
-	return size <= MaxWakeItemBytes
+	return size <= MaxWakeItemBytes && units <= MaxWakeItemUnits
 }
 
 // handsWhole reports whether a serve handing over wakes, how many of each wake

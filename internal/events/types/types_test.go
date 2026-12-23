@@ -84,6 +84,8 @@ func catalogue() []events.Payload {
 		IAMSessionGenerationBumped{}, RecordUnverifiable{}, RecordTampered{},
 		// operator.go
 		OperatorActed{}, OwnRecordMarked{}, BackupRequested{}, ModelActed{},
+		// backup.go
+		ScheduledBackupEnded{}, BackupTested{},
 		// operatortools.go
 		OperatorToolsChanged{},
 		// mcpservers.go
@@ -124,6 +126,7 @@ var wireTypes = []string{
 	"assistant_turn_completed",
 	"auxiliary_spend",
 	"backup_requested",
+	"backup_tested",
 	"model_acted",
 	"mcp_server_acted",
 	"budget_exhausted",
@@ -198,6 +201,7 @@ var wireTypes = []string{
 	"executor_launched",
 	"executor_wait_over",
 	"executor_stopped",
+	"scheduled_backup_ended",
 	"scheduled_fire_superseded",
 	"scheduled_task_fired",
 	"seat_access_drift_restored",
@@ -377,6 +381,8 @@ var wireTags = map[string][]string{
 	"operator_acted":            {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"own_record_marked":         {"actor", "actor_kind", "assistant", "conversation_id", "count", "failed", "limits", "operator_id", "outcome", "position", "refusal", "remote", "repo", "request_id", "tool", "transport"},
 	"backup_requested":          {"actor", "actor_kind", "dir", "failed", "operator_id", "outcome", "remote", "streams"},
+	"scheduled_backup_ended":    {"dir", "error", "failed", "outcome", "streams"},
+	"backup_tested":             {"dir", "error", "error_kind", "failed", "outcome"},
 	"model_acted": {"action", "actor", "actor_kind", "dry_run", "failed", "names",
 		"operator_id", "outcome", "provider_key", "refusal", "revision_id", "status"},
 	"mcp_server_acted": {"accepted", "action", "actor", "actor_kind", "address", "answer", "approval", "blocked", "changes", "draft",
@@ -389,7 +395,7 @@ var wireTags = map[string][]string{
 	"delegated_review":            {"agent_handle", "agent_id", "at", "held_launch", "held_turn", "kind", "panel", "request", "requester", "rule"},
 	"scheduled_fire_superseded":   {"schedule_name", "scheduled_at", "scope_id", "scope_type", "superseded_by", "target_handle", "task_id"},
 	"scheduled_task_fired":        {"requested_by", "schedule_name", "scheduled_at", "scope_id", "scope_name", "scope_type", "target_handle"},
-	"external_notification":       {"addressed", "agent_id", "body", "fence_boundary", "messages", "metadata", "notification_source", "origin", "owes", "recipient_email", "salient_body", "sender", "sender_name", "source_event_type", "subject", "subject_is_label", "subject_refs", "writer"},
+	"external_notification":       {"addressed", "agent_id", "body", "comment", "fence_boundary", "messages", "metadata", "notification_source", "origin", "owes", "recipient_email", "salient_body", "sender", "sender_name", "source_event_type", "subject", "subject_is_label", "subject_refs", "writer"},
 	"turn_trigger_skipped":        {"agent_handle", "agent_id", "disposition", "reason", "trigger_id", "trigger_type", "wake"},
 	"notifications_coalesced":     {"agent_handle", "count", "first_at", "last_at", "notification_source", "partition_key"},
 	"notification_skipped":        {"detail", "handle", "notification_source", "reason"},
@@ -399,7 +405,7 @@ var wireTags = map[string][]string{
 	"seat_inbox_waiting":          {"reporter_id", "seats", "seq"},
 	"assistant_conversation_read": {"actor", "actor_kind", "conversation_id", "file_id", "operator_id", "owner_id", "reason"},
 	"assistant_turn_completed":    {"actor", "actor_kind", "assistant_turn_id", "conversation_id", "duration_ms", "error_code", "failed", "fleet", "fleet_reason", "model", "operator_id", "outside_unlinked", "plan_missed", "prompt_version", "provider_key", "share_at_pick", "state", "steps", "strategy"},
-	"auxiliary_spend":             {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id", "work_key"},
+	"auxiliary_spend":             {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id"},
 	"custody_batch":               {"events"},
 	"event_recorded":              {"record_id", "record_type", "turn_id"},
 	"llm_unavailable":             {"agent_id", "attempt_count", "last_error", "last_error_kind", "provider_chain", "role", "turn_id", "work_key"},

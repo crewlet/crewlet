@@ -36,10 +36,10 @@ type Phase string
 const (
 	Execute Phase = "execute"
 	Review  Phase = "review"
-	// Triage decides one wake to a busy seat from somebody other than its
-	// running run's requester (ADR-0168): a one-tool structured decision on
-	// the engine host. Its own chain because it runs on every such wake and
-	// decides only a label, so an operator points it at a cheap model.
+	// Triage decides what a busy seat set to `sandbox.concurrency: auto` takes
+	// on (ADR-0169): a one-tool structured decision on the engine host. Its
+	// own chain because it runs on every new piece of work and decides only a
+	// label, so an operator points it at a cheap model.
 	Triage Phase = "triage"
 )
 

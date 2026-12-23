@@ -35,7 +35,7 @@ func (r *roster) pass(t *testing.T, boxes *sandbox.KubeBoxes) []string {
 	r.mu.Lock()
 	r.asked = nil
 	r.mu.Unlock()
-	if err := boxes.Meter(t.Context(), r); err != nil {
+	if _, err := boxes.Meter(t.Context(), r); err != nil {
 		t.Fatalf("Meter: %v", err)
 	}
 	r.mu.Lock()

@@ -142,3 +142,6 @@ func RetryKubeTooksEvery(k *KubeBoxes, every time.Duration) { k.homeWaits.took =
 
 // KubeTookTries is how often one end of a taker's box or take tries to write it.
 const KubeTookTries = int(kubeTookBudget / kubeTookRetry)
+
+// CaptureLogs is [captureLogs] for a case outside the package.
+var CaptureLogs = captureLogs

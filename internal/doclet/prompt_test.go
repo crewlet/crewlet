@@ -47,7 +47,7 @@ func TestAPageIsBothThePartitionAndTheConversation(t *testing.T) {
 		t.Errorf("a page-less wake resolved to %q", got)
 	}
 	// AND A WRITE TO THE PAGE RECORDS THE IDENTITY ITS WAKES ARE STAMPED WITH
-	// (ADR-0167), exactly.
+	// (ADR-3065), exactly.
 	stamped := notify.NewPrompts(doclet.Prompt{}).Conversation(notify.Inbound{Source: doclet.Source,
 		Metadata: renamed})
 	if got := doclet.PageConversation("p-1"); got == "" || got != stamped || doclet.PageConversation("") != "" {

@@ -14,27 +14,21 @@ import (
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // takeTestBackup boots a node, takes a backup of it into a new directory under
-// root through the engine's own wiring, stops the node, and answers the
-// directory, its manifest and the node's Tier A.
+// root, stops the node, and answers the directory, its manifest and the node's
+// Tier A.
 func takeTestBackup(t *testing.T, root string) (string, backup.Manifest, *config.Bootstrap) {
 	t.Helper()
 	boot := bootstrapFor(t, 0)
 	e := testEngineWith(t, engine.Options{Bootstrap: boot})
-	opts, err := e.BackupOptions()
-	if err != nil {
-		t.Fatalf("e.BackupOptions: %v", err)
-	}
-	svc, err := backup.New(opts)
-	if err != nil {
-		t.Fatalf("backup.New: %v", err)
-	}
 	dir := filepath.Join(root, "nightly")
-	m, err := svc.Take(t.Context(), dir)
+	m, err := e.Backups().Take(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("take a backup: %v", err)
 	}
@@ -62,13 +56,91 @@ func freshNodeConfig(t *testing.T, nodeID string, from *config.Bootstrap) (path,
 	return path, storePath
 }
 
-// `crewlet restore` NAMES WHAT IT NEEDS: the backup to restore.
+// `crewlet restore` NAMES WHAT IT NEEDS: the backup to restore, or that the ones in the
+// bucket are to be listed, which restores nothing and so takes none of its flags.
 func TestRestoreNeedsTheBackupDirectory(t *testing.T) {
 	t.Parallel()
 	cfg, _ := freshNodeConfig(t, "restored", bootstrapFor(t, 0))
 	_, stderr, err := cli(t, "restore", cfg)
 	if err == nil || !strings.Contains(err.Error(), "-from") || !strings.Contains(stderr, "usage:") {
 		t.Fatalf("restore with no backup = %v (%q), want a refusal naming -from", err, stderr)
+	}
+	for _, args := range [][]string{{"-list", "-from", "/var/backups/one"}, {"-list", "-force"},
+		{"-from", "/var/backups/one", "-node", "node-a"}} {
+		if _, _, err := cli(t, append([]string{"restore", cfg}, args...)...); err == nil ||
+			!strings.Contains(err.Error(), "-list") {
+			t.Errorf("restore %v = %v, want it refused, naming -list", args, err)
+		}
+	}
+	if _, _, err := cli(t, "restore", cfg, "-list"); !errors.Is(err, engine.ErrNoCopy) ||
+		!strings.Contains(err.Error(), "backup.offsite.s3") {
+		t.Errorf("restore -list on a node with no bucket = %v, want it to name the setting", err)
+	}
+}
+
+// A NODE IS PUT BACK FROM ITS BUCKET with its configuration and its keyring alone: the
+// copies there are listed by the address that restores one, and what is fetched is gone
+// once the node is restored, and named while it is not.
+func TestRestoreFromABucketByTheAddressItLists(t *testing.T) {
+	t.Parallel()
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+	srv := s3fake.Start(t, "acme-backups")
+	bucket, err := s3obj.Open(t.Context(), s3obj.Config{Endpoint: srv.URL, Region: "us-east-1", Bucket: srv.Bucket(),
+		Prefix: "crewlet/" + m.NodeID + "/", PathStyle: true, AccessKeyID: "AKIAEXAMPLE",
+		SecretAccessKey: "example-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "20261201T060000.000000000Z"
+	offsite := backup.NewOffsite(bucket)
+	sent, err := offsite.Send(t.Context(), dir, name)
+	if err == nil {
+		err = offsite.Finish(t.Context(), sent)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, storePath := freshNodeConfig(t, m.NodeID, boot)
+	body, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = fmt.Appendf(body, "backup:\n  offsite:\n    s3: {endpoint: %q, region: us-east-1, bucket: %s, "+
+		"prefix: crewlet/, path_style: true, access_key_id: AKIAEXAMPLE, secret_access_key: example-secret}\n",
+		srv.URL, srv.Bucket())
+	if err := os.WriteFile(cfg, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	address := "s3://acme-backups/crewlet/" + m.NodeID + "/" + name
+	for _, args := range [][]string{{"-list"}, {"-list", "-node", m.NodeID}} {
+		stdout, _, err := cli(t, append([]string{"restore", cfg}, args...)...)
+		if err != nil || !strings.Contains(stdout, address) || !strings.Contains(stdout, "2026-12-01T06:00:00Z") {
+			t.Errorf("restore %v prints %q (%v), want %s and when it was taken", args, stdout, err, address)
+		}
+	}
+	if stdout, _, err := cli(t, "restore", cfg, "-list", "-node", "node-z"); err != nil ||
+		!strings.Contains(stdout, "no finished backup") {
+		t.Errorf("the list of a node with none prints %q (%v)", stdout, err)
+	}
+
+	fetched := filepath.Join(filepath.Dir(storePath), "restoring", m.NodeID+"-"+name)
+	stdout, _, err := cli(t, "restore", cfg, "-from", address, "-dry-run")
+	if err != nil || !strings.Contains(stdout, "The backup verifies") || !strings.Contains(stdout, fetched) {
+		t.Fatalf("the dry run prints %q (%v), want it to verify and to name %s", stdout, err, fetched)
+	}
+	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
+		t.Fatalf("the dry run wrote %s (%v)", storePath, err)
+	}
+	if stdout, _, err = cli(t, "restore", cfg, "-from", address); err != nil ||
+		!strings.Contains(stdout, "Restored "+address) {
+		t.Fatalf("the restore prints %q (%v)", stdout, err)
+	}
+	if _, err := os.Stat(storePath); err != nil {
+		t.Errorf("the restore put no store file at %s: %v", storePath, err)
+	}
+	if _, err := os.Stat(fetched); !os.IsNotExist(err) {
+		t.Errorf("what was fetched is still at %s (%v)", fetched, err)
 	}
 }
 

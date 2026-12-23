@@ -98,7 +98,7 @@ func migrationNode(t *testing.T, mode statelog.MaintenanceMode) (*Engine, *coord
 	srv := s3fake.Start(t, "files")
 	var objects config.StoreObjects
 	objects.Backend = config.ObjectBackendS3
-	objects.S3 = config.ObjectsS3{Endpoint: srv.URL, Region: "us-east-1", Bucket: "files",
+	objects.S3 = config.S3Bucket{Endpoint: srv.URL, Region: "us-east-1", Bucket: "files",
 		Prefix: "acme/", PathStyle: true, AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
 	// THE LEASES TOO, which a final pass reads to know who the fleet counts
 	// before it asks what this build cannot see ([Engine.unseen]).
@@ -256,7 +256,7 @@ func TestAMigrationIsRefusedWhereTheNodeCouldNotKeepItsFloorsOnTheTarget(t *test
 	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
 	var other config.StoreObjects
 	other.Backend = config.ObjectBackendS3
-	other.S3 = config.ObjectsS3{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "old",
+	other.S3 = config.S3Bucket{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "old",
 		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
 	for _, from := range []config.StoreObjects{nats, other} {
 		e, _, src, objects, srv := migrationNode(t, statelog.ModeNormal)
@@ -314,7 +314,7 @@ func TestAMigrationIsJudgedOnThePassAndTheMovedNodeTogether(t *testing.T) {
 	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
 	var bucket config.StoreObjects
 	bucket.Backend = config.ObjectBackendS3
-	bucket.S3 = config.ObjectsS3{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
+	bucket.S3 = config.S3Bucket{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
 		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
 	onBucket := func(o config.StoreObjects) bool { return o.BackendOrDefault() == config.ObjectBackendS3 }
 	for _, c := range []struct{ from, to config.StoreObjects }{
@@ -347,7 +347,7 @@ func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
 	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
 	var bucket config.StoreObjects
 	bucket.Backend = config.ObjectBackendS3
-	bucket.S3 = config.ObjectsS3{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
+	bucket.S3 = config.S3Bucket{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
 		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
 	e := &Engine{}
 	sizedOn(t, e, []string{"data", "gitlet"}, nats, 0)

@@ -126,6 +126,13 @@ func (emptyAdvisor) Report(context.Context, string, statelog.Freshness) (advisor
 	return advisordomain.ReportRow{}, false, nil
 }
 
+func (emptyAdvisor) MachineHistories(context.Context, statelog.Freshness) ([]advisordomain.MachineKept, int, error) {
+	return nil, 0, nil
+}
+func (emptyAdvisor) MachineHistory(context.Context, advisordomain.MachineQuery, statelog.Freshness) (advisordomain.MachineHistory, bool, error) {
+	return advisordomain.MachineHistory{}, false, nil
+}
+
 // everySeam is a Sources with every seam present, which is what makes the
 // registry list everything this build can answer.
 //
@@ -195,7 +202,7 @@ func everySeam(t *testing.T) queries.Sources {
 		// THE LIMITS RECORD, whose notices every member reads.
 		OperatorLimits: coordmemory.NewFleet(),
 		// THE ADVISOR'S LOG, holding nothing.
-		Advisor: emptyAdvisor{},
+		Advisor: emptyAdvisor{}, Machines: emptyAdvisor{},
 		// THE FLEET'S BACKUP REGISTER, which every node opens.
 		Backups: register{},
 		// THE ARTIFACTS AND THEIR DATASTORES, each its own seam because a

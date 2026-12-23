@@ -63,18 +63,23 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 			Alarms:          []coord.AlarmMark{{Kind: "backup_age", Since: at.Add(-4 * time.Minute)}},
 		}.Meta(),
 	})
-	claim(coord.SeatResource(uuid.New()), "core-1:8f2a", nil)
+	seat := uuid.New()
+	claim(coord.SeatResource(seat), "core-1:8f2a", nil)
 	claim(coord.WorkerResource("maintenance"), "core-1:8f2a", nil)
 
 	plane := coordmemory.NewFleet()
-	// AND WHAT ITS MACHINE IS DOING, every figure measured, on the status record
-	// the node wrote under its presence.
+	if err := plane.PutSeatBoxUse(t.Context(), coord.SeatBoxUse{Seat: seat, Boxes: []coord.BoxUse{
+		{CPUMillicores: 3900, CPUAverageMillicores: 800, MemoryMiB: 3171, At: at}}}); err != nil {
+		t.Fatal(err)
+	}
+	// AND WHAT ITS MACHINE IS DOING, and what the boxes on Kubernetes use, every
+	// figure measured, on the status record the node wrote under its presence.
 	present, err := backend.ListLive(t.Context(), coord.ClassNode)
 	if err != nil || len(present) != 1 {
 		t.Fatalf("premise: the fleet's presence reads %+v, %v; want core-1's", present, err)
 	}
 	if err := coordtest.PutNodeStatus(t.Context(), plane, coord.NodeStatusRecord{Node: "core-1",
-		Epoch: present[0].Epoch, At: at, Machine: wholeReading(at)}); err != nil {
+		Epoch: present[0].Epoch, At: at, Machine: wholeReading(at), BoxPods: wholeBoxPods(at)}); err != nil {
 		t.Fatal(err)
 	}
 	published, err := plane.Activate(t.Context(), coord.ActivationRequest{
@@ -95,7 +100,7 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 
 	registry := queries.NewRegistry()
 	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Coord: backend, Plane: plane, NodeStatuses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
+		Coord: backend, Plane: plane, NodeStatuses: plane, SeatUses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
 		Now: func() time.Time { return at },
 	})
 	// ASKED AS A CREDENTIAL HOLDING ADMIN, which the fleet view takes: this
@@ -144,6 +149,18 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	example, _ := documented["activation"].(map[string]any)
 	holdFields(t, "the activation", example, activation)
 	holdEveryField(t, "a node's machine", node["machine"], firstEntry(t, rendered, "nodes")["machine"])
+	holdEveryField(t, "a seat's last runs", firstEntry(t, documented, "seats")["last_runs"],
+		firstEntry(t, rendered, "seats")["last_runs"])
+	holdEveryField(t, "the boxes on Kubernetes", documented["box_pods"], rendered["box_pods"])
+}
+
+// wholeBoxPods is a reading of the boxes on Kubernetes with every figure there is, none
+// zero, as [wholeReading] is of a machine.
+func wholeBoxPods(at time.Time) *coord.BoxPods {
+	taken := &coord.QuotaTaken{Used: 1, Hard: 2}
+	return &coord.BoxPods{At: at, Runs: 1, Checks: 1, Measured: 2, Cores: new(0.5), Memory: new(int64(1 << 30)),
+		Quota: &coord.BoxQuota{Pods: taken, RequestsCores: taken, RequestsMemory: taken, LimitsCores: taken,
+			LimitsMemory: taken}}
 }
 
 // wholeReading is a reading with every figure a machine can give, none zero: one
@@ -167,14 +184,17 @@ func wholeReading(at time.Time) *machine.Reading {
 		System: machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at}}
 }
 
-// EVERY FIGURE A MACHINE CAN GIVE IS IN [wholeReading], so the reference is held
-// to all of them: a field added to [machine.Reading] is one the example has to
-// name too.
-func TestTheReferencesMachineHasEveryFigure(t *testing.T) {
+// EVERY FIGURE THERE IS TO GIVE IS IN [wholeReading] AND [wholeBoxPods], so the
+// reference is held to all of them: a field added to [machine.Reading] or
+// [coord.BoxPods] is one the example has to name too.
+func TestTheReferencesReadingsHaveEveryFigure(t *testing.T) {
 	t.Parallel()
-	for path, v := range leaves(reflect.ValueOf(*wholeReading(time.Now()))) {
-		if v.IsZero() {
-			t.Errorf("wholeReading leaves %s out, so the reference's example is never held to it", path)
+	now := time.Now()
+	for name, whole := range map[string]any{"wholeReading": *wholeReading(now), "wholeBoxPods": *wholeBoxPods(now)} {
+		for path, v := range leaves(reflect.ValueOf(whole)) {
+			if v.IsZero() {
+				t.Errorf("%s leaves %s out, so the reference's example is never held to it", name, path)
+			}
 		}
 	}
 }
@@ -274,14 +294,12 @@ func holdFields(t *testing.T, what string, documented, rendered map[string]any) 
 	t.Helper()
 	for _, key := range slices.Sorted(maps.Keys(rendered)) {
 		if _, ok := documented[key]; !ok {
-			t.Errorf("%s carries %q and the reference's GET /fleet example does not",
-				what, key)
+			t.Errorf("%s carries %q and the reference's example does not", what, key)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(documented)) {
 		if _, ok := rendered[key]; !ok {
-			t.Errorf("the reference's GET /fleet example names %q on %s, which "+
-				"does not carry it", key, what)
+			t.Errorf("the reference's example names %q on %s, which does not carry it", key, what)
 		}
 	}
 }

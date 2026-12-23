@@ -718,9 +718,9 @@ type Role struct {
 
 	// The per-phase chains. Each falls back to LLM when unset.
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero"`
-	// LLMTriage runs the triage of a wake that reaches this seat while one of
-	// its runs works, from somebody other than the run's requester
-	// (ADR-0168): one bounded call that names a label, so a fast model too.
+	// LLMTriage decides whether a seat set to `sandbox.concurrency: auto` takes
+	// new work on while one of its runs works (ADR-0169): one bounded call that
+	// names a label, so a fast model too.
 	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero"`
 
 	MCPEnv MCPEnv `yaml:"mcp_env,omitempty" json:"mcp_env,omitempty"`

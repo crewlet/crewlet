@@ -27,19 +27,21 @@ func (h heldTaker) Take(ctx context.Context) (statelog.Manifest, error) {
 	return statelog.Manifest{}, ctx.Err()
 }
 
-// A STOP WAITS FOR A SNAPSHOT'S COPY LAST. The wait is as long as the copy, so a
-// node may be killed in it, and what had not gone by then is lost: the sign-ins
-// yet to publish, the MCP servers' reaping. The backends stay up for the copy,
-// and the wait says so in the log. A boot that failed before its core was
-// published waits for it too, with no core to reach the loop through.
+// A STOP WAITS FOR A DATABASE'S COPY LAST, a snapshot's or a scheduled backup's.
+// The wait is as long as the copy, so a node may be killed in it, and what had
+// not gone by then is lost: the sign-ins yet to publish, the MCP servers'
+// reaping. The backends stay up for the copy, and the wait says so in the log. A
+// boot that failed before its core was published waits for it too, with no core
+// to reach the loop through. The schedule hears of the stop as it begins, so its
+// copy ends beside everything else rather than after it.
 //
-// NOT PARALLEL: it swaps the process-wide logger.
-func TestATeardownWaitsForASnapshotsCopyLast(t *testing.T) {
-	for _, booted := range []bool{true, false} {
-		name := "a node that ran"
-		if !booted {
-			name = "a boot that failed before its core was published"
-		}
+// NOT PARALLEL: it swaps the process-wide logger. Mutations, each red: join
+// neither loop, join them first, and cancel the schedule where it is joined.
+func TestATeardownWaitsForACopyLast(t *testing.T) {
+	const ran, failed, backedUp = "a snapshot's, on a node that ran",
+		"a snapshot's, on a boot that failed before its core was published", "a scheduled backup's"
+	for _, name := range []string{ran, failed, backedUp} {
+		booted := name != failed
 		t.Run(name, func(t *testing.T) {
 			logs := &stopLineBuffer{}
 			logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
@@ -72,15 +74,28 @@ func TestATeardownWaitsForASnapshotsCopyLast(t *testing.T) {
 					stop()
 				}
 				taker := heldTaker{began: make(chan struct{}), release: make(chan struct{})}
-				e.snapshots.Go(func() {
-					e.snapshotLoop(s, taker, t.TempDir(), snapshotWaitsFor(time.Hour))
-				})
-				if booted {
-					<-taker.began
+				told := make(chan struct{})
+				if name == backedUp {
+					e.startBackupLoop(t.Context(), func(ctx context.Context) time.Duration {
+						close(taker.began)
+						<-ctx.Done()
+						close(told)
+						<-taker.release
+						return 0
+					})
 				} else {
+					close(told)
+					e.storeCopies.Go(func() {
+						e.snapshotLoop(s, taker, t.TempDir(), snapshotWaitsFor(time.Hour))
+					})
+				}
+				switch name {
+				case ran, backedUp:
+					<-taker.began
+				case failed:
 					// The loop of a stopped log takes nothing more, so the copy
 					// under way is one of its own.
-					e.snapshots.Go(func() { <-taker.release })
+					e.storeCopies.Go(func() { <-taker.release })
 				}
 				go func() {
 					e.teardown(context.Background())
@@ -92,16 +107,21 @@ func TestATeardownWaitsForASnapshotsCopyLast(t *testing.T) {
 				if got := so(); !slices.Equal(got, before) {
 					t.Errorf("with a copy still running, what has ended is %q, want %q", got, before)
 				}
+				select {
+				case <-told:
+				default:
+					t.Error("the schedule was not told of the stop while its copy ran")
+				}
 				time.Sleep(2*store.CloseWaitReport + time.Second) // the bubble's clock
 				synctest.Wait()
 				waited := 0
 				for _, record := range logs.records(t) {
-					if record["msg"] == "statelog_snapshot_stop_waiting" {
+					if record["msg"] == "store_copy_stop_waiting" {
 						waited++
 					}
 				}
 				if waited != 2 {
-					t.Errorf("a wait of two reports wrote %d statelog_snapshot_stop_waiting lines, want 2", waited)
+					t.Errorf("a wait of two reports wrote %d store_copy_stop_waiting lines, want 2", waited)
 				}
 				close(taker.release)
 				synctest.Wait()
@@ -177,7 +197,7 @@ func TestAStateLogsStopLeavesItsSnapshotToTheTeardown(t *testing.T) {
 	// to return first; one that does passes however long this takes.
 	time.AfterFunc(100*time.Millisecond, release) //fixedwait:liveness
 	joined := make(chan struct{})
-	go func() { defer close(joined); e.waitSnapshots(context.Background()) }()
+	go func() { defer close(joined); e.waitCopies(context.Background()) }()
 	within(joined, "the teardown's wait did not end with the take")
 	if !register.answered.Load() {
 		t.Error("the teardown's wait returned with the take still under way")

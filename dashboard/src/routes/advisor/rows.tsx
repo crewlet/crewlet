@@ -17,9 +17,10 @@
  *
  * ONE CONDITION ON MANY SUBJECTS IS ONE ROW. A class whose fix is a change to
  * one seat is found once per seat, each its own finding, applied and
- * dismissed on its own; two or more of one class in a list are one row
- * ("7 seats"), each subject inside it with its own press and menu
- * ([listItems]).
+ * dismissed on its own; two or more of one class that say the same sentence
+ * are one row ("7 seats"), each inside it with its own press and menu
+ * ([listItems]). One that says another sentence is another condition: agents
+ * paused for two reasons are two rows.
  */
 
 import { Suspense, type ReactNode } from "react";
@@ -440,17 +441,32 @@ const SUBJECT_WORDS: Readonly<Record<string, readonly [string, string]>> = {
   atlas: ["atlas entry", "atlas entries"],
 };
 
-/** How many subjects a row of one class holds, in words: "7 seats", or "3 findings" for mixed or unknown kinds. */
-export function subjectsWords(findings: readonly AdvisorKeptFinding[]): string {
-  const kinds = new Set(findings.map((f) => f.subject.kind));
-  const words = kinds.size === 1 ? SUBJECT_WORDS[findings[0]!.subject.kind] : undefined;
-  return words ? plural(findings.length, words[0], words[1]) : plural(findings.length, "finding");
+/** A finding's subject as a list names it, "" for one about the whole company. */
+const subjectOf = (f: AdvisorKeptFinding) => f.subject.name || f.subject.id;
+
+/** Whether each of a row's findings is about something else, so its subject says which it is. */
+function toldApart(findings: readonly AdvisorKeptFinding[]): boolean {
+  return new Set(findings.map(subjectOf).filter(Boolean)).size === findings.length;
 }
 
 /**
+ * How much a row of one class holds, in words: "7 seats", or "3 findings" for mixed or
+ * unknown kinds and for several about one subject.
+ */
+export function subjectsWords(findings: readonly AdvisorKeptFinding[]): string {
+  const kinds = new Set(findings.map((f) => f.subject.kind));
+  const words =
+    kinds.size === 1 && toldApart(findings) ? SUBJECT_WORDS[findings[0]!.subject.kind] : undefined;
+  return words ? plural(findings.length, words[0], words[1]) : plural(findings.length, "finding");
+}
+
+/** What two findings share to be one row: their class and the sentence it says. */
+const sentenceOf = (f: AdvisorKeptFinding) => `${f.class}\u0000${f.title}`;
+
+/**
  * A list's findings as its rows, in the order given: a finding alone is its
- * own row, and two or more of one class are one row where the first of them
- * stands, each subject inside it ([groupItem]).
+ * own row, and two or more that say one sentence are one row where the first
+ * of them stands, each inside it ([groupItem]).
  */
 export function listItems(
   findings: readonly AdvisorKeptFinding[],
@@ -459,16 +475,16 @@ export function listItems(
   open: OpenApply | null = null,
   applyFor: ApplyFor | null = null,
 ): AttentionItem[] {
-  const byClass = new Map<string, AdvisorKeptFinding[]>();
-  for (const f of findings) byClass.set(f.class, [...(byClass.get(f.class) ?? []), f]);
+  const said = new Map<string, AdvisorKeptFinding[]>();
+  for (const f of findings) said.set(sentenceOf(f), [...(said.get(sentenceOf(f)) ?? []), f]);
   const drawn = new Set<string>();
   const items: AttentionItem[] = [];
   for (const f of findings) {
-    const same = byClass.get(f.class)!;
+    const same = said.get(sentenceOf(f))!;
     if (same.length < 2) {
       items.push(findingItem(f, now, actions, open, applyFor));
-    } else if (!drawn.has(f.class)) {
-      drawn.add(f.class);
+    } else if (!drawn.has(sentenceOf(f))) {
+      drawn.add(sentenceOf(f));
       items.push(groupItem(same, now, actions, open, applyFor));
     }
   }
@@ -476,9 +492,11 @@ export function listItems(
 }
 
 /**
- * Findings of one class as one row: the class's sentence (the engine writes
- * one per class), how many subjects it holds, and inside it each subject with
- * its own press and menu. An Apply opened on one of them opens under the row.
+ * Findings that say one sentence as one row: that sentence, never the first
+ * one's headline, whose numbers are its own; how many it holds; and inside it
+ * each with its own press and menu, named by its subject, or by its headline
+ * where its subject does not tell it from the others. An Apply opened on one
+ * of them opens under the row.
  */
 export function groupItem(
   findings: readonly AdvisorKeptFinding[],
@@ -488,25 +506,28 @@ export function groupItem(
   applyFor: ApplyFor | null = null,
 ): AttentionItem {
   const first = findings[0]!;
-  const view = findingView(first);
+  const apart = toldApart(findings);
+  const nameOf = (f: AdvisorKeptFinding) => (apart ? subjectOf(f) : f.headline);
   const target = open ? findings.find((f) => f.id === open.id) : undefined;
   return {
-    key: `class:${first.class}`,
+    key: `class:${sentenceOf(first)}`,
     tone: toneOf(first.severity),
     subject: subjectsWords(findings),
-    title: marked(view.headline),
-    meta: marked(view.why),
+    title: marked(first.title),
+    meta: marked(findingView(first).why),
     details: (
       <ul className="advisor-group" aria-label={`Each of the ${subjectsWords(findings)}`}>
         {findings.map((f) => {
-          const name = f.subject.name || f.subject.id;
+          const name = nameOf(f);
           const primary = rowActions(findingView(f).actions).primary;
-          const line = [...findingView(f).stats.map(statWords), ...marks(f, now)].join(" · ");
+          // A HEADLINE ALREADY SAYS ITS NUMBERS.
+          const stats = apart ? findingView(f).stats.map(statWords) : [];
+          const line = [...stats, ...marks(f, now)].join(" · ");
           return (
             <li key={f.id} className="advisor-group__row">
               <span className="col">
                 <Link href={href(["advisor", "findings", f.id])} size="body">
-                  {name}
+                  {apart ? name : marked(name)}
                 </Link>
                 {line ? (
                   <Text as="span" variant="caption" tone="secondary">
@@ -518,7 +539,13 @@ export function groupItem(
                 {primary ? (
                   <ActionButton f={f} action={primary} actions={actions} subject={name} />
                 ) : null}
-                <FindingMenu f={f} actions={actions} now={now} name={`${name}: ${f.title}`} row />
+                <FindingMenu
+                  f={f}
+                  actions={actions}
+                  now={now}
+                  name={apart ? `${name}: ${f.title}` : name}
+                  row
+                />
               </span>
             </li>
           );
@@ -528,7 +555,7 @@ export function groupItem(
     ...(target && open && applyFor
       ? {
           panel: applyFor(target, open.option),
-          panelLabel: `Apply for ${target.subject.name || target.subject.id}: ${optionLabel(target, open.option) ?? "the fix"}`,
+          panelLabel: `Apply for ${nameOf(target)}: ${optionLabel(target, open.option) ?? "the fix"}`,
         }
       : {}),
   };

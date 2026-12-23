@@ -135,7 +135,7 @@ func (d ArtifactDeps) commentAnswer(ctx context.Context, turn *turnctx.Turn, too
 	if err != nil {
 		return publishFailure(ctx, tool, t.c, err), nil
 	}
-	// THE ARTIFACT, as every wake about a remark on it is stamped (ADR-0167).
+	// THE ARTIFACT, as every wake about a remark on it is stamped (ADR-3065).
 	commit(turn, res.Outcome, types.CommittedComment,
 		types.ConversationWritten(artifactsdomain.ArtifactConversation(t.h.ID.String())))
 	if res.Outcome == statelog.OutcomeUnknown {

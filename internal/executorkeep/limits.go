@@ -62,7 +62,7 @@ const (
 	// ([Ending.DeliveredTo] and [Ending.DeliveredAlso] together): the answers a
 	// turn can owe, internal/sandbox's MaxOwedAnswers, which a test there
 	// holds it to, so an ending names every one.
-	DeliveredMaxSurfaces = 43
+	DeliveredMaxSurfaces = 33
 
 	// NodeIDMaxBytes bounds the node an ending names as keeping its turn's
 	// box ([Ending.KeptOn]): the longest id a node runs under (config's

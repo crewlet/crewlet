@@ -56,12 +56,12 @@ func told(t *testing.T, objects *executordomain.SessionStore, set executordomain
 // waited laid over the set in memory leaves every file, content, entry and
 // left-out the log's own apply of it leaves, whatever a person and other turns did
 // since it was filed, at the set's bounds, for a file past a record's inline room
-// and a database, and with any one of the captures passed.
+// and a database with the files kept with it, and with any one of the captures passed.
 //
 // Mutations, each red: judge a laid capture as one in order; land each at the
 // filing's instant; forget what a file the set lost was as of; keep the stored
 // file's entries; count a kept file at its plain size; lay it without the bounds; land
-// it by this node's clock alone.
+// it by this node's clock alone; keep a refused database's files.
 func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 	t.Parallel()
 	line := func(name, said string) string { return "- [" + name + "](" + name + ".md) — " + said + "\n" }
@@ -85,11 +85,15 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 		return f
 	}
 	const db = "memory/state.sqlite"
+	of := func(size int) executorkeep.Together {
+		return executorkeep.Together{Path: db, Digest: executorkeep.FileDigest(string(storeBytes(size))), With: []string{"of"}}
+	}
 	for name, c := range map[string]struct {
 		stored  func(*testing.T, *executordomain.SessionStore) []executorkeep.FileChange
 		since   func(*testing.T, *executordomain.Writer) // done after every capture was filed
 		waiting func(*testing.T, *executordomain.SessionStore) [][]executorkeep.FileChange
-		behind  time.Duration // how far this node's clock is, and twice what the filings are
+		kept    []executorkeep.Together // the store files of each capture mean nothing without
+		behind  time.Duration           // how far this node's clock is, and twice what the filings are
 	}{
 		"text": {
 			stored: func(*testing.T, *executordomain.SessionStore) []executorkeep.FileChange {
@@ -97,7 +101,7 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 					memory("c.md", nil, some("c")), script(nil, some("true"), false)}
 			},
 			since: func(t *testing.T, w *executordomain.Writer) {
-				if _, err := w.RemoveHarnessFile(t.Context(), personDelete("c.md", ""), "ana", "claude-code", "c.md", ""); err != nil {
+				if _, err := w.RemoveHarnessFile(t.Context(), personDelete("c.md", ""), "ana", "claude-code", "c.md", nil); err != nil {
 					t.Fatalf("the person's delete: %v", err)
 				}
 			},
@@ -176,9 +180,12 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 					f.Base = storeBase(storeBytes(base))
 					return f
 				}
-				return [][]executorkeep.FileChange{{after(1<<10, 2<<10), memory("n.md", nil, some("n"))},
-					{after(2<<10, 3<<10)}, {after(1<<10, 4<<10), memory("m.md", nil, some("m"))}}
+				return [][]executorkeep.FileChange{
+					{after(1<<10, 2<<10), memory("n.md", nil, some("n")), memory("of/n.md", nil, some("n"))},
+					{after(2<<10, 3<<10), memory("of/o.md", nil, some("o"))},
+					{after(1<<10, 4<<10), memory("m.md", nil, some("m")), memory("of/m.md", nil, some("m"))}}
 			},
+			kept: []executorkeep.Together{of(2 << 10), of(3 << 10), of(4 << 10)},
 		},
 	} {
 		objects, _ := sessionStore(t, "k1")
@@ -204,6 +211,9 @@ func TestTheOverlayIsWhatTheDrainStores(t *testing.T) {
 						continue
 					}
 					turn := filedAt(turnOf(newTurnID(), files...), filed.Add(time.Duration(i)*time.Microsecond))
+					if c.kept != nil {
+						turn.Together = c.kept[i : i+1]
+					}
 					left, err := overlay.Lay(t.Context(), engineCall(), turn)
 					if err != nil {
 						t.Fatalf("lay capture %d: %v", i, err)

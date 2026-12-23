@@ -34,7 +34,7 @@ type ProviderKeys = org.ProviderKeys
 //	llm: [fast, backup]               # a fallback chain for every phase
 //	llm: {default: fast, review: big} # a chain per phase
 //
-// Phases differ in kind of work (reviewing wants a strong model, triage a
+// Phases differ in kind of work (reviewing wants a strong model, an intake a
 // cheap one), and two flat fields leave one stale. It decodes to ONE
 // type, not an `any`, so no consumer type-switches. A phase unset here falls
 // back to Default; a flat llm_<phase> field on the seat wins over both.

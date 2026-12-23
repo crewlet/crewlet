@@ -56,17 +56,42 @@ type Counted struct {
 }
 
 // CountedBox is a box, when it was made and what has been used in it since, its own
-// [Share] left empty.
+// [Share] left empty. Kept is whether its run is over and it waits for its
+// conversation's next turn.
 type CountedBox struct {
 	Box
 	Made time.Time
 	Use  *procgroup.Use
+	Kept bool
 }
 
 // counted is a [Counted] and when it was taken.
 type counted struct {
 	Counted
 	at time.Time
+}
+
+// after is how long after before c was taken, none where before is no count.
+func (c counted) after(before counted) time.Duration {
+	if before.at.IsZero() {
+		return 0
+	}
+	return c.at.Sub(before.at)
+}
+
+// had is what c had counted of each of boxes, by its id: nothing of one made since,
+// and nil of one it did not tell.
+func (c counted) had(boxes []CountedBox) map[string]*procgroup.Use {
+	had := make(map[string]*procgroup.Use, len(c.Boxes))
+	for _, b := range c.Boxes {
+		had[b.ID] = b.Use
+	}
+	for _, b := range boxes {
+		if b.Made.After(c.at) {
+			had[b.ID] = &procgroup.Use{}
+		}
+	}
+	return had
 }
 
 // since is what c's parts use, their processors over the time from before to c, in
@@ -79,23 +104,13 @@ func (c counted) since(before counted) *Crewlet {
 	if c.Engine == nil && c.Boxes == nil {
 		return nil
 	}
-	elapsed := c.at.Sub(before.at)
-	if before.at.IsZero() {
-		elapsed = 0
-	}
-	had := make(map[string]*procgroup.Use, len(before.Boxes))
-	for _, b := range before.Boxes {
-		had[b.ID] = b.Use
-	}
+	elapsed, had := c.after(before), before.had(c.Boxes)
 	out := &Crewlet{Engine: shareOf(before.Engine, c.Engine, elapsed)}
 	if c.Boxes == nil {
 		return out
 	}
 	runs, checks := []Box{}, []Box{}
 	for _, b := range c.Boxes {
-		if b.Made.After(before.at) {
-			had[b.ID] = &procgroup.Use{}
-		}
 		b.Share = shareOf(had[b.ID], b.Use, elapsed)
 		switch {
 		case b.Use != nil && b.Use.Memory == 0 && (b.Cores == nil || *b.Cores == 0):
@@ -133,18 +148,26 @@ func held(b Box) int64 {
 	return *b.Memory
 }
 
-// shareOf is what a part whose counts went from before to now uses. Its processors
-// are absent where either is not told or its count fell: a container started again
-// counts from zero, and a program nothing waited for takes its time with it.
+// shareOf is what a part whose counts went from before to now uses.
 func shareOf(before, now *procgroup.Use, elapsed time.Duration) Share {
 	if now == nil {
 		return Share{}
 	}
 	s := Share{Memory: new(now.Memory)}
-	if before != nil && elapsed > 0 && now.CPU >= before.CPU {
-		s.Cores = new(round(float64(now.CPU-before.CPU)/float64(elapsed), 100))
+	if spent, told := spentBetween(before, now); told && elapsed > 0 {
+		s.Cores = new(round(float64(spent)/float64(elapsed), 100))
 	}
 	return s
+}
+
+// spentBetween is the processor time a part whose counts went from before to now
+// had, false where either is not told or its count fell: a container started again
+// counts from zero, and a program nothing waited for takes its time with it.
+func spentBetween(before, now *procgroup.Use) (time.Duration, bool) {
+	if before == nil || now == nil || now.CPU < before.CPU {
+		return 0, false
+	}
+	return now.CPU - before.CPU, true
 }
 
 // plus is the sum of a and b, nil where either was not measured.

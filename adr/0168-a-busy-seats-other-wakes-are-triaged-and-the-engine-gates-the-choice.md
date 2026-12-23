@@ -1,28 +1,15 @@
 # ADR-0168: A busy seat's other wakes about its work are triaged, and the engine gates the choice
 
-- **Status:** accepted
+- **Status:** superseded
+- **Superseded-by:** ADR-3065
 - **Authority:** `internal/engine`
 - **Enforced-by:**
-  - `internal/engine.TestOnlyTheRequestersOrALeadsWakeAboutTheRunIsTriaged`
-  - `internal/engine.TestTheEngineGatesTheTriagesChoice`
-  - `internal/engine.TestTheTriagesDecisionsAreClosedAndItsPromptNamesEach`
-  - `internal/engine.TestATriagePlaysOverTheRealToolSessionAndFencesTheWake`
-  - `internal/engine.TestALeadsBurstIsOneNoteAndPastTheCapItStays`
-  - `internal/engine.TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn`
-  - `internal/engine.TestATurnNobodyWokeIsJoinedOnlyByALead`
-  - `internal/engine.TestNoiseIsAbsorbedOnlyOwingNothingAndAFailedTriageStays`
-  - `internal/engine.TestASteerNoteHoldsWholeWakesWithinANotesBound`
   - `internal/engine.TestAWaitingPersonIsToldWhyOncePerWake`
   - `internal/notify.TestAWaitingMessageIsToldWhyItWaits`
-  - `internal/agent/prompts.TestATriageReadsTheWakeAndTheTaskInTheirFences`
   - `internal/agent/prompts.TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds`
-  - `internal/engine.TestTheRequestersWakeAboutWhatTheRunWroteJoinsAndAnyoneElsesIsTriaged`
   - `internal/engine.TestAWakeAboutARecordTheRunWroteReachesTheRunningRun`
-  - `internal/engine.TestTheSameWordsFromAnotherConversationAreNeverAbsorbed`
   - `internal/engine.TestAPersonsMessageTakenByARunningTurnSaysSoOnItsReceipt`
-  - `internal/engine.TestOnlyNoiseFromTheRunsOwnConversationThatCanSaySoIsAbsorbable`
   - `internal/engine.TestASameThreadDuplicateStillJoinsTheRunningRun`
-  - `internal/agent/prompts.TestATriageIsToldWhereTheMessageWasWrittenAgainstTheTask`
   - `internal/chatlet.TestAReceiptSaysARunningTurnTookItsMessage`
 - **Cost-when-tried:** under ADR-0167 alone a colleague's fact about a running run's work ("the customer is on the EU region"), a lead's "stop, roll back" in chat and a "thanks!" in the run's room all waited for the run to end: the run worked on without the fact or the correction, and each message then started a turn of its own over a finished result, the thanks included.
 - **Tag-status:** unreleased

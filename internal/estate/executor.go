@@ -83,7 +83,7 @@ type ExecutorWriter interface {
 	ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
 		t executordomain.HarnessTurn) (executordomain.HarnessResult, error)
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-		handle, harness, path, with string) (executordomain.HarnessResult, error)
+		handle, harness, path string, with []string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
@@ -513,14 +513,14 @@ var opExecutorApplyHarnessTurn = define("executor.apply_harness_turn", opIdempot
 		return w.ApplyHarnessTurn(ctx, a.Call, a.Turn)
 	}).byEngine()
 
-// executorHarnessRemoveArgs names a file, with the directory whose files go with
-// it, or one entry of it where Key is set.
+// executorHarnessRemoveArgs names a file, with the files and directories that go
+// with it, or one entry of it where Key is set.
 type executorHarnessRemoveArgs struct {
 	Call    executordomain.Call
 	Handle  string
 	Harness string
 	Path    string
-	With    string
+	With    []string
 	Key     string
 }
 
@@ -959,9 +959,9 @@ func (x ExecutorWrites) ApplyHarnessTurn(ctx context.Context, c executordomain.C
 }
 
 // RemoveHarnessFile removes one of a seat's harness files, and with it every
-// file of the directory with, "" for none.
+// file at or under with.
 func (x ExecutorWrites) RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-	handle, harness, path, with string) (executordomain.HarnessResult, error) {
+	handle, harness, path string, with []string) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessFile, nil,
 		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, With: with}))
 }

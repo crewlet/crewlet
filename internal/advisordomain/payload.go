@@ -3,11 +3,14 @@ package advisordomain
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -241,16 +244,65 @@ type AlarmClear struct {
 	StoodFor  time.Duration `json:"stood_for,omitzero"`
 }
 
+// Machines is what some of the fleet's machines did in one minute (op `measure`):
+// what the readings one node took of each in it come to.
+type Machines struct {
+	// Minute is the minute's start, and Part which of its records this is, from 0:
+	// a fleet's machines may be more than one holds ([MachinesOf]).
+	Minute time.Time `json:"minute"` //fleettime:local it names the minute to a reader; a cut reads the log's stamp
+	Part   int       `json:"part,omitzero"`
+
+	// Kept is each span of time a machine has rows of, the widest first and the
+	// minute last, and Nodes each machine, in the order of their nodes' ids. THE
+	// RECORD SAYS WHAT IS KEPT, as an expiry says what is not, so that every node
+	// keeps the same rows of it whichever build it runs.
+	Kept  []Kept        `json:"kept"`
+	Nodes []NodeMachine `json:"nodes"`
+}
+
+// Kept is a span each row covers, and how long a row of it is kept: until the
+// expiry takes it, where Keep is zero, as the widest's is.
+type Kept struct {
+	Span time.Duration `json:"span"`
+	Keep time.Duration `json:"keep,omitzero"`
+}
+
+// NodeMachine is what one node's machine did. A FIGURE machine.Summary GAINS takes a
+// row in [versionedFields]: a build that dropped it would add up other rows.
+type NodeMachine struct {
+	Node string          `json:"node"`
+	Did  machine.Summary `json:"did"`
+}
+
+// MachinesOf is what each node's machine did in minute as the records that keep it,
+// as many machines to one as come to [MaxMachinesBytes].
+func MachinesOf(minute time.Time, did map[string]machine.Summary) []Machines {
+	var out []Machines
+	size := 0
+	for _, node := range slices.Sorted(maps.Keys(did)) {
+		n := NodeMachine{Node: node, Did: did[node]}
+		raw, _ := json.Marshal(n) // words and whole numbers always encode
+		if size += len(raw) + 1; len(out) == 0 || size > MaxMachinesBytes {
+			out = append(out, Machines{Minute: minute, Part: len(out), Kept: slices.Clone(MachinesKept)})
+			size = len(raw) + 1
+		}
+		last := &out[len(out)-1]
+		last.Nodes = append(last.Nodes, n)
+	}
+	return out
+}
+
 // Expiry removes what is past each retention (op `expire`), once a day, each a
 // span back from the record's broker instant, so the cut is on the log's
-// clock: closed episodes closed, runs recorded, reports written and alarm
-// episodes cleared longer ago than ClosedFor, RunsFor, ReportsFor and
-// AlarmsFor. A zero span removes nothing.
+// clock: closed episodes closed, runs recorded, reports written, alarm
+// episodes cleared and machines' rows begun longer ago than ClosedFor, RunsFor,
+// ReportsFor, AlarmsFor and MachinesFor. A zero span removes nothing.
 type Expiry struct {
-	ClosedFor  time.Duration `json:"closed_for,omitzero"`
-	RunsFor    time.Duration `json:"runs_for,omitzero"`
-	ReportsFor time.Duration `json:"reports_for,omitzero"`
-	AlarmsFor  time.Duration `json:"alarms_for,omitzero"`
+	ClosedFor   time.Duration `json:"closed_for,omitzero"`
+	RunsFor     time.Duration `json:"runs_for,omitzero"`
+	ReportsFor  time.Duration `json:"reports_for,omitzero"`
+	AlarmsFor   time.Duration `json:"alarms_for,omitzero"`
+	MachinesFor time.Duration `json:"machines_for,omitzero"`
 }
 
 // ExpiryFor is the UTC day now falls in, which only names the day's one sweep,
@@ -259,7 +311,7 @@ func ExpiryFor(now time.Time) (time.Time, Expiry) {
 	now = now.UTC()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	return day, Expiry{ClosedFor: ClosedRetention, RunsFor: RunRetention, ReportsFor: ReportRetention,
-		AlarmsFor: AlarmRetention}
+		AlarmsFor: AlarmRetention, MachinesFor: MachineRetention}
 }
 
 // Eviction is a node's eviction from this log, or its readmission: pinned at
@@ -313,6 +365,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[AlarmRaise](rec)
 	case k == KindAlarm && op == OpClear:
 		return decodePayload[AlarmClear](rec)
+	case k == KindMachines && op == OpMeasure:
+		return decodePayload[Machines](rec)
 	case k == KindRetention && op == OpExpire:
 		return decodePayload[Expiry](rec)
 	case k == KindEviction && op == OpEviction:

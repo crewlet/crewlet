@@ -364,7 +364,7 @@ test("the job on a deadline says so under its name, and its picker marks no mode
   );
   const words = (label: string) =>
     optionsOf(screen.getByRole("combobox", { name: label })).map((o) => o.textContent);
-  const triage = words("Wake triage for Quality Lead");
+  const triage = words(`${SEAT_JOB_WORDS.triage.label} for Quality Lead`);
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(triage).toEqual(words("Reviewer for Quality Lead"));
 });

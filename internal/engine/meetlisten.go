@@ -127,7 +127,9 @@ func (l *meetListens) hand(handle string, msg types.MeetMessage, runs []sandbox.
 // listed run, else carrying on a run parked in its meet, which its closing
 // word takes out of the meet in the same write. heard is
 // whether the message is the run's now, durably where it was parked; false
-// and no error is the order's next rule's; an error is undecided. Offered the
+// and no error is the order's next rule's; an error is a write that did not land, but for
+// [sandbox.ErrHeardPending], which names the run another message or mail already
+// carries on: this one is for the job that opens. Offered the
 // same delivery again (one id per meet, place and recipient), it answers
 // heard by the run that holds it.
 func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.PendingRun,
@@ -150,9 +152,7 @@ func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.
 			Wake: &sealed, Closing: msg.Closing})
 		switch {
 		case err != nil:
-			// UNDECIDED, [sandbox.ErrHeardPending] too: another message carries
-			// the run on, and this one reaches its next job as a note.
-			return sandbox.PendingRun{}, false, err
+			return run, false, err
 		case outcome != sandbox.HeardNotParked:
 			return run, true, nil
 		}
@@ -190,20 +190,39 @@ var errHoldCut = errors.New("engine: the job holding the wait moved on")
 // it, or the bound. Registered before
 // the first view, so no message falls between the two; mail waiting already
 // ends it at once. A hold cut, its call's context ended or its job moved on,
-// files what it was handed as notes for the job, each once by its id, so no
-// message a delivery acknowledged as heard is lost to a call nobody returned.
+// files what it was handed as notes for the job, each once by its id, and tells
+// the writer of one the job's record has no room for that it was not delivered
+// ([Engine.tellNotDelivered]), so no message a delivery acknowledged as heard is
+// lost unsaid to a call nobody returned.
 func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, id uuid.UUID,
 	bound time.Duration, states <-chan meet.Meet) ([]meetHeardMsg, meetHold, error) {
 
 	watch, stop := context.WithCancel(ctx)
 	defer stop()
 	listened, take := e.meetListens.listen(handle, id, turn, job)
+	e.handBackWords(ctx, handle, turn)
 	cut := func(why error, handed ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
 		for _, h := range append(handed, take()...) {
 			w := h.wake
-			if err := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w); err != nil {
+			refused := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w)
+			if h.msg.Closing {
+				// THE MEET IS OVER for the run, whether its job takes the word or not.
+				e.dropMeet(ctx, sandbox.PendingRun{TurnID: turn}, id)
+			}
+			switch {
+			case refused == nil:
+			case errors.Is(refused, sandbox.ErrWakesSpent), errors.Is(refused, sandbox.ErrWakeTooLarge):
+				// ITS WRITER SENDS IT AGAIN: the delivery is spent. The engine's own
+				// word has none, and the run's next call in the meet says it.
+				if err := e.tellNotDelivered(context.WithoutCancel(ctx), &h.msg, key); err != nil {
+					log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
+						"meet_id", id.String(), "wake_id", w.ID, "error", errors.Join(refused, err).Error(),
+						"detail", "a held wait was cut with a message handed to it, its job has no room for "+
+							"it, and nobody was told")
+				}
+			default:
 				log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
-					"meet_id", id.String(), "wake_id", w.ID, "error", err.Error(),
+					"meet_id", id.String(), "wake_id", w.ID, "error", refused.Error(),
 					"detail", "a held wait was cut with a message handed to it, and its job took no note of it")
 			}
 		}

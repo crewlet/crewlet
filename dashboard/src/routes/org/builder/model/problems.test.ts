@@ -212,8 +212,8 @@ describe("placeProblems", () => {
       warnings: [
         {
           ...warning(["units", 1, "roles", 0, "llm_triage"]),
-          message: "account-executive's wake triage runs on providers.llm.default",
-          person: "The wake triage runs on the same model as the agent's own work.",
+          message: "account-executive's intake runs on providers.llm.default",
+          person: "The intake runs on the same model as the agent's own work.",
         },
         warning(["units", 1]),
       ],
@@ -221,10 +221,10 @@ describe("placeProblems", () => {
     const seat = index.byNode.get("seat:account-executive")!;
     expect(seat.map((p) => p.message)).toEqual([
       'problem at ["units",1,"roles",0,"goal"]',
-      "The wake triage runs on the same model as the agent's own work.",
+      "The intake runs on the same model as the agent's own work.",
     ]);
     expect(seat[1]!.source.message).toBe(
-      "account-executive's wake triage runs on providers.llm.default",
+      "account-executive's intake runs on providers.llm.default",
     );
     expect(index.byNode.get("unit:sales")!.map((p) => p.message)).toEqual(["a warning"]);
   });

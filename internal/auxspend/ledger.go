@@ -84,7 +84,6 @@ type key struct {
 // bucket is one key's calls since its last flush.
 type bucket struct {
 	seat      Seat
-	workKey   string
 	spent     Spent
 	failed    int
 	started   time.Time
@@ -99,11 +98,10 @@ type bucket struct {
 // for the next flush, up to [coalesce.MaxPending].
 //
 // FIFTEEN SECONDS, the usage domain's and the live meters' cadence, so a named
-// window trails the counter by at most two. A turn's buckets are flushed before
-// its end ([Ledger.FlushTurn]).
+// window trails the counter by at most two.
 //
-// SAFE FOR CONCURRENT USE: a flush may run on the timer, at a turn's end and at
-// the stop at once. A publish never runs under its lock.
+// SAFE FOR CONCURRENT USE: a flush may run on the timer and at the stop at once.
+// A publish never runs under its lock.
 type Ledger struct {
 	l *coalesce.Ledger[key, bucket]
 }
@@ -146,8 +144,7 @@ func (l *Ledger) Add(c Call) {
 		}
 		l.l.Add(k, func(b *bucket, fresh bool) {
 			if fresh {
-				*b = bucket{seat: c.Seat, workKey: c.Use.WorkKey, started: c.Started,
-					ended: c.Ended, trace: c.Trace}
+				*b = bucket{seat: c.Seat, started: c.Started, ended: c.Ended, trace: c.Trace}
 			}
 			spent := d.Spent
 			spent.Calls = 0
@@ -167,9 +164,6 @@ func (l *Ledger) Add(c Call) {
 			if c.Ended.After(b.ended) {
 				b.ended = c.Ended
 			}
-			if b.workKey == "" {
-				b.workKey = c.Use.WorkKey
-			}
 		})
 	}
 }
@@ -183,24 +177,13 @@ func (l *Ledger) Flush(ctx context.Context) {
 	l.l.Flush(ctx)
 }
 
-// FlushTurn publishes one turn's buckets now, of every stage — called before a
-// turn segment publishes its end. The turn's page asks for the turn again then,
-// so each record is on the stream before the event that makes a reader ask,
-// rather than a flush interval after it. Nil-safe.
-func (l *Ledger) FlushTurn(ctx context.Context, turnID string) {
-	if l == nil || turnID == "" {
-		return
-	}
-	l.l.FlushWhere(ctx, func(k key) bool { return k.turn == turnID })
-}
-
 // seal cuts one bucket into its record.
 func seal(k key, b *bucket) *events.Event {
 	rec := types.AuxiliarySpend{
 		Stage:   types.AuxStage(k.stage),
 		Purpose: types.AuxPurpose(k.purpose),
-		TurnID:  k.turn, WorkKey: b.workKey,
-		Model: k.model, ProviderKey: k.provider,
+		TurnID:  k.turn,
+		Model:   k.model, ProviderKey: k.provider,
 		SpendDays: []types.SpendDay{{Day: k.day,
 			InputTokens: b.spent.Input, OutputTokens: b.spent.Output,
 			CacheReadTokens: b.spent.CacheRead, CacheWriteTokens: b.spent.CacheWrite,

@@ -215,7 +215,7 @@ func turnsOf(runs []sandbox.PendingRun) []string {
 // home. Its spend is recorded as [types.AuxIntake], of no turn: what it weighs
 // has none yet, and may wait hours for one.
 func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake) (intakeDecision, string, error) {
-	deps, err := e.decisionDepsFor(ctx, handle, auxspend.Use{Stage: types.AuxStageBackground,
+	deps, err := e.decisionDepsFor(handle, auxspend.Use{Stage: types.AuxStageBackground,
 		Purpose: types.AuxIntake})
 	if err != nil {
 		return "", "", err

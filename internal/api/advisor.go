@@ -41,6 +41,7 @@ type AdvisorWrites interface {
 // AdvisorReads is the advisor log's reads the questions, the routes and the duty make.
 type AdvisorReads interface {
 	queries.AdvisorLog
+	queries.MachineLog
 	duty.LogReads
 }
 

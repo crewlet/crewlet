@@ -403,7 +403,7 @@ func storeOptions(b *config.Bootstrap, memory int64) store.Options {
 // recorder, handed on to the embedded broker's refusals ([openStream]) and to
 // the object store ([openObjects]); opts are [OpenBackends]'.
 func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, opts ...queue.Option) (*Backends, error) {
-	cfg, err := streamConfig(b)
+	cfg, err := streamConfig(ctx, b)
 	if err != nil {
 		return nil, err
 	}
@@ -453,7 +453,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 // `crewlet` command reaching the fleet's store with the engine stopped
 // ([OpenFleetStore]) both start from — two readings would be two brokers that
 // disagree about a setting, the server's name above all.
-func streamConfig(b *config.Bootstrap) (jetstream.Config, error) {
+func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, error) {
 	// THROUGH THE RESOLVER, never the raw field. `node.id` is only one of
 	// the three places a node's name comes from — the file, then
 	// CREWLET_NODE_ID, then the default — and the raw field is empty for
@@ -489,7 +489,7 @@ func streamConfig(b *config.Bootstrap) (jetstream.Config, error) {
 	cfg := jetstream.Config{
 		URL:              b.Stream.URL,
 		StoreDir:         b.Stream.StoreDir,
-		StoreMaxBytes:    b.Stream.StoreMaxBytes,
+		StoreMaxBytes:    brokerLimit(ctx, b),
 		ClusterName:      b.Stream.Cluster.Name,
 		ClusterURLs:      b.Stream.Cluster.Peers,
 		ClusterPort:      b.Stream.Cluster.Port,
@@ -583,12 +583,9 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 	out.objectsIdentity = identity
 	switch objects.BackendOrDefault() {
 	case config.ObjectBackendS3:
-		s3 := objects.S3
-		backend, err := s3obj.Open(ctx, s3obj.Config{
-			Endpoint: s3.Endpoint, Region: s3.Region, Bucket: s3.Bucket, Prefix: s3.Prefix,
-			PathStyle: s3.PathStyle, AccessKeyID: s3.AccessKeyID, SecretAccessKey: s3.SecretAccessKey,
-			Metrics: rec,
-		})
+		bucket := bucketConfig(objects.S3)
+		bucket.Metrics = rec
+		backend, err := s3obj.Open(ctx, bucket)
 		if err != nil {
 			return fmt.Errorf("engine: the object store (store.objects.s3): %w", err)
 		}
@@ -602,7 +599,9 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 		// request sent behind the node's transfers waits for them, so they
 		// take the link's ONE window, the queue's, and are judged by the
 		// link's meter.
-		reservation, explicit := objectsReservation(ctx, b, out.Queue, machine.FreeBytes)
+		reservation, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
+			return freeBesideBackups(ctx, b, dir)
+		})
 		cfg := natsobj.Config{
 			Replicas: b.Stream.Replicas, Clustered: clusteredStream(b),
 			MaxBytes: reservation, Explicit: explicit,
@@ -669,8 +668,8 @@ type budgetReader interface {
 // the broker states none this node can read, from [unstatedLimit] of the
 // stream volume's free space, which is the one figure it has, exactly as the
 // logs' sizing stands it in ([logsGrantable]). freeOf measures that space
-// ([machine.FreeBytes] in production), handed in as the logs' sizing is handed its
-// figure, so the stand-in is a table row rather than whatever the machine
+// ([freeBesideBackups] in production), handed in as the logs' sizing is handed
+// its figure, so the stand-in is a table row rather than whatever the machine
 // running the case has free.
 func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
 	freeOf func(dir string) (int64, error)) (int64, bool) {
@@ -723,6 +722,40 @@ func objectsReservation(ctx context.Context, b *config.Bootstrap, q any,
 // came out of the coordination remainder every mailbox and bucket grows into.
 func unstatedLimit(free int64) int64 {
 	return free / embeddedShareDen * embeddedShareNum
+}
+
+// brokerLimit is the limit an embedded broker starts under:
+// stream.store_max_bytes where set, else 0, which leaves nats-server to derive it
+// ([jetstream.Config.StoreMaxBytes]), or, where this node's own backups are on the
+// broker's disk, the same share of it with them counted as free. nats-server
+// counts them as used, so each would take three quarters of its size off the limit
+// at the next start, and under what the streams have reserved the broker refuses
+// every new one.
+func brokerLimit(ctx context.Context, b *config.Bootstrap) int64 {
+	dir := b.Stream.StoreDir
+	if b.Stream.StoreMaxBytes > 0 || b.Stream.URL != "" || dir == "" {
+		return b.Stream.StoreMaxBytes
+	}
+	backups := backupsOn(ctx, b, dir)
+	if backups == 0 {
+		return 0
+	}
+	stored, err := machine.TreeBytes(dir)
+	if err == nil {
+		var free int64
+		if free, err = machine.FreeBytes(dir); err == nil {
+			limit := unstatedLimit(free + stored + backups)
+			log.InfoContext(ctx, "broker_limit_derived", "bytes", limit, "free", free, "stored", stored,
+				"backups", backups, "detail", "this node's own backups on the broker's disk are "+
+					"counted as free, since they give way as it fills")
+			return limit
+		}
+	}
+	log.WarnContext(ctx, "broker_limit_unmeasured", "dir", dir, "error", err,
+		"detail", "the broker derives its own limit and counts this node's backups on its "+
+			"disk as used, so it may start under a smaller one than last time; set "+
+			"stream.store_max_bytes to choose it")
+	return 0
 }
 
 // derivedObjectsReservation is the reservation an unset

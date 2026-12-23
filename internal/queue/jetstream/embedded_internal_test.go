@@ -25,32 +25,38 @@ import (
 func TestAPortProbeSaysWhetherItCouldAnswerAtAll(t *testing.T) {
 	t.Parallel()
 
-	// A FREE PORT answers free, with no error.
 	var lc net.ListenConfig
-	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve a port: %v", err)
-	}
-	//nolint:errcheck // Listen on a TCP address always yields *TCPAddr.
-	port := l.Addr().(*net.TCPAddr).Port
+	var port int
+	released := false
+	// MORE THAN ONE PORT, for the released half: a port this test lets go is
+	// anybody's, so one reported held may be.
+	for attempt := 0; !released && attempt < 4; attempt++ {
+		l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("reserve a port: %v", err)
+		}
+		//nolint:errcheck // Listen on a TCP address always yields *TCPAddr.
+		port = l.Addr().(*net.TCPAddr).Port
 
-	// HELD: free is false and err nil, since the probe ran and the port is
-	// taken.
-	switch free, err := PortAvailable(t.Context(), "127.0.0.1", port); {
-	case err != nil:
-		t.Errorf("a held port reported a probe failure: %v", err)
-	case free:
-		t.Error("a held port reported itself free")
-	}
+		// HELD: free is false and err nil, since the probe ran and the port
+		// is taken.
+		switch free, err := PortAvailable(t.Context(), "127.0.0.1", port); {
+		case err != nil:
+			t.Errorf("a held port reported a probe failure: %v", err)
+		case free:
+			t.Error("a held port reported itself free")
+		}
 
-	if err := l.Close(); err != nil {
-		t.Fatalf("release the port: %v", err)
+		// A FREE PORT answers free, with no error.
+		if err := l.Close(); err != nil {
+			t.Fatalf("release the port: %v", err)
+		}
+		if released, err = PortAvailable(t.Context(), "127.0.0.1", port); err != nil {
+			t.Fatalf("a released port reported a probe failure: %v", err)
+		}
 	}
-	switch free, err := PortAvailable(t.Context(), "127.0.0.1", port); {
-	case err != nil:
-		t.Errorf("a released port reported a probe failure: %v", err)
-	case !free:
-		t.Error("a released port reported itself held")
+	if !released {
+		t.Error("every released port reported itself held")
 	}
 
 	// AN ADDRESS THIS HOST DOES NOT HAVE is a configuration error of a

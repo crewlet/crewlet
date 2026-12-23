@@ -697,7 +697,7 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	// AND THE TURN'S WAKE ITEMS, as many as the row holds ([MaxTurnWakes]): each
 	// of [MaxItemWakes] wakes under the widest id, sealed at an even share of
-	// [MaxWakeItemBytes], for a job, under the widest item id ([wakeItemID]),
+	// [MaxWakeItemBytes] and as long as one answer shows, for a job, under the widest item id ([wakeItemID]),
 	// served as often as a wake is ([MaxWakeServes]) and read, as every one a
 	// relaunch keeps is ([openNotes]), and each handed back by its job.
 	for range MaxTurnWakes {
@@ -705,7 +705,7 @@ func worstRow(t *testing.T) PendingRun {
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}, Answered: true}
+				Units: MaxWakeItemUnits, At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}, Answered: true}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
