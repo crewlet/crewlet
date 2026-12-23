@@ -352,7 +352,7 @@ func (*pendingFull) Unwrap() error { return errPendingRefused }
 func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]coord.HarnessPendingHead, error) {
 	ctx, cancel := context.WithTimeout(ctx, harnessPendingWait)
 	defer cancel()
-	behind := p.drain(ctx, c.Handle, c.Harness)
+	_, behind := p.drain(ctx, c.Handle, c.Harness)
 	if behind == nil {
 		return nil, nil
 	}
@@ -393,29 +393,30 @@ type pendingEnd struct {
 }
 
 // drain applies what waits of handle's memory of harness, in the order it was
-// taken. IT STOPS AT THE FIRST THAT CANNOT BE ENDED, answering why: applied
-// before it, a later capture would lose to it what both changed. An ended one
-// still filed, its run's row not marked yet ([harnessPending.settle]), holds
-// nothing up.
-func (p harnessPending) drain(ctx context.Context, handle, harness string) error {
+// taken, and answers the operation of each it ended. IT STOPS AT THE FIRST THAT
+// CANNOT BE ENDED, answering why: applied before it, a later capture would lose
+// to it what both changed. An ended one still filed, its run's row not marked
+// yet ([harnessPending.settle]), holds nothing up.
+func (p harnessPending) drain(ctx context.Context, handle, harness string) (ended []string, _ error) {
 	heads, err := p.waiting(ctx, handle, harness)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, h := range heads {
 		if err = ctx.Err(); err != nil {
-			return err
+			return ended, err
 		}
 		end, err := p.attempt(ctx, h)
 		if err == nil {
+			ended = append(ended, h.ID.OpID)
 			err = p.settle(ctx, h, end)
 		}
 		if err != nil {
-			return fmt.Errorf("engine: the harness memory taken from %s at %s still waits: %w", handle,
+			return ended, fmt.Errorf("engine: the harness memory taken from %s at %s still waits: %w", handle,
 				h.ID.TakenAt.Format(time.RFC3339), err)
 		}
 	}
-	return nil
+	return ended, nil
 }
 
 // attempt applies one entry, or records that it never will be, and answers its
@@ -793,7 +794,7 @@ func (p harnessPending) drainSets(ctx context.Context, turn *harnessSweepTurn, h
 		}
 		came[of] = turn.sweeps
 		one, stop := context.WithTimeout(ctx, harnessPendingSweep/2)
-		err := p.drain(one, of.handle, of.harness)
+		_, err := p.drain(one, of.handle, of.harness)
 		stop()
 		if err != nil {
 			stillWaits(ctx, of.handle, of.harness, err)

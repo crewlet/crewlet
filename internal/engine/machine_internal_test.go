@@ -84,6 +84,34 @@ func TestANodesStatusRecordCarriesWhatItsMachineIsDoing(t *testing.T) {
 	})
 }
 
+// A NODE THAT STOPS WAITS FOR NO READING, however long its runtimes and its processes
+// still have to answer: the context its meter reads with ends as the meter is stopped.
+//
+// Mutation: read with the context the meter was started with, and the stop never
+// returns.
+func TestAStoppedMeterEndsTheReadingInFlight(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{boot: &config.Bootstrap{}}
+		reading := false
+		e.measureWith(t.Context(), machine.NewMeter(func() []machine.Dir { return nil },
+			func(ctx context.Context) (machine.Counted, error) {
+				reading = true
+				<-ctx.Done()
+				return machine.Counted{}, ctx.Err()
+			}))
+		synctest.Wait()
+		if !reading {
+			t.Fatal("premise: a reading is in flight")
+		}
+		began := time.Now()
+		e.stopMachineMeter()
+		if took := time.Since(began); took != 0 {
+			t.Errorf("the stop took %s of a reading that only its context ends", took)
+		}
+	})
+}
+
 // THE METER A NODE STARTS READS THE VOLUMES IT KEEPS THINGS ON, AND THIS PROCESS as
 // what its engine uses. On the real clock, and on the next reading where the first
 // could not tell what the processes had used.

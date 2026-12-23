@@ -946,7 +946,7 @@ describe("seat fields", () => {
     const doc = fixtureCompany();
     Object.assign(doc.units![0]!.roles![1]!, {
       llm_review: ["smart", "fast"],
-      llm_triage: "smart",
+      llm_intake: "smart",
       sandbox: { env: { KEY: "__redacted__" }, max_turns: 40 },
       placement: { labels: { region: "eu" } },
     });
@@ -1895,7 +1895,7 @@ describe("a seat's model pickers offer the fleets, then the models", () => {
       keyedState(
         seatWith({
           llm: { default: "fleet:claude-opus", review: "smart" },
-          llm_triage: "fleet:claude-opus",
+          llm_intake: "fleet:claude-opus",
         }),
       ),
       "seat:dev",

@@ -132,7 +132,7 @@ func TestHumanSeatRejectsEveryRuntimeField(t *testing.T) {
 	}{
 		{"llm", func(r *Role) { r.LLM = ProviderKeys{"gpt-4o"} }},
 		{"llm_review", func(r *Role) { r.LLMReview = ProviderKeys{"gpt-4o"} }},
-		{"llm_triage", func(r *Role) { r.LLMTriage = ProviderKeys{"gpt-4o"} }},
+		{"llm_intake", func(r *Role) { r.LLMIntake = ProviderKeys{"gpt-4o"} }},
 		{"sandbox", func(r *Role) { r.Sandbox = &RoleSandbox{Env: map[string]string{"GITHUB_TOKEN": "${T}"}} }},
 		{"token_budget", func(r *Role) { r.TokenBudget = TokenCeilings{period.Day: 1000} }},
 		{"schedules", func(r *Role) {

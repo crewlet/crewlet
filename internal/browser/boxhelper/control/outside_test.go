@@ -467,14 +467,14 @@ func TestAFocusThatTakesKeysAloneIsNamedByItsDocument(t *testing.T) {
 			}
 			inner.src = '/keys-frame?next'
 		})`)
-		g.framed(g.page.URL()+"keys-frame?next", false)
+		g.framed(t, g.page.URL()+"keys-frame?next", false)
 		same("a button once the frame beside it went on", focusOn("go"))
 		same("the body once the frame was taken away", `() => {
 			document.getElementById('inner').remove()
 			document.activeElement.blur()
 			return 'removed'
 		}`)
-		g.framed(g.page.URL()+"keys-frame?next", true)
+		g.framed(t, g.page.URL()+"keys-frame?next", true)
 		g.focus(t, "the canvas", focusOn("cv"))
 		if got := g.focused(t, "the canvas"); got.Class != "unknown" || got.Field == doc || !fieldID.MatchString(got.Field) {
 			t.Errorf("the canvas is %+v, want unknown under an id of its own", got)

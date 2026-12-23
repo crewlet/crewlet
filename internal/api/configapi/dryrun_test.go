@@ -695,7 +695,7 @@ func TestADryRunIsRefusedWhatItsActivationCannotCarry(t *testing.T) {
 			s.seed(t, removalDoc)
 			return request{s, http.MethodDelete, "/config/llm-providers/house-review", `{"repoint": [
 				{"at": {"seat": "qa", "job": "review"}, "to": "sonnet"},
-				{"at": {"seat": "backend", "job": "triage"}, "to": null}]}`, nil}
+				{"at": {"seat": "backend", "job": "intake"}, "to": null}]}`, nil}
 		}},
 		{"a server's removal", func(t *testing.T) request {
 			return request{serverSurface(t), http.MethodDelete, "/config/mcp-servers/linear",
