@@ -302,8 +302,8 @@ func agyRunDir() string {
 // servers, hook or agent ([agyHome]): a server of its name would shadow the
 // run's, a hook object of its name switch its hooks off, and an agent of its
 // name stand in for its own (measured on 1.5.30). It then decides the roots,
-// "$ch/roots": each checkout in the home whose config its seat trusts at the
-// digest it holds now (ADR-0215), since a root loads all of a checkout's
+// "$ch/roots": each checkout in the workspace whose config its seat trusts at
+// the digest it holds now (ADR-0215), since a root loads all of a checkout's
 // config and a directory that is no root none of it (measured). It writes
 // the trusted ones that declare none of those names as the roots, push
 // targets first, and lays out for every other its instructions and skills
@@ -312,8 +312,8 @@ func agyRunDir() string {
 func agyRoots(paths Paths) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`ch=%[1]s; { rm -rf "$ch" && mkdir -p "$ch"; } || { echo 'crewlet: the run could not keep the state of its repositories' >&2; exit 1; }
-{ chmod 700 %[2]s && ( cd %[3]s && %[2]s -adapter checkout-launch -config %[4]s < /dev/null ) && [ -f "$ch/roots" ]; } || { echo 'crewlet: the run could not check its home and its repositories' >&2; exit 1; }
-`, q(paths.AgyCheckouts()), q(paths.AgyNoteHelper()), q(paths.Home), q(paths.AgyCheckoutLaunch()))
+{ chmod 700 %[2]s && %[2]s -adapter checkout-launch -config %[3]s < /dev/null && [ -f "$ch/roots" ]; } || { echo 'crewlet: the run could not check its home and its repositories' >&2; exit 1; }
+`, q(paths.AgyCheckouts()), q(paths.AgyNoteHelper()), q(paths.AgyCheckoutLaunch()))
 }
 
 // agyArgs is the part of a run's script that sets its arguments: an
@@ -555,11 +555,12 @@ func agyRepoConfigInstruction(paths Paths) string {
 const agyRepoConfigList = "crewlet-repo-config.md"
 
 // system is the run's standing instructions as its AGENTS.md holds them,
-// opening with where its work goes ([agyRoots]).
+// opening with where its repositories are and where its commands start, which
+// is neither there nor where agy does ([agyArgs]).
 func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths Paths) string {
 	system := strings.TrimSpace(strings.Join([]string{
-		"Your work is in `" + paths.Home + "`, the first of your workspace's directories, and its " +
-			"repositories: the directory you start in is the run's own, removed when it ends.",
+		"Your repositories are in `" + sandbox.Workspace(paths.Home) + "`, and a command of yours starts in `" +
+			paths.Home + "`: the directory you start in is the run's own, removed when it ends.",
 		agyRepoConfigInstruction(paths), req.System, agyToolsInstruction(servers)}, "\n\n"))
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, a.NoteInstruction())
@@ -756,7 +757,7 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 	}
 	spec := agyCheckouts
 	spec.RepoConfig = agyRepoConfig(req, paths, names, agyHookName(nonce), agyAgentName(nonce))
-	launch := a.checkoutHome(paths).launchConfig(spec, req.ReportedRepos)
+	launch := a.checkoutHome(paths).launchConfig(paths, spec, req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.AgyCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what checks the run's home and hands its checkouts their "+
 			"instructions: %w", err)

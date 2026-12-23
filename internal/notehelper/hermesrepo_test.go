@@ -20,7 +20,7 @@ func hermesSpec(skills string) checkoutSpec {
 		Reserved: []string{"crewlet"}}
 }
 
-// hermesLaunch runs checkout-launch in r's working directory under Hermes's
+// hermesLaunch runs checkout-launch over r's workspace under Hermes's
 // spec and budget, own the run's own text (nil for no file) and bytes the
 // bound, handed gate on stdin: what it said on stderr.
 func (r repoRun) hermesLaunch(t *testing.T, own []byte, bytes int, gate checkoutGate) string {
@@ -31,7 +31,7 @@ func (r repoRun) hermesLaunch(t *testing.T, own []byte, bytes int, gate checkout
 			t.Fatal(err)
 		}
 	}
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: hermesSpec(r.skills),
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: hermesSpec(r.skills),
 		Budget: &launchBudget{Form: budgetHermes, Own: ownFile, Bytes: bytes}})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
@@ -39,7 +39,7 @@ func (r repoRun) hermesLaunch(t *testing.T, own []byte, bytes int, gate checkout
 	}
 	in, _ := json.Marshal(gate)
 	var errs strings.Builder
-	if err := checkoutLaunch(config, r.work, bytesReader(in), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(config, bytesReader(in), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return errs.String()
@@ -233,7 +233,7 @@ func TestACheckoutClonedDuringAHermesRunIsHandedOnceThroughItsGate(t *testing.T)
 	}
 	lines := []string{"the skill " + root + "/.hermes/skills/deploy is left out: the home's skill /home/user/.hermes/skills/mine " +
 		"is found by its name late:deploy", "the skill " + root + "/.hermes/skills/evil is left out: Hermes's scan quarantines it"}
-	if !strings.HasSuffix(out, "# Left out of the repositories below the working directory\n\n- "+strings.Join(lines, "\n- ")) {
+	if !strings.HasSuffix(out, "# Left out of the repositories in the workspace\n\n- "+strings.Join(lines, "\n- ")) {
 		t.Errorf("the firing printed %q, want what it left out last", out)
 	}
 	if _, err := os.Stat(r.skills + "/late:deploy"); err == nil {
@@ -364,13 +364,13 @@ func TestAHermesAnswerKeepsWhatItLeftOutBeforeItsSkills(t *testing.T) {
 func TestAHermesBudgetWithoutAGateIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newRepoRun(t, nil)
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents,
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents,
 		Budget: &launchBudget{Form: budgetHermes, Bytes: 4096}, checkoutSpec: checkoutSpec{}})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := checkoutLaunch(config, r.work, strings.NewReader(""), io.Discard, os.Getenv)
+	err := checkoutLaunch(config, strings.NewReader(""), io.Discard, os.Getenv)
 	if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), `"gated"`) {
 		t.Fatalf("an ungated hermes budget launched: %v", err)
 	}
