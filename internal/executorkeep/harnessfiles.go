@@ -168,7 +168,12 @@ const (
 	// Code show 200 index lines; a Hermes skill is a median one or two files
 	// (p90 11 to 21, measured on 0.23.3), so skills reach the bytes first;
 	// Muse Code's three scopes, 256 names each, are the store this cuts first.
-	HarnessSetMaxFiles = 256
+	// CODEX KEEPS 256 summaries of its threads by default, beside its database,
+	// baseline and two texts, so 320: those 260, and room for sixty notes and
+	// skills of the seat's own. THAT LEAVES ABOUT 4% OF THE ANSWER, 540 bytes a
+	// file: a field added to a file or an entry takes from it, and past it this
+	// bound gives, never the text's, which is every seat's.
+	HarnessSetMaxFiles = 320
 
 	// HarnessSetMaxEntries bounds the entries a set's files hold in all, in
 	// the formats that have entries ([Format]), each a row naming the turn

@@ -3,6 +3,7 @@ package executordomain
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -72,12 +73,12 @@ func TestARecordChangingOneFileKeepsItInlineToTheBound(t *testing.T) {
 // ONE HARNESS'S SET AT EVERY CAP IS ONE READ ANSWER: a launch restores a set
 // with one read, which a node holding no data takes through the estate router
 // as one reply of at most statelog.AnswerBytes. Every file's path, entries,
-// writer and provenance at their caps, half of the files stores at the stores'
+// writer and provenance at their caps, an entry no key names on each, half of the files stores at the stores'
 // bound, which the answer names and never holds, and the text at the set's.
 // What its takes left out is no part of it (estate's page is the one that
 // carries those). Mutation: raise HarnessSetMaxBytes to 4 MiB,
-// HarnessSetMaxFiles to 4,096 or TurnAuthorsMax to 64, and the set no longer
-// fits.
+// HarnessSetMaxFiles to 512 or TurnAuthorsMax to 64, and the set no longer
+// fits; leave a field of a file, an entry or its turn unset, and it is named.
 func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 	t.Parallel()
 	turn := worstHarnessTurn()
@@ -90,15 +91,22 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 		content := strings.Repeat("<", share)
 		files[i] = HarnessFile{Handle: strings.Repeat("a", iam.MaxLogin), Harness: strings.Repeat("h",
 			executorkeep.HarnessMaxBytes), Path: path, Kind: executorkeep.FileInstructions,
+			Executable: true, Unloaded: true,
 			Format: strings.Repeat("f", executorkeep.FormatNameMaxBytes), Digest: executorkeep.FileDigest(content),
 			Size: int64(len(content)), KeptBytes: int64(6 * len(content)), Inline: true, Content: content,
 			Object:    objstore.Object{Key: key, Hash: objstore.HashOf([]byte(path)), Size: 1 << 40},
 			WrittenBy: strings.Repeat("<", executorkeep.ActorMaxBytes), WrittenAt: monday.Add(time.Hour),
-			ContentKey: strings.Repeat("<", ContentKeyMaxBytes)}
+			// A keyring's id, of letters, digits, dots, dashes and underscores.
+			ContentKey: strings.Repeat("k", ContentKeyMaxBytes),
+			// What no key names of it, beside the keyed ones below.
+			Entries: []HarnessEntry{{Turn: turn.Turn, Provenance: &turn}}}
 		if i < stores {
 			f := &files[i]
 			f.Binary, f.Inline, f.Content = true, false, ""
 			f.Size = executorkeep.HarnessStoresMaxBytes / int64(stores)
+			if i == 0 {
+				f.Size += executorkeep.HarnessStoresMaxBytes % int64(stores)
+			}
 			f.KeptBytes = f.Size
 		}
 	}
@@ -108,6 +116,12 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 			Provenance: &turn})
 	}
 	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files}
+	for _, of := range [][]any{{files[0], files[len(files)-1]}, {files[0].Entries[1]}, {turn}, {turn.Authors[0]}} {
+		if unset := unsetFields(of...); len(unset) > 0 {
+			t.Errorf("the worst set leaves %v of a %T unset: give each its most here, so its room in one read "+
+				"is counted", unset, of[0])
+		}
+	}
 	if set.Bytes() > executorkeep.HarnessSetMaxBytes {
 		t.Fatalf("the premise: the worst set keeps %d bytes, past its bound", set.Bytes())
 	}
@@ -120,10 +134,26 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 		t.Fatalf("encode the answer: %v", err)
 	}
 	if len(answer) > statelog.AnswerBytes {
-		t.Errorf("one harness's set at every cap is %d bytes as an answer, past the %d one read carries",
-			len(answer), statelog.AnswerBytes)
+		t.Errorf("one harness's set at every cap is %d bytes as an answer, past the %d one read carries: for a "+
+			"field added to a file or an entry lower HarnessSetMaxFiles or HarnessSetMaxEntries, which each cost "+
+			"their fields, before HarnessSetMaxBytes, which is every seat's text", len(answer), statelog.AnswerBytes)
 	}
 	t.Logf("the worst set answers in %d of %d bytes", len(answer), statelog.AnswerBytes)
+}
+
+// unsetFields is each field that every one of vs, all of one struct type, leaves at
+// its zero.
+func unsetFields(vs ...any) (names []string) {
+	for i := range reflect.TypeOf(vs[0]).NumField() {
+		set := false
+		for _, v := range vs {
+			set = set || !reflect.ValueOf(v).Field(i).IsZero()
+		}
+		if !set {
+			names = append(names, reflect.TypeOf(vs[0]).Field(i).Name)
+		}
+	}
+	return names
 }
 
 // WHAT MOVING A FILE INTO AN OBJECT SAVES ITS RECORD IS WHAT ITS OWN PUT LOSES,
