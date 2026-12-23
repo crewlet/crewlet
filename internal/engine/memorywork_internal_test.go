@@ -122,7 +122,7 @@ func TestALaunchLaysItsSeatsIndexForItsRun(t *testing.T) {
 		"a run on none": {"claude-code", stored, memoryWork{names: []string{"ENG"}},
 			general + old + ops + web, "belongs to no project", "ENG"},
 		"a heading": {"claude-code", ops + "## Mine\n" + general, memoryWork{project: "ENG", names: []string{"ENG"}},
-			ops + "## Mine\n" + general, "could not be sorted", "no project"},
+			ops + "## Mine\n" + general, "because of this line: `## Mine`", "no project"},
 		"a run on a project no brief may name": {"claude-code", stored, memoryWork{unnamed: true, names: []string{"ENG"}},
 			general + old + ops + web, "", "project"},
 		"another harness": {"hermes", stored, memoryWork{project: "ENG", names: []string{"ENG"}}, stored, "", "ENG"},

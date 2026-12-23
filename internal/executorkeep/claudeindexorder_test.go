@@ -53,12 +53,12 @@ func TestAnIndexIsLaidInItsRunsOrder(t *testing.T) {
 		"r1.md":   {Standing: executorkeep.NoteOfRun, Written: time.Unix(20, 0)},
 		"r2.md":   {Standing: executorkeep.NoteOfRun, Written: time.Unix(20, 0)},
 	}
-	got, sorted := executorkeep.OrderClaudeIndex("# Memory\n\n- [O](o1.md) — o\n- [U](u1.md) — u\n- [Gone](gone.md) — g\n- [R1](r1.md) — r\n"+
+	got, stop := executorkeep.OrderClaudeIndex("# Memory\n\n- [O](o1.md) — o\n- [U](u1.md) — u\n- [Gone](gone.md) — g\n- [R1](r1.md) — r\n"+
 		"  wrapped\n- [A](a.md) — a\n- [R2](r2.md) — r\n- [B](b.md) — b", func(f string) executorkeep.IndexedNote { return notes[f] })
 	want := "# Memory\n\n- [B](b.md) — b\n- [A](a.md) — a\n- [Gone](gone.md) — g\n- [R1](r1.md) — r\n  wrapped\n" +
 		"- [R2](r2.md) — r\n- [U](u1.md) — u\n- [O](o1.md) — o\n"
-	if !sorted || got != want {
-		t.Errorf("the index is laid (sorted %v) as\n%s\nwant\n%s", sorted, got, want)
+	if stop != "" || got != want {
+		t.Errorf("the index is laid (stopped by %q) as\n%s\nwant\n%s", stop, got, want)
 	}
 }
 
@@ -85,9 +85,9 @@ func TestALongIndexLoadsWhatTheRunNeeds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stored := indexLines("other", c.other) + indexLines("own", c.own) + indexLines("general", c.general)
-			ordered, sorted := executorkeep.OrderClaudeIndex(stored, aboutByName)
-			if !sorted || !slices.Equal(sortedLines(ordered), sortedLines(stored)) {
-				t.Fatalf("the order changed what the index lists (sorted %v)", sorted)
+			ordered, stop := executorkeep.OrderClaudeIndex(stored, aboutByName)
+			if stop != "" || !slices.Equal(sortedLines(ordered), sortedLines(stored)) {
+				t.Fatalf("the order changed what the index lists (stopped by %q)", stop)
 			}
 			first, more := executorkeep.CutClaudeIndex(ordered)
 			lines := strings.Split(strings.TrimSuffix(first, "\n"), "\n")
@@ -119,10 +119,10 @@ func TestALongIndexLoadsWhatTheRunNeeds(t *testing.T) {
 func TestAFileNamedTwiceIsSortedAsOneNote(t *testing.T) {
 	t.Parallel()
 	const again = "- [Again](own-003.md) — says it again\n"
-	ordered, sorted := executorkeep.OrderClaudeIndex(indexLines("own", 5)+indexLines("general", 3)+again, aboutByName)
+	ordered, stop := executorkeep.OrderClaudeIndex(indexLines("own", 5)+indexLines("general", 3)+again, aboutByName)
 	want := "- [own 003](own-003.md) — says 3\n" + again + "- [own 002](own-002.md) — says 2\n"
-	if !sorted || !strings.Contains(ordered, want) {
-		t.Errorf("the index is laid (sorted %v) as\n%s", sorted, ordered)
+	if stop != "" || !strings.Contains(ordered, want) {
+		t.Errorf("the index is laid (stopped by %q) as\n%s", stop, ordered)
 	}
 	for n := range 3 { // the pair at, before and past the last line there is room for
 		lines := strings.SplitAfter(indexLines("general", 200), "\n")
@@ -154,10 +154,10 @@ func TestALineTooLongForTheRoomIsPassedOver(t *testing.T) {
 		"a line longer than the lot": {other: long("other", 60_000)},
 	} {
 		stored := indexLines("general", 100) + c.general + indexLines("own", 5) + c.own + indexLines("other", 200) + c.other
-		ordered, sorted := executorkeep.OrderClaudeIndex(stored, aboutByName)
+		ordered, stop := executorkeep.OrderClaudeIndex(stored, aboutByName)
 		first, more := executorkeep.CutClaudeIndex(ordered)
-		if !sorted || !slices.Equal(sortedLines(ordered), sortedLines(stored)) || more == "" {
-			t.Fatalf("%s: the index is laid (sorted %v), %d lines elsewhere", name, sorted, strings.Count(more, "\n"))
+		if stop != "" || !slices.Equal(sortedLines(ordered), sortedLines(stored)) || more == "" {
+			t.Fatalf("%s: the index is laid (stopped by %q), %d lines elsewhere", name, stop, strings.Count(more, "\n"))
 		}
 		general, own, other := strings.Count(first, "(general-"), strings.Count(first, "(own-"), strings.Count(first, "(other-")
 		if general < 100 || own < 5 || other < 20 || len([]rune(first)) > executorkeep.ClaudeIndexChars {
@@ -187,22 +187,26 @@ func TestAnIndexIsCutByItsCharactersToo(t *testing.T) {
 }
 
 // AN INDEX WITH MORE THAN ITS LINES KEEPS ITS ORDER, and is cut all the same: a
-// heading belongs to the lines under it, and a nested line to the one above it.
+// heading belongs to the lines under it, a nested line to the one above it, and one
+// naming a file by no key merges with the whole. THE LINE THAT STOPS IT IS NAMED, or
+// nobody could mend it.
 // Mutations, each red: sort past a heading; sort nested lines; leave such an index
-// whole.
+// whole; name another line, or none.
 func TestAnIndexWithMoreThanItsLinesKeepsItsOrder(t *testing.T) {
 	t.Parallel()
 	for name, odd := range map[string]string{
 		"a heading":       "## Later\n",
 		"a line of prose": "See also the wiki.\n",
 		"a nested line":   "  - [Sub](sub.md) — under it\n",
+		"a long name":     "- [Long](" + strings.Repeat("n", executorkeep.EntryKeyMaxBytes) + ".md) — long\n",
+		"a name in Greek": "- [Alpha](α.md) — a\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stored := indexLines("other", 5) + indexLines("general", 5) + odd + indexLines("own", 300)
-			ordered, sorted := executorkeep.OrderClaudeIndex(stored, aboutByName)
-			if sorted || ordered != stored {
-				t.Fatalf("the index is sorted (%v) over %q", sorted, odd)
+			ordered, stop := executorkeep.OrderClaudeIndex(stored, aboutByName)
+			if stop != strings.TrimSuffix(odd, "\n") || ordered != stored {
+				t.Fatalf("the index is stopped by %q, want %q, or is not laid as stored", stop, odd)
 			}
 			first, more := executorkeep.CutClaudeIndex(ordered)
 			if n := strings.Count(first, "\n"); more == "" || n > executorkeep.ClaudeIndexLines {
@@ -284,8 +288,8 @@ func TestARunsOrderIsNeverStored(t *testing.T) {
 		laid, first, more string
 	}
 	lay := func(about func(string) executorkeep.IndexedNote) run {
-		laid, sorted := executorkeep.OrderClaudeIndex(stored, about)
-		if !sorted {
+		laid, stop := executorkeep.OrderClaudeIndex(stored, about)
+		if stop != "" {
 			t.Fatal("the index is not sorted")
 		}
 		first, more := executorkeep.CutClaudeIndex(laid)

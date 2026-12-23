@@ -36,7 +36,7 @@ func TestTwoRunsLaidTheirOwnOrderOfOneIndexBothLand(t *testing.T) {
 	// run is the change a run on project leaves, given what edit makes of the
 	// two files it was laid.
 	run := func(project string, edit func(first, more string) (string, string)) executorkeep.FileChange {
-		laid, sorted := executorkeep.OrderClaudeIndex(seed, func(file string) executorkeep.IndexedNote {
+		laid, stop := executorkeep.OrderClaudeIndex(seed, func(file string) executorkeep.IndexedNote {
 			note := executorkeep.IndexedNote{Standing: executorkeep.NoteOfAnother, Written: time.Unix(int64(len(file)), 0)}
 			switch of, _, _ := strings.Cut(file, "-"); of {
 			case "all":
@@ -47,8 +47,8 @@ func TestTwoRunsLaidTheirOwnOrderOfOneIndexBothLand(t *testing.T) {
 			return note
 		})
 		first, rest := executorkeep.CutClaudeIndex(laid)
-		if !sorted || rest == "" || !strings.Contains(first, "("+project+"-") {
-			t.Fatalf("the run on %s is laid (sorted %v) %d lines beside a first file of %d", project, sorted,
+		if stop != "" || rest == "" || !strings.Contains(first, "("+project+"-") {
+			t.Fatalf("the run on %s is laid (stopped by %q) %d lines beside a first file of %d", project, stop,
 				strings.Count(rest, "\n"), strings.Count(first, "\n"))
 		}
 		f, m := edit(first, rest)

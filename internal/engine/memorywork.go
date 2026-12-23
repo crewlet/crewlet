@@ -148,7 +148,7 @@ func orderedFor(ctx context.Context, work memoryWork, set executordomain.Harness
 	for i, f := range mem.Files {
 		content[f.Path], written[f.Path] = f.Content, set.Files[i].WrittenAt
 	}
-	unsorted := false
+	unsorted := ""
 	for i, f := range set.Files {
 		if !executor.IsMemoryIndex(set.Harness, f.Path) {
 			continue
@@ -159,12 +159,12 @@ func orderedFor(ctx context.Context, work memoryWork, set executordomain.Harness
 				Written: written[at]}
 		}
 		was := mem.Files[i].Content
-		ordered, sorted := executorkeep.OrderClaudeIndex(was, about)
+		ordered, stop := executorkeep.OrderClaudeIndex(was, about)
 		if ordered != was {
 			mem.Files[i].Content, mem.Files[i].Stored = ordered, executorkeep.FileDigest(was)
 		}
-		unsorted = unsorted || !sorted
-		logLaid(ctx, work, set, f.Path, ordered, sorted, about)
+		unsorted = cmp.Or(unsorted, stop)
+		logLaid(ctx, work, set, f.Path, ordered, stop == "", about)
 	}
 	mem.Note = prompts.MemoryOfRun(prompts.RunMemory{Project: work.project, Unnamed: work.unnamed, Unsorted: unsorted})
 }

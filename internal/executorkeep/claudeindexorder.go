@@ -52,22 +52,18 @@ type IndexedNote struct {
 
 // OrderClaudeIndex is content, an index, with its lines ordered for a run: the
 // notes of no project, the run's, nobody's, then the others', each the newest
-// first, one with no time last. Where they do not fit `MEMORY.md` ([CutClaudeIndex]), THE
-// RUN'S PROJECT HAS HALF THE ROOM and the notes of no project the other half,
-// each taking what the other leaves: in a seat whose many notes carry no label,
-// a new note of its project would otherwise never be loaded. A line too long for
-// what is left is passed over, never the end of what is loaded.
+// first, one with no time last. Where they do not fit `MEMORY.md`
+// ([CutClaudeIndex]), THE RUN'S PROJECT HAS HALF THE ROOM and the notes of no
+// project the other half, each taking what the other leaves: in a seat whose many
+// notes carry no label, a new note of its project would otherwise never be loaded.
+// A line too long for what is left is passed over, never the end of what is loaded.
 //
-// Sorted is false, and content in its own order, for an index with text between
-// its lines, a heading say, which belongs to the lines around it and would follow
-// the one before it elsewhere; and one whose lines are not of one depth. Two
-// lines for one file are one note's either way ([gathered]).
-func OrderClaudeIndex(content string, about func(file string) IndexedNote) (ordered string, sorted bool) {
+// Stop is the first line that keeps an index in its own order: text of no line's,
+// which belongs to the lines around it; a line of another depth than the first; or
+// a file name no key takes ([ValidEntryKey]), as such an index merges whole.
+func OrderClaudeIndex(content string, about func(file string) IndexedNote) (ordered, stop string) {
 	content = textOf(gathered(content))
-	entries, err := ClaudeMemoryIndex.Split(content)
-	if err != nil {
-		return content, false
-	}
+	entries := indexEntries(content)
 	var head []Entry
 	if len(entries) > 0 && entries[0].Key == "" {
 		head, entries = entries[:1], entries[1:]
@@ -75,8 +71,12 @@ func OrderClaudeIndex(content string, about func(file string) IndexedNote) (orde
 	var groups [NoteOfAnother + 1][]Entry
 	notes := make(map[string]IndexedNote, len(entries))
 	for _, e := range entries {
-		if _, loose := cutLoose(e.Text); loose != "" || indent(e.Text) != indent(entries[0].Text) {
-			return content, false
+		if _, stop = cutLoose(e.Text); stop == "" && (!ValidEntryKey(e.Key) || indent(e.Text) != indent(entries[0].Text)) {
+			stop = e.Text
+		}
+		if stop != "" {
+			stop, _, _ = strings.Cut(stop, "\n")
+			return content, stop
 		}
 		n := about(e.Key)
 		notes[e.Key] = n
@@ -94,9 +94,9 @@ func OrderClaudeIndex(content string, about func(file string) IndexedNote) (orde
 		room = room.less(sizeOf(ahead...))
 		runs, own = fitting(own, room)
 		last, rest = fitting(slices.Concat(general, own, others), room.less(sizeOf(runs...)))
-		return ClaudeMemoryIndex.Join(slices.Concat(out, ahead, runs, last, rest)), true
+		return ClaudeMemoryIndex.Join(slices.Concat(out, ahead, runs, last, rest)), ""
 	}
-	return ClaudeMemoryIndex.Join(slices.Concat(out, general, own, others)), true
+	return ClaudeMemoryIndex.Join(slices.Concat(out, general, own, others)), ""
 }
 
 // CutClaudeIndex is content, an index, as a launch lays it: what `MEMORY.md`
