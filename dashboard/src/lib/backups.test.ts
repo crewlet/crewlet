@@ -3,6 +3,7 @@ import type { BackupOwed, BackupPointRow, BackupScheduleRow } from "~/contract/b
 import { RestError } from "~/protocol/rest.ts";
 import {
   backupRefusal,
+  copyTrouble,
   coverWords,
   isAbsoluteDir,
   oldestRead,
@@ -70,31 +71,38 @@ describe("the directory a backup goes to", () => {
   });
 });
 
-describe("what is wrong with a node's test restores", () => {
-  const now = Date.parse("2026-09-30T12:00:00Z");
-  const schedule = (over: Partial<BackupScheduleRow["test"]>): BackupScheduleRow => ({
-    dir: "/var/lib/crewlet/backups/node-a",
-    interval_seconds: 21_600,
-    kept: 4,
-    bytes: 1024,
-    newest: "2026-09-30T06:00:00Z",
-    next: "2026-09-30T12:00:00Z",
-    taking: null,
+const now = Date.parse("2026-09-30T12:00:00Z");
+
+/** A node backing itself up every six hours, with a test restore due. */
+const backingUp: BackupScheduleRow = {
+  dir: "/var/lib/crewlet/backups/node-a",
+  interval_seconds: 21_600,
+  kept: 4,
+  bytes: 1024,
+  newest: "2026-09-30T06:00:00Z",
+  next: "2026-09-30T12:00:00Z",
+  taking: null,
+  owed: "",
+  since: null,
+  needs: 0,
+  free: 0,
+  test: {
+    passed: null,
+    refused: null,
+    in_a_row: 0,
+    since: "2026-09-29T10:00:00Z",
     owed: "",
-    since: null,
     needs: 0,
     free: 0,
-    test: {
-      passed: null,
-      refused: null,
-      in_a_row: 0,
-      since: "2026-09-29T10:00:00Z",
-      owed: "",
-      needs: 0,
-      free: 0,
-      unproven: false,
-      ...over,
-    },
+    unproven: false,
+  },
+  copies: null,
+};
+
+describe("what is wrong with a node's test restores", () => {
+  const schedule = (over: Partial<BackupScheduleRow["test"]>): BackupScheduleRow => ({
+    ...backingUp,
+    test: { ...backingUp.test, ...over },
   });
   const waits: BackupOwed[] = ["", "busy", "behind", "stopping"];
 
@@ -129,6 +137,55 @@ describe("what is wrong with a node's test restores", () => {
     // A SECOND IN A ROW is more than one bad copy, whatever else is so.
     const twice = testTrouble(schedule({ ...refused, in_a_row: 2, owed: "no_room" }), now);
     expect(twice?.says).toMatch(/^The last 2 backups failed their test restore/);
+  });
+});
+
+describe("what keeps a node's backups out of their bucket", () => {
+  type Copies = NonNullable<BackupScheduleRow["copies"]>;
+  const schedule = (over: Partial<Copies>): BackupScheduleRow => ({
+    ...backingUp,
+    copies: {
+      where: "s3://acme-backups/node-a/",
+      kept: 9,
+      newest: "2026-09-30T00:00:00Z",
+      copying: null,
+      since: "2026-09-30T06:00:00Z",
+      failure: "",
+      overdue: false,
+      ...over,
+    },
+  });
+  const sending = { copying: "2026-09-30T06:00:00Z" };
+  const failure = "backup: list the copies in the bucket: access denied";
+
+  // THE ADVISOR SENDS A PERSON TO THIS PAGE for what a node calls overdue, whether or
+  // not the bucket ever answered and while one is on its way too.
+  // Mutation: say nothing while one is being sent, and a link that never keeps up opens
+  // a page with nothing on it.
+  test("whatever the node calls overdue is said", () => {
+    for (const over of [{}, sending, { failure }, { ...sending, failure }]) {
+      expect(copyTrouble(schedule({ ...over, overdue: true }), now)).toBeDefined();
+    }
+  });
+
+  // THE BUCKET'S OWN ANSWER, which is what tells somebody what to repair.
+  test("a try that failed says what the bucket answered", () => {
+    const trouble = copyTrouble(schedule({ failure }), now);
+    expect(trouble?.label).toBe("Failed");
+    expect(trouble?.says).toBe(
+      "A copy to `s3://acme-backups/node-a/` was due 6 hours ago and has not arrived. The last " +
+        `try said: “${failure}”. Check the bucket, and \`backup.offsite\` in the node ` +
+        "configuration file.",
+    );
+  });
+
+  // ONE ON ITS WAY MAY BE THE END OF IT, one that waits its turn is no trouble, and a
+  // node told of no bucket is another finding's.
+  test("a copy on its way or just due is no trouble", () => {
+    for (const over of [{}, sending, { ...sending, failure }]) {
+      expect(copyTrouble(schedule(over), now)).toBeUndefined();
+    }
+    expect(copyTrouble(backingUp, now)).toBeUndefined();
   });
 });
 

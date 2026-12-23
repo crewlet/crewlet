@@ -788,6 +788,10 @@ func (nothingOnLog) At(context.Context, uint64) (string, []byte, time.Time, bool
 
 func (nothingOnLog) Bounds(context.Context) (uint64, uint64, error) { return 0, 0, nil }
 
+func (nothingOnLog) Since(context.Context, time.Time) (uint64, time.Time, bool, error) {
+	return 0, time.Time{}, false, nil
+}
+
 // nothingToFetch is a consumer with nothing waiting: the runner is built, and
 // never run.
 type nothingToFetch struct{}

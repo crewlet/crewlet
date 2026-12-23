@@ -84,7 +84,8 @@ func fourOwners() register {
 
 // backingUp is four nodes that hold the company's data, and one that does not:
 // node-a owes a backup its disk has no room for, and a test restore of one no
-// restore would take; node-b is up to date, tested and taking another; node-c has
+// restore would take, and copies none to a bucket; node-b is up to date, tested and
+// taking another, with one on its way to a bucket that refused the last try; node-c has
 // said nothing yet; and node-d runs no schedule.
 func backingUp(t *testing.T) coord.Backend {
 	t.Helper()
@@ -101,7 +102,10 @@ func backingUp(t *testing.T) coord.Backend {
 	presentNodeAs(t, leases, "node-b", data, &coord.NodeStatusRecord{Backups: &coord.BackupSchedule{
 		Dir: "/srv/backups/node-b", Interval: six, Kept: 4, Bytes: 32768,
 		Newest: backupNow.Add(-six), Next: backupNow, Taking: backupNow,
-		Tests: coord.BackupTests{Passed: backupNow.Add(-5 * time.Hour)}}})
+		Tests: coord.BackupTests{Passed: backupNow.Add(-5 * time.Hour)},
+		Copies: &coord.BackupCopies{Where: "s3://acme-backups/node-b/", Kept: 9,
+			Newest: backupNow.Add(-2 * six), Copying: backupNow.Add(-six), Since: backupNow.Add(-six),
+			Failure: "backup: list the copies in the bucket: access denied", Overdue: true}}})
 	presentNodeAs(t, leases, "node-c", data, nil)
 	presentNodeAs(t, leases, "node-d", data, &coord.NodeStatusRecord{})
 	presentNodeAs(t, leases, "seats-1", []string{"seats"}, &coord.NodeStatusRecord{})
@@ -473,7 +477,10 @@ func TestEachNodeSaysWhereItsOwnBackupsStand(t *testing.T) {
 				Free: 100, Unproven: true}}},
 		{Node: "node-b", Reported: true, Schedule: &queries.BackupScheduleRow{Dir: "/srv/backups/node-b",
 			IntervalSeconds: 21600, Kept: 4, Bytes: 32768, Newest: at(6 * time.Hour), Next: backupNow, Taking: at(0),
-			Test: queries.BackupTestRow{Passed: at(5 * time.Hour)}}},
+			Test: queries.BackupTestRow{Passed: at(5 * time.Hour)},
+			Copies: &queries.BackupCopiesRow{Where: "s3://acme-backups/node-b/", Kept: 9, Newest: at(12 * time.Hour),
+				Copying: at(6 * time.Hour), Since: at(6 * time.Hour),
+				Failure: "backup: list the copies in the bucket: access denied", Overdue: true}}},
 		{Node: "node-c"},
 		{Node: "node-d", Reported: true},
 	}
@@ -548,14 +555,18 @@ func TestTheBackupsScreenReadsWhatTheAnswerSends(t *testing.T) {
 	holdShape(t, "BackupRunRow", rowsOf(t, body["history"]), false)
 	nodes := rowsOf(t, body["nodes"])
 	holdShape(t, "BackupNodeRow", nodes, false)
-	var schedules, tests []map[string]any
+	var schedules, tests, copies []map[string]any
 	for _, n := range nodes {
 		if schedule, ok := n["schedule"].(map[string]any); ok {
 			schedules, tests = append(schedules, schedule), append(tests, asMap(t, schedule["test"]))
+			if made, ok := schedule["copies"].(map[string]any); ok {
+				copies = append(copies, made)
+			}
 		}
 	}
 	holdShape(t, "BackupScheduleRow", schedules, false)
 	holdShape(t, "BackupTestRow", tests, false)
+	holdShape(t, "BackupCopiesRow", copies, false)
 
 	for name, engine := range map[string][]string{
 		"BackupOwnerKind": stringsOf(queries.BackupOwnerKinds),

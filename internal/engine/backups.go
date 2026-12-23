@@ -70,7 +70,7 @@ func (e *Engine) startBackupSchedule(ctx context.Context) error {
 		"keep_last", set.Keep.Last, "keep_daily", set.Keep.Daily)
 	e.ownBackups.Store(schedule)
 	e.startBackupLoop(ctx, schedule.Run)
-	return nil
+	return e.startBackupCopies(ctx, schedule)
 }
 
 // startBackupLoop runs the schedule until the teardown, which ends it at once and
@@ -211,14 +211,15 @@ func (e *Engine) backupStatus() *coord.BackupSchedule {
 		Newest: s.Newest, Next: s.Next, Taking: s.Taking, Owed: string(s.Owed), Since: s.Since,
 		Needs: s.Needs, Free: s.Free, Tests: coord.BackupTests{Passed: s.Test.Passed,
 			Refused: s.Test.Refused, InARow: s.Test.InARow, Since: s.Test.Since, Owed: string(s.Test.Owed),
-			Needs: s.Test.Needs, Free: s.Test.Free, Unproven: s.Test.Unproven}}
+			Needs: s.Test.Needs, Free: s.Test.Free, Unproven: s.Test.Unproven}, Copies: e.copyStatus()}
 }
 
 // waitCopies returns once every loop that copies this node's databases has: the
-// peer snapshots', which the state log's stop ended, and the backup schedule's,
-// which the teardown did first. The store cannot cut a copy, so that is as long
-// as the copy one is in takes, or the check a test restore is in of one: it says
-// so as often as the store's close does.
+// peer snapshots', which the state log's stop ended, and the backup schedule's and
+// that of its backups' copies to a bucket, which the teardown did first. The store
+// cannot cut a copy, so that is as long as the copy one is in takes, or the check a
+// test restore is in of one: it says so as often as the store's close does. An upload
+// is cut at once, and at most asks the bucket to forget it.
 func (e *Engine) waitCopies(ctx context.Context) {
 	ended := make(chan struct{})
 	go func() {

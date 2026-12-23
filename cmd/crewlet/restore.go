@@ -10,6 +10,8 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"text/tabwriter"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -26,7 +28,10 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", defaultBootstrapPath,
 		"Tier A config: the node to restore onto")
-	from := fs.String("from", "", "the backup directory `crewlet backup` wrote; required")
+	from := fs.String("from", "", "the backup: its directory, or the address -list prints of a copy in a bucket")
+	list := fs.Bool("list", false,
+		"print each finished backup in the bucket backup.offsite.s3 names; restore nothing")
+	node := fs.String("node", "", "with -list, only this node's: what a credential of its own reaches")
 	dryRun := fs.Bool("dry-run", false,
 		"verify the backup and report what the restore would replace; write nothing")
 	force := fs.Bool("force", false,
@@ -36,7 +41,9 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	const usageLine = "usage: crewlet restore [<config.yaml>] -from <backup dir> [-dry-run] [-force] [-rename-node]"
+	const usageLine = "usage: crewlet restore [<config.yaml>] -from <backup dir | s3:// address> " +
+		"[-dry-run] [-force] [-rename-node]\n" +
+		"       crewlet restore [<config.yaml>] -list [-node <id>]"
 	bootstrapPath, given := onePositional(fs, bootstrapPath)
 	if given > 1 {
 		fmt.Fprintln(stderr, usageLine)
@@ -49,9 +56,15 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	if bootstrapPath == "" {
 		bootstrapPath = *configPath
 	}
-	if strings.TrimSpace(*from) == "" {
+	switch named := strings.TrimSpace(*from) != ""; {
+	case *list && (named || *dryRun || *force || *renameNode):
+		return errors.New("-list restores nothing, and goes with -node alone")
+	case !*list && *node != "":
+		return errors.New("-node narrows -list, and goes with nothing else")
+	case !*list && !named:
 		fmt.Fprintln(stderr, usageLine)
-		return errors.New("name the backup directory with -from")
+		return errors.New("name the backup with -from: its directory, or the address `crewlet restore -list` " +
+			"prints of a copy in a bucket")
 	}
 
 	// TIER A FROM THE ENVIRONMENT ALONE, as `crewlet migrate` reads it: this
@@ -60,15 +73,17 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err = refuseScratchStore(boot, "crewlet restore",
-		"Restore onto a node whose store.scratch is false."); err != nil {
-		return err
-	}
-
 	// INTERRUPTIBLE: an interrupted restore stops at its next read or write,
 	// and its marker keeps the node from starting until one completes.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *list {
+		return listCopies(ctx, boot, *node, stdout)
+	}
+	if err = refuseScratchStore(boot, "crewlet restore",
+		"Restore onto a node whose store.scratch is false."); err != nil {
+		return err
+	}
 	// The backup's key fingerprints are checked against the keyring itself.
 	if err = boot.Secrets.OpenFromVault(ctx); err != nil {
 		return err
@@ -78,14 +93,22 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		From: *from, DryRun: *dryRun, Force: *force, RenameNode: *renameNode, Progress: progress,
 	})
 	if err != nil {
+		if report.Fetched != "" {
+			fmt.Fprintf(stderr, "What was fetched stays at %s, for the next try to go on from. "+
+				"Remove it if there is none.\n", report.Fetched)
+		}
 		return err
 	}
 	m := report.Manifest
 	if *dryRun {
+		wrote := "wrote nothing, opened no bucket and restored no stream."
+		if report.Fetched != "" {
+			wrote = "restored nothing. The copy it fetched stays at " + report.Fetched + ", for the restore to " +
+				"go on from. Remove it if there is none."
+		}
 		fmt.Fprintf(stdout, "\nThe backup verifies and fits the node. A restore onto %s would "+
-			"write the store files and %d streams from %s, taken %s. The dry run wrote nothing, "+
-			"opened no bucket and restored no stream.\n", bootstrapPath, len(m.Streams), *from,
-			m.TakenAt.Format("2006-01-02T15:04:05Z07:00"))
+			"write the store files and %d streams from %s, taken %s. The dry run %s\n",
+			bootstrapPath, len(m.Streams), *from, m.TakenAt.Format(time.RFC3339), wrote)
 		for _, h := range report.Held {
 			fmt.Fprintf(stdout, "  replacing %s\n", h)
 		}
@@ -108,4 +131,27 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		"is told the restore is finished: every session and token issued since the backup "+
 		"was taken is valid again until then.")
 	return nil
+}
+
+// listCopies prints the backups in the bucket boot names, each with the address -from
+// takes.
+func listCopies(ctx context.Context, boot *config.Bootstrap, node string, stdout io.Writer) error {
+	copies, err := engine.BackupCopies(ctx, boot, node)
+	if err != nil {
+		return err
+	}
+	if len(copies) == 0 {
+		fmt.Fprintln(stdout, "The bucket holds no finished backup there.")
+		return nil
+	}
+	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "TAKEN\tNODE\tSIZE\tADDRESS")
+	for _, c := range copies {
+		taken := "—"
+		if !c.Taken.IsZero() {
+			taken = c.Taken.Format(time.RFC3339)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", taken, c.Node, humanBytes(c.Bytes), c.Address)
+	}
+	return w.Flush()
 }

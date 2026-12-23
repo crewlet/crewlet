@@ -16,7 +16,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { BrokerCell, Fleet, HeldSince, homelessWords, nodeFacts } from "./Fleet.tsx";
+import { BrokerCell, Fleet, HeldSince, NodePeek, homelessWords, nodeFacts } from "./Fleet.tsx";
 import { Shell } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
 import { PAGE_ACTIONS_SLOT } from "~/app/frame/PageActions.tsx";
@@ -800,13 +800,22 @@ describe("the Nodes table", () => {
     target_epoch: 3,
   };
 
-  function mount(ui: React.ReactNode, hash = "#/settings/nodes", says = answer) {
+  function mount(
+    ui: React.ReactNode,
+    hash = "#/settings/nodes",
+    says = answer,
+    more: Record<string, unknown> = {},
+  ) {
     Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
     location.hash = hash;
     const store = new Store();
     const socket = new LiveSocket(store);
-    (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) =>
-      what === "fleet" ? Promise.resolve(says) : new Promise(() => {});
+    const answers: Record<string, unknown> = { fleet: says, ...more };
+    (socket as unknown as { query: (what: string) => Promise<unknown> }).query = async (what) => {
+      if (!(what in answers)) return new Promise(() => {});
+      if (answers[what] instanceof QueryError) throw answers[what];
+      return answers[what];
+    };
     return render(
       <ClientContext.Provider value={{ store, socket }}>
         <SessionReading>
@@ -884,6 +893,57 @@ describe("the Nodes table", () => {
       expect(cell.textContent).toContain("Not measured");
       expect(cell.textContent).not.toMatch(/\d/);
     }
+  });
+
+  // THE BOXES ON KUBERNETES ARE ON NO NODE, so the fleet's own screen says what they
+  // use, and says nothing of them where the answer has none.
+  //
+  // Mutation: leave the card off the screen, or draw it for an answer without it.
+  test("the boxes on Kubernetes have a card of their own, where the fleet has any", async () => {
+    mount(<Fleet />);
+    expect(await screen.findByText("workers")).toBeDefined();
+    expect(screen.queryByText("Boxes on Kubernetes")).toBeNull();
+    cleanup();
+    const box_pods = { at: "2026-12-22T12:00:00Z", runs: 3, checks: 0, measured: 0 };
+    mount(<Fleet />, "#/settings/nodes", { ...answer, box_pods } as typeof answer);
+    expect(await screen.findByText("Boxes on Kubernetes")).toBeDefined();
+    expect(screen.getByText("3 runs")).toBeDefined();
+  });
+
+  // A NODE THAT DIED LEAVES NO ROW, so what its machine was doing is found here
+  // or nowhere: under the table, and on the page its address still opens.
+  //
+  // Mutation: take the list off the screen or the history off either page, count
+  // the listed alone where there are more, or draw its charts in the peek, which
+  // has no width for them.
+  test("a node that is gone is listed, and what its machine did is on its page as on a live one's", async () => {
+    const kept = { from: "2020-04-20T08:00:00Z", until: "2020-05-01T08:00:00Z" };
+    const histories = ["harness-0", "harness-7"].map((id) => ({ node: id, ...kept }));
+    const did = { ...kept, step_seconds: 60, kept, at: [], readings: [] };
+    const more = { machine_histories: { nodes: histories, total: 2 }, machine_history: did };
+    mount(<Fleet />, "#/settings/nodes", answer, more);
+    expect(await screen.findByText("harness-7")).toBeDefined();
+    expect(screen.getAllByText("harness-0")).toHaveLength(1);
+    expect(screen.queryByText(/last heard of\. The others/)).toBeNull();
+    cleanup();
+    const cut = { ...more, machine_histories: { nodes: histories, total: 1203 } };
+    mount(<Fleet />, "#/settings/nodes", answer, cut);
+    expect(await screen.findByText(/These are the 1 last heard of\. The others/)).toBeDefined();
+    expect(screen.getByText("1,202")).toBeDefined();
+    for (const id of ["harness-7", "harness-0"]) {
+      cleanup();
+      mount(<Fleet node={id} />, `#/settings/nodes/${id}`, answer, more);
+      expect(await screen.findByText("History")).toBeDefined();
+      expect(screen.queryByText(/holds a lease/)).toBeNull();
+    }
+    cleanup();
+    mount(<NodePeek id="harness-0" />, "#/settings/nodes", answer, more);
+    expect(await screen.findByText("Machine")).toBeDefined();
+    expect(screen.queryByText("History")).toBeNull();
+    cleanup();
+    const none = { machine_history: new QueryError("not_found") };
+    mount(<Fleet node="harness-99" />, "#/settings/nodes/harness-99", answer, none);
+    expect(await screen.findByText(/No node called “harness-99” holds a lease/)).toBeDefined();
   });
 
   // THE ROW THE RAIL IS OPEN ON IS MARKED, as the work list marks its peeked

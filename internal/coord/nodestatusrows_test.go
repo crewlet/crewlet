@@ -106,6 +106,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		reading.Crewlet.Boxes = append(reading.Crewlet.Boxes, machine.Box{ID: long, Agent: long, TurnID: long,
 			Check: long, Share: share})
 	}
+	taken := &coord.QuotaTaken{Used: widest, Hard: widest}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
@@ -119,7 +120,12 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
 			Since: widestInstant, Needs: math.MaxInt64, Free: math.MaxInt64,
 			Tests: coord.BackupTests{Passed: widestInstant, Refused: widestInstant, InARow: math.MaxInt,
-				Since: widestInstant, Owed: long, Needs: math.MaxInt64, Free: math.MaxInt64, Unproven: true}},
+				Since: widestInstant, Owed: long, Needs: math.MaxInt64, Free: math.MaxInt64, Unproven: true},
+			Copies: &coord.BackupCopies{Where: long, Kept: math.MaxInt, Newest: widestInstant, Copying: widestInstant,
+				Since: widestInstant, Failure: long, Overdue: true}},
+		BoxPods: &coord.BoxPods{At: widestInstant, Runs: math.MinInt, Checks: math.MinInt, Measured: math.MinInt,
+			Cores: &widest, Memory: new(int64(math.MinInt64)), Quota: &coord.BoxQuota{Pods: taken, RequestsCores: taken,
+				RequestsMemory: taken, LimitsCores: taken, LimitsMemory: taken}},
 	}
 }
 
@@ -129,9 +135,9 @@ const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyI
 // EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it:
 // a node's own row with every runner cell, infra text and server at what its
 // writer keeps, an MCP row with every count, text and note at its most, a
-// model row likewise, a growth row of two full lists, and a machine row of
-// every volume holding every thing and every box it may name, every text stored
-// at exactly its bound.
+// model row likewise, a growth row of two full lists, a machine row of every
+// volume holding every thing and every box it may name, and a row of the boxes on
+// Kubernetes under every bound a quota has, every text stored at exactly its bound.
 // Each row's texts are held to their bounds AS STORED, so the whole row is held
 // to the sum, under coord.MaxNodeStatusRowBytes; an MCP row past it only by its
 // unlisted keys, which are cut by count.
@@ -459,6 +465,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusOwn, Node: "n1"},
 		{Class: coord.NodeStatusGrowth, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMachine, Node: "pod.example.com"},
+		{Class: coord.NodeStatusBoxPods, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},
 	} {

@@ -100,8 +100,9 @@ type puller struct {
 	// the consumer's own count: arrived is that count at the newest one, or at the
 	// open. A step past it is a delivery that never reached this client
 	// ([jsapi.ErrDeliveryLost]), as a reconnect loses what was on the wire, which the
-	// broker sends again only once its ack window ends, behind everything newer.
-	// begun is one having arrived, or been in flight at the open ([puller.lostBefore]).
+	// broker sends again only once its ack window ends, behind everything newer. A
+	// step back is a consumer made anew, or an older copy of it, standing elsewhere.
+	// begun is one having arrived, or been in flight at the open ([puller.outOfStep]).
 	counting, begun bool
 	arrived         uint64
 	// owner hands back the records of an attachment's pull (mailbox.go): those
@@ -175,16 +176,13 @@ func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
 	p.begun = info.NumAckPending > 0
 }
 
-// lostBefore is the consumer having counted deliveries before this one that never
-// arrived. NOT where they are all this record's own, on the first to arrive: the handle
-// closed before this one was handed it and gave it back, and nothing else is missing.
-// Held under p.mu.
-func (p *puller) lostBefore(meta *nats.MsgMetadata) bool {
-	if meta.Sequence.Consumer <= p.arrived+1 {
-		return false
-	}
-	missed := meta.Sequence.Consumer - p.arrived - 1
-	return p.begun || missed != meta.NumDelivered-1
+// outOfStep is a delivery the consumer did not count next: what lies between never
+// arrived. NOT where all it missed is this record's own, on the first to arrive: the
+// handle closed before this one was handed it and gave it back, and nothing else is
+// missing. A count gone back is never that. Held under p.mu.
+func (p *puller) outOfStep(meta *nats.MsgMetadata) bool {
+	handedOver := !p.begun && meta.Sequence.Consumer == p.arrived+meta.NumDelivered
+	return meta.Sequence.Consumer != p.arrived+1 && !handedOver
 }
 
 // close ends the standing inbox. What it had buffered is dropped with it,
@@ -313,7 +311,7 @@ func (p *puller) deliver(msg *nats.Msg) {
 		if p.counted {
 			p.behind = meta.NumPending
 			if p.counting {
-				if p.lostBefore(meta) && p.failure == nil {
+				if p.outOfStep(meta) && p.failure == nil {
 					p.failure = fmt.Errorf("%w: %s counted delivery %d after %d",
 						jsapi.ErrDeliveryLost, p.key.consumer, meta.Sequence.Consumer, p.arrived)
 				}

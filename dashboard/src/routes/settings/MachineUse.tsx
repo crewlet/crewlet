@@ -19,10 +19,9 @@ import {
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { plainSeat } from "~/app/frame/cells.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
-import { fmtBytes, plural } from "~/lib/format.ts";
+import { fmtBytes, fmtCores, plural } from "~/lib/format.ts";
 import { useSeatBadgeOf } from "~/lib/seats.ts";
 import type { MachineReading } from "~/protocol/index.ts";
-import { cores } from "./Machine.tsx";
 
 /** What something uses, each figure undefined where it was not measured. */
 interface Share {
@@ -129,7 +128,7 @@ export function MachineUseCard({ machine }: { machine: MachineReading | undefine
             shrink: true,
             sortValue: (u) => u.cores ?? null,
             cell: (u) => (
-              <TableNumberCell value={u.cores} format={cores} emptyLabel="Not measured" />
+              <TableNumberCell value={u.cores} format={fmtCores} emptyLabel="Not measured" />
             ),
           },
           {

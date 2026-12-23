@@ -48,6 +48,10 @@ type DomainLog struct {
 	// record its own ([DomainLog.replyArrival]). Fixed at open.
 	arrival time.Duration
 
+	// leader asks the stream's leader what the client has no call for
+	// ([DomainLog.Since]), each reply given the largest record's arrival.
+	leader *jsapi.Leader
+
 	// copies reads records ([DomainLog.At], [DomainLog.LastSeq]) through
 	// consumers on the leader's own copy ([copyRead]) where a leaf's link
 	// stands between connection and leader and the leader's reply of the
@@ -94,17 +98,18 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 		info: func(ctx context.Context) (*jetstream.StreamInfo, error) {
 			// A HANDLE OF THIS REQUEST'S OWN — see [DomainLog.info].
 			//metaterm:bound l.info is asked only through jsprovision.ReadWith (DomainLog.stateInfo)
-			fresh, err := q.js.Stream(ctx, stream)
-			if err != nil {
-				return nil, err
+			fresh, readErr := q.js.Stream(ctx, stream)
+			if readErr != nil {
+				return nil, readErr
 			}
 			return fresh.CachedInfo(), nil
 		}}
+	leader, err := jsapi.NewLeader(q.js, stream)
+	if err != nil {
+		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
+	}
+	l.leader = leader.Carrying(q.largestMessage(s), q.link.pace)
 	if !q.leaderCarries(q.largestMessage(s)) {
-		leader, err := jsapi.NewLeader(q.js, stream)
-		if err != nil {
-			return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
-		}
 		l.copies = q.copiesOf(stream, leader)
 	}
 	l.noteMembers(s.CachedInfo())
@@ -362,6 +367,31 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	return msg.Subject, msg.Data, msg.Time, true, nil
 }
 
+// Since is the oldest record the log holds that was stored at or after the instant
+// at, and when it was stored; false with a nil error where it holds none.
+//
+// "NONE" IS ONE LEADER'S ANSWER, and a leader the cluster has just replaced answers
+// from its own copy until it steps down, so a caller pairing it with an end it read
+// elsewhere checks the record at that end ([statelog.StartAfter]). Across a leaf's
+// link it reads headers alone.
+func (l *DomainLog) Since(ctx context.Context, at time.Time) (seq uint64, storedAt time.Time, ok bool, err error) {
+	if l.copies != nil {
+		seq, storedAt, err = l.copies.since(ctx, at)
+	} else {
+		var msg jsapi.Message
+		msg, err = l.leader.Since(ctx, at)
+		if errors.Is(err, jsapi.ErrNoMessage) {
+			return 0, time.Time{}, false, nil
+		}
+		seq, storedAt = msg.Sequence, msg.Time
+	}
+	if err != nil {
+		return 0, time.Time{}, false, fmt.Errorf("jetstream: read %q since %s: %w", l.name,
+			at.UTC().Format(time.RFC3339Nano), err)
+	}
+	return seq, storedAt, seq > 0, nil
+}
+
 // LogStats is everything the retention gate reads about a log, in ONE answer,
 // for [DomainLog.Bounds]'s reason: a byte count from before a purge paired
 // with a first sequence from after it publishes a headroom figure for a state
@@ -383,6 +413,10 @@ type LogStats struct {
 	// CreatedAt is the creation instant the stream's identity is keyed to
 	// ([statelog.StreamCreatedAt]), which is what detects a recreated one.
 	CreatedAt time.Time
+
+	// OldestAge is how old the first record held is by the leader that answered, the
+	// clock that stamped it; zero where the log holds none.
+	OldestAge time.Duration
 }
 
 // Clock reads the log's clock now: the timestamp its stream's leader puts on
@@ -421,6 +455,9 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 	}
 	if info.Config.MaxBytes > 0 {
 		stats.MaxBytes = uint64(info.Config.MaxBytes)
+	}
+	if info.State.Msgs > 0 && !info.State.FirstTime.IsZero() && !info.TimeStamp.IsZero() {
+		stats.OldestAge = max(0, info.TimeStamp.Sub(info.State.FirstTime))
 	}
 	return stats, nil
 }

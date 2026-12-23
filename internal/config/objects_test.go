@@ -13,7 +13,7 @@ import (
 // zero block is the nats backend, and a complete bucket is accepted.
 func TestTheObjectsBlockIsValidated(t *testing.T) {
 	t.Parallel()
-	bucket := config.ObjectsS3{Region: "us-east-1", Bucket: "files"}
+	bucket := config.S3Bucket{Region: "us-east-1", Bucket: "files"}
 	for name, tc := range map[string]struct {
 		objects config.StoreObjects
 		refuse  string // "" = accepted
@@ -21,15 +21,15 @@ func TestTheObjectsBlockIsValidated(t *testing.T) {
 		"the zero block": {config.StoreObjects{}, ""},
 		"nats named":     {config.StoreObjects{Backend: config.ObjectBackendNATS}, ""},
 		"a bucket":       {config.StoreObjects{Backend: config.ObjectBackendS3, S3: bucket}, ""},
-		"a bucket with keys": {config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+		"a bucket with keys": {config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 			Region: "auto", Bucket: "files", Endpoint: "https://example.com",
 			AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example"}}, ""},
 		"an unknown backend": {config.StoreObjects{Backend: "disk"}, "store.objects.backend"},
 		"s3 and no bucket": {config.StoreObjects{Backend: config.ObjectBackendS3,
-			S3: config.ObjectsS3{Region: "us-east-1"}}, "store.objects.s3.bucket"},
+			S3: config.S3Bucket{Region: "us-east-1"}}, "store.objects.s3.bucket"},
 		"s3 and no region": {config.StoreObjects{Backend: config.ObjectBackendS3,
-			S3: config.ObjectsS3{Bucket: "files"}}, "store.objects.s3.region"},
-		"half a key": {config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+			S3: config.S3Bucket{Bucket: "files"}}, "store.objects.s3.region"},
+		"half a key": {config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 			Region: "us-east-1", Bucket: "files", AccessKeyID: "AKIAEXAMPLE"}}, "store.objects.s3"},
 		"a bucket nats would ignore": {config.StoreObjects{S3: bucket}, "store.objects.s3"},
 	} {
@@ -108,7 +108,7 @@ func TestAnS3EndpointNoRequestCanReachIsRefused(t *testing.T) {
 			b := config.RunnableBootstrap()
 			b.Stream.StoreDir = t.TempDir()
 			b.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3,
-				S3: config.ObjectsS3{Endpoint: endpoint, Region: "us-east-1", Bucket: "files"}}
+				S3: config.S3Bucket{Endpoint: endpoint, Region: "us-east-1", Bucket: "files"}}
 			err := b.Validate()
 			switch {
 			case !refused && err != nil:
@@ -131,7 +131,7 @@ func TestTheObjectsIdentityNamesWhereTheFilesAre(t *testing.T) {
 	if got := nats.Identity(); got != "nats" {
 		t.Fatalf("the default identity is %q", got)
 	}
-	a := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+	a := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: "https://s3.example.com/", Region: "us-east-1", Bucket: "files", Prefix: "acme/",
 		AccessKeyID: "one", SecretAccessKey: "x"}}
 	b := a

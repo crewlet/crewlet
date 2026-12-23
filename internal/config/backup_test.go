@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 const backupStore = "store:\n  path: /var/lib/crewlet/crewlet.db\n"
@@ -37,6 +38,13 @@ func TestAnUnsetBackupBlockIsTheScheduleOn(t *testing.T) {
 	none := 0
 	if got := (Backup{KeepDaily: &none}).Daily(); got != 0 {
 		t.Errorf("keep_daily: 0 keeps %d", got)
+	}
+	// NO BUCKET NOBODY NAMED, the one the company's files are in included.
+	if o := b.Offsite; o.On() || o.Last() != 4 || o.Daily() != 14 {
+		t.Errorf("off site: on %v, the last %d and %d daily; want off, and 4 and 14 once on", o.On(), o.Last(), o.Daily())
+	}
+	if got := (BackupOffsite{KeepDaily: &none}).Daily(); got != 0 {
+		t.Errorf("offsite.keep_daily: 0 keeps %d", got)
 	}
 }
 
@@ -67,6 +75,12 @@ func TestBackupSettingsAreHeldToWhatTheyCanDo(t *testing.T) {
 	t.Parallel()
 	seats := "node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
 		"stream:\n  leaf:\n    urls: [nats://node-a.example.com:7422]\ncoordination:\n  type: embedded-kv\n"
+	bucket := "backup:\n  offsite:\n    s3:\n      bucket: acme-backups\n      region: eu-central-1\n"
+	// filesIn is the company's files in the same bucket, of what more its block says.
+	filesIn := func(more string) string {
+		return backupStore + "  objects:\n    backend: s3\n    s3:\n      bucket: acme-backups\n" +
+			"      region: eu-central-1\n" + more + bucket
+	}
 	operate := "operate:\n  credential_sha256: " + strings.Repeat("ab", 32) +
 		"\n  allowed_sources: [10.0.0.0/8]\n  backup_dir: /srv/operate\n"
 	for _, tc := range []struct {
@@ -90,6 +104,32 @@ func TestBackupSettingsAreHeldToWhatTheyCanDo(t *testing.T) {
 		{"a store in memory", "store:\n  path: \":memory:\"\nbackup:\n  enabled: true\n", "backup", ErrConflict},
 		{"a node that holds no data", seats + "backup:\n  enabled: true\n", "backup", ErrConflict},
 		{"a directory on a node that holds no data", seats + "backup:\n  dir: /srv/b\n", "backup", ErrConflict},
+		{"a bucket on a node that holds no data", seats + bucket, "backup", ErrConflict},
+		{"a bucket with no name", "backup:\n  offsite:\n    s3:\n      region: eu-central-1\n",
+			"backup.offsite.s3.bucket", ErrMissing},
+		{"a bucket with no region", "backup:\n  offsite:\n    s3:\n      bucket: acme-backups\n",
+			"backup.offsite.s3.region", ErrMissing},
+		{"how many to keep in no bucket", "backup:\n  offsite:\n    keep_last: 3\n",
+			"backup.offsite.s3.bucket", ErrMissing},
+		{"half a bucket's key", bucket + "      access_key_id: abc\n", "backup.offsite.s3", ErrConflict},
+		{"a bucket whose name is past its bound", "backup:\n  offsite:\n    s3:\n      region: eu-central-1\n      bucket: " +
+			strings.Repeat("b", MaxS3BucketLength+1) + "\n", "backup.offsite.s3.bucket", ErrOutOfRange},
+		{"a bucket whose address is past its bound", bucket + "      endpoint: https://minio.example/" +
+			strings.Repeat("a", MaxExternalURLLength) + "\n", "backup.offsite.s3.endpoint", ErrOutOfRange},
+		{"a bucket at no address", bucket + "      endpoint: minio.example\n",
+			"backup.offsite.s3.endpoint", ErrShape},
+		{"a bucket's prefix with no room for a key", bucket + "      prefix: " +
+			strings.Repeat("p", MaxBackupPrefixBytes+1) + "\n", "backup.offsite.s3.prefix", ErrOutOfRange},
+		{"where the company's files are", filesIn("") + "      prefix: files/\n", "backup.offsite.s3.prefix", ErrConflict},
+		{"at the prefix of the company's files", filesIn("      prefix: acme/\n") + "      prefix: acme/\n",
+			"backup.offsite.s3.prefix", ErrConflict},
+		// A NODE CALLED acme would have the live files in its part.
+		{"around the company's files", filesIn("      prefix: acme/\n"), "backup.offsite.s3.prefix", ErrConflict},
+		{"around them, its address spelled another way",
+			filesIn("      prefix: acme/\n      endpoint: https://minio.example/\n") + "      endpoint: https://minio.example\n",
+			"backup.offsite.s3.prefix", ErrConflict},
+		{"a negative count in the bucket", bucket + "    keep_last: -1\n", "backup.offsite.keep_last", ErrOutOfRange},
+		{"too many days in the bucket", bucket + "    keep_daily: 367\n", "backup.offsite.keep_daily", ErrOutOfRange},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -112,6 +152,13 @@ func TestBackupSettingsAreHeldToWhatTheyCanDo(t *testing.T) {
 	}{
 		{"every setting stated", backupStore + "backup:\n  enabled: true\n  dir: /srv/backups\n" +
 			"  interval: 12h\n  keep_last: 100\n  keep_daily: 366\n", true},
+		{"a bucket of their own beside the company's files'", backupStore + "  objects:\n    backend: s3\n    s3:\n" +
+			"      bucket: acme-files\n      region: eu-central-1\n" + bucket, true},
+		{"a prefix of their own in the company's bucket", filesIn("") + "      prefix: backups/\n", true},
+		{"a prefix beside the files'", filesIn("      prefix: acme/\n") + "      prefix: acme-backups/\n", true},
+		{"a prefix under the files'", filesIn("      prefix: acme/\n") + "      prefix: acme/backups/\n", true},
+		{"the files' prefix in a bucket of the same name elsewhere",
+			filesIn("      prefix: acme/\n") + "      endpoint: https://minio.example\n", true},
 		// THE HALF IS THE ENGINE FLOOR'S RULE: under `operator` the age that
 		// matters is the acknowledgement's, which this schedule never writes.
 		{"a slow interval where the trim waits on a person", backupStore +
@@ -133,6 +180,15 @@ func TestBackupSettingsAreHeldToWhatTheyCanDo(t *testing.T) {
 				t.Errorf("BacksUp is %v, want %v", got, tc.backsUp)
 			}
 		})
+	}
+}
+
+// THE COMPANY'S FILES ARE WHERE THE BACKUPS ARE KEPT OFF: the refusal goes by the
+// directory every file's name starts with, and says nothing once that one moves.
+func TestTheBackupsAreKeptOffWhereTheFilesAre(t *testing.T) {
+	t.Parallel()
+	if name := objstore.KeyAt(time.Now()).Name(); !strings.HasPrefix(name, filesUnder) {
+		t.Errorf("a file is named %s, not under %s", name, filesUnder)
 	}
 }
 

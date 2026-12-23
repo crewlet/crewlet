@@ -114,6 +114,18 @@ func (l *suiteLog) Bounds(context.Context) (uint64, uint64, error) {
 	return l.first, uint64(len(l.records)), nil
 }
 
+// Since is the oldest record held that was stored at or after at.
+func (l *suiteLog) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq := max(l.first, 1); seq <= uint64(len(l.records)); seq++ {
+		if stored := l.storedAt(seq); !stored.Before(at) { //fixedwait:stated the instants the test stored its records at
+			return seq, stored, true, nil
+		}
+	}
+	return 0, time.Time{}, false, nil
+}
+
 // Ends is Bounds in the shape the zero fence reads.
 func (l *suiteLog) Ends(ctx context.Context) (statelog.LogEnds, error) {
 	first, last, err := l.Bounds(ctx)
