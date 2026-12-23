@@ -304,10 +304,9 @@ func TestARetryThroughALaggingApplierWritesNoSecondRecord(t *testing.T) {
 	if got.err != nil || !got.res.Complete() {
 		t.Fatalf("the retry: %v (%+v)", got.err, got.res)
 	}
-	if d := byDomain(got.res)[trackerName]; d.Outcome != statelog.OutcomeApplied ||
-		d.Position != held.Position {
-		t.Fatalf("the tracker answered the retry %+v, want applied at %s — where "+
-			"the first gesture's record landed", d, held.Position)
+	if res := requireGate(t, s, "the retry", byDomain(got.res)[trackerName]); res.Position != held.Position {
+		t.Fatalf("the retry applied at %s, want %s — where the first gesture's record landed",
+			res.Position, held.Position)
 	}
 	for domain, n := range appends(recs) {
 		if n != appended[domain] {

@@ -131,8 +131,8 @@ func TestDeadContextIsUnknownNotRefusal(t *testing.T) {
 		{"ListLive", func() error { _, err := b.ListLive(ctx, coord.ClassNode); return err }},
 		{"WatchLive", func() error { _, err := b.WatchLive(ctx, coord.ClassNode); return err }},
 		{"Now", func() error { _, err := b.Now(ctx, coord.ClassNode); return err }},
-		{"PreferredResources", func() error {
-			_, err := b.PreferredResources(ctx, coord.ClassSeat, "node-a")
+		{"PreferredNodes", func() error {
+			_, err := b.PreferredNodes(ctx, coord.ClassSeat)
 			return err
 		}},
 		{"FleetProtocolFloor", func() error {

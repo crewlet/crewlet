@@ -182,7 +182,7 @@ func (p *Product) replies(ctx context.Context, call growth.Call) (made, []reply,
 		text, _ := obj["text"].(string)
 		text = strings.TrimSpace(text)
 		switch n := utf8.RuneCountInString(text); {
-		case !pathValue().MatchString(id) || seen[id]:
+		case !isID(id) || seen[id]:
 			return made{}, nil, invalid("`replies[%d].review` is a review's ID, once.", i)
 		case n == 0 || n > replyLimit:
 			return made{}, nil, invalid("`replies[%d].text` is 1 to %d characters; it is %d.", i, replyLimit, n)
@@ -327,7 +327,7 @@ func (p *Product) applyReplies(ctx context.Context, call growth.Call, approved s
 		p.note(ctx, growth.StepVoid, rec)
 		return nil, growth.ErrMoved
 	}
-	act, cancel := context.WithTimeout(ctx, p.applyBound)
+	act, cancel := context.WithTimeout(ctx, growth.ApplyBound)
 	defer cancel()
 	out := Posted{App: m.app}
 	failed, unknown := 0, false

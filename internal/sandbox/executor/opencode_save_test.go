@@ -295,9 +295,9 @@ func TestAnOpenCodeSaveWhoseExportFailsLeavesNothing(t *testing.T) {
 }
 
 // AN OPENCODE SAVE OF A RELEASE NO BOX CONTINUES IS REFUSED UNPACKED: a record
-// naming a release other than the one whose sessions continue in another box
-// (one before it, one past it, none read) fails the save before its script
-// runs, as one no box of this build continues, OpenCode asked nothing. The
+// naming a release below the oldest whose sessions continue, or none the rule
+// reads (a pre-release, none at all), fails the save before its script runs, as
+// one no box of this build continues, OpenCode asked nothing. The
 // save's own gate, the releases a save beside a running server was measured on,
 // is held at the harness (TestAnOpenCodeSaveOfAReleaseNoProbeMeasuredWritesNoScript).
 //
@@ -305,7 +305,7 @@ func TestAnOpenCodeSaveWhoseExportFailsLeavesNothing(t *testing.T) {
 // unmeasured instead.
 func TestAnOpenCodeSaveOfAReleaseNoBoxContinuesIsRefusedUnpacked(t *testing.T) {
 	t.Parallel()
-	for _, release := range []string{"2.1.5", "2.4.0", ""} {
+	for _, release := range []string{"2.1.5", "2.4.0-beta.1", ""} {
 		t.Run("release "+strconv.Quote(release), func(t *testing.T) {
 			t.Parallel()
 			runner, b, dir := openCodeSaving(t, release, "")

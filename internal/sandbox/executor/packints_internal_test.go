@@ -62,8 +62,11 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
 		scripts[h.Name()+"'s fresh run"] = h.Script(req, h.Session(req), p, "")
 		req.Resume = id
-		scripts[h.Name()+"'s continued run"] = h.Script(req, Session{ID: id, Continues: true, Fresh: fresh,
-			Replaces: true}, p, "")
+		continued := Session{ID: id, Continues: true, Fresh: fresh, Replaces: true}
+		if g, ok := h.(inPlaceGate); ok { // a writer the rule reads, or its script compares nothing
+			continued = continued.by(g.releases().floor)
+		}
+		scripts[h.Name()+"'s continued run"] = h.Script(req, continued, p, "")
 		c, ok := h.(interface {
 			carrier
 			saver
@@ -92,7 +95,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true,
-		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
+		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "releaserule.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")
 	if err != nil {

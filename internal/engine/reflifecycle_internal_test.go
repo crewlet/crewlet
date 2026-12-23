@@ -137,9 +137,7 @@ func (lc *refLifecycle) seatPush(t *testing.T, seat string, repo *gitlet.RepoDet
 		WrittenFor: types.ForNobody(), Via: gitlet.ViaEngine, Node: lc.node.id, ReceivedAt: time.Now().UTC(),
 		Commands: []gitlet.Command{{Ref: ref, Old: gitlet.ZeroOID, New: oid}}}
 	res, err := lc.node.router.Code().Propose(t.Context(), push)
-	if err != nil || res.Outcome != statelog.OutcomeApplied || res.Answer.Commands[0].Result != gitlet.ResultOK {
-		t.Fatalf("%s's earlier write of %s = %+v, %v", seat, ref, res, err)
-	}
+	requirePushed(t, lc.node, seat+"'s earlier write of "+ref, res, err)
 }
 
 // pass is the node's code-retention duty's pass on the clock at, its holds

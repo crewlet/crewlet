@@ -443,7 +443,7 @@ func TestAGrokSessionCarriesToAnotherBoxsHome(t *testing.T) {
 	archive, _ := os.ReadFile(from.WorkDir() + "/held")
 	_ = os.WriteFile(to.SessionCarried(), archive, 0o600)
 	gate := grokBoxVersion + grokSessionGate(Session{ID: session, Continues: true,
-		Fresh: "11111111-2222-4333-8444-0000000000a9"}, to, false) + `printf '%s %s %s %s' "$s" "$sf" "$k" "$w"`
+		Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported()), to, false) + `printf '%s %s %s %s' "$s" "$sf" "$k" "$w"`
 	out, err := exec.Command("sh", "-c", gate).Output() //nolint:gosec // the test's own script
 	if err != nil || string(out) != session+" -r yes " {
 		t.Fatalf("the gate answered %q (%v), want the session continued", out, err)
@@ -904,7 +904,7 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 		s := Session{ID: session}
 		req := sandbox.RunRequest{Brief: "Do the task.", System: system}
 		if i > 0 {
-			s = Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}
+			s = Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported())
 			req.Resume = session
 		}
 		if _, err := (Grok{}).WriteConfig(t.Context(), box, req, s, paths); err != nil {
@@ -942,7 +942,7 @@ func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
 	}{
 		"fresh": {sandbox.RunRequest{Brief: "Do the task."}, Session{ID: session}},
 		"resumed": {sandbox.RunRequest{Brief: "Go on.", Resume: session, Limits: sandbox.Limits{MaxTurns: 3}},
-			Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+			Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported())},
 	} {
 		launches := 0
 		script := grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)
@@ -1014,7 +1014,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		s   Session
 	}{
 		"fresh":   {fresh, Session{ID: session}},
-		"resumed": {resumed, Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+		"resumed": {resumed, Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}.by(grokSupported())},
 	} {
 		var lines []string
 		for line := range strings.Lines(grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)) {

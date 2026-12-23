@@ -11,9 +11,9 @@ import (
 
 // The per-node turn concurrency gate.
 //
-// A seat is already serial (a durable mailbox, one batch at a time), but how
-// many seats run at once is the placement policy's fair share, not a statement
-// about the host. This knob bounds it. It is per node (Tier A): a fleet's
+// How many seats a node holds is decided over the whole fleet
+// (internal/seat/placement), which says nothing of how many turns this host can
+// carry at once. This knob bounds those. It is per node (Tier A): a fleet's
 // ceiling is N x this value, sized against the machine an operator owns.
 //
 // A turn waits rather than being refused: a refusal sends the trigger back to

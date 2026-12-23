@@ -171,7 +171,7 @@ func NewRequestWith(op growth.Operation, path, query map[string]string, body map
 		name := m[1 : len(m)-1]
 		named[name] = true
 		v, ok := path[name]
-		if !ok || strings.Trim(v, ".") == "" || !valid(name, v) {
+		if !ok || growth.DotsOnly(v) || !valid(name, v) {
 			missing = append(missing, name)
 			return m
 		}

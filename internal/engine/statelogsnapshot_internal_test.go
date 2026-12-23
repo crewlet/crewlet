@@ -753,10 +753,7 @@ func strandingEvents() []strandingEvent {
 			return e, func() {
 				running := e.core.Load().log.Domain(worklet.Domain{}.Name())
 				spec := running.spec
-				if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-					res.Outcome != statelog.OutcomeApplied {
-					t.Fatalf("a write before the rebuild: %+v, %v", res, err)
-				}
+				mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
 				rebuildLog(t, js, spec)
 				e.core.Load().log.publishPositions(t.Context())
 				view, err := e.ReanchorStatus(t.Context(), spec.Name)

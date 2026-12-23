@@ -58,9 +58,7 @@ func TestTheRetentionDutyExpiresAnIdleSeatBranchNoRunHolds(t *testing.T) {
 			WrittenFor: types.ForNobody(), Via: gitlet.ViaEngine, Node: e.id, ReceivedAt: time.Now().UTC(),
 			Commands: []gitlet.Command{{Ref: ref, Old: gitlet.ZeroOID, New: oidAt(i)}}}
 		res, err := e.router.Code().Propose(t.Context(), push)
-		if err != nil || res.Outcome != statelog.OutcomeApplied || res.Answer.Commands[0].Result != gitlet.ResultOK {
-			t.Fatalf("the seat's write of %s = %+v, %v", ref, res, err)
-		}
+		requirePushed(t, e, "the seat's write of "+ref, res, err)
 	}
 	// A PARKED RUN'S ROW HOLDS ONE OF THEM.
 	row := sandbox.PendingRun{TurnID: "run-parked", AgentHandle: "elsewhere", Status: sandbox.StatusAwaiting,

@@ -45,7 +45,7 @@ func TestAStoreCountEndsInTheBoxAtItsBound(t *testing.T) {
 	q := shellword.Quote
 	member := func(prog string) string { return `sh -c ` + q(`echo $$ >> `+q(pids)+`; exec `+prog) }
 	count := member(`cat `+q(record)) + ` | ` + member(`awk '{ n++ } END { print "requests " n + 0 }'`)
-	res, err := box.Exec(t.Context(), boundedInBox(count, time.Second), sandbox.ExecOptions{TimeoutSec: 60})
+	res, err := box.Exec(t.Context(), sandbox.BoundedInBox(count, time.Second), sandbox.ExecOptions{TimeoutSec: 60})
 	if err != nil {
 		t.Fatalf("Exec: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestAStoreCountEndingInTimeEndsItsWatcher(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = box.Close(t.Context()) })
 	bound := time.Duration(1_000_000+os.Getpid()) * time.Second
-	res, err := box.Exec(t.Context(), boundedInBox(`echo requests 3`, bound), sandbox.ExecOptions{TimeoutSec: 60})
+	res, err := box.Exec(t.Context(), sandbox.BoundedInBox(`echo requests 3`, bound), sandbox.ExecOptions{TimeoutSec: 60})
 	if err != nil || strings.TrimSpace(res.Stdout) != "requests 3" || res.ExitCode != 0 {
 		t.Fatalf("Exec answered %+v, %v; want requests 3", res, err)
 	}

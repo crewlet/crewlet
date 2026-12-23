@@ -42,7 +42,7 @@ func TestAnAgentsTrackerWriteFromABuildWithoutTheCarrierRunsForNobody(t *testing
 	e, _ := aRunningNodeOf(t, nativeCleanupCompany)
 	at := time.Now().UTC()
 	key := fmt.Sprintf("C%05d", seededProjects.Add(1))
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), statelog.NewOpID(at, "project"),
 			worklet.ProjectSubject(key), "", worklet.Project{V: worklet.DocumentVersion, Key: key,
 				Name: "Roll " + key, CreatedAt: at, UpdatedAt: at}, worklet.ChangeProjectCreated, nil)
@@ -70,7 +70,7 @@ func TestAnAgentsTrackerWriteFromABuildWithoutTheCarrierRunsForNobody(t *testing
 	task := worklet.Task{V: worklet.DocumentVersion, ID: id, Project: key, Type: "task", Title: "close it",
 		Assignee: "ceo", Status: worklet.StatusTodo, StatusGroup: worklet.GroupNotStarted,
 		Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}
-	mustApply(t, "the older node's agent write", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the older node's agent write", func() (worklet.WriteResult, error) {
 		return tracker.CreateTask(t.Context(), statelog.NewOpID(at, "create"), task,
 			worklet.Wake{Kind: worklet.ChangeCreated, After: task}.Notify(nil))
 	})

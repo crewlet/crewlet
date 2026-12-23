@@ -69,7 +69,7 @@ Apple Ads gives an API user a role per ad account in its own interface; the API 
 | `operate` | Also make, at once, a change that raises no spend and publishes nothing (a pause, a lowered budget, bid or target CPA, a rename, a negative keyword, an image upload, a creative or location group nothing uses yet), and ask for any spend or creative customers see |
 | `administer` | Also ask for ad account changes and deletes, which Apple cannot undo |
 
-A seat names the ad accounts it may touch (`ad_accounts`, required while on). Every object a call names, in its path or its body, is read under that ad account and refused if Apple answers it for another; a budget order may name the seat's ad accounts alone.
+A seat names the ad accounts it may touch (`ad_accounts`, required while on). Every object a call names, in its path or its body, is read under that ad account and refused if Apple answers it for another; a budget order may name the seat's ad accounts alone. An ID is letters, digits and `. _ ~ : -`, never dots alone; any other is refused.
 
 ## The agents' tools
 

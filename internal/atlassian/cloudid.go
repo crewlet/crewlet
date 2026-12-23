@@ -39,7 +39,9 @@ const (
 )
 
 // cloudIDShape is a cloud id as Atlassian issues them: a UUID.
-var cloudIDShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var cloudIDShape = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+})
 
 // TenantInfoError is a lookup that did not yield a cloud id: the address
 // asked and a short cause, which every surface names, and the error beneath
@@ -199,7 +201,7 @@ func (c *CloudIDs) read(ctx context.Context, address string) (string, error) {
 		return "", fail("the answer names no cloudId", nil)
 	}
 	id := strings.ToLower(strings.TrimSpace(*answer.CloudID))
-	if !cloudIDShape.MatchString(id) {
+	if !cloudIDShape().MatchString(id) {
 		return "", fail("the answer's cloudId is not a cloud id", nil)
 	}
 	return id, nil

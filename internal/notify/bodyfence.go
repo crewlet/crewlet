@@ -1,10 +1,12 @@
 package notify
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -84,6 +86,24 @@ func Happening(did string, facts ...types.NotificationFact) *types.NotificationE
 		said.Facts = append(said.Facts, f)
 	}
 	return said
+}
+
+// shortCommit is how much of a commit's id a person is shown.
+const shortCommit = 12
+
+// HappeningAt is [Happening] for a check that failed on commit, which it states
+// second, short, after what the check is of: the run it reaches may have pushed
+// a newer one since. An id that is no whole one is left out.
+func HappeningAt(commit, did string, facts ...types.NotificationFact) *types.NotificationEvent {
+	if !gitref.ValidOID(commit) {
+		return Happening(did, facts...)
+	}
+	stated := Happening(did, slices.Insert(slices.Clone(facts), min(1, len(facts)),
+		types.NotificationFact{Label: "Commit", Value: commit[:shortCommit]})...)
+	if stated != nil {
+		stated.Commit = commit
+	}
+	return stated
 }
 
 // Provenance is what a notification's body is and who wrote it, as its fence

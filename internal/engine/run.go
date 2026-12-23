@@ -2361,6 +2361,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// repository's maintenance by ([estate.Router.Maintainer]), so a beat
 		// whose status read overran must still say it ([Engine.gitBackground]).
 		GitBackground: e.gitBackground(),
+		// What the seats are spread over the nodes by: what each one's runs use of a
+		// machine on average, and what this one has room for.
+		Loads: e.seatLoads,
+		Room:  e.seatsRoom,
 		// Which roles the company needs, off the current epoch: git only where it
 		// hosts code, so a fleet declaring roles without git is not told nobody
 		// serves it until it matters.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/words"
@@ -817,6 +818,12 @@ func (p Profile) AuthMeaning(said string) AuthMeaning {
 // wire.
 type Binary string
 
+// PrepareWait is how much longer a harness's start may take in a home it has
+// never started in, for one that prepares each ([Profile.PrepareArgs]). Hermes
+// Agent took 12 to 14 s (0.23.3 and 1.0.8, on a CI runner), some 70 MB of
+// packages fetched among it: five minutes are that download at 2 Mbit/s.
+const PrepareWait = 5 * time.Minute
+
 // Profile is everything the engine needs to drive one harness.
 //
 // DATA, not code, every field replaceable from YAML (`overrides`): vendors
@@ -832,6 +839,13 @@ type Profile struct {
 
 	// VersionArgs runs the harness's own version probe.
 	VersionArgs []string `yaml:"version_args,omitempty"`
+
+	// PrepareArgs start a harness that prepares each home at its first start
+	// there and whose version probe answers only in one so prepared: run where
+	// that probe failed, before it is asked again, by the doctor and by the
+	// harness's in-box runner. Whatever they start must end by itself and call
+	// no model. Empty for every other harness, whose first start is as any.
+	PrepareArgs []string `yaml:"prepare_args,omitempty"`
 
 	// CompleteArgs is the argv of one completion, before ModelArgs and
 	// before the prompt. Lists replace wholesale on override: merging two

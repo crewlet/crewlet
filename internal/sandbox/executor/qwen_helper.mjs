@@ -1897,6 +1897,8 @@ function restore() {
     const end = text.indexOf("\n")
     const head = JSON.parse(end < 0 ? text : text.slice(0, end))
     if (head?.sessionId !== sessionID) throw new Error("its first line names another session")
+    // Written over only where Qwen Code wrote it: it works in the one its first line names.
+    if (typeof head.cwd !== "string") throw new Error("its first line names no working directory")
     head.cwd = workingDir()
     const target = chatPath(config.qwenHome, sessionID)
     fs.mkdirSync(path.dirname(target), { recursive: true })

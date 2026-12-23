@@ -141,9 +141,8 @@ var protocolCases = []testCase{
 		h.refused("seat:engineer", coord.AcquireOptions{
 			Owner: "new-node:1", TTL: LongTTL, Preferred: "elsewhere", Protocol: 2,
 		}, coord.RefusedProtocol)
-		if _, moved := h.preferred(coord.ClassSeat, "elsewhere")["seat:engineer"]; moved {
-			h.t.Fatal("a claim the gate refused moved the resource's hint")
-		}
+		// The hint too: a refused claim names nobody.
+		h.requireHints(coord.ClassSeat, map[string]string{"seat:engineer": "new-node"})
 		if floor, any := h.floor(); !any || floor != old.Protocol {
 			h.t.Fatalf("FleetProtocolFloor = (%d, %v) after a gated refusal, want (%d, true)",
 				floor, any, old.Protocol)
