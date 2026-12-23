@@ -176,7 +176,8 @@ echo new >"$r/adr/2950-a-new-decision.md"
 commit "$r" "docs(adr): add a record"
 ln -s "$SCRIPT_DIR" "$r/scripts"
 merged "$r" above
-check "a lower piece's record fails until main has it" fail "$r" 2950 "2949-a-lower-pieces-decision.md"
+check "a lower piece's record fails until main has it, saying what to wait for" fail "$r" 2950 \
+	"once that piece is on main"
 git -C "$r" checkout -q main
 git -C "$r" merge -q --no-ff --no-edit change
 merged "$r" above
