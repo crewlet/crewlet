@@ -48,6 +48,10 @@ type FileRule struct {
 	// rewrites with them, such as a scope set.
 	RefreshKeys []string `json:"refresh_keys,omitempty"`
 
+	// TokenKeys are the key paths of what signs the harness in from a login file
+	// ([Profile.TokenKeys]): a copy whose own are gone is no login any more.
+	TokenKeys []string `json:"token_keys,omitempty"`
+
 	// IdentityKeys are the key paths saying which login the file is: whose
 	// account, at which provider ([Profile.IdentityKeys]).
 	IdentityKeys []string `json:"identity_keys,omitempty"`
@@ -68,6 +72,7 @@ func (p *Profile) FileRule(name string) FileRule {
 		Name:         name,
 		LoginKeys:    slices.Clone(p.LoginKeys[name]),
 		RefreshKeys:  slices.Clone(p.RefreshKeys[name]),
+		TokenKeys:    slices.Clone(p.TokenKeys[name]),
 		IdentityKeys: slices.Clone(p.IdentityKeys[name]),
 		CommentLines: slices.Contains(p.CommentLines, name),
 	}
@@ -145,8 +150,9 @@ func (r FileRule) loginPaths() [][]string {
 
 // Carry is what a refresh writes of home, a home's copy, over shared, the
 // shared copy: shared with each of its refresh keys as home holds it, a key home
-// lacks or emptied left as shared holds it, and a store's document held to the logins
-// shared holds ([KeepHandedCredentials]). Where the result means what shared
+// lacks or emptied left as shared holds it, each entry home is signed out of
+// ([FileRule.signedOut]) left whole, its expiry too, and a store's document held to
+// the logins shared holds ([KeepHandedCredentials]). Where the result means what shared
 // does it is shared, byte for byte; else it is written in shared's layout,
 // never as the home's bytes. A copy either side cannot read carries nothing:
 // shared, and the reason.
@@ -166,6 +172,12 @@ func (r FileRule) Carry(home, shared []byte) ([]byte, error) {
 		return shared, fmt.Errorf("reading the shared %s: %w", r.Name, err)
 	}
 	was, _ := r.decode(shared)
+	for _, entry := range r.signedOut(h, s) {
+		if len(entry) == 0 {
+			return shared, nil
+		}
+		dropKey(h, entry)
+	}
 	for _, key := range r.RefreshKeys {
 		carryKey(s, h, strings.Split(key, "."))
 	}
@@ -177,6 +189,45 @@ func (r FileRule) Carry(home, shared []byte) ([]byte, error) {
 		return shared, err
 	}
 	return out, nil
+}
+
+// signedOut is each entry of shared's login that home is signed out of: every token
+// shared holds there ([FileRule.TokenKeys]) is gone from home or emptied, as a
+// harness leaves the tokens of a refused refresh. An entry is what a token key's
+// last `*` stands for, and the whole file, the empty path, for a key with none. One
+// shared holds no token of says nothing.
+func (r FileRule) signedOut(home, shared map[string]any) [][]string {
+	type entry struct {
+		at   []string
+		held bool
+	}
+	entries := map[string]*entry{}
+	for _, key := range r.TokenKeys {
+		path := strings.Split(key, ".")
+		each := len(path)
+		for each > 0 && path[each-1] != "*" {
+			each--
+		}
+		for _, at := range entriesAt(shared, path[:each]) {
+			token := slices.Concat(at, path[each:])
+			if v, held := lookupKey(shared, token); !held || !heldValue(v) {
+				continue
+			}
+			id := strings.Join(at, "\x00")
+			if entries[id] == nil {
+				entries[id] = &entry{at: at}
+			}
+			v, held := lookupKey(home, token)
+			entries[id].held = entries[id].held || held && heldValue(v)
+		}
+	}
+	var out [][]string
+	for _, id := range slices.Sorted(maps.Keys(entries)) {
+		if !entries[id].held {
+			out = append(out, entries[id].at)
+		}
+	}
+	return out
 }
 
 // SameAccount reports whether home and shared, two copies of the file, are

@@ -1,8 +1,12 @@
 package sandbox
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +26,11 @@ func TestABoxThatLostItsLoginIsSignedInAgain(t *testing.T) {
 	const shared, refreshed = `{"token":"first","account":"a"}`, `{"token":"rotated","account":"a"}`
 	accounted := harnessprofile.FileRule{LoginKeys: []string{"token", "account"},
 		RefreshKeys: []string{"token"}, IdentityKeys: []string{"account"}}
-	nameless := harnessprofile.FileRule{LoginKeys: []string{"token", "account"}, RefreshKeys: []string{"token"}}
+	claude, ok := harnessprofile.Builtin("claude-code")
+	if !ok {
+		t.Fatal("no claude-code profile")
+	}
+	nameless := claude.FileRule(filepath.Base(loginRel))
 	for name, tc := range map[string]struct {
 		rule        harnessprofile.FileRule
 		holds, want string
@@ -31,14 +39,19 @@ func TestABoxThatLostItsLoginIsSignedInAgain(t *testing.T) {
 		"emptied":                          {accounted, `{"token":"","account":""}`, shared},
 		"another account's":                {accounted, `{"token":"mine","account":"b"}`, shared},
 		"refreshed, the same account":      {accounted, refreshed, refreshed},
-		"emptied, no account to tell by":   {nameless, `{"token":"","account":""}`, shared},
-		"cut off, no account to tell by":   {nameless, `{"token":"fir`, shared},
-		"refreshed, no account to tell by": {nameless, refreshed, refreshed},
+		"emptied, no account to tell by":   {nameless, claudeLogin("", "", 0), claudeLogin("access-1", "refresh-1", 1000)},
+		"cut off, no account to tell by":   {nameless, `{"claudeAiOauth":{"accessTok`, claudeLogin("access-1", "refresh-1", 1000)},
+		"no login in it any more":          {nameless, `{}`, claudeLogin("access-1", "refresh-1", 1000)},
+		"refreshed, no account to tell by": {nameless, claudeLogin("access-2", "refresh-2", 2000), claudeLogin("access-2", "refresh-2", 2000)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rules := map[string]harnessprofile.FileRule{loginRel: tc.rule}
 			b := newLoginBox(t, newDirect(t), false)
+			shared := shared
+			if !tc.rule.Mixed() {
+				shared = claudeLogin("access-1", "refresh-1", 1000)
+			}
 			writeFile(t, b.shared, shared)
 			hold := func() {
 				t.Helper()
@@ -63,6 +76,70 @@ func TestABoxThatLostItsLoginIsSignedInAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// claudeLogin is a Claude Code login file, which names no account.
+func claudeLogin(access, refresh string, expires int) string {
+	return fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"refreshToken":%q,"expiresAt":%d,"scopes":["user:inference"]}}`,
+		access, refresh, expires)
+}
+
+// A REFUSED REFRESH NEVER COSTS THE SHARED LOGIN ANOTHER BOX'S: of two boxes on one
+// Claude Code login, whichever ends first, the one whose harness emptied its copy
+// leaves the shared login byte for byte, and the other's refresh is written back.
+//
+// Mutation: carry the emptied copy's expiry, which moves the shared login off the
+// other box's seed.
+func TestARefusedRefreshLeavesTheSharedLoginToTheOtherBox(t *testing.T) {
+	t.Parallel()
+	claude, ok := harnessprofile.Builtin("claude-code")
+	if !ok {
+		t.Fatal("no claude-code profile")
+	}
+	rules := map[string]harnessprofile.FileRule{loginRel: claude.FileRule(filepath.Base(loginRel))}
+	seed, emptied := claudeLogin("access-1", "refresh-1", 1000), claudeLogin("", "", 0)
+	refreshed := claudeLogin("access-2", "refresh-2", 2000)
+	for name, ends := range map[string][]string{
+		"the emptied one first":   {emptied, refreshed},
+		"the refreshed one first": {refreshed, emptied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shared := filepath.Join(t.TempDir(), "credentials.json")
+			writeFile(t, shared, seed)
+			local := newDirect(t)
+			var boxes []Sandbox
+			for range ends {
+				boxes = append(boxes, mustCreate(t, local, Spec{Placement: Direct,
+					CredentialFiles: map[string]string{loginRel: shared}, CredentialRules: rules}))
+			}
+			want := seed
+			for i, holds := range ends {
+				writeHome(t, boxes[i], loginRel, holds)
+			}
+			for i, holds := range ends {
+				if err := boxes[i].Close(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if holds == refreshed {
+					want = refreshed
+				}
+				if got := readOr(t, shared); !sameJSON(t, got, want) {
+					t.Errorf("after end %d the shared login = %s, want %s", i+1, got, want)
+				}
+			}
+		})
+	}
+}
+
+// sameJSON reports whether a and b are one JSON value.
+func sameJSON(t *testing.T, a, b string) bool {
+	t.Helper()
+	var x, y any
+	if err := errors.Join(json.Unmarshal([]byte(a), &x), json.Unmarshal([]byte(b), &y)); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(x, y)
 }
 
 // A LOGIN NOT PUT IN IS SAID, naming the file and answering it to the launch; one

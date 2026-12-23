@@ -60,6 +60,27 @@ func identityAt(doc any, path []string) (any, bool) {
 	return each, true
 }
 
+// entriesAt is the path of each object of doc that pattern names, a `*` part standing
+// for every key there; doc's own, empty, for no pattern.
+func entriesAt(doc map[string]any, pattern []string) [][]string {
+	if len(pattern) == 0 {
+		return [][]string{{}}
+	}
+	keys := pattern[:1]
+	if pattern[0] == "*" {
+		keys = slices.Sorted(maps.Keys(doc))
+	}
+	var out [][]string
+	for _, key := range keys {
+		if below, ok := doc[key].(map[string]any); ok {
+			for _, rest := range entriesAt(below, pattern[1:]) {
+				out = append(out, append([]string{key}, rest...))
+			}
+		}
+	}
+	return out
+}
+
 // absentIdentity stands, under a `*` part, for an entry holding no value at
 // the rest of the path ([identityAt]).
 type absentIdentity struct{}

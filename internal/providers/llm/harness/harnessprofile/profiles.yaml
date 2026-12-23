@@ -439,6 +439,9 @@ claude-code:
   refresh_keys:
     .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken, claudeAiOauth.expiresAt,
       claudeAiOauth.scopes, claudeAiOauth.rateLimitTier]
+  # A refused refresh empties both and sets the expiry to 0.
+  token_keys:
+    .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken]
   token_env: "CLAUDE_CODE_OAUTH_TOKEN"
   api_key_env: "ANTHROPIC_API_KEY"
   # How each credential begins: the hint a stored one shows, and what tells
@@ -1189,6 +1192,8 @@ codex:
   # measured on a real login). A refresh keeps each.
   refresh_keys:
     auth.json: [tokens.id_token, tokens.access_token, tokens.refresh_token, last_refresh]
+  token_keys:
+    auth.json: [tokens.access_token, tokens.refresh_token]
   identity_keys:
     auth.json: [tokens.account_id, OPENAI_API_KEY, tokens.id_token.@subject]
   # CODEX_API_KEY, not OPENAI_API_KEY: `codex exec` signs its requests with the
@@ -1589,6 +1594,8 @@ qwen-code:
   refresh_keys:
     subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in,
       tokens.scope]
+  token_keys:
+    subscription_credentials.json: [tokens.access_token, tokens.refresh_token]
   identity_keys:
     subscription_credentials.json: [tokens.access_token.@subject]
   api_key_env: "OPENAI_API_KEY"
@@ -2790,6 +2797,8 @@ grok:
   refresh_keys:
     auth.json: ["*.key", "*.refresh_token", "*.expires_at", "*.create_time", "*.linked_xai_team_id",
       "*.cursor_team_id"]
+  token_keys:
+    auth.json: ["*.key", "*.refresh_token"]
   identity_keys:
     auth.json: ["*.user_id", "*.key.@subject"]
   # THE HARNESS'S OWN WORD: signed out, 2.0.15 says "set the XAI_API_KEY
@@ -3155,6 +3164,8 @@ muse-code:
   # measured).
   refresh_keys:
     auth.json: [providers.meta.access_token, providers.meta.refresh_token, providers.meta.expires_at]
+  token_keys:
+    auth.json: [providers.meta.access_token, providers.meta.refresh_token]
   identity_keys:
     auth.json: [providers.meta.access_token.@subject]
   # THE WHOLE DATA DIRECTORY, not a list of children. .local/share/muse holds
@@ -3765,13 +3776,14 @@ kimi-code:
   # (measured on 2.10.1, harnessprofile/testdata/kimi-code/refresh.measured.txt):
   # its tokens, expiry and scope (the grant of the token beside it) are
   # carried back, not token_type, which no call acts on. It names no account;
-  # its access token, a JWT (read from the bundle), is held by its subject, so
-  # a refused refresh, which empties the tokens, reads as another login and
-  # carries nothing.
+  # its access token, a JWT (read from the bundle), is held by its subject. A
+  # refused refresh empties both tokens (measured), and then carries nothing.
   login_keys:
     config.toml: [default_model, default_provider, models, providers, services, thinking]
   refresh_keys:
     kimi-code.json: [access_token, refresh_token, expires_at, expires_in, scope]
+  token_keys:
+    kimi-code.json: [access_token, refresh_token]
   identity_keys:
     config.toml: [default_provider, providers, services]
     kimi-code.json: [access_token.@subject]
@@ -4226,6 +4238,9 @@ hermes:
       providers.nous.expires_at, providers.nous.expires_in, providers.nous.scope,
       providers.nous.refresh_expires_at]
     nous_auth.json: [access_token, refresh_token, obtained_at, expires_at, scope, refresh_expires_at]
+  token_keys:
+    auth.json: [providers.nous.access_token, providers.nous.refresh_token]
+    nous_auth.json: [access_token, refresh_token]
   login_keys:
     .env: &hermes_env_keys [
       ACTUAL_API_KEY, AI_GATEWAY_API_KEY, ALIBABA_CODING_PLAN_API_KEY,
@@ -4719,6 +4734,8 @@ pi:
   # Anthropic and Copilot entries hold opaque tokens and expiry alone.
   refresh_keys:
     auth.json: ["*.access", "*.refresh", "*.expires"]
+  token_keys:
+    auth.json: ["*.access", "*.refresh"]
   identity_keys:
     auth.json: [openai-codex.accountId, "*.access.@subject"]
   # THE TUI ITSELF, because `/login` there asks which provider. 1.6.0's own
@@ -5030,6 +5047,9 @@ antigravity-cli:
           args: ["step_update", "tool_info", "parameters"]
   credential_paths: [".config/gcloud/application_default_credentials.json"]
   host_credential_paths: [".config/gcloud/application_default_credentials.json"]
+  # A person's sign-in holds a refresh token, a service account's file its key.
+  token_keys:
+    application_default_credentials.json: [refresh_token, private_key]
   identity_keys:
     application_default_credentials.json: [client_email, refresh_token]
   volatile_paths:

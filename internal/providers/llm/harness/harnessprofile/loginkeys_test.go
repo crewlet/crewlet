@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -247,6 +248,123 @@ func TestARefusedKimiCodeRefreshCarriesNothingBack(t *testing.T) {
 	if p.FileRule("kimi-code.json").SameAccount([]byte(refused), []byte(shared)) {
 		t.Error("a refused refresh's emptied kimi-code.json reads as the shared login's account, so its empty tokens carry back")
 	}
+}
+
+// A COPY WHOSE TOKENS ARE GONE IS NO LOGIN, by every built-in profile's own rule for
+// each of its login files, a new profile's included: emptied beside a changed expiry,
+// dropped, cut off or an empty document, it is not the shared login's sign-in, and
+// carries nothing, so the shared copy stays byte for byte. One with either token
+// left, or refreshed, is the login still. Where a file holds several logins each is
+// judged on its own: the others' refresh is carried.
+//
+// Mutations, each red: drop a profile's token_keys; judge by the account alone; carry
+// an emptied login's expiry; ask for every token; judge a file's logins as one.
+func TestACopyWhoseTokensAreGoneIsNoLogin(t *testing.T) {
+	t.Parallel()
+	logins := testLogins(t, "testdata/logins.json")
+	for _, name := range BuiltinNames() {
+		p, _ := Builtin(name)
+		for _, rel := range p.CredentialPaths {
+			file := filepath.Base(rel)
+			if len(p.LoginKeys[file]) > 0 {
+				continue // its login's fields say it ([FileRule.HoldsLogin])
+			}
+			rule := p.FileRule(file)
+			if len(rule.TokenKeys) == 0 {
+				t.Errorf("%s: token_keys names nothing of %s, so an emptied copy passes for a login", name, file)
+				continue
+			}
+			shared, refreshed := logins[name].Seed[file], logins[name].Refresh[file]
+			by, err := rule.Brings([]byte(shared))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(what, home string, signedIn bool, want string) {
+				t.Helper()
+				if got := rule.SignsInAs([]byte(home), []byte(shared), by); got != signedIn {
+					t.Errorf("%s: %s %s is the sign-in: %v, want %v", name, file, what, got, signedIn)
+				}
+				if got, _ := rule.Carry([]byte(home), []byte(shared)); string(got) != want {
+					t.Errorf("%s: %s %s carried\n%s\nwant\n%s", name, file, what, got, want)
+				}
+			}
+			check("cut off", refreshed[:len(refreshed)/2], false, shared)
+			check("emptied to {}", "{}", false, shared)
+			check("refreshed", refreshed, true, logins[name].Carried[file])
+			for what, blank := range map[string]any{"with its tokens emptied": "", "with its tokens dropped": nil} {
+				check(what, without(t, rule, refreshed, blank), false, shared)
+			}
+		}
+	}
+
+	rule := FileRule{Name: "auth.json", RefreshKeys: []string{"*.access", "*.refresh", "*.expires"},
+		TokenKeys: []string{"*.access", "*.refresh"}}
+	shared := `{"a":{"access":"a1","expires":1,"refresh":"r1"},"b":{"access":"b1","expires":1,"refresh":"s1"}}`
+	for name, tc := range map[string]struct {
+		home     string
+		signedIn bool
+		want     string
+	}{
+		"one login emptied, the other refreshed": {
+			`{"a":{"access":"","expires":0,"refresh":""},"b":{"access":"b2","expires":2,"refresh":"s2"}}`, false,
+			`{"a":{"access":"a1","expires":1,"refresh":"r1"},"b":{"access":"b2","expires":2,"refresh":"s2"}}`},
+		"one token of each left": {
+			`{"a":{"access":"a2","expires":2,"refresh":""},"b":{"access":"","expires":1,"refresh":"s1"}}`, true,
+			`{"a":{"access":"a2","expires":2,"refresh":"r1"},"b":{"access":"b1","expires":1,"refresh":"s1"}}`},
+	} {
+		if got := rule.SignsInAs([]byte(tc.home), []byte(shared), Brought{}); got != tc.signedIn {
+			t.Errorf("%s: the sign-in still: %v, want %v", name, got, tc.signedIn)
+		}
+		if got, err := rule.Carry([]byte(tc.home), []byte(shared)); err != nil || string(got) != tc.want {
+			t.Errorf("%s: carried\n%s\n%v; want\n%s", name, got, err, tc.want)
+		}
+	}
+	bare := `{"mode":"key","expires":1}`
+	if !(FileRule{Name: "auth.json", TokenKeys: []string{"token"}}).SignsInAs([]byte(bare), []byte(bare), Brought{}) {
+		t.Error("a shared login holding none of the named tokens is judged by them")
+	}
+	for name, tc := range map[string]struct {
+		keys any
+		says string
+	}{
+		"elsewhere": {map[string]any{"hosts.json": []any{"t"}}, `token_keys names "hosts.json"`},
+		"empty":     {map[string]any{".credentials.json": []any{}}, "token_keys..credentials.json is empty"},
+		"ending *":  {map[string]any{".credentials.json": []any{"a.*"}}, "is no key path"},
+		"a subject": {map[string]any{".credentials.json": []any{"a.@subject"}}, "is no key path"},
+	} {
+		if _, err := Load("claude-code", map[string]any{"token_keys": tc.keys}); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("token_keys %s: err = %v, want one saying %q", name, err, tc.says)
+		}
+	}
+}
+
+// without is content with each of rule's tokens blank, or gone for nil.
+func without(t *testing.T, rule FileRule, content string, blank any) string {
+	t.Helper()
+	doc, err := rule.decode([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range rule.TokenKeys {
+		path := strings.Split(key, ".")
+		at := slices.Index(path, "*") + 1
+		for _, entry := range entriesAt(doc, path[:at]) {
+			token := slices.Concat(entry, path[at:])
+			if _, held := lookupKey(doc, token); !held {
+				continue
+			}
+			if blank == nil {
+				dropKey(doc, token)
+			} else {
+				setKey(doc, token, blank)
+			}
+		}
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 // EVERY HARNESS SAYS HOW EACH LOGIN FILE TRAVELS: each built-in profile's

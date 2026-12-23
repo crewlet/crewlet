@@ -58,12 +58,19 @@ func (r FileRule) Brings(content []byte) (Brought, error) {
 // SignsInAs reports whether home, a home's copy, is still the sign-in that shared,
 // the shared copy, is, both read less what by, what the home was given, does not
 // name: the same account ([FileRule.SameAccount]), each key at the address it came
-// with. Another service's key beside them says nothing of it, and a mixed file that
-// does not read is no sign-in.
+// with. Another service's key beside them says nothing of it. A copy whose tokens are
+// gone ([FileRule.TokenKeys]) is no sign-in, whatever account the file names or does
+// not, and neither is one that does not read, of a mixed file or one with those.
 func (r FileRule) SignsInAs(home, shared []byte, by Brought) bool {
 	if !r.dotenv() {
-		if _, err := r.decode(home); err != nil && r.Mixed() {
-			return false
+		if r.Mixed() || len(r.TokenKeys) > 0 {
+			h, err := r.decode(home)
+			if err != nil {
+				return false
+			}
+			if s, err := r.decode(shared); err == nil && len(r.signedOut(h, s)) > 0 {
+				return false
+			}
 		}
 		return r.SameAccount(home, shared)
 	}
