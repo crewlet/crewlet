@@ -2359,8 +2359,7 @@ func (r *Runner) reprocessOne(ctx context.Context, w *store.Writer, rec Record) 
 // LEVEL says the run, committed whole, leaves this node holding everything the
 // log held when it closed (the broker had nothing more, the reorder buffer
 // nothing above a hole); it latches [Runner.Drained]. An error comes back with
-// the run so far, so the loop holds every record until it consumes or gives it
-// back.
+// the run so far, so the loop holds every record until it consumes or drops it.
 func (r *Runner) nextRun(ctx context.Context, tail []Record, buffer *reorderBuffer) (run []Record, level bool, err error) {
 	run = tail
 	// A run its budget ended leaves barriers in hand and their readers waiting.
