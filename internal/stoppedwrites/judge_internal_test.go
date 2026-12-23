@@ -16,7 +16,8 @@ import (
 // behind is not one, and a fault of the group itself hides the streams behind it, so
 // their silence proves nothing.
 //
-// Mutations: take every error of a stream; take the group's fault for all being well.
+// Mutations: take every error of a stream; take the group's fault for all being well; know
+// the group's write error alone.
 func TestOnlyAWriteErrorIsAStop(t *testing.T) {
 	t.Parallel()
 	broken := func(kind server.HealthZErrorType, stream, consumer, said string) server.HealthzError {
@@ -44,6 +45,11 @@ func TestOnlyAWriteErrorIsAStop(t *testing.T) {
 		"the group's own log": {
 			health: server.HealthStatus{Errors: []server.HealthzError{
 				broken(server.HealthzErrorJetStream, "", "", "JetStream meta layer write error: no space")}},
+			want: []Stop{{Scope: Metadata}}, unread: true,
+		},
+		"the group's list, no longer applied": {
+			health: server.HealthStatus{Errors: []server.HealthzError{
+				broken(server.HealthzErrorJetStream, "", "", "JetStream meta layer apply error: no space")}},
 			want: []Stop{{Scope: Metadata}}, unread: true,
 		},
 		"a group without a leader": {

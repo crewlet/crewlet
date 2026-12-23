@@ -26,9 +26,10 @@
 //
 // # What it goes by
 //
-// The check has no code for this state, only its words, "write error". A case on the
-// real server holds them, so a release that says it otherwise turns red. A copy that is
-// behind or without a majority is reported by the check in other words, and is not this.
+// The check has no code for this state, only its words: "write error", and "apply error"
+// for a member that stopped applying the list of streams and consumers. A case on the
+// real server holds the first, so a release that says it otherwise turns red. A copy that
+// is behind or without a majority is reported by the check in other words, and is not this.
 //
 // # A disk that doesn't answer
 //
@@ -58,9 +59,14 @@ import (
 // proves nothing.
 var ErrUnread = errors.New("stoppedwrites: the broker's health check did not reach its streams")
 
-// writeError is how the server's check words a write error, a stream's, its log's or a
-// consumer's (jetstream_cluster.go, isStreamHealthy; monitor.go, healthz; v2.15.3).
-const writeError = "write error"
+// The server's check words a write error, a stream's, its log's or a consumer's, as
+// writeError (jetstream_cluster.go, isStreamHealthy; monitor.go, healthz; v2.15.3), and
+// as applyError one that ended this member's copy of the list of streams until it
+// restarts (jetstream_cluster.go, setMetaWriteErr).
+const (
+	writeError = "write error"
+	applyError = "meta layer apply error"
+)
 
 // Scope is what stopped taking writes.
 type Scope string
@@ -143,7 +149,7 @@ func judge(health *server.HealthStatus) ([]Stop, error) {
 			stop.Scope = Metadata
 			unread = fmt.Errorf("%w: %s", ErrUnread, e.Error)
 		}
-		if strings.Contains(e.Error, writeError) {
+		if strings.Contains(e.Error, writeError) || strings.Contains(e.Error, applyError) {
 			stops = append(stops, stop)
 		}
 	}
