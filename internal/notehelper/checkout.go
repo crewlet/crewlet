@@ -730,17 +730,21 @@ func readNested(path string) (nestedConfig, error) {
 	return c, nil
 }
 
+// owedFile is the file under a run's checkout state naming each checkout handed
+// without its skills, another run holding the lock of the directory they go to.
+const owedFile = "owed"
+
 // handCheckouts claims, under state's lock, each checkout under work no launch
 // or firing has handed yet ([checkoutNames]) whose clone has finished
 // ([cloneFinished]) and whose skills fit what is left of this firing's bound
 // ([copyRoom]), planned before ([planCheckoutSkills]); one that does not fit
 // waits for a later firing's fresh room, which takes one whose skills alone pass
-// it with those that fit, and one that needs a shared directory's lock for a
-// firing that has it ([lockWait]), unsaid. The claims are recorded in state before
-// anything is handed: each one's instructions within the harness's limit, as a
-// session started in it reads them, all of theirs within firing ([fitFiring]), and
-// its skills copied as `<tag>:<skill>` ([copyPlanned]). What it leaves out is said
-// to said, and kept where said asks, under the lock.
+// it with those that fit; skills whose shared directory another run has locked are
+// owed ([owedFile]) by the firing that has the lock ([lockWait]). The claims are
+// recorded in state before anything is handed: each one's instructions within the
+// harness's limit, as a session started in it reads them, all of theirs within
+// firing ([fitFiring]), and its skills copied as `<tag>:<skill>` ([copyPlanned]).
+// What it leaves out is said to said, and kept where said asks, under the lock.
 func handCheckouts(ctx context.Context, state, work string, first []string, spec checkoutSpec, firing *firingBound,
 	said *skips) ([]handedCheckout, error) {
 	spec.held = &homeNames{}
@@ -768,13 +772,14 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 	if err != nil {
 		return nil, err
 	}
-	tags := newCheckoutTags(spec.Reserved)
-	for _, name := range seen {
-		tags.take(name)
+	owed, err := readNames(filepath.Join(state, owedFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
 	}
-	was := map[string]bool{}
+	tags, was := newCheckoutTags(spec.Reserved), map[string]string{} // each one's tag
 	for _, name := range seen {
-		was[name] = true
+		was[name] = tags.peek(name)
+		tags.take(name)
 	}
 	room, spent := newCopyRoom(), false
 	staging, stagingErr, asked := newCopyStaging(state, spec), error(nil), false
@@ -784,8 +789,8 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		}
 	}()
 	// lockable takes the shared directory's lock, once a firing, and is whether a
-	// checkout with skills may be claimed: where it was not had for a reason a
-	// later firing meets too, the skills are left out, said.
+	// checkout's skills are settled now: where it was not had for a reason a later
+	// firing meets too, they are left out, said.
 	lockable := func() bool {
 		if spec.Share != nil && !asked {
 			asked = true
@@ -797,11 +802,11 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		}
 		return !errors.Is(stagingErr, errLockAwaited)
 	}
-	var claimed []string
+	var claimed, late, owing []string // handed now; its skills alone; without them
 	plans := map[string][]plannedSkill{}
 	parts := map[string][]instructionPart{}
-	// THE ANSWER'S ROOM DECIDES LAST: a checkout whose skills wait spends none
-	// of it ([claimRoom]); a gated spec's files are the gate's, so only the
+	// THE ANSWER'S ROOM DECIDES LAST: a checkout that waits spends none of
+	// it ([claimRoom]); a gated spec's files are the gate's, so only the
 	// room charges them, and an ungated one's only the firing ([fitClaim]).
 	answers := func(name string) bool {
 		if spec.room == nil {
@@ -815,8 +820,12 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		return spec.room.take(h, said)
 	}
 	for _, name := range names {
-		if was[name] || !cloneFinished(filepath.Join(work, name)) {
+		tag, again := was[name]
+		if again && !slices.Contains(owed, name) || !cloneFinished(filepath.Join(work, name)) {
 			continue
+		}
+		if !again {
+			tag = tags.peek(name)
 		}
 		if spec.gate != nil && !spec.gate.holds(filepath.Join(work, name)) {
 			continue // finished after the gate was read: the next firing's gate holds it
@@ -833,19 +842,30 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 				spent = true
 			}
 			if dirs, over := checkoutSkillDirs(filepath.Join(work, name), spec.handedTo(name)); len(dirs) > 0 || len(over) > 0 ||
-				!answers(name) {
+				again || !answers(name) {
 				continue
 			}
 			tags.take(name)
 			claimed = append(claimed, name)
 			continue
 		}
-		// ITS PLAN'S LINES ARE SAID ONCE IT IS CLAIMED: a checkout that waits is
-		// planned again at every firing until one has room, and said nothing
-		// before it is handed.
+		// ITS PLAN'S LINES ARE SAID ONCE ITS SKILLS ARE SETTLED: one that waits, or
+		// is owed them, is planned again at every firing until then, unsaid.
 		planSaid := &skips{stderr: io.Discard}
-		planned, past := planCheckoutSkills(filepath.Join(work, name), tags.peek(name), spec.handedTo(name), planSaid)
-		if (past || !room.fits(planned)) && room.used || len(planned) > 0 && !lockable() || !answers(name) {
+		planned, past := planCheckoutSkills(filepath.Join(work, name), tag, spec.handedTo(name), planSaid)
+		if (past || !room.fits(planned)) && room.used {
+			continue
+		}
+		waits := len(planned) > 0 && !lockable()
+		if again && waits || !again && !answers(name) {
+			continue
+		}
+		if !again {
+			tags.take(name)
+			claimed = append(claimed, name)
+		}
+		if waits {
+			owing = append(owing, name)
 			continue
 		}
 		said.sayAll(planSaid.lines)
@@ -861,24 +881,35 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 			}
 			taken = append(taken, p)
 		}
-		tags.take(name)
-		claimed, plans[name] = append(claimed, name), taken
+		if plans[name] = taken; again {
+			late = append(late, name)
+		}
 	}
-	if len(claimed) == 0 {
+	if len(claimed)+len(late) == 0 {
 		return nil, nil
 	}
 	// CLAIMED BEFORE ANYTHING IS HANDED: a firing that dies past this point has
 	// handed some of a checkout, never one the next firing claims again and
 	// finds its skills' names taken by its own copies.
-	if err = appendLines(filepath.Join(state, "handed"), claimed); err != nil {
-		return nil, err
+	if len(claimed) > 0 {
+		if err = appendLines(filepath.Join(state, "handed"), claimed); err != nil {
+			return nil, err
+		}
 	}
-	handed := make([]handedCheckout, 0, len(claimed))
+	if len(owing)+len(late) > 0 {
+		owed = append(slices.DeleteFunc(owed, func(name string) bool { return slices.Contains(late, name) }), owing...)
+		if err = writeNames(filepath.Join(state, owedFile), owed); err != nil {
+			return nil, err
+		}
+	}
+	handed := make([]handedCheckout, 0, len(claimed)+len(late))
 	var records []copyRecord
-	for _, name := range claimed {
+	for _, name := range slices.Concat(late, claimed) {
 		root := filepath.Join(work, name)
 		h := handedCheckout{name: name, root: root}
+		_, again := was[name]
 		switch {
+		case again: // its instructions were handed as it was claimed
 		case spec.gate != nil:
 			g := spec.gate.Checkouts[root]
 			h.text, h.files = g.Text, g.Files
