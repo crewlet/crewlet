@@ -1125,10 +1125,11 @@ func TestAgyLoadsWhatItsNoteNamesFromAHomeHoldingNothingElse(t *testing.T) {
 // A `**` INSIDE A NEVER GLOB MATCHES ANY RUN OF NAMES, as a leading one does:
 // `.hermes/**/.*` keeps a skill's .git and Hermes's .hub/lock.json out at any
 // depth under .hermes, never the SKILL.md beside them nor .hermes itself; a
-// glob still names a path and everything under it, and Claude Code's row,
-// which names none, carries all its scope holds.
+// glob still names a path and everything under it. Claude Code's row keeps out
+// what a killed write of its own leaves, and carries all else its scope holds.
 //
-// Mutation: let `**` match one name alone, or none never, and a case goes red.
+// Mutations, each red: let `**` match one name alone, or none never; name every
+// hidden file in Claude Code's row, or either of its two no more.
 func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
 	t.Parallel()
 	row := memoryStore{Never: []string{".hermes/**/.*", "**/*.lock", ".hermes/skills/cache"}}
@@ -1150,8 +1151,20 @@ func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
 			t.Errorf("%s is never carried: %v, want %v", rel, got, never)
 		}
 	}
-	if claude := harnessMemory[ClaudeCodeName]; len(claude.Never) != 0 {
-		t.Errorf("Claude Code's row names Never %v; its scope is carried whole", claude.Never)
+	claude := harnessMemory[ClaudeCodeName]
+	for name, never := range map[string]bool{
+		"MEMORY.md":                      false,
+		"deploys.md":                     false,
+		".hidden.md":                     false,
+		".git/HEAD":                      false,
+		"notes.tmp":                      false,
+		"deploys.md.tmp.4711.17660":      true,
+		"team/deploys.md.tmp.4711.17660": true,
+		".MEMORY.md.backfill-4711.tmp":   true,
+	} {
+		if got := claude.neverCarried(claudeAutoMemoryStored + "/" + name); got != never {
+			t.Errorf("Claude Code's %s is never carried: %v, want %v", name, got, never)
+		}
 	}
 }
 
