@@ -331,7 +331,7 @@ Some findings have no change the engine can build: an alarm that stays, an error
 
 ### What the model may not say
 
-The model reads what anybody can write, and you read its words as the Advisor's own. So nothing it says of a finding, of a week or of its run as it goes leads anywhere: no link, web address, host, mail address or telephone number, however it is spelled. A name with a dot in it is taken for a host unless it is a setting of your company's or of a server's own file, a file, a version, or something Crewlet's own words name, such as a page of its documentation the look read. The model is told so, and says what the thing is instead, as in "the sign-in at the model's vendor".
+The model reads what anybody can write, and you read its words as the Advisor's own. So nothing it says of a finding, of a week or of its run as it goes leads anywhere: no link, web address, host, mail address or telephone number, in whatever letters, digits and marks it is written (one spelled out in words, such as "example dot com", is not recognised). A name with a dot in it is taken for a host unless it is a setting of your company's or of a server's own file, a file, a version, or something Crewlet's own words name, such as a page of its documentation the look read. The model is told so, and says what the thing is instead, as in "the sign-in at the model's vendor".
 
 ## The company's numbers
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
@@ -379,12 +380,11 @@ func (s *deepSurface) line(p Progress) {
 		p.Detail, p.Why = said, s.wording.Said(p.Why, advisordomain.MaxProgressBytes)
 	}
 	text := strings.Join(strings.Fields(p.Text), " ")
-	if r := []rune(text); len(r) > maxProgressRunes {
-		text = string(r[:maxProgressRunes-1]) + "…"
+	if utf8.RuneCountInString(text) > maxProgressRunes {
+		text = s.wording.Said(text, maxProgressRunes)
 	}
 	line := Progress{At: s.pace.now().UTC(), Text: text, Step: p.Step, Failed: p.Failed,
-		Detail: cut(strings.Join(strings.Fields(p.Detail), " "), advisordomain.MaxProgressBytes),
-		Why:    cut(strings.Join(strings.Fields(p.Why), " "), advisordomain.MaxProgressBytes)}
+		Detail: s.fitted(p.Detail), Why: s.fitted(p.Why)}
 	s.mu.Lock()
 	if len(s.lineList) >= maxRunLines {
 		s.mu.Unlock()
@@ -395,6 +395,18 @@ func (s *deepSurface) line(p Progress) {
 	if s.progress != nil {
 		s.progress(line)
 	}
+}
+
+// fitted is text as one line within the log's bound: as it is where it fits, and where it is
+// cut as the wording rule cuts it, since a name cut short may be a host's.
+func (s *deepSurface) fitted(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	// THE BOUND IS IN BYTES and a character has up to four, so it is halved until they fit; the
+	// ellipsis has two more than the character it is counted as.
+	for limit := advisordomain.MaxProgressBytes - 2; len(text) > advisordomain.MaxProgressBytes; limit /= 2 {
+		text = s.wording.Said(text, limit)
+	}
+	return text
 }
 
 // problem is why text is no plain line of at most n characters as the administrator may

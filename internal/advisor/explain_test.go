@@ -35,6 +35,7 @@ func TestAnExplanationSaysOnlyItsFindingsOwnNumbersAndRecords(t *testing.T) {
 		"a link":                       "See https://example.com for the runs.",
 		"an address":                   "Sign in at evil.example first.",
 		"a telephone number":           "Call +30 30 30 30 2 first.",
+		"a number in other digits":     "Raising the cap to ٦٠ would let the work finish.",
 		"markup":                       "The **cap** is what stops them.",
 		"four sentences":               "It stops. It starts again. It stops again. Nothing finishes.",
 		"nothing":                      "  ",

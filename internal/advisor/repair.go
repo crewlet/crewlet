@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -53,13 +54,18 @@ func Repairs() []Repair {
 // ([Shown.Check]), but for those the engine's own words say.
 type Wording struct{ shown *Shown }
 
-// Wording is the rule over g, whose company's settings and rules' findings may be named.
-func (g Grounding) Wording() Wording {
+// Wording is the rule over g, whose company's settings and rules' findings may be named, and
+// the numbers cited said.
+func (g Grounding) Wording(cited ...int64) Wording {
 	var said []string
 	for _, f := range g.Rules {
 		said = append(said, string(f.Class), f.Title, f.Headline, f.Why, f.Item, f.Subject.Name)
 	}
-	return wordingOver(g.Company, said...)
+	w := wordingOver(g.Company, said...)
+	for _, n := range cited {
+		w.shown.number(float64(n), true)
+	}
+	return w
 }
 
 // wordingOver is the rule where the settings of c, and what the engine's own words in said
@@ -67,15 +73,16 @@ func (g Grounding) Wording() Wording {
 func wordingOver(c *config.Company, said ...string) Wording {
 	shown := NewShown(c, nil, nil)
 	for _, each := range said {
-		shown.vouch(each)
+		shown.Engine(each)
 	}
 	return Wording{shown}
 }
 
-// leadsTo is the first address or telephone number s names, "" where it names none.
+// leadsTo is the first address or telephone number s names, "" where it names none: a number
+// too long for a count, which nothing of the engine's own says, is one.
 func (w Wording) leadsTo(s string) string {
 	read := asRead(s)
-	return cmp.Or(w.shown.address(read), w.shown.telephone(read))
+	return cmp.Or(w.shown.address(read), w.shown.telephone(read), w.shown.long(read))
 }
 
 // Problem is why s breaks the rule for a line of at most limit characters, "" where it does
@@ -88,7 +95,7 @@ func (w Wording) Problem(s string, limit int) string {
 		return "holds a link"
 	case strings.ContainsAny(s, "<>`[]"):
 		return "holds markup (<, >, `, [ or ])"
-	case strings.ContainsFunc(s, func(r rune) bool { return r < ' ' }):
+	case strings.ContainsFunc(s, breaksLine):
 		return "holds a line break or a control character"
 	}
 	if at := w.leadsTo(s); at != "" {
@@ -97,12 +104,19 @@ func (w Wording) Problem(s string, limit int) string {
 	return ""
 }
 
+// breaksLine reports whether r ends a line, or is a control character.
+func breaksLine(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }
+
 // Precheck is every way sub breaks the wording rule, each in words a model
 // rewrites it by ("title is longer than 120 characters"): what the deep run is
 // told before its findings are taken, so it mends them itself.
 func Precheck(sub Submitted, g Grounding) []string {
 	var out []string
-	rule := g.Wording()
+	values := make([]int64, 0, len(sub.Facts))
+	for _, c := range sub.Facts {
+		values = append(values, c.Value)
+	}
+	rule := g.Wording(values...)
 	for _, w := range []struct {
 		field, text string
 		limit       int
@@ -130,10 +144,6 @@ func Precheck(sub Submitted, g Grounding) []string {
 		}
 	}
 	if g.Headlines && sub.Headline != "" {
-		values := make([]int64, 0, len(sub.Facts))
-		for _, c := range sub.Facts {
-			values = append(values, c.Value)
-		}
 		if n, ok := headlineStray(sub.Headline, values); ok {
 			out = append(out, fmt.Sprintf("headline says %s, which no fact cites", n))
 		}
@@ -150,34 +160,58 @@ func unitsSaid() string {
 	return strings.Join(words, ", ")
 }
 
-// Said is s as the rule keeps it: control characters as spaces, no markup, no
-// word that leads somewhere, and at most limit characters, cut at a word with an
-// ellipsis.
+// Said is s as the rule keeps it: control characters as spaces, no markup, nothing
+// that leads somewhere, and at most limit characters, cut at a word with an
+// ellipsis; "" where nothing of it is left. Whatever s holds, the rule finds no
+// more in what it answers.
 func (w Wording) Said(s string, limit int) string {
 	mapped := strings.Map(func(r rune) rune {
 		switch {
-		case r < ' ':
+		case breaksLine(r):
 			return ' '
 		case strings.ContainsRune("<>`[]", r):
 			return -1
 		}
 		return r
 	}, s)
-	kept := slices.DeleteFunc(strings.Fields(mapped), func(word string) bool { return w.shown.address(asRead(word)) != "" })
-	out := strings.Join(kept, " ")
-	// A TELEPHONE NUMBER IS SEVERAL WORDS, so all of them are asked at once.
-	for number := w.shown.telephone(asRead(out)); number != ""; number = w.shown.telephone(out) {
-		out = strings.Join(strings.Fields(strings.Replace(asRead(out), number, "", 1)), " ")
+	if runes := []rune(mapped); len(runes) > maxMended*limit {
+		mapped = string(runes[:maxMended*limit])
 	}
-	if utf8.RuneCountInString(out) <= limit {
+	kept := slices.DeleteFunc(strings.Fields(mapped), func(word string) bool { return w.leadsTo(word) != "" })
+	out := strings.Join(kept, " ")
+	// SEVERAL WORDS LEAD SOMEWHERE TOGETHER (a telephone number, evil (dot) example), so all are
+	// asked at once, and a space is left where they stood, or what is around them would join.
+	for rounds := 0; ; rounds++ {
+		at := w.leadsTo(out)
+		if at == "" {
+			break
+		}
+		if rounds == maxMended*limit {
+			return ""
+		}
+		out = strings.Join(strings.Fields(strings.Replace(asRead(out), at, " ", 1)), " ")
+	}
+	runes := []rune(out)
+	if len(runes) <= limit {
 		return out
 	}
-	runes := []rune(out)[:limit-1]
-	if at := strings.LastIndex(string(runes), " "); at > limit/2 {
-		return strings.TrimRight(string(runes)[:at], " ,;:") + "…"
+	out = string(runes[:limit-1])
+	if at := strings.LastIndex(out, " "); at > limit/2 {
+		out = strings.TrimRight(out[:at], " ,;:")
 	}
-	return string(runes) + "…"
+	// A NAME CUT SHORT MAY BE A HOST'S (evil.example of evil.example.txt), so it goes whole.
+	for w.leadsTo(out) != "" {
+		out = strings.TrimRight(out[:max(strings.LastIndex(out, " "), 0)], " ,;:")
+	}
+	if out == "" {
+		return ""
+	}
+	return out + "…"
 }
+
+// maxMended is how many times over its bound a text is mended before it is cut: what stands
+// behind that would hardly be kept, and a run may submit as much as it likes.
+const maxMended = 4
 
 // unitOf is the unit a fact counts, read off its path and label where the
 // model said none: tokens, turns, hours, minutes, items, a share, or a count.
@@ -254,6 +288,7 @@ func HeadlineGrounded(headline string, values []int64) bool {
 // headlineStray is the first number headline says that values do not hold,
 // as written, and whether there is one.
 func headlineStray(headline string, values []int64) (string, bool) {
+	headline = asRead(headline)
 	for _, m := range headlineNumber().FindAllStringSubmatchIndex(headline, -1) {
 		said := headline[m[2]:m[3]]
 		n, err := strconv.ParseInt(strings.ReplaceAll(said, ",", ""), 10, 64)

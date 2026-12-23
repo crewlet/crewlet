@@ -233,9 +233,8 @@ func (s *Shown) words(text string, maxBytes, maxSentences int, number, record fu
 // like a credential, or says at length what somebody else said.
 func (s *Shown) ownWords(text string) error {
 	said := asRead(text)
-	if !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) ||
-		strings.ContainsFunc(said, func(r rune) bool { return r > unicode.MaxASCII && unicode.IsDigit(r) }) {
-		return fmt.Errorf("%w: it holds a character that is no text, or a digit that is none of 0 to 9", ErrUngrounded)
+	if !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return fmt.Errorf("%w: it holds a character that is no text", ErrUngrounded)
 	}
 	if at := s.address(said); at != "" {
 		return fmt.Errorf("%w: %s is an address, or a name that no setting and none of Crewlet's own words has: "+
