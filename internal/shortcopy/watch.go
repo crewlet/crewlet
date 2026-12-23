@@ -24,8 +24,11 @@ const (
 	// after it starts, when it meets another one, and every ten seconds.
 	announcements = "$SYS.SERVER.*.STATSZ"
 
-	// askSpacing lets the elections of a member's start, one a stream, share
-	// their asks: each answer names every stream.
+	// askSpacing lets elections that come together share their asks, since each
+	// answer names every stream: a member's start brings one a stream, and its stop
+	// one for each stream and consumer it led. Measured with 300 streams of two
+	// consumers each: the other two members won some 290 within 2 to 3 s, and asked
+	// 90 to 100 times between them.
 	askSpacing = 2 * time.Millisecond
 
 	// handOverWait bounds the answer to a hand-over, which the leader, this very
@@ -198,7 +201,7 @@ func (w *Watch) consumerElected(m *nats.Msg) {
 	}
 	w.mu.Lock()
 	delete(w.record.moved, consumer{adv.Stream, adv.Consumer})
-	suspect := w.record.suspect(adv.Stream)
+	suspect := w.record.suspect(adv.Stream, time.Now())
 	w.mu.Unlock()
 	if suspect {
 		w.askEveryone()
