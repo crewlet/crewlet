@@ -265,9 +265,10 @@ func TestAReadmissionWritesTheInverseCommitToEveryLog(t *testing.T) {
 	for i, running := range identity {
 		name := running.domain.Name()
 		d := res.Domains[i]
-		if d.Domain != name || d.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("the readmission's answer for %s is %+v, want applied", name, d)
+		if d.Domain != name {
+			t.Fatalf("the readmission's answer for %s is %+v, want that log's own", name, d)
 		}
+		requireGate(t, s, "the readmission", d)
 		rows, err := running.domain.(evictionLister).Evictions(t.Context(), back.Store.Replicated().Reader())
 		if err != nil {
 			t.Fatalf("read %s's evictions: %v", name, err)
@@ -456,7 +457,7 @@ func TestTheLogsWithoutEvictionsLetGoOfANodeEvictedOnEveryOther(t *testing.T) {
 	now := time.Now().UTC()
 	past := now.Add(statelog.EvictionFenceWindow + time.Minute)
 	check("before any eviction", past, true)
-	mustApply(t, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(now, "evict-one"), away)
 	})
 	check("evicted on one log", past, true)
