@@ -1024,6 +1024,7 @@ type askedBox struct {
 	sandbox.Sandbox
 
 	home, asked string
+	given       sandbox.ExecOptions
 }
 
 func (b *askedBox) ID() string { return "asked" }
@@ -1034,8 +1035,8 @@ func (b *askedBox) ReadFile(context.Context, string) ([]byte, error) {
 	return []byte("a-session 0\n"), nil
 }
 
-func (b *askedBox) Exec(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	b.asked = cmd
+func (b *askedBox) Exec(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	b.asked, b.given = cmd, opts
 	return sandbox.ExecResult{}, errors.New("not run")
 }
 
@@ -1044,7 +1045,8 @@ func (b *askedBox) Exec(_ context.Context, cmd string, _ sandbox.ExecOptions) (s
 // the release does in a box no run has a home in yet, and one after a run, a
 // save, a read of the session's record and a count of its requests, asked
 // outside the script, run in the home the box's last run had. A Hermes home in
-// the box is the one each runs in.
+// the box is the one each runs in. A read of the release asks in a home of its own
+// besides ([hermesReleaseShell]).
 //
 // Mutations, each red: read the release before the home is settled, in a script or by
 // itself; run any of the others under the home the box pins.
@@ -1082,10 +1084,10 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 			{"the release", release},
 		} {
 			_ = os.Remove(log)
-			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", command.script)...) //nolint:gosec // the script under test
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", noHermesPackages(command.script))...) //nolint:gosec // the script under test
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
 			out, _ := cmd.CombinedOutput() // each fails, as its hermes does
-			homes := strings.Fields(readAt(log))
+			homes := slices.DeleteFunc(strings.Fields(readAt(log)), func(home string) bool { return home == paths.HermesReleaseHome() })
 			if len(homes) == 0 || slices.ContainsFunc(homes, func(home string) bool { return home != want }) {
 				t.Errorf("a home linked out of the box %v, %s: hermes ran in %q, want %s: %s", linked, command.name, homes, want, out)
 			}
@@ -1126,7 +1128,7 @@ func TestAReadOfTheReleaseRefusesAHermesHomeTheBoxCannotFollow(t *testing.T) {
 			"the release": box.asked,
 			"a run":       hermesScript(sandbox.RunRequest{}, Session{ID: "a-session"}, paths, hermesRunTimes()),
 		} {
-			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...) //nolint:gosec // the script under test
+			cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", noHermesPackages(script))...) //nolint:gosec // the script under test
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
 			said, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(string(said), at+" is a link this box cannot follow, so the run does not start") {
@@ -1141,9 +1143,10 @@ func TestAReadOfTheReleaseRefusesAHermesHomeTheBoxCannotFollow(t *testing.T) {
 
 // A READ OF THE RELEASE LEAVES THE HOME A BOX'S RUNS HAVE AS IT IS, since one may work
 // there: a linked config.yaml that changed since, or a link that leads nowhere for
-// now, is the next run's to settle.
+// now, is the next run's to settle. It is that home Hermes starts in, and that is
+// asked last, for a Hermes that answers in no home of the question's own.
 //
-// Mutation: settle the home at every read.
+// Mutations, each red: settle the home at every read; leave that home unasked.
 func TestAReadOfTheReleaseLeavesTheHomeARunHas(t *testing.T) {
 	t.Parallel()
 	sh := boxShellsHere(t)[0]
@@ -1156,16 +1159,17 @@ func TestAReadOfTheReleaseLeavesTheHomeARunHas(t *testing.T) {
 	if err := os.MkdirAll(paths.BinDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeHostProgram(t, paths.BinDir()+"/hermes", []byte("#!/bin/sh\nprintf '%s\\n' \"$HERMES_HOME\" >> "+shellword.Quote(log)+"\n"), 0o700)
+	writeHostProgram(t, paths.BinDir()+"/hermes", []byte("#!/bin/sh\n[ \"$HERMES_HOME\" != "+shellword.Quote(paths.HermesReleaseHome())+" ] || exit 1\n"+
+		"printf '%s\\n' \"$HERMES_HOME\" >> "+shellword.Quote(log)+"\necho 'Hermes Agent v0.23.3'\n"), 0o700)
 	putAt(t, person+"/config.yaml", "a: 2\n")
 	before := ownConfig(paths)
 	for _, when := range []string{"the linked file changed", "the link leads nowhere"} {
 		_ = os.Remove(log)
-		cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", box.asked)...) //nolint:gosec // the script under test
+		cmd := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", noHermesPackages(box.asked))...) //nolint:gosec // the script under test
 		cmd.Env = append(os.Environ(), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome())
 		said, err := cmd.CombinedOutput()
-		if ran := strings.TrimSpace(readAt(log)); err != nil || ran != paths.HermesRunHome() {
-			t.Errorf("%s: the read ended %v, hermes run in %q, want the run's own home: %s", when, err, ran, said)
+		if ran, want := strings.Fields(readAt(log)), []string{paths.HermesRunHome(), paths.HermesRunHome()}; err != nil || !slices.Equal(ran, want) {
+			t.Errorf("%s: the read ended %v, hermes run in %q, want the run's own home, started and asked: %s", when, err, ran, said)
 		}
 		if got := ownConfig(paths); got != before {
 			t.Errorf("%s: the read leaves %q, want %q", when, got, before)
