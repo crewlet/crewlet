@@ -1,0 +1,247 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+)
+
+// givenOf is what a box is given with token in each credential position: its
+// environment, a setup file and a server's header.
+func givenOf(token string) Given {
+	return Given{
+		Env:     map[string]string{"TOOL_TOKEN": token + "-env"},
+		Setup:   []SetupStep{{Name: "login", Files: map[string]string{".tool/token": token + "-file"}}},
+		Secrets: []string{token + "-env", token + "-file"},
+		MCPServers: map[string]MCPServer{"tracker": {Name: "tracker", Transport: TransportHTTP,
+			URL: "https://mcp.example.com/", Headers: map[string]string{"Authorization": token + "-header"}}},
+	}
+}
+
+// waitingForMemory launches t1 on a node whose box line is full, handing it
+// what given reads, and runs waited once the launch waits. free gives the line
+// back, ended is the launch's end, and stop cancels it.
+func waitingForMemory(t *testing.T, given func(context.Context) (Given, error), waited func()) (rig *coordRig,
+	free, stop func(), ended <-chan error) {
+
+	t.Helper()
+	return waitingForMemoryWith(t, func(req *LaunchRequest) { req.Given = given }, waited)
+}
+
+// waitingForMemoryWith is [waitingForMemory] of a request with set its caller's.
+func waitingForMemoryWith(t *testing.T, set func(*LaunchRequest), waited func()) (rig *coordRig,
+	free, stop func(), ended <-chan error) {
+
+	t.Helper()
+	budget := NewBoxBudget(memoryRoom(4), nil)
+	rig = newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+	held, err := budget.Admit(t.Context(), memoryRoom(4), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.Bind("another-box", "another-job")
+	budget.Recount(budget.Mark(), map[string]BoxHold{"another-box": {Launch: "another-job", Room: memoryRoom(4)}})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	req := launchReq("t1")
+	req.BoxRoom = memoryRoom(4)
+	set(&req)
+	done := make(chan error, 1)
+	go func() {
+		_, err := rig.coordinator.Launch(ctx, rig.manager, req)
+		done <- err
+	}()
+	synctest.Wait()
+	if rig.coordinator.RoomWaits().Launches != 1 {
+		t.Fatal("the premise: the launch waits for the node's memory")
+	}
+	waited()
+	return rig, func() { budget.Release("another-box") }, cancel, done
+}
+
+// A BOX IS GIVEN WHAT ITS SEAT HAS ONCE THE LAUNCH'S WAITS ARE OVER. A token
+// may be issued for ten minutes, and a launch may wait longer for its node's
+// memory, so what the box is given is read once, after that wait and before
+// the box exists: its environment, its setup, its servers, and the values its
+// session is scrubbed of, which its maker holds before the box runs anything.
+//
+// Mutations, each red: read it before the wait; read it twice; read it once
+// the box is made; hand the box's maker no secrets.
+func TestABoxIsGivenWhatItsSeatHasOnceTheLaunchsWaitsAreOver(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		now, reads, boxed := "before", 0, false
+		var provider *FakeProvider
+		rig, free, _, ended := waitingForMemory(t, func(context.Context) (Given, error) {
+			reads++
+			boxed = boxed || provider.Box("box-1") != nil
+			return givenOf(now), nil
+		}, func() { now = "after" })
+		provider = rig.provider
+		if reads != 0 {
+			t.Fatalf("what the box is given was read %d times while the launch waited", reads)
+		}
+		free()
+		if err := <-ended; err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		if reads != 1 || boxed {
+			t.Fatalf("what the box is given was read %d times, with a box already made %v; want once, before it",
+				reads, boxed)
+		}
+		spec, started := rig.provider.SpecOf("box-1"), rig.runner.Started()
+		for _, want := range []string{"after-env", "after-file", "after-header"} {
+			if !slices.Contains(spec.Secrets, want) {
+				t.Errorf("the box was made without %q among its secrets: %q", want, spec.Secrets)
+			}
+		}
+		file, err := rig.provider.Box("box-1").ReadFile(t.Context(), ".tool/token")
+		if err != nil || string(file) != "after-file" {
+			t.Errorf("the box's setup wrote %q (%v), want the token as it is now", file, err)
+		}
+		if len(started) != 1 || spec.Env["TOOL_TOKEN"] != "after-env" || started[0].Env["TOOL_TOKEN"] != "after-env" ||
+			started[0].MCPServers["tracker"].Headers["Authorization"] != "after-header" {
+			t.Errorf("the box was made with %v and its job started as %+v, want each token as it is now",
+				spec.Env, started)
+		}
+	})
+}
+
+// A LAUNCH THAT ENDS WAITING ISSUES NOTHING: what its box would have been given
+// is never read.
+//
+// Mutation: read it before the wait, and it goes red.
+func TestALaunchThatEndsWaitingReadsNothingForItsBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		reads := 0
+		_, _, stop, ended := waitingForMemory(t, func(context.Context) (Given, error) {
+			reads++
+			return Given{}, nil
+		}, func() {})
+		stop()
+		if err := <-ended; err == nil || reads != 0 {
+			t.Fatalf("a launch stopped while it waited ended %v over %d reads, want an error and none", err, reads)
+		}
+	})
+}
+
+// A TURN'S NEXT JOB, ITS BOX LOST, IS GIVEN WHAT ITS SEAT HAS THEN: nothing the
+// first launch read reaches the second box, its job or its secrets.
+//
+// Mutation: keep the first launch's answer for the turn, and it goes red.
+func TestARelaunchAfterALostBoxReusesNothingItsFirstLaunchRead(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		tokens := []string{"first", "second"}
+		reads := 0
+		started := relaunchedOverPasses(t, rig, func(req *LaunchRequest) {
+			req.Given = func(context.Context) (Given, error) {
+				reads++
+				if reads == 2 {
+					rig.provider.Vanish("box-1", true)
+				}
+				return givenOf(tokens[reads-1]), nil
+			}
+		})
+		if len(started) != 2 || reads != 2 || rig.provider.Box("box-2") == nil {
+			t.Fatalf("%d jobs started over %d reads, want two over two, the second in a new box", len(started), reads)
+		}
+		spec, job := rig.provider.SpecOf("box-2"), started[1]
+		if spec.Env["TOOL_TOKEN"] != "second-env" || !slices.Contains(spec.Secrets, "second-header") {
+			t.Errorf("the new box was made with %v and the secrets %q, want the second read's", spec.Env, spec.Secrets)
+		}
+		for what, held := range map[string]string{
+			"box": fmt.Sprintf("%+v", spec), "job": fmt.Sprintf("%+v %+v %s", job.Env, job.MCPServers, job.System),
+		} {
+			for _, old := range []string{"first-env", "first-file", "first-header"} {
+				if strings.Contains(held, old) {
+					t.Errorf("the new %s holds %q, which the first launch read", what, old)
+				}
+			}
+		}
+	})
+}
+
+// A LAUNCH STOPPED WHILE IT WAITED READS NOTHING AND MAKES NO BOX, whichever way
+// the stop is met: a person's, decided on its run, also where the seat was
+// resumed before the memory came, and its turn's fence closing. One stopped
+// while what its box is given was being read makes no box, and is told as the stop
+// where its caller ended with it.
+//
+// Mutations, each red: go on without asking after the wait; go on without
+// asking after the read; ask the fence alone; ask the run's stop alone; ask the
+// caller's end first.
+func TestALaunchStoppedBeforeItsBoxMakesNone(t *testing.T) {
+	t.Parallel()
+	closed := errors.New("the seat moved")
+	for name, tc := range map[string]struct {
+		// stopped is the way it ends: a person's stop with the seat resumed at
+		// once, so its fence is open, else its fence closing,
+		// inRead while the read is under way rather than in the wait,
+		// callerToo where its caller ends with it.
+		stopped, inRead, callerToo bool
+	}{
+		"a person's stop in the wait, the seat resumed": {stopped: true}, "its fence closes in the wait": {},
+		"a person's stop in the read, the seat resumed": {stopped: true, inRead: true}, "its fence closes in the read": {inRead: true},
+		"a person's stop in the read, its caller ended": {stopped: true, inRead: true, callerToo: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				var rig *coordRig
+				var over error
+				var cancel func()
+				reads := 0
+				end := func() {
+					if tc.callerToo {
+						defer cancel()
+					}
+					if !tc.stopped {
+						over = closed
+						return
+					}
+					if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+						t.Errorf("StopSeat: %v", err)
+					}
+				}
+				made, free, stop, ended := waitingForMemoryWith(t, func(req *LaunchRequest) {
+					req.Fence = func() error { return over }
+					req.Given = func(context.Context) (Given, error) {
+						reads++
+						if tc.inRead {
+							end()
+						}
+						return givenOf("issued"), nil
+					}
+				}, func() {})
+				rig, cancel = made, stop
+				if !tc.inRead {
+					end()
+				}
+				free()
+				want, wantReads := closed, 0
+				if tc.stopped {
+					want = ErrRunEnding
+				}
+				if tc.inRead {
+					wantReads = 1
+				}
+				if err := <-ended; !errors.Is(err, want) || reads != wantReads {
+					t.Errorf("the launch ended %v over %d reads, want %v over %d", err, reads, want, wantReads)
+				}
+				if rig.provider.Box("box-1") != nil || len(rig.runner.Started()) != 0 {
+					t.Error("a launch that was over made its box")
+				}
+				if held := rig.coordinator.BoxBudget().Held(); held != (BoxRoom{}) {
+					t.Errorf("a launch that was over still holds %+v of the node's memory", held)
+				}
+			})
+		})
+	}
+}

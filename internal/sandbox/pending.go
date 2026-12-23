@@ -3765,6 +3765,11 @@ type BoxRef struct {
 	// command, the one write saying the job exists.
 	Handed string
 
+	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
+	// written with the command as Handed is: it is read with those secrets,
+	// right before the box is made.
+	SignInID string
+
 	// Brief is which brief the launch handed the job's run ([LaunchRecord.Brief]),
 	// written with the command as Handed is, and NotContinued its verdict on the
 	// session it did not continue ([LaunchRecord.NotContinued]); Handover and
@@ -3860,6 +3865,10 @@ type PriorBox struct {
 	// under ([LaunchRecord.Entry]): the one its copy of the session continues
 	// under, where its harness is not launch-routed ([EntryContinues]).
 	Entry string
+	// SignInID is what the job that used the box was signed in as
+	// ([LaunchRecord.SignInID]); "" for one whose job never started. After a
+	// [NoSignIn] job a login the engine did not seed is the agent's own.
+	SignInID string
 	// Writer is the release that wrote that copy, as the job's record's count named it
 	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
@@ -4035,7 +4044,9 @@ type LaunchRecord struct {
 	ProviderKey string `json:"provider_key,omitempty"`
 
 	// SignInID is the sign-in identity the harness was handed at launch: the entry's
-	// harness SignInID, a keyed digest naming no credential. Empty where none.
+	// harness SignInID, a keyed digest naming no credential. Written by the attach
+	// naming the job's command ([BoxRef.SignInID]), so empty before the job exists;
+	// [NoSignIn] where none of the entry's does.
 	//
 	// WHY THE ROW CARRIES IT: a credential replaced while a job runs cannot reach it
 	// (a process's environment cannot change), so the job can end refused on the OLD

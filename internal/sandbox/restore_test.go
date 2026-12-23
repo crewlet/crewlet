@@ -401,7 +401,7 @@ func TestARunThatContinuesASessionIsWiredForEitherSessionItsBoxStarts(t *testing
 
 		rig, restore, kept := keptTurn(t)
 		req := continuingKept(kept)
-		req.Opened, req.MCPServers = opened, own
+		req.Opened, req.Given = opened, gives(Given{MCPServers: own})
 		if _, err := launchRestoring(t, rig, restore, req); err != nil {
 			t.Fatalf("relaunch: %v", err)
 		}
@@ -426,7 +426,7 @@ func TestARunThatContinuesASessionIsWiredForEitherSessionItsBoxStarts(t *testing
 
 		bare := newCoordRig(t)
 		first := launchReq("t9")
-		first.Opened, first.MCPServers = opened, own
+		first.Opened, first.Given = opened, gives(Given{MCPServers: own})
 		if _, err := launchRestoring(t, bare, &keptRestore{}, first); err != nil {
 			t.Fatalf("launch: %v", err)
 		}

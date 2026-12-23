@@ -932,7 +932,7 @@ func TestALaunchIsGivenGitWhereGitletIsServed(t *testing.T) {
 			if seat == nil {
 				t.Fatal("the premise: the company has the seat ceo")
 			}
-			mint := e.launchBoxGit(seat, uuid.NewString(), nil)
+			mint := e.launchBoxGit(seat, uuid.NewString())
 			if !tc.given {
 				if mint != nil {
 					t.Fatal("a launch on a node that can check nothing out was given the box's git")
@@ -943,7 +943,7 @@ func TestALaunchIsGivenGitWhereGitletIsServed(t *testing.T) {
 				t.Fatal("a launch on a node serving Gitlet was given no git: every checkout of " +
 					"its run would clone from an empty base")
 			}
-			launched, err := mint(uuid.NewString(), "")
+			launched, err := mint(uuid.NewString(), "", nil)
 			if err != nil {
 				t.Fatalf("the launch's git environment: %v", err)
 			}
@@ -970,7 +970,7 @@ func TestALaunchsGitNamesGitletAsItsBoxDialsIt(t *testing.T) {
 	t.Parallel()
 	const base = "http://localhost:8000/box/git"
 	e := newSandboxNodeIn(t, parseCompany(t, gitletHostCompany), config.MapSource{sandbox.BoxGitURLVar: base})
-	mint := e.launchBoxGit(e.Company().Org.Role("ceo"), uuid.NewString(), nil)
+	mint := e.launchBoxGit(e.Company().Org.Role("ceo"), uuid.NewString())
 	if mint == nil {
 		t.Fatal("the premise: a launch on a node serving Gitlet is given git")
 	}
@@ -978,7 +978,7 @@ func TestALaunchsGitNamesGitletAsItsBoxDialsIt(t *testing.T) {
 		"host.docker.internal": "http://host.docker.internal:8000/box/git",
 		"":                     base,
 	} {
-		launched, err := mint(uuid.NewString(), host)
+		launched, err := mint(uuid.NewString(), host, nil)
 		if err != nil {
 			t.Fatalf("the launch's git environment for %q: %v", host, err)
 		}

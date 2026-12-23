@@ -35,10 +35,12 @@ func TestABoxIsKeptAliveWhileItsLaunchProvisionsIt(t *testing.T) {
 		boxes := newSweptBoxes(rig, slowStep)
 		manager := boxes.manager(t, rig)
 		req := launchReq("t1")
+		var setup []SetupStep
 		for i := range provisionSteps {
-			req.Setup = append(req.Setup, SetupStep{Name: fmt.Sprintf("operator-%d", i),
+			setup = append(setup, SetupStep{Name: fmt.Sprintf("operator-%d", i),
 				Commands: []string{"make deps"}})
 		}
+		req.Given = gives(Given{Setup: setup})
 
 		began := time.Now()
 		res, err := rig.launchVia(t.Context(), manager, req)

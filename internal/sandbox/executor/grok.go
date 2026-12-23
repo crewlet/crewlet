@@ -125,7 +125,8 @@ const grokWebOff = "--disable-web-search"
 // grokRouting is every variable measured to move or sign a Grok run's
 // requests, which reaches `grok` as the box or the entry sets it
 // (TestAGrokRunsRequestsGoWhereAPersonsWould).
-var grokRouting = slices.Concat(routes(roleEndpoint, "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"),
+var grokRouting = slices.Concat(routes(roleEndpoint, "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL",
+	"CURSOR_API_ENDPOINT"),
 	routes(roleSigns, "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND"))
 
 // routing answers [router] with [grokRouting].

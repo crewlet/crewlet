@@ -40,7 +40,8 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 		}
 		time.Sleep(time.Second)
 		if err := s.AttachSandbox(t.Context(), "t1",
-			sandbox.BoxRef{SandboxID: "box-9", CommandID: "c-1", SessionID: "s-1", Harness: "claude-code"},
+			sandbox.BoxRef{SandboxID: "box-9", CommandID: "c-1", SessionID: "s-1", Harness: "claude-code",
+				SignInID: "sign-in-1"},
 			sandbox.Fence{}); err != nil {
 			t.Fatalf("attach: %v", err)
 		}
@@ -82,7 +83,8 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 			t.Errorf("the relaunch's record names entry %q, want its own", got.Launch.Entry)
 		}
 		want := sandbox.PriorBox{SandboxID: "box-9", Placement: "direct",
-			Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary"}
+			Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary",
+			SignInID: "sign-in-1"}
 		prior := opened.Prior
 		since := prior.Since
 		prior.Since = coord.Stored[coord.InRuns]{}

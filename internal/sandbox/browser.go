@@ -49,7 +49,7 @@ type BrowserStep struct {
 	Harness string
 	DeferAt int
 	// Bridged is how many tools the run's bridge lists ([Opening.Tools]), and
-	// InBox how many the box's own servers list ([LaunchRequest.MCPTools]).
+	// InBox how many the box's own servers list ([Given.MCPTools]).
 	Bridged int
 	InBox   int
 }

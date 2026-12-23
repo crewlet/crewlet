@@ -660,13 +660,22 @@ func (Pi) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true}
 }
 
-// routing answers [router] with nothing: a Pi run's calls go where its
-// models.json says, and any credential-named variable signs it in
-// (env_sign_in). Measured on 1.6.0 with no network: ANTHROPIC_BASE_URL,
-// OPENAI_BASE_URL and OPENROUTER_BASE_URL at a stand-in, its anthropic, openai
-// and openrouter models still dialled api.anthropic.com, api.openai.com and
-// openrouter.ai.
-func (Pi) routing() []routeVar { return nil }
+// piRouting is every variable 1.6.0's provider modules, and the cloud SDKs they
+// call, read where a model's calls go from: Azure's address or resource name, a
+// cloud's region, project or profile and its file, the SDKs' endpoints for Bedrock
+// and Vertex, a Cloudflare account and gateway, Kimi's sign-in host, a llama.cpp
+// server. Any credential-named variable signs a run in (env_sign_in). No other
+// provider's address moves by one: with no network, ANTHROPIC_BASE_URL,
+// OPENAI_BASE_URL and OPENROUTER_BASE_URL at a stand-in, its models still dialled
+// their own hosts.
+var piRouting = routes(roleEndpoint,
+	"AWS_CONFIG_FILE", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+	"AWS_PROFILE", "AWS_REGION", "AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_RESOURCE_NAME",
+	"CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID", "GCLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
+	"GOOGLE_CLOUD_PROJECT", "GOOGLE_VERTEX_BASE_URL", "KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST", "LLAMA_BASE_URL")
+
+// routing answers [router] with [piRouting].
+func (Pi) routing() []routeVar { return piRouting }
 
 // Pins is the run's state directory and posture, over whatever the seat's env,
 // the image or a profile set: PI_CODING_AGENT_DIR ([Paths.PiAgentDir]); and no

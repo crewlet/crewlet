@@ -1380,7 +1380,7 @@ login — and nothing else: the
 seat's identity facts, a setting, a setup step's own script are no secrets,
 and taken out by value they were lost from every kept transcript. Only the
 engine knows where a value came from, so it says which are secrets
-(`LaunchRequest.Secrets`). The set is sealed under the fleet keyring and
+(`sandbox.Given.Secrets`). The set is sealed under the fleet keyring and
 bound to the turn, and kept beside the run's row, named for the job, never on
 it: the row is read whole by every git request of a coding box and every
 listing, and only a capture and the next launch read the set. A job that
