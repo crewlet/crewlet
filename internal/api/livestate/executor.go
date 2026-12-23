@@ -44,7 +44,8 @@ type heldExecutor struct {
 // launch it ended ([types.ExecutorFinished.LaunchID] and its siblings).
 func runKey(turnID, launch string) string { return turnID + "|" + launch }
 
-// runEnding reports whether an event of this type ends a run's launch.
+// runEnding reports whether an event of this type ends a run's launch, but for
+// a job given up unreached, which [LiveState.Apply] moves nothing by.
 func runEnding(eventType string) bool {
 	switch eventType {
 	case "executor_finished", "executor_failed", "executor_stopped", "executor_passes_over":

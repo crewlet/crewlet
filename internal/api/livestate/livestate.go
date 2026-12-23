@@ -691,6 +691,12 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// state machine below. A LOST run is the one exception that reaches a
 	// seat: it settles the parked turn that was waiting for it.
 	if _, ok := executorEvents[env.Type]; ok {
+		if flag(payload, "unreached") {
+			// GIVEN UP WITH ITS BOX OUT OF REACH ([types.ExecutorFinished.Unreached]),
+			// which ends nothing: the job may be at work, and its record says
+			// running. What ends it, or the next reconcile, takes the run off.
+			return change
+		}
 		// A RUN MOVES ITS SEAT'S STATE: one that starts makes it working,
 		// one that asks a question makes it need somebody, one that ends
 		// returns it to whatever else is true of it.

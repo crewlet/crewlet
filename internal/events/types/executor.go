@@ -182,12 +182,16 @@ func (e ExecutorFinished) AgentID() string { return e.Agent }
 
 // SummaryFor is possessive ("Engineer's executor finished"), so it spells
 // the actor into the line rather than going through lead: the job finished, and
-// the seat did not do the finishing.
+// the seat did not do the finishing. A job given up unreached did not finish.
 func (e ExecutorFinished) SummaryFor(actor string) string {
-	if actor == "" {
-		return "Executor finished"
+	became := " finished"
+	if e.Unreached {
+		became = " could not be reached"
 	}
-	return actor + "'s executor finished"
+	if actor == "" {
+		return "Executor" + became
+	}
+	return actor + "'s executor" + became
 }
 
 // ExecutorCollected is ONE LAUNCH of an executor's run, as its collection read

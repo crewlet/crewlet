@@ -157,3 +157,47 @@ func TestALostRunIsKeptOffThePanelFromItsLoss(t *testing.T) {
 		t.Errorf("runs = %+v, want the lost run kept off the panel", runs)
 	}
 }
+
+// A JOB GIVEN UP WITH ITS BOX OUT OF REACH STAYS WHERE IT WAS: it may still be
+// at work, and its record says running. The feed lists it, its seat works on,
+// the panel and its turn stay as they were, and nothing marks it as ended: its
+// real end is the one that takes it off.
+//
+// Mutation: read it as the job's end, and a run at work is off the panel, its
+// seat idle, for as long as an ending is remembered.
+func TestAJobGivenUpUnreachedStaysInTheLiveSet(t *testing.T) {
+	t.Parallel()
+	s := sandboxState(t)
+	s.SetPlacement(map[string]bool{"Lead": true})
+	run := func(over map[string]any) map[string]any {
+		return turnPayload("tn-1", with(map[string]any{"launch_id": "l-1"}, over))
+	}
+	s.Apply(env("agent_turn_started", turnPayload("tn-1", nil), id("s1")))
+	s.Apply(env("executor_launched", run(nil), id("x1")))
+	s.Apply(env("agent_turn_completed", turnPayload("tn-1", map[string]any{"suspended": true}), id("c1")))
+	before := overlayOf(t, s, "Lead").Activity
+
+	change := s.Apply(env("executor_finished", run(map[string]any{"unreached": true}), id("e1")))
+	if change.Executors || len(change.Agents) != 0 || !change.Events {
+		t.Errorf("it moved %+v, want its feed row alone", change)
+	}
+	if rows := s.RecentEvents(1); len(rows) != 1 || rows[0].ID != "e1" {
+		t.Errorf("the feed's newest is %+v, want it listed", rows)
+	}
+	if after := overlayOf(t, s, "Lead").Activity; after != before || after != livestate.ActivityWorking {
+		t.Errorf("the seat went from %q to %q, want it working on", before, after)
+	}
+	atWork := record("tn-1", livestate.ExecutorRunning, "l-1")
+	atWork.Entry.LaunchID = "l-1"
+	s.ReconcileExecutors([]livestate.ExecutorRecord{atWork}, fixtureNow.Add(time.Second))
+	if runs := s.ActiveExecutors(); len(runs) != 1 {
+		t.Fatalf("runs = %+v, want the run its record says is running", runs)
+	}
+
+	if change := s.Apply(env("executor_finished", run(nil), id("e2"))); !change.Events || !change.Executors {
+		t.Errorf("its real end moved %+v, want it listed and the panel moved", change)
+	}
+	if runs := s.ActiveExecutors(); len(runs) != 0 {
+		t.Errorf("runs = %+v, want none once the job ended", runs)
+	}
+}
