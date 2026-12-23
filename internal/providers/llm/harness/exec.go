@@ -281,6 +281,9 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 	if clock == nil {
 		clock = newStretch(in.timeout)
 	}
+	if in.hooks != nil && in.hooks.limited != nil {
+		in.hooks.limited(in.args, in.timeout)
+	}
 	defer clock.stop()
 	callCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)

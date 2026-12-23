@@ -14,5 +14,5 @@ smoke test    : skipped (-no-smoke)
 local tools   : not declared by profile; probe skipped (-no-smoke)
 web           : allowed; probe skipped (-no-smoke)
 problems:
-  - <binary>  printed no version — the profile may not match this build; it was written for unknown
+  - which release <binary> is was not asked: the "custom" profile names no version command; declare it under providers.llm.sub.overrides.version_args
   - the "custom" profile reads no usage figures, so budgets for seats on this provider run on estimates

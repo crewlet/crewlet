@@ -118,6 +118,10 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 					pinned[pin.Name] = true
 					want := pin.Value
 					switch {
+					case pin.Name == "HERMES_HOME":
+						// Asked in a home of the question's own, whose settings
+						// have it wait on no update check.
+						want = p.HermesReleaseHome()
 					case read != "point read":
 					case pin.Name == "QWEN_SYSTEM_IDENTITY_MD":
 						// Asked before the run's files are written, and a
