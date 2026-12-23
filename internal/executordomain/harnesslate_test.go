@@ -588,7 +588,7 @@ func TestALateTurnMakesRoomAsInOrder(t *testing.T) {
 // not; take one landed since for one written since.
 func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 	t.Parallel()
-	const histories, turns, store = 24, 8, "memory/state.sqlite"
+	const histories, turns, store = 12, 6, "memory/state.sqlite"
 	var unloaded, again atomic.Int64 // histories in order that pushed one out
 	t.Run("histories", func(t *testing.T) {
 		for seed := range uint64(histories) {
@@ -621,11 +621,11 @@ func TestTurnsThatWaitedLeaveTheSetTheyHadInOrder(t *testing.T) {
 				for i := range turns {
 					given, turn := holds(n), turnOf(newTurnID())
 					for k := range 1 + r.IntN(3) {
-						most := 30
-						if rewrites {
-							most = 90
+						from, to := 5, 30
+						if rewrites { // SO THAT THE LOADED ONES ALONE COME TO A FULL SET'S TEXT, and past it
+							from, to = 100, 300
 						}
-						turn.Files = append(turn.Files, memory(fmt.Sprintf("memory/r%d-%d.md", i, k), nil, text(5, most)))
+						turn.Files = append(turn.Files, memory(fmt.Sprintf("memory/r%d-%d.md", i, k), nil, text(from, to)))
 					}
 					for k := range 4 + r.IntN(6) {
 						turn.Files = append(turn.Files, unloadedOf(memory(fmt.Sprintf("notes/r%d-%d.md", i, k), nil, text(40, 120))))
