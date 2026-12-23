@@ -160,9 +160,10 @@ func TestAHermesCheckoutWithNoRoomWaitsForALaterFiring(t *testing.T) {
 
 // A HERMES CHECKOUT OWED ITS SKILLS IS NAMED TILL IT HAS THEM: no firing comes of a
 // peek that names nothing, so hermes-peek goes on naming a handed one that waits
-// for them, and the firing lists them, its instructions not again.
+// for them, and the firing lists them alone, its instructions neither handed nor
+// named again.
 //
-// Mutation: name none that was handed, and it goes red.
+// Mutations, each red: name none that was handed; answer with its text again.
 func TestAHermesCheckoutOwedItsSkillsIsNamedTillItHasThem(t *testing.T) {
 	t.Parallel()
 	r := newRepoRun(t, map[string]string{"late/.git/": "", "late/.hermes/skills/s/SKILL.md": "---\nname: s\ndescription: S.\n---\n"})
@@ -175,7 +176,7 @@ func TestAHermesCheckoutOwedItsSkillsIsNamedTillItHasThem(t *testing.T) {
 		t.Fatalf("hermes-peek named %q, want the checkout owed its skills", got)
 	}
 	out, _ := r.hermesFire(t, gate, 4000)
-	if !strings.Contains(out, "/late:s/SKILL.md") || strings.Contains(out, "INSTRUCTIONS") {
+	if !strings.HasPrefix(out, "# Skills of "+root+"\n") || !strings.Contains(out, "/late:s/SKILL.md") {
 		t.Errorf("the firing printed %q, want its skill listed alone", out)
 	}
 	if got := r.hermesPeek(t); len(got) != 0 {
