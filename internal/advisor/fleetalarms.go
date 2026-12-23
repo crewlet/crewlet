@@ -15,11 +15,12 @@ const ClassEngineAlarm Class = "engine.alarm"
 const SubjectAlarm SubjectKind = "alarm"
 
 // alarmElsewhere is each kind whose condition another class finds, with the setting or the
-// step that ends it: the backups', and the two judged over the alarms' history.
+// step that ends it: the backups', and the three judged over the alarms' history.
 var alarmElsewhere = map[string]Class{
-	AlarmBackupAge:   ClassNoVerifiedBackup,
-	AlarmPoolStarved: ClassPoolWaits,
-	AlarmBoxRoomHeld: ClassBoxRoomHeld,
+	AlarmBackupAge:    ClassNoVerifiedBackup,
+	AlarmPoolStarved:  ClassPoolWaits,
+	AlarmBoxRoomHeld:  ClassBoxRoomHeld,
+	AlarmBoxQuotaHeld: ClassBoxQuotaHeld,
 }
 
 // FleetAlarms is what the live nodes say of their alarms, but for a model entry's and a

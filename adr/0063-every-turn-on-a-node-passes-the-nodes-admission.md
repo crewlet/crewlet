@@ -36,8 +36,8 @@
 
 ## The decision
 
-**A turn starts only under `node.Node.AdmitTurn`.** It is the node's one
-admission: the seat owned fresh, a concurrency slot (refused at once while the
+**A turn starts only under `node.Node.AdmitTurn`** (`AdmitTurnHolding` for a caller
+that lets go of something before it waits). It is the node's one admission: the seat owned fresh, a concurrency slot (refused at once while the
 node drains), and the drain's cut on the admitted context. Every road to a turn
 goes through it: the mailbox's handler, and the sandbox coordinator's resume on
 both of its routes (a completion, and a recorded answer, inline or retried),

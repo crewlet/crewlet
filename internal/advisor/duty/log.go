@@ -25,6 +25,7 @@ type LogReads interface {
 	Key(ctx context.Context, key string, fresh statelog.Freshness) (advisordomain.KeyRow, bool, error)
 	Report(ctx context.Context, week string, fresh statelog.Freshness) (advisordomain.ReportRow, bool, error)
 	Tally(ctx context.Context, from, to time.Time, fresh statelog.Freshness) (advisordomain.Tally, error)
+	Looks(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
 	Checkpoint(ctx context.Context, run string, fresh statelog.Freshness) (json.RawMessage, bool, error)
 }
 
@@ -39,6 +40,8 @@ type LogWrites interface {
 	Expire(ctx context.Context, c advisordomain.Call, day time.Time, e advisordomain.Expiry) (statelog.Result, error)
 	WriteReport(ctx context.Context, c advisordomain.Call, r advisordomain.Report) (statelog.Result, error)
 	Explain(ctx context.Context, c advisordomain.Call, key string, e advisordomain.Explanation) (statelog.Result, error)
+	Look(ctx context.Context, c advisordomain.Call, key string, l advisordomain.Look) (statelog.Result, error)
+	BeginRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunBegun) (statelog.Result, error)
 }
 
 // Engine is who the duty writes as: the engine itself, never a person.
@@ -55,7 +58,8 @@ func LogOf(reads LogReads, writes LogWrites, now func() time.Time) Log {
 func RecordFor(ctx context.Context, reads LogReads, writes LogWrites, by iam.Actor, t advisor.Transition,
 	now time.Time) error {
 
-	return advisorLog{reads: reads, writes: writes, now: func() time.Time { return now }, by: by}.record(ctx, t, now)
+	_, err := advisorLog{reads: reads, writes: writes, now: func() time.Time { return now }, by: by}.record(ctx, t, now)
+	return err
 }
 
 type advisorLog struct {
@@ -159,84 +163,81 @@ func (l advisorLog) Unowned(ctx context.Context) ([]Unowned, error) {
 }
 
 // Record publishes t. A key another writer moved since the run read it, one
-// held quiet by a dismissal, and one a peer opened first are left for the
-// next run, which reads them as they now are.
+// held quiet by a dismissal, one a peer opened first and one the log holds no
+// more are left for the next run, which reads them as they now are: so is one
+// an earlier attempt of the same step moved.
 func (l advisorLog) Record(ctx context.Context, t advisor.Transition, now time.Time) error {
-	err := l.record(ctx, t, now)
+	err := taken(l.record(ctx, t, now))
 	if errors.Is(err, advisordomain.ErrStaleVersion) || errors.Is(err, advisordomain.ErrHeld) ||
-		errors.Is(err, advisordomain.ErrExists) {
+		errors.Is(err, advisordomain.ErrExists) || errors.Is(err, advisordomain.ErrNotFound) {
 		return nil
 	}
 	return err
 }
 
-func (l advisorLog) record(ctx context.Context, t advisor.Transition, now time.Time) error {
+func (l advisorLog) record(ctx context.Context, t advisor.Transition, now time.Time) (statelog.Result, error) {
+	none := statelog.Result{}
 	switch t.Step {
 	case advisor.StepOpen:
 		o := *t.Observed
 		key, held, err := l.reads.Key(ctx, o.Key(), fresh)
 		if err != nil {
-			return err
+			return none, err
 		}
 		if held {
 			o.Finding = advisor.WithoutIneffective(o.Finding, key.Ineffective)
 		}
 		body, err := json.Marshal(o)
 		if err != nil {
-			return err
+			return none, err
 		}
 		f := o.Finding
-		_, err = l.writes.Open(ctx, l.call("advisor_open"), advisordomain.Opening{
+		return l.writes.Open(ctx, l.call("advisor_open"), advisordomain.Opening{
 			Episode: advisordomain.EpisodeID(o.Key(), now), Key: o.Key(), Class: string(f.Class),
 			Source: sourceOf(f), Actor: advisordomain.Actor(f.Actor), Area: string(f.Area),
 			Severity: advisordomain.Severity(f.Severity), SubjectKind: string(f.Subject.Kind),
 			SubjectID: advisor.SubjectID(f.Subject), Revision: 1,
 			VerdictDigest: advisor.VerdictDigest(f), FixDigest: advisor.FixDigest(f.Fix), Body: body,
 		}, advisordomain.NoIfMatch)
-		return err
 	case advisor.StepRevise:
 		o, s := *t.Observed, t.Stored
 		body, moved, err := bodyAndMoved(o, t.Moved)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Revise(ctx, l.call("advisor_revise"), o.Key(), advisordomain.Revision{
+		return l.writes.Revise(ctx, l.call("advisor_revise"), o.Key(), advisordomain.Revision{
 			Episode: s.ID, Revision: s.Revision + 1, Severity: advisordomain.Severity(o.Finding.Severity),
 			VerdictDigest: advisor.VerdictDigest(o.Finding), FixDigest: advisor.FixDigest(o.Finding.Fix),
 			Body: body, Moved: moved,
 		}, s.Version)
-		return err
 	case advisor.StepRefresh:
 		o, s := *t.Observed, t.Stored
 		body, err := json.Marshal(o)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Refresh(ctx, l.call("advisor_refresh"), o.Key(), advisordomain.Refresh{
+		return l.writes.Refresh(ctx, l.call("advisor_refresh"), o.Key(), advisordomain.Refresh{
 			Episode: s.ID, Revision: s.Revision, Body: body}, s.Version)
-		return err
 	case advisor.StepClose:
 		s := t.Stored
 		_, moved, err := bodyAndMoved(s.Observation, t.Moved)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Move(ctx, l.call("advisor_close"), s.Observation.Key(), advisordomain.Move{
+		return l.writes.Move(ctx, l.call("advisor_close"), s.Observation.Key(), advisordomain.Move{
 			Episode: s.ID, Event: advisordomain.EventClosed, State: advisordomain.State(t.State),
 			Reason: advisordomain.CloseReason(t.Reason), Moved: moved}, s.Version)
-		return err
 	case advisor.StepIneffective:
 		s := t.Stored
 		_, moved, err := bodyAndMoved(s.Observation, t.Moved)
 		if err != nil {
-			return err
+			return none, err
 		}
-		_, err = l.writes.Move(ctx, l.call("advisor_ineffective"), s.Observation.Key(), advisordomain.Move{
+		return l.writes.Move(ctx, l.call("advisor_ineffective"), s.Observation.Key(), advisordomain.Move{
 			Episode: s.ID, Event: advisordomain.EventIneffective, State: advisordomain.StateOpen,
 			FixDigest: s.AppliedFix, Moved: moved}, s.Version)
-		return err
 	}
-	return fmt.Errorf("duty: %q is not a step the log records", t.Step)
+	return none, fmt.Errorf("duty: %q is not a step the log records", t.Step)
 }
 
 // bodyAndMoved is o and moved as the log keeps them.
@@ -274,6 +275,18 @@ type ScopeRecord struct {
 	Reason  string          `json:"reason,omitempty"`
 }
 
+// errUntold is a write the log answered nothing certain of.
+var errUntold = errors.New("the advisor's log did not say whether it took the write: it is written again, and kept once")
+
+// taken is a write's error, [errUntold] where the log could not say whether it took it: a
+// caller that took that for done would lose a record nobody holds.
+func taken(res statelog.Result, err error) error {
+	if err == nil && res.Outcome == statelog.OutcomeUnknown {
+		return errUntold
+	}
+	return err
+}
+
 // RecordRun publishes how r ended.
 func (l advisorLog) RecordRun(ctx context.Context, r Run) error {
 	scopes := make([]ScopeRecord, 0, len(r.Scopes))
@@ -302,7 +315,7 @@ func (l advisorLog) RecordRun(ctx context.Context, r Run) error {
 	model := json.RawMessage("null")
 	if r.Model != nil {
 		if model, err = json.Marshal(r.Model); err != nil {
-			return err
+			return fmt.Errorf("%w: a run's summary that does not encode: %w", advisordomain.ErrInvalid, err)
 		}
 	}
 	status := advisordomain.RunDone
@@ -312,9 +325,9 @@ func (l advisorLog) RecordRun(ctx context.Context, r Run) error {
 	case RunInterrupted:
 		status = advisordomain.RunInterrupted
 	}
-	_, err = l.writes.RecordRun(ctx, l.call("advisor_run"), advisordomain.RunRecord{
+	err = taken(l.writes.RecordRun(ctx, l.call("advisor_run"), advisordomain.RunRecord{
 		Run: r.ID, Trigger: advisordomain.Trigger(r.Trigger), By: r.By, StartedAt: r.StartedAt,
-		EndedAt: r.EndedAt, Status: status, Classes: classes, Model: model, RunKind: r.Kind})
+		EndedAt: r.EndedAt, Status: status, Classes: classes, Model: model, RunKind: r.Kind}))
 	// A RUN RECORDED FIRST STANDS: an earlier attempt that landed unanswered,
 	// or the next holder closing a run it found nobody held.
 	if errors.Is(err, advisordomain.ErrExists) {
@@ -364,8 +377,8 @@ func (l advisorLog) WriteReport(ctx context.Context, r advisor.Report) error {
 	if err != nil {
 		return err
 	}
-	_, err = l.writes.WriteReport(ctx, l.call("advisor_report"),
-		advisordomain.Report{Week: r.Week, From: r.From, To: r.To, Body: body})
+	err = taken(l.writes.WriteReport(ctx, l.call("advisor_report"),
+		advisordomain.Report{Week: r.Week, From: r.From, To: r.To, Body: body}))
 	if errors.Is(err, advisordomain.ErrExists) {
 		return nil
 	}
@@ -376,9 +389,52 @@ func (l advisorLog) WriteReport(ctx context.Context, r advisor.Report) error {
 // whose verdict moved since the pass read it, or that closed, is left for the
 // next pass to explain as it then is.
 func (l advisorLog) Explain(ctx context.Context, e advisor.Explained) error {
-	_, err := l.writes.Explain(ctx, l.call("advisor_explain"), e.Key,
-		advisordomain.Explanation{Episode: e.ID, VerdictDigest: e.VerdictDigest, Text: e.Text})
+	err := taken(l.writes.Explain(ctx, l.call("advisor_explain"), e.Key,
+		advisordomain.Explanation{Episode: e.ID, VerdictDigest: e.VerdictDigest, Text: e.Text}))
 	if errors.Is(err, advisordomain.ErrStaleVersion) || errors.Is(err, advisordomain.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// Looks is the newest looks, each with how it ended and whether it spent anything.
+func (l advisorLog) Looks(ctx context.Context) ([]advisor.LookRun, error) {
+	rows, err := l.reads.Looks(ctx, fresh)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]advisor.LookRun, len(rows))
+	for i, r := range rows {
+		out[i] = advisor.LookRun{ID: r.ID, Findings: r.Findings, Began: r.RequestedAt, Ended: r.RecordedAt,
+			Failed: r.Status == advisordomain.RunFailed || r.Status == advisordomain.RunInterrupted, Spent: spent(r.Model)}
+	}
+	return out, nil
+}
+
+// spent reports whether a look cost anything, as its record says. One that does not say, as one
+// interrupted does not, may have.
+func spent(model json.RawMessage) bool {
+	var s struct {
+		Spent *bool `json:"spent"`
+	}
+	return json.Unmarshal(model, &s) != nil || s.Spent == nil || *s.Spent
+}
+
+// BeginLook writes that run begins to look into findings.
+func (l advisorLog) BeginLook(ctx context.Context, run string, findings []string) error {
+	return taken(l.writes.BeginRun(ctx, l.call("advisor_look_begin"), advisordomain.RunBegun{Run: run,
+		Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook, Findings: findings}))
+}
+
+// KeepLook writes what a look into one finding came to. A finding that closed meanwhile
+// keeps it for the next episode of its key; one the log holds no more is let go.
+func (l advisorLog) KeepLook(ctx context.Context, given time.Time, k advisor.Looked) error {
+	call := advisordomain.Call{By: l.by, OpID: statelog.DeriveOpID(given, "advisor_look", k.Run, k.ID)}
+	err := taken(l.writes.Look(ctx, call, k.Key, advisordomain.Look{Episode: k.ID, Run: k.Run,
+		Severity: advisordomain.Severity(k.Severity), VerdictDigest: k.VerdictDigest,
+		Outcome: advisordomain.LookOutcome(k.Outcome), Cause: k.Cause, Advice: k.Advice, Read: k.Read,
+		For: advisor.LookStands}))
+	if errors.Is(err, advisordomain.ErrNotFound) {
 		return nil
 	}
 	return err
@@ -396,11 +452,16 @@ func StoredOf(rows []advisordomain.FindingRow) ([]advisor.Stored, error) {
 		if r.IneffectiveFix != "" {
 			ineffective = []string{r.IneffectiveFix}
 		}
-		out = append(out, advisor.Stored{ID: r.ID, Version: r.KeyVersion, State: advisor.State(r.State),
+		stored := advisor.Stored{ID: r.ID, Version: r.KeyVersion, State: advisor.State(r.State),
 			Revision: r.Revision, EffectDueAt: r.EffectDueAt, AppliedFix: r.AppliedFix, Ineffective: ineffective,
 			Reason: advisor.CloseReason(r.CloseReason), ClosedAt: r.ClosedAt, OpenedAt: r.OpenedAt,
-			VerdictDigest: r.VerdictDigest, ExplainedDigest: r.ExplainedDigest,
-			Observation: o, Body: r.Body})
+			SnoozedUntil: r.SnoozedUntil, VerdictDigest: r.VerdictDigest, ExplainedDigest: r.ExplainedDigest,
+			Observation: o, Body: r.Body}
+		if r.Look != nil {
+			stored.Look = &advisor.PastLook{Severity: advisor.Severity(r.Look.Severity),
+				Outcome: advisor.LookOutcome(r.Look.Outcome), Cause: r.Look.Cause, At: r.LookedAt}
+		}
+		out = append(out, stored)
 	}
 	return out, nil
 }

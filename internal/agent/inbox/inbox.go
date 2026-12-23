@@ -134,8 +134,9 @@ type Conditions struct {
 	TurnEngineReady bool
 
 	// SeatHeldBySandbox is whether detached executors hold EVERY SLOT of the
-	// seat's cap (sandbox.max_concurrent_runs, two by default), so it starts
-	// no new turn. An executor can work for hours, far past any ack window.
+	// seat's cap (sandbox.max_concurrent_runs), so it starts no new turn: never
+	// so for a seat no number limits. An executor can work for hours, far past
+	// any ack window.
 	// Below the cap a delivery waiting on one of them waits aside, which the
 	// dispatcher decides past the screening (internal/engine, ADR-0169).
 	SeatHeldBySandbox bool

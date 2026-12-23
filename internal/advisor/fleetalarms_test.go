@@ -144,13 +144,21 @@ func TestAnAlarmThatComesAndGoesKeepsItsFinding(t *testing.T) {
 	}
 }
 
-// ALARMS THAT COULD NOT BE READ ARE NOT NONE.
+// ALARMS THAT COULD NOT BE READ ARE NOT NONE, and nothing is found from what part of them
+// was.
 //
-// Mutation: take an unread fleet for one with no alarm.
+// Mutations: take an unread fleet for one with no alarm; find what half a read handed over.
 func TestAlarmsThatCouldNotBeReadAreUnread(t *testing.T) {
 	t.Parallel()
 	answer := advisor.ReadWithEvidence(advisor.Inputs{Company: company(t, stallShape), Revision: "r1",
-		Integrations: []integration.State{}}, advisor.Evidence{Until: monday, FleetAlarmsUnread: true})
+		Integrations: []integration.State{}}, advisor.Evidence{Until: monday, FleetAlarmsUnread: true,
+		Alarms: advisor.FleetAlarms{Settled: []advisor.FleetAlarm{{Kind: "volume_low",
+			Title: "A server is running out of disk", Nodes: []string{"data-1"}}}}})
+	for _, f := range answer.Findings {
+		if f.Class == advisor.ClassEngineAlarm {
+			t.Errorf("a fleet that was not read raises %+v", f)
+		}
+	}
 	if !slices.Contains(answer.Unread, advisor.UnreadFleetAlarms) {
 		t.Errorf("an unread fleet leaves %q unread, want %s among them", answer.Unread, advisor.UnreadFleetAlarms)
 	}
