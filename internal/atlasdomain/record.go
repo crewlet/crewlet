@@ -26,7 +26,7 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(atlas.SourceAgent)},
 	{Name: "Read.Source code", Op: string(OpRead), Path: []string{"mutation", "source", "kind"},
 		Equals: string(atlas.SourceCode)},
-	{Name: "Claim.Source.Tool", Op: string(OpClaim), Path: []string{"mutation", "source", "tool"}},
+	{Name: "Claim.Source.Tool", Path: []string{"mutation", "source", "tool"}},
 }
 
 // OpKind is what a record does.
