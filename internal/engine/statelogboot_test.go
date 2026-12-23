@@ -135,7 +135,7 @@ func TestANodeTheFleetHasMovedPastAsksForASnapshotAtBoot(t *testing.T) {
 // what a peer published for the one before stands there at whatever generation that one had
 // reached. The new one starts at 0: such a node misses nothing, and comes up.
 //
-// Mutation: read a floor by its generation alone, and the boot itself fails on it.
+// Mutation: hold the boot to a floor above the generation the fleet is on, and it fails.
 func TestANodeBootsBesideTheFloorOfALogDeletedSince(t *testing.T) {
 	t.Parallel()
 	boot, company, backends := joinBackends(t)

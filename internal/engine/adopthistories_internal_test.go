@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -148,6 +149,43 @@ func TestRowsThatReplayedAnotherOpenersRecordNeverWentThroughIt(t *testing.T) {
 	offered := snapshotOf(t, ea, d.a.Node.ID)
 	stopNode(ea, backA)
 	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, onlyOnB, onlyOnBTitle)
+}
+
+// THE FLOOR AN EVICTED PEER LEFT KEEPS NO NODE FROM STARTING. It re-anchored the log, trimmed
+// it and is gone for good, so its generation is not the fleet's: a node with rows of the one
+// before comes up on them, which is what the reanchor after an eviction is run on.
+//
+// Mutation: hold the boot to a floor above the generation the fleet is on.
+func TestANodeStartsBesideTheFloorOfAnEvictedPeer(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+	SeedStore(t, &b)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	e, back := bootNode(t, &b, cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: "node-gone",
+		OpID: statelog.NewOpID(time.Now(), "evict-gone"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("evict the peer: %v (%+v)", err, res)
+	}
+	running, before := e.core.Load().log.Domain(worklet.Domain{}.Name()), trackerStands(e)
+	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+		Domain: running.domain.Name(), Generation: before.Generation + 1, TrimTo: 1, Floor: 1,
+		RemovedFrom: running.runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-gone",
+	}); err != nil {
+		t.Fatalf("publish the floor the peer left: %v", err)
+	}
+	stopNode(e, back)
+
+	e, _ = bootNode(t, &b, cfg)
+	if at := trackerStands(e); at.Generation != before.Generation || at.Seq < before.Seq {
+		t.Errorf("the node came up at %s, want its own rows' %s or past it", at, before)
+	}
 }
 
 // A DISCARD FROM A LATER GENERATION DECIDES ABOUT ONE ITS ROWS WENT THROUGH. A went on from 1

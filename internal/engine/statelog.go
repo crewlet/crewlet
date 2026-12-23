@@ -2776,9 +2776,16 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		if !found || reanchored {
 			generation = fleet[name]
 		}
-		floor, err := floors.reach(domain, generation, stats.CreatedAt, stats.LastSeq)
-		if err != nil {
-			return joinNeed{}, err
+		// ONE ABOVE THE GENERATION THE FLEET IS ON is an evicted node's or a deleted log's:
+		// [stateLog.fleetGenerations] counts the floor itself, by who published it, so a
+		// living node's is in that generation with no row of its own, and what couldn't be
+		// read ended this above. Refused over it, this node could not start, and so not run
+		// the reanchor that is its way on.
+		var floor uint64
+		if row, _, _ := floors.row(name); !domain.ClaimsIdentity() || row.Generation <= generation {
+			if floor, err = floors.reach(domain, generation, stats.CreatedAt, stats.LastSeq); err != nil {
+				return joinNeed{}, err
+			}
 		}
 		// NO GENERATION ASKED FOR ON A LOG EACH NODE RE-ANCHORS FOR ITSELF: donor
 		// and joiner can stand at two of them over one stream, and one that had
