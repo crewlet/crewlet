@@ -156,10 +156,8 @@ func (f *FleetStore) DeleteNodeStatus(ctx context.Context, node string, through 
 	if node == "" {
 		return fmt.Errorf("%w (removing one)", coord.ErrNoNodeStatus)
 	}
-	var named []string
 	for _, class := range coord.NodeStatusClasses {
 		if class.Named() {
-			named = append(named, coord.DocumentFilter(string(class), node))
 			continue
 		}
 		if err := f.RemoveNodeStatusRow(ctx, coord.NodeStatusRowKey{Class: class, Node: node}, through); err != nil {
@@ -167,11 +165,13 @@ func (f *FleetStore) DeleteNodeStatus(ctx context.Context, node string, through 
 		}
 	}
 	var found []jetstream.KeyValueEntry
-	err := eachEntryUnderAny(ctx, f.js, f.nodeStatus, named,
-		"the named rows of "+node+" to remove them", func(kve jetstream.KeyValueEntry) error {
-			found = append(found, kve)
-			return nil
-		})
+	err := eachEntryUnderAny(ctx, f.js, f.nodeStatus, []string{
+		coord.DocumentFilter(string(coord.NodeStatusMCP), node),
+		coord.DocumentFilter(string(coord.NodeStatusModel), node),
+	}, "the named rows of "+node+" to remove them", func(kve jetstream.KeyValueEntry) error {
+		found = append(found, kve)
+		return nil
+	})
 	if err != nil {
 		return err
 	}
