@@ -316,17 +316,18 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	// The delete is budgeted and re-asked like the create: an adoption's ctx
 	// has no deadline, leaving the request term (jsapi.RequestTerm, five
 	// seconds) to fail a request the group dropped. Asking twice is safe: a
-	// delete that landed is not-found the second time, the answer wanted.
+	// delete that landed is not-found the second time, the answer wanted. Each
+	// outlives its caller, the ones after a create included ([outliving]).
 	remove := func(ctx context.Context) error {
+		ctx, cancel := outliving(ctx)
+		defer cancel()
 		err := c.q.deleteConsumer(ctx, c.stream, c.name)
 		if errors.Is(err, jetstream.ErrConsumerNotFound) {
 			return nil
 		}
 		return err
 	}
-	deleteCtx, cancelDelete := outliving(ctx)
-	defer cancelDelete()
-	if err := remove(deleteCtx); err != nil {
+	if err := remove(ctx); err != nil {
 		return fmt.Errorf("jetstream: reset the domain consumer %s on %s: %w",
 			c.name, c.stream, err)
 	}
@@ -342,6 +343,7 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	createCtx, cancelCreate := context.WithTimeout(ctx, c.q.provisioning().Budget)
 	defer cancelCreate()
 	var cons jetstream.Consumer
+	var unread error
 	err := c.q.provisioning().Remake(createCtx, remove,
 		func(ctx context.Context) error {
 			c.q.noteConsumerProposal()
@@ -349,7 +351,11 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 			if cons, e = c.q.js.CreateConsumer(ctx, c.stream, config); e != nil {
 				return e
 			}
-			return c.asMade(ctx, cons.CachedInfo(), after)
+			// Within the create's budget, not the one request's term it was asked in.
+			if e = c.asMade(createCtx, cons.CachedInfo(), after); errors.Is(e, errPlaceUnread) {
+				unread, e = e, nil
+			}
+			return e
 		}, func() {
 			c.q.log.Info("jetstream_domain_consumer_awaiting_peers",
 				"stream", c.stream, "consumer", c.name,
@@ -360,9 +366,19 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 		return fmt.Errorf("jetstream: recreate the domain consumer %s on %s at "+
 			"%d: %w", c.name, c.stream, after, err)
 	}
+	if unread != nil {
+		// Kept, its place left unsaid, so the loop's next start looks again.
+		c.cons, c.place = cons, 0
+		return fmt.Errorf("jetstream: made the domain consumer %s on %s again at %d, and %w",
+			c.name, c.stream, after, unread)
+	}
 	c.cons, c.place = cons, after+1
 	return nil
 }
+
+// errPlaceUnread is a consumer made again whose place could not be judged, because what
+// the log still holds there was not read. Making it once more would not have it read.
+var errPlaceUnread = errors.New("could not tell whether it stands there")
 
 // outliving is ctx for a delete whose end the next create has to know: a caller that
 // stops waiting leaves it [resumeBound] more to be answered. A loop halted while it
@@ -383,16 +399,20 @@ func outliving(ctx context.Context) (context.Context, context.CancelFunc) {
 
 // asMade is [jsprovision.ErrLeftover] for a consumer just made to resume from after that
 // stands elsewhere, by its create's own answer: it took the deleted one's state file for
-// its own, and past the checkpoint it would skip records no later look asks after.
+// its own, and past the checkpoint it would skip records no later look asks after. A
+// trimmed log puts a sound one past it too, and unread, neither is known ([errPlaceUnread]).
 //
 // A write of the old state that lands behind this look leaves the place the broker holds
 // as it is, and the next delivery writes that over it. STILL OPEN: an outside single
 // server restarted before that delivery reads the old state. An embedded broker restarts
 // with its node, whose open judges the reader again.
 func (c *DomainConsumer) asMade(ctx context.Context, info *jetstream.ConsumerInfo, after uint64) error {
-	drift, _, _ := c.driftFrom(ctx, info, after)
-	if drift == driftNone {
+	drift, _, unread := c.driftFrom(ctx, info, after)
+	switch {
+	case drift == driftNone:
 		return nil
+	case unread != nil:
+		return fmt.Errorf("%w: %w", errPlaceUnread, unread)
 	}
 	return fmt.Errorf("%w: delivered through %d, acknowledged through %d", jsprovision.ErrLeftover,
 		info.Delivered.Stream, info.AckFloor.Stream)
@@ -617,7 +637,7 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 		attrs = append(attrs, "first_held_error", firstErr.Error())
 	}
 	resetErr := c.Reset(ctx, after)
-	rebuilt := resetErr == nil
+	rebuilt := resetErr == nil || errors.Is(resetErr, errPlaceUnread)
 	if !rebuilt {
 		var err error
 		if rebuilt, err = c.afterFailedRebuild(ctx, drift, info, after, resetErr); err != nil {
@@ -641,6 +661,11 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 			"was judged on the positions alone — which is also what a reader " +
 			"looks like that the broker moved past records the log no longer " +
 			"holds, trimmed or replaced by newer ones"
+	}
+	if errors.Is(resetErr, errPlaceUnread) {
+		attrs = append(attrs, "error", resetErr.Error())
+		detail += "; where the new reader stands could not be judged either, " +
+			"so the applier's start looks again"
 	}
 	c.q.log.Log(ctx, drift.level(), "jetstream_domain_consumer_rebuilt",
 		append(attrs, "detail", detail)...)

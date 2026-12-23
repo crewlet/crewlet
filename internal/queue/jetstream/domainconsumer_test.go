@@ -3306,22 +3306,29 @@ func (f *leavingJS) DeleteConsumer(ctx context.Context, stream, consumer string)
 // loop halted while it rebuilds its reader is followed by a reset of the same reader, whose
 // create must not meet the first delete still at work.
 //
+// So does each later one, after a create the deleted reader's files failed.
+//
 // Mutations: the delete on the caller's own context, and it is given up as the caller is;
-// no bound, and the second waits the provisioning budget out.
+// the first alone outliving it, and the third case is; no bound, and the second waits the
+// provisioning budget out.
 func TestAResetsDeleteOutlivesItsCaller(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
+		// halted is the delete the caller is halted in.
+		halted  int
 		answers bool
 		waits   time.Duration
 	}{
-		"answered":       {answers: true},
-		"never answered": {waits: resumeBound},
+		"answered":       {halted: 1, answers: true},
+		"never answered": {halted: 1, waits: resumeBound},
+		"never answered, after a create that failed": {halted: 2,
+			waits: jsprovision.Clustered(true).Timing().PlacementRetry + resumeBound},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
-				js := &haltedDeleteJS{halt: cancel, answers: tc.answers}
+				js := &haltedDeleteJS{halt: cancel, halted: tc.halted, answers: tc.answers}
 				q := &Queue{js: js, cfg: Config{ClusterName: "crewlet-test"}, log: slog.Default()}
 				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__halted"}
 				began := time.Now()
@@ -3342,12 +3349,17 @@ func TestAResetsDeleteOutlivesItsCaller(t *testing.T) {
 // haltedDeleteJS has the caller halted while it waits for a delete's answer.
 type haltedDeleteJS struct {
 	jetstream.JetStream
-	halt    context.CancelFunc
-	answers bool
-	givenUp bool
+	halt             context.CancelFunc
+	halted           int
+	answers          bool
+	givenUp          bool
+	deletes, creates int
 }
 
 func (f *haltedDeleteJS) DeleteConsumer(ctx context.Context, _, _ string) error {
+	if f.deletes++; f.deletes != f.halted {
+		return nil
+	}
 	f.halt()
 	if !f.answers {
 		<-ctx.Done()
@@ -3359,6 +3371,10 @@ func (f *haltedDeleteJS) DeleteConsumer(ctx context.Context, _, _ string) error 
 func (f *haltedDeleteJS) CreateConsumer(ctx context.Context, _ string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
 
+	if f.creates++; f.creates < f.halted {
+		return nil, &jetstream.APIError{Code: 500, ErrorCode: jetstream.JSErrCodeConsumerCreate,
+			Description: "error creating store for consumer"}
+	}
 	return reportingConsumer{info: madeFrom(cfg)}, ctx.Err()
 }
 
@@ -3447,6 +3463,92 @@ func (f *slowDeleteJS) CreateConsumer(_ context.Context, _ string,
 
 func (f *slowDeleteJS) Stream(context.Context, string) (jetstream.Stream, error) {
 	return firstSurvivorStream{first: 1}, nil
+}
+
+// A READER WHOSE PLACE COULD NOT BE JUDGED IS MADE ONCE AND LOOKED AT AGAIN: on a trimmed log
+// the broker starts it at the first record held, past the checkpoint, which is sound only
+// where that record was read. Unread, a reset says the read's error, an open comes up on
+// it, and the loop's next start finds it in place without making it again.
+//
+// Mutations: the read's error dropped, and it is made again until the budget ends; its
+// place taken for the one asked for, and the start never looks.
+func TestAReaderWhosePlaceIsUnreadIsMadeOnceAndLookedAtAgain(t *testing.T) {
+	t.Parallel()
+	unreadable := errors.New("stream info refused")
+	for _, opened := range []bool{false, true} {
+		t.Run(fmt.Sprintf("opened %t", opened), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				js := &trimmedJS{unreadable: unreadable}
+				var logged bytes.Buffer
+				q := &Queue{js: js, log: slog.New(slog.NewTextHandler(&logged, nil))}
+				c := &DomainConsumer{q: q, stream: "CREWLET_PAGES_LOG", name: "statelog__trimmed"}
+				var err error
+				if opened {
+					if c, err = q.DomainConsumer(t.Context(), "CREWLET_PAGES_LOG", "node-0", 1); err != nil {
+						t.Fatalf("a reader whose place was unread failed the open: %v", err)
+					}
+					if line := logLine(t, &logged, "jetstream_domain_consumer_rebuilt"); !strings.Contains(line,
+						"the applier's start looks again") {
+						t.Errorf("the open does not say the new reader's place is unread: %s", line)
+					}
+				} else if err = c.Reset(t.Context(), 1); !errors.Is(err, unreadable) ||
+					errors.Is(err, jsprovision.ErrLeftover) {
+					t.Fatalf("Reset answered %v, want the read's error and nothing of a leftover", err)
+				}
+				if js.deletes != 1 || js.creates != 1 {
+					t.Errorf("the reader was deleted %d time(s) and made %d, want once each", js.deletes, js.creates)
+				}
+
+				js.unreadable = nil
+				reads := js.reads
+				if err := c.ResumeAt(t.Context(), 1); err != nil || c.place != 2 {
+					t.Fatalf("the loop's start answered %v with the reader at %d, want it at 2", err, c.place)
+				}
+				if js.reads == reads || js.deletes != 1 {
+					t.Errorf("the start read the log %d time(s) and had %d delete(s) in all, want a look and no more "+
+						"than the first", js.reads-reads, js.deletes)
+				}
+			})
+		})
+	}
+}
+
+// trimmedJS is a broker whose log holds nothing below 5, which a reader made there starts
+// at, and which answers what it holds once unreadable is nil.
+type trimmedJS struct {
+	jetstream.JetStream
+	unreadable              error
+	deletes, creates, reads int
+}
+
+func (f *trimmedJS) at4(cfg jetstream.ConsumerConfig) jetstream.Consumer {
+	info := madeFrom(cfg)
+	info.Delivered.Stream, info.AckFloor.Stream = 4, 4
+	return reportingConsumer{info: info}
+}
+
+func (f *trimmedJS) Consumer(_ context.Context, _, name string) (jetstream.Consumer, error) {
+	return f.at4(domainConsumerConfig(name, 1)), nil
+}
+
+func (f *trimmedJS) DeleteConsumer(context.Context, string, string) error {
+	f.deletes++
+	return nil
+}
+
+func (f *trimmedJS) CreateConsumer(_ context.Context, _ string,
+	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+
+	f.creates++
+	return f.at4(cfg), nil
+}
+
+func (f *trimmedJS) Stream(context.Context, string) (jetstream.Stream, error) {
+	if f.reads++; f.unreadable != nil {
+		return nil, f.unreadable
+	}
+	return firstSurvivorStream{first: 5}, nil
 }
 
 // A CONSUMER LOST BEFORE IT DELIVERED ANYTHING COMES BACK: its reader's pull is refused

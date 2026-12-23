@@ -759,8 +759,10 @@ func TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime(t *testing.T) {
 	// until the delete's budget ends ([jsprovision.Timing.Ask]).
 	notAvailable := &jetstream.APIError{Code: 503, ErrorCode: 10008,
 		Description: "JetStream system temporarily unavailable"}
+	// The create's own answer, so taken at once: a create that failed on the
+	// broker's disk is asked again ([jsprovision.Timing.Remake]).
 	createRefused := &jetstream.APIError{Code: 500,
-		ErrorCode: jetstream.JSErrCodeConsumerCreate, Description: "consumer create failed"}
+		ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF), Description: "consumer create failed"}
 	lastRun := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 	// THE LAST RUN'S CONSUMERS, against a checkpoint of 4.
 	left := func(delivered, ackFloor uint64, inFlight int) *jetstream.ConsumerInfo {
