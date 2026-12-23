@@ -769,18 +769,21 @@ A refused connection is counted in `crewlet.broker.peer.refusals`, by the listen
 
 #### A member whose copy is short
 
-A member can come back from a restart with part of a stream missing: a file of its `store_dir` is gone or can't be read. The broker doesn't notice. It compares how far each copy goes, not what it holds, so it never refills the copy and may elect it the stream's leader. A short leader answers from what it has left: a lease another node holds reads as free, a stored file as missing.
+A member can come back from a restart with part of a stream missing: a file of its `store_dir` is gone or can't be read. The broker doesn't notice. It compares how far each copy goes, not what it holds, so it never refills the copy and may elect it the stream's leader. A short leader answers from what it has left: a lease another node holds reads as free, a stored file as missing. A short copy that leads a mailbox's consumer steps over the messages it lacks, and what every consumer has stepped over is deleted from the whole copies too.
 
-So every member of an embedded cluster compares its number of messages with the other members', at each election it wins, as soon as a member of a stream it leads is back, and once a minute:
+So every member of an embedded cluster compares its number of messages with the other members', at each election it wins, as soon as a member of a stream it holds is back, once a minute, and every few seconds while its copy is short or another member is away:
 
 - **A short leader hands the lead to the member that holds more**, usually within milliseconds, or within about two seconds of that member's start, and logs `stream_lead_handed_over`. One member gives a stream's lead to the same other member once a minute at most, or again once that one has restarted, so a short one elected again sooner leads until then. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again within seconds. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first. On a stream with many deletes, such as a coordination bucket, whole copies can differ for a moment too: there the lead may move now and then without a loss, and a write at that moment can fail.
+- **A short member gives up the consumers it leads on that stream** within seconds of its start, and at once whenever it wins one after that, and logs `consumer_leads_handed_over`.
 - **A copy found short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the member that holds them. The alarm stands until the copy holds as much again.
 
 What this doesn't cover:
 
 - **The copy stays short.** Neither the broker nor the engine refills it. While the alarm stands, keep the member it names running, since it may hold the only whole copy.
 - **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. An alarm raised while the whole member was up stands, but a loss that happens while it's down raises none until it's back. Bring the whole member back within two minutes, and it gets the lead. Later, or after 8 MB or 65,536 writes to the stream, the short leader may no longer have the writes it missed. It then makes the returning member as short as itself, for good, and the alarm ends. So copy that member's `store_dir` before you start it.
-- **A restart of all members at once.** If the short one is elected first, it can make a member that was stopped before the last writes as short as itself, before it hands the lead over. The member that was stopped last keeps everything and gets the lead. Restart one member at a time, and none while the alarm stands.
+- **A restart of all members at once.** If the short one is elected first, it can make a member that was stopped before the last writes as short as itself, before it hands the lead over. The member that was stopped last keeps everything and gets the lead. Restart one member at a time.
+- **A consumer that a short member wins.** Until the member gives it up, a few seconds after the member's start and a few milliseconds later on, it can step over messages, and one that nobody has read from yet does so at once. A member wins consumers when another one stops. So after a restart wait two minutes before you restart the next, and restart none while a member raises the alarm.
+- **A consumer with one copy.** The broker keeps a node's watch or feed on one member. On the short one it steps over what is missing.
 - **An external cluster.** Its copies are its operator's, and nothing is compared.
 
 ### Reaching an embedded fleet's broker with the nats tool
