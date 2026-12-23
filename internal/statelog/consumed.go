@@ -24,10 +24,21 @@ type ConsumedRecord struct {
 	StoredAt   time.Time `json:"stored_at"`
 }
 
+// AskedRecord is a node's newest record, as it asks a donor whether its rows hold it.
+type AskedRecord struct {
+	ConsumedRecord
+
+	// Through is the later generation whose reanchor says its rows went through this
+	// record's ([SaidThrough]), zero for none: how far up the donor may find it.
+	Through uint32 `json:"through,omitempty"`
+}
+
 const (
 	newestConsumedSQL = `SELECT position, stored_at FROM statelog_consumed
 		WHERE stream = ? ORDER BY position DESC LIMIT 1`
-	consumedAtSQL = `SELECT stored_at FROM statelog_consumed WHERE stream = ? AND position = ?`
+	consumedAtSQL    = `SELECT stored_at FROM statelog_consumed WHERE stream = ? AND position = ?`
+	consumedBelowSQL = `SELECT position FROM statelog_consumed
+		WHERE stream = ? AND position < ? ORDER BY position DESC LIMIT 1`
 	consumedInSQL = `SELECT 1 FROM statelog_consumed WHERE stream = ? AND position >= ? AND position < ? LIMIT 1`
 
 	// purgeConsumedSQL keeps the newest row at or below the bound. A log can end in
@@ -90,6 +101,20 @@ func (t tables) consumedIn(ctx context.Context, tx *sql.Tx, gen uint32) (bool, e
 	return true, nil
 }
 
+// consumedBelow is the newest generation below gen the rows name a record of, 0 for none.
+func (t tables) consumedBelow(ctx context.Context, tx *sql.Tx, gen uint32) (uint32, error) {
+	var packed int64
+	err := tx.QueryRowContext(ctx, consumedBelowSQL, t.stream,
+		Position{Stream: t.stream, Generation: gen}.Packed()).Scan(&packed)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, nil
+	case err != nil:
+		return 0, fmt.Errorf("statelog: read which generation of %s below %d was consumed: %w", t.stream, gen, err)
+	}
+	return Unpack(t.stream, packed).Generation, nil
+}
+
 // newestConsumed is the newest record the rows hold, false where they hold none.
 func (t tables) newestConsumed(ctx context.Context, tx *sql.Tx) (ConsumedRecord, bool, error) {
 	var packed, stored int64
@@ -108,14 +133,15 @@ func (t tables) newestConsumed(ctx context.Context, tx *sql.Tx) (ConsumedRecord,
 // holds is whether these rows hold asked and all its node held before it.
 //
 // AT ITS OWN GENERATION, since a reanchor keeps rows no log holds: the same record
-// consumed here at another one says nothing of those. A LATER ONE ANSWERS TOO where these
-// rows went through the asked one, and so hold what its opener kept: they name a record of
-// it. Generation 0 is the log's alone, and every node's went through it: one that starts
-// empty on a rebuilt log follows it at 0, and the one that re-anchored at 1.
+// consumed here at another one says nothing of those. A LATER ONE ANSWERS TOO, up to the one
+// whose reanchor went through the asked one ([AskedRecord.Through]), where these rows name a
+// record of it as well, and so hold what its opener kept. Generation 0 is the log's alone,
+// and every node's went through it: one that starts empty on a rebuilt log follows it at 0,
+// and the one that re-anchored at 1.
 //
 // STRICTER THAN [logRecord.heldBy] ON PURPOSE: that asks for one record a log holds now,
 // this for a whole history, of which a reanchor can have kept rows that no log holds.
-func (t tables) holds(ctx context.Context, tx *sql.Tx, asked ConsumedRecord) (bool, error) {
+func (t tables) holds(ctx context.Context, tx *sql.Tx, asked AskedRecord) (bool, error) {
 	if asked.StoredAt.IsZero() {
 		return false, nil
 	}
@@ -129,6 +155,9 @@ func (t tables) holds(ctx context.Context, tx *sql.Tx, asked ConsumedRecord) (bo
 		return false, err
 	}
 	last := newest.Generation
+	if asked.Generation > 0 {
+		last = max(asked.Generation, min(last, asked.Through))
+	}
 	for gen := asked.Generation; gen <= last; gen++ {
 		at, err := t.consumedAt(ctx, tx, Position{Stream: t.stream, Generation: gen, Seq: asked.Seq})
 		if err != nil {
@@ -159,7 +188,7 @@ func NewestConsumed(ctx context.Context, db ReadEstate, d Domain) (newest Consum
 // HoldsConsumed is which of the asked records, one a domain, db's rows hold. A domain it
 // does not know is not among them.
 func HoldsConsumed(ctx context.Context, db ReadEstate, domains map[string]Registered,
-	asked map[string]ConsumedRecord) (map[string]bool, error) {
+	asked map[string]AskedRecord) (map[string]bool, error) {
 
 	held := make(map[string]bool, len(asked))
 	err := db.Read(ctx, func(tx *sql.Tx) error {
@@ -184,7 +213,7 @@ func HoldsConsumed(ctx context.Context, db ReadEstate, domains map[string]Regist
 
 // holdsInFile is [HoldsConsumed] over a copy of the estate, opened as [CursorsInFile] does.
 func holdsInFile(ctx context.Context, path string, domains map[string]Registered,
-	asked map[string]ConsumedRecord) (map[string]bool, error) {
+	asked map[string]AskedRecord) (map[string]bool, error) {
 
 	db, err := store.OpenEstate(ctx, store.EstateReplicated, path, store.Options{})
 	if err != nil {

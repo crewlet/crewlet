@@ -2565,6 +2565,52 @@ func TestWhoOpenedEachGenerationIsReadOffTheLog(t *testing.T) {
 	}
 }
 
+// WHICH GENERATIONS A NODE'S ROWS WENT THROUGH is each whose opener on this log they
+// consumed at that opener's own generation. A number alone is another history's too: two
+// recoveries can each open generation 1. Rows that replayed a rebuilt log at 3 consumed the
+// opener of its 2 there, and hold none of what it kept. One that is gone from the log hides
+// none before it.
+//
+// Mutations: list every generation the rows name; take a record at the opener's sequence for
+// it; look for the opener at the rows' later generations; stop at the first one missing.
+func TestTheGenerationsRowsWentThroughAreThoseWhoseOpenersTheyConsumed(t *testing.T) {
+	t.Parallel()
+	log, h := newReanchorLog(nil), newApplyHarness(t, probeDomain{})
+	open := func(gen uint32) statelog.ConsumedRecord {
+		t.Helper()
+		rec, _, err := probeGeneration{keeps: true}.GenerationRecord(statelog.GenerationFacts{Generation: gen, Writer: "node-b"})
+		if err != nil {
+			t.Fatalf("encode generation %d: %v", gen, err)
+		}
+		seq := log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
+		_, _, stored, _, err := log.At(t.Context(), seq)
+		if err != nil {
+			t.Fatalf("read generation %d's record: %v", gen, err)
+		}
+		return statelog.ConsumedRecord{Generation: gen, Seq: seq, StoredAt: stored}
+	}
+	first, replayed, another, last := open(1), open(2), open(4), open(6)
+	replayed.Generation = 3
+	another.StoredAt = another.StoredAt.Add(-time.Hour)
+	gone := statelog.ConsumedRecord{Generation: 5, Seq: 40, StoredAt: reanchorCreated}
+	for _, held := range []statelog.ConsumedRecord{first, replayed, another, gone, last} {
+		if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+				probeStream, statelog.Position{Stream: probeStream, Generation: held.Generation, Seq: held.Seq}.Packed(),
+				store.EncodeTime(held.StoredAt))
+			return err
+		}); err != nil {
+			t.Fatalf("name %+v: %v", held, err)
+		}
+	}
+	for upTo, want := range map[uint32][]uint32{6: {0, 1, 6}, 5: {0, 1}, 1: {0, 1}, 0: {0}, 9: {0, 1, 6}} {
+		got, err := statelog.WentThrough(t.Context(), h.estate, probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, log, upTo)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("up to %d the rows went through %v (%v), want %v", upTo, got, err, want)
+		}
+	}
+}
+
 // probeBody is the probe domain's record at seq, as the fake log holds it.
 func probeBody(t *testing.T, seq uint64, opID string) []byte {
 	t.Helper()

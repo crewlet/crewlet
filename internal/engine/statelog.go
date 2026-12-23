@@ -3372,7 +3372,7 @@ func (s *stateLog) donorDeps(root string, dial statelog.Dialer) statelog.DonorDe
 			// could land on the previous pair's name ([statelog.Manifest.Artifact]).
 			return filepath.Join(root, m.Artifact)
 		},
-		Holds: func(ctx context.Context, asked map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
 			return statelog.HoldsConsumed(ctx, s.estate().Reader(), s.registered(), asked)
 		},
 	}

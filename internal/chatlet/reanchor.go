@@ -67,7 +67,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		Generation:      f.Generation,
 		By:              actor.Name(),
 		PrevHighest:     f.Inputs.Highest,
-		From:            new(f.Inputs.Generation),
+		From:            f.Inputs.Through,
 		GivenUp:         f.GivenUp,
 		StreamCreatedAt: f.Inputs.StreamCreatedAt.UTC(),
 	}

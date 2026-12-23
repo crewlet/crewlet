@@ -258,7 +258,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		V:                  GateRecordVersion,
 		Generation:         f.Generation,
 		PrevLastSeqSeen:    f.Inputs.Highest,
-		From:               new(f.Inputs.Generation),
+		From:               f.Inputs.Through,
 		GivenUp:            f.GivenUp,
 		NewStreamCreatedAt: f.Inputs.StreamCreatedAt.UTC(),
 		By:                 author,

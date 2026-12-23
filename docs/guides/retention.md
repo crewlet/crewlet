@@ -663,7 +663,7 @@ To keep the peer's rows then, stop this node first, so that it writes nothing mo
 
 What was decided at the reanchor counts as well, and then the node asks nobody:
 
-- **The log still holds all this node's rows do**, below the record of a reanchor that started from this node's generation. That reanchor held those records or, under `-discard`, gave them up.
+- **The log still holds all this node's rows do**, below the record of a reanchor whose rows went through this node's generation. That reanchor held those records or, under `-discard`, gave them up. Which generations its rows went through is in its record: each whose own opening record on that log they consumed. After two recoveries two nodes can each have opened a generation of the same number, and a node that reanchor didn't come through keeps its rows. So does one whose generation's opening record the trim had removed by then.
 - **`-force`** gives up the rows of each node its refusal named, as far as the register knew them.
 
 A node on another branch that was not further along is in neither, so nobody decided about it: it keeps its rows and waits.

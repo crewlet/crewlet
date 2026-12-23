@@ -117,7 +117,7 @@ type OfferRequest struct {
 	// Holding is, for each log a peer re-anchored past the joiner's rows, the newest
 	// record they hold ([NewestConsumed]). An artefact without it would lose what only
 	// this node has, so an offer that doesn't say it holds it is no use.
-	Holding map[string]ConsumedRecord `json:"holding,omitempty"`
+	Holding map[string]AskedRecord `json:"holding,omitempty"`
 }
 
 // Offer is what a donor answers with: the artefact it holds, or — with no
@@ -147,7 +147,7 @@ type Offer struct {
 func (o Offer) lacks(req OfferRequest) []string { return notHeld(req.Holding, o.Holds) }
 
 // notHeld is the logs asked about that held doesn't answer for, sorted.
-func notHeld(asked map[string]ConsumedRecord, held map[string]bool) []string {
+func notHeld(asked map[string]AskedRecord, held map[string]bool) []string {
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(asked)) {
 		if !held[name] {
@@ -279,7 +279,7 @@ type DonorDeps struct {
 	// Holds answers which of a joiner's newest records this node's rows hold
 	// ([HoldsConsumed]). Required: a donor that can't say keeps every joiner it is
 	// asked by out.
-	Holds func(ctx context.Context, asked map[string]ConsumedRecord) (map[string]bool, error)
+	Holds func(ctx context.Context, asked map[string]AskedRecord) (map[string]bool, error)
 
 	// MaxTransfers bounds how many fetches this node streams at once; zero
 	// takes [DefaultMaxTransfers]. Each transfer holds a goroutine, an open

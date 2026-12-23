@@ -709,7 +709,7 @@ func (a *Adopter) rollback(ctx context.Context, part string, cause error) error 
 }
 
 // verifyHolding refuses an artefact whose rows do not hold this node's newest records.
-func (a *Adopter) verifyHolding(ctx context.Context, path string, asked map[string]ConsumedRecord) error {
+func (a *Adopter) verifyHolding(ctx context.Context, path string, asked map[string]AskedRecord) error {
 	if len(asked) == 0 {
 		return nil
 	}

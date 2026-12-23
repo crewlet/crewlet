@@ -154,7 +154,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 	actor := generationActor(f)
 	body, err := json.Marshal(Generation{
 		V: GateRecordVersion, Generation: f.Generation, By: actor.Name,
-		PrevHighest: f.Inputs.Highest, From: new(f.Inputs.Generation), GivenUp: f.GivenUp, StreamAt: f.Inputs.StreamCreatedAt.UTC(),
+		PrevHighest: f.Inputs.Highest, From: f.Inputs.Through, GivenUp: f.GivenUp, StreamAt: f.Inputs.StreamCreatedAt.UTC(),
 	})
 	if err != nil {
 		return statelog.GenerationRecord{}, false, fmt.Errorf("artifactdata: encode generation %d: %w",

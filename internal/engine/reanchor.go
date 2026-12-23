@@ -395,6 +395,12 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			in.Abandoned = max(in.Abandoned, gen)
 		}
 	}
+	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
+		running.standing(), in.Generation); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which generations of %s this node's rows went "+
+			"through couldn't be read, and a node of one it leaves out would wait for a decision made here. "+
+			"Check the broker and re-run", stream)
+	}
 	if err := e.restoredTail(ctx, running, c, enc, &in); err != nil {
 		return statelog.ReanchorInputs{}, err
 	}

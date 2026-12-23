@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -34,31 +33,32 @@ import (
 // while the node that counted it is up and its event log still holds it, and a vector
 // can be computed again from its page.
 //
-// From the ends the join has just read, and every log at once ([askEveryLog]).
+// From the ends the join has just read, and every log at once ([askEveryLog]). Kept is all
+// of it, or what the logs that answered in time say: one is enough to keep the node out.
 func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.DomainLog,
 	created map[string]time.Time, ends map[string]statelog.LogEnds,
-	fleet map[string]uint32) (kept []statelog.LostRows, holding map[string]statelog.ConsumedRecord, err error) {
+	fleet map[string]uint32) (kept []statelog.LostRows, holding map[string]statelog.AskedRecord, err error) {
 
 	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
 	lost := make([]*statelog.LostRows, len(domains))
-	asks := make([]*statelog.ConsumedRecord, len(domains))
-	err = askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) error {
+	asks := make([]*statelog.AskedRecord, len(domains))
+	err = askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) (bool, error) {
 		name := domain.Name()
 		cp, found, askErr := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
 		if askErr != nil || !found {
-			return askErr
+			return false, askErr
 		}
 		if passedByAReanchor(domain, cp.At, found, fleet[name]) {
 			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
-			return askErr
+			return false, askErr
 		}
 		lost[i], askErr = s.lostRows(ctx, domain, logs[name], created[name], ends[name], cp)
-		return askErr
+		return lost[i] != nil, askErr
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	holding = map[string]statelog.ConsumedRecord{}
+	holding = map[string]statelog.AskedRecord{}
 	for i, domain := range domains {
 		if lost[i] != nil {
 			kept = append(kept, *lost[i])
@@ -70,30 +70,86 @@ func (s *stateLog) undecided(ctx context.Context, logs map[string]*jetstream.Dom
 	return kept, holding, nil
 }
 
+// logLateAfter is how long a log may take to answer before this node says which it waits
+// for: a broker that is well answers all of them within a second, and a boot that says
+// nothing for the whole of [statelog.WeighBudget] looks hung.
+const logLateAfter = 5 * time.Second
+
 // askEveryLog runs ask for each domain at once, all inside [statelog.WeighBudget], and
-// answers the first domain's error in their order.
+// answers with every log that failed, in their order. An ask that settles the question by
+// itself needs no other: those still out get until [logLateAfter], and nothing is refused.
 //
 // ONE BUDGET FOR ALL, whatever one of them reads: a boot waits for this, and a log is asked
 // one thing after another, a record more for each generation above the rows'. An answer that
 // late is an error, as every unread log is.
 func askEveryLog(ctx context.Context, domains []statelog.Domain,
-	ask func(ctx context.Context, i int, domain statelog.Domain) error) error {
+	ask func(ctx context.Context, i int, domain statelog.Domain) (settles bool, err error)) error {
 
-	ctx, cancel := context.WithTimeout(ctx, statelog.WeighBudget)
+	asking, cancel := context.WithTimeout(ctx, statelog.WeighBudget)
 	defer cancel()
-	errs := make([]error, len(domains))
-	var wg sync.WaitGroup
-	for i, domain := range domains {
-		wg.Go(func() { errs[i] = ask(ctx, i, domain) })
+	type answer struct {
+		i       int
+		settles bool
+		err     error
 	}
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			return fmt.Errorf("engine: ask %s's log whether this node's rows hold what it lost: %w",
-				domains[i].Name(), err)
+	answers := make(chan answer, len(domains))
+	for i, domain := range domains {
+		go func() {
+			settles, err := ask(asking, i, domain)
+			answers <- answer{i: i, settles: settles, err: err}
+		}()
+	}
+	errs, out := make([]error, len(domains)), slices.Clone(domains)
+	timer := time.NewTimer(logLateAfter)
+	defer timer.Stop()
+	late, settled := false, false
+	for range len(domains) {
+		var a answer
+		select {
+		case a = <-answers:
+		case <-timer.C:
+			late = true
+			log.WarnContext(ctx, "statelog_logs_unanswered", "domains", namesOf(out), "waited", logLateAfter,
+				"detail", "this node needs a peer's snapshot, and first asks each log whether its own rows hold "+
+					"records that log lost. These logs haven't answered. It waits for them up to "+
+					statelog.WeighBudget.String()+" in all, or no longer where another log has said that they do")
+			if settled {
+				cancel()
+			}
+			a = <-answers
+		}
+		errs[a.i], settled = a.err, settled || a.settles
+		out = slices.DeleteFunc(out, func(d statelog.Domain) bool { return d.Name() == domains[a.i].Name() })
+		if late && settled {
+			cancel()
 		}
 	}
+	if settled {
+		return nil
+	}
+	var failed error
+	for i, err := range errs {
+		switch {
+		case err == nil:
+		case failed == nil:
+			failed = fmt.Errorf("%s: %w", domains[i].Name(), err)
+		default:
+			failed = fmt.Errorf("%w; %s: %w", failed, domains[i].Name(), err)
+		}
+	}
+	if failed != nil {
+		return fmt.Errorf("engine: ask each log whether this node's rows hold what it lost: %w", failed)
+	}
 	return nil
+}
+
+// namesOf is the domains' names, in their order.
+func namesOf(domains []statelog.Domain) []string {
+	out := make([]string, len(domains))
+	for i, d := range domains {
+		out[i] = d.Name()
+	}
+	return out
 }
 
 // lostRows is what the rows at cp hold that log lost, nil where there is none or an
@@ -121,7 +177,7 @@ func (s *stateLog) lostRows(ctx context.Context, domain statelog.Domain, log *je
 // adopts over the reanchor to generation fleet, nil where there is none or an operator
 // decided about them: by a reanchor ([statelog.DecidedBy]), or by evicting this node.
 func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jetstream.DomainLog,
-	cp statelog.Checkpoint, fleet uint32) (*statelog.ConsumedRecord, error) {
+	cp statelog.Checkpoint, fleet uint32) (*statelog.AskedRecord, error) {
 
 	newest, found, err := statelog.NewestConsumed(ctx, s.estate().Reader(), domain)
 	if err != nil || !found {
@@ -154,7 +210,13 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 			return nil, nil
 		}
 	}
-	return &newest, nil
+	asked := statelog.AskedRecord{ConsumedRecord: newest}
+	if newest.Generation > 0 {
+		if asked.Through, err = statelog.SaidThrough(ctx, domain, spec, enc, standing, fleet, newest.Generation); err != nil {
+			return nil, err
+		}
+	}
+	return &asked, nil
 }
 
 // evictedForGood is whether an eviction of this node is in force, which gives its rows up.

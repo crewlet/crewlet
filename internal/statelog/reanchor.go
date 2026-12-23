@@ -193,6 +193,10 @@ type ReanchorInputs struct {
 	// up ([ReanchorPlan.GivenUp]).
 	Ahead []GivenUp
 
+	// Through is the generations of this log these rows went through ([WentThrough]),
+	// which its record says ([Decided.From]).
+	Through []uint32
+
 	// RegisterReadable reports whether the register could be listed at
 	// all. When it could not, the comparison above cannot be made and only
 	// an explicit force proceeds.

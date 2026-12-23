@@ -292,7 +292,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 		return stands && halt.Cause == statelog.StopUndecided && strings.Contains(halt.Kept, trackerLog)
 	})
 	quietHeartbeat(b)
-	asks := func() statelog.ConsumedRecord {
+	asks := func() statelog.AskedRecord {
 		t.Helper()
 		need, err := b.replayable(t.Context(), b.openLogs())
 		if err != nil || !slices.Contains(need.passed, tracker) || len(need.kept) != 0 {
@@ -307,7 +307,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 
 	// EVICTING B GIVES ITS ROWS UP, and readmitting it before it adopted takes that back.
 	appendEviction(t, b.Domain(tracker), "op-evict-b", d.b.Node.ID)
-	if got := asks(); got != (statelog.ConsumedRecord{}) {
+	if got := asks(); got != (statelog.AskedRecord{}) {
 		t.Errorf("evicted, B still asks for %+v", got)
 	}
 	appendReadmission(t, b.Domain(tracker), "op-readmit-b", d.b.Node.ID)
@@ -315,7 +315,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 		t.Error("readmitted before it adopted, B gives its rows up")
 	}
 	appendEviction(t, b.Domain(tracker), "op-evict-b-again", d.b.Node.ID)
-	if got := asks(); got != (statelog.ConsumedRecord{}) {
+	if got := asks(); got != (statelog.AskedRecord{}) {
 		t.Errorf("evicted again, B still asks for %+v", got)
 	}
 	eb.Stop(context.Background())
@@ -367,7 +367,7 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 		cp.At.Packed(), store.EncodeTime(stored))
 	reanchor := func(gen uint32, writer string, given ...statelog.GivenUp) {
 		t.Helper()
-		appendGeneration(t, running, gen, from, writer, nil, given...)
+		appendGeneration(t, running, gen, []uint32{from}, writer, nil, given...)
 	}
 	asks := func(when string, gen uint32, want bool) {
 		t.Helper()
@@ -418,13 +418,14 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 	}
 }
 
-// THE LOG SAYS WHO DECIDED, where it still holds all the rows do. A reanchor that started
-// from a node's generation decided about every record below its own, so nobody has to be
-// asked. It says nothing where it started from another generation or doesn't say, where the
-// rows go on past it, where the log lost their checkpoint's record, or where they stand on
-// what another opener of their generation kept.
+// THE LOG SAYS WHO DECIDED, where it still holds all the rows do. A reanchor whose rows went
+// through a node's generation decided about every record below its own, so nobody has to be
+// asked. It says nothing where its rows did not, though they stood at one of that number
+// another opener began, or where it doesn't say. Nor where the node's rows go on past it,
+// where the log lost their checkpoint's record, or where they consumed nothing of their
+// generation but what its opener kept.
 //
-// Mutations: believe a record that started elsewhere, or says nothing; believe one below the
+// Mutations: believe a record that went elsewhere, or says nothing; believe one below the
 // checkpoint; leave the checkpoint's record, or the generation's opener, out.
 func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
 	t.Parallel()
@@ -459,7 +460,7 @@ func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
 		}
 	}
 	unsaid := func(payload []byte) []byte {
-		said := fmt.Sprintf(`,"from":%d`, from)
+		said := fmt.Sprintf(`,"from":[%d]`, from)
 		if !strings.Contains(string(payload), said) {
 			t.Fatalf("the record says no %s: %s", said, payload)
 		}
@@ -468,12 +469,12 @@ func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
 
 	cp := on(from, "op-evict-z", "node-z")
 	asks("with no reanchor above", cp, cp.At, from+1, true)
-	appendGeneration(t, running, from+1, from, "node-x", unsaid)
-	asks("under one that doesn't say where it started", cp, cp.At, from+1, true)
-	appendGeneration(t, running, from+2, from+1, "node-x", nil)
-	asks("under one that started from another generation", cp, cp.At, from+2, true)
-	appendGeneration(t, running, from+3, from, "node-y", nil)
-	asks("under one that started from its own", cp, cp.At, from+3, false)
+	appendGeneration(t, running, from+1, []uint32{from}, "node-x", unsaid)
+	asks("under one that doesn't say which it went through", cp, cp.At, from+1, true)
+	appendGeneration(t, running, from+2, []uint32{from + 1}, "node-x", nil)
+	asks("under one that went through another generation alone", cp, cp.At, from+2, true)
+	appendGeneration(t, running, from+3, []uint32{from, from + 2}, "node-y", nil)
+	asks("under one that went through its own, and further", cp, cp.At, from+3, false)
 
 	lost := cp
 	lost.StoredAt = cp.StoredAt.Add(-time.Minute)
@@ -481,7 +482,7 @@ func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
 
 	on(from, "op-evict-y", "node-y")
 	asks("under one of a node evicted since", cp, cp.At, from+3, true)
-	appendGeneration(t, running, from+4, from, "node-x", nil)
+	appendGeneration(t, running, from+4, []uint32{from}, "node-x", nil)
 	asks("under one more", cp, cp.At, from+4, false)
 	past := on(from, "op-evict-w", "node-w")
 	asks("with rows that go on past every reanchor", past, past.At, from+4, true)
@@ -489,18 +490,21 @@ func TestTheLogDecidesTheRowsItStillHolds(t *testing.T) {
 	// AT A GENERATION SOMEBODY OPENED, its opener's record stands between what it kept, which
 	// is on no log, and what it consumed since.
 	since := on(from+4, "op-evict-v", "node-v")
-	appendGeneration(t, running, from+5, from+4, "node-x", nil)
-	asks("with its newest record above its generation's own", since, since.At, from+5, false)
+	// A REANCHOR FROM ROWS THAT STOOD AT THAT NUMBER, which another opener of it began.
+	appendGeneration(t, running, from+5, []uint32{from}, "node-x", nil)
+	asks("under one whose own rows came through another opener of it", since, since.At, from+5, true)
+	appendGeneration(t, running, from+6, []uint32{from, from + 4}, "node-x", nil)
+	asks("with its newest record above its generation's own", since, since.At, from+6, false)
 	kept := since.At
 	kept.Seq = cp.At.Seq
-	asks("with its newest record below its generation's own", since, kept, from+5, true)
+	asks("with its newest record below its generation's own", since, kept, from+6, true)
 	kept.Generation, kept.Seq = from, since.At.Seq
-	asks("with nothing consumed since its generation's own", since, kept, from+5, true)
+	asks("with nothing consumed since its generation's own", since, kept, from+6, true)
 }
 
-// appendGeneration appends to running's log the record that opens gen from rows at
-// generation from, as writer's reanchor does, changed by edit where there is one.
-func appendGeneration(t *testing.T, running *runningLog, gen, from uint32, writer string, edit func([]byte) []byte,
+// appendGeneration appends to running's log the record that opens gen from rows that went
+// through the generations given, as writer's reanchor does, changed by edit where there is one.
+func appendGeneration(t *testing.T, running *runningLog, gen uint32, through []uint32, writer string, edit func([]byte) []byte,
 	given ...statelog.GivenUp) {
 	t.Helper()
 	stats, err := running.log.Stats(t.Context())
@@ -510,7 +514,7 @@ func appendGeneration(t *testing.T, running *runningLog, gen, from uint32, write
 	record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
 		Generation: gen, Case: statelog.ReanchorRestored, By: "ops-1", Writer: writer, At: time.Now().UTC(), GivenUp: given,
 		Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt,
-			KeyedTo: stats.CreatedAt, Generation: from},
+			KeyedTo: stats.CreatedAt, Generation: slices.Max(through), Through: through},
 	})
 	if err != nil {
 		t.Fatalf("encode generation %d's record: %v", gen, err)
@@ -596,7 +600,7 @@ func snapshotOf(t *testing.T, e *Engine, node string) func(*Backends) {
 			Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
 			Newest: func() (statelog.Manifest, bool) { return manifest, true },
 			Path:   func(m statelog.Manifest) string { return filepath.Join(dir, m.Artifact) },
-			Holds: func(ctx context.Context, asked map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+			Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
 				return statelog.HoldsConsumed(ctx, rows, domains, asked)
 			},
 		})
@@ -861,37 +865,76 @@ func copyAnswered(t *testing.T, e *Engine) string {
 
 // ONE BUDGET HOLDS EVERY LOG'S ANSWER, for a boot waits for them all and what one log is
 // asked grows with its generations. A log that answers none of it is an error, never "its
-// rows lost nothing".
+// rows lost nothing", and every such log is named.
 //
-// Mutation: give each question its own time, or drop the budget.
+// Mutations: give each question its own time; drop the budget; name the first alone.
 func TestTheLogsAnswerWhatTheRowsHoldInsideOneBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		domains, began := registeredDomains(), time.Now()
 		answered := make([]bool, len(domains))
-		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) error {
-			if i != 1 {
+		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
+			if i != 1 && i != 3 {
 				answered[i] = true
-				return nil
+				return false, nil
 			}
 			for range 3 {
 				select {
 				case <-ctx.Done():
-					return ctx.Err()
+					return false, ctx.Err()
 				case <-time.After(statelog.WeighBudget - time.Second):
 				}
 			}
-			return nil
+			return false, nil
 		})
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), domains[1].Name()) {
-			t.Errorf("a log that never finished answering said %v, want its name and the deadline", err)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), domains[1].Name()+": ") ||
+			!strings.Contains(err.Error(), domains[3].Name()+": ") {
+			t.Errorf("logs that never finished answering said %v, want both names and the deadline", err)
 		}
 		if took := time.Since(began); took != statelog.WeighBudget {
 			t.Errorf("the logs were asked for %s, want %s for all of them", took, statelog.WeighBudget)
 		}
 		for i, ok := range answered {
-			if !ok && i != 1 {
+			if !ok && i != 1 && i != 3 {
 				t.Errorf("%s was not asked", domains[i].Name())
 			}
+		}
+	})
+}
+
+// ONE LOG THAT SETTLES IT NEEDS NO OTHER. The node stays out over what that one lost, so a
+// log still silent once they are called late is waited for no longer, and refuses nothing.
+// Until then the others may add theirs, which the operator reads.
+//
+// Mutations: wait for every log; cut the others off at once; refuse over the silent one.
+func TestALogThatLostTheRowsEndsTheWaitForASilentOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		domains, began := registeredDomains(), time.Now()
+		answered := make([]bool, len(domains))
+		err := askEveryLog(t.Context(), domains, func(ctx context.Context, i int, _ statelog.Domain) (bool, error) {
+			switch i {
+			case 0:
+				return true, nil
+			case 1:
+				<-ctx.Done()
+				return false, ctx.Err()
+			case 2:
+				select {
+				case <-ctx.Done():
+					return false, ctx.Err()
+				case <-time.After(logLateAfter - time.Second):
+				}
+			}
+			answered[i] = true
+			return false, nil
+		})
+		if err != nil {
+			t.Errorf("with one log's word that settles it the logs said %v, want nothing refused", err)
+		}
+		if took := time.Since(began); took != logLateAfter {
+			t.Errorf("the logs were waited for %s, want %s", took, logLateAfter)
+		}
+		if !answered[2] {
+			t.Error("a log that answers before they are called late was cut off")
 		}
 	})
 }

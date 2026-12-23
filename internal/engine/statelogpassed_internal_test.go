@@ -557,14 +557,14 @@ func standUpDonor(t *testing.T, e *Engine, q *jetstream.Queue, rows string,
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) { return manifest, true },
 		Path:   func(m statelog.Manifest) string { return filepath.Join(snapDir, m.Artifact) },
-		Holds: func(ctx context.Context, asked map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
 			return statelog.HoldsConsumed(ctx, donorNode.Replicated().Reader(), named, asked)
 		},
 	})
 }
 
 // holdsNothing is a donor whose rows hold no record it is asked for.
-func holdsNothing(context.Context, map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+func holdsNothing(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error) {
 	return nil, nil
 }
 

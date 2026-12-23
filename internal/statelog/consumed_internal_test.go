@@ -40,11 +40,13 @@ func consumedEstate(t *testing.T, stream string, held ...ConsumedRecord) (store.
 // here where the node never re-anchored: it follows a rebuilt log at 0, and the node that
 // re-anchored has the same records at 1. The other way round is no answer, since what a
 // node kept over its own reanchor is on no log. At a later one than the asked only where
-// the rows went through the asked one, which a node that re-anchored apart did not.
+// the rows went through the asked one, which a node that re-anchored apart did not: a
+// reanchor on the log has to say so, up to its own generation, and the rows to name one there.
 //
 // Mutations: compare the position alone; read every generation for every node; read only
 // the node's own; take an unknown instant for the same record; never look further than the
-// asked generation; look further without the rows having been there.
+// asked generation; look further without the rows having been there, without a reanchor
+// that says so, or past it.
 func TestWhoHoldsARecordOfAnotherNodes(t *testing.T) {
 	t.Parallel()
 	const stream = "CREWLET_NAMES_LOG"
@@ -52,7 +54,10 @@ func TestWhoHoldsARecordOfAnotherNodes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		here  []ConsumedRecord
 		asked ConsumedRecord
-		wants bool
+
+		// through is the generation whose reanchor says it went through the asked one.
+		through uint32
+		wants   bool
 	}{
 		"the same record": {here: []ConsumedRecord{{0, 7, consumedInstant(7)}},
 			asked: ConsumedRecord{0, 7, consumedInstant(7)}, wants: true},
@@ -74,11 +79,15 @@ func TestWhoHoldsARecordOfAnotherNodes(t *testing.T) {
 		"re-anchored on both, apart": {here: []ConsumedRecord{{2, 7, consumedInstant(7)}},
 			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
 		"through the same reanchor, and one more since": {here: []ConsumedRecord{{1, 5, consumedInstant(5)}, {2, 7, consumedInstant(7)}},
-			asked: ConsumedRecord{1, 7, consumedInstant(7)}, wants: true},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}, through: 2, wants: true},
+		"through another reanchor of that number": {here: []ConsumedRecord{{1, 5, consumedInstant(5)}, {2, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
+		"further on than the reanchor that says so": {here: []ConsumedRecord{{1, 5, consumedInstant(5)}, {3, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}, through: 2},
 		"through the same reanchor, another record since": {here: []ConsumedRecord{{1, 5, consumedInstant(5)}, {2, 7, other}},
-			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}, through: 2},
 		"only before the asked reanchor, and after the next": {here: []ConsumedRecord{{0, 5, consumedInstant(5)}, {2, 7, consumedInstant(7)}},
-			asked: ConsumedRecord{1, 7, consumedInstant(7)}},
+			asked: ConsumedRecord{1, 7, consumedInstant(7)}, through: 2},
 		"at no known instant": {here: []ConsumedRecord{{0, 7, time.Time{}}}, asked: ConsumedRecord{0, 7, time.Time{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -86,7 +95,7 @@ func TestWhoHoldsARecordOfAnotherNodes(t *testing.T) {
 			estate, names := consumedEstate(t, stream, tc.here...)
 			var got bool
 			if err := estate.Reader().Read(t.Context(), func(tx *sql.Tx) (err error) {
-				got, err = names.holds(t.Context(), tx, tc.asked)
+				got, err = names.holds(t.Context(), tx, AskedRecord{ConsumedRecord: tc.asked, Through: tc.through})
 				return err
 			}); err != nil || got != tc.wants {
 				t.Fatalf("rows naming %v hold %v: %v, %v, want %v", tc.here, tc.asked, got, err, tc.wants)
@@ -233,6 +242,7 @@ func TestEveryConsumedStatementSeeksItsKey(t *testing.T) {
 	}{
 		"the newest record": {newestConsumedSQL, []any{"CREWLET_NAMES_LOG"}},
 		"one generation":    {consumedInSQL, []any{"CREWLET_NAMES_LOG", int64(0), int64(9)}},
+		"the one below":     {consumedBelowSQL, []any{"CREWLET_NAMES_LOG", int64(9)}},
 		"one record":        {consumedAtSQL, []any{"CREWLET_NAMES_LOG", int64(7)}},
 		"the sweep":         {purgeConsumedSQL, []any{"CREWLET_NAMES_LOG", "CREWLET_NAMES_LOG", int64(7), OpsPurgeBatch}},
 	} {

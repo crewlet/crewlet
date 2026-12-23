@@ -537,7 +537,7 @@ func (w heldWrites) SetReadDeadline(t time.Time) error  { return w.conn.SetReadD
 func (w heldWrites) SetWriteDeadline(t time.Time) error { return w.conn.SetWriteDeadline(t) }
 
 // holdsNothing is a donor whose rows hold no record it is asked for.
-func holdsNothing(context.Context, map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+func holdsNothing(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error) {
 	return nil, nil
 }
 

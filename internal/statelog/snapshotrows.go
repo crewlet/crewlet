@@ -269,7 +269,7 @@ func CheckTables(ctx context.Context, db Estate, d Domain, spec StreamSpec) erro
 			return fmt.Errorf("the names of the records consumed: %w", err)
 		}
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
-		if _, err := t.holds(ctx, tx, ConsumedRecord{StoredAt: rec.StoredAt}); err != nil {
+		if _, err := t.holds(ctx, tx, AskedRecord{ConsumedRecord: ConsumedRecord{StoredAt: rec.StoredAt}}); err != nil {
 			return fmt.Errorf("the names of the records consumed, read back: %w", err)
 		}
 		return probe

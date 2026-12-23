@@ -123,7 +123,7 @@ func adoptFrom(t *testing.T, donor *roundTrip) *roundTrip {
 		},
 		Newest: func() (statelog.Manifest, bool) { return manifest, true },
 		Path:   func(statelog.Manifest) string { return filepath.Join(dir, manifest.Artifact) },
-		Holds:  func(context.Context, map[string]statelog.ConsumedRecord) (map[string]bool, error) { return nil, nil },
+		Holds:  func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error) { return nil, nil },
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)

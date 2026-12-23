@@ -97,8 +97,8 @@ type joinHarness struct {
 
 	// holding is what the joiner asks the donor's rows to hold, and holds the donor's
 	// answer, both nil by default.
-	holding map[string]statelog.ConsumedRecord
-	holds   func(context.Context, map[string]statelog.ConsumedRecord) (map[string]bool, error)
+	holding map[string]statelog.AskedRecord
+	holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
 
 	// broker is the one the donor serves on, for a case that stands up
 	// another.
@@ -201,7 +201,7 @@ func newJoinHarnessFrom(t *testing.T, from joinDonor) *joinHarness {
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.Conn(), nil },
 		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
-		Holds: func(ctx context.Context, asked map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
 			if h.holds == nil {
 				return nil, nil
 			}

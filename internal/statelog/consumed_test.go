@@ -23,9 +23,10 @@ import (
 // asking the file.
 func TestASnapshotIsAdoptedOnlyWhereItHoldsThisNodesNewestRecord(t *testing.T) {
 	t.Parallel()
-	asked := statelog.ConsumedRecord{Generation: 1, Seq: 4_100, StoredAt: time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)}
-	says := func(held bool) func(context.Context, map[string]statelog.ConsumedRecord) (map[string]bool, error) {
-		return func(_ context.Context, records map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+	asked := statelog.AskedRecord{ConsumedRecord: statelog.ConsumedRecord{Generation: 1, Seq: 4_100,
+		StoredAt: time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)}, Through: 2}
+	says := func(held bool) func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error) {
+		return func(_ context.Context, records map[string]statelog.AskedRecord) (map[string]bool, error) {
 			if records["probe"] != asked {
 				return nil, fmt.Errorf("asked about %+v, want %+v", records, asked)
 			}
@@ -34,7 +35,7 @@ func TestASnapshotIsAdoptedOnlyWhereItHoldsThisNodesNewestRecord(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		inFile  bool
-		holds   func(context.Context, map[string]statelog.ConsumedRecord) (map[string]bool, error)
+		holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
 		adopts  bool
 		fetched bool
 		notHeld []string
@@ -43,7 +44,7 @@ func TestASnapshotIsAdoptedOnlyWhereItHoldsThisNodesNewestRecord(t *testing.T) {
 		"its rows and its artefact hold it": {inFile: true, holds: says(true), adopts: true, fetched: true},
 		"its rows don't":                    {holds: says(false), notHeld: []string{"probe"}},
 		"it doesn't say":                    {inFile: true, notHeld: []string{"probe"}},
-		"it couldn't read its rows": {inFile: true, holds: func(context.Context, map[string]statelog.ConsumedRecord) (map[string]bool, error) {
+		"it couldn't read its rows": {inFile: true, holds: func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error) {
 			return nil, errors.New("the estate is closed")
 		}, notHeld: []string{"probe"}},
 		"its artefact is older than its rows": {holds: says(true), fetched: true, unready: []string{"donor"}},
@@ -65,7 +66,7 @@ func TestASnapshotIsAdoptedOnlyWhereItHoldsThisNodesNewestRecord(t *testing.T) {
 					t.Fatalf("name the donor's record: %v", err)
 				}
 			}})
-			h.holding, h.holds = map[string]statelog.ConsumedRecord{"probe": asked}, tc.holds
+			h.holding, h.holds = map[string]statelog.AskedRecord{"probe": asked}, tc.holds
 
 			_, err := h.adopter(t).Join(t.Context())
 			if tc.adopts {
@@ -124,7 +125,7 @@ func TestEveryRecordConsumedIsNamed(t *testing.T) {
 	}
 	held, err := statelog.HoldsConsumed(t.Context(), h.estate,
 		map[string]statelog.Registered{"probe": {Domain: probeDomain{}, Spec: specOf(probeDomain{})}},
-		map[string]statelog.ConsumedRecord{"probe": newest, "nobody": newest})
+		map[string]statelog.AskedRecord{"probe": {ConsumedRecord: newest}, "nobody": {ConsumedRecord: newest}})
 	if err != nil || len(held) != 1 || !held["probe"] {
 		t.Errorf("HoldsConsumed = %v, %v, want the probe's alone", held, err)
 	}

@@ -127,7 +127,7 @@ func TestADiscardOnTheSecondRunDecidesTheRowsBelowTheFirstsRecord(t *testing.T) 
 	t.Parallel()
 	d := stageDivergedBroker(t)
 	ea, backA := bootNode(t, &d.a, d.cfg)
-	appendGeneration(t, ea.core.Load().log.Domain(worklet.Domain{}.Name()), 1, 0, d.a.Node.ID, nil)
+	appendGeneration(t, ea.core.Load().log.Domain(worklet.Domain{}.Name()), 1, []uint32{0}, d.a.Node.ID, nil)
 	stopNode(ea, backA)
 	offered, generation := discardsAndOffers(t, d, func(*Backends) {})
 	if generation != 1 {
@@ -180,7 +180,7 @@ func TestAnAbandonedGenerationKeepsOutNoNodeThatMissesNothing(t *testing.T) {
 		t.Fatalf("B's newest record is %+v (%v), want one of generation 1", newest, err)
 	}
 	running := eb.core.Load().log.Domain(tracker)
-	appendGeneration(t, running, 2, 1, "node-e", nil)
+	appendGeneration(t, running, 2, []uint32{0, 1}, "node-e", nil)
 	appendEviction(t, running, "op-evict-e", "node-e")
 	eb.core.Load().log.publishPositions(t.Context())
 	stopNode(eb, backB)
@@ -201,7 +201,7 @@ func TestAnAbandonedGenerationKeepsOutNoNodeThatMissesNothing(t *testing.T) {
 		return trackerStands(ea).Generation == 3 && taskState(t, ea, "t-1").title == last
 	})
 	holds, err := statelog.HoldsConsumed(t.Context(), a.estate().Reader(), a.registered(),
-		map[string]statelog.ConsumedRecord{tracker: newest})
+		map[string]statelog.AskedRecord{tracker: {ConsumedRecord: newest, Through: plan.Generation}})
 	if err != nil || !holds[tracker] {
 		t.Errorf("A's rows hold B's newest record %+v: %v (%v), want it held at a later generation", newest, holds, err)
 	}
