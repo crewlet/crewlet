@@ -252,14 +252,15 @@
 //
 // A direct get is answered by whichever replica the broker picks, from its own
 // copy, which can be behind a write the quorum has acknowledged. The contract
-// is that a backend serves its own writes per resource (coord.Backend): on a
-// behind copy TryAcquire's read-back made a claim that WON answer a refusal, a
-// renew or a release answer FALSE (which a seat host acts on by shedding the
-// seat), and a fleet record read answer "absent". shared_cluster_test.go holds
+// is that a backend serves its own writes per resource (coord.Backend): a
+// behind copy made TryAcquire's read-back refuse a claim that WON, a renew or a
+// release answer FALSE (which a seat host acts on by shedding the seat), and a
+// fleet record's read answer "absent". shared_cluster_test.go holds
 // both: handles on members holding no copy, and a member cut off from its
 // peers, whose reads must fail.
 //
-// A read the leader cannot answer is [coord.ErrUnavailable], never "absent".
+// A read the leader cannot answer is [coord.ErrUnavailable], never "absent", as
+// is one that finds nothing where its index names the key ([jsapi.ErrUnread]).
 //
 // THE ONE COPY THAT IS BEHIND AND STILL ANSWERS is a leader cut off from its
 // peers that has not yet noticed: it goes on answering its leader reads from

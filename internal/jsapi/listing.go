@@ -297,10 +297,7 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 	)
 	term := jsprovision.ReadTerm + time.Duration(l.paged.Load())
 	err := sorted(func(offset int) (map[string]uint64, int, error) {
-		var resp server.JSApiStreamInfoResponse
-		took, heard, err := page(ctx, l.conn, l.info,
-			server.JSApiStreamInfoRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset},
-				SubjectsFilter: filter}, term, l.timeout, &resp)
+		info, took, heard, err := l.subjectsPage(ctx, filter, offset, term)
 		if !heard && !errors.Is(err, nats.ErrNoResponders) {
 			// A PAGE NOBODY ANSWERED IS A MEASUREMENT TOO: whatever kept
 			// it — a sort longer than its bound, or a member that dropped
@@ -316,33 +313,59 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 			l.outlasted(took)
 		}
 		if err != nil {
-			return nil, 0, fmt.Errorf("jsapi: list %s's subjects under %q from its leader: %w",
-				l.stream, filter, err)
-		}
-		switch {
-		case resp.Error != nil:
-			return nil, 0, fmt.Errorf("jsapi: list %s's subjects under %q from its leader: %w",
-				l.stream, filter, resp.Error)
-		case resp.StreamInfo == nil:
-			return nil, 0, fmt.Errorf("jsapi: the leader of %s answered a subject listing "+
-				"with neither a stream nor an error", l.stream)
-		case resp.Cluster != nil && resp.Cluster.Leader == "":
-			return nil, 0, fmt.Errorf("jsapi: list %s's subjects under %q: %w", l.stream,
-				filter, ErrLeaderless)
+			return nil, 0, err
 		}
 		// The next page is the same work, asked of the same leader a
 		// moment later — and so is the next listing's first.
 		term = jsprovision.ReadTerm + took
 		l.paged.Store(int64(took))
 		if first {
-			last, first = resp.State.LastSeq, false
+			last, first = info.State.LastSeq, false
 		}
-		return resp.State.Subjects, resp.Total, nil
+		return info.State.Subjects, info.Total, nil
 	}, visit)
 	if err != nil {
 		return 0, err
 	}
 	return last, nil
+}
+
+// subjectsPage asks the stream's leader for the page at offset of the subjects
+// under filter, given term, answering besides it how long the page took and
+// whether anybody answered it ([page]).
+func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, term time.Duration) (
+	info *server.JSApiStreamInfoResponse, took time.Duration, heard bool, err error) {
+
+	var resp server.JSApiStreamInfoResponse
+	took, heard, err = page(ctx, l.conn, l.info,
+		server.JSApiStreamInfoRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset},
+			SubjectsFilter: filter}, term, l.timeout, &resp)
+	switch {
+	case err != nil:
+	case resp.Error != nil:
+		err = resp.Error
+	case resp.StreamInfo == nil:
+		err = errors.New("it answered with neither a stream nor an error")
+	case resp.Cluster != nil && resp.Cluster.Leader == "":
+		err = ErrLeaderless
+	}
+	if err != nil {
+		return nil, took, heard, fmt.Errorf("jsapi: list %s's subjects under %q from its leader: %w",
+			l.stream, filter, err)
+	}
+	return &resp, took, heard, nil
+}
+
+// Names reports whether the leader's subject index names anything under filter,
+// so whether the stream holds a message there. THE INDEX IS IN THE SERVER'S
+// MEMORY, whole, while a message is read from a file: what it names stays named
+// while the file does not open. One page answers it, however many it names.
+func (l *Leader) Names(ctx context.Context, filter string) (bool, error) {
+	info, _, _, err := l.subjectsPage(ctx, filter, 0, jsprovision.ReadTerm+time.Duration(l.paged.Load()))
+	if err != nil {
+		return false, err
+	}
+	return len(info.State.Subjects) > 0, nil
 }
 
 // Meta reads the listings only the METADATA leader answers (the stream names,

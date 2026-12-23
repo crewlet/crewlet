@@ -235,7 +235,7 @@ func (s letterStream) carrying(q *Queue, entryBytes int) *jsapi.Leader {
 func (s letterStream) frame(ctx context.Context, q *Queue, leader *jsapi.Leader, subject string,
 	seq uint64) ([]byte, bool, error) {
 
-	msg, err := leader.At(ctx, seq)
+	msg, err := leader.At(ctx, subject, seq)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return nil, false, nil
@@ -395,7 +395,7 @@ func (s letterStream) gone(ctx context.Context, q *Queue, subject string, seq ui
 		}
 		return !at.held, nil
 	}
-	msg, err := s.leader.At(ctx, seq)
+	msg, err := s.leader.At(ctx, subject, seq)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return true, nil
