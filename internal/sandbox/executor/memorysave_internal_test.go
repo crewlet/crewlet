@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -51,7 +52,7 @@ func TestASaveIsReadAsATakeIs(t *testing.T) {
 	got, err := r.SaveMemory(t.Context(), box, []string{secret}, sandbox.MemorySave{Files: []sandbox.MemorySent{
 		{Path: cm + "gone.md", Removed: true}, {Path: cm + "build.md", Content: text}, {Path: cm + "new.md", Content: "new"},
 		{Path: ".claude/settings.json", Content: "{}"}, {Path: cm + "../../settings.json", Content: "{}"},
-		{Path: cm + "binary.md", Content: "\xff"}}})
+		{Path: claudeUserAgentStored + "/x/a.md", Content: "a"}, {Path: cm + "binary.md", Content: "\xff"}}})
 	if err != nil || got.Launch != digest {
 		t.Fatalf("SaveMemory = launch %q, %v, want %q", got.Launch, err, digest)
 	}
@@ -181,7 +182,8 @@ func helperStub(t *testing.T, p Paths, does string) {
 // handed with the take.
 //
 // Mutations, each red: write the texts by the path the set names; read a text whose
-// file is still there as merged; pass over one the agent was never told of.
+// file is still there as merged; pass over one the agent was never told of; read a
+// deleted note the agent left alone as written again.
 func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	t.Parallel()
 	r, box, dir, _ := restoredBox(t, map[string]string{"deploy.md": "as restored\n"})
@@ -190,7 +192,9 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		raw, _ := io.ReadAll(req.Body)
 		saves = append(saves, string(raw))
-		_, _ = io.WriteString(w, `{"standing":[{"path":"deploy.md","wrote":"mine","stored":"abcdef0123","content":"theirs"}]}`)
+		_, _ = io.WriteString(w, `{"standing":[{"path":"deploy.md","wrote":"mine","stored":"abcdef0123","content":"theirs"},
+			{"path":"alone.md","wrote":"`+executorkeep.FileDigest("alone\n")+`"},
+			{"path":"again.md","wrote":"`+executorkeep.FileDigest("at first\n")+`","by_person":true}]}`)
 	}))
 	t.Cleanup(server.Close)
 	open := func(name, digest string) sandbox.MemoryOpenText {
@@ -217,6 +221,8 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	}
 	fire("", "-left")
 	put(t, dir, "deploy.md", "ours, longer\n")
+	put(t, dir, "alone.md", "alone\n")
+	put(t, dir, "again.md", "at first\n")
 	told := fire(`{}`, "-event "+claudeEventFinish)
 	if len(saves) != 1 || !strings.Contains(saves[0], "ours, longer") {
 		t.Fatalf("the notes were saved as %q", saves)
@@ -229,15 +235,27 @@ func TestTheTakeReadsBackWhatTheAgentMerged(t *testing.T) {
 	if strings.Contains(told, "text d3") {
 		t.Error("the agent was handed a text of a file no save covers")
 	}
+	// ONE THE AGENT WAS NEVER TOLD OF, its file lost, is no merge.
+	raw, err := box.ReadFile(t.Context(), p.memorySavesState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	untold := strings.Replace(string(raw), `"texts":[`, `"texts":[{"path":"a.md","digest":"d4","file":"9-a.md","kept":true},`, 1)
+	if err = box.WriteFile(t.Context(), p.memorySavesState(), []byte(untold)); err != nil || untold == string(raw) {
+		t.Fatalf("add a text to the state %s: %v", raw, err)
+	}
 	remove(t, path.Join(p.memoryMerge(), "1-a.md"))
 	remove(t, path.Join(p.memoryMerge(), "deploy.abcdef01.md"))
+	put(t, dir, "again.md", "again, somebody asked\n")
 	take, err := r.TakeSavedMemory(t.Context(), box, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(take.Past, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d1"}, {Path: cm + "deploy.md", Digest: "mine"}}) ||
+	if !slices.Equal(take.Past, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d1"}, {Path: cm + "deploy.md", Digest: "mine"},
+		{Path: cm + "again.md", Digest: executorkeep.FileDigest("at first\n")}}) ||
 		!slices.Equal(take.Shown, []sandbox.MemoryText{{Path: cm + "a.md", Digest: "d2"}}) ||
-		len(take.Handed) != 1 || take.Handed[cm+"deploy.md"] != (sandbox.MemoryHanded{Digest: "abcdef0123", Merged: true}) {
+		!maps.Equal(take.Handed, map[string]sandbox.MemoryHanded{cm + "deploy.md": {Digest: "abcdef0123", Merged: true},
+			cm + "again.md": {Merged: true}}) {
 		t.Errorf("the take says past %+v, shown %+v, handed %+v", take.Past, take.Shown, take.Handed)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -153,8 +154,10 @@ func claudeMemorySavesRoute(req sandbox.RunRequest, session Session, paths Paths
 }
 
 // takeTexts adds to take what the run's agent did with each text it was handed, as the
-// helper's state and the texts' files say: one whose file is gone was merged. A state
-// that does not read says nothing, and each text waits for the seat's next run.
+// helper's state and the texts' files say: one whose file is gone was merged. Of a note
+// deleted meanwhile there is no file, and only one that is no longer as the save sent
+// it was written again: the box still holds it, and said to be, it would undo the
+// delete. A state that does not read says nothing, and each text waits for the seat's next run.
 func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths, dir string,
 	take *sandbox.MemoryTake) error {
 
@@ -176,7 +179,12 @@ func (r *Runner) takeTexts(ctx context.Context, box sandbox.Sandbox, paths Paths
 	names := strings.Split(left.Stdout, "\n")
 	for _, t := range state.Texts {
 		at := dir + "/" + t.Path
-		merged := t.File == "" || !slices.Contains(names, path.Base(t.File))
+		merged := t.File != "" && !slices.Contains(names, path.Base(t.File))
+		if t.File == "" {
+			merged = slices.ContainsFunc(take.Changes, func(f executorkeep.FileChange) bool {
+				return f.Path == at && !f.Removed() && f.Digest != t.Wrote
+			})
+		}
 		switch {
 		case !t.Told:
 		case t.Kept && merged:
