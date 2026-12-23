@@ -1209,8 +1209,9 @@ class Host {
   // lostPart reports whether the gap Qwen Code replayed hides anything from the
   // model: NOT WHERE A COMPACTION FOLLOWS IT, from whose summary on the model is
   // told the session, so the cut of a kept session before its newest compaction
-  // (chattrim.go) loses nothing, though it replays as a gap too. A file that
-  // cannot be read, or holds no such record, is taken to have lost some.
+  // (chattrim.go) loses nothing, though it replays as a gap too (0.28.4 and
+  // 0.31.0). A file that cannot be read, or holds no such record, is taken to
+  // have lost some.
   lostPart(session) {
     if (this.gap === null) return false
     let lines
