@@ -387,12 +387,13 @@ func (p *put) wait(ctx context.Context, ready func() bool) error {
 // ctx ends with nothing the put's caller does: the failure is often the
 // caller giving up. It waits up to [purgeWait] for acknowledgements still out
 // (purged before them, a put through a leaf had pieces land after the purge),
-// purges the METADATA FIRST where published, since one whose acknowledgement
-// was lost may have landed and would name pieces the next purge removes, then
-// the pieces, each within [purgeWait]. A piece a very slow or thawed link
-// delivers after that is an unfinished upload the collector abandons a day
-// later ([Backend.Pending]). A piece refused because the bucket holds its
-// whole reservation fails the put at once, answered as [objstore.ErrFull].
+// takes the METADATA back FIRST where published ([put.unname]), then the
+// pieces, each within [purgeWait]. METADATA IT CANNOT TAKE BACK KEEPS ITS
+// PIECES, an object whole under a name no row holds, until a put of the name
+// replaces it or the collector deletes it. A piece a very slow or thawed link
+// delivers after the purge is an unfinished upload ([Backend.Pending]). A piece
+// refused because the bucket holds its whole reservation fails the put at
+// once, answered as [objstore.ErrFull].
 func (p *put) clean(ctx context.Context) {
 	p.mu.Lock()
 	if p.timer != nil {
@@ -406,10 +407,12 @@ func (p *put) clean(ctx context.Context) {
 	metaOut, piecesOut := p.metaOut, p.piecesOut
 	p.mu.Unlock()
 	if metaOut {
-		if err := p.purge(ctx, metaSubject(p.name)); err != nil {
+		if err := p.unname(ctx); err != nil {
 			log.WarnContext(ctx, "natsobj_put_cleanup_failed", "name", p.name, "subject", metaSubject(p.name),
 				"error", err.Error(), "detail", "a failed put's metadata may still name its "+
-					"pieces; the collector deletes an object no row names a day after it was written")
+					"pieces, which are kept with it; the collector deletes an object no row "+
+					"names a day after it was written")
+			return
 		}
 	}
 	if !piecesOut {
@@ -422,7 +425,29 @@ func (p *put) clean(ctx context.Context) {
 	}
 }
 
-// purge removes every message on subject, within [purgeWait].
+// unname purges the metadata this put stored, if it landed, within [purgeWait].
+//
+// WHAT THE LEADER HOLDS IS READ FIRST, and the purge bounded to it as a
+// delete's is ([Backend.purgeThrough]): a purge by the name alone, sent on a
+// link that stopped carrying, is applied once the link moves again, and took
+// the metadata of a later put that had finished meanwhile. An acknowledgement
+// that was lost is why the read is needed: it is where the sequence was.
+func (p *put) unname(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, purgeWait)
+	defer cancel()
+	info, seq, err := p.b.metaAt(ctx, p.name)
+	switch {
+	case errors.Is(err, objstore.ErrNotFound), errors.Is(err, objstore.ErrCorrupt),
+		err == nil && info.NUID != p.nuid:
+		return nil
+	case err != nil:
+		return err
+	}
+	return p.b.purgeThrough(ctx, metaSubject(p.name), seq)
+}
+
+// purge removes every piece on subject, within [purgeWait]: no bound is
+// needed, since a NUID is one put's.
 func (p *put) purge(ctx context.Context, subject string) error {
 	ctx, cancel := context.WithTimeout(ctx, purgeWait)
 	defer cancel()

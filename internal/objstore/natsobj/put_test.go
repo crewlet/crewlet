@@ -177,14 +177,16 @@ func TestAPutTheBrokerStopsAcknowledgingFailsAsStalled(t *testing.T) {
 	}
 }
 
-// A PUT WHOSE METADATA'S ACKNOWLEDGEMENT IS LOST LEAVES NO OBJECT. The
-// metadata lands on the stream and its acknowledgement never comes back, so the
-// put stalls not knowing whether the object exists — and it may: left there,
-// the metadata names pieces the clean-up purges, an object a stat and a
-// listing find and every read calls damaged. So the clean-up purges the
-// metadata FIRST, where it was published; the library's purged the pieces
-// alone.
-func TestAPutWhoseMetadataAckIsLostLeavesNoObject(t *testing.T) {
+// A PUT WHOSE METADATA'S ACKNOWLEDGEMENT IS LOST LEAVES NO DAMAGED OBJECT. The
+// metadata lands on the stream and nothing the broker answers comes back, so
+// the put stalls not knowing whether the object exists, and its clean-up cannot
+// ask either. The object is there, WHOLE, and a later put of the name replaces
+// it: without its pieces, it is one a stat and a listing find and every read
+// calls damaged.
+//
+// Mutation: purge the pieces whatever became of the metadata, and the object
+// left under the name has none.
+func TestAPutWhoseMetadataAckIsLostLeavesNoDamagedObject(t *testing.T) {
 	t.Parallel()
 	ns := tcpMember(t)
 	l := relay(t, ns.Addr().String())
@@ -194,15 +196,70 @@ func TestAPutWhoseMetadataAckIsLostLeavesNoObject(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	err := b.Put(ctx, "unacknowledged", bytes.NewReader(patterned(3*natsobj.MessageBytes/2)), objstore.PutMeta{})
+	data := patterned(3 * natsobj.MessageBytes / 2)
+	err := b.Put(ctx, "unacknowledged", bytes.NewReader(data), objstore.PutMeta{})
 	if !errors.Is(err, objstore.ErrStalled) {
 		t.Fatalf("a put whose metadata was never acknowledged = %v; want objstore.ErrStalled", err)
 	}
 	l.thaw()
-	if info, err := b.Stat(t.Context(), "unacknowledged"); !errors.Is(err, objstore.ErrNotFound) {
-		t.Fatalf("Stat after a put whose metadata acknowledgement was lost = %+v, %v; "+
-			"want ErrNotFound — the metadata names pieces the clean-up purged", info, err)
+	readBack(t, b, "unacknowledged", data)
+	if err := b.Put(ctx, "unacknowledged", bytes.NewReader(data[1:]), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
 	}
+	readBack(t, b, "unacknowledged", data[1:])
+}
+
+// A PUT GIVEN UP AS ITS METADATA IS SENT LEAVES NO OBJECT: the metadata lands,
+// and the clean-up finds it under the name and takes it back, its pieces after
+// it.
+//
+// Mutation: purge the pieces alone, as the library's clean-up did, and a
+// damaged object stands under the name.
+func TestAPutGivenUpAsItsMetadataIsSentLeavesNoObject(t *testing.T) {
+	t.Parallel()
+	ns := tcpMember(t)
+	l := relay(t, ns.Addr().String())
+	b := open(t, dialThrough(t, l))
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	l.onUp("$O."+natsobj.Bucket+".M.", giveUp)
+	if err := b.Put(ctx, "given-up", strings.NewReader("whole"), objstore.PutMeta{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a put given up as its metadata was sent = %v; want context.Canceled", err)
+	}
+	if info, err := b.Stat(t.Context(), "given-up"); !errors.Is(err, objstore.ErrNotFound) {
+		t.Errorf("Stat after it = %+v, %v; want ErrNotFound", info, err)
+	}
+	if left := uploads(t, b); len(left) != 0 {
+		t.Errorf("it left %+v pending", left)
+	}
+}
+
+// A FAILED PUT'S CLEAN-UP TAKES NOTHING A LATER PUT OF THE NAME STORED. A purge
+// sent on a link that stopped carrying is applied whenever the link moves
+// again; here the later put finishes just before the purge is.
+//
+// Mutation: purge the metadata by the name alone, and the later put's file is
+// gone on every member.
+func TestAFailedPutsCleanUpTakesNoLaterPut(t *testing.T) {
+	t.Parallel()
+	ns := tcpMember(t)
+	l := relay(t, ns.Addr().String())
+	b := open(t, dialThrough(t, l))
+	direct := openDirect(t, ns)
+	between := &puttingStream{put: func(ctx context.Context) error {
+		return direct.Put(ctx, "tried-twice", strings.NewReader("the second"), objstore.PutMeta{})
+	}}
+	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { between.Stream = s; return between })
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	l.onUp("$O."+natsobj.Bucket+".M.", giveUp)
+	if err := b.Put(ctx, "tried-twice", strings.NewReader("the first"), objstore.PutMeta{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a put given up as its metadata was sent = %v; want context.Canceled", err)
+	}
+	if !between.done.Load() || between.err != nil {
+		t.Fatalf("the later put ran before the clean-up's purge: %v, %v", between.done.Load(), between.err)
+	}
+	readBack(t, direct, "tried-twice", []byte("the second"))
 }
 
 // A FAILED PUT PURGES ONLY ONCE WHAT IT SENT IS ACKNOWLEDGED — or its drain
@@ -691,6 +748,16 @@ func directClient(t *testing.T, ns *server.Server) *nats.Conn {
 	}
 	t.Cleanup(nc.Close)
 	return nc
+}
+
+// openDirect is the bucket of ns as a node no link stands in front of has it.
+func openDirect(t *testing.T, ns *server.Server) *natsobj.Backend {
+	t.Helper()
+	c, err := jsapi.Embedded().Client(directClient(t, ns))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return open(t, c)
 }
 
 // piecesSeen is every piece of every put published to the bucket, as a core
