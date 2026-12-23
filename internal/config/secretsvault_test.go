@@ -207,3 +207,59 @@ func TestEveryReaderRefusesAKeyringStillInVault(t *testing.T) {
 		t.Errorf("the refusal does not name secrets.vault: %v", err)
 	}
 }
+
+// A keyring handed a token by `crewlet secrets vault-login` opens with it and
+// logs in no more: the start takes the token, and Tier A loaded again in the
+// same process takes the keys it already holds rather than a second token.
+func TestAHandedOverTokenOpensTheKeyringOnce(t *testing.T) {
+	t.Parallel()
+	v := vaultkeyringtest.New(t)
+	key := bytes.Repeat([]byte{5}, 32)
+	login := vaultKeyring(t, v, "key-1", map[string][]byte{"key-1": key})
+	login.Vault.HandoffFile = filepath.Join(t.TempDir(), "token")
+	b := serving()
+	b.Secrets = login
+	b.Secrets.Vault = new(*login.Vault)
+	if err := b.Validate(); err != nil {
+		t.Fatalf("a Tier A with a handoff file is refused: %v", err)
+	}
+
+	lease, err := login.HandOffVaultToken(t.Context())
+	if err != nil || lease <= 0 {
+		t.Fatalf("handing a token over: %v (lease %s)", err, lease)
+	}
+	// The engine's container holds no service account token.
+	b.Secrets.Vault.TokenFile = filepath.Join(t.TempDir(), "absent")
+	if err := b.Secrets.OpenFromVault(t.Context()); err != nil {
+		t.Fatalf("a start with the handed-over token: %v", err)
+	}
+	ring, err := b.Secrets.Keyring()
+	if err != nil || !bytes.Equal(ring.Keys["key-1"], key) {
+		t.Fatalf("the keyring opened as %v (%v), want the wrapped key", ring.Keys, err)
+	}
+	again := Secrets{ActiveKeyID: "key-1", Vault: new(*login.Vault)}
+	if err := again.OpenFromVault(t.Context()); err != nil {
+		t.Fatalf("Tier A loaded again in the same process: %v", err)
+	}
+	if logins, decrypts, _ := v.Calls(); logins != 1 || decrypts != 1 {
+		t.Errorf("Vault saw %d logins and %d decrypts, want the handoff's login and one decrypt", logins, decrypts)
+	}
+}
+
+// Handing a token over needs a keyring kept in Vault and a file to hand it
+// over in; each refusal names the field and asks Vault nothing.
+func TestHandingOverATokenNeedsAHandoffFile(t *testing.T) {
+	t.Parallel()
+	v := vaultkeyringtest.New(t)
+	file := Secrets{ActiveKeyID: "key-1", Keys: []SecretKey{{ID: "key-1", Material: base64.StdEncoding.EncodeToString(make([]byte, 32))}}}
+	if _, err := file.HandOffVaultToken(t.Context()); err == nil || !strings.Contains(err.Error(), "secrets.vault") {
+		t.Errorf("a keyring held in the file answered %v, want a refusal naming secrets.vault", err)
+	}
+	direct := vaultKeyring(t, v, "key-1", map[string][]byte{"key-1": make([]byte, 32)})
+	if _, err := direct.HandOffVaultToken(t.Context()); err == nil || !strings.Contains(err.Error(), "secrets.vault.handoff_file") {
+		t.Errorf("a Vault keyring with no handoff file answered %v, want a refusal naming handoff_file", err)
+	}
+	if logins, _, _ := v.Calls(); logins != 0 {
+		t.Errorf("a refused handoff logged in %d times", logins)
+	}
+}
