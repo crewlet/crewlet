@@ -876,7 +876,7 @@ func nextDelivery(through, first uint64) uint64 {
 	return max(through+1, first)
 }
 
-// firstHeld is the first record the stream holds past `past`, or the place after its last
+// firstHeld is the first record the stream holds past `past`, or the place right after `past`
 // where it holds none there.
 //
 // THE STREAM'S INFO ANSWERS IT, a read sized and re-asked as one ([askRead]), except between
@@ -909,7 +909,11 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 	next, err := leader.Carrying(q.largestMessage(s), q.link.pace).Next(ctx, ">", past+1)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
-		return state.LastSeq + 1, nil
+		// NOT BELIEVED UP TO THE LOG'S END: the server answers this for every error of its
+		// store (nats-server's jsMsgGetRequest), and a reader kept on it never hands over
+		// what the log holds there. The place right after credits nothing, so the reader is
+		// put back. No error: ResumeAt would ask again for as long as the answer stays.
+		return past + 1, nil
 	case err != nil:
 		return 0, fmt.Errorf("read what %s holds past %d: %w", stream, past, err)
 	}

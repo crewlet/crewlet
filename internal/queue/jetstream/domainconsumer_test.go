@@ -2221,13 +2221,14 @@ func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 	held := jsapitest.Hold(t, ns, subject, nats.Token(leaderReadsToken))
 	holds("no gap", 1, 2)
 	holds("no gap", 3, 4)
+	appendN(t, log, prefix+"a", 1)
+	holds("2 replaced by 4", 0, 1)
+	holds("2 replaced by 4", 7, 8)
 	if n := heldBefore(t, q, held, subject); n != 0 {
-		t.Errorf("the leader was asked for %d record(s) of a log with no gap, want none", n)
+		t.Errorf("the leader was asked for %d record(s) where the stream's info says it all, want none", n)
 	}
 	held.Release()
 
-	appendN(t, log, prefix+"a", 1)
-	holds("2 replaced by 4", 0, 1)
 	holds("2 replaced by 4", 1, 3)
 	if err := stream.DeleteMsg(t.Context(), 4); err != nil {
 		t.Fatalf("delete the last record: %v", err)
@@ -2241,12 +2242,73 @@ func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 			s.Msgs, s.FirstSeq, s.LastSeq)
 	}
 	holds("4 deleted, the last", 1, 3)
-	holds("4 deleted, the last", 3, 5)
-	holds("4 deleted, the last", 7, 8)
+	// Not the log's end: the leader's "none" is not believed that far ([Queue.firstHeld]).
+	holds("4 deleted, the last", 3, 4)
 	if err := log.Purge(t.Context(), 3); err != nil {
 		t.Fatalf("trim: %v", err)
 	}
 	holds("trimmed to 3", 0, 3)
+}
+
+// A LEADER'S "NO MESSAGE FOUND" KEEPS NO READER: the server answers it for every error of its
+// store, so of a log that still holds records past the checkpoint too. The reader had
+// acknowledged them and the rows are older, so kept, it would never hand them over.
+//
+// Mutation: take the answer for the log's end, and the reader is kept.
+func TestALeadersNoMessageFoundKeepsNoReader(t *testing.T) {
+	t.Parallel()
+	spec := probeDomain()
+	spec.MaxPerSubject = 1
+	ns, q := accountQueue(t, spec)
+	log, err := q.DomainLog(t.Context(), spec.Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	for _, record := range []string{"kept", "a", "b", "a"} {
+		appendN(t, log, "crewlet.probe.log."+record, 1)
+	}
+	last, err := q.DomainConsumer(t.Context(), spec.Name, "node-a", 0)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if got := seqsOf(fetchAll(t, last, 3)); !slices.Equal(got, []uint64{1, 3, 4}) {
+		t.Fatalf("the last run was handed %v, want 1, 3 and 4", got)
+	}
+	waitUntil(t, "the broker to count them acknowledged", func() bool {
+		info, err := consumerInfo(t, last)
+		return err == nil && info.AckFloor.Stream == 4
+	})
+
+	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
+	go func() {
+		for {
+			read, err := held.Next(t.Context())
+			if err != nil {
+				return
+			}
+			if err := read.Refuse(server.NewJSNoMessageFoundError()); err != nil {
+				t.Errorf("answer the read: %v", err)
+			}
+		}
+	}()
+	again, err := q.DomainConsumer(t.Context(), spec.Name, "node-a", 1)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if held.Count() == 0 {
+		t.Fatal("the leader was never asked, so nothing here was answered")
+	}
+	info, err := consumerInfo(t, again)
+	if err != nil {
+		t.Fatalf("info: %v", err)
+	}
+	if info.Delivered.Stream != 1 {
+		t.Fatalf("the reader stands at %d for rows at 1: 3 and 4 are held, and it never hands them over",
+			info.Delivered.Stream)
+	}
+	if got := seqsOf(fetchAll(t, again, 2)); !slices.Equal(got, []uint64{3, 4}) {
+		t.Errorf("the reader at 1 handed over %v, want 3 and 4", got)
+	}
 }
 
 // A LEADER THAT GOES SILENT BETWEEN THE TWO READS HOLDS AN OPEN NO LONGER THAN ONE READ
