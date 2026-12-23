@@ -321,7 +321,7 @@ A satellite without `data` runs no state log, so it evaluates only the
 [alarms](../reference/alarms.md#how-an-alarm-reaches-you) it measures of
 itself: `objective_burn` (its seats' runs carrying their sessions, and their
 artifact publishes), `volume_low`, `wal_large` and `pool_starved` (its scratch
-store), `box_line_short` and `box_memory_held` (its boxes' line), and
+store), `box_line_short` and `box_room_held` (its room for boxes), and
 `run_hold_turned_away` (a run held open whose reports no node takes). Each reaches you from the satellite: its own `alarm_raised` line and
 `crewlet.alarm.active` gauge, its row on **Settings › Nodes** and `GET /fleet`,
 and the administrators' notices. `/health` counts them, and no alarm makes a
