@@ -79,7 +79,8 @@
 //     so a membership check can be a full TTL stale — exactly the window an
 //     ownership check exists to close.
 //   - Release has two modes, because loss and drain are opposites. Voluntary
-//     still owns the lease and can take its time; fenced has neither time nor
+//     still owns the lease, so the seat starts no more turns and goes once the
+//     ones at work are over ([Host.Release]); fenced has neither time nor
 //     exclusivity, so in-flight work is abandoned and nothing is republished.
 //   - Release fails CLOSED. A teardown that cannot be PROVEN keeps the lease
 //     and keeps renewing it rather than handing the seat on. A lease held a
@@ -258,8 +259,10 @@ var unmannedHints = map[placement.NodeRole]string{
 // ReleaseReason is why a seat is being given up. The two families are
 // opposites.
 //
-// VOLUNTARY: the lease is still held. Quiesce, let the in-flight handler
-// finish under a bounded wait, then detach and release.
+// VOLUNTARY: the lease is still held. The seat starts no more turns, those at work
+// finish, and it is detached and released on the pass that finds none ([Host.Release]).
+// NO BOUND, as a drain has none: a turn in a model's round makes progress no timer can
+// see.
 //
 // FENCED: the lease is gone or treated as gone, so NO time and no
 // exclusivity: in-flight work is abandoned and nothing republished, which
@@ -271,8 +274,9 @@ const (
 	// Voluntary.
 	ReasonDrain ReleaseReason = "drain"
 
-	// ReasonRoleGone is a decommissioned role. Voluntary, but it must not
-	// defer at all: the events are for a role that no longer exists.
+	// ReasonRoleGone is a decommissioned role. Voluntary: a turn at work ends as
+	// any seat's does, for the reason its mailbox is kept a day, a role removed by
+	// mistake that comes back (docs/concepts/seat-ownership.md).
 	ReasonRoleGone ReleaseReason = "role_gone"
 
 	// ReasonPlacement is this node no longer matching the seat's

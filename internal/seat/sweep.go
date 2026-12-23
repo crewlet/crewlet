@@ -1,6 +1,7 @@
 package seat
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -140,19 +141,25 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 		eligible[handle] = struct{}{}
 	}
 
+	// EVERY SEAT THIS PASS GIVES UP goes through letGo. One whose turn is still at work
+	// is kept, and released by the pass that finds none ([Host.Release]), so a release
+	// is logged and counted once it is PROVEN, never as it is asked for: Release also
+	// reports false when teardown could not be confirmed and the seat went undead,
+	// still leased and still renewed.
 	var released []string
+	going := map[string]struct{}{}
+	letGo := func(handle string, reason ReleaseReason) bool {
+		going[handle] = struct{}{}
+		return h.Release(ctx, handle, reason)
+	}
 	for _, handle := range h.Held() {
 		seat, still := byHandle[handle]
 		if !still {
 			// A role the org no longer has: a live config apply deleted it,
 			// and holding its lease afterwards would look like ownership of
 			// something that no longer exists.
-			log.InfoContext(ctx, "seat_released_role_gone", "seat", handle)
-			// Only if the release was PROVEN. Release reports false when
-			// teardown could not be confirmed and the seat went undead —
-			// still leased, still renewed, and reported as released is
-			// exactly backwards.
-			if h.Release(ctx, handle, ReasonRoleGone) {
+			if letGo(handle, ReasonRoleGone) {
+				log.InfoContext(ctx, "seat_released_role_gone", "seat", handle)
 				released = append(released, handle)
 			}
 			continue
@@ -170,9 +177,16 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 			// seat is not a question of how many we hold — no amount of
 			// spare capacity makes it ours again, and holding it means an
 			// eligible peer cannot take it.
-			log.InfoContext(ctx, "seat_released_not_placeable_here", "seat", handle, "node", h.nodeID,
-				"placement", seat.Placement.String())
-			if h.Release(ctx, handle, ReasonPlacement) {
+			if letGo(handle, ReasonPlacement) {
+				log.InfoContext(ctx, "seat_released_not_placeable_here", "seat", handle, "node", h.nodeID,
+					"placement", seat.Placement.String())
+				released = append(released, handle)
+			}
+			continue
+		}
+		if h.leavingFor(handle) == ReasonUnprepared {
+			// Asked by whoever failed to prepare it, with its turn at work then.
+			if letGo(handle, ReasonUnprepared) {
 				released = append(released, handle)
 			}
 		}
@@ -184,7 +198,7 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	// divide.
 	if unfit {
 		for _, handle := range h.Held() {
-			if h.Release(ctx, handle, ReasonUnserviceable) {
+			if letGo(handle, ReasonUnserviceable) {
 				released = append(released, handle)
 			}
 		}
@@ -200,8 +214,9 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	}
 
 	if !draining {
-		released = append(released, h.shedToCapacity(ctx, plan)...)
+		released = append(released, h.shedToCapacity(ctx, plan, letGo)...)
 	}
+	h.keepAllBut(going)
 
 	var claimed []string
 	var blocked int
@@ -374,11 +389,19 @@ func (h *Host) pruneSeatLocks(seats map[string]placement.Seat) {
 //
 // AND THE UNDEAD, through the same number: a seat whose teardown could not be
 // proven still counts, and [placement.Plan.Room] charges it first. VOLUNTARY:
-// the in-flight turn finishes before the consumer detaches. CONVERGENT: shares
-// are ceil(group size / eligible nodes), so a shed node cannot re-claim.
-func (h *Host) shedToCapacity(ctx context.Context, plan placement.Plan) []string {
+// letGo keeps a seat whose turn is at work, so one that has none goes before it.
+// CONVERGENT: shares are ceil(group size / eligible nodes), so a shed node cannot
+// re-claim.
+func (h *Host) shedToCapacity(ctx context.Context, plan placement.Plan,
+	letGo func(handle string, reason ReleaseReason) bool) []string {
+
+	// Asked before the lock: the answer is another package's ([Config.AtWork]).
+	atWork := map[string]bool{}
+	for _, handle := range h.Held() {
+		atWork[handle] = h.atWork != nil && h.atWork(handle)
+	}
 	h.mu.Lock()
-	candidates := h.overCapacityLocked(plan)
+	candidates := h.overCapacityLocked(plan, atWork)
 	h.mu.Unlock()
 
 	limit := min(h.releaseLimit, len(candidates))
@@ -387,8 +410,7 @@ func (h *Host) shedToCapacity(ctx context.Context, plan placement.Plan) []string
 		h.mu.Lock()
 		held := len(h.held)
 		h.mu.Unlock()
-		log.InfoContext(ctx, "seat_released_over_capacity", "seat", handle, "held", held, "capacity", plan.Capacity)
-		h.Release(ctx, handle, ReasonDrain)
+		letGo(handle, ReasonDrain)
 
 		// A release whose teardown could not be proven keeps the lease —
 		// the seat leaves the held set but lands among the undead, so no
@@ -400,6 +422,7 @@ func (h *Host) shedToCapacity(ctx context.Context, plan placement.Plan) []string
 		_, stillDead := h.undead[handle]
 		h.mu.Unlock()
 		if !stillHeld && !stillDead {
+			log.InfoContext(ctx, "seat_released_over_capacity", "seat", handle, "held", held, "capacity", plan.Capacity)
 			shed = append(shed, handle)
 		}
 	}
@@ -412,13 +435,12 @@ func (h *Host) shedToCapacity(ctx context.Context, plan placement.Plan) []string
 // short a pinned seat — the one with the fewest other homes — is the last
 // to go. The caller holds h.mu.
 //
-// Sorted within a group, and NOT ordered by the preferred hint the way
-// claiming is. The hint records the last node to claim a seat, which for
-// every seat this node holds is this node — so it cannot discriminate among
-// them, and ordering by it would only look like it was doing something. A
-// stable order is what matters: it makes a shed reproducible, and two nodes
-// rebalancing at once hold disjoint sets, so they cannot collide.
-func (h *Host) overCapacityLocked(plan placement.Plan) []string {
+// A SEAT WITH NO TURN AT WORK GOES BEFORE ONE WITH, which would hold the shed until
+// its turn is over. Sorted within each, and NOT ordered by the preferred hint the
+// way claiming is: the last node to claim a seat this node holds is this node. A
+// stable order makes a shed reproducible, asks for the same working seat until it
+// goes, and two nodes rebalancing at once hold disjoint sets, so they cannot collide.
+func (h *Host) overCapacityLocked(plan placement.Plan, atWork map[string]bool) []string {
 	running := make([][]string, len(plan.Groups))
 	for i, g := range plan.Groups {
 		for _, handle := range g.Handles {
@@ -426,7 +448,15 @@ func (h *Host) overCapacityLocked(plan placement.Plan) []string {
 				running[i] = append(running[i], handle)
 			}
 		}
-		slices.Sort(running[i])
+		slices.SortFunc(running[i], func(a, b string) int {
+			if atWork[a] == atWork[b] {
+				return cmp.Compare(a, b)
+			}
+			if atWork[a] {
+				return 1
+			}
+			return -1
+		})
 	}
 
 	room := h.roomLocked(plan)
