@@ -101,8 +101,9 @@ func page(in func(data, version object, body object)) object {
 // in the body, and the refusal says where that is; a resource the call makes
 // itself is in no app yet, and passes without a read.
 //
-// Mutation: read the resources of the body's data alone, or place a resource
-// the call makes, and this fails.
+// Mutation: read the resources of the body's data alone, place a resource the
+// call makes, or pass one with no type, with an ID that is no text or with a
+// type in another case, and this fails.
 func TestEveryResourceABodyNamesIsHeldToTheAgentsApps(t *testing.T) {
 	t.Parallel()
 	other := named("appStoreVersions", "V2")
@@ -137,14 +138,62 @@ func TestEveryResourceABodyNamesIsHeldToTheAgentsApps(t *testing.T) {
 	if slices.ContainsFunc(s.kids, func(k string) bool { return strings.Contains(k, "${") }) {
 		t.Errorf("the requests %v ask for a resource the call makes", s.kids)
 	}
-	for _, id := range []any{"${new", "x${new}", 7.0} {
-		err := prepare(t, &store{}, true, appstoreconnect.ToolOperate, create, "", page(func(_, version, _ object) {
-			version["appStoreVersion"] = related(object{"type": "appStoreVersions", "id": id})
+	for name, ref := range map[string]object{
+		"an ID begun as a local one":   named("appStoreVersions", "${new"),
+		"an ID holding a local one":    named("appStoreVersions", "x${new}"),
+		"an ID that is a number":       {"type": "appStoreVersions", "id": 222.0},
+		"an empty ID":                  named("appStoreVersions", ""),
+		"an empty type":                named("", "V2"),
+		"no type":                      {"id": "V2"},
+		"a type in another case":       named("AppStoreVersions", "V2"),
+		"an app's type in another one": named("Apps", "222"),
+	} {
+		s := &store{}
+		err := prepare(t, s, true, appstoreconnect.ToolOperate, create, "", page(func(_, version, _ object) {
+			version["appStoreVersion"] = related(ref)
 		}))
-		if refusal(err) != growth.RefusedInvalid || !strings.Contains(err.Error(), "included[0].relationships.appStoreVersion") {
-			t.Errorf("a version of ID %v = %v, want it refused as invalid where it stands", id, err)
+		if refusal(err) != growth.RefusedInvalid || len(s.kids) != 0 ||
+			!strings.Contains(err.Error(), "`body.included[0].relationships.appStoreVersion.data`") {
+			t.Errorf("%s = %v after the requests %v, want it refused as invalid where it stands before any", name, err, s.kids)
 		}
 	}
+}
+
+// ONE CALL NAMES AT MOST 200 RESOURCES, its territories aside: an offer and
+// its price in each of 199 territories are read together, and one more is
+// refused before a request is made.
+//
+// Mutation: drop the bound, or count the territories, and this fails.
+func TestACallNamesABoundedNumberOfResources(t *testing.T) {
+	t.Parallel()
+	for prices, want := range map[int]growth.RefusalKind{199: "", 200: growth.RefusedInvalid} {
+		var territories []string
+		for i := range prices {
+			territories = append(territories, fmt.Sprintf("T%03d", i))
+		}
+		s := &store{}
+		err := prepare(t, s, false, appstoreconnect.ToolPublish, "subscriptionPromotionalOffers_updateInstance", "PO1",
+			offerPrices(territories...))
+		if refusal(err) != want || (err != nil) != (want != "") || (want == "") != (len(s.prices) == 1) ||
+			want != "" && len(s.kids) != 0 {
+			t.Errorf("an offer of %d prices = %v after %d requests and %d reads of the prices, want refusal %q",
+				prices, err, len(s.kids), len(s.prices), want)
+		}
+	}
+}
+
+// offerPrices is the body of a change to the promotional offer PO1, a price point
+// named P-<territory> in each territory.
+func offerPrices(territories ...string) object {
+	var prices, included []any
+	for _, in := range territories {
+		prices = append(prices, named("subscriptionPromotionalOfferPrices", "${"+in+"}"))
+		included = append(included, object{"type": "subscriptionPromotionalOfferPrices", "id": "${" + in + "}",
+			"relationships": object{"subscriptionPricePoint": related(named("subscriptionPricePoints", "P-"+in)),
+				"territory": related(named("territories", in))}})
+	}
+	return object{"data": object{"type": "subscriptionPromotionalOffers", "id": "PO1",
+		"relationships": object{"prices": related(prices)}}, "included": included}
 }
 
 // AN ATTRIBUTE THAT NAMES A RESOURCE IS HELD AS A RELATIONSHIP IS: a price
@@ -220,17 +269,6 @@ func TestAPricePointIsLookedForBelowItsProduct(t *testing.T) {
 		}
 		return object{"data": object{"type": "subscriptionPrices", "relationships": rels}}
 	}
-	offer := func(territories ...string) object {
-		var prices, included []any
-		for _, in := range territories {
-			prices = append(prices, named("subscriptionPromotionalOfferPrices", "${"+in+"}"))
-			included = append(included, object{"type": "subscriptionPromotionalOfferPrices", "id": "${" + in + "}",
-				"relationships": object{"subscriptionPricePoint": related(named("subscriptionPricePoints", "P-"+in)),
-					"territory": related(named("territories", in))}})
-		}
-		return object{"data": object{"type": "subscriptionPromotionalOffers", "id": "PO1",
-			"relationships": object{"prices": related(prices)}}, "included": included}
-	}
 	const create, update = "subscriptionPrices_createInstance", "subscriptionPromotionalOffers_updateInstance"
 	for name, c := range map[string]struct {
 		operation, id string
@@ -241,8 +279,8 @@ func TestAPricePointIsLookedForBelowItsProduct(t *testing.T) {
 		"a price in the territory named":   {create, "", price("P-FRA", "FRA"), "", []string{"SUB1 FRA"}},
 		"a price in another territory":     {create, "", price("P-FRA", "USA"), "", []string{"SUB1 USA", "SUB1", "SUB1  2"}},
 		"a price past the first page":      {create, "", price("P-FRA", ""), "", []string{"SUB1", "SUB1  2"}},
-		"an offer's price":                 {update, "PO1", offer("FRA"), "", []string{"SUB1 FRA"}},
-		"an offer's prices, read once":     {update, "PO1", offer("FRA", "USA"), "", []string{"SUB1 FRA,USA"}},
+		"an offer's price":                 {update, "PO1", offerPrices("FRA"), "", []string{"SUB1 FRA"}},
+		"an offer's prices, read once":     {update, "PO1", offerPrices("FRA", "USA"), "", []string{"SUB1 FRA,USA"}},
 		"a price its product doesn't have": {create, "", price("P-SUB2", ""), growth.RefusedForbidden, []string{"SUB1", "SUB1  2"}},
 	} {
 		s := &store{}

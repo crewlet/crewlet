@@ -22,7 +22,12 @@ import (
 const (
 	maxQueryValueBytes = 1000
 	maxBodyBytes       = 64 << 10
-	maxListLimit       = 200
+	// maxRefs bounds the resources one call may name, territories and other
+	// reference data aside: each is placed before the call is made, an app's
+	// price point by a read of its own. A price in each of Apple's 175
+	// territories fits, and two in each are past maxBodyBytes.
+	maxRefs      = 200
+	maxListLimit = 200
 )
 
 var (
@@ -290,7 +295,7 @@ func namedBy(m *made) ([]namedRef, error) {
 			return nil
 		}
 		// A TYPE IS ONE WORD of letters and digits, as every one of Apple's is.
-		if !typeName().MatchString(r.Type) {
+		if !typeName().MatchString(r.Type) || misspelt(r.Type) {
 			return standing(r.at, invalid("%q is not an App Store Connect resource type.", r.Type))
 		}
 		// A LOCAL ID names a resource the body itself creates.
@@ -330,7 +335,31 @@ func namedBy(m *made) ([]namedRef, error) {
 			return nil, err
 		}
 	}
+	placed := 0
+	for _, r := range out {
+		if !referenceTypes[r.Type] {
+			placed++
+		}
+	}
+	if placed > maxRefs {
+		return nil, invalid("the call names %d resources, and at most %d are checked before it is made: split it.",
+			placed, maxRefs)
+	}
 	return out, nil
+}
+
+// misspelt reports whether typ is a type an app owns but for its case, which
+// would otherwise be taken for one of the team's.
+func misspelt(typ string) bool {
+	if typ == "apps" || topology().owned[typ] {
+		return false
+	}
+	for t := range topology().owned {
+		if strings.EqualFold(t, typ) {
+			return true
+		}
+	}
+	return strings.EqualFold("apps", typ)
 }
 
 // appBundle is the type of a namedRef naming an app by its bundle ID.
@@ -363,7 +392,7 @@ func bodyRefs(path string, body map[string]any) ([]namedRef, error) {
 				}
 			}
 		case map[string]any:
-			if x["id"] != nil && x["id"] != "" {
+			if x["id"] != nil {
 				typ, _ := x["type"].(string)
 				id, _ := x["id"].(string)
 				if typ == "" || id == "" {
