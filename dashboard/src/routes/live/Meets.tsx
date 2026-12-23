@@ -210,9 +210,10 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
           phoneLead: true,
           // BESIDE THE NAME, never in a column of its own: that column stood past
           // every other on a wide window and out of sight in the peek. A run of the
-          // caller's seat is in the meet as that run, whatever its state.
+          // caller's seat is in the meet as that run, whatever its state. Where both
+          // do not fit, the link goes under the name rather than cut it.
           cell: (p) => (
-            <span className="row gap-2">
+            <span className="row wrap gap-2">
               <TableEntityCell {...plainSeat({ ...seatBadge(p.seat) })} />
               <TranscriptLink
                 turn={p.run || p.turn_id}
@@ -297,7 +298,7 @@ function Transcript({
       ) : null;
     lines.push(
       <li key={m.seq} className="col gap-1" data-seq={m.seq}>
-        <div className="row gap-2">
+        <div className="row wrap gap-2">
           <span className="t-label">
             {who}
             {to}
@@ -315,7 +316,7 @@ function Transcript({
       </li>,
     );
   }
-  return <ol className="col gap-3">{lines}</ol>;
+  return <ol className="meet-words">{lines}</ol>;
 }
 
 /** The outcome, who closed it and why, and who objected. */
