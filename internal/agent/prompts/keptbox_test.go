@@ -10,7 +10,7 @@ import (
 // file the keep removed for holding a credential, and how many more; and, where
 // its container was made again or its home restored into a new box of the same
 // setup, that what it wrote outside its home is gone. A run in a new box whose
-// last box went on with another turn, is kept on another node, is gone from
+// last box another turn took, is kept on another node, is gone from
 // this one or was sealed and cannot be read back is told that, then everything
 // a new box is.
 // Mutation: tell the kept box the new-box section, drop the removed paths, say
@@ -111,7 +111,7 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	}
 
 	taken := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxTaken})
-	for _, want := range []string{"went on with another conversation's turn", "You are in a new box",
+	for _, want := range []string{"Another turn took the box your last turn left", "You are in a new box",
 		"FRESH checkout"} {
 		if !strings.Contains(taken, want) {
 			t.Errorf("the taken box's lead lacks %q:\n%s", want, taken)
@@ -138,9 +138,9 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 		told[lead] = u
 	}
-	if fresh := BuildNextTurn(NextTurn{BaseTurn: "t-1"}); strings.Contains(fresh, "went on with") ||
+	if fresh := BuildNextTurn(NextTurn{BaseTurn: "t-1"}); strings.Contains(fresh, "took the box") ||
 		strings.Contains(fresh, "kept on the node") {
-		t.Errorf("a new box nobody took is told its box went on:\n%s", fresh)
+		t.Errorf("a new box nobody took is told another turn took its box:\n%s", fresh)
 	}
 	if fire := BuildNextTurn(NextTurn{BaseTurn: "f-1", Fire: true, Box: NextBoxKept}); !strings.Contains(fire,
 		"in the box your last fire left") {

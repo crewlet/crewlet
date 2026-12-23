@@ -525,3 +525,70 @@ func TestTheLongestWaitingLaunchIsTheOneNamed(t *testing.T) {
 		t.Errorf("once pm's launch is admitted the waits read %+v, want two, qa's the longest", got)
 	}
 }
+
+// A RELAUNCH AND THE BOX BEFORE IT COUNT ONCE at every moment of the launch: a
+// pass that lists the runs finds the relaunch's room and nothing beside it,
+// while its box is readied, as the row comes to name it and once its job runs.
+//
+// Mutations, each red: hold a box a row names beside the admission it is about to
+// be bound to; bind the hold before the row names the box.
+func TestARelaunchCountsOnceAtEveryMomentOfItsLaunch(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		meter := &correctionsSpy{}
+		budget := NewBoxBudget(memoryRoom(10), meter)
+		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+		c := rig.coordinator
+		pass := func(when string, want int64) {
+			t.Helper()
+			mark := budget.Mark()
+			runs, err := rig.pending.ListActive(t.Context())
+			if err != nil {
+				t.Fatalf("ListActive: %v", err)
+			}
+			c.BoxPass(t.Context(), mark, runs)
+			if budget.Held() != memoryRoom(want) || meter.corrected != 0 {
+				t.Errorf("%s the node holds %+v, corrected by %d; want %d and nothing", when, budget.Held(),
+					meter.corrected, want)
+			}
+		}
+		req := launchReq("t1")
+		req.BoxRoom = memoryRoom(6)
+		if _, err := c.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("launch: %v", err)
+		}
+		pass("with the first job at work", 6)
+		first := rig.get("t1")
+		rig.suspend("t1")
+		budget.JobOver(first.SandboxID, first.LaunchID)
+		pass("with that job over", 0)
+		c.pending = attachedHook{PendingStore: rig.pending, before: func() { pass("before the row names the box", 6) },
+			after: func() { pass("as the row names the box", 6) }}
+		req.Decided = func(LaunchDecision) { pass("while the relaunch readies its box", 6) }
+		if _, err := c.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("relaunch: %v", err)
+		}
+		pass("with the relaunch at work", 6)
+	})
+}
+
+// correctionsSpy is a [BoxMeter] that sums what recounts corrected.
+type correctionsSpy struct{ corrected int64 }
+
+func (*correctionsSpy) BoxWaited(bool, time.Duration) {}
+func (*correctionsSpy) PodWaited(time.Duration)       {}
+func (*correctionsSpy) BoxHeld(BoxRoom)               {}
+func (s *correctionsSpy) BoxCorrected(bytes int64)    { s.corrected += bytes }
+
+// attachedHook is a [PendingStore] that runs before and after around each attach.
+type attachedHook struct {
+	PendingStore
+	before, after func()
+}
+
+func (s attachedHook) AttachSandbox(ctx context.Context, turnID string, box BoxRef, fence Fence) error {
+	s.before()
+	err := s.PendingStore.AttachSandbox(ctx, turnID, box, fence)
+	s.after()
+	return err
+}

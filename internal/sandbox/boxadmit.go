@@ -41,11 +41,14 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 			"held", c.boxBudget.Held(), "room", c.boxBudget.Room(),
 			"detail", "the room the node has for runs is held by runs at work; the launch waits its "+
 				"turn, and a run gives its room back once its job is over")
-		c.markRoomWait(ctx, req)
+		c.markRoomWait(ctx, req, c.now())
 	}
 	admission, err := c.boxBudget.Admit(ctx, req.BoxRoom, had, waiting)
 	if waited {
 		c.roomWaits.done(req.Turn.TurnID)
+		if err == nil {
+			c.markRoomWait(ctx, req, time.Time{})
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", err)
@@ -162,11 +165,12 @@ func (w *roomWaits) read() RoomWaits {
 	return out
 }
 
-// markRoomWait records on the launch's row that it waits for room on the node
-// ([PendingRun.RoomWaitSince]), which every reader of the run shows;
-// warn-only, as the wait goes on whether or not it is shown.
-func (c *Coordinator) markRoomWait(ctx context.Context, req LaunchRequest) {
-	if err := c.pending.MarkRoomWait(ctx, req.Turn.TurnID, c.now()); err != nil {
+// markRoomWait records on the launch's row since when it waits for room on the
+// node ([PendingRun.RoomWaitSince]), zero once it no longer does, which every
+// reader of the run shows; warn-only, as the launch goes on whether or not it is
+// shown.
+func (c *Coordinator) markRoomWait(ctx context.Context, req LaunchRequest, since time.Time) {
+	if err := c.pending.MarkRoomWait(ctx, req.Turn.TurnID, since); err != nil {
 		log.WarnContext(ctx, "sandbox_room_wait_unmarked", "turn_id", req.Turn.TurnID, "error", err.Error())
 	}
 }
