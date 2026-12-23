@@ -32,7 +32,7 @@
 | `atlas/codescan` | Reads a Gitlet or forge repository's deploy and dependency files into LIKELY atlas claims by exact keys only, in the repository's own voice (ADR-0133, ADR-0136). |
 | `atlaswake` | Wakes the agent seat that owns an atlas entry when it drifts, at most once a UTC day, bounded by a coordination record claimed before the publish. |
 | `atlasdomain` | The state log's thirteenth domain: what people, agents and integrations' reads tell the engine about what the company runs on, as claims on one subject an entry (ADR-0126). |
-| `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes and their history, runs, weekly reports, alarm episodes), one subject a finding key. |
+| `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes, runs, weekly reports, alarm episodes), and what each node's machine did. |
 | `configplane` | The control plane: how a fleet agrees which company configuration it runs, via an append-only activation pointer and per-node apply status, and the posture a node takes when it lacks the current one. |
 | `seat` | Which seats this node runs: greedy fair-share claim and give-back by lease, a freshness-based admission gate, the heartbeat and presence row, and the watchdog. |
 | `estate` | Routes every node's reads and writes of the replicated estate, signed, to the one data node (or, for git work, the Gitlet node) whose copy serves it, with read-your-writes floors and a failover rule per operation. |
@@ -234,6 +234,7 @@
 | `tracing` | OpenTelemetry wiring: one always-installed TracerProvider configured from `OTEL_*`, and the conversion between OTel spans and the event envelope's trace ids |
 | `notify` | The backend-neutral notification spine: conversation keys, digest coalescing, party resolution, the rate valve, wake-body fencing, and thread reads and status writes across chat surfaces. |
 | `backup` | A restorable copy of a node's store, streams and objects, taken from inside the engine because it alone reaches all three; the manifest, written last, is the claim. |
+| `backupschedule` | A data node backing itself up with nobody asking: when the next one is due, read off its own directory, which older ones stay, and what gives way when the disk runs short. |
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `slack`, `gitlab`, `github`, `jira`, `confluence`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
@@ -245,7 +246,8 @@
 | `searchconsole` | Google Search Console, Site Verification and the Indexing API: every method in one catalog, offered as growth tools at the seat's level and sites, as its Google growth identity. |
 | `googleplay` | Google Play: every Android Developer, Reporting and reports bucket method in one catalog, edits opened and committed by the engine, writes classed by their target, as the seat's Google growth identity. |
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
-| `issuereport` | Opt-in anonymous reports of the engine's own defects, built from typed fields only and filed by a relay as GitHub issues. |
+| `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
+| `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |

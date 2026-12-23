@@ -33,8 +33,9 @@ type runWrites struct {
 	// that landed deleted its row.
 	waits, gone bool
 
-	// finishes says the latest write moves the run to [StatusFinishing].
-	finishes bool
+	// finishes says the latest write moves the run to [StatusFinishing], and
+	// relaunched that a landed one opened its turn's next job.
+	finishes, relaunched bool
 }
 
 // countWrite is one write that moves a run between its seat's sets, from the
@@ -212,6 +213,7 @@ func (c *Coordinator) wroteCountLocked(w *countWrite, landed bool) func() {
 			// did (the package doc, "Every write that moves a run between its
 			// seat's sets moves the count once").
 			writes.counted, writes.gone = countOf(next.to), next.to == ""
+			writes.relaunched = writes.relaunched || next.from == StatusResumed && next.to == StatusLaunching
 		}
 	}
 	move := seatRuns{
@@ -228,7 +230,8 @@ func (c *Coordinator) wroteCountLocked(w *countWrite, landed bool) func() {
 			return slot
 		}
 		// A RUN ANSWERED ON ITS WAIT ENDING moves no count and frees the
-		// keys it kept (seatcap.go): they are readmitted all the same.
+		// keys it kept, and a relaunched one hands back what it holds
+		// (seatcap.go): they are readmitted all the same.
 		return func() {
 			slot()
 			c.readmitFreed(c.life, w.handle)

@@ -24,7 +24,7 @@ func TestAPassOfTheHomeCellCountsEachHomeAtItsBoundSizeOnTheAPIServersClock(t *t
 	pass := func(held time.Duration, want int64) {
 		t.Helper()
 		f.cluster.Advance(held)
-		if err := homes.Meter(t.Context(), nil); err != nil {
+		if _, err := homes.Meter(t.Context(), nil); err != nil {
 			t.Fatalf("Meter: %v", err)
 		}
 		got, err := coord.BoxHomeMeterTotal(t.Context(), f.uses)

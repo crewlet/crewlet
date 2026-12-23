@@ -133,27 +133,29 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
 	b.WriteString(qwenRecallStart(paths))
 	// ITS CHAT FILE, named for the live count once Qwen Code writes it ([qwenPointer]).
-	b.WriteString(qwenPointer(paths) + "\n")
+	named, unnamed := qwenPointer(paths)
+	b.WriteString(named)
 	b.WriteString(launchHarness("node "+q(paths.QwenHelper())+" run "+q(paths.QwenHelperConfig())+` "$s" "$m"`, paths))
-	line(`kill "$qwp" 2> /dev/null`)
+	b.WriteString(unnamed)
 	line(qwenOwn(paths))
 	b.WriteString(qwenLost())
 	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
+	line(`qrestore; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }
 
-// qwenPointer starts, in the background as qwp, a watcher that names in
-// [Paths.CountRecord] the run's session chat file once Qwen Code writes it, as
-// [qwenLocate] finds it, with its lines as the run began (n,
-// [chatRunStartFrom]), for the live count ([qwenChatRecord]).
-func qwenPointer(paths Paths) string {
+// qwenPointer is the [watcher] that names in [Paths.CountRecord] the run's
+// session chat file once Qwen Code writes it, as [qwenLocate] finds it, with its
+// lines as the run began (n, [chatRunStartFrom]), for the live count
+// ([qwenChatRecord]).
+func qwenPointer(paths Paths) (start, stop string) {
 	q := shellword.Quote
 	pointer := q(paths.CountRecord())
-	return `( while kill -0 $$ 2> /dev/null; do ` + qwenOwn(paths) +
-		`; if [ -n "$cf" ]; then printf '%s\n%s\n' "$cf" "$n" > ` + pointer + `.next && mv -f ` +
-		pointer + `.next ` + pointer + `; exit 0; fi; sleep 0.1; done ) & qwp=$!`
+	return watcher("qwp", `while ! gone $$; do `+qwenOwn(paths)+
+		`; if [ -n "$cf" ]; then printf '%s\n%s\n' "$cf" "$n" > `+pointer+`.next && mv -f `+
+		pointer+`.next `+pointer+`; break; fi; sleep 0.1; done; `+watcherIdle)
 }
 
 // qwenLost is the part of a run's script that reads, once its harness is over,

@@ -25,9 +25,10 @@ import (
 // A CAPTURE NO NODE APPLIED WAITS in the coordination store, sealed, until one
 // does (ADR-0211): filed by the take that could not apply it
 // ([harnessPending.file]) and applied, a seat and harness's oldest first, by
-// whichever node next launches or takes from the seat, or by the maintenance
-// sweep ([harnessPending.sweep]). NOTHING EXCLUDES TWO DRAINS: each applies an entry
-// under its take's own operation, so the second collapses onto the first.
+// whichever node next launches or takes from the seat, by the maintenance sweep
+// ([harnessPending.sweep]), or by any node's own turn (harnessorphans.go).
+// NOTHING EXCLUDES TWO DRAINS: each applies an entry under its take's own
+// operation, so the second collapses onto the first.
 
 const (
 	// harnessPendingWrite bounds one write of a drain on the executor log: what
@@ -116,6 +117,15 @@ type harnessPending struct {
 
 	// swept is when each set was last come to by a sweep.
 	swept *harnessSweepTurn
+
+	// nodes is what every other live node says it can open, by node id, nil for
+	// one that does not say ([Engine.liveHarnessReads]).
+	nodes func(ctx context.Context) (map[string]*coord.HarnessReads, error)
+
+	// orphans is which captures no live node opens, as this node's turns find,
+	// and turned when each set was last come to by one of them.
+	orphans *harnessOrphans
+	turned  *harnessSweepTurn
 }
 
 // pendingBody is an entry's body: the capture as its take handed it to be
@@ -131,6 +141,10 @@ type pendingBody struct {
 	// Beside is written though empty: nil and empty differ
 	// ([executordomain.HarnessTurn]).
 	Beside map[string]string `json:"beside"`
+
+	// Together came with version 2 ([coord.HarnessPendingVersion]): a build that
+	// did not read it would keep the capture's files without their stores.
+	Together []executorkeep.Together `json:"together,omitempty"`
 }
 
 // pendingChange is one change of it, File's content sealed apart.
@@ -154,7 +168,7 @@ func sealPending(cipher secrets.Cipher, id coord.HarnessPendingID, c sandbox.Mem
 		return coord.HarnessPending{}, secrets.ErrNoKeyring
 	}
 	body := pendingBody{Provenance: c.Provenance, MintedAt: c.MintedAt, LeftOut: c.LeftOut, Beside: c.Beside,
-		Changes: make([]pendingChange, 0, len(c.Changes))}
+		Together: c.Together, Changes: make([]pendingChange, 0, len(c.Changes))}
 	head := coord.HarnessPendingHead{ID: id, V: coord.HarnessPendingVersion, Turn: c.Provenance.Turn,
 		Launch: c.Launch, Changes: len(c.Changes)}
 	keyed := func(id string) {
@@ -204,7 +218,7 @@ func openPending(cipher secrets.Cipher, p coord.HarnessPending) (sandbox.MemoryC
 		return sandbox.MemoryCapture{}, fmt.Errorf("%w: %w", errPendingUnreadable, err)
 	}
 	c := sandbox.MemoryCapture{Handle: p.ID.Handle, Harness: p.ID.Harness, Provenance: body.Provenance,
-		LeftOut: body.LeftOut, Beside: body.Beside, Launch: p.Launch, State: executorkeep.TakeFinal,
+		LeftOut: body.LeftOut, Beside: body.Beside, Together: body.Together, Launch: p.Launch, State: executorkeep.TakeFinal,
 		MintedAt: body.MintedAt, Changes: make([]executorkeep.FileChange, 0, len(body.Changes))}
 	for _, change := range body.Changes {
 		f := change.File
@@ -244,9 +258,10 @@ func (p harnessPending) kept(ctx context.Context) bool {
 	return kept || err != nil
 }
 
-// file files c to wait under opID, or says why it may not. THE NEWEST IS
-// REFUSED at every bound, never the oldest dropped: what waits is applied in
-// the order it was taken, the later capture's word last.
+// file files c to wait under opID, or says why it may not: [pendingFull] for want
+// of room. THE NEWEST IS REFUSED at every bound, and an older one dropped only
+// where no live node opens it ([harnessPending.makeRoom]): what waits is applied in the
+// order it was taken, the later capture's word last.
 func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryCapture) error {
 	leave, err := p.filing.enter(ctx)
 	if err != nil {
@@ -279,24 +294,17 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 	if err != nil {
 		return err
 	}
-	size := int64(len(head) + len(entry.Body))
-	// THE SEAT'S BOUND IS ON BODIES, all a head states of what already waits
-	// ([coord.HarnessPendingHead.Bytes]); the company's counts heads too.
-	stored += len(entry.Body)
-	switch {
-	case len(heads) >= coord.MaxHarnessPendingCaptures:
-		return fmt.Errorf("%w: %d of the seat's wait, the most that may", errPendingRefused, len(heads))
-	case stored > coord.MaxHarnessPendingSeatBytes:
-		return fmt.Errorf("%w: the seat's would hold %d bytes, past the %d they may", errPendingRefused,
-			stored, coord.MaxHarnessPendingSeatBytes)
-	}
 	held, err := p.store.HarnessPendingBytes(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: how much waits could not be read: %w", errPendingRefused, err)
 	}
-	if bound := harnessPendingBound(p.seats()); held+size > bound {
-		return fmt.Errorf("%w: the company's would hold %d bytes, past the %d they may", errPendingRefused,
-			held+size, bound)
+	// THE SEAT'S BOUND IS ON BODIES, all a head states of what already waits
+	// ([coord.HarnessPendingHead.Bytes]); the company's counts heads too.
+	full := &pendingFull{captures: len(heads) + 1 - coord.MaxHarnessPendingCaptures,
+		seat:    stored + len(entry.Body) - coord.MaxHarnessPendingSeatBytes,
+		company: held + int64(len(head)+len(entry.Body)) - harnessPendingBound(p.seats())}
+	if !full.freed(nil) {
+		return full
 	}
 	_, err = p.store.CreateHarnessPending(ctx, entry)
 	if err != nil && !errors.Is(err, coord.ErrNoHarnessPendingRoom) {
@@ -310,6 +318,33 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 	return err
 }
 
+// pendingFull refuses a capture for want of room: how much too much it would be,
+// at each bound, nought or less where that one has room. BOTH ARE JUDGED, though
+// one alone refuses it, so what is ended for room makes it at both
+// ([harnessPending.mayEnd]).
+type pendingFull struct {
+	captures, seat int
+	company        int64
+}
+
+// freed reports whether the capture has room once those of gone are, each of which
+// frees at least its body.
+func (f *pendingFull) freed(gone []coord.HarnessPendingHead) bool {
+	bytes := 0
+	for _, h := range gone {
+		bytes += h.Bytes
+	}
+	return f.captures <= len(gone) && f.seat <= bytes && f.company <= int64(bytes)
+}
+
+func (f *pendingFull) Error() string {
+	return fmt.Sprintf("%v: over by %d captures and %d bytes at the seat's bounds of %d and %d, and by %d bytes at the "+
+		"company's", errPendingRefused, max(f.captures, 0), max(f.seat, 0), coord.MaxHarnessPendingCaptures,
+		coord.MaxHarnessPendingSeatBytes, max(f.company, 0))
+}
+
+func (*pendingFull) Unwrap() error { return errPendingRefused }
+
 // before drains what waits ahead of a take's own capture c, within
 // [harnessPendingWait], answering what still does and why c must wait behind
 // it: nil where nothing is ahead. A store that does not answer may hold an
@@ -317,7 +352,7 @@ func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryC
 func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]coord.HarnessPendingHead, error) {
 	ctx, cancel := context.WithTimeout(ctx, harnessPendingWait)
 	defer cancel()
-	behind := p.drain(ctx, c.Handle, c.Harness)
+	_, behind := p.drain(ctx, c.Handle, c.Harness)
 	if behind == nil {
 		return nil, nil
 	}
@@ -328,9 +363,13 @@ func (p harnessPending) before(ctx context.Context, c sandbox.MemoryCapture) ([]
 	if err != nil {
 		return nil, err
 	}
-	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it.
-	own := p.writes.OpID(c)
-	return slices.DeleteFunc(ahead, func(h coord.HarnessPendingHead) bool { return h.ID.OpID == own }), behind
+	// C'S OWN IS NOT AHEAD OF IT: an earlier read of the same box filed it. Nor is a
+	// lost one, which the drain passes.
+	own, lost := p.writes.OpID(c), p.lostNow(listing)
+	return slices.DeleteFunc(ahead, func(h coord.HarnessPendingHead) bool {
+		gone, err := lost(h)
+		return h.ID.OpID == own || err == nil && gone
+	}), behind
 }
 
 // waiting is the heads of handle's captures of harness, oldest first. A RECORD
@@ -358,29 +397,46 @@ type pendingEnd struct {
 }
 
 // drain applies what waits of handle's memory of harness, in the order it was
-// taken. IT STOPS AT THE FIRST THAT CANNOT BE ENDED, answering why: applied
-// before it, a later capture would lose to it what both changed. An ended one
-// still filed, its run's row not marked yet ([harnessPending.settle]), holds
-// nothing up.
-func (p harnessPending) drain(ctx context.Context, handle, harness string) error {
+// taken, and answers the operation of each it ended. IT STOPS AT THE FIRST THAT
+// CANNOT BE ENDED, answering why, EXCEPT THAT IT PASSES A LOST ONE
+// ([harnessPending.lostNow]), which goes on waiting for its key: applied after a
+// later one it takes nothing from it (internal/executordomain's
+// TestATurnLosesNothingToAnEarlierOneAppliedAfterIt), only its own changes of what
+// both changed. One that some node may still apply is waited for, so that those are
+// kept. An ended one still filed, its run's row not marked yet
+// ([harnessPending.settle]), holds nothing up.
+func (p harnessPending) drain(ctx context.Context, handle, harness string) (ended []string, _ error) {
 	heads, err := p.waiting(ctx, handle, harness)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	lost := p.lostNow(ctx)
 	for _, h := range heads {
 		if err = ctx.Err(); err != nil {
-			return err
+			return ended, err
 		}
 		end, err := p.attempt(ctx, h)
+		if errors.Is(err, errPendingNotHere) {
+			gone, asked := lost(h)
+			if gone {
+				log.WarnContext(ctx, "harness_memory_passed_over", "seat", handle, "harness", harness, "run", h.Turn,
+					"taken_at", h.ID.TakenAt, "detail", err.Error())
+				continue
+			}
+			if asked != nil { // NOT KNOWN TO BE OPENED ELSEWHERE OR NOT, so nothing ends for room on it
+				err = fmt.Errorf("%s, and whether another does is not known: %w", err.Error(), asked)
+			}
+		}
 		if err == nil {
+			ended = append(ended, h.ID.OpID)
 			err = p.settle(ctx, h, end)
 		}
 		if err != nil {
-			return fmt.Errorf("engine: the harness memory taken from %s at %s still waits: %w", handle,
+			return ended, fmt.Errorf("engine: the harness memory taken from %s at %s still waits: %w", handle,
 				h.ID.TakenAt.Format(time.RFC3339), err)
 		}
 	}
-	return nil
+	return ended, nil
 }
 
 // attempt applies one entry, or records that it never will be, and answers its
@@ -473,7 +529,8 @@ func opensHere(cipher secrets.Cipher, h coord.HarnessPendingHead) error {
 // copied to one of a key minted now, written into its entry as each is copied:
 // the collector then keeps what the row will name, and one that fails costs none
 // copied before it. One whose object is gone or does not open is left out as
-// [executorkeep.LeftUnapplied], and the rest of c applies without it.
+// [executorkeep.LeftUnapplied], and the rest of c goes on without it, to be
+// judged where the set is ([executordomain.HarnessTurn]'s Together).
 func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPending, c sandbox.MemoryCapture) (
 	sandbox.MemoryCapture, error) {
 
@@ -500,7 +557,7 @@ func (p harnessPending) freshKeys(ctx context.Context, entry *coord.HarnessPendi
 			case errors.Is(copyErr, executordomain.ErrUnreadable):
 				log.WarnContext(ctx, "harness_memory_database_gone", "seat", c.Handle, "path", f.Path,
 					"detail", copyErr.Error())
-				sandbox.LeaveOut(&left, f, executorkeep.LeftUnapplied)
+				sandbox.LeaveOut(&left, f, executorkeep.LeftUnapplied, c.Together)
 				continue
 			case copyErr != nil:
 				return c, fmt.Errorf("copying %q to a fresh key: %w", f.Path, copyErr)
@@ -554,7 +611,7 @@ func copyStore(ctx context.Context, objects harnessObjects, c sandbox.MemoryCapt
 func leftAs(c sandbox.MemoryCapture, why executorkeep.LeftOutReason) executorkeep.LeftOuts {
 	var left executorkeep.LeftOuts
 	for _, f := range c.Changes {
-		sandbox.LeaveOut(&left, f, why)
+		sandbox.LeaveOut(&left, f, why, c.Together)
 	}
 	left.Join(c.LeftOut)
 	return left
@@ -627,11 +684,11 @@ func (p harnessPending) settle(ctx context.Context, h coord.HarnessPendingHead, 
 	if end.elsewhere {
 		return nil
 	}
-	run, found, err := p.runs.Get(ctx, h.Turn)
+	found, marked, err := p.row(ctx, h)
 	switch {
 	case err != nil:
-		return fmt.Errorf("read the run it is of: %w", err)
-	case found && run.LaunchID == h.Launch && !run.Launch.MemoryTaken && run.MemoryLeftOut.OpID() != h.ID.OpID:
+		return err
+	case !marked:
 		return nil
 	case found:
 		if _, err = p.runs.SettleMemoryTake(ctx, h.Turn, h.ID.OpID, end.settles); err != nil {
@@ -640,6 +697,16 @@ func (p harnessPending) settle(ctx context.Context, h coord.HarnessPendingHead, 
 	}
 	_, err = p.store.PurgeHarnessPending(ctx, h.ID, end.version)
 	return err
+}
+
+// row reads whether h's run still has its row, and whether its take has marked it,
+// true where there is none to mark.
+func (p harnessPending) row(ctx context.Context, h coord.HarnessPendingHead) (found, marked bool, _ error) {
+	run, found, err := p.runs.Get(ctx, h.Turn)
+	if err != nil {
+		return false, false, fmt.Errorf("read the run it is of: %w", err)
+	}
+	return found, !found || run.LaunchID != h.Launch || run.Launch.MemoryTaken || run.MemoryLeftOut.OpID() == h.ID.OpID, nil
 }
 
 // settles is what a run's row says once its waiting take ended so, where it
@@ -702,7 +769,8 @@ func stillWaits(ctx context.Context, handle, harness string, err error) {
 
 // harnessSweepTurn is which of a node's sweeps last came to each set, so however
 // many sets use up a sweep, each other one's turn comes. A set that no longer
-// waits is forgotten. Used by the maintenance worker alone, one sweep at a time.
+// waits is forgotten. The maintenance worker's sweeps have one and the node's own
+// turns another, each used by its own loop alone, one at a time.
 type harnessSweepTurn struct {
 	sweeps uint64
 	came   map[pendingSet]uint64
@@ -711,11 +779,54 @@ type harnessSweepTurn struct {
 // pendingSet is one seat's memory of one harness.
 type pendingSet struct{ handle, harness string }
 
-// sweep drains every seat's, each set within half of [harnessPendingSweep] and
-// all within the whole, and answers how many entries went. THE SET LEFT LONGEST
-// GOES FIRST, one no sweep has come to before any, then the one whose oldest has
-// waited longest. One set that stays holds up no other, nor does a record that
-// does not read, which is named.
+// drainSets drains each set of heads whose oldest takes answers for, within half of
+// [harnessPendingSweep], until ctx ends, and answers why any stays. THE SET LEFT
+// LONGEST by turn GOES FIRST, one it has not come to before any, then the one
+// whose oldest has waited longest. One set that stays holds up no other.
+func (p harnessPending) drainSets(ctx context.Context, turn *harnessSweepTurn, heads []coord.HarnessPendingHead,
+	takes func(oldest coord.HarnessPendingHead) bool) []error {
+
+	setOf := func(h coord.HarnessPendingHead) pendingSet { return pendingSet{h.ID.Handle, h.ID.Harness} }
+	slices.SortStableFunc(heads, func(a, b coord.HarnessPendingHead) int {
+		return cmp.Or(cmp.Compare(turn.came[setOf(a)], turn.came[setOf(b)]), a.ID.TakenAt.Compare(b.ID.TakenAt))
+	})
+	turn.sweeps++
+	came := map[pendingSet]uint64{}
+	for _, h := range heads {
+		if last, ok := turn.came[setOf(h)]; ok {
+			came[setOf(h)] = last
+		}
+	}
+	turn.came = came
+	var failed []error
+	seen := map[pendingSet]bool{}
+	for _, h := range heads {
+		of := setOf(h)
+		if seen[of] {
+			continue
+		}
+		seen[of] = true
+		if !takes(h) {
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		came[of] = turn.sweeps
+		one, stop := context.WithTimeout(ctx, harnessPendingSweep/2)
+		_, err := p.drain(one, of.handle, of.harness)
+		stop()
+		if err != nil {
+			stillWaits(ctx, of.handle, of.harness, err)
+			failed = append(failed, err)
+		}
+	}
+	return failed
+}
+
+// sweep drains every seat's ([harnessPending.drainSets]), all within
+// [harnessPendingSweep], and answers how many entries went. A record that does not
+// read is named, and holds up none.
 func (p harnessPending) sweep(running context.Context) (int64, error) {
 	ctx, cancel := context.WithTimeout(running, harnessPendingSweep)
 	defer cancel()
@@ -724,37 +835,8 @@ func (p harnessPending) sweep(running context.Context) (int64, error) {
 		return 0, fmt.Errorf("engine: list the harness memory that waits: %w", err)
 	}
 	heads := listing.Heads
-	setOf := func(h coord.HarnessPendingHead) pendingSet { return pendingSet{h.ID.Handle, h.ID.Harness} }
-	slices.SortStableFunc(heads, func(a, b coord.HarnessPendingHead) int {
-		return cmp.Or(cmp.Compare(p.swept.came[setOf(a)], p.swept.came[setOf(b)]),
-			a.ID.TakenAt.Compare(b.ID.TakenAt))
-	})
-	p.swept.sweeps++
-	came := map[pendingSet]uint64{}
-	for _, h := range heads {
-		if last, ok := p.swept.came[setOf(h)]; ok {
-			came[setOf(h)] = last
-		}
-	}
-	p.swept.came = came
-	failed := []error{p.unread(ctx, listing.Unread)}
-	for _, h := range heads {
-		of := setOf(h)
-		if came[of] == p.swept.sweeps {
-			continue
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		came[of] = p.swept.sweeps
-		one, stop := context.WithTimeout(ctx, harnessPendingSweep/2)
-		drainErr := p.drain(one, of.handle, of.harness)
-		stop()
-		if drainErr != nil {
-			stillWaits(ctx, of.handle, of.harness, drainErr)
-			failed = append(failed, drainErr)
-		}
-	}
+	failed := append([]error{p.unread(ctx, listing.Unread)}, p.drainSets(ctx, p.swept, heads,
+		func(coord.HarnessPendingHead) bool { return true })...)
 	if running.Err() != nil {
 		return 0, errors.Join(failed...) // the node is stopping, which waits for no count
 	}
@@ -811,6 +893,10 @@ type harnessPendingSample struct {
 	// or its key where that names none.
 	unread     int
 	unreadSeat string
+
+	// missingKey is a key some of it is sealed under that no node says it holds
+	// ([missingKey]).
+	missingKey string
 }
 
 // harnessPendingSampleFor is how long a sample stands: two sweeps and a drain,
@@ -830,6 +916,15 @@ func (e *Engine) harnessPendingWaits(ctx context.Context) (bool, error) {
 	}
 	s := sampleOf(listing)
 	s.read, s.bytes, s.bound = time.Now(), stored, harnessPendingBound(seatCount(e.Company()))
+	if missingKey(listing.Heads, e.Cipher(), nil) != "" {
+		// THIS NODE LACKS ONE: the others are asked only then, and where they
+		// cannot be read the alarm names none.
+		if nodes, unread := e.liveHarnessReads(ctx); unread != nil {
+			log.WarnContext(ctx, "harness_memory_keys_unread", "error", unread.Error())
+		} else {
+			s.missingKey = missingKey(listing.Heads, e.Cipher(), nodes)
+		}
+	}
 	e.harnessWaiting.Store(&s)
 	return len(listing.Heads)+len(listing.Unread) > 0, nil
 }
@@ -884,6 +979,7 @@ func (e *Engine) harnessPendingReading(now time.Time, out *statelog.Reading) {
 	out.HarnessMemoryWaits, out.HarnessMemoryBytes, out.HarnessMemoryMaxBytes = s.waits, s.bytes, s.bound
 	out.HarnessMemoryOldest, out.HarnessMemorySeat, out.HarnessMemorySeatUsed = age, s.seat, s.used
 	out.HarnessMemoryUnread, out.HarnessMemoryUnreadSeat = s.unread, s.unreadSeat
+	out.HarnessMemoryMissingKey = s.missingKey
 	if e.metrics != nil {
 		e.metrics.Set(metrics.HarnessMemoryWaiting, float64(s.waits), nil)
 		e.metrics.Set(metrics.HarnessMemoryWaitingBytes, float64(s.bytes), nil)

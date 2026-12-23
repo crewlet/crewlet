@@ -97,6 +97,11 @@ func IndexStateOf(ctx context.Context, e *Embedder, dim int) (IndexState, error)
 	return e.indexState(ctx, dim)
 }
 
+// IndexNameAt is [indexName] of the index rec installs at a packed position.
+func IndexNameAt(generation int64, rec VectorRecord) string {
+	return indexName(generation, digestOf(rec.Index.Centroids))
+}
+
 // ReassignStatement is [reassignStatement], over a range.
 var ReassignStatement = reassignStatement
 
@@ -116,6 +121,8 @@ const (
 	StaleKeysStatement     = staleKeysStatement
 	StaleRowsStatement     = staleRowsStatement
 	StoredVectorStatement  = storedVectorStatement
+	OlderRowsStatement     = olderRowsStatement
+	StoredRowStatement     = storedRowStatement
 )
 
 // SetClock times f's passes by now, for the cases that let a pass lapse.

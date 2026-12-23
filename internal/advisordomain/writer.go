@@ -210,9 +210,9 @@ func (w *Writer) finding(ctx context.Context, c Call, key string, op OpKind, pay
 		})
 }
 
-// episodeOf is the episode a write on key names, refused where the key holds
-// no such episode or where it is closed.
-func episodeOf(ctx context.Context, tx *sql.Tx, key string, k keyState, id string) (episodeState, error) {
+// keptEpisode is the episode a write on key names, closed or not, refused where
+// the key holds no such episode.
+func keptEpisode(ctx context.Context, tx *sql.Tx, key string, k keyState, id string) (episodeState, error) {
 	if !k.found {
 		return episodeState{}, fmt.Errorf("%w: the log holds no finding %s", ErrNotFound, key)
 	}
@@ -222,6 +222,15 @@ func episodeOf(ctx context.Context, tx *sql.Tx, key string, k keyState, id strin
 	}
 	if !e.found || e.keyID != KeyID(key) {
 		return episodeState{}, fmt.Errorf("%w: %s holds no episode %s", ErrNotFound, key, id)
+	}
+	return e, nil
+}
+
+// episodeOf is [keptEpisode], refused where it is closed.
+func episodeOf(ctx context.Context, tx *sql.Tx, key string, k keyState, id string) (episodeState, error) {
+	e, err := keptEpisode(ctx, tx, key, k, id)
+	if err != nil {
+		return episodeState{}, err
 	}
 	if e.state.Closed() {
 		return episodeState{}, fmt.Errorf("%w: episode %s of %s is %s, and closed is terminal",
@@ -385,6 +394,19 @@ func (w *Writer) Explain(ctx context.Context, c Call, key string, e Explanation)
 	})
 }
 
+// Look writes what the model found when it looked into an episode of key. One
+// closed since takes it too: the key's next episode opens with it, so what it
+// cost is spent once.
+func (w *Writer) Look(ctx context.Context, c Call, key string, l Look) (statelog.Result, error) {
+	if err := l.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	return w.finding(ctx, c, key, OpLook, l, NoIfMatch, func(tx *sql.Tx, k keyState) error {
+		_, err := keptEpisode(ctx, tx, key, k, l.Episode)
+		return err
+	})
+}
+
 // Release lifts the key's hold: a person's reopen. A key with no hold answers
 // [ErrIllegalMove].
 func (w *Writer) Release(ctx context.Context, c Call, key string, ifMatch uint64) (statelog.Result, error) {
@@ -450,10 +472,27 @@ func (w *Writer) RequestRun(ctx context.Context, c Call, r RunRequest) (statelog
 	if err := r.validate(); err != nil {
 		return statelog.Result{}, err
 	}
-	return w.write(ctx, c, RunSubject(r.Run), ScopeSet{Subject: true}, statelog.PatternArbitrated,
-		OpRequest, r, func(tx *sql.Tx) (int64, error) {
-			if _, found, err := runStatus(ctx, tx, r.Run); err != nil || found {
-				return 0, existsOr(err, "run %s was requested already", r.Run)
+	return w.newRun(ctx, c, r.Run, OpRequest, r)
+}
+
+// BeginRun writes a run the engine begins, before it spends anything. A run the
+// log holds already answers [ErrExists].
+func (w *Writer) BeginRun(ctx context.Context, c Call, r RunBegun) (statelog.Result, error) {
+	if err := c.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	if err := r.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	return w.newRun(ctx, c, r.Run, OpBegin, r)
+}
+
+// newRun publishes op as the first record of run, or answers [ErrExists].
+func (w *Writer) newRun(ctx context.Context, c Call, run string, op OpKind, payload any) (statelog.Result, error) {
+	return w.write(ctx, c, RunSubject(run), ScopeSet{Subject: true}, statelog.PatternArbitrated,
+		op, payload, func(tx *sql.Tx) (int64, error) {
+			if _, found, err := runStatus(ctx, tx, run); err != nil || found {
+				return 0, existsOr(err, "the log holds run %s already", run)
 			}
 			return 0, nil
 		})
@@ -478,8 +517,8 @@ func (w *Writer) RecordRun(ctx context.Context, c Call, r RunRecord) (statelog.R
 		})
 }
 
-// runStatus is a run's status, empty while it is only requested, and whether
-// the log holds it at all.
+// runStatus is a run's status, empty while it is only requested or begun, and
+// whether the log holds it at all.
 func runStatus(ctx context.Context, tx *sql.Tx, run string) (string, bool, error) {
 	var status string
 	err := tx.QueryRowContext(ctx, `SELECT status FROM advisor_runs WHERE run_id = ?`, run).Scan(&status)
@@ -565,6 +604,26 @@ func (w *Writer) ClearAlarm(ctx context.Context, c Call, node, kind, instance st
 			open, err := openEpisode(ctx, tx, subject.ID)
 			if err != nil || !open {
 				return 0, nothingOr(err)
+			}
+			return 0, nil
+		})
+}
+
+// RecordMachines records what some machines did in one minute, once: a part of a
+// minute recorded already answers [ErrExists]. [MachinesOf] makes a minute's records.
+func (w *Writer) RecordMachines(ctx context.Context, c Call, m Machines) (statelog.Result, error) {
+	if err := c.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	if err := m.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	return w.write(ctx, c, MachinesSubject(m.Minute, m.Part), ScopeSet{Subject: true}, statelog.PatternCreate,
+		OpMeasure, m, func(tx *sql.Tx) (int64, error) {
+			// ONE MACHINE SAYS FOR ALL OF THEM: a record's rows are written at once.
+			_, position, err := machineRow(ctx, tx, m.Nodes[0].Node, time.Minute, m.Minute)
+			if err != nil || position > 0 {
+				return 0, existsOr(err, "what the machines did at %s was recorded already", m.Minute)
 			}
 			return 0, nil
 		})
@@ -874,15 +933,68 @@ func (e Explanation) validate() error {
 	return episode(e.Episode)
 }
 
+// validate refuses a look the log cannot keep.
+func (l Look) validate() error {
+	switch {
+	case !IsUUID(l.Run):
+		return invalid("run is a uuid in its canonical lowercase form, and %q is not", l.Run)
+	case !l.Severity.Valid():
+		return invalid("severity %q is not one of %s", l.Severity, words.Or(Severities))
+	case !isDigest(l.VerdictDigest):
+		return invalid("a look names the verdict it looked into by its digest (verdict_digest)")
+	case !l.Outcome.Valid():
+		return invalid("outcome %q is not one of %s", l.Outcome, words.Or(LookOutcomes))
+	case len(l.Read) > MaxLookReads:
+		return invalid("a look names at most %d reads (read)", MaxLookReads)
+	case l.For < 0:
+		return invalid("a look stands for %s, and a span is never negative (for)", l.For)
+	}
+	for _, f := range []struct{ name, value string }{{"cause", l.Cause}, {"advice", l.Advice}} {
+		if f.value == "" {
+			continue
+		}
+		if err := printable(f.name, f.value, MaxExplanationBytes); err != nil {
+			return err
+		}
+	}
+	for _, r := range l.Read {
+		if err := printable("read[]", r, MaxLookReadBytes); err != nil {
+			return err
+		}
+	}
+	return episode(l.Episode)
+}
+
 // validate refuses a run request the log cannot keep.
 func (r RunRequest) validate() error {
 	if !IsUUID(r.Run) {
 		return invalid("run is a uuid in its canonical lowercase form, and %q is not", r.Run)
 	}
-	if !r.RunKind.Valid() {
-		return invalid("run_kind %q is not one of %s", r.RunKind, words.Or(RunKinds))
+	if r.RunKind != "" && !slices.Contains(PressedRunKinds, r.RunKind) {
+		return invalid("run_kind %q is not one of %s", r.RunKind, words.Or(PressedRunKinds))
 	}
 	return printable("by", r.By, MaxWordBytes)
+}
+
+// validate refuses a begin the log cannot keep.
+func (r RunBegun) validate() error {
+	switch {
+	case !IsUUID(r.Run):
+		return invalid("run is a uuid in its canonical lowercase form, and %q is not", r.Run)
+	case r.Trigger != TriggerEvent:
+		return invalid("trigger %q is not %s: a run the engine begins for findings is started by them",
+			r.Trigger, TriggerEvent)
+	case r.RunKind != RunKindLook:
+		return invalid("run_kind %q is not %s, the one kind the engine begins for findings", r.RunKind, RunKindLook)
+	case len(r.Findings) == 0 || len(r.Findings) > MaxLookFindings:
+		return invalid("a look is into 1 to %d findings, and this one names %d (findings)", MaxLookFindings, len(r.Findings))
+	}
+	for _, f := range r.Findings {
+		if err := episode(f); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // classLine is the part of one class's line of a run the log reads.
@@ -979,6 +1091,38 @@ func series(node, kind, instance string) error {
 	return nil
 }
 
+// validate refuses a minute of the machines no rows could be made of.
+func (m Machines) validate() error {
+	switch {
+	case m.Minute.IsZero() || !m.Minute.Equal(m.Minute.Truncate(time.Minute)):
+		return invalid("minute is a minute's start, and %s is not one", m.Minute)
+	case m.Part < 0:
+		return invalid("part counts a minute's records from 0, and is %d", m.Part)
+	case len(m.Kept) == 0 || m.Kept[0].Keep != 0 || m.Kept[len(m.Kept)-1].Span != time.Minute:
+		return invalid("kept begins with the rows the expiry alone removes and ends with those of a minute")
+	case len(m.Nodes) == 0:
+		return invalid("nodes names at least one node")
+	}
+	for i, k := range m.Kept[1:] {
+		if wider := m.Kept[i].Span; k.Span <= 0 || wider <= k.Span || wider%k.Span != 0 {
+			return invalid("kept names each span before those it is made of, and has %s before %s", wider, k.Span)
+		}
+	}
+	for i, n := range m.Nodes {
+		if err := printable("node", n.Node, MaxWordBytes); err != nil {
+			return err
+		}
+		if i > 0 && n.Node <= m.Nodes[i-1].Node {
+			return invalid("nodes names each node once, in the order of their ids, and has %q after %q", n.Node,
+				m.Nodes[i-1].Node)
+		}
+		if n.Did.Readings <= 0 {
+			return invalid("what %s's machine did comes of at least one reading", n.Node)
+		}
+	}
+	return nil
+}
+
 // validate refuses an expiry for day that is not a UTC day's start, or whose
 // span is shorter than its retention.
 func (e Expiry) validate(day time.Time) error {
@@ -993,6 +1137,7 @@ func (e Expiry) validate(day time.Time) error {
 		{"runs_for", e.RunsFor, RunRetention},
 		{"reports_for", e.ReportsFor, ReportRetention},
 		{"alarms_for", e.AlarmsFor, AlarmRetention},
+		{"machines_for", e.MachinesFor, MachineRetention},
 	} {
 		if cut.span < cut.retain {
 			return invalid("%s is %s, and no shorter than %s", cut.field, cut.span, cut.retain)

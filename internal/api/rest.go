@@ -89,9 +89,17 @@ var namedRoutes = []struct {
 	// it asks a member for the metadata group, which the lease table the
 	// fleet view is read from cannot say.
 	{method: "GET", pattern: "/fleet/broker", what: "fleet_broker"},
+	// WHAT EACH NODE'S MACHINE DID, a node that is gone included: which have a
+	// history, and one's, as `window=` that ends at `until=`.
+	{method: "GET", pattern: "/fleet/history", what: "machine_histories"},
+	{method: "GET", pattern: "/fleet/history/{node}", what: "machine_history", path: map[string]string{"node": "node"}},
 	// WHAT THE COMPANY REPORTED AND WHAT A REPORT WOULD SAY. The write is the
 	// setting's own, `diagnostics.issue_reports.enabled` under /config.
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},
+	// WHAT THE NODES LOGGED AT ERROR in the last hour, by name.
+	{method: "GET", pattern: "/diagnostics/errors", what: "engine_errors"},
+	// WHAT CHANGED in a window: the configuration, what each node runs on, its starts.
+	{method: "GET", pattern: "/diagnostics/changes", what: "changes"},
 	// THE OPERATING INSIGHTS: the consent, the catalogue and every record kept;
 	// the consent is the setting's own, `diagnostics.insights` under /config.
 	{method: "GET", pattern: "/diagnostics/insights", what: "diagnostics_insights"},

@@ -1690,8 +1690,10 @@ type boxRun struct {
 	Placement Placement `json:"placement"`
 
 	// Seat is the agent id of the run's seat ([Spec.Seat]), for what the box uses to
-	// be told as whose ([BoxUse]).
+	// be told as whose ([BoxUse]). Kept is whether that run is over and the box waits
+	// for its conversation's next turn ([Local.KeepBox]).
 	Seat string `json:"seat,omitempty"`
+	Kept bool   `json:"kept,omitempty"`
 }
 
 // recordRun writes the box's record of what it was made for. A box made for

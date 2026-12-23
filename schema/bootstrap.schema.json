@@ -576,6 +576,140 @@
         "null"
       ]
     },
+    "Backup": {
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "anyOf": [
+            {
+              "maxLength": 932
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Directory this node's scheduled backups go under, as <dir>/<node id>/<time>. Relative paths are resolved against store.path's directory. Empty is <dir of store.path>/backups, on the disk the node itself uses; another disk survives losing that one.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+            }
+          ],
+          "description": "Whether this node backs itself up on a schedule. Unset = true on a node with the data role; a node without it holds nothing to back up.",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "interval": {
+          "description": "How old this node's newest scheduled backup may be before it takes another (30m..360h). Unset = 6h, or half of stream.tracker_retention.backup_max_age where that is shorter; never more than that half, so one missed run is no late backup.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "keep_daily": {
+          "anyOf": [
+            {
+              "maximum": 366,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "Of how many days (UTC) the last scheduled backup is kept beside keep_last, counting only days that have one. Unset = 3; 0 keeps none beside keep_last."
+        },
+        "keep_last": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "How many of its newest scheduled backups this node keeps. 0 = 2. A disk running short keeps fewer, and always the newest."
+        },
+        "offsite": {
+          "$ref": "#/$defs/BackupOffsite"
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "BackupOffsite": {
+      "additionalProperties": false,
+      "properties": {
+        "keep_daily": {
+          "anyOf": [
+            {
+              "maximum": 366,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "Of how many days (UTC) the last backup is kept in the bucket beside keep_last, counting only days that have one. Unset = 14; 0 keeps none beside keep_last."
+        },
+        "keep_last": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "How many of this node's newest backups are kept in the bucket. 0 = 4."
+        },
+        "s3": {
+          "$ref": "#/$defs/S3Bucket"
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Coordination": {
       "additionalProperties": false,
       "properties": {
@@ -802,7 +936,7 @@
               "type": "string"
             }
           ],
-          "description": "The cache's byte budget; unset is derived at boot from the room the cache can use: the volume's free space plus what the cache already holds, less what an embedded broker storing its streams on the same volume may still write under its limit (stream.store_max_bytes, or its own derivation), the request spools' allowance and the revision facts' patch spools (512 MiB). Half of that room when the volume also holds the store, the replicated estate, the snapshots or the broker's streams; seven eighths of a volume of its own. Never more, and never raised to a minimum: a volume that leaves no room at all refuses Gitlet on the node, naming what to change."
+          "description": "The cache's byte budget; unset is derived at boot from the room the cache can use: the volume's free space plus what the cache and this node's own scheduled backups already hold, less what an embedded broker storing its streams on the same volume may still write under its limit (stream.store_max_bytes, or its own derivation), the request spools' allowance and the revision facts' patch spools (512 MiB). Half of that room when the volume also holds the store, the replicated estate, the snapshots, the scheduled backups or the broker's streams; seven eighths of a volume of its own. Never more, and never raised to a minimum: a volume that leaves no room at all refuses Gitlet on the node, naming what to change."
         },
         "import_allow_private": {
           "anyOf": [
@@ -1070,6 +1204,10 @@
     "Node": {
       "additionalProperties": false,
       "properties": {
+        "boxes": {
+          "$ref": "#/$defs/NodeBoxes",
+          "description": "The most cores and memory the agents' runs in this node's direct and container boxes are given at once, for a machine that runs something else too. Omit it to give them what the engine leaves."
+        },
         "id": {
           "anyOf": [
             {
@@ -1106,22 +1244,6 @@
             "null"
           ]
         },
-        "max_box_runs": {
-          "anyOf": [
-            {
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            {
-              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
-              "type": "string"
-            }
-          ],
-          "description": "Harness runs in this node's direct (or unbounded container) boxes its memory is kept for, each at the largest one-turn peak among its company's harnesses; 0 keeps what its memory leaves past its other lines."
-        },
         "max_concurrent": {
           "anyOf": [
             {
@@ -1136,7 +1258,7 @@
               "type": "string"
             }
           ],
-          "description": "Turn segments this process runs at once (a seat's executor run is not one of them: node.max_box_runs sizes the memory those take); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."
+          "description": "Turn segments this process runs at once (a seat's executor run is not one of them: the node's cores and memory bound those, node.boxes at most); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."
         },
         "roles": {
           "description": "What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress.",
@@ -1159,103 +1281,40 @@
         "null"
       ]
     },
-    "ObjectsS3": {
+    "NodeBoxes": {
       "additionalProperties": false,
       "properties": {
-        "access_key_id": {
-          "description": "Access key id, as a ${VAR} reference; with secret_access_key, or neither to use the environment or the instance's role.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "bucket": {
+        "max_cores": {
           "anyOf": [
             {
-              "maxLength": 255
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
             },
             {
-              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
             }
           ],
-          "description": "The bucket's name; required. At most 255 characters.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
+          "description": "The most cores the agents' runs in this node's direct and container boxes are given at once, a fraction allowed, each counted at what its agent's recent runs used on average; 0 gives them all the node has."
         },
-        "endpoint": {
+        "max_memory_mib": {
           "anyOf": [
             {
-              "maxLength": 2048
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             {
-              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
             }
           ],
-          "description": "The S3 API's base URL: http or https, a host, and a port of 1..65535 if it has one; empty is Amazon S3's own for the region. At most 2048 characters.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "path_style": {
-          "anyOf": [
-            {
-              "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$"
-            },
-            {
-              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
-            }
-          ],
-          "description": "Address the bucket in the path rather than the host name; MinIO and most self-hosted gateways need it.",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "prefix": {
-          "anyOf": [
-            {
-              "maxLength": 1024
-            },
-            {
-              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
-            }
-          ],
-          "description": "Prepended to every object's key, e.g. acme/. Companies sharing a bucket are isolated only by credentials scoped to their own prefix. At most 1024 characters.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "region": {
-          "description": "The bucket's region; required (R2: auto, MinIO: us-east-1).",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "secret_access_key": {
-          "description": "Secret access key, as a ${VAR} reference.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
+          "description": "The most memory, in MiB, the agents' runs in this node's direct and container boxes are given at once, each counted at the most its agent's recent runs used; 0 gives them what the engine leaves."
         }
       },
       "type": [
@@ -1401,13 +1460,117 @@
       "additionalProperties": false,
       "properties": {
         "backup_owner": {
-          "description": "Who owns this deployment's backups — a person, a team, a scheduler. Warned about when unset.",
+          "description": "Who answers for this deployment's backups: a person, a team, a scheduler. Warned about when unset where a person owes one: the node's own schedule (backup) is off, or backup_floor is operator.",
           "type": [
             "string",
             "number",
             "boolean",
             "null"
           ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "S3Bucket": {
+      "additionalProperties": false,
+      "properties": {
+        "access_key_id": {
+          "description": "Access key id, as a ${VAR} reference; with secret_access_key, or neither to use the environment or the instance's role.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "bucket": {
+          "anyOf": [
+            {
+              "maxLength": 255
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The bucket's name; required. At most 255 characters.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The S3 API's base URL: http or https, a host, and a port of 1..65535 if it has one; empty is Amazon S3's own for the region. At most 2048 characters.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "path_style": {
+          "anyOf": [
+            {
+              "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+            }
+          ],
+          "description": "Address the bucket in the path rather than the host name; MinIO and most self-hosted gateways need it.",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "maxLength": 1024
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Prepended to every object's key, e.g. acme/. Companies sharing a bucket are isolated only by credentials scoped to their own prefix. At most 1024 characters.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "region": {
+          "description": "The bucket's region; required (R2: auto, MinIO: us-east-1).",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "secret_access_key": {
+          "description": "Secret access key, as a ${VAR} reference.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
         }
       },
       "type": [
@@ -1837,7 +2000,7 @@
           "description": "Byte reservation of the nats backend's bucket on the broker; unset derives a share of stream.store_max_bytes, 1 GiB..64 TiB. Refused with backend s3."
         },
         "s3": {
-          "$ref": "#/$defs/ObjectsS3"
+          "$ref": "#/$defs/S3Bucket"
         }
       },
       "type": [
@@ -1880,7 +2043,7 @@
               "type": "string"
             }
           ],
-          "description": "Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history; unset takes 64 MiB, 64 MiB..64 GiB."
+          "description": "Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history, and what each node's machine did; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."
         },
         "artifact_data_log_max_bytes": {
           "anyOf": [
@@ -2123,7 +2286,7 @@
               "type": "string"
             }
           ],
-          "description": "How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot. Divide it when several engines share one filesystem."
+          "description": "How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot, this node's own scheduled backups counted as free. Divide it when several engines share one filesystem."
         },
         "sync": {
           "description": "always (default) fsyncs every write before acknowledging it; a duration (30s) declines the fsync and names the window an acknowledged write may be behind the disk. A duration is refused for type: nats and on a leaf, which have no file store of this node's to configure.",
@@ -2709,6 +2872,9 @@
     },
     "artifacts": {
       "$ref": "#/$defs/Artifacts"
+    },
+    "backup": {
+      "$ref": "#/$defs/Backup"
     },
     "coordination": {
       "$ref": "#/$defs/Coordination"

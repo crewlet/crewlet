@@ -11,9 +11,9 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// SetupSignature is the Advisor duty's signature of the setup, read as its
+// AdvisorSignature is the Advisor duty's signature, read as its
 // tick reads it.
-func (s Sources) SetupSignature(ctx context.Context) (string, error) {
+func (s Sources) AdvisorSignature(ctx context.Context) (duty.Signature, error) {
 	return advisorObserver{s: s}.Signature(ctx)
 }
 

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -73,14 +72,10 @@ func (d Dictation) Idle() time.Duration {
 // resolved against the store's directory, as [Store.SnapshotDirFor] resolves
 // its own; "" when unset.
 func (d Dictation) RecognizerDirFor(store Store) string {
-	dir := strings.TrimSpace(d.RecognizerDir)
-	switch {
-	case dir == "":
+	if strings.TrimSpace(d.RecognizerDir) == "" {
 		return ""
-	case filepath.IsAbs(dir):
-		return filepath.Clean(dir)
 	}
-	return filepath.Join(filepath.Dir(store.Path), dir)
+	return besideStore(store.Path, d.RecognizerDir, "")
 }
 
 func (d *Dictation) validate(path Path) error {

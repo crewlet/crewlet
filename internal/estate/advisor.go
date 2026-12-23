@@ -37,6 +37,7 @@ type AdvisorReader interface {
 	Checkpoint(ctx context.Context, run string, fresh statelog.Freshness) (json.RawMessage, bool, error)
 	Run(ctx context.Context, id string, fresh statelog.Freshness) (advisordomain.RunRow, bool, error)
 	PendingRequests(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
+	Looks(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
 	Unowned(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.UnownedRun, error)
 	LastRunOfClasses(ctx context.Context, fresh statelog.Freshness) (map[string]time.Time, error)
 	ClassRunsPage(ctx context.Context, after string, fresh statelog.Freshness) (map[string]time.Time, string, error)
@@ -48,6 +49,9 @@ type AdvisorReader interface {
 		fresh statelog.Freshness) ([]advisordomain.AlarmEpisodeRow, error)
 	AlarmEpisodesPage(ctx context.Context, since time.Time, cursor string,
 		fresh statelog.Freshness) ([]advisordomain.AlarmEpisodeRow, string, error)
+	MachineHistories(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.MachineKept, int, error)
+	MachineHistory(ctx context.Context, q advisordomain.MachineQuery,
+		fresh statelog.Freshness) (advisordomain.MachineHistory, bool, error)
 }
 
 // AdvisorWriter is the advisor log's write side: the duty's records and a
@@ -62,14 +66,17 @@ type AdvisorWriter interface {
 		ifMatch uint64) (statelog.Result, error)
 	Explain(ctx context.Context, c advisordomain.Call, key string,
 		e advisordomain.Explanation) (statelog.Result, error)
+	Look(ctx context.Context, c advisordomain.Call, key string, l advisordomain.Look) (statelog.Result, error)
 	Release(ctx context.Context, c advisordomain.Call, key string, ifMatch uint64) (statelog.Result, error)
 	RequestRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunRequest) (statelog.Result, error)
+	BeginRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunBegun) (statelog.Result, error)
 	RecordRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunRecord) (statelog.Result, error)
 	Progress(ctx context.Context, c advisordomain.Call, p advisordomain.RunProgress) (statelog.Result, error)
 	WriteReport(ctx context.Context, c advisordomain.Call, r advisordomain.Report) (statelog.Result, error)
 	RaiseAlarm(ctx context.Context, c advisordomain.Call, a advisordomain.AlarmRaise) (statelog.Result, error)
 	ClearAlarm(ctx context.Context, c advisordomain.Call, node, kind, instance string,
 		a advisordomain.AlarmClear) (statelog.Result, error)
+	RecordMachines(ctx context.Context, c advisordomain.Call, m advisordomain.Machines) (statelog.Result, error)
 	Expire(ctx context.Context, c advisordomain.Call, day time.Time, e advisordomain.Expiry) (statelog.Result, error)
 }
 
@@ -260,6 +267,11 @@ var opAdvisorPending = advisorRead("advisor.pending_requests",
 		return r.PendingRequests(ctx, a.Fresh)
 	}).cappedAt(advisordomain.MaxPending, advisordomain.MaxRunRowBytes)
 
+var opAdvisorLooks = advisorRead("advisor.looks",
+	func(ctx context.Context, r AdvisorReader, a advisorFreshArgs) ([]advisordomain.RunRow, error) {
+		return r.Looks(ctx, a.Fresh)
+	}).cappedAt(advisordomain.MaxLooks, advisordomain.MaxRunRowBytes)
+
 var opAdvisorUnowned = advisorRead("advisor.unowned_runs",
 	func(ctx context.Context, r AdvisorReader, a advisorFreshArgs) ([]advisordomain.UnownedRun, error) {
 		return r.Unowned(ctx, a.Fresh)
@@ -341,6 +353,36 @@ var opAdvisorAlarmEpisodes = advisorRead("advisor.alarm_episodes",
 		return advisorAlarms{Rows: rows, Next: next}, err
 	}).rowsTo(statelog.AnswerBytes)
 
+// advisorMachines is the machines whose history a read lists, and how many have one.
+type advisorMachines struct {
+	Rows  []advisordomain.MachineKept
+	Total int
+}
+
+var opAdvisorMachineHistories = advisorRead("advisor.machine_histories",
+	func(ctx context.Context, r AdvisorReader, a advisorFreshArgs) (advisorMachines, error) {
+		rows, total, err := r.MachineHistories(ctx, a.Fresh)
+		return advisorMachines{Rows: rows, Total: total}, err
+	}).cappedAt(advisordomain.MaxMachines, advisordomain.MaxWordBytes+2*timeBytes)
+
+type advisorMachineArgs struct {
+	Query advisordomain.MachineQuery
+	Fresh statelog.Freshness
+}
+
+// advisorMachine is a stretch of one machine's history and whether any of it is kept.
+type advisorMachine struct {
+	History advisordomain.MachineHistory
+	Found   bool
+}
+
+// A HISTORY OF MORE BYTES THAN ITS BOUND COMES IN LONGER STEPS, never cut.
+var opAdvisorMachineHistory = advisorRead("advisor.machine_history",
+	func(ctx context.Context, r AdvisorReader, a advisorMachineArgs) (advisorMachine, error) {
+		history, found, err := r.MachineHistory(ctx, a.Query, a.Fresh)
+		return advisorMachine{History: history, Found: found}, err
+	}).rowsTo(statelog.AnswerBytes)
+
 // ---- the writes, each under the operation it carries -------------------- //
 
 type advisorOpenArgs struct {
@@ -403,6 +445,17 @@ var opAdvisorExplain = advisorWrite("advisor.explain",
 		return w.Explain(ctx, a.Call, a.Key, a.Explanation)
 	})
 
+type advisorLookArgs struct {
+	Call advisordomain.Call
+	Key  string
+	Look advisordomain.Look
+}
+
+var opAdvisorLook = advisorWrite("advisor.look",
+	func(ctx context.Context, w AdvisorWriter, a advisorLookArgs) (statelog.Result, error) {
+		return w.Look(ctx, a.Call, a.Key, a.Look)
+	})
+
 type advisorReleaseArgs struct {
 	Call    advisordomain.Call
 	Key     string
@@ -422,6 +475,16 @@ type advisorRequestArgs struct {
 var opAdvisorRequestRun = advisorWrite("advisor.request_run",
 	func(ctx context.Context, w AdvisorWriter, a advisorRequestArgs) (statelog.Result, error) {
 		return w.RequestRun(ctx, a.Call, a.Request)
+	})
+
+type advisorBeginArgs struct {
+	Call  advisordomain.Call
+	Begun advisordomain.RunBegun
+}
+
+var opAdvisorBeginRun = advisorWrite("advisor.begin_run",
+	func(ctx context.Context, w AdvisorWriter, a advisorBeginArgs) (statelog.Result, error) {
+		return w.BeginRun(ctx, a.Call, a.Begun)
 	})
 
 type advisorRecordArgs struct {
@@ -473,6 +536,16 @@ type advisorClearArgs struct {
 var opAdvisorClearAlarm = advisorWrite("advisor.clear_alarm",
 	func(ctx context.Context, w AdvisorWriter, a advisorClearArgs) (statelog.Result, error) {
 		return w.ClearAlarm(ctx, a.Call, a.Node, a.Kind, a.Instance, a.Clear)
+	})
+
+type advisorMachinesArgs struct {
+	Call     advisordomain.Call
+	Machines advisordomain.Machines
+}
+
+var opAdvisorRecordMachines = advisorWrite("advisor.record_machines",
+	func(ctx context.Context, w AdvisorWriter, a advisorMachinesArgs) (statelog.Result, error) {
+		return w.RecordMachines(ctx, a.Call, a.Machines)
 	})
 
 type advisorExpireArgs struct {
@@ -593,6 +666,11 @@ func (x AdvisorReads) PendingRequests(ctx context.Context, fresh statelog.Freshn
 	return call(ctx, x.r, opAdvisorPending, nil, advisorFreshArgs{Fresh: fresh})
 }
 
+// Looks answers the newest looks into findings, begun last first.
+func (x AdvisorReads) Looks(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return call(ctx, x.r, opAdvisorLooks, nil, advisorFreshArgs{Fresh: fresh})
+}
+
 // Unowned answers the runs that wrote progress and have no row: their holder
 // stopped mid-run.
 func (x AdvisorReads) Unowned(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.UnownedRun, error) {
@@ -670,6 +748,22 @@ func (x AdvisorReads) AlarmEpisodesPage(ctx context.Context, since time.Time, cu
 	return out.Rows, out.Next, err
 }
 
+// MachineHistories answers which nodes' machines the log keeps the history of, and how
+// many there are.
+func (x AdvisorReads) MachineHistories(ctx context.Context,
+	fresh statelog.Freshness) ([]advisordomain.MachineKept, int, error) {
+	out, err := call(ctx, x.r, opAdvisorMachineHistories, nil, advisorFreshArgs{Fresh: fresh})
+	return out.Rows, out.Total, err
+}
+
+// MachineHistory answers a stretch of what one node's machine did, and whether any of
+// it is kept.
+func (x AdvisorReads) MachineHistory(ctx context.Context, q advisordomain.MachineQuery,
+	fresh statelog.Freshness) (advisordomain.MachineHistory, bool, error) {
+	out, err := call(ctx, x.r, opAdvisorMachineHistory, nil, advisorMachineArgs{Query: q, Fresh: fresh})
+	return out.History, out.Found, err
+}
+
 // AdvisorWrites is the advisor log's writes, made by a data node whose copy
 // serves and publishes (this one where it does), so a write is the same call
 // from a node holding no data.
@@ -710,6 +804,12 @@ func (x AdvisorWrites) Explain(ctx context.Context, c advisordomain.Call, key st
 	return call(ctx, x.r, opAdvisorExplain, nil, advisorExplainArgs{Call: c, Key: key, Explanation: e})
 }
 
+// Look writes what the model found when it looked into an episode.
+func (x AdvisorWrites) Look(ctx context.Context, c advisordomain.Call, key string,
+	l advisordomain.Look) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorLook, nil, advisorLookArgs{Call: c, Key: key, Look: l})
+}
+
 // Release lifts a key's hold.
 func (x AdvisorWrites) Release(ctx context.Context, c advisordomain.Call, key string,
 	ifMatch uint64) (statelog.Result, error) {
@@ -720,6 +820,12 @@ func (x AdvisorWrites) Release(ctx context.Context, c advisordomain.Call, key st
 func (x AdvisorWrites) RequestRun(ctx context.Context, c advisordomain.Call,
 	r advisordomain.RunRequest) (statelog.Result, error) {
 	return call(ctx, x.r, opAdvisorRequestRun, nil, advisorRequestArgs{Call: c, Request: r})
+}
+
+// BeginRun writes a run the engine begins for some findings.
+func (x AdvisorWrites) BeginRun(ctx context.Context, c advisordomain.Call,
+	r advisordomain.RunBegun) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorBeginRun, nil, advisorBeginArgs{Call: c, Begun: r})
 }
 
 // RecordRun writes a run's end.
@@ -751,6 +857,12 @@ func (x AdvisorWrites) ClearAlarm(ctx context.Context, c advisordomain.Call, nod
 	a advisordomain.AlarmClear) (statelog.Result, error) {
 	return call(ctx, x.r, opAdvisorClearAlarm, nil, advisorClearArgs{Call: c, Node: node, Kind: kind,
 		Instance: instance, Clear: a})
+}
+
+// RecordMachines writes what some machines did in one minute.
+func (x AdvisorWrites) RecordMachines(ctx context.Context, c advisordomain.Call,
+	m advisordomain.Machines) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorRecordMachines, nil, advisorMachinesArgs{Call: c, Machines: m})
 }
 
 // Expire writes one day's expiry.

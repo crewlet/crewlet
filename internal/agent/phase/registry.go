@@ -459,18 +459,18 @@ func (r *Registry) Head(role *org.Role, ph Phase) (chain.Member, error) {
 //
 // THE EXECUTOR IS NOT HERE, and its absence is the rule: `llm` is the seat's
 // model, and the executor is what runs on it. Every phase below is a satellite
-// an operator may point somewhere cheaper — the reviewer, the busy seat's
-// wake triage — and each falls straight through to llm when it names nothing.
+// an operator may point somewhere cheaper — the reviewer, the busy
+// seat's intake — and each falls straight through to llm when it names nothing.
 func roleKeys(role *org.Role, ph Phase) org.ProviderKeys {
 	switch ph {
 	case Review:
 		return role.LLMReview
-	case Triage:
-		return role.LLMTriage
+	case Intake:
+		return role.LLMIntake
 	default:
 		return nil
 	}
 }
 
 // All is every phase, for callers that must cover the set exhaustively.
-var All = []Phase{Execute, Review, Triage}
+var All = []Phase{Execute, Review, Intake}

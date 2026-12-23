@@ -286,7 +286,7 @@ func TestEveryCodexPackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewCodex().PackSave(t.Context(), box, "node:1", codexThread); err != nil {
 		t.Fatal(err)
 	}
-	if script, want := packedBy(t, box), trimRelVar+"="+shellword.Quote(codexCarryRelease)+"\n"; !strings.Contains(script, want) {
+	if script, want := packedBy(t.Context(), t, box), trimRelVar+"="+shellword.Quote(codexCarryRelease)+"\n"; !strings.Contains(script, want) {
 		t.Errorf("a save names no release off its record to trim by: %.400s", script)
 	}
 }

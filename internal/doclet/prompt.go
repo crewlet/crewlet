@@ -56,7 +56,7 @@ func (p Prompt) ConversationIdentity(metadata map[string]string, subject string)
 // stamped: its identity ([Prompt.ConversationIdentity]) namespaced by this
 // source ([notify.Prompts.Conversation]). A turn's write to the page records
 // it (internal/agent/builtin), and a running run's router finds a wake about
-// the page by it, exactly (ADR-0167).
+// the page by it, exactly (ADR-3065).
 func PageConversation(id string) string {
 	return notify.Namespaced(Source, Prompt{}.ConversationIdentity(map[string]string{MetaPageID: id}, ""))
 }

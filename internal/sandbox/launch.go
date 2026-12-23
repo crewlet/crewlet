@@ -158,12 +158,11 @@ type TurnRef struct {
 type LaunchRequest struct {
 	Turn TurnRef
 
-	// BoxWeight is what the run's harness holds of its node's memory at the
-	// session it may resume, as the engine weighed it: what the launch waits
-	// for of the node's box line before it gets a box ([BoxBudget]), and the
-	// box then holds until it is gone. Zero for a box in a cell that holds
-	// none of the node's memory, which waits for nothing.
-	BoxWeight int64
+	// BoxRoom is what the run may need of its node's machine, as the engine
+	// reckoned it: what the launch waits for before it gets a box
+	// ([BoxBudget]), and the box then holds until the job is over. Zero for a
+	// box that is not on the node's machine, which waits for nothing.
+	BoxRoom BoxRoom
 
 	// ReadBox asks a fresh box to be read once after its setup ([ReadBoxFacts]):
 	// set where no reading is kept for the box as it is made now.
@@ -371,7 +370,7 @@ type LaunchRequest struct {
 	// Fence is the launching turn's own seat fence: its seat still held under
 	// the grant the turn was admitted on, and no person's pause asking its
 	// running work to stop. Asked AGAIN once the job's row exists, after the
-	// wait for memory and after the read of Given, all before any box does.
+	// wait for room and after the read of Given, all before any box does.
 	// Nil asks nothing: a launch no turn makes.
 	//
 	// ASKED AFTER THE ROW, not only before the launch, because a stop lists the
@@ -1222,16 +1221,16 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.Spec.Seat = req.Turn.AgentID
 	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
 	req.Spec.Conversation = req.Turn.ConversationKey
-	// THE NODE'S MEMORY FOR THE RUN, waited for in arrival order before the
-	// box is made or reattached, and given back unbound wherever the launch
-	// gets no box (boxadmit.go).
-	admission, err := c.admitBox(ctx, req, opened.Prior)
+	// ROOM ON THE NODE FOR THE RUN, waited for in arrival order before the box
+	// is made or reattached, and given back unbound wherever the launch gets no
+	// box (boxadmit.go).
+	admission, err := c.admitBox(ctx, req)
 	if err != nil {
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, err
 	}
 	defer admission.Release()
-	// WHAT THE BOX IS GIVEN, READ NOW: past the wait for memory, which has no
+	// WHAT THE BOX IS GIVEN, READ NOW: past the wait for room, which has no
 	// bound, and before anything of the box exists, since it is made with these
 	// ([LaunchRequest.Given]). What a cell still waits for to make the box, a
 	// kubernetes pod its node, runs on their time. NOT FOR A LAUNCH THAT ENDED
@@ -1319,14 +1318,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// in the same write: a relaunch may run in another cell than the job
 	// before it, and the row is how every later reader reaches the box.
 	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
-		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxWeight: admission.Weight()}
+		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxRoom: admission.Holds()}
 	ref.Since = took.since
 	if err = store.AttachSandbox(ctx, req.Turn.TurnID, ref, fence); err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
 	}
-	// THE BOX HOLDS THE WEIGHT FROM HERE, as its row now says.
-	admission.Bind(box.ID())
+	// THE BOX HOLDS THE ROOM FROM HERE, as its row now says.
+	admission.Bind(box.ID(), opened.LaunchID)
 	// A BOX RESTORED FROM ITS SEALED ARCHIVE is the row's now, so its archive
 	// goes: a relaunch before here restores it again (boxrestore.go).
 	if took.sealed != nil {

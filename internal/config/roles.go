@@ -114,7 +114,7 @@ type Role struct {
 	// in-box runner serves a seat: only a harness with one can be its executor
 	// ([ExecutorHarnesses]), and any harness can be its reviewer.
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
-	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works, and with sandbox.concurrency auto decides whether new work starts beside its runs."`
+	LLMIntake ProviderKeys `yaml:"llm_intake,omitempty" json:"llm_intake,omitzero" desc:"Cheap model that decides, for a seat set to sandbox.concurrency auto, whether new work starts beside its runs or waits for one to finish."`
 
 	// MCPEnv is this seat's TOOL credentials, keyed by server name then by
 	// variable: environment variables for a stdio server, HTTP headers for
@@ -340,7 +340,7 @@ type RoleSandbox struct {
 
 	// Concurrency is how this seat uses the room below MaxConcurrentRuns.
 	// Empty is [org.ConcurrencyFixed].
-	Concurrency org.RunConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty" js:"enum=fixed|auto" desc:"How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_triage a decision."`
+	Concurrency org.RunConcurrency `yaml:"concurrency,omitempty" json:"concurrency,omitempty" js:"enum=fixed|auto" desc:"How this seat uses the room below max_concurrent_runs. fixed (the default) starts another run whenever there is room. auto has the seat decide, while one of its runs works, whether to take each new piece of work on now or finish first, from what its runs work on and what is left of its token budgets and plan limits: one call on llm_intake a decision."`
 
 	// MCP names which of the seat's MCP servers run in its box rather than
 	// reach it over the seat's tool bridge, which every executor box is
@@ -779,7 +779,7 @@ func (r *Role) Seat() *org.Role {
 		TokenBudget:          r.TokenBudget.Ceilings(),
 		LLM:                  r.LLM.Default,
 		LLMReview:            pick(r.LLMReview, r.LLM.Review),
-		LLMTriage:            pick(r.LLMTriage, r.LLM.Triage),
+		LLMIntake:            pick(r.LLMIntake, r.LLM.Intake),
 		MCPEnv:               r.MCPEnv.Clone(),
 		MCPLimits:            r.MCPLimits.Clone(),
 		Placement:            r.Placement.Seat(),

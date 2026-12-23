@@ -12,8 +12,9 @@ import (
 // RunAround is one run in flight around an executor's run, as `list_runs`
 // answers it and a launch's brief lists it ([RunsAround], ADR-0176). Whom it
 // works for decides what is shown: a run for the same requester shows its
-// title; another requester's shows its stage and item alone, since its task's
-// words carry its requester's data (ADR-0109).
+// title; another requester's shows its stage, its item and whether it is in the
+// caller's conversation alone, since its task's words carry its requester's
+// data (ADR-0109).
 type RunAround struct {
 	// Turn is its turn id, which `wait_for_run` names.
 	Turn string
@@ -35,7 +36,7 @@ type RunAround struct {
 	Relation RunRelation
 
 	// SameRequester says it works for whom the caller works for. Only then
-	// are its conversation, branch and title shown.
+	// are its conversation's kind, branch and title shown.
 	SameRequester bool
 
 	// Conversation is the kind of its conversation (a chat surface, a
@@ -149,8 +150,9 @@ func meetAround(runs []RunAround, meet RunsMeet) string {
 }
 
 // RunLine is one run as [RunsAround] lists it, under b: its turn and seat,
-// stage and item, and for a run working for the same requester its
-// conversation, branch and title, the title inside its fence.
+// stage and item, whether it is in the caller's conversation, and for a run
+// working for the same requester its conversation, branch and title, the title
+// inside its fence.
 func RunLine(r RunAround, b provenance.Boundary) string {
 	seat := "this seat"
 	if !r.OwnSeat {
@@ -168,6 +170,9 @@ func RunLine(r RunAround, b provenance.Boundary) string {
 		parts = append(parts, "on work item "+wakeName(b, r.Item, "unnamed"))
 	}
 	if !r.SameRequester {
+		if r.SameConversation {
+			parts = append(parts, "in this conversation")
+		}
 		return strings.Join(parts, ", ")
 	}
 	if !r.Started.IsZero() {

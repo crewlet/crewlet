@@ -49,6 +49,26 @@ export function useFindingSteps(id: string, turns: string, enabled: boolean) {
   });
 }
 
+/** The engine's record of the bugs it found in itself, where a finding rests on one. */
+export function useIssueReports() {
+  return useQuery("issue_reports", undefined, { pollMs: FINDINGS_POLL_MS });
+}
+
+/** What the live nodes logged at error in the last hour, where a finding rests on one. */
+export function useEngineErrors() {
+  return useQuery("engine_errors", undefined, { pollMs: FINDINGS_POLL_MS });
+}
+
+/** Which alarms each live node says it has, where a finding is about one. */
+export function useFleetAlarms() {
+  return useQuery("fleet", undefined, { pollMs: FINDINGS_POLL_MS });
+}
+
+/** What changed in the day before an instant, the engine's own default span. */
+export function useChangesBefore(until: string) {
+  return useQuery("changes", { until });
+}
+
 /** Weeks a page of the Reports tab asks for. */
 export const REPORTS_PAGE = 26;
 

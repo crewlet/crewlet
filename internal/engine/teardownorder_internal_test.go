@@ -107,6 +107,11 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 		t.Error("the teardown ends the trim before the usage publisher, which " +
 			"publishes into a log the trim is deciding how far to purge")
 	}
+	// And so does the history of the machines, of the Advisor's.
+	if at("stopMachineHistory") > at("stopRetention") {
+		t.Error("the teardown ends the trim before the machines' history, which " +
+			"publishes into a log the trim is deciding how far to purge")
+	}
 	// AND EVERY WRITER OF A ROW ITS DAY COUNTS IS DOWN BEFORE ITS LAST FLUSH:
 	// what one writes after it is published only by a next start, which a
 	// node that never starts again lacks. The writers: the scheduler's fires, Gitlet's fetches and git reads
@@ -132,7 +137,7 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	// tracker's rows reference: still ticking past the release, it runs beside
 	// the peer that has just taken its lease; past the core, it judges an
 	// orphan against rows that are closing.
-	for _, duty := range []string{"stopEmbedding", "stopUsage", "stopRetention",
+	for _, duty := range []string{"stopEmbedding", "stopUsage", "stopMachineHistory", "stopRetention",
 		"stopIdentityDuties", "stopObjectCollector"} {
 		for _, later := range []string{"releaseDuties", "stopNative", "stopCore"} {
 			if at(duty) > at(later) {

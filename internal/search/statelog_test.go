@@ -37,19 +37,28 @@ func TestTheVectorDomainIsACertifiedDomain(t *testing.T) {
 			// them. A domain that created its tables from test code
 			// would be a schema the suite proved and the migration
 			// did not.
-			Encode: encodeSuiteRecord,
-			// THE VERSIONED-FIELD TABLE. It is empty — every kind this
-			// domain writes is in the base format — so there is no record
-			// to carry; the kind this build's successor adds brings a
-			// Carrying case, which the suite refuses to run without.
-			Kinds: suiteKinds(),
-			Rows:  search.NewRows,
-			Write: suiteWrite,
+			Encode:   encodeSuiteRecord,
+			Carrying: carryingSuiteField,
+			Kinds:    suiteKinds(),
+			Rows:     search.NewRows,
+			Write:    suiteWrite,
 			// NO READ INDEX: the engine registers no barrier for the
 			// vectors log, which grants no linearizable read.
 			NoBarrier: true,
 		}
 	})
+}
+
+// carryingSuiteField is a valid record carrying the named versioned field, its
+// version left to the encoder. A row added without a case fails here.
+func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
+	switch field.Name {
+	case "ReassignRecord.Name":
+		return reassignRecord("7-1f2e3d4c5b6a", 0, 1).Encode()
+	case "MeasureRecord.Name":
+		return measureRecord("7-1f2e3d4c5b6a", 1).Encode()
+	}
+	return nil, fmt.Errorf("no record of this suite carries %s", field.Name)
 }
 
 // suiteWrite is one tick of the domain's own [search.Embedder] — the only
@@ -68,6 +77,8 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		Standing: func(context.Context) (search.LogStanding, error) {
 			return search.LogStanding{Current: true}, nil
 		},
+		// A LATER GENERATION OWES A COMPARISON, which finds nothing to publish here.
+		Restored: &emptyLog{},
 		Embedder: embeddings.NewFake(8), Model: "suite-embed",
 		Corpora:  []search.Corpus{oneStaleDocument{}},
 		Now:      func() time.Time { return time.Unix(1_700_000_000, 0).UTC() },
@@ -85,6 +96,22 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		return fmt.Errorf("the embed duty published nothing for a document that " +
 			"had no vector — its log says why")
 	}
+	return nil
+}
+
+// emptyLog is the suite's log as a comparison reads it: no record on it, and none removed.
+type emptyLog struct{ compared store.VectorsCompared }
+
+func (*emptyLog) Newest(context.Context) (map[string]uint64, error) { return nil, nil }
+
+func (*emptyLog) Payload(context.Context, uint64) ([]byte, bool, error) { return nil, false, nil }
+
+func (*emptyLog) Removed(context.Context) (uint64, error) { return 0, nil }
+
+func (l *emptyLog) Compared(context.Context) (store.VectorsCompared, error) { return l.compared, nil }
+
+func (l *emptyLog) SetCompared(_ context.Context, at store.VectorsCompared) error {
+	l.compared = at
 	return nil
 }
 

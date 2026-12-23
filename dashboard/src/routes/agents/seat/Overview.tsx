@@ -107,6 +107,7 @@ import {
   feedRows,
   firstPassLine,
   fortnight,
+  lastRunsWords,
   lastTurnEnded,
   mayReadRecord,
   mayReadTrail,
@@ -942,6 +943,7 @@ function Setup({
         ? "no node holds it"
         : ""
     : heldBy(seat.handle, agent, health);
+  const lastRuns = lease?.last_runs && lastRunsWords(lease.last_runs);
   return (
     <Card padding="none" className="prof-card">
       <Card.Header
@@ -994,6 +996,21 @@ function Setup({
           <>
             <dt>Runs on</dt>
             <dd>{holder || <EmptyValue label="Reading the fleet" />}</dd>
+          </>
+        )}
+        {viewer.admin && (
+          <>
+            <dt>Each run uses</dt>
+            <dd>
+              {lastRuns ? (
+                <>
+                  {lastRuns.most}
+                  <span className="muted"> · {lastRuns.over}</span>
+                </>
+              ) : (
+                <EmptyValue label={fleet.data ? "Not measured yet" : "Reading the fleet"} />
+              )}
+            </dd>
           </>
         )}
         <dt>Tools</dt>

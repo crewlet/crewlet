@@ -227,7 +227,10 @@ func (t *fleetHealth) Description() string {
 		"else. A node with `alarms_evaluated: false` has no table it has evaluated (a node holding " +
 		"no data, or one still booting), which is not the same as nothing firing. `machine` is what " +
 		"the node runs on, as it measured itself in the last minute: the processors, memory and disk " +
-		"it has, and how much of each is in use. Nodes by id, a page at a time: pass `next` back as " +
+		"it has, and how much of each is in use. `box_pods`, beside the nodes, is the boxes of runs on " +
+		"Kubernetes, which are on no node's machine: how many are open, what the cluster measures of " +
+		"them together, and how much of the quota on them is taken; a run that finds no room there " +
+		"waits. Nodes by id, a page at a time: pass `next` back as " +
 		"`cursor` until no `next` comes back. `firing` lists only the nodes with an alarm firing — " +
 		"what an alarm's wake asks — and `node` reads one node, with everything it measured of its " +
 		"machine: what its disks and network move a second, how much of the time work waited, and " +
@@ -267,6 +270,9 @@ func (t *fleetHealth) Parameters() map[string]any {
 type fleetHealthAnswer struct {
 	ThisNode string       `json:"this_node"`
 	Nodes    []nodeHealth `json:"nodes"`
+	// BoxPods is what the boxes on Kubernetes use together, on every page of a listing.
+	// Absent where no node counts any, or none could read them.
+	BoxPods *coord.BoxPods `json:"box_pods,omitempty"`
 	// Next is the id the next page begins after, handed back as `cursor`;
 	// absent on the last page.
 	Next string `json:"next,omitempty"`
@@ -411,7 +417,7 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if err != nil {
 		log.WarnContext(ctx, "fleet_health_store_clock_unavailable", "error", err)
 	}
-	machines := t.machines(ctx, leases)
+	statuses := t.statuses(ctx, leases)
 	nodes := make([]nodeHealth, 0, len(leases))
 	for _, lease := range leases {
 		profile, ok := placement.FromLease(lease)
@@ -419,7 +425,7 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			continue
 		}
 		n := nodeHealthOf(profile, lease, left)
-		if n.Machine = machines[n.ID]; n.ID != q.node {
+		if n.Machine = statuses[n.ID].Machine; n.ID != q.node {
 			n.Machine = headline(n.Machine)
 		}
 		nodes = append(nodes, n)
@@ -437,6 +443,7 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		answer.Nodes = nodes[i : i+1]
 		return read.page(ctx, t.Name(), answer, "That node's own row is past one answer.")
 	}
+	answer.BoxPods = coord.LatestBoxPods(statuses)
 	if q.firing {
 		unevaluated := 0
 		nodes = slices.DeleteFunc(nodes, func(n nodeHealth) bool {
@@ -472,24 +479,20 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		"firing with `firing`, or for one node with `node`.")
 }
 
-// machines is what each live node's machine is doing, by node id, off the status
-// records counted against leases ([coord.LiveNodeStatuses]). DEGRADES as the
-// countdown does: records that cannot be read cost the rows their machines,
-// never the rows.
-func (t *fleetHealth) machines(ctx context.Context, leases []coord.Lease) map[string]*machine.Reading {
+// statuses is what each live node's status record says of its machine, and of the
+// boxes on Kubernetes where it counts them, by node id, counted against leases
+// ([coord.LiveNodeStatuses]). DEGRADES as the countdown does: records that cannot be
+// read cost the rows their machines, never the rows.
+func (t *fleetHealth) statuses(ctx context.Context, leases []coord.Lease) map[string]coord.NodeStatusRecord {
 	if t.deps.Records == nil {
 		return nil
 	}
-	records, err := t.deps.Records.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true})
+	records, err := t.deps.Records.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true, BoxPods: true})
 	if err != nil {
-		log.WarnContext(ctx, "fleet_health_machines_unavailable", "error", err)
+		log.WarnContext(ctx, "fleet_health_node_statuses_unavailable", "error", err)
 		return nil
 	}
-	out := make(map[string]*machine.Reading, len(records))
-	for node, record := range coord.LiveNodeStatuses(records, leases) {
-		out[node] = record.Machine
-	}
-	return out
+	return coord.LiveNodeStatuses(records, leases)
 }
 
 // sortedAfter is where in rows, sorted by the id idOf reads, the first row

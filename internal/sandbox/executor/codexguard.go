@@ -255,6 +255,8 @@ func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration) stri
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`gc=$(pwd -P | sed 's/[\\"]/\\&/g')`)
+	// Made before Codex starts, as [copilotPointScript] makes Copilot's.
+	line(`: > "$gt/%s" || exit 1`, codexConfigFile)
 	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(codexPosture(req), " "),
 		codexConfigFile)
 	line(`gp=$!`)

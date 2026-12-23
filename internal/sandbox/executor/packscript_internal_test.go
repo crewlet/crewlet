@@ -44,13 +44,13 @@ func packScripts(b sandbox.Sandbox, fake *sandbox.FakeSandbox) []string {
 }
 
 // packedBy is the one script the fake's box was handed to pack its session by.
-func packedBy(t *testing.T, b *sandbox.FakeSandbox) string {
+func packedBy(ctx context.Context, t *testing.T, b *sandbox.FakeSandbox) string {
 	t.Helper()
 	scripts := packScripts(b, b)
 	if len(scripts) != 1 {
 		t.Fatalf("the box holds the pack scripts %q, want one", scripts)
 	}
-	script, err := b.ReadFile(t.Context(), scripts[0])
+	script, err := b.ReadFile(ctx, scripts[0])
 	if err != nil {
 		t.Fatal(err)
 	}

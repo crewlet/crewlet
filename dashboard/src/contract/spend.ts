@@ -34,7 +34,7 @@ export const ADMIN_GROUPS: readonly string[] = ["provider"];
  * takes — the engine folds every phase into one of them ONCE
  * (`tokens.PhaseBand`: execute is Execute — its run's launches with it, which
  * the engine files there — review is Review, and everything that is not the
- * turn's own work is Auxiliary — a busy seat's wake triage and a person's answered
+ * turn's own work is Auxiliary — a busy seat's intake and a person's answered
  * question), so no screen folds a phase itself.
  *
  * `series` is the 1-based data hue, in stacking order; `internal/api/queries`'
@@ -64,7 +64,7 @@ export const BANDS = [
 export const PHASE_BANDS = {
   execute: "execute",
   review: "review",
-  triage: "auxiliary",
+  intake: "auxiliary",
 } as const;
 
 /**

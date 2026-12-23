@@ -37,18 +37,18 @@ func waitingForMemoryWith(t *testing.T, set func(*LaunchRequest), waited func())
 	free, stop func(), ended <-chan error) {
 
 	t.Helper()
-	budget := NewBoxBudget(4, nil)
+	budget := NewBoxBudget(memoryRoom(4), nil)
 	rig = newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
-	rig.coordinator.boxStarted = true
-	held, err := budget.Admit(t.Context(), "", 4, nil)
+	held, err := budget.Admit(t.Context(), memoryRoom(4), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	held.Bind("another-box")
+	held.Bind("another-box", "another-job")
+	budget.Recount(budget.Mark(), map[string]BoxHold{"another-box": {Launch: "another-job", Room: memoryRoom(4)}})
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	req := launchReq("t1")
-	req.BoxWeight = 4
+	req.BoxRoom = memoryRoom(4)
 	set(&req)
 	done := make(chan error, 1)
 	go func() {
@@ -56,7 +56,7 @@ func waitingForMemoryWith(t *testing.T, set func(*LaunchRequest), waited func())
 		done <- err
 	}()
 	synctest.Wait()
-	if rig.coordinator.MemoryWaits().Launches != 1 {
+	if rig.coordinator.RoomWaits().Launches != 1 {
 		t.Fatal("the premise: the launch waits for the node's memory")
 	}
 	waited()
@@ -238,8 +238,8 @@ func TestALaunchStoppedBeforeItsBoxMakesNone(t *testing.T) {
 				if rig.provider.Box("box-1") != nil || len(rig.runner.Started()) != 0 {
 					t.Error("a launch that was over made its box")
 				}
-				if held := rig.coordinator.BoxBudget().Held(); held != 0 {
-					t.Errorf("a launch that was over still holds %d of the node's memory", held)
+				if held := rig.coordinator.BoxBudget().Held(); held != (BoxRoom{}) {
+					t.Errorf("a launch that was over still holds %+v of the node's memory", held)
 				}
 			})
 		})

@@ -149,6 +149,10 @@ func (*qwenCounting) pastBase() bool { return false }
 // tee is the trim alone: no Qwen Code rule reads a line's bytes.
 func (*qwenCounting) tee(trim *lineTrim) io.Writer { return trim }
 
+// keepsTorn is never: the gate cuts a torn last line before a resume
+// ([chatSessionGate]).
+func (*qwenCounting) keepsTorn() bool { return false }
+
 // start starts the next line.
 func (c *qwenCounting) start() {
 	ops := c.l.message.ops[:0]
@@ -636,17 +640,7 @@ func (c *qwenCounting) count(marks countMarks, taken int64) *sandbox.ResumedCoun
 	if c.images >= qwenImageCompaction {
 		marks = marks.with(sandbox.CountMedia)
 	}
-	restart := c.restart
-	out := &sandbox.ResumedCount{Restart: &restart}
-	switch mark := marks.first(); mark {
-	case "":
-		out.Tokens = c.base + c.tail + taken + int64(len(c.open))*qwenSyntheticFailureBytes
-	case sandbox.CountUnread, sandbox.CountRelease:
-		out.Mark, out.Restart = mark, nil
-	default:
-		out.Mark = mark
-	}
-	return out
+	return marks.counted(c.base+c.tail+taken+int64(len(c.open))*qwenSyntheticFailureBytes, c.restart)
 }
 
 // meter reads a Qwen Code archive for the take's meter ([carrier.meter]): the
@@ -701,7 +695,7 @@ func (QwenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths
 		counter.summarize(newSummaryClaim(ctx, &large))
 	}
 	count, err := chatCopyCount(ctx, box, file, counter, ask.Release, qwenRelease(), &large)
-	reading.Count = count
+	reading.Count, reading.Withheld = count, recordChanged(err)
 	if summarize {
 		reading.Summary = counter.summary(err)
 	}

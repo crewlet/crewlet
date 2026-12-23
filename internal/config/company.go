@@ -896,8 +896,8 @@ type Tracker struct {
 // Diagnostics is what this engine may say about its own defects outside the
 // company: today, its anonymous issue reports (ADR-0101).
 type Diagnostics struct {
-	// IssueReports is whether the engine reports its own defects to the
-	// project. See [IssueReports].
+	// IssueReports is whether the project is told of the defects the engine
+	// finds in itself. See [IssueReports].
 	IssueReports IssueReports `yaml:"issue_reports,omitempty" json:"issue_reports,omitzero" desc:"Anonymous reports of the engine's own defects, off until an administrator turns them on."`
 	// Insights is whether the engine shares typed weekly records of how the
 	// company's agents work (ADR-0119), under a consent of its own.
@@ -956,7 +956,8 @@ func (s InsightsSharing) validate(path Path) error {
 }
 
 // IssueReports is the company's choice to report engine defects to the project
-// as anonymous GitHub issues.
+// as anonymous GitHub issues. The engine looks for them whatever it says, and
+// tells the company alone (internal/issuereport).
 //
 // A SETTING, so it is admin's on every path onto the document: a lead's write
 // reaching it is refused, as any setting's is (internal/api/configapi's
@@ -964,9 +965,9 @@ func (s InsightsSharing) validate(path Path) error {
 // whoever can write the document point a typed report anywhere, for no use a
 // company has, so it is a constant of internal/issuereport.
 type IssueReports struct {
-	// Enabled turns the reporter on. Off by default, and off is off: nothing
-	// is counted, kept or sent, and a revision that turns it off stops a send
-	// already under way.
+	// Enabled lets a report leave the company. Off by default, and off is off:
+	// nothing is sent, and a revision that turns it off stops a send already
+	// under way.
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Send anonymous reports of engine defects to the project's issue tracker. Each is a typed record: never a name, a message, a path, an address or anything else of the company's."`
 }
 
@@ -1549,7 +1550,7 @@ func (c *Company) validateExecutors() error {
 				"this seat's executor runs on fleet %s, whose members are %s, and none of them "+
 					"can run the executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at a fleet or an entry on %s, and keep this fleet "+
-					"for the reviewer and side passes with llm_review or llm_triage",
+					"for the reviewer and side passes with llm_review or llm_intake",
 				seat.fleet, c.describeChain(seat.chain), words.And(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue
@@ -1560,7 +1561,7 @@ func (c *Company) validateExecutors() error {
 					"executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at an entry with harness: %s "+
 					"(and keep these entries for the reviewer and side passes "+
-					"with llm_review or llm_triage), or move one of them to %s",
+					"with llm_review or llm_intake), or move one of them to %s",
 				c.describeChain(seat.chain), words.And(ExecutorHarnesses()), words.Or(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue

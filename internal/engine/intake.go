@@ -26,7 +26,7 @@ import (
 
 // A seat set to `sandbox.concurrency: auto` decides what it takes on while it
 // works (ADR-0169). A delivery that would start a turn beside its working runs,
-// related to none of them ([Engine.beside]), is put to the seat's `triage`
+// related to none of them ([Engine.beside]), is put to the seat's `intake`
 // chain as one closed decision: start it now, finish first, or keep what is
 // left of its usage for the running work. One that waits is set aside under
 // [sandbox.AnyRunKey] and weighed again each time a run stops working, until
@@ -215,7 +215,7 @@ func turnsOf(runs []sandbox.PendingRun) []string {
 // home. Its spend is recorded as [types.AuxIntake], of no turn: what it weighs
 // has none yet, and may wait hours for one.
 func (e *Engine) askIntake(ctx context.Context, handle string, in prompts.Intake) (intakeDecision, string, error) {
-	deps, err := e.decisionDepsFor(ctx, handle, auxspend.Use{Stage: types.AuxStageBackground,
+	deps, err := e.decisionDepsFor(handle, auxspend.Use{Stage: types.AuxStageBackground,
 		Purpose: types.AuxIntake})
 	if err != nil {
 		return "", "", err

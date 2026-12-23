@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -35,6 +36,8 @@ import (
 type harnessLogReads interface {
 	HarnessSet(ctx context.Context, handle, harness string,
 		fresh statelog.Freshness) (executordomain.HarnessRead, error)
+	HarnessInstants(ctx context.Context, handle, harness string,
+		fresh statelog.Freshness) (executordomain.HarnessInstants, error)
 }
 
 // harnessLogWrites is the executor log's write a take applies a seat's
@@ -52,6 +55,8 @@ type harnessObjects interface {
 	PutHarnessStore(ctx context.Context, handle, harness, path string, r io.Reader, size int64,
 		digest string) (executorkeep.SealedObject, error)
 	OpenHarnessStore(ctx context.Context, f executordomain.HarnessFile) (io.ReadCloser, error)
+	HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error)
+	HarnessFileSealed(size int64) (contentKey string, sealed int64)
 }
 
 // launchMemory is the seat's stored memory for harness, as its launch hands
@@ -65,21 +70,18 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sand
 		return nil
 	}
 	// WHAT WAITS IS APPLIED FIRST, so the run is given what the seat's last turns
-	// saved. What still cannot be is not waited for past [harnessPendingWait]:
-	// the run starts from the stored set.
+	// saved. What still cannot be is not waited for past [harnessPendingWait]: the
+	// run starts from the stored set with what of it opens laid over.
+	laying := harnessLaying{}
 	if writes, ok := harnessMemoryOf(e).(harnessMemoryWrites); ok && writes.pending != nil {
-		draining, cancel := context.WithTimeout(ctx, harnessPendingWait)
-		if err := writes.pending.drain(draining, handle, harness); err != nil {
-			stillWaits(ctx, handle, harness, err)
-		}
-		cancel()
+		laying = writes.pending.beforeLaunch(ctx, handle, harness)
 	}
 	store, err := e.ExecutorSessions()
 	var objects harnessObjects
 	if err == nil && store != nil {
 		objects = store
 	}
-	mem, err := readMemory(ctx, e.router.ExecutorReads(), objects, handle, harness)
+	mem, err := laying.memory(ctx, e.router.ExecutorReads(), objects, handle, harness)
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_not_restored", "seat", handle, "harness", harness,
 			"detail", err.Error())
@@ -88,22 +90,29 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sand
 	return mem
 }
 
-// readMemory reads handle's whole set for harness, each file's content opened,
-// a store's only as the box is written.
-func readMemory(ctx context.Context, reads harnessLogReads, objects harnessObjects, handle,
-	harness string) (*sandbox.HarnessMemory, error) {
+// readSet reads handle's whole set for harness.
+func readSet(ctx context.Context, reads harnessLogReads, handle, harness string) (executordomain.HarnessSet, error) {
 	// LINEARIZABLE: the seat's previous turn applied its take just before
 	// this launch, and a lagging copy would restore the memory without it,
 	// whose next take then merges against a base the store has moved past.
 	read, err := reads.HarnessSet(ctx, handle, harness, statelog.Freshness{Level: statelog.ReadLinearizable})
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("reading the seat's harness set: %w", err)
+		return executordomain.HarnessSet{}, fmt.Errorf("reading the seat's harness set: %w", err)
 	case !read.Complete:
-		return nil, errors.New("the seat's harness set may hold a record this build cannot read")
+		return executordomain.HarnessSet{}, errors.New("the seat's harness set may hold a record this build cannot read")
 	}
-	mem := &sandbox.HarnessMemory{Files: make([]sandbox.HarnessMemoryFile, 0, len(read.Set.Files))}
-	for _, f := range read.Set.Files {
+	return read.Set, nil
+}
+
+// openMemory is set as a launch hands it to its box, each file's content opened, a
+// store's only as the box is written.
+func openMemory(ctx context.Context, objects harnessObjects, set executordomain.HarnessSet) (*sandbox.HarnessMemory,
+	error) {
+
+	var err error
+	mem := &sandbox.HarnessMemory{Files: make([]sandbox.HarnessMemoryFile, 0, len(set.Files))}
+	for _, f := range set.Files {
 		content := f.Content
 		if !f.Inline {
 			if objects == nil {
@@ -215,7 +224,8 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 		writes.pending = &harnessPending{store: e.backends.Fleet, cipher: e.Cipher, writes: writes,
 			runs:   sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
 			seats:  func() int { return seatCount(e.Company()) },
-			filing: &e.harnessFiling, swept: &e.harnessSwept}
+			filing: &e.harnessFiling, swept: &e.harnessSwept,
+			nodes: e.liveHarnessReads, orphans: &e.harnessOrphans, turned: &e.harnessTurned}
 	}
 	return writes
 }
@@ -265,7 +275,14 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	if waits {
 		ahead, behind = w.pending.before(applying, c)
 	}
-	c = w.sealStores(ctx, c, ahead)
+	// NEVER ON THE TIME KEPT TO APPLY OR FILE THE REST, which a slow store would cost
+	// c with its database.
+	sealing, sealed := applying, context.CancelFunc(func() {})
+	if behind == nil {
+		sealing, sealed = withoutLast(applying, harnessPendingWrite)
+	}
+	c = w.sealStores(sealing, c, ahead)
+	sealed()
 	if behind == nil {
 		res, err := w.apply(applying, c, time.Time{})
 		switch {
@@ -278,7 +295,22 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		}
 		behind = err
 	}
-	if err := w.pending.file(ctx, w.OpID(c), c); err != nil {
+	// ROOM IS MADE ONLY WHERE WHAT IS AHEAD DOES NOT OPEN HERE: the drain has then
+	// found every node reading what an end writes ([harnessPending.attempt]). Each
+	// round ends one at least, or is the last.
+	err := w.pending.file(ctx, w.OpID(c), c)
+	for errors.Is(behind, errPendingNotHere) {
+		full, ok := errors.AsType[*pendingFull](err)
+		if !ok {
+			break
+		}
+		if made := w.pending.makeRoom(applying, c, full); made != nil {
+			err = fmt.Errorf("%w, and no room was made: %w", err, made)
+			break
+		}
+		err = w.pending.file(ctx, w.OpID(c), c)
+	}
+	if err != nil {
 		return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))
 	}
 	log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,
@@ -311,8 +343,7 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 	if err != nil {
 		return executordomain.HarnessResult{}, err
 	}
-	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, FiledAt: filedAt}
+	turn := harnessTurnOf(c, changes, filedAt)
 	if c.State != executorkeep.TakeFinal {
 		final := c
 		final.State = executorkeep.TakeFinal
@@ -330,14 +361,21 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 	return res, nil
 }
 
+// harnessTurnOf is c with changes for its own, filed at filedAt, as the log's writer
+// is asked to apply it.
+func harnessTurnOf(c sandbox.MemoryCapture, changes []executorkeep.FileChange, filedAt time.Time) executordomain.HarnessTurn {
+	return executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
+		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt}
+}
+
 // sealStores is c with each store it changed sealed into its object. One that
 // cannot be is left out as [executorkeep.LeftNoRoom], since a store without its
 // object would read as one the run removed; one whose path an earlier capture
 // among ahead still changes is left out as [executorkeep.LeftChangedMeanwhile]:
-// kept whole, it was made on a copy that one replaces. WHERE THAT IS THE STORE THE
-// REST MEANS NOTHING WITHOUT ([sandbox.MemoryTake]'s Together), every other change
-// is left out with it, for its reason. Beside then holds the base of each left
-// out, the copy the box was given and so no other's change.
+// kept whole, it was made on a copy that one replaces. What means nothing without
+// it goes on, and is judged where the set is ([executordomain.HarnessTurn]'s
+// Together). Beside then holds the base of each left out, the copy the box was
+// given and so no other's change.
 func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCapture,
 	ahead []coord.HarnessPendingHead) sandbox.MemoryCapture {
 
@@ -356,12 +394,8 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 	left := executorkeep.LeftOuts{}
 	left.Join(c.LeftOut)
 	kept := make([]executorkeep.FileChange, 0, len(c.Changes))
-	without := executorkeep.LeftOutReason("") // why the store Together names is left out
 	leave := func(f executorkeep.FileChange, why executorkeep.LeftOutReason) {
-		if f.Path == c.Together {
-			without = why
-		}
-		sandbox.LeaveOut(&left, f, why)
+		sandbox.LeaveOut(&left, f, why, c.Together)
 		if f.Base != nil && given != nil {
 			given[f.Path] = f.Base.Digest
 		}
@@ -371,7 +405,7 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 		case f.Binary && waiting[f.Path]:
 			leave(f, executorkeep.LeftChangedMeanwhile)
 			continue
-		case f.Binary && f.Digest != "":
+		case f.Binary && f.Digest != "" && f.Object == nil:
 			obj, err := sealStore(ctx, objects, objectsErr, c, f)
 			if err != nil {
 				log.WarnContext(ctx, "harness_memory_file_unsealed", "seat", c.Handle, "path", f.Path,
@@ -382,12 +416,6 @@ func (w harnessMemoryWrites) sealStores(ctx context.Context, c sandbox.MemoryCap
 			f.Object = &obj
 		}
 		kept = append(kept, f)
-	}
-	if without != "" {
-		for _, f := range kept {
-			leave(f, without)
-		}
-		kept = nil
 	}
 	if given != nil {
 		given = executorkeep.SkillFilesBeside(given, kept)
@@ -409,7 +437,7 @@ func (w harnessMemoryWrites) fit(ctx context.Context, c sandbox.MemoryCapture) (
 		bare[i] = f
 	}
 	raw, err := json.Marshal(executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness,
-		Provenance: c.Provenance, Files: bare, LeftOut: c.LeftOut, Beside: c.Beside})
+		Provenance: c.Provenance, Files: bare, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together})
 	if err != nil {
 		return nil, fmt.Errorf("measuring the turn's harness memory request: %w", err)
 	}

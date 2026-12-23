@@ -48,6 +48,15 @@ func SubjectID(s Subject) string {
 	return id
 }
 
+// SubjectName is what a person calls s: its name, "" for the company, and "" for an
+// alarm, whose name is its key and which its finding's title says in words.
+func SubjectName(s Subject) string {
+	if s.Kind == SubjectAlarm {
+		return ""
+	}
+	return s.Name
+}
+
 // ItemFocus is the focus of a finding about one work item, by its key.
 func ItemFocus(key string) string { return "item:" + key }
 

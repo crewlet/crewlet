@@ -1070,20 +1070,18 @@ type PendingRun struct {
 	// younger. Cleared wherever the row stops naming a box.
 	BoxSince coord.Stored[coord.InRuns] `json:"box_since,omitzero"`
 
-	// BoxWeight is what the box this row names holds of its node's box budget
-	// ([BoxBudget]): its run's harness at the session it resumes, written by
-	// the attach that names the box from its launch's admission. Read only
-	// beside a box the row names, so a row whose box went holds nothing
-	// whatever it still says: the node's budget recounts what its rows hold
-	// from them ([BoxBudget.Recount]). Zero for a box in a cell the budget does
-	// not count.
-	BoxWeight int64 `json:"box_weight,omitempty"`
+	// BoxRoom is the room on its node this row's job holds while it is at work in
+	// the box the row names ([BoxBudget], [PendingRun.jobAtWork]): what its launch
+	// was admitted for, written by the attach that names the box. The node's budget
+	// recounts what its rows hold from them ([BoxBudget.Recount]). Zero for a box
+	// that is not on the node's machine, and from a relaunch's reset to its attach:
+	// the box named then is the last job's.
+	BoxRoom BoxRoom `json:"box_room,omitzero"`
 
-	// MemoryWaitSince is when the launching run began waiting for its node's
-	// memory for its box's harness run ([BoxBudget]), which every reader of
-	// the run shows; zero where it waits for none. Cleared by the attach that
-	// names its box.
-	MemoryWaitSince time.Time `json:"memory_wait_since,omitzero"`
+	// RoomWaitSince is when the launching run began waiting for room on its
+	// node ([BoxBudget]), which every reader of the run shows; zero where it
+	// waits for none. Cleared by the attach that names its box.
+	RoomWaitSince time.Time `json:"room_wait_since,omitzero"`
 
 	// Placement is which configured backend holds this run's box.
 	//
@@ -2027,7 +2025,7 @@ type BridgeLog struct {
 	// Wrote is every record the TURN'S calls created or wrote, each once, in
 	// the order the logs took them, named as a wake about it is
 	// ([types.WrittenRecord]): what a busy seat's router hands a wake about to
-	// the running run (internal/engine, ADR-0167). Folded in by the append
+	// the running run (internal/engine, ADR-3065). Folded in by the append
 	// taking a call's record ([BridgeAppend.Wrote]; late, abandoned and an
 	// earlier round's alike, as each ran), and KEPT BY EVERY OPENING as
 	// [BridgeLog.Committed] is, so it lives as long as the log through a park,
@@ -2653,10 +2651,10 @@ type PendingStore interface {
 	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
-	// MarkMemoryWait stamps a launching run as waiting, since at, for its
-	// node's memory for its box ([PendingRun.MemoryWaitSince]); a run past
-	// launching is left as it stands. The attach naming its box clears it.
-	MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error
+	// MarkRoomWait stamps a launching run as waiting, since at, for room on
+	// its node ([PendingRun.RoomWaitSince]); a run past launching is left as it
+	// stands. The attach naming its box clears it.
+	MarkRoomWait(ctx context.Context, turnID string, at time.Time) error
 
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
 	// compare-and-swap: resumable and pollable at the same instant, since two writes expose
@@ -3108,11 +3106,11 @@ type PendingStore interface {
 	// ([RunNote.Wake]), the store's alone to file, and answers the item holding
 	// it: only while the record names that job, launching or running, its
 	// ending undecided, else [ErrWakeClosed]. It joins the job's newest item
-	// while that waits served to nobody, within [MaxItemWakes] and
-	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
-	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
-	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// while that waits served to nobody, within [MaxItemWakes],
+	// [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one, past what its
+	// [WakeRoom] may fill of [MaxJobWakes] or [MaxTurnWakes] [ErrWakesSpent]; one
+	// past [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is
+	// [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
 	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
@@ -3740,10 +3738,10 @@ type BoxRef struct {
 	SessionID   string
 	PauseTTLSec float64
 
-	// BoxWeight is the box's hold of its node's box budget, its launch's
-	// admission ([PendingRun.BoxWeight]); zero keeps the row's, as an attach
-	// that is not a launch's does.
-	BoxWeight int64
+	// BoxRoom is what the box holds of its node, its launch's admission
+	// ([PendingRun.BoxRoom]); zero keeps what the row says of the same box, as
+	// the attach of its job does, and holds nothing for another.
+	BoxRoom BoxRoom
 
 	// Since is the date of a box older than this launch, kept by the
 	// conversation's last turn or restored from its sealed archive

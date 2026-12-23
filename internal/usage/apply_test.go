@@ -73,6 +73,34 @@ func TestAnApplyReplacesTheObjectsRows(t *testing.T) {
 	}
 }
 
+// A PURPOSE THIS BUILD DOES NOT NAME STAYS A VALUE. A day holding spend under a
+// worker no list here has applies whole, and the listing carries that worker's
+// name and tokens beside the rest: a peer's word, or one this build stopped
+// writing, is still spend.
+//
+// Mutation: refuse, drop or blank a worker outside the purposes this build
+// names, and this goes red.
+func TestAWorkerThisBuildDoesNotNameIsStillSpend(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	const day = "2026-09-23"
+	rec := seatRecord("node-a", day, "seat-1", "m-1")
+	rec.Tokens = append(rec.Tokens, usage.Tokens{Phase: "auxiliary", Worker: "wake_triage", Model: "m-2",
+		Input: 40, Output: 2, Total: 42, Calls: 1})
+	if err := applyRecord(t.Context(), db, recordAt(t, rec, 1)); err != nil {
+		t.Fatalf("apply the day: %v", err)
+	}
+	rows, err := usage.Spend(t.Context(), db.Replicated(), usage.SpendQuery{From: day, To: day})
+	if err != nil {
+		t.Fatalf("read the spend: %v", err)
+	}
+	if len(rows) != 2 || !slices.ContainsFunc(rows, func(r usage.SpendRow) bool {
+		return r.Phase == "auxiliary" && r.Worker == "wake_triage" && r.Total == 42
+	}) {
+		t.Errorf("the day lists %+v, want the phase's spend and the unnamed worker's 42 tokens", rows)
+	}
+}
+
 // AN OLDER RECORD DOES NOT OVERWRITE A NEWER ONE.
 //
 // A compacted stream is replayed in sequence order, but an adoption, a

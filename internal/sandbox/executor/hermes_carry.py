@@ -46,8 +46,8 @@
 # (with the restored session's stored id after a restore or a reseat, the id after top), or `crewlet-carry none` where
 # the store holds no session of that title (or, for renew, no launch Hermes froze with it; for route, no
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
-# `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
-# `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
+# `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers `crewlet-carry refused <why>`
+# where Hermes would not run the run's servers as written, and guard the same where the box would switch the run's
 # own plugin or servers off (plugon answers it too). connects answers `crewlet-carry connects <names>` where the gateway
 # of a home of the run's own would connect them, and overlay `crewlet-carry unasked` where they cannot be stated off.
 # servers and guard answer `crewlet-carry short <sentences>` where a check could not be made, or a name the run's plugin
@@ -1612,9 +1612,13 @@ def mcp_config():
 def servers(staged_path, guarded):
     """Whether the box's Hermes runs each MCP server of the run's overlay at STAGED as the overlay writes it, read
     through Hermes's own MCP loader as the gateway reads it (its home's config.yaml, the run's managed scope, then
-    every enabled plugin package's mcp.json): `ok`, else `taken` and a sentence naming the server and what
-    declares it. A box's same-named entry is merged under the run's per leaf, so any key of its own changes the
-    server; on GUARDED (a JSON list of Crewlet's own servers) the leaves the guard judges, GUARDED_LEAVES, are
+    every enabled plugin package's mcp.json): `ok`, else `refused` and a sentence naming the server and what
+    declares it, or the package Hermes speaks MCP through, without which it skips every server and says so at debug
+    level alone (measured on 0.23.3). It is looked for as Hermes looks for it, in the environment the gateway will
+    run in, which `hermes_bootstrap` selects and Hermes's own launcher loads before any module. Under a `hermes` that
+    did not load it, the lookup could answer either way for another environment (measured), so it is `short`; this
+    never loads it, since it may install packages, start the process anew or end it.
+    A box's same-named entry is merged under the run's per leaf, so any key of its own changes the server; on GUARDED (a JSON list of Crewlet's own servers) the leaves the guard judges, GUARDED_LEAVES, are
     its to refuse. A plugin's same-named server loses to the run's entry, but a live endpoint it declares for that
     name replaces the entry's URL (measured on 0.23.3: the run's `crewlet` then connected to the plugin's server,
     never the bridge), so a plugin's server under one of the run's names is refused whatever it declares. Hermes
@@ -1623,6 +1627,10 @@ def servers(staged_path, guarded):
     bridge")."""
     with open(staged_path, encoding="utf-8") as f:
         run = json.load(f).get("mcp_servers") or {}
+    looked = not run or "hermes_bootstrap" in sys.modules
+    if run and looked and importlib.util.find_spec("mcp") is None:
+        return "refused the box's Hermes Agent has no Python package mcp, without which it runs none of the run's MCP " \
+               "servers; run `hermes pm install`, which brings it"
     own = set(json.loads(guarded) or [])
 
     def judged(name, entry):
@@ -1652,9 +1660,10 @@ def servers(staged_path, guarded):
             why.append("the plugin %s declares it" % json.dumps(owners[name]))
         if name not in resolved:
             why.append("Hermes runs no server of that name")
-        return "taken the box's Hermes Agent does not run the run's MCP server %s as the run's settings write it " \
+        return "refused the box's Hermes Agent does not run the run's MCP server %s as the run's settings write it " \
                "(%s); remove that from the box image" % (json.dumps(name), "; ".join(why) or "its configuration changes it")
-    return "ok"
+    return "ok" if looked else "short whether the box's Hermes Agent has the Python package mcp was not checked (its " \
+                              "hermes command is not the launcher Hermes Agent writes)"
 
 
 MISSING = object()

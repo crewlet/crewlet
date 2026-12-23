@@ -236,8 +236,25 @@ func mentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	b.WriteString("You were mentioned in " + article(surface) + " " + surface +
 		" on the code host.\n\n")
 	writeRef(b, "On", n)
-	b.WriteString("**By:** " + senderLabel(n, parties) + "\n\n" +
-		"**" + label + ":**\n" + orElse(n.Body, "(no text)") + "\n")
+	b.WriteString("**By:** " + senderLabel(n, parties) + "\n" + diffLine(n) +
+		"\n**" + label + ":**\n" + orElse(n.Body, "(no text)") + "\n")
+}
+
+// diffLine is the line saying which part of the diff a comment is on, "" for one on
+// the item as a whole. QUOTED: whoever named the file chose it.
+func diffLine(n notify.Inbound) string {
+	switch {
+	case n.Comment == nil:
+		return ""
+	case n.Comment.On != "" && n.Comment.Unplaced:
+		return "**On the diff:** " + provenance.Place(n.Fence, n.Comment.On) +
+			", on one line, which GitLab's event does not name; its thread shows which\n"
+	case n.Comment.On != "":
+		return "**On the diff:** " + provenance.Place(n.Fence, n.Comment.On) + "\n"
+	case n.Comment.Unplaced:
+		return "**On the diff:** on one line, which GitLab's event does not name; its thread shows which\n"
+	}
+	return ""
 }
 
 // issueClosed: somebody closed an issue this seat is working on.
@@ -259,7 +276,7 @@ func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	b.WriteString("Activity on the code host reached you: " +
 		orElse(reason, "an update") + ".\n\n")
 	writeRef(b, "On", n)
-	b.WriteString("**By:** " + senderLabel(n, parties) + "\n")
+	b.WriteString("**By:** " + senderLabel(n, parties) + "\n" + diffLine(n))
 	if n.Body != "" {
 		b.WriteString("\n**Body:**\n" + n.Body + "\n")
 	}

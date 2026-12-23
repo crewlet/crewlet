@@ -378,7 +378,7 @@ func (e *Embedder) measure(ctx context.Context, dim int, head IndexHead) (int, e
 		return 0, err
 	}
 	e.deps.Logger.InfoContext(ctx, "search_index_measured",
-		"generation", head.Generation, "sources", set.corpus.Codes.Len(),
+		"index", head.Name(), "sources", set.corpus.Codes.Len(),
 		"probes", choice.Probes, "was", head.Probes,
 		"recall", choice.Measurement.Recall, "floor", choice.Measurement.Floor,
 		"worst_shape", string(choice.Measurement.Shape),
@@ -387,7 +387,7 @@ func (e *Embedder) measure(ctx context.Context, dim int, head IndexHead) (int, e
 	if !choice.Worthwhile(head.Lists) {
 		return e.trainFrom(ctx, dim, set, head.Generation)
 	}
-	subject := MeasureSubject(head.Generation)
+	subject := MeasureSubject(head.Name())
 	if err := e.append(ctx, subject, VectorRecord{
 		RecordEnvelope: RecordEnvelope{
 			Subject:   subject,
@@ -395,7 +395,7 @@ func (e *Embedder) measure(ctx context.Context, dim int, head IndexHead) (int, e
 			CreatedAt: e.deps.Now().UTC(),
 			Scope:     statelog.ScopeSet{Paths: []string{IndexScopePath(subject)}},
 		},
-		Measure: &MeasureRecord{Index: head.Generation, Probes: choice.Probes,
+		Measure: &MeasureRecord{Name: head.Name(), Probes: choice.Probes,
 			Measurement: choice.Measurement},
 	}); err != nil {
 		return 0, err
@@ -549,7 +549,7 @@ func (e *Embedder) publishIndex(ctx context.Context, dim int, index IndexRecord)
 // ONLY THOSE BATCHES, and that is complete for every holder, not only this
 // one: this node has applied the whole log (the step's precondition), so a
 // row it holds unfiled is a row whose batch never landed, and a holder
-// replaying the log holds the same rows at the same positions — every batch
+// replaying the log holds the same rows at the same sequences. Every batch
 // that did land is on the log under its own subject, which nothing but a
 // re-publication of the same batch can replace.
 func (e *Embedder) rollout(ctx context.Context, head IndexHead) (int, error) {
@@ -585,9 +585,21 @@ func (e *Embedder) rollout(ctx context.Context, head IndexHead) (int, error) {
 		batches = append(batches, n)
 	}
 	slices.Sort(batches)
+	published, err := e.publishBatches(ctx, head.Name(), batches, len(ranges))
+	if err != nil {
+		return published, err
+	}
+	e.deps.Logger.InfoContext(ctx, "search_index_rollout",
+		"index", head.Name(), "batches", published, "of", len(ranges))
+	return published, nil
+}
+
+// publishBatches writes one reassign record for each of batches of the rollout of the
+// index named index ([IndexHead.Name]), which has of in all.
+func (e *Embedder) publishBatches(ctx context.Context, index string, batches []int, of int) (int, error) {
 	published := 0
 	for _, n := range batches {
-		subject := ReassignSubject(head.Generation, n)
+		subject := ReassignSubject(index, n)
 		if err := e.append(ctx, subject, VectorRecord{
 			RecordEnvelope: RecordEnvelope{
 				Subject:   subject,
@@ -595,16 +607,13 @@ func (e *Embedder) rollout(ctx context.Context, head IndexHead) (int, error) {
 				CreatedAt: e.deps.Now().UTC(),
 				Scope:     statelog.ScopeSet{Paths: []string{IndexScopePath(subject)}},
 			},
-			Reassign: &ReassignRecord{Index: head.Generation, Batch: n,
-				Batches: len(ranges)},
+			Reassign: &ReassignRecord{Name: index, Batch: n, Batches: of},
 		}); err != nil {
 			return published, err
 		}
 		published++
 		e.deps.Budget.Advanced()
 	}
-	e.deps.Logger.InfoContext(ctx, "search_index_rollout",
-		"generation", head.Generation, "batches", published, "of", len(ranges))
 	return published, nil
 }
 

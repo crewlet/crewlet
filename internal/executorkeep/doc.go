@@ -117,7 +117,8 @@
 // the part left out (ADR-0211): where a file the turn changed was not kept,
 // what it removed stands as stored ([LeftOutReason.HoldsRemovals]), for the
 // text may be in that file alone, unless it is one its harness's row declares
-// state ([LeftStateFile]); an index's line stands with the file it names
+// state ([LeftStateFile]) or its harness writes again from the store it is kept
+// with ([LeftRebuilt]); an index's line stands with the file it names
 // ([MergeStanding]); and a skill met by another change stands whole.
 //
 // A STORE IS A BINARY FILE KEPT WHOLE ([FileChange.Binary]): a harness's own

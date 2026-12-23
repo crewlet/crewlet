@@ -16,11 +16,11 @@ import (
 // A node's status record is rows of the node status bucket, each under a key
 // of its class ([coord.NodeStatusRowKey]): `node_status.<node>`,
 // `mcp_status.<node>.<server>`, `model_status.<node>.<entry>`,
-// `growth_status.<node>` and `machine_status.<node>`, each class declared at
-// [coord.MaxNodeStatusRowBytes] and read at the term ([nodeStatusHolding]). A
-// node writes only under its own name, and the node is stamped from the key. The
-// bucket's age, the apply status's, removes a dead node's rows (coord's
-// nodestatusrecord.go).
+// `growth_status.<node>`, `machine_status.<node>`, `box_pods_status.<node>` and
+// `error_status.<node>`, each class declared at [coord.MaxNodeStatusRowBytes] and
+// read at the term ([nodeStatusHolding]). A node writes only under its own name, and
+// the node is stamped from the key. The bucket's age, the apply status's, removes a
+// dead node's rows (coord's nodestatusrecord.go).
 
 // PutNodeStatusRow writes one row of this node's status, replacing it unless
 // it holds a later epoch's.
@@ -149,15 +149,17 @@ func (f *FleetStore) removeNodeStatusEntry(ctx context.Context, kve jetstream.Ke
 // DeleteNodeStatus removes every row of a node written at an epoch no later
 // than through: its own row FIRST, so a listing whose pass meets the removal
 // reads the own row gone before any other, and counts none of the node rather
-// than part of it ([coord.AssembleNodeStatusRecords]); then its growth and machine
-// rows, then one pass over its named classes. One that is not there, or is a
-// later epoch's, is no error.
+// than part of it ([coord.AssembleNodeStatusRecords]); then its row of every other
+// class that names nothing under it, then one pass over the named ones. One that is not
+// there, or is a later epoch's, is no error.
 func (f *FleetStore) DeleteNodeStatus(ctx context.Context, node string, through int64) error {
 	if node == "" {
 		return fmt.Errorf("%w (removing one)", coord.ErrNoNodeStatus)
 	}
-	for _, class := range []coord.NodeStatusClass{coord.NodeStatusOwn, coord.NodeStatusGrowth,
-		coord.NodeStatusMachine} {
+	for _, class := range coord.NodeStatusClasses {
+		if class.Named() {
+			continue
+		}
 		if err := f.RemoveNodeStatusRow(ctx, coord.NodeStatusRowKey{Class: class, Node: node}, through); err != nil {
 			return err
 		}

@@ -436,6 +436,9 @@ func (w *Waiter) endAtTurnCap(ctx, taskCtx context.Context, run PendingRun, list
 		"undecided", count.Undecided, "unread", count.Unread, "unjudgeable", count.Unjudgeable,
 		"detail", "the run's stream shows it past its turn cap while it works; the run is ended and "+
 			"its turn resumed with what it did")
+	// ITS ROOM GOES BACK AS ITS END IS ANNOUNCED, as on a poll's verdict
+	// ([Waiter.pollBounded]).
+	w.budget().JobOver(run.SandboxID, run.LaunchID)
 	return w.announce(ctx, run, listed)
 }
 

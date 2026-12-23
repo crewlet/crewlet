@@ -1,7 +1,7 @@
 /**
- * Settings › Diagnostics: the company's choice to report the engine's own
- * defects, what a report says, and what was reported (ADR-0101), and its
- * usage insights ([Insights], ADR-0119).
+ * Settings › Diagnostics: the bugs the engine found in itself, the company's
+ * choice to report them, and what a report says (ADR-0101), and its usage
+ * insights ([Insights], ADR-0119).
  *
  * The switch is `diagnostics.issue_reports.enabled` on the company document,
  * written through the one setting write (`lib/useSettingWrite.ts`): checked by
@@ -17,7 +17,6 @@ import {
   Callout,
   Card,
   CodeBlock,
-  CopyButton,
   DescriptionList,
   Disclosure,
   EmptyValue,
@@ -31,6 +30,7 @@ import {
   Text,
   type DescriptionListEntry,
 } from "@crewlethq/ui";
+import { KeptReport, reportText } from "~/components/KeptReport.tsx";
 import { Modal } from "~/components/Modal.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState } from "~/components/common.tsx";
@@ -46,7 +46,6 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import { issueReportsPlan } from "~/lib/diagnosticsSettings.ts";
-import { PRIVATE_REPORT } from "~/lib/issueDraft.ts";
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { uiletTone } from "~/ui/primitives.tsx";
@@ -98,6 +97,13 @@ const STATUS_WORDS: Record<
   IssueReportRow["status"],
   { label: string; glyph: string; tone: "positive" | "critical" | "neutral"; title: string }
 > = {
+  unsent: {
+    label: "Not sent",
+    glyph: "○",
+    tone: "neutral",
+    title:
+      "Bug reports were off, so this stayed here. The Advisor has a draft issue for it, and turning reports on sends it the next time it happens",
+  },
   sending: {
     label: "Sending",
     glyph: "○",
@@ -131,12 +137,11 @@ const STATUS_WORDS: Record<
   },
 };
 
+/** Whether a report never left the company. */
+const isKept = (r: IssueReportRow) => r.status === "held" || r.status === "unsent";
+
 /** How a change that met a newer document ends. */
 export const REREAD = "Reload to see the setting as it is now.";
-
-function pretty(payload: unknown): string {
-  return JSON.stringify(payload, null, 2);
-}
 
 export function Diagnostics() {
   const [wanted, setWanted] = useState<boolean | null>(null);
@@ -149,7 +154,8 @@ export function Diagnostics() {
   return (
     <>
       <PageNote>
-        Anonymous reports the engine can send the Crewlet team, off until an admin turns them on.{" "}
+        The bugs the engine finds in its own code, and anonymous reports of them to the Crewlet
+        team, off until an admin turns them on.{" "}
         {/* A LINK INSIDE THE SENTENCE carries the underline register: the
             kit's link marks itself by its ink alone until hovered, which in
             the dark theme is 1.18:1 against the words around it. */}
@@ -249,26 +255,26 @@ function ReportsSwitch({
   );
 }
 
-/** What this company reported, each with the exact bytes it sent. */
+/** The bugs the engine found in itself, each with its report as it was sent or kept. */
 function ReportsList({ answer }: { answer: IssueReportsAnswer }) {
   const now = useNow();
   const [opened, setOpened] = useState<IssueReportRow | null>(null);
   return (
     <Card padding="none">
       <Card.Header count={answer.reports.length}>
-        <Card.Title>Reports you&rsquo;ve sent</Card.Title>
+        <Card.Title>Bugs found in Crewlet</Card.Title>
       </Card.Header>
       <DataGrid<IssueReportRow>
         name="reports"
-        aria-label="Bug reports you've sent"
+        aria-label="Bugs the engine found in its own code"
         rows={answer.reports}
         rowKey={(r) => r.fingerprint}
-        defaultSort="-first_sent"
+        defaultSort="-first_at"
         isFailed={(r) => r.status === "failed"}
         empty={{
           size: "inline",
-          title: "Nothing sent yet",
-          hint: "With this on, a bug shows up here once the engine runs into it a few times.",
+          title: "None found",
+          hint: "A bug in Crewlet's own code shows up here once the engine is sure of it.",
         }}
         columns={[
           {
@@ -290,12 +296,12 @@ function ReportsList({ answer }: { answer: IssueReportsAnswer }) {
             cell: (r) => <TableKeyCell value={r.fingerprint} text={r.fingerprint.slice(0, 12)} />,
           },
           {
-            key: "first_sent",
+            key: "first_at",
             align: "right",
-            header: "First sent",
+            header: "First found",
             shrink: true,
-            sortValue: (r) => r.first_sent,
-            cell: (r) => <TableDateCell value={r.first_sent} now={now} />,
+            sortValue: (r) => r.first_at,
+            cell: (r) => <TableDateCell value={r.first_at} now={now} />,
           },
           {
             key: "status",
@@ -309,7 +315,7 @@ function ReportsList({ answer }: { answer: IssueReportsAnswer }) {
                 <TableStatusCell
                   glyph={words.glyph}
                   label={words.label}
-                  title={`${words.title}. Last sent ${fmtDateTime(r.last_sent)}`}
+                  title={`${words.title}. Last recorded ${fmtDateTime(r.last_at)}`}
                   tone={uiletTone(words.tone)}
                 />
               );
@@ -338,7 +344,7 @@ function ReportsList({ answer }: { answer: IssueReportsAnswer }) {
                 variant="ghost"
                 size="small"
                 onClick={() => setOpened(r)}
-                aria-label={`See what was ${r.status === "held" ? "kept" : "sent"} for: ${r.title}`}
+                aria-label={`See the report of: ${r.title}`}
               >
                 View
               </Button>
@@ -350,7 +356,7 @@ function ReportsList({ answer }: { answer: IssueReportsAnswer }) {
         open={opened !== null}
         onClose={() => setOpened(null)}
         size="lg"
-        title={opened?.status === "held" ? "What was kept" : "What was sent"}
+        title={opened && isKept(opened) ? "What was kept" : "What was sent"}
         subtitle={opened?.title}
       >
         {opened?.status === "held" && <KeptReport payload={opened.payload} />}
@@ -359,48 +365,12 @@ function ReportsList({ answer }: { answer: IssueReportsAnswer }) {
             plain
             selectable
             language="json"
-            label="The report, exactly as sent"
-            code={pretty(opened.payload)}
+            label={isKept(opened) ? "The report, as it was kept" : "The report, exactly as sent"}
+            code={reportText(opened.payload)}
           />
         )}
       </Modal>
     </Card>
-  );
-}
-
-/**
- * A crash kept rather than sent, and how to report it privately: anybody who could
- * reach the code it crashed in might crash every server the same way, so it goes
- * to the Crewlet team through GitHub's private report, never a public issue.
- */
-function KeptReport({ payload }: { payload: unknown }) {
-  return (
-    <div className="col gap-2">
-      <Callout variant="warning" title="This crash wasn't sent">
-        It happened in code that people outside your company can reach, so a public issue could show
-        them how to crash your engine. Copy the report and paste it into a private report to the
-        Crewlet team.
-      </Callout>
-      <div className="row gap-2">
-        <CopyButton
-          text={() => pretty(payload)}
-          label="Copy the report"
-          copiedLabel="Copied"
-          copiedMessage="The report is on your clipboard"
-          failedMessage="Your browser didn't allow copying. Select the report below and copy it"
-        />
-        <Link href={PRIVATE_REPORT} external size="inherit">
-          Report privately on GitHub
-        </Link>
-      </div>
-      <CodeBlock
-        plain
-        selectable
-        language="json"
-        label="The report, as it was kept"
-        code={pretty(payload)}
-      />
-    </div>
   );
 }
 
@@ -428,7 +398,7 @@ function ReportPreview({ answer }: { answer: IssueReportsAnswer }) {
                 selectable
                 language="json"
                 label={`Sample report: ${preview.title}`}
-                code={pretty(preview.payload)}
+                code={reportText(preview.payload)}
               />
             </div>
           </Disclosure>

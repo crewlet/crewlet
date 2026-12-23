@@ -225,6 +225,9 @@ type saveOutcome struct {
 	// "spool" for a node whose spools filled their room ([spoolRoomBytes]):
 	// what no stamp's line logs. "" for every other outcome.
 	unplaced string
+	// unchecked is what the pack of a save that landed could not check of its
+	// session ([SessionArchive.Unchecked]).
+	unchecked string
 	// loss is the unplaced failure in the one vocabulary where it is not
 	// [executorkeep.LossKeepFailed]: a session past its bound or one no box
 	// continues, a spool with no room.
@@ -466,7 +469,7 @@ func (c *Coordinator) saveInHand(ctx, phase context.Context, job saveJob, out sa
 		}
 		return end(refused, refusal)
 	}
-	out.counted = charge.entry.Bytes
+	out.counted, out.unchecked = charge.entry.Bytes, archive.Unchecked
 	return &saveTaken{box: box, saver: saver, row: row, policy: policy, archive: archive, counted: counted,
 		charge: charge, room: spooling}, out
 }
@@ -986,9 +989,17 @@ func (c *Coordinator) runSave(offerer context.Context, job saveJob, memo *saveMe
 	if unlogged {
 		memo.logged[out.unplaced] = true
 	}
+	unsaid := out.class == saveLanded && out.unchecked != "" && !memo.logged["unchecked"]
+	if unsaid {
+		memo.logged["unchecked"] = true
+	}
 	c.saves.mu.Unlock()
 	<-c.saves.slots
 	defer close(running.ended)
+	if unsaid {
+		log.WarnContext(life, "executor_session_save_unchecked", "turn_id", job.run.TurnID, "agent", job.run.AgentHandle,
+			"harness", job.run.Harness, "point", job.point(), "detail", out.unchecked)
+	}
 	if out.unplaced == "" {
 		return
 	}

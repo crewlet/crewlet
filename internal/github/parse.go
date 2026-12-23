@@ -496,7 +496,22 @@ func inbound(h hook, reason string) notify.Inbound {
 	return notify.Inbound{
 		Source: Backend, EventType: reason,
 		Sender: h.Sender.Login, Subject: subject, Body: body, Metadata: meta,
+		Comment: commentOf(h, meta, body),
 	}
+}
+
+// commentOf declares a comment just made on an issue, a pull request or a line
+// of its diff ([notify.Commented]). Never a review, whose verdict its words need
+// not say, nor an edit, which the payload does not say who wrote.
+func commentOf(h hook, meta map[string]string, body string) *types.NotificationComment {
+	if (h.Event != EventIssueComment && h.Event != EventReviewNote) || h.Action != "created" {
+		return nil
+	}
+	on := meta["path"]
+	if line := meta["line"]; on != "" && line != "" {
+		on += ":" + line
+	}
+	return notify.Commented(meta, body, on)
 }
 
 // subjectAndBody is what the event is about, in the shape each event carries.

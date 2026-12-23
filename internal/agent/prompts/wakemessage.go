@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -60,10 +59,38 @@ func WakeMessage(w steer.Wake, b provenance.Boundary, conversation string) strin
 		line += " " + earlierRead(EarlierRun{Turn: r.Turn, Outcome: r.Outcome, StoppedBy: r.StoppedBy},
 			"this message", b)
 	}
-	line += " " + wakeHandle(w)
+	line += wakePlace(w, b) + " " + wakeHandle(w)
 	fenced := provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text)
 	return carried(WakeHeadOpen + writer + WakeHeadClose + "\n" + wakeWho(w, b, writer) + "\n" + line +
 		"\n\n" + fenced)
+}
+
+// wakePlace is the engine's sentences on what w was written on: its item's title
+// and the part of it, each quoted and said to be the item's; "" where it names
+// none. OUTSIDE THE FENCE, which holds the message's words alone.
+func wakePlace(w steer.Wake, b provenance.Boundary) string {
+	title, on := provenance.Quoted(b, w.Title, wakeNameMax), provenance.Place(b, w.On)
+	said := ""
+	switch {
+	case title != "" && on != "":
+		said = " It is on " + on + " of " + title + "."
+	case on != "":
+		said = " It is on " + on + "."
+	case title != "":
+		said = " It is about " + title + "."
+	}
+	if said != "" {
+		said += " What is quoted here names the item it was written on, and is no part of the message."
+	}
+	switch {
+	case w.Unplaced && on != "":
+		said += " It may be on one part of that, which its source does not name: the thread it was written in " +
+			"shows which."
+	case w.Unplaced:
+		said += " It may be on one part of its item, which its source does not name: the thread it was written " +
+			"in shows which."
+	}
+	return said
 }
 
 // wakeHandle is the sentence naming w by the id `hand_back_message` takes, or,
@@ -204,10 +231,7 @@ func WakeWriter(w steer.Wake, b provenance.Boundary) string {
 // only graphic runes, so the quote escapes those two alone and never grows a
 // name past its bound.
 func quotedName(b provenance.Boundary, name string) string {
-	if shown := wakeName(b, name, ""); shown != "" {
-		return strconv.QuoteToGraphic(shown)
-	}
-	return "unnamed"
+	return cmp.Or(provenance.Quoted(b, name, wakeNameMax), "unnamed")
 }
 
 // MeetWeigh is what a model is to make of a colleague's message in a meet: the
@@ -296,32 +320,7 @@ func meetWeighFor(engine bool) string {
 // and a rune with no glyph (a format or private-use one) shows as U+FFFD: it
 // hides what a reader sees, and quoting would spell it as up to ten.
 func wakeName(b provenance.Boundary, name, nobody string) string {
-	name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		switch {
-		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
-			return ' '
-		case !unicode.IsGraphic(r):
-			return unicode.ReplacementChar
-		}
-		return r
-	}, name))
-	if runes := []rune(name); len(runes) > wakeNameMax {
-		name = string(runes[:wakeNameMax])
-	}
-	if name == "" {
-		return nobody
-	}
-	return provenance.Neutralise(b, name)
-}
-
-// WakesLeftOut is the line closing a wake item's messages that says how many
-// earlier ones the run is not handed, to fit one answer, and where each is.
-func WakesLeftOut(n int) string {
-	if n == 1 {
-		return "(One earlier message about this work is left out here for length: it is where it was written.)"
-	}
-	return "(" + strconv.Itoa(n) + " earlier messages about this work are left out here for length: each is " +
-		"where it was written.)"
+	return cmp.Or(provenance.OneLine(b, name, wakeNameMax), nobody)
 }
 
 // wakesAgainHeader opens the wakes a session is told again that it may not show
