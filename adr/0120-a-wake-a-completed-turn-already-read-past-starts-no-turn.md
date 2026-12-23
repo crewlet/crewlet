@@ -58,7 +58,10 @@ recognises the same event, not an older change in the same conversation.
 
 **Moving the mark on every read a turn makes** would absorb what the turn
 actually saw during its run, and needs every read path to report the position
-it was served at. It is the natural next step and is not decided here.
+it was served at. A run's read of a message handed to it while it works
+([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)) moves none
+either: one its record had no room for can stand below the one it read, and the
+mark would drop it unread.
 
 ## What this does not decide
 

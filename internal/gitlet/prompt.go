@@ -114,6 +114,9 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 		b.WriteString("\n**Work item:** " + id)
 	}
 	b.WriteString("\n")
+	if why := meta[MetaNotClosed]; why != "" {
+		b.WriteString("**Why its work item was not closed:** " + why + "\n")
+	}
 	if n.Body != "" {
 		b.WriteString("\n**What they wrote:**\n" + n.Body + "\n")
 	}
@@ -125,53 +128,56 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	return b.String()
 }
 
-// wakeOpener is the first sentence a code wake says, by why the seat hears.
+// wakeOpener is what a code wake says happened, by why the seat hears: what its
+// prompt opens on, and what a run already working on the change is told
+// ([notify.Happening]). It names nothing: the change's reference, which holds its
+// repository's name, stands beneath it.
 func wakeOpener(reason Reason, meta map[string]string) string {
-	ref := meta[MetaChangeRef]
 	switch reason {
 	case ReasonMention:
-		return "You were @-mentioned on change " + ref + "."
+		return "You were @-mentioned on a change."
 	case ReasonReviewRequested:
-		return "You were asked to review change " + ref + "."
+		return "You were asked to review a change."
 	case ReasonChangesRequested:
-		return "A reviewer asked for changes on your change " + ref + "."
+		return "A reviewer asked for changes on your change."
 	case ReasonChecksFailed:
-		return "A check of your change " + ref + "'s head failed."
+		return "A check of your change's head failed. Read what failed with `" + toolname.CodeGetCheckFailures + "`."
 	case ReasonTargetBroken:
-		return "Change " + ref + " broke the branch it landed on: a check its target requires fails on it."
+		return "A change broke the branch it landed on: a check its target requires fails on it. Read what " +
+			"failed with `" + toolname.CodeGetCheckFailures + "`."
 	case ReasonConflicted:
-		return "Your change " + ref + " no longer merges cleanly into its target."
+		return "Your change no longer merges cleanly into its target."
 	case ReasonDequeued:
-		return "Change " + ref + " left its target's merge queue without landing."
+		return "A change left its target's merge queue without landing."
 	case ReasonFindingReplied:
-		return "Somebody answered a finding you raised on change " + ref + "."
+		return "Somebody answered a finding you raised on a change."
 	case ReasonReadyToMerge:
 		// Not "your change": where no author may merge it, the wake reaches
 		// the owning unit's lead.
-		return "Change " + ref + " is ready to merge: every precondition its target's gate asks is met."
+		return "A change is ready to merge: every precondition its target's gate asks is met."
 	case ReasonMerged:
-		if why := meta[MetaNotClosed]; why != "" {
+		if meta[MetaNotClosed] != "" {
 			// The queue's step two left undone (M5-D27): the change landed, and
 			// the work item its enqueue asked closed was not.
-			return "Change " + ref + " was merged through its queue, and its work item was not closed: " +
-				strings.TrimSuffix(why, ".") + ". Close it where it lives, or say on it why it stays open."
+			return "A change was merged through its queue, and its work item was not closed. Close it where it " +
+				"lives, or say on it why it stays open."
 		}
-		return "Your change " + ref + " was merged."
+		return "Your change was merged."
 	case ReasonReviewSubmitted:
 		if Verdict(meta[MetaVerdict]) == VerdictApprove {
-			return "Your change " + ref + " was approved."
+			return "Your change was approved."
 		}
-		return "Your change " + ref + " was reviewed."
+		return "Your change was reviewed."
 	case ReasonReReview:
-		return "Change " + ref + ", on which you asked for changes, has a new revision to look at again."
+		return "A change on which you asked for changes has a new revision to look at again."
 	case ReasonThread:
-		return "A thread you take part in on change " + ref + " has a new comment."
+		return "A thread you take part in on a change has a new comment."
 	case ReasonWatcher:
-		return "Change " + ref + ", which you take part in, changed."
+		return "A change you take part in changed."
 	case ReasonLeadFallback:
-		return "Change " + ref + ", in a repository your unit owns, has nobody asked to review it who may."
+		return "A change in a repository your unit owns has nobody asked to review it who may."
 	}
-	return "Change " + ref + " changed."
+	return "A change changed."
 }
 
 // wakeHandling is what a code wake asks of its seat, by why it hears: the tool
@@ -189,13 +195,11 @@ func wakeHandling(reason Reason) string {
 			toolname.CodeCommentOnChange + "`. " +
 			"Disagree in a comment rather than by pushing past it."
 	case ReasonChecksFailed:
-		return "Read what failed with `" + toolname.CodeGetCheckFailures + "`, then fix it on the change's source branch, " +
-			"which makes its next revision and runs its checks again. A check its infrastructure ended " +
+		return "Fix it on the change's source branch, which makes its next revision and runs its checks again. A check its infrastructure ended " +
 			"(errored) runs again with `" + toolname.CodeRerunChecks + "`; one the code failed runs again only once the " +
 			"code changes."
 	case ReasonTargetBroken:
-		return "Get the branch green again, whichever way is faster: read what failed with " +
-			"`" + toolname.CodeGetCheckFailures + "`, then revert the change with `" + toolname.CodeRevertChange + "` — one write that " +
+		return "Get the branch green again, whichever way is faster: revert the change with `" + toolname.CodeRevertChange + "` — one write that " +
 			"opens \"Revert <repo>!<n>\" into the same target, and with `merge` also merges it as its gate " +
 			"allows — or open a change that fixes it forward. Say which on the change with " +
 			"`" + toolname.CodeCommentOnChange + "`, so the others it woke do not do it twice."

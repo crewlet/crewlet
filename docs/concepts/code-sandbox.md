@@ -71,7 +71,7 @@ The details, each load-bearing:
 
   **The record lands in two writes, and the state says which one it is at.** The turn's parked state (`internal/agent/execstate`: the round, the closed rounds, the surface and the skills it had loaded, the task, what it was asked and by whom, the items it wrote, the spend no segment has paid yet, the turn's deadline and the context it froze at its start — no conversation, since there is no engine loop to re-enter) is written by the turn as its frame unwinds, *after* the launch returns. So the launch opens the row as `launching` and the unwinding turn writes its state, flipping the row to `running` in the same compare-and-swap. In between, the job is already executing and the row has nothing to resume — so **nothing polls or claims a `launching` run**: a completion claimed in that window would find no turn to resume and would have to fail a run that finished. The window is milliseconds on an idle host and hundreds of milliseconds on a loaded one, and a trivial run is exactly the one that fits inside it.
 - **A seat runs up to its cap of runs, one per conversation.** `sandbox.max_concurrent_runs` (two where unset) is how many of a seat's runs hold it at once, and no two of them work one conversation: its own, or one a wake its steps read came from ([ADR-0169](https://github.com/crewlet/crewlet/blob/main/adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)). Each launch and each answer's resume takes a slot in the same step as its write, refused at the cap or on a busy conversation, and the answer then waits for a slot. A colleague's meet call claims a slot before any write, on the node holding the seat: the claim keeps the room and its conversation for the turn the meet starts, whose launch takes it over, and lapses after 30 seconds if no start binds it ([ADR-0169](https://github.com/crewlet/crewlet/blob/main/adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-meets-claim)). Below the cap the seat takes new work beside its runs (set to `sandbox.concurrency: auto` it [decides that itself](#a-seat-can-decide-what-it-takes-on)), except a message that waits on one of them: one of a conversation a run works, or one the seat's [router](#notes-to-a-running-run) gives a run (about its work, whoever wrote it, or a lead's to the seat). A comment is handed to the run as at the cap, and the message is then **set aside** on the inbox, unacknowledged and spending nothing, while the mail behind it flows; when the run's next job opens it is read again, and when the run leaves (settles, parks on a person, fails, is collected, or is found gone by a new owner's recovery) its waiting mail is readmitted at the head of the inbox, where a wake the run read is skipped as worked and an unread one runs as a turn of its own. An inbox holds at most 64 messages aside; past that it is held, as at the cap, until a readmit frees room. A person whose message waits so is told on its queued line. A launch's [budget floor](#budgets) counts the seat's other runs at the static floor each, since a run's spend is charged at its collection; and a checkout of a branch another of its runs pushes is refused, naming it. What follows is a seat at its cap, both of its runs working at the default of two.
-- **A seat at its cap takes no other work, and that is every turn.** While its runs hold every slot (or the seat owes an answer's resume, or a reply a run let go of), the seat **starts no turn**: not for new work, not for a colleague's message. What reaches the run meanwhile is a comment **on its work**: the seat's [router](#notes-to-a-running-run) reads the held inbox and hands the run every such comment, whoever wrote it, and a lead's message to the seat ([ADR-3065](https://github.com/crewlet/crewlet/blob/main/adr/3065-every-message-about-a-running-runs-work-joins-it.md)); a message about other work waits. And **no person's answer to a different run of the same seat is resumed meanwhile**, whether that answer is a chat reply or one given [by naming the run](#answering-a-parked-run). That is the rule, not a cost of the mechanism: an agent in the middle of its work is busy with it, and it takes up the next thing when this one is done, as a person would; resuming a second run beside the first would put two of the seat's turns in flight at once, each acting for the seat without seeing the other. So **a seat runs no more executor runs at once than its cap**. A chat reply waits on the broker with the rest of the mail and is offered when the busy run **settles or parks on its own question**, which for a long job can be hours; an answer given by naming the run travels on the seat's control topic instead, is recorded on its run at once, and its resume waits for the busy run and then runs ahead of the held mail. Nothing is lost while either waits (the reply keeps its place and the question its anchor), and a parked run whose box outlives `pause_ttl_seconds` in the meantime re-seeds from its branch when the answer arrives.
+- **A seat at its cap takes no other work, and that is every turn.** While its runs hold every slot (or the seat owes an answer's resume, or a reply a run let go of), the seat **starts no turn**: not for new work, not for a colleague's message. What reaches the run meanwhile is a comment or an event **about its work**: the seat's [router](#notes-to-a-running-run) reads the held inbox and hands the run each of them, whoever wrote or caused it, and a lead's message to the seat ([ADR-3065](https://github.com/crewlet/crewlet/blob/main/adr/3065-every-message-about-a-running-runs-work-joins-it.md)); a message about other work waits. And **no person's answer to a different run of the same seat is resumed meanwhile**, whether that answer is a chat reply or one given [by naming the run](#answering-a-parked-run). That is the rule, not a cost of the mechanism: an agent in the middle of its work is busy with it, and it takes up the next thing when this one is done, as a person would; resuming a second run beside the first would put two of the seat's turns in flight at once, each acting for the seat without seeing the other. So **a seat runs no more executor runs at once than its cap**. A chat reply waits on the broker with the rest of the mail and is offered when the busy run **settles or parks on its own question**, which for a long job can be hours; an answer given by naming the run travels on the seat's control topic instead, is recorded on its run at once, and its resume waits for the busy run and then runs ahead of the held mail. Nothing is lost while either waits (the reply keeps its place and the question its anchor), and a parked run whose box outlives `pause_ttl_seconds` in the meantime re-seeds from its branch when the answer arrives.
 - **Busy while it runs.** While its runs HOLD every slot of the seat's cap, the seat's inbox is **held** (the `sandbox` hold): the coordinator takes it as the launch that fills the last slot opens its run's row — and when a node that takes the seat over recovers runs still going, before the mailbox opens — and lifts it when one of them settles or parks on a question. The hold is taken for the attachment of the inbox the seat holds on that node, so a hold decided while the node held the seat and asked after its release detached the inbox is refused by the queue: it never gates the inbox the node attaches if it takes the seat back, which a seat retaken with nothing to recover would otherwise attach held, with nothing left to lift it. Held, nothing is fetched: the mail waits on the broker in order, nothing is held against a broker ack window during an hours-long run, no new turn starts and nothing runs at all until the run is done. The mail is still read: the seat's router hands the run each comment on its work, whoever wrote it (see [Notes to a running run](#notes-to-a-running-run)). A person's chat reply to *another* of the seat's runs waits with the rest of its mail and is offered when the run settles or parks; an answer by turn to one travels on the seat's control topic, is recorded at once, and its resume waits for the run and then runs ahead of the held mail. A run parked waiting on a human answer holds nothing — the seat works as usual, and its deliveries are offered to that question before they become turns (see [Mid-run clarification](#mid-run-clarification-ask_and_wait)).
 
   A delivery that reaches a held seat anyway (it raced the hold, or the queue refused to take it) asks for the hold again and is deferred, keeping its place at the head of the inbox — never requeued behind the seat's newer mail.
@@ -3612,16 +3612,18 @@ the job's session showing its hook took the item or by OpenCode's plugin, the
 engine records every delivery the wake stands for as worked by the turn in the
 completion ledger, so it starts no turn of its own when the seat's inbox is let
 go (its `turn_trigger_skipped` has the disposition `joined` and names the turn),
-a person's line showing it queued behind the seat moves to the turn's, the
-seat's [seen-through mark](event-system.md#inbox-batching--coalescing) for its
-thread moves to its record, and the turn is held to the answer it owes as to
-its own trigger's, by the delivery check and the review, each writer's beside
+a person's line showing it queued behind the seat moves to the turn's, and the
+turn is held to the answer it owes as to its own trigger's, by the delivery
+check and the review, each writer's beside
 the rest, one per surface or item (the row keeps the first under `reply`, read
 by every build, and the rest under `reply_also`, which an older build carries
 unread; a launch owing more than the 43 its sources can, `MaxOwedAnswers`, is
 refused for good, never written short, and its trigger is abandoned and
 recorded rather than retried); and it publishes
-`agent_turn_joined` `delivered`. A wake served and never confirmed, or never
+`agent_turn_joined` `delivered`. The read speaks for that wake alone: it moves no
+[seen-through mark](event-system.md#inbox-batching--coalescing), so an earlier
+message of its thread that the run's record had no room for still runs. A wake
+served and never confirmed, or never
 served, is not recorded worked: its delivery runs as a turn of its own once the
 run is over, and its job's end reports it `unconfirmed` or `unread`. A relaunch
 removes the job's unread wakes; a read one is the turn's, kept for every later
@@ -3777,10 +3779,30 @@ every run it is about waits on a person, the comment starts a turn of its own, a
 the seat's cap once a slot is free or the parked run goes on; its writer is told
 it waits.
 
-**Only a comment does**: a message, or a comment as it is made. An assignment, a
-closed issue, a review, a failed check, an answered decision and an edited
-comment are more than their words, so each runs as a turn of its own once the run
-whose work it is about has ended or waits on a person.
+**And what happens to its work.** A failed check, a review, an assignment, a
+closed issue, an edited comment or the alarm it works on clearing reaches the
+run as what happened: one sentence from the engine, what it names (the item, its
+link, and what else its source says of it) quoted, who did it, and any words it
+carries inside their fence. On GitHub and GitLab the sentence says whether the
+item is the seat's own or one it only takes part in. A run at work is told when
+the seat's task it works on is itself cancelled, finished or removed, and may stop
+there: that notice asks for no answer. Of two runs on one task, one is told, and one
+whose task went with its parent is not. A run that waits on a person is ended instead
+once its task is finished or cancelled, its question withdrawn (`item_finished`, under
+[When a run does not start](#when-a-run-does-not-start)). Any other notice of a task
+the seat no longer holds is news to no run. Failures that arrive together reach it as one
+message. An event is matched as a comment is, so a failed check reaches a run
+that was woken by its pull request or merge request, or that opened or wrote on
+the change through its tools; one on a branch the run only pushed with git
+matches nothing and runs as a turn of its own. An event never uses the room kept
+for the requester's and a lead's words, whoever caused it: where the rest is
+full, a run is not told that its issue was closed, and the event runs as a turn
+of its own.
+
+**What asks for a turn of its own gets one**: a mention in a description, a
+question put for a decision, an answer that picks an option, an access review,
+an atlas entry to re-check, and an event this build has no sentence for. Each
+runs once the run whose work it is about has ended or waits on a person.
 
 **A lead's message to the seat reaches a run wherever it was written.** Somebody
 who [leads the seat](organization-model.md#management-hierarchy), a person or a
@@ -3803,11 +3825,11 @@ authority of their own then runs as their turn.
 | `rule` | Why | What becomes of the message |
 |---|---|---|
 | `record_closed` | The job had ended, or the turn's ending was decided | A turn of its own |
-| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the run's requester and the seat's leads, and, while the run is in a [meet](meets.md), part for the meet's messages | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
+| `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event, and, while the run is in a [meet](meets.md), part for the meet's messages | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
 
-A comment on the work of a run that takes nothing now, and of no other, reaches the run's next job, or runs as a turn once the run
+A comment on or event about the work of a run that takes nothing now, and of no other, reaches the run's next job, or runs as a turn once the run
 ends.
 
 A message about none of the seat's runs' work starts a turn beside them where the
@@ -3826,7 +3848,8 @@ without asking, and at its cap it is asked nothing. A parked run going on takes 
 free slot unasked.
 
 The question holds what the seat needs to weigh it, and no threshold or
-default: the new work and who wants it; what each of its runs works on, for
+default: the new work and who wants it, or, of an event, what happened, what it
+names and who did it; what each of its runs works on, for
 whom and since when; what is used of each token budget that caps the seat or
 the company, and when it turns over; and each limit the harnesses its runs sign
 in with last reported. The answer is one of three:

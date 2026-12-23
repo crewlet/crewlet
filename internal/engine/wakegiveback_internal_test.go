@@ -1204,10 +1204,10 @@ func chatletPost(sender, body string) *events.Event {
 
 // WHAT A TURN IS TOLD OF AN EARLIER RUN REACHES IT: from the ledger to the
 // request a dispatch hands its turn, from that request to the task the turn
-// reads, and to the wake a triage weighs and files.
+// reads, and to the wake an intake weighs and files.
 //
 // Mutations: leave EarlierRuns off the request, off the task, or Earlier off the
-// triage's wake, and one of them says nothing; keep what the first pass of the gates
+// intake's wake, and one of them says nothing; keep what the first pass of the gates
 // read.
 func TestAnEarlierRunIsToldAllTheWayToTheReader(t *testing.T) {
 	t.Parallel()

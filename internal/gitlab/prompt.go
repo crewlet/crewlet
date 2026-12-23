@@ -52,9 +52,10 @@ var addressedEvents = map[string]bool{
 	NoteMention:   true,
 }
 
-// Addressed implements [notify.Prompt].
+// Addressed implements [notify.Prompt]: never one who only takes part, whom
+// nobody asked.
 func (Prompt) Addressed(n notify.Inbound) bool {
-	return addressedEvents[n.Metadata["event_type"]]
+	return addressedEvents[n.Metadata["event_type"]] && n.Metadata[TakesPartField] == ""
 }
 
 // WakesActor implements [notify.Prompt]: only a failed pipeline.
@@ -136,6 +137,10 @@ func (Prompt) Provenance(n notify.Inbound, parties notify.Parties) notify.Proven
 func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	var b strings.Builder
 	switch reason := n.Metadata["event_type"]; {
+	case n.Metadata[TakesPartField] != "":
+		// THE THREAD ALONE BROUGHT THEM: every shape below tells a seat what
+		// became of its own item and what to do about it.
+		watching(&b, n, parties)
 	case reason == MRReview:
 		reviewRequested(&b, n, parties)
 	case reason == MRAssigned || reason == IssueAssigned:
@@ -159,9 +164,47 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	return b.String()
 }
 
+// did is what each event that is no note did, by routing reason: the sentence its
+// prompt opens on, and what a run already working on the item is told
+// ([notify.Happening]). A reason not here is told to no run, so its event runs as
+// a turn of its own: a mention, since a description somebody wrote is an ask to
+// the seat, and whatever a later release adds.
+var did = map[string]string{
+	MRReview:       "You have been requested to review a merge request.",
+	MRAssigned:     "You have been assigned a merge request.",
+	IssueAssigned:  "You have been assigned an issue.",
+	PipelineFailed: "A pipeline you triggered has FAILED.",
+	IssueClosed:    "An issue you are assigned to was CLOSED.",
+
+	mrStateChange("approval"):   "A merge request you take part in was approved.",
+	mrStateChange("approved"):   "A merge request you take part in was approved.",
+	mrStateChange("unapproval"): "An approval of a merge request you take part in was withdrawn.",
+	mrStateChange("unapproved"): "An approval of a merge request you take part in was withdrawn.",
+	mrStateChange("merge"):      "A merge request you take part in was merged.",
+	mrStateChange("close"):      "A merge request you take part in was closed without being merged.",
+}
+
+// didToOthers is [did] for somebody who only takes part ([TakesPartField]), where
+// it says what the item is to the seat it is about: a run told an issue it holds
+// was closed would stop work that is not its own.
+var didToOthers = map[string]string{IssueClosed: "An issue you take part in was closed."}
+
+// happened is what the event meta describes did, as its recipient is told it; ""
+// for one with no sentence.
+func happened(meta map[string]string) string {
+	reason := meta["event_type"]
+	if meta[TakesPartField] != "" && didToOthers[reason] != "" {
+		return didToOthers[reason]
+	}
+	return did[reason]
+}
+
+// opening is the sentence n's prompt opens on ([happened]).
+func opening(n notify.Inbound) string { return happened(n.Metadata) + "\n\n" }
+
 // reviewRequested: somebody wants this seat to look at a diff.
 func reviewRequested(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("You have been requested to review a merge request.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Merge request", n)
 	b.WriteString("**Requested by:** " + senderLabel(n, parties) + "\n\n" +
 		"**Description:**\n" + orElse(n.Body, "(no description)") + "\n")
@@ -179,7 +222,7 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	if mr {
 		kind = "merge request"
 	}
-	b.WriteString("You have been assigned " + article(kind) + " " + kind + ".\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, capitalize(kind), n)
 	b.WriteString("**Assigned by:** " + senderLabel(n, parties) + "\n\n" +
 		"**Description:**\n" + orElse(n.Body, "(no description)") + "\n\n")
@@ -212,7 +255,7 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // pipeline ran for or, on a branch push, the bare project — and "Merge
 // request: nimbus/api" named a merge request that does not exist.
 func pipelineFailed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("A pipeline you triggered has FAILED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Pipeline", n)
 	b.WriteString("**Triggered by:** " + senderLabel(n, parties) + "\n")
 	b.WriteString("\nYou are being told about your own action deliberately." +
@@ -264,17 +307,19 @@ func diffLine(n notify.Inbound) string {
 // way of it. An agent that keeps working on a closed issue is spending a
 // budget on a deliverable nobody will take.
 func issueClosed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("An issue you are assigned to was CLOSED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Issue", n)
-	b.WriteString("**Closed by:** " + senderLabel(n, parties) + "\n")
-	b.WriteString("\nStop any in-flight work on it.\n")
+	b.WriteString("**Closed by:** " + senderLabel(n, parties) + "\n\nStop any in-flight work on it.\n")
 }
 
 // watching: thread activity on something this seat merely follows.
 func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	reason := n.Metadata["event_type"]
-	b.WriteString("Activity on the code host reached you: " +
-		orElse(reason, "an update") + ".\n\n")
+	if happened(n.Metadata) != "" {
+		b.WriteString(opening(n))
+	} else {
+		b.WriteString("Activity on the code host reached you: " + orElse(reason, "an update") + ".\n\n")
+	}
 	writeRef(b, "On", n)
 	b.WriteString("**By:** " + senderLabel(n, parties) + "\n" + diffLine(n))
 	if n.Body != "" {
@@ -331,6 +376,10 @@ func ItemRef(metadata map[string]string) string {
 	}
 	return ""
 }
+
+// TakesPartField is the metadata key set where the thread's participants list
+// alone brought the event to its recipient.
+const TakesPartField = "takes_part"
 
 // ProjectIDField is the metadata key carrying the project's numeric id: the
 // one part of an item's identity a rename or a transfer does not change.
