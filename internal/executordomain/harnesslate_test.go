@@ -578,6 +578,33 @@ func TestALateTurnMakesRoomAsInOrder(t *testing.T) {
 	}
 }
 
+// WHAT A LATE TURN BROUGHT IS AS OLD AS ITS TURN: the next to need room in a full set
+// takes the late one's before what was written since, though that landed first.
+//
+// Mutation, red: go by when a file landed.
+func TestALateTurnsFileGoesBeforeWhatWasWrittenSince(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	note := func(path string) executorkeep.FileChange { return unloadedOf(memory(path, nil, some("said"))) }
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/first.md", nil, some("said"))))
+	taken := takenNow(t, n)
+	var newer []executorkeep.FileChange
+	for i := range executorkeep.HarnessSetMaxFiles - 2 {
+		newer = append(newer, note(fmt.Sprintf("notes/a-%03d.md", i)))
+	}
+	applyTurn(t, w, turnOf(newTurnID(), newer...))
+	if res := applyTurn(t, w, filedAt(turnOf(newTurnID(), note("notes/late.md")), taken)); !res.LeftOut.Empty() {
+		t.Fatalf("the premise: the late turn left out %+v", res.LeftOut)
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), memory("memory/next.md", nil, some("said"))))
+	if len(res.LeftOut.Files) != 1 || res.LeftOut.Files[0].Path != "notes/late.md" ||
+		res.LeftOut.Files[0].Why != executorkeep.LeftEvicted {
+		t.Errorf("the next turn's note pushed out %+v, want the late turn's file alone", res.LeftOut.Files)
+	}
+}
+
 // TURNS THAT WAITED LEAVE THE SET THEY HAD LEFT IN ORDER, over random histories that
 // fill it: files a harness loads, files it never does and, in every second one, files
 // it writes again, which later runs rewrite. All waiting and applied in order, the set

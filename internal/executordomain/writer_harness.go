@@ -1669,6 +1669,21 @@ func (p *harnessPlanner) since(path string) executorkeep.Since {
 	}
 }
 
+// wroteAt is the instant f's newest entry is as of: its writer's, never when that
+// landed, which for one that waited is later. Its landing where a turn's is not known
+// or no turn wrote it.
+func (p *harnessPlanner) wroteAt(f *HarnessFile) int64 {
+	at, known := int64(math.MinInt64), len(f.Entries) > 0
+	for _, e := range f.Entries {
+		of, ok := p.snap.basis.turns[e.Turn]
+		at, known = max(at, of), known && ok
+	}
+	if !known {
+		return store.EncodeTime(f.WrittenAt)
+	}
+	return at
+}
+
 // linedSince is every file an index's line names that was written after a late
 // turn was filed, none for one in order. The turn never saw the line, so a file it
 // removed that one names stands with it: a newer run keeps it. A line that says
@@ -2126,7 +2141,7 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 		}
 	}
 	oldest := func(a, b HarnessFile) int {
-		return cmp.Or(a.WrittenAt.Compare(b.WrittenAt), strings.Compare(a.Path, b.Path))
+		return cmp.Or(cmp.Compare(p.wroteAt(&a), p.wroteAt(&b)), strings.Compare(a.Path, b.Path))
 	}
 	slices.SortStableFunc(evictable, oldest)
 	slices.SortStableFunc(newer, oldest)
