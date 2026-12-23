@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
@@ -279,6 +280,44 @@ func TestTheCopilotPointIsAskedAsTheRunStarts(t *testing.T) {
 	}
 	if _, err := os.Lstat(paths.CopilotPoint()); !os.IsNotExist(err) {
 		t.Errorf("the question left its scratch (%v)", err)
+	}
+}
+
+// WHAT A QUESTION READS IS THERE BEFORE ITS HARNESS STARTS. A harness's own shell
+// makes the file it answers in only once the fifo between them is open, just as
+// the question starts to read it, so a missing file's complaint could be the
+// reason a person was given in place of the harness's own. The question runs as
+// it is, up to the line that starts the harness.
+//
+// Mutation: drop either line that makes the file, and its case goes red.
+func TestWhatAQuestionReadsIsThereBeforeItsHarnessStarts(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		box    func(*testing.T) sandbox.Sandbox
+		script func(context.Context, Paths, sandbox.PointAsk) (string, error)
+		file   string
+	}{
+		"codex": {func(t *testing.T) sandbox.Sandbox { return codexPointBox(t, nil) }, codexPointScript, codexConfigFile},
+		"copilot": {func(t *testing.T) sandbox.Sandbox { return copilotPointBox(t, "1.0.129", nil) },
+			func(ctx context.Context, paths Paths, ask sandbox.PointAsk) (string, error) {
+				return copilotPointScript(ctx, paths, ask, time.Second)
+			}, "said"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := tc.box(t)
+			script, err := tc.script(t.Context(), PathsFor(box), sandbox.PointAsk{Model: "m"})
+			starts := strings.Index(script, ` < "$gt/in"`)
+			if err != nil || starts < 0 {
+				t.Fatalf("the question starts no harness on its fifo (%v):\n%s", err, script)
+			}
+			before := script[:strings.LastIndex(script[:starts], "\n")+1]
+			res, err := box.Exec(t.Context(), "sh -c "+shellword.Quote(before+`ls "$gt"`), sandbox.ExecOptions{})
+			if err != nil || res.ExitCode != 0 || !slices.Contains(strings.Fields(res.Stdout), tc.file) {
+				t.Errorf("as its harness starts the question holds %q (%v, %d, %s), want %q among them", res.Stdout, err,
+					res.ExitCode, res.Stderr, tc.file)
+			}
+		})
 	}
 }
 
