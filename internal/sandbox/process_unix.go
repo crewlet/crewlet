@@ -144,10 +144,11 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	copies.Go(func() { failed[0] = copyOutput(stdout, outPipe) })
 	copies.Go(func() { failed[1] = copyOutput(stderr, errPipe) })
 	var state *os.ProcessState
-	done := make(chan error, 1)
+	done, reaped := make(chan error, 1), make(chan struct{})
 	go func() {
 		var unwaited error
 		state, unwaited = waitOf(proc.Process, cmd.env[BoxMarkVar])
+		close(reaped)
 		copies.Wait()
 		// A copy that failed says nothing of a command that failed itself, which
 		// may be why.
@@ -164,7 +165,7 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 		return state, stdinUnread(held)
 	case <-ctx.Done():
 	}
-	killSession(leader)
+	killSession(leader, reaped)
 	select {
 	case err := <-done:
 		if err != nil {
@@ -182,10 +183,20 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	return nil, ctx.Err()
 }
 
-// killSession kills what is left of the session of a command, its leader reaped or
-// not, and never a group that has its pid by now ([procgroup.Leader.Current]).
-func killSession(leader procgroup.Leader) {
-	switch current, err := leader.Current(); {
+// killSession kills what is left of the session of a command, and never a group that
+// has its pid by now ([procgroup.Leader.Current]). WHERE THAT CANNOT BE READ, as on a
+// node with no file descriptor free, it kills all the same until the leader is reaped:
+// the pid is its own till then, and no other kill comes.
+func killSession(leader procgroup.Leader, reaped <-chan struct{}) {
+	current, err := leader.Current()
+	if err != nil {
+		select {
+		case <-reaped:
+		default:
+			current, err = true, nil
+		}
+	}
+	switch {
 	case err != nil:
 		localLog.Warn("local_sandbox_signal_withheld", "signal", "kill", "pgid", leader.PID, "error", err.Error(),
 			"detail", "whether the process group is still the command's could not be read, so the signal is not "+

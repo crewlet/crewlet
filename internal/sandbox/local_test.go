@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -2171,14 +2172,92 @@ sleep 300`},
 }
 
 // THE KILL OF A COMMAND NEVER REACHES A STRANGER that has its pid by now: it may come
-// once the command is reaped, its output held by a process elsewhere.
+// once the command is reaped, its output held by a process elsewhere. With no file
+// descriptor free nothing says whose the pid is, and the kill is withheld.
 //
-// Mutation: kill the group by its pid alone, and the stranger dies.
+// Mutation: kill the group by its pid alone, always or where that can't be checked, and
+// the stranger dies.
+//
+// NOT PARALLEL: it takes every descriptor this process may open.
 func TestTheKillOfACommandSparesALaterHolderOfItsPid(t *testing.T) {
-	t.Parallel()
-	stranger := startStranger(t)
-	killSession(recycled(stranger))
+	stranger, reaped := startStranger(t), make(chan struct{})
+	close(reaped)
+	killSession(recycled(stranger), reaped)
 	assertUntouched(t, stranger, "after the kill")
+	giveBack := takeDescriptors(t)
+	_, unread := recycled(stranger).Current()
+	killSession(recycled(stranger), reaped)
+	giveBack()
+	if unread == nil {
+		t.Fatal("premise: whose pid it is could be read with no descriptor free")
+	}
+	assertUntouched(t, stranger, "after a kill that could not be checked")
+}
+
+// A NODE WITH NO FILE DESCRIPTOR FREE STILL ENDS A COMMAND at its timeout: whose group
+// has its pid can't be read then, and it is the command's until that is reaped.
+//
+// Mutation: withhold every kill that can't be checked, and the command runs on for
+// good.
+//
+// NOT PARALLEL: it takes every descriptor this process may open.
+func TestACommandIsKilledWithNoDescriptorFree(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runHost(ctx, hostCommand{argv: []string{"/bin/sh", "-c", `echo $$ > "$DIR/pid"; sleep 300; :`},
+			timeout: time.Hour, env: map[string]string{"PATH": os.Getenv("PATH"), "DIR": dir}})
+		done <- err
+	}()
+	pid := readPID(t, filepath.Join(dir, "pid"))
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	giveBack := takeDescriptors(t)
+	cancel()
+	err := <-done
+	giveBack()
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("the command answered %v, want its cancel", err)
+	}
+	if !procgrouptest.AwaitGone(t, pid, 30*time.Second) {
+		t.Error("the command runs on past its end")
+	}
+}
+
+// takeDescriptors opens files until this process may open no more, held to a few
+// hundred, and answers what gives them back.
+func takeDescriptors(t *testing.T) func() {
+	t.Helper()
+	var was syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
+		t.Fatal(err)
+	}
+	few := was
+	few.Cur = min(few.Cur, 256)
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &few); err != nil {
+		t.Fatal(err)
+	}
+	var taken []*os.File
+	giveBack := sync.OnceFunc(func() {
+		for _, f := range taken {
+			_ = f.Close()
+		}
+		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(giveBack)
+	for {
+		f, err := os.Open(os.DevNull)
+		if errors.Is(err, syscall.EMFILE) {
+			return giveBack
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken = append(taken, f)
+	}
 }
 
 func TestControlOutputIsBoundedRatherThanTheEnginesMemory(t *testing.T) {
