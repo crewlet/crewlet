@@ -30,6 +30,8 @@ func init() {
 	events.Register[IAMStepUpCompleted]()
 	events.Register[IAMCredentialMinted]()
 	events.Register[IAMCredentialRevoked]()
+	events.Register[IAMDeviceAdded]()
+	events.Register[IAMDeviceRemoved]()
 	events.Register[IAMGrantsChanged]()
 	events.Register[IAMRecoveryCodeUsed]()
 	events.Register[IAMSecondFactorThrottled]()
@@ -477,6 +479,54 @@ func (e IAMCredentialRevoked) Actor() string { return e.By }
 func (e IAMCredentialRevoked) Summary() string {
 	return fmt.Sprintf("%s revoked for %s", credentialWord(e.Kind),
 		orSomebody(e.Owner, ""))
+}
+
+// IAMDeviceAdded is a browser a person turned notifications on in. It is told
+// what waits on them past the end of the session it was added from, so one they
+// do not know is a row worth reading.
+type IAMDeviceAdded struct {
+	// Device is its id, which opens nothing.
+	Device string `json:"device"`
+	Person string `json:"person"`
+	Login  string `json:"login"`
+
+	// Lineage is the session it was added from.
+	Lineage string `json:"lineage"`
+	Remote  string `json:"remote"`
+}
+
+// EventType is the "iam_device_added" wire type.
+func (IAMDeviceAdded) EventType() string { return "iam_device_added" }
+
+// Actor is the person it was added for, who alone may add one.
+func (e IAMDeviceAdded) Actor() string { return e.Login }
+
+// Summary says whose.
+func (e IAMDeviceAdded) Summary() string {
+	return lead(orSomebody(e.Login, e.Person), "turned notifications on in a browser")
+}
+
+// IAMDeviceRemoved is a person ending one of their devices from wherever they
+// are. One that is over with its session, or was unseen for months, is no row:
+// whatever ended the session wrote its own.
+type IAMDeviceRemoved struct {
+	Device string `json:"device"`
+	Person string `json:"person"`
+	By     string `json:"by"`
+	// OperatorID is the credential By acted through — see
+	// [IAMSessionEnded.OperatorID].
+	OperatorID string `json:"operator_id,omitempty"`
+}
+
+// EventType is the "iam_device_removed" wire type.
+func (IAMDeviceRemoved) EventType() string { return "iam_device_removed" }
+
+// Actor is who removed it.
+func (e IAMDeviceRemoved) Actor() string { return e.By }
+
+// Summary says whose.
+func (e IAMDeviceRemoved) Summary() string {
+	return lead(orSomebody(e.By, e.Person), "turned notifications off in one of their browsers")
 }
 
 // IAMGrantsChanged is one write that changed what a person may do to the

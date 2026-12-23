@@ -288,7 +288,8 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 		// WHAT OF IT IS A CREDENTIAL, which only this side can tell.
 		Secrets: launchSecrets(entry, own, run.env),
 		// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
-		SignInID: signIn,
-		NoLogin:  run.signIn.replacesLogin(),
+		SignInID:  signIn,
+		NoLogin:   run.signIn.replacesLogin(),
+		EntryVars: run.entryVars,
 	}, nil
 }

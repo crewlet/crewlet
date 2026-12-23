@@ -99,6 +99,14 @@
 // the change removed or left out ([Index]'s Refers, [Unlink]), so no line
 // names a file the seat does not keep.
 //
+// CLAUDE CODE'S INDEX IS LAID FOR ITS RUN AND STORED IN ITS OWN ORDER: the
+// harness loads the index's first lines alone, so a launch orders them by the
+// project each note's header names ([OrderClaudeIndex], [NoteProjects]) and
+// puts what `MEMORY.md` has no room for in a second file ([CutClaudeIndex]). A
+// take makes one index of the two ([JoinClaudeIndex]), a file of it that is gone
+// or empty saying nothing of its lines ([KeepClaudeIndex]); the merge goes by the
+// file a line names, so no run's order reaches the store.
+//
 // ONE SUBJECT PER (SEAT, HARNESS), NOT PER FILE: a turn's diff spans files,
 // the index rule edits a second file in the same change, and the set's bounds
 // count every file, so all are decided from one snapshot; a seat runs at most

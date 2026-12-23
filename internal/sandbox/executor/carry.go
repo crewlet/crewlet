@@ -56,7 +56,8 @@ type sessionRecord struct {
 	from string
 	// why is why a run asked to continue a session started a new one
 	// ([sandbox.Result.FellBack]), as the box holds it: bounded by its one
-	// reader, where the result is built ([Runner.Collect]). "" for other runs.
+	// reader, where the result is built ([Runner.Collect]). "" for a run that
+	// continued, whatever the record's line says: a lost session is counted by it.
 	why string
 	// refused is the record's `refused` line, raw: the loss under which the
 	// run's script refused the session and started anew
@@ -76,8 +77,9 @@ type sessionRecord struct {
 	// unchecked is the record's `unchecked` line: what the launch could not
 	// check of its box, or loses, on the harness's release there
 	// ([hermesUnchecked]) or of the session it continues ([piUnchecked],
-	// [piEarlier], [piBehind]), or whose sign-in the run uses ([signInKept]); ""
-	// where nothing. Hermes's, Pi's and Claude Code's write one.
+	// [piEarlier], [piBehind], the Qwen Code helper's gapSaid), or whose sign-in the
+	// run uses ([signInKept]); "" where nothing. Hermes's, Pi's, Qwen Code's and
+	// Claude Code's write one.
 	unchecked string
 }
 
@@ -139,8 +141,11 @@ func parseSessionRecord(text string) sessionRecord {
 			rec.release = value
 		}
 	}
-	if rec.continued && len(from) <= recordFromMax {
-		rec.from = from
+	if rec.continued {
+		rec.why = ""
+		if len(from) <= recordFromMax {
+			rec.from = from
+		}
 	}
 	return rec
 }
@@ -756,8 +761,7 @@ func releaseReads(version string) bool {
 // taken for a current release's, which a box older than its writer would then
 // continue.
 func writerNamedNoRelease(harness string) string {
-	return fmt.Sprintf("the session was written by a %s that named no release this build reads, so no "+
-		"box continues it", harness)
+	return fmt.Sprintf("the %s that wrote the session named no release this build reads, so no box continues it", harness)
 }
 
 // carriedOlder is the reason a box's release cannot continue a session a newer

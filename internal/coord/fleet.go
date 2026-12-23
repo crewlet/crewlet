@@ -912,16 +912,18 @@ type Plane interface {
 // The node's scheduled_runs table stays as its audit record.
 type Fires interface {
 	// ClaimFire records one runner's claim on a minute and reports whether
-	// THIS caller wrote it. The runner may be empty, which is the claim a
-	// catchup skip makes: it resolved no runner, and an empty runner is a
-	// claim of its own beside every named one.
+	// THIS CLAIM holds it: the record names claim, written by this call or
+	// by an earlier one that went unanswered. A caller asks again under one
+	// id while it gets an error, and never once it was answered. The runner
+	// is empty for a catchup skip: a claim of its own beside every named one.
 	//
 	// FAILS CLOSED, which is the opposite polarity to [Ledger] and
 	// deliberately so. That one asks "has this work been done", whose safe
 	// answer is to re-run; this one asks "may I start", whose safe answer
 	// is to wait for the next tick. An error yields (false, err) and the
-	// caller must NOT dispatch. An empty minute is an error.
-	ClaimFire(ctx context.Context, minute, runner string, at time.Time) (bool, error)
+	// caller must NOT dispatch. An empty minute is an error, and so is a
+	// claim with no id.
+	ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error)
 
 	// FireMinuteClaimed reports whether any claim on the minute is held,
 	// for any runner or for none.
@@ -1701,6 +1703,8 @@ type Fleet interface {
 	IssueReports
 	InsightRecords
 	PlatformMails
+	PushDevices
+	PushTolds
 	CompanyExports
 	OAuthGrants
 	OAuthSignIns

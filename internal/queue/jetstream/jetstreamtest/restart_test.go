@@ -100,6 +100,52 @@ func TestARestartedMemberRejoinsAsItself(t *testing.T) {
 	}
 }
 
+// A FLEET'S READER RESET ON A TRIMMED LOG STARTS WHERE THE LOG DOES, and one reset past the
+// log's end where it was asked to, over and over under its one name: the metadata log
+// applies each delete before the next create, and what the broker answers of the new one is
+// taken for its place, not for the deleted reader's.
+func TestAFleetsReaderResetOnATrimmedLogStartsWhereTheLogDoes(t *testing.T) {
+	c := StartCluster(t, 3, js.Config{})
+	leaderOf(t, c)
+	q := c.Client(t, 0)
+	spec := js.DomainStream{Name: "CREWLET_TRIMMED_LOG", Subjects: []string{"crewlet.trimmed.>"},
+		MaxBytes: 1 << 20, Duplicates: time.Minute}
+	if err := q.EnsureDomainStream(t.Context(), spec); err != nil {
+		t.Fatalf("provision a replicated log: %v", err)
+	}
+	log, err := q.DomainLog(t.Context(), spec.Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	for n := range 8 {
+		if err := landAppend(t.Context(), c, log, spec.Name, "crewlet.trimmed.a", fmt.Sprintf("m-%d", n),
+			[]byte("a record")); err != nil {
+			t.Fatalf("append record %d: %v", n, err)
+		}
+	}
+	if err := log.Purge(t.Context(), 5); err != nil {
+		t.Fatalf("trim the log below 5: %v", err)
+	}
+	reader, err := q.DomainConsumer(t.Context(), spec.Name, "node-a", 0)
+	if err != nil {
+		t.Fatalf("open the reader: %v", err)
+	}
+	for round := range 5 {
+		if err := reader.Reset(t.Context(), 12); err != nil {
+			t.Fatalf("round %d: reset past the log's end: %v", round, err)
+		}
+		if err := reader.Reset(t.Context(), 1); err != nil {
+			t.Fatalf("round %d: reset below the log's first record: %v", round, err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		msgs, err := reader.Fetch(ctx, 1, 0, 30*time.Second)
+		cancel()
+		if err != nil || len(msgs) != 1 || msgs[0].Seq != 5 {
+			t.Fatalf("round %d: the reader was handed %v (%v), want the record at 5", round, msgs, err)
+		}
+	}
+}
+
 // landAppend appends one record to the replicated log named stream through log
 // and answers once it has landed, asking again under the same message id.
 //

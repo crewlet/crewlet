@@ -136,6 +136,7 @@ import type { CoverageFacts } from "~/components/work.tsx";
 import type { FleetAnswer } from "~/protocol/index.ts";
 import { capsOf, keyRow, useKeymap } from "./keymap.ts";
 import { hearDesktop } from "./desktopFrame.ts";
+import { useInUse } from "./inUse.ts";
 import { foldForBrowser, setRailShape, useRailShape } from "./sidebar/railShape.ts";
 import { useModalLayerOpen } from "~/lib/keys.ts";
 import { runningTarget } from "~/lib/turns.ts";
@@ -690,6 +691,10 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
     socket.watch(viewer.owner);
     return () => socket.watch("");
   }, [socket, viewer.owner, watchesInbox]);
+
+  // AND WHETHER THEY ARE AT IT, on every screen, so a device of theirs is not
+  // told what is in front of them here.
+  useInUse(socket);
 
   // THE FRAME'S KEYS, by row — `keymap.ts` says which key each one is.
   const [legendOpen, setLegendOpen] = useState(false);

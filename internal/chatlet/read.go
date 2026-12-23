@@ -835,8 +835,12 @@ func (r *Reader) rail(ctx context.Context, tx *sql.Tx, who string,
 		}
 		out.Channels = append(out.Channels, summary)
 	}
-	if err := attachParticipants(ctx, tx, out.Channels, direct); err != nil {
+	people, err := participantsOf(ctx, tx, direct)
+	if err != nil {
 		return ChannelListing{}, err
+	}
+	for i := range out.Channels {
+		out.Channels[i].Participants = people[out.Channels[i].Channel.ID]
 	}
 	sortRail(out.Channels)
 	if q.Unread {
@@ -1098,8 +1102,8 @@ const unreadStatement = `
 	 WHERE t.version > ? AND (t.author_handle <> ? OR t.author_kind = '` + string(AuthorSystem) + `')
 	   AND t.deleted_at IS NULL`
 
-// attachParticipants fills in who is in each DIRECT conversation, in one
-// statement for the whole rail.
+// participantsOf is who is in each of the DIRECT conversations, by room id, in
+// one statement for them all.
 //
 // A direct conversation has no name — its identity is derived from the sorted
 // handles of the people in it — so the handles ARE what a client renders it
@@ -1107,11 +1111,12 @@ const unreadStatement = `
 // rather than one per room for the reason the wiki's label read gives: a
 // person in forty conversations would otherwise take forty round trips to draw
 // one rail.
-func attachParticipants(ctx context.Context, tx *sql.Tx, summaries []ChannelSummary,
-	direct []string) error {
+func participantsOf(ctx context.Context, tx *sql.Tx, direct []string) (
+	map[string][]string, error) {
 
+	out := make(map[string][]string, len(direct))
 	if len(direct) == 0 {
-		return nil
+		return out, nil
 	}
 	args := make([]any, 0, len(direct))
 	for _, id := range direct {
@@ -1122,24 +1127,18 @@ func attachParticipants(ctx context.Context, tx *sql.Tx, summaries []ChannelSumm
 		  WHERE channel_id IN (`+placeholders(len(direct))+`)
 		  ORDER BY channel_id, handle`, args...)
 	if err != nil {
-		return fmt.Errorf("chatlet: read the participants of a rail's "+
+		return nil, fmt.Errorf("chatlet: read the participants of direct "+
 			"conversations: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	at := make(map[string]int, len(summaries))
-	for i, summary := range summaries {
-		at[summary.Channel.ID] = i
-	}
 	for rows.Next() {
 		var id, handle string
 		if err := rows.Scan(&id, &handle); err != nil {
-			return fmt.Errorf("chatlet: scan a conversation's participant: %w", err)
+			return nil, fmt.Errorf("chatlet: scan a conversation's participant: %w", err)
 		}
-		if i, ok := at[id]; ok {
-			summaries[i].Participants = append(summaries[i].Participants, handle)
-		}
+		out[id] = append(out[id], handle)
 	}
-	return rows.Err()
+	return out, rows.Err()
 }
 
 // sortRail orders a person's rooms the way they read them: newest activity

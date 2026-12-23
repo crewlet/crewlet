@@ -103,7 +103,7 @@ func signInCases() []signInCase {
 			// is the sign-in.
 			name: "a harness that keeps no login", agent: "qwen-code",
 			overrides: map[string]any{"credential_paths": []any{}, "subscription_args": []any{},
-				"refresh_keys": nil, "identity_keys": nil},
+				"refresh_keys": nil, "token_keys": nil, "identity_keys": nil},
 			problem: "set auth.mode: api-key and give the key as auth.api_key (the harness reads it from OPENAI_API_KEY)",
 			without: "-from-host",
 		},

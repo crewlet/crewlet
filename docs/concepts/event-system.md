@@ -70,6 +70,12 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
+# Who is using the dashboard now, on whichever node serves it (ADR-0038): one
+# fleet-wide subject every node tells the others on, at most every fifteen
+# seconds per person. Ephemeral, sealed and outside every log's wildcard, as the
+# rooms are
+crewlet.people.using
+
 # A seat's browser, watched (ADR-0182) and handed back (ADR-0191): two
 # subjects per node, on which a person's node asks the node holding the seat,
 # SIGNED, to watch or read a job's browser, or to carry out their input to it,
@@ -291,7 +297,7 @@ A decision settles the delivery: it is recorded worked, under the run that took 
 
 A run joined in an open meet waits for its next message in one of two ways:
 
-- **Held**: the wait call is held for at most 4 minutes, under the tightest harness's park and the prompt cache. It returns the messages handed to it (one from each other seat at most), or early, as soon as other mail waits for the run, so a listening run still hears its requester and its lead. It also returns when the meet's record says the meet closed or the seat is out of it, and at its bound with nothing, naming who was asked and has not answered. A message handed to a call cut on the way is filed as the run's note, once.
+- **Held**: the wait call is held for at most 4 minutes, under the tightest harness's park and the prompt cache. It returns the messages handed to it (one from each other seat at most), or early, for other mail its model has not been handed, so a listening run still hears its requester and its lead. Mail a hook handed over ends no later wait, though the run's record calls it unread until the job's session [shows it taken](code-sandbox.md#notes-to-a-running-run). Any other message ends one wait that begins with it, and another only once the run was handed mail since: nothing says when a model took what a poll queued in its box, or that no step will hand a message over. It also returns when the meet's record says the meet closed or the seat is out of it, and at its bound with nothing, naming who was asked and has not answered. A message handed to a call cut on the way is filed as the run's note, once.
 - **Parked**: the run ends its turn on an ask put to nobody. It holds no slot and spends nothing until the meet's next message, or other mail for it, carries it on in its own session. What comes between the ask and the park counts too, except a comment or an event the job can still read.
 
 A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined with no live wait and a run that holds its slot and waits on nothing. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused.
@@ -316,14 +322,14 @@ So every node creates the subscription behind **every agent seat in the company*
 
 - the inbound router NAKs the delivery and the broker redelivers it;
 - a park's NAK returns the partition;
-- the scheduler confirms the seat's mailbox **before** it claims the fire, so a refusal leaves nothing behind, and a deferred fire is retried on the next tick (see [Scheduling](scheduling.md#fires-that-wait-for-a-seats-mailbox)).
+- the scheduler confirms the seat's mailbox **before** it claims the fire, so a refusal leaves nothing behind, and a deferred fire is retried on the next tick (see [Scheduling](scheduling.md#fires-that-wait-to-be-sent)).
 
 So a trigger aimed at a seat nobody is running yet **waits** instead of vanishing:
 
 - during boot and during a rollout, where seats are claimed a few per sweep and the rest are briefly unowned;
 - for a seat whose placement no live node matches (a role pinned to a node that is down, or carrying a label nobody has). The sweep reports those as `seats_unplaceable`; their work accumulates and drains the moment a matching node appears.
 
-When the resolved target is a **[human seat](humans-in-the-org.md)**, the event is skipped: a human has no inbox and no turn to wake, and the engine never sends as itself. These internal events route to agents only; the human is notified natively by the PM tool / Slack where the work lives (and agents reach humans through their own colleague-surface tools with an @-mention). Inbound external-surface webhooks addressed to a human are likewise recorded as an info-level skip, not an undeliverable warning.
+When the resolved target is a **[human seat](humans-in-the-org.md)**, the event is skipped: a human has no mailbox and no turn to wake, and on a vendor's surface the engine never sends as itself. These internal events route to agents only; the human is notified natively by the PM tool / Slack where the work lives (and agents reach humans through their own colleague-surface tools with an @-mention). Inbound external-surface webhooks addressed to a human are likewise recorded as an info-level skip, not an undeliverable warning.
 
 ---
 
@@ -1169,6 +1175,9 @@ iam_login_failures         # ONE per node per minute that had a failure, from
                            # what was presented, and never whom it named
 iam_stepup_completed       # a signed-in person confirming who they are
 iam_credential_minted, iam_credential_revoked, iam_mfa_reset
+iam_device_added           # a person turning notifications on in a browser
+iam_device_removed         # a person removing one of their devices. One that is
+                           # over with its session is no row: the session's is
 iam_invitation_cancelled   # an unredeemed invitation withdrawn: which one and
                            # by whom, never the address. It frees the address
                            # and the human seat the invitation held

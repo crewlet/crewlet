@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
@@ -251,6 +252,57 @@ func TestWhatTheSourceCannotGiveBackIsNamedAndNotStored(t *testing.T) {
 	}
 	if len(r.Files) != 2 || damaged != 1 {
 		t.Fatalf("the report names %+v, want one missing and one damaged file", r.Files)
+	}
+}
+
+// unreadFrom is a source that cannot read one object, by its name or part of the
+// way through its bytes.
+type unreadFrom struct {
+	*memobj.Backend
+	name   string
+	midway bool
+}
+
+var errUnread = errors.New("the broker cannot read a message it holds")
+
+func (b unreadFrom) Get(ctx context.Context, name string, off, length int64) (io.ReadCloser, error) {
+	if name != b.name {
+		return b.Backend.Get(ctx, name, off, length)
+	}
+	if !b.midway {
+		return nil, errUnread
+	}
+	return io.NopCloser(io.MultiReader(strings.NewReader("fi"), iotest.ErrReader(errUnread))), nil
+}
+
+// A FILE THE SOURCE CANNOT READ NOW IS NOT ONE IT CANNOT GIVE BACK: the pass
+// fails and names no file, so no fleet is moved without it, and the next pass
+// copies it.
+//
+// Mutation: count every failed read as unreadable, and the pass is done.
+func TestAFileTheSourceCannotReadNowFailsThePass(t *testing.T) {
+	t.Parallel()
+	for name, midway := range map[string]bool{"at its first byte": false, "part of the way": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, 1)
+			whole := f.store
+			for k := range f.src.named {
+				unread, err := objstore.NewStore(unreadFrom{Backend: f.from, name: k.Name(), midway: midway})
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.store = unread
+			}
+			fence := func(context.Context) error { return nil }
+			if r, err := f.final(fence); !errors.Is(err, errUnread) || r.Unreadable != 0 || len(r.Files) != 0 {
+				t.Fatalf("a final pass over a file the source cannot read = %+v, %v; want it failed", r, err)
+			}
+			f.store = whole
+			if r, err := f.final(fence); err != nil || r.Copied != 1 || !r.Done() {
+				t.Fatalf("the pass after it = %+v, %v; want the file copied", r, err)
+			}
+		})
 	}
 }
 

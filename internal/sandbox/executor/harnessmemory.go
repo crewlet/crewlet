@@ -280,8 +280,9 @@ type memoryStore struct {
 
 	// Told is where and how the harness keeps what the seat saves, in words
 	// naming the harness: for a memoryOn harness that would not otherwise find
-	// it ([MemoryNotes]), and for every memoryVendor one, where its vendor
-	// keeps it and who can see and delete it ([MemoryElsewhere]); the seat's
+	// it, or whose notes a launch lays by what they say ([MemoryNotes]), and
+	// for every memoryVendor one, where its vendor keeps it and who can see and
+	// delete it ([MemoryElsewhere]); the seat's
 	// prompt carries it. Every run of the chain reads it, whichever member a
 	// launch picks, so it says its facts of the harness, never of "you", and
 	// names no tool (ADR-0214). Constant: nothing a company configures or a
@@ -614,6 +615,16 @@ var harnessMemory = map[string]memoryStore{
 		Move: &memoryMove{Name: claudeMemoryOverride, Value: claudeMovedMemory,
 			Scopes: map[string]string{claudeAutoMemoryStored: claudeMovedMemory}},
 		Announces: claudeAutoMemoryStored,
+		// What a write of Claude Code's own leaves where it was killed: the file it
+		// moves over a note, and the one it rebuilds an index in (2.1.357).
+		Never: []string{"**/*.md.tmp.*", "**/.*.backfill-*.tmp"},
+		Told: "A Claude Code note about one project alone, whatever its `type`, names it: `project: <name>` under " +
+			"`metadata:` in its header, a list for several, and `[<name>]` after the dash of its `MEMORY.md` " +
+			"line, by the name the run's brief gives. Leave both out of any other note: it holds everywhere. " +
+			"Each launch sorts `MEMORY.md` itself, wherever a line stood: notes of no project, the run's, the " +
+			"others', each the last changed first. What has no room is in `MEMORY-more.md` beside it: search it " +
+			"too. Keep one line per note and nothing between them, or it is not sorted. To drop a note, delete " +
+			"its file: its line goes with it.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -623,7 +634,8 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundUncounted,
 		MarkedBy: "claudeEvents.spendGap: a run whose script found, in its session's record, a file the " +
 			"selector picked reach the model or the selector's gate keep the index out (claudeMemorySelected)",
-		Loader: "the auto memory's MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand; " +
+		Loader: "the auto memory's MEMORY.md, its first 200 lines or 25,000 characters, a write past 160 lines or " +
+			"20,000 answered with a call to drop entries (measured, 2.1.357); topic files on demand; " +
 			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
@@ -1154,6 +1166,40 @@ func (row memoryStore) formatOf(rel string) string {
 		}
 	}
 	return executorkeep.WholeFile.Name()
+}
+
+// moreFor is where a launch lays what an index of row's, stored at p, has no
+// room for ([executorkeep.ClaudeIndexMore]), and false for any other file.
+func (row memoryStore) moreFor(p string) (string, bool) {
+	if row.formatOf(p) != executorkeep.ClaudeMemoryIndex.Name() {
+		return "", false
+	}
+	return path.Join(path.Dir(p), executorkeep.ClaudeIndexMore), true
+}
+
+// moreOf is the index whose rest the file at p holds, and false for any other.
+func (row memoryStore) moreOf(p string) (string, bool) {
+	index := path.Join(path.Dir(p), claudeMemoryIndex)
+	more, ok := row.moreFor(index)
+	return index, ok && more == p
+}
+
+// LabelsMemory reports whether runner's harness keeps an index a launch orders
+// for its run by the project each note names ([executorkeep.OrderClaudeIndex]).
+func LabelsMemory(runner string) bool {
+	for _, format := range harnessMemory[runner].Formats {
+		if format == executorkeep.ClaudeMemoryIndex.Name() {
+			return true
+		}
+	}
+	return false
+}
+
+// IsMemoryIndex reports whether runner's harness keeps such an index at path,
+// stored. BY ITS PATH, not by the format its row was last merged in, which is
+// the whole file's while the index cannot be split.
+func IsMemoryIndex(runner, path string) bool {
+	return harnessMemory[runner].formatOf(path) == executorkeep.ClaudeMemoryIndex.Name()
 }
 
 // inScope reports whether a stored file under Root lies in one of row's

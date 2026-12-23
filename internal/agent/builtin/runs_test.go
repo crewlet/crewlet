@@ -16,7 +16,8 @@ import (
 )
 
 // sweepRuns is the runs around the sweep's run: one of the same requester
-// whose title carries the sweep's words, and one of another requester's.
+// whose title carries the sweep's words, one of its seat for another requester,
+// and another seat's for another requester.
 type sweepRuns struct{}
 
 func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
@@ -26,7 +27,9 @@ func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
 			Started: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC), Title: sweepWords + " add the logout button",
 			Label: provenance.ExecutorSession("agent-cto"), TakesMessages: true},
 		{Turn: "0190f3a8-0000-7000-8000-0000000000b2", Seat: "agent-cto", OwnSeat: true, Stage: "running",
-			Item: "ENG-2"},
+			Item: "ENG-2", ForKind: "seat", For: "bob", Label: provenance.ExecutorSession("agent-cto")},
+		{Turn: "0190f3a8-0000-7000-8000-0000000000b3", Seat: "agent-qa", Stage: "running", Item: "ENG-1",
+			Title: "qa's plan", Conversation: "chatlet", Branch: "plan", ForKind: "seat", For: "bob"},
 	}, nil
 }
 
@@ -44,12 +47,14 @@ func (d *runsDesk) Wait(_ context.Context, turnID, job, target, reason, branch s
 	return d.refuse
 }
 
-// LIST_RUNS HANDS A TITLE OVER IN THE FENCE OF WHAT ITS TURN WAS ASKED. A run of
-// the same requester is answered with its title inside the label the engine
-// gave it (what another run's turn was asked, at external trust, naming its
-// seat) and an envelope saying so; another requester's run carries none.
+// LIST_RUNS HANDS A TITLE OVER IN THE FENCE OF WHAT ITS TURN WAS ASKED. A run is
+// answered with its title inside the label the engine gave it (what another
+// run's turn was asked, at external trust, naming its seat) and an envelope
+// saying so; one of the caller's seat says whom it works for, a title or none;
+// another seat's for another requester carries neither.
 //
-// Mutation: answer the title bare (unfenced-title), and this goes red.
+// Mutations: answer the title bare (unfenced-title), withhold whom an own run
+// works for, or hand over another seat's, and this goes red.
 func TestListRunsHandsATitleOverInTheFenceOfWhatItsTurnWasAsked(t *testing.T) {
 	t.Parallel()
 	list := builtin.NewRunTools(sweepRuns{})[0]
@@ -68,12 +73,41 @@ func TestListRunsHandsATitleOverInTheFenceOfWhatItsTurnWasAsked(t *testing.T) {
 		Runs []struct {
 			Title         string `json:"title"`
 			SameRequester bool   `json:"same_requester"`
+			WorksFor      string `json:"works_for"`
+			Branch        string `json:"branch"`
 		} `json:"runs"`
 		Provenance json.RawMessage `json:"provenance"`
 	}
-	if err := json.Unmarshal([]byte(got.Output), &answer); err != nil || len(answer.Runs) != 2 ||
-		answer.Runs[1].Title != "" || len(answer.Provenance) == 0 {
-		t.Errorf("list_runs answered %s (%v)", got.Output, err)
+	if err := json.Unmarshal([]byte(got.Output), &answer); err != nil || len(answer.Runs) != 3 ||
+		answer.Runs[1].WorksFor != "bob" || len(answer.Provenance) == 0 {
+		t.Fatalf("list_runs answered %s (%v)", got.Output, err)
+	}
+	if qa := answer.Runs[2]; qa.Title != "" || qa.WorksFor != "" || qa.Branch != "" {
+		t.Errorf("another seat's run for another requester is answered as %+v", qa)
+	}
+}
+
+// untitledRun is a desk whose one run around is the seat's own, for somebody
+// else, with no title.
+type untitledRun struct{ sweepRuns }
+
+func (untitledRun) Around(context.Context, string) ([]prompts.RunAround, error) {
+	return []prompts.RunAround{{Turn: "0190f3a8-0000-7000-8000-0000000000b2", Seat: "agent-cto", OwnSeat: true,
+		Stage: "launching", ForKind: "seat", For: "bob", Label: provenance.ExecutorSession("agent-cto")}}, nil
+}
+
+// WHOM A RUN WORKS FOR IS ANSWERED UNDER ITS LABEL, A TITLE BESIDE IT OR NOT:
+// the name is one somebody chose, so an answer whose runs carry no title still
+// says whose words it holds.
+//
+// Mutation: label the answer by its titles alone, and list_runs refuses here.
+func TestListRunsLabelsWhomARunWorksForWithNoTitle(t *testing.T) {
+	t.Parallel()
+	got, err := builtin.NewRunTools(untitledRun{})[0].CallForTurn(t.Context(),
+		&turnctx.Turn{RunID: "0190f3a8-0000-7000-8000-0000000000a1", Boundary: provenance.NewBoundary()}, nil)
+	if err != nil || got.Failed || !strings.Contains(got.Output, `"works_for": "bob"`) ||
+		!strings.Contains(got.Output, `"provenance"`) {
+		t.Errorf("list_runs = %+v, %v; want the run for bob under a label", got, err)
 	}
 }
 

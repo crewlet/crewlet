@@ -838,9 +838,10 @@ nodes.
 - **`seat_claims_blocked_by_older_protocol`**: an unfinished upgrade.
 - **`objects_missing`**: the object store's collector audited the company's
   files and found some whose bytes the store does not hold, or holds at the
-  wrong size or digest, so they cannot be downloaded. Check the store's health
-  and restore them from a backup, or upload them again; `crewlet
-  objects status` names them.
+  wrong size or digest, so they cannot be downloaded; `crewlet objects status`
+  names them. Check the store's health. On `nats` another member may still
+  [hold them whole](../concepts/object-store.md#unfinished-uploads); otherwise
+  restore them from a backup, or upload them again.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.

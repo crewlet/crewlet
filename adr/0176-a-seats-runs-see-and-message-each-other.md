@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Authority:** `internal/engine`
 - **Enforced-by:**
-  - `internal/engine.TestListRunsShowsATitleOnlyForTheSameRequester`
+  - `internal/engine.TestARunIsShownItsOwnSeatsRunsWhole`
   - `internal/engine.TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves`
   - `internal/engine.TestAWaitThatWouldCloseACycleOfRunsIsRefused`
   - `internal/sandbox.TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne`
@@ -83,6 +83,10 @@ The watch once answered a wait or a call park as an answer by turn, recorded and
 ## Amendment: words between runs pass only in a meet
 
 `message_run` is gone ([ADR-0216](0216-agents-meet-live.md)): a run tells another run on the same work what it is doing by calling it into a meet, and the run's message item, its seal (`seat.run.message`) and its bound of two each way go with it. A launch beside the seat's other runs is offered `list_runs` and `wait_for_run`. A wait on another seat's run takes the reach a meet's call takes, the chart's `meet.call` row.
+
+## Amendment: a seat's own runs in flight are shown whole
+
+A run is shown its own seat's other runs whole, whoever asked for each: whom it works for, its conversation's kind, its branch, its start and its task's title in its fence. What of one to pass on to whom is the run's to judge, as with its seat's ended turns ([below](#amendment-a-run-carried-on-is-told-what-its-seat-did-meanwhile)). Withheld, a seat could not tell that two people had asked it for one thing. Another seat's run for another requester still shows its stage and item alone.
 
 ## Amendment: a run carried on is told what its seat did meanwhile
 

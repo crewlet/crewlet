@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/pushdevice"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -64,6 +65,10 @@ type core struct {
 	// checks it.
 	iamReader *iamdomain.Reader
 	iamWriter *iamdomain.Writer
+
+	// devices is the browsers people are told on, judged by iamReader's rows
+	// and so built where it is ([core.openDevices]).
+	devices *pushdevice.Devices
 
 	// iamLog is the identity log's clock, which stamped every trail row the
 	// retention sweep's horizons are judged against.
@@ -181,6 +186,9 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 	// The identity estate has no backend setting and no other home, so its
 	// absence is a boot failure naming the domain, not a nil reader.
 	if err = c.openIAM(e, sl, nodeID); err != nil {
+		return err
+	}
+	if err = c.openDevices(e); err != nil {
 		return err
 	}
 	if err = c.openArtifacts(e, sl); err != nil {
@@ -409,6 +417,40 @@ func (e *Engine) IAM() *iamdomain.Reader {
 		return nil
 	}
 	return c.iamReader
+}
+
+// openDevices builds the browsers people are told on ([pushdevice.Devices]), one
+// for the node: it holds the company's push key and the tokens signed under it.
+func (c *core) openDevices(e *Engine) error {
+	opts := pushdevice.Options{
+		Records: e.backends.Fleet, Identity: c.iamReader, Cipher: e.cipher, External: e.externalBase,
+		Secret: func(ctx context.Context) (string, error) {
+			// MINTED WHEREVER IT IS MISSING: no row is derived under it that a
+			// new one would orphan, and the devices made for a lost one come
+			// back as their browsers do (internal/pushdevice).
+			return e.companyKey(ctx, pushdevice.SecretName, func(context.Context) error { return nil })
+		},
+	}
+	// A NIL RECORDER STAYS A NIL INTERFACE, as the presence hub's does.
+	if e.metrics != nil {
+		opts.Metrics = e.metrics
+	}
+	devices, err := pushdevice.New(opts)
+	if err != nil {
+		return fmt.Errorf("engine: the browsers people are told on: %w", err)
+	}
+	c.devices = devices
+	return nil
+}
+
+// PushDevices is the browsers the company's people are told on, or nil where
+// [Engine.IAM] is.
+func (e *Engine) PushDevices() *pushdevice.Devices {
+	c := e.core.Load()
+	if c == nil {
+		return nil
+	}
+	return c.devices
 }
 
 // People pages this node's identity directory ([iamdomain.Reader.People]), or

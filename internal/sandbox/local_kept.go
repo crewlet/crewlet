@@ -214,12 +214,12 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 	return fields[0], size, nil
 }
 
-// dropLogins removes from a box every file the engine wrote into it from a
+// removeLoginFiles removes from a box every file the engine wrote into it from a
 // credential that it can name: the login files at names and the run's Gitlet
-// credential ([GitAccessFile]); then the record of the logins it was seeded with.
-// Every other such file is the scan's ([homecache.Scrub]). Through the home's root,
-// so no link the box made leads a removal elsewhere.
-func dropLogins(layout boxLayout, names []string) error {
+// credential ([GitAccessFile]). Every other such file is the scan's
+// ([homecache.Scrub]). Through the home's root, so no link the box made leads a
+// removal elsewhere.
+func removeLoginFiles(layout boxLayout, names []string) error {
 	home, err := layout.openHome()
 	if err != nil {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
@@ -230,6 +230,11 @@ func dropLogins(layout boxLayout, names []string) error {
 			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
 		}
 	}
+	return nil
+}
+
+// removeLoginRecord removes a box's record of the logins it was seeded with.
+func removeLoginRecord(layout boxLayout) error {
 	if err := removeRecord(layout, credentialsRecord); err != nil {
 		return fmt.Errorf("sandbox: removing box %s's login record: %w", layout.id, err)
 	}

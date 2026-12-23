@@ -255,6 +255,12 @@ func (k *racedCreate) Update(ctx context.Context, key string, value []byte, revi
 // "Marker or value?" is asked of the stream LEADER, never by a direct get: a
 // lagging replica still holds a removed value, and the client's Create
 // reported a key the leader had removed as held.
+//
+// AND BEFORE ANYTHING IS WRITTEN AT ZERO: the broker's check that the key holds
+// nothing passes over a value it cannot read, so a create that left the question to
+// it replaced a held lease or claim, once a file of the bucket failed to open.
+//
+// Mutation: write at zero first and read once refused, and the live key is written.
 func TestACreateAsksTheLeaderWhatTheKeyHolds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -271,21 +277,40 @@ func TestACreateAsksTheLeaderWhatTheKeyHolds(t *testing.T) {
 	}
 
 	wire := countWireReads(t, nc, f.runs)
-	_, err := createKey(ctx, f.js, f.runs, encodeKey("live"), []byte(`{"again":true}`), nil)
+	runs := &writtenAt{KeyValue: f.runs}
+	_, err := createKey(ctx, f.js, runs, encodeKey("live"), []byte(`{"again":true}`), nil)
 	if !errors.Is(err, jetstream.ErrKeyExists) {
 		t.Fatalf("a create over a live value = %v, want ErrKeyExists", err)
 	}
-	if _, err := createKey(ctx, f.js, f.runs, encodeKey("removed"), []byte(`{"again":true}`), nil); err != nil {
+	if _, err := createKey(ctx, f.js, runs, encodeKey("removed"), []byte(`{"again":true}`), nil); err != nil {
 		t.Fatalf("a create over a marker = %v, want it created", err)
 	}
 	if n := wire.leaderReads(t); n != 2 {
 		t.Errorf("the two creates asked the leader %d times, want 2 — once each, "+
-			"after the write at zero was refused", n)
+			"before anything was written", n)
+	}
+	if _, err := createKey(ctx, f.js, runs, encodeKey("never"), []byte(`{}`), nil); err != nil {
+		t.Fatalf("a create of a key nobody wrote = %v, want it created", err)
+	}
+	if want := []uint64{3, 0}; !slices.Equal(runs.revisions, want) {
+		t.Errorf("the three creates wrote over the revisions %v, want %v: nothing over the "+
+			"live value, once over the marker, once at zero", runs.revisions, want)
 	}
 	if n := wire.directReads(t); n != 0 {
 		t.Errorf("the creates sent %d direct gets, want 0: a replica that is "+
 			"behind answers one with a value the leader has removed", n)
 	}
+}
+
+// writtenAt is a bucket that records the revision each write is conditional on.
+type writtenAt struct {
+	jetstream.KeyValue
+	revisions []uint64
+}
+
+func (k *writtenAt) Update(ctx context.Context, key string, value []byte, revision uint64) (uint64, error) {
+	k.revisions = append(k.revisions, revision)
+	return k.KeyValue.Update(ctx, key, value, revision)
 }
 
 // NOTHING IN THIS PACKAGE CREATES THROUGH THE BUCKET HANDLE, OR SWEEPS THROUGH

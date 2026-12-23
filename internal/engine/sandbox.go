@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -4399,9 +4400,9 @@ type executorRun struct {
 	// ([executorRun.files], [executorRun.fileRules]).
 	logins map[string]boxLogin
 
-	// loginPaths is every path the harness keeps a login at in a box
-	// ([sandbox.Spec.LoginPaths]), whether or not the entry has one.
-	loginPaths []string
+	// loginPaths is, by every path the harness keeps a login at in a box, the rule
+	// of the file there ([sandbox.Spec.LoginPaths]), whether or not the entry has one.
+	loginPaths map[string]harnessprofile.FileRule
 }
 
 // newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
@@ -4423,9 +4424,12 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
 	}
-	run.loginPaths = slices.Clone(profile.CredentialPaths)
+	run.loginPaths = map[string]harnessprofile.FileRule{}
+	for _, rel := range profile.CredentialPaths {
+		run.loginPaths[rel] = profile.FileRule(path.Base(rel))
+	}
 	if profile.CredentialStore != nil {
-		run.loginPaths = append(run.loginPaths, executor.CredentialDocument)
+		run.loginPaths[executor.CredentialDocument] = profile.FileRule(harnessprofile.CredentialStoreDocument)
 	}
 	rules := agent.SandboxCredentialRules()
 	for rel, source := range agent.SandboxCredentials() {
@@ -4456,6 +4460,9 @@ type executorEnv struct {
 
 	// signIn is the agent's own part of how the run signs in.
 	signIn agentSignIn
+
+	// entryVars is the names of env the entry brings ([sandbox.Given.EntryVars]).
+	entryVars []string
 }
 
 // newExecutorEnv is the [executorEnv] of a box run on agent over seat, the
@@ -4489,6 +4496,12 @@ func newExecutorEnv(agent *harness.Provider, seat runEnv) executorEnv {
 		signIn:    signIn,
 	}
 	maps.Copy(out.env, credentials)
+	for _, name := range slices.Sorted(maps.Keys(entry)) {
+		_, agents := seat.env[name]
+		if _, tools := credentials[name]; !agents && !tools {
+			out.entryVars = append(out.entryVars, name)
+		}
+	}
 	// AND, IN A RUN THE ENTRY SIGNS IN, its cloud's own address over what the agent
 	// sets for its tools ([harnessprofile.RegionalService]).
 	if signIn.entrys {

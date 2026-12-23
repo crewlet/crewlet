@@ -56,7 +56,7 @@ func (r *pendingRig) launch(reads *launchReads) map[string]string {
 	r.t.Helper()
 	reads.writtenAt = r.now.Add(-time.Hour)
 	mem, err := r.beforeLaunch(r.t.Context(), "swe", "claude-code").memory(r.t.Context(), reads, r.seals, "swe",
-		"claude-code")
+		"claude-code", memoryWork{})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestALaunchThatCannotLayStartsFromTheStoredSet(t *testing.T) {
 			if c.late {
 				laying.until = time.Now().Add(-time.Second)
 			}
-			mem, err := laying.memory(t.Context(), c.reads, r.seals, "swe", "claude-code")
+			mem, err := laying.memory(t.Context(), c.reads, r.seals, "swe", "claude-code", memoryWork{})
 			if err != nil {
 				t.Fatal(err)
 			}

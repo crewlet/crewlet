@@ -80,7 +80,7 @@ func TestAReadOfAMessageAsLargeAsTheTransportOnAMembersOwnConnectionIsAskedOnce(
 				if tc.carrying {
 					leader = leader.Carrying(transport, 0)
 				}
-				msg, err := leader.At(t.Context(), 1)
+				msg, err := leader.At(t.Context(), ">", 1)
 				if err != nil || string(msg.Data) != "letter" {
 					t.Fatalf("At = %q, %v, want the letter", msg.Data, err)
 				}

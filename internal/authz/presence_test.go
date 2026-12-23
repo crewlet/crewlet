@@ -155,12 +155,12 @@ func TestATokenHoldingAdminIsRefusedEveryPersonPresentGestureAboutAnybodyElse(t 
 // contains itself.
 //
 // The self arm is the one no permission guards: a person changes their own
-// second factor, recovery codes and password holding nothing, and a token
-// acts as them, stepped up. So the row is the whole protection, and which
-// rows spare the self arm is what this pins: a token about its own owner may
-// revoke a token (itself included, if leaked) and end its owner's sessions
-// (which ends it), and is refused every change to the proof its owner signs
-// in with. The control is the owner at a keyboard, admitted to all three.
+// second factor, recovery codes and password holding nothing, and a token acts
+// as them, stepped up. So which rows spare the self arm is the protection, and
+// what this pins: a token about its own owner may revoke a token (itself
+// included, if leaked) and end its owner's sessions (which ends it), and may
+// neither change what its owner signs in with nor add a browser that would
+// outlive it. The control is the owner at a keyboard, admitted to them all.
 // Mutation: spare the proof verb's self arm and the token enrols over its
 // owner's second factor here.
 func TestAMachineTokenNeverChangesHowItsOwnerProvesWhoTheyAre(t *testing.T) {
@@ -175,6 +175,7 @@ func TestAMachineTokenNeverChangesHowItsOwnerProvesWhoTheyAre(t *testing.T) {
 		{authz.ActionCredentialProof, false},
 		{authz.ActionCredentialWrite, true},
 		{authz.ActionSessionEnd, true},
+		{authz.ActionDeviceWrite, false},
 	} {
 		if d := authz.Decide(t.Context(), owner, c.action, self, nimbus(),
 			decidedOn); !d.Allowed || d.Reason != authz.ReasonSelf {

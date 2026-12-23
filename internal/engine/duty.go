@@ -39,12 +39,12 @@ func (e *Engine) workerDuty(name string, ttl time.Duration) schedule.DutyFunc {
 		e.node.Owner(), e.node.ID(), ttl)
 }
 
-// liveDuty is a fleet singleton held where the live projection is seeded, not
-// where `node.roles` says: the flow duty reads which items a turn is on and
-// which seats are stopped from it, and only a node serving the API folds it
-// (ADR-0162). Read without it, a stopped seat's work reads due or stuck, so a
-// worker node that held the duty would tell people wrong things; a fleet whose
-// API and workers run on different nodes still runs it, on an API node.
+// liveDuty is a fleet singleton held where the API is served, whatever
+// `node.roles` says, and only while what it reads there is live: the flow duty
+// reads what is running from the live projection, which only a node serving the
+// API folds (ADR-0162), and the push duty reads what waits on a person as the
+// API answers it. Read elsewhere, or too early, a stopped seat's work reads due
+// or stuck, an answered question waits still, and people are told so.
 //
 //   - NO COORDINATION STORE: a lone node, holding it whenever it is live.
 //   - IN A FLEET: the lease, asked for only while live, and given back the

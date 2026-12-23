@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
@@ -210,6 +213,69 @@ func TestAWakeForASeatOutsideTheCompanyRunsNoPass(t *testing.T) {
 		t.Fatalf("the node made %v, want only the publish %v: a seat outside the company "+
 			"ran a mailbox pass", got, want)
 	}
+}
+
+// hungQueue is a broker that answers no mailbox call while it hangs.
+type hungQueue struct {
+	*recordingQueue
+	hangs bool
+	asked atomic.Int32
+}
+
+func (q *hungQueue) ListSubscriptions(ctx context.Context, pattern string) ([]queue.Subscription, error) {
+	q.asked.Add(1)
+	if q.hangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return q.recordingQueue.ListSubscriptions(ctx, pattern)
+}
+
+func (q *hungQueue) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
+	if q.hangs {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return q.recordingQueue.EnsureSubscription(ctx, topic, group)
+}
+
+// A CONFIRMATION ENDS AT ITS OWN BOUND, whatever the pass before it is doing: the
+// scheduler's tick has ten seconds for every seat, and a config apply's pass may
+// hang for longer on the same broker. And it starts no second pass beside that
+// one. Mutation: wait for the slot without the context, and the check takes as long
+// as that pass; take no slot, and the broker is asked twice at once; keep it, and
+// no pass runs again.
+func TestAConfirmationEndsAtItsOwnBoundBesideAHungPass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		broker, _ := wakeBroker(t)
+		q := &hungQueue{recordingQueue: broker, hangs: true}
+		n := wakesNode(t, q)
+		pass, end := context.WithTimeout(t.Context(), 8*time.Second)
+		defer end()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			n.EnsureMailboxes(pass)
+		}()
+		synctest.Wait()
+
+		asking, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		err := n.ConfirmMailbox(asking, seatID("ceo"))
+		if took := time.Since(start); took != time.Second || !errors.Is(err, queue.ErrUnavailable) {
+			t.Fatalf("a check given 1s beside a hung pass answered %v after %v, want "+
+				"queue.ErrUnavailable at its own bound", err, took)
+		}
+		if asked := q.asked.Load(); asked != 1 {
+			t.Fatalf("the broker was asked for its mailboxes %d times at once, want by one pass alone", asked)
+		}
+		<-done
+		q.hangs = false
+		if err := n.ConfirmMailbox(t.Context(), seatID("ceo")); err != nil {
+			t.Fatalf("a check once the pass has ended and the broker answers: %v", err)
+		}
+	})
 }
 
 func labelsOf(evs []*events.Event) []string {

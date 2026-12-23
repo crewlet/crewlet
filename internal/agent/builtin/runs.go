@@ -161,9 +161,10 @@ func (t *listRuns) Description() string {
 		"in the same conversation, on a work item linked to yours, on a work item or conversation you filed or " +
 		"wrote, or that filed or wrote yours: each one's turn id, seat and how it " +
 		"relates to your work (`relation`), where it stands (launching, running, parked on a question or a held call, " +
-		"waiting for another run), its work item, and, for a " +
-		"run working for the same requester as you, its conversation, the branch it named and its task's " +
-		"title. A run for another requester shows its stage, its item and whether it is in your conversation. " +
+		"waiting for another run), its work item, and, for a run of your own seat or one working for the same " +
+		"requester as you, whom it works for (`works_for`), its conversation, the branch it named and its " +
+		"task's title. Another seat's run for another requester shows its stage, its item and whether it is in " +
+		"your conversation. " +
 		"Use it to tell whether a run " +
 		"works on the same item, branch or conversation as you before you duplicate or collide with its " +
 		"work; then `" + WaitForRunTool + "` where your work has to come after its."
@@ -186,6 +187,8 @@ type listedRun struct {
 	Stage            string `json:"stage"`
 	WorkItem         string `json:"work_item"`
 	SameRequester    bool   `json:"same_requester"`
+	WorksForKind     string `json:"works_for_kind"`
+	WorksFor         string `json:"works_for" untrusted:"name"`
 	Conversation     string `json:"conversation"`
 	ThisConversation bool   `json:"this_conversation"`
 	Branch           string `json:"branch"`
@@ -220,7 +223,11 @@ func (t *listRuns) CallForTurn(ctx context.Context, turn *turnctx.Turn, _ map[st
 		listed := listedRun{Turn: r.Turn, Seat: r.Seat, ThisSeat: r.OwnSeat, Relation: string(r.Relation),
 			Stage: r.Stage, WorkItem: r.Item, SameRequester: r.SameRequester, TakesMessages: r.TakesMessages,
 			ThisConversation: r.SameConversation}
-		if r.SameRequester {
+		if r.Whole() {
+			// ITS LABEL ON THE ANSWER, a run with no title included: whom it
+			// works for is a name somebody chose.
+			read.adopt(r.Label)
+			listed.WorksForKind, listed.WorksFor = r.ForKind, r.For
 			listed.Conversation, listed.Branch = r.Conversation, r.Branch
 			if !r.Started.IsZero() {
 				listed.Started = r.Started.UTC().Format(time.RFC3339)

@@ -72,8 +72,9 @@ type Options struct {
 	// Unfinished leaves an upload begun and never finished in b — by the
 	// backend's own means, as a process killed mid-upload would — and
 	// answers it as [objstore.Backend.Pending] should: its name (empty
-	// where the backend cannot know one) and its ID. Nil is a backend that
-	// can never hold one, which the suite then holds to listing none.
+	// where the backend cannot know one), its ID and whether it is a
+	// Leftover. Nil is a backend that can never hold one, which the suite
+	// then holds to listing none.
 	Unfinished func(t *testing.T, b objstore.Backend) objstore.Pending
 
 	// Spoil leaves under name, in b, something the backend holds and
@@ -804,6 +805,8 @@ func anUnfinishedUploadIsPendingUntilAbandoned(t *testing.T, b objstore.Backend,
 			t.Fatalf("Pending did not list %+v; it listed %+v", w, got)
 		case got[i].Name != w.Name:
 			t.Fatalf("Pending named %s %q, want %q", w.ID, got[i].Name, w.Name)
+		case got[i].Leftover != w.Leftover:
+			t.Fatalf("Pending answered %s a leftover %v, want %v", w.ID, got[i].Leftover, w.Leftover)
 		case got[i].Started.Before(before) || got[i].Started.After(time.Now().Add(time.Minute)):
 			t.Fatalf("Pending dated %s %v, want about now", w.ID, got[i].Started)
 		case got[i].Started.Location() != time.UTC:

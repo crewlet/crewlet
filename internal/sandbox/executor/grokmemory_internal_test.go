@@ -161,7 +161,7 @@ func TestASeatsGrokWorkspaceMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 		"workspaces/" + key + "/archive/old.md", "global/archive/old.md"} {
 		put(t, root, own, "Grok's own\n")
 	}
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

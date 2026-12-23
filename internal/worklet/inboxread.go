@@ -89,6 +89,19 @@ type InboxNotice struct {
 	// [InboxNotice.SubjectID]: a prioritised notice's subject is a person.
 	SubjectKeyCollision bool `json:"subject_key_collision,omitempty"`
 
+	// TaskNow is that task as it stands NOW ([NoticeTask]). Absent on a
+	// notice that names no task, and once the task was deleted permanently.
+	TaskNow *NoticeTask `json:"task_now,omitempty"`
+
+	// Moved is what the change moved of that task ([NoticeMoves]). Absent
+	// where it moved neither its status nor who holds it.
+	Moved *NoticeMoves `json:"moved,omitempty"`
+
+	// ReplyToYou says the change is a comment in a thread its reader had
+	// written in before it. ITS OWN FACT, not the `thread` reason's: a reader
+	// who holds the task or reported it hears a reply under that reason.
+	ReplyToYou bool `json:"reply_to_you"`
+
 	Excerpt string `json:"excerpt,omitempty" untrusted:"fence"`
 
 	// Actor is who made the change, joined from the history row. A notice
@@ -109,8 +122,8 @@ type InboxNotice struct {
 	Ask *AskView `json:"ask,omitempty"`
 
 	// Read, Snoozed and SnoozedUntil are this person's own mark over the
-	// row, from their [Person] record. A notice the person has never
-	// touched is neither.
+	// row, from their [Person] record ([inbox.Mark]). A notice the person has
+	// never touched is neither.
 	Read         bool       `json:"read"`
 	Snoozed      bool       `json:"snoozed,omitempty"`
 	SnoozedUntil *time.Time `json:"snoozed_until,omitzero"`
@@ -467,23 +480,36 @@ func readInbox(ctx context.Context, tx *sql.Tx, handle string, q InboxQuery,
 	out = out[:min(len(out), limit)]
 
 	// THE ASK EACH NOTICE IS ABOUT, in one read over the page's comments
-	// ([readAskViews]).
-	comments := make([]string, 0, len(out))
+	// ([readAskViews]), which of them reply to the reader, in another, and the
+	// task it is about, in one over its tasks.
+	comments, tasks := make([]string, 0, len(out)), make([]string, 0, len(out))
 	for _, notice := range out {
 		if notice.CommentID != "" {
 			comments = append(comments, notice.CommentID)
+		}
+		if notice.Task != "" {
+			tasks = append(tasks, notice.Task)
 		}
 	}
 	asks, askErr := readAskViews(ctx, tx, comments)
 	if askErr != nil {
 		return nil, "", askErr
 	}
+	replies, replyErr := readRepliesTo(ctx, tx, handle, comments)
+	if replyErr != nil {
+		return nil, "", replyErr
+	}
+	now, taskErr := readNoticeTasks(ctx, tx, tasks)
+	if taskErr != nil {
+		return nil, "", taskErr
+	}
 	for i := range out {
-		out[i].Ask = asks[out[i].CommentID]
+		out[i].Ask, out[i].TaskNow = asks[out[i].CommentID], now[out[i].Task]
+		out[i].ReplyToYou = replies[out[i].CommentID]
 	}
 	// Held to the answer's bytes ([statelog.RowsOf]) in the MERGED order,
-	// each notice with its ask, so a cut keeps a prefix the cursor resumes
-	// after; the two statements' scans are each held to limit+1 rows.
+	// each notice with its ask and task, so a cut keeps a prefix the cursor
+	// resumes after; the two statements' scans are each held to limit+1 rows.
 	held := statelog.RowsOf(ctx)
 	for i := range out {
 		if !held.TakeEncoded(out[i]) {
@@ -516,7 +542,10 @@ var inboxSelect = `SELECT n.record_id, n.log_seq, n.log_stream, n.log_generation
 	       n.kind, n.subject_id, n.subject_key, n.task_id,
 	       ` + keyOpensAnother("n.subject_key", "n.task_id") + `,
 	       n.excerpt, COALESCE(h.actor, ''), COALESCE(h.actor_kind, ''),
-	       COALESCE(h.comment_id, ''), COALESCE(h.turn_id, '')`
+	       COALESCE(h.comment_id, ''), COALESCE(h.turn_id, ''),
+	       COALESCE(json_extract(h.fields_json, '$.status.from'), ''),
+	       COALESCE(json_extract(h.fields_json, '$.status.to'), ''),
+	       COALESCE(json_extract(h.fields_json, '$.assignee.to'), '')`
 
 // inboxStatements is the statements one page of handle's inbox runs, each
 // reading up to limit+1 notices newest first, and false where the filter
@@ -626,12 +655,13 @@ func scanInboxRows(ctx context.Context, tx *sql.Tx, handle string, st inboxState
 		var at int64
 		var reason, kind, actorKind string
 		var addressed, fallback int
+		var moved NoticeMoves
 		if err := rows.Scan(&notice.RecordID, &packed, &notice.LogStream,
 			&notice.LogGeneration, &at, &reason, &addressed, &fallback,
 			&kind, &notice.SubjectID, &notice.SubjectKey, &notice.Task,
 			&notice.SubjectKeyCollision, &notice.Excerpt,
-			&notice.Actor, &actorKind, &notice.CommentID,
-			&notice.TurnID); err != nil {
+			&notice.Actor, &actorKind, &notice.CommentID, &notice.TurnID,
+			&moved.StatusFrom, &moved.StatusTo, &moved.Assignee); err != nil {
 
 			return nil, fmt.Errorf("worklet: scan %s's inbox: %w", handle, err)
 		}
@@ -642,6 +672,9 @@ func scanInboxRows(ctx context.Context, tx *sql.Tx, handle string, st inboxState
 		notice.ActorKind = AuthorKind(actorKind)
 		notice.Addressed = addressed != 0
 		notice.Fallback = fallback != 0
+		if moved != (NoticeMoves{}) {
+			notice.Moved = &moved
+		}
 		out = append(out, notice)
 	}
 	if err := rows.Err(); err != nil {

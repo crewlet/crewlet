@@ -1259,9 +1259,12 @@ type Engine struct {
 	codeSearchLocal atomic.Pointer[codesearch.Server]
 
 	// presenceWire seals this node's presence frames and opens its peers', and
-	// presence is the hub holding its rooms (presence.go).
+	// presence is the hub holding its rooms; peopleWire and people are the same
+	// two for who is using the dashboard (presence.go).
 	presenceWire *presence.Wire
 	presence     *presence.Hub
+	peopleWire   *presence.PeopleWire
+	people       *presence.People
 
 	// answers seals a person's answer onto the parked run it answers and opens
 	// it before a resume reads it: the coordinator's, over the fleet keyring
@@ -1645,9 +1648,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	// The presence channel: no instruction, sealed all the same because a
-	// frame names a person (presence.go).
+	// The presence channels, a room's and who is using the dashboard: no
+	// instruction, sealed all the same because a frame names people (presence.go).
 	presenceWire, err := newPresenceWire(records)
+	if err != nil {
+		return nil, err
+	}
+	peopleWire, err := newPeopleWire(records)
 	if err != nil {
 		return nil, err
 	}
@@ -1867,6 +1874,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		inputWires:          inputWires,
 		codeSearchWire:      codeSearchWire,
 		presenceWire:        presenceWire,
+		peopleWire:          peopleWire,
 		relayWire:           relayWire,
 		answers:             answers,
 		leads:               leads,
@@ -2151,8 +2159,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.armLiveRelay(ctx); err != nil {
 		return nil, err
 	}
-	// And for who is in each artifact's room, held for its own sockets and
-	// agents and told to its peers (presence.go).
+	// And for who is in each artifact's room, and who is using the dashboard:
+	// held for its own sockets and agents and told to its peers (presence.go).
 	if err = e.armPresence(ctx); err != nil {
 		return nil, err
 	}

@@ -83,11 +83,8 @@ type Renewals interface {
 
 // Product is Meta Ads for one engine.
 type Product struct {
-	deps Deps
-	// applyBound cuts everything an apply does under its lease
-	// (growth.ApplyBound).
-	applyBound time.Duration
-	owners     *owners
+	deps   Deps
+	owners *owners
 	// forgotten is set once a pass turned off has deleted every renewal.
 	forgotten atomic.Bool
 
@@ -104,7 +101,7 @@ func New(deps Deps) *Product {
 	if deps.Base == "" {
 		deps.Base = BaseURL
 	}
-	return &Product{deps: deps, applyBound: growth.ApplyBound, owners: newOwners(maxOwners)}
+	return &Product{deps: deps, owners: newOwners(maxOwners)}
 }
 
 // Catalog is the product's catalog.

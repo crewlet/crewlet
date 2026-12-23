@@ -1039,7 +1039,7 @@ describe("chat, for a person", () => {
     await waitFor(() =>
       expect(
         within(sidebar).getByRole("link", {
-          name: /^Chatlet, 4 unread direct messages, mentions and thread replies/,
+          name: /^Chatlet, 4 unread messages waiting on you/,
         }),
       ).toBeTruthy(),
     );

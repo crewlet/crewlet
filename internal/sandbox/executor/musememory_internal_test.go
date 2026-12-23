@@ -141,7 +141,7 @@ func TestASeatsMuseProjectMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 	}
 	put(t, paths.Home, museProjects+key+"/owners.md", "the release team\n")
 	put(t, paths.Home, museProjects+key+"/.muse-memory.lock", "")
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 			t.Errorf("a box with no measured key restored its project memory into %v", entries)
 		}
 		put(t, paths.Home, museProjects+"home-a-b-0123456789abcdef/MEMORY.md", "muse's own\n")
-		take, err := r.TakeMemory(ctx, box, nil, nil)
+		take, err := r.TakeMemory(ctx, box, nil, nil, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +233,7 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 		for i := range others {
 			put(t, paths.Home, museProjects+"elsewhere-"+string(rune('a'+i))+"/MEMORY.md", "theirs\n")
 		}
-		take, err := r.TakeMemory(ctx, box, nil, nil)
+		take, err := r.TakeMemory(ctx, box, nil, nil, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,7 +308,7 @@ func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 		t.Error("the launch restored the seat's memory into a repository's checkout")
 	}
 	put(t, home.Home, scope+"/MEMORY.md", "the repository's, edited\n")
-	take, err := r.TakeMemory(ctx, box, nil, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

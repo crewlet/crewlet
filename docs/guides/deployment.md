@@ -767,6 +767,22 @@ A refused connection is counted in `crewlet.broker.peer.refusals`, by the listen
 
 **A coding box on a member's host network can read that traffic.** A [container box](../concepts/code-sandbox.md#local-sandboxes) joins the Docker network `providers.sandbox.local.network` names (the runtime's default bridge when unset), from which it reaches the broker's ports like any outside process and is refused. Given the HOST's network (`providers.sandbox.local.network: host`, or a `--network host` run argument) it shares the member's network namespace: with Docker's default capabilities it can read the host's traffic, a route's credential at connect time included, and reach the loopback client listener, which admits only the operator's key. On a fleet node keep coding boxes off the host network. A `direct` box is outside every network rule: it runs as the engine's own user ([Code Sandbox → Security model](../concepts/code-sandbox.md#security-model)).
 
+#### A member whose copy is short
+
+A member can come back from a restart with part of a stream missing: a file of its `store_dir` is gone or can't be read. The broker doesn't notice. It compares how far each copy goes, not what it holds, so it never refills the copy and may elect it the stream's leader. A short leader answers from what it has left: a lease another node holds reads as free, a stored file as missing.
+
+So every member of an embedded cluster compares its number of messages with the other members', at each election it wins, as soon as a member of a stream it leads is back, and once a minute:
+
+- **A short leader hands the lead to the member that holds more**, usually within milliseconds, or within about two seconds of that member's start, and logs `stream_lead_handed_over`. One member gives a stream's lead to the same other member once a minute at most, or again once that one has restarted, so a short one elected again sooner leads until then. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again within seconds. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first. On a stream with many deletes, such as a coordination bucket, whole copies can differ for a moment too: there the lead may move now and then without a loss, and a write at that moment can fail.
+- **A copy found short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the member that holds them. The alarm stands until the copy holds as much again.
+
+What this doesn't cover:
+
+- **The copy stays short.** Neither the broker nor the engine refills it. While the alarm stands, keep the member it names running, since it may hold the only whole copy.
+- **The whole copy down, the other two short.** They have nobody to compare with that holds more, so one of them leads, and what both lack reads as never written. An alarm raised while the whole member was up stands, but a loss that happens while it's down raises none until it's back. Bring the whole member back within two minutes, and it gets the lead. Later, or after 8 MB or 65,536 writes to the stream, the short leader may no longer have the writes it missed. It then makes the returning member as short as itself, for good, and the alarm ends. So copy that member's `store_dir` before you start it.
+- **A restart of all members at once.** If the short one is elected first, it can make a member that was stopped before the last writes as short as itself, before it hands the lead over. The member that was stopped last keeps everything and gets the lead. Restart one member at a time, and none while the alarm stands.
+- **An external cluster.** Its copies are its operator's, and nothing is compared.
+
 ### Reaching an embedded fleet's broker with the nats tool
 
 A few broker gestures have no engine verb, above all resizing every stream and bucket before a raised `stream.replicas` lets a node start ([Replica count](#replica-count)). Make them with the [`nats` tool](https://github.com/nats-io/natscli) on a member's own host, through its loopback client listener, with the operator key:
@@ -2470,7 +2486,7 @@ from that map — a guard test fails if the two drift.
 
 | Category | Event types |
 |---|---|
-| `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
+| `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_device_added`, `iam_device_removed`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
 | `decision` | `contribution_received`, `contribution_requested`, `decision_requested`, `decision_resolved` |
 | `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `backup_tested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `node_changed`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `scheduled_backup_ended`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
 | `meet` | `meet_called`, `meet_closed`, `meet_confirmed`, `meet_declined`, `meet_joined`, `meet_left`, `meet_message_sent`, `meet_outcome_posted` — one row per change to a meet's record, its words redacted |

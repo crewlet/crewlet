@@ -41,13 +41,14 @@ var dutyNames = map[string][]string{
 	"codeRetentionDutyName":  {codeRetentionDutyName},
 	"boxMeterDutyName":       {boxMeterDutyName},
 	"machineHistoryDutyName": {machineHistoryDutyName},
+	"pushDutyName":           {pushDutyName},
 	"name":                   identityDutyNames(),
 }
 
-// liveDuties are the duties claimed through liveDuty: held where the live
-// projection is seeded rather than by the workers role (ADR-0162), so the
-// pages' duty tables name them and the workers role's lists do not.
-var liveDuties = []string{flowDutyName, watchDutyName}
+// liveDuties are the duties claimed through liveDuty: held where the API is
+// served rather than by the workers role (ADR-0162), so the pages' duty tables
+// name them and the workers role's lists do not.
+var liveDuties = []string{flowDutyName, watchDutyName, pushDutyName}
 
 // dutyPhrases is how the pages name each duty in prose, lower-cased. A duty
 // dutyNames lists with no phrase here fails TestEveryDutyListNamesEveryDuty.
@@ -70,6 +71,7 @@ var dutyPhrases = map[string][]string{
 	codeRetentionDutyName:  {"code retention", "code-retention"},
 	boxMeterDutyName:       {"box meter", "box-meter"},
 	machineHistoryDutyName: {"machine history", "machine-history"},
+	pushDutyName:           {"push notifications", "push-notifications"},
 	identitySweepDuty:      {"identity sweep"},
 }
 

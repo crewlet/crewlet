@@ -156,7 +156,7 @@ func TestALinkIntoACheckoutOrAHarnessesOwnIsNotTaken(t *testing.T) {
 					t.Errorf("under %s the link is left out as %v (%v), want %v", sh.name, got, err, want)
 				}
 			}
-			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+			take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -242,7 +242,7 @@ func TestALinkInAHomeBelowADirectoryOfAHarnesssNameIsTakenThrough(t *testing.T) 
 			t.Errorf("under %s the link is left out as %v (%v), want it taken through", sh.name, left, err)
 		}
 	}
-	take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+	take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestALinkAboveAScopeIntoACheckoutKeepsItsMemory(t *testing.T) {
 			linkClaudeAway(t, home, projects)
 			for _, note := range []string{"first.md", "second.md"} {
 				put(t, dir, note, note+"\n")
-				take, err := r.TakeMemory(t.Context(), box, nil, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 				if got := takenPaths(take); err != nil || !slices.Equal(got, []string{cm + note}) || !take.LeftOut.Empty() {
 					t.Fatalf("the take carried %v and left out %v (%v), want %s alone", got, take.LeftOut, err, note)
 				}
@@ -351,7 +351,7 @@ func TestEveryScopesLinkIsHeldToWhereItLeads(t *testing.T) {
 					}
 				}
 				s.linkTo(t, dir, target)
-				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil)
+				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -420,7 +420,7 @@ func TestAStatedPlaceTheRunMadeALinkIsRestoredAgain(t *testing.T) {
 				t.Errorf("the launch logged the links %q, want the one it replaced", led)
 			}
 			put(t, notes, "n.md", "new\n")
-			take, err := r.TakeMemory(t.Context(), box, nil, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
 			if got := takenPaths(take); err != nil || len(got) != 1 || got[0] != cm+"n.md" {
 				t.Errorf("the take after it carried %v (%v), want the run's new note", got, err)
 			}

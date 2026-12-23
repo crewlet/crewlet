@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -87,7 +88,7 @@ func TestAContinuedRunRecordsWhereItsSessionStoodBeforeItBegan(t *testing.T) {
 		"a run that continues its session":  {opts: continued, page: newestPage(newest), want: startCursor(newest, "desc", "next")},
 		"a run that began its session":      {page: newestPage(newest)},
 		"a run that began one in its place": {opts: fellBack, page: newestPage(newest)},
-		"a server that answered no cursor":  {opts: continued, page: `{"data":[]}`},
+		"a server that answered no cursor":  {opts: continued, page: `{"data":[{"id":"` + newest + `"}]}`},
 		"a next key inside the message":     {opts: continued, page: nested, want: startCursor(newest, "desc", "next")},
 		"a server that answered nothing":    {opts: continued},
 	} {
@@ -124,6 +125,60 @@ func TestAContinuedRunRecordsWhereItsSessionStoodBeforeItBegan(t *testing.T) {
 				if at, before := run.callIndex("api --server http://127.0.0.1:4242 session.message.list"),
 					run.callIndex("run "); at < 0 || at > before {
 					t.Errorf("the session was asked where it stood at call %d, the run started at %d", at, before)
+				}
+			})
+		})
+	}
+}
+
+// A SESSION OPENCODE HOLDS NO MESSAGE OF IS NOT CONTINUED: OpenCode answers in it
+// as if it remembered. The run ends before its client starts, saying so, and what it
+// left is collected as a refused resume. A list
+// that could not be asked, an empty page that names another, or an empty list
+// inside a message, says nothing of it.
+//
+// Mutation: start the run all the same, take a call that failed or an empty page
+// that names another for an empty session, or record no ask for it, and a case goes
+// red.
+func TestAnEmptyOpenCodeSessionIsNotContinued(t *testing.T) {
+	t.Parallel()
+	const said = "crewlet: OpenCode holds no message of the session this run continues: " + carriedOpenCode
+	for name, tc := range map[string]struct {
+		page  string
+		empty bool
+	}{
+		"no message":                    {page: `{"data":[],"cursor":{"previous":null,"next":null}}`, empty: true},
+		"no message, spaced":            {page: "{\n  \"data\": [],\n  \"cursor\": {}\n}", empty: true},
+		"a message holding a list":      {page: `{"data":[{"id":"msg_1","type":"user","text":"{\"data\":[]}"}],"cursor":{}}`},
+		"an empty page before another":  {page: `{"data":[],"cursor":{"previous":null,"next":"` + startCursor("msg_1", "desc", "next") + `"}}`},
+		"a compaction alone":            {page: `{"data":[{"id":"msg_1","type":"compaction","status":"completed","summary":"so far"}],"cursor":{}}`},
+		"a list that could not be read": {page: `{"_tag":"UnknownError","message":"Unexpected server error."}`},
+		"no answer":                     {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				o := scriptOpts{shell: sh, session: &continuingOpenCode, held: []string{carriedOpenCode},
+					req: sandbox.RunRequest{Resume: carriedOpenCode}}
+				if tc.page != "" {
+					o.pages = map[string]string{"first": tc.page}
+				}
+				j := startScript(t, o)
+				run := j.wait()
+				if asked, err := os.ReadFile(j.paths.SessionAsked()); err != nil || len(asked) == 0 {
+					t.Errorf("the run records no ask for its session: %q, %v", asked, err)
+				}
+				if started := run.callIndex("run ") >= 0; started == tc.empty || strings.Contains(run.stderr, said) != tc.empty ||
+					(run.code == 1) != tc.empty {
+					t.Errorf("exit %d, run started: %v, want an end before it: %v:\n%s", run.code, started, tc.empty, run.stderr)
+				}
+				if !tc.empty {
+					return
+				}
+				res := collectRecorded(t, executor.NewOpenCode(), executor.OpenCode{}.Output,
+					"id "+carriedOpenCode+"\ncontinued yes\nwhy \nrelease opencode v2.3.2\n", run.stdout, run.stderr, strconv.Itoa(run.code))
+				if !res.ResumeRefused || !res.NotStarted {
+					t.Errorf("collected as a refused resume %v, not started %v (%q), want both", res.ResumeRefused, res.NotStarted, res.Error)
 				}
 			})
 		})

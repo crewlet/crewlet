@@ -164,10 +164,10 @@ type Spec struct {
 	// never written back.
 	CredentialRules map[string]harnessprofile.FileRule
 
-	// LoginPaths is every path under a box's home where Harness keeps a login,
-	// whether or not the launch hands it one: what a launch that continues in a
-	// box looks at there ([Coordinator.settleLogin]).
-	LoginPaths []string
+	// LoginPaths is, by every path under a box's home where Harness keeps a login,
+	// whether or not the launch hands it one, the rule of the file there: what a
+	// launch that continues in a box looks at ([Coordinator.settleLogin]).
+	LoginPaths map[string]harnessprofile.FileRule
 
 	// Secrets is every value the launch hands the box from a credential
 	// position ([HandedSecrets.Values]). A container box's home cache
@@ -835,11 +835,18 @@ type Result struct {
 
 	// NotStarted says the run's harness exited on a failure of its own and is
 	// KNOWN to have ended before its turn began: its stream shows nothing past
-	// what comes before one, and its count, read whole, no request. NEVER JUDGED
+	// what comes before one, and its count, read whole, no request, or its script
+	// ended before it asked its harness for anything (SessionUnasked). NEVER JUDGED
 	// BY THE REQUESTS ALONE, which most harnesses show only once answered, so an
 	// outage would read as a run that did not start. False where any of it is not
 	// known. What counts against the session it was to run in (unstarted.go).
 	NotStarted bool
+
+	// SessionUnasked says a run that is NotStarted ended in its own script, or is
+	// not known to have got past it, before its harness was asked for the session:
+	// a home that could not be prepared, a file that could not be written. It says
+	// nothing of the session, so it does not count against it (unstarted.go).
+	SessionUnasked bool
 
 	// ModelUnreached says a run that is NotStarted ended because nothing answered at
 	// its model's address, in its harness's measured words
@@ -1573,6 +1580,12 @@ type RunRequest struct {
 	RefusedBrief string
 
 	Env map[string]string
+
+	// SeededLogin is a run whose launch put its entry's login into the box's
+	// home ([Spec.CredentialFiles]), false where nobody is signed in to it: a
+	// sign-in Env does not show, which a runner holds to its entry's address as it
+	// does one Env carries.
+	SeededLogin bool
 
 	// GitOwn is the variables that give the run's git its access to Gitlet
 	// ([BoxGit.Env]) as they are over no operator's configuration. A runner

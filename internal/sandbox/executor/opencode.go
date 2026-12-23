@@ -64,6 +64,13 @@ const openCodeUsageBefore = "crewlet.usage_before"
 // spend is then unknown ([openCodeEvents.spendGap]).
 const openCodeUsageBeforeUnread = "crewlet.usage_before_unread"
 
+// openCodeNothingHeld is what a run's script says, before the session, where the
+// one the run continues holds no message ([openCodeRunStart]): OpenCode would
+// answer in it as if it remembered. Only an answer of none that names no next page
+// (2.3.2 and 2.6.6 name none), never a call that failed, read off its first bytes,
+// since a message can run to tens of mebibytes.
+const openCodeNothingHeld = "crewlet: OpenCode holds no message of the session this run continues: "
+
 // openCodeBeganEvent is the type of the line a run's script writes just before
 // its client starts, so a job killed outright with nothing said after it is told
 // from one that never started ([openCodeEvents.spendGap]).
@@ -742,11 +749,12 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 // anew, `from` before `release`, and moved over the old whole, since its
 // reader stops at the release; the end's pack trims by it ([trimStartVar]).
 // Anything that fails writes no `from`: "not known", never "the whole session".
+// An answer of no message ends the run ([openCodeNothingHeld]).
 func openCodeRunStart(paths Paths, times openCodeTimes, ans string) string {
 	rec := shellword.Quote(paths.SessionRecord())
 	next := shellword.Quote(paths.SessionRecord() + ".next")
-	return fmt.Sprintf(`if [ "$k" = yes ] && bounded start %[1]d e opencode api --server "$url" session.message.list --param sessionID="$sid" --param order=desc --param limit=1 > %[2]s 2> /dev/null; then rs=$(listcursor %[2]s); [ -z "$rs" ] || { printf 'id %%s\ncontinued %%s\nwhy %%s\nfrom %%s\nrelease %%s\n' "$sid" "$k" "$w" "$rs" "$v" > %[4]s && mv -f %[4]s %[3]s && %[5]s=$rs; }; fi; rm -f %[2]s %[4]s
-`, secs(times.sessionCall), ans, rec, next, trimStartVar)
+	return `[ "$k" != yes ] || ` + askSession(paths) + fmt.Sprintf(`if [ "$k" = yes ] && bounded start %[1]d e opencode api --server "$url" session.message.list --param sessionID="$sid" --param order=desc --param limit=1 > %[2]s 2> /dev/null; then rs=$(listcursor %[2]s); [ -z "$rs" ] || { printf 'id %%s\ncontinued %%s\nwhy %%s\nfrom %%s\nrelease %%s\n' "$sid" "$k" "$w" "$rs" "$v" > %[4]s && mv -f %[4]s %[3]s && %[5]s=$rs; }; case "$rs$(head -c 64 %[2]s | tr -d '[:space:]')" in '{"data":[]'*) rm -f %[2]s; printf '%%s%%s\n' %[6]s "$sid" >&2; exit 1;; esac; fi; rm -f %[2]s %[4]s
+`, secs(times.sessionCall), ans, rec, next, trimStartVar, shellword.Quote(openCodeNothingHeld))
 }
 
 // openCodeTrimStart is the script's [trimStartVar] before its run records where

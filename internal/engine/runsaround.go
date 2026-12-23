@@ -444,11 +444,11 @@ func seatTurnOf(s executordomain.Session, ask executordomain.EndedSinceAsk) prom
 }
 
 // aroundOf is run as caller's run is shown it: its turn, seat, stage, item and
-// whether it is in caller's conversation, and only where it works for caller's
-// requester its conversation's kind,
-// branch, start and title, the title under what its turn was asked's label
-// ([provenance.ExecutorSession]); another requester's task carries their data
-// (ADR-0109).
+// whether it is in caller's conversation, and, for one of caller's seat or
+// requester ([prompts.RunAround.Whole]), whom it works for, its conversation's
+// kind, branch, start and title, the title under what its turn was asked's label
+// ([provenance.ExecutorSession]). Another seat's run for another requester
+// carries their data (ADR-0109).
 func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	out := prompts.RunAround{
 		Turn: run.TurnID, Seat: run.AgentHandle, OwnSeat: run.AgentHandle == caller.AgentHandle,
@@ -457,8 +457,11 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 		// THE CALLER'S OWN CONVERSATION, so saying it is there gives nothing away.
 		SameConversation: run.ConversationKey != "" && run.ConversationKey == caller.ConversationKey,
 	}
-	if !out.SameRequester {
+	if !out.Whole() {
 		return out
+	}
+	if _, worked := sandbox.WorkedOn(run); worked != nil {
+		out.ForKind, out.For = string(worked.Kind), worked.Name
 	}
 	out.Started, out.Branch = run.CreatedAt, run.Branch
 	out.Conversation = conversationKind(run.ConversationKey)
