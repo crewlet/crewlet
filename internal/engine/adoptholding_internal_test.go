@@ -7,12 +7,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -258,7 +260,12 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 	e, back := bootNode(t, &left, d.cfg)
 	waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
 	quietHeartbeat(e.core.Load().log)
-	swept := 0
+	// A RECORD OF ITS OWN ON A SECOND LOG, before that log's barrier: what a node writes by
+	// itself comes when it comes.
+	if _, _, err := e.native.Load().pages.EnsureContainer(t.Context(), testActivation, "BOTH", "On both", "held by A and B"); err != nil {
+		t.Fatalf("write to the knowledge base: %v", err)
+	}
+	var swept []string
 	for _, running := range e.core.Load().log.running() {
 		if !running.domain.ClaimsIdentity() {
 			continue
@@ -287,11 +294,12 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 			t.Fatalf("read %s's newest name: %v", running.spec.Name, err)
 		}
 		if found && newest.Seq < at.Seq {
-			swept++
+			swept = append(swept, running.domain.Name())
 		}
 	}
-	if swept < 2 {
-		t.Fatalf("%d logs name a record below a barrier at their end, want the tracker's and another: the premise fails", swept)
+	if !slices.Contains(swept, worklet.Domain{}.Name()) || !slices.Contains(swept, doclet.Domain{}.Name()) {
+		t.Fatalf("%v name a record below a barrier at their end, want the tracker and the knowledge base among them: "+
+			"the premise fails", swept)
 	}
 	was := trackerStands(e)
 	stopNode(e, back)
