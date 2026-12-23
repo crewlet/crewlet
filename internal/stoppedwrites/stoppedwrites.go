@@ -29,6 +29,14 @@
 // The check has no code for this state, only its words, "write error". A case on the
 // real server holds them, so a release that says it otherwise turns red. A copy that is
 // behind or without a majority is reported by the check in other words, and is not this.
+//
+// # A disk that doesn't answer
+//
+// The check takes locks the server holds while it writes a message, and reads
+// directories (stream.go, getWriteErr; filestore.go; v2.15.3). So where the disk hangs
+// rather than fails, the check hangs with it, and a caller that waited would hang too:
+// every alarm of this node is judged on one beat. [Watch] takes the check on a goroutine
+// of its own and waits [lookWithin] for it.
 package stoppedwrites
 
 import (
@@ -97,7 +105,8 @@ func (s Stop) same(other Stop) bool {
 }
 
 // Read asks ns what it no longer writes of the engine's account, the widest first.
-// [ErrUnread] where it can't tell, beside what it found before that.
+// [ErrUnread] where it can't tell, beside what it found before that. It waits for as long
+// as the disk does, so what may not hang asks a [Watch].
 func Read(ns *server.Server) ([]Stop, error) {
 	if !ns.Running() {
 		return nil, fmt.Errorf("%w: it is stopped", ErrUnread)
@@ -169,6 +178,14 @@ func countCopies(ns *server.Server, account string, stops []Stop) {
 // fifty times a second.
 const lookEvery = 5 * time.Second
 
+// lookWithin is how long a caller waits for a look: a hundred times what the slowest
+// twentieth takes, so a busy machine's is still heard, and a quarter of the second a
+// health probe commonly gives the whole answer.
+const lookWithin = 250 * time.Millisecond
+
+// errOut is a look that stays out.
+var errOut = fmt.Errorf("%w: it hasn't answered within %s", ErrUnread, lookWithin)
+
 // Watch keeps what the last look found. A nil one is a node whose broker holds no
 // streams, and has found nothing.
 type Watch struct {
@@ -176,7 +193,20 @@ type Watch struct {
 
 	mu    sync.Mutex
 	stops []Stop
+	err   error
 	at    time.Time
+
+	// out is the look that hasn't answered yet, nil where none is.
+	out *look
+}
+
+// look is one asking of the check.
+type look struct {
+	began time.Time
+	// answered closes once the answer is kept.
+	answered chan struct{}
+	// said is whether the log has heard that it stays out.
+	said bool
 }
 
 // For is the watch over ns.
@@ -184,21 +214,63 @@ func For(ns *server.Server) *Watch {
 	return &Watch{read: func() ([]Stop, error) { return Read(ns) }}
 }
 
-// Stops is what the broker no longer writes, the widest first, by a look no older than
-// [lookEvery]. A look that can't tell keeps what the last one found and adds what it
-// did find: a stop ends only with the server's own word that the stream is well.
+// Stops is [Watch.Look] for a caller that shows what is known: the last look's finding
+// stands where this one can't tell.
 func (w *Watch) Stops() []Stop {
+	stops, _ := w.Look()
+	return stops
+}
+
+// Look is what the broker no longer writes, the widest first, by a look no older than
+// [lookEvery]. [ErrUnread] is one that can't tell, or hasn't answered within
+// [lookWithin]: what the last one found then stands, beside what this one did find. A
+// stop ends only with the server's own word that the stream is well.
+//
+// ONE LOOK AT A TIME, since one that hangs can't be ended: it is on the server's own
+// locks. A call while it is out answers from what is known, and its answer counts
+// whenever it comes. It leaves nothing else running, and ends with the process.
+func (w *Watch) Look() ([]Stop, error) {
 	if w == nil {
-		return nil
+		return nil, nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	now := time.Now()
-	if !w.at.IsZero() && now.Sub(w.at) < lookEvery {
-		return slices.Clone(w.stops)
+	if w.out == nil {
+		if !w.at.IsZero() && time.Since(w.at) < lookEvery {
+			return slices.Clone(w.stops), w.err
+		}
+		w.out = &look{began: time.Now(), answered: make(chan struct{})}
+		go w.take(w.out)
 	}
+	out := w.out
+	w.mu.Unlock()
+	bound := time.NewTimer(lookWithin - time.Since(out.began))
+	defer bound.Stop()
+	select {
+	case <-out.answered:
+	case <-bound.C:
+	}
+	w.mu.Lock()
+	if w.out != out {
+		return slices.Clone(w.stops), w.err
+	}
+	if !out.said {
+		out.said = true
+		logging.Get("stoppedwrites").Error("broker_check_unanswered", "within", lookWithin.String(),
+			"detail", "the embedded broker's health check waits, as it does on a disk that doesn't answer: "+
+				"what it no longer writes is unknown until it does, and no other look is taken meanwhile")
+	}
+	return slices.Clone(w.stops), errOut
+}
+
+// take asks the check and keeps its answer, however late.
+func (w *Watch) take(out *look) {
 	found, err := w.read()
-	w.at = now
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if out.said {
+		logging.Get("stoppedwrites").Info("broker_check_answered", "after", time.Since(out.began).String())
+	}
 	if err != nil {
 		for _, was := range w.stops {
 			if !slices.ContainsFunc(found, was.same) {
@@ -207,8 +279,8 @@ func (w *Watch) Stops() []Stop {
 		}
 	}
 	w.report(found)
-	w.stops = found
-	return slices.Clone(found)
+	w.stops, w.err, w.at, w.out = found, err, time.Now(), nil
+	close(out.answered)
 }
 
 // report logs what began and what ended since the last look, w.mu held.

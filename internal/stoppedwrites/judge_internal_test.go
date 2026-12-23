@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -97,4 +98,43 @@ func TestALookThatCannotTellKeepsWhatStopped(t *testing.T) {
 	if got := none.Stops(); got != nil {
 		t.Errorf("a node whose broker holds no streams: %+v, want none", got)
 	}
+}
+
+// A CHECK THAT HANGS HOLDS NOBODY. It waits as long as the disk does, and every alarm of
+// the node is judged beside it, so a caller gets what is known in time, no second look
+// joins the first, and the answer counts when it comes.
+//
+// Mutations: wait for the answer; look again meanwhile; drop the late answer.
+func TestALookThatHangsHoldsNobody(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a, b := Stop{Scope: Stream, Stream: "A"}, Stop{Scope: Stream, Stream: "B"}
+		disk := make(chan []Stop, 1)
+		var looks atomic.Int32
+		w := &Watch{read: func() ([]Stop, error) { looks.Add(1); return <-disk, nil }}
+		disk <- []Stop{a}
+		if got, err := w.Look(); err != nil || !slices.EqualFunc(got, []Stop{a}, Stop.same) {
+			t.Fatalf("a look that answers: %+v, %v; want %+v", got, err, a)
+		}
+		time.Sleep(lookEvery)
+		for _, within := range []time.Duration{lookWithin, 0, 0} {
+			asked := time.Now()
+			got, err := w.Look()
+			if !errors.Is(err, ErrUnread) || !slices.EqualFunc(got, []Stop{a}, Stop.same) {
+				t.Errorf("while the look is out: %+v, %v; want the last finding and ErrUnread", got, err)
+			}
+			if took := time.Since(asked); took != within {
+				t.Errorf("a caller waited %s, want %s", took, within)
+			}
+			time.Sleep(lookEvery)
+		}
+		if looks.Load() != 2 {
+			t.Errorf("%d looks, want no other beside the one that hangs", looks.Load())
+		}
+		disk <- []Stop{b}
+		synctest.Wait()
+		if got, err := w.Look(); err != nil || !slices.EqualFunc(got, []Stop{b}, Stop.same) || looks.Load() != 2 {
+			t.Errorf("once it answered: %+v, %v after %d looks; want %+v from it", got, err, looks.Load(), b)
+		}
+	})
 }
