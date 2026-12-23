@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/words"
@@ -81,6 +82,19 @@ type Evidence struct {
 	Ledger []usage.TurnLedgerRow
 	// Backup is the node's backup alarm as its latest evaluation stands.
 	Backup Backup
+	// Own is what the live nodes say of the backups each takes of itself.
+	Own OwnBackups
+	// Gone is every data node the fleet still counts that is not there.
+	Gone []GoneNode
+	// Defects is every defect the engine found in itself in the last week that the
+	// project has not been told of.
+	Defects []issuereport.Defect
+	// Errors is every error the fleet keeps logging, and ErrorsSilent each live node that
+	// has not said yet what it logged.
+	Errors       []EngineError
+	ErrorsSilent []string
+	// Alarms is what the live nodes say of their alarms.
+	Alarms FleetAlarms
 	// Paused is every agent seat the engine paused for a failure (ADR-0117).
 	Paused []PausedSeat
 	// Runs is every executor run in the window that ended for memory or on
@@ -126,7 +140,8 @@ type Evidence struct {
 	// classes raise nothing and the answer names it.
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
-	UnlinkedUnread, FailuresUnread, MarksUnread                                        bool
+	UnlinkedUnread, FailuresUnread, MarksUnread, OwnUnread, GoneUnread, DefectsUnread  bool
+	ErrorsUnread, FleetAlarmsUnread                                                    bool
 }
 
 // source is the record a detector reads.
@@ -165,6 +180,16 @@ const (
 	sourceFailures
 	// sourceMarks is the reviews' phase records, [Evidence.Marks].
 	sourceMarks
+	// sourceOwn is what the nodes say of their own backups, [Evidence.Own].
+	sourceOwn
+	// sourceGone is whom the fleet counts against who is there, [Evidence.Gone].
+	sourceGone
+	// sourceDefects is the company's record of the engine's defects, [Evidence.Defects].
+	sourceDefects
+	// sourceErrors is what the live nodes logged at error, [Evidence.Errors].
+	sourceErrors
+	// sourceFleetAlarms is the live nodes' alarms, [Evidence.Alarms].
+	sourceFleetAlarms
 )
 
 // unread reports whether ev could not read src.
@@ -202,6 +227,16 @@ func (ev Evidence) unread(src source) bool {
 		return ev.FailuresUnread
 	case sourceMarks:
 		return ev.MarksUnread
+	case sourceOwn:
+		return ev.OwnUnread
+	case sourceGone:
+		return ev.GoneUnread
+	case sourceDefects:
+		return ev.DefectsUnread
+	case sourceErrors:
+		return ev.ErrorsUnread
+	case sourceFleetAlarms:
+		return ev.FleetAlarmsUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -241,6 +276,13 @@ var detectors = []detector{
 	{ClassPickupStillWaiting, sourceLedger, pickupStillWaiting},
 	{ClassRedeliveredSeen, sourceLedger, redeliveredSeen},
 	{ClassNoVerifiedBackup, sourceAlarms, noVerifiedBackup},
+	{ClassBackupUnproven, sourceOwn, backupUnproven},
+	{ClassBackupUncopied, sourceOwn, backupUncopied},
+	{ClassBackupNotOffsite, sourceOwn, backupNotOffsite},
+	{ClassNodeGone, sourceGone, nodeGone},
+	{ClassEngineDefect, sourceDefects, engineDefect},
+	{ClassEngineError, sourceErrors, engineError},
+	{ClassEngineAlarm, sourceFleetAlarms, engineAlarm},
 	{ClassApprovalRubberStamp, sourceWork, approvalRubberStamp},
 	{ClassSandboxOutOfMemory, sourceRuns, sandboxOutOfMemory},
 	{ClassInboundSilent, sourceWork, inboundSilent},
@@ -248,7 +290,8 @@ var detectors = []detector{
 	{ClassWorkHeldByPerson, sourceWork, workHeldByPerson},
 	{ClassMergeNoChecks, sourceMerges, mergeNoChecks},
 	{ClassPoolWaits, sourceEpisodes, poolWaits},
-	{ClassBoxMemoryHeld, sourceEpisodes, boxMemoryHeld},
+	{ClassBoxRoomHeld, sourceEpisodes, boxRoomHeld},
+	{ClassBoxQuotaHeld, sourceEpisodes, boxQuotaHeld},
 	{ClassFalseAlarm, sourceEpisodes, falseAlarm},
 	{ClassOutsideUnlinked, sourceUnlinked, outsideUnlinked},
 }
@@ -376,6 +419,9 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 			}
 		}
 	}
+	cutSilent(&answer, ev)
+	cutAlarms(&answer, ev)
+	cutExplained(&answer, ev)
 	answer.Findings = groupCauses(c, scheduleEvidence(c, ev, append(answer.Findings, found...)))
 	stateHeadlines(c, answer.Findings)
 	sortFindings(answer.Findings)
@@ -427,7 +473,57 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	if ev.MarksUnread {
 		answer.Unread = append(answer.Unread, UnreadMarks)
 	}
+	if ev.OwnUnread {
+		answer.Unread = append(answer.Unread, UnreadOwnBackups)
+	}
+	if ev.GoneUnread {
+		answer.Unread = append(answer.Unread, UnreadGoneNodes)
+	}
+	if ev.DefectsUnread {
+		answer.Unread = append(answer.Unread, UnreadDefects)
+	}
+	if ev.ErrorsUnread {
+		answer.Unread = append(answer.Unread, UnreadErrors)
+	}
+	if ev.FleetAlarmsUnread {
+		answer.Unread = append(answer.Unread, UnreadFleetAlarms)
+	}
 	return answer
+}
+
+// cutSilent marks on answer each class that reads what every node says of itself, where one
+// has said nothing yet ([Cut]): it has just started, cannot write, or has been away for less
+// than [goneSpan], as a restart is, and took back nothing as it left. What the others said
+// opens and refreshes the class's findings, and none closes on a silence. One node that
+// never speaks would otherwise leave the whole fleet unjudged.
+func cutSilent(answer *Answer, ev Evidence) {
+	var away []string
+	for _, n := range ev.Gone {
+		if n.Silent < goneSpan {
+			away = append(away, n.Node)
+		}
+	}
+	for _, s := range []struct {
+		src     source
+		nodes   []string
+		what    string
+		classes []Class
+	}{
+		{sourceOwn, ev.Own.Silent, "how its backups stand",
+			[]Class{ClassBackupUnproven, ClassBackupUncopied, ClassBackupNotOffsite}},
+		{sourceErrors, ev.ErrorsSilent, "what it logged", []Class{ClassEngineError}},
+		{sourceFleetAlarms, ev.Alarms.Silent, "which alarms it has", []Class{ClassEngineAlarm}},
+	} {
+		nodes := slices.Sorted(slices.Values(slices.Concat(s.nodes, away)))
+		if len(nodes) == 0 || ev.unread(s.src) {
+			continue
+		}
+		for _, class := range s.classes {
+			answer.Partial = append(answer.Partial, Cut{Class: class})
+			answer.Silent = append(answer.Silent, Silence{Class: class, Reason: fmt.Sprintf("Not heard from yet: "+
+				"%s. No finding of this kind closes until each has said %s.", strings.Join(nodes, ", "), s.what)})
+		}
+	}
 }
 
 func seatName(c *config.Company, handle string) string {
@@ -627,7 +723,7 @@ func noVerifiedBackup(ev Evidence, _ func(string) SeatKind) []Finding {
 		// press: an external step's sentence sent a person to `crewlet backup`
 		// for it, beside the page that does it.
 		Fix: Fix{Kind: FixOpenPage, Page: PageBackups, Options: []Option{},
-			Sentence: "Take a backup now, then schedule backups that are copied off this server."},
+			Sentence: "Take a backup now, then see why the scheduled ones stopped."},
 	}}
 }
 
@@ -692,7 +788,7 @@ type seatTurns struct {
 	tokens                int64
 	pickups, pickupsWords int64
 	// started is every started turn, schedules' included, and absorbed the
-	// wakes a completed turn had already read past (ADR-0120).
+	// wakes that told what a completed turn was shown already (ADR-0120).
 	started, absorbed int64
 }
 

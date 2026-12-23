@@ -247,6 +247,66 @@ func TestACopyReadAnswersWhatTheLeaderHoldsAndNothingElse(t *testing.T) {
 	}
 }
 
+// THE OLDEST RECORD SINCE AN INSTANT IS THE FIRST ONE THE LOG STILL HOLDS, on a member's
+// own connection and across a leaf's link: the record stored at the instant itself, the
+// next one held where that one is gone, and none past the newest.
+//
+// Mutation: ask by the instant alone, without the next on any subject, and a hole where
+// the search ends reads as "none" over the records after it.
+func TestTheOldestRecordSinceAnInstantIsTheFirstTheLogStillHolds(t *testing.T) {
+	t.Parallel()
+	for name, leaf := range map[string]bool{"on a member's own connection": false, "across a leaf's link": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, ctx := copyReadQueue(t), t.Context()
+			stored := map[uint64]time.Time{}
+			for seq := uint64(2); seq <= 9; seq++ {
+				copyPublish(t, q, fmt.Sprintf("copyread.s%d", seq), seq)
+			}
+			stream, err := q.js.Stream(ctx, copiedStream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for seq := uint64(1); seq <= 9; seq++ {
+				msg, err := stream.GetMsg(ctx, seq)
+				if err != nil {
+					t.Fatalf("read %d: %v", seq, err)
+				}
+				stored[seq] = msg.Time
+			}
+			for _, seq := range []uint64{4, 5, 6} {
+				if err := stream.DeleteMsg(ctx, seq); err != nil {
+					t.Fatalf("delete %d: %v", seq, err)
+				}
+			}
+			q.link.leaf = leaf
+			log, err := q.DomainLog(ctx, copiedStream)
+			if err != nil {
+				t.Fatalf("open the log: %v", err)
+			}
+			if (log.copies != nil) != leaf {
+				t.Fatalf("the log reads through copies: %t, want %t", log.copies != nil, leaf)
+			}
+			for _, c := range []struct {
+				since time.Time
+				want  uint64
+			}{
+				{stored[1].Add(-time.Hour), 1},
+				{stored[3], 3},
+				{stored[3].Add(1), 7},
+				{stored[5], 7},
+				{stored[9], 9},
+				{stored[9].Add(1), 0},
+			} {
+				seq, at, ok, err := log.Since(ctx, c.since)
+				if err != nil || seq != c.want || ok != (c.want > 0) || ok && !at.Equal(stored[c.want]) {
+					t.Errorf("the oldest since %s = %d stored %s, %t, %v, want %d", c.since, seq, at, ok, err, c.want)
+				}
+			}
+		})
+	}
+}
+
 // A CONNECTION NO LEAF'S LINK STANDS ON READS FROM THE LEADER, AND MAKES NO
 // CONSUMER.
 //

@@ -56,7 +56,7 @@ type AdvisorRunSummary struct {
 	Kind string `json:"kind"`
 	// Progress is a deep run's progress lines, oldest first; [] otherwise.
 	Progress []AdvisorProgress `json:"progress"`
-	// Budget is what a deep run spent of its bounds; nil otherwise.
+	// Budget is what a deep run spent of its bounds, as far as its record says it; nil otherwise.
 	Budget *AdvisorRunBudget `json:"budget"`
 	// StoppedBy is the bound a deep run stopped at, or "done"; nil otherwise.
 	StoppedBy *string `json:"stopped_by"`
@@ -297,7 +297,9 @@ func runSummary(row advisordomain.RunRow) (*AdvisorRunSummary, error) {
 		out.Resolved += s.Resolved
 		switch s.Status {
 		case advisordomain.ClassDone:
-			out.ClassesRun++
+			if !duty.MarksAPass(s.Class) {
+				out.ClassesRun++
+			}
 		case advisordomain.ClassUnread:
 			if _, word, ok := strings.Cut(s.Class, "/"); ok && !slices.Contains(out.Unread, word) {
 				out.Unread = append(out.Unread, word)
@@ -311,7 +313,8 @@ func runSummary(row advisordomain.RunRow) (*AdvisorRunSummary, error) {
 		if err := json.Unmarshal(row.Model, &pass); err != nil {
 			return nil, fmt.Errorf("queries: run %s's model pass does not decode: %w", row.ID, err)
 		}
-		out.Model = &AdvisorModelSummary{Status: pass.Status, Tokens: pass.InputTokens + pass.OutputTokens,
+		tokens := pass.InputTokens + pass.OutputTokens + pass.TokensBefore
+		out.Model = &AdvisorModelSummary{Status: pass.Status, Tokens: tokens,
 			Listed: pass.Listed, Dropped: nonNilMap(pass.Dropped), Repaired: nonNilMap(pass.Repaired),
 			Reason: pass.Reason}
 		if row.Kind == advisordomain.RunKindDeep {
@@ -322,15 +325,14 @@ func runSummary(row advisordomain.RunRow) (*AdvisorRunSummary, error) {
 			}
 			out.Progress = stepsOf(kept, false)
 			// A DEEP PART THAT DID NOT RUN spent nothing of bounds it never
-			// had, and one interrupted kept no measure of what it spent.
+			// had, and one that never began, or stopped before its first
+			// checkpoint, says no bounds either.
 			switch {
 			case pass.Skipped != "":
 				out.DeepSkipped, out.DeepKeptFrom = &pass.Skipped, pass.KeptFrom
-			case row.Status == advisordomain.RunInterrupted:
-			default:
-				out.Budget = &AdvisorRunBudget{Tokens: int64(pass.InputTokens + pass.OutputTokens),
-					TokensCeiling: int64(pass.Bounds.Tokens), Minutes: int64(math.Ceil(pass.Minutes)),
-					MinutesCeiling: int64(pass.Bounds.Minutes)}
+			case pass.Bounds != (modelpass.DeepBounds{}):
+				out.Budget = &AdvisorRunBudget{Tokens: int64(tokens), TokensCeiling: int64(pass.Bounds.Tokens),
+					Minutes: int64(math.Ceil(pass.Minutes)), MinutesCeiling: int64(pass.Bounds.Minutes)}
 			}
 			if pass.StoppedBy != "" {
 				out.StoppedBy = &pass.StoppedBy
@@ -423,7 +425,7 @@ type AdvisorNotices struct {
 // log could be read.
 func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 	now := s.clock()
-	fleet, fleetKnown := s.fleetAlarms(ctx)
+	fleet, fleetKnown := s.noticedAlarms(ctx)
 	held, heldKnown := s.heldConversations(ctx)
 	out := AdvisorNotices{Unread: []string{}}
 	var listed []notice.Listed
@@ -441,8 +443,8 @@ func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
 		out.Unread = append(out.Unread, UnreadFindings)
 	}
-	if !fleetKnown && !slices.Contains(out.Unread, advisor.UnreadAlarms) {
-		out.Unread = append(out.Unread, advisor.UnreadAlarms)
+	if !fleetKnown && !slices.Contains(out.Unread, advisor.UnreadFleetAlarms) {
+		out.Unread = append(out.Unread, advisor.UnreadFleetAlarms)
 	}
 	if !heldKnown {
 		out.Unread = append(out.Unread, advisor.UnreadHolds)

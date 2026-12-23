@@ -67,7 +67,7 @@ func OpenFleetStore(ctx context.Context, b *config.Bootstrap) (*FleetStore, erro
 			"needs — the store is served by the members that are running",
 			ErrNoFleetStoreHere, b.Stream.Cluster.Name)
 	}
-	cfg, err := streamConfig(b)
+	cfg, err := streamConfig(ctx, b)
 	if err != nil {
 		return nil, err
 	}

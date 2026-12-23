@@ -68,6 +68,11 @@ func TestAPositionsRowAndAFloorAreThePinnedBytes(t *testing.T) {
 			`{"name":"max_age","seq":9,"known":true},` +
 			`{"name":"wake_feed","seq":0,"known":true,"absent":true}],` +
 			`"at":"2026-09-28T12:00:00Z","by":"node-a"}`},
+		"a floor that removed records": {coord.TrimFloor{Domain: "usage", Generation: 1, TrimTo: 5, Floor: 5,
+			Removed: 5, RemovedFrom: created, RemovedAt: at, At: at, By: "node-a"},
+			`{"domain":"usage","generation":1,"trim_to":5,"floor":5,"removed":5,` +
+				`"removed_from":"2026-09-01T08:00:00Z","removed_at":"2026-09-28T12:00:00Z",` +
+				`"at":"2026-09-28T12:00:00Z","by":"node-a"}`},
 	} {
 		got, err := json.Marshal(tc.value)
 		if err != nil {

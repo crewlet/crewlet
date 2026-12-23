@@ -10,14 +10,12 @@
   - `internal/issuereport.TestAReportHoldsNoPlainString`
   - `internal/issuereport.TestNoAdversarialValueReachesAReport`
   - `internal/issuereport.TestAFingerprintIsSentOncePerWindowAcrossTheFleet`
-  - `internal/issuereport.TestTurningItOffStopsEverything`
+  - `internal/issuereport.TestTurningItOffSendsNoMoreAndLosesNothing`
   - `internal/issuereport.TestAnInertBuildSendsNothingWhateverTheSetting`
   - `internal/issuereport.TestAnExposedPanicSendsItsSiteAlone`
   - `internal/panics.TestTheSiteIsTheFunctionThatPanickedThroughARaise`
   - `internal/api.TestEveryUnauthenticatedRouteIsServedByAnExposedPackage`
   - `internal/api.TestTheAPIReportsAPanicByWhetherItsRouteIsGuarded`
-  - `internal/issuereport.TestAnOnCopyArmsAndTheFirstRevisionDecides`
-  - `internal/issuereport.TestOffMeansOffAcrossARestart`
   - `internal/issuereport.TestTheCrashThisToolchainWritesIsRead`
   - `internal/issuereport.TestACrashOnAnExposedPathIsHeld`
   - `internal/issuereport.TestEveryPackageThatDeclaresAToolExecutesToolCalls`
@@ -26,16 +24,24 @@
   - `internal/issuereport.TestTheExportCarriesWhatTheRelayEnforces`
   - `internal/api/configapi.TestOnlyAnAdministratorMayTurnIssueReportsOn`
   - `cmd/crewlet.TestTheCheckedInIssueReportCatalogueIsWhatTheGeneratorEmits`
+  - `internal/issuereport.TestADefectIsRecordedForACompanyThatSendsNone`
+  - `internal/issuereport.TestANewReporterCountsAndSendsNothing`
+  - `internal/issuereport.TestTheLastCrashIsHandedOverOnce`
+  - `internal/issuereport.TestOnceHeldAlwaysHeld`
+  - `internal/issuereport.TestAFullRecordLetsGoOfTheOldest`
+  - `internal/advisor.TestABugOfCrewletsOwnIsTheOwnersToTell`
 - **Tag-status:** unreleased
 
 ## The decision
 
-An engine whose company opted in (`diagnostics.issue_reports.enabled`, off by
-default, an administrator's to change) reports the defects it detects in itself
-to the project's public issue tracker. It posts a typed record to a relay at a
-constant address, and the relay files the issue as a GitHub App of its own. The
-engine holds no credential, and none may ever ship in the binary: it is open
-source and extractable.
+Every engine looks for defects in itself and keeps a typed record of each for its
+company, whose Advisor makes a finding of it. The project hears of one only where
+the company opted in (`diagnostics.issue_reports.enabled`, off by default, an
+administrator's to change): the engine then posts that record to a relay at a
+constant address, and the relay files an issue on the project's public tracker as
+a GitHub App of its own. Anywhere else a person files it, from a draft the
+dashboard makes of the record. The engine holds no credential, and none may ever
+ship in the binary: it is open source and extractable.
 
 A report is an allowlist, and the type is what holds it: `issuereport.Report`
 has no plain string. Each is a named type that only a validating constructor
@@ -66,17 +72,16 @@ outside the company's principals before authenticating it
 is reported with its site alone, since frames there would show anybody how to
 reach the defect.
 
-A crash the process cannot survive is reported by the next one. Each node keeps a
-copy of the setting it last applied beside its database, which answers "who has
-to agree" with this node alone, and the runtime writes its crash output there only
-while that copy says on. The next start moves that output aside and the first
-revision it applies decides: on reads it once, off deletes it unread. A
-migration that stops a release tag's build starting leaves its closed values
-there in the same way, for the next start that succeeds. So off
-stays off across a restart, and a crash in early boot is still covered. A crash
-with any frame in a package that parses outside input before authentication or
-runs a tool call on a model's arguments (`issuereport.ExecutesToolCalls`) is never
-filed: it is held in the company's own record, for a person to report through
+A crash the process cannot survive is recorded by the next one. The runtime writes
+its crash output beside the node's database, the next start moves that aside, and
+the first revision it applies says who is told: the output is read once and
+deleted. A migration that stops a release tag's build starting leaves its closed
+values there in the same way, for the next start that succeeds. So a crash in
+early boot is covered, and none is sent before the company's document has said it
+may be. A crash with any frame in a package that parses outside input before
+authentication or runs a tool call on a model's arguments
+(`issuereport.ExecutesToolCalls`) is never filed, whatever is found of that defect
+later: it is held in the company's own record, for a person to report through
 `SECURITY.md`.
 
 A class's shape is immutable after a reporting tag, which is any `v*` tag: its
@@ -100,10 +105,11 @@ tree and a commit its version agrees with, or to a module checksum where
 setting says. The exported pattern refuses the same versions, so the relay does too,
 and the relay holds each report's commit to this repository's history.
 
-The record that a report was sent answers "who has to agree" with the whole
-company, now: one compare-and-set record per fingerprint in the coordination
-store (`coord.IssueReports`). Of any number of nodes that detect one defect, one
-sends, at most once in seven days. A store that cannot be read sends nothing.
+The record of a defect answers "who has to agree" with the whole company, now: one
+compare-and-set record per fingerprint in the coordination store
+(`coord.IssueReports`). Of any number of nodes that detect one defect, one sends,
+at most once in seven days. A store that cannot be read sends nothing. A company
+keeps at most 256 records, and the oldest makes room for a new defect.
 
 ## Why the obvious alternative is wrong
 
@@ -113,6 +119,10 @@ fails open. It knows the shapes of the secrets it was told about and none of the
 words a company writes, and the engine's own errors quote seat names, item keys,
 paths, hosts and what a model said. Once one such word is in a public issue it
 cannot be taken back.
+
+Looking for defects only where a company sends reports would leave every other one
+with a bug it can see but not name: its owner would be the last to learn that no
+setting of theirs is at fault.
 
 The second alternative is a token in the binary, so the engine files issues
 itself. It is one `strings` away from anybody, and it would identify the company

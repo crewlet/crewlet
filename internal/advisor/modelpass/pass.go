@@ -1,7 +1,8 @@
 // Package modelpass runs the Advisor's model pass (ADR-0164): one run on the model the
 // company assigns the Advisor, over tools.go's reads of [Data] (numbers, closed words and
-// record ids, never anyone's words), bounded by [ceilingMeter], whose findings
-// [advisor.Ground] checks before any is kept, as ADR-0157 decided for the analyst it was.
+// record ids, never anyone's words but those of the findings it explains, which it is told as
+// somebody else's), bounded by [ceilingMeter], whose findings [advisor.Ground] checks before
+// any is kept, as ADR-0157 decided for the analyst it was.
 // The duty schedules it (internal/advisor/duty).
 package modelpass
 
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -67,22 +69,20 @@ const Ceiling = 200_000
 func Run(ctx context.Context, deps Deps, d Data, ceiling int) advisor.Pass {
 	out := advisor.Pass{Status: advisor.PassDone, Model: deps.ProviderKey, Ceiling: ceiling,
 		Findings: []advisor.Finding{}, Dropped: map[advisor.Drop]int{}, Unread: append([]string{}, d.Unread...)}
-	surf := &surface{data: d, served: advisor.NewServed()}
+	surf := &surface{data: d, served: advisor.NewServed(), boundary: provenance.NewBoundary()}
 	meter := &ceilingMeter{inner: deps.Budget, ceiling: ceiling}
-	res, err := toolloop.Run(ctx, toolloop.Config{
+	res, err := ran(ctx, toolloop.Config{
 		Provider: deps.Provider, ProviderKey: deps.ProviderKey, Surface: surf, Host: deps.Host,
 		ServerTitle: "advisor", Messages: opening(), MaxRounds: MaxRounds, OwnPrompt: true,
 		TerminateAfter: []string{SubmitTool}, Budget: meter, Now: deps.Now,
 		// NO SEAT TO FENCE: its tools read only this pass's Data, and one pass at a time is the duty's lease.
 		Fence: nil,
 	})
-	if res != nil {
-		out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
-	}
+	out.InputTokens, out.OutputTokens = res.InputTokens, res.OutputTokens
 	submitted, accepted := surf.result()
 	// THE EXPLANATIONS ARE KEPT WHATEVER BECAME OF THE FINDINGS: each is
 	// checked against its own finding alone.
-	out.Explained = explained(surf.explanations(), d.Unexplained, out.Dropped)
+	out.Explained = explained(surf.explanations(), d, out.Dropped)
 	var budget *toolloop.BudgetError
 	switch {
 	case errors.As(err, &budget) && budget.Scope == CeilingScope:
@@ -182,6 +182,10 @@ func (m *ceilingMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool
 	return toolloop.SpendOutcome{}, false
 }
 
+// total is every token spent so far.
+func (m *ceilingMeter) total() int { return m.add(0) }
+
+// add counts tokens spent, and answers all of them so far.
 func (m *ceilingMeter) add(tokens int) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -189,15 +193,16 @@ func (m *ceilingMeter) add(tokens int) int {
 	return m.spent
 }
 
-// explained is every submitted explanation that names a finding the pass was
-// asked to explain and cites only that finding's numbers and records, the
-// first for each; every other is counted in dropped.
-func explained(submitted []submittedExplanation, asked []advisor.Explainable, dropped map[advisor.Drop]int) []advisor.Explained {
+// explained is every submitted explanation that names a finding d asked the pass to
+// explain and passes as one ([advisor.GroundExplanation]), the first for each; every
+// other is counted in dropped.
+func explained(submitted []submittedExplanation, d Data, dropped map[advisor.Drop]int) []advisor.Explained {
+	asked := d.Unexplained
 	out := []advisor.Explained{}
 	done := map[string]bool{}
 	for _, x := range submitted {
 		at := slices.IndexFunc(asked, func(e advisor.Explainable) bool { return e.ID == x.ID })
-		if at < 0 || done[x.ID] || advisor.GroundExplanation(x.Text, asked[at]) != nil {
+		if at < 0 || done[x.ID] || advisor.GroundExplanation(x.Text, asked[at], d.Company) != nil {
 			dropped[advisor.DropExplanation]++
 			continue
 		}

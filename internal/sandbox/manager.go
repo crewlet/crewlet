@@ -33,9 +33,9 @@ const provisionRefresh = DefaultPollInterval
 
 // DefaultPauseTTL bounds a box PAUSED on a clarification.
 //
-// A paused box holds its directory on its launching node's box root and its
-// RAM (a stopped process tree, a paused container), and the keepalive skips
-// it, so without this one unanswered question strands it forever. 1800s is
+// A paused box holds its directory on its launching node's box root and the
+// memory of what its setup left running, and the keepalive skips it, so
+// without this one unanswered question strands it forever. 1800s is
 // when a person is evidently not answering promptly; expiry loses nothing,
 // since the work re-seeds from the pushed branch.
 const DefaultPauseTTL = 1800 * time.Second
@@ -331,6 +331,24 @@ func (m *Manager) Room(ctx context.Context, placement Placement) (bounded bool, 
 	return true, prober.Room(ctx)
 }
 
+// hostBoxer is a backend that makes its boxes on the engine host's own disk
+// ([Local.BoxDir]).
+type hostBoxer interface {
+	BoxDir() string
+}
+
+// HostRoom is where this node makes boxes on its own disk, and how much a new one
+// wants free there ([keptFreeFloor]): nothing where every cell this company
+// configured makes them elsewhere. The local cells share one root.
+func (m *Manager) HostRoom() (dir string, wants int64) {
+	for _, placement := range m.Placements() {
+		if here, ok := m.providers[placement].(hostBoxer); ok {
+			return here.BoxDir(), keptFreeFloor
+		}
+	}
+	return "", 0
+}
+
 // checkBoxLister is a backend that can list the boxes this node made with the
 // check attempt each was made for ([Local.CheckBoxes], [KubeBoxes.CheckBoxes]).
 type checkBoxLister interface {
@@ -520,9 +538,9 @@ type SpecInput struct {
 	// pointer as PauseTTL is).
 	MaxTurns *int
 
-	Env             map[string]string
 	CredentialFiles map[string]string
 	CredentialRules map[string]harnessprofile.FileRule
+	LoginPaths      []string
 }
 
 // CommitAttribution is the credit a run's own commits carry under this
@@ -548,9 +566,9 @@ func (m *Manager) BuildSpec(in SpecInput) Spec {
 		Harness:         in.Harness,
 		PauseTTLSec:     m.pauseTTL.Seconds(),
 		MaxTurns:        m.maxTurns,
-		Env:             maps.Clone(in.Env),
 		CredentialFiles: maps.Clone(in.CredentialFiles),
 		CredentialRules: maps.Clone(in.CredentialRules),
+		LoginPaths:      slices.Clone(in.LoginPaths),
 	}
 	if spec.Placement == "" {
 		spec.Placement = m.placement

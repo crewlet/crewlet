@@ -373,7 +373,7 @@ function jobName(refs: readonly ModelReference[], r: ModelReference): string {
 const JOB_DETAIL: Record<SeatJob, string> = {
   executor: "coding",
   review: "reviewing",
-  triage: "sorting messages to a busy seat",
+  intake: "deciding what a busy seat takes on",
 };
 
 /**

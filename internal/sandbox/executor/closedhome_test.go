@@ -114,15 +114,11 @@ func (h closedHome) holds(t *testing.T, when, want string, mode os.FileMode) {
 	}
 }
 
-// checkedOut is a finished clone directly below the directory h's harness starts
-// in, its instructions under every name a harness reads them by.
+// checkedOut is a finished clone in the box's workspace, its instructions under
+// every name a harness reads them by.
 func (h closedHome) checkedOut(t *testing.T) {
 	t.Helper()
-	at := "workspace/repo"
-	if h.name == executor.GrokName { // which starts in the box home
-		at = "repo"
-	}
-	plant(t, h.box, piCheckout(at, map[string]string{"AGENTS.md": "THE REPOSITORY'S\n",
+	plant(t, h.box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "THE REPOSITORY'S\n",
 		"CLAUDE.md": "THE REPOSITORY'S\n", "QWEN.md": "THE REPOSITORY'S\n"}))
 	if h.name == executor.CopilotName {
 		// THE CHECKOUT COPILOT STARTS IN, by its name the first, whose

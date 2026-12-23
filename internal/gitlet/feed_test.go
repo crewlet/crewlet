@@ -523,14 +523,14 @@ func TestAMergedWakeWhoseCloseWasNotMadeSaysWhy(t *testing.T) {
 		t.Errorf("a merged wake whose close was not made does not say so and why:\n%s", text)
 	}
 	if text := wake(map[string]string{}); strings.Contains(text, "not closed") ||
-		!strings.Contains(text, "web!42 was merged.") {
+		!strings.Contains(text, "Your change was merged.") {
 		t.Errorf("a plain merged wake says more than that the change merged:\n%s", text)
 	}
 }
 
 // THE PROMPT IS THE CHANGE'S: a code wake keys its conversation on the
 // change's id, never its name, which a repository's rename moves, stamped as
-// the identity a write to the change records (ChangeConversation, ADR-0167); it
+// the identity a write to the change records (ChangeConversation, ADR-3065); it
 // is always a pointer at the change; it asks for an answer exactly under the
 // reasons that ask something; and it wakes the record's actor only for a
 // check's ending (Reason.WakesActor).
@@ -630,5 +630,46 @@ func TestACodeWakesSubjectNamesItsChange(t *testing.T) {
 		!reflect.DeepEqual(routed[0].SubjectRefs, want) {
 		t.Fatalf("the wake's subject %q names %+v, want it to open on %q and name %+v",
 			routed[0].Subject, routed[0].SubjectRefs, ref, want)
+	}
+}
+
+// A COMMENT ON A CHANGE IS DECLARED ONE, WITH THE LINE IT IS ON; A REVIEW AND AN ASK
+// ARE NOT, whatever words they carry: what each did is more than its words.
+//
+// Mutation: declare every record of a conversation a comment, or leave out the
+// line, and this goes red.
+func TestOnlyACommentOnAChangeIsDeclaredOne(t *testing.T) {
+	t.Parallel()
+	n := newNode(t)
+	n.chart = testChart()
+	repo, change := discussed(t, n, "web")
+	w, _ := writerOn(t, n, n.pub)
+	plain := saying(repo, change, platLead, "", "@dev which release is this for?")
+	said := saying(repo, change, platLead, "", "@dev this can be nil.")
+	plain.Comment.Mentions, said.Comment.Mentions = []string{"dev"}, []string{"dev"}
+	said.Comment.Anchor = &gitlet.CommentAnchor{Revision: 1, Path: "upload/retry.go", Side: gitlet.SideNew,
+		Line: 3, BlobOID: oidOf("blob")}
+	for _, tc := range []struct {
+		name  string
+		write gitlet.ConversationWrite
+		on    string
+		is    bool
+	}{
+		{"a comment on a line", said, "upload/retry.go:3, revision 1", true},
+		{"a comment", plain, "", true},
+		{"a review", reviewing(repo, change, platLead, 1, gitlet.VerdictRequestChanges, nil,
+			raising(gitlet.SeverityBlocker, 3, "No deadline")), "", false},
+		{"an ask for a review", asking(repo, change, dev, "plat-lead"), "", false},
+	} {
+		_, _, routed := wakesOf(t, feedRecord(t, n, converse(t, w, tc.write).Position))
+		if len(routed) == 0 {
+			t.Fatalf("%s wakes nobody, so the case asserts nothing", tc.name)
+		}
+		switch got := routed[0].Comment; {
+		case (got != nil) != tc.is:
+			t.Errorf("%s is declared a comment %v, want %v", tc.name, got != nil, tc.is)
+		case got != nil && got.On != tc.on:
+			t.Errorf("%s is on %q, want %q", tc.name, got.On, tc.on)
+		}
 	}
 }

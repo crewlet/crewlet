@@ -289,7 +289,7 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 
 		"events": "admin", "event_series": "admin", "event": "admin",
 		"trace": "admin", "turn": "admin", "fleet": "admin",
-		"backups": "admin", "fleet_broker": "admin", "issue_reports": "admin", "advisor_findings": "admin", "advisor_finding": "admin", "advisor_finding_steps": "admin", "advisor_run": "admin", "advisor_notices": "admin", "advisor_reports": "admin", "advisor_report": "admin", "advisor_snapshot": "admin", "advisor_capacity": "admin", "advisor_access": "admin", "go_live_review": "admin",
+		"backups": "admin", "fleet_broker": "admin", "machine_histories": "admin", "machine_history": "admin", "issue_reports": "admin", "engine_errors": "admin", "changes": "admin", "advisor_findings": "admin", "advisor_finding": "admin", "advisor_finding_steps": "admin", "advisor_run": "admin", "advisor_notices": "admin", "advisor_reports": "admin", "advisor_report": "admin", "advisor_snapshot": "admin", "advisor_capacity": "admin", "advisor_access": "admin", "go_live_review": "admin",
 		"diagnostics_insights": "admin",
 		"integrations":         "admin", "retention": "admin", "meets": "admin", "meet": "admin",
 		"config": "admin", "config_audit": "admin", "config_diff": "admin",

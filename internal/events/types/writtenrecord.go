@@ -8,7 +8,7 @@ import (
 // WrittenRecord is one record a turn's committed write created or wrote, named
 // AS A WAKE ABOUT IT NAMES IT, so whether a wake is about what a running run
 // wrote is an exact compare, never a likeness (internal/engine's router,
-// ADR-0167): a work item by its [WorkItem.Ref], the identity a wake about the
+// ADR-3065): a work item by its [WorkItem.Ref], the identity a wake about the
 // item is charged by; every other record by the conversation identity a wake
 // about it is stamped with (internal/notify's ConversationIdentityOf): a
 // change's, a chat thread's, a page's, an artifact's. The json tags are a wire

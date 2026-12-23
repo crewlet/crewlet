@@ -380,10 +380,10 @@ func newIndexedCorpus(b *testing.B, n int) *indexedCorpus {
 		c.probes*search.IVFProbeCeiling <= c.lists
 	seq := uint64(n) + 1
 	applyRecordAt(b, c.db, index, seq)
-	generation := statelog.Position{Stream: "S", Generation: 1, Seq: seq}.Packed()
+	name := nameOf(b, c.db)
 	for batch := range index.Index.Rollout {
 		seq++
-		applyRecordAt(b, c.db, reassignRecord(generation, batch,
+		applyRecordAt(b, c.db, reassignRecord(name, batch,
 			len(index.Index.Rollout)), seq)
 	}
 
@@ -577,8 +577,7 @@ func BenchmarkReassignBatch(b *testing.B) {
 	db, _ := seedCorpus(b, n, model)
 	index := trainedIndex(b, db, model, search.FixtureWidth, search.IVFReassignBatch)
 	applyRecordAt(b, db, index, n+1)
-	generation := statelog.Position{Stream: "S", Generation: 1, Seq: n + 1}.Packed()
-	payload, err := reassignRecord(generation, 0, len(index.Index.Rollout)).Encode()
+	payload, err := reassignRecord(nameOf(b, db), 0, len(index.Index.Rollout)).Encode()
 	if err != nil {
 		b.Fatal(err)
 	}

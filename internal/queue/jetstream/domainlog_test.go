@@ -658,7 +658,7 @@ func TestAGroupHearsItsConsumerLostWithNothingSaid(t *testing.T) {
 			pull.Data, asked.Heartbeat, err, timing.heartbeat)
 	}
 
-	srv.RestartAfter(queue.MaxPayloadBytes, q.Conn(), func(store string) {
+	srv.RestartAfter(queue.MaxPayloadBytes, func(store string) {
 		obs, _ := filepath.Glob(filepath.Join(store, "jetstream", "*", "streams", stream, "obs", group.Name()))
 		if len(obs) != 1 {
 			t.Fatalf("the group's consumer is at %v in the broker's store, want one place", obs)
@@ -666,7 +666,7 @@ func TestAGroupHearsItsConsumerLostWithNothingSaid(t *testing.T) {
 		if err := os.RemoveAll(obs[0]); err != nil {
 			t.Fatalf("take the group's consumer out of the store: %v", err)
 		}
-	})
+	}, q.Conn())
 	ended := make(chan error, 1)
 	go func() {
 		d, err := group.Next(t.Context())

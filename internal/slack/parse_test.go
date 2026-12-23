@@ -126,6 +126,9 @@ func TestATopLevelMessageReachesTheSeat(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("want one notification, got %d", len(got))
 	}
+	if got[0].Comment == nil {
+		t.Error("the message is not declared a comment, so it reaches no run")
+	}
 	if got[0].To.Handle != "swe" {
 		t.Errorf("addressed to %+v", got[0].To)
 	}

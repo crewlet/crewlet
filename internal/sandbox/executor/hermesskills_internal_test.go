@@ -127,10 +127,11 @@ var (
 // other's run wrote as that run's, never as the seat's edit, new skill or
 // removal: one of the seat's it stands over is named left as stored. The next
 // launch's clear leaves it where it is, records and all, the restore writes
-// nothing over it, and what stood there is back once that run ended.
+// nothing over it, and what stood there is back once that run ended. A file
+// beside the held one is no skill of the seat's either, and stays.
 //
-// Mutations, each red: pass no held skill over; drop a held skill from what a
-// take keeps as stored; empty a held skill at a clear; restore over one.
+// Mutations, each red: drop a held skill from what a take keeps as stored; empty
+// a held skill at a clear; restore over one; take what lies beside one for Hermes's.
 func TestASkillAnotherRunHoldsIsNeitherTheSeatsNorGone(t *testing.T) {
 	t.Parallel()
 	for name, stored := range map[string][]sandbox.HarnessMemoryFile{"over the seat's": {deployNotes}, "at no skill's name": nil} {
@@ -145,6 +146,7 @@ func TestASkillAnotherRunHoldsIsNeitherTheSeatsNorGone(t *testing.T) {
 			if !strings.Contains(text, otherDeploy.Body) {
 				t.Fatalf("the premise: the skill reads %q while the other run holds it", text)
 			}
+			put(t, home, "skills/crewlet:deploy/notes.md", "beside it\n")
 			want := map[string]executorkeep.LeftOutReason{}
 			if len(stored) > 0 {
 				want["skills/crewlet:deploy"] = executorkeep.LeftUntaken
@@ -159,6 +161,9 @@ func TestASkillAnotherRunHoldsIsNeitherTheSeatsNorGone(t *testing.T) {
 				t.Errorf("past a launch beside it the other run's skill reads %q with %v beside it, want %q with %v",
 					got, holdsLeft(t, home), text, held)
 			}
+			if got := readBoxFile(home, "skills/crewlet:deploy/notes.md"); got != "beside it\n" {
+				t.Errorf("past a launch beside it the file beside the other run's skill reads %q, want it as it was", got)
+			}
 			if changes, left := memoryTaken(t, r, box); len(changes) != 0 || len(left) != 0 {
 				t.Errorf("a job that restored nothing there changes %v and leaves out %v, want neither", changes, left)
 			}
@@ -171,6 +176,32 @@ func TestASkillAnotherRunHoldsIsNeitherTheSeatsNorGone(t *testing.T) {
 				t.Errorf("once the other run ended the skill reads %q with %v beside it, want %q alone", got, holdsLeft(t, home), was)
 			}
 		})
+	}
+}
+
+// A SKILL ANOTHER RUN HOLDS OVER NOTHING IS NO FILE OF A SETUP'S: a box whose
+// first launch finds one keeps nothing of it as the setup's, with nothing unseen,
+// so no launch puts it back once that run ended.
+//
+// Mutation, red: pass no held skill over.
+func TestASkillAnotherRunHoldsIsNoFileOfTheSetups(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	other := neighbourOf(t, home)
+	writeHermesSkills(t, other, otherDeploy)
+	src := sandbox.MemorySetup{Made: true}
+	for _, when := range []string{"beside the other run", "once the other run ended"} {
+		next, setup := launchHermes(t, r, box, sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: src})
+		if len(setup.Files) != 0 || len(setup.Unseen) != 0 {
+			t.Errorf("%s the launch keeps %v as the setup's and %v unseen, want neither", when, setup.Files, setup.Unseen)
+		}
+		if len(holdsLeft(t, home)) > 0 {
+			giveUpHermesSkills(t, other)
+		}
+		if got := readBoxFile(home, deployNotes.Path); got != "" {
+			t.Errorf("%s the skill reads %q, want none", when, got)
+		}
+		src = next
 	}
 }
 

@@ -13,11 +13,19 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, QueryError, Store } from "~/protocol/index.ts";
 import { FindingPage } from "./FindingPage.tsx";
 import type {
+  AdvisorAction,
   AdvisorFindingDetail,
+  AdvisorLook,
   AdvisorStep,
   AdvisorSteps,
 } from "~/protocol/advisorFindings.ts";
+import type { ChangesAnswer } from "~/contract/changes.ts";
+import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
+import type { FleetAnswer } from "~/protocol/index.ts";
+import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
 
+// AN AGE THE PAGE SAYS IS GIVEN WITH A HALF: it counts whole minutes on a clock that may be
+// a second behind this file's (`lib/clock.ts`), so exactly 20 minutes back can read 19.
 const NOW = Date.now();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const ID = "00000000-0000-4000-8000-000000000042";
@@ -46,6 +54,8 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
     path: "",
     entries: null,
     explanation: null,
+    look: null,
+    looking: false,
     state: "open",
     close_reason: null,
     ineffective: null,
@@ -75,11 +85,23 @@ function detail(patch: Partial<AdvisorFindingDetail> = {}): AdvisorFindingDetail
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-/** What the page asked over the socket, by question, since the last test. */
+/** What the page asked over the socket, by question, since the last test, and with what. */
 const asked: string[] = [];
+const askedWith: Record<string, unknown> = {};
+
+/** Each question a press put in Ask Crewlet's box, since the last test. */
+const questions: string[] = [];
 
 /** What the engine answers over the socket now: a test changes it as a later check would, or has it refuse. */
-let engine: { finding: AdvisorFindingDetail; steps: AdvisorSteps; refuses?: string };
+let engine: {
+  finding: AdvisorFindingDetail;
+  steps: AdvisorSteps;
+  reports?: IssueReportsAnswer;
+  errors?: EngineErrorsAnswer;
+  fleet?: FleetAnswer;
+  changes?: ChangesAnswer;
+  refuses?: string;
+};
 
 /** The engine: the finding and its steps over the socket, each decision answered with `answered`, every request recorded. */
 function mount(
@@ -101,15 +123,25 @@ function mount(
   );
   const store = new Store();
   const socket = new LiveSocket(store);
-  (socket as unknown as { query: (name: string) => Promise<unknown> }).query = (name) => {
+  type Query = (name: string, params?: unknown) => Promise<unknown>;
+  (socket as unknown as { query: Query }).query = (name, params) => {
     asked.push(name);
+    askedWith[name] = params;
     if (engine.refuses) return Promise.reject(new QueryError(engine.refuses));
     return Promise.resolve(
       name === "advisor_finding"
         ? engine.finding
         : name === "advisor_finding_steps"
           ? engine.steps
-          : {},
+          : name === "issue_reports"
+            ? engine.reports
+            : name === "engine_errors"
+              ? engine.errors
+              : name === "fleet"
+                ? engine.fleet
+                : name === "changes"
+                  ? engine.changes
+                  : {},
     );
   };
   const control: AssistantControl = {
@@ -117,7 +149,9 @@ function mount(
     unavailable: null,
     toggle: () => {},
     ask: () => {},
-    askAbout: () => {},
+    askAbout: (question) => {
+      questions.push(question);
+    },
   };
   render(
     <ClientContext.Provider value={{ store, socket }}>
@@ -139,6 +173,7 @@ afterEach(() => {
   cleanup();
   sessionStorage.clear();
   asked.length = 0;
+  questions.length = 0;
   vi.unstubAllGlobals();
 });
 
@@ -157,6 +192,78 @@ test("the model's explanation is headed as the model's, and a model finding is m
   expect(
     within(screen.getByRole("region", { name: "Why" })).queryByText(/One failed disk/),
   ).toBeNull();
+});
+
+/** What the Advisor's model found when it looked into a finding 20.5 minutes ago. */
+const look = (over: Partial<AdvisorLook> = {}): AdvisorLook => ({
+  at: ago(20.5),
+  outcome: "setting",
+  cause: "The backups' bucket is in another region.",
+  advice: "Set backup.bucket.region to eu-west-1.",
+  read: ["the engine's errors", "what changed, 20 Dec 10:00 to 21 Dec 10:00 UTC"],
+  ...over,
+});
+
+const found = () => screen.findByRole("region", { name: "What the Advisor's model found" });
+
+// WHAT A LOOK FOUND STANDS AS THE MODEL'S, under when it looked and what it read, so a
+// reader can tell how old it is and what it rests on. A finding nobody looked into has no
+// such part.
+//
+// Mutations, each red: leave the advice out; say no time; leave what it read out; head an
+// empty part.
+test("what a look found is the model's words, with when and from what", async () => {
+  mount(detail({ look: look() }));
+  const part = await found();
+  expect(within(part).getByText("The backups' bucket is in another region.")).toBeDefined();
+  expect(within(part).getByText("backup.bucket.region").tagName).toBe("CODE");
+  expect(part.textContent).toContain("Set backup.bucket.region to eu-west-1.");
+  expect(part.textContent).toContain(
+    "Looked into 20 minutes ago. It read: the engine's errors · what changed, 20 Dec 10:00 to 21 Dec 10:00 UTC.",
+  );
+  cleanup();
+  mount(detail());
+  await screen.findByRole("region", { name: "Why" });
+  expect(screen.queryByRole("region", { name: "What the Advisor's model found" })).toBeNull();
+});
+
+// A LOOK WITH LITTLE OR NOTHING TO SAY SAYS WHAT IT CAME TO, never a heading over a time
+// alone: a reader would take that for a page that did not load.
+//
+// Mutations, each red: say what it came to only where it has words; say of a setting it
+// named that its words could not be shown.
+test.each([
+  ["unclear", "", "It found no cause it could be sure of."],
+  ["unclear", "The disk has room.", "It found no cause it could be sure of.The disk has room."],
+  [
+    "passed",
+    "The disk was full.",
+    "The disk was full.It was over by then, with nothing left to do.",
+  ],
+  [
+    "bug",
+    "A write is tried for ever.",
+    "A write is tried for ever.It looks like a bug in Crewlet, which no setting ends.",
+  ],
+  ["setting", "", "It found that a setting ends this, but not in words that may be shown here."],
+  ["by_hand", "", "It found that somebody has to act, but not in words that may be shown here."],
+  ["by_hand", "The sign-in ran out.", "The sign-in ran out.Looked into"],
+])("a look that came to %s with the words %j says so", async (outcome, cause, says) => {
+  mount(detail({ look: look({ outcome, cause, advice: "", read: [] }) }));
+  const part = await found();
+  expect(part.textContent).toContain(says);
+  expect(part.textContent).not.toContain("It read");
+});
+
+// Mutation: say it only where nothing has looked into it yet.
+test("a finding that is being looked into says so", async () => {
+  mount(detail({ looking: true }));
+  expect((await found()).textContent).toContain("It is looking into this now");
+  cleanup();
+  mount(detail({ looking: true, look: look() }));
+  const again = await found();
+  expect(again.textContent).toContain("It is looking into this again now.");
+  expect(again.textContent).toContain("The backups' bucket is in another region.");
 });
 
 // A FIX WITH NO PRESS OF ITS OWN keeps its menu on its sentence's line.
@@ -194,8 +301,9 @@ test("reopening a dismissed finding says its dismissal was lifted, not that it r
   });
   mount(dismissed, dismissed);
   await screen.findByText(/Dismissed as wrong/);
+  const reopen = await screen.findByRole("button", { name: "Reopen" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));
+    fireEvent.click(reopen);
   });
   expect(await screen.findByText("Dismissal lifted")).toBeDefined();
   expect(screen.queryByText("Reopened")).toBeNull();
@@ -233,7 +341,7 @@ const repeated = (...turns: string[]) =>
 
 /** `turn`'s step: a command its box lacks, as the turn's reviewer marked it. */
 const step = (turn: string, name: string): AdvisorStep => ({
-  at: ago(20),
+  at: ago(20.5),
   turn_id: turn,
   seat: "agent-swe",
   name,
@@ -392,6 +500,93 @@ test("a step most reviews call a bug in Crewlet is drafted as an issue that name
   expect(screen.queryByRole("link", { name: "Draft the issue" })).toBeNull();
 });
 
+/** A press of the engine's, every key sent. */
+const press = (over: Partial<AdvisorAction>): AdvisorAction => ({
+  kind: "ask",
+  label: "",
+  option: null,
+  items: null,
+  to: null,
+  page: null,
+  target: null,
+  setting: null,
+  url: null,
+  question: null,
+  ...over,
+});
+
+/** An error on two servers that a look put down to a bug in Crewlet, as the engine answers it. */
+const bugLooked = (over: Partial<AdvisorFindingDetail> = {}) =>
+  detail({
+    class: "engine.error",
+    title: "Crewlet keeps hitting the same error.",
+    item: "store_write_failed",
+    look: look({ outcome: "bug", cause: "A write that fails is tried for ever.", advice: "" }),
+    evidence: {
+      window: { from: ago(60), to: ago(0) },
+      facts: [{ key: "error_nodes", label: "Servers", value: 2, unit: "count" }],
+      records: [],
+    },
+    fix: {
+      kind: "ask_crewlet",
+      sentence: "Let Ask Crewlet find out.",
+      options: [],
+      prompt: "Why?",
+    },
+    actions: {
+      primary: press({ kind: "fix", label: "Draft the issue" }),
+      secondary: [
+        press({ label: "Ask Crewlet to draft it", question: "Why? Start from its look." }),
+      ],
+    },
+    ...over,
+  });
+
+// A BUG IN CREWLET THAT A LOOK FOUND IS DRAFTED FROM THE MODEL'S WORDS and the finding's
+// numbers. Of what the finding names, the error's own name alone goes in, which is the
+// engine's: a seat's, a server's or the finding's id is the company's. The question stays
+// the page's press, as the engine words it, which tells Ask Crewlet of the look.
+//
+// Mutations, each red: draft an issue for whatever a look came to; put the subject in it;
+// ask the fix's own question.
+test("a bug a look found is drafted as an issue that names nobody, beside the question", async () => {
+  mount(bugLooked());
+  const part = await draft();
+  const title = screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value;
+  expect(title).toBe("store_write_failed: A write that fails is tried for ever.");
+  expect(description().value).toContain("Servers: 2\nCause: A write that fails is tried for ever.");
+  for (const theirs of ["Agent ", "agent-swe", ID, location.host]) {
+    expect(title + description().value).not.toContain(theirs);
+  }
+  const reported = within(part).getByRole("link", { name: /whether somebody has reported it/ });
+  expect(new URL(reported.getAttribute("href") ?? "").searchParams.get("q")).toBe(
+    "is:issue store_write_failed",
+  );
+  expect(screen.queryByRole("link", { name: "Draft the issue" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ask Crewlet to draft it" }));
+  expect(questions).toEqual(["Why? Start from its look."]);
+  cleanup();
+  mount(bugLooked({ look: look(), actions: { primary: null, secondary: [] } }));
+  await found();
+  expect(screen.queryByRole("region", { name: "The draft issue" })).toBeNull();
+});
+
+// A REPEATED STEP A LOOK CALLED A BUG IS DRAFTED FROM THE LOOK: its reviewers blamed
+// something else, and a draft from their steps would say that they called it one.
+//
+// Mutation: draft every step's finding from its steps.
+test("a repeated step a look called a bug is drafted from the look, not from its reviews", async () => {
+  mount({ ...bugLooked(), class: "step.repeated", item: "4 turns of 2 agents" }, undefined, {
+    steps: [step("turn-a", "Agent SWE")],
+    turns: 1,
+    coverage: WHOLE,
+  });
+  await screen.findByText("gh is not in the box of Agent SWE");
+  expect(description().value).toContain("Cause: A write that fails is tried for ever.");
+  expect(description().value).not.toContain("reviewer");
+  expect(description().value).not.toContain("4 turns of 2 agents");
+});
+
 // THE FIELD SOMEBODY WRITES IN OUTLIVES THE NEXT CHECK, which every hour may name
 // other turns, find most reviews blaming something else, and leave no step to read.
 //
@@ -488,6 +683,387 @@ test("a finding whose steps have left the event log says why it has no draft", a
   });
   expect(await screen.findByText("node-b")).toBeDefined();
   expect(screen.queryByRole("region", { name: "The draft issue" })).toBeNull();
+});
+
+const PANICKED = "ab".repeat(32);
+
+/** The page of a bug the engine found in itself, whose record is `row` beside another bug's. */
+function mountDefect(
+  row: Partial<IssueReportRow> | null,
+  inert: IssueReportsAnswer["inert"] = "",
+): void {
+  const record = (fingerprint: string, site: string): IssueReportRow => ({
+    class: "engine.panicked",
+    title: "The engine panicked",
+    fingerprint,
+    first_at: ago(60),
+    last_at: ago(60),
+    status: "unsent",
+    issue: "",
+    payload: { class: "engine.panicked", fingerprint, site },
+  });
+  const held = row?.status === "held";
+  mount(
+    detail({
+      class: "engine.defect",
+      title: "Crewlet hit a bug in its own code.",
+      fix: {
+        kind: held ? "external_step" : "draft_issue",
+        sentence: "Tell the Crewlet team.",
+        options: [],
+        target: PANICKED,
+      },
+    }),
+  );
+  engine.reports = {
+    enabled: false,
+    inert,
+    relay: "https://reports.crewlet.com/v1/reports",
+    previews: [],
+    reports: [
+      record("cd".repeat(32), "internal/other.place"),
+      ...(row ? [{ ...record(PANICKED, "internal/tools.call"), ...row }] : []),
+    ],
+  };
+}
+
+// A BUG THE ENGINE FOUND IN ITSELF IS DRAFTED FROM ITS OWN RECORD, the one the finding
+// names, with a look for whoever reported it already first.
+//
+// Mutations, each red: draft the first record there is; leave out where to look.
+test("a bug the engine found is drafted from the record the finding names", async () => {
+  mountDefect({});
+  const found = await screen.findByRole("textbox", { name: "Title" });
+  expect((found as HTMLInputElement).value).toBe("The engine panicked: internal/tools.call");
+  expect(description().value).toContain(PANICKED);
+  expect(description().value).not.toContain("internal/other.place");
+  expect(
+    screen.getByRole("link", { name: /See whether somebody has reported it/ }).getAttribute("href"),
+  ).toContain(PANICKED);
+  expect(screen.queryByText(/change of your own/)).toBeNull();
+  expect(asked).not.toContain("advisor_finding_steps");
+});
+
+// A DEVELOPMENT BUILD'S BUG IS OFTEN ITS DEVELOPER'S, which an issue on the project's
+// tracker would be about code nobody else has.
+//
+// Mutation: say nothing of the build.
+test("a build that isn't an official one says to look at one's own changes first", async () => {
+  mountDefect({}, "modified");
+  expect(await screen.findByText(/isn't in a change of your own/)).toBeDefined();
+});
+
+// A CRASH SOMEBODY OUTSIDE COULD CAUSE IS NEVER DRAFTED AS AN ISSUE: a public one
+// would show how to stop every engine.
+//
+// Mutation: draft it like any other.
+test("a crash kept private offers the private report and no issue", async () => {
+  mountDefect({ status: "held" });
+  expect(await screen.findByText("This crash wasn't sent")).toBeDefined();
+  expect(screen.getByRole("button", { name: /copy the report/i })).toBeDefined();
+  expect(
+    screen.getByRole("link", { name: /report privately on github/i }).getAttribute("href"),
+  ).toBe("https://github.com/crewlet/crewlet/security/advisories/new");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("link", { name: /Open on GitHub/ })).toBeNull();
+});
+
+// WHAT THE ENGINE HAS REPORTED ITSELF IS NOT REPORTED AGAIN, and a record that is gone
+// is said to be.
+//
+// Mutations, each red: draft it all the same; draw an empty section for no record.
+test("a bug the engine reported itself says where, and one with no record says so", async () => {
+  mountDefect({ status: "duplicate", issue: "https://github.com/crewlet/crewlet/issues/42" });
+  expect((await screen.findByRole("link", { name: /issue #42/ })).getAttribute("href")).toBe(
+    "https://github.com/crewlet/crewlet/issues/42",
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  cleanup();
+  mountDefect(null);
+  expect(await screen.findByText(/no longer has its record of this bug/)).toBeDefined();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+// WHAT SOMEBODY WROTE STAYS though the engine has sent a report of its own since.
+//
+// Mutation: draw no draft of a bug the engine reported.
+test("a draft somebody wrote stays once the engine has reported the bug itself", async () => {
+  mountDefect({});
+  await screen.findByRole("textbox", { name: "Title" });
+  fireEvent.change(description(), { target: { value: "Mine." } });
+  cleanup();
+  mountDefect({ status: "filed", issue: "https://github.com/crewlet/crewlet/issues/42" });
+  expect(await screen.findByRole("link", { name: /issue #42/ })).toBeDefined();
+  expect(description().value).toBe("Mine.");
+});
+
+/** The page of an error the engine keeps logging, `errors` being what the nodes logged. */
+function mountError(errors: EngineErrorsAnswer): void {
+  mount(detail({ class: "engine.error", item: "code_repos_not_applied" }));
+  engine.errors = errors;
+}
+
+const logged = (name: string, ...nodes: [node: string, lines: number, said: string][]) => ({
+  name,
+  component: "gitlet",
+  lines: nodes.reduce((sum, [, lines]) => sum + lines, 0),
+  recurring: true,
+  nodes: nodes.map(([node, lines, said]) => ({
+    node,
+    lines,
+    since: ago(120),
+    last: ago(3.5),
+    said,
+  })),
+  explained_by: [] as EngineErrorsAnswer["errors"][number]["explained_by"],
+});
+
+// AN ERROR THAT KEEPS COMING BACK SHOWS WHAT EACH SERVER SAID, under its own name: the
+// name alone tells nobody what to do, and two servers can log it for two causes.
+//
+// Mutations, each red: show the first error there is; show one server's words for all.
+test("an error that keeps coming back shows each server's own words", async () => {
+  mountError({
+    errors: [
+      logged("schedule_claim_failed", ["node-a", 90, "no responders"]),
+      logged("code_repos_not_applied", ["node-b", 7, "no space left"], ["node-a", 1, ""]),
+    ],
+    silent: [],
+  });
+  const said = await screen.findByRole("region", { name: "What the servers said" });
+  const rows = await within(said).findAllByRole("listitem");
+  expect(rows.map((r) => r.textContent)).toEqual([
+    "node-b7 times in the last hour, most recently 3 minutes agono space left",
+    "node-a1 time in the last hour, most recently 3 minutes ago",
+  ]);
+  expect(within(said).queryByText(/not heard from/)).toBeNull();
+  expect(within(said).queryByText(/Put down to/)).toBeNull();
+});
+
+// ONE AN ALARM EXPLAINS BY NOW SAYS WHICH, in the alarm's words: what ends it is what ends
+// the alarm. Mutation: leave it out.
+test("an error an alarm explains says which alarm", async () => {
+  const low = { kind: "volume_low", title: "A server's disk is nearly full" };
+  mountError({
+    errors: [
+      { ...logged("code_repos_not_applied", ["node-b", 7, "no space left"]), explained_by: [low] },
+    ],
+    silent: [],
+  });
+  expect(
+    await screen.findByText("Put down to an alarm: A server's disk is nearly full."),
+  ).toBeDefined();
+});
+
+/** The page of the finding of the alarm `volume_low`, over nodes that each say which alarms they have. */
+function mountAlarm(
+  nodes: Record<string, string[] | null>,
+  errors: EngineErrorsAnswer["errors"] = [],
+  over: Partial<AdvisorFindingDetail> = {},
+): void {
+  mount(
+    detail({
+      class: "engine.alarm",
+      title: "A server's disk is nearly full.",
+      subject: { kind: "alarm", id: "volume_low", name: "", seat: "", unit: "", schedule: "" },
+      ...over,
+    }),
+  );
+  engine.errors = { errors, silent: [] };
+  engine.fleet = {
+    this_node: "data-0",
+    nodes: Object.entries(nodes).map(([id, kinds]) => ({
+      id,
+      ...(kinds ? { alarms: kinds.map((kind) => ({ kind, since: ago(40.5) })) } : {}),
+    })),
+  } as unknown as FleetAnswer;
+}
+
+// AN ALARM'S FINDING SHOWS WHERE IT STANDS NOW, each node a way to its own page, and what the
+// nodes said of the errors it explains, never another error's. The section that has the
+// alarm's measurement is offered only where the node that answers has the alarm: it draws
+// that node's alone.
+//
+// Mutations, each red: list every node; list another alarm's; show every error; offer the
+// section whichever node has it.
+test("an alarm's finding shows where it stands and what it explains", async () => {
+  const low = { kind: "volume_low", title: "A server's disk is nearly full" };
+  mountAlarm(
+    { "data-0": ["volume_low", "wal_large"], "data-1": ["wal_large"], "data-2": ["volume_low"] },
+    [
+      { ...logged("backup_failed", ["data-0", 7, "no space left"]), explained_by: [low] },
+      logged("schedule_claim_failed", ["data-1", 9, "no responders"]),
+    ],
+  );
+  const where = await screen.findByRole("region", { name: "Where it stands" });
+  expect((await within(where).findAllByRole("listitem")).map((r) => r.textContent)).toEqual([
+    "data-0raised 40 minutes ago",
+    "data-2raised 40 minutes ago",
+  ]);
+  expect(within(where).getByRole("link", { name: "data-2" }).getAttribute("href")).toContain(
+    "/settings/nodes/data-2",
+  );
+  expect(within(where).getByRole("link", { name: "Backups & retention" })).toBeDefined();
+  const errors = await screen.findByRole("region", { name: "Errors put down to it" });
+  expect(within(errors).getByRole("list", { name: "backup_failed" }).textContent).toContain(
+    "no space left",
+  );
+  expect(within(errors).queryByText(/schedule_claim_failed|no responders/)).toBeNull();
+  cleanup();
+  mountAlarm({ "data-0": [], "data-2": ["volume_low"] });
+  expect(await screen.findByRole("link", { name: "data-2" })).toBeDefined();
+  expect(screen.queryByRole("link", { name: "Backups & retention" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Errors put down to it" })).toBeNull();
+});
+
+// ONE THAT CLEARED SAYS SO, and when its finding closes, until it has: an empty list read
+// as an answer that failed. A node that has just started is named, since it may have it.
+//
+// Mutations, each red: draw an empty list; promise a closing of one that is closed; leave
+// out who has not said.
+test("an alarm that cleared says so, and when its finding closes", async () => {
+  mountAlarm({ "data-0": [], "data-1": null });
+  expect(await screen.findByText(/No node has this alarm now\. The finding closes/)).toBeDefined();
+  expect(screen.getByText(/not heard from yet: data-1/)).toBeDefined();
+  cleanup();
+  mountAlarm({ "data-0": [] }, [], { state: "resolved", closed_at: ago(5) });
+  expect(await screen.findByText("No node has this alarm now.")).toBeDefined();
+});
+
+// ONE THAT STOPPED SAYS SO until the Advisor's next check closes it, and a server that
+// has just started is named: its silence is no sign that the error is over.
+//
+// Mutations, each red: draw an empty list; leave out who has not said.
+test("an error that stopped says so, and names who has not said yet", async () => {
+  mountError({ errors: [], silent: ["node-c"] });
+  expect(await screen.findByText(/it may be over/)).toBeDefined();
+  expect(screen.getByText(/not heard from yet: node-c/)).toBeDefined();
+  expect(screen.queryByRole("listitem", { name: /node-c/ })).toBeNull();
+});
+
+/** The page of a finding with no ready fix, over what changed in the day before it opened. */
+function mountChanges(rows: ChangesAnswer["changes"], over: Partial<ChangesAnswer> = {}): void {
+  const opened = ago(30);
+  mount(
+    detail({
+      opened_at: opened,
+      fix: { kind: "ask_crewlet", sentence: "Ask Crewlet to find the cause.", options: [] },
+    }),
+  );
+  engine.changes = {
+    since: ago(60 * 24 + 30),
+    until: opened,
+    kept_from: ago(60 * 24 * 30),
+    changes: rows,
+    more: false,
+    coverage: { nodes: [{ id: "node-a", answered: true, error: "" }], complete: true },
+    ...over,
+  };
+}
+
+const started = (id: string, node: string, minutes: number): ChangesAnswer["changes"][number] => ({
+  id,
+  at: ago(minutes),
+  kind: "start",
+  node,
+  author: "",
+  revision: "",
+  said: "Started",
+});
+
+const changedBefore = () => screen.findByRole("region", { name: "What changed in the day before" });
+
+// WHAT CHANGED JUST BEFORE IS BESIDE A FINDING WITH NO READY FIX: whose change of the company
+// it was, or which node's, each a way to the revision or the node. It is asked for the day
+// before the finding opened, not the day before now. The ages are under an hour, since a
+// longer one reads "yesterday" to whoever runs this after midnight.
+//
+// Mutations, each red: ask for the day before now; draw a node's change as the company's.
+test("a finding with no ready fix lists what changed before it", async () => {
+  mountChanges([
+    {
+      ...started("e1", "node-b", 40.5),
+      kind: "node",
+      said: "`backup.dir` went from /srv/a to /srv/b",
+    },
+    started("e2", "node-b", 41.5),
+    {
+      id: "e3",
+      at: ago(55.5),
+      kind: "company",
+      node: "",
+      author: "maya",
+      revision: "rev-2",
+      said: "Config revision activated: a bigger model for the writers",
+    },
+  ]);
+  const listed = await changedBefore();
+  const rows = await within(listed).findAllByRole("listitem");
+  expect(rows.map((r) => r.textContent)).toEqual([
+    "node-b40m agobackup.dir went from /srv/a to /srv/b",
+    "node-b41m agoStarted",
+    "maya55m agoConfig revision activated: a bigger model for the writers",
+  ]);
+  expect(within(rows[0]!).getByText("backup.dir").tagName).toBe("CODE");
+  expect(within(rows[0]!).getByRole("link").getAttribute("href")).toContain(
+    "/settings/nodes/node-b",
+  );
+  expect(within(rows[2]!).getByRole("link", { name: "maya" }).getAttribute("href")).toContain(
+    "/settings/config/revisions/rev-2",
+  );
+  expect(askedWith["changes"]).toEqual({ until: engine.finding.opened_at });
+});
+
+// THAT NOTHING CHANGED IS SAID, since it rules a cause out, and only where every node said
+// so for the whole day: a node that did not answer, or a day the event log no longer
+// reaches, is no sign of it.
+//
+// Mutations, each red: draw an empty section; say it over a missing node; say it of a day
+// past the log.
+test("a day in which nothing changed says so, unless it cannot know", async () => {
+  mountChanges([]);
+  expect(within(await changedBefore()).queryByRole("listitem")).toBeNull();
+  expect(await screen.findByText(/^Nothing: neither the configuration/)).toBeDefined();
+  cleanup();
+  mountChanges([], {
+    coverage: {
+      nodes: [
+        { id: "node-a", answered: true, error: "" },
+        { id: "node-b", answered: false, error: "no answer in time" },
+      ],
+      complete: false,
+    },
+  });
+  expect(await screen.findByText("This list is missing 1 node")).toBeDefined();
+  expect(screen.queryByText(/^Nothing: /)).toBeNull();
+  cleanup();
+  mountChanges([], { kept_from: ago(60 * 10) });
+  expect(await screen.findByText(/no longer reaches back over all of that day/)).toBeDefined();
+  expect(screen.queryByText(/^Nothing: /)).toBeNull();
+});
+
+// A BUSY DAY IS ITS NEWEST SIX until a press shows the rest, which says when even that is
+// not all of it.
+//
+// Mutations, each red: draw them all at once; leave out that there were more.
+test("a day of many changes shows the newest and offers the rest", async () => {
+  const many = Array.from({ length: 9 }, (_, i) => started(`e${i}`, `node-${i}`, 70.5 + i));
+  mountChanges(many, { more: true });
+  const listed = await changedBefore();
+  expect(await within(listed).findAllByRole("listitem")).toHaveLength(6);
+  expect(within(listed).queryByText(/These are the newest/)).toBeNull();
+  fireEvent.click(within(listed).getByRole("button", { name: "Show all 9" }));
+  expect(within(listed).getAllByRole("listitem")).toHaveLength(9);
+  expect(within(listed).getByText(/These are the newest/)).toBeDefined();
+  expect(within(listed).queryByRole("button", { name: /Show all/ })).toBeNull();
+});
+
+// A FINDING WHOSE FIX IS READY HAS NO USE FOR IT, and asks for none. Mutation: ask for all.
+test("a finding with a ready fix asks for no changes", async () => {
+  mount(detail());
+  await screen.findByRole("region", { name: "Why" });
+  expect(asked).not.toContain("changes");
+  expect(screen.queryByRole("region", { name: "What changed in the day before" })).toBeNull();
 });
 
 // ONLY A STEP'S FINDING ASKS FOR STEPS. Mutation: ask for every class.

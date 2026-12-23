@@ -49,7 +49,7 @@ const (
 // backend, path-style as MinIO and most gateways need, with placeholder keys —
 // the fake checks no signature.
 func s3Objects(endpoint string) config.StoreObjects {
-	return config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+	return config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: endpoint, Region: "us-east-1", Bucket: restoreBucket, Prefix: restorePrefix,
 		PathStyle: true, AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
 	}}

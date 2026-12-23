@@ -35,7 +35,7 @@ func fleetModels(defaultMembers ...string) phase.Models {
 func TestResolveNamesTheFleetAPhaseRunsOn(t *testing.T) {
 	t.Parallel()
 	onFleet := &org.Role{Name: "fleet seat", LLM: org.ProviderKeys{"fleet:opus"},
-		LLMTriage: org.ProviderKeys{"c"}}
+		LLMIntake: org.ProviderKeys{"c"}}
 	for _, tc := range []struct {
 		name   string
 		role   *org.Role
@@ -47,7 +47,7 @@ func TestResolveNamesTheFleetAPhaseRunsOn(t *testing.T) {
 			phase.Resolution{Keys: []string{"a", "b"}, Source: phase.SourceSeat, Fleet: "opus"}},
 		{"a satellite naming nothing follows its seat's fleet", onFleet, phase.Review, fleetModels(),
 			phase.Resolution{Keys: []string{"a", "b"}, Source: phase.SourceExecutor, Fleet: "opus"}},
-		{"a satellite pinned beside a fleet stays pinned", onFleet, phase.Triage, fleetModels(),
+		{"a satellite pinned beside a fleet stays pinned", onFleet, phase.Intake, fleetModels(),
 			phase.Resolution{Keys: []string{"c"}, Source: phase.SourceSeat}},
 		{"a satellite's own fleet", &org.Role{Name: "s", LLM: org.ProviderKeys{"c"},
 			LLMReview: org.ProviderKeys{"fleet:opus"}}, phase.Review, fleetModels(),
@@ -178,16 +178,16 @@ func TestFleetRegistryNeedsItsBalancer(t *testing.T) {
 func TestBeginRecordsWorkInFlightUnderItsFleet(t *testing.T) {
 	t.Parallel()
 	r, ledger := balanced(t, map[string]fleet.Signals{"a": planAt(0.1), "b": planAt(0.2)})
-	seat := &org.Role{Name: "Engineer", LLM: org.ProviderKeys{"fleet:opus"}, LLMTriage: org.ProviderKeys{"c"}}
+	seat := &org.Role{Name: "Engineer", LLM: org.ProviderKeys{"fleet:opus"}, LLMIntake: org.ProviderKeys{"c"}}
 	review := r.Begin(seat, phase.Review, "b")
-	triage := r.Begin(seat, phase.Triage, "c")
+	intake := r.Begin(seat, phase.Intake, "c")
 	got := ledger.Running()
 	if len(got) != 2 || got[0].Fleet != "opus" || got[0].Member != "b" || got[0].Job.Job != "review" ||
 		got[1].Fleet != "" || got[1].Member != "c" || got[0].Subject != seat.Handle() {
-		t.Fatalf("running = %+v, want the review on b in opus and the pinned triage on c", got)
+		t.Fatalf("running = %+v, want the review on b in opus and the pinned intake on c", got)
 	}
 	review()
-	triage()
+	intake()
 	if got := ledger.Running(); len(got) != 0 {
 		t.Errorf("running after both ended = %+v", got)
 	}

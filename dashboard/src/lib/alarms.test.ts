@@ -182,7 +182,7 @@ describe("the logs an alarm stands on", () => {
   });
 
   // A MEASUREMENT THE ENGINE TOOK ALIKE ON SEVERAL LOGS is one line naming
-  // them, as it arrives: a young fleet's missing backup, on every log, was a
+  // them, as it arrives: a missing backup, on every log, was a
   // line per log under a headline that already said it.
   test("a measurement carried for several logs is one line naming them", () => {
     const missing = "no verified backup has been recorded";

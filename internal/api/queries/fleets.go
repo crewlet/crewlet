@@ -133,7 +133,7 @@ var fleetJobs = []struct {
 }{
 	{config.JobExecutor, phase.Execute},
 	{config.JobReview, phase.Review},
-	{config.JobTriage, phase.Triage},
+	{config.JobIntake, phase.Intake},
 }
 
 // llmFleets answers `llm_fleets` from the status records `llm_entries` reads:

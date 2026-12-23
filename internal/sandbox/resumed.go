@@ -41,7 +41,8 @@ const (
 	// counted reply after it: the segment the compaction preserved sits before
 	// the boundary, off the chain the count reads, yet the harness sends it;
 	// or a Codex compaction Codex stated no figure after; or a Qwen Code
-	// compression whose figure or history does not read.
+	// compression whose figure or history does not read; or a Copilot CLI
+	// compaction that states no figure, nor any line after it.
 	CountCompacted CountMark = "compacted"
 	// CountMasked is a Qwen Code session whose tool answers may reach the size
 	// past which its first request clears the oldest. Each is replaced by a
@@ -55,11 +56,15 @@ const (
 	CountUnanchored CountMark = "unanchored"
 	// CountUsage is a reply since the last boundary whose usage does not read
 	// as Claude Code counts it, or one with no usage and no message id; or a
-	// Qwen Code session with no reply or compression stating a figure.
+	// Qwen Code session with no reply or compression stating a figure; or a
+	// Copilot CLI one with no request stating its tools' size, or with neither a
+	// figure nor a system prompt.
 	CountUsage CountMark = "usage"
 	// CountCleared is a reply since the last boundary saying the server cleared
 	// old tool results: Claude Code counts those tokens back, and no line
-	// states them.
+	// states them; or a Copilot CLI request since the figure it last stated,
+	// refused for its size, which it cut its oldest messages from: a resume
+	// hands them all over again, to the same refusal.
 	CountCleared CountMark = "cleared"
 	// CountPDF is a PDF read after the counted reply, which Claude Code counts
 	// at 3,000 tokens a page, unbounded by its bytes; or a PDF file in an
@@ -72,7 +77,8 @@ const (
 	// its bytes; or an image or audio in what a Codex session's figure leaves
 	// out, which Codex estimates by its pixels or length; or twenty tool-answer
 	// images in a Qwen Code session, which its first request compacts at
-	// whatever its count.
+	// whatever its count; or an image in a Copilot CLI session since the figure
+	// it last stated.
 	CountMedia CountMark = "media"
 )
 
@@ -102,7 +108,8 @@ const RestartIDMaxBytes = 36
 // MaxCountAnchorBytes is the longest anchor a count names beside it
 // ([SessionCapture.CountAnchor], [LaunchRecord.CountAnchor]): sixty-four
 // bytes, a provider id OpenCode reads from a configuration key (`anthropic`,
-// `openrouter`, a company's own name for a local server) with room to spare.
+// `openrouter`, a company's own name for a local server) or a Copilot model
+// beside its context size (`long_context/claude-opus-5.6`) with room to spare.
 const MaxCountAnchorBytes = 64
 
 // ValidCountAnchor reports whether a is an anchor a record may carry beside
@@ -128,26 +135,27 @@ func ValidCountAnchor(a string) bool {
 // request, without the brief and what the box hands over beside it, read whole
 // off the session's own record by its runner (internal/sandbox/executor: Claude
 // Code's resumedReading, OpenCode's openCodeCountReading, Codex's codexCounting,
-// Qwen Code's qwenCounting), or why no bound could be read; and the thread's
-// newest restart. CLOSED: a later build adds a key beside it on its record
-// (wirekeys.go's other way), never a field, so it carries no Extra.
+// Qwen Code's qwenCounting, Copilot CLI's copilotCounting), or why no bound
+// could be read; and the thread's newest restart. CLOSED: a later build adds a
+// key beside it on its record (wirekeys.go's other way), never a field, so it
+// carries no Extra.
 type ResumedCount struct {
 	// Tokens is the bound; 0 where Mark says there is none.
 	Tokens int64 `json:"tokens,omitempty"`
 	// Mark is what the bound could not see, "" where Tokens is one.
 	Mark CountMark `json:"mark,omitempty"`
 	// Restart is the uuid of the main thread's newest record where the session
-	// its resume hands its model starts over (the line layer's restart rule; of
-	// an OpenCode session, its newest compaction message's id, openCodeRestart),
-	// "" for none. A job whose newest restart differs from its launch's
-	// restarted after its brief ([LaunchRecord.BasisRestart]).
+	// its resume hands its model starts over (the line layer's restart rule; an
+	// OpenCode session's newest compaction message, openCodeRestart; a Copilot
+	// CLI one's newest compaction, or what else took words out), "" for none. A
+	// job whose newest differs from its launch's ([LaunchRecord.BasisRestart])
+	// restarted after its brief.
 	//
 	// NIL ONLY WHERE THE THREAD WAS NOT READ WHOLE, OR NOT BY ITS RELEASE'S
 	// RULES ([ResumedCount.Restarted]): [CountUnread], [CountRelease], and the
 	// box's [CountPrecompact] found before it opened the thread. Every other
-	// mark leaves the restart exact, since the rule ran over every line, and a
-	// launch records it as a known basis: read as none, a restart the thread
-	// already held would read as the job's own ([RestartedSince]).
+	// mark leaves the restart exact, a launch's known basis: read as none, one
+	// the thread already held would read as the job's own ([RestartedSince]).
 	Restart *string `json:"restart,omitempty"`
 }
 

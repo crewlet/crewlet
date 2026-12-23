@@ -663,7 +663,7 @@ type NoteRead struct {
 	// counts: the message is worked twice at worst, never lost. On the clock of the
 	// process that read the record, dated back by how long ago the box's own said it
 	// was: where a box's clock stands does not matter, one set forward meanwhile does
-	// (ADR-0167). SeenClock is that process's incarnation. Both additive on the wire.
+	// (ADR-3065). SeenClock is that process's incarnation. Both additive on the wire.
 	Seen      time.Time `json:"seen,omitzero"`
 	SeenClock string    `json:"seen_clock,omitempty"`
 

@@ -60,6 +60,9 @@ type Bootstrap struct {
 	// `stream.tracker_retention`, beside the log they bound.
 	Retention Retention `yaml:"retention,omitempty" json:"retention,omitzero"`
 
+	// Backup is this node's own backup schedule (backup.go).
+	Backup Backup `yaml:"backup,omitempty" json:"backup,omitzero"`
+
 	// Artifacts is the plan quotas this node enforces on artifacts and their
 	// datastores. See [Artifacts].
 	Artifacts Artifacts `yaml:"artifacts,omitempty" json:"artifacts,omitzero"`
@@ -77,10 +80,11 @@ type Bootstrap struct {
 
 // Retention is what the operator owns about this deployment's history.
 type Retention struct {
-	// BackupOwner is who owns the backup, free text a human reads when an alarm
-	// names it. UNSET IS WARNED ABOUT rather than refused: a company that never
-	// backs up never trims.
-	BackupOwner string `yaml:"backup_owner,omitempty" json:"backup_owner,omitempty" desc:"Who owns this deployment's backups — a person, a team, a scheduler. Warned about when unset."`
+	// BackupOwner is who answers for this deployment's backups, free text a
+	// person reads when an alarm names it. UNSET IS WARNED ABOUT only where a
+	// person owes one ([Bootstrap.Warnings]): the engine's own schedule
+	// ([Backup]) needs nobody.
+	BackupOwner string `yaml:"backup_owner,omitempty" json:"backup_owner,omitempty" desc:"Who answers for this deployment's backups: a person, a team, a scheduler. Warned about when unset where a person owes one: the node's own schedule (backup) is off, or backup_floor is operator."`
 }
 
 // IsZero lets an unset retention block drop out of a JSON round trip.
@@ -305,7 +309,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.normalize())
 	p.wrap(b.Node.validate(field("node")))
 	p.wrap(b.Store.validate(field("store")))
-	p.wrap(b.Gitlet.validate(field("gitlet"), b.Store))
+	p.wrap(b.Gitlet.validate(field("gitlet"), b.Store, b.Backup))
 	p.wrap(b.Stream.validate(field("stream")))
 	p.wrap(b.Coordination.validate(field("coordination")))
 	p.wrap(b.API.validate(field("api"), b.ServesAPI(), b.Profile("").RunsIngress()))
@@ -313,6 +317,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.API.Auth.OIDC.validateKeyring(field("secrets"), b.Secrets))
 	p.wrap(b.Logging.validate(field("logging")))
 	p.wrap(b.Artifacts.validate(field("artifacts")))
+	p.wrap(b.Backup.validate(field("backup"), b.Store, b.Stream.TrackerRetention, b.Operate))
 	p.wrap(b.Dictation.validate(field("dictation")))
 	p.wrap(b.Operate.validate(field("operate")))
 	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
@@ -459,9 +464,27 @@ func (b *Bootstrap) ValidateRoles() error {
 					"of the replicated estate, and a node without %q holds none",
 				placement.RoleData)
 		}
+		if b.Backup.On() && !b.Backup.IsZero() {
+			p.add(field("backup"), ErrConflict,
+				"a node without %q holds nothing to back up. Remove the block: each "+
+					"node with %q backs itself up", placement.RoleData, placement.RoleData)
+		}
 	}
 	b.checkRolesAndBroker(&p, roles)
 	return p.err()
+}
+
+// BacksUp reports whether this node runs its own backup schedule: on, and with
+// something durable to copy, which a node without `data` or on a store kept in
+// memory has not.
+func (b *Bootstrap) BacksUp() bool {
+	return b.Backup.On() && b.Profile("").HoldsData() && !memoryStore(b.Store.Path)
+}
+
+// memoryStore reports whether a store path names a database kept in memory,
+// which has no directory to keep anything beside.
+func memoryStore(path string) bool {
+	return strings.HasPrefix(strings.TrimSpace(path), ":memory:")
 }
 
 // checkRolesAndBroker refuses the three pairings of roles and broker the estate
@@ -944,16 +967,10 @@ type Node struct {
 	// It bounds the turn SEGMENTS this process runs itself (a launch, the collect,
 	// the review), not the executor runs between them: a turn suspends at its
 	// launch and frees its slot, and the seats this node holds bound those.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: node.max_box_runs sizes the memory those take); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: the node's cores and memory bound those, node.boxes at most); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
 
-	// MaxBoxRuns sizes the memory this node keeps for its seats' harness runs
-	// in boxes on its own host (a `direct` box, or a `container` box run_args
-	// give no memory of its own): that many runs at the largest one-turn peak
-	// among the harnesses its company places there. Zero (an absent key) keeps
-	// what the node's memory leaves past its other lines instead
-	// (internal/nodebudget). A node whose memory cannot hold the line beside
-	// its other lines does not start.
-	MaxBoxRuns int `yaml:"max_box_runs,omitempty" json:"max_box_runs,omitempty" js:"min=0" desc:"Harness runs in this node's direct (or unbounded container) boxes its memory is kept for, each at the largest one-turn peak among its company's harnesses; 0 keeps what its memory leaves past its other lines."`
+	// Boxes is the most of this node's machine its agents' runs are given at once.
+	Boxes NodeBoxes `yaml:"boxes,omitempty" json:"boxes,omitzero" desc:"The most cores and memory the agents' runs in this node's direct and container boxes are given at once, for a machine that runs something else too. Omit it to give them what the engine leaves."`
 }
 
 // nodeRoleNames is the vocabulary for the error message and the schema,
@@ -978,11 +995,7 @@ func (n *Node) validate(path Path) error {
 				"effectively no limit", n.MaxConcurrent)
 	}
 
-	if n.MaxBoxRuns < 0 {
-		p.add(at(path, "max_box_runs"), ErrOutOfRange,
-			"must be 0 (keep what the node's memory leaves for its boxes' harness runs) or a positive "+
-				"number of runs, got %d", n.MaxBoxRuns)
-	}
+	p.wrap(n.Boxes.validate(at(path, "boxes")))
 
 	if n.ID != "" && !envref.Has(n.ID) && !nodeIDPattern().MatchString(n.ID) {
 		// A reference is checked after resolution, in ResolveNodeID.
@@ -1247,8 +1260,9 @@ type Stream struct {
 	// unless this limit backs it, and engines sizing from FREE SPACE each believed
 	// they had the same space though the disk bounds their SUM (`insufficient
 	// storage resources available`). UNSET, the broker takes three quarters of
-	// `store_dir`'s free space plus what it occupies, READ BACK once at boot.
-	StoreMaxBytes int64 `yaml:"store_max_bytes,omitempty" json:"store_max_bytes,omitempty" js:"min=6442450944;max=70368744177664" desc:"How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot. Divide it when several engines share one filesystem."`
+	// `store_dir`'s free space plus what it and this node's own scheduled backups
+	// occupy, READ BACK once at boot.
+	StoreMaxBytes int64 `yaml:"store_max_bytes,omitempty" json:"store_max_bytes,omitempty" js:"min=6442450944;max=70368744177664" desc:"How much of store_dir's volume the EMBEDDED broker may hold; unset lets it take three quarters of that volume's free space at boot, this node's own scheduled backups counted as free. Divide it when several engines share one filesystem."`
 
 	// Cluster makes the embedded server a MEMBER of a cluster with its peers.
 	Cluster StreamCluster `yaml:"cluster,omitempty" json:"cluster,omitzero"`
@@ -1392,7 +1406,7 @@ type Stream struct {
 	// writes and its seats' reads take a day. Before the first boot neither log
 	// exists, so it sets this field from the reference company's day: twice the
 	// mutation log's ceiling, that day's least. Every company pays its ask: below
-	// about 653 GiB free it comes out of the other logs' share (at 100 GiB the
+	// about 654 GiB free it comes out of the other logs' share (at 100 GiB the
 	// mutation log is created at 9.0 GiB rather than 11.0; docs/guides/replication.md).
 	CodeLogMaxBytes int64 `yaml:"code_log_max_bytes,omitempty" json:"code_log_max_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"Byte ceiling on the code log, the ordered stream a repository's refs, packs and settings move on; unset derives two thirds of the mutation log's ceiling, set or derived, 1 GiB..1 TiB. Reserved whether or not the company hosts code: one that hosts none and is short of broker room sets 1073741824 before the first boot."`
 
@@ -1443,10 +1457,11 @@ type Stream struct {
 
 	// AdvisorLogMaxBytes is the byte ceiling on the advisor log.
 	//
-	// UNSET TAKES 64 MiB ([DefaultAdvisorLogMaxBytes]), sized by what the Advisor
-	// records. Crossing it refuses the append: the Advisor records nothing new and a
-	// person's decision on a finding is refused.
-	AdvisorLogMaxBytes int64 `yaml:"advisor_log_max_bytes,omitempty" json:"advisor_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history; unset takes 64 MiB, 64 MiB..64 GiB."`
+	// UNSET TAKES 512 MiB ([DefaultAdvisorLogMaxBytes]), sized by what the Advisor
+	// records and by how many nodes there are, scaled down to its 64 MiB floor where
+	// the broker is short. Crossing it refuses the append: the Advisor records nothing
+	// new, the machines' history stops and a person's decision on a finding is refused.
+	AdvisorLogMaxBytes int64 `yaml:"advisor_log_max_bytes,omitempty" json:"advisor_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history, and what each node's machine did; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."`
 
 	// TrackerRetention is when the log may be trimmed; the trim stops, deliberately,
 	// when a term it depends on is unknown.

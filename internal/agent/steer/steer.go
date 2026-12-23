@@ -170,13 +170,6 @@ const MaxPendingNotes = 5
 // bounds to it, about 213 KiB, and an ordinary note a few hundred bytes.
 const MaxTurnNotes = 10
 
-// MaxNoteAnswers bounds the answers one note the engine files from a lead's
-// wakes owes ([Note.Owes]): ONE. The engine cuts a burst before the wake that
-// would owe a second (another surface or item), which waits for the next note,
-// so a note's obligation is one stored answer every build reads, and a turn's
-// notes owe at most [MaxTurnNotes] answers.
-const MaxNoteAnswers = 1
-
 // MaxNoteRunes bounds one note.
 //
 // Two thousand runes — a paragraph. A steer re-points work in flight; an
@@ -262,13 +255,6 @@ type Note struct {
 
 	// At is when the box took it, in UTC.
 	At time.Time
-
-	// Owes is the delivery obligation (turn.Reply's wire value) of the chat
-	// messages a lead's steer note was filed from by the engine (ADR-0168),
-	// which the turn is held to answering; "" for every note a person sent
-	// through Crewlet, which asks the turn for no answer of its own. ONE
-	// answer at most ([MaxNoteAnswers]).
-	Owes string
 
 	// SentBefore says the source handed the note over after a note filed
 	// later that its reader already holds, so its reader is told it was sent
@@ -476,19 +462,28 @@ type Wake struct {
 	// own wake would decide it: the surface, the trust and the writers.
 	Label provenance.Label
 
-	// OwesAnswer says it asks for an answer, and At is when it was written.
+	// OwesAnswer says it asks for an answer, or, an event, for an act where it
+	// happened, and At is when it was written.
 	OwesAnswer bool
 	At         time.Time
 
 	// Owes is the delivery obligation its delivery would have put on a turn
 	// of its own (turn.Reply's wire value), "" for none: what the turn whose
 	// run reads it is held to as well. Seen is the log position of the record
-	// it was derived from (notify.TriggerField), "" for a vendor's wake: how
-	// far its conversation is read once the run reads it (ADR-0120).
+	// it was derived from (notify.TriggerField), "" for one no position may
+	// drop: what its conversation's seen-through mark is held to (ADR-0120).
 	Owes, Seen string
 
-	// Text is its words, at most [MaxWakeRunes] of them, and Cut how many
-	// characters past those its message holds, which its conversation keeps.
+	// Title is its item's title, and On the part of the item it was written on,
+	// as its source names them, "" for none, each at most [MaxNameRunes] or
+	// provenance.MaxPlaceRunes. NOT ITS WRITER'S WORDS, so never in Text.
+	// Unplaced says it may be on one part, which its source does not name.
+	Title    string `untrusted:"name"`
+	On       string `untrusted:"name"`
+	Unplaced bool
+
+	// Text is its writer's words, at most [MaxWakeRunes] of them, and Cut how
+	// many characters past those its message holds, which its conversation keeps.
 	Text string `untrusted:"fence"`
 	Cut  int
 
@@ -537,6 +532,12 @@ type Wake struct {
 	// order, "" and 0 for a wake from no meet.
 	Meet string
 	Seq  int
+
+	// Happened is what happened, where the wake is an event rather than a
+	// message somebody wrote ([types.ExternalNotification.Happened]), nil for a
+	// message. Text is then what the event carries of somebody's words, a
+	// review's or an item's description, or "" for none.
+	Happened *types.NotificationEvent
 }
 
 // MaxNameRunes bounds a wake's writer's name and account as filed
@@ -620,6 +621,9 @@ func Joined(turn Turn, w Wake, job string, outcome types.JoinOutcome, at *Readin
 	}
 	if !ev.SentAt.IsZero() {
 		ev.SentAt = ev.SentAt.UTC()
+	}
+	if w.Happened != nil {
+		ev.Happened = w.Happened.Did
 	}
 	if at != nil && outcome != types.JoinUnread {
 		ev.Boundary, ev.Iteration = at.Boundary, at.Iteration

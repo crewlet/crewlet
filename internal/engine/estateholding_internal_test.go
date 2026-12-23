@@ -6,9 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -42,17 +40,7 @@ func TestADataNodeHoldsItsEstateWhateverItsCompanyRuns(t *testing.T) {
 		t.Error("a data node running no native half does not hold its replicated estate open")
 	}
 
-	fleet := memory.NewFleet()
-	opts, err := e.BackupOptions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts.Holds, opts.Backups = fleet, fleet
-	svc, err := backup.New(opts)
-	if err != nil {
-		t.Fatalf("backup.New: %v", err)
-	}
-	manifest, err := svc.Take(t.Context(), filepath.Join(t.TempDir(), "b"))
+	manifest, err := e.Backups().Take(t.Context(), filepath.Join(t.TempDir(), "b"))
 	if err != nil {
 		t.Fatalf("take: %v", err)
 	}

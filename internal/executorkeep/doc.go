@@ -56,7 +56,7 @@
 // retired session's loss on every row it is retired from, and the engine's
 // meter, its probe and every surface say them; a word spelled twice
 // is one the screens and the objective disagree about. [Loss.Fault] splits
-// what burns the session_carry objective (internal/objectives) from the six
+// what burns the session_carry objective (internal/objectives) from the
 // losses the engine chose, and [NotContinued.Sentence] is the one wording,
 // which the dashboard copies under a gate (internal/api/queries).
 //
@@ -66,6 +66,15 @@
 // run's row, so refusing what it does not name would lose that turn's end. Only
 // where this build originates a loss is it held to [Losses], by
 // internal/sandbox's gate that every loss it says is a constant named here.
+//
+// # A session no run starts in
+//
+// A harness's refusal in words nobody knows is counted per session, on the turn's
+// end ([Unstarted]), the one record a restart and another node both read. Two
+// ends say no count, and both are right to. The turn the retention duty ends as
+// lost was read by nobody, so the next turn starts from none, which costs one
+// more failed turn and never a session. And a full disk counts, though no fault
+// of the session: the fresh run fails on it the same way, which clears the count.
 //
 // # A seat's harness files
 //
@@ -117,7 +126,8 @@
 // the part left out (ADR-0211): where a file the turn changed was not kept,
 // what it removed stands as stored ([LeftOutReason.HoldsRemovals]), for the
 // text may be in that file alone, unless it is one its harness's row declares
-// state ([LeftStateFile]); an index's line stands with the file it names
+// state ([LeftStateFile]) or its harness writes again from the store it is kept
+// with ([LeftRebuilt]); an index's line stands with the file it names
 // ([MergeStanding]); and a skill met by another change stands whole.
 //
 // A STORE IS A BINARY FILE KEPT WHOLE ([FileChange.Binary]): a harness's own

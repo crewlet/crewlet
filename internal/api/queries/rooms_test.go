@@ -113,6 +113,9 @@ func (emptyAdvisor) LatestRun(context.Context, statelog.Freshness) (advisordomai
 func (emptyAdvisor) PendingRequests(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
 	return nil, nil
 }
+func (emptyAdvisor) Looks(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return nil, nil
+}
 func (emptyAdvisor) LastRunOfClasses(context.Context, statelog.Freshness) (map[string]time.Time, error) {
 	return map[string]time.Time{}, nil
 }
@@ -124,6 +127,13 @@ func (emptyAdvisor) Reports(context.Context, string, int, statelog.Freshness) ([
 }
 func (emptyAdvisor) Report(context.Context, string, statelog.Freshness) (advisordomain.ReportRow, bool, error) {
 	return advisordomain.ReportRow{}, false, nil
+}
+
+func (emptyAdvisor) MachineHistories(context.Context, statelog.Freshness) ([]advisordomain.MachineKept, int, error) {
+	return nil, 0, nil
+}
+func (emptyAdvisor) MachineHistory(context.Context, advisordomain.MachineQuery, statelog.Freshness) (advisordomain.MachineHistory, bool, error) {
+	return advisordomain.MachineHistory{}, false, nil
 }
 
 // everySeam is a Sources with every seam present, which is what makes the
@@ -195,7 +205,7 @@ func everySeam(t *testing.T) queries.Sources {
 		// THE LIMITS RECORD, whose notices every member reads.
 		OperatorLimits: coordmemory.NewFleet(),
 		// THE ADVISOR'S LOG, holding nothing.
-		Advisor: emptyAdvisor{},
+		Advisor: emptyAdvisor{}, Machines: emptyAdvisor{},
 		// THE FLEET'S BACKUP REGISTER, which every node opens.
 		Backups: register{},
 		// THE ARTIFACTS AND THEIR DATASTORES, each its own seam because a

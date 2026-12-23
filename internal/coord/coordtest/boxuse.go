@@ -22,6 +22,7 @@ var boxUseCases = []fleetCase{
 			{Seat: swe, Boxes: eleven},
 			{Seat: swe, Boxes: []coord.BoxUse{box(-1, 1024)}},
 			{Seat: swe, Boxes: []coord.BoxUse{box(500, -1)}},
+			{Seat: swe, Boxes: []coord.BoxUse{{CPUAverageMillicores: -1, At: h.now()}}},
 			{Seat: swe, Boxes: []coord.BoxUse{{CPUMillicores: 500}}},
 		} {
 			if err := h.f.PutSeatBoxUse(h.ctx, bad); err == nil {
@@ -31,7 +32,9 @@ var boxUseCases = []fleetCase{
 		if _, ok, err := h.f.SeatBoxUse(h.ctx, swe); err != nil || ok {
 			h.t.Fatalf("a seat no box used answered %v (%v), want none", ok, err)
 		}
-		second := coord.SeatBoxUse{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024), box(1500, 0)}}
+		latest := box(1500, 0)
+		latest.CPUAverageMillicores = 700
+		second := coord.SeatBoxUse{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024), latest}}
 		for _, u := range []coord.SeatBoxUse{
 			{Seat: swe, Boxes: []coord.BoxUse{box(500, 1024)}},
 			second,
@@ -43,7 +46,7 @@ var boxUseCases = []fleetCase{
 		}
 		got, ok, err := h.f.SeatBoxUse(h.ctx, swe)
 		if err != nil || !ok || len(got.Boxes) != 2 || got.Boxes[1].CPUMillicores != 1500 ||
-			got.Boxes[1].MemoryMiB != 0 || !got.Boxes[1].At.Equal(h.now()) {
+			got.Boxes[1].CPUAverageMillicores != 700 || got.Boxes[1].MemoryMiB != 0 || !got.Boxes[1].At.Equal(h.now()) {
 			h.t.Fatalf("swe's box use is %+v, %v (%v), want the second record kept", got, ok, err)
 		}
 		all, err := h.f.ListSeatBoxUses(h.ctx)

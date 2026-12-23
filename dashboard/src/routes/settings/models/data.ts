@@ -168,7 +168,7 @@ export function modelViews(
       key: entry.key,
       harness: entry.harness,
       model: entry.model,
-      modelName: names.get(nameKey(entry.harness, entry.model)) ?? entry.model,
+      modelName: names.get(nameKey(entry)) ?? entry.model,
       executor: answer?.executor_harnesses.includes(entry.harness) ?? false,
       entry,
       admin: answer?.reading === "admin" ? (entry as ModelEntry) : null,

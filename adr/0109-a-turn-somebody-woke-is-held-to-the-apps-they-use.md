@@ -3,13 +3,6 @@
 - **Status:** accepted
 - **Authority:** `internal/authz`
 - **Enforced-by:**
-  - `internal/engine.TestAnotherWritersRequestIsATurnOfItsOwn`
-  - `internal/engine.TestTheRequestersOwnWakeJoins`
-  - `internal/engine.TestATurnNobodyWokeIsJoinedOnlyByALead`
-  - `internal/engine.TestAnotherWritersWordsNeverReachTheRunningTurn`
-  - `internal/engine.TestASeatWritingForSomebodyIsWeighedAsThem`
-  - `internal/engine.TestASeatWritingForTheRequesterIsTheRequester`
-  - `internal/engine.TestTheFixedRuleAndTheTriageAgreeOnTheRequester`
   - `internal/engine.TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester`
   - `internal/sandbox.TestPendingStoreContract`
   - `internal/authz.TestARequesterWithoutTheAppRefusesItsVerbs`
@@ -49,7 +42,6 @@
   - `internal/notify.TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt`
   - `internal/events/types.TestAnEmptyPinArrivesAPinOfNone`
   - `internal/events/types.TestAPinIsASeatsExpandedGrantsOrAStrangers`
-  - `internal/engine.TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork`
   - `internal/engine.TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads`
   - `internal/sandbox.TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor`
   - `internal/sandbox.TestTwoRunsShareARequesterOnlyUnderOnePin`
@@ -134,8 +126,9 @@
   - `internal/estate.TestAHomesQueueReadIsReadWholeOrRefused`
   - `internal/gitlet/host.TestABoxPushCarriesWhomItsRunWorksFor`
   - `internal/gitlet/host.TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork`
-  - `internal/engine.TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn`
   - `internal/agent/prompts.TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds`
+  - `internal/engine.TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt`
+  - `internal/engine.TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
 - **Tag-status:** unreleased
@@ -224,6 +217,8 @@ amendment.
 
 ## Amendment: a turn may read another writer's input
 
+Superseded by the amendment "a run reads every message about its work".
+
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
 asks hand on are that one's. But a running run may READ a message about its work from a lead of the seat
 (a person or a seat the chart places above it) that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
@@ -232,6 +227,8 @@ step reads it, its delivery dropped `joined`, and the answer it was owed binding
 it in that writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
 ## Amendment: another writer's request is a turn of its own
+
+Superseded by the amendment "a run reads every message about its work".
 
 A request runs with its own writer's authority. A wake joins a running turn where its writer is that
 turn's requester, the same principal its carrier composes
@@ -392,8 +389,8 @@ whole carrier to an agent writer's key, escaped (`notify.ForSeparator`), a crede
 included: a turn works for one
 writer and for one whom, so one seat's writes for two requesters are two turns. One deliberate
 exception keeps the thread as its key: ADR-0120's seen-through mark (`notify.KeyOfAll`, the thread and
-never the thread split by writer). A completed turn absorbs a later wake at or below its mark that
-obliges the seat to nothing, whatever that wake's writer or carrier. Absorption only drops a wake and
+never the thread split by writer). A completed turn absorbs a wake that
+obliges the seat to nothing and tells what the turn was shown, whatever that wake's writer or carrier. Absorption only drops a wake and
 runs nothing for anybody, so nothing widens; but two requesters are two turns only for wakes that
 oblige the seat. The woken turn reads
 the carrier off the first constituent (internal/engine's `workingForIn`), which the partition makes
@@ -607,12 +604,12 @@ and the artifacts' comments keep none, handing the carrier on to the turn they w
 reads it. A follow-up's
 apply writes no row for one. So a faulty node's carrier widens nothing.
 
-**A run takes in only its own pin.** Every path that hands one turn's words or answer to another
-holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake joins a busy
-seat's run only from the run's requester under the run's pin, and a write for the requester under
-another is another writer's, never weighed as a lead's either (`engine.pinApart`); a reply answers a
+**A run takes as its requester's only what its own pin carries.** Every path that hands one turn's words or answer to another
+holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake joining a busy
+seat's run is told as the requester's only under the run's pin, and a write for the requester under
+another as its writer's, never a lead's either (`engine.pinApart`); a reply answers a
 parked run only written under its pin (`sandbox.Reply`); and two runs share a requester only under
-one pin (`sandbox.SameRequester`), so no message passes to a run under another pin, and no run waits
+one pin (`sandbox.SameRequester`), so no run's message passes to a run under another pin, and no run waits
 on another seat's such run. A person's own message carries no carrier, and at most what they hold
 now, so it joins as before.
 
@@ -630,3 +627,15 @@ duplicate, the safe direction).
 ## Amendment: a meet's call carries the requester in place of an ask
 
 A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
+
+## Amendment: a run reads every message about its work
+
+A wake about a running run's work joins it whoever wrote it, and a lead's message to the seat joins it
+wherever it was written ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)).
+**Who may be read and whose reach a turn has are two questions, and this record decides the second.** The
+turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
+asks hand on are that one's, whatever its run reads. The engine states each message's writer, their
+relation to the run and whose permissions the run holds, beside the words and from identity alone, so a
+message never changes whom the turn works for. What a writer asks for with authority of their own is
+handed back, and runs as a turn worked for them. A turn nobody woke is joined the same way, and keeps
+the seat's own permissions.

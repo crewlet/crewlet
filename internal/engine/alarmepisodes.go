@@ -126,8 +126,8 @@ func (a *alarmEpisodes) keep(ctx context.Context, t statelog.AlarmTransition) {
 		"change", string(t.Change), "error", err.Error())
 }
 
-// errNoAdvisorLog is a node that reaches no advisor log to keep episodes on.
-var errNoAdvisorLog = errors.New("engine: this node reaches no advisor log to keep the alarm's episode on")
+// errNoAdvisorLog is a node that reaches no advisor log to write to.
+var errNoAdvisorLog = errors.New("engine: this node reaches no advisor log to write to")
 
 // write is one transition as its episode's write: a fire raises the series, a
 // clear clears it, each under an operation derived from the transition.

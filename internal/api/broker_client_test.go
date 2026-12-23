@@ -60,13 +60,13 @@ func TestTheDashboardWaitsPastABrokerRemoval(t *testing.T) {
 	}
 }
 
-// AND THE SOCKET'S QUERY WAITS PAST THE NODE'S READ OF THE GROUP. The panel
-// asks the fleet_broker question over the socket, and the node spends up to
-// [engine.BrokerReadWait] asking members for the metadata group before it can
-// answer: a query that gave up first would draw an unread group as a failed
-// panel on exactly the fleet — a member wedged inside its lease — the panel
-// exists for.
-func TestTheDashboardWaitsPastAReadOfTheGroup(t *testing.T) {
+// AND THE SOCKET'S QUERY WAITS PAST WHAT A NODE MAY SPEND ON ITS ANSWER. The
+// broker's panel asks the fleet_broker question, and the node spends up to
+// [engine.BrokerReadWait] asking members for the metadata group; the Models
+// page asks llm_models, and the node spends up to [engine.HarnessNamesWait] on
+// a harness that has not named its models yet. A query that gave up first would
+// draw either as a failed panel on exactly the node it exists to explain.
+func TestTheDashboardWaitsPastEveryReadAQueryWaitsOn(t *testing.T) {
 	t.Parallel()
 	body, err := clientsource.Scalar(clientsource.Tree(t), "QUERY_TIMEOUT_MS")
 	if err != nil {
@@ -76,9 +76,15 @@ func TestTheDashboardWaitsPastAReadOfTheGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QUERY_TIMEOUT_MS = %q is not a number: %v", body, err)
 	}
-	if wait := time.Duration(ms) * time.Millisecond; wait <= engine.BrokerReadWait() {
-		t.Errorf("the dashboard waits %s for a query the node may spend %s reading "+
-			"the group for", wait, engine.BrokerReadWait())
+	wait := time.Duration(ms) * time.Millisecond
+	for what, spends := range map[string]time.Duration{
+		"the broker's group": engine.BrokerReadWait(),
+		"a harness's names":  engine.HarnessNamesWait(),
+	} {
+		if wait <= spends {
+			t.Errorf("the dashboard waits %s for a query the node may spend %s reading %s for",
+				wait, spends, what)
+		}
 	}
 }
 

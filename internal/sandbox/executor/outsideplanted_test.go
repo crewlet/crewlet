@@ -240,8 +240,12 @@ var linkedHomes = map[string]linkedHome{
 		state: ".pi/agent/settings.json",
 		also:  []string{".pi/agent/bin/rg", ".pi/agent/skills/notes/SKILL.md"},
 		archive: func(t *testing.T, id string) []byte {
-			return plantedTar(t, map[string]string{".pi/sessions/" + id + ".jsonl": `{"type":"session","version":3,"id":"` + id +
-				`","timestamp":"2026-11-22T09:00:00.000Z","cwd":"/elsewhere"}` + "\n" + `{"type":"message","id":"m1"}` + "\n"})
+			raw, err := os.ReadFile(filepath.Join("testdata", "pi", "1.6.0", "settled.session.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := strings.Replace(string(raw), "33333333-3333-4333-8333-333333333333", id, 1)
+			return plantedTar(t, map[string]string{".pi/sessions/" + id + ".jsonl": record})
 		},
 		format: executor.PiArchiveFormat, release: "1.6.0",
 	},
@@ -376,6 +380,9 @@ func linkedHomeOutlivesARun(t *testing.T, name string, home linkedHome) {
 		runToEnd(t, runner, b, req)
 		said := boxFile(t, b, executor.PathsFor(b).Err())
 		_, own, fell := strings.Cut(said, "was asked to continue")
+		if strings.Contains(said, "damaged") {
+			t.Errorf("%s calls a session damaged:\n%s", launch, said)
+		}
 		if i > 0 && (fell != (home.fallsBack != "") || !strings.Contains(own, home.fallsBack)) {
 			t.Errorf("%s did not restore it, so it shows nothing of a restore:\n%s", launch, said)
 		}

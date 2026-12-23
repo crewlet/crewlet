@@ -49,6 +49,8 @@ type ExecutorReader interface {
 	SealedKeys(ctx context.Context) (executordomain.SealedCount, error)
 	HarnessSet(ctx context.Context, handle, harness string,
 		fresh statelog.Freshness) (executordomain.HarnessRead, error)
+	HarnessInstants(ctx context.Context, handle, harness string,
+		fresh statelog.Freshness) (executordomain.HarnessInstants, error)
 	HarnessSets(ctx context.Context, handle, after string,
 		fresh statelog.Freshness) (executordomain.HarnessPage, error)
 	HarnessFile(ctx context.Context, handle, harness, path string,
@@ -81,7 +83,7 @@ type ExecutorWriter interface {
 	ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
 		t executordomain.HarnessTurn) (executordomain.HarnessResult, error)
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-		handle, harness, path, with string) (executordomain.HarnessResult, error)
+		handle, harness, path string, with []string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
@@ -314,6 +316,18 @@ var opExecutorHarnessSet = define("executor.harness_set", opRead, executorDomain
 		return r.HarnessSet(ctx, a.Handle, a.Harness, a.Fresh)
 	}).ownBound(statelog.AnswerBytes)
 
+// When each part of that set was last changed: read by a launch of a seat whose
+// captures wait, and by none other, apart from the set, whose answer at its caps
+// has no room for it.
+var opExecutorHarnessInstants = define("executor.harness_instants", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessArgs) (executordomain.HarnessInstants, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessInstants{}, err
+		}
+		return r.HarnessInstants(ctx, a.Handle, a.Harness, a.Fresh)
+	}).ownBound(statelog.AnswerBytes)
+
 type executorHarnessPageArgs struct {
 	Handle string
 	After  string
@@ -499,14 +513,14 @@ var opExecutorApplyHarnessTurn = define("executor.apply_harness_turn", opIdempot
 		return w.ApplyHarnessTurn(ctx, a.Call, a.Turn)
 	}).byEngine()
 
-// executorHarnessRemoveArgs names a file, with the directory whose files go with
-// it, or one entry of it where Key is set.
+// executorHarnessRemoveArgs names a file, with the files and directories that go
+// with it, or one entry of it where Key is set.
 type executorHarnessRemoveArgs struct {
 	Call    executordomain.Call
 	Handle  string
 	Harness string
 	Path    string
-	With    string
+	With    []string
 	Key     string
 }
 
@@ -814,6 +828,14 @@ func (x ExecutorReads) HarnessSet(ctx context.Context, handle, harness string,
 	return call(ctx, x.r, opExecutorHarnessSet, nil, executorHarnessArgs{Handle: handle, Harness: harness, Fresh: fresh})
 }
 
+// HarnessInstants answers when each part of one harness's set of a seat was last
+// changed, at the level fresh asks for.
+func (x ExecutorReads) HarnessInstants(ctx context.Context, handle, harness string,
+	fresh statelog.Freshness) (executordomain.HarnessInstants, error) {
+	return call(ctx, x.r, opExecutorHarnessInstants, nil, executorHarnessArgs{Handle: handle, Harness: harness,
+		Fresh: fresh})
+}
+
 // HarnessSets answers one page of a seat's harness sets, contents left out,
 // after the harness after.
 func (x ExecutorReads) HarnessSets(ctx context.Context, handle, after string,
@@ -937,9 +959,9 @@ func (x ExecutorWrites) ApplyHarnessTurn(ctx context.Context, c executordomain.C
 }
 
 // RemoveHarnessFile removes one of a seat's harness files, and with it every
-// file of the directory with, "" for none.
+// file at or under with.
 func (x ExecutorWrites) RemoveHarnessFile(ctx context.Context, c executordomain.Call,
-	handle, harness, path, with string) (executordomain.HarnessResult, error) {
+	handle, harness, path string, with []string) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessFile, nil,
 		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, With: with}))
 }

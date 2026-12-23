@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -237,6 +238,10 @@ type Sources struct {
 	// without the machines.
 	NodeStatuses NodeStatusReader
 
+	// SeatUses is what each seat's last boxes used, for the fleet's rows; nil says of
+	// none.
+	SeatUses SeatUseLister
+
 	// Builtins is the engine's own tools as this node's revision offers its
 	// seats them ([BuiltinOffer]): `mcp_servers_status`'s built-in groups, and
 	// what each agent is withheld of them, which its `builtin_tools` counts.
@@ -259,8 +264,9 @@ type Sources struct {
 	// each instance's health. Nil answers the detail with no instances read.
 	MCPInstances MCPInstanceReader
 
-	// IssueReports reads the company's issue reports and what one would say;
-	// nil on a build with no reporter, whose question is not registered.
+	// IssueReports reads the defects the engine found in itself and what a report
+	// of one would say; nil on a build with no reporter, whose question is not
+	// registered and whose Advisor says that source is unread.
 	IssueReports IssueReportReader
 
 	// Insights is the fleet's record of the operating insights the company
@@ -279,9 +285,16 @@ type Sources struct {
 
 	// Advisor is the advisor log's reads (ADR-0164), nil on a node that
 	// reaches no copy, which leaves the findings, the run and the notices
-	// unregistered. AdvisorModel is what the Advisor's model pass runs on.
+	// unregistered. AdvisorModel is what the Advisor's model runs on, and EngineDocs the
+	// engine's documentation its look into a finding searches, nil where this process
+	// carries none.
 	Advisor      AdvisorLog
 	AdvisorModel modelpass.Models
+	EngineDocs   modelpass.Docs
+
+	// Machines is the same log's reads of what each node's machine did, nil where
+	// Advisor is, which leaves both questions of it unregistered.
+	Machines MachineLog
 
 	// MCPChecks reads each MCP server's latest test, which a server's
 	// detail answers. Nil answers none.
@@ -623,6 +636,14 @@ type Sources struct {
 	// counts. Empty reads as the default, `engine`.
 	BackupFloor config.BackupFloor
 
+	// LogGenerations is the generation each log is at, by stream, which chooses its
+	// newest backup ([coord.NewestBackupOf]). A log not in it goes by time alone.
+	LogGenerations func(ctx context.Context) map[string]uint32
+
+	// GoneNodes is the data nodes the fleet still counts that are not there
+	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
+	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)
+
 	// NodeID names this node in the fleet answer, so a reader can tell
 	// which row is the one they are talking to. The RESOLVED id
 	// (config.ResolveNodeID), which is also the name the node's presence
@@ -688,8 +709,9 @@ type Sources struct {
 	// required Options.FleetTime; a zero Clock panics on its first judge.
 	FleetTime fleettime.Clock
 
-	// Catalogue is the model catalogue a model step suggests from. Nil
-	// leaves `llm_models` unregistered.
+	// Catalogue is the model catalogue a model step suggests from, beside the
+	// harness's own names ([Sources.Models]). Nil of either leaves
+	// `llm_models` unregistered.
 	Catalogue ModelCatalogue
 
 	// Artifacts is the artifacts' admission and reads, for the artifacts'
@@ -725,13 +747,18 @@ func (s Sources) withheld(f coord.Feature) error {
 	return err
 }
 
-// clock reads the injected time, or the wall clock, in UTC either way. It is
-// the only read of the wall clock in this package — see [Sources.Now].
-func (s Sources) clock() time.Time {
+// clock is [Sources.reading] in UTC, which every instant this package answers
+// or compares is in.
+func (s Sources) clock() time.Time { return s.reading().UTC() }
+
+// reading reads the injected time, or the wall clock with its monotonic
+// reading, which UTC would strip and the age of a lease's claim is judged on.
+// It is the only read of the wall clock in this package — see [Sources.Now].
+func (s Sources) reading() time.Time {
 	if s.Now == nil {
-		return time.Now().UTC()
+		return time.Now()
 	}
-	return s.Now().UTC()
+	return s.Now()
 }
 
 // trackerNow is the instant a tracker read is asked at ([worklet.TrackerNow]):
@@ -884,6 +911,9 @@ func Register(r *Registry, s Sources) {
 		// WHICH MEMBER OF EACH LLM FLEET TAKES WHOSE WORK, from the same
 		// records: everybody's, in two readings that carry the same words.
 		r.Register("llm_fleets", Everybody(), s.llmFleets)
+		// WHAT THE NODES LOGGED AT ERROR, by name, from the same records: an
+		// administrator's, whose the engine's own running is.
+		r.Register("engine_errors", Requires(iam.GrantAdmin), s.engineErrors)
 	}
 	if s.IssueReports != nil {
 		// THE COMPANY'S CHOICE, and an administrator's as the setting is.
@@ -898,12 +928,18 @@ func Register(r *Registry, s Sources) {
 		// THE COMPANY'S CONSENT and what it shares, an administrator's as the setting is.
 		r.Register("diagnostics_insights", Requires(iam.GrantAdmin), s.insightsReading)
 	}
-	if s.Backups != nil && s.Events != nil {
+	if s.Events != nil {
+		// WHAT CHANGED, which is what whoever reads why something broke asks
+		// first: a node's settings are among it, so it is an administrator's.
+		r.Register("changes", Requires(iam.GrantAdmin), s.changes)
+	}
+	if s.Backups != nil && s.Events != nil && s.Coord != nil && s.NodeStatuses != nil {
 		// THE DEPLOYMENT'S, for retention's reason and more: every row
 		// names a directory on a named host that holds the company's
-		// sealed credentials. Gated on BOTH halves, since an answer with
-		// the register and no history would read as a fleet nobody ever
-		// asked for a backup.
+		// sealed credentials. Gated on ALL of it, since an answer with the
+		// register and no history would read as a fleet nothing ever backed
+		// up, and one with no status records as a fleet whose nodes do not
+		// back themselves up.
 		r.Register("backups", Requires(iam.GrantAdmin), s.backups)
 	}
 	if s.FleetBroker != nil {
@@ -927,7 +963,7 @@ func Register(r *Registry, s Sources) {
 	if s.Instructions != nil {
 		r.Register("assistant_instructions", Everybody(), s.assistantInstructions)
 	}
-	if s.Catalogue != nil {
+	if s.Catalogue != nil && s.Models != nil {
 		r.Register("llm_models", Requires(iam.GrantAdmin), s.llmModels)
 	}
 	// ONE DEVICE SIGN-IN WHILE ITS RECORD LINGERS, the admin's, as starting
@@ -1273,6 +1309,11 @@ func Register(r *Registry, s Sources) {
 		r.Register("advisor_report", Requires(iam.GrantAdmin), s.advisorReport)
 		r.Register("advisor_snapshot", Requires(iam.GrantAdmin), s.advisorSnapshot)
 		r.Register("advisor_capacity", Requires(iam.GrantAdmin), s.advisorCapacity)
+	}
+	if s.Machines != nil {
+		// WHAT EACH NODE'S MACHINE DID, the reader's of the fleet it is of.
+		r.Register("machine_histories", Requires(iam.GrantAdmin), s.machineHistories)
+		r.Register("machine_history", Requires(iam.GrantAdmin), s.machineHistory)
 	}
 	if s.Config != nil {
 		// ADMIN'S, all four. Reading the config document exposes the

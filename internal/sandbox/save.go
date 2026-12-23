@@ -219,17 +219,26 @@ type saveOutcome struct {
 	// pacedUntil is where a paced save is due again.
 	pacedUntil time.Time
 	// unplaced names the step a failure came at before the save's place was
-	// asked ("handed", "pack", "scrub", "take"), "ledger" for a seat whose
-	// save ledger a newer build owns, which takes no save until it is gone,
-	// "room" for a box that lacked the room to pack ([ErrSaveNoRoom]), or
+	// asked ("handed", [saveUnanswered], "pack", "scrub", "take"), "ledger" for
+	// a seat whose save ledger a newer build owns, which takes no save until it
+	// is gone, "room" for a box that lacked the room to pack ([ErrSaveNoRoom]), or
 	// "spool" for a node whose spools filled their room ([spoolRoomBytes]):
 	// what no stamp's line logs. "" for every other outcome.
 	unplaced string
+	// unchecked is what the pack of a save that landed could not check of its
+	// session ([SessionArchive.Unchecked]).
+	unchecked string
 	// loss is the unplaced failure in the one vocabulary where it is not
 	// [executorkeep.LossKeepFailed]: a session past its bound or one no box
 	// continues, a spool with no room.
 	loss executorkeep.Loss
 }
+
+// saveUnanswered is [saveOutcome.unplaced] of a save that could not read whether
+// its run's model has answered ([Coordinator.saveAnswered]). Said at EVERY attempt,
+// where the others are once: a box whose stream is never readable keeps its run
+// unsaved for as long as it works.
+const saveUnanswered = "answer"
 
 // saveTaken is what a save task holds once its session is in hand.
 type saveTaken struct {
@@ -373,6 +382,12 @@ func (c *Coordinator) saveInHand(ctx, phase context.Context, job saveJob, out sa
 	} else if err != nil {
 		return end(saveFailed, fmt.Sprintf("the job's session was not bound: %v", err))
 	}
+	if row, err = c.saveAnswered(ctx, phase, row, box, runner); errors.Is(err, errNoAnswerYet) {
+		return end(saveNotYet, err.Error())
+	} else if err != nil {
+		out.unplaced = saveUnanswered
+		return end(saveFailed, err.Error())
+	}
 	policy, why := c.savePolicy(ctx)
 	if why != "" {
 		return end(saveNotYet, why)
@@ -466,7 +481,7 @@ func (c *Coordinator) saveInHand(ctx, phase context.Context, job saveJob, out sa
 		}
 		return end(refused, refusal)
 	}
-	out.counted = charge.entry.Bytes
+	out.counted, out.unchecked = charge.entry.Bytes, archive.Unchecked
 	return &saveTaken{box: box, saver: saver, row: row, policy: policy, archive: archive, counted: counted,
 		charge: charge, room: spooling}, out
 }
@@ -982,13 +997,21 @@ func (c *Coordinator) runSave(offerer context.Context, job saveJob, memo *saveMe
 		memo.last, memo.failures, memo.mark = start, 0, out.streamed
 	}
 	failures, nextDue := memo.failures, memo.due(job.interval).Sub(c.now())
-	unlogged := out.unplaced != "" && !memo.logged[out.unplaced]
+	unlogged := out.unplaced != "" && (out.unplaced == saveUnanswered || !memo.logged[out.unplaced])
 	if unlogged {
 		memo.logged[out.unplaced] = true
+	}
+	unsaid := out.class == saveLanded && out.unchecked != "" && !memo.logged["unchecked"]
+	if unsaid {
+		memo.logged["unchecked"] = true
 	}
 	c.saves.mu.Unlock()
 	<-c.saves.slots
 	defer close(running.ended)
+	if unsaid {
+		log.WarnContext(life, "executor_session_save_unchecked", "turn_id", job.run.TurnID, "agent", job.run.AgentHandle,
+			"harness", job.run.Harness, "point", job.point(), "detail", out.unchecked)
+	}
 	if out.unplaced == "" {
 		return
 	}

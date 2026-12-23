@@ -202,18 +202,14 @@ claude-code:
     format: claude-stream-json
     note: "Claude Code's headless --input-format stream-json, a user message whose content holds a text block and base64 image blocks"
   model_args: ["--model", "{model}"]
-  # Read from the 2.1.312 binary: an unknown level is dropped with a warning,
-  # the models below run without effort, and max or xhigh where a model lacks
-  # it runs at high. Aliases follow the harness's latest models, which take all.
+  # NO MODEL IS LISTED: which levels one takes is Claude Code's to know, and a
+  # level its model lacks ends no call. Measured on 2.1.312 and 2.1.355 against
+  # a stand-in API: it sends the highest level the model has at or below the
+  # one given, sends none for a model with no effort, sends the level as given
+  # for a model it does not know, and drops an unknown level with a warning.
   effort:
     args: ["--effort", "{effort}"]
     levels: [low, medium, high, xhigh, max]
-    models:
-      - match: '(.*[./])?(claude-3-.*|claude-(opus|sonnet)-4(-0)?|claude-opus-4-1|claude-sonnet-4-5|claude-haiku-4-5)(-20[0-9]{6})?(-v[0-9].*|@.*|\[.*)?'
-      - match: '(.*[./])?claude-opus-4-5(-20[0-9]{6})?(-v[0-9].*|@.*|\[.*)?'
-        levels: [low, medium, high]
-      - match: '(.*[./])?claude-(opus|sonnet)-4-6(-20[0-9]{6})?(-v[0-9].*|@.*|\[.*)?'
-        levels: [low, medium, high, max]
   # BOTH SYSTEM-PROMPT CHANNELS, each a FILE: a seat's system prompt carries
   # the org chart, its policies, its roster and its own memory, and argv is
   # readable by every account on the machine. `claude --help` names the two
@@ -487,28 +483,69 @@ claude-code:
     - "ANTHROPIC_GOOGLE_CLOUD_BASE_URL"
     - "ANTHROPIC_BEDROCK_REGION"
     - "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION"
-    # The per-model Vertex regions, as 2.1.330's binary names them.
-    - "VERTEX_REGION_CLAUDE_3_5_HAIKU"
-    - "VERTEX_REGION_CLAUDE_3_5_SONNET"
-    - "VERTEX_REGION_CLAUDE_3_7_SONNET"
-    - "VERTEX_REGION_CLAUDE_4_0_OPUS"
-    - "VERTEX_REGION_CLAUDE_4_0_SONNET"
-    - "VERTEX_REGION_CLAUDE_4_1_OPUS"
-    - "VERTEX_REGION_CLAUDE_4_5_OPUS"
-    - "VERTEX_REGION_CLAUDE_4_5_SONNET"
-    - "VERTEX_REGION_CLAUDE_4_6_OPUS"
-    - "VERTEX_REGION_CLAUDE_4_6_SONNET"
-    - "VERTEX_REGION_CLAUDE_4_7_OPUS"
-    - "VERTEX_REGION_CLAUDE_4_8_OPUS"
-    - "VERTEX_REGION_CLAUDE_5_5_OPUS"
-    - "VERTEX_REGION_CLAUDE_5_5_SONNET"
-    - "VERTEX_REGION_CLAUDE_5_OPUS"
-    - "VERTEX_REGION_CLAUDE_5_SONNET"
-    - "VERTEX_REGION_CLAUDE_FABLE_5"
-    - "VERTEX_REGION_CLAUDE_FABLE_5_1"
-    - "VERTEX_REGION_CLAUDE_FABLE_5_2"
-    - "VERTEX_REGION_CLAUDE_HAIKU_4_5"
-    - "VERTEX_REGION_CLAUDE_HAIKU_5_5"
+    # And the workspace, project and location those take, with the AWS SDK's
+    # own names for a region and an endpoint (2.1.356's binary).
+    - "ANTHROPIC_AWS_WORKSPACE_ID"
+    - "ANTHROPIC_GOOGLE_CLOUD_PROJECT"
+    - "ANTHROPIC_GOOGLE_CLOUD_LOCATION"
+    - "ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID"
+    - "AWS_DEFAULT_REGION"
+    - "AWS_ENDPOINT_URL_BEDROCK_RUNTIME"
+    # And where the list of a Bedrock account's inference profiles is asked for at
+    # each start, which the model's calls do not go to (2.1.356; the second goes
+    # before the first and a config file's).
+    - "AWS_ENDPOINT_URL"
+    - "AWS_ENDPOINT_URL_BEDROCK"
+    # And where a web identity is exchanged for keys.
+    - "AWS_ENDPOINT_URL_STS"
+    # Each model's own Vertex region: one variable per model, so by how they
+    # all begin.
+    - "VERTEX_REGION_CLAUDE_*"
+  # Which of those are of one route, with what signs its calls in: the headers
+  # every request carries, a cloud's keys, a workload's identity, and the switches
+  # that skip a cloud's signing.
+  sign_in_routes:
+    - {id: anthropic, address: [ANTHROPIC_BASE_URL],
+       signs: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN],
+       may_sign: [ANTHROPIC_CUSTOM_HEADERS, ANTHROPIC_PROFILE, ANTHROPIC_FEDERATION_RULE_ID,
+         ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE]}
+    - {id: gateway, switch: CLAUDE_CODE_USE_GATEWAY, address: [ANTHROPIC_BASE_URL],
+       may_sign: [ANTHROPIC_CUSTOM_HEADERS]}
+    - {id: bedrock, switch: CLAUDE_CODE_USE_BEDROCK,
+       address: [ANTHROPIC_BEDROCK_BASE_URL], endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK,
+         AWS_ENDPOINT_URL_STS],
+       regional: {variable: AWS_ENDPOINT_URL_BEDROCK, service: bedrock,
+         over: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_STS, AWS_CONFIG_FILE, AWS_SHARED_CREDENTIALS_FILE, AWS_PROFILE]},
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
+         ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
+       signs: [AWS_BEARER_TOKEN_BEDROCK],
+       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_BEDROCK_AUTH,
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_BEDROCK_AUTH}
+    - {id: mantle, switch: CLAUDE_CODE_USE_MANTLE, address: [ANTHROPIC_BEDROCK_MANTLE_BASE_URL],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
+         ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION],
+       signs: [AWS_BEARER_TOKEN_BEDROCK],
+       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_MANTLE_AUTH,
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_MANTLE_AUTH}
+    - {id: aws, switch: CLAUDE_CODE_USE_ANTHROPIC_AWS, address: [ANTHROPIC_AWS_BASE_URL],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_AWS_WORKSPACE_ID],
+       signs: [ANTHROPIC_AWS_API_KEY],
+       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN,
+         CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH, ANTHROPIC_CUSTOM_HEADERS],
+       skip: CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH}
+    - {id: vertex, switch: CLAUDE_CODE_USE_VERTEX, address: [ANTHROPIC_VERTEX_BASE_URL],
+       place: [ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION, "VERTEX_REGION_CLAUDE_*"],
+       may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_VERTEX_AUTH, ANTHROPIC_CUSTOM_HEADERS],
+       skip: CLAUDE_CODE_SKIP_VERTEX_AUTH}
+    - {id: google-cloud, switch: CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD,
+       address: [ANTHROPIC_GOOGLE_CLOUD_BASE_URL],
+       place: [ANTHROPIC_GOOGLE_CLOUD_PROJECT, ANTHROPIC_GOOGLE_CLOUD_LOCATION, ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID],
+       may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH,
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH}
+    - {id: foundry, switch: CLAUDE_CODE_USE_FOUNDRY,
+       address: [ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_FOUNDRY_RESOURCE],
+       signs: [ANTHROPIC_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_AUTH_TOKEN],
+       may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_FOUNDRY_AUTH}
   # `auth login`, NOT `/login`. `claude` takes a bare argument as the PROMPT
   # ("Usage: claude [options] [command] [prompt]"), so `claude /login` never ran
   # a login command at all: it opened an INTERACTIVE SESSION carrying `/login`
@@ -668,13 +705,21 @@ claude-code:
       meaning: unread
     - sentinel: "Please run /login"
     - sentinel: "Failed to authenticate"
-  # model and version: what each alias resolves to on Anthropic's own API, per
-  # models_docs and the 2.1.325 build's first-party table. When a model ships,
-  # re-read models_docs and update both; Bedrock, Vertex and Foundry differ.
-  model_aliases:
-    - {id: "opus", name: "Opus", detail: "The harness's latest Opus", model: "claude-opus-5-5", version: "5.5"}
-    - {id: "sonnet", name: "Sonnet", detail: "The harness's latest Sonnet", model: "claude-sonnet-5-5", version: "5.5"}
-    - {id: "haiku", name: "Haiku", detail: "The harness's latest Haiku", model: "claude-haiku-5-5", version: "5.5"}
+  # WHAT ITS OWN NAMES RUN, asked of the release installed: stream-json's
+  # `initialize`, which the vendor's Agent SDK asks for the same list. Measured
+  # on 2.1.330, 2.1.354 and 2.1.355 with no sign-in: answered in 0.2 to 1.6 s,
+  # and opened no connection under this `env`. It is what they run on Anthropic's
+  # own API; Bedrock, Vertex and Foundry differ.
+  model_read:
+    args: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+           "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--tools", ""]
+    stdin: '{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}'
+    fence: {ANTHROPIC_BASE_URL: "http://127.0.0.1:9", CLAUDE_CODE_MAX_RETRIES: "0"}
+    models: ["response", "response", "models"]
+    id: ["value"]
+    name: ["displayName"]
+    model: ["resolvedModel"]
+    except: ["default"]
   models_docs: "https://code.claude.com/docs/en/model-config"
 
 codex:
@@ -1003,9 +1048,17 @@ codex:
   #   default_tools_approval_mode
   #                            "approve": a headless run asks nobody, and an
   #                            unapproved call is refused.
-  #   omit_tools_from          ["deferred"]: without it codex offers the
-  #                            server's tools only behind its tool_search
-  #                            tool, and the model saw none of them.
+  #   omit_tools_from          ["code_mode", "deferred"]: the server's tools
+  #                            are the model's own on every model. Without
+  #                            "deferred" codex offers them only behind its
+  #                            tool_search tool, and the model saw none of
+  #                            them. Without "code_mode" a model codex's own
+  #                            catalogue marks code_mode_only (every one it
+  #                            lists but one, on 0.171.0 and 0.180.0) calls
+  #                            them from inside a program: the rollout showed
+  #                            the program and no call of the server's, and
+  #                            each call named an id of its own (measured on
+  #                            0.180.0), so no call joined its request.
   #
   # A failed run's stdout says why in two events, by field: an `error` with a
   # message, and `turn.failed` with the same. The items around them carry
@@ -1066,7 +1119,7 @@ codex:
       - "-c"
       - 'mcp_servers.crewlet.default_tools_approval_mode="approve"'
       - "-c"
-      - 'mcp_servers.crewlet.omit_tools_from=["deferred"]'
+      - 'mcp_servers.crewlet.omit_tools_from=["code_mode","deferred"]'
     tool_timeout_seconds: 600
     concurrency: at_once
     failure_events:
@@ -1142,6 +1195,20 @@ codex:
   # first, and sends no Authorization header at all with only the second set
   # (measured on both releases).
   api_key_env: "CODEX_API_KEY"
+  # Where a login's refresh and its sign-out are sent, and where an access token
+  # is asked whose it is before a run's first call (0.180.0), or an
+  # agent identity's run is registered. No variable moves a model call (measured on
+  # 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too, as does a workload's
+  # identity: any one of its five selects it over every other sign-in (0.180.0's
+  # login crate).
+  identity_env: ["CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_AUTHAPI_BASE_URL",
+    "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"]
+  sign_in_routes:
+    - {id: openai,
+       address: [CODEX_REFRESH_TOKEN_URL_OVERRIDE, CODEX_REVOKE_TOKEN_URL_OVERRIDE, CODEX_AUTHAPI_BASE_URL,
+         CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL],
+       signs: [CODEX_API_KEY, CODEX_ACCESS_TOKEN, OPENAI_FEDERATION_RULE_ID, OPENAI_IDENTITY_TOKEN_FILE,
+         OPENAI_IDENTITY_TOKEN_SOURCE, OPENAI_SPIFFE_AUDIENCE, OPENAI_SPIFFE_ID]}
   api_key_prefix: "sk-"
   login_args: ["login"]
   status_args: ["login", "status"]
@@ -1526,6 +1593,8 @@ qwen-code:
   api_key_env: "OPENAI_API_KEY"
   # Where that key is sent, as the runner fills it from the entry's env.
   identity_env: ["OPENAI_BASE_URL"]
+  sign_in_routes:
+    - {id: openai, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY]}
   # A name other vendors' keys go in too, sent to whatever OPENAI_BASE_URL
   # names: an entry names its key, and nothing falls back to this variable.
   api_key_env_shared: true
@@ -1537,7 +1606,7 @@ qwen-code:
     - sentinel: "[API Error: 429"
   # A SEAT'S RUN ENDS ON A SPENT QUOTA ONLY IN ITS HELPER'S LIMIT LINE. Over
   # ACP, Qwen Code flattens every 429 to "Rate limit exceeded. Try again
-  # later." (0.28.4), and only the session's chat file keeps the provider's
+  # later." (0.28.4), and only its records of requests keep the provider's
   # words, in the error record of each failed request. The helper quotes the
   # record of the request that failed last, and only once Qwen Code failed the
   # turn on the 429 (the executor's limitGate reads the line only from a run
@@ -1962,6 +2031,55 @@ opencode:
   # handed credential's tokens alone (KeepHandedCredentials), a JWT's subject
   # held to the handed one's.
   env_sign_in: true
+  # Where a provider's calls go, for the few whose address holds a name of the
+  # account's (2.3.2's provider plugins and its catalogue's ${VAR} addresses), and
+  # for its claude-agent provider, which runs the box's Claude Code.
+  identity_env: [ANTHROPIC_BASE_URL, AWS_CONFIG_FILE, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_REGION,
+    AZURE_COGNITIVE_SERVICES_RESOURCE_NAME, AZURE_RESOURCE_NAME, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID,
+    DATABRICKS_HOST, GCLOUD_PROJECT, GCP_PROJECT, GITLAB_INSTANCE_URL, GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT,
+    GOOGLE_VERTEX_LOCATION, GOOGLE_VERTEX_PROJECT, NEON_AI_GATEWAY_BASE_URL, SNOWFLAKE_ACCOUNT, VERTEX_LOCATION]
+  # Which key is which provider's, with those: its plugins' and catalogue's env
+  # names. A provider of its catalogue this leaves out has no address of its own.
+  provider_named_by: model
+  sign_in_routes:
+    - {id: anthropic, signs: [ANTHROPIC_API_KEY]}
+    - {id: openai, signs: [OPENAI_API_KEY]}
+    - {id: google, signs: [GOOGLE_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, GEMINI_API_KEY]}
+    - {id: openrouter, signs: [OPENROUTER_API_KEY]}
+    - {id: xai, signs: [XAI_API_KEY]}
+    - {id: groq, signs: [GROQ_API_KEY]}
+    - {id: mistral, signs: [MISTRAL_API_KEY]}
+    - {id: deepseek, signs: [DEEPSEEK_API_KEY]}
+    - {id: zai, signs: [ZHIPU_API_KEY]}
+    - {id: moonshotai, signs: [MOONSHOT_API_KEY]}
+    - {id: minimax, signs: [MINIMAX_API_KEY]}
+    - {id: alibaba, signs: [DASHSCOPE_API_KEY]}
+    - {id: opencode, signs: [OPENCODE_API_KEY]}
+    - {id: opencode-go, signs: [OPENCODE_API_KEY]}
+    - {id: github-copilot, signs: [COPILOT_GITHUB_TOKEN]}
+    - {id: azure, address: [AZURE_RESOURCE_NAME, AZURE_COGNITIVE_SERVICES_RESOURCE_NAME],
+       signs: [AZURE_API_KEY, AZURE_COGNITIVE_SERVICES_API_KEY]}
+    - {id: azure-cognitive-services, address: [AZURE_RESOURCE_NAME, AZURE_COGNITIVE_SERVICES_RESOURCE_NAME],
+       signs: [AZURE_API_KEY, AZURE_COGNITIVE_SERVICES_API_KEY]}
+    - {id: amazon-bedrock, place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_CONFIG_FILE],
+       signs: [AWS_BEARER_TOKEN_BEDROCK],
+       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN]}
+    - {id: google-vertex, address: [GOOGLE_VERTEX_PROJECT, GOOGLE_VERTEX_LOCATION, VERTEX_LOCATION],
+       place: [GOOGLE_CLOUD_PROJECT, GCP_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],
+       signs: [GOOGLE_VERTEX_API_KEY], may_sign: [GOOGLE_APPLICATION_CREDENTIALS]}
+    - {id: google-vertex-anthropic, address: [GOOGLE_VERTEX_PROJECT, GOOGLE_VERTEX_LOCATION, VERTEX_LOCATION],
+       place: [GOOGLE_CLOUD_PROJECT, GCP_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],
+       signs: [GOOGLE_VERTEX_API_KEY], may_sign: [GOOGLE_APPLICATION_CREDENTIALS]}
+    - {id: cloudflare-workers-ai, place: [CLOUDFLARE_ACCOUNT_ID],
+       signs: [CLOUDFLARE_API_KEY, CLOUDFLARE_WORKERS_AI_TOKEN, CLOUDFLARE_API_TOKEN]}
+    - {id: cloudflare-ai-gateway, place: [CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID],
+       signs: [CLOUDFLARE_API_TOKEN]}
+    - {id: databricks, place: [DATABRICKS_HOST], signs: [DATABRICKS_TOKEN]}
+    - {id: snowflake-cortex, place: [SNOWFLAKE_ACCOUNT], signs: [SNOWFLAKE_CORTEX_TOKEN, SNOWFLAKE_CORTEX_PAT]}
+    - {id: neon, address: [NEON_AI_GATEWAY_BASE_URL], signs: [NEON_AI_GATEWAY_TOKEN]}
+    - {id: claude-agent, endpoint: [ANTHROPIC_BASE_URL],
+       signs: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN]}
+    - {id: gitlab, place: [GITLAB_INSTANCE_URL], signs: [GITLAB_TOKEN]}
   # No project configuration from the working directory or any ancestor of
   # it — see work_config_env above — on every command this profile runs, the
   # credential store's and the login's included: an ancestor plugin is code.
@@ -2349,12 +2467,23 @@ copilot:
   sign_in_env: ["GH_TOKEN", "GITHUB_TOKEN"]
   # Which endpoint a call reaches where an entry's env names a provider of its
   # own, and the GitHub host its sign-in and API requests go to (`copilot help
-  # environment`, 1.0.129), none of it a credential: two entries that differ
+  # environment`, 1.0.129, and two API addresses that help leaves out, measured),
+  # none of it a credential: two entries that differ
   # here are two sign-ins, and a session one ran is not continued under the
   # other. COPILOT_PROVIDERS_CONFIG is a file's path, which is all the entry
   # names: the providers in the file are the box's.
   identity_env: ["COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE",
-    "COPILOT_PROVIDER_WIRE_API", "COPILOT_GH_HOST", "GH_HOST"]
+    "COPILOT_PROVIDER_WIRE_API", "COPILOT_GH_HOST", "GH_HOST", "COPILOT_API_URL", "COPILOT_DEBUG_GITHUB_API_URL"]
+  # The two it can go to: GitHub, and a provider of the entry's own, whose key,
+  # key command, bearer token and headers each sign a request in.
+  sign_in_routes:
+    - {id: github, address: [COPILOT_GH_HOST, GH_HOST, COPILOT_API_URL, COPILOT_DEBUG_GITHUB_API_URL],
+       signs: [COPILOT_GITHUB_TOKEN, GH_TOKEN, GITHUB_TOKEN]}
+    - {id: provider,
+       address: [COPILOT_PROVIDERS_CONFIG, COPILOT_PROVIDER_BASE_URL, COPILOT_PROVIDER_TYPE,
+         COPILOT_PROVIDER_WIRE_API],
+       signs: [COPILOT_PROVIDER_API_KEY, COPILOT_PROVIDER_API_KEY_COMMAND, COPILOT_PROVIDER_BEARER_TOKEN],
+       may_sign: [COPILOT_PROVIDER_HEADERS]}
   login_args: ["login"]
   # No logout_args: 1.0.129 has no logout command (`copilot logout` exits 1 on
   # "Invalid command format", and `copilot --help` lists none, measured);
@@ -2667,8 +2796,12 @@ grok:
   # variable and this is not that program.
   api_key_env: "XAI_API_KEY"
   # Where the key is sent, and the models list fetched from (measured on
-  # 2.0.15: each call asks the base's /v1/api-key first).
-  identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"]
+  # 2.0.15: each call asks the base's /v1/api-key first), and where a login's
+  # account and team are asked for.
+  identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL", "CURSOR_API_ENDPOINT"]
+  sign_in_routes:
+    - {id: xai, address: [GROK_XAI_API_BASE_URL, GROK_MODELS_BASE_URL, CURSOR_API_ENDPOINT],
+       signs: [XAI_API_KEY, GROK_CODE_XAI_API_KEY, GROK_AUTH_PROVIDER_COMMAND]}
   # `grok login`, which writes credential_paths' file (above).
   login_args: ["login"]
   # `grok whoami` exits 0 signed in AND signed out, so its JSON's
@@ -3064,6 +3197,9 @@ muse-code:
   # but it stores it in the credential file rather than printing it, so a
   # subscription seat authenticates from that file.
   api_key_env: "META_API_KEY"
+  # No variable moves its calls (measured on 1.4.25, muse.go).
+  sign_in_routes:
+    - {id: meta, signs: [META_API_KEY]}
   # `muse login` brokers the browser sign-in; `muse logout` removes the stored
   # credential and leaves an exported META_API_KEY alone. Both are real
   # subcommands, which matters because `muse` takes a bare argument as a
@@ -3668,7 +3804,9 @@ kimi-code:
   # owns both: set in an entry's env, they would swap its model and provider
   # and sign it in uncounted, so config refuses them there. The endpoint's two
   # variables, and the API and OAuth hosts its runner declares endpoints,
-  # say which account a key reaches (identity_env).
+  # say which account a key reaches (identity_env), as do OpenAI's and
+  # Anthropic's own, where the model's provider type is theirs and no
+  # KIMI_MODEL_BASE_URL is set (2.7.2).
   #
   # THE WEB TOOLS HAVE ROUTING OF THEIR OWN, read from 2.7.2:
   # KIMI_WEB_SEARCH_BASE_URL, KIMI_WEB_SEARCH_API_KEY, KIMI_WEB_FETCH_BASE_URL
@@ -3683,7 +3821,13 @@ kimi-code:
   api_key_env: KIMI_MODEL_API_KEY
   api_key_model_env: KIMI_MODEL_NAME
   identity_env: [KIMI_MODEL_BASE_URL, KIMI_MODEL_PROVIDER_TYPE, KIMI_CODE_BASE_URL, KIMI_BASE_URL,
-    KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST]
+    KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST, OPENAI_BASE_URL, ANTHROPIC_BASE_URL]
+  sign_in_routes:
+    - {id: kimi,
+       address: [KIMI_MODEL_BASE_URL, KIMI_MODEL_PROVIDER_TYPE, KIMI_CODE_BASE_URL, KIMI_BASE_URL,
+         KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST, OPENAI_BASE_URL, ANTHROPIC_BASE_URL],
+       signs: [KIMI_MODEL_API_KEY, KIMI_API_KEY],
+       may_sign: [KIMI_CODE_CUSTOM_HEADERS]}
   #
   # A FAILED RUN'S CLASS IS IN ITS RECORD ALONE, so this profile declares no
   # limit or auth markers. Measured on 2.7.2 through the engine's own code path
@@ -3703,12 +3847,21 @@ kimi-code:
   # ends an executor run's record, which the in-box runner adds to its stream
   # from the session's wire.jsonl once the run is over (kimi.go, kimiUsage).
   # Measured against a stand-in model, NOT Moonshot's service: a 429 ends the
-  # turn on `provider.rate_limit` with the body's words.
+  # turn on `provider.rate_limit` with the body's words. On 2.10.2 one whose body
+  # names a used-up quota (`insufficient_quota`, or Moonshot's
+  # `exceeded_current_quota_error`) is a class of its own, asked once and never
+  # again: it ends the turn on `provider.api_error`, a 500's code, and the
+  # error's name alone tells it.
   limit_events:
     - in: record
       match:
         - {path: ["type"], equals: "turn.ended"}
         - {path: ["error", "code"], equals: "provider.rate_limit"}
+      said_path: ["error", "message"]
+    - in: record
+      match:
+        - {path: ["type"], equals: "turn.ended"}
+        - {path: ["error", "name"], equals: "APIProviderQuotaExhaustedError"}
       said_path: ["error", "message"]
   auth_events:
     - in: record
@@ -3723,10 +3876,13 @@ hermes:
     # The one release the runner was measured on (`chat --format stream-json`,
     # the gateway's session.steer, its plugin hooks and its session store):
     # older is refused by the run's script and `crewlet llm doctor`, newer runs
-    # with fresh sessions only. And the command whose success shows a release
-    # has the client the run drives.
+    # with fresh sessions only. And the command only Hermes's launcher takes,
+    # which a run needs: a virtual environment's own `hermes` prints the same
+    # release and refuses it (measured on 0.23.3 and 1.0.8).
     floor: "0.23.3"
-    probe_args: ["chat", "--help"]
+    probe_args: ["--run-module", "this"]
+    probe_cause: "it is likely a virtual environment's own hermes, not the launcher `hermes pm install` writes,
+      which answers within a second: put the launcher's folder (.hermes/bin in the checkout Hermes was installed from) first on the engine's PATH"
   binary: hermes
   # MEASURED ON 0.23.3, the newest release, with the argv, environment, seat
   # home and seeds this profile has the engine build, against a stub HTTP
@@ -4124,20 +4280,95 @@ hermes:
   # differ here are two sign-ins, and a session one ran is not continued under
   # the other.
   identity_env: [ACTUAL_BASE_URL, AI_GATEWAY_BASE_URL, ALIBABA_CODING_PLAN_BASE_URL,
-    ALIBABA_CODING_PLAN_CN_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL, ANTHROPIC_BEDROCK_MANTLE_BASE_URL,
-    ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_GOOGLE_CLOUD_BASE_URL, ANTHROPIC_VERTEX_BASE_URL,
-    ARCEE_BASE_URL, AWS_BEDROCK_BASE_URL, AWS_DEFAULT_REGION, AWS_ENDPOINT_URL,
-    AWS_ENDPOINT_URL_BEDROCK_RUNTIME, AWS_PROFILE, AWS_REGION, AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT,
-    BEDROCK_BASE_URL, COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL, CUSTOM_BASE_URL, DASHSCOPE_BASE_URL,
-    DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL, DEEPSEEK_BASE_URL, GCLOUD_PROJECT, GEMINI_BASE_URL, GLM_BASE_URL,
-    GMI_BASE_URL, GOOGLE_CLOUD_PROJECT, HERMES_CODEX_BASE_URL, HERMES_INFERENCE_PROVIDER, HERMES_PORTAL_BASE_URL,
-    HERMES_QWEN_BASE_URL, HERMES_XAI_BASE_URL, HF_BASE_URL,
-    KILOCODE_BASE_URL, KIMI_BASE_URL, LM_BASE_URL, META_BASE_URL, MINIMAX_BASE_URL,
-    MINIMAX_CN_BASE_URL, NEBIUS_BASE_URL, NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL,
-    NOVITA_BASE_URL, NVIDIA_BASE_URL, OLLAMA_BASE_URL, OLLAMA_HOST, OPENAI_BASE_URL,
-    OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, OPENROUTER_BASE_URL, RAMP_ROUTER_BASE_URL,
-    STEPFUN_BASE_URL, TOKENHUB_BASE_URL, TOKENPLAN_BASE_URL, UPSTAGE_BASE_URL, VERTEX_PROJECT_ID, VERTEX_REGION,
-    XAI_BASE_URL, XIAOMI_BASE_URL]
+    ALIBABA_CODING_PLAN_CN_BASE_URL, ANTHROPIC_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL,
+    ANTHROPIC_BEDROCK_MANTLE_BASE_URL, ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_GOOGLE_CLOUD_BASE_URL,
+    ANTHROPIC_VERTEX_BASE_URL, ARCEE_BASE_URL, AWS_BEDROCK_BASE_URL, AWS_CONFIG_FILE, AWS_DEFAULT_PROFILE,
+    AWS_DEFAULT_REGION, AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME, AWS_PROFILE, AWS_REGION,
+    AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT, BEDROCK_BASE_URL, BROWSER_USE_GATEWAY_URL,
+    COMMANDCODE_ANTHROPIC_BASE_URL, COMMANDCODE_BASE_URL, CONNECTOR_GATEWAY_URL, CUSTOM_BASE_URL,
+    DASHSCOPE_BASE_URL, DASHSCOPE_CN_BASE_URL, DEEPINFRA_BASE_URL, DEEPSEEK_BASE_URL, FAL_QUEUE_GATEWAY_URL,
+    FIRECRAWL_GATEWAY_URL, GCLOUD_PROJECT, GEMINI_BASE_URL, GLM_BASE_URL, GMI_BASE_URL, GOOGLE_CLOUD_PROJECT,
+    HERMES_CODEX_BASE_URL, HERMES_INFERENCE_PROVIDER, HERMES_PORTAL_BASE_URL, HERMES_QWEN_BASE_URL,
+    HERMES_XAI_BASE_URL, HF_BASE_URL, KILOCODE_BASE_URL, KIMI_BASE_URL, KREA_GATEWAY_URL, LM_BASE_URL,
+    META_BASE_URL, MINIMAX_BASE_URL, MINIMAX_CN_BASE_URL, MODAL_GATEWAY_URL, NEBIUS_BASE_URL,
+    NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL, NOVITA_BASE_URL, NVIDIA_BASE_URL, OLLAMA_BASE_URL, OLLAMA_HOST,
+    OPENAI_AUDIO_GATEWAY_URL, OPENAI_BASE_URL, OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, OPENROUTER_BASE_URL,
+    PERPLEXITY_GATEWAY_URL, RAMP_ROUTER_BASE_URL, STEPFUN_BASE_URL, TOKENHUB_BASE_URL, TOKENPLAN_BASE_URL,
+    TOOL_GATEWAY_DOMAIN, TOOL_GATEWAY_URL, UPSTAGE_BASE_URL, VERTEX_PROJECT_ID, VERTEX_REGION, XAI_BASE_URL,
+    XIAOMI_BASE_URL]
+  # Which key goes to which of those addresses, as 0.23.3 reads them: its
+  # PROVIDER_REGISTRY's api_key_env_vars and base_url_env_var, its provider
+  # plugins' env_vars, and the keys its OpenRouter and custom routes fall back to.
+  # Never by the names, which don't pair: GLM_BASE_URL takes ZAI_API_KEY.
+  provider_named_by: HERMES_INFERENCE_PROVIDER
+  sign_in_routes:
+    - {id: openai-api, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY]}
+    - {id: openrouter, address: [OPENROUTER_BASE_URL], signs: [OPENROUTER_API_KEY], may_sign: [OPENAI_API_KEY]}
+    - {id: custom, address: [CUSTOM_BASE_URL], may_sign: [OPENAI_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY]}
+    - {id: anthropic, address: [ANTHROPIC_BASE_URL],
+       signs: [ANTHROPIC_API_KEY, ANTHROPIC_TOKEN, CLAUDE_CODE_OAUTH_TOKEN]}
+    - {id: gemini, address: [GEMINI_BASE_URL], signs: [GOOGLE_API_KEY, GEMINI_API_KEY]}
+    - {id: zai, address: [GLM_BASE_URL], signs: [GLM_API_KEY, ZAI_API_KEY, Z_AI_API_KEY]}
+    - {id: kimi-coding, address: [KIMI_BASE_URL], signs: [KIMI_API_KEY, KIMI_CODING_API_KEY]}
+    - {id: kimi-coding-cn, signs: [KIMI_CN_API_KEY]}
+    - {id: stepfun, address: [STEPFUN_BASE_URL], signs: [STEPFUN_API_KEY]}
+    - {id: arcee, address: [ARCEE_BASE_URL], signs: [ARCEEAI_API_KEY]}
+    - {id: gmi, address: [GMI_BASE_URL], signs: [GMI_API_KEY]}
+    - {id: actual, address: [ACTUAL_BASE_URL], signs: [ACTUAL_API_KEY]}
+    - {id: minimax, address: [MINIMAX_BASE_URL], signs: [MINIMAX_API_KEY]}
+    - {id: minimax-cn, address: [MINIMAX_CN_BASE_URL], signs: [MINIMAX_CN_API_KEY]}
+    - {id: alibaba, address: [DASHSCOPE_BASE_URL], signs: [DASHSCOPE_API_KEY]}
+    - {id: alibaba-cn, address: [DASHSCOPE_CN_BASE_URL], signs: [DASHSCOPE_API_KEY]}
+    - {id: alibaba-coding-plan, address: [ALIBABA_CODING_PLAN_BASE_URL],
+       signs: [ALIBABA_CODING_PLAN_API_KEY, DASHSCOPE_API_KEY]}
+    - {id: alibaba-coding-plan-cn, address: [ALIBABA_CODING_PLAN_CN_BASE_URL],
+       signs: [ALIBABA_CODING_PLAN_CN_API_KEY, ALIBABA_CODING_PLAN_API_KEY, DASHSCOPE_API_KEY]}
+    - {id: alibaba-token-plan, address: [ALIBABA_TOKEN_PLAN_BASE_URL], signs: [ALIBABA_TOKEN_PLAN_API_KEY]}
+    - {id: alibaba-token-plan-cn, address: [ALIBABA_TOKEN_PLAN_CN_BASE_URL],
+       signs: [ALIBABA_TOKEN_PLAN_CN_API_KEY, ALIBABA_TOKEN_PLAN_API_KEY]}
+    - {id: deepseek, address: [DEEPSEEK_BASE_URL], signs: [DEEPSEEK_API_KEY]}
+    - {id: xai, address: [XAI_BASE_URL, HERMES_XAI_BASE_URL], signs: [XAI_API_KEY]}
+    - {id: nvidia, address: [NVIDIA_BASE_URL], signs: [NVIDIA_API_KEY]}
+    - {id: ai-gateway, address: [AI_GATEWAY_BASE_URL], signs: [AI_GATEWAY_API_KEY]}
+    - {id: opencode-zen, address: [OPENCODE_ZEN_BASE_URL], signs: [OPENCODE_ZEN_API_KEY]}
+    - {id: opencode-go, address: [OPENCODE_GO_BASE_URL], signs: [OPENCODE_GO_API_KEY]}
+    - {id: kilocode, address: [KILOCODE_BASE_URL], signs: [KILOCODE_API_KEY]}
+    - {id: huggingface, address: [HF_BASE_URL], signs: [HF_TOKEN]}
+    - {id: xiaomi, address: [XIAOMI_BASE_URL], signs: [XIAOMI_API_KEY]}
+    - {id: tencent-tokenhub, address: [TOKENHUB_BASE_URL], signs: [TOKENHUB_API_KEY]}
+    - {id: tencent-tokenplan, address: [TOKENPLAN_BASE_URL], signs: [TOKENPLAN_API_KEY]}
+    - {id: ollama-cloud, address: [OLLAMA_BASE_URL, OLLAMA_HOST], signs: [OLLAMA_API_KEY]}
+    - {id: lmstudio, address: [LM_BASE_URL], signs: [LM_API_KEY]}
+    - {id: commandcode, address: [COMMANDCODE_BASE_URL], signs: [COMMANDCODE_API_KEY]}
+    - {id: commandcode-anthropic, address: [COMMANDCODE_ANTHROPIC_BASE_URL], signs: [COMMANDCODE_API_KEY]}
+    - {id: deepinfra, address: [DEEPINFRA_BASE_URL], signs: [DEEPINFRA_API_KEY]}
+    - {id: fireworks, signs: [FIREWORKS_API_KEY]}
+    - {id: meta-ai, address: [META_BASE_URL], signs: [MODEL_API_KEY, META_API_KEY, META_MODEL_API_KEY]}
+    - {id: nebius-token-factory, address: [NEBIUS_BASE_URL],
+       signs: [NEBIUS_API_KEY, NEBIUS_TOKEN_FACTORY_API_KEY]}
+    - {id: novita, address: [NOVITA_BASE_URL], signs: [NOVITA_API_KEY]}
+    - {id: router, address: [RAMP_ROUTER_BASE_URL], signs: [RAMP_ROUTER_API_KEY, ROUTER_API_KEY]}
+    - {id: upstage, address: [UPSTAGE_BASE_URL], signs: [UPSTAGE_API_KEY]}
+    # Its tools' gateways too, which the Nous login's token signs in at.
+    - {id: nous,
+       address: [NOUS_INFERENCE_BASE_URL, NOUS_PORTAL_BASE_URL, HERMES_PORTAL_BASE_URL, CONNECTOR_GATEWAY_URL,
+         TOOL_GATEWAY_URL, BROWSER_USE_GATEWAY_URL, FAL_QUEUE_GATEWAY_URL,
+         FIRECRAWL_GATEWAY_URL, KREA_GATEWAY_URL, MODAL_GATEWAY_URL,
+         OPENAI_AUDIO_GATEWAY_URL, PERPLEXITY_GATEWAY_URL, TOOL_GATEWAY_DOMAIN], signs: [NOUS_API_KEY]}
+    - {id: openai-codex, address: [HERMES_CODEX_BASE_URL]}
+    - {id: qwen-oauth, address: [HERMES_QWEN_BASE_URL], signs: [QWEN_API_KEY]}
+    - {id: bedrock,
+       address: [BEDROCK_BASE_URL, AWS_BEDROCK_BASE_URL, ANTHROPIC_BEDROCK_BASE_URL,
+         ANTHROPIC_BEDROCK_MANTLE_BASE_URL], endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_DEFAULT_PROFILE, AWS_CONFIG_FILE],
+       signs: [AWS_BEARER_TOKEN_BEDROCK],
+       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN]}
+    - {id: vertex,
+       address: [ANTHROPIC_VERTEX_BASE_URL, ANTHROPIC_GOOGLE_CLOUD_BASE_URL, VERTEX_PROJECT_ID, VERTEX_REGION],
+       place: [GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT], signs: [VERTEX_CREDENTIALS_PATH],
+       may_sign: [GOOGLE_APPLICATION_CREDENTIALS]}
+    - {id: azure-foundry, address: [AZURE_FOUNDRY_BASE_URL, AZURE_OPENAI_ENDPOINT, ANTHROPIC_FOUNDRY_BASE_URL],
+       signs: [AZURE_FOUNDRY_API_KEY, AZURE_OPENAI_API_KEY, AZURE_ANTHROPIC_KEY, ANTHROPIC_FOUNDRY_API_KEY]}
   #
   # FAILURES ARE PRINTED ON STDOUT, so the default scope is the right one. A
   # turn the provider refused ends with the harness's own explanation where the
@@ -4496,6 +4727,74 @@ pi:
   # key goes in auth.json (which travels to every seat) or through the entry's `env`,
   # which is what env_sign_in declares.
   env_sign_in: true
+  # Where a provider's calls go, for the few whose address holds a name of the
+  # account's (1.6.0's azure, bedrock, vertex and cloudflare modules), and the AWS
+  # SDK's endpoints and Google's, which its Bedrock and Vertex calls go to
+  # too, and a llama.cpp server's. Kimi's two are
+  # named like credentials, so they are in its route alone.
+  identity_env: [AWS_CONFIG_FILE, AWS_DEFAULT_REGION, AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME,
+    AWS_PROFILE, AWS_REGION, AZURE_OPENAI_BASE_URL, AZURE_OPENAI_RESOURCE_NAME, CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_GATEWAY_ID, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT, GOOGLE_VERTEX_BASE_URL,
+    LLAMA_BASE_URL]
+  # Which key is which provider's, 1.6.0's getApiKeyEnvVars, with those.
+  provider_named_by: model
+  sign_in_routes:
+    # A workload's identity signs in too, beneath the keys. Its organization's,
+    # account's and workspace's ids are a tool's as well, so none counts alone.
+    - {id: anthropic,
+       signs: [ANTHROPIC_API_KEY, ANTHROPIC_OAUTH_TOKEN, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_FEDERATION_RULE_ID,
+         ANTHROPIC_IDENTITY_TOKEN_FILE],
+       may_sign: [ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID, ANTHROPIC_WORKSPACE_ID]}
+    - {id: openai, signs: [OPENAI_API_KEY]}
+    - {id: google, signs: [GEMINI_API_KEY]}
+    - {id: openrouter, signs: [OPENROUTER_API_KEY]}
+    - {id: azure, address: [AZURE_OPENAI_BASE_URL, AZURE_OPENAI_RESOURCE_NAME], signs: [AZURE_OPENAI_API_KEY]}
+    - {id: amazon-bedrock, endpoint: [AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, AWS_CONFIG_FILE],
+       signs: [AWS_BEARER_TOKEN_BEDROCK],
+       may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, AWS_BEDROCK_SKIP_AUTH],
+       skip: AWS_BEDROCK_SKIP_AUTH}
+    - {id: llama.cpp, address: [LLAMA_BASE_URL], signs: [LLAMA_API_KEY]}
+    - {id: google-vertex, endpoint: [GOOGLE_VERTEX_BASE_URL],
+       place: [GOOGLE_CLOUD_PROJECT, GCLOUD_PROJECT, GOOGLE_CLOUD_LOCATION],
+       signs: [GOOGLE_CLOUD_API_KEY], may_sign: [GOOGLE_APPLICATION_CREDENTIALS]}
+    - {id: cloudflare-workers-ai, place: [CLOUDFLARE_ACCOUNT_ID], signs: [CLOUDFLARE_API_KEY]}
+    - {id: cloudflare-ai-gateway, place: [CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID],
+       signs: [CLOUDFLARE_API_KEY]}
+    - {id: kimi-coding, address: [KIMI_CODE_OAUTH_HOST, KIMI_OAUTH_HOST], signs: [KIMI_API_KEY]}
+    - {id: github-copilot, signs: [COPILOT_GITHUB_TOKEN]}
+    - {id: ant-ling, signs: [ANT_LING_API_KEY]}
+    - {id: qwen-token-plan, signs: [QWEN_TOKEN_PLAN_TEAM_API_KEY, QWEN_TOKEN_PLAN_API_KEY]}
+    - {id: qwen-token-plan-cn, signs: [QWEN_TOKEN_PLAN_TEAM_CN_API_KEY, QWEN_TOKEN_PLAN_CN_API_KEY]}
+    - {id: qwen-token-plan-individual, signs: [QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY, QWEN_TOKEN_PLAN_API_KEY]}
+    - {id: qwen-token-plan-individual-cn,
+       signs: [QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY, QWEN_TOKEN_PLAN_CN_API_KEY]}
+    - {id: nvidia, signs: [NVIDIA_API_KEY]}
+    - {id: deepseek, signs: [DEEPSEEK_API_KEY]}
+    - {id: groq, signs: [GROQ_API_KEY]}
+    - {id: cerebras, signs: [CEREBRAS_API_KEY]}
+    - {id: xai, signs: [XAI_API_KEY]}
+    - {id: typesafe, signs: [TYPESAFE_API_KEY]}
+    - {id: radius, signs: [RADIUS_API_KEY]}
+    - {id: vercel-ai-gateway, signs: [AI_GATEWAY_API_KEY]}
+    - {id: zai, signs: [ZAI_API_KEY]}
+    - {id: zai-coding-cn, signs: [ZAI_CODING_CN_API_KEY]}
+    - {id: mistral, signs: [MISTRAL_API_KEY]}
+    - {id: minimax, signs: [MINIMAX_API_KEY]}
+    - {id: minimax-cn, signs: [MINIMAX_CN_API_KEY]}
+    - {id: moonshotai, signs: [MOONSHOT_API_KEY]}
+    - {id: moonshotai-cn, signs: [MOONSHOT_API_KEY]}
+    - {id: huggingface, signs: [HF_TOKEN]}
+    - {id: fireworks, signs: [FIREWORKS_API_KEY]}
+    - {id: together, signs: [TOGETHER_API_KEY]}
+    - {id: baseten, signs: [BASETEN_API_KEY]}
+    - {id: opencode, signs: [OPENCODE_API_KEY]}
+    - {id: opencode-go, signs: [OPENCODE_API_KEY]}
+    - {id: meta, signs: [META_API_KEY]}
+    - {id: xiaomi, signs: [XIAOMI_API_KEY]}
+    - {id: xiaomi-token-plan-cn, signs: [XIAOMI_TOKEN_PLAN_CN_API_KEY]}
+    - {id: xiaomi-token-plan-ams, signs: [XIAOMI_TOKEN_PLAN_AMS_API_KEY]}
+    - {id: xiaomi-token-plan-sgp, signs: [XIAOMI_TOKEN_PLAN_SGP_API_KEY]}
   #
   # THE SENTINELS ARE THE UPSTREAM VENDOR'S, not this harness's, and a
   # measurement is what settles that rather than a guess: a failing call
@@ -4727,6 +5026,13 @@ antigravity-cli:
     - ".gemini/skills"
   api_key_env: "GEMINI_API_KEY"
   identity_env: ["GOOGLE_CLOUD_PROJECT", "GOOGLE_GEMINI_BASE_URL"]
+  # A Gemini key, or Application Default Credentials, which AGY_ADC_AUTH turns
+  # on (subscription_env) and GOOGLE_APPLICATION_CREDENTIALS names in place of
+  # the login's file.
+  sign_in_routes:
+    - {id: gemini, address: [GOOGLE_GEMINI_BASE_URL], signs: [GEMINI_API_KEY]}
+    - {id: adc, switch: AGY_ADC_AUTH, address: [GOOGLE_GEMINI_BASE_URL], place: [GOOGLE_CLOUD_PROJECT],
+       signs: [GOOGLE_APPLICATION_CREDENTIALS]}
   passthrough_env: ["GOOGLE_CLOUD_PROJECT"]
   login_args: []
   # A daily quota's QuotaFailure names a quota id per day per project per

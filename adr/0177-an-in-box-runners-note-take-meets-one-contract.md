@@ -27,7 +27,7 @@
 
 ## The decision
 
-**Every in-box runner whose harness can take words between its steps meets one contract: it takes, renders, bounds and confirms its notes, and says so with one optional capability.** What a note, a late call's item, a wake and another run's message are, how a serve becomes a read, the serve bounds, a lost take's settle and an ending's outcomes are ADR-0067's, ADR-0167's and ADR-0176's; this record states only what a runner owes them.
+**Every in-box runner whose harness can take words between its steps meets one contract: it takes, renders, bounds and confirms its notes, and says so with one optional capability.** What a note, a late call's item, a wake and another run's message are, how a serve becomes a read, the serve bounds, a lost take's settle and an ending's outcomes are ADR-0067's, ADR-3065's and ADR-0176's; this record states only what a runner owes them.
 
 ### 1. The capability
 - `NoteInstruction() string` on the harness (`sandbox/executor/detached.go:noteReader`) makes `Runner.ReadsNotes()` true. Optional; the names stay. **A runner implements it only together with a confirm path** (section 3).
@@ -45,7 +45,7 @@ One of two channels, each behind the run's own token (`api/mcpbridge/steer.go`):
 A served item is read only once confirmed (ADR-0067). Confirmation is a runner capability (`sandbox.ThreadTraits.Receipts`), read by `sandbox/mainthread.go:asksTakeReceipts` and `asksMainThread`, never by the harness's name, by exactly one of three cases (`confirms`, held by `internal/sandbox/executor.TestEveryHarnessThatReadsNotesCanConfirmATake`, which fails a note reader with none):
 - **Hook receipts.** The session keeps the take's token in a record never sent to the model, beside a record that the same firing's context entered the conversation a resume hands back; the runner's `ReadMainThread` (`mainThreadReader`) answers `TakeReceipts` from them at every read of the job's box: held, restarted, absent only where the whole thread proves it, else undecided (executor package doc, "A hook's note, confirmed off its job's main thread"). How many takes one read asks (`maxAskedTakes`, 64 for Claude's masks) is the runner's.
 - **Poll, by its session record.** A poll runner whose harness records the notes it admitted (`recordConfirmer`: Copilot's events.jsonl, Qwen's user record, Codex's rollout) answers the same `TakeReceipts` from that record, each take keyed by its inbox id, under which the poll recorded its serve beside the digest of the item's rendered text (`sandbox.NoteServe.Inbox`, `executor.ItemDigest`, never the text: ADR-0067); a runner matches a take by its inbox id or by that digest, whichever its record holds, through the one receipts path (`settleReceipts`): held only where the record holds it whole, a torn line never; a record that cannot be read undecided, with why, never not held.
-- **Poll, by its plugin.** The harness's own view of each model request (`pluginConfirms`, OpenCode's `context` hook): its plugin posts to `<URL>/read` (1 to 24) the ids of the notes a request carries plain and how long ago each such request went out (`seen_ago_ms`, ADR-0167), again on 503, and after the run withdraws what was admitted and never delivered (`opencode.go:openCodeLeftoverSteers`).
+- **Poll, by its plugin.** The harness's own view of each model request (`pluginConfirms`, OpenCode's `context` hook): its plugin posts to `<URL>/read` (1 to 24) the ids of the notes a request carries plain and how long ago each such request went out (`seen_ago_ms`, ADR-3065), again on 503, and after the run withdraws what was admitted and never delivered (`opencode.go:openCodeLeftoverSteers`).
 
 **Confirmed means the model received the item as a current instruction**, never only inside a compaction summary: every harness compacts, and one that folds an admitted item into a summary framed as history (OpenCode's checkpoint) has not delivered it. Each case counts only a plain delivery: a record confirm holds no item found only in a summary, and a plugin confirms no item a compaction folded.
 
@@ -69,8 +69,8 @@ Each test in Enforced-by becomes a table over `Registered()`. A new runner adds 
 
 ## Why the obvious alternative is wrong
 
-**Each runner's own words for a note**: the transcript reader, the instruction and the confirm path read headings the engine writes once, so a runner's own heading files an item as model text. **A read recorded at the answer** was tried (Cost-when-tried). **A reader that cannot confirm** leaves every item served: its notes are told again and its wakes run twice (ADR-0167). **A per-runner item cut** would split #1758's items by harness.
+**Each runner's own words for a note**: the transcript reader, the instruction and the confirm path read headings the engine writes once, so a runner's own heading files an item as model text. **A read recorded at the answer** was tried (Cost-when-tried). **A reader that cannot confirm** leaves every item served: its notes are told again and its wakes run twice (ADR-3065). **A per-runner item cut** would split #1758's items by harness.
 
 ## What this does not decide
 
-Which channel each harness gets; how items are rendered, bounded and reported (ADR-0067, ADR-0167, ADR-0176).
+Which channel each harness gets; how items are rendered, bounded and reported (ADR-0067, ADR-3065, ADR-0176).

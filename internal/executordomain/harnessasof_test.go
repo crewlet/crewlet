@@ -303,7 +303,7 @@ func TestAPersonsDeleteStandsOnlyAfterTheFiling(t *testing.T) {
 				first := takenNow(t, n)
 				var err error
 				if c.whole {
-					_, err = w.RemoveHarnessFile(t.Context(), personDelete("MEMORY.md", ""), "ana", "claude-code", "MEMORY.md", "")
+					_, err = w.RemoveHarnessFile(t.Context(), personDelete("MEMORY.md", ""), "ana", "claude-code", "MEMORY.md", nil)
 				} else {
 					_, err = w.RemoveHarnessEntry(t.Context(), personDelete("MEMORY.md", "a.md"), "ana", "claude-code",
 						"MEMORY.md", "a.md")

@@ -473,7 +473,7 @@ func TestAPublisherWithoutItsAppliersProgressIsRefused(t *testing.T) {
 		Fleet: fleettime.New(nil, nil),
 		Store: own, Log: &loopback{t: t}, Estate: own.Replicated(), NodeID: "node-a",
 		Zone:        func() *time.Location { return santiago },
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "caught up") {
 		t.Fatalf("a publisher with no Caught was built (%v)", err)

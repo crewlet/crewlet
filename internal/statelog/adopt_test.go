@@ -69,7 +69,12 @@ type joinHarness struct {
 	// stillUsable is step 7's re-check, nil by default. A case sets it to
 	// stage the one thing the hold is a belt against: a fleet that
 	// trimmed past the artefact while it was in flight.
-	stillUsable func(context.Context, statelog.Manifest) error
+	stillUsable func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error)
+
+	// weigh is the check before any transfer, nil by default, and pinned
+	// every position a hold was asked for.
+	weigh  func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error)
+	pinned []uint64
 
 	// onClose runs as step 9 closes the live database, nil by default:
 	// the last moment before the install, which is where a case stages
@@ -89,6 +94,11 @@ type joinHarness struct {
 	// live file when the last reopen ran — the part file and anything the
 	// verification's reads grew beside it.
 	debrisAtReopen []string
+
+	// holding is what the joiner asks the donor's rows to hold, and holds the donor's
+	// answer, both nil by default.
+	holding map[string]statelog.AskedRecord
+	holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
 
 	// broker is the one the donor serves on, for a case that stands up
 	// another.
@@ -191,6 +201,12 @@ func newJoinHarnessFrom(t *testing.T, from joinDonor) *joinHarness {
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.Conn(), nil },
 		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
+		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
+			if h.holds == nil {
+				return nil, nil
+			}
+			return h.holds(ctx, asked)
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -227,10 +243,12 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 			return statelog.OfferRequest{
 				Need:        map[string]uint64{"probe": 4_000},
 				Generations: map[string]uint32{"probe": 1},
+				Holding:     h.holding,
 			}, nil
 		},
-		Hold: func(context.Context, map[string]statelog.DomainPosition) (func(), error) {
+		Hold: func(_ context.Context, at map[string]statelog.DomainPosition) (func(), error) {
 			h.holdAsks.Add(1)
+			h.pinned = append(h.pinned, at["probe"].Seq)
 			if h.holdErr != nil {
 				return nil, h.holdErr
 			}
@@ -267,6 +285,7 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 			}
 			return nil
 		},
+		Weigh:       h.weigh,
 		StillUsable: h.stillUsable,
 		Logger:      h.logger,
 	})
@@ -494,11 +513,11 @@ func TestAJoinAbandonedMidAdoptionIsNotAnEmptyFleet(t *testing.T) {
 	h := newJoinHarness(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	h.stillUsable = func(joinCtx context.Context, _ statelog.Manifest) error {
+	h.stillUsable = func(joinCtx context.Context, _ statelog.Manifest) (map[string]statelog.Placement, error) {
 		// The engine's re-check reads the broker under the join's context,
 		// so a cancelled one fails it with the cancellation.
 		cancel()
-		return joinCtx.Err()
+		return nil, joinCtx.Err()
 	}
 
 	_, err := h.adopter(t).Join(ctx)
@@ -838,7 +857,7 @@ func TestAFaultOfThisNodesOwnEndsTheJoin(t *testing.T) {
 				// THE COPY GONE FROM UNDER THE STAMP, a directory in its place:
 				// the stamp opens this node's own file, and nothing about the
 				// offer is wrong.
-				h.stillUsable = func(context.Context, statelog.Manifest) error {
+				h.stillUsable = func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error) {
 					part := h.joinPath + statelog.AdoptPartSuffix
 					if err := os.Remove(part); err != nil {
 						t.Errorf("remove the prepared file: %v", err)
@@ -846,7 +865,7 @@ func TestAFaultOfThisNodesOwnEndsTheJoin(t *testing.T) {
 					if err := os.Mkdir(part, 0o700); err != nil {
 						t.Errorf("put a directory in its place: %v", err)
 					}
-					return nil
+					return nil, nil
 				}
 			},
 		},
@@ -1005,6 +1024,7 @@ func (h *joinHarness) addDonor(t *testing.T, nodeID string) {
 		Dial:   func(context.Context) (*nats.Conn, error) { return h.broker.DialOwned() },
 		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
+		Holds:  holdsNothing,
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
@@ -1084,12 +1104,12 @@ func TestTheFetchedArtefactLandsBesideTheLiveFile(t *testing.T) {
 	h := newJoinHarness(t)
 
 	var whereItLanded string
-	h.stillUsable = func(context.Context, statelog.Manifest) error {
+	h.stillUsable = func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error) {
 		part := h.joinPath + statelog.AdoptPartSuffix
 		if _, err := os.Stat(part); err == nil {
 			whereItLanded = part
 		}
-		return nil
+		return nil, nil
 	}
 	if _, err := h.adopter(t).Join(t.Context()); err != nil {
 		t.Fatalf("Join: %v", err)
@@ -1302,6 +1322,11 @@ func TestAJoinWithNoOfferSaysWhatTheDonorsAnswered(t *testing.T) {
 		"a donor at its limit": {stage: func(t *testing.T, h *joinHarness) {
 			h.refuseFetch(t, 429)
 		}, busy: true},
+		"one of a history a log has left": {stage: func(_ *testing.T, h *joinHarness) {
+			h.weigh = func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error) {
+				return nil, errors.New("another record")
+			}
+		}, unready: []string{"donor"}, unfit: true},
 		"one it lost": {stage: func(t *testing.T, h *joinHarness) {
 			h.refuseFetch(t, 404)
 		}, unfit: true},
@@ -1336,6 +1361,50 @@ func TestAJoinWithNoOfferSaysWhatTheDonorsAnswered(t *testing.T) {
 			t.Errorf("Join = %v, want the donor that declined named as one with no snapshot yet", err)
 		}
 	})
+}
+
+// A COPY PLACED ON A RESTORED LOG IS INSTALLED THERE, its tail pinned from there: the
+// checkpoint the check after the transfer names replaces the one the file states, in the
+// generation after it, and the donor's other rows are as they came. The hold is taken at
+// what the check before the transfer said, or the trim could remove what the node is
+// about to read; and an offer that check refuses costs no transfer.
+//
+// Mutations: the first check's place installed instead of the second's; the hold at the
+// artefact's own position; the checkpoint written after the install.
+func TestACopyPlacedOnARestoredLogIsInstalledThere(t *testing.T) {
+	t.Parallel()
+	h := newJoinHarness(t)
+	created := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	placed := func(seq uint64) map[string]statelog.Placement {
+		return map[string]statelog.Placement{"probe": {
+			At:      statelog.Position{Stream: probeStream, Generation: 2, Seq: seq},
+			KeyedTo: created, Names: created.Add(time.Minute), From: 1,
+		}}
+	}
+	h.weigh = func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error) {
+		return placed(4_050), nil
+	}
+	h.stillUsable = func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error) {
+		return placed(4_060), nil
+	}
+	h.onClose = func() {
+		cursors, err := statelog.CursorsInFile(t.Context(), h.joinPath+statelog.AdoptPartSuffix)
+		if err != nil || cursors[probeStream].Position != placed(4_060)["probe"].At {
+			t.Errorf("before the install the artefact's checkpoint is %+v, %v, want the place it was given",
+				cursors[probeStream], err)
+		}
+	}
+	if _, err := h.adopter(t).Join(t.Context()); err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	cp, found, err := statelog.CheckpointOf(t.Context(), h.joinEstate, probeStream)
+	if err != nil || !found || cp.At != placed(4_060)["probe"].At || !cp.KeyedTo.Equal(created) ||
+		!cp.StoredAt.Equal(created.Add(time.Minute)) {
+		t.Errorf("the installed checkpoint is %+v, %v, want 4060 in generation 2 naming the log's record", cp, err)
+	}
+	if !slices.Equal(h.pinned, []uint64{4_050}) {
+		t.Errorf("the tail was pinned at %v, want from 4050, where the copy was placed", h.pinned)
+	}
 }
 
 // refuseFetch leaves the fleet one usable offer, from a donor that ends every

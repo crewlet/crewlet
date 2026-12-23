@@ -157,7 +157,7 @@
   - `internal/engine.TestAWakeItemIsHandedToItsJobAsAWakeAndNeverAsANote`
   - `internal/engine.TestAWakeItemIsServedToItsJobsHooksOnce`
   - `internal/engine.TestAWakeIsClaimedOnlyOnceReadAndEveryWakeIsReportedOnce`
-  - `internal/engine.TestAWakeItemsMessageFitsBesideAPersonsWidestNote`
+  - `internal/engine.TestAWakeItemShowsEveryMessageItsReadClaims`
   - `internal/engine.TestAJoinedWakesDeliveryIsDroppedAsJoined`
   - `internal/sandbox.TestAWakeItemKeepsALaterBuildsKeysThroughThisBuildsWrite`
   - `internal/sandbox.TestEachWakeEndsAsItsRecordKnowsIt`

@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -136,8 +137,8 @@ func ext4(dir string, dev uint64) VolumeStat {
 func meterOf(tree func() fs.FS) *Meter {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	volumes := newVolumes(stats(map[string]VolumeStat{"/data": ext4("/data", unix.Mkdev(259, 2))}))
-	return &Meter{dirs: func() []Dir { return []Dir{{HoldsStore, "/data"}} },
-		now: func() time.Time { at = at.Add(10 * time.Second); return at },
+	return &Meter{dirs: func() []Dir { return []Dir{{HoldsStore, "/data"}} }, now: func() time.Time { return at },
+		uses: func(context.Context) (Counted, error) { at = at.Add(10 * time.Second); return Counted{}, nil },
 		look: func(dirs []Dir) (look, error) {
 			return (&kernel{root: tree(), volumes: volumes}).look(dirs)
 		}}
@@ -152,10 +153,10 @@ func readTwice(t *testing.T, before, after files) Reading {
 		trees = trees[1:]
 		return next
 	})
-	if _, _, err := m.Read(); err != nil {
+	if _, _, err := m.Read(t.Context()); err != nil {
 		t.Fatalf("the first reading: %v", err)
 	}
-	r, _, err := m.Read()
+	r, _, err := m.Read(t.Context())
 	if err != nil {
 		t.Fatalf("the second reading: %v", err)
 	}
@@ -419,7 +420,7 @@ func TestZFSCopiesOfItsFilesAreAvailable(t *testing.T) {
 			t.Errorf("%s: read %s, want %d available", name, text(t, got), tc.left)
 		}
 	}
-	r, _, err := meterOf(metal.with(files{stats: "size 4 lots\n"}).tree).Read()
+	r, _, err := meterOf(metal.with(files{stats: "size 4 lots\n"}).tree).Read(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "/"+stats) || r.Memory == nil || r.Memory.Available != 12*gib {
 		t.Errorf("with counts it cannot read: %s, %v; want the kernel's own figure and /%s named", text(t, r.Memory), err, stats)
 	}
@@ -583,10 +584,10 @@ func TestAVolumesDiskIsFoundByNumberOrByName(t *testing.T) {
 		trees = trees[1:]
 		return k.look(dirs)
 	}
-	if _, _, err := m.Read(); err != nil {
+	if _, _, err := m.Read(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := m.Read()
+	got, _, err := m.Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,7 +648,7 @@ func TestPressureSwitchedOffIsNotAnError(t *testing.T) {
 	t.Parallel()
 	m := meterOf(func() fs.FS { return refusing{inPod.tree(), "sys/fs/cgroup/pod/cpu.pressure", syscall.EOPNOTSUPP} })
 	for range 2 {
-		r, _, err := m.Read()
+		r, _, err := m.Read(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -692,7 +693,7 @@ func TestAFigureThatDoesNotReadCostsItselfAndIsNamed(t *testing.T) {
 			t.Parallel()
 			m := meterOf(metal.with(files{tc.file: tc.text}).tree)
 			for range 2 {
-				r, _, err := m.Read()
+				r, _, err := m.Read(t.Context())
 				if err == nil || !strings.Contains(err.Error(), "/"+tc.file) {
 					t.Errorf("answered %v, want an error naming /%s", err, tc.file)
 				}

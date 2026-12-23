@@ -299,7 +299,7 @@ func TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored(t *testing.T) {
 			for _, s := range c.steps {
 				if s.person {
 					if _, err := k.writer.RemoveHarnessFile(t.Context(), personDelete(path, ""), "ana",
-						"claude-code", path, ""); err != nil {
+						"claude-code", path, nil); err != nil {
 						t.Fatalf("%s, %s: %v", kind, c.name, err)
 					}
 					n.drain()
@@ -468,23 +468,24 @@ func TestAFullSetKeepsItsStoresChangeFirst(t *testing.T) {
 	}
 }
 
-// A FILE'S DELETE TAKES EVERY FILE OF THE DIRECTORY NAMED WITH IT, in the one
-// record, and none beside or below that directory.
+// A FILE'S DELETE TAKES EVERY FILE AT OR UNDER WHAT IS NAMED WITH IT, in the one
+// record, and none beside.
 //
-// Mutations, each red: delete the file alone; or by the directory's prefix.
-func TestAFilesDeleteTakesTheDirectoryNamedWithIt(t *testing.T) {
+// Mutations, each red: delete the file alone; take the first named alone; or go
+// by a name's prefix.
+func TestAFilesDeleteTakesWhatIsNamedWithIt(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
 	w := harnessWriter(t, n, objects)
-	kept := []string{"memory/of.md", "memory/of/deep/c.md", "memory/often/d.md"}
+	kept := []string{"memory/marks.md", "memory/of.md", "memory/often/d.md"}
 	var files []executorkeep.FileChange
-	for _, p := range append([]string{"memory/names.md", "memory/of/a.md", "memory/of/b.md"}, kept...) {
+	for _, p := range append([]string{"memory/names.md", "memory/of/a.md", "memory/of/deep/c.md", "memory/marks"}, kept...) {
 		files = append(files, memory(p, nil, some(p)))
 	}
 	applyTurn(t, w, turnOf(newTurnID(), files...))
 	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/names.md", ""), "ana", "claude-code",
-		"memory/names.md", "memory/of"); err != nil {
+		"memory/names.md", []string{"memory/of", "memory/marks"}); err != nil {
 		t.Fatal(err)
 	}
 	n.drain()

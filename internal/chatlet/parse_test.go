@@ -93,6 +93,21 @@ func TestOneRecordMakesOneWakePerHandleWithIdsOfTheirOwn(t *testing.T) {
 		t.Fatalf("a message concerning three seats woke %d: %+v",
 			len(routed), routed)
 	}
+	for _, r := range routed {
+		if r.Comment == nil {
+			t.Errorf("the message is not declared a comment to %s, so it reaches no run", r.To.Handle)
+		}
+	}
+
+	// NOR IS AN EDIT ONE: a run told the new words alone would not know they
+	// replace what it read.
+	edited := aPost()
+	edited.Op, edited.Notify = chatlet.OpEdit, rec.Notify
+	for _, r := range wakes(t, edited, company(t, []string{"jane", "eng", "ops", "qa"})) {
+		if r.Comment != nil {
+			t.Errorf("an edited message is declared a comment to %s", r.To.Handle)
+		}
+	}
 
 	seen := map[string]bool{}
 	ids := map[string]bool{}
@@ -648,7 +663,7 @@ func TestAWakeTakesItsDeliverysInstant(t *testing.T) {
 // A SEAT'S POST AND EVERY REPLY IN ITS THREAD ARE ONE CONVERSATION: the
 // identity the post records (MessageConversation) is the one a wake about a
 // reply there is stamped with, exactly, so a running run's router finds the
-// reply (ADR-0167). In a room it is the thread, its root's own post included;
+// reply (ADR-3065). In a room it is the thread, its root's own post included;
 // in a direct conversation the line, whatever thread; another thread of the
 // room is another conversation.
 //

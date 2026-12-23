@@ -1378,7 +1378,7 @@ func advertisedCommands(t *testing.T, help string) []string {
 // text's `Usage:` block that begins with prefix — the block ending at end.
 //
 // THE FIRST WORD ONLY, because a usage line names the command and then its
-// shape — `crewlet budgets <cmd>`, `crewlet backup -dir PATH` — and the
+// shape — `crewlet budgets <cmd>`, `crewlet backup [-dir PATH]` — and the
 // switch dispatches on the word.
 func advertisedWords(t *testing.T, help, prefix, end string) []string {
 	t.Helper()
@@ -1796,6 +1796,10 @@ func TestTheJSONOutputCarriesWarnings(t *testing.T) {
 	}
 }
 
+// unownedBackups is a Tier A document raising one advisory: nobody is named as
+// who takes the backups its engine does not.
+const unownedBackups = "backup:\n  enabled: false\n"
+
 // THE TWO-FLAG FORM CARRIES THE COMPANY'S WARNINGS TOO. It is the form a CI
 // step runs over a deployment's pair of files, and a dangling lead reported
 // by `crewlet validate company.yaml` but not by `crewlet validate -config
@@ -1811,7 +1815,7 @@ func TestTheTwoFileFormCarriesWarnings(t *testing.T) {
 	t.Parallel()
 	doc := companyYAML + "units:\n  - name: Platform\n    channel: platform\n    lead: ghost\n"
 	var out, errOut bytes.Buffer
-	args := append([]string{"validate", "-json"}, configPair(t, "", doc)...)
+	args := append([]string{"validate", "-json"}, configPair(t, runnableTierA(unownedBackups), doc)...)
 	if err := run(args, &out, &errOut); err != nil {
 		t.Fatalf("validate: %v\n%s", err, out.String())
 	}
@@ -1894,7 +1898,7 @@ func TestTheProseOutputNamesEachWarningsKind(t *testing.T) {
 	t.Parallel()
 	doc := companyYAML + "units:\n  - name: Platform\n    channel: platform\n    lead: ghost\n"
 	var out, errOut bytes.Buffer
-	args := append([]string{"validate"}, configPair(t, "", doc)...)
+	args := append([]string{"validate"}, configPair(t, runnableTierA(unownedBackups), doc)...)
 	if err := run(args, &out, &errOut); err != nil {
 		t.Fatalf("validate: %v\n%s", err, errOut.String())
 	}

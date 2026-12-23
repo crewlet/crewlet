@@ -219,8 +219,10 @@ func CheckTables(ctx context.Context, db Estate, d Domain, spec StreamSpec) erro
 		},
 		Position: at,
 		Payload:  []byte(`{"v":0}`),
-		StoredAt: store.DecodeTime(0),
+		// A KNOWN INSTANT, which zero is not: the two reads below compare by it.
+		StoredAt: store.DecodeTime(1),
 	}
+	onLog := logRecord{opID: rec.OpID, seq: at.Seq, storedAt: rec.StoredAt}
 	// EVERY STATEMENT, INSIDE ONE TRANSACTION THAT IS THEN ABANDONED — so
 	// the check writes nothing and still exercises the writes.
 	probe := errCheckRolledBack
@@ -243,12 +245,16 @@ func CheckTables(ctx context.Context, db Estate, d Domain, spec StreamSpec) erro
 			return fmt.Errorf("the operation ledger's own read: %w", err)
 		}
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
-		if _, err := t.appliedRecord(ctx, tx, rec.OpID, at, rec.StoredAt); err != nil {
+		if held, err := t.appliedRecord(ctx, tx, onLog, at.Generation); err != nil {
 			return fmt.Errorf("the operation ledger's record read: %w", err)
+		} else if !held && t.ops != "" {
+			return errors.New("the operation ledger's record read misses the row just written")
 		}
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
-		if _, err := t.retainedRecord(ctx, tx, at, rec.StoredAt); err != nil {
-			return fmt.Errorf("the deferred record's own read by position: %w", err)
+		if held, err := t.retainedRecord(ctx, tx, onLog, at.Generation); err != nil {
+			return fmt.Errorf("the deferred record's own read by sequence: %w", err)
+		} else if !held && t.deferred != "" {
+			return errors.New("the deferred record's own read by sequence misses the row just written")
 		}
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
 		if err := t.advanceAnchor(ctx, tx, t.subjectOf(rec.Subject), at); err != nil {
@@ -257,6 +263,14 @@ func CheckTables(ctx context.Context, db Estate, d Domain, spec StreamSpec) erro
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
 		if _, err := t.anchor(ctx, tx, t.subjectOf(rec.Subject), at.Generation); err != nil {
 			return fmt.Errorf("the arbitration anchor's own read: %w", err)
+		}
+		//nolint:govet // shadow: scoped to this block; see .golangci.yml
+		if err := t.writeConsumed(ctx, tx, []Record{rec}, db.Caps().MaxVariables); err != nil {
+			return fmt.Errorf("the names of the records consumed: %w", err)
+		}
+		//nolint:govet // shadow: scoped to this block; see .golangci.yml
+		if _, err := t.holds(ctx, tx, AskedRecord{ConsumedRecord: ConsumedRecord{StoredAt: rec.StoredAt}}); err != nil {
+			return fmt.Errorf("the names of the records consumed, read back: %w", err)
 		}
 		return probe
 	})

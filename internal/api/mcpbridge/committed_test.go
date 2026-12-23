@@ -29,7 +29,7 @@ func (filing) CallForTurn(_ context.Context, turn *turnctx.Turn, args map[string
 
 // A BRIDGED CALL'S RECORD SAYS WHAT IT COMMITTED to the run's turn, which the
 // run's collection settles the turn's outcome by, AND WHICH RECORDS IT WROTE,
-// which the run's router reads (ADR-0167): each call the records its own writes
+// which the run's router reads (ADR-3065): each call the records its own writes
 // added; a read commits and writes nothing.
 //
 // Mutation: record no Committed or no Wrote on the bridge's Call, or every

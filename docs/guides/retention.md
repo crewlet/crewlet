@@ -121,7 +121,9 @@ and never while the log's clock cannot be read.
 Every age the trim judges on a log is on that log's clock, read once a tick
 after its state: the records' stored instants and the tombstones are its
 broker's. A log whose clock cannot be read is neither published nor purged that
-tick, as when its state cannot be. A backup is no log's stamp: the node that
+tick, as when its state cannot be. Where the log answers those but not how old its
+records are, `age_floor` is unreadable and blocks the trim, with the broker's
+answer in the term. A backup is no log's stamp: the node that
 takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
 it there, at the latest the fleet's time can be, so no node whose beat has
 measured its clock trims on a copy older than `backup_max_age`, whichever way
@@ -215,14 +217,16 @@ hold:
   sanctioned block under: a joining node inside its rejoin window (whose 24-hour
   ceiling is `min_age`'s floor), a young fleet waiting for donors (the
   [cross-field rule](#the-cross-field-rule) keeps the snapshot cadence below it),
-  a first backup (which `backup_age` raises on its own: at once where none has
-  been taken, at the policy's age where one has gone stale). The tick is the
+  a first backup (which `backup_age` raises on its own once the log, or the
+  newest backup covering it, is older than `backup_max_age`). The tick is the
   block's resolution: `blocked_since` moves only when the trim runs, so a block
   that ended is seen to end up to a tick later;
 - **and** the log holds records older than `min_age`, which the age term would
   release and the blocked trim is keeping. This is read from the log (the age
   term's sequence against the log's first), so a young or empty log stays silent
-  however long the block lasts.
+  however long the block lasts. Where the `age_floor` term itself could not be
+  read, every record the log holds counts once the first of them is older than
+  `min_age`.
 
 Its detail names the log, the blocking term and up to how many records it keeps:
 exactly that many on a strict log, at most that many on a compacted one (the
@@ -247,7 +251,9 @@ and it bounds the window a joining node's vector gap is refilled from.
 
 The log is the only copy of what no node has applied yet, and trimming past the
 newest backup deletes the last thing that could rebuild it. So `backup_floor` refuses until a backup exists and is
-younger than `backup_max_age` (default 24 h).
+younger than `backup_max_age` (default 24 h). Every data node takes one of its
+own every 6 hours unless told not to
+([the schedule](backup.md#every-data-node-backs-itself-up)).
 
 `crewlet retention status` says so in prose, before any table:
 
@@ -258,8 +264,8 @@ Nothing is being trimmed on tracker: the newest backup is 72h0m0s old, past the 
 Two policies decide which copies count:
 
 - **`backup_floor: engine`** (default): the copies this fleet's own nodes wrote
-  and verified. `crewlet backup` announces each one to the fleet when its
-  manifest is written.
+  and verified, on their schedule or when asked. Each is announced to the fleet
+  when its manifest is written.
 - **`backup_floor: operator`**: an explicit acknowledgement, for a company whose
   policy is "trim only what is off-site". The engine cannot see that a copy left
   the host, so a person says so:
@@ -285,8 +291,9 @@ Two policies decide which copies count:
   every session a turn would keep for its conversation's next, a full code log
   every push and every record of a change, a full access log every SSH command
   and every change of access a seat would be told, a full atlas log every edit to
-  the atlas, and a full advisor log every finding the Advisor would record and
-  every decision a person makes on one. The two compacted logs,
+  the atlas, and a full advisor log every finding the Advisor would record,
+  every decision a person makes on one and what every node's machine did each
+  minute. The two compacted logs,
   `CREWLET_TRACKER_VECTORS` and `CREWLET_USAGE_LOG`, age their records out on the
   broker whatever the trim decides; their trim and alarms wait on an
   acknowledgement just the same. `crewlet validate` warns about this policy on
@@ -296,12 +303,18 @@ Two policies decide which copies count:
 
 Each log's trim reads **the newest counted backup that covers that log**: under
 `engine`, a node's copy that leaves a log out does not stand in for it, and an
-older copy of another node's that covers it does. The **backup-age alarm**
+older copy of another node's that covers it does. So does an older copy of the log
+as it is now beside a newer one from before it was
+[re-anchored](#re-anchoring-a-recreated-or-restored-log): a node the reanchor
+passed goes on backing up its own rows. A copy of a generation that was abandoned
+with its node counts for nothing. The **backup-age alarm**
 (`backup_age`) ages the same point per log under the same policy: under
-`operator` a node's nightly copies are fresh while each trim waits on its
+`operator` a node's own copies are fresh while each trim waits on its
 acknowledgement, so the alarm fires on each log's own missing or stale
-acknowledgement. It is one alarm naming every such log, leading with the one
-whose backup is missing or oldest. A log it names whose trim the backup term has
+acknowledgement. A log younger than `backup_max_age` is owed no backup yet, so a
+new company raises nothing before its first one. A log re-anchored since its last
+backup is named at once, until the next one. It is one alarm naming every
+such log, leading with the one whose backup is missing or oldest. A log it names whose trim the backup term has
 held longer than that log's `min_age` replay window plus a trim tick, while the
 log keeps records older than the window (exactly a log that would otherwise
 raise `trim_blocked`, [above](#a-blocked-trim-is-ordinary-until-it-has-kept-something)),
@@ -310,7 +323,7 @@ term, the instant the trim stopped and what the hold is keeping, because the
 backup is the one thing to do. A younger hold, or one that keeps nothing past the
 window, is listed under no alarm; `crewlet retention status` still shows its
 block from the first tick. A log the backup term holds while its own backup is
-inside the policy (a copy taken on an earlier generation of the log) stays under
+inside the policy (one that counts records the log lost) stays under
 `trim_blocked`. The retention report carries each log's point as that domain's
 `backup_at`, and **Settings › Backups & retention** marks every point some log's
 trim reads **counted · newest**.
@@ -320,20 +333,20 @@ opened is not a backup.
 
 ### `retention.backup_owner`
 
-Set it.
+Set it where a person owes the backups: on a node whose own schedule is off
+(`backup.enabled: false`), and under `backup_floor: operator`, where somebody
+acknowledges each copy.
 
 ```yaml
 retention:
   backup_owner: platform-oncall
 ```
 
-Free text: a person, a team, a scheduler's name. The engine does not run your
-backups (`crewlet backup` is a node-client command because the coordination
-broker binds no socket), but the fleet can name who owns them in three places: `crewlet
-validate` warns whenever it is unset (under either `backup_floor`), and
-so does every start of every node in a `config_advisory` line; `crewlet retention
-status` names it in the backup term's remedy; and the retention answer
-carries it, which **Settings › Backups & retention** shows.
+Free text: a person, a team, a scheduler's name. In those two cases `crewlet
+validate` warns while it is unset, and so does every start of the node in a
+`config_advisory` line. Where it is set, `crewlet retention status` names it in
+the backup term's remedy, and the retention answer carries it, which
+**Settings › Backups & retention** shows.
 
 ## The trim floor
 
@@ -361,6 +374,13 @@ what it lacks is gone from the log. Two properties make the floor reliable:
 What the last tick itself concluded is `trim_to` on the retention answer: zero
 while the trim is blocked, and below the floor whenever the lowest counted node
 is. The dashboard's retention screen shows it beside the floor when they differ.
+
+The published row also keeps how far the trim itself has removed records, and the
+creation time of the stream it removed them from. The floor can't say that: it also
+rises where a log keeps one record a subject and a newer one replaced its first. A
+node back on a rebuilt log of the vectors or the usage days reads it to tell whether
+it [lacks anything](#a-node-a-peer-re-anchored-past). A row that can't be read says
+neither, and the node asks again.
 
 **A floor belongs to one generation of its log.** Right after a
 [reanchor](#re-anchoring-a-recreated-or-restored-log) the published floor, its
@@ -540,7 +560,7 @@ against 7 days.
 A node below the log (its next record is deleted) cannot replay. It fetches a peer's snapshot of the replicated estate, verifies it and adopts it wholesale. It closes its own file first, which waits out a snapshot or backup already copying it; from then until the adopted file opens, a peer answers for every replicated domain on the node. A node only below the published trim floor, while the log still holds what it lacks, replays instead and needs none of this.
 
 **A snapshot is a copy of the replicated estate's file**, never of the node's own. It is taken on `snapshot_interval`, and judged for free space against the file's size and the write-ahead log the copy holds back while it runs.
-Every data node takes and offers its own, whether or not it may write the estate: an evicted machine, back with its files, keeps applying its logs and may hold the only copy a joiner can fetch.
+Every data node takes and offers its own, whether or not it may write the estate: an evicted machine, back with its files, keeps applying its logs and may hold the only copy a joiner can fetch. That lasts until it takes another node's snapshot itself ([Eviction](#eviction)).
 
 A declined take is retried, not left for an interval:
 
@@ -570,7 +590,7 @@ Its own verb rather than a block of `status`, because the repository is **per no
 
 **The manifest names the position the file keeps.** The checkpoint commits with the rows, so the position inside the copy is the only one that describes it. The donor reads it back out of the copy after the scrub, not from its live applier, which has moved on. A recipient verifies the two agree and refuses an artefact where they do not. A domain nobody has written to is at position zero in both, and adoptable.
 
-**On a single node the loop does not run.** It skips with the published reason `sole_node` (the fleet counts no data node but this one), because a daily full copy buys an artefact no peer can fetch. A solo deployment's recovery artefact is `crewlet backup`. Who counts is the estate's counted set, as the trim counts it: every node whose row names one of its logs and every live data node, so a joining node is counted before its first report and the lone data node already there takes the artefact the joiner needs.
+**On a single node the loop does not run.** It skips with the published reason `sole_node` (the fleet counts no data node but this one), because a daily full copy buys an artefact no peer can fetch. A solo deployment's recovery artefact is its [backup](backup.md). Who counts is the estate's counted set, as the trim counts it: every node whose row names one of its logs and every live data node, so a joining node is counted before its first report and the lone data node already there takes the artefact the joiner needs.
 
 Every skip is published on the node's own register row, so a failed join has an answer rather than a silence:
 
@@ -632,10 +652,25 @@ When one node [re-anchors](#re-anchoring-a-recreated-or-restored-log) a log that
 
 **It does not adopt over rows another log lost.** An adoption replaces the whole database. So while this node's rows hold records that another log lost (they are past its end, or it holds another record at their checkpoint), at the generation the fleet runs that log at, the node asks nobody, at its boot either. It logs `statelog_adoption_undecided`, and `log_stopped` names each such log and the records only these rows may hold. The Advisor's log is often one of them, since every node writes the alarms it raises and clears there by itself: deciding against these rows of it gives up the alarms this node raised and cleared alone, and nothing the company wrote. Somebody has to choose:
 
-- **Keep the peer's rows.** Re-anchor those logs on the peer too: this node is then passed on them as well, and adopts. Where the peer's rows end within such a log, there is nothing to re-anchor there: stop this node, move its replicated database aside and start it.
+- **Keep the peer's rows.** Re-anchor those logs on the peer too: this node is then passed on them as well, and adopts. Where the peer's rows end within such a log, there is nothing to re-anchor there: stop this node, evict it from another, start it, wait until it has taken the snapshot, and readmit it. Or stop it, move its replicated database and the `-wal` beside it aside, and start it.
 - **Keep this node's rows.** Stop the peer and evict it, then re-anchor here the log it re-anchored and every such log. Over a log that was deleted and built again this choice is not open: this node can't evict there, so keep the peer's.
 
-The vectors and the usage days are exempt, as every log that claims no identity is: each data node re-anchors its own copy, so a peer ahead there is a recovery in progress, not a history this node has lost. What this node's rows hold of those two that the log lost keeps no adoption waiting either: a vector is computed again, and an adoption makes the node publish every usage day its event log holds again. A day of a node that is gone, or older than that event log, comes back only if the adopted rows hold it. And a snapshot is adopted whatever generation it holds of the two, unless its position is past the end of the log.
+**Nor over records nobody else holds.** A node that was down can come back with records its peers never had: it wrote on until just before it stopped, or it followed another copy of the broker for a while. Positions don't show that, since a restored log gives the same ones to other records. So each data node keeps the name of every record its rows hold (position and broker instant, back to what the trim removed), and before it adopts over a peer's reanchor it asks whether the snapshot holds its own newest one. If no node that answers does, it keeps its rows, goes on asking, and `log_stopped` names the records. An ordinary restore, with every node equally far, needs nobody.
+
+A node restored from a backup older than what the trim removed waits too: no peer can name that backup's newest record any more. No command compares the two. Where the peer never lost history of its own, none has to: the trim removed only what every data node it counted held, so the backup adds nothing to that peer, and you can keep the peer's rows. A replicated database with a living peer needs no backup: started without one, the node [takes the peer's](backup.md#what-state-exists-and-where).
+
+To keep the peer's rows then, stop this node first, so that it writes nothing more. Then evict it from another node, start it, wait until it has taken the snapshot, and readmit it; or move its replicated database and the `-wal` beside it aside, and start it. Re-anchoring that log on the peer once more changes nothing.
+
+What was decided at the reanchor counts as well, and then the node asks nobody:
+
+- **The log still holds all this node's rows do**, below the record of a reanchor whose rows went through this node's generation. That reanchor held those records or, under `-discard`, gave them up. Which generations its rows went through is in its record: each whose own opening record on that log they consumed. After two recoveries two nodes can each have opened a generation of the same number, and a node that reanchor didn't come through keeps its rows. So does one whose generation's opening record the trim had removed by then.
+- **`-force`** gives up the rows of each node its refusal named, as far as the register knew them.
+
+A node on another branch that was not further along is in neither, so nobody decided about it: it keeps its rows and waits.
+
+**What it does not see.** On the vectors and the usage days no node asks, since both can be made again. After three restores, where the copy brought back was itself taken on another branch than the one a node followed, that node skips the older records of the copy's branch without a word: compute the vectors again from the pages, and the node that counted the days publishes them again.
+
+The vectors and the usage days are exempt, as every log that claims no identity is: each data node re-anchors its own copy, so a peer ahead there is a recovery in progress, not a history this node has lost. What this node's rows hold of those two that the log lost keeps no adoption waiting either. A node whose rows are on a deleted one of these logs, while the trim has removed records of the rebuilt one, or some may have aged out of it, adopts a peer's snapshot: re-anchoring it would follow the log from its first record and leave out what was removed before. The same holds for rows from before a restore of one of these logs, once a trim has removed records written to it since. A node that was away since before the restore notices it too where a trim has removed every record that would show it: the trim states when the newest record it removed was stored, and rows past it that never held one so new are from before the restore. One case it cannot see, and what to do about it, is under [after a restore](#a-node-that-was-away-since-before-a-restore). Where no peer has a snapshot to give, the node comes up on its own rows. Where `crewlet retention status` there says `wrong_stream` for the log, `crewlet retention reanchor -stream NAME -confirm <created_at> -force` goes on without those records. Otherwise there is nothing to re-anchor, and the node goes on without them by itself. Where nothing was removed it re-anchors and keeps its rows, which may be the only copy of a day or a vector. An adoption makes the node publish every usage day its event log holds again. A vector the log lost comes back by itself. The node that computes the embeddings compares its rows with the log once after a restore. It publishes the vectors the log lacks, at no cost with the provider, up to 1,024 a minute (`search_lost_vectors_republished`), with the withdrawals and the search index the log lost. One that node lacks too it computes again. Nothing is compared where the node did not find the log restored, as can happen where the broker's clock ran behind. A day of a node that is gone, or older than that event log, comes back only if the adopted rows hold it. And a snapshot is adopted whatever generation it holds of the two; one from before a restore is followed from the first record written since.
 
 **If the node that re-anchored is gone for good** (decommissioned, or its disk lost, before any peer adopted from it), nothing can donate the new generation: its history was on that one machine. Every other node keeps refusing the domain and asking for a donor, raises the `log_stopped` [alarm](../reference/alarms.md) once nothing answers, and a reanchor on any of them refuses, naming the peer that "has already re-anchored"; force does not override that, because while the peer might come back its rows are the fleet's history. The remedy is to say it will not come back:
 
@@ -661,15 +696,17 @@ It is also a term of every data node's **startup probe** in a fleet of more than
 
 ## Eviction
 
-An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); eviction is the operator's gesture for a node that is not.
+An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); eviction is the operator's gesture for a node that is not. The [Advisor](advisor.md) lists one gone for an hour or more (`fleet.node_gone`).
 
 ```
 crewlet retention evict node-4 -confirm node-4
 ```
 
+**It can give up rows only that node holds.** Back with its files, or readmitted, the node takes a peer's snapshot where a [peer re-anchored past it](#a-node-a-peer-re-anchored-past), over records only it holds too, and the snapshot replaces its whole database. Until a peer offers one it keeps every row. The usage days its own event log holds it publishes again afterwards.
+
 It also stops an absent node's position counting anywhere else: an evicted node's row, and any trim floor it published, counts toward neither the generation the fleet is on nor a reanchor's guards, which releases a fleet stranded by a node that re-anchored and then vanished ([a node a peer re-anchored past](#a-node-a-peer-re-anchored-past)). The row itself stays for the life of the deployment: a readmission is judged by it, and a node id can be readmitted whenever it is evicted. The register therefore holds one row per node id ever configured (a machine rebuilt under its old id writes over its old row; only an id retired for good leaves one behind). The node's **backup** does not stay: once the eviction has taken effect on every log that counts nodes, the trim's next tick forgets the node's newest backup point, so under `backup_floor: engine` no log is trimmed against a copy on a host the fleet has let go, and [`GET /backups`](../reference/api-endpoints.md#get-backups) stops listing it. A log that copy alone covered blocks on the `backup_floor` term, and raises `backup_age`, until a live node backs up; a node readmitted later records its next backup afresh.
 
-The trim counts nodes **per log**, so an eviction is a record on every log it counts nodes on: every log that claims identity (the tracker's, the knowledge base's, the identity estate's, the artifacts log's, the artifact datastore's, Ask Crewlet's, chat's, the executor log's and Gitlet's). The vector log and the usage log carry none of their own: they count a node until it is evicted on **every** log that does, past the fence window on each. A node that one log still counts may come back, with usage days only it holds. Every node running the state log can make the gesture, whichever backends the company uses: every data node runs every one of those logs, even a company on an external tracker or a vendor's chat.
+The trim counts nodes **per log**, so an eviction is a record on every log it counts nodes on: every log that claims identity (the tracker's, the knowledge base's, the identity estate's, the artifacts log's, the artifact datastore's, Ask Crewlet's, chat's, the executor log's and Gitlet's). The vector log and the usage log carry none of their own: they count a node until it is evicted on **every** log that does, past the fence window on each. A node that one log still counts may come back, with usage days only it holds. A log a newer build adds holds no eviction from before it existed, so a node evicted earlier counts again on those two, and the trim can name it: evict it once more. Every node running the state log can make the gesture, whichever backends the company uses: every data node runs every one of those logs, even a company on an external tracker or a vendor's chat.
 
 **The node you run the gesture on writes every log itself**: every data node holds the whole estate, so one gesture on any data node reaches every log. A readmission is **judged** on every log before any is written, against the bound this node's own write fence holds a node to (the published floor and the log's first surviving sequence). An input it cannot read (the positions register, a floor, a log's first sequence) refuses the readmission rather than passing it unjudged: `readmission_unjudged`, with nothing written. The same gesture, once the read answers or through another node, finishes it.
 
@@ -931,7 +968,7 @@ During a rolling upgrade a node on an older build keeps no reserve, so the reser
 
 A log's Tier A ceiling (`stream.tracker_log_max_bytes`, `stream.tracker_vectors_max_bytes`, `stream.pages_log_max_bytes`, `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.code_log_max_bytes`, `stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes`) is not live: it is the value the log's stream is created with, sized with the other logs inside what the broker can grant (see [Replication](replication.md#how-the-byte-ceilings-are-sized)). Changing it, up or down, is a **fleet-wide maintenance window**, because:
 
-- A resize is decided against usage, which publishers keep moving. The verb decides before the window opens. It refuses a target whose soft ceiling is at or below what the log holds (naming both and the least target that would do), since that ceiling would refuse every append. The soft ceiling is the target less its [gate reserve](#the-gate-reserve) on the logs that claim identity, the whole target on the vector changelog and the usage log. It also refuses a target under the Tier A floor, naming the field: a gibibyte on the tracker's, the knowledge base's, the vector changelog's, Gitlet's, the artifacts log's, the artifact datastore's and chat's; 64 MiB on the identity estate's, the usage log's, Ask Crewlet's and the executor log's. Anything else is fair, including a target under the current ceiling, which gives a reservation back.
+- A resize is decided against usage, which publishers keep moving. The verb decides before the window opens. It refuses a target whose soft ceiling is at or below what the log holds (naming both and the least target that would do), since that ceiling would refuse every append. The soft ceiling is the target less its [gate reserve](#the-gate-reserve) on the logs that claim identity, the whole target on the vector changelog and the usage log. It also refuses a target under the Tier A floor, naming the field: a gibibyte on the tracker's, the knowledge base's, the vector changelog's, Gitlet's, the artifacts log's, the artifact datastore's and chat's; 64 MiB on the identity estate's, the usage log's, Ask Crewlet's, the executor's, the access, the atlas and the advisor log's. Anything else is fair, including a target under the current ceiling, which gives a reservation back.
 - A raise is a reservation, and the broker refuses one it cannot honour. Where the node can read the limit (a lone embedded node, or a NATS account's own JetStream limit on any topology), a raise past it is refused before the window opens, naming what it reserves and what is left. A clustered member cannot read it, so there the broker refuses when the window applies it, and the seal retires the attempt.
 - Only the **broker process restarting** retires a request the broker has queued, not a client disconnecting. So an apply with unknown outcome is resolved only by everything restarting.
 
@@ -969,7 +1006,7 @@ For several logs, run step 2 for each log before the seal restart and step 4 for
 A node in either maintenance mode **keeps its presence lease** (`crewlet fleet broker list`, the fleet view and the participant set below read it) but claims **no seat** and hands **no writer** to any surface, data node or not:
 
 - The operator's MCP endpoint serves none of the tracker's, knowledge base's or chat's room tools, reads included.
-- Kept, because they append to no state log: knowledge search and answers, the coordination store's gestures (pausing and resuming a seat, steering a running turn, answering a parked run) and, on Chatlet, a person's own read state (`mark_chat_read`).
+- Kept, because they append to no state log: knowledge search and answers, the coordination store's gestures (pausing and resuming a seat, steering a running turn, answering a parked run), a backup somebody asks for (the node's own [schedule](backup.md#every-data-node-backs-itself-up) takes none) and, on Chatlet, a person's own read state (`mark_chat_read`).
 - Not served: the purge route, a project file's upload and removal, chat's erase, prune and horizon routes. The chart's projects and containers and the repositories `code.repos` declares apply at the next normal boot. A data node answers "not here" to writes a normal-mode stateless node routes to it.
 - Reads are served (a project file's download too) at every level but `linearizable`, which appends a barrier and is refused [`maintenance`](consistency.md#the-fifteen-refusals).
 - Operator gestures that append a record are refused: eviction and readmission answer `409 not_publishing`, a reanchor `409 reanchor_refused` naming the mode. A window needs none (a participant that won't acknowledge is excluded from the operation, not evicted), and each would move the usage being measured.
@@ -1077,7 +1114,7 @@ That refusal lifts when the end reaches the checkpoint again (an end read from a
 - Another record: the restored log has been written past this node's rows (by a node whose database was not ahead of the copy). The node logs `statelog_log_diverged`, applies nothing past its checkpoint, refuses every read and write of that domain as `wrong_stream`, donates no snapshot of it (`log_diverged`), and says so on its position row (`log_diverged`). Every other node's `crewlet retention status` marks it as `LOG
 DIVERGED` on that node's line, and its own leads with `NOT READY <domain>: wrong_stream (log_diverged)`. This does **not** lift on its own: a member that has not caught up answers that it holds no record at a sequence, never another one.
 
-The node finds divergence the same way when it **boots** on a log already written past its rows (its checkpoint is then not past the end; the record is the only sign) and when a broker is restored under it while it runs. Then whatever it held past its checkpoint when it met the restore (a failed fetch, or the log's end read below what it held) goes back to the broker unapplied first (`statelog_apply_unwound`): linearizable reads' barriers reached and not yet committed, records waiting above a hole or for the next transaction. So the record compared is the one its last commit left at the checkpoint, and nothing the old history delivered is applied after the restore. The comparison is for equality, so no clock is ever ordered against another.
+The node finds divergence the same way when it **boots** on a log already written past its rows (its checkpoint is then not past the end; the record is the only sign) and when a broker is restored under it while it runs. Then whatever it held past its checkpoint when it met the restore (a failed fetch, or the log's end read below what it held) is dropped unapplied first and read again from the checkpoint (`statelog_apply_unwound`): linearizable reads' barriers reached and not yet committed, records waiting above a hole or for the next transaction. So the record compared is the one its last commit left at the checkpoint, and nothing the old history delivered is applied after the restore. The comparison is for equality, so no clock is ever ordered against another.
 
 A checkpoint a reanchor placed where the log held no record (below a rebuilt stream's first record, or at a skipped sequence) names nothing to compare: the node carries on, and its first committed batch names its own record. Past the log's end it is treated like any other checkpoint there. It cannot show a broker restored afterwards from a copy that put a record back at its sequence; that goes unnoticed until the next batch names a record, so after restoring a broker behind a node that has not committed since its reanchor, re-anchor or replace it rather than waiting.
 
@@ -1085,20 +1122,23 @@ A checkpoint a reanchor placed where the log held no record (below a rebuilt str
 
 **After restoring a broker, start every data node, then re-anchor every rewound log on ONE of them, before anything else writes to those logs.** Restoring the broker deletes no node's rows, and after a minute in this state the node with the newer rows, and every peer refusing its writes over them, raises the `log_truncated` [alarm](../reference/alarms.md), with a line for each log naming the node furthest along on it and the command.
 
-- **Every data node first.** Evict one that is gone for good. The register was restored with the broker, so a node that has not reported since is not counted, by the alarm or by the verb. If it was the furthest along, it adopts the re-anchored node's snapshot when it starts, and what only it held is gone.
+- **Every data node first.** Evict one that is gone for good. The register was restored with the broker, so a node that has not reported since is not counted, by the alarm or by the verb. If it holds records no other node does, it [keeps them](#a-node-a-peer-re-anchored-past) when it starts and waits until somebody decides.
+- **The keys the copy was signed under.** A copy from before a [key rotation](../concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) holds records signed under the old key. Where that key was dropped since, put it back into `secrets.keys` on every data node first, with `active_key_id` left as it is. Without it a node keeps those records back unapplied, and a reanchor of a log whose newest record is one of them refuses and names the key.
 - **One node for the whole restore.** A restore rewinds every log, and the lines can name different nodes. A snapshot is adopted whole, so every other data node ends with that one node's rows of every log. One whose rows hold what another log lost [waits](#a-node-a-peer-re-anchored-past) until the chosen node has re-anchored that log too. Two nodes that each re-anchor a log can adopt from neither, which ends only by evicting one of them with what only it holds. `crewlet retention status` lists, under `LOGS THAT LOST RECORDS`, how far each node's rows reach on each of them, and the verb prints the same list before you confirm: choose the one whose loss would cost most, and run every line's command there. If it is lost part-way, bring it back and finish there, or evict it before you re-anchor anything on another node.
 - **The same node for `log_stopped`.** A log written past a node's rows since the restore is under that alarm on that node, not under `log_truncated`. It belongs to the same restore, so re-anchor it on the node you chose.
-- **Where a line names another node**, it depends on the chosen node's own rows. If they end within that log, and `log_stopped` does not name that log there, there is nothing to re-anchor on it: the log goes on from its own history, and the other node waits until you stop it, move its replicated database aside and start it again. Otherwise the verb refuses and names the other node, and `-force` accepts losing what only that one holds. Either way the other node's newer rows of that log are gone once it adopts.
-- **The vectors and the usage days** are the exception: each data node re-anchors its own copy of those two logs, and one whose rows end within them has nothing to re-anchor. Neither keeps a node from adopting another's snapshot. A node that adopts, or whose replicated database you moved aside, publishes again every usage day its event log holds.
+- **Where a line names another node**, it depends on the chosen node's own rows. If they end within that log, and `log_stopped` does not name that log there, there is nothing to re-anchor on it: the log goes on from its own history, and the other node waits until you stop it, move its replicated database and the `-wal` beside it aside, and start it again. Otherwise the verb refuses and names the other node, and `-force` accepts losing what only that one holds. Either way the other node's newer rows of that log are gone once it adopts.
+- **The vectors and the usage days** are the exception: each data node re-anchors its own copy of those two logs, from the first record written since the restore, and one whose rows end within them has nothing to re-anchor. One that was away since before the restore can need [a snapshot](#a-node-that-was-away-since-before-a-restore). Neither keeps a node from adopting another's snapshot. A node that adopts, whose replicated database you moved aside, or that finds at its start that the log lost its newest usage record, publishes again every usage day its event log holds. A log that starts above that record counts as trimmed, not as having lost it, so a loss goes unseen where every older record was replaced since the restore: finished days are not, so only in a fleet's first days.
 
 The verb below treats it as the *restored* case and follows the log from its end (a node the log has diverged from is treated the same way); every other node then adopts from it on its own: see [a node a peer re-anchored past](#a-node-a-peer-re-anchored-past).
 
-**If something wrote the restored log first, the reanchor asks you what to keep.** A restored reanchor follows the log from its end, so any record written after the restore by a node whose rows were the copy's age sits below that end and would be applied on no node. Before it runs, the verb walks the log back from its end to the newest record that writes rows (a linearizable read's barrier writes none and is stepped over) and asks whether this node applied that very record: same operation, position and broker instant. If so, nothing written after the restore wrote rows, and the reanchor runs. If not, the verb prints that record (kind, subject, writer, operation, sequence) before the command it would run, and **refuses unless you pass `-discard`**. Two ways out:
+**The vectors' and the usage log are followed from the first record written since the restore**, not from the end: each data node keeps its own rows of them and adds what the others wrote. A snapshot taken before the restore is placed the same way when a node adopts it (`statelog_copy_placed`). The place is found by the broker's own timestamps, so set the broker host's clock right before you start the restored broker: a clock that runs behind the last record these rows applied stamps new records as older ones, and they are skipped until it passes that record's time. A clock that had once run ahead has the same effect for as long as it was ahead. A node still finds the usage days of its own that the log lost, which it does not look for by time.
+
+**If something wrote the restored log first, the reanchor asks you what to keep.** A restored reanchor follows the log from its end, so any record written after the restore by a node whose rows were the copy's age sits below that end and would be applied on no node. Before it runs, the verb walks the log back from its end to the newest record that writes rows (a linearizable read's barrier writes none and is stepped over) and asks whether this node applied that very record: same operation, sequence and broker instant. If so, nothing written after the restore wrote rows, and the reanchor runs. If not, the verb prints that record (kind, subject, writer, operation, sequence) before the command it would run, and **refuses unless you pass `-discard`**. Two ways out:
 
 - **Keep this node's rows** (what they hold past the copy) by re-running with `-discard`. The records written after the restore are applied on no node; the generation record says so, naming the newest, and every other node adopts this node's snapshot.
-- **Keep what was written after the restore** by not re-anchoring this node: while another data node still serves the log, stop it, move its replicated database aside and start it again. It replays the log from the broker, or adopts a peer's snapshot where the log has been trimmed; what only its old rows held is given up. Where no other data node serves the log and the log was trimmed, there is nothing to start from: put the database back, or bring the rows and the broker back from one backup ([`crewlet restore`](backup.md#restoring)). Its old position row is replaced on its first heartbeat, which also lifts every other node's `log_truncated`.
+- **Keep what was written after the restore** by not re-anchoring this node: while another data node still serves the log, stop it, move its replicated database and the `-wal` beside it aside, and start it again. It replays the log from the broker, or adopts a peer's snapshot where the log has been trimmed; what only its old rows held is given up. Where no other data node serves the log and the log was trimmed, there is nothing to start from: put the database back, or bring the rows and the broker back from one backup ([`crewlet restore`](backup.md#restoring)). Its old position row is replaced on its first heartbeat, which also lifts every other node's `log_truncated`.
 
-The walk vouches for a record through the operation ledger, which travels inside every snapshot, so a record held because the adopted-from peer applied it counts. It cannot vouch where the ledger has lost the record's row to its thirty-day sweep (this node's, or the donor's). The ledger records how far back it may have lost rows, and when the named record's operation is older than that, the refusal says so: the rows may hold the record after all. A record a gate dropped writes no row and reads as not held too. In each case the verb can refuse when nothing was written after the restore, and `-discard` then discards nothing. It never follows the log past a record it cannot vouch for without saying so.
+The walk vouches for a record through the operation ledger, which travels inside every snapshot, so a record held because the adopted-from peer applied it counts. So does one applied before the log's last reanchor, as after a second restore from the same copy. It cannot vouch where the ledger has lost the record's row to its thirty-day sweep (this node's, or the donor's). The ledger records how far back it may have lost rows, and when the named record's operation is older than that, the refusal says so: the rows may hold the record after all. A record a gate dropped writes no row and reads as not held too. In each case the verb can refuse when nothing was written after the restore, and `-discard` then discards nothing. It never follows the log past a record it cannot vouch for without saying so.
 
 **The checkpoint goes one below the verb's own generation record**, not at the end it read: the verb appends that record first, so anything written between its reading and its append lands below it too. If a copy-age node writes the log in that moment, the verb walks the log again up to its own record, names what landed, and refuses with the generation already open. Re-run it with `-discard` to finish, or keep the record by replacing this node's rows with a peer's and evicting this node, which abandons the generation it opened.
 
@@ -1149,7 +1189,7 @@ It refuses as well while a peer has already re-anchored **another** such log: th
 
 Otherwise only the most caught-up node on the stream its rows came from may re-anchor, among the peers holding history the log does **not**: a peer whose checkpoint record the log still holds is on the log, so a reanchor that follows it loses nothing it applied, and it is not weighed (whether what it wrote after a restore is kept is the `-discard` question). So a node the log diverged from can re-anchor although copy-age nodes that wrote the log past it stand further along the log. Every data node publishes, beside its position, the creation instant of the stream its rows are keyed to and the broker's instant for its checkpoint's record, so a peer still on the lost stream, or past a restored log's end, is compared with this node, and one that came up on the rebuilt stream with no rows is not. A refusal names the peer that is further along. `-force` overrides the most-caught-up rule for when the fleet cannot be asked, never the first two. The vectors and the usage days are exempt from both, and every data node re-anchors its own copy of each: the vectors' coverage legitimately differs node to node, and each node's usage days are written by that node alone.
 
-**A reanchor of the usage log is followed by every data node publishing every day again.** A restored usage log is followed from its end, so the node that re-anchors it never applies what the data nodes published after the restore and before the reanchor (a late turn of yesterday, a custody batch settled onto an older day), and a day not moved since would stay at its pre-restore value on that node for the 181 days the history keeps it. So each data node watches the usage log's generation on every data node in the positions register, and when one rises past what it last answered, it publishes every day its own event log still holds again (30 days back), under operation ids no earlier copy carries, so the broker's two-minute duplicate window cannot collapse an unchanged day onto the copy the reanchor skipped. The re-anchoring node does so as soon as its usage applier resumes, every other data node within a heartbeat and a publish tick (`usage_republish_started`, then `usage_republish_settled` once every day has landed). The generations a node answered are kept in its own `usage_republished` row, so a node down while a peer re-anchored answers the rise when it starts; a data node's very first start logs the pair once too, its `detail` naming no reanchor, because its row records no pass yet, and so does a node that adopted a snapshot, whose row names the copy of the rows it answered for: the donor's rows can lack days this node published into the records the log lost. A day the tail held that is now more than the event log's 30 days old is not derived again, so re-anchor a restored usage log within that window. Re-anchor each data node's copy in turn: each reanchor is a rise the others answer again.
+**A reanchor of the usage log is followed by every data node publishing every day again.** What a data node published into the records the log lost (a late turn of yesterday, a custody batch settled onto an older day) is in its own rows alone, and a day not moved since would stay at its pre-restore value on every other node for the 181 days the history keeps it. So each data node watches the usage log's generation in the positions register, and when its own rises past what it last answered, or the highest of any data node does, it publishes every day its own event log still holds again (30 days back), under operation ids no earlier copy carries, so the broker's two-minute duplicate window cannot collapse an unchanged day onto the copy the log lost. The re-anchoring node does so as soon as its usage applier resumes, every other data node within a heartbeat and a publish tick (`usage_republish_started`, then `usage_republish_settled` once every day has landed). The generations a node answered are kept in its own `usage_republished` row, so a node down while a peer re-anchored answers the rise when it starts; a data node's very first start logs the pair once too, its `detail` naming no loss, because its row records no pass yet, and so does a node that adopted a snapshot, whose row names the copy of the rows it answered for: the donor's rows can lack days this node published into the records the log lost. A day the tail held that is now more than the event log's 30 days old is not derived again, so re-anchor a restored usage log within that window. One pass a node is enough: every data node reads the restored log from the first record written since, so it is there for each of them, whenever it re-anchors its own copy or adopts one.
 
 **One generation is only ever opened once.** Two nodes that re-anchor the same log at the same moment (each before the other's position row says so, or both forced while the register could not be read —) derive the same next generation, and exactly one generation record lands. The other reanchor reads back whose record it is, refuses naming the node that opened it, and commits nothing: two openings of one generation would put two histories under one number, which no force makes safe. That node adopts from the one that got there first. A part-way failure still finishes when run again, because the record it finds is its own.
 
@@ -1157,7 +1197,19 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 
 **Every log can be re-anchored, by its own domain.** A log that claims identity (Worklet's, Doclet's, the identity estate's, the artifacts log's, the artifact datastore's, Ask Crewlet's, Chatlet's, the executor log's and the code log's) appends its own generation record, which is the audit row above and the first-writer-wins between two operators; the vectors and the usage days declare that they keep none. A domain that cannot say is refused when the node boots, never when an operator first names its log.
 
+### A node that was away since before a restore
+
+A data node that was away since before the restore, for longer than the vectors' or the usage log keeps a record (90 and 181 days), can lack records of that log and not know it: where the aged ones end exactly at the next one it would read, nothing shows it. (Where a trim removed them, the node notices and asks for a snapshot by itself.) It has nothing to re-anchor, so give it a snapshot. A node that logged `statelog_adopted` since it came back has one already and needs none of this. Do it only once every log is re-anchored on the node you chose, and `log_truncated` and `log_stopped` are gone:
+
+1. Check with `crewlet retention snapshots` that another data node, one that ran since the restore, has a snapshot from after it. You cannot choose the donor, and a snapshot holds only what its donor holds: one that went on with `-force` passes on what it lacks.
+2. Stop the node that was away, and move its `crewlet-replicated.db` and the `-wal` beside it aside. This gives up its rows of **every** log, so never do it on the node you chose.
+3. Start it. It adopts a snapshot. Delete the moved files once it is back in service.
+
+If it finds no snapshot (`statelog_no_snapshot_offered`), stop it, put the files back and start it: it serves again, still without those records.
+
 ## Proving a restore
+
+A node [reads its own newest backup back](backup.md#every-data-node-backs-itself-up) once a day, and checks every byte it copies [to a bucket](backup.md#off-the-node-to-a-bucket) on its way. A copy off its host is read by nobody until you do, once it is [fetched](backup.md#restoring-from-a-bucket):
 
 ```
 crewlet retention verify --restore -dir /var/backups/crewlet
@@ -1256,7 +1308,9 @@ The **access history** (what each seat was told about its own access, every SSH 
 
 The **atlas's history** (what people recorded about what the company runs on, on `CREWLET_ATLAS_LOG`) is kept for the company's `atlas.retention_days`, **400 days** by default, settable from 90 to 3650, the access history's horizon for its reason: a yearly review finds the whole year it reviews. Only history goes: a value a newer value from the same person replaced, once replaced for that long, and an entry a person retired that nothing has reported since. What the atlas holds now never expires. The trash reaper expires it an hour at a time, by one record each hour that every node applies by the broker instants its rows hold. An administrator's [purge](../concepts/atlas.md#the-atlass-own-log) is the other way something leaves it, at once and history included.
 
-The **Advisor's history** (findings with their history, runs, weekly reports and alarm episodes, on `CREWLET_ADVISOR_LOG`) has fixed horizons: a closed finding and its history **90 days**, a run and a cleared alarm episode **30 days**, a weekly report **26 weeks**. An open finding never expires, and a finding's key outlives its episodes while a dismissal still holds it quiet or a fix that did not take is remembered against it. A day's expiry is one record every node applies identically: it cuts at that record's own log stamp less each horizon, against the stamp the log gave each row, never an instant a server's clock wrote into a record, so no server's clock removes anything early. A day is expired once.
+The **Advisor's history** (findings with their history, runs, weekly reports, alarm episodes and what each node's machine did, on `CREWLET_ADVISOR_LOG`) has fixed horizons: a closed finding and its history **90 days**, a run, a cleared alarm episode and what a machine did **30 days**, a weekly report **26 weeks**. An open finding never expires, and a finding's key outlives its episodes while a dismissal still holds it quiet or a fix that did not take is remembered against it. A day's expiry is one record every node applies identically: it cuts at that record's own log stamp less each horizon, against the stamp the log gave each row, never an instant a server's clock wrote into a record, so no server's clock removes anything early. A day is expired once.
+
+What a node's machine did is kept as sums in rows of three widths, so a month of it stays small: half hours for the 30 days, five minutes for eight days and single minutes for two hours. A node's finer rows go as new ones of its own arrive, a half hour's at a time, so a node that is gone keeps its last two hours by the minute until the 30 days are over.
 
 Two tables are swept **per node** rather than once across the fleet: each data node applies the log into its own copy, so a fleet singleton would tidy one node and let every other grow for ever.
 
@@ -1326,6 +1380,7 @@ Gitlet's line is for a company whose seats push 3 000 pushes a day (a hundred se
 - A seat's push leaves a push row of about 680 bytes where its code tools built it (naming the seat and the turn, work item and model behind it) and about 755 from its coding box (which names the launch and the harness besides); a person's is about 623. Rows are kept the 181 days of the push-history horizon: 410 MB once the horizon is reached, in the first year, every push priced as a box's, the most a seat's push leaves, since which seats push from boxes and which through tools is no figure the reference company has (369 MB priced as a tool's).
 - Its pack's row is about 588 bytes, kept while the pack is live. A repository's home Gitlet node looks at it every minute and merges its small packs once sixteen have gathered (a busy repository's at every look, the minute's pushes taking it past them; [Compaction](../concepts/gitlet.md#compaction)). So a repository holds at most fifty live pack rows plus a minute's pushes, and a row more for each 0.9 GB its history fills: one pushed now and then sits near the sixteen, and one pushed three hundred times a minute held 304 at the most, measured, some 29 KB at fifty and 179 KB at 304.
 - A merged pack's row is kept one more day, as a retired row of about 608 bytes: at most sixteen for every fifteen pushes, about 2.0 MB at this rate.
+- Beside the line, every record of its log but a read barrier leaves its [name](#a-node-a-peer-re-anchored-past) in the rows, about 77 bytes, until the trim removes the record. At the most a company working through changes writes, 101 400 a day, that is about 55 MB over the default seven days of `min_age`; a blocked trim keeps them as it keeps the records.
 
 So the line stops growing once the push history reaches its horizon (it grew by about 644 MB of pack rows a year while nothing merged a repository's packs), measured in `internal/gitlet`'s "What a push costs, measured" and set out with the code log's share, a seat's one counter row and a larger company's figures under [What every data node holds for Gitlet](../concepts/scaling.md#gitlet-nodes). The bytes of the packs are the [object store's](../concepts/object-store.md). A Gitlet node's cache is not here: its copies of the repositories, the index of which push introduced each commit and the memo of its seats' read answers (at most a sixteenth of the budget; [The memo](../concepts/gitlet.md#the-memo)) are disposable files inside `gitlet.cache_max_bytes`, derived again from the rows and the object store, which no retention keeps and no backup copies.
 
@@ -1367,7 +1422,7 @@ The rate is the log's, counted where every data node applies it, and each barrie
 
 Two excursions are designed for. The second never alarms; the first alarms only on a small volume:
 
-1. **A full re-embedding.** A width change republishes every vector, so for the week after it the vector log holds the company's whole corpus: about 17 MB per agent seat per year of history, 8.46 GB (7.88 GiB) for the reference company in its fifth year. That bottoms the vector log's headroom at about 51 % at the 16 GiB a 64 GiB volume asks for, and at about 88 % at the 64 GiB a volume of about 653 GiB or more gets. The alarm threshold is 10 %, clear of each. But the one budget scales every log to fit the broker: the thirteen logs' asks are scaled down to the share they divide, five eighths of what the broker can grant once the object store's `nats` bucket has its quarter. So a first boot with every field unset leaves about 59 % of the 19.1 GiB a 200 GiB volume creates it with, about 33 % of the 11.7 GiB a 128 GiB volume does and about 13 % of the 9.0 GiB a 100 GiB volume does; and a 64 GiB volume creates the log at 5.6 GiB, too small to hold that re-embedding at all: below about 98 GiB free, set `stream.tracker_vectors_max_bytes` to at least 9 GiB. The alarm fires within a tenth of the ceiling, so **on a volume of less than about 98 GiB free, a year-five re-embedding raises `log_headroom`**, and below about 88 GiB the log refuses it. The line would be about 81 GiB without the code log's share of the same budget ([what the code log's reservation costs](replication.md#what-the-code-logs-reservation-costs)). Below it, set `stream.tracker_vectors_max_bytes` as above, which the log is created with whole; or, for a company that hosts no code, set `stream.code_log_max_bytes` to its 1 GiB floor, which moves the line to about 84 GiB and leaves a 100 GiB volume's year-five re-embedding about 26 % free. Either takes effect at the first boot; once the streams exist, the same trade is [`crewlet retention set-capacity`](#changing-a-logs-ceiling). The corpus is the company's whole history, so a larger or older company sets `stream.tracker_vectors_max_bytes` at about twice it, 34 MB per agent seat per year of history, whatever its volume. That is also why an unset chat log asks for a sixteenth of the free space rather than its whole 8 GiB on a small volume: every derived ask is scaled into the one budget in proportion, so what the chat log asks for comes out of the vector changelog's room.
+1. **A full re-embedding.** A width change republishes every vector, so for the week after it the vector log holds the company's whole corpus: about 17 MB per agent seat per year of history, 8.46 GB (7.88 GiB) for the reference company in its fifth year. That bottoms the vector log's headroom at about 51 % at the 16 GiB a 64 GiB volume asks for, and at about 88 % at the 64 GiB a volume of about 654 GiB or more gets. The alarm threshold is 10 %, clear of each. But the one budget scales every log to fit the broker: the logs' asks are scaled down to the share they divide, five eighths of what the broker can grant once the object store's `nats` bucket has its quarter. So a first boot with every field unset leaves about 59 % of the 19.0 GiB a 200 GiB volume creates it with, about 33 % of the 11.7 GiB a 128 GiB volume does and about 12 % of the 9.0 GiB a 100 GiB volume does; and a 64 GiB volume creates the log at 5.6 GiB, too small to hold that re-embedding at all: below about 98 GiB free, set `stream.tracker_vectors_max_bytes` to at least 9 GiB. The alarm fires within a tenth of the ceiling, so **on a volume of less than about 98 GiB free, a year-five re-embedding raises `log_headroom`**, and below about 89 GiB the log refuses it. The line would be about 82 GiB without the code log's share of the same budget ([what the code log's reservation costs](replication.md#what-the-code-logs-reservation-costs)). Below it, set `stream.tracker_vectors_max_bytes` as above, which the log is created with whole; or, for a company that hosts no code, set `stream.code_log_max_bytes` to its 1 GiB floor, which moves the line to about 84 GiB and leaves a 100 GiB volume's year-five re-embedding about 26 % free. Either takes effect at the first boot; once the streams exist, the same trade is [`crewlet retention set-capacity`](#changing-a-logs-ceiling). The corpus is the company's whole history, so a larger or older company sets `stream.tracker_vectors_max_bytes` at about twice it, 34 MB per agent seat per year of history, whatever its volume. That is also why an unset chat log asks for a sixteenth of the free space rather than its whole 8 GiB on a small volume: every derived ask is scaled into the one budget in proportion, so what the chat log asks for comes out of the vector changelog's room.
 2. **A burst.** A cross-project move re-keys a subtree of up to 1 000 tasks, one record each, and every 2 000 rows its records write is about a second of applier occupancy on every data node; see [Replication](replication.md#the-burst-degradation-priced).
 
 ## The recovery-operations profile
@@ -1378,8 +1433,8 @@ What a production fleet should be set to:
 |---|---|---|
 | replicas | **3 nodes**, `stream.replicas: 3`, `stream.sync: always`, distinct hosts in independent power domains | Two gives no quorum. Three is the minimum at which two donors can be satisfied while one node has lost its store. |
 | disks | store dir and JetStream store dir on **local NVMe** | Anchored to a published p99 fsync budget under 10 ms, against 1–3 ms measured on NVMe and 15–40 ms on network volumes. |
-| backups | **every 6 hours**, retained **14 days** | 6 h is `backup_max_age ÷ 4`, so three consecutive failures pass before the trim blocks. 14 d is 2 × `min_age`, so a restore is always into a window the log can still cover. |
-| restore test | **monthly**, `crewlet retention verify --restore` | A restore path broken for longer than one replay window (`min_age = 7d`) means the log can no longer bridge the gap. Monthly gives four windows of margin. |
+| backups | **every 6 hours** (the default), retained **14 days** (`keep_last: 8`, `keep_daily: 14`), on a disk that is not the node's, and [in a bucket](backup.md#off-the-node-to-a-bucket) | 6 h is `backup_max_age ÷ 4`, so three consecutive failures pass before the trim blocks. 14 d is 2 × `min_age`, so a restore is always into a window the log can still cover. |
+| restore test | **monthly**, `crewlet retention verify --restore`, on the copies off the host | Each node tests its own newest once a day, and nothing else reads the ones you moved. A restore path broken for longer than one replay window (`min_age = 7d`) means the log can no longer bridge the gap. Monthly gives four windows of margin. |
 | snapshot volume | **×4.2** of the store, on its own volume | The rotation state above. |
 | rejoin window | **30 m** | Against a conservative projection of 5.1 / 12.8 / 20.7 minutes at years 1 / 3 / 5. |
 | broker storage | `stream.store_max_bytes` **unset** on a host running one engine; **divided** where several share a filesystem | Unset, the embedded broker takes three quarters of `stream.store_dir`'s free space, measured once at boot: right when it is the only tenant. Free space bounds the *sum* of the engines on a volume, so two that each size themselves from what they can see over-commit it, and the failure is `insufficient storage resources available` (on a fleet, `no suitable peers for placement, insufficient storage`) on whichever stream was provisioned last. The engine names the ceiling that did not fit and this field, and on the standalone one adds the limit in force and what is already reserved, where this node can read them. Five eighths of whatever is in force is what the state logs may reserve between them, a log that exists counting at the ceiling it holds and the derived ceilings of the ones being created sharing what that leaves; the other three eighths are for the streams that reserve nothing and grow: the mailboxes, the event log, the dead-letter stream, the memory changelog and every coordination bucket. |

@@ -133,8 +133,7 @@ func newSeamRig(provider llm.Provider, meter spendRecorder) *seamRig {
 	return r
 }
 
-var turnUse = auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage,
-	TurnID: "run-1", WorkKey: "wk-1"}
+var intakeUse = auxspend.Use{Stage: types.AuxStageBackground, Purpose: types.AuxIntake}
 
 func (r *seamRig) complete(t *testing.T, role *org.Role, use auxspend.Use) (*llm.Completion, error) {
 	t.Helper()
@@ -153,14 +152,13 @@ func (r *seamRig) flushed(t *testing.T) []types.AuxiliarySpend {
 
 // AN AUXILIARY COMPLETION IS CHARGED AND RECORDED: the counter hears the
 // tokens, and the spend history holds one record under exactly the attribution
-// its caller stated — the seat by derived id, stage, purpose, run, unit of
-// work, the model the reply named, the entry that served it, and the company
+// its caller stated — the seat by derived id, stage, purpose, the model the reply named, the entry that served it, and the company
 // day it was charged in.
 func TestAnAuxiliaryCompletionIsChargedAndRecorded(t *testing.T) {
 	t.Parallel()
 	meter := &countingMeter{}
 	r := newSeamRig(&answeringProvider{in: 700, out: 300, cacheRead: 200}, meter)
-	if _, err := r.complete(t, dev, turnUse); err != nil {
+	if _, err := r.complete(t, dev, intakeUse); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	if meter.spent != 1000 {
@@ -173,8 +171,8 @@ func TestAnAuxiliaryCompletionIsChargedAndRecorded(t *testing.T) {
 	id, _ := r.org.AgentIDFor(dev)
 	got := recs[0]
 	if got.Agent != id.String() || got.AgentHandle != dev.Handle() || got.RoleName != "Dev" ||
-		got.Stage != types.AuxStageTurn || got.Purpose != types.AuxWakeTriage ||
-		got.TurnID != "run-1" || got.WorkKey != "wk-1" || got.Model != "test-model" ||
+		got.Stage != types.AuxStageBackground || got.Purpose != types.AuxIntake ||
+		got.TurnID != "" || got.Model != "test-model" ||
 		got.ProviderKey != "cheap" || len(got.SpendDays) != 1 || got.SpendDays[0].Day != "2026-09-23" ||
 		got.SpendDays[0].TotalTokens != 1000 || got.Calls != 1 ||
 		got.FailedCalls != 0 || got.InputTokens != 700 || got.OutputTokens != 300 ||
@@ -192,8 +190,8 @@ func TestAnUnattributedCallIsRefusedBeforeAnyCall(t *testing.T) {
 	r := newSeamRig(provider, nil)
 	for _, use := range []auxspend.Use{
 		{},
-		{Stage: types.AuxStageTurn},
-		{Purpose: types.AuxWakeTriage},
+		{Stage: types.AuxStageBackground},
+		{Purpose: types.AuxIntake},
 		{Stage: types.AuxStageBackground, Purpose: types.AuxProviderProbe, Budget: &turnBudget{}},
 	} {
 		if _, err := seamMember(r.seam, provider, dev, use); !errors.Is(err, auxspend.ErrUnattributed) {
@@ -203,7 +201,7 @@ func TestAnUnattributedCallIsRefusedBeforeAnyCall(t *testing.T) {
 	if provider.calls != 0 {
 		t.Fatalf("an unattributed call reached the provider %d times", provider.calls)
 	}
-	if _, err := seamMember(r.seam, provider, dev, turnUse); err != nil {
+	if _, err := seamMember(r.seam, provider, dev, intakeUse); err != nil {
 		t.Fatalf("a valid attribution was refused: %v", err)
 	}
 }
@@ -213,7 +211,7 @@ func TestAnUnattributedCallIsRefusedBeforeAnyCall(t *testing.T) {
 func TestWithNoCounterAnAuxiliaryCallIsStillRecorded(t *testing.T) {
 	t.Parallel()
 	r := newSeamRig(&answeringProvider{in: 5, out: 5}, nil)
-	if _, err := r.complete(t, dev, turnUse); err != nil {
+	if _, err := r.complete(t, dev, intakeUse); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	if recs := r.flushed(t); len(recs) != 1 || recs[0].TotalTokens != 10 {
@@ -229,7 +227,7 @@ func TestAnUncountedSpendStillReturnsTheCompletionAndIsRecorded(t *testing.T) {
 	t.Parallel()
 	meter := &countingMeter{err: errors.New("counter unreachable")}
 	r := newSeamRig(&answeringProvider{in: 10, out: 10}, meter)
-	got, err := r.complete(t, dev, turnUse)
+	got, err := r.complete(t, dev, intakeUse)
 	if err != nil {
 		t.Fatalf("a charge failure was propagated as a completion failure: %v", err)
 	}
@@ -248,7 +246,7 @@ func TestAFailedCallIsRecordedAndChargedWhatItReported(t *testing.T) {
 	t.Parallel()
 	meter := &countingMeter{}
 	r := newSeamRig(&answeringProvider{err: errors.New("upstream 500")}, meter)
-	if _, err := r.complete(t, dev, turnUse); err == nil {
+	if _, err := r.complete(t, dev, intakeUse); err == nil {
 		t.Fatal("the provider error was swallowed")
 	}
 	if meter.calls != 0 {
@@ -261,7 +259,7 @@ func TestAFailedCallIsRecordedAndChargedWhatItReported(t *testing.T) {
 
 	billed := newSeamRig(&answeringProvider{in: 40, out: 2, err: errors.New("cut off"),
 		completion: true}, meter)
-	if _, err := billed.complete(t, dev, turnUse); err == nil {
+	if _, err := billed.complete(t, dev, intakeUse); err == nil {
 		t.Fatal("the provider error was swallowed")
 	}
 	if meter.spent != 42 {
@@ -271,6 +269,10 @@ func TestAFailedCallIsRecordedAndChargedWhatItReported(t *testing.T) {
 		t.Fatalf("recorded %+v, want one failed call of 42 tokens", recs)
 	}
 }
+
+// titleUse is a call the assistant's turn makes beside its rounds, the one kind a
+// turn's meter is charged for ([auxspend.Use.Budget]).
+var titleUse = auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle, TurnID: "t-1"}
 
 // turnBudget is a turn's meter as the seam reaches it: what it was asked to
 // record, and the refusal it holds, if any.
@@ -285,17 +287,17 @@ func (b *turnBudget) Held(context.Context) error {
 	return b.held
 }
 
-// A TURN'S CALL IS CHARGED THROUGH THE TURN'S OWN METER, never beside it: the
+// A CALL OF THE ASSISTANT'S TURN IS CHARGED THROUGH THE TURN'S OWN METER, never beside it: the
 // counters are the same either way, but only through the meter does the turn
 // learn of a window the call filled, so its next round is refused before it is
-// sent and billed. A call carrying no meter (between two segments) is charged
-// on the seat's recorder.
-func TestATurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
+// sent and billed. A call carrying no meter, a background pass's, is charged on
+// the seat's recorder.
+func TestAnAssistantTurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
 	t.Parallel()
 	seat := &countingMeter{}
 	r := newSeamRig(&answeringProvider{in: 700, out: 300}, seat)
 	budget := &turnBudget{}
-	use := turnUse
+	use := titleUse
 	use.Budget = budget
 	if _, err := r.complete(t, dev, use); err != nil {
 		t.Fatalf("Complete: %v", err)
@@ -312,7 +314,7 @@ func TestATurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
 		t.Errorf("the turn's meter was asked %d times before the call, want once", budget.asked)
 	}
 
-	if _, err := r.complete(t, dev, turnUse); err != nil {
+	if _, err := r.complete(t, dev, intakeUse); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	if seat.spent != 1000 {
@@ -323,7 +325,7 @@ func TestATurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
 // A CALL THE TURN'S METER ALREADY REFUSES IS NOT MADE: it would be billed by
 // the vendor and its charge refused. Nothing is charged or recorded, and the
 // caller gets the budget's refusal.
-func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
+func TestACallTheAssistantTurnsMeterRefusesIsNotMade(t *testing.T) {
 	t.Parallel()
 	provider := &answeringProvider{in: 700, out: 300}
 	seat := &countingMeter{}
@@ -331,7 +333,7 @@ func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
 	budget := &turnBudget{held: &toolloop.BudgetError{
 		Scope: "agent", Used: 1600, Limit: 1000, Period: period.Day, Window: "2026-09-23",
 	}}
-	use := turnUse
+	use := titleUse
 	use.Budget = budget
 
 	_, err := r.complete(t, dev, use)
@@ -372,7 +374,7 @@ func TestTheRecordsDayIsTheDayTheCounterWasCharged(t *testing.T) {
 		}
 		return ended.Add(time.Second)
 	})
-	if _, err := r.complete(t, dev, turnUse); err != nil {
+	if _, err := r.complete(t, dev, intakeUse); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	if len(meter.at) != 1 {
@@ -432,7 +434,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 		return u.In(period.Day).Used
 	}
 
-	call(dev, turnUse)
+	call(dev, intakeUse)
 	if day(coord.OrgScope) != 42 || day(scopeOf(t, c, dev)) != 42 {
 		t.Fatalf("a seat's call: company %d, seat %d — want 42 on both",
 			day(coord.OrgScope), day(scopeOf(t, c, dev)))
@@ -453,7 +455,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	for _, rec := range pub.records(t) {
 		byPurpose[rec.Purpose] = rec
 	}
-	if seat := byPurpose[types.AuxWakeTriage]; seat.Agent == "" || seat.ActorSeat != "" {
+	if seat := byPurpose[types.AuxIntake]; seat.Agent == "" || seat.ActorSeat != "" {
 		t.Errorf("a seat's call was recorded as %+v, want the seat by its agent id", seat)
 	}
 	for _, purpose := range []types.AuxPurpose{types.AuxAssistantTitle, types.AuxProviderProbe} {
@@ -476,7 +478,7 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 	e := &Engine{backends: &Backends{Fleet: fleet}, clock: fixedClock(budgetNow)}
 	seam := auxiliarySeam{org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now,
 		clock: e.budgetClock}
-	member, err := seamMember(seam, &answeringProvider{in: 30, out: 12}, free, turnUse)
+	member, err := seamMember(seam, &answeringProvider{in: 30, out: 12}, free, intakeUse)
 	if err != nil {
 		t.Fatalf("recordedMembers: %v", err)
 	}
@@ -536,7 +538,7 @@ func (p chargedRun) Complete(_ context.Context, req llm.Request) (*llm.Completio
 func TestAnAssistantTurnIsCountedInEachDayItWasCharged(t *testing.T) {
 	t.Parallel()
 	r := newSeamRig(chargedRun{requests: []llm.Usage{{Input: 100, Output: 10}, {Input: 200, Output: 20}}}, nil)
-	member, err := seamMember(r.seam, r.provider, dev, turnUse)
+	member, err := seamMember(r.seam, r.provider, dev, intakeUse)
 	if err != nil {
 		t.Fatalf("recordedMembers: %v", err)
 	}

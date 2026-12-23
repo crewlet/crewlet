@@ -17,9 +17,9 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, use := range map[string]auxspend.Use{
 		"the zero value":     {},
-		"no purpose":         {Stage: types.AuxStageTurn},
-		"an unknown purpose": {Stage: types.AuxStageTurn, Purpose: "a_later_worker"},
-		"no stage":           {Purpose: types.AuxWakeTriage},
+		"no purpose":         {Stage: types.AuxStageBackground},
+		"an unknown purpose": {Stage: types.AuxStageBackground, Purpose: "a_later_worker"},
+		"no stage":           {Purpose: types.AuxIntake},
 		// A TURN'S METER ON THE BACKGROUND STAGE would hold a pass that
 		// serves no turn on a meter nothing asks again.
 		"a background pass carrying a turn's meter": {Stage: types.AuxStageBackground,
@@ -28,11 +28,6 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 		if err := use.Validate(); !errors.Is(err, auxspend.ErrUnattributed) {
 			t.Errorf("%s: Validate = %v, want ErrUnattributed", name, err)
 		}
-	}
-	ok := auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage, TurnID: "t-1",
-		Budget: openBudget{}}
-	if err := ok.Validate(); err != nil {
-		t.Errorf("a turn's call with its meter: %v", err)
 	}
 	asked := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 		TurnID: "t-1", Budget: openBudget{}}

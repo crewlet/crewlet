@@ -93,7 +93,7 @@ func (t *storeTake) keep(ctx context.Context, take *sandbox.MemoryTake, change e
 	size, store, err := t.rebuilt(ctx, change, at)
 	switch {
 	case errors.Is(err, errStoreMeasured) && ctx.Err() == nil:
-		take.LeftOut.AddSized(change.Path, executorkeep.LeftStillRunning, size)
+		take.LeftOut.AddStore(change.Path, executorkeep.LeftStillRunning, size)
 		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("executor: taking the seat's store %q: %w", change.Path, ctx.Err())
@@ -103,7 +103,7 @@ func (t *storeTake) keep(ctx context.Context, take *sandbox.MemoryTake, change e
 	case err != nil:
 		log.WarnContext(ctx, "harness_store_refused", "harness", t.harness, "store", change.Path, "bytes", size,
 			"detail", err.Error())
-		take.LeftOut.AddSized(change.Path, executorkeep.LeftStoreRefused, size)
+		take.LeftOut.AddStore(change.Path, executorkeep.LeftStoreRefused, size)
 		t.became(change.Path, executorkeep.LeftStoreRefused)
 		return nil
 	case change.Base != nil && change.Base.Digest == store.Digest:

@@ -16,7 +16,7 @@ var issueReportFingerprint = strings.Repeat("ab", 32)
 
 func (h *fleetHarness) issueReport(status coord.IssueReportStatus, at time.Time) coord.IssueReport {
 	return coord.IssueReport{Fingerprint: issueReportFingerprint, Class: "engine.panicked",
-		Status: status, FirstSent: at, ClaimedAt: at}
+		Status: status, FirstAt: at, ClaimedAt: at}
 }
 
 func closedToEverybody(coord.IssueReport) bool { return false }
@@ -89,6 +89,31 @@ var issueReportCases = []fleetCase{{
 		all, listErr := h.f.ListIssueReports(h.ctx)
 		if listErr != nil || len(all) != 1 || all[0].Fingerprint != issueReportFingerprint {
 			h.t.Errorf("ListIssueReports = %+v, %v; want the one record", all, listErr)
+		}
+	},
+}, {
+	// ROOM IS MADE AT A VERSION, so a node that read a record just before another
+	// wrote it again takes nothing the other one wrote.
+	name: "a delete holds only at the version it read",
+	fn: func(h *fleetHarness) {
+		first, _, err := h.f.ClaimIssueReport(h.ctx, h.issueReport(coord.IssueReportUnsent, h.now()), openToEverybody)
+		if err != nil {
+			h.t.Fatalf("claim: %v", err)
+		}
+		latest, _, err := h.f.ClaimIssueReport(h.ctx, h.issueReport(coord.IssueReportUnsent, h.now()), openToEverybody)
+		if err != nil {
+			h.t.Fatalf("claim: %v", err)
+		}
+		for _, version := range []uint64{first.Version, 0} {
+			if gone, err := h.f.DeleteIssueReport(h.ctx, issueReportFingerprint, version); err != nil || gone {
+				h.t.Errorf("a delete at version %d = %v, %v; want it refused", version, gone, err)
+			}
+		}
+		if gone, err := h.f.DeleteIssueReport(h.ctx, issueReportFingerprint, latest.Version); err != nil || !gone {
+			h.t.Errorf("a delete at the newest version = %v, %v; want the record gone", gone, err)
+		}
+		if all, err := h.f.ListIssueReports(h.ctx); err != nil || len(all) != 0 {
+			h.t.Errorf("after it, %+v, %v are left", all, err)
 		}
 	},
 }, {

@@ -214,12 +214,7 @@ func gibWords(t *testing.T, bytes int64) string {
 	case (24*bytes+24)%gib < 48:
 		// A WHOLE NUMBER OF TWENTY-FOURTHS: the access log's 128 MiB, an
 		// eighth, beside a sum in sixths. No vulgar fraction spells it, so
-		// the pages write it to one decimal, as [gibText] does (229.3).
-		return gibText(bytes) + " GiB"
-	case (48*bytes+48)%gib < 96:
-		// A WHOLE NUMBER OF FORTY-EIGHTHS: the advisor log's 64 MiB, a
-		// sixteenth, beside a sum in twenty-fourths, written to one decimal
-		// as well (229.5).
+		// the pages write it to one decimal, as [gibText] does (229.9).
 		return gibText(bytes) + " GiB"
 	}
 	t.Fatalf("%d bytes is no whole or half GiB; teach gibWords and the pages "+

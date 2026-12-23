@@ -25,7 +25,7 @@ func (f *kubeFixture) use(t *testing.T, boxes *sandbox.KubeBoxes, box sandbox.Sa
 	f.cluster.Advance(time.Second)
 	f.cluster.SetMetrics(box.ID(), strconv.FormatInt(cpu, 10)+"m", strconv.FormatInt(memory, 10)+"Mi",
 		15*time.Second)
-	if err := boxes.Meter(t.Context(), nil); err != nil {
+	if _, err := boxes.Meter(t.Context(), nil); err != nil {
 		t.Fatalf("Meter: %v", err)
 	}
 	f.cluster.ClearMetrics()

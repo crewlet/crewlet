@@ -152,7 +152,7 @@ func TestTheDutyTrainsAnIndexAndItsRolloutConverges(t *testing.T) {
 			return err
 		}
 		if report.Method != search.Stage1IVF || report.Stale ||
-			report.IVFGeneration != state.Head.Generation {
+			report.Index != state.Head.Name() {
 			return fmt.Errorf("the first stage reports %+v at rest", report)
 		}
 		if len(hits) != 5 {
@@ -166,9 +166,9 @@ func TestTheDutyTrainsAnIndexAndItsRolloutConverges(t *testing.T) {
 	// A DAY LATER THE DUTY MEASURES IT AGAIN, against the corpus as it is
 	// then — one record, which re-files nothing and keeps the generation.
 	now = now.Add(search.IVFMeasureInterval)
-	published, err := duty.Tick(ctx)
-	if err != nil || published != 1 {
-		t.Fatalf("a day on, the tick published %d record(s): %v", published, err)
+	sent, err := duty.Tick(ctx)
+	if err != nil || sent != 1 {
+		t.Fatalf("a day on, the tick published %d record(s): %v", sent, err)
 	}
 	h.drain()
 	measured, err := search.IndexStateOf(t.Context(), duty, embedder.width)
@@ -205,15 +205,25 @@ func TestTheDutyTrainsAnIndexAndItsRolloutConverges(t *testing.T) {
 			"on everything after it", budget.open.Load())
 	}
 
-	// AND EVERY RECORD THE DUTY PUBLISHED IS AT THE BASE VERSION: every kind
-	// it writes, the index's included, is in the base format.
-	for version, kinds := range publishedVersions(t, h) {
-		for kind := range kinds {
-			if want := 1; version != want {
-				t.Fatalf("the duty published %s records at version %d, want %d",
-					kind, version, want)
-			}
+	// AND A NODE THAT RE-ANCHORED ITS COPY OF THE LOG, and so applies it at another
+	// generation than the duty's node, files every row of it and has the measurement.
+	h.peerFilesEveryRow(measured)
+
+	// AND EVERY RECORD THE DUTY PUBLISHED IS AT THE LOWEST VERSION THAT READS IT: the
+	// two that name the index, and no other, wait for a build that reads the name.
+	seen := map[search.Op]int{}
+	for _, env := range published(t, h) {
+		seen[env.Op]++
+		want := 1
+		if env.Op == search.OpReassign || env.Op == search.OpMeasure {
+			want = 2
 		}
+		if env.V != want {
+			t.Fatalf("the duty published a %s record at version %d, want %d", env.Op, env.V, want)
+		}
+	}
+	if seen[search.OpCentroids] == 0 || seen[search.OpReassign] == 0 || seen[search.OpMeasure] == 0 {
+		t.Fatalf("the duty published %v, want an index, its batches and its measurement among them", seen)
 	}
 }
 
@@ -316,7 +326,7 @@ func boundedDuty(t *testing.T, h *embedHarness, embedder topicalEmbedder, standi
 	t.Helper()
 	duty, err := search.NewEmbedder(search.EmbedDeps{
 		Publisher: h.publisher, Estate: h.db.Replicated().Reader(), Log: search.Domain{}.Stream().Name,
-		Standing: standing, Embedder: embedder, Model: embedModel,
+		Standing: standing, Restored: h.view, Embedder: embedder, Model: embedModel,
 		Corpora:  []search.Corpus{search.TaskCorpus{DB: h.db.Replicated().Reader()}},
 		Now:      now,
 		Budget:   budget,
@@ -433,20 +443,6 @@ func published(t *testing.T, h *embedHarness) []search.RecordEnvelope {
 			t.Fatal(err)
 		}
 		out = append(out, env)
-	}
-	return out
-}
-
-// publishedVersions is every record version on the log, with the subject
-// kinds written at it.
-func publishedVersions(t *testing.T, h *embedHarness) map[int]map[search.Source]bool {
-	t.Helper()
-	out := map[int]map[search.Source]bool{}
-	for _, env := range published(t, h) {
-		if out[env.V] == nil {
-			out[env.V] = map[search.Source]bool{}
-		}
-		out[env.V][env.Subject.Source] = true
 	}
 	return out
 }

@@ -36,6 +36,11 @@
   - `internal/sandbox.TestAHomesFigureIsHeldAtTheLargest`
   - `internal/sandbox.TestAPassOfTheHomeCellCountsEachHomeAtItsBoundSizeOnTheAPIServersClock`
   - `internal/api.TestTheUsageTotalsCarryTheBoxHomeMeter`
+  - `internal/sandbox.TestAPassSaysWhatTheBoxesUseTogether`
+  - `internal/sandbox.TestAPassSaysHowMuchOfEachQuotaOnABoxIsTaken`
+  - `internal/sandbox.TestAQuotaThatCannotBeReadIsNotSaidToBeNone`
+  - `internal/sandbox.TestAPassThatFailedSaysWhatItRead`
+  - `internal/engine.TestTheNodeThatCountsTheBoxesOnKubernetesSaysWhatTheyUse`
 - **Measured:** a box meter shard at its widest (43 boxes of 64-byte UIDs, every figure and instant at its largest, and its last pass) is 14,708 bytes, and a box home meter shard at its widest (109 homes) 16,230, within the positions register's small value bound of 16,384. Both hash unevenly to their 32 shards: simulated, some box meter shard is likely full from about 850 boxes, live and retained, of the 1,376 it files, and some home shard 0.3% of the time at 2,400 homes and 11% at 2,700, of the 3,488.
 - **Tag-status:** unreleased
 
@@ -139,6 +144,18 @@ past the request, and its request until then. The `box_home_meter` class
 holds them in 32 shards of up to 109 homes, by the claim's UID, filed, folded
 and judged stale as a box is. No node counts a claim's end: a claim deleted
 between two passes loses at most the time since the last.
+
+**The same pass says what the boxes use now**, which no node can: each measures
+the machine it runs on, and a box's pod is on another. It says how many are open,
+what the cluster measures of them together, and how much of the namespace's quota
+they have taken, on a row of the counting node's status record
+(`box_pods_status.<node>`,
+[ADR-0175](0175-a-coordination-read-is-given-the-time-its-bytes-take-to-cross.md)).
+It is a reading, not a count: the next one replaces it, and a pass that reads none
+withdraws it. The quota is read last and nothing else waits on it, so an engine
+whose account may not list quotas counts as before and says the quota is not known.
+What the cluster's machines use is not read: that takes rights on the whole cluster,
+and the engine has them in its boxes' namespace alone.
 
 **The totals read the meter after the epoch's mark, from the store's leader.**
 A box or box home meter that holds less than the largest totals answered under

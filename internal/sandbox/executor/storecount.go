@@ -18,14 +18,43 @@ import (
 // collection alike ([Runner.Collect]): a store the box's files cannot be read
 // off a byte at a time.
 type storeCounted interface {
-	// storeRequests is the requests the store holds for the run; ok is false
-	// while the run has not recorded where it began in the store.
-	storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (requests int, ok bool, err error)
+	// storeRequests is what the store holds of the run; ok is false while the
+	// run has not recorded where it began in the store.
+	storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (held storeTally, ok bool, err error)
+}
+
+// storeTally is what a store holds of a run ([storeCounted]).
+type storeTally struct {
+	// requests is the requests known to be the run's.
+	requests int
+	// unplaced is how many of the store's logs could not be told to be the run's
+	// or another's, whose requests are not among them, and names the first few.
+	unplaced int
+	names    []string
+}
+
+// named is the logs in names and how many more there are.
+func (t storeTally) named() string {
+	names := strings.Join(t.names, ", ")
+	if n := t.unplaced - len(t.names); n > 0 {
+		names += fmt.Sprintf(" and %d more", n)
+	}
+	return names
 }
 
 // errStoreAnswer is a store the box answered for with no count: a file that is
 // not the store its harness writes, which a retry would read again.
 var errStoreAnswer = errors.New("executor: the run's session store does not read as its harness writes it")
+
+// uncountedStore is an [errStoreAnswer] whose store says why, for the failure of
+// a capped run ([uncountedCapWhat]).
+type uncountedStore struct{ what string }
+
+func (e *uncountedStore) Error() string {
+	return "executor: the record of the run's requests " + e.what
+}
+
+func (e *uncountedStore) Unwrap() error { return errStoreAnswer }
 
 // storeCountWait bounds one count asked of the box, which answers
 // [errStoreAnswer] past it: 32 s, as [sandbox.FailureReadWait] bounds the
@@ -75,11 +104,11 @@ type storeCount struct {
 // Read implements [boxCount].
 func (c *storeCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
 	box = homeFiles(box)
-	n, ok, err := c.harness.storeRequests(ctx, box, PathsFor(box))
+	held, ok, err := c.harness.storeRequests(ctx, box, PathsFor(box))
 	if err != nil || !ok {
 		return c.most, err
 	}
-	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, n), InFlight: c.inFlight}
+	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, held.requests), InFlight: c.inFlight}
 	return c.most, nil
 }
 
@@ -95,18 +124,18 @@ func (c *storeCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Req
 // tick. NOT COUNTED, only at the cap's own stop: the first of a summary asked
 // twice for an empty answer, and both of a summary that fails (Hermes's code).
 // Nor an auxiliary call (a compression's summary, a title), which is spend.
-func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
+func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (storeTally, bool, error) {
 	raw, err := box.ReadFile(ctx, paths.HermesRunStart())
 	if err != nil {
-		return 0, false, fmt.Errorf("executor: reading where the run began in its Hermes session: %w", err)
+		return storeTally{}, false, fmt.Errorf("executor: reading where the run began in its Hermes session: %w", err)
 	}
 	session, from, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
 	after := lineCount(from)
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return 0, false, nil
+		return storeTally{}, false, nil
 	}
 	if !ok || after < 0 || !sandbox.ValidSessionID(session) {
-		return 0, false, fmt.Errorf("executor: where the run began in its Hermes session reads %q: %w",
+		return storeTally{}, false, fmt.Errorf("executor: where the run began in its Hermes session reads %q: %w",
 			firstLine(string(raw), transcriptDetailLimit), errStoreAnswer)
 	}
 	q := shellword.Quote
@@ -114,13 +143,13 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 		q(paths.HermesStateDB()), q(session), after)), storeCountWait),
 		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
-		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session: %w", err)
+		return storeTally{}, false, fmt.Errorf("executor: counting the run's requests in its Hermes session: %w", err)
 	}
 	count, said := strings.CutPrefix(hermesCarryAnswer(res), "crewlet-carry ok ")
 	n, err := strconv.Atoi(count)
 	if !said || err != nil || n < 0 {
-		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session answered %q: %s: %w",
+		return storeTally{}, false, fmt.Errorf("executor: counting the run's requests in its Hermes session answered %q: %s: %w",
 			firstLine(res.Stdout, transcriptDetailLimit), firstLine(res.Stderr, transcriptDetailLimit), errStoreAnswer)
 	}
-	return n, true, nil
+	return storeTally{requests: n}, true, nil
 }

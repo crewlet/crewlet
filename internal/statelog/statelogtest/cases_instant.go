@@ -135,7 +135,7 @@ func instantNode(t *testing.T, new Factory, records []suiteRecord, zone *time.Lo
 		runner, buildErr := statelog.NewRunner(statelog.RunnerDeps{
 			Domain: c.Domain, Spec: spec, Applier: applier, Verifier: verifier,
 			Fetch: log, Log: log, Node: node, DB: db, Now: clock,
-			Checkpoint: at.At, CheckpointStoredAt: at.StoredAt, OnDrained: drained,
+			Checkpoint: at.At, CheckpointStoredAt: at.StoredAt, NewestStoredAt: at.NewestAt, OnDrained: drained,
 		})
 		if buildErr != nil {
 			t.Fatalf("build %s's applier: %v", name, buildErr)

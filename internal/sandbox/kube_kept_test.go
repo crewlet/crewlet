@@ -1273,7 +1273,7 @@ func TestTheSweepDeletesOnlyAClaimANodeLeftUnchanged(t *testing.T) {
 	}
 	left, written := orphan(), orphan()
 	meter := func() {
-		if err := homes.Meter(t.Context(), nil); err != nil {
+		if _, err := homes.Meter(t.Context(), nil); err != nil {
 			t.Fatalf("Meter: %v", err)
 		}
 	}

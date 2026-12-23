@@ -51,6 +51,7 @@ function finding(patch: Partial<AdvisorKeptFinding> = {}): AdvisorKeptFinding {
     path: "",
     entries: null,
     explanation: null,
+    look: null,
     state: "open",
     close_reason: null,
     ineffective: null,
@@ -275,6 +276,40 @@ test("each row says its numbers and what became of it, and Details when it was c
   expect(await within(fresh).findByText(/checked 4 minutes ago/)).toBeDefined();
 });
 
+// A CAUSE THE ADVISOR'S MODEL FOUND IS SAID ON THE LIST, so a reader knows which findings
+// are explained without opening each, and Details say it in place of the model's
+// explanation, which only retells the numbers. A look that found none adds nothing.
+//
+// Mutations, each red: mark one that found no cause; say the explanation beside it.
+test("a row says a cause was found, and Details say which", async () => {
+  const look = (outcome: string, cause: string) => ({
+    at: ago(20.5),
+    outcome,
+    cause,
+    advice: "",
+    read: [],
+  });
+  const { answer } = engine([
+    finding({
+      title: "Explained one",
+      explanation: "It came up 14 times.",
+      look: look("by_hand", "The sign-in ran out."),
+    }),
+    finding({ title: "Unclear one", look: look("unclear", "The disk has room.") }),
+  ]);
+  mount(answer);
+  await screen.findByText("Explained one");
+  expect(screen.getAllByText(/cause found/)).toHaveLength(1);
+  const row = screen
+    .getAllByRole("listitem")
+    .find((li) => li.textContent?.includes("Explained one"))!;
+  expect(row.textContent).toContain("cause found 20 minutes ago");
+  fireEvent.click(within(row).getByRole("button", { name: /Details/ }));
+  expect(await within(row).findByText("The Advisor's model looked into it:")).toBeDefined();
+  expect(row.textContent).toContain("The sign-in ran out.");
+  expect(row.textContent).not.toContain("It came up 14 times.");
+});
+
 test("a fix's press says what it does and opens its Apply in place, on a re-check", async () => {
   const add = finding({
     title: "Add a seat",
@@ -314,8 +349,9 @@ test("Snooze and Dismiss send the person's answer and read the list again", asyn
   const reads = () => asked.filter((q) => q.name === "advisor_findings").length;
   const before = reads();
   fireEvent.click(screen.getByRole("button", { name: "More for Noisy alarm" }));
+  const dismiss = await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" }));
+    fireEvent.click(dismiss);
   });
   await waitFor(() =>
     expect(sent.find((r) => r.path === `/advisor/findings/${f.id}/decision`)?.body).toEqual({
@@ -496,8 +532,9 @@ test("a snoozed finding is listed apart, says until when, and can be woken", asy
   const change = screen.getByText("What to change").closest("section, [role=region], div")!;
   expect(within(change as HTMLElement).queryByText("Quiet one")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for Quiet one" }));
+  const end = await screen.findByRole("menuitem", { name: "End the snooze" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "End the snooze" }));
+    fireEvent.click(end);
   });
   await waitFor(() =>
     expect(sent.find((r) => r.path === `/advisor/findings/${quiet.id}/decision`)?.body).toEqual({
@@ -572,6 +609,93 @@ test("findings of one class are one row, each subject inside it with its own fix
   expect(within(inside).getByRole("button", { name: /More for Seat 3/ })).toBeDefined();
 });
 
+// WHAT THE WHOLE COMPANY IS THE SUBJECT OF is told apart by what each says: two bugs of
+// Crewlet's own had no name inside their row, and its line was the first one's alone.
+// They are counted as findings, since they are about one company, and the row's own line
+// is the sentence they share.
+test("findings of one class about the company are each named by their own headline", async () => {
+  const bug = (what: string) =>
+    finding({
+      class: "engine.defect",
+      key: `engine.defect:company:#${what}`,
+      title: "Crewlet hit a bug in its own code.",
+      headline: `Crewlet first met this bug of its own 2 days ago: ${what}.`,
+      severity: "note",
+      subject: { kind: "company", id: "", name: "", seat: "", unit: "", schedule: "" },
+      stats: [
+        {
+          key: "first_met_hours",
+          label: "First met",
+          value: 48,
+          unit: "hours",
+          was: null,
+          better: null,
+        },
+      ],
+    });
+  const { answer } = engine([bug("a panic in the scheduler"), bug("a lost message")]);
+  mount(answer);
+  fireEvent.click(await screen.findByRole("button", { name: /Details/ }));
+  const lines = [...document.querySelectorAll(".crewlet-attention-list__line")].map(
+    (l) => l.textContent,
+  );
+  expect(lines).toEqual(["Worth knowing: 2 findings: Crewlet hit a bug in its own code."]);
+  const inside = await screen.findByRole("list", { name: "Each of the 2 findings" });
+  const said = [
+    "Crewlet first met this bug of its own 2 days ago: a panic in the scheduler.",
+    "Crewlet first met this bug of its own 2 days ago: a lost message.",
+  ];
+  expect(
+    within(inside)
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  ).toEqual(said);
+  for (const name of said)
+    expect(within(inside).getByRole("button", { name: `More for ${name}` })).toBeDefined();
+});
+
+// SEVERAL ABOUT ONE THING ARE SO MANY FINDINGS, never so many of the thing: two about one
+// node read as "2 nodes", each under the same name.
+test("findings about one node are counted as findings, each named by its own headline", async () => {
+  const about = (headline: string) =>
+    finding({
+      class: "node.lost_work",
+      title: "A node lost work.",
+      headline,
+      subject: { kind: "node", id: "node-1", name: "node-1", seat: "", unit: "", schedule: "" },
+    });
+  const said = ["node-1 lost 3 runs.", "node-1 lost 5 messages."];
+  const { answer } = engine(said.map(about));
+  mount(answer);
+  fireEvent.click(await screen.findByRole("button", { name: /Details/ }));
+  const inside = await screen.findByRole("list", { name: "Each of the 2 findings" });
+  expect(
+    within(inside)
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual(said);
+});
+
+// ANOTHER SENTENCE IS ANOTHER CONDITION, whatever its class: agents paused for two reasons
+// read as one row under the first reason.
+test("findings of one class that say something else are rows of their own", async () => {
+  const paused = (because: string) =>
+    finding({ class: "seat.paused", title: `Paused because ${because}.`, severity: "costs" });
+  const { answer } = engine([
+    paused("its sign-in was refused"),
+    paused("its sandbox ran out of memory"),
+    paused("its sign-in was refused"),
+  ]);
+  mount(answer);
+  await screen.findByText(/ran out of memory/);
+  const lines = [...document.querySelectorAll(".crewlet-attention-list__line")].map(
+    (l) => l.textContent,
+  );
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toContain("2 seats: Paused because its sign-in was refused.");
+  expect(lines[1]).toContain("Paused because its sandbox ran out of memory.");
+});
+
 // ASK CREWLET ABOUT THIS opens the finding's own page with the question in the
 // box of a new conversation, for the person to send: never sent for them,
 // never asked in the conversation open, and never naming the finding by its
@@ -583,8 +707,9 @@ test("Ask Crewlet about this drafts a question on the finding's page, never send
   mount(answer, "findings", control);
   await screen.findByText("Slow reviews");
   fireEvent.click(screen.getByRole("button", { name: "More for Slow reviews" }));
+  const ask = await screen.findByRole("menuitem", { name: "Ask Crewlet about this" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask Crewlet about this" }));
+    fireEvent.click(ask);
   });
   expect(asked).toEqual([]);
   expect(about).toHaveLength(1);
@@ -622,8 +747,9 @@ test("a finding's ask action drafts its own question", async () => {
   // A PRESS THAT CHANGES NOTHING IS NO BUTTON ON A ROW: it is in its menu.
   expect(screen.queryByRole("button", { name: /Ask about the cap/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for Capped runs" }));
+  const ask = await screen.findByRole("menuitem", { name: "Ask about the cap" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask about the cap" }));
+    fireEvent.click(ask);
   });
   expect(about).toEqual([{ question, send: false }]);
 });
@@ -635,11 +761,13 @@ test("a dismissal's toast offers Undo, which reopens it", async () => {
   mount(answer);
   await screen.findByText("Wrong one");
   fireEvent.click(screen.getByRole("button", { name: "More for Wrong one" }));
+  const dismiss = await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss: it's wrong" }));
+    fireEvent.click(dismiss);
   });
+  const undo = await screen.findByRole("button", { name: "Undo" });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    fireEvent.click(undo);
   });
   await waitFor(() =>
     expect(

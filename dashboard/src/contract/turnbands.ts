@@ -54,9 +54,9 @@ export const ABSORBED: Readonly<Record<string, string>> = {
   // The stat strip, the header and the turn record.
   agent_turn_completed: "the turn's header and record",
   turn_completed: "the turn's header and record",
-  // What auxiliary calls spent: the in-turn records as the Tokens fact's
-  // "+N auxiliary".
-  auxiliary_spend: "the Tokens fact",
+  // What auxiliary calls spent: no turn's cost, and a person's question to
+  // the Assistant names its own.
+  auxiliary_spend: "the Spend page",
 };
 
 /**

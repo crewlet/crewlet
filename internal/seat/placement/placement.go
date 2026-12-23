@@ -126,7 +126,8 @@ const (
 	// the atlas wake duty, the state logs' trim, the
 	// embedding duty, the identity sweep, the object store's collector, the
 	// storage count, the trash reaper, Chatlet's message horizon, the
-	// code-retention duty, the box meter and the delegated decisions sweep.
+	// code-retention duty, the box meter, the machine history and the
+	// delegated decisions sweep.
 	// Exactly one node does each at a time; a fleet with none of these does
 	// none of them.
 	RoleWorkers NodeRole = "workers"

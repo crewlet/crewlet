@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -26,17 +25,21 @@ var log = logging.Get("issuereport")
 const (
 	// ResendWindow is how long a report the relay accepted holds its
 	// fingerprint off, company-wide: the promise "once per seven days",
-	// counted from the outcome's write on the register's clock ([mayResend]).
+	// counted from the outcome's write on the register's clock ([mayWrite]).
 	ResendWindow = 7 * 24 * time.Hour
 	// failedRetryAfter is how long a report the relay never accepted waits,
 	// from the outcome's write on the register's clock: nothing was filed, so
 	// the promise does not hold it, and a day keeps a relay's outage from
 	// being retried by every node at every occurrence.
 	failedRetryAfter = 24 * time.Hour
-	// sendingLease is how long a claim stands with no settle, from the
-	// instant the register took it, on the register's clock: long past [maxAttempts] of its requests and waits, so it only
-	// lapses on a node that died mid-send. The relay then answers the retry
-	// as a duplicate.
+	// keptAfresh is how long a report kept in the record alone stands before an
+	// occurrence writes it again: once a day while a defect goes on, so its
+	// record's age says whether it still does.
+	keptAfresh = 24 * time.Hour
+	// sendingLease is how long a claim stands with no settle, from the instant
+	// the register took it, on the register's clock: long past [maxAttempts] of
+	// its requests and waits, so it only lapses on a node that died mid-send.
+	// The relay then answers the retry as a duplicate.
 	sendingLease = time.Hour
 	// maxAttempts bounds one send, and its waits double from [retryBase] to
 	// [retryCeiling]: about eight minutes in all.
@@ -54,17 +57,18 @@ const (
 	// than a detail worth keeping.
 	maxTrackers = 1024
 	// MaxReports bounds the records a company keeps. One record is a class at
-	// one function, so only a panicking engine grows them, and this many
-	// defects are past what another report could add.
+	// one function, so they are years of defects or an engine failing
+	// everywhere, and past it the oldest gives way ([Reporter.makeRoom]).
 	MaxReports = 256
 )
 
-// Store is the fleet's sent record, as this package uses it.
+// Store is the company's record of its engine's defects, as this package uses it.
 type Store interface {
 	IssueReport(ctx context.Context, fingerprint string) (coord.IssueReport, bool, error)
 	ListIssueReports(ctx context.Context) ([]coord.IssueReport, error)
 	ClaimIssueReport(ctx context.Context, want coord.IssueReport, open func(coord.IssueReport) bool) (coord.IssueReport, bool, error)
 	SettleIssueReport(ctx context.Context, r coord.IssueReport) (coord.IssueReport, bool, error)
+	DeleteIssueReport(ctx context.Context, fingerprint string, version uint64) (bool, error)
 	// The register's clock, which a send under way is aged on.
 	coord.StoreClocks
 }
@@ -90,23 +94,22 @@ type Config struct {
 	Now       func() time.Time
 }
 
-// Reporter takes typed signals from the wired sites and sends what crosses a
-// threshold. Off, it does nothing at all: see [Reporter.SetEnabled].
+// Reporter takes typed signals from the wired sites, and records what crosses a
+// threshold for the company. Whether it is sent as well is the company's to say
+// ([Reporter.SetEnabled]).
 type Reporter struct {
 	cfg Config
-	// setting is the company's choice as this node applied it, and active is
-	// that choice on a build that may report: what every path here reads.
+	// setting is the company's choice as this node applied it, and sends is
+	// that choice on a build that may report. COUNTING GOES BY NEITHER.
 	setting atomic.Bool
-	active  atomic.Bool
+	sends   atomic.Bool
 	sending atomic.Bool
 	queue   chan pending
-	// shadow is whether an alarm in [ShadowAlarms] stands in the fleet, and
-	// moving whether it hands seats between nodes by design, both as last
+	// shadow is whether an environment alarm stands in the fleet ([shadowing]),
+	// and moving whether it hands seats between nodes by design, both as last
 	// read: true until a read answers, so an unread fleet counts nothing.
 	shadow atomic.Bool
 	moving atomic.Bool
-	// enabled wakes the fleet watch when the reporter turns on.
-	enabled chan struct{}
 
 	mu       sync.Mutex
 	trackers map[trackerKey]*tracker
@@ -116,7 +119,8 @@ type Reporter struct {
 	cancelSend context.CancelFunc
 }
 
-// New builds a reporter, off until [Reporter.SetEnabled] says otherwise.
+// New builds a reporter that counts from the start and sends nothing until
+// [Reporter.SetEnabled] says so.
 func New(cfg Config) *Reporter {
 	if cfg.Client == nil {
 		cfg.Client = NewClient()
@@ -130,25 +134,17 @@ func New(cfg Config) *Reporter {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	r := &Reporter{cfg: cfg, queue: make(chan pending, queueDepth), enabled: make(chan struct{}, 1)}
+	r := &Reporter{cfg: cfg, queue: make(chan pending, queueDepth), trackers: map[trackerKey]*tracker{},
+		queued: map[Fingerprint]bool{}, quiet: map[Fingerprint]time.Time{}}
 	r.unread()
-	r.reset()
 	return r
 }
 
-// reset forgets everything held in memory.
-func (r *Reporter) reset() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.trackers = map[trackerKey]*tracker{}
-	r.queued = map[Fingerprint]bool{}
-	r.quiet = map[Fingerprint]time.Time{}
-}
-
-// SetEnabled applies the company's setting. OFF IS OFF: what was counted and
-// queued is forgotten and a send under way is cancelled, so a revision that
-// turns it off stops it, and turning it on again starts from nothing. On an
-// inert build it stays off, and says so once.
+// SetEnabled applies the company's setting, which says who is told of a defect:
+// the company alone, or the relay as well. OFF SENDS NOTHING: a send under way is
+// cancelled, and one that waited is kept in the company's record instead. On, a
+// defect the company was told of alone goes at its next occurrence. An inert
+// build sends nothing either way, and says so once.
 func (r *Reporter) SetEnabled(on bool) {
 	inert := r.Inert()
 	if r.setting.Swap(on) != on && on && inert != "" {
@@ -156,39 +152,24 @@ func (r *Reporter) SetEnabled(on bool) {
 			"detail", "the setting is on and this build sends no report: only a release, the image of "+
 				"main, a clean build from this repository's commit or a go install does")
 	}
-	active := on && inert == ""
-	if r.active.Swap(active) == active {
+	sends := on && inert == ""
+	if r.sends.Swap(sends) == sends {
 		return
 	}
-	if active {
-		select {
-		case r.enabled <- struct{}{}:
-		default:
-		}
-		return
-	}
-	r.unread()
 	r.mu.Lock()
-	cancel := r.cancelSend
-	r.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer r.mu.Unlock()
+	if sends {
+		clear(r.quiet)
+	} else if r.cancelSend != nil {
+		r.cancelSend()
 	}
-	for drained := false; !drained; {
-		select {
-		case <-r.queue:
-		default:
-			drained = true
-		}
-	}
-	r.reset()
 }
 
 // Enabled reports the company's setting as this node applied it.
 func (r *Reporter) Enabled() bool { return r.setting.Load() }
 
 // Sending reports whether [Reporter.Run] is running: a reporter nothing drains
-// detects and never sends.
+// detects, and neither records nor sends.
 func (r *Reporter) Sending() bool { return r.sending.Load() }
 
 // Inert is why this binary sends no report, "" for one that may.
@@ -210,7 +191,7 @@ type Signal struct {
 	Harness *Harness
 	Facts   map[FactKey]FactValue
 	// Shadowed says an outage of the environment can cause this failure, so
-	// it counts nothing while an alarm in [ShadowAlarms] stands. Never a panic.
+	// it counts nothing while an environment alarm stands. Never a panic.
 	Shadowed bool
 	// Held says the report is kept in the company's own record and never sent:
 	// a defect anybody could raise at will goes through SECURITY.md.
@@ -251,9 +232,6 @@ type pending struct {
 // worth a moment of a turn.
 func (r *Reporter) Observe(_ context.Context, s Signal) {
 	defer quietly("observe")
-	if !r.active.Load() {
-		return
-	}
 	entry, ok := entryOf(s.Class)
 	if !ok {
 		return
@@ -298,9 +276,6 @@ func (r *Reporter) Observe(_ context.Context, s Signal) {
 
 // Passed is a subject's success: its failures are no longer in a row.
 func (r *Reporter) Passed(_ context.Context, class Class, subject string) {
-	if !r.active.Load() {
-		return
-	}
 	key := trackerKey{class: class, subject: sha256.Sum256([]byte(subject))}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -321,11 +296,11 @@ func (r *Reporter) evictLocked(now time.Time) bool {
 
 // OnPublish is the publish listener: the executor's and the turn's records are
 // the real failure paths, and each is typed already. It runs in the publisher's
-// goroutine, and reads no more than the event's type while off. A panic does not
-// come this way: [Reporter.Panicked] takes every one the engine contains.
+// goroutine, and reads no more than the type of an event that is none of them. A
+// panic does not come this way: [Reporter.Panicked] takes every one the engine contains.
 func (r *Reporter) OnPublish(ctx context.Context, _ string, ev *events.Event) {
 	defer quietly("publish")
-	if ev == nil || !r.active.Load() {
+	if ev == nil {
 		return
 	}
 	switch data := ev.Data.(type) {
@@ -394,7 +369,7 @@ func failureAt(seat, function, file string, lost bool) Signal {
 // It runs on the recovering goroutine and never blocks.
 func (r *Reporter) Panicked(p *panics.Panic) {
 	defer quietly("panicked")
-	if p == nil || !r.active.Load() {
+	if p == nil {
 		return
 	}
 	r.Observe(context.Background(), panicSignal(p))
@@ -464,9 +439,10 @@ func (r *Reporter) DeadLettered(ctx context.Context, seat string, cause queue.De
 		Shadowed: true, HandBack: true})
 }
 
-// Run sends what crosses a threshold until ctx ends. One at a time: the rate
-// is a handful a week, and a second connection would buy nothing. Beside it
-// runs the watch that keeps the shadow current, which ends with it.
+// Run records what crosses a threshold, and sends it where the company does, until
+// ctx ends. One at a time: the rate is a handful a week, and a second connection
+// would buy nothing. Beside it runs the watch that keeps the shadow current, which
+// ends with it.
 func (r *Reporter) Run(ctx context.Context) {
 	r.sending.Store(true)
 	defer r.sending.Store(false)
@@ -488,28 +464,28 @@ func (r *Reporter) Run(ctx context.Context) {
 	}
 }
 
-// send claims the fingerprint, posts, and settles what the relay said. It is
-// the only place a report leaves.
+// statusOf is what a defect past its threshold is recorded as. One anybody could
+// raise at will goes to no public tracker, and nothing leaves a company that sends
+// none or a build that may not.
+func (r *Reporter) statusOf(p pending) coord.IssueReportStatus {
+	switch {
+	case p.held:
+		return coord.IssueReportHeld
+	case r.sends.Load():
+		return coord.IssueReportSending
+	}
+	return coord.IssueReportUnsent
+}
+
+// send records a defect for the company and, where the company sends them, tells
+// the relay. It is the only place a report leaves.
 func (r *Reporter) send(ctx context.Context, p pending) {
 	defer func() {
 		r.mu.Lock()
 		delete(r.queued, p.fingerprint)
 		r.mu.Unlock()
 	}()
-	sendCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	r.mu.Lock()
-	r.cancelSend = cancel
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		r.cancelSend = nil
-		r.mu.Unlock()
-	}()
-	if !r.active.Load() {
-		return
-	}
-	report, err := r.reportOf(sendCtx, p)
+	report, err := r.reportOf(ctx, p)
 	if err != nil {
 		log.Warn("issue_report_not_built", "class", string(p.entry.ID), "error", err.Error())
 		return
@@ -519,28 +495,41 @@ func (r *Reporter) send(ctx context.Context, p pending) {
 		log.Warn("issue_report_not_encoded", "class", string(p.entry.ID), "error", err.Error())
 		return
 	}
-	if p.held {
-		// KEPT, NOT SENT: the company's own record holds the report for a person to
-		// file privately, and the relay never hears of it.
-		if claim, ok := r.claim(sendCtx, report, body, coord.IssueReportHeld); ok {
-			r.holdOff(p.fingerprint, claim, r.cfg.Now().UTC(), coord.StoreNow[coord.InPositions]{})
-			log.Info("issue_report_held", "class", string(p.entry.ID), "fingerprint", claim.Fingerprint)
-		}
-		return
-	}
-	claim, ok := r.claim(sendCtx, report, body, coord.IssueReportSending)
+	claim, ok := r.claim(ctx, report, body, r.statusOf(p))
 	if !ok {
 		return
 	}
-	status, issue := r.post(sendCtx, report, body)
-	claim.Status, claim.Issue = status, issue
+	if claim.Status == coord.IssueReportSending {
+		claim = r.tell(ctx, claim, report, body)
+		log.Info("issue_report_sent", "class", string(p.entry.ID), "fingerprint", claim.Fingerprint, "status", string(claim.Status))
+	} else {
+		log.Info("issue_report_kept", "class", string(p.entry.ID), "fingerprint", claim.Fingerprint, "status", string(claim.Status))
+	}
+	r.holdOff(p.fingerprint, claim, r.cfg.Now().UTC(), coord.StoreNow[coord.InPositions]{})
+}
+
+// tell posts a claimed report and settles its record with what the relay said.
+// [Reporter.SetEnabled] cancels it.
+func (r *Reporter) tell(ctx context.Context, claim coord.IssueReport, report Report, body []byte) coord.IssueReport {
+	sendCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.mu.Lock()
+	r.cancelSend = cancel
+	r.mu.Unlock()
+	claim.Status, claim.Issue = r.post(sendCtx, report, body)
+	r.mu.Lock()
+	r.cancelSend = nil
+	r.mu.Unlock()
+	if claim.Status == coord.IssueReportFailed && !r.sends.Load() {
+		// TURNED OFF ON ITS WAY, so the company is all that was told.
+		claim.Status = coord.IssueReportUnsent
+	}
 	settle, done := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer done()
 	if _, settled, err := r.cfg.Store.SettleIssueReport(settle, claim); err != nil || !settled {
-		log.Info("issue_report_not_settled", "class", string(p.entry.ID), "fingerprint", claim.Fingerprint)
+		log.Info("issue_report_not_settled", "class", string(report.Class), "fingerprint", claim.Fingerprint)
 	}
-	r.holdOff(p.fingerprint, claim, r.cfg.Now().UTC(), coord.StoreNow[coord.InPositions]{})
-	log.Info("issue_report_sent", "class", string(p.entry.ID), "fingerprint", claim.Fingerprint, "status", string(status))
+	return claim
 }
 
 // storeTimeout bounds a settle, which runs past a cancelled send: a coordination
@@ -555,9 +544,10 @@ func (r *Reporter) reportOf(ctx context.Context, p pending) (Report, error) {
 	return build(p, r.cfg.Origin.Build, topology)
 }
 
-// claim takes the company's right to send this fingerprint now, reporting
-// whether this node has it. A STORE IT CANNOT READ ANSWERS NO: the promise is at
-// most once, and the next occurrence asks again.
+// claim writes the defect's record for the company, as status, reporting whether
+// this node did. A STORE IT CANNOT READ ANSWERS NO: a report is sent at most once,
+// and the next occurrence asks again. ONCE HELD, ALWAYS HELD: a place an outsider
+// was seen to reach is not told of publicly because this time nobody outside did.
 func (r *Reporter) claim(ctx context.Context, report Report, body []byte, status coord.IssueReportStatus,
 ) (coord.IssueReport, bool) {
 	fingerprint := string(report.Fingerprint)
@@ -573,24 +563,27 @@ func (r *Reporter) claim(ctx context.Context, report Report, body []byte, status
 		log.Debug("issue_report_record_unread", "class", string(report.Class), "error", err.Error())
 		return coord.IssueReport{}, false
 	}
-	first := now
+	want := coord.IssueReport{Fingerprint: fingerprint, Class: string(report.Class), Status: status,
+		FirstAt: now, ClaimedAt: now, Payload: json.RawMessage(body)}
 	if found {
-		if !mayResend(held, stored) {
+		if held.Status == coord.IssueReportHeld {
+			want.Status = held.Status
+		}
+		if !mayWrite(held, want.Status, stored) {
 			r.holdOff(report.Fingerprint, held, now, stored)
 			return coord.IssueReport{}, false
 		}
-		first = held.FirstSent
-	} else {
-		all, listErr := r.cfg.Store.ListIssueReports(ctx)
-		if listErr != nil || len(all) >= MaxReports {
-			log.Debug("issue_report_not_recorded", "class", string(report.Class), "reports", len(all))
-			return coord.IssueReport{}, false
+		want.FirstAt = held.FirstAt
+		if want.Status == coord.IssueReportUnsent {
+			// AN ISSUE OPENED WHILE THE COMPANY SENT THEM is still the defect's.
+			want.Issue = held.Issue
 		}
+	} else if !r.makeRoom(ctx, stored) {
+		log.Debug("issue_report_not_recorded", "class", string(report.Class))
+		return coord.IssueReport{}, false
 	}
-	claim, won, err := r.cfg.Store.ClaimIssueReport(ctx, coord.IssueReport{
-		Fingerprint: fingerprint, Class: string(report.Class), Status: status,
-		FirstSent: first, ClaimedAt: now, Payload: json.RawMessage(body),
-	}, func(held coord.IssueReport) bool { return mayResend(held, stored) })
+	claim, won, err := r.cfg.Store.ClaimIssueReport(ctx, want,
+		func(held coord.IssueReport) bool { return mayWrite(held, want.Status, stored) })
 	if err != nil {
 		log.Debug("issue_report_not_claimed", "class", string(report.Class), "error", err.Error())
 		return coord.IssueReport{}, false
@@ -602,12 +595,48 @@ func (r *Reporter) claim(ctx context.Context, report Report, body []byte, status
 	return claim, true
 }
 
-// mayResend is the one rule over a held record: its hold, by what became of
+// makeRoom reports whether the company's records have room for one more defect.
+// Full, the one written longest ago gives way, so a company is never deaf to a new
+// one. A record inside its hold stays, or its report would go again too soon, and
+// so does a held one, which is what keeps its place from being told of publicly.
+func (r *Reporter) makeRoom(ctx context.Context, stored coord.StoreNow[coord.InPositions]) bool {
+	all, err := r.cfg.Store.ListIssueReports(ctx)
+	if err != nil {
+		return false
+	}
+	if len(all) < MaxReports {
+		return true
+	}
+	var oldest coord.IssueReport
+	for _, rec := range all {
+		if rec.Status != coord.IssueReportHeld && rec.StoredAt.StoodFor(stored, holdOf(rec.Status)) &&
+			(oldest.Fingerprint == "" || rec.StoredAt.Age(stored) > oldest.StoredAt.Age(stored)) {
+			oldest = rec
+		}
+	}
+	if oldest.Fingerprint == "" {
+		return false
+	}
+	dropped, err := r.cfg.Store.DeleteIssueReport(ctx, oldest.Fingerprint, oldest.Version)
+	return err == nil && dropped
+}
+
+// mayWrite is the one rule over a held record: its hold, by what became of
 // it, counted from the instant the register took its newest write, a claim or
 // a settle, on the register's clock (stored; ADR-0210). Judged by the claiming
 // node's stamp against this node's clock, a node ahead of the claimer would
 // file a report again before seven days had passed.
-func mayResend(held coord.IssueReport, stored coord.StoreNow[coord.InPositions]) bool {
+//
+// Three writes wait for nothing or never happen: a defect an outsider turned out
+// to reach is held at once and is nothing else again, and one the company was
+// told of alone is sent as soon as it sends them.
+func mayWrite(held coord.IssueReport, as coord.IssueReportStatus, stored coord.StoreNow[coord.InPositions]) bool {
+	switch {
+	case (held.Status == coord.IssueReportHeld) != (as == coord.IssueReportHeld):
+		return as == coord.IssueReportHeld
+	case held.Status == coord.IssueReportUnsent && as == coord.IssueReportSending:
+		return true
+	}
 	return held.StoredAt.StoodFor(stored, holdOf(held.Status))
 }
 
@@ -617,6 +646,8 @@ func holdOf(status coord.IssueReportStatus) time.Duration {
 		return sendingLease
 	case coord.IssueReportFailed:
 		return failedRetryAfter
+	case coord.IssueReportHeld, coord.IssueReportUnsent:
+		return keptAfresh
 	}
 	return ResendWindow
 }
@@ -624,15 +655,19 @@ func holdOf(status coord.IssueReportStatus) time.Duration {
 // holdOff keeps this node from asking the store again before a held record
 // could let it: without it, each occurrence of a loop is a coordination read.
 // A record is held off for what is left of its hold on the register's clock,
-// as [mayResend] reads it, counted on this node's from now; one a write
+// as [mayWrite] reads it, counted on this node's from now; one a write
 // answered, with no stored instant, for all of it, since this node's own
-// claim or settle has just been taken.
+// claim or settle has just been taken. One the company alone was told of is not
+// held off once it sends them, nor by a claim that crossed the revision saying so.
 func (r *Reporter) holdOff(fingerprint Fingerprint, held coord.IssueReport, now time.Time,
 	stored coord.StoreNow[coord.InPositions]) {
 
 	until := now.Add(held.StoredAt.Until(stored, holdOf(held.Status)))
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if held.Status == coord.IssueReportUnsent && r.sends.Load() {
+		return
+	}
 	r.quiet[fingerprint] = until
 }
 
@@ -641,7 +676,7 @@ func (r *Reporter) holdOff(fingerprint Fingerprint, held coord.IssueReport, now 
 func (r *Reporter) post(ctx context.Context, report Report, body []byte) (coord.IssueReportStatus, string) {
 	class := string(report.Class)
 	for attempt := 1; ; attempt++ {
-		if !r.active.Load() || ctx.Err() != nil {
+		if !r.sends.Load() || ctx.Err() != nil {
 			return coord.IssueReportFailed, ""
 		}
 		answer, err := r.deliver(ctx, body)

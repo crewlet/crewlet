@@ -482,7 +482,7 @@ With nothing set, a node starting on an empty stream directory reserves:
 | The executor log (512 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.executor_log_max_bytes` |
 | The access log (128 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.access_log_max_bytes` |
 | The atlas log (128 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.atlas_log_max_bytes` |
-| The advisor log (a fixed default, its floor) | 64 MiB | `stream.advisor_log_max_bytes` |
+| The advisor log (512 MiB by default, scaled down where the broker is short) | 64 MiB | `stream.advisor_log_max_bytes` |
 | **The fourteen logs together** | **8.81 GiB** | |
 | The object store's `nats` bucket, reserved before the logs | a quarter of the broker's limit, 2.94 GiB at the minimum | `store.objects.nats_max_bytes` |
 
@@ -559,8 +559,11 @@ figure up.
   with what seats are told and the SSH they use (about a month of the reference
   company's records fit in 64 MiB). The atlas log grows with what people record
   about what the company runs on (months of the reference company's edits fit in
-  64 MiB). The advisor log grows with what the Advisor records (about ten days
-  of the reference company's findings and runs fit in 64 MiB). The usage log is
+  64 MiB). The advisor log grows with what the Advisor records and with the
+  fleet, since it keeps what every node's machine did, about 1.2 MB a node a
+  day: a week of a ten-seat company's on six nodes fits in 64 MiB, but of the
+  reference company's only on one, so a larger fleet on a host this small sets
+  `stream.advisor_log_max_bytes` itself. The usage log is
   a census of node-days (about 18 MB for a ten-seat node's 181 days).
 - **More room buys longer logs, up to a point.** Unset, the mutation log and
   the vector changelog each ask for a quarter of the free space (4..64 GiB),
@@ -568,11 +571,14 @@ figure up.
   log each for a quarter of the mutation log's, the code log for two thirds
   of the mutation log's, the chat log for 8 GiB, capped at a sixteenth of the
   free space (so the whole of it is asked from 128 GiB free), the identity
-  estate's log, Ask Crewlet's and the executor log for a flat 512 MiB each
-  and the usage log for a flat 1 GiB. None of the last four is derived from
-  the disk: the identity and Ask Crewlet logs grow with headcount, the executor
-  log with the turns the seats run, and the usage log is a count of node-days
-  rather than a rate, so more disk buys them nothing. The chat log's ask does
+  estate's log, Ask Crewlet's, the executor log and the advisor log for a flat
+  512 MiB each, the access and atlas logs for a flat 128 MiB each and the usage
+  log for a flat 1 GiB. None of the flat ones is derived from the disk: the
+  identity and Ask Crewlet logs grow with headcount, the executor and access
+  logs with the turns the seats run, the atlas log with what people record, the
+  advisor log with what the Advisor records and the fleet's nodes, and the usage
+  log is a count of node-days rather than a rate, so more disk buys them
+  nothing. The chat log's ask does
   not follow the mutation log's as the knowledge base's does, so if you set
   `stream.tracker_log_max_bytes` for a long blocked trim, set
   `stream.chat_log_max_bytes` for the same horizon (about 32 MB a day at the
@@ -580,15 +586,15 @@ figure up.
   They are scaled down together whenever they ask for more than the logs'
   share — five eighths of what the broker's limit leaves once the `nats`
   bucket has taken its quarter of it, about 35 % of the free space on a first
-  boot — which is every volume with less than about 653 GiB free (with the
-  mutation log at its 64 GiB clamp the fourteen ask for 229.5 GiB: 64 + 64 + 16 + 16 + 16 + 42⅔ + 1 + ½ + ½ + 8 + ½ + 0.1 + 0.1 + 0.1); from there up each log gets what it
+  boot — which is every volume with less than about 654 GiB free (with the
+  mutation log at its 64 GiB clamp the fourteen ask for 229.9 GiB: 64 + 64 + 16 + 16 + 16 + 42⅔ + 1 + ½ + ½ + 8 + ½ + 0.1 + 0.1 + ½); from there up each log gets what it
   asked for. With the objects in S3 no bucket is reserved and the share is
   five eighths of three quarters of the broker's limit, about 47 % of the free
-  space, so from about 490 GiB free.
+  space, so from about 491 GiB free.
 - **The code log's ask is paid whether or not anything pushes.** Below about
-  653 GiB free it comes out of the other logs' share: at 100 GiB free
+  654 GiB free it comes out of the other logs' share: at 100 GiB free
   the mutation log and the vector changelog are created at 9.0 GiB each rather
-  than 11.0, at 256 GiB at 24.8 rather than 30.6 — windows about a fifth
+  than 11.0, at 256 GiB at 24.8 rather than 30.5 — windows about a fifth
   shorter for a blocked trim — and the knowledge base's, the artifacts and
   the artifact datastore's logs by the same proportion. A company that hosts
   no code and is short of room sets `stream.code_log_max_bytes: 1073741824`
@@ -827,6 +833,8 @@ A certificate this node presents does not count alone: a server with `tls { }` a
 Each attempt gets **5 seconds** to connect and 5 more for TLS and the NATS handshake (a request's term: handshake packets queue at the link's bottleneck, which may hold four seconds of the link's rate; at 2 seconds a node whose connection dropped behind a deep queue could not dial again). The loop tries URLs in turn, so a member that silently drops packets holds every attempt for that long before a live one is asked (one that takes the connection then never answers holds it for the handshake's 5 seconds, one slow at both up to 10), time not spent renewing leases. A pool of three with two members down ahead of the live one reaches it 10 seconds after the drop, up to 20 where both take the connection and hang. That is far inside the default 45-second lease. At the floor, a 15-second lease renewed every 5 seconds, a drop just before a renewal leaves 10 seconds, which two dead members ahead of the live one use up, and the node's seats go to a peer: a fleet at the floor lease on an external cluster keeps `stream.url` to members that are up, or its lease above the floor. A URL resolving to several addresses (a headless Kubernetes service naming every pod) shares those 5 seconds among them, tried in random order so connections spread across members.
 
 **The servers must wait as long for a node's CONNECT.** A NATS server cuts a connection whose CONNECT has not arrived within its authorization timeout (2 seconds by default, counted from when it took the connection). The CONNECT follows the server's INFO across the link, so behind a deep queue it arrives later and a node whose connection dropped there is cut before it can authenticate, every time. Set `authorization { timeout: 5 }` in every server's configuration.
+
+**Run NATS server 2.14 or newer.** An older one doesn't know the request that moves a data node's reader back to its checkpoint after a lost delivery: the node waits 1.5 seconds for its answer each time, then deletes the reader and creates it again, which needs the cluster's metadata leader ([what moves a reader](replication.md#a-node-resumes-from-its-rows-never-from-its-reader)).
 
 **Nothing on the way may terminate TCP.** The node reads its own sockets to tell a link still carrying a large message from one carrying nothing (what it read, and what the server's kernel acknowledged), so a buffering proxy between node and servers, a service mesh's sidecar among them, acknowledges for the servers and hides which. Exclude the servers' client port from mesh capture, as a [satellite's leaf link](satellite-nodes.md#what-a-satellite-still-needs) does.
 
@@ -1088,7 +1096,7 @@ A solo node's fleet cannot move while it is stopped, so there the two differ onl
 - **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
 - **`seats`** runs the agents — claims seat leases, boots the instances, processes their turns
 - **`ingress`** serves the REST API — receives webhooks (Slack, GitLab, Jira, GitHub, Confluence) and publishes them to the event queue
-- **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep
+- **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep
 
 They are one command and build the **same** application: every node learns the company from the active config revision and the live picture from the broadcast event stream. Point `CREWLET_SANDBOX_OTEL_RECEIVER_URL` at an externally reachable `ingress` node, which serves the `/otlp/{token}/v1/{signal}` receiver. A `direct` box needs neither: a node that runs seats, binds `api.port` and forwards to `OTEL_EXPORTER_OTLP_ENDPOINT` gives its own boxes its loopback listener for both. Tokens are per-run and signed with the Tier A keyring, so every node must hold the SAME keyring, or one node's tokens are forged to the other. Rotating it costs nothing in flight: a token names its signing key, so a run keeps working until the key is dropped (runbook: [Secret store](../concepts/secret-store.md)). `CREWLET_MCP_BRIDGE_URL`, which every seat's [executor box](../concepts/llm-backends.md#the-tool-bridge) dials, is likewise the fleet's address, the same on every node: an `ingress` node or a load balancer over several. A bridge session lives in the process holding the run's seat, and the node a call lands on relays it there over the broker, so a `seats` node without `ingress` serves the network no bridge. A `direct` box dials its own node's listener on loopback instead (on a node without `ingress`, `api.port`, served to that host alone). `CREWLET_BOX_GIT_URL`, if the company hosts code, is set on each `seats` node to the Gitlet nodes' public `/box/git` (any of them, or the balancer over them): a run's git token is signed with the same keyring and admitted by the run's row, which every Gitlet node reads.
 
@@ -1219,12 +1227,13 @@ container where the working tree is worth keeping.
 
 A `direct` box is a process tree in the engine's own
 container or systemd unit, so its harness and everything it builds count
-against the engine's memory; so does a `container` box that `run_args` give no
-memory of its own. The node keeps a line of its memory for their harness runs
-([The boxes' line](#the-boxes-line)). Size it for the rest too: its host-run
-harness calls (each `providers.llm` entry's `max_concurrent` of them, at
-120–630 MiB a call) and the builds its runs start, which no line counts (see
-[Replica count](#replica-count)). A `container` box can be bounded
+against the engine's memory; a `container` box's count against the machine's. The
+node starts a run only where it has room for what the runs before it used
+([How many runs a node takes](#how-many-runs-a-node-takes)). Size it for the rest
+too: its host-run harness calls (each `providers.llm` entry's `max_concurrent` of
+them, at 120–630 MiB a call) and a build larger than its agent's last runs made (see
+[Replica count](#replica-count)). What those take holds the next run back, and stops
+none already at work. A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
 killed inside its container and nowhere else. A browser seat's box holds
 its browser beside the harness, 300 to 600 MiB as measured
@@ -1304,7 +1313,7 @@ others: one **set of stage buffers** for the reads of its
 **readings' floor**: one reading of a run at its bound and one
 typical ([The boxes' line](#the-boxes-line)). A node whose boxes run on its
 own host and whose memory cannot hold them beside its boxes' floor, or one
-whose boxes have memory of their own and whose memory cannot hold the engine's
+whose boxes are on Kubernetes and whose memory cannot hold the engine's
 lines with them, is refused at boot, naming the shortfall. Past those floors
 it keeps further readings and further sets, one of each in turn, each up to its
 own count (the readings one for each run it holds, the
@@ -1365,20 +1374,20 @@ anything
 
 ### The boxes' line
 
-A node whose company runs seats' harnesses in `direct` boxes, or in `container`
-boxes `run_args` give no memory of their own, keeps a line of its memory for
-those runs, the [boxes' line](../reference/memory.md#every-line), each weighed
-at least at the largest one-turn peak among them: its
-harness's ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory))
-with, in a `direct` box on Linux or macOS, the supervisor its job runs under.
-With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
-the memory leaves, in this order of keeping:
+A node whose company runs seats' harnesses in `direct` or `container` boxes keeps
+a line of its memory for those runs, the [boxes'
+line](../reference/memory.md#every-line): what the memory leaves, in this order of
+keeping:
 
 1. the engine's lines above;
 2. on a node serving no Gitlet, the engine's own share for its broker, its heap
    past the pools and the store past its page cache: the serving share Gitlet
    keeps for those holders on each core it serves;
-3. one run at that peak, the least a node running seats exists for;
+3. one run, the least a node running seats exists for, at the largest one-turn
+   peak among its company's harnesses
+   ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory)) with,
+   in a `direct` box on Linux or macOS, the supervisor its job runs under, and never
+   past a container's own `--memory`;
 4. on a Gitlet node, a core's memory for each core the rest backs whole, and
    never less than the one transfer it always runs and its background's floor
    beside it
@@ -1388,7 +1397,7 @@ the memory leaves, in this order of keeping:
    its own count ([The engine's memory limit](#the-engines-memory-limit));
 6. the boxes, everything left.
 
-A node hosting no such runs keeps no line, and sizes everything as before.
+A node whose boxes are all on Kubernetes keeps no such line.
 
 A node hosting boxes also keeps, in the runtime's line, a **reading** of each
 run its boxes hold: the run's live view and the point its collection goes on
@@ -1403,11 +1412,10 @@ line may hold that redaction turns into markers end to end), and a typical
 one (measured at 10.1 MiB, a Codex run of fifty thousand requests, the heaviest
 runner's), kept with the heap's room and the limit's tenth. Past the floor it
 keeps a typical reading for each
-further run it holds at once, of what is past its floors: with
-`node.max_box_runs` set, that many runs; unset, as many as its boxes' line
-holds at the lightest one-turn peak among its harnesses; with no such line
-(`container` boxes with a memory of their own), a reading for each turn it runs
-at once (`node.max_concurrent`), which a node of modest memory already reaches.
+further run it holds at once, of what is past its floors: as many as its boxes'
+line holds at the lightest one-turn peak among its harnesses; with no such line, a
+reading for each turn it runs at once (`node.max_concurrent`), which a node of
+modest memory already reaches.
 [Memory lines](../reference/memory.md#every-line) gives the budget at several
 sizes of memory. After
 each charge the readings least recently advanced are let go until the rest fit,
@@ -1422,34 +1430,18 @@ about 68 KB, so below a cap of about 162 000 a count is charged less than a typi
 reading. Counts alone past the budget raise `reading_counts_over_budget`: give
 the node more memory, or lower the caps.
 
-Each launch into such a cell waits, in arrival order, until its run fits in the
-line beside the runs already holding it, each weighed at the session it resumes.
-Every box holds its weight until it is gone, a paused one too. A waiting
-launch reclaims paused boxes whose session is already kept; a paused box whose
-take was refused keeps its weight until `pause_ttl_seconds`, which is how long
-a launch behind it can wait. A session too heavy for the whole line starts
-fresh instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
-`crewlet.executor.box_memory.wait` and `.held_bytes` show how full the line runs.
-A launch waiting past ten minutes raises `box_memory_held`, naming the seat
-waiting longest; a node whose launches keep waiting is the Advisor's
-`sandbox.box_memory_held`. A harness whose largest resumed session the line
-cannot hold raises `box_line_short`, naming the largest session the line
-resumes and the memory to add ([Alarms](../reference/alarms.md)).
-
 A node whose memory cannot hold the engine's lines, the readings' floor and
-the first set among them, and one run (or the set line) does not start; nor
-does one hosting boxes with no line of its own (`container` boxes with a
-memory of their own) whose memory cannot hold the engine's lines ([Memory
+the first set among them, and one run does not start; nor does one whose boxes are
+on Kubernetes and whose memory cannot hold the engine's lines ([Memory
 lines](../reference/memory.md#every-line) gives the least such a node boots at).
 It needs more where its objects are in a bucket (`store.objects.backend: s3`),
 so it seals and restores its kept boxes. Its error names its memory and what
 bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
-the readings' floor among it, the runs and the harness, the shortfall, and
+the readings' floor among it, the run and its harness, the shortfall, and
 what to change, each with the most that fits: more memory, a lower
-`node.max_concurrent`, a lower `node.max_box_runs` where it is set, or fewer
-Gitlet processes. The line is sized once, from
+`node.max_concurrent`, or fewer Gitlet processes. The line is sized once, from
 the node's first company, as the git lanes are. A later revision whose
 harnesses no longer fit beside the engine's lines is refused; one that only
 needs more than the node kept is applied, and `node_box_memory_reserved_short`
@@ -1460,6 +1452,49 @@ Set `GOMEMLIMIT` yourself, `off` included, and the engine keeps it, logging
 memory cannot be read sets none (`engine_memory_limit_unset`, a warning). A
 container resized in place keeps the limit it started with until a restart, as
 the git lanes do.
+
+### How many runs a node takes
+
+No setting names a number of runs. A node starts a run in a box on its own machine
+where it has room for it, in memory and in processors, beside the runs at work
+there and whatever else the machine is doing; the message for one that does not fit
+waits on its agent's inbox. Each run is counted by what its agent's last runs used
+([A message waits for room on its
+node](../concepts/code-sandbox.md#a-message-waits-for-room-on-its-node)).
+
+The room is all the engine leaves. The node sees by itself what another program
+takes now; to keep some for what one may take later, give the agents' runs less of
+the machine, in Tier A:
+
+| Setting | The most the runs are given at once | Unset |
+|---|---|---|
+| `node.boxes.max_memory_mib` | Memory, in MiB | the [boxes' line](#the-boxes-line) |
+| `node.boxes.max_cores` | Cores, a fraction allowed | every core the node may use: its container's limit, or the machine's |
+
+- **Each is a maximum, not a reservation.** One past what the node has changes
+  nothing, and nothing else of the engine's grows into what a lower one leaves.
+- **They decide when a run starts, and stop none that grows.** What holds a running
+  box is the kernel: a `container` box's own `--memory` and `--cpus`, or the limit on
+  the engine's container or unit for `direct` boxes.
+- **A check of a change is not one of the runs.** `gitlet.max_checks` says how many of
+  those go at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)),
+  and what they use counts as any other program's does.
+- **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, and a
+  message for one waits for [room in their namespace's
+  quota](../concepts/code-sandbox.md#a-message-waits-for-room-in-the-boxes-quota).
+- A node whose `max_memory_mib` is less than one run takes does not start, and
+  refuses a later revision that needs more, naming the least that would do. The room
+  is measured once, as the node starts.
+
+`crewlet.executor.box_room.memory_bytes` and `.cores` show how much is held, and
+`.wait` how long runs waited to start. One waiting past ten minutes raises
+`box_room_held`, naming the seat waiting longest and what the first in line is short
+of; a node whose agents keep waiting is the Advisor's `sandbox.box_room_held`.
+Agents waiting so for the quota of boxes on Kubernetes raise `box_quota_held`, and
+the Advisor's `sandbox.box_quota_held` for the company. A
+harness whose largest resumed session the node has no room for raises
+`box_line_short`, naming the largest session it resumes there and the memory to add
+([Alarms](../reference/alarms.md)).
 
 ### Probes
 
@@ -1690,9 +1725,8 @@ engine handles many concurrent turns (agent handlers are
 goroutines), so the practical ceiling is your model plans' and keys' rate
 limits and host memory. Every model call is a harness process of 120–630 MiB:
 the reviewer's and the side passes', up to each `providers.llm`
-entry's `max_concurrent` (4) at once, and beside them one executor run per seat
-at work, on the engine host itself for a `direct` cell, which no
-`max_concurrent` counts. One node is the
+entry's `max_concurrent` (4) at once, and beside them the executor runs, as many
+as the node [has room for](#how-many-runs-a-node-takes). One node is the
 design's degenerate case, not a lesser path: it holds every lease, and
 everything a fleet does works the same way.
 
@@ -1824,8 +1858,8 @@ What a fleet gets right, each of which was a real defect before:
 - *Duplicate Slack posts, duplicate Jira comments, two contradictory plans for one webhook.* A seat's inbox is attached only by the node holding its lease, admission is gated on a renew fresh enough to prove exclusivity, and the turn's tool loop re-checks the seat fence as each harness run opens and again before and after each of its tool calls, as the tool bridge does around each call of the seat's executor run — so a node that loses the seat mid-turn stops before its next call rather than running out the turn beside the seat's new owner. A turn that finished but whose delivery was never acked is not re-run, because the [completion ledger](../concepts/seat-ownership.md#the-completion-ledger) records what shipped.
 - *Live coding sandboxes torn down mid-run.* Recovery is a per-seat step inside the acquire hook, fenced on the claiming node's epoch, instead of a fleet-wide scan that treated every in-flight run as abandoned.
 - *Config activation.* Delivered by the [control plane](../concepts/control-plane.md) — a shared activation pointer whose own revision is the epoch, polled by every node — rather than the competing-consumer subscription that used to let exactly one replica apply a revision while the rest ran the previous company.
-- *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop, the coding sandbox and the wake triage alike.
-- *Company-wide work done N times over.* Work that belongs to the company rather than a seat runs as [singleton duties](../concepts/seat-ownership.md#singleton-duties), each under its own `worker:` lease, so a fleet runs each of them on exactly one node: the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the chat prune).
+- *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop, the coding sandbox and a seat's intake alike.
+- *Company-wide work done N times over.* Work that belongs to the company rather than a seat runs as [singleton duties](../concepts/seat-ownership.md#singleton-duties), each under its own `worker:` lease, so a fleet runs each of them on exactly one node: the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the chat prune).
 - *Unbounded table growth.* `scheduled_runs` answers a short-horizon question and is written on every event that asks it. The migrations always said they were swept on a TTL; the sweep exists, behind the `maintenance` duty. Most fleet-shared records — the delivery dedupe, the rate valve, the completion ledger and each node's apply status — are not swept here at all: each lives in a [coordination](../concepts/coordination.md) bucket whose own age is its retention, so the broker expires them. The chat read state of a human seat the company no longer has is the exception and *is* swept by the duty, because no age could tell it from a person who simply has not opened chat for a while: it is forgotten 24 hours after a sweep first finds the seat gone. So are the removal markers every bucket with no age keeps, which the duty sweeps after three hours so a listing never re-reads every record the company has ever removed. The apply status is the one that hides: it is keyed by *node* rather than by event, so it does not look short-horizon — but a node that is scaled in, redeployed or crashed would leave its last report behind, which under generated pod names is one per pod that ever ran, and the bucket's one-minute age is what makes that node *vanish* instead.
 
 Two things are still per-process. `max_concurrent`: Tier A's
@@ -2427,7 +2461,7 @@ from that map — a guard test fails if the two drift.
 |---|---|
 | `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
 | `decision` | `contribution_received`, `contribution_requested`, `decision_requested`, `decision_resolved` |
-| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
+| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `backup_tested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `node_changed`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `scheduled_backup_ended`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
 | `meet` | `meet_called`, `meet_closed`, `meet_confirmed`, `meet_declined`, `meet_joined`, `meet_left`, `meet_message_sent` — one row per change to a meet's record, its words redacted |
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `turn.guard_breach` |
@@ -2496,14 +2530,17 @@ category.
 
 | Stored, not in the activity feed | Why |
 |---|---|
-| `auxiliary_spend` | **Accounting, not activity**: what an auxiliary call cost for one key, coalesced per flush ([Budgets and spend § Auxiliary spend](budgets-and-spend.md#auxiliary-spend)). A busy seat's triage and a parked model's probes write them beside the turns' own phases, so in the feed they would push the turns, failures and deliveries a reader is watching out of the ring. |
+| `auxiliary_spend` | **Accounting, not activity**: what an auxiliary call cost for one key, coalesced per flush ([Budgets and spend § Auxiliary spend](budgets-and-spend.md#auxiliary-spend)). A busy seat's intake and a parked model's probes write them beside the turns' own phases, so in the feed they would push the turns, failures and deliveries a reader is watching out of the ring. |
+| `backup_tested` | **An audit, not activity**: a node reading its newest backup back as a restore would, passed or not, or the first of a row that could not be run ([Backup § Every data node backs itself up](backup.md#every-data-node-backs-itself-up)). Every data node runs one a day with nobody asking. What a person acts on is a node whose backups nothing shows would restore, which the [Advisor](advisor.md) lists. |
 | `code_check_finished` | **Counted, not watched**: one attempt of a check of a commit that ended, as its row on the code log keeps the ending, published once by the data node that wrote it ([Gitlet § Who records a check](../concepts/gitlet.md#who-records-a-check)). Every push of every change ends each check its repository defines, faster than anybody reads a feed. How a change's checks ended is read where it is asked — the change's checks, the repository's. |
 | `code_expunged` | **An audit, not activity**: what an expunge's commit took out of a repository — its objects and bytes, and until when the object store still holds them — published once a commit, by the maintainer that proposed it ([Gitlet § Expunge](../concepts/gitlet.md#expunge)). Most are the maintainer's weekly housekeeping, and a person's purge is already in the feed as that person's `operator_acted`. The repository's detail keeps only its latest expunge, so the event log is where every one is kept. |
 | `code_fetched` | **An audit, not activity**: one reader's reads of a `visibility: unit` repository's contents — fetches whose answers carried a pack, a code tool's answers, or a download of a file or a commit's ZIP (`kind` `raw` or `archive`), its bytes sent — coalesced per fifteen-second flush, with how many and their bytes ([Gitlet § Who read it](../concepts/gitlet.md#who-read-it)). A busy company's readers — a CI token fetching on every build, seats reading files a line range at a time — write a record each every flush, faster than anybody reads a feed. Who read a repository is answered by `GET /gitlet/repos/{name}/readers` and by the operator catalogue's readers tool, summed across the fleet. |
 | `code_imported` | **An audit, not activity**: where a repository's contents came from — the source it was imported from, the chunks, refs and bytes that landed, and the error where it ended short of its source — published once an import, by the home Gitlet node that ended it ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A person's import is already in the feed as that person's `operator_acted`, and a declared one is the company document's. The repository's row keeps only its latest import, so the event log is where every one is kept. |
 | `code_mirror_pushed` | **An audit, not activity**: what a repository's home Gitlet node pushed to its push mirror at another forge — the refs it set and onto what, those it deleted and the protected branches it held back with no green commit, each list its first 16 refs beside the count of all of them — published once a push that moved something ([Gitlet § Mirrors and imports](../concepts/gitlet.md#mirrors-and-imports)). A busy repository's mirror pushes as often as once a minute, each where the repository's settings told it to, and nobody acts on one. A push that failed is no event: it is its home's state, which the mirror alarm ([Alarms](../reference/alarms.md)) raises once it outlasts the mirror's refresh. |
 | `executor_browser_watched` | **An audit, not activity**: one start and one end per person's [watch of an agent's browser](../reference/api-endpoints.md#get-executorsturn_idbrowserframes), opened and closed as fast as a person scrolls past a run's panel, faster than a feed is read. The audit keeps every one, read with every other runtime audit record ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
+| `node_changed` | **An audit, not activity**: one thing a node runs on that is not what it was: its release or a setting of its own file, said by the start that finds it, or a harness's release, by the first run that reports it. The feed reaches every member, and what a node's file says is for whoever runs the deployment. The company's administrators read them beside the revisions of its configuration, on the page of an [Advisor finding](advisor.md#what-it-lists) and from `GET /diagnostics/changes`. |
 | `own_record_marked` | **Bookkeeping, not activity**: the runtime audit's record of a call that kept the caller's own bookkeeping, a chat room's read cursor, an inbox's read and snooze marks or their pins (the chat, inbox and pin tools that take no name), which nobody else's work reads. It is the same record as `operator_acted`, field for field, under a type of its own: a person reading their rooms writes one a room, and in the feed they pushed the company's turns, failures and deliveries out of Live's Activity card and the event log. The audit keeps every one ([The runtime audit](../reference/api-endpoints.md#the-runtime-audit-sourceoperator)). |
+| `scheduled_backup_ended` | **An audit, not activity**: a node's own scheduled backup, finished, or the first of a row that failed or had no room ([Backup § Every data node backs itself up](backup.md#every-data-node-backs-itself-up)). Every data node takes several a day with nobody asking. What a person acts on is a backup that is overdue, which an alarm says ([Alarms](../reference/alarms.md)). |
 | `wake_held` | **Counted, not watched**: an agent seat a change told and did not wake, published once per seat and notice under an id derived from the one its wake would have had, so a redelivery collapses onto it and it never shares an id with a wake. Every comment, chat post and page edit that reaches a seat without asking it anything holds one, so in the feed they would push out the turns and failures a reader is watching; a seat's held wakes are read from the turn ledger they are counted into |
 
 #### Querying events
@@ -2633,7 +2670,7 @@ all read one answer: a node started with `-debug` is not told the embedded broke
 
 **The first lines of a run come out in the flag's shape, not the file's — and before any log file exists.** The `${VAR}` warnings a Tier A document produces are emitted while it is being read, so a node configured `format: json` writes those few lines as `console`, on stderr only, before switching: the log file is named *by* the document still being read, so it cannot be open yet. Flags take effect first because `-debug` is most often turned on to watch the config load fail. If a boot fails on the document itself, stderr is the only place it is recorded; start there before the log file.
 
-**What the document is worth knowing comes out after the file is open.** A Tier A that is valid and carries a consequence (no backup owner, a declined fsync, an acknowledged insecure sign-in posture) is logged at `WARN` on every start as one `config_advisory` line per warning, with `config=bootstrap`, the `path` the remedy is written at and the whole message as `detail`: the same list `crewlet validate` prints, for deployments nobody ran `validate` on. Unlike the `${VAR}` lines above, they come out once the document, with the run's flags folded in, has passed every Tier A rule and the log file is attached, so they are in it. A deployment that has said everything logs none. See
+**What the document is worth knowing comes out after the file is open.** A Tier A that is valid and carries a consequence (backups left to nobody, a declined fsync, an acknowledged insecure sign-in posture) is logged at `WARN` on every start as one `config_advisory` line per warning, with `config=bootstrap`, the `path` the remedy is written at and the whole message as `detail`: the same list `crewlet validate` prints, for deployments nobody ran `validate` on. Unlike the `${VAR}` lines above, they come out once the document, with the run's flags folded in, has passed every Tier A rule and the log file is attached, so they are in it. A deployment that has said everything logs none. See
 [`crewlet run`](../reference/cli.md#every-start-says-what-its-tier-a-is-worth-knowing).
 
 A value the build does not recognise is treated differently in the two places, on purpose. In a **flag** it resolves to the default: a bad log level must never be why a company will not boot. In the **file** it is refused, with the field path, by `crewlet validate` and at boot: a file is written once and deployed for months, so a misspelled level would run quietly at `info`. Either way the fallback is never *silent*: an unrecognised `-log-level` / `-log-format`, or `$CREWLET_LOG_LEVEL` / `$CREWLET_LOG_FORMAT`, logs a `log_level_unrecognised` / `log_format_unrecognised` warning naming what was written, what the build used instead, and what it accepts.
@@ -2979,7 +3016,7 @@ scope) carries no `refused_at` until something is, though its `state` is already
 
 A model call cannot be checked by its own size first. A turn's round is judged
 when charged because a verdict still has something to stop: its tools and every
-later model call of the turn, each refused before being sent. Three other spends
+later model call of the turn, each refused before being sent. Two other spends
 have nothing left to stop once their size is known, so each is **post-charged**
 (added to the counters in the windows it is recorded in, without a verdict)
 behind a gate that reads the room left *before* it starts:
@@ -3002,17 +3039,9 @@ behind a gate that reads the room left *before* it starts:
   one per seat parked on it, charged to that seat. It is how the entry is found
   usable again, so no ceiling holds it; each completion is recorded in full on
   the seat's counter and the company's.
-- **A turn's own auxiliary call**: the triage of a wake that reaches the seat
-  while its run works. The gate is the turn's own: a delivery to
-  a seat whose window has no room is
-  [parked](../concepts/agent-runtime.md#the-budget-park) before it runs, so no
-  prefetch starts. Each completion is recorded on the seat's counter and the
-  company's through the seat's meter, asked before the call, which then holds
-  any window the completion filled; no further call through it is made while
-  that window is full.
 
 In each case the next round the seat or company attempts is refused against the
-recorded figure; for a turn's own auxiliary calls and for a launch its resumed
+recorded figure; for a launch its resumed
 turn collects, that round is refused before it is sent: the turn's meter holds
 what the post-charge answered, or reads it once before the resumed turn's first
 call.
@@ -3025,13 +3054,13 @@ Every significant operation emits structured log entries:
 {
   "time": "2026-03-12T10:30:00.412Z",
   "level": "INFO",
-  "msg": "seat_wake_triaged",
+  "msg": "seat_wake_joined",
   "component": "engine",
   "seat": "sarah-chen",
   "turn_id": "9f3c1e70-…",
+  "job": "…",
   "wake_id": "…",
-  "decision": "steer",
-  "reason": "…",
+  "rule": "conversation",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "span_id": "00f067aa0ba902b7"
 }

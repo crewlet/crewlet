@@ -11,9 +11,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -33,15 +37,29 @@ type machineMeter struct {
 // [coord.ReconcileInterval], the pace the fleet's state is read at: often
 // enough to see a run start and end, and a write of one small row each time.
 func (e *Engine) startMachineMeter(ctx context.Context) {
-	meter := machine.NewMeter(e.machineDirs)
+	e.measureWith(ctx, machine.NewMeter(e.machineDirs, e.machineUses))
+}
+
+// measureWith is [Engine.startMachineMeter] with a meter of the caller's.
+func (e *Engine) measureWith(ctx context.Context, meter *machine.Meter) {
 	unread := ""
 	e.machine.loop = startLoop(ctx, sleep, func(ctx context.Context) time.Duration {
-		reading, moved, err := meter.Read()
-		e.machine.latest.Store(&reading)
-		recordMachine(e.metrics, reading, moved)
-		unread = sayMachineUnread(ctx, unread, err)
+		unread = e.readMachine(ctx, meter, unread)
 		return coord.ReconcileInterval
 	})
+}
+
+// readMachine takes one reading, for the fleet and for a collector, and keeps what
+// each run it finds over used. It answers what could not be read, unread being what
+// the reading before could not.
+func (e *Engine) readMachine(ctx context.Context, meter *machine.Meter, unread string) string {
+	reading, since, err := meter.Read(ctx)
+	e.machine.latest.Store(&reading)
+	recordMachine(e.metrics, reading, since)
+	e.tellRoom(reading)
+	e.keepRunUses(ctx, since.Over)
+	return sayFailing(ctx, unread, err, "machine_unread", "machine_read_again", "these figures of this node's "+
+		"machine are shown as not measured until they read again; the others are not affected")
 }
 
 // stopMachineMeter ends the meter, waiting out a reading in flight. Nil-safe.
@@ -51,21 +69,36 @@ func (e *Engine) stopMachineMeter() {
 	}
 }
 
-// sayMachineUnread logs what of the machine could not be read where that is not
-// what said names, and answers what is now said: what fails one reading fails
-// the next, and a line every reading would bury the rest of the log.
-func sayMachineUnread(ctx context.Context, said string, err error) string {
-	switch {
-	case err == nil && said == "":
-		return ""
-	case err == nil:
-		log.InfoContext(ctx, "machine_read_again", "was", said)
-		return ""
-	case err.Error() != said:
-		log.WarnContext(ctx, "machine_unread", "error", err.Error(), "detail", "these figures of this "+
-			"node's machine are shown as not measured until they read again; the others are not affected")
+// machineUses is what this process and the boxes on its machine have used of it.
+func (e *Engine) machineUses(ctx context.Context) (machine.Counted, error) {
+	return countedBy(ctx, e.sandboxManager(), cmp.Or(e.Company(), &Company{}).Org)
+}
+
+// countedBy is what this process and the boxes manager's cells made here have used
+// of the machine, a run's box by the handle its seat has in seats and a check's by the
+// check's name.
+func countedBy(ctx context.Context, manager *sandbox.Manager, seats *org.Organization) (machine.Counted, error) {
+	own, boxes, err := sandbox.MachineUse(ctx, manager)
+	if boxes == nil {
+		return machine.Counted{Engine: own}, err
 	}
-	return err.Error()
+	out := machine.Counted{Engine: own, Boxes: make([]machine.CountedBox, len(boxes))}
+	for i, b := range boxes {
+		seat, _ := uuid.Parse(b.Seat) // A check's names none.
+		out.Boxes[i] = machine.CountedBox{Made: b.Made, Use: b.Use, Kept: b.Kept, Box: machine.Box{ID: b.SandboxID,
+			Agent: seats.AgentHandleByID(seat), TurnID: b.TurnID, Check: checkName(b.Check)}}
+	}
+	return out, err
+}
+
+// checkName is the name of the check whose attempt a box records, or the record as it
+// stands where this build reads no attempt in it: a run's box records none.
+func checkName(record string) string {
+	attempt, err := checkrun.RecordedAttempt(record)
+	if err != nil {
+		return record
+	}
+	return attempt.Name
 }
 
 // machineDirs is every directory this node keeps something in, by what that is:
@@ -102,8 +135,8 @@ func (e *Engine) machineDirs() []machine.Dir {
 }
 
 // storeDirs is where a node of boot keeps its database files and, where it
-// holds the company's data, its snapshots of them. A store in memory is on no
-// volume.
+// holds the company's data, its snapshots of them and its scheduled backups. A
+// store in memory is on no volume.
 func storeDirs(boot *config.Bootstrap, data bool) []machine.Dir {
 	var dirs []machine.Dir
 	files := []string{boot.Store.Path}
@@ -117,6 +150,9 @@ func storeDirs(boot *config.Bootstrap, data bool) []machine.Dir {
 	}
 	if data {
 		dirs = append(dirs, machine.Dir{Holds: machine.HoldsSnapshots, Path: boot.Store.SnapshotDirFor()})
+		if boot.BacksUp() {
+			dirs = append(dirs, machine.Dir{Holds: machine.HoldsBackups, Path: boot.Backup.DirFor(boot.Store)})
+		}
 	}
 	return dirs
 }
@@ -142,7 +178,7 @@ func localBoxes(profile placement.NodeProfile, c *config.Company) (dir string, m
 
 // recordMachine says a reading by this node's gauges, and by its counters the
 // bytes moved since the one before.
-func recordMachine(rec *metrics.Recorder, r machine.Reading, moved machine.Moved) {
+func recordMachine(rec *metrics.Recorder, r machine.Reading, moved machine.Since) {
 	g := machineGauges{rec}
 
 	cpu := cmp.Or(r.CPU, &machine.CPU{})
@@ -161,6 +197,14 @@ func recordMachine(rec *metrics.Recorder, r machine.Reading, moved machine.Moved
 	g.sayBytes(metrics.NodeMemoryAvailable, whenMeasured(r.Memory != nil, memory.Available), nil)
 	g.sayBytes(metrics.NodeSwapTotal, memory.SwapTotal, nil)
 	g.sayBytes(metrics.NodeSwapUsed, memory.SwapUsed, nil)
+
+	own := cmp.Or(r.Crewlet, &machine.Crewlet{})
+	for of, share := range map[string]machine.Share{"engine": own.Engine,
+		"runs":   cmp.Or(own.Runs, &machine.Together{}).Share,
+		"checks": cmp.Or(own.Checks, &machine.Together{}).Share} {
+		g.say(metrics.NodeOwnCPUUsed, share.Cores, metrics.Attrs{"of": of})
+		g.sayBytes(metrics.NodeOwnMemoryUsed, share.Memory, metrics.Attrs{"of": of})
+	}
 
 	waited := cmp.Or(r.Pressure, &machine.Pressure{})
 	g.say(metrics.NodePressure, waited.CPU, metrics.Attrs{"resource": "cpu"})

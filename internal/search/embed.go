@@ -299,6 +299,13 @@ type EmbedDeps struct {
 	// its place.
 	Standing func(ctx context.Context) (LogStanding, error)
 
+	// Restored is the vector log as the duty compares its rows with it once it
+	// was restored from an older copy ([RestoredLog]).
+	//
+	// REQUIRED, never defaulted: a duty that could not compare would leave every
+	// other node without the vectors the log lost, and say nothing.
+	Restored RestoredLog
+
 	// Embedder is the provider. A batch embedder is required rather than
 	// preferred: one source at a time is 110 000 round trips for a cold
 	// fill, which does not fit in the tick it runs on.
@@ -410,6 +417,11 @@ func NewEmbedder(d EmbedDeps) (*Embedder, error) {
 			"log's standing — it publishes nothing about the index without " +
 			"knowing this node has applied the log, and every data node " +
 			"applies what it publishes")
+	case d.Restored == nil:
+		return nil, fmt.Errorf("search: the embed duty cannot compare its rows " +
+			"with the vector log — EmbedDeps.Restored reads the log a restore " +
+			"brought back, and without it the vectors that log lost stay on the " +
+			"nodes that hold them")
 	case d.Budget == nil:
 		return nil, fmt.Errorf("search: the embed duty has no tick budget — " +
 			"EmbedDeps.Budget is the bound its caller holds the tick to, which " +
@@ -481,12 +493,23 @@ func (e *Embedder) Tick(ctx context.Context) (int, error) {
 	// nothing can write.
 	var failed []error
 
+	// WHAT A RESTORED LOG LOST, BEFORE ANYTHING ELSE, for the index step's own
+	// condition below. A failure costs this step and not the tick's embeddings;
+	// the next tick compares again.
+	n, err := e.republishLost(ctx, dim)
+	published += n
+	if err != nil {
+		e.deps.Logger.WarnContext(ctx, "search_lost_vectors_step_failed",
+			"error", err.Error())
+		failed = append(failed, fmt.Errorf("search: the vectors a restored log lost: %w", err))
+	}
+
 	// THE INDEX FIRST, before this tick publishes anything: its step runs
 	// only on a node that has applied the whole vector log ([LogStanding]),
 	// and embedding first would put the node behind by its own records every
 	// tick, so the index would never be kept. A failure costs the index,
 	// never the tick's embeddings; the next tick retries.
-	n, err := e.maintainIndex(ctx, dim)
+	n, err = e.maintainIndex(ctx, dim)
 	published += n
 	if err != nil {
 		e.deps.Logger.WarnContext(ctx, "search_index_step_failed",
@@ -1182,12 +1205,12 @@ func opIDFor(rec VectorRecord) string {
 	// publication of it is one operation and the duplicate window collapses a
 	// repeat inside it.
 	if r := rec.Reassign; r != nil {
-		parts = append(parts, fmt.Sprint(r.Index), fmt.Sprint(r.Batch))
+		parts = append(parts, r.Name, fmt.Sprint(r.Batch))
 	}
 	// A MEASUREMENT BY WHAT IT FOUND, so a second one inside the window that
 	// found something different is published rather than collapsed.
 	if m := rec.Measure; m != nil {
-		parts = append(parts, fmt.Sprint(m.Index), fmt.Sprint(m.Probes),
+		parts = append(parts, m.Name, fmt.Sprint(m.Probes),
 			fmt.Sprintf("%+v", m.Measurement))
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))

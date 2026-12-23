@@ -523,12 +523,6 @@ type Record struct {
 	// it, after the consuming transaction commits, since an ack inside
 	// that transaction would outlive a rollback and re-run.
 	ack func() error
-
-	// release hands the delivery back for immediate redelivery
-	// ([Message.Release]); nil where the fetcher has none. Unexported:
-	// only the apply loop calls it, outside a transaction ([Runner.Run]'s
-	// unwind).
-	release func() error
 }
 
 // Applier is a domain's deterministic state machine. ONE per domain, ONE

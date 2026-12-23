@@ -347,6 +347,28 @@ test("helpers and seats are listed together by name, and a seat opens to the eng
   expect(rows(whoTable(), "2").map(nameOf)).toEqual(SEAT_JOBS.map((j) => SEAT_JOB_WORDS[j].label));
 });
 
+// THE DEADLINE IS THE JOB'S, said once on its row. No model is marked fast in its
+// picker: a name does not say so, and a list of the ones that do goes stale.
+test("the job on a deadline says so under its name, and its picker marks no model", () => {
+  mount();
+  expand(whoTable(), "Quality Lead");
+  const captions = rows(whoTable(), "2").map((r) => [
+    r.querySelector(".crewlet-org-label__name")?.textContent,
+    r.querySelector(".crewlet-org-label__caption")?.textContent ?? "",
+  ]);
+  expect(captions).toEqual(
+    SEAT_JOBS.map((j) => [
+      SEAT_JOB_WORDS[j].label,
+      j === "intake" ? "On a deadline, so pick a fast model" : "",
+    ]),
+  );
+  const words = (label: string) =>
+    optionsOf(screen.getByRole("combobox", { name: label })).map((o) => o.textContent);
+  const intake = words(`${SEAT_JOB_WORDS.intake.label} for Quality Lead`);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(intake).toEqual(words("Reviewer for Quality Lead"));
+});
+
 test("every picker lists the fleets, then the models; an empty fleet is an ordinary choice", () => {
   mount();
   const options = optionsOf(screen.getByRole("combobox", { name: "Backend Engineer's model" }));

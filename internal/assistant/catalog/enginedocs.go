@@ -87,6 +87,39 @@ func (d *EngineDocs) Tools() []Tool {
 	})
 }
 
+// Search is a [SearchEngineDocsTool] call's answer, for a run that carries the two tools as
+// its own: the Advisor's look into a finding (internal/advisor/modelpass).
+func (d *EngineDocs) Search(query string) (string, error) { return d.search(Args{"query": query}) }
+
+// Read is a section's text as [ReadEngineDocTool] answers it, for such a run too, and its
+// title as its page gives it.
+func (d *EngineDocs) Read(path, section string) (title, text string, err error) {
+	ix, err := d.index()
+	if err != nil {
+		return "", "", err
+	}
+	read, err := ix.Read(path, section)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrInvalidArguments, err)
+	}
+	title = sectionTitle(read.Sections[0])
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n%s\n", read.Sections[0].Where(), title)
+	for _, s := range read.Sections {
+		if s.Heading != "" && s.Level > 1 {
+			fmt.Fprintf(&b, "\n%s %s\n", strings.Repeat("#", s.Level), s.Heading)
+		}
+		if s.Text != "" {
+			fmt.Fprintf(&b, "\n%s\n", s.Text)
+		}
+	}
+	if len(read.Sections) == 1 && read.Sections[0].Level < 2 && len(read.Headings) > 1 {
+		fmt.Fprintf(&b, "\nSections of this page: %s\n", strings.Join(read.Headings[1:], "; "))
+	}
+	return title, cut(b.String(), docsBytes, "The section goes on; read the sections under it "+
+		"one at a time by their headings."), nil
+}
+
 // search is a [SearchEngineDocsTool] call's answer.
 func (d *EngineDocs) search(args Args) (string, error) {
 	ix, err := d.index()
@@ -117,29 +150,8 @@ func (d *EngineDocs) search(args Args) (string, error) {
 
 // read is a [ReadEngineDocTool] call's answer.
 func (d *EngineDocs) read(args Args) (string, error) {
-	ix, err := d.index()
-	if err != nil {
-		return "", err
-	}
-	read, err := ix.Read(args.String("path"), args.String("section"))
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrInvalidArguments, err)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n", read.Sections[0].Where(), sectionTitle(read.Sections[0]))
-	for _, s := range read.Sections {
-		if s.Heading != "" && s.Level > 1 {
-			fmt.Fprintf(&b, "\n%s %s\n", strings.Repeat("#", s.Level), s.Heading)
-		}
-		if s.Text != "" {
-			fmt.Fprintf(&b, "\n%s\n", s.Text)
-		}
-	}
-	if len(read.Sections) == 1 && read.Sections[0].Level < 2 && len(read.Headings) > 1 {
-		fmt.Fprintf(&b, "\nSections of this page: %s\n", strings.Join(read.Headings[1:], "; "))
-	}
-	return cut(b.String(), docsBytes, "The section goes on; read the sections under it "+
-		"one at a time by their headings."), nil
+	_, text, err := d.Read(args.String("path"), args.String("section"))
+	return text, err
 }
 
 // sectionTitle is a section as a reader names it: its page's title and its

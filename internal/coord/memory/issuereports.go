@@ -16,7 +16,7 @@ import (
 func newIssueReportRecords() entryRecords[coord.IssueReport, coord.IssueReport] {
 	return entryRecords[coord.IssueReport, coord.IssueReport]{
 		stamp: func(v coord.IssueReport, version uint64) coord.IssueReport {
-			v.FirstSent, v.ClaimedAt, v.Version = v.FirstSent.UTC(), v.ClaimedAt.UTC(), version
+			v.FirstAt, v.ClaimedAt, v.Version = v.FirstAt.UTC(), v.ClaimedAt.UTC(), version
 			return v
 		},
 		update: func(v *coord.IssueReport, _ string, _ bool) coord.IssueReport {
@@ -88,4 +88,19 @@ func (f *Fleet) SettleIssueReport(_ context.Context, r coord.IssueReport) (coord
 	stored := f.issueReports.storeLocked(f, r.Fingerprint, r)
 	stored.StoredAt = coord.Stored[coord.InPositions]{} // a write's answer, as the KV's, is told no stored instant
 	return stored, true, nil
+}
+
+// DeleteIssueReport removes a fingerprint's record at a version.
+func (f *Fleet) DeleteIssueReport(_ context.Context, fingerprint string, version uint64) (bool, error) {
+	if fingerprint == "" {
+		return false, errNoIssueFingerprint
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	held, ok := f.issueReports.records[fingerprint]
+	if !ok || version == 0 || held.Version != version {
+		return false, nil
+	}
+	f.issueReports.removeLocked(fingerprint)
+	return true, nil
 }

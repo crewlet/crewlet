@@ -129,18 +129,18 @@ func TestSingleReleaseCarriersContinueOnlyTheirOneReleasesWriter(t *testing.T) {
 	}
 }
 
-// KIMI CODE'S, COPILOT'S, MUSE CODE'S, HERMES AGENT'S, PI'S AND GROK BUILD'S
-// ARCHIVES ARE METERED AS NO FIGURE: this build reads no count
-// or estimate of their sessions' next request off an archive, so the take's
-// meter of each states none and fails nothing, whatever the archive holds.
+// KIMI CODE'S, MUSE CODE'S, HERMES AGENT'S, PI'S AND GROK BUILD'S ARCHIVES ARE
+// METERED AS NO FIGURE: this build reads no count or estimate of their
+// sessions' next request off an archive, so the take's meter of each states
+// none and fails nothing, whatever the archive holds.
 //
 // Mutation: hand any of them Claude Code's or Codex's meter, or a figure read
 // off any line, and its row goes red.
 func TestSingleReleaseArchivesAreMeteredAsNoFigure(t *testing.T) {
 	t.Parallel()
 	archive := `{"type":"usage.record","input_tokens":123456}` + "\n"
-	for name, c := range map[string]carrier{"kimi-code": Kimi{}, "copilot": Copilot{}, "muse-code": Muse{},
-		"hermes": Hermes{}, "pi": Pi{}, "grok": Grok{}} {
+	for name, c := range map[string]carrier{"kimi-code": Kimi{}, "muse-code": Muse{}, "hermes": Hermes{},
+		"pi": Pi{}, "grok": Grok{}} {
 		read, err := c.meter(t.Context(), strings.NewReader(archive), "s-1", "1.0.0", nil)
 		if err != nil || read != (meterReading{}) {
 			t.Errorf("%s: the meter reads %+v (%v), want no figure", name, read, err)

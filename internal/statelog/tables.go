@@ -124,6 +124,10 @@ type cursorRow struct {
 	// placed it at a sequence holding no record.
 	storedAt time.Time
 
+	// newest is the newest broker instant consumed up to the checkpoint, zero
+	// for unknown ([Checkpoint.NewestAt]).
+	newest time.Time
+
 	// void is what the reanchor that placed this checkpoint made void.
 	void voidRange
 }
@@ -170,12 +174,12 @@ func (v voidRange) overtakes(seq uint64, gen uint32) bool {
 // readCursor reads this domain's checkpoint, reporting false when the applier
 // has never committed on this stream.
 func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, error) {
-	var gen, seq, created, storedAt, voidAfter, voidBefore, staleAfter int64
+	var gen, seq, created, storedAt, newest, voidAfter, voidBefore, staleAfter int64
 	err := tx.QueryRowContext(ctx, `
-		SELECT generation, seq, stream_created_at, stored_at, void_after, void_before,
-			stale_after
+		SELECT generation, seq, stream_created_at, stored_at, newest_stored_at,
+			void_after, void_before, stale_after
 		FROM statelog_cursor WHERE stream = ?`,
-		t.stream).Scan(&gen, &seq, &created, &storedAt, &voidAfter, &voidBefore, &staleAfter)
+		t.stream).Scan(&gen, &seq, &created, &storedAt, &newest, &voidAfter, &voidBefore, &staleAfter)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return cursorRow{at: Position{Stream: t.stream}}, false, nil
@@ -186,6 +190,7 @@ func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, er
 		at:       Position{Stream: t.stream, Generation: uint32(gen), Seq: uint64(seq)},
 		created:  store.DecodeTime(created),
 		storedAt: decodeInstant(storedAt),
+		newest:   decodeInstant(newest),
 		void: voidRange{after: uint32(voidAfter), before: uint32(voidBefore),
 			staleAfter: uint64(staleAfter)},
 	}, true, nil
@@ -195,11 +200,12 @@ func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, er
 // covers (package doc, "The checkpoint commits with the rows").
 //
 // storedAt is the broker's instant for the record this transaction consumed at
-// p, by which the checkpoint NAMES its record ([cursorRow.storedAt]). applied is
+// p, by which the checkpoint NAMES its record ([cursorRow.storedAt]), and newest
+// the newest of any it consumed, which only raises the row's own. applied is
 // the highest record version this transaction applied, zero for none, and
 // raises the row's own ([tables.raiseApplied]).
 func (t tables) setCursor(ctx context.Context, tx *sql.Tx, p Position, created, storedAt,
-	now time.Time, applied int) error {
+	newest, now time.Time, applied int) error {
 
 	// THE DERIVATION IS WRITTEN ON INSERT ONLY: an existing row's moves
 	// only in [tables.setDerivation], beside the rows it re-derived, so a
@@ -207,19 +213,20 @@ func (t tables) setCursor(ctx context.Context, tx *sql.Tx, p Position, created, 
 	// build derived them.
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
-			(stream, generation, seq, stream_created_at, stored_at, updated_at,
-			 applied_version, derivation)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
+			 updated_at, applied_version, derivation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
 			stream_created_at = excluded.stream_created_at,
 			stored_at         = excluded.stored_at,
+			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
 			updated_at        = excluded.updated_at,
 			applied_version   = `+raisedApplied("excluded.applied_version"),
 		t.stream, int64(p.Generation), int64(p.Seq),
-		store.EncodeTime(created), encodeInstant(storedAt), store.EncodeTime(now),
-		int64(applied), t.derivation)
+		store.EncodeTime(created), encodeInstant(storedAt), encodeInstant(newest),
+		store.EncodeTime(now), int64(applied), t.derivation)
 	if err != nil {
 		return fmt.Errorf("statelog: write the cursor at %s: %w", p, err)
 	}
@@ -277,11 +284,9 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 	return nil
 }
 
-// reanchorCursor writes the checkpoint a reanchor places at p, keyed to
-// created, naming the log's record at p by storedAt (zero where there is none),
-// with the [voidRange] it made: generations strictly between from and p's own,
-// and for a restored reanchor the lower-generation records after staleAfter
-// (zero for no such rule).
+// reanchorCursor writes the checkpoint cp a reanchor places, with the [voidRange] it
+// made: generations strictly between from and cp's own, and for a restored reanchor the
+// lower-generation records after staleAfter (zero for no such rule).
 //
 // NOT A FLAG ON setCursor: the applier's checkpoint must leave the void range
 // alone, since a node part-way through an abandoned generation keeps voiding it
@@ -289,29 +294,32 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 // reanchor's range says nothing about the log this one follows. Nor does it
 // write the derivation: it re-derives no rows, so a created row takes zero,
 // "unknown" ([tables.derivation]).
-func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, p Position,
-	created, storedAt time.Time, from uint32, staleAfter uint64, now time.Time) error {
+func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
+	from uint32, staleAfter uint64, now time.Time) error {
 
+	p := cp.At
 	// A CREATED ROW STARTS AT APPLIED VERSION ZERO (no row means nothing
 	// was ever applied on the stream); a replaced row keeps its own, since
 	// a reanchor keeps every row.
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_cursor
-			(stream, generation, seq, stream_created_at, stored_at, updated_at,
-			 void_after, void_before, stale_after, applied_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+			(stream, generation, seq, stream_created_at, stored_at, newest_stored_at,
+			 updated_at, void_after, void_before, stale_after, followed_from, applied_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT (stream) DO UPDATE SET
 			generation        = excluded.generation,
 			seq               = excluded.seq,
 			stream_created_at = excluded.stream_created_at,
 			stored_at         = excluded.stored_at,
+			newest_stored_at  = MAX(statelog_cursor.newest_stored_at, excluded.newest_stored_at),
 			updated_at        = excluded.updated_at,
 			void_after        = excluded.void_after,
 			void_before       = excluded.void_before,
-			stale_after       = excluded.stale_after`,
+			stale_after       = excluded.stale_after,
+			followed_from     = excluded.followed_from`,
 		t.stream, int64(p.Generation), int64(p.Seq),
-		store.EncodeTime(created), encodeInstant(storedAt), store.EncodeTime(now),
-		int64(from), int64(p.Generation), int64(staleAfter))
+		store.EncodeTime(cp.KeyedTo), encodeInstant(cp.StoredAt), encodeInstant(later(cp.StoredAt, cp.NewestAt)),
+		store.EncodeTime(now), int64(from), int64(p.Generation), int64(staleAfter), int64(p.Seq+1))
 	if err != nil {
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}
@@ -617,52 +625,61 @@ func (t tables) op(ctx context.Context, tx *sql.Tx, opID string) (OpEntry, bool,
 	}, true, nil
 }
 
-// appliedRecord answers whether this node applied the record with operation
-// opID, stored by the broker at storedAt, at position p ([UnheldTail]).
-//
-// ALL THREE MUST AGREE: a retry after the restore carries the operation into a
-// second record, and the restored log reissues the position to whatever is
-// written there next. The instant is the broker's, so the ledger's (what the
-// applier consumed) and the log's (what it holds) are the record's own.
-func (t tables) appliedRecord(ctx context.Context, tx *sql.Tx, opID string, p Position,
-	storedAt time.Time) (bool, error) {
-
-	if t.ops == "" || opID == "" {
-		return false, nil
-	}
-	var packed, recorded int64
-	err := tx.QueryRowContext(ctx,
-		`SELECT position, stored_at FROM `+t.ops+` WHERE op_id = ?`, opID).
-		Scan(&packed, &recorded)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("statelog: read operation %q: %w", opID, err)
-	}
-	return packed == p.Packed() && SameRecord(decodeInstant(recorded), storedAt), nil
+// logRecord is one record as the LOG states it: with no generation, which only the
+// rows that consumed a record name.
+type logRecord struct {
+	opID     string
+	seq      uint64
+	storedAt time.Time
 }
 
-// retainedRecord answers whether this node consumed and RETAINED the record at
-// position p stored by the broker at storedAt: a record held here unread is
-// these rows' history as much as one they applied.
-func (t tables) retainedRecord(ctx context.Context, tx *sql.Tx, p Position,
-	storedAt time.Time) (bool, error) {
+// heldBy is the condition under which a row naming a position and a broker instant is
+// of r, consumed at any generation up to rows, and its arguments ([UnheldTail]).
+//
+// ANY GENERATION: a reanchor moves the rows to the next one and leaves them what they
+// held, so a log restored from before it holds records they consumed in an earlier one.
+// The instant tells apart two records a restored log gave one sequence, so an unknown
+// one is compared as NULL, which equals nothing.
+func (r logRecord) heldBy(rows uint32) (string, []any) {
+	var instant any
+	if known := encodeInstant(r.storedAt); known != 0 {
+		instant = known
+	}
+	return `position % ? = ? AND position <= ? AND stored_at = ?`, []any{
+		int64(GenerationStride), int64(r.seq), Position{Generation: rows, Seq: r.seq}.Packed(), instant}
+}
 
+// appliedRecord answers whether rows at generation rows hold r as a record this node
+// applied. The operation must agree as well: a retry after the restore carries it into
+// a second record.
+func (t tables) appliedRecord(ctx context.Context, tx *sql.Tx, r logRecord, rows uint32) (bool, error) {
+	if t.ops == "" || r.opID == "" {
+		return false, nil
+	}
+	held, args := r.heldBy(rows)
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+t.ops+` WHERE op_id = ? AND `+held,
+		append([]any{r.opID}, args...)...).Scan(&n); err != nil {
+		return false, fmt.Errorf("statelog: read operation %q: %w", r.opID, err)
+	}
+	return n > 0, nil
+}
+
+// retainedRecord answers whether rows at generation rows hold r as a record this node
+// consumed and RETAINED: one held here unread is these rows' history as much as one they
+// applied. It walks the table, which holds only what this build could not decode.
+func (t tables) retainedRecord(ctx context.Context, tx *sql.Tx, r logRecord, rows uint32) (bool, error) {
 	if t.deferred == "" {
 		return false, nil
 	}
-	var recorded int64
-	err := tx.QueryRowContext(ctx,
-		`SELECT stored_at FROM `+t.deferred+` WHERE position = ?`, p.Packed()).
-		Scan(&recorded)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("statelog: read the retained record at %s: %w", p, err)
+	held, args := r.heldBy(rows)
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+t.deferred+` WHERE `+held,
+		args...).Scan(&n); err != nil {
+		return false, fmt.Errorf("statelog: read the retained record at sequence %d of %s: %w",
+			r.seq, t.stream, err)
 	}
-	return SameRecord(store.DecodeTime(recorded), storedAt), nil
+	return n > 0, nil
 }
 
 // retain stores a record this build cannot decode, byte for byte, with every

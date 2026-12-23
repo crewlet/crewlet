@@ -864,8 +864,6 @@ type Taken string
 const (
 	// TakenJoined is a message the running work took in, to answer there.
 	TakenJoined Taken = "joined"
-	// TakenAbsorbed is a message the running work read, asking nothing.
-	TakenAbsorbed Taken = "absorbed"
 	// TakenHandedBack is a message the running work read and handed back to
 	// its writer: it waits for a turn of its own, which answers it. It
 	// replaces a take of [TakenJoined], and only [TakenStopped] replaces it
@@ -880,7 +878,7 @@ const (
 )
 
 // takens is every take a receipt may record.
-var takens = []Taken{TakenJoined, TakenAbsorbed, TakenHandedBack, TakenStopped}
+var takens = []Taken{TakenJoined, TakenHandedBack, TakenStopped}
 
 // Valid reports whether t is one this build records.
 func (t Taken) Valid() bool { return slices.Contains(takens, t) }
@@ -997,6 +995,11 @@ type Generation struct {
 	// StreamCreatedAt is the new stream's own creation instant, which is
 	// what detected the recreation.
 	StreamCreatedAt time.Time `json:"stream_created_at"`
+
+	// From is the generations of this log the re-anchored rows went through, nil from a
+	// build that doesn't say, and GivenUp whose rows the operator accepted losing ([statelog.Decided]).
+	From    []uint32           `json:"from,omitempty"`
+	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
 }
 
 // Validate refuses a generation this build will not write.

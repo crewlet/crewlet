@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
@@ -18,31 +19,68 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// THE NODE'S LINE FOR ITS BOXES' HARNESS RUNS (internal/nodebudget's
-// Lines.Boxes, #1771): sized with the runtime's limit from the node's first
-// company, since Gitlet's lanes are sized once a process; a node whose memory
-// cannot hold the engine's lines and the line's floor beside them is refused
-// at boot, naming what to change. A later revision placing a heavier harness
-// is refused only where its floor no longer fits, and told the node reserves
-// less than it wants until it restarts. Two of the node's own alarms read
-// it ([Engine.boxReading]): `box_line_short`, a harness whose largest resumed
-// session the line cannot hold, and `box_memory_held`, launches waiting on it.
+// THE ROOM A NODE HAS FOR ITS BOXES (#1771, #3093): the memory it keeps for them
+// (internal/nodebudget's Lines.Boxes), sized with the runtime's limit from the
+// node's first company, since Gitlet's lanes are sized once a process, and the
+// processors it may use, each no more than node.boxes gives them. A node whose
+// memory cannot hold one run beside the engine is refused at boot, naming what to
+// change. A later revision placing a heavier harness is refused only where one run
+// of it no longer fits, and told the node reserves less than it wants until it
+// restarts. Two of the node's own alarms read it ([Engine.boxReading]):
+// `box_line_short`, a harness whose largest resumed session it cannot hold, and
+// `box_room_held`, runs waiting for it.
 
 // ErrBoxMemoryShort is a node whose memory cannot hold the engine's lines and
-// the floor of its boxes' harness runs beside them.
-var ErrBoxMemoryShort = errors.New("engine: this node's memory cannot hold its boxes' harness runs")
+// the floor of its boxes' runs beside them.
+var ErrBoxMemoryShort = errors.New("engine: this node's memory cannot hold its boxes' runs")
+
+// ErrBoxLimitShort is a node whose configuration gives its boxes less memory than
+// one run takes.
+var ErrBoxLimitShort = errors.New("engine: node.boxes.max_memory_mib is less than one run takes")
 
 // ErrRunsFloorShort is a node hosting boxes with no line of its own for their
 // runs whose memory cannot hold the engine's lines with the floors of the
 // runs it hosts among them: the readings' and the first set of stage buffers.
 var ErrRunsFloorShort = errors.New("engine: this node's memory cannot hold the engine's lines for the runs it hosts")
 
-// boxMemory is what the node sized its box line by: its memory and where it
-// read it, the engine's other lines, the line, and whether it serves Gitlet.
+// boxMemory is what the node sized its boxes' room by, its memory and where it
+// read it, the engine's other lines and whether it serves Gitlet, and the room.
 type boxMemory struct {
-	memory, engine, line int64
-	from                 string
-	gitlet               bool
+	memory, engine int64
+	from           string
+	gitlet         bool
+	room           sandbox.BoxRoom
+}
+
+// runsRoom is the room a node that keeps line bytes for its boxes has for the runs
+// in them, said once as it starts; none where it keeps no line. A node whose
+// processors cannot be counted has as many as the Go runtime was given.
+func (e *Engine) runsRoom(boot *config.Bootstrap, line int64) sandbox.BoxRoom {
+	if line == 0 {
+		return sandbox.BoxRoom{}
+	}
+	cores, err := machine.Cores()
+	if err != nil {
+		cores = float64(e.cores)
+		log.Warn("engine_box_cores_unread", "error", err.Error(), "taken", cores)
+	}
+	room := roomFor(line, cores, boot.Node.Boxes)
+	log.Info("engine_box_room", "room", room, "line_mib", line>>20, "cores", cores,
+		"max_memory_mib", boot.Node.Boxes.MaxMemoryMiB, "max_cores", boot.Node.Boxes.MaxCores)
+	return room
+}
+
+// roomFor is line bytes and cores processors, each no more than most gives. A
+// LIMIT IS NEVER A RESERVATION: one past what the node has changes nothing.
+func roomFor(line int64, cores float64, most config.NodeBoxes) sandbox.BoxRoom {
+	room := sandbox.BoxRoom{Memory: line, CPU: max(1, int64(cores*1000))}
+	if set := most.Memory(); set > 0 {
+		room.Memory = min(room.Memory, set)
+	}
+	if set := most.CPU(); set > 0 {
+		room.CPU = min(room.CPU, set)
+	}
+	return room
 }
 
 // floorsOf is the floors of n, as boot configures it, on a node of m whose
@@ -71,9 +109,10 @@ func turnsThatFit(n nodebudget.Node, memory int64, readSlots int64, configured i
 	return 0
 }
 
-// boxesWanted judges a later revision's runs against the line the node
-// sized: refused where its floor no longer fits beside the engine's lines,
-// logged where it is past the line kept. Nothing on a node not yet sized.
+// boxesWanted judges a later revision's runs against the room the node has:
+// refused where one of them no longer fits beside the engine's lines, or in what
+// node.boxes gives, logged where it is past the memory kept. Nothing on a node not
+// yet sized.
 func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 	kept := e.boxMemory.Load()
 	if kept == nil {
@@ -87,8 +126,8 @@ func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 	if err := f.fit(e.boot); err != nil {
 		return err
 	}
-	if floor > kept.line {
-		log.WarnContext(ctx, "node_box_memory_reserved_short", "line", kept.line, "floor", floor,
+	if floor > kept.room.Memory {
+		log.WarnContext(ctx, "node_box_memory_reserved_short", "line", kept.room.Memory, "floor", floor,
 			"harness", by, "detail", "this revision places a harness whose runs need more of the node's "+
 				"memory than it reserved for its boxes when it started; launches wait for room within "+
 				"what it reserved until the node restarts and sizes its lines again")
@@ -115,19 +154,20 @@ type floors struct {
 // a transfer and its background's floor, or [maintenanceFits] refuses it). It
 // names its memory and where it read it, the readings' floor among the
 // engine's lines, the shortfall, and each lever with the most of it that fits.
+// A node that keeps them and gives its boxes less than one run is refused too.
 func (f floors) fit(boot *config.Bootstrap) error {
 	short := f.engine + f.boxes - f.memory.Bytes
 	if f.boxes == 0 && (f.readings == 0 || f.gitlet) || short <= 0 {
+		if most := boot.Node.Boxes.Memory(); most > 0 && most < f.boxes {
+			return fmt.Errorf("%w: it is %d, and one run of %s takes up to %d MiB before it has a "+
+				"conversation to continue: set it to %d or more, or leave it out", ErrBoxLimitShort, most>>20,
+				f.harness, mibUp(f.boxes), mibUp(f.boxes))
+		}
 		return nil
 	}
 	levers := moreMemory(f.memory)
 	if f.turns > 0 {
 		levers += fmt.Sprintf(", set node.max_concurrent to %d or fewer", f.turns)
-	}
-	runs := max(1, boot.Node.MaxBoxRuns)
-	if boot.Node.MaxBoxRuns > 0 {
-		fit := max(0, (f.memory.Bytes-f.engine)/(f.boxes/int64(runs)))
-		levers += fmt.Sprintf(", or lower node.max_box_runs from %d to %d or fewer", boot.Node.MaxBoxRuns, fit)
 	}
 	if f.gitlet {
 		levers += ", or run fewer Gitlet processes (gitlet.max_processes)"
@@ -141,8 +181,8 @@ func (f floors) fit(boot *config.Bootstrap) error {
 		return fmt.Errorf("%w: it has %d MiB and keeps %s, %d MiB short: %s", ErrRunsFloorShort,
 			f.memory.Bytes>>20, engine, mibUp(short), levers)
 	}
-	return fmt.Errorf("%w: it has %d MiB and keeps %s and %d MiB for %d run(s) of %s at its one-turn peak, "+
-		"%d MiB short: %s", ErrBoxMemoryShort, f.memory.Bytes>>20, engine, f.boxes>>20, runs, f.harness,
+	return fmt.Errorf("%w: it has %d MiB and keeps %s and %d MiB for one run of %s at its one-turn peak, "+
+		"%d MiB short: %s", ErrBoxMemoryShort, f.memory.Bytes>>20, engine, f.boxes>>20, f.harness,
 		mibUp(short), levers)
 }
 
@@ -187,10 +227,7 @@ func maintenanceFits(boot *config.Bootstrap, git *gitletMemory, seats bool) erro
 	}
 	var of []string
 	if git.lines.Boxes > 0 {
-		of = append(of, fmt.Sprintf("%d MiB of them for its boxes' harness runs", git.lines.Boxes>>20))
-		if boot.Node.MaxBoxRuns > 0 {
-			levers += fmt.Sprintf(", lower node.max_box_runs from %d", boot.Node.MaxBoxRuns)
-		}
+		of = append(of, fmt.Sprintf("%d MiB of them for its boxes' runs", git.lines.Boxes>>20))
 	}
 	if git.lines.ReadingBudget > 0 {
 		of = append(of, fmt.Sprintf("%d MiB the readings' floor", nodebudget.ReadingsFloorLine()>>20))
@@ -230,27 +267,32 @@ func moreMemory(m nodememory.Memory) string {
 // would leave the node short.
 func mibUp(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 
-// boxReading fills the alarm reading's half about the node's box line: the
+// boxReading fills the alarm reading's half about the node's boxes: the
 // harness the company it runs now places in boxes on its host whose largest
-// resumed session the line cannot hold (`box_line_short`), and the launches
-// waiting for the line at now (`box_memory_held`), nothing of which on a node
-// that keeps no line, where no launch is weighed; and the counts of its capped
-// runs kept apart from their readings ([Engine.readingCounts]) and the held runs
-// whose reports are turned away (`run_hold_turned_away`), on any node.
+// resumed session the node has no room for (`box_line_short`), and the runs waiting
+// for room at now (`box_room_held`), nothing of which on a node that keeps no room,
+// where every launch starts at once; and, on any node, its agents waiting for room in
+// the quota of the boxes' namespace (`box_quota_held`), the counts of its capped runs
+// kept apart from their readings ([Engine.readingCounts]) and the held runs whose
+// reports are turned away (`run_hold_turned_away`).
 func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 	e.readingCounts(out)
 	if w := e.sandboxWaiter.Load(); w != nil {
 		holdsTurnedAway(w.HoldsTurnedAway(), now, out)
 	}
+	rt := e.sandbox.Load()
+	if rt != nil && rt.coordinator != nil {
+		boxQuotaHeld(rt.coordinator.PodWaits(), now, out)
+	}
 	kept := e.boxMemory.Load()
-	if kept == nil || kept.line == 0 {
+	if kept == nil || kept.room.Memory == 0 {
 		return
 	}
 	if c := e.Company(); c != nil && c.Config != nil {
-		boxLineShort(c.Config.HostRuns(), kept.line, out)
+		boxLineShort(c.Config.HostRuns(), kept.room.Memory, out)
 	}
-	if rt := e.sandbox.Load(); rt != nil && rt.coordinator != nil {
-		boxMemoryHeld(rt.coordinator.MemoryWaits(), now, out)
+	if rt != nil && rt.coordinator != nil {
+		boxRoomHeld(rt.coordinator.RoomWaits(), now, out)
 	}
 }
 
@@ -264,26 +306,39 @@ func holdsTurnedAway(h sandbox.HoldsTurnedAway, now time.Time, out *statelog.Rea
 	out.HoldsTurnedAwayFor = max(now.Sub(h.Since), 0)
 }
 
-// boxMemoryHeld fills out with the launches waiting for the box line at now;
-// nothing where none waits.
-func boxMemoryHeld(w sandbox.MemoryWaits, now time.Time, out *statelog.Reading) {
-	if w.Launches == 0 {
+// boxRoomHeld fills out with the runs waiting for room at now, those a launch waits
+// for and those an agent's messages do, and what the first in line lacks; nothing
+// where none waits.
+func boxRoomHeld(w sandbox.RoomWaits, now time.Time, out *statelog.Reading) {
+	if w.Launches+w.Agents == 0 {
 		return
 	}
-	out.BoxMemoryHeld, out.BoxMemoryHeldSeat = w.Launches, w.Seat
-	out.BoxMemoryHeldFor = max(now.Sub(w.Since), 0)
+	out.BoxRoomHeld, out.BoxRoomHeldSeat = w.Launches+w.Agents, w.Seat
+	out.BoxRoomHeldFor = max(now.Sub(w.Since), 0)
+	out.BoxRoomLacksMemory, out.BoxRoomLacksCPU = w.Short.Memory, w.Short.CPU
+}
+
+// boxQuotaHeld fills out with the agents whose messages wait at now for room in the
+// quota of the boxes' namespace, and what it lacks for the first in line; nothing where
+// none waits.
+func boxQuotaHeld(w sandbox.RoomWaits, now time.Time, out *statelog.Reading) {
+	if w.Agents == 0 {
+		return
+	}
+	out.BoxQuotaHeld, out.BoxQuotaHeldSeat = w.Agents, w.Seat
+	out.BoxQuotaHeldFor, out.BoxQuotaLacks = max(now.Sub(w.Since), 0), w.QuotaShort
 }
 
 // boxLineShort fills out with the harness of runs whose run resuming the
-// largest session it resumes passes line furthest, ties to the first named;
-// nothing where every one fits.
+// largest session it resumes, or all its container's own limit gives it, passes
+// line furthest, ties to the first named; nothing where every one fits.
 func boxLineShort(runs []config.HostRun, line int64, out *statelog.Reading) {
 	for _, run := range runs {
 		peak, ok := executor.ResidentPeakOn(run.Harness, sandbox.Placement(run.Cell))
 		if !ok {
 			continue
 		}
-		most := peak.MostResumed()
+		most := run.Holds(peak.MostResumed())
 		if most <= line || (out.BoxLineHarness != "" && most-line <= out.BoxLineMost-out.BoxLine) {
 			continue
 		}

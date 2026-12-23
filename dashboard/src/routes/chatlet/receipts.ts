@@ -37,24 +37,20 @@ const HANDED_BACK_NOTE = "handed back by its running work, waiting for a turn of
 /** The note each take that still owes the answer adds beside the seat. */
 const TAKE_NOTES: Record<string, string> = { joined: JOINED_NOTE, handed_back: HANDED_BACK_NOTE };
 
-/** What stands for an answer from a seat whose running turn read the message
- *  there and found it asks nothing: no reply, and none owed. */
-const ABSORBED_NOTE = "nothing to answer, read in its running work";
-
 /** What stands for an answer from a seat whose running turn the message's own
  *  sender stopped before it answered: no turn answers it. */
 const STOPPED_NOTE = "ended with the stop, before an answer";
 
 /** What each take that owes no answer says in its place. */
-const SETTLED_NOTES: Record<string, string> = { absorbed: ABSORBED_NOTE, stopped: STOPPED_NOTE };
+const SETTLED_NOTES: Record<string, string> = { stopped: STOPPED_NOTE };
 
 /**
  * The seats a reach names, as the receipt draws them, answered or not, and
  * when. A seat whose running turn took the message instead of a turn of its own
  * says so: joined or handed back, it is still waited on, noted as taken into
- * its work or handed back to a turn of its own; absorbed, or stopped by the
- * message's sender, it owes nothing, and stands with those that answered as
- * having read it there or ended with the stop.
+ * its work or handed back to a turn of its own; stopped by the message's
+ * sender, it owes nothing, and stands with those that answered as having ended
+ * with the stop. A take this build does not know is waited on, unnoted.
  */
 export function reachRecipients(
   reach: ChatReach | undefined,

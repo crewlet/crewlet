@@ -60,7 +60,7 @@ flowchart TB
         direction TB
         API["<b>ingress — API + dashboard</b><br/>webhook routes · REST · /config · /secrets<br/>/ws/stream · OTLP ingest · /health · /ready"]
         SEAT["<b>seats — the agents</b><br/>Seat host: leases, mailboxes, MCP children<br/>Turn engine: executor → reviewer, one per running turn<br/>Tool registry: builtins · per-role MCP · meets<br/>Provider chain: fallback models, each a harness"]
-        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep<br/>log trim · embeddings · identity sweep · object collector · storage count<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · delegated decisions sweep · atlas collect<br/>atlas wake"]
+        DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep<br/>log trim · embeddings · identity sweep · object collector · storage count<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · machine history · delegated decisions sweep<br/>atlas collect · atlas wake"]
         CORE["<b>always on, whatever the roles</b><br/>notification service — parse, resolve, wake<br/>config reconciler · node presence · observability edge · chat hub<br/>usage publisher, on a data node"]
     end
 

@@ -79,7 +79,7 @@ func TestTheCacheBudgetIsItsShareOfTheVolume(t *testing.T) {
 // A CACHE DIRECTORY HOLDING THE STORE IS REFUSED AT VALIDATE: the cache
 // removes what it finds under its tmp/, scratch/ and trash/ at every boot, so
 // it is given a directory of its own before a node is started on one that
-// holds the store, its snapshots or its replicated estate.
+// holds the store, its snapshots, its backups or its replicated estate.
 func TestAGitCacheDirMustNotHoldTheStore(t *testing.T) {
 	t.Parallel()
 	const store = "store:\n  path: /var/lib/crewlet/crewlet.db\n"
@@ -92,6 +92,9 @@ func TestAGitCacheDirMustNotHoldTheStore(t *testing.T) {
 		{"an ancestor of an absolute snapshot directory",
 			"store:\n  path: /var/lib/crewlet/crewlet.db\n  snapshot_dir: /srv/crewlet/snapshots\n" +
 				"gitlet:\n  cache_dir: /srv\n", "the snapshots"},
+		{"the scheduled backups' directory", store + "gitlet:\n  cache_dir: backups\n", "the backups"},
+		{"an ancestor of an absolute backup directory",
+			store + "backup:\n  dir: /srv/crewlet/backups\ngitlet:\n  cache_dir: /srv\n", "the backups"},
 		{"the replicated estate's directory",
 			"store:\n  path: /var/lib/crewlet/crewlet.db\n  replicated_path: /data/estate/estate.db\n" +
 				"gitlet:\n  cache_dir: /data\n", "the replicated estate"},

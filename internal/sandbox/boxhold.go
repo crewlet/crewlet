@@ -72,16 +72,22 @@ type launchHolds struct {
 	of *boxClaims
 	// turn is the launch's, for the log.
 	turn string
-	// fence is the launch's own ([LaunchRequest.Fence]), nil for none.
-	fence   func() error
+	// over is why the launch goes no further ([Coordinator.launchOver]).
+	over    func(context.Context) error
 	release map[string]func()
 }
 
+// holdsOf are the boxes the launch of req holds, none yet.
+func (c *Coordinator) holdsOf(req LaunchRequest) *launchHolds {
+	return &launchHolds{of: &c.boxClaims, turn: req.Turn.TurnID,
+		over: func(ctx context.Context) error { return c.launchOver(ctx, req) }}
+}
+
 // wait holds box for the launch once nothing else does; one it holds already
-// stays its own. THE FENCE IS ASKED WITH THE BOX HELD: what held it may have been
-// the turn's launch under the seat's next lease, whose job runs in the box now,
-// and none can take it from here on. Then whether the launch itself is over: it
-// would take the box only to let it go.
+// stays its own. WHETHER THE LAUNCH IS OVER IS ASKED WITH THE BOX HELD, since none
+// can take it from here on: a person may have stopped its run, what held the box
+// may have been the turn's launch under the seat's next lease, whose job runs in
+// it now, and a launch at its end would take the box only to let it go.
 func (h *launchHolds) wait(ctx context.Context, box string) error {
 	if h.release[box] != nil {
 		return nil
@@ -99,15 +105,10 @@ func (h *launchHolds) wait(ctx context.Context, box string) error {
 		h.release = map[string]func(){}
 	}
 	h.release[box] = release
-	if h.fence != nil {
-		if err := h.fence(); err != nil {
-			return err
-		}
+	if h.over == nil {
+		return nil
 	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("sandbox: the launch ended before its box was made: %w", err)
-	}
-	return nil
+	return h.over(ctx)
 }
 
 func (h *launchHolds) end() {

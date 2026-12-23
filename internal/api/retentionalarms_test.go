@@ -38,6 +38,10 @@ const retentionAlarmsWindow = 24 * time.Hour
 // report raises.
 const retentionAlarmsHeld = 46 * time.Hour
 
+// retentionAlarmsCompany is how old the scenarios' logs are, unless a scenario
+// says otherwise: past the policy, so a missing backup is one the report raises.
+const retentionAlarmsCompany = 30 * 24 * time.Hour
+
 // alarmLog is one registered log as the report reads it, holding `kept`
 // records older than the replay window and trimmed by `in`, which the caller
 // fills with what this log's backup and counted set are.
@@ -51,7 +55,7 @@ func alarmLog(domain statelog.Domain, kept uint64, in statelog.TrimInputs) state
 	d := statelog.DomainInputs{
 		Domain: domain.Name(), Stream: spec.Name, Replay: spec.Replay,
 		FirstSeq: 1, LastSeq: kept + 400, Bytes: 64 << 20, MaxBytes: 16 << 30,
-		StreamReadable: true, TrimFloor: 1,
+		StreamReadable: true, TrimFloor: 1, CreatedAt: retentionAlarmsAt.Add(-retentionAlarmsCompany),
 		Decision: statelog.Trim(in.Terms()), FloorState: statelog.TrimFloorPublished,
 		BackupAt: in.BackupAt.Shown(),
 	}
@@ -74,8 +78,8 @@ func counted(seq uint64) []statelog.NodePosition {
 // retentionAlarmsScenarios is one report per backup-alarm state over every log
 // ([engine.Domains]), so a log the register gains is in each.
 //
-//   - `young`: minutes old, no backup. Every log is named, none held past its
-//     window, so no term, and one entry names them all.
+//   - `never_backed_up`: a day and an hour old, no backup. Every log is named,
+//     none held past its window, so no term, and one entry names them all.
 //   - `held`: no backup, every log's trim held by the backup term past the
 //     window while keeping a count of its own. Each entry carries the term, the
 //     instant and its hold's measurement after its backup's.
@@ -115,11 +119,12 @@ func retentionAlarmsScenarios() map[string]statelog.Report {
 	}
 	heldSince := retentionAlarmsAt.Add(-retentionAlarmsHeld)
 	return map[string]statelog.Report{
-		"young": each(func(_ int, domain statelog.Domain) statelog.DomainInputs {
-			// NOTHING PAST THE WINDOW: every record is minutes old.
+		"never_backed_up": each(func(_ int, domain statelog.Domain) statelog.DomainInputs {
+			// NOTHING PAST THE WINDOW: the company's first hour wrote nothing.
 			d := alarmLog(domain, 0, statelog.TrimInputs{
 				Counted: counted(400), CountedReadable: true})
-			d.BlockedSince = retentionAlarmsAt.Add(-4 * time.Minute)
+			d.CreatedAt = retentionAlarmsAt.Add(-retentionAlarmsWindow - time.Hour)
+			d.BlockedSince = d.CreatedAt
 			return d
 		}),
 		"held": each(func(i int, domain statelog.Domain) statelog.DomainInputs {
@@ -222,8 +227,8 @@ func TestEachRetentionAlarmScenarioIsTheStateItIsNamedFor(t *testing.T) {
 	for name, want := range map[string]map[statelog.Kind]raised{
 		// ONE ENTRY NAMING EVERY LOG: each measured the missing backup in
 		// the same words, and no term holds any of them.
-		"young": {statelog.KindBackupAge: {entries: 1, logs: logs}},
-		"held":  {statelog.KindBackupAge: {entries: logs, logs: logs, termed: logs}},
+		"never_backed_up": {statelog.KindBackupAge: {entries: 1, logs: logs}},
+		"held":            {statelog.KindBackupAge: {entries: logs, logs: logs, termed: logs}},
 		"held_beside_a_blocked_trim": {
 			statelog.KindBackupAge:   {entries: logs - 1, logs: logs - 1, termed: logs - 1},
 			statelog.KindTrimBlocked: {entries: 1, logs: 1, termed: 1},

@@ -13,17 +13,17 @@ subcommand below is served by it.
 | `crewlet validate [file.yaml]` | Validate a Tier A or Tier B YAML, or a repository's `.crewlet/checks.yaml`, and print a summary (`-json` for located, classified problems and warnings); with no positional it checks both tiers via `-config` and `-company` |
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
-| `crewlet backup -dir PATH [config]` | Copy a running node's store files **and** stream estate into one verified directory on the *engine's* host, the only way to copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
-| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
+| `crewlet backup [-dir PATH] [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule: the one named, else with those. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
+| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup, a directory or a copy in a bucket, back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. `-list` prints the copies in the bucket. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
-| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (tracker, knowledge base, identity estate, artifacts log, artifact datastore, Ask Crewlet, chat, executor log, code log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node holds a live presence lease or its lease cannot be read (`-force` overrides both). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
+| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (tracker, knowledge base, identity estate, artifacts log, artifact datastore, Ask Crewlet, chat, executor log, code log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node holds a live presence lease or its lease cannot be read (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
 | `crewlet retention set-capacity <stream> <bytes> -confirm <bytes>` | Change a log's byte ceiling, up or down, in a fleet-wide maintenance window costing three restarts (a Tier A ceiling is only the value the stream is created with). A raise the broker has no room for is refused **before** the window opens; one refused at the apply is reported as a refusal, not an unknown outcome |
 | `crewlet retention maintenance status\|abandon\|exclude -stream NAME` | Where that window stands, who has not acknowledged, and the two gestures that act on it |
 | `crewlet retention maintenance retire -node ID -confirm ID` | Record that no process will run under a node id again, so no capacity window counts it, nor a session take keeping media apart, while it runs nothing and stores no row; refused while it runs (a live presence lease, or a broker the metadata group hears) |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack is refused unless `-discard` accepts they are applied on no node |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack is refused unless `-discard` accepts they are applied on no node. One of the vectors' or the usage log is refused where the log no longer holds records this node's rows lack, unless `-force` goes on without them |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -383,7 +383,7 @@ document, `crewlet run` logs too: once per start, at `WARN`, one
 `config_advisory` line each, in the order `validate` lists them.
 
 ```json
-{"level":"WARN","msg":"config_advisory","component":"cli","config":"bootstrap","path":"retention.backup_owner","detail":"nobody is named as this deployment's backup owner. The trim stops when the newest backup ages past `stream.tracker_retention.backup_max_age`, and the alarm that says so has nobody to name"}
+{"level":"WARN","msg":"config_advisory","component":"cli","config":"bootstrap","path":"retention.backup_owner","detail":"this node runs no backup schedule of its own, and nobody is named as the backup owner who takes one instead. The trim stops when the newest backup ages past `stream.tracker_retention.backup_max_age`, and the alarm that says so has nobody to name. Name the owner, or let the engine back itself up (`backup.enabled`)"}
 ```
 
 Most deployments never run `validate` (an image, Helm chart or operator renders
@@ -1151,17 +1151,22 @@ records nobody.
 ## `crewlet backup`
 
 ```
-crewlet backup [<config.yaml>] -dir <absolute path> [-api URL] [-wait DURATION]
+crewlet backup [<config.yaml>] [-dir <absolute path>] [-api URL] [-wait DURATION]
 ```
 
 Copies what a running node holds (its own store file, the replicated estate's
 file on a node with the `data` role, and every JetStream stream and coordination
 bucket) into one directory, and verifies each store copy before calling it a
-backup.
+backup. Every data node does so by itself every few hours
+([the schedule](../guides/backup.md#every-data-node-backs-itself-up)); this is
+for one more, now or somewhere else.
 
 **It writes to the engine's host, not yours.** `-dir` is resolved where the node
 runs; nothing is downloaded. A relative path is refused, and so is a destination
 that already holds something (no merging), so each run needs its own directory.
+With no `-dir` the copy goes with the node's scheduled ones, in a directory of its
+own that the report names and the schedule removes in its turn; a node that keeps
+no schedule refuses that, and so does every node an empty `-dir ""`.
 
 Like [`budgets`](#crewlet-budgets), it goes through the node, for a doubled
 reason. The store is locked to the engine's process and the driver supports no
@@ -1197,8 +1202,9 @@ backup, and nothing more is asked.
 the copy: the engine finishes what it started, so an expired wait would leave a
 good backup called a failure. It is set far past any plausible duration.
 
-One backup runs at a time on a node: asked while another runs, the node answers
-`409 backup_running`, writes nothing, and the command says so. A disk with no
+One backup runs at a time on a node, its own schedule's among them: asked while
+another runs, the node answers `409 backup_running`, writes nothing, and the
+command says so. A disk with no
 room for the backup answers `507 backup_no_room`: the command prints how much the
 backup needs and how much is free, and nothing of the backup is kept. Refusals
 caused by the fleet's state print the node's hint:
@@ -1219,13 +1225,26 @@ the copy is a copy *of*, and how a restore uses it.
 ## `crewlet restore`
 
 ```
-crewlet restore [<config.yaml>] -from <backup dir> [-dry-run] [-force] [-rename-node]
+crewlet restore [<config.yaml>] -from <backup dir | s3:// address> [-dry-run] [-force] [-rename-node]
+crewlet restore [<config.yaml>] -list [-node <id>]
 ```
 
-Puts a backup `crewlet backup` wrote back onto the node the config describes,
-**with its engine stopped**: it opens the store files and starts the node's own
-broker on `stream.store_dir` (or dials the external cluster in `stream.url`),
-which only a stopped node allows, so it talks to no node and needs no token.
+Puts a backup a node took back onto the node the config describes, **with its
+engine stopped**: it opens the store files and starts the node's own broker on
+`stream.store_dir` (or dials the external cluster in `stream.url`), which only a
+stopped node allows, so it talks to no node and needs no token.
+
+**`-list` prints the finished backups in the bucket** `backup.offsite.s3` names,
+oldest first for each node: when each was taken, its node, its size without the
+company's files, and the address `-from` takes. It restores nothing, and runs
+beside a running node. `-node` reads that node's part of the bucket alone, which
+is all a credential scoped to it reaches.
+
+**`-from` an address fetches that copy first**, to `restoring/` beside
+`store.path`, once its manifest fits the node and the disk has room for it. What
+was fetched is removed once the restore completes; after a dry run or a failure it
+stays, and the command says where. See [Restoring from a
+bucket](../guides/backup.md#restoring-from-a-bucket).
 
 **Nothing is written until the whole backup verifies and fits the node.** The
 manifest must be present; every store copy, stream snapshot and (on `s3`)
@@ -1245,8 +1264,9 @@ the node's own broker every stream, on an external one the backup's streams
 and those named as this engine names its own, never others. On an external
 broker every node using those streams must be stopped first, and the restore
 is refused while any holds a presence lease there. `-dry-run` verifies and
-reports what would be replaced, writing nothing, opening no bucket and
-restoring no stream; it fails wherever the restore would.
+reports what would be replaced, writing nothing (but the copy it fetched, from an
+address), opening no object store and restoring no stream; it fails wherever the
+restore would.
 
 Once it has reached the object store and the broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
@@ -2111,7 +2131,7 @@ report's own rule. Each alarm's measurement and remedy go to **stderr**, so a cr
 capturing stdout still gets the reason. An alarm
 that stands on logs names them: one measurement in its headline with the logs
 it was taken on (`log_headroom on usage: 3% of the log's byte ceiling for
-ordinary writes is left`, or a fleet with no backup yet as `backup_age on
+ordinary writes is left`, or a fleet that never had a backup as `backup_age on
 tracker, vectors, pages, iam, usage, …: no verified backup has been
 recorded, …`, once, since every log measured it in the same words), several as
 a line each with the term holding the log's trim (`  tracker (backup_floor): the
@@ -2184,6 +2204,7 @@ evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
   atlas: applied at CREWLET_ATLAS_LOG 310
   advisor: applied at CREWLET_ADVISOR_LOG 5140
   node-4 stays COUNTED for about a minute, so a live node is certain to have read its own tombstone before the trim passes it.
+  Rows only that node holds can be lost: it keeps them until it takes another node's snapshot, which replaces them.
   tracker trim floor 918100000 → 918100000
   pages trim floor 4100 → 4100
   iam trim floor 57000 → 57000
@@ -2505,7 +2526,11 @@ The three cases are where the log is followed **from**:
   written past it since, so the rows already hold every record the copy kept
   and it is followed from its end (one below the generation record the verb
   appends, so a record written while it ran is not applied past it either);
-  none is applied again. If the log
+  none is applied again. The vectors' and the usage log, of which every data
+  node keeps its own copy, are followed from the first record written since the
+  restore instead, and nothing on them is discarded. Where a trim has removed
+  some of those already, the node adopts a peer's snapshot by itself, and the
+  verb refuses unless `-force` goes on without them. If any other log
   also holds records the rows do **not** (written after the restore, by a node
   whose rows were the copy's age), they would be applied on no node, so the
   verb names the newest and refuses unless you pass `-discard`. The
@@ -2742,7 +2767,7 @@ report a corpus of nothing.
 $ crewlet search eval -store /var/backups/crewlet/2026-09-01/store-replicated.db
 corpus       118432 sources, text-embedding-3-large at 3072 dimensions
 measured     25 queries at depth 150 from 1200 candidates
-first stage  the semantic index: 128 of 1024 lists probed (generation 1099511744562)
+first stage  the semantic index: 128 of 1024 lists probed (index 116786-1f2e3d4c5b6a)
 index        measured on 118432 sources: 0.9812 against a 0.9800 floor in its worst shape (container:task), 0 head miss(es)
 recall       0.9761  (floor 0.9312 for this corpus size)
 worst query  0.9467

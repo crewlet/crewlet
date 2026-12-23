@@ -163,7 +163,8 @@ func (t *listRuns) Description() string {
 		"relates to your work (`relation`), where it stands (launching, running, parked on a question or a held call, " +
 		"waiting for another run), its work item, and, for a " +
 		"run working for the same requester as you, its conversation, the branch it named and its task's " +
-		"title. A run for another requester shows its stage and item only. Use it to tell whether a run " +
+		"title. A run for another requester shows its stage, its item and whether it is in your conversation. " +
+		"Use it to tell whether a run " +
 		"works on the same item, branch or conversation as you before you duplicate or collide with its " +
 		"work; then `" + WaitForRunTool + "` where your work has to come after its."
 }
@@ -217,9 +218,10 @@ func (t *listRuns) CallForTurn(ctx context.Context, turn *turnctx.Turn, _ map[st
 	out := listedRuns{Runs: make([]listedRun, 0, len(around))}
 	for i, r := range around {
 		listed := listedRun{Turn: r.Turn, Seat: r.Seat, ThisSeat: r.OwnSeat, Relation: string(r.Relation),
-			Stage: r.Stage, WorkItem: r.Item, SameRequester: r.SameRequester, TakesMessages: r.TakesMessages}
+			Stage: r.Stage, WorkItem: r.Item, SameRequester: r.SameRequester, TakesMessages: r.TakesMessages,
+			ThisConversation: r.SameConversation}
 		if r.SameRequester {
-			listed.Conversation, listed.ThisConversation, listed.Branch = r.Conversation, r.SameConversation, r.Branch
+			listed.Conversation, listed.Branch = r.Conversation, r.Branch
 			if !r.Started.IsZero() {
 				listed.Started = r.Started.UTC().Format(time.RFC3339)
 			}

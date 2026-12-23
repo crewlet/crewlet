@@ -24,8 +24,6 @@ interface HarnessFacts {
   assistant?: boolean;
   /** Its reasoning effort levels, lowest first; empty where it has no setting the engine passes. */
   efforts: readonly string[];
-  /** The models it restricts: the levels each takes, by a regular expression over the model, matched whole. */
-  effortModels?: readonly { match: string; levels: readonly string[] }[];
   /** Why it has no effort setting the engine passes. */
   effortNote?: string;
 }
@@ -41,21 +39,6 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
     keyEnv: "ANTHROPIC_API_KEY",
     login: "command",
     efforts: ["low", "medium", "high", "xhigh", "max"],
-    effortModels: [
-      {
-        match:
-          "(.*[./])?(claude-3-.*|claude-(opus|sonnet)-4(-0)?|claude-opus-4-1|claude-sonnet-4-5|claude-haiku-4-5)(-20[0-9]{6})?(-v[0-9].*|@.*|\\[.*)?",
-        levels: [],
-      },
-      {
-        match: "(.*[./])?claude-opus-4-5(-20[0-9]{6})?(-v[0-9].*|@.*|\\[.*)?",
-        levels: ["low", "medium", "high"],
-      },
-      {
-        match: "(.*[./])?claude-(opus|sonnet)-4-6(-20[0-9]{6})?(-v[0-9].*|@.*|\\[.*)?",
-        levels: ["low", "medium", "high", "max"],
-      },
-    ],
   },
   codex: {
     binary: "codex",

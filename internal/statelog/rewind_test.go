@@ -275,8 +275,10 @@ func TestALogIsNotNamedBelowRowsAnotherVerdictSpeaksFor(t *testing.T) {
 		},
 		"a peer re-anchored it": passByPeer,
 		"this node re-anchored it": func(t *testing.T, h *applyHarness) {
-			if err := h.runner.Reanchored(statelog.Position{Stream: probeStream, Generation: 2, Seq: 2},
-				time.Now(), time.Now()); err != nil {
+			if err := h.runner.Reanchored(statelog.Checkpoint{
+				At:      statelog.Position{Stream: probeStream, Generation: 2, Seq: 2},
+				KeyedTo: time.Now(), StoredAt: time.Now(),
+			}); err != nil {
 				t.Fatalf("Reanchored: %v", err)
 			}
 		},

@@ -18,7 +18,6 @@ import {
   baseOf,
   catalogueModel,
   credentialValues,
-  effortLevels,
   factsOf,
   methodOf,
   methodsOf,
@@ -625,16 +624,16 @@ describe("every harness", () => {
     );
   });
 
-  test("an effort the model does not take is a problem on the Model step", () => {
-    expect(effortLevels(draft({ model: "claude-opus-4-5" }))).toEqual(["low", "medium", "high"]);
-    const problems = draftProblems(draft({ model: "claude-opus-4-5", effort: "max" }), []);
-    const effort = problems.find((p) => p.segments?.at(-1) === "effort");
-    expect(effort && stepOf(effort, "sonnet-key")).toBe("model");
-    expect(
-      draftProblems(draft({ model: "opus", effort: "max" }), []).some((p) =>
-        p.segments?.includes("effort"),
-      ),
-    ).toBe(false);
+  test("an effort the harness does not take is a problem on the Model step, whatever the model", () => {
+    const effortOf = (model: string, effort: string) =>
+      draftProblems(draft({ model, effort }), []).find((p) => p.segments?.at(-1) === "effort");
+    const refused = effortOf("claude-opus-4-5", "minimal");
+    expect(refused && stepOf(refused, "sonnet-key")).toBe("model");
+    expect(refused?.message).toBe(
+      "Claude Code takes low, medium, high, xhigh, max. Choose one of those or the harness default.",
+    );
+    for (const model of ["opus", "claude-opus-4-5", "a-model-shipped-today"])
+      expect(effortOf(model, "max")).toBeUndefined();
   });
 });
 

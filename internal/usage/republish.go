@@ -15,24 +15,22 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// EVERY DAY AGAIN, after a reanchor of the usage log on any data node, or after a
-// snapshot replaced this node's rows, which names their copy anew.
+// EVERY DAY AGAIN, after the log lost records, or after a snapshot replaced this
+// node's rows, which names their copy anew.
 //
-// A RESTORED log is followed from its END, so the re-anchoring node never applies
-// what was published after the restore, and the donor of a snapshot can lack what
-// this node published into the tail the log lost. A publisher sends a day only when
-// it moves, so such a day would stay wrong for the 181 days the history holds it.
-// So each data node publishes every day its event log still holds again (the floor
-// in publish.go is the only limit). internal/engine's heartbeat hands in the rise
+// What a node published into the tail a restored log lost is in its own rows alone, and
+// a publisher sends a day only when it moves, so on every other node such a day would
+// stay wrong for as long as the history holds it. ONE PASS A NODE IS ENOUGH: every node
+// reads a restored log from the first record written since ([statelog.StartAfter]), so
+// a day published again reaches them all. internal/engine's heartbeat hands in the rise
 // ([PublisherDeps.Generations]), and the applier a reanchor relaunches wakes the
-// publisher ([Publisher.Nudge]).
+// publisher ([Publisher.Nudge]). A node that was away can find no generation risen, so
+// each start also looks for its own newest record (ownlost.go).
 
 // Generations is the usage log's generation on each data node, keyed by node
-// id, as the positions register states it. A RISE IS A REANCHOR, a mere change
-// is not: a node joining appears at whatever generation its donor's snapshot
-// held and lacks nothing a tail holds, so a node first seen is a move only
-// above zero. A change that moves nothing is recorded as answered without a
-// pass.
+// id, as the positions register states it. A generation is opened by a reanchor and
+// by a copy placed on a restored log ([statelog.Placement]). A change that rises
+// nothing ([Generations.Rises]) is recorded as answered without a pass.
 type Generations map[string]uint32
 
 // String is the canonical spelling: `node@generation`, by node, comma-joined —
@@ -67,16 +65,24 @@ func ParseGenerations(s string) (Generations, error) {
 	return out, nil
 }
 
-// Rises reports whether any node's generation in g is above its generation in
-// than — a node absent from than standing at zero, so a node first seen rises
-// only above it.
-func (g Generations) Rises(than Generations) bool {
-	for node, gen := range g {
-		if gen > than[node] {
-			return true
-		}
+// Rises reports whether g owes self a pass over every day, having answered than:
+// self's own generation rose, or the highest of any node did.
+//
+// NOT ANY NODE'S: after one restore each node opens a generation in its own time, and
+// a pass for each would write the fleet's whole history once per node. The first to
+// open one raises the highest. Self's own is asked beside it: it can rise below another
+// node's from an earlier restore, and its days are among those the log lost.
+func (g Generations) Rises(than Generations, self string) bool {
+	return g[self] > than[self] || g.highest() > than.highest()
+}
+
+// highest is the highest generation any node stands at, zero for none.
+func (g Generations) highest() uint32 {
+	var top uint32
+	for _, gen := range g {
+		top = max(top, gen)
 	}
-	return false
+	return top
 }
 
 // salt is what an operation id covers beside the content: the generations the
@@ -104,7 +110,7 @@ func (p *Publisher) salt() string {
 // node down while a peer re-anchored still answers it, and one that answered
 // before a restart does not again; an unsettled pass is answered again from
 // the watermark it lowered. The caller holds mu.
-func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
+func (p *Publisher) observeGenerations(ctx context.Context, caught bool, floor time.Time,
 	loc *time.Location) error {
 
 	if !p.answeredRead {
@@ -121,6 +127,11 @@ func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
 			}
 		}
 		p.answeredRead = true
+	}
+	if caught && !p.ownChecked {
+		if err := p.checkOwn(ctx); err != nil {
+			return err
+		}
 	}
 	seen, known := p.deps.Generations()
 	if !known {
@@ -141,7 +152,7 @@ func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
 		current = p.republishing
 	}
 	switch {
-	case current == nil || seen.Rises(current):
+	case current == nil || seen.Rises(current, p.deps.NodeID):
 		return p.republishAll(ctx, seen, floor, loc)
 	case seen.String() != current.String() && p.republishing == nil:
 		if err := p.deps.Store.SetUsageRepublished(ctx, store.UsageAnswered{
@@ -165,11 +176,15 @@ func (p *Publisher) republishAll(ctx context.Context, seen Generations, floor ti
 	if err != nil {
 		return err
 	}
-	detail := "a data node's usage log was re-anchored since this node last " +
-		"published every day, and a node re-anchoring a restored log never " +
-		"applies what was published after the restore, so every day this " +
-		"node's event log still holds is published again"
-	if p.answered == nil {
+	detail := "the usage log lost records since this node last published every " +
+		"day, and what this node published into them is in its own rows alone, " +
+		"so every day its event log still holds is published again"
+	switch {
+	case p.ownGone:
+		detail = "the usage log no longer holds the newest record this node published, " +
+			"so it came back from an older copy or was purged by hand, and what this node published last is " +
+			"in its own rows alone, so every day its event log still holds is published again"
+	case p.answered == nil:
 		// NO REANCHOR IS CLAIMED where this node's store records no pass at
 		// all: that is every data node's first start — whose event log holds
 		// nothing yet, so the pass costs nothing — one that stopped before its
@@ -177,8 +192,9 @@ func (p *Publisher) republishAll(ctx context.Context, seen Generations, floor ti
 		// file was moved aside. Told a reanchor, an operator looking at a fresh
 		// fleet would go looking for one that never happened.
 		detail = "this node has not published every day since it started for the " +
-			"first time, or since its rows were last replaced or started anew, so " +
-			"every day its event log holds is published"
+			"first time, since its rows were last replaced or started anew, or " +
+			"since it stopped in the middle of such a pass, so every day its " +
+			"event log holds is published"
 	}
 	p.deps.Logger.InfoContext(ctx, "usage_republish_started",
 		"generations", seen.String(), "answered", p.answered.String(), "from", first.Label,
@@ -217,7 +233,7 @@ func (p *Publisher) settleRepublish(ctx context.Context) error {
 	}
 	p.deps.Logger.InfoContext(ctx, "usage_republish_settled",
 		"generations", p.republishing.String())
-	p.answered, p.republishing = p.republishing, nil
+	p.answered, p.republishing, p.ownGone = p.republishing, nil, false
 	return nil
 }
 

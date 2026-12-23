@@ -146,11 +146,13 @@ func TestEveryTermCarriesARemedyIncludingTheHealthyOne(t *testing.T) {
 	}
 }
 
-// THE BACKUP REMEDY NAMES THE OWNER, OR SAYS THERE IS NONE.
+// THE BACKUP REMEDY NAMES WHO TAKES THEM: the nodes' own schedule always, and the
+// owner a deployment names. One that names none owes nobody a name, since the
+// engine takes its own.
 //
 // `retention.backup_owner` reaches an operator only here; a remedy that never
 // named it would make the field decorative.
-func TestTheBackupRemedyNamesTheOwnerOrSaysThereIsNone(t *testing.T) {
+func TestTheBackupRemedyNamesWhoTakesThem(t *testing.T) {
 	t.Parallel()
 	named := statelog.NewReport(statelog.ReportInputs{
 		NodeID:      "node-1",
@@ -167,10 +169,10 @@ func TestTheBackupRemedyNamesTheOwnerOrSaysThereIsNone(t *testing.T) {
 		At:      reportAt,
 		Domains: []statelog.DomainInputs{healthyDomain("tracker", true)},
 	})
-	if got := term(t, anon.Domains[0], statelog.TermBackupFloor).Remedy; !strings.Contains(got, "retention.backup_owner") {
-		t.Errorf("with no owner configured the remedy is %q; it has to name the "+
-			"field, because the next reader's real problem is that nobody owns "+
-			"the backup", got)
+	got := term(t, anon.Domains[0], statelog.TermBackupFloor).Remedy
+	if !strings.Contains(got, "backup_schedule_failed") || strings.Contains(got, "owner") {
+		t.Errorf("with no owner configured the remedy is %q, want the node's own "+
+			"schedule and nothing of an owner", got)
 	}
 }
 
@@ -321,11 +323,15 @@ func TestTheBackupAlarmAgesEachLogsOwnBackup(t *testing.T) {
 	stale := backedUp(healthyDomain("pages", true), reportAt.Add(-30*time.Hour))
 	uncovered := healthyDomain("usage", false)
 	uncovered.BackupAt, uncovered.BackupAge = time.Time{}, nil
+	uncovered.CreatedAt = reportAt.Add(-25 * time.Hour)
+	// MADE WITHIN THE POLICY, so it is owed no backup yet.
+	young := uncovered
+	young.Domain, young.CreatedAt = "chat", reportAt.Add(-23*time.Hour)
 	rep := statelog.NewReport(statelog.ReportInputs{
 		NodeID:       "node-1",
 		At:           reportAt,
 		BackupMaxAge: 24 * time.Hour,
-		Domains:      []statelog.DomainInputs{fresh, stale, uncovered},
+		Domains:      []statelog.DomainInputs{fresh, stale, uncovered, young},
 	})
 	fired := map[string]string{}
 	for _, a := range rep.Alarms {
@@ -355,6 +361,9 @@ func TestTheBackupAlarmAgesEachLogsOwnBackup(t *testing.T) {
 	}
 	if got := fired["usage"]; !strings.Contains(got, "no verified backup") {
 		t.Errorf("usage fired %q, want the absence of a backup covering it", got)
+	}
+	if got, wrong := fired["chat"]; wrong {
+		t.Errorf("chat was made within the policy and fired: %q", got)
 	}
 	// AND IT LEADS IN EITHER ORDER: first in the report, it is not displaced
 	// by the log whose copy is merely old.
@@ -386,7 +395,7 @@ func TestTheBackupAlarmAgesEachLogsOwnBackup(t *testing.T) {
 	}
 	for _, d := range wire.Domains {
 		_, has := d["backup_at"]
-		if want := d["domain"] != "usage"; has != want {
+		if want := d["domain"] != "usage" && d["domain"] != "chat"; has != want {
 			t.Errorf("%v carries backup_at = %v, want present %v", d["domain"], has, want)
 		}
 	}

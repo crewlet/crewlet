@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
@@ -21,8 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// A busy seat's small questions go to its role's `triage` chain as one closed
-// decision each (waketriage.go, intake.go): the model is handed one message,
+// A busy seat's small questions go to its role's `intake` chain as one closed
+// decision each (intake.go): the model is handed one message,
 // holds one tool and reads nothing else, and the tool's enum is all it can
 // answer. Its reason reaches a log line alone.
 
@@ -109,7 +108,7 @@ func (s *decisionSurface[D]) names() []string {
 }
 
 func (*decisionSurface[D]) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
-func (*decisionSurface[D]) Phase() string                        { return string(phase.Triage) }
+func (*decisionSurface[D]) Phase() string                        { return string(phase.Intake) }
 
 func (s *decisionSurface[D]) Admit(name string, _ map[string]any) toolloop.Admitted {
 	return func(_ context.Context, call llm.ToolCall) (toolloop.ToolResult, error) {
@@ -143,11 +142,10 @@ func (s *decisionSurface[D]) result() (D, string, error) {
 	return s.decision, s.reason, nil
 }
 
-// decisionDepsFor is what a decision of handle's runs on: its role's `triage`
-// chain ([phase.Triage]), each member recorded in the auxiliary ledger as use;
-// this process's tool host; the seat's lease fence. A turn's own is charged
-// through the seat's meter, asked before each call.
-func (e *Engine) decisionDepsFor(ctx context.Context, handle string, use auxspend.Use) (decisionDeps, error) {
+// decisionDepsFor is what a decision of handle's runs on: its role's `intake`
+// chain ([phase.Intake]), each member recorded in the auxiliary ledger as use;
+// this process's tool host; the seat's lease fence.
+func (e *Engine) decisionDepsFor(handle string, use auxspend.Use) (decisionDeps, error) {
 	company := e.Company()
 	if company == nil || company.Org == nil || company.Models == nil || e.sessions == nil {
 		return decisionDeps{}, errors.New("engine: this node runs no company with models and a tool host")
@@ -156,25 +154,17 @@ func (e *Engine) decisionDepsFor(ctx context.Context, handle string, use auxspen
 	if role == nil {
 		return decisionDeps{}, fmt.Errorf("engine: the chart holds no seat %q", handle)
 	}
-	walk, err := company.Models.Walk(role, phase.Triage)
+	walk, err := company.Models.Walk(role, phase.Intake)
 	if err != nil {
 		return decisionDeps{}, err
 	}
 	members := walk.Members
 	seam, _ := e.seamFor(company)
-	// THE SEAT'S METER ON THE WRAPPER ALONE: the loop is handed no Budget, or
-	// every call would be charged twice.
-	if use.Stage == types.AuxStageTurn {
-		if m := e.meterFor(company, handle); m != nil {
-			m.observe(ctx)
-			use.Budget = m
-		}
-	}
 	if members, err = seam.recordedMembers(role, members, use); err != nil {
 		return decisionDeps{}, err
 	}
 	provider, err := chain.New(members, chain.Options{Fleet: walk.Picks,
-		Begin: func(key string) func() { return company.Models.Begin(role, phase.Triage, key) }})
+		Begin: func(key string) func() { return company.Models.Begin(role, phase.Intake, key) }})
 	if err != nil {
 		return decisionDeps{}, err
 	}

@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -21,26 +22,29 @@ func between(t *testing.T, first, second look, elapsed time.Duration) Reading {
 }
 
 // movedBetween is [between] and the bytes moved in elapsed.
-func movedBetween(t *testing.T, first, second look, elapsed time.Duration) (Reading, Moved) {
+func movedBetween(t *testing.T, first, second look, elapsed time.Duration) (Reading, Since) {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	looks := []look{first, second}
-	m := &Meter{dirs: func() []Dir { return nil }, now: func() time.Time { return at },
+	m := &Meter{dirs: func() []Dir { return nil }, uses: nothing, now: func() time.Time { return at },
 		look: func([]Dir) (look, error) {
 			next := looks[0]
 			looks = looks[1:]
 			return next, nil
 		}}
-	if _, _, err := m.Read(); err != nil {
+	if _, _, err := m.Read(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	at = at.Add(elapsed)
-	r, moved, err := m.Read()
+	r, moved, err := m.Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r, moved
 }
+
+// nothing is a Crewlet that says nothing of what it uses.
+func nothing(context.Context) (Counted, error) { return Counted{}, nil }
 
 // cores is a look at a machine of n processors whose time went where ticks say.
 func cores(n float64, ticks cpuTicks) look {
@@ -79,8 +83,9 @@ func TestTheFirstReadingHasNoRate(t *testing.T) {
 	l.disks = map[string]traffic{"/": {of: "8:1", in: 1 << 40, out: 1 << 40}}
 	l.links = map[string]traffic{"eth0": {of: "eth0", in: 1 << 40, out: 1 << 40}}
 	l.waited = [3]*counter{{of: "cpu", ns: 1 << 40}, {of: "memory", ns: 1 << 40}, {of: "io", ns: 1 << 40}}
-	m := &Meter{dirs: func() []Dir { return nil }, now: time.Now, look: func([]Dir) (look, error) { return l, nil }}
-	got, moved, err := m.Read()
+	m := &Meter{dirs: func() []Dir { return nil }, uses: nothing, now: time.Now,
+		look: func([]Dir) (look, error) { return l, nil }}
+	got, moved, err := m.Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

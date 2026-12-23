@@ -265,7 +265,7 @@ roles:
   - {name: CEO, handle: ceo, llm: zulu}
 `)
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"tracker", "billing", "notes", "search", "wiki"}}}
-	got, withheld := sandboxMCP(config.EnvOnly(), company, company.Org.AgentSeatByHandle("ceo"), gate, nil)
+	got, withheld := sandboxMCP(t.Context(), config.EnvOnly(), company, company.Org.AgentSeatByHandle("ceo"), gate, nil)
 	if names := slices.Sorted(maps.Keys(got)); !slices.Equal(names, []string{"notes"}) || len(withheld) != 0 {
 		t.Errorf("the box is given %v (withheld %+v), want only notes, whose every tool is allowed", names, withheld)
 	}

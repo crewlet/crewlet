@@ -90,8 +90,11 @@
 //
 // A node whose disk fills stops committing, and its broker with it, so a backup
 // going to a disk the node writes to itself (a database's, or its own broker's)
-// never takes the last gibibyte of it ([nodeReserve]). On any other disk running
-// out costs the backup alone.
+// never takes the last gibibyte of it ([nodeReserve]). One the node's own
+// schedule takes leaves what `volume_low` asks for there besides, or the room a
+// new box fills: nobody chose its moment, so it neither raises that alarm nor
+// stops an agent's build ([share.leaves]). On any other disk running out costs
+// the backup alone.
 //
 // What a backup will write is KNOWN IN PART before it starts ([Service.measure]):
 // each database at its file's size, each object it cannot link from the last
@@ -178,6 +181,17 @@
 // five seconds, counting the time it spends storing the chunks before, so the
 // broker a restore writes into must not fsync each message: internal/engine
 // opens the node's own with jetstream.OpenRestore.
+//
+// # Testing a restore
+//
+// A backup is checked as it is written, which says nothing of its files a week
+// later. [Service.Test] reads one back and opens its store copies somewhere else,
+// as a restore would, on the node that holds it, whose schedule asks for one a day
+// (internal/backupschedule). One it finds no restore would take is taken back from
+// the fleet's register ([Service.Withdraw]).
+//
+// A BACKUP ENDS A TEST THAT IS RUNNING, rather than wait for it or share a disk
+// with it: the test is asked for again, and whoever asked for the backup may not.
 package backup
 
 import (
@@ -193,6 +207,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -471,6 +486,11 @@ type Options struct {
 	// database's is.
 	StreamDir string
 
+	// Boxes says where this node's own boxes run now, and how much a new one
+	// wants free there, which a scheduled backup leaves it. Nil, or nothing
+	// wanted, is a node whose boxes run elsewhere.
+	Boxes func() (dir string, wants int64)
+
 	// Closing says why no further database may be copied, nil while one may:
 	// the engine's teardown, whose store close waits for a copy that runs.
 	// A nil Closing is a service whose store outlives it.
@@ -558,9 +578,16 @@ type Service struct {
 	// running is set while a backup runs, so a second is refused
 	// ([ErrBackupRunning]).
 	running atomic.Bool
+	// testing is the test restore that is running, nil while none is, which a
+	// backup that begins ends ([Service.Test]).
+	testing atomic.Pointer[testRun]
+	// announcing is held over each change of this node's own point in the
+	// register, since taking one back reads it first ([Service.Withdraw]).
+	announcing sync.Mutex
 	// streamDir is where this node's own broker keeps its streams
-	// ([Options.StreamDir]).
+	// ([Options.StreamDir]), and boxes where its boxes run ([Options.Boxes]).
 	streamDir string
+	boxes     func() (dir string, wants int64)
 	// volumeFree measures what a volume has free ([machine.FreeBytes]), and
 	// sameVolume whether two directories share one ([machine.SameVolume]). Only
 	// a case replaces them (export_test.go), since the disks of the machine
@@ -641,7 +668,7 @@ func New(opts Options) (*Service, error) {
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
 		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), closing: opts.Closing,
-		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir,
+		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
 
@@ -694,7 +721,8 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 	return out, nil
 }
 
-// Take writes a complete backup into dir and returns its manifest.
+// Take writes a complete backup somebody asked for into dir and returns its
+// manifest.
 //
 // dir must not exist, or must be empty: a backup is a SET of files whose meaning
 // depends on being one set, so it is never merged into another.
@@ -703,7 +731,17 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 // an unrestorable one, so a failure anywhere leaves the directory WITHOUT a
 // manifest, which is how a reader tells debris from a backup. One a disk had no
 // room for leaves nothing at all ([NoRoomError]).
-func (s *Service) Take(ctx context.Context, dir string) (_ Manifest, failed error) {
+func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
+	return s.take(ctx, dir, false)
+}
+
+// TakeScheduled is [Service.Take] for the node's own schedule, which leaves a
+// disk the node writes to more of its room ([share.leaves]).
+func (s *Service) TakeScheduled(ctx context.Context, dir string) (Manifest, error) {
+	return s.take(ctx, dir, true)
+}
+
+func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manifest, failed error) {
 	if dir == "" {
 		return Manifest{}, errors.New("backup: no destination directory")
 	}
@@ -729,6 +767,9 @@ func (s *Service) Take(ctx context.Context, dir string) (_ Manifest, failed erro
 		return Manifest{}, ErrBackupRunning
 	}
 	defer s.running.Store(false)
+	if err := s.endTest(ctx); err != nil {
+		return Manifest{}, err
+	}
 	made, err := emptyDir(dir)
 	if err != nil {
 		return Manifest{}, (&disk{dir: dir}).ranOut(err)
@@ -764,7 +805,7 @@ func (s *Service) Take(ctx context.Context, dir string) (_ Manifest, failed erro
 		return Manifest{}, err
 	}
 	last := s.lastBackup(ctx, dir)
-	dest, err := s.measure(ctx, dir, files, last)
+	dest, err := s.measure(ctx, dir, files, last, scheduled)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -1307,8 +1348,8 @@ func assertReplayable(m Manifest) error {
 	return nil
 }
 
-// lastBackup is what this node's last backup leaves the next one, where it is
-// still on this host, and zero where it is not.
+// lastBackup is what this node's earlier backups leave the next one, where one is
+// still on this host, and zero where none is.
 type lastBackup struct {
 	// objects is its objects directory, whose files the next one links rather
 	// than reads from the store again. Empty where it holds none.
@@ -1319,38 +1360,91 @@ type lastBackup struct {
 	streams []StreamArtifact
 }
 
-// lastBackup reads this node's last announced backup, when it is still on this
-// host and is not dir itself.
+// lastBackup reads this node's newest backup beside dir, and its last announced
+// one for what that does not say.
+//
+// THE ONE BESIDE IT FIRST, though the other may be newer: its files can be
+// LINKED into dir and take no room. The node's schedule announces from its own
+// disk several times a day, so read off the register alone, every backup a
+// person sends to another disk would hold a whole copy of the company's files.
+func (s *Service) lastBackup(ctx context.Context, dir string) lastBackup {
+	var last lastBackup
+	for _, from := range []string{s.besideBackup(dir), s.announcedBackup(ctx, dir)} {
+		if from == "" {
+			continue
+		}
+		objects := filepath.Join(from, ObjectsDirName)
+		if info, err := os.Stat(objects); last.objects == "" && err == nil && info.IsDir() {
+			last.objects = objects
+		}
+		// A MANIFEST THAT WILL NOT READ is a backup moved away or written by
+		// another build, and what it would have said is an estimate's.
+		if manifest, err := readManifest(from); last.streams == nil && err == nil {
+			last.streams = manifest.Streams
+		}
+	}
+	return last
+}
+
+// besideRead is how many finished backups beside a new one are read, newest
+// first, for this node's own. A HUNDRED: a directory a whole fleet backs up into
+// holds this node's among the newest few, and a node with none there stops after
+// some twenty megabytes of manifests rather than reading years of them.
+const besideRead = 100
+
+// besideBackup is this node's newest finished backup among dir's neighbours, and
+// empty where it has none there.
+func (s *Service) besideBackup(dir string) string {
+	parent := filepath.Dir(dir)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return ""
+	}
+	type finished struct {
+		dir string
+		at  time.Time
+	}
+	var beside []finished
+	for _, entry := range entries {
+		at := filepath.Join(parent, entry.Name())
+		if at == filepath.Clean(dir) {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(at, ManifestName)); err == nil && info.Mode().IsRegular() {
+			beside = append(beside, finished{dir: at, at: info.ModTime()})
+		}
+	}
+	slices.SortFunc(beside, func(a, b finished) int { return b.at.Compare(a.at) })
+	for _, candidate := range beside[:min(len(beside), besideRead)] {
+		if manifest, err := readManifest(candidate.dir); err == nil && manifest.NodeID == s.nodeID {
+			return candidate.dir
+		}
+	}
+	return ""
+}
+
+// announcedBackup is where this node's last announced backup went, and empty
+// where it announced none but dir.
 //
 // THIS NODE'S OWN ROW of the backup register, whose Dir is a path on this
 // host: another owner's names a directory on another machine. A register that
 // cannot be read costs what the backup would have learned and nothing else,
 // since every object can still be read from the store.
-func (s *Service) lastBackup(ctx context.Context, dir string) lastBackup {
+func (s *Service) announcedBackup(ctx context.Context, dir string) string {
 	points, err := s.backups.BackupPoints(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "backup_previous_unknown", "error", err,
-			"detail", "every object is read from the store rather than reused, and the "+
-				"room the stream snapshots need is not known before they are written")
-		return lastBackup{}
+			"detail", "unless an earlier backup is beside this one, every object is read "+
+				"from the store rather than reused, and the room the stream snapshots need "+
+				"is not known before they are written")
+		return ""
 	}
 	for _, p := range points {
-		if p.Owner != s.nodeID || p.Dir == "" || filepath.Clean(p.Dir) == filepath.Clean(dir) {
-			continue
+		if p.Owner == s.nodeID && p.Dir != "" && filepath.Clean(p.Dir) != filepath.Clean(dir) {
+			return p.Dir
 		}
-		var last lastBackup
-		objects := filepath.Join(p.Dir, objectsDirName)
-		if info, err := os.Stat(objects); err == nil && info.IsDir() {
-			last.objects = objects
-		}
-		// A MANIFEST THAT WILL NOT READ is a backup moved away or written by
-		// another build, and what it would have said is an estimate's.
-		if manifest, err := readManifest(p.Dir); err == nil {
-			last.streams = manifest.Streams
-		}
-		return last
 	}
-	return lastBackup{}
+	return ""
 }
 
 // announce publishes what this backup covers, stamped taken, for the trim.
@@ -1394,6 +1488,8 @@ func (s *Service) announce(ctx context.Context, dir string, manifest Manifest, t
 			Stream: stream, Generation: at.Generation, Seq: at.Seq,
 		}
 	}
+	s.announcing.Lock()
+	defer s.announcing.Unlock()
 	if err := s.backups.PutBackupPoint(ctx, point); err != nil {
 		log.WarnContext(ctx, "backup_unannounced", "dir", dir, "err", err)
 	}

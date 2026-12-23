@@ -82,7 +82,8 @@ type ModelCheckAsk struct {
 	Budget time.Duration
 }
 
-// modelChecks is this node's running checks.
+// modelChecks is this node's running checks, and the reads of a harness's own
+// model names beside them ([Engine.HarnessNames]).
 type modelChecks struct {
 	mu sync.Mutex
 
@@ -101,6 +102,19 @@ type modelChecks struct {
 	// hold and writeBudget are [modelCheckHold] and [modelCheckWriteBudget]
 	// outside a test.
 	hold, writeBudget time.Duration
+}
+
+// begin joins one more harness run to the node's lifetime, which it returns:
+// whoever begins ends it with running.Done. [ErrModelChecksStopped] on a node
+// that has begun to stop, or has not started.
+func (c *modelChecks) begin() (context.Context, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.base == nil || c.stopping {
+		return nil, ErrModelChecksStopped
+	}
+	c.running.Add(1)
+	return c.base, nil
 }
 
 // startModelChecks lets this node run checks until [Engine.stopModelChecks].
@@ -143,14 +157,10 @@ func (e *Engine) StartModelCheck(ctx context.Context, ask ModelCheckAsk,
 		return coord.ModelCheck{}, errors.New("engine: this node has no coordination store to record the check in")
 	}
 	c := &e.modelChecks
-	c.mu.Lock()
-	if c.base == nil || c.stopping {
-		c.mu.Unlock()
-		return coord.ModelCheck{}, ErrModelChecksStopped
+	base, err := c.begin()
+	if err != nil {
+		return coord.ModelCheck{}, err
 	}
-	base := c.base
-	c.running.Add(1)
-	c.mu.Unlock()
 
 	// ON THE FLEET'S TIME: a poll on another node judges the deadline.
 	started := e.FleetTime().Started()

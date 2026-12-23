@@ -103,13 +103,44 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	return b.String()
 }
 
+// happened is what an event did, as the seat it reached by via reads it: the
+// sentence its prompt opens on, and what a run already working on the page is
+// told ([notify.Happening]).
+func happened(via, event string) string {
+	space := via == ViaSpaceLead
+	switch {
+	case via == ViaMention:
+		return "You were mentioned on a Confluence page."
+	case space && (event == "page_created" || event == "blog_created"):
+		return "A page was created in your team's Confluence space."
+	case event == "page_trashed" || event == "page_removed":
+		if space {
+			return "A page was deleted from your team's Confluence space."
+		}
+		return "A Confluence page you follow was deleted."
+	case event == "comment_created" || event == "comment_updated":
+		if space {
+			return "Somebody commented on a page in your team's Confluence space."
+		}
+		return "Somebody commented on a Confluence page you follow."
+	case space:
+		return "A page in your team's Confluence space was updated."
+	}
+	return "A Confluence page you follow was updated."
+}
+
+// opening is the sentence n's prompt opens on ([happened]).
+func opening(n notify.Inbound) string {
+	return happened(n.Metadata[RoutedViaField], n.Metadata["event_type"])
+}
+
 // mentioned: somebody named this seat on a page or in a comment on one.
 //
 // NO EVALUATION BLOCK. A mention is addressed ([Prompt.Addressed]) and the
 // delivery check holds it to an answer, so telling the seat silence is fine
 // when nothing was asked of it buys a corrective round and nothing else.
 func mentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("You were mentioned on a Confluence page.")
+	b.WriteString(opening(n))
 	header(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**What it says:**\n" + n.Body + "\n")
@@ -125,14 +156,7 @@ func mentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // false sentences, the last because a mention subscribes the teammate and
 // unsubscribes nobody, so the subscriber keeps hearing the page either way.
 func subscribed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	switch n.Metadata["event_type"] {
-	case "page_trashed", "page_removed":
-		b.WriteString("A Confluence page you follow was deleted.")
-	case "comment_created", "comment_updated":
-		b.WriteString("Somebody commented on a Confluence page you follow.")
-	default:
-		b.WriteString("A Confluence page you follow was updated.")
-	}
+	b.WriteString(opening(n))
 	header(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**What changed:**\n" + n.Body + "\n")
@@ -143,16 +167,7 @@ func subscribed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 
 // spaceActivity: a page moved in a space this seat's team owns.
 func spaceActivity(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	switch n.Metadata["event_type"] {
-	case "page_created", "blog_created":
-		b.WriteString("A page was created in your team's Confluence space.")
-	case "page_trashed", "page_removed":
-		b.WriteString("A page was deleted from your team's Confluence space.")
-	case "comment_created", "comment_updated":
-		b.WriteString("Somebody commented on a page in your team's Confluence space.")
-	default:
-		b.WriteString("A page in your team's Confluence space was updated.")
-	}
+	b.WriteString(opening(n))
 	header(b, n, parties)
 	if n.Body != "" {
 		b.WriteString("\n**What changed:**\n" + n.Body + "\n")

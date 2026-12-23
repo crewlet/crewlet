@@ -631,13 +631,15 @@ type eventReading struct {
 	records recordMarks
 	// own is the transcript of a decoder with none of its own (a suite's).
 	own transcriptLines
+	// turn is whether the harness's turn began.
+	turn turnWatch
 }
 
 // newEventReading is a reading of r's harness's event stream from its first
 // byte, marking its last line where keepLast says to.
 func (r *Runner) newEventReading(keepLast bool) eventReading {
 	e := eventReading{dec: r.harness.Events(), bound: r.lineBound,
-		lines: streamLines{bound: r.lineBound, ends: true}}
+		lines: streamLines{bound: r.lineBound, ends: true}, turn: newTurnWatch(r.harness)}
 	if keepLast {
 		e.last = &streamLast{seed: maphash.MakeSeed()}
 	}
@@ -666,6 +668,7 @@ func (e *eventReading) feed(br *bufio.Reader, end bool) error {
 				// The line is what of held its break left, from held's start.
 				e.last.mark(e.lines.taken-int64(len(e.lines.held)), line)
 			}
+			e.turn.line(line)
 			e.dec.Line(line)
 			return nil
 		},
@@ -673,6 +676,7 @@ func (e *eventReading) feed(br *bufio.Reader, end bool) error {
 			if e.last != nil {
 				e.last.skip(n, e.bound)
 			}
+			e.turn.begun = true // whatever it was, it is not known to come before a turn
 			e.dec.Skipped(LongLine{Size: n, Bound: e.bound, Head: head, Tail: tail})
 			return nil
 		})
@@ -707,7 +711,7 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 		e.transcript().unended = true
 	}
 	events := e.dec
-	out := decodedStream{result: events.Result(), ended: events.Ended(),
+	out := decodedStream{result: events.Result(), ended: events.Ended(), begun: e.turn.begun,
 		requests: events.Requests(), main: mainRequests(events), inFlight: events.InFlight(), undecided: events.Undecided()}
 	if spender, ok := events.(runSpender); ok {
 		if spent, stated := spender.runSpend(); stated {

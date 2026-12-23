@@ -55,7 +55,7 @@ func LostRowsSaid(lost []LostRows) string {
 // A tail of read barriers alone counts too. It wrote no row, but nothing left on
 // the node tells it from one that did.
 // The ends are the caller's reading: a boot waits for this on every log.
-func RowsTheLogLost(ctx context.Context, log LogReader, node NodeEstate, created time.Time,
+func RowsTheLogLost(ctx context.Context, log CheckpointLog, node NodeEstate, created time.Time,
 	ends LogEnds, cp Checkpoint) (*LostRows, error) {
 
 	lost := &LostRows{Stream: cp.At.Stream, To: cp.At.Seq}
@@ -76,7 +76,7 @@ func RowsTheLogLost(ctx context.Context, log LogReader, node NodeEstate, created
 		lost.From = ends.Last + 1
 		return lost, nil
 	}
-	check, _, err := compareRecord(ctx, log, cp.At, cp.StoredAt, ends)
+	check, _, err := compareRecord(ctx, log, cp, ends, nil)
 	if err != nil || check != checkpointDiverged {
 		return nil, err
 	}

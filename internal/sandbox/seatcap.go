@@ -231,8 +231,9 @@ func keepsKeys(run PendingRun, status string) bool {
 
 // seatRefusalLocked is why handle's seat starts turn's run of conversation now,
 // nil where it does: the conversation worked by another of its runs, named
-// first since only that run's leaving lifts it, or every slot held or reserved. The refusal names what to wait on and wraps
-// [ErrSeatFull] or [ErrConversationBusy]. Under mu.
+// first since only that run's leaving lifts it, or every slot held or reserved.
+// The refusal names what to wait on and wraps [ErrSeatFull] or
+// [ErrConversationBusy]. Under mu.
 func (c *Coordinator) seatRefusalLocked(turn, handle, conversation string) *TurnRefused {
 	limit := c.capOf(handle)
 	if c.busyBesideLocked(handle, conversation, turn) {
@@ -345,12 +346,12 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 //
 // A RUN PARKED ON ANOTHER RUN keeps its keys ([Coordinator.waitingRuns]) and
 // holds no slot, so its mail waits aside rather than starting a second turn on
-// its work. Resuming, it hands that mail back to be screened against it running;
-// ending parked, it frees its keys (ADR-0176). A run parked on a question frees
-// them at once: the next message is the answer its park routes. One whose turn is over,
-// its harness in its passes, keeps its keys too and hands the mail back as it
-// starts to wait: what it read is worked by then, and what it did not waits on
-// the passes alone, which it hastens ([PendingStore.HastenPasses]).
+// its work. Resuming, it hands that mail back, as a run does when its turn's next
+// job opens; ending parked, it frees its keys (ADR-0176). A run parked on a
+// question frees them at once: the next message is the answer. One in its
+// harness's passes keeps its keys and hands the mail back as it starts to wait:
+// what it did not read waits on the passes, which it hastens
+// ([PendingStore.HastenPasses]).
 func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 	if writes.counted.holding == 0 || writes.handle == "" {
 		run, held := c.heldRuns[turn]
@@ -374,10 +375,11 @@ func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 		return
 	}
 	held := heldRun{handle: writes.handle, conversations: conversationsOf(writes.conversation, writes.served)}
-	if _, waited := c.waitingRuns[turn]; waited {
+	if _, waited := c.waitingRuns[turn]; waited || writes.relaunched {
 		delete(c.waitingRuns, turn)
 		c.resumedLocked(turn, held)
 	}
+	writes.relaunched = false
 	c.heldRuns[turn] = held
 }
 
@@ -389,8 +391,8 @@ func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 // nothing aside hands back nothing, so nothing tracks what was set aside.
 
 // freedKey is one key a run leaving [Holding] freed, and the run, for the line;
-// resumed is one a run back from a wait, or come to wait on its passes, hands
-// back while it still holds it, so what waited aside behind it is screened
+// resumed is one a run back from a wait, on its turn's next job, or come to wait
+// on its passes, hands back while it still holds it, so what waited aside behind it is screened
 // against it as it stands now.
 type freedKey struct {
 	key, turn string
@@ -405,6 +407,29 @@ const runKeyPrefix = "run/"
 // conversation, waits aside under: freed when that run leaves [Holding].
 func RunKey(turn string) string { return runKeyPrefix + turn }
 
+// meetWordPrefix begins [MeetWordKey], a slash as in [runKeyPrefix].
+const meetWordPrefix = "meet-word/"
+
+// MeetWordKey is the key a meet's word to turn's run waits aside under where the
+// run cannot take it: held and freed with [RunKey], and a key of its own so the
+// words alone are handed back to a run that starts to wait in a meet
+// (internal/engine's meetroute.go).
+func MeetWordKey(turn string) string { return meetWordPrefix + turn }
+
+// turnOfKey is the turn whose run holds key, false where key is a conversation's.
+func turnOfKey(key string) (string, bool) {
+	if turn, ok := strings.CutPrefix(key, meetWordPrefix); ok {
+		return turn, true
+	}
+	return strings.CutPrefix(key, runKeyPrefix)
+}
+
+// keysOf is the keys turn's run holds: each conversation it works, its own
+// [RunKey] and its [MeetWordKey].
+func keysOf(turn string, run heldRun) []string {
+	return append(slices.Clone(run.conversations), RunKey(turn), MeetWordKey(turn))
+}
+
 // AnyRunKey is the key a delivery related to none of the seat's runs waits
 // aside under while the seat finishes what it is working on (ADR-0169). No run
 // holds it: it is handed back EACH TIME one of the seat's leaves [Holding],
@@ -413,10 +438,10 @@ func RunKey(turn string) string { return runKeyPrefix + turn }
 const AnyRunKey = runKeyPrefix + "*"
 
 // keyBusyLocked reports whether one of handle's runs still holds key: the run
-// [RunKey] names in [Holding] or parked on another run, or a conversation
+// [RunKey] or [MeetWordKey] names in [Holding] or parked on another run, or a conversation
 // [Coordinator.busyLocked] finds busy. Under mu.
 func (c *Coordinator) keyBusyLocked(handle, key string) bool {
-	if turn, ok := strings.CutPrefix(key, runKeyPrefix); ok {
+	if turn, ok := turnOfKey(key); ok {
 		run, held := c.heldRuns[turn]
 		if !held {
 			run, held = c.waitingRuns[turn]
@@ -430,7 +455,7 @@ func (c *Coordinator) keyBusyLocked(handle, key string) bool {
 // about to wait aside under it asks ([RunKey], [Coordinator.ConversationBusy]);
 // an error is a store that could not say.
 func (c *Coordinator) KeyBusy(ctx context.Context, handle, key string) (bool, error) {
-	if _, ok := strings.CutPrefix(key, runKeyPrefix); ok {
+	if _, ok := turnOfKey(key); ok {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		return c.keyBusyLocked(handle, key), nil
@@ -439,18 +464,18 @@ func (c *Coordinator) KeyBusy(ctx context.Context, handle, key string) (bool, er
 }
 
 // freeLocked records the keys run, leaving [Holding] on handle's seat, frees:
-// each conversation it works and its own [RunKey]. Under mu.
+// all of [keysOf]. Under mu.
 func (c *Coordinator) freeLocked(turn string, run heldRun) {
-	for _, key := range append(slices.Clone(run.conversations), RunKey(turn)) {
+	for _, key := range keysOf(turn, run) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn})
 	}
 }
 
 // resumedLocked records the keys run, back in [Holding] from a wait on another
-// run, come to [StatusFinishing] or waiting on its passes to relaunch, hands back
-// though it holds them ([freedKey.resumed]). Under mu.
+// run, on its turn's next job, come to [StatusFinishing] or waiting on its passes
+// to relaunch, hands back though it holds them ([freedKey.resumed]). Under mu.
 func (c *Coordinator) resumedLocked(turn string, run heldRun) {
-	for _, key := range append(slices.Clone(run.conversations), RunKey(turn)) {
+	for _, key := range keysOf(turn, run) {
 		c.freed[run.handle] = append(c.freed[run.handle], freedKey{key: key, turn: turn, resumed: true})
 	}
 }
@@ -524,7 +549,8 @@ func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, er
 // while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
 // the mail behind it waits on the broker in order, as at the cap, until a
 // readmit hands some back or no run of the seat holds
-// ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile.
+// ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile. A seat with
+// no run is held only for mail that waits for room, which its call hands back.
 //
 // full says whether the inbox still keeps no more, asked under the lock a
 // readmit lets the hold go under: a run leaving between the caller's own look
@@ -533,7 +559,7 @@ func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, er
 func (c *Coordinator) HoldForAside(ctx context.Context, handle string, full func() bool) bool {
 	c.mu.Lock()
 	still := full()
-	if still && c.runs[handle].holding > 0 {
+	if still && (c.runs[handle].holding > 0 || c.room.seats[handle] != nil) {
 		c.asideFull[handle] = true
 	}
 	c.mu.Unlock()

@@ -295,25 +295,27 @@ func (m *museTraceCount) undecided() int { return m.unread }
 // countedRecords implements [recordsCounted]: the chat file beside the stream.
 // The stream shows the driver's usage of each request but none of a
 // compression's (measured on 0.28.4: 18 of 46 with a compression every three
-// requests); the chat file writes an api_response line for every answered
+// requests); the session's records hold an api_response line for every answered
 // request, compressions included, as it is answered (measured: 31 for 31, 6
 // for 6 beside a 429 and a 500 its api_error lines record apart, 5 for 5 left
 // by a kill -9). So the count is their larger, live and at collection, and the
-// run's spend is the chat file's ([qwenChatCount.recordSpend]).
+// run's spend is the records' ([qwenChatCount.recordSpend]).
 func (QwenCode) countedRecords() []recordCounted { return []recordCounted{qwenChatRecord{}} }
 
-// qwenChatRecord is a Qwen Code run's chat file as a record its requests are
-// counted off ([QwenCode.countedRecords]), live and at its collection alike.
+// qwenChatRecord is the file a Qwen Code run's requests are recorded in, its
+// session's chat file or the telemetry file beside it ([qwenTelemetryExt]), as a
+// record they are counted off, live and at its collection alike.
 type qwenChatRecord struct{}
 
-// qwenChatName is a session's chat file name, `<session>.jsonl`, its session
-// a UUID as the runner mints one.
+// qwenChatName is the name of either, `<session>.jsonl` or
+// `<session>.telemetry.json`, its session a UUID as the runner mints one.
 var qwenChatName = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$`)
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.jsonl|` +
+		regexp.QuoteMeta(qwenTelemetryExt) + `)$`)
 })
 
-// liveRecord implements [recordCounted]: the chat file the script found for
-// the run's session, and its lines as the run began ([qwenPointer]).
+// liveRecord implements [recordCounted]: the one of the two the script found the
+// run's requests in, and its lines as the run began ([qwenPointer]).
 func (qwenChatRecord) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
 	return recordPlace{root: paths.QwenDir() + "/projects", depth: 2, name: qwenChatName()}.named(ctx, box, paths)
 }
@@ -326,15 +328,15 @@ func (qwenChatRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (reco
 // collectsFromRecord implements [recordCollected].
 func (qwenChatRecord) collectsFromRecord() {}
 
-// qwenResponseHead opens the chat line that records one answered request,
-// written whole by Qwen Code with its keys in this order (0.28.4).
+// qwenResponseHead opens the line that records one answered request, written
+// whole by Qwen Code with its keys in this order (0.28.4 and 0.31.0).
 const qwenResponseHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response"`
 
 // qwenErrorHead opens the line of a request that failed, as qwenResponseHead
 // does an answered one's.
 const qwenErrorHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_error"`
 
-// qwenChatCount is a chat file's count of its answered requests and what they
+// qwenChatCount is that file's count of its answered requests and what they
 // spent: uncharged is the requests it counted whose tokens it could not read,
 // and failed its api_error lines, which n leaves out.
 type qwenChatCount struct {

@@ -81,6 +81,15 @@
 // Crewlet or Crewlet's own tracker, and neither gets a word until they send it
 // (ADR-2996).
 //
+// # The model looks into what no rule can fix (ADR-3210)
+//
+// A finding whose fix is Ask Crewlet names no change, because its cause is in what the
+// engine logged and in what changed before it. Where the company assigns the Advisor a
+// model, the duty has it look into such a finding soon after it opens ([PlanLooks]) and
+// keeps what it came to ([Looked]), each word of it checked against what it was shown
+// ([Shown.Check]). A look sends nothing: Ask Crewlet still drafts the change, and a person
+// sends it.
+//
 // # What the atlas shows needs a person
 //
 // atlas.go reads five more classes off the company's atlas as its asker reads
@@ -349,8 +358,8 @@ type Silence struct {
 }
 
 // [Answer.Unread]'s words: integrations whose last reconcile, the tracker's
-// work patterns, the turn ledger, the alarms (this node's evaluation or the
-// fleet's marks), the seats' pauses, the executor runs' records, the schedules'
+// work patterns, the turn ledger, this node's own evaluation of its alarms (the
+// backups'), the seats' pauses, the executor runs' records, the schedules'
 // fires, the held conversations, the budget refusals and the merge
 // escalations that could not be read.
 const (
@@ -374,6 +383,18 @@ const (
 	UnreadFailures = "failed_turns"
 	// UnreadMarks is what the turns' reviews marked in their runs.
 	UnreadMarks = "step_marks"
+	// UnreadOwnBackups is where the nodes' own backups stand: their test restores and
+	// their copies in a bucket.
+	UnreadOwnBackups = "own_backups"
+	// UnreadGoneNodes is whom the logs and the message broker still count, against who
+	// is there.
+	UnreadGoneNodes = "gone_nodes"
+	// UnreadDefects is the defects the engine found in itself.
+	UnreadDefects = "engine_defects"
+	// UnreadErrors is what the nodes logged at error, by name.
+	UnreadErrors = "engine_errors"
+	// UnreadFleetAlarms is which alarms stand on each live node, as its heartbeat says.
+	UnreadFleetAlarms = "fleet_alarms"
 )
 
 // Inputs is what one answer is read from.
@@ -414,20 +435,29 @@ func readEach(in Inputs) Answer {
 	return answer
 }
 
-// Cut is one surface whose findings record dropped findings: the path its
-// findings name, and whether the drop may have taken findings a person owes
-// (Owed) and findings nobody does (Unowed), from the record's counts.
+// Cut is what a reading saw only in part: one surface whose findings record
+// dropped findings (the path its findings name, and whether the drop may have
+// taken findings a person owes (Owed) and findings nobody does (Unowed), from
+// the record's counts), or one Class whose source some of the fleet has not
+// said yet, or the one finding of a Class about Name ([Finding.Focus], or its
+// subject's name) that this run does not judge.
 type Cut struct {
 	Path   string
 	Owed   bool
 	Unowed bool
+	Class  Class
+	Name   string
 }
 
-// Holds reports whether c may have dropped f, so a reading that does not
-// observe it says nothing of it: a reconcile finding on c's path, owed or not
-// as c may have dropped. A finding of another source on the path (an inbound
-// silence, a stale atlas source) is not in the record at all.
+// Holds reports whether c may have missed f, so a reading that does not
+// observe it says nothing of it: a finding of c's class, or a reconcile
+// finding on c's path, owed or not as c may have dropped. A finding of another
+// source on the path (an inbound silence, a stale atlas source) is not in the
+// record at all.
 func (c Cut) Holds(f Finding) bool {
+	if c.Class != "" {
+		return f.Class == c.Class && (c.Name == "" || c.Name == cmp.Or(f.Focus, f.Subject.Name))
+	}
 	if f.Source != SourceReconcile || f.Path != c.Path {
 		return false
 	}

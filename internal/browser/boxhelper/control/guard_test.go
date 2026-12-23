@@ -85,7 +85,8 @@ func (g *guarding) panel(t *testing.T) *panel {
 
 // framed waits until Playwright has told the page in view that a frame of it
 // is at url, or with gone that none is.
-func (g *guarding) framed(url string, gone bool) {
+func (g *guarding) framed(t *testing.T, url string, gone bool) {
+	t.Helper()
 	g.probe.Do(map[string]any{"op": "framed", "url": url, "gone": gone}, &struct{}{})
 }
 
@@ -472,6 +473,7 @@ func TestAWordOnAPageTheGuardReadsNothingOfEndsAsThePageNavigates(t *testing.T) 
 		other := g.page.Other()
 		g.page.Serve("/first", documentPage("first", "/second", false, `<iframe src="`+other+`inner"></iframe>
 <script>
+addEventListener('blur', () => fetch('/beacon/first-left'))
 fetch('/held/within').then(() => history.pushState(null, '', '?within'))
 fetch('/held/gone').then(() => { document.querySelector('iframe').remove(); f.focus() })
 </script>`))
@@ -479,7 +481,7 @@ fetch('/held/gone').then(() => { document.querySelector('iframe').remove(); f.fo
 		g.page.Serve("/inner2", documentPage("inner2", "", false, ""))
 		g.page.Serve("/second", documentPage("second", "", false, ""))
 		g.open(t, "first")
-		g.framed(other+"inner", false)
+		g.framed(t, other+"inner", false)
 		awaitBeacon(t, g.page, "inner-ready")
 		awaitBeacon(t, g.page, "first-ready")
 		g.probe.Do(map[string]any{"op": "sessionless"}, &struct{}{})
@@ -503,26 +505,28 @@ fetch('/held/gone').then(() => { document.querySelector('iframe').remove(); f.fo
 		ok(t, "the person's word on the page, and their text", c.apply(t, f, word(first), typed("a")), 2)
 		awaitBeacon(t, g.page, "first-a")
 		g.page.Release("within")
-		g.framed(g.page.URL()+"first?within", false)
+		g.framed(t, g.page.URL()+"first?within", false)
 		within := asked("text once the page navigated within its document", c.apply(t, f, typed("secret")), "first-asecret")
-		// Focus may cross into another process's frame after the key's call
-		// returns, text sent at once landing in the field it left (both pins),
-		// so the text waits for the field's own word of its focus.
+		// A Tab's call returns before the focus has crossed into another
+		// process's frame, whose field hears of it before the browser has
+		// moved its own focus, where text goes: text sent by then lands in the
+		// field the focus left (both pins). The browser tells the page it left
+		// once it has moved, so the text waits for that page's word.
 		ok(t, "the person's word on it, and a Tab into the other site's frame",
 			c.apply(t, f, word(within), pressed(browser.KeyTab)), 2)
-		awaitBeacon(t, g.page, "inner-focus-")
+		awaitBeacon(t, g.page, "first-left")
 		ok(t, "text that sends the frame on", c.apply(t, f, typed("go")), 1)
-		g.framed(other+"inner2", false)
+		g.framed(t, other+"inner2", false)
 		awaitBeacon(t, g.page, "inner2-ready")
 		inner2 := asked("text once the frame went on to another document", c.apply(t, f, typed("secret")), "inner2-secret")
 		ok(t, "the person's word on it, and their text", c.apply(t, f, word(inner2), typed("ok")), 2)
 		awaitBeacon(t, g.page, "inner2-ok")
 		g.page.Release("gone")
 		awaitBeacon(t, g.page, "first-focus-a")
-		g.framed(other+"inner2", true)
+		g.framed(t, other+"inner2", true)
 		left := asked("text once the page took the frame away", c.apply(t, f, typed("secret")), "first-asecret")
 		ok(t, "the person's word on it, and text that sends the page on", c.apply(t, f, word(left), typed("go")), 2)
-		g.framed(g.page.URL()+"second", false)
+		g.framed(t, g.page.URL()+"second", false)
 		awaitBeacon(t, g.page, "second-ready")
 		second := asked("text once the page went on to another document", c.apply(t, f, typed("secret")), "second-secret")
 		ok(t, "the person's word on it, and their text", c.apply(t, f, word(second), typed("ok")), 2)
@@ -582,7 +586,7 @@ func TestAWordOnAPDFLastsAsLongAsThatPDF(t *testing.T) {
 		t.Cleanup(pdfs.Close)
 		g.page.Serve("/pdf", pdfPage(pdfs.URL+"/one", pdfs.URL+"/another"))
 		g.open(t, "pdf")
-		g.framed(g.page.URL()+"beside", false)
+		g.framed(t, g.page.URL()+"beside", false)
 		c := g.panel(t)
 		f := browser.FrameMeta{Boot: c.take(t, 30_000).Boot}
 		key := pressed(browser.KeyPageDown)
@@ -598,10 +602,10 @@ func TestAWordOnAPDFLastsAsLongAsThatPDF(t *testing.T) {
 		one := into("pdf-1")
 		ok(t, "the person's word on the PDF, and a key", c.apply(t, f, word(one), key), 2)
 		g.page.Release("beside")
-		g.framed(g.page.URL()+"beside2", false)
+		g.framed(t, g.page.URL()+"beside2", false)
 		ok(t, "a key once the frame beside it went on to another document", c.apply(t, f, key), 1)
 		g.page.Release("gone")
-		g.framed(g.page.URL()+"beside2", true)
+		g.framed(t, g.page.URL()+"beside2", true)
 		ok(t, "a key once the page took that frame away", c.apply(t, f, key), 1)
 		g.page.Release("another")
 		another := into("pdf-2", one)

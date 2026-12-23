@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 
 	"github.com/google/uuid"
 )
@@ -91,16 +90,13 @@ func (w *MeetWait) UnmarshalJSON(raw []byte) error {
 }
 
 // hearsInMeet reports whether run's job, having asked to wait in a meet, can
-// still be carried on by what comes there: parked and unanswered, or ASKED AND
-// NOT YET PARKED, its turn ending. A message then is kept for the park, which
-// the engine carries straight on, as a park on calls that returned is: filed as
-// a note, it would be an item of a job that ends before reading it.
+// still be carried on by what comes there: from its ask on, AT WORK, ENDED OR
+// PARKED. A message before the park is kept for it, which the engine carries
+// straight on, as a park on calls that returned is: filed as a note, it would be
+// an item of a job that ends before reading it. One being carried on already
+// ([WaitOver]) hears too, or its seat would leave the meet for the next message.
 func hearsInMeet(run PendingRun) bool {
-	if run.Answer != nil || run.Ending != nil {
-		return false
-	}
-	return slices.Contains(Awaiting, run.Status) || run.Status == StatusRunning ||
-		(run.Status == StatusResumed && run.WaitOver != nil)
+	return run.Answer == nil && run.Ending == nil && (run.Status == StatusRunning || run.EndedToWait())
 }
 
 // MeetHeard is what carried a job parked on a meet on, as its resume is told
@@ -155,8 +151,8 @@ const (
 )
 
 // ErrHeardPending is a message for a job something else carries on already
-// (its row holds another message, or mail, not yet taken): undecided until
-// the job runs, when the message reaches it as a note.
+// (its row holds another message, or mail, not yet taken): kept for the job that
+// opens, which it reaches as a note.
 var ErrHeardPending = errors.New("sandbox: the run is being carried on with another message")
 
 // HearInMeet records what carries a job parked on a meet on. See the contract

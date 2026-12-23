@@ -856,7 +856,8 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 
 // A TAKE CARRIES NO MORE THAN A SET MAY HOLD, WHAT ITS HARNESS LOADS FIRST: in
 // path order alone an archived note would take the room of the index the
-// harness reads. What is past the text's bytes or the files is named over_set
+// harness reads, and a file it writes again from a store the room of one it does
+// not, so that one is left out as rebuilt. What is past the text's bytes or the files is named over_set
 // and carried nowhere; a store's bytes count against its own bound alone, and a
 // removal, which frees room, against none.
 //
@@ -898,6 +899,13 @@ func TestATakeIsBoundedAsASetIsLoadedFilesFirst(t *testing.T) {
 		!maps.Equal(leftByPath(got), map[string]executorkeep.LeftOutReason{last: executorkeep.LeftOverSet}) {
 		t.Errorf("a take of one file too many carries %d changes and leaves %v out, want %s alone", len(got.Changes),
 			got.LeftOut.Files, last)
+	}
+
+	again := sandbox.MemoryTake{Changes: many.Changes, Together: []executorkeep.Together{{Path: "z.sqlite",
+		With: []string{"0002.md", "0003.md"}, Again: []string{"0003.md"}}}}
+	if got = boundTake(again, nil); !maps.Equal(leftByPath(got),
+		map[string]executorkeep.LeftOutReason{"0003.md": executorkeep.LeftRebuilt}) {
+		t.Errorf("a take of one file too many leaves %v out, want the one its harness writes again", got.LeftOut.Files)
 	}
 
 	many.Changes = append(many.Changes, of("z.sqlite", 1, store))

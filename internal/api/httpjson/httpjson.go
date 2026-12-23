@@ -753,7 +753,8 @@ const (
 	// capacity window. The wire values are those `crewlet backup` and `crewlet
 	// retention` already branch on.
 
-	// CodeNoDestination is a backup asked for with no directory to write.
+	// CodeNoDestination is a backup asked for with no directory to write: an
+	// empty one, or none of a node that runs no schedule to put it beside.
 	CodeNoDestination Code = "no_destination"
 	// CodeBackupFailed is a backup that did not finish: 400 when the caller's
 	// destination is the problem (the detail names it), else 500 with the reason in

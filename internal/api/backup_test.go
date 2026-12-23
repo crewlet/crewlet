@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -52,6 +53,17 @@ type fakeBackup struct {
 	dir  string
 	err  error
 	took backup.Manifest
+
+	// own is where the node's schedule puts one, empty where it runs none.
+	own string
+}
+
+func (f *fakeBackup) TakeNow(ctx context.Context) (string, backup.Manifest, error) {
+	if f.own == "" {
+		return "", backup.Manifest{}, backupschedule.ErrOff
+	}
+	took, err := f.Take(ctx, f.own)
+	return f.own, took, err
 }
 
 func (f *fakeBackup) Take(_ context.Context, dir string) (backup.Manifest, error) {
@@ -79,9 +91,9 @@ func TestABackupIsRefusedWithoutAToken(t *testing.T) {
 	}
 }
 
-// The destination is not optional and has no default: a default would put a
+// A NODE WITH NO SCHEDULE ASKS WHERE: a default of the route's own would put a
 // company's entire durable state somewhere nobody chose.
-func TestABackupWithoutADestinationIsRefused(t *testing.T) {
+func TestANodeWithNoScheduleAsksWhereABackupGoes(t *testing.T) {
 	t.Parallel()
 	taker := &fakeBackup{}
 	a := newApp(t, api.Options{Bootstrap: guarded(), Backup: taker})
@@ -95,6 +107,79 @@ func TestABackupWithoutADestinationIsRefused(t *testing.T) {
 	}
 	if taker.dir != "" {
 		t.Error("a request with no destination still reached the subsystem")
+	}
+}
+
+// AN EMPTY DIRECTORY IS NOT ONE LEFT OUT: a script whose variable is unset meant
+// a disk of its own choosing, and would lose the backup within days where the
+// schedule keeps its own.
+//
+// Mutation: read the two alike, and the script's backup is taken.
+func TestABackupIntoAnEmptyDirectoryNameIsRefused(t *testing.T) {
+	t.Parallel()
+	taker := &fakeBackup{own: "/var/lib/crewlet/backups/node-0/one"}
+	a := newApp(t, api.Options{Bootstrap: guarded(), Backup: taker})
+
+	status, body := post(t, a, "/backup?dir=", "t0ken")
+	if status != http.StatusBadRequest || body["error"] != "no_destination" || body["detail"] == nil {
+		t.Errorf("answered %d %v, want 400 no_destination saying why", status, body)
+	}
+	if taker.dir != "" {
+		t.Errorf("a backup was taken into %s", taker.dir)
+	}
+}
+
+// LEFT OUT, THE DIRECTORY IS THE NODE'S OWN CHOICE, beside its scheduled backups,
+// and the answer says which it was: whoever asked has no other way to know.
+//
+// Mutation: answer the manifest alone, and the caller has a backup nobody can
+// find.
+func TestABackupWithNoDirectoryGoesBesideTheScheduledOnes(t *testing.T) {
+	t.Parallel()
+	const own = "/var/lib/crewlet/backups/node-7/20260311T120000.000000000Z"
+	taker := &fakeBackup{own: own, took: backup.Manifest{NodeID: "node-7"}}
+	a := newApp(t, api.Options{Bootstrap: guarded(), Backup: taker})
+
+	status, body := post(t, a, "/backup", "t0ken")
+	if status != http.StatusOK || body["dir"] != own || body["node_id"] != "node-7" {
+		t.Errorf("answered %d %v, want 200 with %s on node-7", status, body, own)
+	}
+}
+
+// A DIRECTORY A SETTING NAMED IS THE DEPLOYMENT'S TO FIX, so a bad one is the
+// node's fault under that setting's name, and one with no room says both ways
+// out. Neither says where on this host it is.
+//
+// Mutation: answer them as a caller's own directory, and the first is a 400 with
+// the path in it.
+func TestABackupBesideTheScheduledOnesNamesTheSettingToChange(t *testing.T) {
+	t.Parallel()
+	const own = "/srv/secret-path/node-7/20260311T120000.000000000Z"
+	for name, c := range map[string]struct {
+		err          error
+		status       int
+		code, advice string
+	}{
+		"it cannot be used": {fmt.Errorf("%w: read %s", backup.ErrBadDestination, own),
+			http.StatusInternalServerError, "backup_failed", "backup.dir on this node"},
+		"it has no room": {&backup.NoRoomError{Dir: own, Needs: 2 << 30, Free: 1 << 30},
+			http.StatusInsufficientStorage, "backup_no_room",
+			"name a directory on another disk, or point backup.dir at one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newApp(t, api.Options{Bootstrap: guarded(), Backup: &fakeBackup{own: own, err: c.err}})
+			status, body := post(t, a, "/backup", "t0ken")
+			hint, _ := body["hint"].(string)
+			if status != c.status || body["error"] != c.code || !strings.Contains(hint, c.advice) {
+				t.Errorf("answered %d %v, want %d %s with a hint to %q", status, body, c.status, c.code, c.advice)
+			}
+			for key, said := range body {
+				if words, ok := said.(string); ok && strings.Contains(words, "secret-path") {
+					t.Errorf("%s names the path: %q", key, words)
+				}
+			}
+		})
 	}
 }
 
@@ -307,8 +392,8 @@ func TestASuccessfulBackupAnswersWithItsManifest(t *testing.T) {
 	if taker.dir != "/var/backups/one" {
 		t.Errorf("the subsystem was asked for %q", taker.dir)
 	}
-	if body["node_id"] != "node-7" {
-		t.Errorf("node_id = %v", body["node_id"])
+	if body["node_id"] != "node-7" || body["dir"] != "/var/backups/one" {
+		t.Errorf("node_id = %v and dir = %v, want node-7 and the directory asked for", body["node_id"], body["dir"])
 	}
 	streams, ok := body["streams"].([]any)
 	if !ok || len(streams) != 1 {

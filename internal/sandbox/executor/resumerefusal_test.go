@@ -1,0 +1,418 @@
+package executor_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+)
+
+// refusedID is the session the runs below continue.
+const refusedID = "22222222-2222-4222-8222-222222222222"
+
+// collectContinued is what runner's collection makes of a job that continued
+// refusedID, left stream and stderr and exited with exit.
+func collectContinued(t *testing.T, runner *executor.Runner, output func(executor.Paths) executor.Output,
+	continued, stream, stderr, exit string,
+) sandbox.Result {
+	t.Helper()
+	b := box(t, runner)
+	p := paths(b)
+	b.Put(output(p).Stdout, stream)
+	b.Put(p.Err(), stderr)
+	b.Put(p.ExitCode(), exit)
+	b.Put(p.SessionRecord(), "id "+refusedID+"\ncontinued "+continued+"\nwhy \nrelease 1.6.0\n")
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	return res
+}
+
+// EVERY HARNESS THAT REFUSES A RESUME IS READ TO, in the lines its floor and
+// its newest measured release print: the run failed having made no request, so
+// its session is retired and its round carried on in a fresh one. The same
+// lines of a run that started its own session, that exited 0, or inside
+// another line, are no refusal, and nor is a refused key or a refusal that can
+// pass, each as measured.
+//
+// Mutation: drop a harness's refusals or one line of them, the continued or
+// the exit check, or match the words anywhere in a line, and a case goes red.
+func TestAResumeItsHarnessRefusesIsARefusedResume(t *testing.T) {
+	t.Parallel()
+	const (
+		id        = refusedID
+		codexSaid = "notehelper: resuming the Codex session on this launch's model: codex refused thread " + id + ": "
+		codexEnds = "\ncrewlet: the run does not start: Codex would not resume the session on this launch's model (above)\n"
+	)
+	dropped, err := os.ReadFile(filepath.Join("testdata", "hermes", "0.23.3", "stream-resume-refused.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedKey, err := os.ReadFile(filepath.Join("testdata", "hermes", "0.23.3", "stream-refused.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With the lines its script adds once Grok Build has exited, as measured.
+	grokSays := func(message string) string {
+		return `{"type":"crewlet.records_due"}` + "\n" + `{"type":"error","message":"` + message + `"}` + "\n" +
+			`{"type":"crewlet.grok_usage"}` + "\n" + `{"type":"crewlet.records_read"}` + "\n"
+	}
+	hermesSays := func(message string) string {
+		return `{"type": "result", "session_id": "", "exit_code": 1, "text": "", "tokens": {"input": 0, "output": 0, ` +
+			`"total": 0, "cache_read": 0, "cache_write": 0}, "duration_ms": 7479, "error": "` + message + `"}` + "\n"
+	}
+	for name, tc := range map[string]struct {
+		runner         *executor.Runner
+		output         func(executor.Paths) executor.Output
+		stream, stderr string
+		want           bool
+	}{
+		"codex, an unknown id": {executor.NewCodex(), executor.Codex{}.Output, "",
+			codexSaid + "-32600 no rollout found for thread id " + id + codexEnds, true},
+		"codex, a rollout with no header": {executor.NewCodex(), executor.Codex{}.Output, "",
+			codexSaid + "-32603 failed to read thread: thread-store internal error: failed to read session metadata " +
+				"/w/r.jsonl: rollout /w/r.jsonl does not start with session metadata" + codexEnds, true},
+		"codex, another error of its server": {executor.NewCodex(), executor.Codex{}.Output, "",
+			codexSaid + "-32603 internal error" + codexEnds, false},
+		"qwen code, an unknown id": {executor.NewQwenCode(), executor.QwenCode{}.Output,
+			`{"type":"crewlet_qwen_end","error":{"message":"session/load: Resource not found: session:` + id + `"}}` + "\n",
+			"Error handling request {\n  method: 'session/load',\n}\n", true},
+		"copilot, a file that is no session": {executor.NewCopilot(), executor.Copilot{}.Output, "",
+			"Error: Session '" + id + "' was found but could not be loaded.\n" +
+				"Error: Session file is corrupted (line 1: expected ident at column 2)\n", true},
+		"grok build, an unknown id": {executor.NewGrok(), executor.Grok{}.Output,
+			grokSays("No session found with ID: " + id + ". Sessions saved to the session registry weren't searched."),
+			"", true},
+		"grok build, a store that is no database": {executor.NewGrok(), executor.Grok{}.Output,
+			grokSays("Couldn't create session: file is not a database"), "", true},
+		"grok build, a root it cannot decode": {executor.NewGrok(), executor.Grok{}.Output,
+			grokSays("Couldn't create session: Host session ID root blob does not decode as a conversation state " +
+				"structure: illegal tag: field no 0 wire type 0"), "", true},
+		"grok build, a background service that did not answer": {executor.NewGrok(), executor.Grok{}.Output,
+			grokSays("Couldn't create session: could not load the checkpoint of session '" + id + "': a request to " +
+				"Grok's background service failed: agent host request failed"), "", false},
+		"claude code, an unknown id": {executor.NewClaudeCode(), executor.ClaudeCode{}.Output, "",
+			"No conversation found with session ID: " + id + "\n", true},
+		"muse code, a line it cannot decode": {executor.NewMuse(), executor.Muse{}.Output, "",
+			"retained session cannot be replayed: typed resume target is invalid: retained session log /w/session.jsonl " +
+				"is corrupt at line 2: undecodable physical line\n", true},
+		"muse code, a dead login": {executor.NewMuse(), executor.Muse{}.Output, "",
+			"your saved login is no longer valid\n", false},
+		"antigravity cli, an unknown id": {executor.NewAntigravityCLI(), executor.AntigravityCLI{}.Output,
+			`{"event":"result","result":{"conversation_id":"` + id + `","status":"ERROR","response":"","error":` +
+				`"conversation \"` + id + `\" not found","num_turns":0,"finished_reason":"error"}}` + "\n",
+			"error: conversation \"" + id + "\" not found\n", true},
+		"hermes agent, an unknown id": {executor.NewHermes(), executor.Hermes{}.Output,
+			hermesSays("No session found matching '" + id + "'. Use 'hermes sessions list' to see available sessions."),
+			"", true},
+		"hermes agent, a history its client dropped": {executor.NewHermes(), executor.Hermes{}.Output,
+			string(dropped), "", true},
+		"hermes agent, a refused key": {executor.NewHermes(), executor.Hermes{}.Output, string(refusedKey), "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := collectContinued(t, tc.runner, tc.output, "yes", tc.stream, tc.stderr, "1")
+			if res.ResumeRefused != tc.want || res.Success || !res.Continued {
+				t.Fatalf("resume refused %v, success %v, continued %v (%q); want refused %v of a failed run that continued",
+					res.ResumeRefused, res.Success, res.Continued, res.Error, tc.want)
+			}
+			if asked := tc.stream == string(refusedKey); res.NotStarted == asked {
+				t.Errorf("known not to have started %v of a run that made a request %v (gap %q, %q)", res.NotStarted, asked,
+					res.SpendGapWhy, res.Error)
+			}
+			if !tc.want {
+				return
+			}
+			if !strings.Contains(res.Error, "refused to resume the session") {
+				t.Errorf("the failure says %q, want that its harness refused the resume", res.Error)
+			}
+			for what, other := range map[string]sandbox.Result{
+				"a run that started its own session": collectContinued(t, tc.runner, tc.output, "no", tc.stream, tc.stderr, "1"),
+				"a run that exited 0":                collectContinued(t, tc.runner, tc.output, "yes", tc.stream, tc.stderr, "0"),
+				"a run killed from outside":          collectContinued(t, tc.runner, tc.output, "yes", tc.stream, tc.stderr, "137"),
+				"a run whose turn may have begun": collectContinued(t, tc.runner, tc.output, "yes",
+					`{"type":"an.event.no.release.has"}`+"\n"+tc.stream, tc.stderr, "1"),
+			} {
+				if other.ResumeRefused {
+					t.Errorf("%s reads as a refused resume (%q)", what, other.Error)
+				}
+			}
+			if tc.stderr != "" && tc.stream == "" {
+				quoted := collectContinued(t, tc.runner, tc.output, "yes", "", "a plugin said: "+tc.stderr, "1")
+				if first, _, _ := strings.Cut(tc.stderr, "\n"); quoted.ResumeRefused && strings.Count(tc.stderr, first) == 1 {
+					t.Errorf("the words inside another line read as a refused resume (%q)", quoted.Error)
+				}
+			}
+		})
+	}
+}
+
+// A MODEL THAT WAS NOT REACHED IS READ AS THAT, in the line each harness that
+// gives up by itself was measured to print, and never as a refused resume: such
+// a run says nothing of the session it continued. The same words inside another
+// line are not it.
+//
+// Mutation: drop a harness's line, or match the words anywhere in a line, and a
+// case goes red.
+func TestAModelNotReachedIsNoFaultOfTheSession(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		runner *executor.Runner
+		output func(executor.Paths) executor.Output
+		stream string
+		stderr string
+	}{
+		"Qwen Code": {executor.NewQwenCode(), executor.QwenCode{}.Output, `{"type":"crewlet_qwen_end","error":` +
+			`{"code":-32603,"message":"Connection error. (cause: fetch failed)"}}` + "\n", ""},
+		"Copilot": {executor.NewCopilot(), executor.Copilot{}.Output, "",
+			"Could not connect to local model provider at http://127.0.0.1:9/v1.\n  Check that the service is running and the port is correct.\n"},
+		"Kimi Code": {executor.NewKimi(), executor.Kimi{}.Output, "", "fetch failed\n"},
+		"Muse Code": {executor.NewMuse(), executor.Muse{}.Output, "",
+			"failed to fetch model catalog: transport error: error sending request for url (http://127.0.0.1:9/muse-code/models)\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := collectContinued(t, tc.runner, tc.output, "yes", tc.stream, tc.stderr, "1")
+			if !res.ModelUnreached || !res.NotStarted || res.ResumeRefused || res.Success {
+				t.Fatalf("model unreached %v, not started %v, resume refused %v, success %v (%q); want the first two alone",
+					res.ModelUnreached, res.NotStarted, res.ResumeRefused, res.Success, res.Error)
+			}
+			if tc.stderr == "" {
+				return
+			}
+			if quoted := collectContinued(t, tc.runner, tc.output, "yes", "", "a plugin said: "+tc.stderr, "1"); quoted.ModelUnreached {
+				t.Errorf("the words inside another line read as a model not reached (%q)", quoted.Error)
+			}
+		})
+	}
+}
+
+// A RUN WHOSE RECORDS WERE NOT READ IS NOT KNOWN NOT TO HAVE STARTED, whatever it
+// counted, nor to have been refused its session, whatever it said: only a gap that
+// a run ending before its turn began leaves by itself is none.
+//
+// Mutation: ask no spend gap, or every one, or let a refusal ask none, and a case
+// goes red.
+func TestAnUnreadRecordIsNotAKnownCountOfNone(t *testing.T) {
+	t.Parallel()
+	const failed = `{"type":"error","message":"No session found with ID: ` + refusedID + `."}` + "\n"
+	for name, tc := range map[string]struct {
+		stream string
+		want   bool
+	}{
+		"every record read": {`{"type":"crewlet.records_due"}` + "\n" + failed + `{"type":"crewlet.grok_usage"}` + "\n" +
+			`{"type":"crewlet.records_read"}` + "\n", true},
+		"its records never read": {`{"type":"crewlet.records_due"}` + "\n" + failed, false},
+	} {
+		if res := collectContinued(t, executor.NewGrok(), executor.Grok{}.Output, "yes", tc.stream, "", "1"); res.NotStarted != tc.want || res.ResumeRefused != tc.want {
+			t.Errorf("%s: known not to have started %v, resume refused %v (gap %q), want both %v", name, res.NotStarted,
+				res.ResumeRefused, res.SpendGapWhy, tc.want)
+		}
+	}
+	if res := collectContinued(t, executor.NewClaudeCode(), executor.ClaudeCode{}.Output, "yes", "", "a new refusal\n", "1"); !res.NotStarted {
+		t.Errorf("a run that printed nothing on its stream is not known not to have started (gap %q)", res.SpendGapWhy)
+	}
+}
+
+// A RUN WHOSE TURN BEGAN DID NOT FAIL TO START, though no request of it was
+// answered: an outage, a spent quota and a refused key, as each harness was
+// recorded to end on them, never count against the session it continued, and are
+// no answer of its model's. Nor does a stream of events this build does not know,
+// as a later release may print, or a run something outside it killed.
+//
+// Mutation: judge by the requests alone, name one of these streams' events as one
+// that comes before a turn, or drop the exit check, and a case goes red.
+func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
+	t.Parallel()
+	recorded := func(parts ...string) string {
+		raw, err := os.ReadFile(filepath.Join(append([]string{"testdata"}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	outage := strings.NewReplacer("429", "503", "rate_limit", "overloaded")
+	for name, tc := range map[string]struct {
+		runner *executor.Runner
+		output func(executor.Paths) executor.Output
+		stream string
+	}{
+		"codex, a failed request": {executor.NewCodex(), executor.Codex{}.Output, recorded("codex", "0.171.0", "stream-failed.jsonl")},
+		"codex, a refused key":    {executor.NewCodex(), executor.Codex{}.Output, recorded("codex", "0.171.0", "stream-401.jsonl")},
+		"antigravity cli, a rate limit": {executor.NewAntigravityCLI(), executor.AntigravityCLI{}.Output,
+			recorded("agy", "1.5.30", "perminute.stream.jsonl")},
+		"copilot, a rate limit": {executor.NewCopilot(), executor.Copilot{}.Output, recorded("copilot", "1.0.129", "ratelimit.stream.jsonl")},
+		"copilot, an outage": {executor.NewCopilot(), executor.Copilot{}.Output,
+			outage.Replace(recorded("copilot", "1.0.129", "ratelimit.stream.jsonl"))},
+		"muse code, a rate limit": {executor.NewMuse(), executor.Muse{}.Output, recorded("muse", "1.4.25", "ratelimit.stream.jsonl")},
+		"muse code, an outage": {executor.NewMuse(), executor.Muse{}.Output,
+			outage.Replace(recorded("muse", "1.4.25", "ratelimit.stream.jsonl"))},
+		"hermes agent, a refused key": {executor.NewHermes(), executor.Hermes{}.Output,
+			recorded("hermes", "0.23.3", "stream-refused.jsonl")},
+		"qwen code, a spent quota": {executor.NewQwenCode(), executor.QwenCode{}.Output, recorded("qwen", "0.28.4", "stream-quota.jsonl")},
+		"qwen code, a rate limit":  {executor.NewQwenCode(), executor.QwenCode{}.Output, recorded("qwen", "0.28.4", "stream-rate.jsonl")},
+		"pi, a dead bridge":        {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "deadbridge.stream.jsonl")},
+		"pi, a rate limit":         {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "ratelimit.stream.jsonl")},
+		"kimi code, a rate limit":  {executor.NewKimi(), executor.Kimi{}.Output, recorded("kimi", "2.7.2", "ratelimit.stream.jsonl")},
+		"kimi code, a used-up quota": {executor.NewKimi(), executor.Kimi{}.Output,
+			recorded("kimi", "2.10.2", "quota.stream.jsonl")},
+		"grok build, a spent quota": {executor.NewGrok(), executor.Grok{}.Output,
+			recorded("grok", "2.0.15", "err-quota.stream.jsonl")},
+		"opencode, a refused request": {executor.NewOpenCode(), executor.OpenCode{}.Output,
+			recorded("opencode", "2.3.2", "ends", "refused.stream.jsonl")},
+		"opencode, a used-up quota": {executor.NewOpenCode(), executor.OpenCode{}.Output,
+			recorded("opencode", "2.6.7", "quota.stream.jsonl")},
+		"events no release has": {executor.NewCodex(), executor.Codex{}.Output,
+			`{"type":"thread.started","thread_id":"` + refusedID + `"}` + "\n" + `{"type":"turn.renamed"}` + "\n"},
+		"an event cut short": {executor.NewCodex(), executor.Codex{}.Output, `{"type":"turn.sta`},
+	} {
+		if res := collectContinued(t, tc.runner, tc.output, "yes", tc.stream, "", "1"); res.NotStarted || res.ResumeRefused || res.Success ||
+			res.ModelAnswered {
+			t.Errorf("%s: known not to have started %v, resume refused %v, success %v, its model answered %v (%q); want "+
+				"none of them", name, res.NotStarted, res.ResumeRefused, res.Success,
+				res.ModelAnswered, res.Error)
+		}
+	}
+	for exit, want := range map[string]bool{"1": true, "134": true, "137": false, "143": false, "0": false} {
+		if res := collectContinued(t, executor.NewCodex(), executor.Codex{}.Output, "yes", "", "", exit); res.NotStarted != want {
+			t.Errorf("exit %s: known not to have started %v (%q), want %v", exit, res.NotStarted, res.Error, want)
+		}
+	}
+}
+
+// A SESSION FILE PI REFUSES IS A REFUSED RESUME, and nothing else is: pi exited
+// on its own words for it having made no request, and the failure says so rather
+// than blame the extension that never loaded. The refusal is what 1.6.0 and
+// 1.11.0 print; a missing key, a refused one, a rate limit and an unreachable
+// provider are told apart from it, as is a run that made a request or exited 0.
+//
+// Mutation: drop the exit or the request check, or match the words anywhere in
+// a line, and a case goes red.
+func TestAPiSessionFileItsHarnessRefusesIsARefusedResume(t *testing.T) {
+	t.Parallel()
+	const (
+		id      = refusedID
+		mark    = `{"type":"crewlet.extension"}` + "\n"
+		opened  = mark + `{"type":"session","version":3,"id":"` + id + `","timestamp":"t","cwd":"/w"}` + "\n"
+		refusal = "Error: Session file is not a valid pi session: /home/user/.pi/sessions/" + id + ".jsonl\n"
+	)
+	limited, err := os.ReadFile(filepath.Join("testdata", "pi", "1.6.0", "ratelimit.stream.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedKey := strings.NewReplacer("429 ", "401 ", "rate_limit_error", "authentication_error").Replace(string(limited))
+	for name, tc := range map[string]struct {
+		stream, stderr, exit string
+		want                 bool
+	}{
+		"the refusal":                   {mark, refusal, "1", true},
+		"the refusal after a warning":   {mark, "a warning\n" + refusal, "1", true},
+		"no key":                        {opened, "No API key found for stub.\n", "1", false},
+		"a refused key":                 {mark + refusedKey, "", "0", false},
+		"a rate limit":                  {mark + string(limited), "", "0", false},
+		"an unreachable provider":       {mark + strings.ReplaceAll(string(limited), "429 ", "Connection error.: bad port "), "", "0", false},
+		"the words after a request":     {mark + string(limited), refusal, "1", false},
+		"the words of a run that ended": {mark, refusal, "0", false},
+		"the words inside a line":       {mark, "an extension said: " + refusal, "1", false},
+		"another session's absence":     {mark, "No session found matching '" + id + "'\n", "1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := collectContinued(t, executor.NewPi(), executor.Pi{}.Output, "yes", tc.stream, tc.stderr, tc.exit)
+			if res.ResumeRefused != tc.want || res.Success || !res.Continued {
+				t.Fatalf("resume refused %v, success %v, continued %v (%q); want refused %v of a failed run that continued",
+					res.ResumeRefused, res.Success, res.Continued, res.Error, tc.want)
+			}
+			if tc.want && (!strings.Contains(res.Error, "refused to resume the session") ||
+				strings.Contains(res.Error, "extension never ran")) {
+				t.Errorf("the failure says %q, want pi's refusal and no word of the extension", res.Error)
+			}
+		})
+	}
+}
+
+// A RUN KILLED AT ITS WORK SHOWS ITS MODEL ANSWERED, on every harness, though most
+// state no tokens before their end: each one's recorded stream, cut after its last
+// tool line, with no script's record after it. What its harness says of itself is
+// no answer: a stream that only opened, and Claude Code's own message for a request
+// refused.
+//
+// Mutation: drop the words or the call from the transcript's hand-over, or from the
+// result that replaces the stream's, add one harness's words as its own, or count
+// Claude Code's own message, and a case goes red.
+func TestAKilledRunShowsItsModelAnswered(t *testing.T) {
+	t.Parallel()
+	const (
+		began = `{"type":"system","subtype":"init","session_id":"` + refusedID + `"}` + "\n"
+		words = `{"type":"assistant","message":{"id":"msg_1","model":"claude-opus-5-5","role":"assistant","content":[` +
+			`{"type":"text","text":"I will look."}]},"session_id":"` + refusedID + `"}` + "\n"
+		call = `{"type":"assistant","message":{"id":"msg_1","model":"claude-opus-5-5","role":"assistant","content":[` +
+			`{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make test"}}]},"session_id":"` + refusedID + `"}` + "\n"
+		refused = `{"type":"assistant","message":{"id":"msg_1","model":"<synthetic>","role":"assistant","content":[` +
+			`{"type":"text","text":"API Error: 529 Overloaded"}]},"session_id":"` + refusedID + `"}` + "\n"
+		failed = `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"session_id":"` +
+			refusedID + `"}` + "\n"
+	)
+	for name, tc := range map[string]struct {
+		runner   *executor.Runner
+		output   func(executor.Paths) executor.Output
+		stream   string
+		answered bool
+	}{
+		"claude code, killed in its call":        {executor.NewClaudeCode(), executor.ClaudeCode{}.Output, began + call, true},
+		"claude code, killed after its words":    {executor.NewClaudeCode(), executor.ClaudeCode{}.Output, began + words, true},
+		"claude code, killed before either":      {executor.NewClaudeCode(), executor.ClaudeCode{}.Output, began, false},
+		"claude code, a refused request":         {executor.NewClaudeCode(), executor.ClaudeCode{}.Output, began + refused, false},
+		"claude code, failed with a result line": {executor.NewClaudeCode(), executor.ClaudeCode{}.Output, began + call + failed, true},
+		"codex":                                  {executor.NewCodex(), executor.Codex{}.Output, cutAtItsLastTool(t, "codex/0.171.0/stream-shell.jsonl"), true},
+		"copilot": {executor.NewCopilot(), executor.Copilot{}.Output,
+			cutAtItsLastTool(t, "copilot/1.0.129/tool.stream.jsonl"), true},
+		"grok build": {executor.NewGrok(), executor.Grok{}.Output, cutAtItsLastTool(t, "grok/2.0.15/plain.stream.jsonl"), true},
+		"hermes agent": {executor.NewHermes(), executor.Hermes{}.Output,
+			cutAtItsLastTool(t, "hermes/0.23.3/stream-steered.jsonl"), true},
+		"kimi code": {executor.NewKimi(), executor.Kimi{}.Output, cutAtItsLastTool(t, "kimi/2.7.2/steered.stream.jsonl"), true},
+		"muse code": {executor.NewMuse(), executor.Muse{}.Output, cutAtItsLastTool(t, "muse/1.4.25/tools.stream.jsonl"), true},
+		"opencode": {executor.NewOpenCode(), executor.OpenCode{}.Output,
+			cutAtItsLastTool(t, "opencode/2.3.2/ended/tool-call.stream.jsonl"), true},
+		"antigravity cli": {executor.NewAntigravityCLI(), executor.AntigravityCLI{}.Output,
+			cutAtItsLastTool(t, "agy/1.5.30/plain.stream.jsonl"), true},
+		"pi": {executor.NewPi(), executor.Pi{}.Output, cutAtItsLastTool(t, "pi/1.6.0/tool.stream.jsonl"), true},
+		"qwen code": {executor.NewQwenCode(), executor.QwenCode{}.Output,
+			cutAtItsLastTool(t, "qwen/0.28.4/stream-note.jsonl"), true},
+	} {
+		if res := collectContinued(t, tc.runner, tc.output, "no", tc.stream, "", "137"); res.ModelAnswered != tc.answered || res.Success {
+			t.Errorf("%s: its model answered %v, success %v (%d bytes of transcript); want %v and a failure", name,
+				res.ModelAnswered, res.Success, len(res.Transcript), tc.answered)
+		}
+	}
+}
+
+// cutAtItsLastTool is a recorded stream up to its last line of a tool, as a run
+// killed at its work leaves it: nothing its script adds once the harness is gone.
+func cutAtItsLastTool(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	last := 0
+	for line := range strings.Lines(string(raw)) {
+		if strings.Contains(line, `"type":"crewlet`) {
+			continue
+		}
+		kept = append(kept, line)
+		if strings.Contains(line, "tool") && !strings.Contains(line, "available_commands") || strings.Contains(line, "command_execution") {
+			last = len(kept)
+		}
+	}
+	if last == 0 {
+		t.Fatalf("%s tells of no tool, so nothing of it is a run at work", name)
+	}
+	return strings.Join(kept[:last], "")
+}

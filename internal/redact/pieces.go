@@ -48,6 +48,22 @@ func NewMatchStream(w MatchWriter) *Stream {
 	return s
 }
 
+// NewTokenStream is a piece stream of the tokens alone: the rules whose match is
+// the secret itself, its beginning and its alphabet fixed. A private key's block
+// and a value its key names run on to an end of the text's own, so in bytes that
+// are no one text, a database file's pages, they join what stands side by side;
+// a token does not. The rules are the table's own, told apart by [rule.value].
+func NewTokenStream(w PieceWriter) *Stream {
+	s := NewPieceStream(w)
+	s.tokens = true
+	return s
+}
+
+// tokenRules are the table's rules that name no value, in its order.
+func tokenRules() []rule {
+	return slices.DeleteFunc(slices.Clone(rules()), func(r rule) bool { return r.value != nil })
+}
+
 // pieceOnly is a [PieceWriter] as a [MatchWriter] that drops each match.
 type pieceOnly struct{ w PieceWriter }
 
@@ -79,8 +95,12 @@ func (s *Stream) OpenMatch() (raw, match int, ok bool) {
 // stand.
 func (s *Stream) startPieces() {
 	s.end = &endSink{pieces: &pieceMap{w: s.pieces}}
-	s.p = newPipeline(s.end, true, s.hold)
-	s.p.keys.observe = s.observe
+	if s.tokens {
+		s.p = &pipeline{rules: stagesOf(tokenRules(), s.end)}
+	} else {
+		s.p = newPipeline(s.end, true, s.hold)
+		s.p.keys.observe = s.observe
+	}
 	for _, f := range s.p.feeds() {
 		f.poison = s.poison
 	}

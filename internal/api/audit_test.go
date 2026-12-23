@@ -265,6 +265,27 @@ func TestEachRuntimeWriteEmitsOneAuditedEvent(t *testing.T) {
 			"dir": "/var/backups/one", "streams": float64(3),
 		}},
 	}, {
+		// THE DIRECTORY THE NODE CHOSE is recorded as one the caller named is.
+		name:  "a backup beside the scheduled ones",
+		taker: &fakeBackup{own: "/var/lib/crewlet/backups/node-0/one"},
+		run: func(t *testing.T, a *api.App) (int, string) {
+			status, _ := post(t, a, "/backup", "founder-secret")
+			return status, ""
+		},
+		status: http.StatusOK,
+		want: &want{eventType: "backup_requested", outcome: types.AuditApplied, fields: map[string]any{
+			"dir": "/var/lib/crewlet/backups/node-0/one",
+		}},
+	}, {
+		// A NODE WITH NO SCHEDULE TOOK NONE, and wrote nothing to record.
+		name:  "a backup with nowhere to go",
+		taker: &fakeBackup{},
+		run: func(t *testing.T, a *api.App) (int, string) {
+			status, _ := post(t, a, "/backup", "founder-secret")
+			return status, ""
+		},
+		status: http.StatusBadRequest,
+	}, {
 		name:  "a backup that fails",
 		taker: &fakeBackup{err: errors.New("disk full")},
 		run: func(t *testing.T, a *api.App) (int, string) {

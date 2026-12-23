@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // A KUBERNETES BOX ASKS FOR WHAT ITS SEAT'S BOXES USED (ADR-0194). The box
@@ -26,8 +25,7 @@ import (
 // asks the same size and each box and home is counted once; and why each kept
 // home went ([coord.KeptHomes]).
 type KubeUses interface {
-	SeatBoxUse(ctx context.Context, seat uuid.UUID) (coord.SeatBoxUse, bool, error)
-	PutSeatBoxUse(ctx context.Context, u coord.SeatBoxUse) error
+	SeatUses
 	coord.BoxMeters
 	coord.BoxHomeMeters
 	KeptHome(ctx context.Context, turn string) (coord.KeptHome, bool, error)
@@ -36,10 +34,6 @@ type KubeUses interface {
 }
 
 const (
-	// kubeUseHorizon is how long a box's use sizes its seat's next boxes: a
-	// week, one cycle of a team's work, after which a seat that went quiet
-	// starts again from the default.
-	kubeUseHorizon = 7 * 24 * time.Hour
 	// kubeUseMargin is the percentage a box asks above the most its seat's
 	// boxes used: the Vertical Pod Autoscaler's own default margin.
 	kubeUseMargin = 15
@@ -48,9 +42,6 @@ const (
 	// does not change with every box.
 	kubeCPUStep    = 100
 	kubeMemoryStep = 128
-	// kubeUseAhead is how far past this node's clock a use may be dated and
-	// still count: two nodes' clocks differ by up to twice the assumed skew.
-	kubeUseAhead = 2 * objstore.AssumedClockSkew
 	// kubeUngrantedFor is how long a seat whose learned size the cluster did
 	// not grant starts at the default: it pays the refusal or the start budget
 	// once an hour rather than on every box, and a cluster that freed room is
@@ -58,23 +49,17 @@ const (
 	kubeUngrantedFor = time.Hour
 )
 
-// kubeUseCounts reports whether a use dated at sizes a box at now: within the
-// horizon, and not dated further ahead than two nodes' clocks differ.
-func kubeUseCounts(at, now time.Time) bool {
-	return now.Sub(at) <= kubeUseHorizon && at.Sub(now) <= kubeUseAhead
-}
-
 // kubeSize is the size a seat's next box asks for, from its kept uses at now.
 func kubeSize(uses []coord.BoxUse, now time.Time, floor, ceiling KubeSize) KubeSize {
-	var cpu, memory int64
-	for _, b := range uses {
-		if kubeUseCounts(b.At, now) {
-			cpu, memory = max(cpu, b.CPUMillicores), max(memory, b.MemoryMiB)
-		}
-	}
+	used, _ := SeatUse(uses, now)
+	return kubeSizeFor(used, floor, ceiling)
+}
+
+// kubeSizeFor is the size a seat's next box asks for whose last boxes used used at most.
+func kubeSizeFor(used coord.BoxUse, floor, ceiling KubeSize) KubeSize {
 	return KubeSize{
-		CPUMillicores: kubeGrown(cpu, kubeCPUStep, floor.CPUMillicores, ceiling.CPUMillicores),
-		MemoryMiB:     kubeGrown(memory, kubeMemoryStep, floor.MemoryMiB, ceiling.MemoryMiB),
+		CPUMillicores: kubeGrown(used.CPUMillicores, kubeCPUStep, floor.CPUMillicores, ceiling.CPUMillicores),
+		MemoryMiB:     kubeGrown(used.MemoryMiB, kubeMemoryStep, floor.MemoryMiB, ceiling.MemoryMiB),
 	}
 }
 
@@ -88,24 +73,6 @@ func kubeGrown(used int64, step, floor, ceiling int) int {
 	need := (used*(100+kubeUseMargin) + 99) / 100
 	need = (need + int64(step) - 1) / int64(step) * int64(step)
 	return int(min(max(need, int64(floor)), int64(ceiling)))
-}
-
-// kubeUsesAfter is a seat's kept uses with box's added: those that no longer
-// count dropped, the newest [coord.MaxSeatBoxUses] kept.
-func kubeUsesAfter(kept []coord.BoxUse, box coord.BoxUse) []coord.BoxUse {
-	out := make([]coord.BoxUse, 0, len(kept)+1)
-	for _, b := range kept {
-		if kubeUseCounts(b.At, box.At) {
-			out = append(out, b)
-		}
-	}
-	out = append(out, box)
-	return out[max(0, len(out)-coord.MaxSeatBoxUses):]
-}
-
-// mostOf is the most of two readings of one box, resource by resource.
-func mostOf(a, b coord.BoxUse) coord.BoxUse {
-	return coord.BoxUse{CPUMillicores: max(a.CPUMillicores, b.CPUMillicores), MemoryMiB: max(a.MemoryMiB, b.MemoryMiB)}
 }
 
 // sizeFor is what seat's next box asks for; the default for no seat, for a
@@ -168,12 +135,7 @@ func (k *KubeBoxes) appendUse(ctx context.Context, seat uuid.UUID, used coord.Bo
 		return ctx.Err()
 	}
 	defer unlock()
-	used.At = time.Now().UTC()
-	kept, _, err := k.uses.SeatBoxUse(ctx, seat)
-	if err != nil {
-		return err
-	}
-	return k.uses.PutSeatBoxUse(ctx, coord.SeatBoxUse{Seat: seat, Boxes: kubeUsesAfter(kept.Boxes, used)})
+	return KeepSeatUse(ctx, k.uses, seat, used)
 }
 
 // lockSeat holds seat's record for one keep, so two boxes of the seat ending

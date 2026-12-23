@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -63,26 +62,13 @@ const keptWaitEvery = time.Second
 // its own, so the host's cutoff would meet a turn that did nothing but wait; its
 // trigger goes to the seat's next node.
 func (c *Coordinator) waitOver(ctx context.Context, req LaunchRequest) error {
-	if err := c.runOver(ctx, req); err != nil {
+	if err := c.launchOver(ctx, req); err != nil {
 		return err
 	}
 	if req.Draining != nil {
 		return req.Draining()
 	}
 	return nil
-}
-
-// runOver is why the launch of req goes no further, nil while it may: a stop
-// decided on its run, which stands though the seat was resumed since and its
-// fence is open again; its fence; or its caller's end.
-func (c *Coordinator) runOver(ctx context.Context, req LaunchRequest) error {
-	c.mu.Lock()
-	_, stopped := c.launchStops[req.Turn.TurnID]
-	c.mu.Unlock()
-	if stopped {
-		return fmt.Errorf("sandbox: a person stopped the run before its box was made: %w", ErrRunEnding)
-	}
-	return cmp.Or(req.fenced(), ctx.Err())
 }
 
 // whileWaiting is ctx, ended with [Coordinator.waitOver]'s answer as its cause
@@ -112,13 +98,14 @@ func (c *Coordinator) whileWaiting(ctx context.Context, req LaunchRequest) (cont
 // askedUntil is err, a home's cell not answering under ctx
 // ([Coordinator.whileWaiting]). A WAIT SOMETHING ENDED IS THAT END, a call its
 // caller gave up on ([context.Canceled]), and never the cluster's failure:
-// marked as one, a person's stop or a drain would be told as an outage.
+// marked as one, a person's stop or a drain would be told as an outage. So err
+// is told in words and never wrapped.
 func askedUntil(ctx context.Context, err error) error {
 	why := context.Cause(ctx)
 	if err == nil || errors.Is(ctx.Err(), why) {
 		return err // nothing ended it, or its caller's own end
 	}
-	return fmt.Errorf("the wait for it was ended: %w (%w: %v)", why, ctx.Err(), err)
+	return fmt.Errorf("the wait for it was ended: %w (%w: %s)", why, ctx.Err(), err.Error())
 }
 
 // homeLeft is the record of the home turn left in a cell keeping its own

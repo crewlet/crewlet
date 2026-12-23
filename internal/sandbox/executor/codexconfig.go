@@ -34,10 +34,11 @@ const codexMCPStartupWait = 60 * time.Second
 // it settles by its model ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
 // drops a server it cannot reach without a word and runs on with no tools,
-// where `required` fails the run naming it; they are offered on every request,
-// never behind Codex's tool search, where the model saw none (measured).
-// Every server's calls are approved unasked and made at once, as the codex
-// profile measured.
+// where `required` fails the run naming it. They are the model's own on every
+// request, not behind Codex's tool search, where the model saw none, nor in the
+// programs most of its models write, which can drop what submit_work answered
+// (`omit_tools_from`). Every server's calls are approved unasked and made at
+// once. The codex profile says how each was measured.
 func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
 	if system != "" {
@@ -65,7 +66,7 @@ func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string
 		}
 		if s.AlwaysLoaded {
 			fmt.Fprintf(&b, "required = true\nstartup_timeout_sec = %d\n", waitSeconds(codexMCPStartupWait))
-			b.WriteString("omit_tools_from = [\"deferred\"]\n")
+			b.WriteString("omit_tools_from = [\"code_mode\", \"deferred\"]\n")
 		}
 		b.WriteString("supports_parallel_tool_calls = true\ndefault_tools_approval_mode = \"approve\"\n")
 	}
@@ -318,7 +319,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if err = box.WriteFile(ctx, paths.CodexGuardSaid(), []byte(guarded.said)); err != nil {
 		return "", fmt.Errorf("executor: writing what the launch's guard has the run say: %w", err)
 	}
-	launch := c.checkoutHome(paths).launchConfig(codexCheckouts(guarded.docLimit), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(paths, codexCheckouts(guarded.docLimit), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CodexCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

@@ -169,6 +169,20 @@ func walSalts(wal []byte) string {
 	return string(wal[16:24])
 }
 
+// storePageSize is the size of store's pages, off its header.
+func storePageSize(store []byte) (int, error) {
+	if len(store) >= 100 && string(store[:16]) == storeHeader {
+		size := int(binary.BigEndian.Uint16(store[16:18]))
+		if size == 1 {
+			size = 65536
+		}
+		if size >= 512 && size&(size-1) == 0 {
+			return size, nil
+		}
+	}
+	return 0, errors.New("the store's header is not SQLite's")
+}
+
 // foldStore is store with wal's committed frames written in, as a checkpoint
 // at the last commit leaves it: each frame's page at its place, the last
 // write of a page winning, the file cut to that commit's size. The frames end
@@ -179,15 +193,9 @@ func walSalts(wal []byte) string {
 // log of another page size, and a frame or commit past what the store and
 // the log's frames hold, so a save is never larger than the bytes it read.
 func foldStore(store, wal []byte) ([]byte, error) {
-	if len(store) < 100 || string(store[:16]) != storeHeader {
-		return nil, errors.New("the store's header is not SQLite's")
-	}
-	pageSize := int(binary.BigEndian.Uint16(store[16:18]))
-	if pageSize == 1 {
-		pageSize = 65536
-	}
-	if pageSize < 512 || pageSize&(pageSize-1) != 0 {
-		return nil, errors.New("the store's header is not SQLite's")
+	pageSize, err := storePageSize(store)
+	if err != nil {
+		return nil, err
 	}
 	if store[18] != 2 || store[19] != 2 {
 		return nil, errors.New("the store is not in WAL mode, so a copy beside its writer may be torn")

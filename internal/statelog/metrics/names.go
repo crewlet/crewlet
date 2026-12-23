@@ -236,10 +236,10 @@ const (
 	ExecutorSpoolHeldBytes = "crewlet.executor.spool.held_bytes"
 	ExecutorSpoolWait      = "crewlet.executor.spool.wait"
 
-	ExecutorBoxMemoryHeldBytes      = "crewlet.executor.box_memory.held_bytes"
-	ExecutorBoxMemoryWait           = "crewlet.executor.box_memory.wait"
-	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
-	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
+	ExecutorBoxRoomMemory    = "crewlet.executor.box_room.memory_bytes"
+	ExecutorBoxRoomCores     = "crewlet.executor.box_room.cores"
+	ExecutorBoxRoomWait      = "crewlet.executor.box_room.wait"
+	ExecutorBoxRoomCorrected = "crewlet.executor.box_room.corrected_bytes"
 
 	ExecutorReadingsDropped          = "crewlet.executor.readings.dropped"
 	ExecutorReadingsCountsOverBudget = "crewlet.executor.readings.counts_over_budget"
@@ -329,6 +329,8 @@ const (
 	NodeMemoryUsed      = "crewlet.node.memory.used_bytes"
 	NodeNetworkIn       = "crewlet.node.network.in_bytes"
 	NodeNetworkOut      = "crewlet.node.network.out_bytes"
+	NodeOwnCPUUsed      = "crewlet.node.own.cpu.used"
+	NodeOwnMemoryUsed   = "crewlet.node.own.memory.used_bytes"
 	NodePressure        = "crewlet.node.pressure"
 	NodeSwapTotal       = "crewlet.node.swap.total_bytes"
 	NodeSwapUsed        = "crewlet.node.swap.used_bytes"
@@ -337,4 +339,13 @@ const (
 	NodeVolumeTotal     = "crewlet.node.volume.total_bytes"
 	NodeVolumeUsed      = "crewlet.node.volume.used_bytes"
 	NodeVolumeWritten   = "crewlet.node.volume.written_bytes"
+)
+
+// THE BOXES ON KUBERNETES, on machines no node reads: internal/sandbox asks the
+// cluster what they use, and internal/engine records it on the one node that does.
+const (
+	BoxPodsCPUUsed    = "crewlet.box_pods.cpu.used"
+	BoxPodsMemoryUsed = "crewlet.box_pods.memory.used_bytes"
+	BoxPodsOpen       = "crewlet.box_pods.open"
+	BoxPodsQuotaTaken = "crewlet.box_pods.quota.taken"
 )

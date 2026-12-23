@@ -129,10 +129,11 @@ func ContinuityOf(row executorkeep.TurnRow, run *PendingRun, follows int64,
 		return refusedFor(executorkeep.LossLogRefused, fmt.Sprintf("the executor log names the turn's capture "+
 			"(launch %d, capture %d), and its run's record keeps (launch %d, capture %d)", row.LaunchSeq,
 			row.CaptureSeq, kept.LaunchSeq, kept.CaptureSeq))
-	case run.spentBy(row.SessionID) != "":
-		return refusedFor(run.spentBy(row.SessionID), executorkeep.SpentWhy(row.SessionID, run.TurnID,
-			run.spentBy(row.SessionID)))
-	case restorer == nil:
+	}
+	if passed, why := run.passedOver(row.SessionID); why != "" {
+		return refusedFor(passed, why)
+	}
+	if restorer == nil {
 		return refusedFor(executorkeep.LossHarnessChanged, fmt.Sprintf("no runner of this build restores a "+
 			"session %s wrote", row.Harness))
 	}
@@ -786,11 +787,12 @@ func inParkedBox(run PendingRun, row executorkeep.TurnRow, runsNow coord.StoreNo
 		return boxNot, ""
 	}
 	ran := run.SessionRan()
+	_, passed := run.passedOver(ran)
 	switch {
 	case !run.HasBox():
 		return boxNot, "the box its run ran in is gone"
-	case run.spentBy(ran) != "":
-		return boxNot, executorkeep.SpentWhy(ran, run.TurnID, run.spentBy(ran))
+	case passed != "":
+		return boxNot, passed
 	case ran == "" && run.Launch.FreshSessionID != "":
 		return boxNot, "the box its run ran in never said which of its launch's two sessions it started, " +
 			"so neither is continued there"
@@ -1721,9 +1723,8 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 	}
 	launch, outcome := freshLaunch(req), startsItsOwn
 	if continued := req.Continue; continued != nil && reused && continued.SessionID != "" {
-		if spent := opened.spentBy(continued.SessionID); spent != "" {
-			refused = append(refused, refusal{spent,
-				executorkeep.SpentWhy(continued.SessionID, req.Turn.TurnID, spent)})
+		if spent, why := opened.passedOver(continued.SessionID); why != "" {
+			refused = append(refused, refusal{spent, why})
 		} else if entry := EntryContinues(opened.Prior.Entry, req.Entry, req.Spec.Harness,
 			resumesOnLaunchRoute(runner)); !entry.Continues {
 			refused = append(refused, refusal{entry.Loss, entry.Why})
@@ -2121,7 +2122,7 @@ func (c *Coordinator) sendsWhole(ctx context.Context, req LaunchRequest, box San
 
 	if !j.read {
 		j.read = true
-		j.ask.Model, j.ask.Env = req.Model, withHomePaths(req.Spec.Env, req, box)
+		j.ask.Model, j.ask.Anchor, j.ask.Env = req.Model, j.anchor, withHomePaths(req.Spec.Env, req, box)
 		j.point = readPoint(ctx, box, runner, j.ask)
 	}
 	return j.point.SendsWhole(j.count, j.anchor, brief)

@@ -42,9 +42,9 @@ func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions)
 // count. The records as the harness left them mark nothing, nor does its own
 // directory of them kept as a link. Each runs the runner's own script parts.
 //
-// Mutation: skip what is no plain file, let a failed read pass, drop the
-// collection's reading of the line, refuse a link at the harness's directory
-// or follow one below it, or keep a cap unheld its store counted: a row is red.
+// Mutation: skip what is no plain file, let a failed read or sort pass, drop the
+// collection's reading, refuse a link at the harness's directory or follow one
+// below it, have Hermes's count read again, or keep a cap unheld its store counted.
 func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
@@ -371,6 +371,16 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				}), what)
 			})
 		}
+		if c.harness.Name() == executor.MuseName {
+			// ITS SUB-AGENTS' RECORDS LISTED, each whole, and none handed on.
+			t.Run(c.harness.Name()+"/its subagents/unsorted", func(t *testing.T) {
+				t.Parallel()
+				short(t, collect(t, false, "", func(_ executor.Paths, bin string) string {
+					executor.WriteHostProgram(t, filepath.Join(bin, "sort"), "#!/bin/sh\ncat > /dev/null\nexit 1\n")
+					return ""
+				}), "")
+			})
+		}
 		if !slices.Contains([]string{executor.CodexName, executor.CopilotName, executor.GrokName, executor.KimiName,
 			executor.MuseName}, c.harness.Name()) {
 			continue
@@ -547,5 +557,55 @@ func failReads(t *testing.T, bin, refused string) {
 		real := prereqtest.OnPath(t, name, "a script reads a record with it", "install coreutils, sed and an awk")
 		executor.WriteHostProgram(t, filepath.Join(bin, name), "#!/bin/sh\nfor a; do [ \"$a\" != "+shellword.Quote(refused)+
 			" ] || exit 1; done\nexec "+shellword.Quote(real)+" \"$@\"\n")
+	}
+}
+
+// A CLAUDE CODE RUN WHOSE SUB-AGENTS COULD NOT BE NAMED FOR ITS COLLECTION SAYS
+// SO: that counts the transcripts its script named alone, so one not named would
+// leave the count short, unsaid, and a cap judged by it. Named, it says nothing.
+//
+// Mutation: drop the last naming's failure, or let one with no lines to go by
+// pass for whole, and a row collects a success.
+func TestAClaudeRunWhoseLastNamingFailedSaysSo(t *testing.T) {
+	t.Parallel()
+	const ended = `"$HOME/ended"`
+	for how, c := range map[string]struct {
+		stands, scenario string
+		said             bool
+	}{
+		"named":                    {"", "", false},
+		"unsorted":                 {`sort() { if [ -e ` + ended + ` ]; then cat > /dev/null; return 1; fi; command sort "$@"; }` + "\n", "", true},
+		"the lines before removed": {"", `rm "$LINES_BEFORE"`, true},
+	} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				runner, box := creditBoxes[executor.ClaudeCodeName](t)
+				if err := runner.Install(t.Context(), box); err != nil {
+					t.Fatal(err)
+				}
+				p := executor.PathsFor(box)
+				runsUnder(t, box, sh, c.stands)
+				writeBoxStandIn(t, box, p.BinDir()+"/claude", "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.310 (Claude Code)'; exit 0;; esac\n"+
+					"LINES_BEFORE="+shellword.Quote(p.ClaudeThreadLines())+"\n"+c.scenario+"\n: > "+ended+"\n"+
+					`echo '{"type":"result","subtype":"success","is_error":false,"result":"Outcome: succeeded","num_turns":1,"usage":{"input_tokens":7,"output_tokens":1}}'`+"\n")
+				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				awaitOver(t, runner, box, handle, time.Minute, "its harness exits at once")
+				handle.TurnCap = 1000
+				res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+				if err != nil {
+					t.Fatalf("Collect: %v", err)
+				}
+				withheld := slices.Contains(res.Withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: sandbox.WithheldRefused})
+				if withheld != c.said || res.Success == c.said || strings.Contains(res.Error, "its steps were not counted") != c.said ||
+					(res.SpendGapWhy == types.SpendWhyRecordRefused) != c.said {
+					t.Errorf("success %v (%q), withheld %v, marked %q (%q); want it said: %v", res.Success, res.Error, res.Withheld,
+						res.SpendGap, res.SpendGapWhy, c.said)
+				}
+			})
+		})
 	}
 }

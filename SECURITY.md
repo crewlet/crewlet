@@ -398,8 +398,10 @@ updates.
   the retention trim passes them (never before `min_age`, a week by default,
   and later while a trim term holds the log); **every backup** holds what it
   held when it was taken — the rows before the removal, the log's records
-  after it — until it is deleted or ages out (a fortnight on the
-  [tiered schedule](docs/guides/backup.md#where-to-put-it-and-how-often) the
+  after it — until it is deleted or ages out (about three days on
+  [each data node's own schedule](docs/guides/backup.md#every-data-node-backs-itself-up)
+  as it comes, a fortnight on the
+  [tiered one](docs/guides/backup.md#where-to-put-it-and-how-often) the
   backup guide suggests), and restoring one taken before the removal brings
   the person back whole; a **raw copy of `stream.store_dir`** — the cold
   runbook's copy, a filesystem snapshot — can carry trimmed records until the

@@ -91,7 +91,8 @@ func (r rolesAnywhere) createSession(ctx context.Context, ca *CA, cn string, pro
 		}
 		select {
 		case <-ctx.Done():
-			return session{}, ctx.Err()
+			// WITH WHAT AWS LAST ANSWERED, which is why it was still being asked.
+			return session{}, fmt.Errorf("aws: CreateSession was not answered in time: %w (last: %w)", ctx.Err(), err)
 		case <-time.After(r.wait(attempt)):
 		}
 	}

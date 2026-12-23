@@ -141,6 +141,7 @@ func (e *Engine) parkInMeet(ctx context.Context, run sandbox.PendingRun, m meet.
 		e.unwaitMeet(ctx, m.ID, key, run.LaunchID)
 		return meetWaited{}, errHoldCut
 	}
+	e.handBackWords(ctx, run.AgentHandle, run.TurnID)
 	return meetWaited{Ended: meetHoldParked, Owed: m.Owed(key)}, nil
 }
 

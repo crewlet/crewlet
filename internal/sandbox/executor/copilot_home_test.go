@@ -2,6 +2,8 @@ package executor_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -524,6 +526,74 @@ func TestAClearWhosePutBackFailsFailsNamingTheFile(t *testing.T) {
 	}
 	if _, err := os.Stat(p.CopilotHeldSettings()); err != nil {
 		t.Errorf("the held copy is gone although it was not put back (%v)", err)
+	}
+}
+
+// copilotEndsStandIn is a `copilot` that keeps the home's settings and
+// instructions as the run starts it, saves --experimental into the settings as
+// Copilot does, then does what $HOME/mode says: exit 0, signal its script as a
+// teardown does (TERM, INT or HUP) and wait to be ended, or kill it outright.
+const copilotEndsStandIn = `#!/bin/sh
+case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || echo '{}'; exit 0;; esac
+cat "$COPILOT_HOME/copilot-instructions.md" > "$HOME/seen-instructions"
+printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"
+case "$(cat "$HOME/mode")" in
+ok) exit 0;;
+term|int|hup) kill -"$(tr a-z A-Z < "$HOME/mode")" "$PPID"; exec sleep 60;;
+kill) kill -KILL "$PPID"; exit 0;;
+esac
+exit 2
+`
+
+// THE HOME'S SETTINGS AND INSTRUCTIONS ARE ITS OWN HOWEVER A COPILOT RUN ENDS:
+// put back once copilot has stopped, by itself or on a teardown's signal (TERM,
+// INT, HUP), which ends copilot first; a run killed outright is put back by the
+// next run's clear, whichever harness it drives. A home that had neither has
+// neither.
+//
+// Mutation: drop the EXIT trap, a signal's (red under a dash or busybox sh,
+// which run no EXIT trap on one), or Copilot's homeKeeper, and a row goes red.
+func TestACopilotRunPutsTheHomesOwnFilesBackHoweverItEnds(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"ok", "term", "int", "hup", "kill"} {
+		for _, own := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, home's own %v", mode, own), func(t *testing.T) {
+				t.Parallel()
+				runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotEndsStandIn})
+				p := executor.PathsFor(box)
+				plant(t, box, map[string]string{"mode": mode})
+				home := map[string]string{}
+				if own {
+					home = map[string]string{p.CopilotSettings(): `{"model":"home-model"}`, p.CopilotInstructions(): "OWN\n"}
+				}
+				for file, body := range home {
+					plantFile(t, file, body)
+				}
+				handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", System: "Work well."})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				awaitOver(t, runner, box, handle, time.Minute, "the stand-in ends at once or asks its script to")
+				if got := startedRecord(t, box, box.Home()+"/seen-instructions"); !strings.Contains(got, "Work well.") {
+					t.Fatalf("copilot started on the instructions\n%s\nwant the run's", got)
+				}
+				if mode == "kill" {
+					if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+						t.Fatalf("the next run's clear: %v", err)
+					}
+				}
+				after := map[string]string{}
+				for _, file := range []string{p.CopilotSettings(), p.CopilotInstructions()} {
+					if raw, err := os.ReadFile(file); err == nil {
+						after[file] = string(raw)
+					}
+				}
+				if !maps.Equal(after, home) {
+					t.Errorf("after the run the home holds %q, want its own %q", after, home)
+				}
+			})
+		}
 	}
 }
 

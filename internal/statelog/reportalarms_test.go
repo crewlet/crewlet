@@ -62,6 +62,51 @@ func kinds(alarms []statelog.Alarm) []statelog.Kind {
 	return out
 }
 
+// A TRIM HELD BECAUSE THE LOG WOULD NOT SAY HOW OLD ITS RECORDS ARE is as stuck as any,
+// and that very term is what the alarm counts overdue records by: unread, it may be all of
+// them, and zero would silence the alarm for the fault it is about. The report says what
+// did not answer, and never that nothing is wrong. BUT ONLY OVER A RECORD THAT IS OLD: a
+// block that costs nothing can last for weeks, and one failed read must not call it stuck.
+//
+// Mutations: count an unread term as nothing, and no alarm is raised; count it whatever
+// the log's first record is, and a young log raises one; answer it with the healthy
+// term's remedy.
+func TestATrimHeldByAnUnreadAgeRaisesItsAlarm(t *testing.T) {
+	t.Parallel()
+	in := heldByANodeBehind()
+	in.Counted[1].Seq = 900
+	in.FleetTime = fleetAt(reportAt)
+	if d := statelog.Trim(in.Terms()); d.Blocked() {
+		t.Fatalf("the premise: held by %s before its age is unread: %s", d.BlockedBy, d.Detail)
+	}
+	in.AgeUnread = "the leader did not answer"
+	for name, tc := range map[string]struct {
+		since  time.Time
+		oldest time.Duration
+		want   bool
+	}{
+		"past the window":                  {since: heldPastWindowBy(time.Hour), oldest: replayWindow + time.Hour, want: true},
+		"inside the window":                {since: heldPastWindowBy(-time.Hour), oldest: replayWindow + time.Hour},
+		"past it, over young records only": {since: heldPastWindowBy(24 * time.Hour), oldest: replayWindow - time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			held := heldDomain("vectors", in, tc.since)
+			held.OldestAge = tc.oldest
+			rep := statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true,
+				ReplayWindow: replayWindow, Domains: []statelog.DomainInputs{held}})
+			age := term(t, rep.Domains[0], statelog.TermAgeFloor)
+			if rep.Domains[0].BlockedBy != statelog.TermAgeFloor || age.State != statelog.TermUnreadable ||
+				!strings.Contains(age.Detail, "the leader did not answer") || strings.Contains(age.Remedy, "Nothing is wrong") {
+				t.Fatalf("held by %q, whose term reads %+v", rep.Domains[0].BlockedBy, age)
+			}
+			if got := slices.Contains(kinds(rep.Alarms), statelog.KindTrimBlocked); got != tc.want {
+				t.Errorf("trim_blocked raised %v, want %v: %v", got, tc.want, kinds(rep.Alarms))
+			}
+		})
+	}
+}
+
 // A COMPANY WITH NO BACKUP HAS ONE PROBLEM, NOT ONE PER LOG.
 //
 // Every log's trim waits for the backup the policy asks for, and the backup
@@ -125,7 +170,7 @@ func TestAHoldTheMissingBackupExplainsIsListedUnderTheBackupAlarm(t *testing.T) 
 //
 // The backup is aged per log, so `backup_age` firing on one log says nothing
 // about another log the backup term holds while its own backup is inside the
-// policy (a copy taken on an earlier generation of that log). Folded into an
+// policy (one that counts records that log lost). Folded into an
 // alarm that does not name it, that hold would be named nowhere.
 //
 // AND ONLY A HOLD THAT RAISES ITS OWN `trim_blocked` IS FOLDED: a log whose

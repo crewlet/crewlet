@@ -50,6 +50,8 @@ var oneShots = map[string]oneShot{
 	"codex-resume":      {run: runCodexResume, config: true},
 	"codex-remember":    {run: runCodexRemember, config: true},
 	"codex-materialize": {run: runCodexMaterialize},
+	"codex-memories":    {run: runCodexMemories, config: true},
+	"codex-end-work":    {run: runCodexEndWork},
 	"codex-settle":      {run: runCodexSettle},
 	"codex-sign-in":     {run: runCodexSignIn, config: true},
 	"codex-hold":        {run: runCodexHold},

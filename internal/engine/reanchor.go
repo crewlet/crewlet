@@ -145,11 +145,10 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	s.forgetSkip()
 	s.publishPositions(ctx)
 	s.nudgeSnapshot()
-	// A reanchor of the usage log owes every day again: a restored copy is
-	// followed from its end, so what data nodes published after the restore is
-	// in a tail never applied. Other nodes republish on the row above; this
-	// node's publisher is woken by the relaunched applier's first drain
-	// ([stateLog.onDrained], internal/usage's republish.go).
+	// A reanchor of the usage log owes every day again: a day this node published
+	// into what the log lost may be in no peer's rows. Other nodes republish on
+	// the row above; this node's publisher is woken by the relaunched applier's
+	// first drain ([stateLog.onDrained], internal/usage's republish.go).
 	// No log line here: [statelog.Reanchor] writes `statelog_reanchored`, and a
 	// second one would make one transition read as two.
 	return plan, nil
@@ -251,8 +250,8 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	// verification runs. Unreadable refuses, as the stream does. A rebuilt
 	// stream differs at every sequence too, but [statelog.ReanchorInputs.Case]
 	// decides that case by the instant first.
-	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint.At,
-		checkpoint.StoredAt)
+	s := e.core.Load().log
+	_, in.Diverged, err = statelog.CheckpointDiverged(ctx, running.log, checkpoint, s.removedOf(running.domain))
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether %s still "+
 			"holds the record at this node's checkpoint couldn't be read, and it "+
@@ -268,6 +267,25 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 	if !in.ClaimsIdentity {
 		// NO FLEET GUARD APPLIES, and no generation is anybody's but this
 		// node's own: every node re-anchors its own copy of such a log.
+		which, _, _ := in.Case()
+		switch {
+		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
+			name := running.domain.Name()
+			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
+			in.LacksUnread = stats.FirstSeq > 1 && floorErr != nil
+			in.Lacks = lacksRemoved(running.domain, checkpoint.At, checkpoint.KeyedTo, stats, gone.Below, time.Now())
+			in.RemovedAt = gone.NewestAt
+			in.LacksSince = stats.CreatedAt
+		case which == statelog.ReanchorRestored:
+			from, fromErr := s.restoredFrom(ctx, running, checkpoint, stats.CreatedAt)
+			if from.start == 0 {
+				return statelog.ReanchorInputs{}, reanchorUnread(fromErr, "the first record of %s "+
+					"written after the restore couldn't be read, and this node's rows go on "+
+					"from there. Check the broker and re-run", stream)
+			}
+			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
+			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr != nil, from.removedAt
+		}
 		return in, nil
 	}
 	domain := running.domain.Name()
@@ -334,8 +352,7 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 			// 1), is in another number space and says nothing about who went
 			// further along the stream this node's rows came from.
 			at, runs := row.Domains[domain]
-			if !runs || at.Generation != in.Generation ||
-				!sameStream(at.StreamCreatedAt, in.KeyedTo) || at.Seq <= in.Highest {
+			if !runs || at.Generation != in.Generation || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
 			// AND ONLY A PEER HOLDING HISTORY THE LOG DOES NOT: one whose
@@ -353,7 +370,12 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 					"and it decides whether that peer holds history a reanchor "+
 					"would lose. Check the broker and re-run", row.NodeID, at.Seq, stream)
 			}
-			if !onLog {
+			if onLog {
+				continue
+			}
+			in.Ahead = append(in.Ahead, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation,
+				Seq: at.Seq, StoredAt: at.CheckpointStoredAt})
+			if at.Seq > in.Highest {
 				in.Highest, in.HighestPeer = at.Seq, row.NodeID
 			}
 		}
@@ -372,6 +394,12 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		if evicted[writer] {
 			in.Abandoned = max(in.Abandoned, gen)
 		}
+	}
+	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
+		running.standing(), in.Generation); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which generations of %s this node's rows went "+
+			"through couldn't be read, and a node of one it leaves out would wait for a decision made here. "+
+			"Check the broker and re-run", stream)
 	}
 	if err := e.restoredTail(ctx, running, c, enc, &in); err != nil {
 		return statelog.ReanchorInputs{}, err
@@ -518,6 +546,16 @@ type ReanchorView struct {
 	// ([statelog.ReanchorInputs.Elsewhere]). Empty when none did, and nothing the
 	// operator passes waives it.
 	Splitting string
+
+	// Lacking says that records of the log are gone which this node's rows never
+	// held, so that a peer's snapshot is what repairs it, in the transition's own
+	// words ([statelog.ReanchorInputs.Lacking]). Empty when none are.
+	// [ReanchorRequest.Force] goes on without them.
+	Lacking string
+
+	// OwnCopy is whether each data node follows this log from its own rows
+	// ([statelog.Domain.ClaimsIdentity] is false).
+	OwnCopy bool
 }
 
 // ReanchorStatus is what an operator reads before running a reanchor: the LIVE
@@ -542,12 +580,15 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 		return ReanchorView{}, fmt.Errorf("engine: read what a reanchor of %s would "+
 			"be decided from: %w", stream, err)
 	}
-	view := ReanchorView{CreatedAt: in.StreamCreatedAt, Generation: in.Generation}
+	view := ReanchorView{CreatedAt: in.StreamCreatedAt, Generation: in.Generation, OwnCopy: !in.ClaimsIdentity}
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
 		view.Refusal = toldOrError(err)
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Discarding = in.Unheld, toldOrError(discarding)
+	}
+	if lacking := in.Lacking(); lacking != nil {
+		view.Lacking = toldOrError(lacking)
 	}
 	if in.ClaimsIdentity {
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {

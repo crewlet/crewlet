@@ -43,19 +43,21 @@ func (r *Reporter) Previews(ctx context.Context) ([]Preview, error) {
 	return out, nil
 }
 
-// Row is one report as a list shows it.
+// Row is one defect as a list shows it.
 type Row struct {
-	Class       string          `json:"class"`
-	Title       string          `json:"title"`
-	Fingerprint string          `json:"fingerprint"`
-	FirstSent   time.Time       `json:"first_sent"`
-	LastSent    time.Time       `json:"last_sent"`
-	Status      string          `json:"status"`
-	Issue       string          `json:"issue"`
-	Payload     json.RawMessage `json:"payload"`
+	Class       string `json:"class"`
+	Title       string `json:"title"`
+	Fingerprint string `json:"fingerprint"`
+	// FirstAt and LastAt are when a node first found it past its threshold and when one
+	// last recorded it, each on that node's clock.
+	FirstAt time.Time       `json:"first_at"`
+	LastAt  time.Time       `json:"last_at"`
+	Status  string          `json:"status"`
+	Issue   string          `json:"issue"`
+	Payload json.RawMessage `json:"payload"`
 }
 
-// List is the company's record of what it reported.
+// List is the company's record of the defects its nodes found.
 func (r *Reporter) List(ctx context.Context) ([]Row, error) {
 	all, err := r.cfg.Store.ListIssueReports(ctx)
 	if err != nil {
@@ -63,12 +65,8 @@ func (r *Reporter) List(ctx context.Context) ([]Row, error) {
 	}
 	out := make([]Row, 0, len(all))
 	for _, rec := range all {
-		title := rec.Class
-		if entry, ok := entryOf(Class(rec.Class)); ok {
-			title = entry.Title
-		}
-		out = append(out, Row{Class: rec.Class, Title: title, Fingerprint: rec.Fingerprint,
-			FirstSent: rec.FirstSent, LastSent: rec.ClaimedAt, Status: string(rec.Status), Issue: rec.Issue,
+		out = append(out, Row{Class: rec.Class, Title: titleOf(rec.Class), Fingerprint: rec.Fingerprint,
+			FirstAt: rec.FirstAt, LastAt: rec.ClaimedAt, Status: string(rec.Status), Issue: rec.Issue,
 			Payload: rec.Payload})
 	}
 	return out, nil

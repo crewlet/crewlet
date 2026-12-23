@@ -25,30 +25,78 @@ import (
 // are never moot.
 
 // dropStaleWakes is [Dispatcher.StaleWakes]: evs less the state notices whose
-// relation ended, each logged.
-func (e *Engine) dropStaleWakes(ctx context.Context, handle string, evs []*events.Event) []*events.Event {
-	if e.router == nil {
-		return evs
+// relation ended, each logged, and which of those left are moot all the same.
+//
+// THE NOTICE THAT TELLS THE END IS LEFT: it asks for no turn, but it is news to a
+// run at work on the item, which hears it before the dispatcher lets go of it.
+func (e *Engine) dropStaleWakes(ctx context.Context, handle string,
+	evs []*events.Event) (left, ends []*events.Event) {
+
+	tasks := e.wakeTasks
+	if tasks == nil {
+		if e.router == nil {
+			return evs, nil
+		}
+		tasks = e.router.Work()
 	}
-	return staleWakes(ctx, e.router.Work(), worklet.TrackerNow(e.FleetTime()), handle, evs)
+	return staleWakes(ctx, tasks, worklet.TrackerNow(e.FleetTime()), handle, evs)
+}
+
+// moot reports whether ev is a state notice of a relation that ended since, which
+// no run is told of and dispatch drops ([Engine.dropStaleWakes]).
+func (e *Engine) moot(ctx context.Context, handle string, ev *events.Event) bool {
+	left, _ := e.dropStaleWakes(ctx, handle, []*events.Event{ev})
+	return len(left) == 0
 }
 
 // staleWakes is [Engine.dropStaleWakes] over tasks, each item's flow read at
 // now ([worklet.TrackerNow]).
 func staleWakes(ctx context.Context, tasks taskReader, now time.Time, handle string,
-	evs []*events.Event) []*events.Event {
-	out := evs[:0:0]
+	evs []*events.Event) (left, ends []*events.Event) {
+	left = evs[:0:0]
 	for _, ev := range evs {
 		item, reason, why := staleWake(ctx, tasks, now, handle, ev)
 		if why == "" {
-			out = append(out, ev)
+			left = append(left, ev)
 			continue
 		}
-		log.InfoContext(ctx, "work_wake_stale", "seat", handle, "event", ev.ID.String(),
-			"item", item, "reason", string(reason), "why", why,
-			"detail", "the item no longer asks anything of this seat; no turn runs for this wake")
+		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && worklet.TellsAnEnd(n) {
+			left, ends = append(left, ev), append(ends, ev)
+			continue
+		}
+		noteStale(ctx, handle, ev, item, reason, why)
 	}
-	return out
+	return left, ends
+}
+
+// tellsOwnEnd reports whether ev is a state notice that a task the seat held is over
+// ([worklet.TellsAnEnd]). A task it FILED or was mentioned on, finished, is no such
+// notice: that asks it to check the outcome, or to answer.
+func tellsOwnEnd(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	if !ok {
+		return false
+	}
+	reason, state := worklet.StateNotice(n)
+	return state && reason.Held() && worklet.TellsAnEnd(n)
+}
+
+// noteStale logs ev, a wake about item under reason, dropped as why.
+func noteStale(ctx context.Context, handle string, ev *events.Event, item string, reason worklet.Reason, why string) {
+	log.InfoContext(ctx, "work_wake_stale", "seat", handle, "event", ev.ID.String(),
+		"item", item, "reason", string(reason), "why", why,
+		"detail", "the item no longer asks anything of this seat; no turn runs for this wake")
+}
+
+// noteUnheard logs the notices of an end that no run of the seat was at work to
+// hear, dropped as any other wake about an item that is over.
+func noteUnheard(ctx context.Context, handle string, ends []*events.Event) {
+	for _, ev := range ends {
+		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok {
+			noteStale(ctx, handle, ev, n.Metadata[worklet.MetaTaskID], worklet.Reason(n.Metadata[worklet.MetaVia]),
+				"it told the item's end, and no run of the seat is at work on it")
+		}
+	}
 }
 
 // staleWake names ev's item, its reason and why the wake is moot, or "" for a

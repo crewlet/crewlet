@@ -477,32 +477,36 @@ is rows now, each a key of its own and each held to
 
 | Class | Key | Widest |
 |---|---|---|
-| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator | `node_status.<node>` | 7,346 bytes |
+| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, its backups | `node_status.<node>` | 14,698 bytes, its key ids at most 4 KiB of them |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
-| one model entry | `model_status.<node>.<entry>` | 16,342 bytes, its work in flight and homes as many as fit, each list counted where cut |
+| one model entry | `model_status.<node>.<entry>` | 16,382 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | the node's growth signals | `growth_status.<node>` | 15,230 bytes |
-| what the node's machine is doing | `machine_status.<node>` | 10,212 bytes |
+| what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
+| what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 664 bytes |
+| what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
-alone (35 of each would not fit). So is the machine's: it moves with every
-reading, every 15 seconds, and the node's own row hardly ever does. Each width
-is every text at exactly its bound as stored, which plain text past it reaches
-and escaped text never passes. Every text is held to its bound as stored, so a
-byte JSON writes as six cannot pass it sixfold, and the harness's words a row
-names (a route, a window, a kind, a state) are held to
-`coord.MaxModelWordBytes`. An MCP row's unlisted tool_annotations keys are kept
-whole, sorted, as many as the row holds beside its other parts, and counted
-where not all fit: a reader intersecting them across nodes under-reports, never
-names a key a node listed, and the answer says how many the list may stand for
-(`unlisted_annotations_count`), so a cut list never reads as whole. Every row
-carries the epoch it was written under, and a reader counts a node's rows only
-at the epoch of its own row and of its live presence, so a row an earlier
-incarnation left, or one whose own row is gone, is never read. A reader lists
-the own rows and the classes it needs, never the bucket: the retry, the
-credential page and the Models page the model rows; the MCP pages the MCP rows;
-the atlas both, and the alarm beat both where each is configured; the Advisor's
-notices the growth rows; the fleet's page and the health tool the machine rows;
-the runners page and the resume alarm the own rows alone. It reads them in ONE
+alone (35 of each would not fit). So are the machine's, which moves with every
+reading, every 15 seconds, and the errors', which moves with every line logged
+at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
+beside the machine's, which has no room for them. Each width is every text at
+exactly its bound as stored, which plain text past it reaches and escaped text
+never passes. Every text is held to its bound as stored, so a byte JSON writes
+as six cannot pass it sixfold, and the harness's words a row names (a route, a
+window, a kind, a state) are held to `coord.MaxModelWordBytes`. An MCP row's
+unlisted tool_annotations keys are kept whole, sorted, as many as the row holds
+beside its other parts, and counted where not all fit: a reader intersecting
+them across nodes under-reports, never names a key a node listed, and the
+answer says how many the list may stand for (`unlisted_annotations_count`), so
+a cut list never reads as whole. Every row carries the epoch it was written
+under, and a reader counts a node's rows only at the epoch of its own row and
+of its live presence, so a row an earlier incarnation left, or one whose own
+row is gone, is never read. A reader lists the own rows and the classes it
+needs, never the bucket: the retry, the credential page and the Models page the
+model rows; the MCP pages the MCP rows; the atlas both, and the alarm beat both
+where each is configured; the Advisor's notices the growth rows and its rules
+the error rows; the fleet's page and the health tool the machine rows; the
+runners page and the resume alarm the own rows alone. It reads them in ONE
 pass, one key index read and one consumer filtered to those classes, never a
 pass per class, and counts a node whole or not at all: one with a row at a
 later epoch than its own is not counted on that read. The writer writes each
@@ -523,7 +527,7 @@ refused naming its field, a report's lists and errors cut to fit.
 
 | Bucket | Its records at their widest |
 |---|---|
-| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 9 KiB Meta, 10,214 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
+| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 10 KiB Meta, 11,238 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |

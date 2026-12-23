@@ -89,7 +89,7 @@ func TestAGoogleCloudSeatThroughIssuingBoxAndTool(t *testing.T) {
 	}
 
 	// THE BOX: the token file at launch, kept by the poll, and its settings.
-	run := e.runEnvironment(t.Context(), c, builder, nil, nil, e.boxDefaults(c.Config, "builder"))
+	run := launchEnvironment(t.Context(), e, c, builder, nil, nil, e.boxDefaults(c.Config, "builder"))
 	if len(run.setup) == 0 || run.setup[0].Name != integrationFilesStep ||
 		!strings.HasPrefix(run.setup[0].Files[googlecloud.TokenFile], "ya29.seat-") {
 		t.Fatalf("setup = %+v, want the gcloud token file first", run.setup)

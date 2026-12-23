@@ -79,6 +79,31 @@ func TestTheResolvedCapReachesTheHarness(t *testing.T) {
 	}
 }
 
+// A NEW BOX WANTS ROOM WHERE THIS NODE MAKES IT: under the local cells' one root,
+// beside whichever other cell the company configured, and nowhere on this host
+// where every cell makes its boxes elsewhere.
+//
+// Mutation: answer for the default cell alone, and a company whose default is a
+// cluster has its host's boxes nowhere.
+func TestWhereANodeMakesBoxesAndTheRoomOneWants(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	local, err := NewLocal(LocalOptions{Placement: Direct, StateDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := specManager(t, ManagerOptions{DefaultPlacement: Kubernetes,
+		Providers: map[Placement]Provider{Direct: local, Kubernetes: NewFakeProvider()}})
+	if dir, wants := both.HostRoom(); dir != root || wants != keptFreeFloor {
+		t.Errorf("a new box wants %d bytes under %q, want %d under %s", wants, dir, keptFreeFloor, root)
+	}
+	elsewhere := specManager(t, ManagerOptions{DefaultPlacement: Kubernetes,
+		Providers: map[Placement]Provider{Kubernetes: NewFakeProvider()}})
+	if dir, wants := elsewhere.HostRoom(); dir != "" || wants != 0 {
+		t.Errorf("a node that makes no box here wants %d bytes under %q for one", wants, dir)
+	}
+}
+
 // THE HOST GRACE IS THE MANAGER'S, NOT A RUN CAP: set, it is what the manager
 // answers and leaves the round cap as it was; unset, it is [DefaultHostGrace].
 //

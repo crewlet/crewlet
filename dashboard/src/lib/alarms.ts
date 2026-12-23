@@ -24,6 +24,7 @@
 
 import { humanize } from "~/lib/format.ts";
 import { sectionOf } from "~/app/nav.ts";
+import { NOTICE_AFTER_MINUTES } from "~/contract/alarms.ts";
 import type { RetentionTermName } from "~/contract/retention.ts";
 import type { RetentionAlarm } from "~/protocol/index.ts";
 
@@ -102,7 +103,7 @@ export interface AlarmLogLine {
  * under a held trim only once it keeps records past its replay window, and how
  * many is a fact about that log that the earliest `since` cannot carry, so
  * every log rides on the line in `logs` with its own sentence. A measurement
- * no term holds (a log nearing its ceiling, a young fleet's missing backup) is
+ * no term holds (a log nearing its ceiling, a missing backup) is
  * a line of its own, naming the logs the engine took it on: the engine carries
  * a sentence measured alike on several logs once, so this draws what it is
  * given rather than folding repeats of its own.
@@ -184,9 +185,6 @@ export function alarmsLink(): { path: string[]; query: Record<string, string> } 
  * which alarm is which.
  */
 export type AlarmPlace = "needs" | "put-off" | "waiting" | "unseen";
-
-/** How long an alarm stands before it reaches Needs you: the engine's deferral grace. */
-export const NOTICE_AFTER_MINUTES = 30;
 
 export function alarmPlace(
   kind: string,

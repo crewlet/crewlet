@@ -6,20 +6,20 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // Below a seat's cap its inbox flows while its runs work (ADR-0169). A delivery
-// of a conversation one of them works, or related to one by the router's rule
-// or as a triage candidate (wakerouter.go, waketriage.go), is routed to that
-// run as the held inbox's router routes it, under the same memo and lock
+// of a conversation one of them works, or about a run's work ([aboutRuns]), is
+// routed as the held inbox's router routes it, under the same memo and lock
 // ([seatRoute]), and then WAITS ASIDE on the inbox (queue.OutcomeAside) under
-// the conversation or the run's key ([sandbox.RunKey]), until the run leaves
-// and the coordinator readmits the key: a joined wake the run read is then
-// dropped as worked, an unread one runs as its own turn. A delivery related to
+// the conversation or the run's key ([sandbox.RunKey]), until the run's next job
+// opens or the run leaves and the coordinator readmits the key: it is then
+// routed to that job, dropped as worked where the run read it, or run as its own
+// turn. One its run's record or the ledger did not answer for is deferred, never
+// set aside where no read would find it. A delivery related to
 // none starts a turn of its own beside them, with no model call, unless its
 // seat decides for itself what it takes on (intake.go). At the cap the inbox is
 // held, as before.
@@ -29,10 +29,10 @@ import (
 // whose run the listing did not name, and for the seat's own choice), the rule
 // its count names, whether that conversation's run is parked waiting on another
 // run (ADR-0176), which its writer is told, whether it only goes on waiting as
-// it did, with nothing to count or tell, and whether a model was asked, by it or
-// by the router it waited for, which takes long enough for what was read before
-// it to have changed. An answer naming no key starts a turn beside the seat's
-// runs.
+// it did, with nothing to count or tell, and whether what was read before it may
+// have changed: a model was asked, which takes long enough, or the seat's mail
+// was held as it was read. An answer naming no key starts a turn beside the
+// seat's runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
@@ -48,8 +48,8 @@ type besideAnswer struct {
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
 // answers of evs, carried out, and of one that waits on nothing, whether a model
-// was asked first. A delivery waiting aside whose every wake the routing settled
-// (a lead's steer filed, noise absorbed) is acknowledged as the ledger says; one
+// was asked first. A delivery waiting aside whose every wake a run read as it was
+// routed is acknowledged as the ledger says; one
 // past what the inbox keeps aside holds the inbox and defers.
 func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) (result queue.Result, waits, asked bool) {
@@ -112,7 +112,8 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 // beside is [Dispatcher.Beside]: below the cap, with a run of the seat holding
 // it, whether evs wait on one of its runs, each wake routed to the run it
 // relates to on the way ([Engine.routeWake]); the key a run names is checked
-// still held last, since the listing may trail the coordinator.
+// still held last, since the listing may trail the coordinator and a run parked
+// on a person holds none.
 func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error) {
 	rt := e.sandbox.Load()
 	if rt == nil {
@@ -128,81 +129,99 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 	if err != nil {
 		return besideAnswer{}, err
 	}
-	var runs, listed []sandbox.PendingRun
+	var listed []sandbox.PendingRun
 	if e.runSteers != nil {
 		if listed, err = e.runSteers.store.ListActiveForSeat(ctx, handle); err != nil {
 			return besideAnswer{}, fmt.Errorf("engine: reading %s's runs: %w", handle, err)
 		}
-		runs = routableRuns(listed)
 	}
 	var at besideAnswer
 	if busy {
-		at = besideAnswer{Key: conversation, Run: runWorking(runs, conversation), Rule: ruleConversation,
+		at = besideAnswer{Key: conversation, Run: runWorking(listed, conversation), Rule: ruleConversation,
 			Waits: waitingIn(listed, conversation)}
 		if run, finishing := rt.coordinator.FinishingOn(handle, conversation, listed); finishing {
 			at.Run, at.Finishing = run.TurnID, run.LaunchID
 			at.TurnOver = run.Status == sandbox.StatusFinishing
 		}
 	}
-	asked := false
-	if len(runs) > 0 {
-		// THE ROUTER'S QUESTIONS COUNT AS ITS OWN: the router reads the inbox as
-		// a message lands on it, so a delivery often waits here while it asks.
+	work := map[string]runWork{}
+	var behind []sandbox.PendingRun
+	if len(listed) > 0 {
 		route := e.seatRoute(handle)
-		before := route.memo.asked.Load()
-		wrote, ok := e.writtenOf(ctx, handle, runs)
-		if !ok {
+		var ok bool
+		if work, ok = e.workOf(ctx, handle, listed); !ok {
 			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
 		}
+		answered := true
 		route.mu.Lock()
-		route.memo.prune(runs)
-		read := &routeRead{wrote: wrote}
+		route.memo.prune(listed)
 		for _, ev := range evs {
-			run, related := e.relatedRun(ctx, handle, runs, ev, wrote)
-			if !related {
+			about := e.relatedRuns(ctx, handle, listed, ev, work)
+			if len(about) == 0 {
 				continue
 			}
-			e.routeWake(ctx, handle, runs, ev, nil, route.memo, read)
-			if at.Key == "" {
-				at = besideAnswer{Key: sandbox.RunKey(run.TurnID), Run: run.TurnID, Rule: ruleRun}
+			if tells(ev) {
+				read, _ := e.routeWake(ctx, handle, listed, ev, nil, false, route.memo, work)
+				answered = read && answered
+			}
+			for _, at := range about {
+				// ONLY WORK STILL ON HOLDS MAIL FROM A TURN OF ITS OWN: never a
+				// run whose turn is over, nor, for a lead's message about no
+				// run's work, one that is parked.
+				if at.run.Status != sandbox.StatusFinishing &&
+					(at.rule != ruleLead || slices.Contains(sandbox.Holding, at.run.Status)) {
+					behind = append(behind, at.run)
+				}
 			}
 		}
-		e.fileSteers(ctx, handle, read, route.memo)
 		route.mu.Unlock()
-		asked = route.memo.asked.Load() != before
+		// HELD AS IT WAS READ: nothing was filed, so it is screened again, and
+		// deferred, rather than set aside where the lift's read cannot find it.
+		if e.mailHeld(handle) {
+			return besideAnswer{Asked: true}, nil
+		}
+		if !answered {
+			return besideAnswer{}, fmt.Errorf("engine: filing what is about %s's runs' work on them", handle)
+		}
 	}
 	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
-	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs); carried && at.Key == "" {
-		at = besideAnswer{Key: sandbox.RunKey(run.TurnID), Run: run.TurnID, Rule: ruleRun}
+	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs, work); carried {
+		behind = append(behind, run)
 	}
-	if at.Key != "" && !busy {
-		held, err := rt.coordinator.KeyBusy(ctx, handle, at.Key)
+	// UNDER THE KEY OF THE RUN IT IS FOR, though another keeps the conversation
+	// busy: that one may wait for this very run, and would hand it back too late.
+	worksOn := func(run sandbox.PendingRun) bool {
+		return run.ConversationKey == conversation || slices.Contains(work[run.TurnID].served, conversation)
+	}
+	if at.Key != "" && (len(behind) == 0 || slices.ContainsFunc(behind, worksOn)) {
+		return at, nil
+	}
+	for _, run := range behind {
+		key := sandbox.RunKey(run.TurnID)
+		held, err := rt.coordinator.KeyBusy(ctx, handle, key)
 		if err != nil {
 			return besideAnswer{}, err
 		}
-		if !held {
-			at = besideAnswer{}
+		if held {
+			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun}, nil
 		}
 	}
-	at.Asked = asked
 	return at, nil
 }
 
-// relatedRun is the first of runs ev relates to: the run its requester's rule
-// joins it to ([routeOf]), or one it is a triage candidate of ([candidate]),
-// wrote being what each run created or wrote, by turn ([Engine.writtenOf]).
-func (e *Engine) relatedRun(ctx context.Context, handle string, runs []sandbox.PendingRun,
-	ev *events.Event, wrote map[string][]types.WrittenRecord) (sandbox.PendingRun, bool) {
+// relatedRuns is the runs of runs, every one the seat has listed, ev relates to
+// ([aboutRuns]), WHETHER OR NOT IT CAN JOIN THEM: an event its source does not state, or
+// about a run that takes no message now, still never starts a second turn on
+// work a run is on. work is what each run worked on, by turn ([Engine.workOf]).
+func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.PendingRun,
+	ev *events.Event, work map[string]runWork) []routed {
 
 	o := e.originOf(handle, ev)
-	for _, run := range runs {
-		about := wroteAbout(wrote[run.TurnID], o)
-		rule, stay := routeOf(run, ev, o, false, about)
-		if rule != ruleNone || candidate(stay, e.relationsOf(ctx, handle, run, o, about)) {
-			return run, true
-		}
+	if !relates(ev, o) {
+		return nil
 	}
-	return sandbox.PendingRun{}, false
+	return aboutRuns(runs, ev, o, false, work,
+		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
 }
 
 // waitingIn reports whether a run of runs parked on what the engine answers (a
@@ -247,7 +266,8 @@ func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.E
 // reason told before, since it may choose again for another ([intakeDecision]).
 func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
 	if at.Finishing != "" && e.runSteers != nil {
-		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.PassesMailWait)
+		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.HasteForMail,
+			sandbox.PassesMailWait)
 		if err != nil {
 			return err
 		}
@@ -257,6 +277,9 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 				"detail", "a message waits on the run, which waits on its harness's own passes; they "+
 					"are cut then, unless they end sooner")
 		}
+	}
+	if at.Key != sandbox.RoomKey {
+		e.leaveRoomLine(handle, evs)
 	}
 	if at.Again {
 		return nil
@@ -273,6 +296,10 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideWaitLine
 	case at.Rule == ruleConversation:
 		why = asideLine
+	case at.Rule == ruleRoom:
+		why, news = asideRoomLine, e.waitsTold.tell
+	case at.Rule == ruleQuota:
+		why, news = asideQuotaLine, e.waitsTold.tell
 	case at.Rule == ruleIntakeSaveUsage:
 		why, news = savesUsageLine, e.waitsTold.tell
 	case at.Key == sandbox.AnyRunKey:
@@ -301,8 +328,8 @@ const asideFinishingLine = "has finished its turn here and its harness is still 
 // tellAside tells the person who wrote ev, waiting aside on handle's inbox, why
 // it waits, on the conversation's queued line, where news of
 // [Engine.tellWaiting]'s memory says it is news: once, and for a wake waiting on
-// the run it relates to never over a reason the routing told first (another
-// writer's, a refusal), which says more of the same wait.
+// the run it relates to never over a reason the routing told first, which says
+// more of the same wait.
 func (e *Engine) tellAside(ctx context.Context, handle string, ev *events.Event, why string,
 	news func(handle, wake, why string) bool) {
 	if ev == nil {

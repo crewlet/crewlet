@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/gather"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -190,6 +191,26 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 	} else {
 		ev.Backup = backupEvidence(s.latestAlarms())
 	}
+	if ev.Own, err = s.ownBackups(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_own_backups_unreadable", "error", err.Error())
+		ev.OwnUnread = true
+	}
+	if ev.Gone, err = s.goneNodes(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_gone_nodes_unreadable", "error", err.Error())
+		ev.GoneUnread = true
+	}
+	if ev.Defects, err = s.untoldDefects(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_engine_defects_unreadable", "error", err.Error())
+		ev.DefectsUnread = true
+	}
+	if ev.Errors, ev.ErrorsSilent, err = s.recurringErrors(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_engine_errors_unreadable", "error", err.Error())
+		ev.ErrorsUnread = true
+	}
+	if ev.Alarms, err = s.standingAlarms(ctx); err != nil {
+		log.WarnContext(ctx, "advisor_fleet_alarms_unreadable", "error", err.Error())
+		ev.FleetAlarmsUnread = true
+	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
 		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
 		ev.PausesUnread = true
@@ -328,33 +349,6 @@ func (s Sources) pausedSeats(ctx context.Context, company *config.Company) ([]ad
 	return out, nil
 }
 
-// fleetAlarms is every live node's alarm marks as its last heartbeat carried
-// them, from the nodes whose table has run; false where the fleet cannot be
-// read, or a live node has not evaluated yet and may hold one unsaid.
-func (s Sources) fleetAlarms(ctx context.Context) ([]notice.NodeAlarms, bool) {
-	if s.Coord == nil {
-		return nil, false
-	}
-	leases, err := s.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		log.WarnContext(ctx, "advisor_fleet_alarms_unread", "error", err.Error())
-		return nil, false
-	}
-	var out []notice.NodeAlarms
-	complete := true
-	for _, lease := range leases {
-		status, ok := coord.StatusFromMeta(lease.Meta)
-		// A NODE SAYING NOTHING YET (no status, or none evaluated) may hold an
-		// alarm unsaid, as a node just started does.
-		if !ok || !status.AlarmsEvaluated {
-			complete = false
-			continue
-		}
-		out = append(out, notice.NodeAlarms{Node: nameIn(coord.ClassNode, lease.Resource), Marks: status.Alarms})
-	}
-	return out, complete
-}
-
 // backupEvidence is whether the latest evaluation holds the backup alarm, and
 // over how many logs.
 func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
@@ -369,6 +363,59 @@ func backupEvidence(alarms []statelog.Alarm) advisor.Backup {
 		return advisor.Backup{Standing: true, Logs: logs}
 	}
 	return advisor.Backup{}
+}
+
+// ownBackups is what the live nodes say of their own backups, by id. ONE THAT HAS SAID
+// NOTHING YET, as a node just started, is named: read as clear, it would close what the
+// last run found of it.
+func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
+	if s.Coord == nil || s.NodeStatuses == nil {
+		return advisor.OwnBackups{}, errors.New("queries: this node reads no status record to tell how the " +
+			"nodes' backups stand")
+	}
+	nodes, err := s.backupNodes(ctx)
+	if err != nil {
+		return advisor.OwnBackups{}, err
+	}
+	var out advisor.OwnBackups
+	// WHERE THE COMPANY GOES BY ITS OPERATOR'S WORD, that word is that a backup has
+	// left its node.
+	elsewhere := s.BackupFloor == config.BackupFloorOperator
+	for _, n := range nodes {
+		if !n.said {
+			// IT MAY BE THE ONE THAT COPIES, so nothing says none does.
+			out.Silent, elsewhere = append(out.Silent, n.id), true
+			continue
+		}
+		if n.backups == nil {
+			continue
+		}
+		if tests := n.backups.Tests; tests.Unproven {
+			out.Unproven = append(out.Unproven, advisor.UnprovenBackups{Node: n.id, Failed: tests.InARow,
+				Due: tests.Since, NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
+		}
+		if n.backups.Kept > 0 {
+			out.Beside++
+		}
+		if copies := n.backups.Copies; copies != nil {
+			elsewhere = true
+			if copies.Overdue {
+				out.Uncopied = append(out.Uncopied, advisor.UncopiedBackups{Node: n.id, Since: copies.Since})
+			}
+		}
+	}
+	if elsewhere {
+		out.Beside = 0
+	}
+	return out, nil
+}
+
+// goneNodes is whom the fleet still counts that is not there, as the engine reads it.
+func (s Sources) goneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
+	if s.GoneNodes == nil {
+		return nil, errors.New("queries: this node can't tell which nodes the fleet still counts are gone")
+	}
+	return s.GoneNodes(ctx)
 }
 
 // AccessFixAnswer is `advisor_access`: the change that grants an agent one

@@ -81,6 +81,9 @@ func (l *applyLog) Checkpoint(context.Context, string, statelog.Freshness) (json
 func (l *applyLog) PendingRequests(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
 	return nil, nil
 }
+func (*applyLog) Looks(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return nil, nil
+}
 func (*applyLog) Unowned(context.Context, statelog.Freshness) ([]advisordomain.UnownedRun, error) {
 	return nil, nil
 }
@@ -89,6 +92,12 @@ func (l *applyLog) LastRunOfClasses(context.Context, statelog.Freshness) (map[st
 }
 func (l *applyLog) AlarmEpisodes(context.Context, time.Time, statelog.Freshness) ([]advisordomain.AlarmEpisodeRow, error) {
 	return nil, nil
+}
+func (*applyLog) MachineHistories(context.Context, statelog.Freshness) ([]advisordomain.MachineKept, int, error) {
+	return nil, 0, nil
+}
+func (*applyLog) MachineHistory(context.Context, advisordomain.MachineQuery, statelog.Freshness) (advisordomain.MachineHistory, bool, error) {
+	return advisordomain.MachineHistory{}, false, nil
 }
 func (l *applyLog) Reports(context.Context, string, int, statelog.Freshness) ([]advisordomain.ReportRow, string, error) {
 	return nil, "", nil
@@ -100,6 +109,12 @@ func (l *applyLog) Tally(context.Context, time.Time, time.Time, statelog.Freshne
 	return advisordomain.Tally{}, nil
 }
 func (l *applyLog) Explain(context.Context, advisordomain.Call, string, advisordomain.Explanation) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*applyLog) Look(context.Context, advisordomain.Call, string, advisordomain.Look) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*applyLog) BeginRun(context.Context, advisordomain.Call, advisordomain.RunBegun) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }
 func (l *applyLog) WriteReport(context.Context, advisordomain.Call, advisordomain.Report) (statelog.Result, error) {
@@ -155,7 +170,7 @@ type applyReader struct {
 func (r applyReader) Observe(context.Context, time.Time) (duty.Observed, error) {
 	return duty.Observed{Observations: r.observed, Partial: r.partial}, nil
 }
-func (applyReader) Signature(context.Context) (string, error)            { return "", nil }
+func (applyReader) Signature(context.Context) (duty.Signature, error)    { return duty.Signature{}, nil }
 func (applyReader) Holds(context.Context, advisor.Premise) (bool, error) { return true, nil }
 func (applyReader) Week(context.Context, time.Time, time.Time) ([]advisor.Metric, []string, error) {
 	return nil, nil, nil

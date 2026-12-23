@@ -32,8 +32,9 @@ type NodeWork struct {
 	ReadingBudget int64
 	// ObjectBuffers is the most the node's object store holds in transfer
 	// buffers at once, on every node: its backend's constant
-	// (s3obj.BufferBytes, natsobj.BufferBytes), which the engine names as it
-	// alone reads the node's store.objects.
+	// (s3obj.BufferBytes, natsobj.BufferBytes), and what copying its backups to a
+	// bucket holds (s3obj.OneUploadBytes) where it does, which the engine names as it
+	// alone reads the node's store.objects and backup.offsite.
 	ObjectBuffers int64
 	// Archives is whether a node hosting boxes seals its evicted kept boxes
 	// to move and restores the ones its launches find sealed, as it does

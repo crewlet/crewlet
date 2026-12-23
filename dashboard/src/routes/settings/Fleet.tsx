@@ -81,6 +81,10 @@ import type {
 } from "~/protocol/index.ts";
 import { BrokerKindTag, BrokerMembership } from "./FleetBroker.tsx";
 import { InUseCell, MachineCard, cpuInUse, diskInUse, memoryInUse, shareOf } from "./Machine.tsx";
+import { MachineUseCard } from "./MachineUse.tsx";
+import { MachineHistoryCard } from "./MachineHistory.tsx";
+import { BoxPodsCard } from "./BoxPods.tsx";
+import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -492,6 +496,10 @@ function FleetScreen() {
             />
           </Card>
 
+          {data.box_pods && <BoxPodsCard pods={data.box_pods} />}
+
+          <GoneNodes live={nodes} now={now} />
+
           {nodes.some((n) => n.config_error) && (
             <Card>
               <Card.Header icon={<TriangleAlertGlyph size="sm" />}>
@@ -802,7 +810,12 @@ export function NodeScreen({ id }: { id: string }) {
                 status={nodeFlags(node, data.this_node)}
                 facts={nodeFacts({ node, answer: data, version })}
               />
-              <NodePanels node={node} answer={data} now={now} />
+              <NodePanels
+                node={node}
+                answer={data}
+                now={now}
+                history={<MachineHistoryCard key={node.id} node={node.id} />}
+              />
               <Card>
                 <Card.Header>
                   <Card.Title>Placement</Card.Title>
@@ -828,7 +841,7 @@ export function NodeScreen({ id }: { id: string }) {
               </Card>
             </>
           ) : (
-            <NoSuchNode id={id} />
+            <GoneNode key={id} id={id} now={now} none={<NoSuchNode id={id} />} />
           ))}
       </QueryState>
     </>
@@ -1101,10 +1114,21 @@ const STANDING_TONE: Record<ConfigStanding["kind"], "critical" | "positive" | "c
 
 /**
  * What a node is doing, on its page and in the rail alike: whether it runs
- * the revision the fleet activated, how busy its machine is, the leases it
- * holds, and the fleet-wide duties that landed on it.
+ * the revision the fleet activated, how busy its machine is and with what, the
+ * leases it holds, and the fleet-wide duties that landed on it. `history` is what
+ * its machine did, whose charts only the page has the width for.
  */
-function NodePanels({ node, answer, now }: { node: FleetNode; answer: FleetAnswer; now: number }) {
+function NodePanels({
+  node,
+  answer,
+  now,
+  history,
+}: {
+  node: FleetNode;
+  answer: FleetAnswer;
+  now: number;
+  history?: ReactNode;
+}) {
   const seatBadge = useSeatBadgeOf();
   const { open: openPeek } = usePeekControls();
   const seats = answer.seats.filter((s) => s.node === node.id);
@@ -1165,6 +1189,8 @@ function NodePanels({ node, answer, now }: { node: FleetNode; answer: FleetAnswe
       </Card>
 
       <MachineCard machine={node.machine} now={now} />
+      <MachineUseCard machine={node.machine} />
+      {history}
 
       <Card padding="none">
         <Card.Header count={seats.length} subtitle="its own, and one per seat it holds">

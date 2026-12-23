@@ -59,6 +59,9 @@ func (*memAdvisor) LatestRun(context.Context, statelog.Freshness) (advisordomain
 func (*memAdvisor) PendingRequests(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
 	return nil, nil
 }
+func (*memAdvisor) Looks(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return nil, nil
+}
 func (*memAdvisor) Unowned(context.Context, statelog.Freshness) ([]advisordomain.UnownedRun, error) {
 	return nil, nil
 }
@@ -67,6 +70,12 @@ func (*memAdvisor) LastRunOfClasses(context.Context, statelog.Freshness) (map[st
 }
 func (*memAdvisor) AlarmEpisodes(context.Context, time.Time, statelog.Freshness) ([]advisordomain.AlarmEpisodeRow, error) {
 	return nil, nil
+}
+func (*memAdvisor) MachineHistories(context.Context, statelog.Freshness) ([]advisordomain.MachineKept, int, error) {
+	return nil, 0, nil
+}
+func (*memAdvisor) MachineHistory(context.Context, advisordomain.MachineQuery, statelog.Freshness) (advisordomain.MachineHistory, bool, error) {
+	return advisordomain.MachineHistory{}, false, nil
 }
 func (*memAdvisor) Reports(context.Context, string, int, statelog.Freshness) ([]advisordomain.ReportRow, string, error) {
 	return nil, "", nil
@@ -78,6 +87,12 @@ func (*memAdvisor) Tally(context.Context, time.Time, time.Time, statelog.Freshne
 	return advisordomain.Tally{}, nil
 }
 func (*memAdvisor) Explain(context.Context, advisordomain.Call, string, advisordomain.Explanation) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*memAdvisor) Look(context.Context, advisordomain.Call, string, advisordomain.Look) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*memAdvisor) BeginRun(context.Context, advisordomain.Call, advisordomain.RunBegun) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }
 func (*memAdvisor) WriteReport(context.Context, advisordomain.Call, advisordomain.Report) (statelog.Result, error) {

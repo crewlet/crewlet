@@ -101,8 +101,8 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 		Handle:      o.handle,
 		Zone:        o.zone,
 		Now:         c.now,
-		FireHistory: fireHistory,
-		Logger:      slog.New(slog.NewTextHandler(lines, nil)),
+		FireHistory: fireHistory, Records: intact("node-a"),
+		Logger: slog.New(slog.NewTextHandler(lines, nil)),
 	})
 	if err != nil {
 		t.Fatalf("build the publisher: %v", err)
@@ -844,7 +844,7 @@ func TestAnOrderlyStopPublishesTheDaysLastChange(t *testing.T) {
 		Now:         func() time.Time { return noon },
 		// AN HOUR, so no tick after the first can be what publishes it.
 		Every:       time.Hour,
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -894,7 +894,7 @@ func TestTheStopsFlushLeavesAnOlderDayOwed(t *testing.T) {
 		Zone:        func() *time.Location { return santiago },
 		Now:         func() time.Time { return noon },
 		Every:       time.Hour,
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -35,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sourcetree"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 const genuineIssue = "https://github.com/crewlet/crewlet/issues/4242"
@@ -1188,8 +1189,8 @@ func TestAFingerprintIsSentOncePerWindowAcrossTheFleet(t *testing.T) {
 	if rec.Status != coord.IssueReportDuplicate || rec.Issue != genuineIssue {
 		t.Errorf("record = %+v, want the relay's duplicate", rec)
 	}
-	if !rec.FirstSent.Before(rec.ClaimedAt) {
-		t.Errorf("first_sent %s should stay before the latest claim %s", rec.FirstSent, rec.ClaimedAt)
+	if !rec.FirstAt.Before(rec.ClaimedAt) {
+		t.Errorf("first_at %s should stay before the latest claim %s", rec.FirstAt, rec.ClaimedAt)
 	}
 }
 
@@ -1254,7 +1255,7 @@ func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	now := r.clock.Now()
 	if _, _, err := r.fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
 		Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
-		Status: coord.IssueReportSending, FirstSent: now, ClaimedAt: now,
+		Status: coord.IssueReportSending, FirstAt: now, ClaimedAt: now,
 	}, func(coord.IssueReport) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -1302,7 +1303,7 @@ func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
 			taken := store.Now()
 			if _, _, err := fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
 				Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
-				Status: coord.IssueReportSending, FirstSent: taken, ClaimedAt: taken.Add(c.stamped),
+				Status: coord.IssueReportSending, FirstAt: taken, ClaimedAt: taken.Add(c.stamped),
 			}, func(coord.IssueReport) bool { return true }); err != nil {
 				t.Fatal(err)
 			}
@@ -1345,7 +1346,7 @@ func TestAnOutcomesHoldIsCountedOnTheStoresClock(t *testing.T) {
 	skew := objstore.AssumedClockSkew
 	holds := map[coord.IssueReportStatus]time.Duration{
 		coord.IssueReportFiled: ResendWindow, coord.IssueReportDuplicate: ResendWindow,
-		coord.IssueReportHeld: ResendWindow, coord.IssueReportFailed: failedRetryAfter,
+		coord.IssueReportFailed: failedRetryAfter,
 	}
 	cases := map[string]struct {
 		// stamped is the claiming node's clock less the register's; reader
@@ -1372,7 +1373,7 @@ func TestAnOutcomesHoldIsCountedOnTheStoresClock(t *testing.T) {
 				taken := store.Now()
 				if _, _, err := fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
 					Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
-					Status: status, FirstSent: taken, ClaimedAt: taken.Add(c.stamped),
+					Status: status, FirstAt: taken, ClaimedAt: taken.Add(c.stamped),
 				}, func(coord.IssueReport) bool { return true }); err != nil {
 					t.Fatal(err)
 				}
@@ -1407,24 +1408,58 @@ func TestAnOutcomesHoldIsCountedOnTheStoresClock(t *testing.T) {
 	}
 }
 
-// THE RECORDS ARE BOUNDED: a company past the cap keeps what it has.
-func TestRecordsStopAtTheirBound(t *testing.T) {
+// fullOf fills a company's records to their bound, one a minute, and is their
+// fingerprints in that order.
+func (r *rig) fullOf(status func(i int) coord.IssueReportStatus) []string {
+	r.t.Helper()
+	fingerprints := make([]string, 0, MaxReports)
+	for i := range MaxReports {
+		r.clock.Advance(time.Minute)
+		now := r.clock.Now()
+		fp := string(FingerprintOf(ClassEnginePanicked, "internal/x", Site("internal/x.f"+strings.Repeat("a", i))))
+		if _, _, err := r.fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
+			Fingerprint: fp, Class: string(ClassEnginePanicked), Status: status(i), FirstAt: now, ClaimedAt: now,
+		}, func(coord.IssueReport) bool { return true }); err != nil {
+			r.t.Fatal(err)
+		}
+		fingerprints = append(fingerprints, fp)
+	}
+	return fingerprints
+}
+
+// A FULL RECORD LETS GO OF THE OLDEST, so a company is never deaf to a new defect,
+// and of nothing whose going would cost it: a report inside its window would be
+// sent again, and a held one's place would be told of publicly.
+func TestAFullRecordLetsGoOfTheOldest(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	now := r.clock.Now()
-	for i := range MaxReports {
-		fp := FingerprintOf(ClassEnginePanicked, "internal/x", Site("internal/x.f"+strings.Repeat("a", i)))
-		if _, _, err := r.fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
-			Fingerprint: string(fp), Class: string(ClassEnginePanicked), Status: coord.IssueReportFiled,
-			FirstSent: now, ClaimedAt: now,
-		}, func(coord.IssueReport) bool { return true }); err != nil {
-			t.Fatal(err)
+	kept := r.fullOf(func(i int) coord.IssueReportStatus {
+		if i == 0 {
+			return coord.IssueReportHeld
 		}
-	}
+		return coord.IssueReportFiled
+	})
 	r.panicOnce("seat")
 	r.idle()
 	if got := len(r.relay.received()); got != 0 {
-		t.Errorf("%d sent past the bound", got)
+		t.Fatalf("%d sent while every record was inside its window", got)
+	}
+	r.clock.Advance(ResendWindow)
+	r.panicOnce("seat")
+	r.settled(panicFingerprint)
+	all, err := r.fleet.ListIssueReports(context.Background())
+	if err != nil || len(all) != MaxReports {
+		t.Fatalf("%d records, %v; want the bound of %d", len(all), err, MaxReports)
+	}
+	left := map[string]bool{}
+	for _, rec := range all {
+		left[rec.Fingerprint] = true
+	}
+	for i, fingerprint := range kept {
+		// THE FIRST IS HELD, so the second is the oldest that may go.
+		if want := i != 1; left[fingerprint] != want {
+			t.Errorf("record %d kept = %v, want %v", i, left[fingerprint], want)
+		}
 	}
 }
 
@@ -1559,38 +1594,133 @@ func TestTheClientFollowsNoRedirect(t *testing.T) {
 	}
 }
 
-// ---- off means off ------------------------------------------------------- //
+// ---- the setting says who is told ----------------------------------------- //
 
-// OFF IS THE DEFAULT, AND NOTHING HAPPENS: no counting, no queue, no request.
-func TestAReporterIsOffUntilTurnedOn(t *testing.T) {
+// kept waits for a fingerprint's record at status, and returns it.
+func (r *rig) kept(fingerprint Fingerprint, status coord.IssueReportStatus) coord.IssueReport {
+	r.t.Helper()
+	var held coord.IssueReport
+	waitFor(r.t, "a record kept as "+string(status), func() bool {
+		rec, found, err := r.fleet.IssueReport(context.Background(), string(fingerprint))
+		if err != nil {
+			r.t.Fatalf("IssueReport: %v", err)
+		}
+		held = rec
+		return found && rec.Status == status
+	})
+	return held
+}
+
+// A COMPANY THAT SENDS NOTHING IS TOLD ALL THE SAME: a new reporter counts before any
+// revision is applied, a defect is one past its own threshold, and the record holds
+// the report as it would have gone. Nothing reaches the relay.
+func TestADefectIsRecordedForACompanyThatSendsNone(t *testing.T) {
 	t.Parallel()
-	relay := newFakeRelay(t)
-	reporter := New(Config{Store: memory.NewFleet(), Client: relay.server.Client(), URL: relay.server.URL, Origin: releaseOrigin})
-	if reporter.Enabled() {
-		t.Fatal("a new reporter is on")
+	r := newRig(t)
+	r.report.SetEnabled(false)
+	if r.report.Enabled() {
+		t.Fatal("the setting reads on")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go reporter.Run(ctx)
-	for range 50 {
-		reporter.Observe(ctx, panicSignalFor("s"))
-		reporter.OnPublish(ctx, "t", events.New(collectedExhausted("c"), events.TraceContext{}))
-		reporter.MessageLost(ctx, "s", "", "")
+	r.panicOnce("seat")
+	rec := r.kept(panicFingerprint, coord.IssueReportUnsent)
+	r.idle()
+	if rec.Issue != "" || !strings.Contains(string(rec.Payload), `"class":"engine.panicked"`) {
+		t.Errorf("record = %+v, want the report itself and no issue", rec)
 	}
-	reporter.mu.Lock()
-	tracked, queued := len(reporter.trackers), len(reporter.queued)
-	reporter.mu.Unlock()
-	if tracked != 0 || queued != 0 || len(reporter.queue) != 0 {
-		t.Errorf("off, it kept %d trackers and %d queued", tracked, queued)
+	threshold := entryThreshold(ClassContextExhaustedLoop)
+	for range threshold - 1 {
+		r.publish(collectedExhausted("c"))
 	}
-	if got := relay.received(); len(got) != 0 {
-		t.Errorf("off, it sent %d", len(got))
+	r.idle()
+	if all, err := r.fleet.ListIssueReports(context.Background()); err != nil || len(all) != 1 {
+		t.Fatalf("one short of its threshold, %d records, %v", len(all), err)
+	}
+	r.publish(collectedExhausted("c"))
+	waitFor(t, "the loop's record", func() bool {
+		all, err := r.fleet.ListIssueReports(context.Background())
+		return err == nil && len(all) == 2
+	})
+	r.idle()
+	if got := len(r.relay.received()); got != 0 {
+		t.Errorf("%d sent for a company that sends none", got)
 	}
 }
 
-// A REVISION THAT TURNS IT OFF STOPS A SEND UNDER WAY, retries included, and
-// what was queued or counted does not come back when it is turned on again.
-func TestTurningItOffStopsEverything(t *testing.T) {
+// A NEW REPORTER COUNTS AND SENDS NOTHING until a revision says it may.
+func TestANewReporterCountsAndSendsNothing(t *testing.T) {
+	t.Parallel()
+	relay := newFakeRelay(t)
+	fleet := memory.NewFleet()
+	reporter := New(Config{Store: fleet, Client: relay.server.Client(), URL: relay.server.URL, Origin: releaseOrigin})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go reporter.Run(ctx)
+	reporter.Observe(ctx, panicSignalFor("s"))
+	waitFor(t, "the record", func() bool {
+		rec, found, err := fleet.IssueReport(ctx, string(panicFingerprint))
+		return err == nil && found && rec.Status == coord.IssueReportUnsent
+	})
+	if got := relay.received(); reporter.Enabled() || len(got) != 0 {
+		t.Errorf("enabled = %v and %d sent before any revision", reporter.Enabled(), len(got))
+	}
+}
+
+// A DEFECT THE COMPANY KNEW OF ALONE GOES AS SOON AS IT SENDS THEM, on whichever
+// node meets it next: the record holds no send off, and nor does what a node
+// remembers of it.
+func TestAnUnsentDefectGoesOnceTheCompanySends(t *testing.T) {
+	t.Parallel()
+	for name, elsewhere := range map[string]bool{"the node that kept it": false, "another node": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.report.SetEnabled(false)
+			r.panicOnce("seat")
+			first := r.kept(panicFingerprint, coord.IssueReportUnsent)
+			r.idle()
+			sender := r
+			if elsewhere {
+				sender = newRigOn(t, r.fleet, r.relay, r.clock)
+			}
+			r.clock.Advance(time.Minute)
+			sender.report.SetEnabled(true)
+			sender.panicOnce("seat")
+			sent := r.kept(panicFingerprint, coord.IssueReportFiled)
+			if sent.Issue != genuineIssue || !sent.FirstAt.Equal(first.FirstAt) || len(r.relay.received()) != 1 {
+				t.Errorf("record = %+v after %d sends, want the issue and when it was first found",
+					sent, len(r.relay.received()))
+			}
+		})
+	}
+}
+
+// A RECORD KEPT HERE IS WRITTEN AFRESH ONCE A DAY while its defect goes on, never at
+// each occurrence: its age is what says whether it still does.
+func TestAKeptRecordSaysWhetherItsDefectGoesOn(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.report.SetEnabled(false)
+	r.panicOnce("seat")
+	first := r.kept(panicFingerprint, coord.IssueReportUnsent)
+	r.idle()
+	r.clock.Advance(keptAfresh - time.Second)
+	r.panicOnce("seat")
+	r.idle()
+	if rec := r.kept(panicFingerprint, coord.IssueReportUnsent); rec.Version != first.Version {
+		t.Errorf("written again within the day: version %d, then %d", first.Version, rec.Version)
+	}
+	r.clock.Advance(time.Second)
+	r.panicOnce("seat")
+	waitFor(t, "the record to be written afresh", func() bool {
+		rec, _, err := r.fleet.IssueReport(context.Background(), string(panicFingerprint))
+		return err == nil && rec.Version != first.Version
+	})
+}
+
+// A REVISION THAT TURNS SENDING OFF STOPS A SEND UNDER WAY, retries included, and
+// loses no defect: that one, one that waited behind it and one still short of its
+// threshold are all recorded for the company.
+func TestTurningItOffSendsNoMoreAndLosesNothing(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	entered := make(chan struct{})
@@ -1614,20 +1744,73 @@ func TestTurningItOffStopsEverything(t *testing.T) {
 	}
 
 	r.report.SetEnabled(false)
-	rec := r.settled(panicFingerprint)
-	if rec.Status != coord.IssueReportFailed {
-		t.Errorf("record = %+v, want the cancelled send failed", rec)
-	}
+	r.kept(panicFingerprint, coord.IssueReportUnsent)
+	r.publish(collectedExhausted("c"))
 	r.idle()
+	all, err := r.fleet.ListIssueReports(context.Background())
+	if err != nil || len(all) != 3 {
+		t.Fatalf("%d records, %v; want the three defects", len(all), err)
+	}
+	for _, rec := range all {
+		if rec.Status != coord.IssueReportUnsent {
+			t.Errorf("%s is recorded as %s, want unsent", rec.Class, rec.Status)
+		}
+	}
 	if got := attempts.Load(); got != 1 {
 		t.Errorf("%d attempts after it was turned off, want the one under way", got)
 	}
+}
 
-	r.report.SetEnabled(true)
-	r.publish(collectedExhausted("c"))
+// AN ISSUE OPENED WHILE THE COMPANY SENT THEM stays the defect's after it stops, so
+// nobody is asked to open another.
+func TestADefectKeepsTheIssueItHas(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.panicOnce("seat")
+	r.kept(panicFingerprint, coord.IssueReportFiled)
 	r.idle()
-	if got := len(r.relay.received()); got != 1 {
-		t.Errorf("%d requests after turning it on, want the first alone: nothing counted while on before survives off", got)
+	r.report.SetEnabled(false)
+	r.clock.Advance(ResendWindow)
+	r.panicOnce("seat")
+	if rec := r.kept(panicFingerprint, coord.IssueReportUnsent); rec.Issue != genuineIssue {
+		t.Errorf("record = %+v, want the issue it has", rec)
+	}
+}
+
+// ONCE AN OUTSIDER WAS SEEN TO REACH A DEFECT IT STAYS PRIVATE: it is held at once,
+// whatever its record said, and an occurrence nobody outside raised neither sends it
+// nor makes it one to draft a public issue about.
+func TestOnceHeldAlwaysHeld(t *testing.T) {
+	t.Parallel()
+	for name, sends := range map[string]bool{"a company that sends": true, "a company that sends none": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.report.SetEnabled(false)
+			r.panicOnce("seat")
+			r.kept(panicFingerprint, coord.IssueReportUnsent)
+			r.idle()
+
+			// ANOTHER NODE, since this one remembers the record it just wrote.
+			other := newRigOn(t, r.fleet, r.relay, r.clock)
+			other.report.SetEnabled(sends)
+			exposed := panicSignalFor("seat")
+			exposed.Held = true
+			other.report.Observe(context.Background(), exposed)
+			held := r.kept(panicFingerprint, coord.IssueReportHeld)
+			other.idle()
+
+			r.clock.Advance(ResendWindow)
+			other.panicOnce("seat")
+			waitFor(t, "the record to be written afresh", func() bool {
+				rec, _, err := r.fleet.IssueReport(context.Background(), string(panicFingerprint))
+				return err == nil && rec.Version != held.Version
+			})
+			other.idle()
+			if rec := r.kept(panicFingerprint, coord.IssueReportHeld); len(r.relay.received()) != 0 {
+				t.Errorf("record = %+v and %d sent, want it held", rec, len(r.relay.received()))
+			}
+		})
 	}
 }
 
@@ -1752,8 +1935,8 @@ func TestAModuleBuildSendsNoCommit(t *testing.T) {
 	}
 }
 
-// AN INERT BUILD DOES NOTHING WITH THE SETTING ON: no counting, no record and no
-// request, and the setting is still read back so the dashboard can say why.
+// AN INERT BUILD SENDS NOTHING WHATEVER THE SETTING SAYS, and tells its own company
+// as any other does.
 func TestAnInertBuildSendsNothingWhateverTheSetting(t *testing.T) {
 	t.Parallel()
 	relay := newFakeRelay(t)
@@ -1767,23 +1950,23 @@ func TestAnInertBuildSendsNothingWhateverTheSetting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go reporter.Run(ctx)
-	for range 20 {
-		reporter.Observe(ctx, panicSignalFor("s"))
-		reporter.MessageLost(ctx, "s", "", "")
-		reporter.OnPublish(ctx, "t", events.New(collectedExhausted("c"), events.TraceContext{}))
+	reporter.Observe(ctx, panicSignalFor("s"))
+	reporter.MessageLost(ctx, "s", "", "")
+	waitFor(t, "both records", func() bool {
+		all, err := fleet.ListIssueReports(ctx)
+		return err == nil && len(all) == 2
+	})
+	all, err := fleet.ListIssueReports(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	time.Sleep(20 * time.Millisecond)
-	reporter.mu.Lock()
-	tracked := len(reporter.trackers)
-	reporter.mu.Unlock()
-	if tracked != 0 || len(reporter.queue) != 0 {
-		t.Errorf("inert, it kept %d trackers and %d queued", tracked, len(reporter.queue))
+	for _, rec := range all {
+		if rec.Status != coord.IssueReportUnsent {
+			t.Errorf("%s is recorded as %s, want unsent", rec.Class, rec.Status)
+		}
 	}
 	if got := relay.received(); len(got) != 0 {
 		t.Errorf("inert, it sent %d", len(got))
-	}
-	if all, err := fleet.ListIssueReports(ctx); err != nil || len(all) != 0 {
-		t.Errorf("inert, it recorded %+v, %v", all, err)
 	}
 }
 
@@ -2225,7 +2408,7 @@ func TestARunIsStrandedOnlyByTheEnginesOwnInvariant(t *testing.T) {
 func TestOnlyAnUnrecordedSuspensionIsShadowed(t *testing.T) {
 	t.Parallel()
 	alarms := &fleetAlarms{}
-	alarms.set(nil, string(ShadowAlarms[0]))
+	alarms.set(nil, string(statelog.KindVolumeLow))
 	r := newShadowRig(t, alarms)
 	for _, reason := range []string{types.ExecutorFailureSuspensionUnrecorded, types.ExecutorFailureNoExecuteState,
 		types.ExecutorFailureResumeFailing} {
@@ -2235,7 +2418,7 @@ func TestOnlyAnUnrecordedSuspensionIsShadowed(t *testing.T) {
 	r.idle()
 	for _, body := range r.relay.received() {
 		if bytes.Contains(body, []byte(types.ExecutorFailureSuspensionUnrecorded)) {
-			t.Errorf("an unrecorded suspension was reported under %s: %s", ShadowAlarms[0], body)
+			t.Errorf("an unrecorded suspension was reported under %s: %s", statelog.KindVolumeLow, body)
 		}
 	}
 }
@@ -2657,5 +2840,65 @@ func TestTheListShowsTheExactBytesSent(t *testing.T) {
 	}
 	if !bytes.Equal(row.Payload, r.relay.received()[0]) {
 		t.Errorf("the row shows\n%s\nthe relay got\n%s", row.Payload, r.relay.received()[0])
+	}
+}
+
+// ONLY WHAT THE PROJECT HAS NOT HEARD OF IS UNTOLD: a defect the company sends no
+// report of, one whose report the relay never took, and one held. One on its way, and
+// one with an issue already, is the project's. It stays for a week after its record
+// was last written, by the register's clock and not by the reading node's.
+//
+// Mutations: leave out a failed report, or a held one; name one that has an issue, or
+// one on its way; age a record by the instant its node wrote in it.
+func TestOnlyWhatTheProjectHasNotHeardIsUntold(t *testing.T) {
+	t.Parallel()
+	registers, nodes := newClock(), newClock()
+	nodes.Advance(30 * 24 * time.Hour)
+	r := newRigOn(t, newFleet(registers), newFakeRelay(t), nodes)
+	first := nodes.Now()
+	record := func(name string, status coord.IssueReportStatus, issue string) string {
+		t.Helper()
+		fingerprint := string(FingerprintOf(ClassEnginePanicked, "internal/x", Site("internal/x."+name)))
+		if _, won, err := r.fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
+			Fingerprint: fingerprint, Class: string(ClassEnginePanicked), Status: status, Issue: issue,
+			FirstAt: first, ClaimedAt: first,
+		}, func(coord.IssueReport) bool { return true }); err != nil || !won {
+			t.Fatalf("record %s: won %v, %v", name, won, err)
+		}
+		return fingerprint
+	}
+	title := catalogue[3].Title
+	want := map[string]Defect{}
+	for _, name := range []string{"unsent", "failed", "held"} {
+		status := coord.IssueReportStatus(name)
+		fingerprint := record(name, status, "")
+		want[fingerprint] = Defect{Fingerprint: fingerprint, Title: title, FirstAt: first,
+			Held: status == coord.IssueReportHeld}
+	}
+	record("onItsWay", coord.IssueReportSending, "")
+	record("filed", coord.IssueReportFiled, genuineIssue)
+	record("filedUnnamed", coord.IssueReportFiled, "")
+	record("known", coord.IssueReportDuplicate, genuineIssue)
+	record("filedBeforeItWasOff", coord.IssueReportUnsent, genuineIssue)
+
+	untold := func() map[string]Defect {
+		t.Helper()
+		all, err := r.report.Untold(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]Defect{}
+		for _, d := range all {
+			got[d.Fingerprint] = d
+		}
+		return got
+	}
+	registers.Advance(standsFor - time.Second)
+	if got := untold(); !maps.Equal(got, want) {
+		t.Errorf("a second inside the week, untold = %+v, want %+v", got, want)
+	}
+	registers.Advance(time.Second)
+	if got := untold(); len(got) != 0 {
+		t.Errorf("a week after the last was written, untold = %+v, want none", got)
 	}
 }

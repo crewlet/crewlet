@@ -30,7 +30,7 @@ Pinning a seat moves the whole seat: an agent is a place where things run, not a
 | Moves to the satellite | Stays on the core |
 |---|---|
 | The agent instance, its state and its turns | The HTTP API, the dashboard, every integration's webhooks |
-| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the embeddings, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep), on whichever core node holds `workers` |
+| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the embeddings, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep), on whichever core node holds `workers` |
 | Its LLM calls, its knowledge searches, its tool calls | Every other seat's agents and MCP servers |
 | Its executor runs' launches, and a `direct` or `container` box itself, on the satellite's own host | The company config, the leases and the ledgers — all shared, in the coordination slot |
 
@@ -321,7 +321,8 @@ A satellite without `data` runs no state log, so it evaluates only the
 [alarms](../reference/alarms.md#how-an-alarm-reaches-you) it measures of
 itself: `objective_burn` (its seats' runs carrying their sessions, and their
 artifact publishes), `volume_low`, `wal_large` and `pool_starved` (its scratch
-store), `box_line_short` and `box_memory_held` (its boxes' line), and
+store), `box_line_short` and `box_room_held` (its room for boxes),
+`box_quota_held` (its agents waiting for the quota of boxes on Kubernetes), and
 `run_hold_turned_away` (a run held open whose reports no node takes). Each reaches you from the satellite: its own `alarm_raised` line and
 `crewlet.alarm.active` gauge, its row on **Settings › Nodes** and `GET /fleet`,
 and the administrators' notices. `/health` counts them, and no alarm makes a

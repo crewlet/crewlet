@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/modelcatalog"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -50,12 +50,19 @@ advisor:
   model: default
 `
 
-// fakeModels is the engine's half: what this node resolved.
+// fakeModels is the engine's half: what this node resolved, and what the
+// harness installed on it calls its models, or why it could not be asked.
 type fakeModels struct {
 	local []queries.LocalModel
+	names map[string][]queries.ModelAliasRow
+	mute  error
 }
 
 func (f fakeModels) LocalModels() []queries.LocalModel { return f.local }
+
+func (f fakeModels) HarnessNames(_ context.Context, harness string) ([]queries.ModelAliasRow, error) {
+	return f.names[harness], f.mute
+}
 
 // countedSecretRows is a store listing that counts its reads.
 type countedSecretRows struct {
@@ -293,7 +300,7 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 	}
 	def := uses("default")
 	for _, want := range []string{"pm/executor@0:default-entry", "pm/review@0:default-entry",
-		"qa/executor@0:seat", "pm/triage@0:default-entry", "qa/triage@0:executor"} {
+		"qa/executor@0:seat", "pm/intake@0:default-entry", "qa/intake@0:executor"} {
 		if !slices.Contains(def, want) {
 			t.Errorf("default's users %v lack %s", def, want)
 		}
@@ -602,24 +609,68 @@ func (fakeCatalogue) Provider(_ context.Context, provider string) (modelcatalog.
 		Models: []modelcatalog.Model{{ID: "m-1", Name: "Model One"}}}, nil
 }
 
-// A MODEL STEP IS OFFERED THE CATALOGUE'S MODELS, THE HARNESS'S OWN ALIASES AND
-// THE VENDOR'S PAGE, and OpenCode its provider's models in its own grammar.
+// meeting is a source that answers only once its counterpart has been asked.
+type meeting struct {
+	fakeModels
+	asked, other chan struct{}
+}
+
+func (m meeting) meet() {
+	close(m.asked)
+	<-m.other
+}
+
+func (m meeting) HarnessNames(ctx context.Context, harness string) ([]queries.ModelAliasRow, error) {
+	m.meet()
+	return m.fakeModels.HarnessNames(ctx, harness)
+}
+
+func (m meeting) Provider(ctx context.Context, provider string) (modelcatalog.Answer, error) {
+	m.meet()
+	return fakeCatalogue{}.Provider(ctx, provider)
+}
+
+// THE HARNESS AND THE CATALOGUE ARE ASKED AT ONCE: each can take seconds the
+// first time, and one after the other they can outlast the page that asked.
+//
+// Mutation: wait for the harness before asking the catalogue, and neither answers.
+func TestAModelStepAsksTheHarnessAndTheCatalogueAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		harness, catalogue := make(chan struct{}), make(chan struct{})
+		names := []queries.ModelAliasRow{{ID: "opus", Name: "Opus", Model: "a-model-shipped-today"}}
+		got := answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Catalogue: meeting{asked: catalogue, other: harness},
+			Models: meeting{asked: harness, other: catalogue,
+				fakeModels: fakeModels{names: map[string][]queries.ModelAliasRow{"claude-code": names}}},
+		}, "llm_models", map[string]any{"harness": "claude-code"}).(queries.ModelsAnswer)
+		if !slices.Equal(got.Aliases, names) || len(got.Models) != 1 {
+			t.Errorf("the step was offered %+v, want both answers", got)
+		}
+	})
+}
+
+// A MODEL STEP IS OFFERED THE CATALOGUE'S MODELS, THE NAMES THE INSTALLED HARNESS
+// ANSWERED AND THE VENDOR'S PAGE, and OpenCode its provider's models in its own
+// grammar. A harness that could not be asked costs its names alone, said as why.
+//
+// Mutation: fail the question with the harness, or drop what it said, and a step
+// loses the catalogue's list or cannot say what is missing.
 func TestAModelStepIsOfferedTheCataloguesModels(t *testing.T) {
 	t.Parallel()
-	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Catalogue: fakeCatalogue{}}
+	names := []queries.ModelAliasRow{{ID: "opus", Name: "Opus", Model: "a-model-shipped-today"}}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Catalogue: fakeCatalogue{},
+		Models: fakeModels{names: map[string][]queries.ModelAliasRow{"claude-code": names}}}
 	got := answer(t, s, "llm_models", map[string]any{"harness": "claude-code"}).(queries.ModelsAnswer)
 	if got.Provider != "anthropic" || got.Source != "models.dev" || len(got.Models) != 1 ||
-		got.DocsURL == "" || !slices.ContainsFunc(got.Aliases, func(a queries.ModelAliasRow) bool {
-		return a.ID == "sonnet"
-	}) {
+		got.DocsURL == "" || !slices.Equal(got.Aliases, names) || got.AliasesReason != "" {
 		t.Errorf("claude-code = %+v", got)
 	}
-	// AN ALIAS SAYS WHAT IT RESOLVES TO, as the harness's profile records it.
-	profile, _ := harnessprofile.Builtin("claude-code")
-	for i, a := range profile.ModelAliases {
-		if row := got.Aliases[i]; row.Model != a.Model || row.Version != a.Version || row.Version == "" {
-			t.Errorf("alias %s = %+v, want the profile's model %q and version %q", a.ID, row, a.Model, a.Version)
-		}
+	mute := s
+	mute.Models = fakeModels{mute: errors.New("claude is not installed on this node")}
+	got = answer(t, mute, "llm_models", map[string]any{"harness": "claude-code"}).(queries.ModelsAnswer)
+	if len(got.Models) != 1 || got.Reason != "" || got.Aliases == nil || len(got.Aliases) != 0 ||
+		got.AliasesReason != "claude is not installed on this node" {
+		t.Errorf("claude-code with no harness to ask = %+v, want the catalogue's list and why no names", got)
 	}
 	got = answer(t, s, "llm_models", map[string]any{"harness": "opencode",
 		"provider": "openrouter"}).(queries.ModelsAnswer)

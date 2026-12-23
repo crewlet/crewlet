@@ -3,11 +3,14 @@ package advisordomain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -103,6 +106,8 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 		return applyReport(ctx, tx, c, payload)
 	case KindAlarm:
 		return applyAlarm(ctx, tx, c, payload)
+	case KindMachines:
+		return applyMachines(ctx, tx, c, payload)
 	case KindRetention:
 		return applyExpire(ctx, tx, c, payload)
 	}
@@ -141,6 +146,8 @@ func applyFinding(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 		written, err = applyExplain(ctx, tx, c, k, p)
 	case Release:
 		written, err = applyRelease(ctx, tx, c, k)
+	case Look:
+		written, err = applyLook(ctx, tx, c, k, p)
 	default:
 		return 0, fmt.Errorf("advisordomain: the finding record at %s carries a %T", c.position, payload)
 	}
@@ -174,8 +181,9 @@ func history(ctx context.Context, tx *sql.Tx, c applyContext, finding string, ev
 }
 
 // applyOpen writes a new episode where the key has no non-closed one: its
-// row, the key's row created or moved, and its first history line. The hold
-// is the writer's to judge, at its own clock: the applier reads none.
+// row, which starts with the key's look while that stands, the key's row created
+// or moved, and its first history line. The hold is the writer's to judge, at its
+// own clock: the applier reads none.
 func applyOpen(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, o Opening) (int, error) {
 	if o.Episode == "" || o.Key == "" {
 		return 0, fmt.Errorf("advisordomain: the opening at %s names no episode or key", c.position)
@@ -186,15 +194,19 @@ func applyOpen(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, o Op
 	if e, err := loadEpisode(ctx, tx, o.Episode); err != nil || e.found {
 		return 0, err
 	}
+	look, looked, err := k.standingLook(ctx, tx, c.at())
+	if err != nil {
+		return 0, err
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO advisor_findings (id, key_id, key, class, source, actor, area, severity,
 			subject_kind, subject_id, state, revision, verdict_digest, fix_digest, impact_minutes,
-			impact_tokens, opened_at, revised_at, facts_at, seen_before, body, position)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			impact_tokens, opened_at, revised_at, facts_at, seen_before, body, look, looked_at, position)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		o.Episode, c.record.Subject.ID, o.Key, o.Class, string(o.Source), string(o.Actor), o.Area,
 		string(o.Severity), o.SubjectKind, o.SubjectID, string(StateOpen), o.Revision, o.VerdictDigest,
 		o.FixDigest, nullable(o.ImpactMinutes), nullable(o.ImpactTokens), c.at(), c.at(), c.at(),
-		k.episodes, string(o.Body), c.packed)
+		k.episodes, string(o.Body), look, looked, c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("advisordomain: open episode %s at %s: %w", o.Episode, c.position, err)
 	}
@@ -355,6 +367,30 @@ func applyExplain(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, x
 	return affected(res) + n, err
 }
 
+// applyLook keeps what the model found on the episode it looked into, closed
+// since or not, and until when an episode of the key opens with it.
+func applyLook(ctx context.Context, tx *sql.Tx, c applyContext, k keyState, l Look) (int, error) {
+	e, err := loadEpisode(ctx, tx, l.Episode)
+	if err != nil || !k.found || !e.found || e.keyID != c.record.Subject.ID {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE advisor_findings SET look = ?, looked_at = ?, position = ? WHERE id = ?`,
+		string(c.record.Mutation), c.at(), c.packed, l.Episode)
+	if err != nil {
+		return 0, fmt.Errorf("advisordomain: keep the look into episode %s at %s: %w", l.Episode, c.position, err)
+	}
+	written := affected(res)
+	res, err = tx.ExecContext(ctx, `UPDATE advisor_keys SET looked_episode = ?, look_until = ? WHERE key_id = ?`,
+		l.Episode, store.EncodeTime(c.brokerAt.Add(l.For)), c.record.Subject.ID)
+	if err != nil {
+		return 0, fmt.Errorf("advisordomain: keep key %s's look at %s: %w", c.record.Subject.ID, c.position, err)
+	}
+	written += affected(res)
+	n, err := history(ctx, tx, c, l.Episode, EventLooked, nil)
+	return written + n, err
+}
+
 // applyRelease lifts the key's hold, with a line in the history of the
 // episode whose dismissal set it, where that episode is still kept.
 func applyRelease(ctx context.Context, tx *sql.Tx, c applyContext, k keyState) (int, error) {
@@ -379,9 +415,9 @@ func applyRelease(ctx context.Context, tx *sql.Tx, c applyContext, k keyState) (
 
 // ---- runs, reports, alarms ---------------------------------------------- //
 
-// applyRun writes a run's request or its record. A request creates the run's
-// row once; a record fills it once, and moves the newest run of each class it
-// ran to done.
+// applyRun writes a run's request, its begin or its record. A request or a begin
+// creates the run's row once; a record fills it once, and moves the newest run of
+// each class it ran to done.
 func applyRun(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
 	run := c.record.Subject.ID
 	switch p := payload.(type) {
@@ -392,6 +428,16 @@ func applyRun(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int
 			ON CONFLICT (run_id) DO NOTHING`, run, string(TriggerPerson), p.By, c.at(), string(p.RunKind), c.packed)
 		if err != nil {
 			return 0, fmt.Errorf("advisordomain: request run %s at %s: %w", run, c.position, err)
+		}
+		return affected(res), nil
+	case RunBegun:
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO advisor_runs (run_id, trigger_kind, requested_at, kind, findings, position)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (run_id) DO NOTHING`, run, string(p.Trigger), c.at(), string(p.RunKind),
+			encodeList(p.Findings), c.packed)
+		if err != nil {
+			return 0, fmt.Errorf("advisordomain: begin run %s at %s: %w", run, c.position, err)
 		}
 		return affected(res), nil
 	case RunRecord:
@@ -549,15 +595,103 @@ func stoodFor(d time.Duration) sql.NullInt64 {
 	return sql.NullInt64{Int64: d.Microseconds(), Valid: d.Microseconds() > 0}
 }
 
+// ---- the machines ------------------------------------------------------- //
+
+// applyMachines adds a minute of each machine to its rows, one for each span it is
+// kept by, and drops the rows of it kept no longer. ONE THAT HAS GONE IS IN NO RECORD,
+// so what it was last doing stays as fine as it was until the expiry.
+func applyMachines(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
+	m, ok := payload.(Machines)
+	if !ok {
+		return 0, fmt.Errorf("advisordomain: the machines' record at %s carries a %T", c.position, payload)
+	}
+	written := 0
+	for _, n := range m.Nodes {
+		wrote, err := applyMachine(ctx, tx, c, m, n)
+		if err != nil {
+			return 0, fmt.Errorf("advisordomain: keep what %s's machine did at %s: %w", n.Node, c.position, err)
+		}
+		written += wrote
+	}
+	return written, nil
+}
+
+// applyMachine is [applyMachines] for one. ITS WIDEST ROW SAYS WHETHER IT HAS TAKEN
+// THIS RECORD (a redelivery writes nothing): a record is in a row of each span, and
+// the expiry alone removes the widest.
+func applyMachine(ctx context.Context, tx *sql.Tx, c applyContext, m Machines, n NodeMachine) (int, error) {
+	written := 0
+	for i, k := range m.Kept {
+		start := m.Minute.Truncate(k.Span)
+		did, position, err := machineRow(ctx, tx, n.Node, k.Span, start)
+		if err != nil {
+			return 0, err
+		}
+		if i == 0 && position >= c.packed {
+			return 0, nil
+		}
+		figures, err := json.Marshal(did.Add(n.Did))
+		if err != nil {
+			return 0, err
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO advisor_machines (node, span, start, figures, logged_at, position)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (node, span, start) DO UPDATE SET figures = excluded.figures, position = excluded.position`,
+			n.Node, spanSeconds(k.Span), store.EncodeTime(start), string(figures), c.at(), c.packed)
+		if err != nil {
+			return 0, err
+		}
+		written += affected(res)
+		if k.Keep <= 0 {
+			continue
+		}
+		// A WIDEST ROW'S AT A TIME, so that a span has every reading of one or none of
+		// them, and a reader tells which by the rows alone.
+		cut := c.brokerAt.Add(-k.Keep).Truncate(m.Kept[0].Span)
+		res, err = tx.ExecContext(ctx, `DELETE FROM advisor_machines WHERE node = ? AND span = ? AND start < ?`,
+			n.Node, spanSeconds(k.Span), store.EncodeTime(cut))
+		if err != nil {
+			return 0, err
+		}
+		written += affected(res)
+	}
+	return written, nil
+}
+
+// machineRow is what node's machine did in the span from start, as kept so far, and the
+// newest record in it: neither where there is none.
+func machineRow(ctx context.Context, tx *sql.Tx, node string, span time.Duration, start time.Time) (
+	did machine.Summary, position int64, err error) {
+
+	var figures string
+	err = tx.QueryRowContext(ctx, `
+		SELECT figures, position FROM advisor_machines WHERE node = ? AND span = ? AND start = ?`,
+		node, spanSeconds(span), store.EncodeTime(start)).Scan(&figures, &position)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return machine.Summary{}, 0, nil
+	case err != nil:
+		return machine.Summary{}, 0, fmt.Errorf("advisordomain: read %s's %s from %s: %w", node, span, start, err)
+	}
+	if err := json.Unmarshal([]byte(figures), &did); err != nil {
+		return machine.Summary{}, 0, fmt.Errorf("advisordomain: read %s's %s from %s: %w", node, span, start, err)
+	}
+	return did, position, nil
+}
+
+// spanSeconds is a span as its column keeps it.
+func spanSeconds(span time.Duration) int64 { return int64(span / time.Second) }
+
 // ---- retention ---------------------------------------------------------- //
 
 // expiryStatements are what a day's expiry deletes, each cutting at the
 // expiry's broker instant less the span it is held to, against the broker
 // instant the applier stamped the row with: closed episodes and their history;
 // a key with nothing left on it (no episode, no hold standing at the expiry's
-// broker instant, no ineffective fix); runs, reports and cleared alarm
-// episodes past theirs; and the record of older expiries. A zero stamp, an
-// open episode's, is never past a cut.
+// broker instant, no ineffective fix); runs, reports, cleared alarm episodes
+// and machines' rows past theirs; and the record of older expiries. A zero
+// stamp, an open episode's, is never past a cut.
 var expiryStatements = []struct {
 	statement string
 	span      func(e Expiry) time.Duration
@@ -582,6 +716,8 @@ var expiryStatements = []struct {
 		func(e Expiry) time.Duration { return e.ReportsFor }},
 	{`DELETE FROM advisor_alarm_episodes WHERE cleared_logged_at != 0 AND cleared_logged_at < ?`,
 		func(e Expiry) time.Duration { return e.AlarmsFor }},
+	{`DELETE FROM advisor_machines WHERE logged_at != 0 AND logged_at < ?`,
+		func(e Expiry) time.Duration { return e.MachinesFor }},
 	{`DELETE FROM advisor_expiries WHERE at != 0 AND at < ?`,
 		func(e Expiry) time.Duration { return e.RunsFor }},
 }

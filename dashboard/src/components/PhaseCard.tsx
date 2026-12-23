@@ -95,7 +95,7 @@ import {
 import { droppedWords } from "~/lib/dropped.ts";
 import { notContinuedSentence } from "~/lib/sessionLoss.ts";
 import { NotContinuedCallout } from "./NotContinued.tsx";
-import { IssueDraft } from "./IssueDraft.tsx";
+import { StepIssueDraft } from "./IssueDraft.tsx";
 import { keptIssue } from "~/lib/issueDraft.ts";
 import { StepMarkRow } from "./StepMarkRow.tsx";
 import { argumentsInPlace, SEALED_RESULT } from "~/lib/withheld.ts";
@@ -791,7 +791,7 @@ function StepMarks({ record, drafts }: { record: PhaseRecord; drafts: boolean })
                   lazy
                   defaultOpen={keptIssue(about) !== null}
                 >
-                  <IssueDraft about={about} place={record.iteration * MARKS + i} mark={m} />
+                  <StepIssueDraft about={about} place={record.iteration * MARKS + i} mark={m} />
                 </Disclosure>
               )}
             </StepMarkRow>

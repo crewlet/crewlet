@@ -469,6 +469,11 @@ type Result struct {
 	// returns behind its conversation's newer mail — is dropped as already
 	// worked instead of being answered a second time, out of order.
 	WorkedThrough []string
+
+	// ShownThrough are completion-ledger keys for every message of another's its
+	// thread block showed the turn, filled and recorded as WorkedThrough is. One
+	// drops only a wake that asks the seat for nothing (ADR-0120).
+	ShownThrough []string
 }
 
 // Run drives the turn.

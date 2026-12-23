@@ -3,7 +3,7 @@
  * engine's bands — by default its THREE phase bands (`tokens.PhaseBand`:
  * execute and the executor's launches are Execute, review is Review, and
  * Auxiliary is everything that is not the turn's own work:
- * a busy seat's wake triage and a person's answered question), or split by model, provider, seat, unit or worker, where the
+ * a busy seat's intake and a person's answered question), or split by model, provider, seat, unit or worker, where the
  * engine names the top four and folds the rest into one residual band.
  *
  * THE BUCKETING IS THE ENGINE'S. The usage domain holds whole company days and

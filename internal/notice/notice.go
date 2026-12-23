@@ -13,9 +13,9 @@
 // # One notice per condition
 //
 // A condition the advisor also finds is one notice under the finding's class
-// and subject, so the dashboard attaches the finding's fix to it: the backup
-// alarm is the advisor's no-verified-backup finding, never a second notice
-// beside it.
+// and subject, so the dashboard attaches the finding's fix to it: an alarm's is
+// advisor.ClassEngineAlarm's of that kind, and the backup alarm the
+// no-verified-backup finding, never a second notice beside it.
 //
 // # What the growth products meet
 //
@@ -53,10 +53,6 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// ClassAlarm is the class of an alarm that no finding carries; its subject is
-// the alarm, named by its kind.
-const ClassAlarm = "alarm"
-
 // ClassConversationHeld is a conversation the engine holds because it failed the
 // same way twice (ADR-0117); its subject is the seat, Name the conversation,
 // and Cause how it failed: [CauseContextExhausted], [CauseOutOfMemory] or
@@ -70,9 +66,6 @@ const (
 	CauseRequestRefused   = "request_refused"
 )
 
-// SubjectAlarm is what an alarm's notice is about: Name is the alarm's kind.
-const SubjectAlarm advisor.SubjectKind = "alarm"
-
 // AlarmAfter is how long an alarm stands before it reaches the administrators:
 // the deferral grace, past which the engine itself stops waiting for a
 // condition to clear on its own (ADR-0015: the threshold is borrowed).
@@ -80,7 +73,8 @@ const AlarmAfter = statelog.DeferralGrace
 
 // Notice is one condition an administrator should know about.
 type Notice struct {
-	// Class is the class of the finding whose fix ends it, or [ClassAlarm].
+	// Class is the class of the finding whose fix ends it, or one this package
+	// names for a condition no finding carries.
 	Class   string          `json:"class"`
 	Subject advisor.Subject `json:"subject"`
 	// Since is when the condition began, zero where its producer cannot say.
@@ -98,7 +92,8 @@ type Notice struct {
 	Title  string `json:"title,omitempty"`
 	Person string `json:"person,omitempty"`
 	// Finding is the Advisor's finding whose fix ends the notice, nil where
-	// none stands: an alarm no finding carries, or a held conversation.
+	// none stands: an alarm of a model entry's or a tool server's, whose own page
+	// has the step that ends it, or a held conversation.
 	Finding *FindingRef `json:"finding"`
 	// Redirect is an [ClassOAuthRedirectMoved] notice's new URI and stale
 	// clients; nil on every other notice.
@@ -147,8 +142,8 @@ type NodeAlarms struct {
 	Marks []coord.AlarmMark
 }
 
-// alarmFindings are the alarms the advisor reads as a finding, each under the
-// finding's class and subject.
+// alarmFindings are the alarms the advisor finds under a class of their own; every
+// other is [advisor.ClassEngineAlarm]'s, by its kind.
 var alarmFindings = map[string]Notice{
 	string(statelog.KindBackupAge): {Class: string(advisor.ClassNoVerifiedBackup),
 		Subject: advisor.Subject{Kind: advisor.SubjectCompany}},
@@ -157,6 +152,7 @@ var alarmFindings = map[string]Notice{
 // FromAlarms is one notice per alarm kind whose earliest raise on any node is
 // at least [AlarmAfter] before now, naming every node it stands on. A mark that
 // says no raise instant has no known age, so alone it is not past the threshold.
+// One that halts work ([statelog.Halts]) waits for nothing: no time ends it.
 func FromAlarms(nodes []NodeAlarms, now time.Time) []Notice {
 	var raised []Notice
 	for _, n := range nodes {
@@ -165,7 +161,8 @@ func FromAlarms(nodes []NodeAlarms, now time.Time) []Notice {
 			if ok {
 				notice.Alarm = m.Kind
 			} else {
-				notice = Notice{Class: ClassAlarm, Subject: advisor.Subject{Kind: SubjectAlarm, Name: m.Kind}}
+				notice = Notice{Class: string(advisor.ClassEngineAlarm),
+					Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: m.Kind}}
 			}
 			notice.Since, notice.Nodes = m.Since, []string{n.Node}
 			notice.Title, notice.Person, _ = statelog.PersonWords(statelog.Kind(m.Kind))
@@ -173,13 +170,14 @@ func FromAlarms(nodes []NodeAlarms, now time.Time) []Notice {
 		}
 	}
 	return slices.DeleteFunc(Merge(raised), func(n Notice) bool {
-		return n.Since.IsZero() || now.Sub(n.Since) < AlarmAfter
+		return !statelog.Halts(statelog.Kind(n.Subject.Name)) &&
+			(n.Since.IsZero() || now.Sub(n.Since) < AlarmAfter)
 	})
 }
 
 // FromFindings is one notice per finding that blocks the company and is the
-// owner's to fix. A finding an alarm raises is the alarm's notice, which waits
-// for [AlarmAfter], so it is left to [FromAlarms].
+// owner's to fix. A finding of an alarm is the alarm's notice, which says since when
+// and on which nodes, so it is left to [FromAlarms].
 func FromFindings(findings []advisor.Finding) []Notice {
 	alarmed := map[key]bool{}
 	for _, n := range alarmFindings {
@@ -188,7 +186,8 @@ func FromFindings(findings []advisor.Finding) []Notice {
 	var out []Notice
 	for _, f := range findings {
 		n := Notice{Class: string(f.Class), Subject: f.Subject}
-		if f.Severity != advisor.SeverityBlocks || f.Actor != advisor.ActorOwner || alarmed[n.key()] {
+		if f.Severity != advisor.SeverityBlocks || f.Actor != advisor.ActorOwner ||
+			f.Class == advisor.ClassEngineAlarm || alarmed[n.key()] {
 			continue
 		}
 		out = append(out, n)

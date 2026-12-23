@@ -169,6 +169,13 @@ var nodeEstatePlacements = []placement{
 			"which reanchors it has answered is a fact about its own publisher.",
 	},
 	{
+		Table: "vectors_compared",
+		Why: "The generation of the vectors' log, and the copy of the estate, at " +
+			"which this node's embedding duty last found nothing the log had lost. " +
+			"Which vectors a restored log lost is found by comparing it with this " +
+			"node's own rows.",
+	},
+	{
 		Table: "usage_watermark",
 		Why: "The oldest of this node's own days its usage publisher has not " +
 			"confirmed published whole, which its next start derives again — " +
@@ -194,6 +201,19 @@ var nodeEstatePlacements = []placement{
 		Why: "The alarm instances this node's tracker has up, kept so its first " +
 			"evaluation after a restart diffs against them rather than raising " +
 			"every standing alarm again. Each node evaluates its own alarms.",
+	},
+	{
+		Table: "node_last_start",
+		Why: "This node's release and the settings of its own file as its last " +
+			"start found them, so the next one can say what is not what it was. " +
+			"Each node runs its own build on its own file; what the company reads " +
+			"is the node_changed record this one publishes of what moved.",
+	},
+	{
+		Table: "harness_release_seen",
+		Why: "Each release a harness's runs reported on this node, so that its " +
+			"first run on another is noticed. What a box runs is what is " +
+			"installed where this node keeps its boxes, which is no other node's.",
 	},
 	{
 		Table: "mcp_instance_down",

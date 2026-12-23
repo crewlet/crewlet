@@ -10,9 +10,10 @@ import (
 
 // AlarmReference renders the part of docs/reference/alarms.md that changes when
 // an alarm does: the table, then which alarms are about a log, a model, an MCP
-// server or a node without `data`. The page commits the rest as prose around a
-// marker (internal/reference), so adding an alarm touches no file two changes
-// share; TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
+// server or a node without `data`, which halt work, and which explain errors. The
+// page commits the rest as prose around a marker (internal/reference), so adding an
+// alarm touches no file two changes share;
+// TestTheCommittedAlarmProseStatesTheConstants holds its cadences.
 //
 // THE TABLE COMES FIRST, under the page's own "Every alarm" heading, which is
 // where the links into the page land.
@@ -40,11 +41,18 @@ func AlarmReference() string {
 			spoken(MCPOutageGrace), spoken(MCPWaitingGrace), spoken(MCPApprovalGrace))
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
+	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
+	fmt.Fprintf(&b, explainsNote, saidKinds(EnvironmentKinds()))
+	for _, r := range table {
+		if len(r.explains) > 0 {
+			fmt.Fprintf(&b, "- `%s`: %s\n", r.kind, saidKinds(r.explains))
+		}
+	}
 	return b.String()
 }
 
-// saidKinds is kinds as the reference lists them: each in backticks, joined.
-func saidKinds(kinds []Kind) string {
+// saidKinds is names as the reference lists them: each in backticks, joined.
+func saidKinds[K ~string](kinds []K) string {
 	named := make([]words.Said, len(kinds))
 	for i, kind := range kinds {
 		named[i] = words.Said("`" + string(kind) + "`")
@@ -91,8 +99,9 @@ var alarmMeaning = map[Kind]string{
 		"artifact datastore's, Ask Crewlet's, Chatlet's, the executor log's and " +
 		"the code log's) an eviction still lands in the gate reserve above that " +
 		"ceiling.",
-	KindBackupAge: "No verified backup of a log has been recorded, or the " +
-		"newest one covering it is older than the policy asks for. The trim " +
+	KindBackupAge: "The newest verified backup covering a log is older than " +
+		"the policy asks for, or the log is and none covers it, or every one " +
+		"is from before the log was re-anchored. The trim " +
 		"does not advance that log either way. One alarm names every such " +
 		"log, leading with the one whose backup is missing or oldest, and a " +
 		"log it names whose trim the backup term is holding past its replay " +
@@ -241,14 +250,20 @@ var alarmMeaning = map[Kind]string{
 		"naming a model that sits out a limit, with nothing to fall back to. It replaces " +
 		"`llm_limit` for that model.",
 	KindBoxLineShort: "A harness this node's company runs in boxes on its host resumes its " +
-		"largest session at more memory than the line the node keeps for those runs, so a " +
-		"session past the size the line holds starts fresh rather than continuing. It names " +
-		"the harness, that size and the memory to add, and clears once the line holds the " +
-		"run or no seat runs that harness on the node's host.",
-	KindBoxMemoryHeld: "A launch on this node has waited more than " + spoken(BoxMemoryHeldAlarm) + " for its share " +
-		"of the memory the node keeps for its boxes' harness runs, which other runs' boxes " +
-		"hold. It names how many wait and the seat waiting longest, and clears when no launch " +
-		"has waited that long.",
+		"largest session at more memory than the node has for those runs, so a session past " +
+		"the size that fits starts fresh rather than continuing. It names the harness, that " +
+		"size and the memory to add, and clears once the run fits or no seat runs that " +
+		"harness on the node's host.",
+	KindBoxRoomHeld: "A run on this node has waited more than " + spoken(BoxRoomHeldAlarm) + " to start for " +
+		"want of the memory and processors it needs, which the runs at work hold or something else on the " +
+		"machine uses. An agent with a run going is not counted, since it is at work. It names how many " +
+		"wait, the seat waiting longest and what the first in line is short of, and clears when none has " +
+		"waited that long.",
+	KindBoxQuotaHeld: "An agent of this node whose boxes are pods has waited more than " + spoken(BoxRoomHeldAlarm) +
+		" to start a run, because the quota of the boxes' namespace has no room for another. The company's " +
+		"boxes share that quota, whichever node makes them. An agent with a run going is not counted, since it " +
+		"is at work. It names how many wait, the seat waiting longest and what the quota is short of, and " +
+		"clears when none has waited that long.",
 	KindRunHoldTurnedAway: "A run this node launched is held open for work its agent left running, and the engine " +
 		"has turned away every report its box made for a whole check interval (two hours unless set otherwise), so " +
 		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +
@@ -477,4 +492,27 @@ const localNote = `
 
 The data nodes judge every other alarm, and the model, MCP server and
 ` + "`executor_resume_blocked`" + ` alarms for every node of the fleet.
+`
+
+// haltsNote says which alarms halt work, from the table's own rows.
+const haltsNote = `
+### Alarms that halt work
+
+%s.
+
+Work stands still under each until a person ends what holds it, so none waits to
+be told.
+`
+
+// explainsNote says which errors an alarm accounts for, from the table's own rows;
+// the alarms made of one named error follow it as a list.
+const explainsNote = `
+### Alarms that explain errors
+
+%s.
+
+Each is about the machine or what the nodes share, so any error its node logs is
+put down to it. These are made of errors of their own, put down to them on every
+node:
+
 `

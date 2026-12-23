@@ -118,7 +118,7 @@ const ApplyRetryBudget = StallGrace / 2
 
 // Health is one registered domain's readiness.
 //
-// SEVENTEEN FIELDS, DECLARED ONCE: the framework's contracts, the readiness
+// NINETEEN FIELDS, DECLARED ONCE: the framework's contracts, the readiness
 // gate, the operator surface and the register's heartbeat all cite this one
 // struct, because per-reader copies drift, dropping first the nilable fields
 // that carry "unknown" rather than "zero".
@@ -136,6 +136,13 @@ type Health struct {
 	// unrelated to what this node holds), nor the committed checkpoint (a
 	// stalled fsync holds it back over rows already whole).
 	Position Position
+
+	// KeyedTo is the creation instant of the stream Position is on, of the same
+	// reading ([Runner.ReachedOn]). For [Health.Floor]'s producer alone, which holds
+	// Position to what a trim removed of that stream: whether the live stream is
+	// another one is [Health.StreamRecreated], and a published position takes its
+	// instant from the [Stance] it comes from.
+	KeyedTo time.Time
 
 	// AppliedThrough is the prefix whose DERIVED CONSEQUENCES this node
 	// holds: the lowest deferred sequence minus one, or Position.Seq when

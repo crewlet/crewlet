@@ -337,6 +337,9 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, _ *notify.Regist
 			Subject:   "Slack message",
 			Body:      text,
 			Metadata:  metadata(w.Body, event, seat, msg, kind, ts, thread, reach),
+			// Only a new message reaches here (an edit, a deletion or a
+			// reaction is skipped above), and its sender is who wrote it.
+			Comment: &types.NotificationComment{},
 		},
 		To: notify.Recipient{Handle: handle},
 		// THE MESSAGE'S OWN ts, Slack's clock for every reply of a thread

@@ -68,8 +68,8 @@ func TestTierAWarnsAboutWhatItCannotRefuse(t *testing.T) {
 			},
 			"stream.tracker_retention.backup_floor", "a backup of that log has been acknowledged",
 		},
-		"nobody owns the backup": {
-			func(b *config.Bootstrap) {},
+		"nobody owns the backup the engine does not take": {
+			func(b *config.Bootstrap) { b.Backup.Enabled = new(bool) },
 			"retention.backup_owner", "backup owner",
 		},
 		// THE INGRESS ROLE WITH NO LISTENER: the node integrations, a
@@ -149,7 +149,6 @@ func TestAFullyStatedDeploymentWarnsAboutNothing(t *testing.T) {
 	t.Parallel()
 	b := config.RunnableBootstrap()
 	b.Stream.StoreDir = "/var/lib/crewlet/stream"
-	b.Retention.BackupOwner = "platform-oncall"
 	if err := b.Validate(); err != nil {
 		t.Fatalf("the fixture does not validate: %v", err)
 	}

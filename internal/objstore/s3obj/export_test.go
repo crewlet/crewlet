@@ -219,6 +219,7 @@ const (
 // figure to both; EngineBufferBytes and ServedBufferBytes are
 // [engineBufferBytes] and [servedBufferBytes], what each reach may hold, and
 // ServedPlainBytes what the served reach counts for downloads sent plain.
+// OneUploadConns is [oneUploadConns], what a client of one upload holds.
 const (
 	EngineConns         = engineConns
 	ServedConns         = servedConns
@@ -228,6 +229,7 @@ const (
 	EngineBufferBytes   = engineBufferBytes
 	ServedBufferBytes   = servedBufferBytes
 	ServedPlainBytes    = servedConns * (connectionHeldBytes + servedGetHeldBytes)
+	OneUploadConns      = oneUploadConns
 )
 
 // Lend is a body of data as a put lends it to one attempt ([lent]), and what

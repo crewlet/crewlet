@@ -225,9 +225,13 @@ func TestAReplyThatEndedIncompleteIsChargedByItsRollout(t *testing.T) {
 
 // AN END THAT REACHES THE RUN AS IT READS ITS RECORDS CHARGES NOTHING TWICE, nor
 // marks a figure all of which was read: the reading made again takes the first's
-// place, whether that had read the rollouts alone or all there is.
+// place, whether that had read the rollouts alone or all there is, or for a run
+// held for its memory, whose rollouts were read before, the log alone. A request
+// the first found open and the second answered is answered; and a log gone by the
+// second stands as the first read it.
 //
-// Mutation, red: count the second reading beside the first.
+// Mutations, each red: count the second reading beside the first; or the log's; or
+// the requests the first found open; or forget the first for a log not read again.
 func TestAnEndWhileARunReadsItsRecordsChargesNothingTwice(t *testing.T) {
 	t.Parallel()
 	const safe = "codex_otel.trace_safe"
@@ -235,6 +239,10 @@ func TestAnEndWhileARunReadsItsRecordsChargesNothingTwice(t *testing.T) {
 		"between the rollouts and the log": "crplain() { [ -n \"$again\" ] || { again=1; kill -TERM $$; }; [ -f \"$1\" ]; }\nfinish\n",
 		"after both":                       "finish\nkill -TERM $$\n",
 		"none":                             "finish\n",
+		"after the log, of a run held":     "answered; echo > \"$finishing\"; finish\nkill -TERM $$\n",
+		"before the log's last answer, of a run held": "answered; echo > \"$finishing\"; whole=$(cat \"$log\")\n" +
+			"printf '%s\\n' \"$whole\" | sed '$d' > \"$log\"; finish\nprintf '%s\\n' \"$whole\" > \"$log\"; kill -TERM $$\n",
+		"as the log goes, of a run held": "answered; echo > \"$finishing\"; finish\nrm \"$log\"; kill -TERM $$\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -251,8 +259,8 @@ func TestAnEndWhileARunReadsItsRecordsChargesNothingTwice(t *testing.T) {
 			}
 			put(t, paths.CodexSessions(), "2026/12/22/rollout-2026-12-22T07-27-33-"+askedRoot+".jsonl",
 				`{"timestamp":"t","ordinal":0,"type":"turn_context","payload":{"model":"gpt-run"}}`+"\n"+string(record.Line)+"\n")
-			out, said, code := codexShell(t, paths.Home, "sid="+askedRoot+" tid= before=0 packed= again=\n"+codexFinish(paths)+
-				"trap 'trap - TERM; finish; exit 0' TERM\n"+end)
+			out, said, code := codexShell(t, paths.Home, "sid="+askedRoot+" tid= before=0 packed= again= finishing='"+paths.Finishing()+
+				"' log='"+paths.CodexServerLog()+"'\n"+codexFinish(paths)+"trap 'trap - TERM; finish; exit 0' TERM\n"+end)
 			if code != 0 {
 				t.Fatalf("the script ended %d: %s", code, said)
 			}
@@ -292,8 +300,8 @@ func TestCodexsOwnLogOfItsMemorysRequestsIsRead(t *testing.T) {
 	paths := PathsFor(box)
 	put(t, filepath.Dir(paths.CodexServerLog()), filepath.Base(paths.CodexServerLog()), read("server.log.jsonl"))
 	out, said, code := codexShell(t, paths.Home, unreadRecordShell+codexAskedRead(paths))
-	if code != 0 || said != "" || strings.Count(out, "\n") != 10 {
-		t.Fatalf("the read ended %d, saying %q, and wrote %q, want a line for each request and each reply", code, said, out)
+	if code != 0 || said != "" || strings.Count(out, "\n") != 12 {
+		t.Fatalf("the read ended %d, saying %q, and wrote %q, want its opening and a line for each request and each reply", code, said, out)
 	}
 	stream := `{"type":"thread.started","thread_id":"01a29d77-a5c4-7fb1-a141-172d37204993"}` + "\n" + `{"type":"` +
 		codexRolloutEvent + `","line":` + strings.TrimSpace(read("rollout.jsonl")) + "}\n" + `{"type":"turn.completed"}` + "\n"

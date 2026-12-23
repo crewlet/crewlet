@@ -8,10 +8,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// BoxUses are what each seat's last kubernetes boxes used, one record per
-// seat, so every node asks the same size for the seat's next box
-// (ADR-0194). In the positions register, which no clock ages: a use is read
-// only within its reader's horizon, and a removed seat's record goes with it.
+// BoxUses are what each seat's last boxes used, in whichever cell, one record
+// per seat, so every node knows what the seat's next box may need (ADR-0194). In
+// the positions register, which no clock ages: a use is read only within its
+// reader's horizon, and a removed seat's record goes with it.
 type BoxUses interface {
 	// SeatBoxUse is seat's record, false where none is kept.
 	SeatBoxUse(ctx context.Context, seat uuid.UUID) (SeatBoxUse, bool, error)
@@ -29,12 +29,14 @@ type SeatBoxUse struct {
 	Boxes []BoxUse  `json:"boxes"`
 }
 
-// BoxUse is what one box used at most, each zero where it was not read, and
-// when it ended.
+// BoxUse is what one box used at most, and of CPU also on average over the time
+// it used any, each zero where it was not read; and when it ended. The average is
+// of a box on a node's own machine alone: a kubernetes box is sized by its most.
 type BoxUse struct {
-	CPUMillicores int64     `json:"cpu_millicores,omitempty"`
-	MemoryMiB     int64     `json:"memory_mib,omitempty"`
-	At            time.Time `json:"at"`
+	CPUMillicores        int64     `json:"cpu_millicores,omitempty"`
+	CPUAverageMillicores int64     `json:"cpu_average_millicores,omitempty"`
+	MemoryMiB            int64     `json:"memory_mib,omitempty"`
+	At                   time.Time `json:"at"`
 }
 
 // MaxSeatBoxUses is how many boxes a seat's record keeps: the last ten of a
@@ -52,7 +54,7 @@ func (u SeatBoxUse) Validate() error {
 	}
 	for _, b := range u.Boxes {
 		switch {
-		case b.CPUMillicores < 0 || b.MemoryMiB < 0:
+		case b.CPUMillicores < 0 || b.CPUAverageMillicores < 0 || b.MemoryMiB < 0:
 			return errors.New("coord: a box's use is never negative")
 		case b.At.IsZero():
 			return errors.New("coord: a box's use needs the instant its box ended")

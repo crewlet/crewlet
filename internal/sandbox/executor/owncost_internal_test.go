@@ -412,11 +412,11 @@ func (w *strayWitness) refusal(measure func(testing.TB)) (said string) {
 }
 
 // A MEASUREMENT REFUSES A GOROUTINE BESIDE IT: allocationsOf,
-// allocationsBesidePools, heldBy and imagepass's allocated read the process's
-// allocation counts, where another goroutine's allocations land as the
-// measured reader's, so each fails its case naming any goroutine but the test
-// binary's own, by its stack, rather than hand back a skewed figure. A
-// goroutine the case leaves running is one.
+// allocationsBesidePools, heldBy, mostHeldBy and imagepass's allocated read
+// the process's allocation counts, where another goroutine's allocations land
+// as the measured reader's, so each fails its case naming any goroutine but
+// the test binary's own, by its stack, rather than hand back a skewed figure.
+// A goroutine the case leaves running is one.
 //
 // Mutation: drop requireNoStrays from allocationsOf — the measurement goes on.
 func TestAMeasurementRefusesAGoroutineBesideIt(t *testing.T) {
@@ -432,6 +432,7 @@ func TestAMeasurementRefusesAGoroutineBesideIt(t *testing.T) {
 		"allocationsOf":          func(tb testing.TB) { allocationsOf(tb, func() {}) },
 		"allocationsBesidePools": func(tb testing.TB) { allocationsBesidePools(tb, func() {}) },
 		"heldBy":                 func(tb testing.TB) { heldBy(tb, func() any { return nil }) },
+		"mostHeldBy":             func(tb testing.TB) { mostHeldBy(tb, summaryAsk{}) },
 		"allocated": func(tb testing.TB) {
 			_, _ = allocated(tb, func() error { return nil })
 		},

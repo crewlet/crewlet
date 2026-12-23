@@ -52,7 +52,7 @@ func TestAChangeConversationWriteIsClassedByWhatItWrites(t *testing.T) {
 }
 
 // A WRITE RECORDS WHAT IT WROTE ONLY ONCE IT LANDED, NAMED AS A WAKE ABOUT IT IS
-// STAMPED (ADR-0167): a change by its conversation, a post by its thread's, a
+// STAMPED (ADR-3065): a change by its conversation, a post by its thread's, a
 // page by its own; a write nobody heard back from records nothing, and a write
 // whose change is none of the turn's outcome kinds (an ask for review) still
 // records the change. A revert records the change it opened, never the one it

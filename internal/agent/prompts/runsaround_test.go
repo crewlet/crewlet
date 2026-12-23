@@ -9,10 +9,11 @@ import (
 )
 
 // THE RUNS AROUND A RUN ARE LISTED ONLY WHERE THERE ARE SOME, another
-// requester's by stage and item alone and the same requester's with its title
-// in its fence.
+// requester's by stage, item and whether it is in this conversation alone, and the
+// same requester's with its title in its fence.
 //
-// Mutation: list another requester's title, or write the section for none, and
+// Mutation: list another requester's title or leave out that its run is in this
+// conversation, or write the section for none, and
 // this goes red.
 func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 	t.Parallel()
@@ -25,10 +26,13 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 			Conversation: "chatlet", SameConversation: true, Branch: "logout", Title: "add the logout button",
 			Label: provenance.ExecutorSession("swe"), TakesMessages: true},
 		{Turn: "run-c", Seat: "swe", OwnSeat: true, Stage: "parked_on_question", Item: "ENG-2", Title: "bob's plan"},
+		{Turn: "run-d", Seat: "swe", OwnSeat: true, Stage: "parked_on_question", Conversation: "chatlet",
+			SameConversation: true, Title: "bob's plan"},
 	}
 	got := RunsAround(runs, token, RunsMeet{})
 	if !strings.HasPrefix(got, runsAroundHeader) || strings.Contains(got, "bob's plan") ||
-		!strings.Contains(got, "turn `run-c` (this seat), a run for another requester, parked on question, on work item ENG-2") ||
+		!strings.Contains(got, "turn `run-c` (this seat), a run for another requester, parked on question, on work item ENG-2\n") ||
+		!strings.HasSuffix(got, "turn `run-d` (this seat), a run for another requester, parked on question, in this conversation") ||
 		!strings.Contains(got, "in this conversation, branch `logout`") {
 		t.Errorf("the runs are listed as:\n%s", got)
 	}

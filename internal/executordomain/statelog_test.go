@@ -246,6 +246,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.AsOf = suiteStamped
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.Wide":
+		// ONE FILE MORE than a build before it applies, each removed.
+		wide := executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code", Wide: true}
+		for i := range 257 {
+			wide.Remove = append(wide.Remove, fmt.Sprintf("memory/%d.md", i))
+		}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessRemove, seatScope(id), wide
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -307,6 +315,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
 				SpentSessions: []executorkeep.SpentSession{{Session: "session-" + id,
 					Loss: executorkeep.LossRequestRefused}}}}
+	case "End.Ending.Unstarted":
+		// A TURN WHOSE RUN DID NOT START IN ITS SESSION: an older build retains
+		// the end rather than lose the count.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeFailed,
+				Unstarted: &executorkeep.Unstarted{Session: "session-" + id, Times: 1}}}
 	case "End.Ending.Summary":
 		// A TURN WHOSE BOX READ KEPT ITS NEWEST SUMMARY: an older build retains
 		// the end rather than leave the summary's object named by no row.
@@ -513,14 +528,15 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 // any other: each op at the version that brought it, so a
 // build before them defers the seat's records rather than apply an op it has
 // no case for, one writing an executable or an unloaded file or a store at its
-// bit's version and a late one above them all, so a build with no column for any
-// never applies it without, and one with no column for the late one's alone still
-// takes every other. Mutations, each red: drop one op's
-// row from the versioned-field table; drop any field's; raise
-// HarnessRecordVersion to the late one's.
+// bit's version, a late one above them, so a build with no column for any never
+// applies it without, and one of more files than those builds hold above them all,
+// late or not, so none refuses what the rest of the fleet applies. Mutations, each
+// red: drop one op's row from the versioned-field table; drop any field's; leave the
+// wide one's version out of either gate.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
 	const ops, executable, unloaded, binary, late = 16, 20, 23, 25, 26
+	const wide = executordomain.HarnessWideVersion
 	for name, want := range map[string]int{
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
@@ -530,6 +546,7 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"HarnessFiles.Put.Binary":                                          binary,
 		"HarnessFiles.LeftOut.Files.Size":                                  binary,
 		"HarnessFiles.AsOf":                                                late,
+		"HarnessFiles.Wide":                                                wide,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
@@ -548,7 +565,10 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 				name, env.V, want, gate)
 		}
 	}
-	if got := executordomain.HarnessRecordVersion; got != binary {
-		t.Errorf("HarnessRecordVersion is %d, want %d: a take applied in order needs no reader of a late one", got, binary)
+	if wide <= late {
+		t.Errorf("a wide record is stamped %d, no more than a late one's %d", wide, late)
+	}
+	if a, b := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion; a != wide || b != wide {
+		t.Errorf("the gates ask for %d, and of a late record %d; want %d of both, since either may be wide", a, b, wide)
 	}
 }

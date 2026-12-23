@@ -52,7 +52,8 @@ func hermesCuratorCarried() []string {
 // launch. A skill under a delivered skill's name is the take's to refuse
 // ([memoryStore.shadowing]).
 // The curator's files are the seat's, an archived built-in too
-// ([hermesCuratorFiles]).
+// ([hermesCuratorFiles]). What lies beside a skill a run holds is not
+// Hermes's, though that skill's own file is in no listing ([memoryRead.held]).
 func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool,
 	memoryEdited, error) {
 	theirs := map[string]hermesWrote{} // by name
@@ -100,7 +101,7 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 	seeded := map[string]bool{}
 	for p := range listed {
 		if !strings.HasPrefix(p, hermesSkillsDir+"/") ||
-			slices.ContainsFunc(hermesCuratorFiles, func(f string) bool { return within(p, f) }) {
+			slices.ContainsFunc(hermesCuratorFiles, func(f string) bool { return within(p, f) }) || inHeld(read.held, p) {
 			continue
 		}
 		dir, ok := hermesSkillOf(p, names)

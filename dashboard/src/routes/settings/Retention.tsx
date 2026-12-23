@@ -213,8 +213,8 @@ export function AlarmList({ alarms, now }: { alarms: RetentionAlarm[]; now: numb
  * `crewlet retention status`. A single measurement that IS the alarm's is
  * folded into it with the logs it was taken on beside it, as the CLI folds it:
  * drawn as both a headline and a line, the one sentence read as two facts — a
- * young fleet's missing backup, measured alike on every log, is one such
- * sentence naming them all. Every other measurement the alarm stands on is
+ * missing backup, measured alike on every log, is one such sentence naming
+ * them all. Every other measurement the alarm stands on is
  * said under it with its logs, as the CLI prints one, so a log a backup holds
  * says how many records it keeps past its window and the second log of a
  * blocked trim is not read as the first one's.

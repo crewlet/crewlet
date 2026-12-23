@@ -311,7 +311,7 @@ roles:
     llm:
       default: claude-sonnet   # the executor
       review: claude-haiku
-      triage: claude-haiku     # a busy seat's wake triage and intake
+      intake: claude-haiku     # what a busy seat takes on, with sandbox.concurrency: auto
 ```
 
 Or the shorthand string form (everything runs on one model):
@@ -322,9 +322,9 @@ roles:
     llm: claude-sonnet
 ```
 
-Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_triage`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
+Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_intake`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
 
-`triage` is the one-call pass that decides a wake reaching a seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)): it only names what the wake is, and the engine decides what follows. On a seat set to `sandbox.concurrency: auto` the same chain answers whether new work starts beside its running runs or waits, and whether the seat joins a [meet](meets.md) it is called to ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
+`intake` is asked only on a seat set to `sandbox.concurrency: auto`: in one call it answers whether new work starts beside its running runs or waits, and whether the seat joins a [meet](meets.md) it is called to ([A seat can decide what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on)).
 
 ---
 
@@ -435,9 +435,10 @@ Every invariant is enforced in code, not in prompts (`internal/agent/turn/guards
    - A relaunch whose run starts its own session starts with an empty guard, as does a launch that found it could not continue the session after all.
    - A run whose box finds only as it starts that it cannot restore the session (an archive that does not unpack, an import OpenCode refuses) starts its own session and says so by the bridge token its harness dials, before its first call, so its guard is reset to empty. Every later rebuild (the collection's, a relaunch, a node taking over) reads what the box said off the run's record, holding the skills the launch armed only where the box took the session up, and none where it said nothing ([Which session the box started](code-sandbox.md#which-session-the-box-started)).
 9. **A busy seat queues, it never drops.** A seat's inbox is one pull consumer that fetches again only after its handler returns, so a trigger arriving during a long turn waits on the broker. Erroring would NAK it into bounded redelivery (25 deliveries, then the dead-letter topic) and spend that budget on events whose only problem is timing.
-   - **Executor runs working** (potentially hours; `sandbox.Coordinator.SeatCount`): the inbox is **held** (`inbox.HoldSandbox`) by the sandbox coordinator while the seat's runs hold every slot of its cap (`sandbox.max_concurrent_runs`, two by default), or its inbox holds as many deliveries aside as it keeps (64), taken at the transition that makes the run hold it (including the recovery a new owner runs before the mailbox opens) and lifted at the one that ends it. The consumer fetches nothing; mail waits on the broker in order, against no ack window.
+   - **Executor runs working** (potentially hours; `sandbox.Coordinator.SeatCount`): the inbox is **held** (`inbox.HoldSandbox`) by the sandbox coordinator while the seat's runs hold every slot of its cap (`sandbox.max_concurrent_runs`), or its inbox holds as many deliveries aside as it keeps (64), taken at the transition that makes the run hold it (including the recovery a new owner runs before the mailbox opens) and lifted at the one that ends it. The consumer fetches nothing; mail waits on the broker in order, against no ack window.
    - A delivery reaching a held seat anyway (it raced the hold, or the queue refused it) asks for the hold again and is deferred at the head of the inbox (`inbox.ActionHoldAndDefer`), never requeued: a republish lands back on the inbox the consumer is still reading.
-   - Below the cap a delivery that waits on one of the seat's runs (of a conversation one works, or related to one by the router's rule or triage) is routed to it and **set aside** in flight (`queue.OutcomeAside`), the mail behind it flowing; the coordinator readmits it at the head of the inbox as that run leaves. Any other delivery starts a turn beside the runs, or, on a seat that [decides what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on), waits aside until one of them stops.
+   - Below the cap a delivery that waits on one of the seat's runs (of a conversation one works, about its work whoever wrote it, or a lead's to the seat) is **set aside** in flight (`queue.OutcomeAside`), a comment handed to the run first, the mail behind it flowing; the coordinator readmits it at the head of the inbox as that run's next job opens or the run leaves. Any other delivery starts a turn beside the runs, or, on a seat that [decides what it takes on](code-sandbox.md#a-seat-can-decide-what-it-takes-on), waits aside until one of them stops.
+   - A delivery whose run its node has [no room for](code-sandbox.md#a-message-waits-for-room-on-its-node), or whose box [the quota](code-sandbox.md#a-message-waits-for-room-in-the-boxes-quota) has none for, is set aside until there is, whether or not a run of the seat works. The turn that starts holds that room until its launch takes it.
    - A seat at its cap takes no other work, a person's answer to another of its runs included, and no conversation runs two turns at once ([Code Sandbox](code-sandbox.md)). A chat reply waits with its mail and is offered when the run settles or parks. An answer by turn travels on the seat's control topic, so it is recorded at once and its resume waits for the run, then runs ahead of the held mail.
    - A seat runs up to its cap of turns on its node, one per conversation, whichever road the turn arrives by (`node.ErrSeatFull`, `node.ErrConversationBusy`): a mailbox delivery finding no room waits for it, a completion is handed back, a recorded answer's resume waits.
    - A run waiting on an answer holds nothing, so its seat keeps working and every delivery is first offered to that match. The offer answers: **consumed** (answer recorded on the run, which owns its resume), **still owed** to a run because the answer could not be recorded, or **nobody's**, so it becomes an ordinary turn.
@@ -611,32 +612,16 @@ sequenceDiagram
   `reads: "after_answer"`, its harness takes nothing while it waits, and the launch
   that carries the answer carries the notes in its brief.
 
-A message the turn's own requester sends about its work while the run works
-(in its conversation, about its work item, or about a record the run created
-or wrote, such as a review of the change it opened) reaches it the same way
-without anybody steering: the seat's router hands it over from the held inbox
-as a wake, rendered as that writer's message rather than a note
-([ADR-0167](../../adr/0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)).
-**A lead's chat message steers like `steer_turn`**: a message to the busy seat
-from a person who leads it, which the seat's triage finds redirects the work,
-is filed as that person's note, under a note's seal and bounds, several in one
-read as one note owing one answer (a message owing another surface or item
-begins the next); a lead's information about the work, a lead seat's too,
-joins as a wake, even into a turn nobody woke, and a request waits for a turn
-of its own
-([Code Sandbox](code-sandbox.md#notes-to-a-running-run),
-[ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)).
-Leads are trusted with their seat's work, so a lead's message runs with the
-reach of whoever the running work is for; a lead counts as one when it writes
-as itself, and a seat writing for someone else writes as that person
-([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)'s
-amendment "another writer's request is a turn of its own").
-**Another writer's request is a turn of its own**: a request runs with its own
-writer's authority, so a message from somebody other than the run's requester,
-a person or an agent seat, and not a lead of the seat, never reaches the run. It
-waits for a turn of its own, worked for its own writer
-([Code Sandbox](code-sandbox.md#another-writers-request-is-a-turn-of-its-own),
-[ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
+**A message about the turn's work reaches its run the same way, without anybody
+steering.** Whoever writes in the run's conversation, about its work item, or
+about a record the run created or wrote (a review of the change it opened), the
+seat's router hands their message over from the inbox as a wake, rendered as
+that writer's message rather than a note. So it does what happens to that work (a
+failed check, a review, a closed issue), told as the engine's statement, and a lead's message to the
+seat wherever it was written. The engine says who wrote it and whose permissions
+the run holds; the agent folds it into the work or hands it back to run as its
+writer's own turn ([Who reaches a running run](code-sandbox.md#who-reaches-a-running-run),
+[ADR-3065](../../adr/3065-every-message-about-a-running-runs-work-joins-it.md)).
 
 ### Rules
 
@@ -967,8 +952,7 @@ judges "exactly one" over the whole turn.
 **A Worklet item is charged for the turn.** Each completed segment adds what it
 spent to the task's own counters: its phases and, on a resumed segment, the
 launch it collected, its harness's own sub-agents included. No
-auxiliary call is charged: a wake's triage, made while the run is parked, is in
-the turn's cost and on no item ([Auxiliary spend](../guides/budgets-and-spend.md#auxiliary-spend)). The charge is under an id naming the segment
+auxiliary call is part of a turn's cost or charged to an item ([Auxiliary spend](../guides/budgets-and-spend.md#auxiliary-spend)). The charge is under an id naming the segment
 (`turn/<turn_id>/dispatch`, `turn/<turn_id>/resume/<launch_id>`), so a segment
 recorded twice counts once and only the dispatch segment counts a turn. A parked
 segment on nothing hands what it spent on its parked state (`execstate`,
@@ -1033,7 +1017,7 @@ A phase is a loop of LLM calls, run by the seat's harness in one or more harness
 
 **The same text either way.** Both events build `response` with `internal/agent/toolloop` over the same message list, so what streams live is what you read in the finished turn.
 
-**A round is published while it is being written.** `llm.Request.OnDelta` asks a backend to stream; the tool loop accumulates fragments into the round in flight and republishes at most five times a second. The fragment rides `partial_round` on `agent_turn_progress`, live-only (nothing persists a half-written sentence), cleared the instant the round commits. Watching is opt-in per CALL: only the tool loop sets `OnDelta`; a summary or a triage wants an answer, not commentary. A round streams only as finely as its harness's record: Claude Code's `text_delta` events stream fragments; a record that writes prose only once finished delivers it in one piece ([what streams](llm-backends.md#finding-the-answer-in-the-harnesss-output)). Nothing above the backend reads absent fragments as a failure. The frame shows the round in flight redacted, a line at a time as its lines complete ([the live frame](event-system.md#what-an-agent-record-keeps)).
+**A round is published while it is being written.** `llm.Request.OnDelta` asks a backend to stream; the tool loop accumulates fragments into the round in flight and republishes at most five times a second. The fragment rides `partial_round` on `agent_turn_progress`, live-only (nothing persists a half-written sentence), cleared the instant the round commits. Watching is opt-in per CALL: only the tool loop sets `OnDelta`; a summary or an intake decision wants an answer, not commentary. A round streams only as finely as its harness's record: Claude Code's `text_delta` events stream fragments; a record that writes prose only once finished delivers it in one piece ([what streams](llm-backends.md#finding-the-answer-in-the-harnesss-output)). Nothing above the backend reads absent fragments as a failure. The frame shows the round in flight redacted, a line at a time as its lines complete ([the live frame](event-system.md#what-an-agent-record-keeps)).
 
 **A tab is sent what moved.** A seat's `agents` push carries a call's heavy fields only when their version moved since the last push for the same call, and names every version always. A tab keeps the copy it holds of a field the push left out; a tab that missed the push which moved one (the socket drops a slow tab's oldest frame) sees it from the next push and asks for the call whole. See [What the projection carries, and what the wire
 sends](../reference/api-endpoints.md#what-the-projection-carries-and-what-the-wire-sends).
@@ -1152,7 +1136,7 @@ All fields are optional; defaults apply when absent.
 | `internal/agent/turnctx/` | Per-turn state (ids, depth, chain, budgets, model keys), carried as a context value |
 | `internal/agent/phase/registry.go` | Which provider chain serves a role's phase — `Chain` and `Head` |
 | `internal/agent/turn/verify.go` | Who is waiting, what counts as a delivery and what counts as having acted (`Acted`; `ActedWith` and `ActedAccount` name it in every correction that turns on an act), the turn-wide record every delivery check reads (`Record`), the two engine checks around the reviewer, and the remedy each refusal ends with (`Remedy`) |
-| `internal/agent/prompts/` | The per-phase prompt builders: `executor.go`, `review.go`, `triage.go`, and `sections.go` for the org detail every one of them shares — plus `outline.go`, the `Prompt` / `Section` / `Builder` contract every builder returns its text through, so each prompt carries the [outline](#what-streams-during-a-turn) of the parts it was assembled from |
+| `internal/agent/prompts/` | The per-phase prompt builders: `executor.go`, `review.go`, `intake.go`, and `sections.go` for the org detail every one of them shares — plus `outline.go`, the `Prompt` / `Section` / `Builder` contract every builder returns its text through, so each prompt carries the [outline](#what-streams-during-a-turn) of the parts it was assembled from |
 | `internal/agent/runner/phases.go` | The executor and reviewer runners, and the one `runPhase` body the phases on this host share |
 | `internal/agent/runner/agentrun.go` | The executor as its harness's own run: the launch that parks the turn and the collection that resumes it |
 | `internal/agent/runner/submit.go` | The `submit_work` / `submit_review` meta-tools and what a valid submission IS |

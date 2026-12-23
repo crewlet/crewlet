@@ -301,7 +301,7 @@ func heldSeats(n *Notify, known func(string) (exists, human bool)) []Recipient {
 // keys [Parser.inbound] stamps give it ([notify.ChatPrompt.ConversationIdentity]
 // under [AddressRule]) namespaced by this source. A seat's post records it
 // (internal/agent/builtin), and a running run's router finds a reply in the
-// thread by it, exactly (ADR-0167): the thread in a room, the line in a direct
+// thread by it, exactly (ADR-3065): the thread in a room, the line in a direct
 // conversation. "" for a room or message with no id.
 func MessageConversation(c Channel, m Message) string {
 	if c.ID == "" || m.ID == "" {
@@ -376,8 +376,13 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		meta[MetaTruncated] = strconv.FormatBool(true)
 	}
 	room := roomLine(n)
+	var declared *types.NotificationComment
+	if record.Op == OpPost {
+		declared = &types.NotificationComment{}
+	}
 	return notify.Inbound{
-		Source: Source,
+		Comment: declared,
+		Source:  Source,
 		// THE RECORD'S OWN WORD for what happened — `post` or `edit` —
 		// rather than a change vocabulary of this parser's. It is the
 		// value the event store's source-event-type column carries, and

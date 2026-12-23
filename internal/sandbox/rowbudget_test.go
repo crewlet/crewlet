@@ -111,9 +111,9 @@ func (s *crossingWrites) ReleaseClaim(ctx context.Context, turnID string, releas
 	return s.PendingStore.ReleaseClaim(ctx, turnID, release)
 }
 
-func (s *crossingWrites) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
-	s.note(ctx, "MarkMemoryWait")
-	return s.PendingStore.MarkMemoryWait(ctx, turnID, at)
+func (s *crossingWrites) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {
+	s.note(ctx, "MarkRoomWait")
+	return s.PendingStore.MarkRoomWait(ctx, turnID, at)
 }
 
 func (s *crossingWrites) ReleaseBox(ctx context.Context, turnID string) error {

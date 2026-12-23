@@ -320,7 +320,7 @@ node:
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all eleven (the tracker,
@@ -585,8 +585,9 @@ holds its share down by the stuck seats, and re-raises that alarm until the
 teardown succeeds or it is restarted.
 
 **A seat that stops matching is handed back.** Narrow a selector under a node
-holding the seat, or change that node's labels, and it releases the seat at the
-next sweep: the in-flight turn finishes, then an eligible peer picks it up.
+holding the seat, or change that node's labels, and from the next sweep the node
+starts no new turn on it: a turn already at work finishes first, however long it
+has to go, then the node releases the seat and an eligible peer picks it up.
 
 **A placement narrows a seat, not a node.** A satellite that runs seats is
 eligible for every *unpinned* seat too and takes its share of them. If a seat
@@ -678,12 +679,20 @@ need and nothing more.
 
 ### Removing a data node for good
 
-There is nothing to drain for the files. On `nats` the node is a broker member:
-stop it, then remove it from the broker's membership as
-[A member that is gone for good](#a-member-that-is-gone-for-good) describes, and
-the broker re-places its copies of every stream (the files' included) on the
-remaining members, where there are enough. On `s3` it held no object. See
-[Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+There is nothing to drain for the files. Stop the node, then end both things
+that go on counting it:
+
+1. **The broker's membership**, where the node is a member: remove it as
+   [A member that is gone for good](#a-member-that-is-gone-for-good) describes,
+   and the broker re-places its copies of every stream (the files' included, on
+   `nats`) on the remaining members, where there are enough. On `s3` it held no
+   object. See
+   [Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+2. **The state logs**, which keep every change it has not applied until it is
+   [evicted](retention.md#eviction).
+
+The [Advisor](advisor.md) lists a node gone for an hour or more with either left
+to do.
 
 **Upgrade one node at a time, and let each one finish.** Leases carry a
 protocol version, and a node refuses to claim seats while any live presence or
@@ -915,16 +924,29 @@ the revision's fault from the node's.
 
 Every node measures the machine it runs on every 15 seconds: its processors and
 memory, the volumes it writes to, its network, and how much of the time work
-waited for any of them. **Settings › Nodes** shows CPU, memory and disk for every
-node and the rest on a node's own page. `GET /fleet` carries every figure
+waited for any of them, and what Crewlet itself uses of it. **Settings › Nodes**
+shows CPU, memory and disk for every node and the rest on a node's own page, with
+what is using the machine listed under it. `GET /fleet` carries every figure
 ([`machine`](../reference/api-endpoints.md#get-fleet)), `fleet_health` reads them
 to an assistant or an agent, and each node exports its own as `crewlet.node.*`
 [metrics](../reference/metrics.md).
 
+**What each machine did is kept for 30 days**, a node that is gone included. A
+node's page draws its last hour, day, week or month: CPU and memory with Crewlet's
+own part of them, each disk, the network and how long work waited. A server that
+died has left the table, so it's listed under it, with when it was last heard of,
+and its page opens on its last hour. Ask Crewlet reads the same history
+([`GET /fleet/history`](../reference/api-endpoints.md#what-each-nodes-machine-did)).
+
 - **A node held to less CPU or memory than its machine has is measured against
   that**: a container's limit, a service's, or the processors it is pinned to. On
-  Kubernetes this needs no metrics server. A box that runs as a pod of its own is
-  not in its node's figures.
+  Kubernetes this needs no metrics server.
+- **What uses the machine is told apart**: the engine, each box a run or a change's
+  check works in, by whose it is, and everything else there. A box's figures count
+  all that was started in it, and the engine's count none of that. On macOS its
+  processors can read low: once a program replaces itself with another, the kernel
+  forgets what the commands it ran had used. A box kept for its conversation's next
+  turn uses nothing until one runs in it.
 - **Memory in use leaves out the file cache**, which the kernel gives back when
   asked. What the node may still take can be less than the rest of its limit,
   where others on the machine have taken part of that.
@@ -934,9 +956,19 @@ to an assistant or an agent, and each node exports its own as `crewlet.node.*`
   is gone is left out until it answers, and costs no other figure.
 - **A figure the machine does not give is not measured, never zero.** macOS counts
   neither pressure nor a disk's traffic, a Linux kernel can have pressure switched
-  off, and a node held to a CPU quota is not told how long its machine waited for a
-  disk. A figure that ought to read and does not is on that node's
-  `machine_unread` log line.
+  off, a node held to a CPU quota is not told how long its machine waited for a
+  disk, and a paused container on another kernel than the node's (Docker Desktop's)
+  cannot say what it holds. A figure that ought to read and does not is on that
+  node's `machine_unread` log line.
+
+**Boxes on Kubernetes have a card of their own** under the nodes, since they run on
+the cluster's machines and are in no node's figures: how many are open, the CPU and
+memory they use together, and how much of their namespace's quota is taken. The quota
+counts what each box [asks for and may grow
+to](../concepts/code-sandbox.md#kubernetes-boxes), not what it uses, and a run whose
+box needs more than is left of it waits until one ends. What they use now needs a
+metrics server in the cluster. What the cluster's machines do isn't shown, since the
+engine may only read its boxes' namespace.
 
 ### The health tools
 
@@ -944,7 +976,7 @@ Two read-only tools give an assistant or agent the same view:
 
 | Tool | What it answers |
 |---|---|
-| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
+| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
 | `code_status` | The Gitlet nodes, each as it states itself: cache bytes against budget, repositories held, copies evicted and repaired over the last hour and day, and the fleet's hottest repositories (each node's own count served and its copy there; the hottest twenty of the hour and of the day). `repo`: one repository on every Gitlet node. Paged by node id as `fleet_health` is (`limit` 1 to 100, 25 by default; `next` back as `cursor`); the hot list rides the first page alone; with `node`, the answer is that Gitlet node with its own hot list. A page asks only its own Gitlet nodes (read off the presence leases) and waits only for them; the first page asks every Gitlet node, for the hot list. A node that does not answer holds up only the pages that list it. A page's `coverage` names each of its nodes that did not answer inside the fleet read budget; `complete` says whether every node it lists answered (on the first page, every Gitlet node). A fleet whose presence cannot be read is refused `unavailable`, as `fleet_health` refuses it. Offered where the company hosts code. |
 
 **They set no thresholds.** What is wrong is the [alarm table's](../reference/alarms.md) to say: `fleet_health` reports each node's alarms as the node raised them, beside its heartbeat facts, and judges nothing else (many turns or draining with nothing firing is reported with nothing firing). `code_status` reports what nodes counted; a cache past its budget is two numbers, never a flag.
@@ -986,7 +1018,9 @@ Three things make that work, all per data node (a node without `data` holds no c
 
 **Any data node to any other.** Every data node runs every state-log domain whatever its other roles, so a node holding `data` alone is as good a donor as one running every role. A node without `data` neither donates nor adopts.
 
-The one refusal is a **donor that runs fewer domains than the recipient**: with every data node running all of them, a donor on an older build during a rolling upgrade. It is refused from its manifest alone, before any byte moves, because an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
+A **donor that runs fewer domains than the recipient** is refused: with every data node running all of them, a donor on an older build during a rolling upgrade. It is refused from its manifest alone, before any byte moves, because an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
+
+So is a snapshot **from before a broker restore**, where a log that is one history for the fleet holds another record at the snapshot's checkpoint: also before the transfer, and once more after it. The donor's next snapshot is of the restored log. On the vectors' and the usage log, which each node follows from its own rows, such a snapshot is adopted and followed from the first record written since the restore (`statelog_copy_placed`). It is refused where records written since may be gone from the log: where a trim had removed records past the copy the broker came back from, or has removed some since. The refusal says so. [Re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) that log on the donor, and the next snapshot it takes is adopted.
 
 A node that found no usable offer does not stop. It comes up on the history it has, its reads report the coverage they could not account for, the domains that gate seat admission keep it from claiming work it cannot answer for, and it asks again on a widening interval.
 
@@ -1003,7 +1037,7 @@ It is logged once per change of reason, not per retry: its appearing means the a
 
 It concerns the artefact the node **holds**, not what this process has taken, so a restart is silent: a node that snapshotted yesterday and restarted skips for `recent`, still holds a copy a peer can adopt, and has nothing to report.
 
-A **single node** is not a warning. It skips for `sole_node` and says so once, at info, as **`statelog_snapshot_sole_node`**. Nothing is wrong: a solo deployment's recovery artefact is [`crewlet backup`](backup.md), and the skip ends when a second node joins.
+A **single node** is not a warning. It skips for `sole_node` and says so once, at info, as **`statelog_snapshot_sole_node`**. Nothing is wrong: a solo deployment's recovery artefact is its [backup](backup.md), and the skip ends when a second node joins.
 
 ## See also
 

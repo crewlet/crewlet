@@ -14,9 +14,11 @@
  * names it as the catalogue does and says it is a fixed version, rather than
  * under the alias it resembles, which would move the model on its next save.
  *
- * AN ALIAS NAMES THE VERSION IT FOLLOWS TODAY beside its name, as the engine's
- * harness profile records it for the vendor's own service; a cloud or unchanged
- * sign-in may route it elsewhere, and an unknown version shows nothing.
+ * AN ALIAS NAMES THE MODEL IT RUNS TODAY, as the harness installed on the node
+ * that answers says: the engine asks it and holds no list of its own. It is what
+ * the alias runs on the vendor's own service, so a cloud or unchanged sign-in,
+ * which may route it elsewhere, says only that the harness picks. Where the
+ * harness could not be asked, the field's own words say why.
  *
  * WHERE THE SUGGESTIONS COME FROM (N6): `llm_models`, the models.dev
  * catalogue for the harness's provider, read by the engine with no credential
@@ -35,37 +37,33 @@ import {
   type ComboboxOption,
 } from "@crewlethq/ui";
 import { useQuery } from "~/lib/useQuery.ts";
-import type { ModelAlias } from "~/protocol/models.ts";
+import type { ModelAlias, ModelsAnswer } from "~/protocol/models.ts";
 import { product } from "../../words.ts";
+import { nameIn } from "../../modelNames.ts";
 import {
   catalogueModel,
-  effortLevels,
   factsOf,
   modelId,
   namesProvider,
+  signsInElsewhere,
   type Draft,
 } from "../draft.ts";
 import { modelExample } from "../examples.ts";
 
-/** An alias's name, with the version it resolves to when the sign-in reaches the vendor's own service. */
-function aliasLabel(alias: ModelAlias, draft: Draft) {
-  const known = alias.version && draft.method !== "cloud" && draft.method !== "unchanged";
-  if (!known) return alias.name;
-  return (
-    <>
-      {alias.name}{" "}
-      <Text as="span" variant="caption" tone="secondary">
-        {alias.version}
-      </Text>
-    </>
-  );
+/** What an alias runs: the model by name where the sign-in reaches the vendor's own service, else whose choice it is. */
+function aliasRuns(alias: ModelAlias, answer: ModelsAnswer, draft: Draft): string {
+  const model = nameIn(answer, alias.id, signsInElsewhere(draft));
+  return model
+    ? `Runs ${model} today.`
+    : `${product(draft.harness)} picks the model on this sign-in.`;
 }
 
 /** The value the effort control holds for the harness's default, which writes no `effort`. */
 const DEFAULT_EFFORT = "";
 
-/** How hard the model reasons: only the levels the harness takes on this model, or why it has
- * none. The harness default writes nothing. */
+/** How hard the model reasons: the harness's own levels, or why it has none. What one does on a
+ * model is the harness's to say, so none is held back for the model chosen. The harness default
+ * writes nothing. */
 export function EffortField({
   draft,
   error,
@@ -76,9 +74,9 @@ export function EffortField({
   onChange: (effort: string) => void;
 }) {
   const facts = factsOf(draft.harness);
-  const levels = effortLevels(draft);
+  const levels = facts.efforts;
   const name = product(draft.harness);
-  if (facts.efforts.length === 0) {
+  if (levels.length === 0) {
     return (
       <Text as="p" variant="caption" tone="secondary">
         No reasoning effort setting here. {facts.effortNote ?? ""}.
@@ -87,10 +85,7 @@ export function EffortField({
   }
   // A LEVEL WRITTEN IN CONFIGURATION that the list lacks stays chosen, and is said.
   const kept = draft.effort && !levels.includes(draft.effort) ? [draft.effort] : [];
-  const helper =
-    levels.length === 0
-      ? `${name} runs ${modelId(draft)} with no reasoning effort setting.`
-      : `How hard the model reasons, in ${name}'s own levels for this model. Harness default sends none, so ${name} uses its own.`;
+  const helper = `How hard the model reasons, in ${name}'s own levels: it decides what each does on this model. Harness default sends none, so ${name} uses its own.`;
   return (
     <FormField label="Reasoning effort" optional helper={helper} error={error}>
       {(field) => (
@@ -174,6 +169,10 @@ export function ModelStep({
           ? "No suggestions: the catalogue could not be read."
           : "";
 
+  const unasked = answer?.aliases_reason
+    ? `${product(draft.harness)}'s own names are missing: ${answer.aliases_reason.replace(/\.?$/, ".")}`
+    : "";
+
   const field = (
     <FormField
       label={aliases.length > 0 ? "Model id" : "Model"}
@@ -186,7 +185,7 @@ export function ModelStep({
             ),
           }
         : {})}
-      helper={source ? `${naming} ${source}` : naming}
+      helper={[naming, source, unasked].filter(Boolean).join(" ")}
       error={error}
     >
       {(f) => (
@@ -236,7 +235,11 @@ export function ModelStep({
           onChange(v);
         }}
         options={[
-          ...aliases.map((a) => ({ value: a.id, label: aliasLabel(a, draft), detail: a.detail })),
+          ...aliases.map((a) => ({
+            value: a.id,
+            label: a.name,
+            detail: answer ? aliasRuns(a, answer, draft) : "",
+          })),
           {
             value: ANOTHER,
             label: "Another model",

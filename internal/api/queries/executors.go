@@ -530,7 +530,7 @@ var runKeys = map[string]runShown{
 	"box_exists":          runStatus,
 	"paused_at":           runStatus,
 	"pause_ttl_seconds":   runStatus,
-	"memory_wait_since":   runStatus, // that its launch waits for the node's memory, and since when
+	"room_wait_since":     runStatus, // that its launch waits for room on its node, and since when
 	"hold":                runStatus, // that it is held open, for what kinds; what each is, [shownHold]
 	"memory_left_out":     runBody,   // the seat's memory file names: read where its memory is
 	"started_at":          runStatus,
@@ -753,9 +753,9 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"box_exists":        run.SandboxID != "" && !reclaimed,
 		"paused_at":         isoOrEmpty(heldSince),
 		"pause_ttl_seconds": run.PauseTTLSeconds,
-		// AND A LAUNCH WAITING FOR ITS NODE'S MEMORY for its box's harness
-		// run, since when: empty on every other row.
-		"memory_wait_since": isoOrEmpty(run.MemoryWaitSince),
+		// AND A LAUNCH WAITING FOR ROOM ON ITS NODE, since when: empty on
+		// every other row.
+		"room_wait_since": isoOrEmpty(run.RoomWaitSince),
 		// AND A RUN HELD OPEN for work its agent left running: for what, since
 		// when, when its agent is next asked and whose choice it is. Null on
 		// every other row.

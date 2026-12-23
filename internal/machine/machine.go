@@ -1,7 +1,8 @@
 // Package machine measures what this node runs on: its processors, its memory,
-// the volumes it writes to, its network, and how much of the time work waits
-// for them ([Meter]). Each node measures itself and says it on its status
-// record (internal/coord), which the fleet's readers read.
+// the volumes it writes to, its network, how much of the time work waits for
+// them, and what of it all Crewlet itself uses ([Meter]). Each node measures
+// itself and says it on its status record (internal/coord), which the fleet's
+// readers read.
 //
 // # What the node may use
 //
@@ -29,11 +30,33 @@
 // keeps its last look, and each reading's rates cover the time since: an
 // average over the whole interval, which a burst between two readings cannot
 // hide from. Its first reading has none. What crossed the network and the disks
-// in that time is handed out as bytes too ([Moved]), which a counter adds up:
+// in that time is handed out as bytes too ([Since]), which a counter adds up:
 // a rate read once a minute says nothing of the rest of it.
+//
+// # What Crewlet uses
+//
+// The engine, and each box one of its agents' runs or a check works in, are
+// measured beside the machine ([Crewlet]), so that what else runs on it can be
+// told from them. Their owner counts them ([Counted]: internal/sandbox's
+// MachineUse); this package makes the counts figures. A box on a cluster is a pod
+// on a machine of its own, and in none of them.
+//
+// A run is followed from reading to reading, and what it used in all is handed out
+// once it is over ([RunUse]): what the next of its agent's may need. The most
+// memory, since a run that finds none dies; and the processors on average, since
+// one that finds them busy is only slower.
+//
+// # What is kept of it
+//
+// A reading is gone with the next one. What a machine did is kept summed up by the
+// minute ([Summary]), on the Advisor's log (internal/advisordomain's Machines), so
+// that it can still be read when the machine itself cannot.
 package machine
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"sync"
@@ -50,6 +73,7 @@ type Reading struct {
 	Volumes  []Volume  `json:"volumes,omitempty"`
 	Network  *Network  `json:"network,omitempty"`
 	Pressure *Pressure `json:"pressure,omitempty"`
+	Crewlet  *Crewlet  `json:"crewlet,omitempty"`
 	System   System    `json:"system,omitzero"`
 }
 
@@ -73,6 +97,16 @@ type CPU struct {
 	// LoadAverage is how much work was running or waiting to, averaged over
 	// 1, 5 and 15 minutes. The machine's alone: absent where Limited.
 	LoadAverage *[3]float64 `json:"load_average,omitempty"`
+}
+
+// Cores is how many processors this node may use, as a reading says them
+// ([CPU.Cores]), for what has to know before the first one.
+func Cores() (float64, error) {
+	now, err := newLook()(nil)
+	if now.stands.CPU == nil {
+		return 0, fmt.Errorf("machine: counting the processors this node may use: %w", err)
+	}
+	return now.stands.CPU.Cores, nil
 }
 
 // Memory is the memory the node may use, in bytes.
@@ -124,12 +158,13 @@ type Pressure struct {
 	IO     *float64 `json:"io,omitempty"`
 }
 
-// Moved is the bytes behind a reading's rates, since the reading before: what
-// crossed the network, and what each disk did. Absent where the reading has no
-// rate.
-type Moved struct {
+// Since is what happened between a reading and the one before: the bytes behind its
+// rates, which crossed the network and which each disk moved, absent where it has
+// no rate, and what each run used that was over in that time.
+type Since struct {
 	Network *Bytes
 	Disks   []Disk
+	Over    []RunUse
 }
 
 // Disk is what one disk read and wrote, and everything the node keeps on it:
@@ -169,7 +204,8 @@ const (
 	// harnesses' own homes: their sign-ins and conversations.
 	HoldsBoxes     Holding = "boxes"
 	HoldsHarnesses Holding = "harnesses"
-	// HoldsBackups is where an operator's backup is written.
+	// HoldsBackups is where its backups are written: its own schedule's, and those
+	// the operate listener is asked for.
 	HoldsBackups Holding = "backups"
 	// HoldsTemp is the system's temporary directory, where answers and uploads
 	// are spooled.
@@ -193,31 +229,39 @@ type Dir struct {
 // since the one before. Safe for concurrent use.
 type Meter struct {
 	dirs func() []Dir
+	uses func(context.Context) (Counted, error)
 	now  func() time.Time
 	look func(dirs []Dir) (look, error)
 
 	mu   sync.Mutex
 	last look
+	runs following
 }
 
-// NewMeter is a meter of the machine this process runs on and of the volumes
-// dirs are on. dirs is asked at every reading, since a revision may move one.
-func NewMeter(dirs func() []Dir) *Meter {
-	return &Meter{dirs: dirs, now: time.Now, look: newLook()}
+// NewMeter is a meter of the machine this process runs on, of the volumes dirs
+// are on, and of what uses says Crewlet has used of it. Both are asked at every
+// reading, since a revision may move a directory and a run may have ended.
+func NewMeter(dirs func() []Dir, uses func(context.Context) (Counted, error)) *Meter {
+	return &Meter{dirs: dirs, uses: uses, now: time.Now, look: newLook()}
 }
 
 // Read measures the machine now. The reading stands whatever the error: that
 // names each figure that ought to have read and did not, never one this
 // platform or kernel has none of.
-func (m *Meter) Read() (Reading, Moved, error) {
+func (m *Meter) Read(ctx context.Context) (Reading, Since, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// FIRST, and timed on its own: a container runtime may take seconds to say.
+	uses, usesErr := m.uses(ctx)
+	usesAt := m.now()
 	next, err := m.look(m.dirs())
 	next.at = m.now()
 	next.stands.At = next.at.UTC().Truncate(time.Millisecond)
-	r, moved := next.since(m.last)
+	next.uses = counted{uses, usesAt}
+	r, since := next.since(m.last)
+	since.Over = m.runs.read(m.last.uses, next.uses)
 	m.last = next
-	return r, moved, err
+	return r, since, errors.Join(err, usesErr)
 }
 
 // look is one look at the machine: the figures that stand as read, and the
@@ -237,6 +281,8 @@ type look struct {
 	// waited is how long some work waited: for a processor, for memory, for a
 	// disk.
 	waited [3]*counter
+	// uses is what Crewlet had used.
+	uses counted
 }
 
 // counter is a count of nanoseconds that only grows, and whose it is: a count
@@ -266,8 +312,9 @@ type cpuTicks struct {
 
 // since is l as a reading, its rates over the time from before to l, and the
 // bytes moved in it; neither where before is no look.
-func (l look) since(before look) (Reading, Moved) {
-	r, moved := l.stands, Moved{}
+func (l look) since(before look) (Reading, Since) {
+	r, moved := l.stands, Since{}
+	r.Crewlet = l.uses.since(before.uses)
 	elapsed := l.at.Sub(before.at)
 	if before.at.IsZero() || elapsed <= 0 {
 		return r, moved

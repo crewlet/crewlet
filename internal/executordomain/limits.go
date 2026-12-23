@@ -97,20 +97,27 @@ const harnessRecordRoom = 32 << 10
 
 // HarnessWriteMaxObjects and HarnessWriteSealedMaxBytes bound what one write
 // of a seat's harness files uploads before its record names it, as the
-// collector's grace is pinned against (internal/objstore/references): the
-// turn's capture, which seals each file past a request's room before the
-// request (a capture reads no more than a set holds), then every plan the
-// writer makes ([harnessRounds]), each putting at most a set's files, whose
-// text the set's bound holds to [executorkeep.HarnessSetMaxBytes] together,
-// each object past the first costing one more header and chunk tag; and the
-// set's stores, [executorkeep.HarnessStoresMaxBytes], which the capture seals
-// once and every plan names as sealed, never opening one.
-const HarnessWriteMaxObjects = (harnessRounds + 1) * executorkeep.HarnessSetMaxFiles
+// collector's grace is pinned against (internal/objstore/references).
+//
+// COUNTED BY THE WRITER ([harnessUploads]), [harnessWriteSets] sets of text: the
+// turn's capture, which seals each file past a request's room before the request
+// (a capture reads no more than a set holds), its first plan, and one set more
+// for every plan after it, which uploads only a text no earlier one did. And the
+// set's stores once, [executorkeep.HarnessStoresMaxBytes]: the capture seals
+// them and every plan names them as sealed, never opening one.
+const HarnessWriteMaxObjects = harnessWriteSets * executorkeep.HarnessSetMaxFiles
+
+// harnessWriteSets is how many whole sets of text one write may upload.
+const harnessWriteSets = 3
 
 // HarnessWriteSealedMaxBytes is [HarnessWriteMaxObjects]' sealed bytes.
-var HarnessWriteSealedMaxBytes = (harnessRounds+1)*(secrets.SealedStreamSize(executorkeep.HarnessSetMaxBytes,
-	longestKeyID)+(executorkeep.HarnessSetMaxFiles-1)*secrets.SealedStreamSize(0, longestKeyID)) +
+var HarnessWriteSealedMaxBytes = harnessWriteTextMaxBytes +
 	secrets.SealedStreamSize(executorkeep.HarnessStoresMaxBytes, longestKeyID)
+
+// harnessWriteTextMaxBytes is those bytes less the stores': each object past a
+// set's first costs one more header and chunk tag.
+var harnessWriteTextMaxBytes = harnessWriteSets * (secrets.SealedStreamSize(executorkeep.HarnessSetMaxBytes,
+	longestKeyID) + (executorkeep.HarnessSetMaxFiles-1)*secrets.SealedStreamSize(0, longestKeyID))
 
 // longestKeyID is a keyring key id of the longest a sealed stream names.
 var longestKeyID = strings.Repeat("k", secrets.MaxStreamKeyIDBytes)

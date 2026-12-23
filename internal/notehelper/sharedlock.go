@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -35,8 +34,9 @@ type sharedLock struct {
 
 // takeSharedLock runs shell, on the path at its records begin with and args, until
 // it says the token it holds the lock by, for wait at most (0: as long as shell
-// itself waits; [errLockKept] past it). NOT ENDED WITH ctx: a shell killed outright
-// would leave the lock to its lease, and [sharedLock.release] ends it.
+// itself waits; [errLockKept] past it, even where the shell answered as it was
+// told to end: it lets go of the lock then). NOT ENDED WITH ctx: a shell killed
+// outright would leave the lock to its lease, and [sharedLock.release] ends it.
 func takeSharedLock(ctx context.Context, shell string, wait time.Duration, at string, args ...string) (*sharedLock, error) {
 	l := &sharedLock{at: at}
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), "sh", append([]string{"-c", shell, "crewlet-lock", at}, args...)...) //nolint:gosec // the engine's own shell
@@ -52,20 +52,20 @@ func takeSharedLock(ctx context.Context, shell string, wait time.Duration, at st
 	if err != nil {
 		return nil, err
 	}
-	var late atomic.Bool
+	var bound *time.Timer
 	if wait > 0 {
-		defer time.AfterFunc(wait, func() {
-			late.Store(true)
+		bound = time.AfterFunc(wait, func() {
 			_ = cmd.Process.Signal(syscall.SIGTERM) // whose trap lets go of the lock
-		}).Stop()
+		})
 	}
 	line, err := bufio.NewReader(out).ReadString('\n')
+	late := bound != nil && !bound.Stop()
 	l.shell, l.input = cmd, in
-	if l.token = strings.TrimSpace(line); err == nil && l.token != "" {
+	if l.token = strings.TrimSpace(line); err == nil && l.token != "" && !late {
 		return l, nil
 	}
 	l.release()
-	if late.Load() {
+	if late {
 		return nil, errLockKept
 	}
 	return nil, errors.New(strings.TrimSpace(l.stderr.String()))

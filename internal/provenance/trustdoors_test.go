@@ -210,6 +210,16 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/sessions.go:sessionLabel": {vendor, []string{
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
 	}},
+	// WHAT THE ADVISOR'S MODEL READS OF THE COMPANY, and what it wrote of it before: a logged
+	// error quotes a vendor, a work item what a customer typed, and no read says which, so all
+	// of it is an outsider's.
+	"internal/advisor/modelpass/reading.go:fenced": {vendor, []string{
+		"internal/advisor/modelpass.TestALookReadsEveryAnswerAsSomebodyElsesWords",
+		"internal/advisor/modelpass.TestADeepRunReadsEveryAnswerAsSomebodyElsesWords",
+		"internal/advisor/modelpass.TestThePassReadsAFindingAModelWroteAsSomebodyElsesWords",
+		"internal/advisor/modelpass.TestAReportsSummaryIsKeptOnlyWhereItsNumbersAreTheReports",
+		"internal/advisor/modelpass.TestATakeoverReadsWhatTheRunBeforeWroteAsSomebodyElsesWords",
+	}},
 	"internal/assistant/catalog/writes.go:answersRun": {vendor, []string{
 		"internal/agent/builtin.TestAnExecutorsAskIsReadAtOneTrustThroughEveryDoor",
 		"internal/assistant.TestARunAnswersReceiptIsReadAtTheRunsTrust",
@@ -252,16 +262,10 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/prompts/endings.go:endingAccounts": {vendor, []string{
 		"internal/agent/prompts.TestAConversationsEndingsAreFencedUnderTheTurnsToken",
 	}},
-	// THE TASK A BUSY SEAT'S RUN WAS ASKED, as a wake's triage reads it
-	// beside the wake (ADR-0168): the turn's ask as its record keeps it, a
-	// harness-side record whose writer the row does not keep, so the rule for
-	// a kept session (ExecutorSession), read at the least trust.
-	"internal/agent/prompts/triage.go:BuildWakeTriage": {vendor, []string{
-		"internal/agent/prompts.TestATriageReadsTheWakeAndTheTaskInTheirFences",
-	}},
 	// THE TASKS A WORKING SEAT'S RUNS WERE ASKED, as its intake reads them beside
-	// the new work (ADR-0169): each as its run's record keeps it, so by the
-	// triage's rule (ExecutorSession), read at the least trust.
+	// the new work (ADR-0169): each as its run's record keeps it, a harness-side
+	// record whose writer the row does not keep, so by the rule for a kept
+	// session (ExecutorSession), read at the least trust.
 	"internal/agent/prompts/intake.go:intakeRun": {vendor, []string{
 		"internal/agent/prompts.TestAnIntakeReadsEveryWordSomebodyWroteInItsFence",
 	}},

@@ -604,7 +604,7 @@ func TestEveryOpenCodePackTrimsAtTheTakesBounds(t *testing.T) {
 	if _, err := NewOpenCode().PackSave(t.Context(), box, "node:1", session); err != nil {
 		t.Fatal(err)
 	}
-	saved := packedBy(t, box)
+	saved := packedBy(t.Context(), t, box)
 	for _, want := range []string{trimRelVar + "=" + shellword.Quote(openCodeRelease()) + "\n",
 		trimStartVar + "=" + cursor + "\n"} {
 		if !strings.Contains(saved, want) {

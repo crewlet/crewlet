@@ -679,6 +679,15 @@ const (
 	RecallLogMissingMark = recallLogMissingMark
 )
 
+// QwenNamed is the parts of Qwen Code's script that name the file session's
+// requests are recorded in ([qwenPointer]), from what the session holds as its
+// harness starts ("yes" to continued where it goes on in one) to its end.
+func QwenNamed(p Paths, session, continued string) (before, after string) {
+	start, stop := qwenPointer(p)
+	return "s=" + shellword.Quote(session) + " k=" + continued + "\n" + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n" + qwenRequestsFrom() +
+		start, stop
+}
+
 // QwenRecallParts are the parts of Qwen Code's script that keep its debug log and
 // read it with the session's chat file.
 func QwenRecallParts(p Paths) (start, read string) {
@@ -760,7 +769,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		tracesBefore, traces := museTraces(p)
 		return s + childrenBefore + tracesBefore, traces + children
 	case QwenCodeName:
-		return s + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n", qwenOwn(p) + "\n" + qwenLost()
+		return s + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n" + qwenRequestsFrom(), qwenOwn(p) + "\n" + qwenLost()
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""
@@ -801,6 +810,10 @@ func GrokCaptureJob(t *testing.T, p Paths, runtime, status string) {
 		"INSERT INTO capture_sessions(session_id, safe_session) VALUES ('s', 's')", "INSERT INTO capture_jobs(job_id, session_id, "+
 			"from_turn, through_turn, status) VALUES ('cap_1', 's', 0, 0, '"+status+"')")
 }
+
+// PutOnSignal is a script's traps for a signal before its harness's
+// ([putOnSignal]).
+func PutOnSignal(put string) string { return putOnSignal(put) }
 
 // OverScript is a script that runs harness as a runner's does, ended under
 // [overWatch] once over holds, its status and what the watch made of it printed.
@@ -873,4 +886,36 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
 	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
+}
+
+// AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
+func AgyScript(p Paths) string { return agyScript(sandbox.RunRequest{}, Session{}, p) }
+
+// QwenScript is the whole script of a Qwen Code run that starts session
+// ([qwenScript]).
+func QwenScript(p Paths, session string) string {
+	return qwenScript(sandbox.RunRequest{Brief: "x"}, Session{ID: session}, p, sandbox.JobStopGrace)
+}
+
+// ClaudeThreads is the parts of a Claude Code run's script that name session's
+// sub-agents for the live count: its `crthreads` ([claudeThreads]), and the
+// watcher that keeps them named ([threadsWatch]), start and stop.
+func ClaudeThreads(p Paths, session string) (define, start, stop string) {
+	start, stop = threadsWatch()
+	return "s=" + session + "\n" + claudeThreads(p), start, stop
+}
+
+// KimiThreads is the part of a Kimi Code run's script that names the agents of
+// session, which it continues, for the live count: its `crthreads`
+// ([kimiThreads]), after the lines each held already ([kimiLinesBefore]).
+func KimiThreads(p Paths, session string) string {
+	return "s=" + session + "\n" + kimiLinesBefore(p) + kimiThreads(p)
+}
+
+// MuseThreads is the part of a Muse Code run's script that names the subagents
+// of session, which it continues, for the live count: its `musechildren`
+// ([museChildrenNamed]), after the lines each held already ([museChildUsage]).
+func MuseThreads(p Paths, session string) string {
+	before, _ := museChildUsage(p)
+	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
 }

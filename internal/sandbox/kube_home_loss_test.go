@@ -289,7 +289,7 @@ func TestAKeptHomesLossIsLoggedWhereTheStoreIsDown(t *testing.T) {
 	uses := &lossUses{KubeUses: f.uses}
 	uses.down.Store(true)
 	homes := f.homesOver(t, "f1eet/node-2", time.Time{}, uses)
-	if err := homes.Meter(t.Context(), nil); err != nil {
+	if _, err := homes.Meter(t.Context(), nil); err != nil {
 		t.Errorf("the meter's pass = %v, want it to read no record of a kept home", err)
 	}
 	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
@@ -558,7 +558,7 @@ func TestATakenHomeIsRecordedTakenHoweverItsTakeEnds(t *testing.T) {
 			takenBy(t, r.homes, r.read, "t2")
 			r.uses.down.Store(false)
 			for range 2 {
-				if err := r.homes.Meter(t.Context(), nil); err != nil {
+				if _, err := r.homes.Meter(t.Context(), nil); err != nil {
 					t.Errorf("Meter: %v", err)
 				}
 			}
@@ -821,7 +821,7 @@ func TestATakenHomeIsRecordedTakenByWhateverEndsItsBox(t *testing.T) {
 		{"the meter, of a pod its node left", func(t *testing.T, f *kubeFixture, _ *sandbox.KubeHomes, box sandbox.Sandbox) {
 			f.cluster.End(box.ID(), corev1.PodFailed, "Error")
 			f.cluster.Advance(sandbox.KubeEndedGrace + time.Minute)
-			if err := f.homes(t, "f1eet/node-2").Meter(t.Context(), nil); err != nil {
+			if _, err := f.homes(t, "f1eet/node-2").Meter(t.Context(), nil); err != nil {
 				t.Errorf("Meter: %v", err)
 			}
 		}},

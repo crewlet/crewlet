@@ -45,6 +45,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/version"
 )
@@ -110,13 +111,31 @@ func seatNamed(t *testing.T, c *Company, name string) *org.Role {
 
 // runOn is what seat's executor launches with on the head of its
 // chain, over the given seat environment.
-func runOn(t *testing.T, c *Company, seat *org.Role, seatEnv map[string]string) executorRun {
+func runOn(t *testing.T, c *Company, seat *org.Role, seatEnv map[string]string) boxedRun {
 	t.Helper()
 	member, err := c.Models.Head(seat, phase.Execute)
 	if err != nil {
 		t.Fatalf("%s's executor chain: %v", seat.Name, err)
 	}
-	return newExecutorRun(member.Provider.(*harness.Provider), runEnv{env: seatEnv})
+	agent := member.Provider.(*harness.Provider)
+	return boxedRun{executorRun: newExecutorRun(agent), executorEnv: newExecutorEnv(agent, runEnv{env: seatEnv})}
+}
+
+// boxedRun is both halves of what a launch hands its box: the entry's own and
+// the environment.
+type boxedRun struct {
+	executorRun
+	executorEnv
+}
+
+// launchEnvironment is what a launch of seat under c, read now, assembles
+// ([Engine.runEnvironment] over [Engine.launchValues]).
+func launchEnvironment(ctx context.Context, e *Engine, c *Company, seat *org.Role, settings *org.RoleSandbox,
+	defaults []sandbox.SetupStep, boxDefaults []seataccess.BoxDefault) runEnv {
+
+	return e.runEnvironment(ctx, c, seat, settings, defaults, boxDefaults,
+		e.launchValues(ctx, c, e.Company(), seat, settings, defaults, boxDefaults,
+			declaredEnv(seat, settings, defaults, boxDefaults)))
 }
 
 // AN API-KEY ENTRY'S BOX IS HANDED THE KEY ITS OWN CALLS USE, RESOLVED.
@@ -190,7 +209,7 @@ roles:
 		{"CLAUDE_CODE_USE_BEDROCK": "1"},
 	} {
 		run := runOn(t, c, seat,
-			e.runEnvironment(t.Context(), nil, seat, &org.RoleSandbox{Env: own}, nil, nil).env)
+			launchEnvironment(t.Context(), e, nil, seat, &org.RoleSandbox{Env: own}, nil, nil).env)
 		for name, value := range own {
 			if run.env[name] != value {
 				t.Errorf("%v: %s = %q, want the seat's own", own, name, run.env[name])
@@ -204,7 +223,7 @@ roles:
 	// A seat that brings no sign-in still gets the entry's, or this would
 	// just be an entry whose key never travels.
 	run := runOn(t, c, seat,
-		e.runEnvironment(t.Context(), nil, seat, &org.RoleSandbox{Env: map[string]string{"GITHUB_TOKEN": "ghp_x"}}, nil, nil).env)
+		launchEnvironment(t.Context(), e, nil, seat, &org.RoleSandbox{Env: map[string]string{"GITHUB_TOKEN": "ghp_x"}}, nil, nil).env)
 	if run.env["ANTHROPIC_API_KEY"] != "sk-ant-company" || run.env["GITHUB_TOKEN"] != "ghp_x" {
 		t.Errorf("a seat with no sign-in of its own: run environment %v", run.env)
 	}

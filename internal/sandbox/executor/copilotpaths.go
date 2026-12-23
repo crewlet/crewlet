@@ -68,6 +68,12 @@ func (p Paths) CopilotNotesState() string { return p.WorkDir() + "/copilot-notes
 // never in the home, removed as each ask ends and by the clear.
 func (p Paths) CopilotGuardDir() string { return p.WorkDir() + "/copilot-guard" }
 
+// CopilotPoint is the scratch of the question where the box compacts
+// ([Copilot.readBoxPoint]): a home of its own with the person's sign-in and
+// settings, an empty directory to start in and the answer. Beside the run's
+// other artefacts, removed as the question ends and by the clear.
+func (p Paths) CopilotPoint() string { return p.WorkDir() + "/copilot-point" }
+
 // CopilotSkills is the home's skills directory, which Copilot lists every
 // `<dir>/SKILL.md` of at launch (measured on 1.0.129), where a run copies its
 // checkouts' skills ([Copilot.checkoutHome]).

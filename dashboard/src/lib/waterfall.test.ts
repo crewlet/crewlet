@@ -465,8 +465,8 @@ describe("buildWaterfall", () => {
     expect(byId(w.spans, "turn").end).toBe(review.end);
   });
 
-  // AN AUXILIARY CALL IS NO SPAN OF THE TURN: wake triage is the ledger's
-  // alone, so its spend record draws no worker under any phase.
+  // AN AUXILIARY CALL IS NO SPAN OF THE TURN: it is the ledger's alone, so a
+  // record that names the turn draws no worker under any phase.
   test("an auxiliary spend record is drawn as no span of the turn", () => {
     const { events, phases } = settledTurn();
     const w = buildWaterfall({
@@ -474,8 +474,8 @@ describe("buildWaterfall", () => {
         ...events,
         event("agent_turn_completed", 11_100),
         event("auxiliary_spend", 900, {
-          stage: "turn",
-          purpose: "wake_triage",
+          stage: "operator",
+          purpose: "assistant_turn",
           model: "haiku",
           calls: 1,
           started_at: iso(500),

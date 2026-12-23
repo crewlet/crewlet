@@ -86,6 +86,7 @@ func fullEnding() executorkeep.Ending {
 		LastWord: &executorkeep.CapturePlace{LaunchSeq: 2, CaptureSeq: 1},
 		SpentSessions: []executorkeep.SpentSession{{Session: "s-ran-out",
 			Loss: executorkeep.LossContextExhausted}},
+		Unstarted: &executorkeep.Unstarted{Session: "s-did-not-start", Times: 1},
 		NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossCaptureLate,
 			Instead: executorkeep.InsteadOlder,
 			Older:   &executorkeep.CapturePlace{LaunchSeq: 1, CaptureSeq: 2}, Detail: "a newer capture was being kept"}},
@@ -538,7 +539,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 
 // harnessSetOf is one harness's set with every field set.
 func harnessSetOf(handle, harness string) executordomain.HarnessSet {
-	return executordomain.HarnessSet{Handle: handle, Harness: harness,
+	return executordomain.HarnessSet{Handle: handle, Harness: harness, Version: "1.5",
 		Files:    []executordomain.HarnessFile{harnessFileOf(handle, harness, "MEMORY.md")},
 		LeftOuts: []executordomain.HarnessLeftOut{{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}}
 }
@@ -561,13 +562,23 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 			Unloaded: true, Binary: true, StateFile: true}},
 		LeftOut: harnessLeftOuts(),
 		Beside:  map[string]string{"skills/deploy/SKILL.md": executorkeep.FileDigest(captured)},
-		Unless:  "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
+		Together: []executorkeep.Together{{Path: "memory.sqlite", Digest: executorkeep.FileDigest(captured),
+			With: []string{"summaries"}, Again: []string{"summaries"}}},
+		Unless: "op-final", FiledAt: time.Unix(1_700_000_000, 0).UTC()}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
 	fresh statelog.Freshness) (executordomain.HarnessRead, error) {
 	l.asked("harness_set", fresh)
 	return executordomain.HarnessRead{Set: harnessSetOf(handle, harness), Position: atLog(5), Complete: true}, nil
+}
+
+func (l *logbook) HarnessInstants(_ context.Context, _, _ string, fresh statelog.Freshness) (
+	executordomain.HarnessInstants, error) {
+	l.asked("harness_instants", fresh)
+	at := time.Unix(1_700_000_000, 0).UTC()
+	return executordomain.HarnessInstants{Version: "1.5", Files: map[string]time.Time{"MEMORY.md": at},
+		Turns: map[string]time.Time{endedTurn: at}, Lost: map[string]time.Time{"gone.md": at}, SeatRemovedAt: at, Complete: true}, nil
 }
 
 func (l *logbook) HarnessSets(_ context.Context, handle, after string,
@@ -607,8 +618,8 @@ func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
 }
 
 func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
-	handle, harness, path, with string) (executordomain.HarnessResult, error) {
-	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s:%s", handle, harness, path, with), c), nil
+	handle, harness, path string, with []string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s:%s", handle, harness, path, strings.Join(with, "+")), c), nil
 }
 
 func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
@@ -776,6 +787,14 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	whole(t, "a provenance's author", setFile.Entries[0].Provenance.Authors[0])
 	hereSet, err := here.HarnessSet(ctx, "swe", "claude-code", linearizable)
 	sameHere(t, "harness set", set, hereSet, err)
+
+	instants, err := reads.HarnessInstants(ctx, "swe", "claude-code", linearizable)
+	if err != nil {
+		t.Errorf("harness instants = (%+v, %v)", instants, err)
+	}
+	whole(t, "a harness set's instants", instants)
+	hereInstants, err := here.HarnessInstants(ctx, "swe", "claude-code", linearizable)
+	sameHere(t, "harness instants", instants, hereInstants, err)
 
 	sets, err := reads.HarnessSets(ctx, "swe", "codex", linearizable)
 	if err != nil || sets.Next != "codex+1" || len(sets.Sets) != 1 {
@@ -1003,6 +1022,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	turn := harnessTurnOf("claude-code")
 	whole(t, "the case's harness turn", turn)
 	whole(t, "the case's turn provenance", turn.Provenance)
+	whole(t, "the case's store its files are kept with", turn.Together[0])
 	whole(t, "the case's file change", turn.Files[0])
 	whole(t, "the case's file base", *turn.Files[0].Base)
 	whole(t, "the case's base entry", turn.Files[0].Base.Entries[0])
@@ -1019,8 +1039,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a harness write on a node with no object store crossed as %v", err)
 	}
 	for name, write := range map[string]func() (executordomain.HarnessResult, error){
-		"remove_harness_file:swe:claude-code:memory/b.md:memory/of-b": func() (executordomain.HarnessResult, error) {
-			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md", "memory/of-b")
+		"remove_harness_file:swe:claude-code:memory/b.md:memory/of-b+b.txt": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md", []string{"memory/of-b", "b.txt"})
 		},
 		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")

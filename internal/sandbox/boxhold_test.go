@@ -304,7 +304,9 @@ func TestALaunchThatEndedWhileItWaitedTakesNoBox(t *testing.T) {
 		t.Run("with the box held, "+name, func(t *testing.T) {
 			t.Parallel()
 			ctx, stop := context.WithCancel(t.Context())
-			holds := &launchHolds{of: &boxClaims{}, turn: "t1", fence: func() error { stop(); return refused }}
+			req := launchReq("t1")
+			req.Fence = func() error { stop(); return refused }
+			holds := newCoordRig(t).coordinator.holdsOf(req)
 			defer holds.end()
 			if err := holds.wait(ctx, "box-1"); !errors.Is(err, want) {
 				t.Errorf("the box held once the launch ended = %v, want %v", err, want)
@@ -337,9 +339,9 @@ func TestAStaleLaunchLeavesTheBoxItsTurnsNewLaunchRunsIn(t *testing.T) {
 		stale, asked := request(), 0
 		stale.Fence = func() error {
 			switch asked++; asked {
-			case 1:
+			case 1, 2:
 				return nil
-			case 2: // PASSED, and the seat moves right after
+			case 3: // PASSED right before it asks for the box, and the seat moves right after
 				if err := rig.recoverSeat(t.Context(), "node-a/again", rigLease.Epoch+1); err != nil {
 					t.Fatalf("RecoverSeat: %v", err)
 				}
@@ -368,6 +370,52 @@ func TestAStaleLaunchLeavesTheBoxItsTurnsNewLaunchRunsIn(t *testing.T) {
 		}
 		if n := len(rig.runner.Started()); n != before+1 {
 			t.Errorf("%d jobs started, want the new launch's alone", n-before)
+		}
+	})
+}
+
+// A LAUNCH A PERSON STOPPED WHILE IT WAITED FOR ITS BOX TAKES NONE, the seat
+// resumed before the wait was over, so its fence is open again: taken, the home
+// would be deleted as the stopped run's row refuses the box.
+//
+// Mutation: ask the fence alone with the box held, and this goes red.
+func TestALaunchStoppedWhileItWaitedForItsBoxLeavesTheHome(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, _, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider { return p })
+		box := leaveBox(t, rig, logbook, m).SandboxID
+		before := len(rig.runner.Started())
+		req := continuingBase("t3", frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's")))
+		req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
+		release, held := rig.coordinator.HoldBox(box)
+		if !held {
+			t.Fatal("the box is held already")
+		}
+		ended := make(chan error, 1)
+		go func() {
+			_, err := rig.coordinator.Launch(t.Context(), m, req)
+			ended <- err
+		}()
+		synctest.Wait()
+		if len(ended) != 0 {
+			t.Fatalf("the launch waited for no box: %v", <-ended)
+		}
+		if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+			t.Fatalf("StopSeat: %v", err)
+		}
+		release()
+		if err := <-ended; !errors.Is(err, ErrRunEnding) {
+			t.Errorf("the stopped launch = %v, want %v", err, ErrRunEnding)
+		}
+		records, err := store.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, found := recordFor(records, "t2"); !found || r.Gone != "" || r.TakenBy != "" {
+			t.Errorf("the record of the home it waited for = %+v, %v; want it waiting, taken by nobody", r, found)
+		}
+		if killed := rig.provider.KilledIDs(); slices.Contains(killed, box) || len(rig.runner.Started()) != before {
+			t.Errorf("the stopped launch deleted %v and started %d jobs, want neither", killed, len(rig.runner.Started())-before)
 		}
 	})
 }

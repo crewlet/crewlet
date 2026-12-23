@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/errorcount"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -68,6 +70,19 @@ const (
 	// starts a new run; one raised sooner is dated from its run's first raise,
 	// so a flapping condition reaches a person as a steady one.
 	RelapseWindow = DeferralGrace
+
+	// SettledAfter is how long an alarm's run lasts before the node counts it as a
+	// condition that stays ([coord.AlarmMark.Settled]), which is what the Advisor
+	// makes a finding of. Past a server's restart, and past the five minutes the
+	// fast burn pair's short window takes to read a fault as over: one gone sooner
+	// is nobody's to look into.
+	SettledAfter = 10 * time.Minute
+
+	// ExplainsFor is how long after it cleared an alarm still explains the lines at
+	// error it caused ([Explains]): as long as a name counts after its last line, and
+	// five minutes for that line to come after the clear, as a retry gives up. For
+	// less, what the alarm explained would read as a fault of its own once it is gone.
+	ExplainsFor = errorcount.Within + 5*time.Minute
 
 	// FloorCacheStale is how old a cached trim floor may be before the node
 	// stops answering from it: four heartbeats, as every cached coordination
@@ -133,12 +148,13 @@ const (
 	// volume hovering at the raise keeps one alarm up rather than flapping.
 	VolumeClearFactor = 1.25
 
-	// BoxMemoryHeldAlarm is how long a launch may wait for its node's box line
-	// before the line is the problem. A JUDGEMENT CALL, as no run's length is
-	// measured to anchor it: ten minutes is past a burst of launches waiting
-	// on runs about to end, and short of a working day lost to a full line.
-	// Lower, a busy healthy node alarms; higher, a starved one stays quiet.
-	BoxMemoryHeldAlarm = 10 * time.Minute
+	// BoxRoomHeldAlarm is how long a run may wait for room, on its node or in the
+	// quota of its box's namespace, before the room is the problem. A JUDGEMENT
+	// CALL, as no run's length is measured to anchor it: ten minutes is past a
+	// burst of messages waiting on runs about to end, and short of a working day
+	// lost to a full node. Lower, a busy healthy node alarms; higher, a starved
+	// one stays quiet.
+	BoxRoomHeldAlarm = 10 * time.Minute
 
 	// SpendUnreadWindow is how long a launch whose spend Crewlet could not
 	// read whole keeps `spend_unread` up: a seat's daily cap, the shortest
@@ -318,11 +334,14 @@ const (
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 
-	// The node's boxes' harness runs, on the line its memory keeps for them
+	// The runs in boxes on the node's machine and the room it has for them
 	// (docs/guides/deployment.md, "The boxes' line"): a harness whose largest
-	// resumed session the line cannot hold, and launches waiting for it.
-	KindBoxLineShort  Kind = "box_line_short"
-	KindBoxMemoryHeld Kind = "box_memory_held"
+	// resumed session does not fit in it, and launches waiting for some.
+	KindBoxLineShort Kind = "box_line_short"
+	KindBoxRoomHeld  Kind = "box_room_held"
+	// KindBoxQuotaHeld is the node's too: its agents whose boxes are pods, waiting for
+	// room in the quota of their namespace, which the whole company's boxes share.
+	KindBoxQuotaHeld Kind = "box_quota_held"
 	// KindRunHoldTurnedAway is the node's: runs it launched, held open for work
 	// still running, whose reports the fleet has not taken.
 	KindRunHoldTurnedAway Kind = "run_hold_turned_away"
@@ -416,9 +435,14 @@ type Reading struct {
 	// BackupMaxAge is a deployment that wants no backup policy, not an alarm.
 	// Per DOMAIN ([ReportInputs.BackupMaxAge]). BackupAge is a pointer for
 	// HeadroomFraction's reason: zero is reassuring (verified this second), nil
-	// is "none ever recorded", and the condition says so in words.
-	BackupAge    *time.Duration
-	BackupMaxAge time.Duration
+	// is "none ever recorded", and the condition says so in words. LogAge is how
+	// long the log has existed, nil where unknown: what "none" is judged by.
+	// BackupEarlier is that the newest is of the log before it was re-anchored, which
+	// no age excuses: BackupAge is nil beside it.
+	BackupAge     *time.Duration
+	BackupEarlier bool
+	BackupMaxAge  time.Duration
+	LogAge        *time.Duration
 
 	// TrimBlockedFor is how long the trim has been unable to advance, and
 	// TrimBlockedBy names the term holding it. Per DOMAIN.
@@ -609,8 +633,9 @@ type Reading struct {
 	// the bound on that, and HarnessMemoryOldest how long the oldest has waited.
 	// ...Seat is the seat using the most of its own bound and ...SeatUsed how
 	// much of it, 1 being all. ...Unread is how many of their records do not read
-	// and ...UnreadSeat the seat of the first. As the maintenance duty's holder
-	// last read them: zero on every other node.
+	// and ...UnreadSeat the seat of the first. ...MissingKey is a keyring key some
+	// of it is sealed under that no node says it holds. As the maintenance duty's
+	// holder last read them: zero on every other node.
 	HarnessMemoryWaits                        int
 	HarnessMemoryBytes, HarnessMemoryMaxBytes int64
 	HarnessMemoryOldest                       time.Duration
@@ -618,6 +643,7 @@ type Reading struct {
 	HarnessMemorySeatUsed                     float64
 	HarnessMemoryUnread                       int
 	HarnessMemoryUnreadSeat                   string
+	HarnessMemoryMissingKey                   string
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
@@ -650,19 +676,31 @@ type Reading struct {
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
-	// than the node's box line, the one furthest past it; "" where every one
-	// fits, or the node keeps no line. BoxLine is the line, BoxLineMost that
-	// run's peak, and BoxLineResumes the largest session the harness resumes
-	// within the line, in plaintext bytes.
+	// than the node has for its boxes, the one furthest past it; "" where every
+	// one fits, or the node keeps nothing for boxes. BoxLine is what it has,
+	// BoxLineMost that run's peak, and BoxLineResumes the largest session the
+	// harness resumes within it, in plaintext bytes.
 	BoxLineHarness                       string
 	BoxLine, BoxLineMost, BoxLineResumes int64
 
-	// BoxMemoryHeld is how many launches on this node wait for its box line
-	// now, BoxMemoryHeldSeat the seat of the one waiting longest and
-	// BoxMemoryHeldFor how long it has. Zero where none waits.
-	BoxMemoryHeld     int
-	BoxMemoryHeldSeat string
-	BoxMemoryHeldFor  time.Duration
+	// BoxRoomHeld is how many runs wait for room on this node now, each a launch's
+	// or that of an agent with none whose messages wait, BoxRoomHeldSeat the seat of
+	// the one waiting longest and BoxRoomHeldFor how long it has. BoxRoomLacksMemory
+	// and BoxRoomLacksCPU are what the first in line needs past what is free, in
+	// bytes and thousandths of a core. Zero where none waits.
+	BoxRoomHeld                         int
+	BoxRoomHeldSeat                     string
+	BoxRoomHeldFor                      time.Duration
+	BoxRoomLacksMemory, BoxRoomLacksCPU int64
+
+	// BoxQuotaHeld is how many of this node's agents with no run have messages
+	// waiting for room in the quota of the boxes' namespace, BoxQuotaHeldSeat and
+	// BoxQuotaHeldFor the one waiting longest and for how long, and BoxQuotaLacks
+	// what the quota lacks for the first in line, in words. Zero where none waits.
+	BoxQuotaHeld     int
+	BoxQuotaHeldSeat string
+	BoxQuotaHeldFor  time.Duration
+	BoxQuotaLacks    string
 
 	// HoldsTurnedAway is how many runs this node launched are held open while the
 	// engine has turned their boxes' reports away for a whole check interval,
@@ -1074,8 +1112,8 @@ type AlarmDomain struct {
 	// empty. One log wherever Term is set: a held trim's entry carries that
 	// log's own instant and count. Otherwise every log measured identically is
 	// carried once, naming them all, and each surface renders what it is given:
-	// a young fleet's missing backup was printed once per log under a headline
-	// that already said it.
+	// a missing backup was printed once per log under a headline that already
+	// said it.
 	Domains []string `json:"domains"`
 
 	// Detail is these logs' measurement, in the operator's units; under
@@ -1132,6 +1170,19 @@ type rule struct {
 	// this reading: its instance is neither raised nor cleared ([Unjudged]).
 	unread func(s MCPServerCondition) bool
 
+	// halts marks a condition under which work stands still until a person ends
+	// it: nothing the engine does will, so it is settled as it is raised.
+	halts bool
+
+	// environment marks a state of the machine or of the fleet's shared parts (a
+	// volume, a pool, a clock, a feed, an applier): while it stands on a node, what
+	// fails there looks like the engine's own fault and is put down to it.
+	environment bool
+
+	// explains is the names of the lines at error this condition is made of, or
+	// logs for as long as it stands, on whichever node logs them ([Explains]).
+	explains []string
+
 	// local marks a node-wide condition judged from what a node measures of
 	// itself alone (its own store, recorder and objective meter), which a
 	// node running no state log judges on its own table too ([LocalKinds],
@@ -1147,8 +1198,9 @@ func (rule rule) perEntry() bool { return rule.model != nil || rule.server != ni
 // table is every alarm this engine can raise, in the order they are reported.
 var table = []rule{
 	{
-		kind:  KindApplyLag,
-		title: "A server is falling behind",
+		kind:        KindApplyLag,
+		environment: true,
+		title:       "A server is falling behind",
 		person: "A server is behind on the company's recent changes, so it takes on no new agents. " +
 			"Check it if it does not catch up.",
 		fires: func(r Reading) (string, bool) {
@@ -1167,8 +1219,10 @@ var table = []rule{
 		// Per log, and at once: nothing the node does on its own ends a halt
 		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
 		// [KindReadRefusals], so one stop is one alarm.
-		kind:  KindLogStopped,
-		title: "A server stopped applying changes",
+		kind:        KindLogStopped,
+		halts:       true,
+		environment: true,
+		title:       "A server stopped applying changes",
 		person: "A server can no longer take in some of the company's changes, so it stopped answering for them. " +
 			"Follow the steps in its details.",
 		perLog: true,
@@ -1189,8 +1243,10 @@ var table = []rule{
 		// Per log, on every node that refuses over it: the one whose rows the log
 		// lost may be the only data node there is. After the stall's grace, since a
 		// stream member that has not caught up reads the same after an election.
-		kind:  KindLogTruncated,
-		title: "The message broker is missing recent changes",
+		kind:        KindLogTruncated,
+		halts:       true,
+		environment: true,
+		title:       "The message broker is missing recent changes",
 		person: "No data was deleted, but the message broker is missing changes a server still has. " +
 			"Some changes are refused until somebody picks which to keep.",
 		perLog: true,
@@ -1201,8 +1257,8 @@ var table = []rule{
 			return r.Rewound.said(), r.Rewound.For > StallGrace
 		},
 		remedy: "First start every data node, and evict one that is gone for good: one " +
-			"that has not reported since the restore is not counted, and what only it " +
-			"holds is lost. Then choose ONE node for the whole restore and run every " +
+			"that has not reported since the restore is not counted, and if it holds " +
+			"what no other node does, it waits for a decision when it is back. Then choose ONE node for the whole restore and run every " +
 			"line's command on it before anything else writes to the logs. A log that " +
 			"`log_stopped` names over the same restore counts too: re-anchor it on the " +
 			"same node. Every other data node then replaces its whole database with that " +
@@ -1211,12 +1267,12 @@ var table = []rule{
 			"from neither. `crewlet retention status` shows which node is ahead on which " +
 			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
 			"if its own rows end within that log and `log_stopped` does not name that log " +
-			"there: stop the other node, move its replicated database aside and start it " +
+			"there: stop the other node, " + MoveAside + " and start it " +
 			"again. Otherwise the command refuses there, and `-force` gives up what only " +
 			"the other node holds. Only the vectors and the usage days are re-anchored on " +
 			"each data node, as their lines say. To give up a node's newer rows, while " +
-			"another data node still serves the log, move its replicated database aside " +
-			"and start it again, or evict it with `crewlet retention evict`. Where none " +
+			"another data node still serves the log, stop it, " + MoveAside +
+			" and start it again, or evict it with `crewlet retention evict`. Where none " +
 			"does, bring the rows and the broker back from one backup with `crewlet " +
 			"restore`. See docs/guides/retention.md, \"Re-anchoring a recreated or " +
 			"restored log\".",
@@ -1308,18 +1364,27 @@ var table = []rule{
 		// One threshold: the newest backup passing backup_max_age (a second clause
 		// on how long the first had held made a 24-hour policy alarm at 48).
 		// Two states, as no backup at all is not an old one: both fire, the detail
-		// says which, and no age is fabricated for the first.
+		// says which, and no age is fabricated for the first. A LOG YOUNGER THAN
+		// THE POLICY is owed none yet: raised at once, every new company opened on
+		// an alarm its schedule clears within the hour, and a real one reads alike.
 		kind:  KindBackupAge,
 		title: "No recent backup",
 		person: "Without a recent verified backup, " +
 			"data logs are not cleaned up and grow until they refuse changes. " +
-			"Take a backup now.",
+			"Take one now, then see why none ran.",
 		fires: func(r Reading) (string, bool) {
 			if r.BackupMaxAge <= 0 {
 				return "", false
 			}
 			// Worded for one log or many: carried once after all their names.
+			if r.BackupEarlier {
+				return fmt.Sprintf("no verified backup has been recorded since the log was "+
+					"re-anchored, and the policy asks for one every %s", spoken(r.BackupMaxAge)), true
+			}
 			if r.BackupAge == nil {
+				if r.LogAge != nil && *r.LogAge <= r.BackupMaxAge {
+					return "", false
+				}
 				return fmt.Sprintf("no verified backup has been "+
 					"recorded, and the policy asks for one every %s",
 					spoken(r.BackupMaxAge)), true
@@ -1329,8 +1394,12 @@ var table = []rule{
 					spoken(r.BackupMaxAge)),
 				*r.BackupAge > r.BackupMaxAge
 		},
-		remedy: "Run `crewlet backup` against any node, whatever its roles, " +
-			"and check whatever was meant to run it; under `backup_floor: " +
+		remedy: "Run `crewlet backup` against any node, whatever its roles; for a log " +
+			"re-anchored since, against one that stands at the log's present " +
+			"generation. Then find why none ran: a data node backs itself up unless " +
+			"`backup.enabled` is false, and its log says why it did not " +
+			"(`backup_schedule_skipped`, `backup_schedule_failed`), most often a " +
+			"disk without the room. Under `backup_floor: " +
 			"operator`, acknowledge each named log's off-host copy with " +
 			"`crewlet retention ack -stream <its stream> -position <n> " +
 			"-taken-at <t>`, n being the sequence the copy reaches and t the " +
@@ -1397,8 +1466,9 @@ var table = []rule{
 	{
 		// Per log: a read refuses on that log's floor, and a floor ahead of this
 		// node is one log's re-anchor.
-		kind:  KindFloorUnknown,
-		title: "A server cannot serve a data log",
+		kind:        KindFloorUnknown,
+		environment: true,
+		title:       "A server cannot serve a data log",
 		person: "A server cannot read a data log's cleanup point, so it refuses reads of that log. " +
 			"If it lasts, check the message broker.",
 		perLog: true,
@@ -1669,8 +1739,9 @@ var table = []rule{
 		// At the stall grace (ADR-0015), to which the feed's schedule is held
 		// ([FeedReopenCeiling]), so a feed down past it has a broker or consumer
 		// still refusing.
-		kind:  KindFeedStopped,
-		title: "A server stopped following changes",
+		kind:        KindFeedStopped,
+		environment: true,
+		title:       "A server stopped following changes",
 		person: "A server's change feed stopped, so agents may be woken late, though nothing is lost. " +
 			"Check the message broker.",
 		fires: func(r Reading) (string, bool) {
@@ -1694,8 +1765,9 @@ var table = []rule{
 			"`changefeed_open_failed` line carries it.",
 	},
 	{
-		kind:  KindMaintenanceOpen,
-		title: "A maintenance window is still open",
+		kind:        KindMaintenanceOpen,
+		environment: true,
+		title:       "A maintenance window is still open",
 		person: "While a capacity maintenance window is open, restarted servers do no work. " +
 			"Finish or cancel the window.",
 		fires: func(r Reading) (string, bool) {
@@ -1725,9 +1797,10 @@ var table = []rule{
 			"it.",
 	},
 	{
-		kind:  KindVolumeLow,
-		local: true,
-		title: "A disk is low on space",
+		kind:        KindVolumeLow,
+		environment: true,
+		local:       true,
+		title:       "A disk is low on space",
 		person: "A disk holding company data may be too full for backups and restores, " +
 			"which then fail partway. " +
 			"Add space to that disk.",
@@ -1742,9 +1815,10 @@ var table = []rule{
 			"store besides, which its detail states in bytes.",
 	},
 	{
-		kind:  KindWALLarge,
-		local: true,
-		title: "A database file has grown large",
+		kind:        KindWALLarge,
+		environment: true,
+		local:       true,
+		title:       "A database file has grown large",
 		person: "A database file has grown large because a backup or reader holds it open, " +
 			"and could fill the disk. " +
 			"Make room on the disk.",
@@ -1769,9 +1843,10 @@ var table = []rule{
 			"no other symptom until the volume fills.",
 	},
 	{
-		kind:  KindPoolStarved,
-		local: true,
-		title: "A server's database is overloaded",
+		kind:        KindPoolStarved,
+		environment: true,
+		local:       true,
+		title:       "A server's database is overloaded",
 		person: "Requests on a server wait for a database connection, so everything there is slower. " +
 			"Allow more connections, or find what holds them.",
 		fires: func(r Reading) (string, bool) {
@@ -1818,8 +1893,9 @@ var table = []rule{
 			"log not yet created.",
 	},
 	{
-		kind:  KindObjectsMissing,
-		title: "Some files cannot be read",
+		kind:     KindObjectsMissing,
+		explains: []string{"artifacts_serve_content_damaged"},
+		title:    "Some files cannot be read",
 		person: "Some company files are missing or damaged in file storage, so they cannot be opened. " +
 			"Restore them from a backup or upload them again.",
 		fires: func(r Reading) (string, bool) {
@@ -1857,8 +1933,9 @@ var table = []rule{
 		// A day old, either bound at four fifths (a seat's own is what one seat
 		// whose memory is not applied meets, the company's what many do), or a
 		// record nobody reads, which no drain ends.
-		kind:  KindHarnessMemoryHeldUp,
-		title: "Saved agent memory is waiting",
+		kind:     KindHarnessMemoryHeldUp,
+		explains: []string{"harness_memory_unread"},
+		title:    "Saved agent memory is waiting",
 		person: "Memory your agents saved has not been stored yet, and some may be lost. Check that every " +
 			"server runs the same version.",
 		fires: func(r Reading) (string, bool) {
@@ -1866,24 +1943,31 @@ var table = []rule{
 				return fmt.Sprintf("%d record(s) of harness memory waiting to be applied cannot be read, the "+
 					"first of seat %s", r.HarnessMemoryUnread, r.HarnessMemoryUnreadSeat), true
 			}
+			missing := ""
+			if r.HarnessMemoryMissingKey != "" {
+				missing = fmt.Sprintf(". Some of it is sealed under key %q, which no node says it holds",
+					r.HarnessMemoryMissingKey)
+			}
 			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
-					"company's %s, and seat %s uses %.0f%% of its own bound",
+					"company's %s, and seat %s uses %.0f%% of its own bound%s",
 					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
-					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed),
+					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
 				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
 					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
 					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
 		},
-		remedy: "The `harness_memory_still_waits` lines name each seat and why. An upgrade left " +
-			"unfinished: finish it, since nothing is applied while a node reads records older than " +
-			"these. A key it is sealed under that is on some nodes only, or on none: give every node the " +
-			"same `secrets.keys`, that key among them. An executor log that refuses writes has an alarm of " +
-			"its own. What waits is applied within a quarter of an hour once it can be. Until then what its " +
-			"seat learns next waits behind it: past the seat's or the company's bound a newer run's memory " +
-			"is refused and named on that run. What still waits after 29 days is dropped, and the seat's Memory " +
-			"page names its files, or only counts them where no node could open it. A record that cannot be " +
-			"read is removed by itself a day after it was taken, and until then no unused file is deleted from " +
-			"the object store. " +
+		remedy: "The `harness_memory_still_waits` and `harness_memory_passed_over` lines name each seat and " +
+			"why. An upgrade left unfinished: finish it, since nothing is applied while a node reads " +
+			"records older than these. A key it is sealed under that no node holds, which this alarm " +
+			"names: put it back in `secrets.keys`, the same on every node. An executor log that refuses " +
+			"writes has an alarm of its own. What waits is applied within a quarter of an hour once it can " +
+			"be. Until then what its seat learns next waits behind it, except behind what is over a day old " +
+			"and no live node was found able to open for an hour: past the seat's or the company's bound a " +
+			"newer run's memory is refused and named on that run. What still waits after 29 days is dropped, and so is, where a " +
+			"newer run's memory needs its room, what no live node can open. The seat's Memory page names " +
+			"its files, or only counts them where no node could open it. A record that cannot be read is " +
+			"removed by itself a day after it was taken, and until then no unused file is deleted from the " +
+			"object store. " +
 			"With no data node running nothing raises this alarm, since a data node's reading does.",
 	},
 	{
@@ -1946,9 +2030,10 @@ var table = []rule{
 		// the detail says which stands past the bound, as that machine's clock is
 		// the one to fix; measured against the member alone, a node read the
 		// member's drift as its own.
-		kind:  KindClockSkew,
-		local: true,
-		title: "A server clock is wrong",
+		kind:        KindClockSkew,
+		environment: true,
+		local:       true,
+		title:       "A server clock is wrong",
 		person: "A server's clock is far off the others', so cleanup may delete files in use " +
 			"and timed decisions go wrong. Turn on time sync there.",
 		fires: func(r Reading) (string, bool) {
@@ -2016,38 +2101,59 @@ var table = []rule{
 		person: "An agent's conversation past a size this server's memory holds starts over " +
 			"instead of continuing. Give the server more memory.",
 		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("%s resumes a session at up to %s of memory, past the %s this node keeps for "+
-					"its boxes' harness runs: a session of more than %s of text starts fresh, and %s more "+
-					"line resumes every one", r.BoxLineHarness, bytesHuman(r.BoxLineMost), bytesHuman(r.BoxLine),
+			return fmt.Sprintf("%s resumes a session at up to %s of memory, past the %s this node has for "+
+					"its boxes' runs: a session of more than %s of text starts fresh, and %s more resumes "+
+					"every one", r.BoxLineHarness, bytesHuman(r.BoxLineMost), bytesHuman(r.BoxLine),
 					bytesHuman(r.BoxLineResumes), bytesHuman(r.BoxLineMost-r.BoxLine)),
 				r.BoxLineHarness != "" && r.BoxLineMost > r.BoxLine
 		},
-		remedy: "A run is admitted against the node's box line, and one whose session would hold more " +
-			"than the whole line is never admitted with it: it starts a session of its own, counted as " +
-			"`node_memory` on crewlet.executor.session.not_continued. Give the node the memory the alarm " +
-			"names (with node.max_box_runs set, the line is that many runs, so raise it too), and restart " +
-			"it, as the line is sized at the start; or run that harness's seats in a cell whose boxes " +
-			"have memory of their own (a container cell with --memory in its run arguments, or " +
-			"kubernetes). See docs/guides/deployment.md, The boxes' line.",
+		remedy: "A run starts only where the node has the memory it may need, and one whose session would " +
+			"hold more than the node has for all its boxes is never started with it: it starts a session " +
+			"of its own, counted as `node_memory` on crewlet.executor.session.not_continued. Give the " +
+			"node the memory the alarm names, raising node.boxes.max_memory_mib where that sets less than " +
+			"it has, and restart it, as the figure is taken at the start; or run that harness's seats in " +
+			"kubernetes boxes, which are on machines of their own. See docs/guides/deployment.md, How " +
+			"many runs a node takes.",
 	},
 	{
-		kind:  KindBoxMemoryHeld,
+		kind:  KindBoxRoomHeld,
 		local: true,
-		title: "Agents wait for a server's memory",
-		person: "Agents on this server wait to start because other agents' runs hold the memory it " +
-			"keeps for them. Give the server more memory.",
+		title: "Agents wait for room on a server",
+		person: "Agents on this server wait to start because other agents' runs fill it. Give it more " +
+			"memory or processors, or add another server.",
 		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("%d launch(es) wait for this node's box line, %s's for %s, past %s",
-					r.BoxMemoryHeld, r.BoxMemoryHeldSeat, spoken(r.BoxMemoryHeldFor), spoken(BoxMemoryHeldAlarm)),
-				r.BoxMemoryHeld > 0 && r.BoxMemoryHeldFor > BoxMemoryHeldAlarm
+			return fmt.Sprintf("%d run(s) wait for room on this node, %s's for %s, past %s%s",
+					r.BoxRoomHeld, r.BoxRoomHeldSeat, spoken(r.BoxRoomHeldFor), spoken(BoxRoomHeldAlarm),
+					roomLacked(r.BoxRoomLacksMemory, r.BoxRoomLacksCPU)),
+				r.BoxRoomHeld > 0 && r.BoxRoomHeldFor > BoxRoomHeldAlarm
 		},
-		remedy: "Every box on the node's host holds its run's weight of the box line until the box is " +
-			"gone, a paused one included, and launches wait for it in arrival order; a paused box " +
-			"whose session is kept is reclaimed for the first of them, one holding the only copy of " +
-			"its work is not. Give the node more memory (with node.max_box_runs set, raise it too) and " +
-			"restart it, or move the waiting seats to a cell whose boxes have memory of their own. The " +
-			"wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
-			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
+		remedy: "Each run in a box on the node's machine holds the memory it may need, and the processors " +
+			"its agent's runs use on average, while its job is at work; a finished run holds none, " +
+			"whatever its box is kept for. A message whose run has no room waits on its agent's inbox, " +
+			"and what else the machine is busy with counts against it. Give the node more memory or " +
+			"processors, raising node.boxes where that sets less than it has, and restart it; or add a " +
+			"node that runs seats. The wait is crewlet.executor.box_room.wait, and sandbox_turn_waits_for_room " +
+			"and sandbox_launch_waits_for_room log what each run needs, what is held and the room there " +
+			"is. See docs/concepts/code-sandbox.md, A message waits for room on its node.",
+	},
+	{
+		kind:  KindBoxQuotaHeld,
+		local: true,
+		title: "Agents wait for room in the Kubernetes quota",
+		person: "Agents wait to start because other agents' runs fill the company's Kubernetes quota. " +
+			"Raise the quota, or let fewer agents run at once.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d of this node's agents wait for room in the quota of their boxes' namespace, "+
+					"%s for %s, past %s%s", r.BoxQuotaHeld, r.BoxQuotaHeldSeat, spoken(r.BoxQuotaHeldFor),
+					spoken(BoxRoomHeldAlarm), firstShort(r.BoxQuotaLacks)),
+				r.BoxQuotaHeld > 0 && r.BoxQuotaHeldFor > BoxRoomHeldAlarm
+		},
+		remedy: "The quota of the boxes' namespace holds every box of the company, whichever node made it, from " +
+			"the pod's creation until it is deleted. A message whose run's box has no room in it waits on its " +
+			"agent's inbox. Raise the quota (boxPods.quota on a company crewlet-operator runs), or lower " +
+			"sandbox.max_concurrent_runs on the agents that run the most at once. The wait is " +
+			"crewlet.executor.box_room.wait at place quota, and sandbox_turn_waits_for_quota logs what the quota " +
+			"is short of. See docs/concepts/code-sandbox.md, A message waits for room in the boxes' quota.",
 	},
 	{
 		kind:  KindRunHoldTurnedAway,
@@ -2193,8 +2299,9 @@ var table = []rule{
 		// repository's maintainer, the one node that can act on it and whose
 		// receiver refuses most such pushes before a committer sees them; held
 		// from every pass's listing, so it stands as long as pushes are refused.
-		kind:  KindCodeCompactionBehind,
-		title: "Pushes to a repository are refused",
+		kind:     KindCodeCompactionBehind,
+		explains: []string{"code_compaction_invalid", "code_compaction_rejected"},
+		title:    "Pushes to a repository are refused",
 		person: "A repository's storage upkeep has fallen behind, " +
 			"so pushes to it are refused until it catches up. " +
 			"Check the server's log for the cause.",
@@ -2527,8 +2634,10 @@ var table = []rule{
 		// clears a condition: the give-up never ends it. The sandbox judged each
 		// failure, so the rule fires at any count (ADR-0015). Read fleet-wide off
 		// the heartbeat of the node holding the seat, which may evaluate no table.
-		kind:  KindExecutorResumeBlocked,
-		title: "An agent's finished work is stuck",
+		kind:     KindExecutorResumeBlocked,
+		explains: []string{"sandbox_resume_failed"},
+		halts:    true,
+		title:    "An agent's finished work is stuck",
 		person: "An agent's finished work waits, and the agent takes nothing new, until a server is fixed. " +
 			"Fix that server's disk, file limit, keys or version.",
 		fires: func(r Reading) (string, bool) {
@@ -2824,6 +2933,36 @@ func spokenSpan(d time.Duration) string {
 		return fmt.Sprintf("%dd", hours/24)
 	}
 	return fmt.Sprintf("%dd %dh", hours/24, hours%24)
+}
+
+// roomLacked says what the first run in line needs past what is free on its
+// node, "" where that is not told.
+func roomLacked(memory, cpu int64) string {
+	var lacks []words.Said
+	if memory > 0 {
+		lacks = append(lacks, words.Said(bytesHuman(memory)+" of memory"))
+	}
+	if cpu > 0 {
+		unit := " cores"
+		if cpu == 1000 {
+			unit = " core"
+		}
+		cores := strconv.FormatFloat(math.Ceil(float64(cpu)/10)/100, 'f', -1, 64)
+		lacks = append(lacks, words.Said(cores+unit))
+	}
+	if len(lacks) == 0 {
+		return ""
+	}
+	return firstShort(words.And(lacks))
+}
+
+// firstShort ends a wait's sentence with what the first in line is short of, nothing
+// where that is not told.
+func firstShort(lacks string) string {
+	if lacks == "" {
+		return ""
+	}
+	return ": the first in line is short of " + lacks
 }
 
 // mcpRemedy is an MCP alarm's remedy, ending with where a person reads the
@@ -3148,6 +3287,26 @@ func PerModelKinds() []Kind {
 // [PerModelKinds].
 func PerServerKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.server != nil })
+}
+
+// EnvironmentKinds is every alarm about a state of the machine or of the fleet's
+// shared parts, in table order: what fails beside one may be its doing.
+func EnvironmentKinds() []Kind {
+	return kindsWhere(func(r rule) bool { return r.environment })
+}
+
+// Halts reports whether work stands still under kind until a person ends it.
+func Halts(kind Kind) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool { return r.halts }), kind)
+}
+
+// Explains reports whether the line at error named event is put down to kind while it
+// stands, and for [ExplainsFor] after: any line of the node it stands on (here) for an
+// environment kind, and the lines a kind is made of wherever they are logged.
+func Explains(kind Kind, event string, here bool) bool {
+	return slices.Contains(kindsWhere(func(r rule) bool {
+		return r.environment && here || slices.Contains(r.explains, event)
+	}), kind)
 }
 
 // kindsWhere is the table's kinds whose rule holds, in table order.

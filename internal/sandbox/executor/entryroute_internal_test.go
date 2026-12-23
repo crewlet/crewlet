@@ -80,16 +80,16 @@ func TestACarriedSessionContinuesOnlyUnderTheEntryItRanUnder(t *testing.T) {
 }
 
 // EVERY ENDPOINT A RUNNER DECLARES IS ITS ENTRY'S ROUTE. An entry's identity
-// is built from the variables its profile declares a route
-// (harnessprofile.Profile.RouteEnv), so an endpoint missing there lets an
-// entry whose endpoint moved keep it. Every runner declares, with its role,
-// each variable that moves, signs or shapes its requests ([router]): every
-// endpoint is in the route, every role valid, and every pin that hands the run
-// a value of the entry's env hands its own declared variable's.
+// is built from its profile's route (harnessprofile.Profile.RouteEnv), so an
+// endpoint missing there lets an entry whose endpoint moved keep it: every one a
+// runner declares ([router]) is in it, every role is valid, and every pin that
+// hands the run a value of the entry's env hands its own declared variable's.
 //
-// Mutation: drop a runner's declaration (Muse's), an endpoint from identity_env
-// (Grok's GROK_MODELS_BASE_URL, Copilot's GH_HOST) or a pinned one from its
-// runner's declaration (Qwen's), or pin one variable from another's: red.
+// AND EVERY SIGNING NAME ONE DECLARES IS A SIGN-IN OF ITS PROFILE'S, or a launch
+// could not tell whose it is.
+//
+// Mutation: drop a signing name from sign_in_routes, a runner's declaration, an
+// endpoint from identity_env or a pinned one from its runner's: red.
 func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 	t.Parallel()
 	for _, h := range Registered() {
@@ -132,14 +132,37 @@ func TestEveryEndpointARunnerDeclaresIsItsEntrysRoute(t *testing.T) {
 					}
 				}
 			}
-			route := profile.RouteEnv()
+			route := profile.RouteEnv(entry)
 			for _, v := range declared {
 				switch {
 				case !v.Role.Valid():
 					t.Errorf("%s declares %s with the role %q, which is none", h.Name(), v.Name, v.Role)
-				case v.Role == roleEndpoint && !slices.Contains(route, v.Name):
+				case v.Role == roleEndpoint && !slices.Contains(route, v.Name) &&
+					(!harnessprofile.IsCredentialName(v.Name) || !profile.IsAddress(v.Name)):
+					// ONE NAMED LIKE A CREDENTIAL (pi's KIMI_OAUTH_HOST) is in its
+					// sign_in_routes alone: identity_env takes none.
 					t.Errorf("%s declares %s an endpoint, and its profile's route (identity_env, the "+
 						"sign_in_env switches) leaves it out: add it to identity_env", h.Name(), v.Name)
+				case v.Role == roleSigns && !profile.IsSignIn(v.Name) && !profile.IsAddress(v.Name):
+					t.Errorf("%s declares %s to sign its requests, and its profile's sign_in_routes leave "+
+						"it out, so a launch can't tell whose sign-in it is: add it to its route", h.Name(), v.Name)
+				}
+			}
+			// AND EACH ADDRESS IS OF A ROUTE that says what signs in there.
+			for _, name := range profile.IdentityEnv {
+				routed := name == profile.ProviderNamedBy ||
+					slices.ContainsFunc(profile.SignInRoutes, func(r harnessprofile.SignInRoute) bool {
+						return slices.Contains(slices.Concat(r.Address, r.Endpoint, r.Place), name)
+					})
+				if !routed {
+					t.Errorf("%s's identity_env holds %s, and no route of its sign_in_routes does", h.Name(), name)
+				}
+			}
+			for _, r := range profile.SignInRoutes {
+				for _, name := range slices.Concat(r.Address, r.Endpoint, r.Place) {
+					if !slices.Contains(profile.IdentityEnv, name) && !harnessprofile.IsCredentialName(name) {
+						t.Errorf("%s's route %s has the address %s, and identity_env leaves it out", h.Name(), r.ID, name)
+					}
 				}
 			}
 		})
@@ -160,7 +183,8 @@ func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
 		"ALIBABA_CODING_PLAN_CN_BASE_URL", "ALIBABA_TOKEN_PLAN_BASE_URL", "ALIBABA_TOKEN_PLAN_CN_BASE_URL",
 		"ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
 		"ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
-		"ARCEE_BASE_URL", "AWS_BEDROCK_BASE_URL", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL",
+		"ARCEE_BASE_URL", "AWS_BEDROCK_BASE_URL", "AWS_CONFIG_FILE", "AWS_DEFAULT_PROFILE",
+		"AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL",
 		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_PROFILE", "AWS_REGION", "AZURE_FOUNDRY_BASE_URL",
 		"AZURE_OPENAI_ENDPOINT", "CUSTOM_BASE_URL", "GCLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT",
 		"HERMES_CODEX_BASE_URL", "HERMES_INFERENCE_PROVIDER", "VERTEX_PROJECT_ID", "VERTEX_REGION",
@@ -173,6 +197,9 @@ func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
 		"OPENCODE_GO_BASE_URL", "OPENCODE_ZEN_BASE_URL", "OPENROUTER_BASE_URL", "RAMP_ROUTER_BASE_URL",
 		"STEPFUN_BASE_URL", "TOKENHUB_BASE_URL", "TOKENPLAN_BASE_URL", "UPSTAGE_BASE_URL", "XAI_BASE_URL",
 		"XIAOMI_BASE_URL",
+		"CONNECTOR_GATEWAY_URL", "TOOL_GATEWAY_URL", "BROWSER_USE_GATEWAY_URL", "FAL_QUEUE_GATEWAY_URL",
+		"FIRECRAWL_GATEWAY_URL", "KREA_GATEWAY_URL", "MODAL_GATEWAY_URL",
+		"OPENAI_AUDIO_GATEWAY_URL", "PERPLEXITY_GATEWAY_URL", "TOOL_GATEWAY_DOMAIN",
 	}
 	if got := slices.Sorted(slices.Values(routeNames(Hermes{}.routing()))); !slices.Equal(got,
 		slices.Sorted(slices.Values(read))) {
@@ -180,10 +207,47 @@ func TestAHermesRunsRouteIsWhatItsReleaseReads(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN'S ROUTE IS WHAT ITS RELEASE NAMES: the variables 2.1.330's
+// A HERMES KEY GOES TO THE ADDRESS ITS RELEASE SENDS IT TO: 0.23.3's
+// PROVIDER_REGISTRY rows, each address with the keys tried there, kept as read,
+// for those the two names' beginnings don't pair.
+//
+// Mutation: drop ZAI_API_KEY from the zai route, and the test goes red.
+func TestAHermesKeyGoesWhereItsReleaseSendsIt(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("hermes")
+	if !ok {
+		t.Fatal("no built-in hermes profile")
+	}
+	for address, keys := range map[string][]string{
+		"GLM_BASE_URL":                     {"GLM_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY"},
+		"ARCEE_BASE_URL":                   {"ARCEEAI_API_KEY"},
+		"ANTHROPIC_BASE_URL":               {"ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},
+		"GEMINI_BASE_URL":                  {"GOOGLE_API_KEY", "GEMINI_API_KEY"},
+		"ALIBABA_CODING_PLAN_BASE_URL":     {"ALIBABA_CODING_PLAN_API_KEY", "DASHSCOPE_API_KEY"},
+		"ALIBABA_TOKEN_PLAN_CN_BASE_URL":   {"ALIBABA_TOKEN_PLAN_CN_API_KEY", "ALIBABA_TOKEN_PLAN_API_KEY"},
+		"META_BASE_URL":                    {"MODEL_API_KEY", "META_API_KEY", "META_MODEL_API_KEY"},
+		"HF_BASE_URL":                      {"HF_TOKEN"},
+		"RAMP_ROUTER_BASE_URL":             {"RAMP_ROUTER_API_KEY", "ROUTER_API_KEY"},
+		"AWS_ENDPOINT_URL":                 {"AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"},
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": {"AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"},
+	} {
+		uses := profile.SignIns(map[string]string{address: "https://agent.example.com/v1"}, nil, "")
+		for _, key := range keys {
+			if at := uses.AddressesOf(key); !slices.Equal(at, []string{address}) {
+				t.Errorf("%s is sent to %v, want %s", key, at, address)
+			}
+		}
+		if at := uses.AddressesOf("XAI_API_KEY"); len(at) != 0 {
+			t.Errorf("XAI_API_KEY is sent to %v", at)
+		}
+	}
+}
+
+// A CLAUDE CODE RUN'S ROUTE IS WHAT ITS RELEASE NAMES: the variables 2.1.356's
 // binary names for where a call goes or how it is signed (the gateway and
-// cloud addresses, regions, the per-model Vertex regions, the platform
-// switches, the tokens and the switches that skip a cloud's own signing),
+// cloud addresses, regions, projects and workspaces, the per-model Vertex
+// regions, the platform switches, the tokens and keys, a workload's identity and
+// the switches that skip a cloud's own signing), with 2.1.330's one region name,
 // kept here as read and the runner's declaration held to them, so a name
 // dropped from both the declaration and the profile is caught.
 //
@@ -200,17 +264,17 @@ func TestAClaudeCodeRunsRouteIsWhatItsReleaseNames(t *testing.T) {
 		"CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "CLAUDE_CODE_SKIP_MANTLE_AUTH",
 		"CLAUDE_CODE_SKIP_VERTEX_AUTH", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_MANTLE",
-		"CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "VERTEX_REGION_CLAUDE_3_5_HAIKU",
-		"VERTEX_REGION_CLAUDE_3_5_SONNET", "VERTEX_REGION_CLAUDE_3_7_SONNET", "VERTEX_REGION_CLAUDE_4_0_OPUS",
-		"VERTEX_REGION_CLAUDE_4_0_SONNET", "VERTEX_REGION_CLAUDE_4_1_OPUS", "VERTEX_REGION_CLAUDE_4_5_OPUS",
-		"VERTEX_REGION_CLAUDE_4_5_SONNET", "VERTEX_REGION_CLAUDE_4_6_OPUS", "VERTEX_REGION_CLAUDE_4_6_SONNET",
-		"VERTEX_REGION_CLAUDE_4_7_OPUS", "VERTEX_REGION_CLAUDE_4_8_OPUS", "VERTEX_REGION_CLAUDE_5_5_OPUS",
-		"VERTEX_REGION_CLAUDE_5_5_SONNET", "VERTEX_REGION_CLAUDE_5_OPUS", "VERTEX_REGION_CLAUDE_5_SONNET",
-		"VERTEX_REGION_CLAUDE_FABLE_5", "VERTEX_REGION_CLAUDE_FABLE_5_1", "VERTEX_REGION_CLAUDE_FABLE_5_2",
-		"VERTEX_REGION_CLAUDE_HAIKU_4_5", "VERTEX_REGION_CLAUDE_HAIKU_5_5",
+		"CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "VERTEX_REGION_CLAUDE_*",
+		"ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_AWS_API_KEY",
+		"ANTHROPIC_AWS_WORKSPACE_ID", "ANTHROPIC_GOOGLE_CLOUD_PROJECT", "ANTHROPIC_GOOGLE_CLOUD_LOCATION",
+		"ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+		"ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE", "AWS_BEARER_TOKEN_BEDROCK",
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION",
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK",
+		"AWS_ENDPOINT_URL_STS",
 	}
 	if got := slices.Sorted(slices.Values(routeNames(ClaudeCode{}.routing()))); !slices.Equal(got,
 		slices.Sorted(slices.Values(read))) {
-		t.Errorf("the Claude Code runner declares %v, and 2.1.330 names %v", got, read)
+		t.Errorf("the Claude Code runner declares %v, and 2.1.356 names %v", got, read)
 	}
 }

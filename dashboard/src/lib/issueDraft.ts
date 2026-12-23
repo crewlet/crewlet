@@ -1,13 +1,14 @@
 /**
- * An issue for Crewlet's own tracker about a step a review marked as a likely
- * bug in Crewlet: the text a person starts from, and the link that opens it in
+ * An issue for Crewlet's own tracker, about a step a review marked as a likely
+ * bug in Crewlet, one the engine found in itself, or a finding the Advisor's model
+ * put down to one: the text a person starts from, and the link that opens it in
  * GitHub's form (ADR-2996).
  *
  * NOTHING HERE SENDS IT. The tracker is public and a step's words are a tool's:
  * a path, a host, somebody's message. No filter tells which of them are private,
- * so a person reads the text, changes it and files it. What Crewlet can prove
- * from its own records goes another way, with no field for anybody's words
- * (`internal/issuereport`).
+ * so a person reads the text, changes it and files it. What the engine found in
+ * itself has no field for anybody's words (`internal/issuereport`), and it sends
+ * that only for a company that chose so (ADR-0101): for any other a person does.
  *
  * WHAT THE PAGE KNOWS AND THE ISSUE LEAVES OUT: whose turn it was, the turn's id,
  * the company and this dashboard's address. None helps a maintainer, and each
@@ -15,12 +16,16 @@
  */
 
 import { HARNESS_PRODUCTS } from "~/contract/models.ts";
+import type { IssueReportRow } from "~/protocol/issueReports.ts";
 import { plural } from "./format.ts";
 import { stepCounts, type StepMark } from "./phases.ts";
 import { STORAGE_KEYS } from "./storage.ts";
 
-/** GitHub's form for a new issue on Crewlet's tracker. */
-const NEW_ISSUE = "https://github.com/crewlet/crewlet/issues/new";
+/** Crewlet's tracker. */
+const ISSUES = "https://github.com/crewlet/crewlet/issues";
+
+/** GitHub's form for a new issue on it. */
+const NEW_ISSUE = `${ISSUES}/new`;
 
 /** Where a security problem goes instead: the project's private report (SECURITY.md). */
 export const PRIVATE_REPORT = "https://github.com/crewlet/crewlet/security/advisories/new";
@@ -94,6 +99,70 @@ export function issueDraft(
   };
 }
 
+/**
+ * The issue about a bug the engine found in itself: its own report, whole. That
+ * says all a maintainer asks of an engine (its version, how it runs, where in the
+ * source and how often), and its fingerprint is this bug's on every engine, so
+ * the issues of two companies are seen to be one.
+ */
+export function defectDraft({
+  title,
+  payload,
+}: Pick<IssueReportRow, "title" | "payload">): IssueText {
+  const report = (payload ?? {}) as Record<string, unknown>;
+  // A LINE FOR EACH FIELD, as the guide prints one: indented through, a panic's
+  // frames alone would outgrow the link that carries it.
+  const lines = Object.entries(report).map(([key, value], i, all) => {
+    const comma = i < all.length - 1 ? "," : "";
+    return `  ${JSON.stringify(key)}: ${JSON.stringify(value)}${comma}`;
+  });
+  return {
+    title: cut(typeof report.site === "string" ? `${title}: ${report.site}` : title, DRAFT_TITLE),
+    body:
+      "## What happened\n\nCrewlet found this bug in its own code. Its report of it, which holds " +
+      `nothing of the company that runs it:\n\n${fenced(["{", ...lines, "}"], "json")}\n`,
+  };
+}
+
+/** A finding the Advisor's model looked into, in what an issue may say of it. */
+export interface LookedFinding {
+  /** Its class's sentence, the same for every company. */
+  title: string;
+  /** The engine's own name for what it is about, an error's, "" where it has none. */
+  named: string;
+  /** Its numbers, each with what it counts. */
+  counted: readonly string[];
+  /** What the model said causes it. */
+  cause: string;
+}
+
+/**
+ * The issue about a finding the Advisor's model put down to a bug in Crewlet: what the
+ * engine found, how often, and what the model made of it. WHOSE IT IS STAYS OUT, the
+ * seats, the servers and the records it names among it; the cause can name one, being a
+ * model's words, so it stands with the text a person is told to read first.
+ */
+export function lookDraft(
+  { title, named, counted, cause }: LookedFinding,
+  { version }: { version: string },
+): IssueText {
+  const what = [title.replace(/\.$/, ""), named].filter(Boolean).join(": ");
+  const found = [`Found: ${what}`, ...counted, ...(cause ? [`Cause: ${cause}`] : [])];
+  const sections = [
+    "## What happened\n\nCrewlet's Advisor found this on a running engine, and its model " +
+      `looked into what causes it:\n\n${fenced(found)}`,
+    ...(version ? [`## Environment\n\n- Crewlet version: ${version}, when this was drafted`] : []),
+  ];
+  return {
+    title: cut([named, cause || title].filter(Boolean).join(": "), DRAFT_TITLE),
+    body: `${sections.join("\n\n")}\n`,
+  };
+}
+
+/** Crewlet's issues that name `fingerprint`: whoever has reported that bug already. */
+export const issuesAbout = (fingerprint: string) =>
+  `${ISSUES}?${new URLSearchParams({ q: `is:issue ${fingerprint}` }).toString()}`;
+
 /** How the step was met: by one turn, or counted over a finding's week. */
 function metAs(counted: StepsCounted | undefined): string {
   const opinion = "marked it as a likely bug in Crewlet";
@@ -115,11 +184,11 @@ function metAs(counted: StepsCounted | undefined): string {
  * could call a person (`@name`) or close an issue (`Closes #1`) as whoever files
  * this.
  */
-function fenced(lines: readonly string[]): string {
+function fenced(lines: readonly string[], language = "text"): string {
   const text = lines.join("\n");
   const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (run) => run[0].length));
   const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}text\n${text}\n${fence}`;
+  return `${fence}${language}\n${text}\n${fence}`;
 }
 
 /** `text` within `max` characters, cut at a whole one and marked where it is longer. */

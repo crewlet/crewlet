@@ -34,7 +34,7 @@ func hourlyLog(records uint64, newestAgo time.Duration) (jetstream.LogStats, *pr
 func TestADaysIntakeIsTheRecordsOfTheDayAtTheLogsOwnRecordSize(t *testing.T) {
 	t.Parallel()
 	stats, p := hourlyLog(100, 0)
-	got, err := bytesPerDayOf(stats, rateNow, p.at)
+	got, err := bytesPerDayOf(t.Context(), p, stats, rateNow)
 	if err != nil {
 		t.Fatalf("bytesPerDayOf: %v", err)
 	}
@@ -44,10 +44,10 @@ func TestADaysIntakeIsTheRecordsOfTheDayAtTheLogsOwnRecordSize(t *testing.T) {
 		t.Fatalf("measured %v, want %d — twenty-five hourly records of a "+
 			"kilobyte", deref(got), 25*1024)
 	}
-	// AND BY BISECTION: a year-five log is a quarter of a million records,
+	// AND IN A READ OR TWO: a year-five log is a quarter of a million records,
 	// measured on every node every tick.
-	if len(p.asked) > 10 {
-		t.Errorf("the measurement probed %d records of a hundred", len(p.asked))
+	if p.asked > 2 {
+		t.Errorf("the measurement took %d reads of a hundred records", p.asked)
 	}
 }
 
@@ -57,7 +57,7 @@ func TestADaysIntakeIsTheRecordsOfTheDayAtTheLogsOwnRecordSize(t *testing.T) {
 func TestALogThatTookInNothingMeasuresZero(t *testing.T) {
 	t.Parallel()
 	stats, p := hourlyLog(100, 3*24*time.Hour)
-	got, err := bytesPerDayOf(stats, rateNow, p.at)
+	got, err := bytesPerDayOf(t.Context(), p, stats, rateNow)
 	if err != nil || got == nil || *got != 0 {
 		t.Errorf("a log idle for three days measured %v (err %v), want a "+
 			"measured zero", deref(got), err)
@@ -67,10 +67,7 @@ func TestALogThatTookInNothingMeasuresZero(t *testing.T) {
 		FirstSeq: 101, LastSeq: 100, Messages: 0, MaxBytes: 1 << 30,
 		CreatedAt: rateNow.Add(-30 * 24 * time.Hour),
 	}
-	got, err = bytesPerDayOf(empty, rateNow, func(uint64) (time.Time, bool, error) {
-		t.Fatal("an empty log was probed")
-		return time.Time{}, false, nil
-	})
+	got, err = bytesPerDayOf(t.Context(), &probe{fail: errors.New("an empty log was read")}, empty, rateNow)
 	if err != nil || got == nil || *got != 0 {
 		t.Errorf("an emptied log measured %v (err %v), want a measured zero",
 			deref(got), err)
@@ -86,7 +83,7 @@ func TestALogThatTookInNothingMeasuresZero(t *testing.T) {
 func TestALogInItsFirstTwoDaysMeasuresNothing(t *testing.T) {
 	t.Parallel()
 	stats, p := importedLog(rateNow.Add(-(24*time.Hour + 10*time.Minute)))
-	got, err := bytesPerDayOf(stats, rateNow, p.at)
+	got, err := bytesPerDayOf(t.Context(), p, stats, rateNow)
 	if err != nil || got != nil {
 		t.Errorf("a log a day and ten minutes old, its import inside the day "+
 			"behind it, measured %v (err %v), want nothing", deref(got), err)
@@ -95,7 +92,7 @@ func TestALogInItsFirstTwoDaysMeasuresNothing(t *testing.T) {
 	// THE CONTROL: the same shape two days on, measured over a day that
 	// holds none of the import.
 	stats, p = importedLog(rateNow.Add(-72 * time.Hour))
-	got, err = bytesPerDayOf(stats, rateNow, p.at)
+	got, err = bytesPerDayOf(t.Context(), p, stats, rateNow)
 	if err != nil || got == nil {
 		t.Fatalf("a settled log measured %v (err %v)", deref(got), err)
 	}
@@ -107,7 +104,7 @@ func TestALogInItsFirstTwoDaysMeasuresNothing(t *testing.T) {
 	// AND A STREAM THAT DID NOT SAY WHEN IT WAS CREATED is not one that
 	// is old enough.
 	stats.CreatedAt = time.Time{}
-	if got, _ := bytesPerDayOf(stats, rateNow, p.at); got != nil {
+	if got, _ := bytesPerDayOf(t.Context(), p, stats, rateNow); got != nil {
 		t.Errorf("a stream with no creation instant measured %v", *got)
 	}
 }
@@ -133,7 +130,7 @@ func TestALogsCreationIsAgedWithRoomForTheClockThatStampedIt(t *testing.T) {
 		{"two days and the allowance old", rateNow.Add(-settled), true},
 	} {
 		stats, p := importedLog(c.created)
-		got, err := bytesPerDayOf(stats, rateNow, p.at)
+		got, err := bytesPerDayOf(t.Context(), p, stats, rateNow)
 		if err != nil || (got != nil) != c.measured {
 			t.Errorf("a log %s measured %v (err %v), want measured %v", c.name, deref(got), err, c.measured)
 		}
@@ -150,7 +147,7 @@ func TestALogsCreationIsAgedWithRoomForTheClockThatStampedIt(t *testing.T) {
 func TestTheDayMeasuredIsTheLogsOwn(t *testing.T) {
 	t.Parallel()
 	stats, p := hourlyLog(100, 0)
-	l := &fakeRateLog{stats: stats, p: p}
+	l := &fakeRateLog{stats: stats, probe: p}
 	got, err := measureRate(t.Context(), l, logClockAt(rateNow), statelog.ReplayStrict)
 	if err != nil || got == nil || *got != 25*1024 {
 		t.Fatalf("a log measured on its own clock gave %v (err %v), want %d", deref(got), err, 25*1024)
@@ -200,7 +197,7 @@ func TestAGaugeFollowsAMeasurementThatBecameUnknown(t *testing.T) {
 	}
 	r := onDutysClock(&retention{metrics: rec})
 	stats, p := hourlyLog(100, 0)
-	iam := &fakeRateLog{stats: stats, p: p}
+	iam := &fakeRateLog{stats: stats, probe: p}
 	logs := []measuredLog{{domain: "iam", log: iam, clock: logClockAt(rateNow), replay: statelog.ReplayStrict}}
 	r.recordRates(t.Context(), logs)
 	if got := gaugeValue(t, rec, "iam"); got != 25*1024 {
@@ -252,7 +249,7 @@ func TestAnUnreadableLogIsAnErrorNotAZero(t *testing.T) {
 	t.Parallel()
 	stats, _ := hourlyLog(100, 0)
 	want := errors.New("broker unreachable")
-	got, err := bytesPerDayOf(stats, rateNow, (&probe{fail: want}).at)
+	got, err := bytesPerDayOf(t.Context(), &probe{fail: want}, stats, rateNow)
 	if !errors.Is(err, want) || got != nil {
 		t.Errorf("a failed probe gave %v, %v — want the probe's own failure",
 			deref(got), err)
@@ -261,20 +258,15 @@ func TestAnUnreadableLogIsAnErrorNotAZero(t *testing.T) {
 
 // fakeRateLog is a log for [measureRate]: a stats answer and a probe.
 type fakeRateLog struct {
+	*probe
 	stats    jetstream.LogStats
 	statsErr error
-	p        *probe
 	read     int
 }
 
 func (f *fakeRateLog) Stats(context.Context) (jetstream.LogStats, error) {
 	f.read++
 	return f.stats, f.statsErr
-}
-
-func (f *fakeRateLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
-	stored, ok, err := f.p.at(seq)
-	return "", nil, stored, ok, err
 }
 
 // A COMPACTED LOG HAS NO RATE IN THIS SENSE, and is not asked for one: a
@@ -284,7 +276,7 @@ func (f *fakeRateLog) At(_ context.Context, seq uint64) (string, []byte, time.Ti
 func TestACompactedLogIsNeverMeasured(t *testing.T) {
 	t.Parallel()
 	stats, p := hourlyLog(100, 0)
-	l := &fakeRateLog{stats: stats, p: p}
+	l := &fakeRateLog{stats: stats, probe: p}
 	got, err := measureRate(t.Context(), l, logClockAt(rateNow), statelog.ReplayCompacted)
 	if err != nil || got != nil {
 		t.Errorf("a compacted log measured %v (err %v), want nothing", deref(got), err)
@@ -315,8 +307,8 @@ func TestATickThatCannotReadALogKeepsItsLastMeasurement(t *testing.T) {
 	}
 
 	stats, p := hourlyLog(100, 0)
-	iam := &fakeRateLog{stats: stats, p: p}
-	vectors := &fakeRateLog{stats: stats, p: p}
+	iam := &fakeRateLog{stats: stats, probe: p}
+	vectors := &fakeRateLog{stats: stats, probe: p}
 	logs := []measuredLog{
 		{domain: "iam", log: iam, clock: logClockAt(rateNow), replay: statelog.ReplayStrict},
 		{domain: "vectors", log: vectors, clock: logClockAt(rateNow), replay: statelog.ReplayCompacted},

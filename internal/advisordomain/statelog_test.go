@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
@@ -159,6 +160,9 @@ func suitePayload(kind advisordomain.ObjectKind, id string) (
 	case advisordomain.KindAlarm:
 		return advisordomain.Subject{Kind: kind, ID: id}, advisordomain.OpRaise, sentinel(),
 			advisordomain.AlarmRaise{Node: "node-1", Kind: "pool_starved", Instance: id, RaisedAt: suiteStamped}
+	case advisordomain.KindMachines:
+		return advisordomain.Subject{Kind: kind, ID: id}, advisordomain.OpMeasure, sentinel(),
+			advisordomain.MachinesOf(suiteStamped, map[string]machine.Summary{id: {Readings: 4, CPU: machine.Figure{4, 9, 5}}})[0]
 	case advisordomain.KindRetention:
 		_, expiry := advisordomain.ExpiryFor(suiteStamped)
 		return advisordomain.Subject{Kind: kind, ID: id}, advisordomain.OpExpire, domain(), expiry
@@ -284,15 +288,33 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(findingOn(run), "suite-node", opID, advisordomain.OpMove, sentinel(),
 			advisordomain.Move{Episode: episode, Event: advisordomain.EventClosed,
 				State: advisordomain.StateDismissed, Reason: reason, Hold: hold})
-	case "Expiry.ClosedFor", "Expiry.RunsFor", "Expiry.ReportsFor", "Expiry.AlarmsFor":
+	case "Op look":
+		return rawRecord(findingOn(run), "suite-node", "op-look", advisordomain.OpLook, sentinel(),
+			advisordomain.Look{Episode: run, Run: run, Severity: advisordomain.SeverityCosts, VerdictDigest: suiteDigest,
+				Outcome: advisordomain.LookUnclear})
+	case "Op begin":
+		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-begin", advisordomain.OpBegin, sentinel(),
+			advisordomain.RunBegun{Run: run, Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook,
+				Findings: []string{run}})
+	case "RunKind look":
+		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-look-ended", advisordomain.OpRecord, sentinel(),
+			advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerEvent, StartedAt: fleettime.StoredStarted(suiteStamped),
+				EndedAt: fleettime.StoredStarted(suiteStamped), Status: advisordomain.RunDone, Classes: []byte(`[]`),
+				RunKind: advisordomain.RunKindLook})
+	case "Op measure":
+		return rawRecord(advisordomain.MachinesSubject(suiteStamped, 0), "suite-node", "op-measure",
+			advisordomain.OpMeasure, sentinel(),
+			advisordomain.MachinesOf(suiteStamped, map[string]machine.Summary{"node-1": {Readings: 1}})[0])
+	case "Expiry.ClosedFor", "Expiry.RunsFor", "Expiry.ReportsFor", "Expiry.AlarmsFor", "Expiry.MachinesFor":
 		spans := map[string]struct {
 			day    int
 			expiry advisordomain.Expiry
 		}{
-			"Expiry.ClosedFor":  {1, advisordomain.Expiry{ClosedFor: advisordomain.ClosedRetention}},
-			"Expiry.RunsFor":    {2, advisordomain.Expiry{RunsFor: advisordomain.RunRetention}},
-			"Expiry.ReportsFor": {3, advisordomain.Expiry{ReportsFor: advisordomain.ReportRetention}},
-			"Expiry.AlarmsFor":  {4, advisordomain.Expiry{AlarmsFor: advisordomain.AlarmRetention}},
+			"Expiry.ClosedFor":   {1, advisordomain.Expiry{ClosedFor: advisordomain.ClosedRetention}},
+			"Expiry.RunsFor":     {2, advisordomain.Expiry{RunsFor: advisordomain.RunRetention}},
+			"Expiry.ReportsFor":  {3, advisordomain.Expiry{ReportsFor: advisordomain.ReportRetention}},
+			"Expiry.AlarmsFor":   {4, advisordomain.Expiry{AlarmsFor: advisordomain.AlarmRetention}},
+			"Expiry.MachinesFor": {5, advisordomain.Expiry{MachinesFor: advisordomain.MachineRetention}},
 		}
 		day := time.Date(2031, 1, spans[field.Name].day, 0, 0, 0, 0, time.UTC)
 		return rawRecord(advisordomain.RetentionSubject(day), "suite-node", "op-"+field.Name, advisordomain.OpExpire,

@@ -20,14 +20,14 @@ import (
 )
 
 // THE CHECKOUT CORE hands a run the instructions and skills of each repository
-// checked out directly under its working directory, which a harness started
-// there does not load as a session started in the checkout would. It names no
+// checked out directly in its workspace, which a harness does not load as a
+// session started in the checkout would. It names no
 // harness: a [checkoutSpec] says what one reads from a checkout's root and
 // where the run's copies go, checkout-launch runs it once before the harness
 // starts, and a harness's nested adapter (codex-nested, pi-nested) runs it
 // after each of the main loop's tool calls and writes what it claimed in its
 // harness's shape.
-// The package doc's "Checkouts below the working directory" has the contract.
+// The package doc's "Checkouts in the workspace" has the contract.
 
 // checkoutSpec is what a harness reads from a checkout's root and where a run
 // puts its copies: Instructions, the slots ([instructionSlot]), every slot's
@@ -53,7 +53,7 @@ type checkoutSpec struct {
 	SkillSep           skillSep          `json:"skillSep,omitempty"`
 	Gated              bool              `json:"gated,omitempty"`
 	// Staging is the name of the directory beside Skills its copies are built
-	// in where the state is on another filesystem ([stagingFor]), "" for none.
+	// in where no rename leads there from the state ([copyStaging]), "" for none.
 	Staging string `json:"staging,omitempty"`
 	// Share is how the run shares Skills with other runs ([copyShare]), nil
 	// where Skills is its own, its copies then listed in Copied. copies is the
@@ -105,9 +105,11 @@ func (s skillSep) String() string {
 // nested adapter that hands skills alone (its spec then names no instruction
 // file); Budget, the bound the sections share with what loads beside them (nil
 // for none); Skipped, lines for the run's skip log ([skippedLog]); RepoConfig,
-// for a harness that loads a checkout's own config only as a root it adds. The
-// working directory is the adapter's own.
+// for a harness that loads a checkout's own config only as a root it adds.
+// Workdir is the box's workspace, which every clone goes into: named, since a
+// harness may start elsewhere and its script with it ([workdir]).
 type launchConfig struct {
+	Workdir          string            `json:"workdir"`
 	State            string            `json:"state"`
 	Agents           string            `json:"agents"`
 	First            []string          `json:"first"`
@@ -119,8 +121,8 @@ type launchConfig struct {
 }
 
 // nestedConfig is what -config names for a nested adapter, written by
-// checkout-launch: the state directory, the working directory its checkouts
-// sit directly under, and the launch's spec; firing, not on the wire, is the
+// checkout-launch: the state directory, the launch's Workdir, links followed,
+// and the launch's spec; firing, not on the wire, is the
 // firing's own bound where its adapter takes -room, in place of FiringLimit.
 type nestedConfig struct {
 	State   string `json:"state"`
@@ -133,7 +135,7 @@ type nestedConfig struct {
 // listing carries: the Agent Skills specification's bound on the field.
 const maxSkillDescription = 1024
 
-// handedCheckout is a checkout claimed: its name under the working directory,
+// handedCheckout is a checkout claimed: its name in the workspace,
 // its root, its instructions ("" for none), the files they were read from
 // (parts, as the core read them; files, as a gate names them), and the skills
 // copied for it.
@@ -159,16 +161,13 @@ type handedSkill struct {
 	lines                   []string // its list's, where runs share the directory ([copyList])
 }
 
-// runCheckoutLaunch hands the checkouts under its working directory their
+// runCheckoutLaunch hands the checkouts in the run's workspace their
 // instructions and skills as the run starts, and writes the state a nested
 // adapter reads. Exit 0 once written, 1 where it could not write them or the
 // home refused the start ([homeRefusal]).
 func runCheckoutLaunch(ctx context.Context, f flags, stdin io.Reader, _, stderr io.Writer,
 	getenv func(string) string) int {
-	cwd, err := os.Getwd()
-	if err == nil {
-		err = checkoutLaunch(ctx, f.config, cwd, stdin, stderr, getenv)
-	}
+	err := checkoutLaunch(ctx, f.config, stdin, stderr, getenv)
 	var refused *homeRefusal
 	switch {
 	case errors.As(err, &refused):
@@ -181,10 +180,20 @@ func runCheckoutLaunch(ctx context.Context, f flags, stdin io.Reader, _, stderr 
 	return exitDone
 }
 
-// checkoutLaunch is checkout-launch run in the working directory cwd, a
-// gated spec's gate read from stdin, and the base Gitlet's clones come from
-// read from getenv ([gitURLVar]).
-func checkoutLaunch(ctx context.Context, config, cwd string, stdin io.Reader, stderr io.Writer,
+// workdir is dir, a launch's or its nested adapter's Workdir, its links
+// followed, as a checkout's root is named. NEVER THE ADAPTER'S OWN DIRECTORY in
+// its place: a script that stands elsewhere would find no checkout and say
+// nothing.
+func workdir(dir string) (string, error) {
+	if dir == "" {
+		return "", errors.New("the config names no workdir")
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// checkoutLaunch is checkout-launch, a gated spec's gate read from stdin, and
+// the base Gitlet's clones come from read from getenv ([gitURLVar]).
+func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr io.Writer,
 	getenv func(string) string) error {
 	raw, err := readBounded(config, maxConfig)
 	if err != nil {
@@ -228,7 +237,7 @@ func checkoutLaunch(ctx context.Context, config, cwd string, stdin io.Reader, st
 			return err
 		}
 	}
-	work, err := filepath.EvalSymlinks(cwd)
+	work, err := workdir(c.Workdir)
 	if err != nil {
 		return err
 	}
@@ -619,7 +628,7 @@ func skippedListing(lines []string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "# Left out of the repositories below the working directory\n\n- " + strings.Join(lines, "\n- ")
+	return "# Left out of the repositories in the workspace\n\n- " + strings.Join(lines, "\n- ")
 }
 
 // maxListing bounds what one firing lists for the model, the skills it copied
@@ -705,7 +714,7 @@ func (b *listingBudget) listings(handed []handedCheckout, skipped []string) (ski
 }
 
 // readNested is a nested adapter's config, refused where it names no state or
-// working directory.
+// workdir.
 func readNested(path string) (nestedConfig, error) {
 	var c nestedConfig
 	raw, err := readBounded(path, maxConfig)
@@ -716,7 +725,7 @@ func readNested(path string) (nestedConfig, error) {
 		return c, err
 	}
 	if c.State == "" || c.Workdir == "" {
-		return c, errors.New("it names no state and working directory")
+		return c, errors.New("it names no state and workdir")
 	}
 	return c, nil
 }
@@ -724,15 +733,14 @@ func readNested(path string) (nestedConfig, error) {
 // handCheckouts claims, under state's lock, each checkout under work no launch
 // or firing has handed yet ([checkoutNames]) whose clone has finished
 // ([cloneFinished]) and whose skills fit what is left of this firing's bound
-// ([copyRoom]), planned before it is claimed ([planCheckoutSkills]); one that
-// does not fit waits for a later firing's fresh room, except that a fresh room
-// takes a checkout whose skills alone pass it with those that fit, and one with
-// no skills is claimed whatever is left, in its order. The claims
-// are recorded in state before anything is handed: each one's instructions
-// within the harness's limit, as a session started in it reads them, all of
-// theirs within firing ([fitFiring]), and its skills copied as
-// `<tag>:<skill>` ([copyPlanned]). What it leaves out is
-// said to said, and kept where said asks, under the lock.
+// ([copyRoom]), planned before ([planCheckoutSkills]); one that does not fit
+// waits for a later firing's fresh room, which takes one whose skills alone pass
+// it with those that fit, and one that needs a shared directory's lock for a
+// firing that has it ([lockWait]), unsaid. The claims are recorded in state before
+// anything is handed: each one's instructions within the harness's limit, as a
+// session started in it reads them, all of theirs within firing ([fitFiring]), and
+// its skills copied as `<tag>:<skill>` ([copyPlanned]). What it leaves out is said
+// to said, and kept where said asks, under the lock.
 func handCheckouts(ctx context.Context, state, work string, first []string, spec checkoutSpec, firing *firingBound,
 	said *skips) ([]handedCheckout, error) {
 	spec.held = &homeNames{}
@@ -769,6 +777,26 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		was[name] = true
 	}
 	room, spent := newCopyRoom(), false
+	staging, stagingErr, asked := newCopyStaging(state, spec), error(nil), false
+	defer func() {
+		if spec.copies != nil {
+			said.sayAll(spec.copies.release())
+		}
+	}()
+	// lockable takes the shared directory's lock, once a firing, and is whether a
+	// checkout with skills may be claimed: where it was not had for a reason a
+	// later firing meets too, the skills are left out, said.
+	lockable := func() bool {
+		if spec.Share != nil && !asked {
+			asked = true
+			if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
+				if unread := spec.copies.takeBack(ctx, state, staging, said); unread != nil {
+					said.say("the copies the run made before could not be looked over: %v", unread)
+				}
+			}
+		}
+		return !errors.Is(stagingErr, errLockAwaited)
+	}
 	var claimed []string
 	plans := map[string][]plannedSkill{}
 	parts := map[string][]instructionPart{}
@@ -817,7 +845,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		// before it is handed.
 		planSaid := &skips{stderr: io.Discard}
 		planned, past := planCheckoutSkills(filepath.Join(work, name), tags.peek(name), spec.handedTo(name), planSaid)
-		if (past || !room.fits(planned)) && room.used || !answers(name) {
+		if (past || !room.fits(planned)) && room.used || len(planned) > 0 && !lockable() || !answers(name) {
 			continue
 		}
 		said.sayAll(planSaid.lines)
@@ -846,16 +874,6 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		return nil, err
 	}
 	handed := make([]handedCheckout, 0, len(claimed))
-	staging, stagingErr := stagingFor(state, spec)
-	copies := slices.ContainsFunc(claimed, func(name string) bool { return len(plans[name]) > 0 })
-	if spec.Share != nil && stagingErr == nil && copies {
-		if spec.copies, stagingErr = holdCopies(ctx, state, spec, spec.lockWait); stagingErr == nil {
-			defer func() { said.sayAll(spec.copies.release()) }()
-			if err = spec.copies.takeBack(state, staging, said); err != nil {
-				said.say("the copies the run made before could not be looked over: %v", err)
-			}
-		}
-	}
 	var records []copyRecord
 	for _, name := range claimed {
 		root := filepath.Join(work, name)
@@ -873,7 +891,10 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		for _, p := range plans[name] {
 			skill, uncopied := handedSkill{}, stagingErr
 			if uncopied == nil {
-				skill, uncopied = copyPlanned(p, spec.handedTo(name), staging, said)
+				uncopied = staging.with(func(dir string) (err error) {
+					skill, err = copyPlanned(ctx, p, spec.handedTo(name), dir, said)
+					return err
+				})
 			}
 			if uncopied != nil {
 				said.say("the skill %s is left out: %v", p.src, uncopied)

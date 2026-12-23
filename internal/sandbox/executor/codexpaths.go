@@ -2,9 +2,9 @@ package executor
 
 // CodexSocket is the unix socket a Codex run's app-server listens on and its
 // `exec --remote` and note helper dial. In the work directory, which the box's
-// user owns and no other account may write: Codex refuses a socket whose
-// parent another user could replace entries in (measured on 0.171.0). Held to
-// [maxCodexSocketPath] by [Codex.WriteConfig].
+// user owns and no other account may write ([Runner.Install]): Codex refuses a
+// socket whose parent another user could replace entries in (measured on
+// 0.171.0 and 0.180.0). Held to [maxCodexSocketPath] by [Codex.WriteConfig].
 func (p Paths) CodexSocket() string { return p.WorkDir() + "/codex.sock" }
 
 // CodexServerLog is the server's own output: why it exited before it listened,

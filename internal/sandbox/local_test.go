@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -2051,49 +2052,236 @@ func TestAControlCommandThatHangsIsAbandonedWithATimeoutCode(t *testing.T) {
 // CANCELLING the context, the same path in [runHost], whose select has one
 // `<-ctx.Done()` case for both. A grandchild that never records its pid fails
 // the case: the fixture did not come up.
+//
+// And one that has exited, its child holding its output, leaves the group to the
+// kill all the same.
 func TestATimedOutControlCommandTakesItsChildrenWithIt(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "child.pid")
+	const child = `sh -c 'echo $$ > "$DIR/child"; sleep 300' & echo $$ > "$DIR/command"`
+	for name, tc := range map[string]struct {
+		script string
+		exits  bool
+	}{
+		"at work":    {script: child + "; sleep 300"},
+		"has exited": {script: child, exits: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := runHost(ctx, hostCommand{
+					// THE PATH TRAVELS IN THE ENVIRONMENT, quoted where used, never
+					// pasted into the shell source: t.TempDir() can carry a space or a
+					// metacharacter, and a quoting bug must not look like a process
+					// tree that survived its teardown.
+					argv: []string{"/bin/sh", "-c", tc.script},
+					// Never what ends this command: the cancel below is, and a
+					// timeout racing it would make the case flaky.
+					timeout: time.Minute,
+					env:     map[string]string{"PATH": os.Getenv("PATH"), "DIR": dir},
+				})
+				done <- err
+			}()
+			child, command := readPID(t, filepath.Join(dir, "child")), readPID(t, filepath.Join(dir, "command"))
+			if tc.exits && !procgrouptest.AwaitGone(t, command, 30*time.Second) {
+				t.Fatal("the command never exited, so the case is the other one")
+			}
 
+			cancel()
+			// THE CALLER'S CANCELLATION IS ITS OWN ANSWER, never the timeout's 124,
+			// which reads as a box that timed out or an image that would not start.
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("runHost cancelled by its caller answered %v; want the cancellation", err)
+			}
+			if !procgrouptest.AwaitGone(t, child, 5*time.Second) {
+				t.Fatal("a cancelled control command left its grandchild running")
+			}
+		})
+	}
+}
+
+// dueContext is a context whose deadline passes as due is closed.
+type dueContext struct {
+	context.Context
+	due chan struct{}
+}
+
+func (c dueContext) Done() <-chan struct{} { return c.due }
+
+func (c dueContext) Err() error {
+	select {
+	case <-c.due:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// A COMMAND ENDS AT ITS TIMEOUT WHOEVER HOLDS ITS OUTPUT, AND SAYS THAT IT TIMED OUT,
+// beside what was said by then: never a success, whose output would read as whole. A
+// process in a session of its own outlives the kill with that output open, and the
+// copy of it ends with the command: its next write is refused.
+//
+// Mutation: wait for the output past the kill, and the command runs for as long as
+// that process does; or leave the pipe open, and the process writes on.
+func TestACommandEndsAtItsTimeoutWhoeverHoldsItsOutput(t *testing.T) {
+	t.Parallel()
+	dir, due := t.TempDir(), make(chan struct{})
+	type answer struct {
+		res ExecResult
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		res, err := runHost(dueContext{t.Context(), due}, hostCommand{
+			argv: []string{"/bin/sh", "-c", `echo first; echo why >&2; ` + procgrouptest.Setsid() + ` /bin/sh -c "$HOLDER" &`},
+			env: map[string]string{"PATH": os.Getenv("PATH"), "DIR": dir, "HOLDER": `trap '' PIPE; echo $$ > "$DIR/holder"
+while echo on 2> /dev/null; do sleep 0.05; done
+: > "$DIR/refused"
+sleep 300`},
+			timeout: time.Hour,
+		})
+		answered <- answer{res, err}
+	}()
+	holder := readPID(t, filepath.Join(dir, "holder"))
+	t.Cleanup(func() { _ = syscall.Kill(-holder, syscall.SIGKILL) })
+	close(due)
+	var got answer
+	waitFor(t, 30*time.Second, func() bool {
+		select {
+		case got = <-answered:
+			return true
+		default:
+			return false
+		}
+	}, "the command did not end at its timeout: it waits for a process that holds its output")
+	if got.err != nil || got.res.ExitCode != 124 || !strings.HasPrefix(got.res.Stdout, "first\n") ||
+		!strings.HasPrefix(got.res.Stderr, "timed out after") || !strings.HasSuffix(got.res.Stderr, "\nwhy") {
+		t.Errorf("answered %+v, %v; want 124, that it timed out and what it had said", got.res, got.err)
+	}
+	if running, err := procgrouptest.Running(holder); err != nil || !running {
+		t.Fatalf("premise: the process that holds the output outlives the kill; running %v, %v", running, err)
+	}
+	waitFor(t, 30*time.Second, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "refused"))
+		return err == nil
+	}, "the process still writes to a command that is over")
+}
+
+// THE KILL OF A COMMAND NEVER REACHES A STRANGER that has its pid by now: it may come
+// once the command is reaped, its output held by a process elsewhere. With no file
+// descriptor free nothing says whose the pid is, and the kill is withheld.
+//
+// Mutation: kill the group by its pid alone, always or where that can't be checked, and
+// the stranger dies.
+//
+// NOT PARALLEL: it takes every descriptor this process may open.
+func TestTheKillOfACommandSparesALaterHolderOfItsPid(t *testing.T) {
+	stranger, reaped := startStranger(t), make(chan struct{})
+	close(reaped)
+	killSession(recycled(stranger), reaped)
+	assertUntouched(t, stranger, "after the kill")
+	giveBack := takeDescriptors(t)
+	_, unread := recycled(stranger).Current()
+	killSession(recycled(stranger), reaped)
+	giveBack()
+	if unread == nil {
+		t.Fatal("premise: whose pid it is could be read with no descriptor free")
+	}
+	assertUntouched(t, stranger, "after a kill that could not be checked")
+}
+
+// A NODE WITH NO FILE DESCRIPTOR FREE STILL ENDS A COMMAND at its timeout: whose group
+// has its pid can't be read then, and it is the command's until that is reaped.
+//
+// Mutation: withhold every kill that can't be checked, and the command runs on for
+// good.
+//
+// NOT PARALLEL: it takes every descriptor this process may open.
+func TestACommandIsKilledWithNoDescriptorFree(t *testing.T) {
+	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-
 	done := make(chan error, 1)
 	go func() {
-		_, err := runHost(ctx, hostCommand{
-			// THE PATH TRAVELS IN THE ENVIRONMENT, quoted where used, never
-			// pasted into the shell source: t.TempDir() can carry a space or a
-			// metacharacter, and a quoting bug must not look like a process
-			// tree that survived its teardown.
-			argv: []string{"/bin/sh", "-c", `sh -c 'echo $$ > "$PIDFILE"; sleep 300' & sleep 300`},
-			// Never what ends this command: the cancel below is, and a
-			// timeout racing it would make the case flaky.
-			timeout: time.Minute,
-			env:     map[string]string{"PATH": os.Getenv("PATH"), "PIDFILE": pidFile},
-		})
+		_, err := runHost(ctx, hostCommand{argv: []string{"/bin/sh", "-c", `echo $$ > "$DIR/pid"; sleep 300; :`},
+			timeout: time.Hour, env: map[string]string{"PATH": os.Getenv("PATH"), "DIR": dir}})
 		done <- err
 	}()
-
-	waitFor(t, 30*time.Second, func() bool { return fileSize(pidFile) > 0 },
-		"the grandchild never recorded its pid, so the fixture never came up")
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("read the grandchild's pid: %v", err)
-	}
-	child, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("pid: %v", err)
-	}
-
+	pid := readPID(t, filepath.Join(dir, "pid"))
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	giveBack := takeDescriptors(t)
 	cancel()
-	// THE CALLER'S CANCELLATION IS ITS OWN ANSWER, never the timeout's 124,
-	// which reads as a box that timed out or an image that would not start.
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("runHost cancelled by its caller answered %v; want the cancellation", err)
+	err := <-done
+	giveBack()
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("the command answered %v, want its cancel", err)
 	}
-	if !procgrouptest.AwaitGone(t, child, 5*time.Second) {
-		t.Fatal("a cancelled control command left its grandchild running")
+	if !procgrouptest.AwaitGone(t, pid, 30*time.Second) {
+		t.Error("the command runs on past its end")
+	}
+}
+
+// A COMMAND THAT CANNOT HAVE ITS PIPES LEAVES NONE OPEN: it is on a node short of file
+// descriptors that one fails to open.
+//
+// Mutation: leave open either end of one that did open, and its case finds it.
+func TestPipesThatCannotAllBeOpenedAreAllClosed(t *testing.T) {
+	t.Parallel()
+	for opens := range 3 {
+		var opened []*os.File
+		_, err := openPipes(true, func() (*os.File, *os.File, error) {
+			if len(opened) == 2*opens {
+				return nil, nil, syscall.EMFILE
+			}
+			r, w, err := os.Pipe()
+			opened = append(opened, r, w)
+			return r, w, err
+		})
+		if !errors.Is(err, syscall.EMFILE) {
+			t.Errorf("with pipe %d failing: %v, want why", opens+1, err)
+		}
+		for i, f := range opened {
+			if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("with pipe %d failing, end %d of those opened was left open: %v", opens+1, i+1, err)
+			}
+		}
+	}
+}
+
+// takeDescriptors opens files until this process may open no more, held to a few
+// hundred, and answers what gives them back.
+func takeDescriptors(t *testing.T) func() {
+	t.Helper()
+	var was syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
+		t.Fatal(err)
+	}
+	few := was
+	few.Cur = min(few.Cur, 256)
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &few); err != nil {
+		t.Fatal(err)
+	}
+	var taken []*os.File
+	giveBack := sync.OnceFunc(func() {
+		closeAll(taken...)
+		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(giveBack)
+	for {
+		f, err := os.Open(os.DevNull)
+		if errors.Is(err, syscall.EMFILE) {
+			return giveBack
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken = append(taken, f)
 	}
 }
 

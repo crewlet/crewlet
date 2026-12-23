@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -62,11 +67,71 @@ func (r *meetRig) meetWithSwe(t *testing.T) meet.Meet {
 	return *got.Meet
 }
 
+// A MEET'S MESSAGE A CUT WAIT WAS HANDED AND ITS RUN HAS NO ROOM FOR IS SAID TO BE
+// NOT DELIVERED, to its writer: its delivery was acknowledged as heard, so no
+// turn of its own carries it.
+//
+// Mutation: log it as lost and tell nobody, and this goes red.
+func TestAMessageACutWaitHasNoRoomForIsToldToItsWriter(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	m := r.meetWithSwe(t)
+	row := r.row(t, "swe-work")
+	eventually(t, "the call's own message to reach swe-work", func() bool {
+		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(m, 1, "swe"))
+	})
+	for i := 0; ; i++ {
+		_, err := r.rt.pending.FileWake(t.Context(), "swe-work", sandbox.WakeFiling{Launch: row.LaunchID,
+			Room: sandbox.RoomKept, Wake: sandbox.SealedWake{ID: "full-" + strconv.Itoa(i),
+				Sealed: []byte("sealed"), Units: sandbox.MaxWakeItemUnits}})
+		if errors.Is(err, sandbox.ErrWakesSpent) {
+			break
+		}
+		if err != nil || i > sandbox.MaxTurnWakes {
+			t.Fatalf("filling the run's record: %v after %d", err, i)
+		}
+	}
+	// ALL OF IT READ, or the mail waiting would end the wait before the cut.
+	var held []string
+	for _, n := range r.row(t, "swe-work").Steer.Notes {
+		held = append(held, n.ID)
+	}
+	taken, err := r.rt.pending.TakeNotes(t.Context(), "swe-work", sandbox.NoteTake{IDs: held, Launch: row.LaunchID,
+		Statuses: sandbox.ItemStatuses, Confirms: true,
+		Read: sandbox.NoteRead{Phase: "execute", Boundary: "step", Launch: row.LaunchID, Take: "take-1"}})
+	if err != nil || len(taken) != len(held) {
+		t.Fatalf("TakeNotes = %d of %d, %v", len(taken), len(held), err)
+	}
+	ctx, cut := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() {
+		_, _, err := r.e.holdInMeet(ctx, "swe", "swe", "swe-work", row.LaunchID, m.ID, time.Minute, nil)
+		ended <- err
+	}()
+	r.listening(t, m.ID)
+	r.e.meetListens.mu.Lock()
+	cut()
+	r.e.meetListens.held["swe"][m.ID][0].heard <- meetHeardMsg{
+		msg:  m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, false),
+		wake: steer.Wake{ID: "mw-2", By: "lead", Meet: m.ID.String(), Text: "and the canary?"}}
+	r.e.meetListens.mu.Unlock()
+	if err := <-ended; err == nil {
+		t.Fatal("the cut wait ended with no error")
+	}
+	eventually(t, "lead told its message was not delivered", func() bool {
+		return slices.ContainsFunc(r.wakesOf(t, "lead-turn"), func(w steer.Wake) bool {
+			return strings.Contains(w.Text, "did not get message 2")
+		})
+	})
+}
+
 // dispatch hands ev to swe's dispatch-side meet step under c.
 func (r *meetRig) dispatch(t *testing.T, ev *events.Event, c inbox.Conditions) (queue.Result, bool) {
 	t.Helper()
 	evs := []*events.Event{ev}
-	return r.e.dispatchMeet(t.Context(), "swe", evs, c, inbox.Screen(c, evs))
+	room, result, decided := r.e.dispatchMeet(t.Context(), "swe", evs, c, inbox.Screen(c, evs))
+	room.Release()
+	return result, decided
 }
 
 // THE CALL PUTS EVERY RUN IT JOINS IN THE MEET ON ITS ROW: the caller's and the

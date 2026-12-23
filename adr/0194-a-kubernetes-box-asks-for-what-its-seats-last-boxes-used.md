@@ -21,6 +21,9 @@
   - `internal/engine.TestARemovedSeatLeavesNoBoxUse`
   - `internal/sandbox.TestASweptBoxsPeaksAreKeptForItsSeat`
   - `internal/coord.TestABoxMeterEntrysPeakIsNeverNegative`
+  - `internal/machine.TestWhatARunUsedIsToldOnceItIsOver`
+  - `internal/sandbox.TestAKeptBoxSaysItsRunIsOver`
+  - `internal/engine.TestWhatARunUsedIsKeptForItsAgent`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -58,10 +61,19 @@ pod the kernel ended for its memory (`OOMKilled`) used its whole memory
 ceiling, which is kept as that box's memory, by the node that drove it or,
 after a restart, by the node that finds the pod and reads its seat off it. A
 removed seat's record goes with it on the next apply. A node appends a seat's
-uses one at a time, so two of its boxes of one seat ending at once both count.
-Two nodes ending boxes of one seat at once each write the record whole, so the
-later write wins and the earlier box's use is lost; it is one box of ten, and
-the next box adds its own.
+uses in one cell one at a time, so two of its boxes there ending at once both
+count. Two nodes, or two cells of one node, ending boxes of one seat at once
+each write the record whole, so the later write wins and the earlier box's use
+is lost; it is one box of ten, and the next box adds its own.
+
+**A box on a node's own machine is one of the seat's boxes too.** The node follows
+each run's box there from one reading of its machine to the next, and once a
+reading finds the run over (its box gone, kept for its conversation's next turn,
+or already at work for that turn) it appends the most CPU and memory the box
+used to the seat's record, and the CPU it used on average over the time it used
+any. A run that starts and ends between two readings is not seen, and a node
+that restarts follows the boxes it finds from then on. So a seat moved to
+Kubernetes starts at the size its work already needed.
 
 **The seat rides the pod.** The pod carries its seat's agent id as the
 annotation `crewlet.ai/box-seat`, and nothing else of the seat. A node that

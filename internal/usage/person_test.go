@@ -175,7 +175,7 @@ func TestAPersonsDayIsPublishedWithItsDay(t *testing.T) {
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
 		Now:         func() time.Time { return at },
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact("node-a"),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -61,7 +61,6 @@ import { failureWords, roundOf, useSeatBadgeOf } from "~/lib/seats.ts";
 import { buildWaterfall, phaseLabel, type Span } from "~/lib/waterfall.ts";
 import { screenScroller } from "~/lib/scroller.ts";
 import { pathOf } from "~/app/frame/objects.ts";
-import { auxiliaryRecords, auxiliaryTokens } from "~/lib/auxiliary.ts";
 import type { Coverage } from "~/contract/coverage.ts";
 import { ToolsTab } from "./trace/Tools.tsx";
 import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
@@ -362,12 +361,6 @@ export interface TurnView {
   /** The turn's own token bill, its executor's launches included — see
    *  [turnFacts]. */
   tokens: number;
-  /**
-   * What auxiliary calls spent INSIDE the turn, for its work — a wake's
-   * triage while its run worked (`lib/auxiliary.ts`). Part of the turn's
-   * cost, as the turn list counts it, and outside its phases.
-   */
-  auxTokens: number;
   /** The highest self-iterate round its own phases reached. */
   iterations: number;
   /**
@@ -590,7 +583,6 @@ export function useTurnView(turnId: string): TurnView {
   );
   const own = group?.phases ?? phases;
   const launches = group?.launches ?? new Map<string, PhaseRecord[]>();
-  const auxTokens = useMemo(() => auxiliaryTokens(auxiliaryRecords(events), "turn"), [events]);
 
   // RUNNING while a phase is live OR the seat's overlay says it is on this
   // turn: a turn gathering its context has no phase yet, and a parked one
@@ -707,7 +699,6 @@ export function useTurnView(turnId: string): TurnView {
     durationMs: measured,
     span: turnWindow,
     tokens: ownWork({ own, launches }).reduce((n, p) => n + p.totalTokens, 0),
-    auxTokens,
     traceIds,
     // THE HIGHEST ITERATION ITS OWN PHASES REACHED, which is what a reader
     // means by "how many rounds did this take" and what the turns list counts
@@ -810,15 +801,6 @@ function ownWork(view: Pick<TurnView, "own" | "launches">): PhaseRecord[] {
 }
 
 /**
- * What the Tokens fact's figure leaves out, said beside it: the auxiliary
- * spend inside the turn. The figure and its note together are what the turn
- * list counts for the same turn.
- */
-function tokenNote(view: TurnView): string | undefined {
-  return view.auxTokens > 0 ? `+${fmtCount(view.auxTokens)} auxiliary` : undefined;
-}
-
-/**
  * The facts a turn wears, in the one order — the strip under its title.
  *
  * ONE BUILDER FOR THE PAGE AND THE RAIL, which is `ObjectHeader`'s own rule
@@ -906,12 +888,8 @@ export function turnFacts(
     {
       label: "Tokens",
       value: counted ? `${fmtCount(input)} in · ${fmtCount(output)} out` : "",
-      // THE TURN'S OWN PHASES, and the note is what says so. The turn's
-      // AUXILIARY spend — a wake's triage while its run was parked — is noted
-      // beside them: it is the turn's cost and no phase's. In and out, with
-      // the note beside them, add up to the turn list's tokens for the same
-      // turn.
-      note: counted ? tokenNote(view) : undefined,
+      // THE TURN'S OWN PHASES, its executor's launches with them: in and out
+      // add up to the turn list's tokens for the same turn.
     },
     {
       label: "Cache",

@@ -180,7 +180,14 @@
   - `internal/sandbox.TestAJobWhoseHarnessRefusedItsResumeIsRecordedAndRetiresItsSession`
   - `internal/sandbox.TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused`
   - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
-  - `internal/sandbox/executor.TestAHermesResumeItsClientDroppedIsARefusedResume`
+  - `internal/sandbox/executor.TestAResumeItsHarnessRefusesIsARefusedResume`
+  - `internal/sandbox/executor.TestAPiSessionFileItsHarnessRefusesIsARefusedResume`
+  - `internal/sandbox/executor.TestAModelNotReachedIsNoFaultOfTheSession`
+  - `internal/sandbox.TestASessionNoRunStartsInIsGivenUpOnlyForAFreshOneItsModelAnswers`
+  - `internal/sandbox.TestAConversationSetAsideStaysTheHeadUntilAFreshRunsModelAnswers`
+  - `internal/sandbox/executor.TestARunWhoseTurnBeganDidNotFailToStart`
+  - `internal/executordomain.TestAHeadSaysHowManyRunsCouldNotStartInItsSession`
+  - `internal/engine.TestARunNoneStartedInIsRelaunchedFreshOnce`
   - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
   - `internal/agent/runner.TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
@@ -1380,7 +1387,7 @@ login — and nothing else: the
 seat's identity facts, a setting, a setup step's own script are no secrets,
 and taken out by value they were lost from every kept transcript. Only the
 engine knows where a value came from, so it says which are secrets
-(`LaunchRequest.Secrets`). The set is sealed under the fleet keyring and
+(`sandbox.Given.Secrets`). The set is sealed under the fleet keyring and
 bound to the turn, and kept beside the run's row, named for the job, never on
 it: the row is read whole by every git request of a coding box and every
 listing, and only a capture and the next launch read the set. A job that
@@ -1823,9 +1830,10 @@ refused session gets.
 **A resume its harness refuses is retired the same way.** Hermes Agent 0.23.3's
 client drops the gateway's resume answer past its 8 MiB frame, so a session grown
 past it fails every launch with no model request (measured: exit 1, no request).
-The fact is the runner's, read as its measured release says it, never a string
-match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder sets
-on its `DISCONNECTED` error before any request. The collection retires the session
+The fact is the runner's, read as its measured releases say it, never a string
+match in shared code: `sandbox.Result.ResumeRefused`, set on the lines each
+harness that refuses one prints (`internal/sandbox/executor`'s `resumeRefuser`),
+before any request. The collection retires the session
 as `resume_refused`, and only where the run continued one (`Result.Continued`,
 since a harness that refused its resume may never dial the bridge whose token
 says so), and never on a run killed for memory or ended on request, which lost
@@ -1837,6 +1845,32 @@ words what happened. That is the backstop: Hermes's script counts the history a
 resume would carry before its client starts, and past the runner's declared
 bound starts a session of its own on the fresh brief, its verdict
 `history_too_large` (`sandbox.Result.FellBackRefusal`), nothing retired.
+
+**A resume refused in words no runner knows is counted.** Words change with a
+release, so a run known to have ended before its turn began
+(`sandbox.Result.NotStarted`), for no cause anything names, counts against the
+session it continued, on its turn's end (`executorkeep.Ending.Unstarted`), where
+every node reads it. The second in a row sets the session aside and has the round
+relaunched once in a fresh one, under the guard above, and never a round that
+called a tool. The session is retired, as `resume_unstarted`, only by a fresh run
+on the same entry whose model answered; one that ends as the two did starts the
+count again, and any other decides nothing.
+
+**Not started is judged by the turn, not by the requests.** Most harnesses show a
+request only once it is answered, so an outage would have read as a session no run
+starts in, and two of them would have retired a healthy one. A runner names the
+events its stream prints before a turn; any other, a later release's included,
+reads as a turn begun.
+
+**A fresh run no model answered leaves nothing**, not at its end, its loss or by
+a save taken while it works. Its session holds its brief alone, and a capture of
+it would take the set-aside session's place on the turn's row and, the turn's
+first, give up the hold on the base (`executorkeep.BaseHeld`), which rests on the
+capture holding all the base did. A save therefore asks whether the model has
+answered and is taken from then on. Storing every save and taking it back at the
+turn's end was rejected: by then the row no longer names the session to go back
+to, and the collector may have deleted its objects. Retiring on the count alone was
+rejected: a wrong key or an outage no classifier names would cost a conversation.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 
@@ -6100,8 +6134,8 @@ spools in the node's directory are not swept by this one.
 
 ## Amendment: a turn serves every conversation its run read
 
-A run reads a wake of another conversation when it matched by work item
-(ADR-0167), so its session holds that conversation's context; that
+A run reads a wake of another conversation when it is about the run's work, or
+a lead's (ADR-3065), so its session holds that conversation's context; that
 conversation's next turn read its own older head and started without it.
 
 **A turn's `end` names every other conversation whose wake a step of its run

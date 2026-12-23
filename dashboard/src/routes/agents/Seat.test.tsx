@@ -30,6 +30,7 @@ import type {
   DerivedSeat,
   OrgProjection,
   ScheduleRow,
+  SeatLastRuns,
 } from "~/protocol/index.ts";
 import { EVERY_QUESTION, session as floors } from "~/protocol/session.ts";
 import { emptyDay } from "~/test/myWork.ts";
@@ -3452,13 +3453,35 @@ const inFlight = () => new Promise<never>(() => {});
 // ARRIVING ON A SEAT DOES NOT MOVE THE PAGE AS EACH QUERY ANSWERS: each card
 // stands its answer's shape while it is asked. Setup drew three rows and a note,
 // then four, and pushed Schedules down the side.
-test("the setup card stands its four rows while the document is asked", async () => {
+test("the setup card stands its five rows while the document is asked", async () => {
   mount("#/company/org/seats/swe", { answers: { viewer: OPERATOR, config: inFlight } });
   const setup = (await screen.findByText("Setup")).closest(".crewlet-card") as HTMLElement;
   await waitFor(() => expect(askedFor("config")).toHaveLength(1));
   const terms = [...setup.querySelectorAll("dt")].map((t) => t.textContent);
-  expect(terms).toEqual(["Model", "Sandbox", "Runs on", "Tools"]);
+  expect(terms).toEqual(["Model", "Sandbox", "Runs on", "Each run uses", "Tools"]);
   expect(setup.textContent).not.toContain("Loading setup…");
+});
+
+// WHAT A SEAT'S RUNS USE IS THE DEPLOYMENT'S TO KNOW, as the node holding it is: read
+// with the fleet on Admin, and a row nobody else is shown. None measured is said so.
+test("the setup card says what the seat's last runs used, to an admin", async () => {
+  const used = { count: 10, cores: 0.82, most_cores: 3.914, most_memory_bytes: 3325034496 };
+  const row = async (viewer: unknown, last_runs?: SeatLastRuns) => {
+    cleanup();
+    const seat = { handle: "swe", node: "node-2", acquired_at: "2026-09-21T08:02:00Z", last_runs };
+    mount("#/company/org/seats/swe", { answers: { viewer, fleet: { seats: [seat] } } });
+    const setup = (await screen.findByText("Setup")).closest(".crewlet-card") as HTMLElement;
+    await settle();
+    const term = [...setup.querySelectorAll("dt")].find((t) => t.textContent === "Each run uses");
+    return term?.nextElementSibling as HTMLElement | undefined;
+  };
+  expect((await row(OPERATOR, used))?.textContent).toBe(
+    "Up to 3.1 GiB and 3.9 cores, 0.82 on average · its last 10 runs",
+  );
+  expect((await row(OPERATOR))?.textContent).toContain("Not measured yet");
+  expect(
+    await row({ login: "cto", grants: ["worklet"], handle: "cto", owner: "cto", acts: [] }),
+  ).toBeUndefined();
 });
 
 test("the chart stands its shape while it is asked", async () => {

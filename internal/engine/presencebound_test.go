@@ -70,7 +70,9 @@ func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 		t.Fatal("the alarm table names no kind: the case would bound a status with no marks")
 	}
 	for _, kind := range kinds {
-		status.Alarms = append(status.Alarms, coord.AlarmMark{Kind: string(kind), Since: widest})
+		// STANDING AND SETTLED is the widest a kind is said: one that has cleared
+		// names no start.
+		status.Alarms = append(status.Alarms, coord.AlarmMark{Kind: string(kind), Since: widest, Settled: true})
 	}
 	budget := int64(math.MaxInt64)
 	meta := seat.PresenceMeta(profile, math.MaxInt, true, &budget, &status)

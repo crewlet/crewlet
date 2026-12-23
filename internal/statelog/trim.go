@@ -269,9 +269,11 @@ type TrimInputs struct {
 	HasFeed      bool
 	FeedReadable bool
 
-	// AgeFloor is the newest sequence older than the configured age, which
-	// is computed locally and therefore never unknown.
-	AgeFloor uint64
+	// AgeFloor is the newest sequence older than the configured age, and
+	// AgeUnread why the log would not say how old its records are: a tick that
+	// cannot read that removes nothing, and says so like any term it cannot read.
+	AgeFloor  uint64
+	AgeUnread string
 
 	// HoldStale is how long the trim may watch a hold stand unrenewed
 	// before it is ignored.
@@ -322,14 +324,18 @@ func (in TrimInputs) elsewhere(n NodePosition) string {
 
 // Terms evaluates the six from what was read.
 func (in TrimInputs) Terms() []Term {
+	age := Term{Name: TermAgeFloor, Seq: in.AgeFloor, Known: true, Detail: fmt.Sprintf(
+		"the newest sequence older than the configured age is %d", in.AgeFloor)}
+	if in.AgeUnread != "" {
+		age = Term{Name: TermAgeFloor, Detail: "how old the log's records are could not be read: " + in.AgeUnread}
+	}
 	return []Term{
 		in.applied(),
 		in.minHold(),
 		in.backup(),
 		in.snapshotFloor(),
 		in.feed(),
-		{Name: TermAgeFloor, Seq: in.AgeFloor, Known: true, Detail: fmt.Sprintf(
-			"the newest sequence older than the configured age is %d", in.AgeFloor)},
+		age,
 	}
 }
 
@@ -522,7 +528,7 @@ func (in TrimInputs) feed() Term {
 // they permit and publishes what it concluded.
 //
 // FIFTEEN MINUTES: a tick costs a handful of round trips per domain (a stream
-// info, a register listing, at most a binary search for the age floor), and
+// info, a register listing, one or two reads for the age floor), and
 // buys a cleared term (a backup landing, a node catching up) freeing disk
 // within a quarter hour rather than at the next restart.
 //

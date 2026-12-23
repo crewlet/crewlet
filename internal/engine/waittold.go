@@ -16,6 +16,13 @@ import (
 // name, as the queued indicator reads.
 const runsAfterLine = "is working on other work; this runs after it"
 
+// takesNoMoreLine is why a comment on a run's work waits where the run's record
+// took no more ([refusalRule]).
+const takesNoMoreLine = "takes no more messages on the work it is doing; this runs after it"
+
+// heldLine is why a message waits on a seat whose mail is held ([Engine.mailHeld]).
+const heldLine = "is paused; this waits until its work goes on"
+
 // waitsTold is what each waiting wake was told, by seat and wake, so a person
 // is told each reason once however often the seat's inbox is read; forgotten
 // once the wake runs or joins ([Engine.settleWaiting]).
@@ -82,6 +89,17 @@ func (t *waitsTold) first(handle, wake, why string) bool {
 // person's message, the one a queued line is drawn for.
 func (e *Engine) tellWaiting(ctx context.Context, handle string, ev *events.Event, wake string, person bool) {
 	e.explainWait(ctx, handle, ev, wake, person, runsAfterLine, e.waitsTold.tell)
+}
+
+// tellHeld tells the person who wrote ev, waiting on handle's held inbox, that it
+// is paused ([heldLine]), once per pause. Not where this node has yet to read
+// whether it is, which is over in a moment.
+func (e *Engine) tellHeld(ctx context.Context, handle string, ev *events.Event, person bool) {
+	_, known := e.pauseOfHandle(handle)
+	if _, holdKnown := e.companyHeld(); !known || !holdKnown {
+		return
+	}
+	e.explainWait(ctx, handle, ev, ev.ID.String(), person, heldLine, e.waitsTold.tell)
 }
 
 // explainWait is [Engine.tellWaiting] where news says why is news for wake.

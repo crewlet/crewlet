@@ -141,7 +141,7 @@ var roleFields = map[string]classified{
 	"TokenBudget":          {exposurePublic, "the seat's own ceilings, beside the /budgets meter spending against them", ""},
 	"LLM":                  {exposureResolved, "provider keys, labels for the company's model entries, resolved per phase as a turn resolves them", "llm"},
 	"LLMReview":            {exposureResolved, "provider keys, resolved into the reviewer's chain", "llm"},
-	"LLMTriage":            {exposureResolved, "provider keys, resolved into the busy seat's triage chain", "llm"},
+	"LLMIntake":            {exposureResolved, "provider keys, resolved into the busy seat's intake chain", "llm"},
 	"MCPEnv":               {exposureGuarded, "tool credentials and their ${VAR} names; which servers they grant is resolved from mcp_servers", ""},
 	"MCPLimits":            {exposureGuarded, "the limits a lead holds the seat's MCP servers to; which servers it holds is resolved into tool_sources, and a lead reads a seat's own through the config query", ""},
 	"Sandbox":              {exposureGuarded, "the executor box's setup commands, env and tool servers, the usual home of a registry credential", ""},
@@ -578,7 +578,7 @@ func (f *filler) company() *config.Company {
 // not have to while the projection was copied out of the document; it does
 // now that the projection is DERIVED from the company the node runs.
 var agentOnlyRoleFields = map[string]bool{
-	"LLM": true, "LLMReview": true, "LLMTriage": true, "Sandbox": true,
+	"LLM": true, "LLMReview": true, "LLMIntake": true, "Sandbox": true,
 	"TokenBudget": true, "Schedules": true,
 	"MCPEnv": true, "MCPLimits": true, "BehavioralGuidelines": true,
 	// How an AGENT seat is drawn; a human seat is drawn as the person it
@@ -1193,7 +1193,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 			llm: map[string][]string{
 				// The flat field wins over the mapping's own review.
 				"review":  {"big", "fast"},
-				"execute": {"fast"}, "triage": {"fast"},
+				"execute": {"fast"}, "intake": {"fast"},
 			},
 			// jira's grant names it; github's names a unit it does not
 			// sit in. Declaration order, builtins first.
@@ -1203,7 +1203,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 			seat: "SRE",
 			llm: map[string][]string{
 				"execute": {"default"}, "review": {"default"},
-				"triage": {"default"},
+				"intake": {"default"},
 			},
 			// Through its unit's grant.
 			tools: []string{"builtin", "mcp:github", "mcp:search"},

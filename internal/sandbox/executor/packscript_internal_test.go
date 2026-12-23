@@ -44,13 +44,13 @@ func packScripts(b sandbox.Sandbox, fake *sandbox.FakeSandbox) []string {
 }
 
 // packedBy is the one script the fake's box was handed to pack its session by.
-func packedBy(t *testing.T, b *sandbox.FakeSandbox) string {
+func packedBy(ctx context.Context, t *testing.T, b *sandbox.FakeSandbox) string {
 	t.Helper()
 	scripts := packScripts(b, b)
 	if len(scripts) != 1 {
 		t.Fatalf("the box holds the pack scripts %q, want one", scripts)
 	}
-	script, err := b.ReadFile(t.Context(), scripts[0])
+	script, err := b.ReadFile(ctx, scripts[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +144,41 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 	}
 	if packed == 0 {
 		t.Fatal("no harness packs a session")
+	}
+}
+
+// NOR IS CODEX'S PUT-BACK AND HOLD: a launch has the box's shell source both from
+// [Paths.ClearScript]. [TestNoLaunchIsAnArgument] does not reach them under its long
+// home, where Codex's socket is refused first.
+//
+// Mutation: hand the box the script itself, and it is red.
+func TestCodexsPutBackAndHoldAreNoArgument(t *testing.T) {
+	t.Parallel()
+	b := longHomeBox{sandbox.NewFakeSandbox("box-1"), "/" + strings.Repeat("h", 3799)}
+	p := PathsFor(b)
+	if _, err := codexHomeConfig(t.Context(), homeFiles(b), p); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range b.Execs() {
+		// The kernel counts the argument's closing NUL: 131,072 bytes is refused.
+		if len(e.Command) >= 128<<10 {
+			t.Errorf("the box was handed a command of %d bytes, past the one argument Linux takes", len(e.Command))
+		}
+	}
+	raw, err := b.ReadFile(t.Context(), p.ClearScript())
+	script := string(raw)
+	if err != nil || !slices.ContainsFunc(b.Execs(), func(e sandbox.FakeExec) bool {
+		return e.Command == ". "+shellword.Quote(p.ClearScript())
+	}) {
+		t.Fatalf("the box sourced no script of the put-back and the hold (%v)", err)
+	}
+	for what, step := range map[string]string{
+		"put-back": codexRestoreHome(p),
+		"hold":     holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
+	} {
+		if !strings.Contains(script, step) {
+			t.Errorf("the script the box sourced (%d bytes) lacks the %s", len(script), what)
+		}
 	}
 }
 

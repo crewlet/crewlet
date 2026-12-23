@@ -1,9 +1,10 @@
 /**
  * Settings › Diagnostics. The invariants worth breaking a build over: it is off
  * until somebody turns it on, and says what is sent and what never is before they
- * do; the write is the one setting, checked by the engine first and on the
- * revision just read, through the one setting write; a build that sends
- * nothing says so once it is on; and a reader who may not write cannot move it.
+ * do; the bugs the engine found are listed whether or not it is on; the write is
+ * the one setting, checked by the engine first and on the revision just read,
+ * through the one setting write; a build that sends nothing says so once it is on;
+ * and a reader who may not write cannot move it.
  */
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -43,12 +44,15 @@ const FILED = {
   class: "engine.panicked",
   title: "The engine panicked",
   fingerprint: "ab".repeat(32),
-  first_sent: "2026-11-06T07:00:00Z",
-  last_sent: "2026-11-06T07:00:00Z",
+  first_at: "2026-11-06T07:00:00Z",
+  last_at: "2026-11-06T07:00:00Z",
   status: "filed",
   issue: "https://github.com/crewlet/crewlet/issues/42",
   payload: { schema: 1, class: "engine.panicked" },
 } as const;
+
+/** The list of them, by the name a reader hears. */
+const BUGS = /bugs the engine found in its own code/i;
 
 function reading(over: Partial<IssueReportsAnswer> = {}): IssueReportsAnswer {
   return {
@@ -274,19 +278,38 @@ test("a build that reports says nothing of the kind", async () => {
 
 test("the list names each report's status and issue, and opens the bytes it sent", async () => {
   await mount(reading({ enabled: true, reports: [FILED] }));
-  const grid = screen.getByRole("table", { name: /bug reports you've sent/i });
+  const grid = screen.getByRole("table", { name: BUGS });
   expect(within(grid).getByText("Reported")).toBeTruthy();
   expect(within(grid).getByRole("link", { name: /#42/ }).getAttribute("href")).toBe(FILED.issue);
   await act(async () => {
-    fireEvent.click(within(grid).getByRole("button", { name: /see what was sent for/i }));
+    fireEvent.click(within(grid).getByRole("button", { name: /see the report of/i }));
     await settled();
   });
-  expect(within(screen.getByRole("dialog")).getByText(/engine\.panicked/)).toBeTruthy();
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("What was sent")).toBeTruthy();
+  expect(within(dialog).getByText(/engine\.panicked/)).toBeTruthy();
+});
+
+// A COMPANY THAT SENDS NOTHING STILL SEES WHAT THE ENGINE FOUND, and is never told
+// that it was sent.
+//
+// Mutation: say of an unsent report what is said of a sent one.
+test("a bug is listed with reports off, as one that stayed here", async () => {
+  await mount(reading({ reports: [{ ...FILED, status: "unsent", issue: "" }] }));
+  const grid = screen.getByRole("table", { name: BUGS });
+  expect(within(grid).getByText("Not sent")).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(within(grid).getByRole("button", { name: /see the report of/i }));
+    await settled();
+  });
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("What was kept")).toBeTruthy();
+  expect(within(dialog).queryByText(/exactly as sent/)).toBeNull();
 });
 
 test("a report the relay named no issue for draws no link", async () => {
   await mount(reading({ reports: [{ ...FILED, status: "failed", issue: "" }] }));
-  const grid = screen.getByRole("table", { name: /bug reports you've sent/i });
+  const grid = screen.getByRole("table", { name: BUGS });
   expect(within(grid).getByText("Didn't send")).toBeTruthy();
   expect(within(grid).queryByRole("link")).toBeNull();
 });
@@ -301,10 +324,10 @@ test("a crash kept private says why, and offers the private report rather than a
     payload: { schema: 2, class: "process.crashed" },
   } as const;
   await mount(reading({ enabled: true, reports: [held] }));
-  const grid = screen.getByRole("table", { name: /bug reports you've sent/i });
+  const grid = screen.getByRole("table", { name: BUGS });
   expect(within(grid).getByText("Kept private")).toBeTruthy();
   await act(async () => {
-    fireEvent.click(within(grid).getByRole("button", { name: /see what was kept for/i }));
+    fireEvent.click(within(grid).getByRole("button", { name: /see the report of/i }));
     await settled();
   });
   const dialog = screen.getByRole("dialog");

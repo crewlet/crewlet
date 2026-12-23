@@ -172,6 +172,9 @@ func (e *Engine) adoptCompanyHold(ctx context.Context, hold *coord.OperatorHold)
 		e.readmitResumes(waitPause)
 	}
 	if hold == nil {
+		e.nudgeRouters() // the held mail about a running run's work ([Engine.mailHeld])
+	}
+	if hold == nil {
 		if was != nil {
 			log.InfoContext(ctx, "company_hold_lifted", "reason", string(was.Reason),
 				"detail", "whatever runs this company lifted its hold; new work starts again")

@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"math"
+	"io"
+	"math/rand/v2"
 	"runtime"
 	"runtime/debug"
-	"runtime/metrics"
 	"strings"
 	"testing"
 
@@ -89,32 +89,70 @@ func summaryHeldBoxes() []summaryHeldBox {
 	}
 }
 
-// summaryWords is n bytes of a summary's words, none white space at its ends.
+// summaryWords is n bytes of a summary's words, none white space at its ends
+// and none said twice: a box's gzip of a repeated text is one piece, which
+// [mostHeldBy] sees nothing within.
 func summaryWords(n int) string {
-	return strings.Repeat("the work so far ", n/16+1)[:n-1] + "."
+	r, b := rand.New(rand.NewPCG(1, 1)), make([]byte, n)
+	for i := range b {
+		if b[i] = byte('a' + r.IntN(26)); i%8 == 7 {
+			b[i] = ' '
+		}
+	}
+	b[n-1] = '.'
+	return string(b)
 }
 
-// liveHeldBy is the most live heap read holds beyond what was live before it,
-// the fewest of three reads: the collector run at every 1% of growth, its
-// live heap read as each cycle ends ([watchLiveHeap]). GOMAXPROCS is one while
-// it measures, and no goroutine runs beside it, as with [allocationsOf].
-func liveHeldBy(t testing.TB, read func()) uint64 {
+// mostHeldBy is the most heap ask's read may hold at any instant beyond what
+// was live before it. The collector is off but for a whole collection at each
+// piece the box hands the read, and between two of those the heap only grows:
+// its size just before each is the most held since the last, a buffer beside
+// the one it grows into among it, and what a read allocates and drops between
+// two counts as held.
+//
+// NEVER WHAT THE COLLECTOR'S OWN CYCLES MARKED, however often it is set to
+// run: a read of mebibytes can end before any cycle does, and reads as holding
+// nothing. It fails t where the box hands too few pieces to tell.
+func mostHeldBy(t testing.TB, ask summaryAsk) uint64 {
+	t.Helper()
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	defer debug.SetGCPercent(debug.SetGCPercent(1))
-	held := uint64(math.MaxUint64)
-	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-	for range 3 {
-		requireNoStrays(t)
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	requireNoStrays(t)
+	var heap runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&heap)
+	before, most, pieces := heap.HeapAlloc, uint64(0), 0
+	collect := func() {
+		runtime.ReadMemStats(&heap)
+		most = max(most, heap.HeapAlloc)
 		runtime.GC()
-		runtime.GC()
-		metrics.Read(live)
-		before := live[0].Value.Uint64()
-		w := watchLiveHeap()
-		read()
-		most := w.stop()
-		held = min(held, most-min(most, before))
 	}
-	return held
+	ask.box.Streams = func(_ string, r io.Reader) io.Reader {
+		return eachPiece{r, func() {
+			pieces++
+			collect()
+		}}
+	}
+	defer func() { ask.box.Streams = nil }()
+	ask.run(t.Context())
+	collect()
+	if pieces < summaryReadMaxBytes/lineChunkBytes {
+		t.Fatalf("the box handed a read of %d bytes in %d pieces, too few to tell what it holds between them",
+			summaryReadMaxBytes, pieces)
+	}
+	return most - min(most, before)
+}
+
+// eachPiece is r, calling before ahead of each piece it hands.
+type eachPiece struct {
+	r      io.Reader
+	before func()
+}
+
+func (e eachPiece) Read(p []byte) (int, error) {
+	e.before()
+	return e.r.Read(p)
 }
 
 // asking is b's read within ctx, asking the count where counts and the
@@ -124,15 +162,78 @@ func (b summaryBox) asking(ctx context.Context, counts, summary bool) sandbox.Ma
 		Release: b.release, Count: counts, Summary: summary})
 }
 
+// summaryAsk is a box's read asking the count where counts and the summary
+// where summary.
+type summaryAsk struct {
+	summaryBox
+	counts, summary bool
+}
+
+func (a summaryAsk) run(ctx context.Context) { a.asking(ctx, a.counts, a.summary) }
+
+// growingRead reads a box's file to its end and, asked for a summary, holds a
+// buffer of [growingReadBytes] beside one twice its size that it grows into,
+// halfway, and neither after.
+type growingRead struct{}
+
+const growingReadBytes = 1 << 20
+
+func (growingRead) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths,
+	ask sandbox.MainThreadAsk) sandbox.MainThreadReading {
+	f, err := box.OpenFile(ctx, "record")
+	if err != nil {
+		return sandbox.MainThreadReading{Summary: summaryUnread(err.Error())}
+	}
+	defer func() { _ = f.Close() }()
+	piece, read := make([]byte, lineChunkBytes), 0
+	for err == nil {
+		var n int
+		n, err = f.Read(piece)
+		if was := read; ask.Summary && was < summaryReadMaxBytes/2 && was+n >= summaryReadMaxBytes/2 {
+			held := bytes.Repeat(piece[:1], growingReadBytes)
+			grown := append(make([]byte, 0, 2*growingReadBytes), held...)
+			runtime.KeepAlive(held)
+			runtime.KeepAlive(grown)
+		}
+		read += n
+	}
+	return sandbox.MainThreadReading{}
+}
+
+// THE MOST A READ HOLDS IS SEEN HOWEVER BRIEFLY IT HOLDS IT, on every
+// measurement alike: a buffer beside the one it grows into, both let go of
+// before the read's next piece, in a read too short for the collector to run
+// by itself.
+//
+// Mutation: read the heap after each collection, or by the collector's own
+// cycles: this goes red.
+func TestTheMostAReadHoldsIsSeen(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
+	box := sandbox.NewFakeSandbox("b")
+	box.Put("record", strings.Repeat("r", summaryReadMaxBytes))
+	b := summaryBox{h: growingRead{}, box: box}
+	for range 5 {
+		before := mostHeldBy(t, summaryAsk{b, false, false})
+		with := mostHeldBy(t, summaryAsk{b, false, true})
+		// Within a piece: the two reads' own few allocations differ.
+		held, want := int64(with)-int64(before), int64(3*growingReadBytes)
+		if held < want-lineChunkBytes || held > want+lineChunkBytes {
+			t.Errorf("a read that holds %d bytes at most measures as %d", want, held)
+		}
+	}
+}
+
 // A BOX READ'S SUMMARY IS BUDGETED: each of the ten readers holds a
 // summary's words within their share ([summaryBaseBytes]) in the base tier,
 // taking no large slot, allocating within the base tier's term for it; and
 // past it, to [summaryReadMaxBytes] and a Claude Code summary's line at its
-// bound, waits for the slot before it holds more, live within
+// bound, waits for the slot before it holds more, never past
 // [summaryLargeHeldBytes]: beyond the read asking no summary, or one of 64.
 //
-// Not parallel: it holds the process's large slot, and runs the collector at
-// every 1% of growth ([liveHeldBy]).
+// Not parallel: it holds the process's large slot, and turns the collector off
+// ([mostHeldBy]).
 //
 // Mutation: drop the share's term from the base tier, or never take the slot
 // past the share: a case fails.
@@ -156,18 +257,17 @@ func TestABoxReadsSummaryIsBudgeted(t *testing.T) {
 			name        string
 			words, term int
 			slot        bool
-			held        func(t testing.TB, read func()) uint64
+			held        func(t testing.TB, ask summaryAsk) uint64
 		}{
 			{" within its share", share - around, baseTierReadBytes - baseTierPassBytes, false, allocatedBy},
-			{" past its share", summaryReadMaxBytes - around, summaryLargeHeldBytes, true, liveHeldBy},
+			{" past its share", summaryReadMaxBytes - around, summaryLargeHeldBytes, true, mostHeldBy},
 		} {
 			b := h.box(t, summaryWords(c.words), 0)
-			base := func() { b.asking(t.Context(), true, false) }
+			base := summaryAsk{b, true, false}
 			if !h.counts {
-				short := h.box(t, summaryWords(64), c.words-64)
-				base = func() { short.asking(t.Context(), false, true) }
+				base = summaryAsk{h.box(t, summaryWords(64), c.words-64), false, true}
 			}
-			summaryHeldWithin(t, h.name+c.name, b, h.counts, base, int64(c.term), c.slot, c.held)
+			summaryHeldWithin(t, h.name+c.name, summaryAsk{b, h.counts, true}, base, int64(c.term), c.slot, c.held)
 		}
 	}
 	line := claudeSummaryBox(t, func(l [][]byte) [][]byte {
@@ -178,31 +278,32 @@ func TestABoxReadsSummaryIsBudgeted(t *testing.T) {
 		})
 		return l
 	})
-	summaryHeldWithin(t, "a claude code summary's line at its bound", line, true,
-		func() { line.asking(t.Context(), true, false) }, summaryLargeHeldBytes, true, liveHeldBy)
+	summaryHeldWithin(t, "a claude code summary's line at its bound", summaryAsk{line, true, true},
+		summaryAsk{line, true, false}, summaryLargeHeldBytes, true, mostHeldBy)
 }
 
-// allocatedBy is what read allocates beside its pools' churn, the fewest bytes
-// of three ([allocationsBesidePools]): what a read allocates for its summary
-// bounds what it holds of it, where the words are too few for the collector to
-// see. Claude Code's walk churns json v2's decoders, 4 KiB each, at random.
-func allocatedBy(t testing.TB, read func()) uint64 {
-	return allocationsBesidePools(t, read)
+// allocatedBy is what ask's read allocates beside its pools' churn, the fewest
+// bytes of three ([allocationsBesidePools]): what a read allocates for its
+// summary bounds what it holds of it, where the box hands its words in too few
+// pieces for [mostHeldBy]. Claude Code's walk churns json v2's decoders, 4 KiB
+// each, at random.
+func allocatedBy(t testing.TB, ask summaryAsk) uint64 {
+	return allocationsBesidePools(t, func() { ask.run(t.Context()) })
 }
 
-// summaryHeldWithin holds b's read asking its summary to term beyond base, as
+// summaryHeldWithin holds ask, a read of its summary, to term beyond base, as
 // held measures it, and to the large slot: taken where slot, which it waits
 // for while held elsewhere, its summary unread for that, never as past its
 // bound, where the wait ends unmet; and else never. The wait ends itself on the
 // case's goroutine ([selfWait]): one of its own could still be exiting when the
 // next measurement counts goroutines ([requireNoStrays]).
-func summaryHeldWithin(t *testing.T, name string, b summaryBox, counts bool, base func(), term int64, slot bool,
-	held func(t testing.TB, read func()) uint64) {
+func summaryHeldWithin(t *testing.T, name string, ask, base summaryAsk, term int64, slot bool,
+	held func(t testing.TB, ask summaryAsk) uint64) {
 	t.Helper()
 	free := holdLargeSlot(t)
 	leaving, leave := context.WithCancel(t.Context())
 	ctx := &selfWait{Context: leaving, cancel: leave}
-	waited := b.asking(ctx, counts, true)
+	waited := ask.asking(ctx, ask.counts, ask.summary)
 	leave()
 	free()
 	switch {
@@ -216,7 +317,7 @@ func summaryHeldWithin(t *testing.T, name string, b summaryBox, counts bool, bas
 			name, waited.Summary.Text, waited.Summary.Unread)
 	}
 	before := held(t, base)
-	with := held(t, func() { b.asking(t.Context(), counts, true) })
+	with := held(t, ask)
 	t.Logf("%s holds %d bytes for its summary", name, with-min(with, before))
 	if with > before+uint64(term) {
 		t.Errorf("%s holds %d bytes for its summary, past the %d it is counted at", name, with-before, term)
@@ -269,12 +370,12 @@ func TestASummaryWhoseWaitEndedUnmetIsUnreadForIt(t *testing.T) {
 
 // A CHAIN'S PASS HOLDS ITS SUMMARY WITHIN ITS TERM: a Claude Code collection's
 // pass past both its bases, its chain past [collectionBaseRecords] records and
-// its summary at [summaryReadMaxBytes], holds live beyond the same pass asking
+// its summary at [summaryReadMaxBytes], holds beyond the same pass asking
 // no summary at most what [chainPassHeldBytes] counts beside the chain, the
 // large slot's figure whichever of its holders is the larger.
 //
-// Not parallel: it holds the process's large slot, and runs the collector at
-// every 1% of growth ([liveHeldBy]).
+// Not parallel: it holds the process's large slot, and turns the collector off
+// ([mostHeldBy]).
 //
 // Mutation: drop the summary's term from the chain pass's figure: this goes
 // red.
@@ -303,6 +404,6 @@ func TestAChainsPassHoldsItsSummaryWithinItsTerm(t *testing.T) {
 	if got := b.read(t); got.Text != words {
 		t.Fatalf("the pass reads a summary of %d bytes (%s), want its words", len(got.Text), got.Unread)
 	}
-	summaryHeldWithin(t, "a chain's pass past both its bases", b, true, func() { b.asking(t.Context(), true, false) },
-		chainPassHeldBytes-threadChainHeldBytes, true, liveHeldBy)
+	summaryHeldWithin(t, "a chain's pass past both its bases", summaryAsk{b, true, true}, summaryAsk{b, true, false},
+		chainPassHeldBytes-threadChainHeldBytes, true, mostHeldBy)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 )
 
 // The instant the apply cases start at.
@@ -138,6 +139,10 @@ func TestARecordTheRowsNoLongerAdmitWritesNothing(t *testing.T) {
 	} {
 		e.apply(record(t, idleKey, late.op, "late-"+string(late.op), late.payload), t0)
 	}
+	// A look is kept on a closed episode, and on no episode the key does not hold.
+	stray := lookInto(o, time.Hour)
+	stray.Episode = advisordomain.EpisodeID(starvedKey, t0)
+	e.apply(record(t, idleKey, advisordomain.OpLook, "late-look", stray), t0)
 	if got := e.count(`SELECT COUNT(*) FROM advisor_finding_history`); got != lines {
 		t.Errorf("records about a closed episode wrote %d history lines", got-lines)
 	}
@@ -168,10 +173,11 @@ func TestARecordTheRowsNoLongerAdmitWritesNothing(t *testing.T) {
 }
 
 // THE RETENTION CUTS ON THE LOG'S STAMPS, NEVER ON AN INSTANT A RECORD CARRIES:
-// a run, a progress line, a checkpoint and an alarm's clear the log took 29
-// days before the expiry stay, though their writer's clock said 100 days, and
-// those it took 31 days before go, though their writer's clock said none.
-// Mutation: cut any of the four on its record's instant and a case goes red.
+// a run, a progress line, a checkpoint, an alarm's clear and a machine's rows
+// the log took 29 days before the expiry stay, though their writer's clock said
+// 100 days, and those it took 31 days before go, though their writer's clock
+// said none. Mutation: cut any of the five on its record's instant and a case
+// goes red.
 func TestTheRetentionCutsOnTheLogsStampsNeverARecordsInstant(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
@@ -198,6 +204,7 @@ func TestTheRetentionCutsOnTheLogsStampsNeverARecordsInstant(t *testing.T) {
 		e.apply(recordBy(t, series, advisordomain.OpRaise, "raise-"+c.name, raise, engine), c.logged)
 		e.apply(recordBy(t, series, advisordomain.OpClear, "clear-"+c.name,
 			advisordomain.AlarmClear{ClearedAt: c.said}, engine), c.logged)
+		e.apply(measure(t, c.said.Truncate(time.Minute), map[string]machine.Summary{c.name: busy(1000)}), c.logged)
 	}
 	today, expiry := advisordomain.ExpiryFor(now)
 	e.apply(recordBy(t, advisordomain.RetentionSubject(today), advisordomain.OpExpire, "expire", expiry, engine), now)
@@ -207,6 +214,7 @@ func TestTheRetentionCutsOnTheLogsStampsNeverARecordsInstant(t *testing.T) {
 			{"progress lines", `SELECT COUNT(*) FROM advisor_run_progress WHERE run_id = ?`, runs[name][1]},
 			{"checkpoints", `SELECT COUNT(*) FROM advisor_run_checkpoint WHERE run_id = ?`, runs[name][1]},
 			{"alarm episodes", `SELECT COUNT(*) FROM advisor_alarm_episodes WHERE instance = ?`, name},
+			{"half hours of a machine", `SELECT COUNT(*) FROM advisor_machines WHERE span = 1800 AND node = ?`, name},
 		} {
 			if got := e.count(c.statement, c.arg); got != want {
 				t.Errorf("%s the log took with its writer's clock %s: %d rows, want %d", c.label, name, got, want)
@@ -230,6 +238,7 @@ func TestAZeroStampOrSpanCutsNothing(t *testing.T) {
 	e.exec(`INSERT INTO advisor_run_checkpoint (run_id, at, logged_at, body, position) VALUES ('z', 1, 0, '{}', 1)`)
 	e.exec(`INSERT INTO advisor_alarm_episodes (series_id, raised_position, node, kind, raised_at, cleared_at,
 		cleared_position, raised_logged_at, cleared_logged_at) VALUES ('z', 1, 'data-1', 'pool_starved', 1, 1, 2, 0, 0)`)
+	e.exec(`INSERT INTO advisor_machines (node, span, start, figures, logged_at, position) VALUES ('z', 1800, 1, '{}', 0, 1)`)
 	raise := advisordomain.AlarmRaise{Node: "data-1", Kind: "pool_starved", Instance: "standing", RaisedAt: t0}
 	e.apply(recordBy(t, advisordomain.AlarmSubject(raise.Node, raise.Kind, raise.Instance), advisordomain.OpRaise,
 		"raise", raise, engine), t0)
@@ -256,6 +265,7 @@ func TestAZeroStampOrSpanCutsNothing(t *testing.T) {
 		{"the line with no stamp", `SELECT COUNT(*) FROM advisor_run_progress WHERE run_id = 'z'`, 1},
 		{"the checkpoint with no stamp", `SELECT COUNT(*) FROM advisor_run_checkpoint WHERE run_id = 'z'`, 1},
 		{"the clear with no stamp", `SELECT COUNT(*) FROM advisor_alarm_episodes WHERE series_id = 'z'`, 1},
+		{"the machine's half hour with no stamp", `SELECT COUNT(*) FROM advisor_machines WHERE node = 'z'`, 1},
 		{"the standing episode", `SELECT COUNT(*) FROM advisor_alarm_episodes WHERE instance = 'standing'`, 1},
 	} {
 		if got := e.count(c.statement); got != c.want {

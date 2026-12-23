@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	apiOperator "github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -33,57 +34,99 @@ import (
 
 // backupTaker is the slice of the backup subsystem this route needs.
 //
-// Declared here, by the consumer. One method, because a route that could also
-// READ a backup back would be a route that can serve the company's sealed
+// Declared here, by the consumer. It only TAKES them, because a route that could
+// also READ a backup back would be a route that can serve the company's sealed
 // credentials over HTTP.
 type backupTaker interface {
+	// Take takes one into dir.
 	Take(ctx context.Context, dir string) (backup.Manifest, error)
+	// TakeNow takes one beside the node's scheduled backups, and answers where it
+	// went, or was to go: [backupschedule.ErrOff] on a node that runs no schedule.
+	TakeNow(ctx context.Context) (string, backup.Manifest, error)
+}
+
+// destination is where a backup goes and whose choice that was, which is whose a
+// bad one is to fix.
+type destination struct {
+	// dir is empty for beside the node's scheduled backups.
+	dir string
+	// setting is the Tier A field that named it, and empty where the caller did.
+	setting string
+}
+
+// takenBackup is what POST /backup answers: the manifest as the directory holds
+// it, and which directory that is, on this node's host.
+type takenBackup struct {
+	Dir string `json:"dir"`
+	backup.Manifest
 }
 
 // serveBackup answers POST /backup.
 //
-// `?dir=` is the destination ON THE ENGINE'S HOST, not the caller's, which is
-// why it is required rather than defaulted: a default would put a company's
-// entire durable state somewhere nobody chose.
+// `?dir=` is the destination ON THE ENGINE'S HOST, not the caller's. Left out, the
+// backup goes beside the node's scheduled ones, and in time as those do; a node that
+// runs no schedule refuses that, since a default of this route's own would put a
+// company's whole state somewhere nobody chose. An EMPTY one is refused too: it is
+// what a script sends whose variable is unset.
 //
-// SYNCHRONOUS, however long the copy takes: a job outliving its request needs
-// somewhere durable to record what it did, and the only place is the very store
-// being copied. Being cut off is safe: the store copy renames into place only
-// after it verifies, and a backup is only one once its manifest is written, so
-// a client that gives up or a drain that ends the process leaves an unfinished
-// directory, never a false one.
+// SYNCHRONOUS, however long the copy takes: the only durable place a job could
+// record itself is the very store being copied. Being cut off is safe: a backup is
+// one only once its manifest is written, so what is left is an unfinished directory,
+// never a false one.
 func (a *App) serveBackup(w http.ResponseWriter, r *http.Request) {
-	dir := r.URL.Query().Get("dir")
-	if dir == "" {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeNoDestination, map[string]string{
-			"detail": "name an absolute directory with ?dir=",
-			"hint":   "it is created on the engine's host, not the caller's",
-		})
-		return
-	}
-
 	if _, ok := auth.Caller(w, r); !ok {
 		return
+	}
+	query := r.URL.Query()
+	to := destination{dir: query.Get("dir")}
+	switch {
+	case to.dir != "":
+	case query.Has("dir"):
+		noDestination(w, "the directory is empty; name an absolute one, or leave it out to put "+
+			"the backup beside this node's scheduled ones")
+		return
+	default:
+		to.setting = "backup.dir"
 	}
 	// WHO ASKED, in the three halves every record names a caller by — the
 	// author, its kind and the credential — read through the one function
 	// every surface attributes a write with, so the audit row and the log
 	// line below cannot name two different people.
-	a.takeBackup(w, r, auth.AttributionOf(r.Context()), dir, true)
+	if dir, manifest, ok := a.takeBackup(w, r, auth.AttributionOf(r.Context()), to); ok {
+		writeJSON(w, http.StatusOK, takenBackup{Dir: dir, Manifest: manifest})
+	}
 }
 
-// takeBackup takes a backup into dir for by, audits it and answers it: the
-// one path POST /backup and the operate surface's backup share. named is
-// whether the caller named dir, and so whether a bad one is theirs to fix.
-func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, dir string,
-	named bool) {
+// noDestination answers a backup with nowhere to go, saying why in detail.
+func noDestination(w http.ResponseWriter, detail string) {
+	httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeNoDestination, map[string]string{
+		"detail": detail,
+		"hint":   "it is created on the engine's host, not the caller's",
+	})
+}
+
+// takeBackup takes a backup for by and audits it, answering it where it did not
+// finish: the one path POST /backup and the operate surface's backup share.
+func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor,
+	to destination) (dir string, manifest backup.Manifest, ok bool) {
 	// WithoutCancel: a backup that has begun copying should finish and
 	// leave one coherent artifact rather than a directory abandoned
 	// halfway because the client hung up. The pieces already written are
 	// not harmful — without a manifest they are visibly unfinished — but a
 	// half-copied store file left where a complete one was about to land
 	// is worth the few seconds it takes to finish.
-	manifest, err := a.backup.Take(context.WithoutCancel(r.Context()), dir)
+	ctx := context.WithoutCancel(r.Context())
+	var err error
+	if dir = to.dir; dir != "" {
+		manifest, err = a.backup.Take(ctx, dir)
+	} else {
+		dir, manifest, err = a.backup.TakeNow(ctx)
+	}
+	if errors.Is(err, backupschedule.ErrOff) {
+		noDestination(w, "this node takes no backups on a schedule to put one beside; "+
+			"name an absolute directory")
+		return "", backup.Manifest{}, false
+	}
 	// AUDITED EITHER WAY, once the copy was attempted: a backup is every
 	// credential the company holds written to a directory somebody named,
 	// and the one that failed halfway left files there too. A request
@@ -114,16 +157,14 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 		// process, and sending them to the engine's logs to find it
 		// would be the wrong instruction.
 		refusal := backupRefusal(err)
-		if !named && errors.Is(err, backup.ErrBadDestination) {
-			// A DIRECTORY TIER A NAMED is the deployment's to fix, and its
-			// path is this host's: a fixed hint, the reason in the log.
-			refusal = unnamedDestination
+		if to.setting != "" && errors.Is(err, backup.ErrBadDestination) {
+			refusal = badSetting(to.setting)
 		}
 		var short *backup.NoRoomError
 		switch {
 		case errors.As(err, &short):
 			httpjson.FailWithFields(w, http.StatusInsufficientStorage, httpjson.CodeBackupNoRoom,
-				noRoomDetail(short, named))
+				noRoomDetail(short, to))
 		case refusal.retryAfter > 0:
 			// A STATE THAT CLEARS, with the wait it clears in: a 503
 			// carrying its Retry-After, through the one writer that sets
@@ -139,11 +180,11 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 		default:
 			httpjson.Fail(w, refusal.status, refusal.code)
 		}
-		return
+		return "", backup.Manifest{}, false
 	}
 	log.InfoContext(r.Context(), "backup_taken", "by", by.Name, "operator", by.OperatorID, "dir", dir,
 		logging.Remote(auth.ClientOf(r)), "streams", len(manifest.Streams))
-	writeJSON(w, http.StatusOK, manifest)
+	return dir, manifest, true
 }
 
 // refusal is how POST /backup answers a backup it did not finish: a status, a
@@ -160,11 +201,13 @@ type refusal struct {
 	retryAfter int
 }
 
-// unnamedDestination answers a destination Tier A named that cannot take a
-// backup: the node's fault, never the caller's, and no path in the body.
-var unnamedDestination = refusal{status: http.StatusInternalServerError,
-	code: httpjson.CodeBackupFailed,
-	hint: "operate.backup_dir on this node cannot take a backup; this node's log says why"}
+// badSetting answers a destination Tier A's setting named that cannot take a
+// backup: the deployment's to fix, never the caller's, and no path in the body,
+// which is this host's.
+func badSetting(setting string) refusal {
+	return refusal{status: http.StatusInternalServerError, code: httpjson.CodeBackupFailed,
+		hint: setting + " on this node cannot take a backup; this node's log says why"}
+}
 
 // logGapRetry is how soon a backup a log gap refused may be taken again: AT
 // ONCE, since the next take makes a fresh store copy whose position stands past
@@ -233,14 +276,16 @@ func backupRefusal(err error) refusal {
 }
 
 // noRoomDetail is how a backup with no room is answered: which disk is short
-// and by how much, in words and in bytes. NEVER A PATH, which is the log's:
-// named says whether the caller chose the directory, and so whether another one
-// is theirs to choose or the deployment's.
-func noRoomDetail(short *backup.NoRoomError, named bool) httpjson.Detail {
+// and by how much, in words and in bytes. NEVER A PATH, which is the log's. Where
+// it could go instead is the caller's to choose, the deployment's, or either's.
+func noRoomDetail(short *backup.NoRoomError, to destination) httpjson.Detail {
 	needs, free := short.Sizes()
 	elsewhere := "name a directory on another disk"
-	if !named {
-		elsewhere = "point operate.backup_dir at another disk"
+	switch {
+	case to.dir == "":
+		elsewhere += ", or point " + to.setting + " at one"
+	case to.setting != "":
+		elsewhere = "point " + to.setting + " at another disk"
 	}
 	detail := httpjson.Detail{"free_bytes": short.Free}
 	if short.Needs == 0 {

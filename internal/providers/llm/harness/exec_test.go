@@ -115,6 +115,9 @@ func runFakeHarness() {
 		// A harness that keeps its login, its sessions and their usage in a
 		// database of its own — see credentialstore_test.go.
 		fakeStore()
+	case os.Getenv("FAKE_MODELS") != "":
+		// A harness asked for its model names: see modelread_internal_test.go.
+		fakeModels(os.Getenv("FAKE_MODELS"))
 	case os.Getenv("FAKE_USAGE_COMMAND") != "" && slices.Contains(os.Args, os.Getenv("FAKE_USAGE_COMMAND")):
 		// A usage command run after the call, told apart from the call by an
 		// argument only it carries, printing FAKE_USAGE_REPORT verbatim —
@@ -423,9 +426,17 @@ func fakeRecordEnv(dir string) {
 	}
 }
 
-// recordedEnv reads back every invocation [fakeRecordEnv] wrote into dir that
-// was a completion rather than the version probe, in no particular order.
+// recordedEnv is [recordedCalls] less what was no completion: the version probe.
 func recordedEnv(t *testing.T, dir string) []recordedCall {
+	t.Helper()
+	return slices.DeleteFunc(recordedCalls(t, dir), func(call recordedCall) bool {
+		return len(call.Argv) == 0 || call.Argv[0] != "-test.run=TestFakeHarness"
+	})
+}
+
+// recordedCalls reads back every invocation [fakeRecordEnv] wrote into dir, in
+// no particular order.
+func recordedCalls(t *testing.T, dir string) []recordedCall {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -441,9 +452,7 @@ func recordedEnv(t *testing.T, dir string) []recordedCall {
 		if err := json.Unmarshal(raw, &call); err != nil {
 			t.Fatalf("%s: %v", e.Name(), err)
 		}
-		if len(call.Argv) > 0 && call.Argv[0] == "-test.run=TestFakeHarness" {
-			out = append(out, call)
-		}
+		out = append(out, call)
 	}
 	return out
 }

@@ -76,8 +76,8 @@ func TestAPutBackBesideAnotherRunsHoldSaysNothing(t *testing.T) {
 		if err := os.Remove(own); err != nil {
 			t.Fatal(err)
 		}
-		if code, said := back(0); code != 0 || !strings.Contains(said, "was no longer held by the run") {
-			t.Errorf("the put-back of a run whose entry went exited %d saying %q, want it said", code, said)
+		if code, said := back(0); code != 0 || !strings.Contains(said, "was no longer held by the run") || strings.Contains(said, "lapsed") {
+			t.Errorf("the put-back of a run whose entry went exited %d saying %q, want it said, and no reason it cannot know", code, said)
 		}
 	})
 }
@@ -270,18 +270,21 @@ func TestAPutBackDecidesOnOneReadingOfTheFile(t *testing.T) {
 // AN EDIT TAKEN BACK IS SAID ONLY WHERE THE RUN HOLDING THE FILE IS DEAD, UNDER
 // EVERY SHELL A BOX MAY RUN: by a clear, and by another box's hold that drops
 // the dead holder; a run that ends is alive, and its harness may have written
-// the file last.
+// the file last, beside a dead holder too.
 //
-// Mutations, each red: say it at every put-back; at none; at the clear alone.
+// Mutations, each red: say it at every put-back; at none; at the clear alone; at
+// an end that drops a dead holder.
 func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 	t.Parallel()
 	underEveryShell(t, func(t *testing.T, argv []string) {
 		for name, c := range map[string]struct {
-			by    int
-			first string
-			told  bool
-		}{"the clear": {0, "chl=1; che=1; ", true}, "the run's own end": {0, "", false},
-			"another box's hold": {1, "", true}} {
+			by     int
+			first  string
+			beside bool // another box's holder, dead
+			told   bool
+		}{"the clear": {0, "chl=1; che=1; ", false, true}, "the run's own end": {0, "", false, false},
+			"another box's hold": {1, "", false, true}, "the clear, beside a dead holder": {0, "chl=1; che=1; ", true, true},
+			"the run's own end, beside a dead holder": {0, "", true, false}} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				const person = `{"theme":"dark"}`
@@ -295,9 +298,14 @@ func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				last := time.Now().Add(-2 * heldLapseSeconds * time.Second)
-				if err := os.Chtimes(s.entries()[0], last, last); err != nil {
-					t.Fatal(err)
+				if c.beside {
+					s.hold(1)
+					if err := os.Remove(s.paths[1].CopilotHeldSettings() + heldToken); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, entry := range s.entries() {
+					aged(t, entry, 2*heldLapseSeconds*time.Second)
 				}
 				putAt(t, s.target, `{"theme":"since"}`)
 				code, _, said := saidUnder(t, argv, "", c.first+cmd)
@@ -308,6 +316,41 @@ func TestAnEditTakenBackIsSaidOnlyForADeadHolder(t *testing.T) {
 					t.Errorf("the file holds %q, want the person's own %q", got, person)
 				}
 			})
+		}
+	})
+}
+
+// THE PERSON'S OWN HOME FILE STAYS HELD WHERE IT COULD NOT GO BACK, UNDER EVERY SHELL
+// A BOX MAY RUN: a launch that fails as it gives it back for a dead run, the file
+// emptied for it by then, leaves the shared copy whole, and the next launch gives
+// that back and holds it, never what stands in the file.
+//
+// Mutation: remove the dead run's entry before the person's own is back.
+func TestAPersonsFileThatCouldNotGoBackStaysHeld(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		const person, run = `{"theme":"dark"}`, `{"run":1}`
+		s := newSharedBoxes(t, 2, person)
+		s.hold(0)
+		if err := os.Remove(s.paths[0].CopilotHeldSettings() + heldToken); err != nil { // or it is known live by it
+			t.Fatal(err)
+		}
+		putAt(t, s.target, run)
+		aged(t, s.entries()[0], 2*heldLapseSeconds*time.Second)
+		p := s.paths[1]
+		code, _, said := saidUnder(t, argv, "", `cat() { case $1 in *`+heldShared+`) return 1;; esac; command cat "$@"; }; `+
+			holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box))
+		if code == 0 || !strings.Contains(said, "was not put back") || readAt(s.target) != "" {
+			t.Fatalf("the premise: the hold ended %d saying %q, the file reading %q", code, said, readAt(s.target))
+		}
+		if kept := readAt(s.target + heldShared); kept != person || len(s.entries()) != 1 {
+			t.Errorf("past it the shared copy reads %q beside %d entries, want the person's own and the dead run's entry",
+				kept, len(s.entries()))
+		}
+		s.back(1, true)
+		s.hold(1)
+		if got := readAt(p.CopilotHeldSettings()); got != person || readAt(s.target) != person {
+			t.Errorf("the next launch holds %q, the file reading %q, want the person's own %q", got, readAt(s.target), person)
 		}
 	})
 }

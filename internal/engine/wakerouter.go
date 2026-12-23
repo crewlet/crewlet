@@ -16,20 +16,21 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
-// A busy seat's router (ADR-0167): while one of a seat's executor runs holds
+// A busy seat's router (ADR-3065): while one of a seat's executor runs holds
 // it, the node holding the seat reads the seat's held inbox without consuming
 // it ([queue.EventQueue.Backlog]) and hands the run, as a wake item, every
-// wake from the run's own requester about the run's work or about a record the
-// run created or wrote ([routeOf], [wroteAbout]). A wake
-// the run reads is claimed and its delivery dropped after the run; one it never
-// reads runs as a turn of its own. Another wake about the run's work, or from
-// a lead of the seat, is triaged and gated (waketriage.go, ADR-0168). The
-// package doc's "A busy seat's wake router".
+// comment on the run's work, whoever wrote it, and a message a lead of the seat
+// put to it wherever it was written ([routeOf]). No model is asked: the item states
+// who wrote it ([Engine.stamped]), and the run's agent decides what to do with
+// it. A wake the run reads is claimed and its delivery dropped after the run;
+// one it never reads runs as a turn of its own. The package doc's "A busy
+// seat's wake router".
 
 // routeBackstop is how long a router waits for a nudge before it reads the
 // held inbox again. The nudge rides a best-effort stream subscription, so a
@@ -61,12 +62,9 @@ const (
 	// routeRefused: the run's record took no more ([sandbox.ErrWakeClosed],
 	// [sandbox.ErrWakesSpent], [sandbox.ErrWakeTooLarge]).
 	routeRefused routeOutcome = "refused"
-	// routeLeftQueued: the rule matched nothing ([routeOf]), or the gate
-	// left it for a turn of its own ([gateOf]).
+	// routeLeftQueued: the rule matched nothing ([routeOf]), or the seat's
+	// mail is held ([Engine.mailHeld]).
 	routeLeftQueued routeOutcome = "left_queued"
-	// routeAbsorbed: the triage found it noise owing nothing, recorded worked
-	// by the running turn ([Engine.absorbWake]).
-	routeAbsorbed routeOutcome = "absorbed"
 	// routeStarted: below the cap, related to no running run, it starts a turn
 	// of its own beside them ([Engine.intake]).
 	routeStarted routeOutcome = "started"
@@ -77,13 +75,13 @@ const (
 )
 
 // routeOutcomes is the closed set.
-var routeOutcomes = []routeOutcome{routeJoined, routeRefused, routeLeftQueued, routeAbsorbed, routeStarted,
-	routeWaited}
+var routeOutcomes = []routeOutcome{routeJoined, routeRefused, routeLeftQueued, routeStarted, routeWaited}
 
 // Valid reports whether o is one of [routeOutcomes].
 func (o routeOutcome) Valid() bool { return slices.Contains(routeOutcomes, o) }
 
-// routeRule is the part of the rule a wake matched, the counter's `rule`.
+// routeRule is what decided a wake, the counter's `rule`: the part of the rule
+// it matched, or what kept it from the run.
 type routeRule string
 
 const (
@@ -91,23 +89,25 @@ const (
 	ruleConversation routeRule = "conversation"
 	// ruleWorkItem: about the work item the run was charged to.
 	ruleWorkItem routeRule = "work_item"
+	// ruleRead: written in another conversation, which the run read a message of.
+	ruleRead routeRule = "read"
 	// ruleWrote: about a record the run's calls created or wrote ([wroteAbout]).
 	ruleWrote routeRule = "wrote"
-	// ruleNone: it matched neither, or is not a wake a run takes.
+	// ruleLead: put to the seat by a lead of it, about none of its runs' work
+	// ([leadRun]).
+	ruleLead routeRule = "lead"
+	// ruleNone: it matched none, or is not a wake a run takes.
 	ruleNone routeRule = "none"
-	// ruleRun: set aside behind the run it relates to by the rule or the
-	// triage's weighing, its own conversation free ([Engine.beside]).
+	// ruleRun: set aside behind the run it relates to by the rule, its own
+	// conversation free ([Engine.beside]).
 	ruleRun routeRule = "run"
-	// The triage's verdict on a wake the fixed rule left ([triageVerdict.rule]),
-	// or none where it decided nothing.
-	ruleTriageInput   routeRule = "triage_input"
-	ruleTriageSteer   routeRule = "triage_steer"
-	ruleTriageRequest routeRule = "triage_request"
-	ruleTriageNoise   routeRule = "triage_noise"
-	ruleTriageFailed  routeRule = "triage_failed"
-	// ruleAnotherWriter: from neither the turn's requester nor a lead of the
-	// seat, left for a turn of its own before any triage ([weighed]).
-	ruleAnotherWriter routeRule = "another_writer"
+	// ALL THAT KEEPS A WAKE ABOUT A RUN'S WORK FROM IT: the seat's mail is held
+	// ([Engine.mailHeld]), or the run's record took no more, by why
+	// ([refusalRule]).
+	rulePaused   routeRule = "paused"
+	ruleClosed   routeRule = "record_closed"
+	ruleSpent    routeRule = "wakes_spent"
+	ruleTooLarge routeRule = "wake_too_large"
 	// What a seat deciding its own intake did with new work ([Engine.intake]):
 	// its three decisions ([intakeDecision.rule]), none it could make, a wait
 	// that ended with the runs it waited on, and one made without asking again
@@ -118,28 +118,46 @@ const (
 	ruleIntakeFailed      routeRule = "intake_failed"
 	ruleIntakeDue         routeRule = "intake_due"
 	ruleIntakeSpent       routeRule = "intake_spent"
+	// The run of its turn has no room yet ([Engine.takeRoom]): on the node, or in the
+	// quota of its boxes' namespace.
+	ruleRoom  routeRule = "room"
+	ruleQuota routeRule = "quota"
 )
 
 // routeRules is the closed set.
-var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleWrote, ruleNone, ruleRun, ruleTriageInput,
-	ruleTriageSteer, ruleTriageRequest, ruleTriageNoise, ruleTriageFailed, ruleAnotherWriter,
-	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent}
+var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleLead, ruleNone, ruleRun,
+	rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
+	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent,
+	ruleRoom, ruleQuota}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
 
+// refusalRule is why a run's record took no more, by the error it answered
+// ([runSteers.fileWake]); false for any other error, a store that did not answer.
+func refusalRule(err error) (routeRule, bool) {
+	switch {
+	case errors.Is(err, sandbox.ErrWakeClosed):
+		return ruleClosed, true
+	case errors.Is(err, sandbox.ErrWakesSpent):
+		return ruleSpent, true
+	case errors.Is(err, sandbox.ErrWakeTooLarge):
+		return ruleTooLarge, true
+	}
+	return "", false
+}
+
 // Why a wake stays on the inbox ([routeOf]), as seat_wake_left_queued says it.
 const (
-	stayKind          = "kind"           // not a ledgered type, or one answered on its own channel
-	stayBurst         = "burst"          // several messages merged, where a wake states one writer
-	stayScheduled     = "scheduled"      // a schedule's fire, its own instance
-	stayWorked        = "worked"         // the completion ledger records it worked
-	stayNoRequester   = "no_requester"   // the run works for nobody it could be from
-	stayWriter        = "other_writer"   // from somebody other than the run's requester
-	stayOtherWork     = "other_work"     // not the run's conversation, its item or a record it wrote
-	stayAnotherWriter = "another_writer" // about its work, from neither its requester nor a lead ([weighed])
-	stayNoWords       = "no_words"       // carries none of its writer's words to hand over
-	stayRefused       = "record_closed"  // the run's record took no more
+	stayKind      = "kind"       // not a ledgered type, or one answered on its own channel
+	stayUnsaid    = "unsaid"     // no comment, and its source states nothing of what happened
+	stayBurst     = "burst"      // several messages merged, where a wake states one writer
+	stayScheduled = "scheduled"  // a schedule's fire, its own instance
+	stayWorked    = "worked"     // the completion ledger records it worked
+	stayOtherWork = "other_work" // about no run's work, nor a lead's message to the seat
+	stayNoWords   = "no_words"   // carries none of its writer's words to hand over
+	stayHeld      = "mail_held"  // the seat, or its company, is paused
+	stayMoot      = "moot"       // a state notice whose item asks nothing of the seat any more
 )
 
 // wakeOrigin is who one wake is from and what it is about, composed with the
@@ -218,42 +236,209 @@ func roomOf(ev *events.Event) string {
 	return notify.Namespaced(n.Metadata[notify.TransportField], n.Metadata[notify.ChannelField])
 }
 
-// routeOf is whether wake ev, from o, joins run, and by which rule, else why it
-// stays. ONLY THE RUN'S OWN REQUESTER'S WAKES JOIN: a run is held to one
-// requester (ADR-0109), so another writer's words never reach it here.
-// worked says the completion ledger records one of ev's keys worked, wrote
-// that ev is about a record the run created or wrote ([wroteAbout]).
-func routeOf(run sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, wrote bool) (routeRule, string) {
+// routed is one run a wake is for, and the rule that says so.
+type routed struct {
+	run  sandbox.PendingRun
+	rule routeRule
+}
+
+// runWork is what one run worked on beside its conversation and its item: the
+// records its calls created or wrote ([wroteAbout]), and the conversations it
+// read a message of ([runSteers.served]), which its turn works as its own.
+type runWork struct {
+	wrote  []types.WrittenRecord
+	served []string
+}
+
+// routeOf is the runs of runs wake ev, from o, is for, in their order, or why
+// it is for none. EVERY COMMENT ABOUT A RUN'S WORK IS FOR IT, WHOEVER WROTE IT, AND
+// EVERY EVENT ITS SOURCE STATES (ADR-3065, [comments], [happened]). What a source
+// says nothing of runs as its own turn: the run would be handed words and not
+// told what happened. runs is EVERY RUN THE SEAT HAS LISTED, one that
+// takes no message now among them, so a comment about that one's work is never
+// read as being about none ([aboutRuns]). worked says the completion ledger
+// records one of ev's keys worked, and capped that the seat is at its cap.
+func routeOf(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, capped bool,
+	work map[string]runWork, lead func(sandbox.PendingRun) bool) ([]routed, string) {
+
 	switch {
-	// A TYPE THE LEDGER DOES NOT KEY would be claimed and run again. A
-	// delegated review is answered on a channel of its own, which a run's
-	// turn answers only for its trigger.
-	case !inbox.Ledgered(ev.Type) || slices.Contains(ownChannel, ev.Type):
-		return ruleNone, stayKind
+	case !relates(ev, o):
+		if notify.Scheduled(o.conversation) {
+			return nil, stayScheduled
+		}
+		return nil, stayKind
 	// ONE WAKE, ONE WRITER: a wake's header states one writer and their
 	// relation ([Engine.stamped]), so a merged burst of several is never
 	// filed as one. The inbox holds single deliveries (the dispatcher's merge
 	// is its turn's alone); this keeps the header true if one ever is not.
 	case burst(ev):
-		return ruleNone, stayBurst
-	// A FIRE IS AN INSTANCE OF ITS SCHEDULE with its own cap, never a
-	// follow-up of the fire running (the answer match refuses it too).
-	case notify.Scheduled(o.conversation):
-		return ruleNone, stayScheduled
+		return nil, stayBurst
 	case worked:
-		return ruleNone, stayWorked
-	case !runComposes(run):
-		return ruleNone, stayNoRequester
-	case !isRequester(run, o):
-		return ruleNone, stayWriter
-	case run.ConversationKey != "" && o.conversation == run.ConversationKey:
-		return ruleConversation, ""
-	case sameItem(run.WorkItem, o.item):
-		return ruleWorkItem, ""
-	case wrote:
-		return ruleWrote, ""
+		return nil, stayWorked
+	case !tells(ev):
+		return nil, stayUnsaid
 	}
-	return ruleNone, stayOtherWork
+	if out := aboutRuns(runs, ev, o, capped, work, lead); len(out) > 0 {
+		return out, ""
+	}
+	return nil, stayOtherWork
+}
+
+// relates reports whether ev can be about a run's work at all. A TYPE THE LEDGER
+// DOES NOT KEY would be claimed and run again; one answered on a channel of its
+// own is answered only by its own turn; and a fire is an instance of its
+// schedule with its own cap, never a follow-up of the fire running (the answer
+// match refuses it too).
+func relates(ev *events.Event, o wakeOrigin) bool {
+	return inbox.Ledgered(ev.Type) && !slices.Contains(ownChannel, ev.Type) && !notify.Scheduled(o.conversation)
+}
+
+// comments reports whether ev's source declares it a comment its actor just
+// wrote ([types.ExternalNotification.Comment]).
+func comments(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	return ok && n != nil && n.Comment != nil
+}
+
+// tells reports whether a run handed ev learns all of what happened from it.
+func tells(ev *events.Event) bool { return comments(ev) || happened(ev) }
+
+// happened reports whether ev's source states what happened
+// ([types.ExternalNotification.Happened]).
+func happened(ev *events.Event) bool { return happeningOf(ev) != nil }
+
+// happeningOf is what ev's source states happened, nil where it states nothing.
+func happeningOf(ev *events.Event) *types.NotificationEvent {
+	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
+		return n.Happened
+	}
+	return nil
+}
+
+// aboutRuns is the runs of runs whose work ev, from o, is about ([aboutRun]) and
+// which are closest to it ([routed.farther]), in their order: WHOSE CONVERSATION
+// IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one run would go to
+// another that once wrote there. For a comment about none, it is the one a lead's
+// message to the seat is for ([addressesSeat], [leadRun], lead asked of that run).
+func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped bool,
+	work map[string]runWork, lead func(sandbox.PendingRun) bool) []routed {
+
+	var out []routed
+	for _, run := range runs {
+		at := routed{run, aboutRun(run, o, work[run.TurnID])}
+		switch {
+		case at.rule == ruleNone || len(out) > 0 && at.farther(capped) > out[0].farther(capped):
+			continue
+		case len(out) > 0 && at.farther(capped) < out[0].farther(capped):
+			out = nil
+		}
+		out = append(out, at)
+	}
+	if len(out) > 0 || !comments(ev) || !addressesSeat(ev) {
+		return out
+	}
+	if run, ok := leadRun(runs, o); ok && lead(run) {
+		return []routed{{run, ruleLead}}
+	}
+	return nil
+}
+
+// farther is how far at's run is from what it is related to, on a seat at its cap
+// or below it: FIRST A RUN THAT CAN TAKE THE MESSAGE NOW, then the closer of two
+// ([routeRule.farther]), and a run left to a person last ([leftToPerson]), whose
+// question may stay open for days. A run that waits for another goes on only as
+// that one leaves, and that may be the very run the message should stop. Any other
+// parked run is carried on at once below the cap, in a meet by the mail itself
+// ([Engine.mailCarriesOn]) and on its own calls by their return, and at the cap
+// only once a slot is free. The answer to a question never gets here
+// ([Engine.forParked]).
+func (at routed) farther(capped bool) int {
+	switch {
+	case leftToPerson(at.run):
+		return 2*len(routeRules) + at.rule.farther()
+	case waitsForRun(at.run) || capped && parkedRun(at.run):
+		return len(routeRules) + at.rule.farther()
+	}
+	return at.rule.farther()
+}
+
+// waitsForRun reports whether run waits for another run, FROM ITS ASK ON: its job
+// parks within minutes, and what is kept for it until then would be handed over
+// only as that other run leaves. One being carried on already waits no more. A
+// run's own calls are no such wait: it takes its mail once they have returned.
+func waitsForRun(run sandbox.PendingRun) bool {
+	return run.WaitsFor != nil && (run.WaitOver == nil || parkedRun(run))
+}
+
+// leftToPerson reports whether run works on nothing because of a question to a
+// person: it waits for the answer, or has it and waits for its seat to be free,
+// which is as long as the seat's other runs work. A run the engine carries on by
+// itself, and one being collected, is not.
+func leftToPerson(run sandbox.PendingRun) bool {
+	return run.WaitsOnPerson() || run.Status == sandbox.StatusAnswered && !run.EngineAnswers()
+}
+
+// farther is how far a run is from what r relates it to: its own conversation,
+// then its item, then what it only read or wrote in.
+func (r routeRule) farther() int {
+	switch r {
+	case ruleConversation:
+		return 0
+	case ruleWorkItem:
+		return 1
+	}
+	return 2
+}
+
+// aboutRun is the closest part of the rule by which o is about run's work, or
+// [ruleNone]: its own conversation, its item, or one it read a message of or a
+// record it wrote.
+func aboutRun(run sandbox.PendingRun, o wakeOrigin, work runWork) routeRule {
+	switch {
+	case o.conversation != "" && o.conversation == run.ConversationKey:
+		return ruleConversation
+	case sameItem(run.WorkItem, o.item):
+		return ruleWorkItem
+	case o.conversation != "" && slices.Contains(work.served, o.conversation):
+		return ruleRead
+	case wroteAbout(work.wrote, o):
+		return ruleWrote
+	}
+	return ruleNone
+}
+
+// leadRun is the run of runs, every one the seat has listed, a lead's message
+// about none of them joins: the one whose conversation is in the chat room it
+// was written in, else the only one there is. NEVER A GUESS AMONG SEVERAL: which
+// of them the lead meant is then not known, and the message runs as a turn of
+// its own.
+func leadRun(runs []sandbox.PendingRun, o wakeOrigin) (sandbox.PendingRun, bool) {
+	var here []sandbox.PendingRun
+	for _, run := range runs {
+		if o.room != "" && (run.ConversationKey == o.room || strings.HasPrefix(run.ConversationKey, o.room+":")) {
+			here = append(here, run)
+		}
+	}
+	switch {
+	case len(here) == 1:
+		return here[0], true
+	case len(here) == 0 && len(runs) == 1:
+		return runs[0], true
+	}
+	return sandbox.PendingRun{}, false
+}
+
+// addressesSeat reports whether ev is a message put to the seat: a mention, a
+// direct message or a question, or an answer owed elsewhere ([obliges]). Never
+// a task handed to it with no words, which asks for a turn of its own.
+func addressesSeat(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	return ok && n != nil && obliges(ev)
+}
+
+// sameItem reports whether a and b name one work item, neither empty.
+func sameItem(a, b *types.WorkItem) bool {
+	return a != nil && b != nil && a.ID != "" && a.Backend == b.Backend && a.ID == b.ID
 }
 
 // burst reports whether ev is a merged notification of several messages
@@ -266,7 +451,7 @@ func burst(ev *events.Event) bool {
 // wroteAbout reports whether o is about a record in wrote, what a run's calls
 // created or wrote ([sandbox.BridgeLog.Wrote]): its work item by ref, or its
 // conversation, the identity a write records ([types.WrittenRecord]). AN EXACT
-// COMPARE, never a likeness the wake's own words could sway (ADR-0167).
+// COMPARE, never a likeness the wake's own words could sway (ADR-3065).
 func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 	var item, conversation types.WrittenRecord
 	if o.item != nil {
@@ -279,9 +464,10 @@ func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 		(conversation.Valid() && slices.Contains(wrote, conversation))
 }
 
-// ownChannel is the wake types answered on a channel of their own ([routeOf]):
-// a meet's message is decided before routing ([Engine.routeMeet]), never by it.
-var ownChannel = []string{types.DelegatedReviewType, types.MeetMessageType}
+// ownChannel is the wake types answered on a channel of their own ([routeOf]): a
+// delegated review, and a meet's start and messages, which are decided before
+// routing ([Engine.routeMeet]), never by it.
+var ownChannel = []string{types.DelegatedReviewType, types.MeetStartType, types.MeetMessageType}
 
 // as is whom o writes as toward seat's runs ([types.ActingAs]), by identity
 // alone, with no directory read.
@@ -300,9 +486,6 @@ func runAs(run sandbox.PendingRun) types.ActsAs {
 func somebody(as types.ActsAs) bool {
 	return as.Kind == types.ActsAsSeat || as.Kind == types.ActsAsCredential
 }
-
-// runComposes reports whether run works for somebody ([runAs]).
-func runComposes(run sandbox.PendingRun) bool { return somebody(runAs(run)) }
 
 // wakeRelation is o's relation to run ([steer.Relation]) by identity alone, the
 // first that holds: its requester ([isRequester]); a lead of the seat by the
@@ -344,8 +527,8 @@ func (o wakeOrigin) outside(seat string) bool {
 // stamped is w as filed for run: its writer's relation to the run
 // ([wakeRelation]), whether it was written for the run's requester under
 // another pin ([pinApart]), and whom the run works for ([runPrincipal]).
-// PROVENANCE, NOT ROUTING: whether a wake joins is [routeOf]'s and the
-// triage gate's; this states who wrote it, whichever way that went.
+// PROVENANCE, NOT ROUTING: whether a wake joins is [routeOf]'s; this states who
+// wrote it, by identity, and nothing in the wake's own words changes it.
 func (e *Engine) stamped(w steer.Wake, run sandbox.PendingRun, o wakeOrigin,
 	lead func(wakeOrigin) bool) steer.Wake {
 
@@ -388,10 +571,11 @@ func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 
 // wakeFor is ev as the run's record holds it ([steer.Wake]): its id and keys
 // ([deliveryKeys]), its writer as o names them, where it was written (its
-// thread's stamped key and its record's position, which the claim reads its
-// conversation through), the obligation a turn of its own would carry
+// thread's stamped key and its record's position, which a hand-back holds to its
+// conversation's mark), the obligation a turn of its own would carry
 // ([ReplyFor]), and its words and label as the turn's own ask would read them
-// ([turnAskFor]). False for a wake carrying none of its writer's words. By
+// ([turnAskFor]), beside its item's title and the part of it the words were
+// written on. False for a wake carrying none of its writer's words. By
 // names who wrote the words, with whom they carried beside it: provenance,
 // which decides nothing; every authority fact reads whom it writes as
 // ([wakeOrigin.as]). What it is to one run is [Engine.stamped]'s.
@@ -399,7 +583,16 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	parties := e.liveParties()
 	ask := turnAskFor(e.notifyPrompts(), parties, handle, []*events.Event{ev})
 	label := ask.Label()
-	if label == nil {
+	what, text := happeningOf(ev), ask.Text()
+	switch {
+	case what != nil:
+		// ITS SUBJECT IS A FACT IT STATES, so only the words it carries are fenced.
+		if text = ""; label == nil {
+			label = new(provenance.Label)
+		} else {
+			text = ask[0].Text
+		}
+	case label == nil:
 		return steer.Wake{}, false
 	}
 	by, kind := o.requester, iam.ActorAgent
@@ -424,9 +617,26 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	if o.workingFor != nil {
 		writesFor = principalOf(parties, types.ActingAs(handle, "", "", nil, o.workingFor))
 	}
-	owes := ""
-	if reply := ReplyFor([]*events.Event{ev}); reply.Awaited() {
+	// WHAT ITS TURN IS HELD TO, THE RUN IS TOLD: a state notice obliges no turn
+	// past its item's own (ADR-0162), and a run that read "a task was assigned to
+	// you" and did nothing leaves it to a turn of its own. The notice of its own
+	// task's end asks for nothing: stopping is the whole answer.
+	owes, asks := "", obliges(ev)
+	if reply := ReplyFor([]*events.Event{ev}); reply.Awaited() && !tellsOwnEnd(ev) {
 		owes = reply.String()
+	}
+	seen := ""
+	if byPosition(ev) {
+		seen = notify.TriggerOf(ev)
+	}
+	// WHAT IT WAS WRITTEN ON IS NOT ITS WRITER'S WORDS, so neither the item's title
+	// nor the place joins the text its fence holds. An event states both itself.
+	title, on, unplaced := "", "", false
+	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil && what == nil {
+		title, text = ask[0].Lead, ask[0].Text
+		if n.Comment != nil {
+			on, unplaced = n.Comment.On, n.Comment.Unplaced
+		}
 	}
 	message := ""
 	if r, ok := receiptOf(ev); ok {
@@ -437,8 +647,9 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 		By: by, ByKind: kind, WorkingFor: notify.WorkingForKey(o.workingFor), Name: nameCut(name),
 		Platform: platform, Account: nameCut(account), WritesFor: writesFor,
 		Conversation: o.conversation, Partition: notify.KeyOfAll([]*events.Event{ev}), Label: *label,
-		OwesAnswer: obliges(ev), At: ev.Timestamp, Owes: owes, Seen: notify.TriggerOf(ev), Text: ask.Text(),
-		Message: message,
+		OwesAnswer: asks || owes != "", At: ev.Timestamp, Owes: owes, Seen: seen,
+		Title: nameCut(title), On: provenance.Shortened(on, provenance.MaxPlaceRunes), Unplaced: unplaced,
+		Text: text, Message: message, Happened: what,
 	}, true
 }
 
@@ -478,7 +689,7 @@ type seatRouters struct {
 
 // seatRoute is what a seat's router and its screen of a flowing inbox
 // ([Engine.beside]) decide its wakes under: one at a time, each decision once
-// per job, so a wake both read is never triaged twice.
+// per job, so a wake both read is never filed twice.
 type seatRoute struct {
 	mu   sync.Mutex
 	memo *routeMemo
@@ -568,6 +779,26 @@ func (e *Engine) nudgeRouter(handle string) {
 	}
 }
 
+// nudgeRouters asks every router of this node for a read: what held its seat's
+// mail was lifted, or first read ([Engine.mailHeld]).
+func (e *Engine) nudgeRouters() {
+	e.wakeRouters.mu.Lock()
+	defer e.wakeRouters.mu.Unlock()
+	for _, r := range e.wakeRouters.running {
+		r.poke()
+	}
+}
+
+// mailHeld reports whether handle's mail waits on its inbox whatever it is
+// about (#2897): a person paused the seat, the whole company is held, or this
+// node has not read which yet. The run it is on works on with what it was given,
+// and the lift nudges the router ([Engine.nudgeRouters]).
+func (e *Engine) mailHeld(handle string) bool {
+	paused, known := e.pauseOfHandle(handle)
+	hold, holdKnown := e.companyHeld()
+	return paused || !known || hold != nil || !holdKnown
+}
+
 // stopRouters stops every router and waits for each to end; none starts
 // after.
 func (e *Engine) stopRouters() {
@@ -648,12 +879,11 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 }
 
 // routeSeat is one read of handle's held inbox (subject, group): every wake
-// [routeOf] gives the run holding the seat is filed for its job, and every
-// [candidate] it leaves is triaged and gated, each decided once per job (memo
-// keeps which, by job and wake id), a lead's steers filed once all are weighed.
+// [routeOf] gives a run holding the seat is filed for its job, each decided
+// once per job (memo keeps which, by job and wake id).
 // NOTHING WHILE A DISPATCH OF THE SEAT RUNS here: the turn that launched the
 // run may not have recorded its own triggers worked yet ([Dispatcher.Idle]
-// nudges after). NOR WITHOUT EACH RUN'S WRITTEN SET ([Engine.writtenOf]): a
+// nudges after). NOR WITHOUT EACH RUN'S WRITTEN SET ([Engine.workOf]): a
 // wake is decided once per job, so one decided without it is never weighed
 // with it. It answers how long the router waits for a nudge before the next
 // read ([routeBackstopFor]), zero where it could not list the seat's runs.
@@ -685,8 +915,7 @@ func routeBackstopFor(runs []sandbox.PendingRun) time.Duration {
 func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, memo *routeMemo,
 	listed []sandbox.PendingRun) {
 
-	runs := routableRuns(listed)
-	memo.prune(runs)
+	memo.prune(listed)
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
@@ -695,36 +924,38 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
 	// listing: it never waits on the held inbox (meetroute.go).
 	mail = e.routeMeets(ctx, handle, listed, mail)
-	if len(runs) == 0 {
-		return
-	}
 	mail = slices.DeleteFunc(mail, func(ev *events.Event) bool {
-		return ev == nil || !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
-			return !memo.done(run.LaunchID, ev.ID.String())
+		return ev == nil || !slices.ContainsFunc(listed, func(run sandbox.PendingRun) bool {
+			return run.LaunchID != "" && !memo.done(run.LaunchID, ev.ID.String())
 		})
 	})
 	if len(mail) == 0 {
 		return
 	}
-	wrote, ok := e.writtenOf(ctx, handle, runs)
+	work, ok := e.workOf(ctx, handle, listed)
 	if !ok {
 		return
 	}
 	worked := e.workedOf(ctx, handle, mail)
-	read := &routeRead{wrote: wrote}
+	// BELOW ITS CAP THE SEAT'S DISPATCHER READS THE SAME INBOX, so both rank the
+	// seat's runs alike, whichever reads a wake first.
+	capped := !e.startsBeside(handle)
 	for _, ev := range mail {
-		e.routeWake(ctx, handle, runs, ev, worked, memo, read)
+		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work); parked && capped {
+			// AT THE CAP what a parked run is to get waits for a slot too, hours
+			// perhaps: its writer is told, as for any other mail. Below it the
+			// dispatcher sets the wake aside for the run, and says so.
+			e.tellWaiting(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(e.originOf(handle, ev), handle))
+		}
 	}
-	e.fileSteers(ctx, handle, read, memo)
 }
 
-// writtenOf is what each of runs created or wrote, by turn, off its turn's log
-// ([sandbox.PendingStore.TurnLog], [sandbox.BridgeLog.Wrote]); false where a
-// log could not be read, which leaves the read undecided for the next.
-func (e *Engine) writtenOf(ctx context.Context, handle string, runs []sandbox.PendingRun) (
-	map[string][]types.WrittenRecord, bool) {
-
-	wrote := make(map[string][]types.WrittenRecord, len(runs))
+// workOf is what each of runs worked on beside its conversation and its item, by
+// turn: its turn's log ([sandbox.PendingStore.TurnLog], [sandbox.BridgeLog.Wrote])
+// and what its record says it read; false where a log could not be read, which
+// leaves the read undecided for the next.
+func (e *Engine) workOf(ctx context.Context, handle string, runs []sandbox.PendingRun) (map[string]runWork, bool) {
+	work := make(map[string]runWork, len(runs))
 	for _, run := range runs {
 		turnLog, err := e.runSteers.store.TurnLog(ctx, run)
 		if err != nil {
@@ -732,18 +963,9 @@ func (e *Engine) writtenOf(ctx context.Context, handle string, runs []sandbox.Pe
 				"error", err.Error())
 			return nil, false
 		}
-		wrote[run.TurnID] = turnLog.Wrote
+		work[run.TurnID] = runWork{wrote: turnLog.Wrote, served: e.runSteers.served(ctx, run)}
 	}
-	return wrote, true
-}
-
-// routableRuns is the runs of runs a wake can be routed to: launched, in a status
-// that takes items. A copy: runs stays whole for a caller that also reads the
-// runs no wake routes to, a run parked on another ([Engine.beside]).
-func routableRuns(runs []sandbox.PendingRun) []sandbox.PendingRun {
-	return slices.DeleteFunc(slices.Clone(runs), func(run sandbox.PendingRun) bool {
-		return run.LaunchID == "" || !run.TakesItems()
-	})
+	return work, true
 }
 
 // workedOf is which of mail's keys the completion ledger records worked, in
@@ -767,8 +989,10 @@ func (e *Engine) workedOf(ctx context.Context, handle string, mail []*events.Eve
 // the question a run of the seat asked and put while held (ADR-0213), before
 // any routing: filed as a wake, the run would read the reply while its question
 // stayed open. Recorded, the delivery is the run's, recorded worked under its
-// turn so it runs no turn of its own once the seat is free. Any other outcome
-// leaves it to routing, as before.
+// turn so it runs no turn of its own once the seat is free. True too where the
+// record could not be read or written: the reply is the question's still, so it
+// is filed on no run and the next read offers it again. One the run may not
+// take is left to routing.
 func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
 	var held []sandbox.PendingRun
 	for _, run := range runs {
@@ -791,13 +1015,14 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 		return false
 	}
 	disposition, err := rt.coordinator.AnswerHeldReply(ctx, handle, reply)
-	if err != nil || disposition != sandbox.AnswerConsumed {
+	if disposition != sandbox.AnswerConsumed {
 		if err != nil {
 			log.WarnContext(ctx, "seat_held_answer_unrecorded", "seat", handle, "turn_id", run.TurnID,
-				"error", err.Error(), "detail", "the reply to the question a held run asked was not "+
-					"recorded; the next read of the seat's inbox offers it again")
+				"disposition", disposition.String(), "error", err.Error(), "detail", "the reply to the "+
+					"question a held run asked was not recorded; deferred, the next read of the seat's "+
+					"inbox offers it again")
 		}
-		return false
+		return disposition == sandbox.AnswerDeferred
 	}
 	at := e.runSteers.now().UTC()
 	for _, key := range deliveryKeys(ev) {
@@ -811,85 +1036,168 @@ func (e *Engine) answeredHeld(ctx context.Context, handle string, runs []sandbox
 	return true
 }
 
-// routeWake decides ev for the first of runs whose rule it matches, filing it
-// there, or triages it for the first it is a [candidate] of
-// ([Engine.triageRun]), and records the decision for every run it was weighed
-// for in memo; read is the read's own state.
-func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
-	worked map[string]bool, memo *routeMemo, read *routeRead) {
+// forParked reports whether ev is the answer to the question one of runs is parked
+// on, by the rule that matches one ([sandbox.Reply.Best]): no other run is handed
+// it, however it relates to it, and the parked run gets it once the seat is free.
+func (e *Engine) forParked(handle string, runs []sandbox.PendingRun, ev *events.Event) bool {
+	parked := slices.DeleteFunc(slices.Clone(runs), func(run sandbox.PendingRun) bool {
+		return !run.WaitsOn(run.LaunchID)
+	})
+	evs := []*events.Event{ev}
+	conv := sandbox.ConversationRef{Identity: conversationIdentityOf(evs), Partition: partitionKeyOf(evs)}
+	if len(parked) == 0 || !notify.Derived(conv.Identity) {
+		return false
+	}
+	_, answers := replyOf(e.notifyPrompts(), e.liveParties(), handle, conv, evs).Best(parked)
+	return answers
+}
 
-	if e.answeredHeld(ctx, handle, runs, ev) {
-		return
+// routeWake files ev on the first of the runs it is for ([routeOf]) whose record
+// takes it, or leaves it on the inbox, and records each decision for its job in
+// memo; runs is every run the seat has listed, capped whether they fill its cap,
+// and work what each worked on, by turn. A run it is for that takes no message
+// now decides nothing: its next job is asked again, and where the conversation is
+// that run's own, no other is asked meanwhile. While the seat's mail is held nothing is filed or decided: the
+// next read after the lift is. answered is false where the ledger or the run's
+// record did not answer, so the caller must see ev read again; parked says ev is
+// left for a run that holds no slot of the seat ([parkedRun]).
+func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
+	worked map[string]bool, capped bool, memo *routeMemo, work map[string]runWork) (answered, parked bool) {
+
+	held := e.mailHeld(handle)
+	if !held && e.answeredHeld(ctx, handle, runs, ev) {
+		return true, false
 	}
 	id := ev.ID.String()
-	mark := func(job string) { memo.mark(job, id) }
 	o := e.originOf(handle, ev)
 	isWorked := slices.ContainsFunc(deliveryKeys(ev), func(key string) bool { return worked[key] })
-	why, whyRule := "", ruleNone
-	for _, run := range runs {
-		if memo.done(run.LaunchID, id) {
-			continue
-		}
-		wrote := wroteAbout(read.wrote[run.TurnID], o)
-		rule, stay := routeOf(run, ev, o, isWorked, wrote)
-		if rule == ruleNone {
-			rel := e.relationsOf(ctx, handle, run, o, wrote)
-			switch {
-			case !candidate(stay, rel):
-				why, whyRule = stay, ruleNone
-			case !weighed(stay, rel):
-				// ANOTHER WRITER'S REQUEST IS A TURN OF ITS OWN (ADR-0109): it
-				// waits for the run it relates to, and no triage weighs it.
-				why, whyRule = stayAnotherWriter, ruleAnotherWriter
-			default:
-				e.triageRun(ctx, handle, run, ev, o, rel, memo, read)
-				return
-			}
-			mark(run.LaunchID)
-			continue
-		}
-		wake, ok := e.wakeFor(handle, ev, o)
-		if !ok {
-			mark(run.LaunchID)
-			why = stayNoWords
-			continue
-		}
-		var err error
-		if wake.Earlier, err = e.runSteers.earlierRuns(ctx, handle, id); err != nil {
-			log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
-				"error", err.Error(), "detail", "the completion ledger could not be read for an earlier run "+
-					"of the message; the next read files the wake again")
-			return
-		}
-		wake = e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
-		err = e.runSteers.fileWake(ctx, run.TurnID, run.LaunchID, wake)
-		switch {
-		case err == nil:
-			mark(run.LaunchID)
-			e.noteRouted(ctx, handle, run, id, routeJoined, rule, "", nil)
-			return
-		case errors.Is(err, sandbox.ErrWakeClosed), errors.Is(err, sandbox.ErrWakesSpent),
-			errors.Is(err, sandbox.ErrWakeTooLarge):
-			// NEVER AGAIN FOR THIS JOB: the record said no, and its delivery
-			// runs as a turn of its own after the run.
-			mark(run.LaunchID)
-			e.noteRouted(ctx, handle, run, id, routeRefused, rule, stayRefused, err)
-			return
-		default:
-			// THE STORE DID NOT ANSWER: undecided, so the next read asks again.
-			log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID,
-				"wake_id", id, "error", err.Error(),
-				"detail", "the run's record could not be reached; the next read files the wake again")
-			return
+	to, why := routeOf(runs, ev, o, isWorked, capped, work,
+		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
+	var wake steer.Wake
+	if len(to) > 0 {
+		var ok bool
+		if wake, ok = e.wakeFor(handle, ev, o); !ok {
+			to, why = nil, stayNoWords
 		}
 	}
-	if why != "" {
-		e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, whyRule, why, nil)
-		// A MESSAGE THAT RUNS AFTER the running work is told so, once; one
-		// worked already runs nothing.
-		if why != stayWorked {
-			e.tellWaiting(ctx, handle, ev, id, e.writesAsPerson(o, handle))
+	if held {
+		if len(to) > 0 && memo.hold(to[0].run.LaunchID, id) {
+			e.noteRouted(ctx, handle, to[0].run, id, routeLeftQueued, rulePaused, stayHeld, nil)
 		}
+		e.tellHeld(ctx, handle, ev, !isWorked && e.writesAsPerson(o, handle))
+		return true, false
+	}
+	if len(to) == 0 {
+		e.leaveQueued(ctx, handle, runs, ev, o, why, capped, memo)
+		return true, false
+	}
+	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
+	// move of the seat does not forget, and memo for one filed since they were
+	// read. A run being collected holds what it read before the ledger says so.
+	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
+		return run.HoldsWake(id) || memo.filed[run.LaunchID][id]
+	}) {
+		return true, false
+	}
+	if e.forParked(handle, runs, ev) {
+		return true, true
+	}
+	if to[0].rule == ruleConversation && slices.ContainsFunc(to, func(at routed) bool { return !takesNow(at.run) }) {
+		return true, parkedRun(to[0].run)
+	}
+	refused, waits := false, false
+	for _, at := range to {
+		run := at.run
+		switch {
+		case !takesNow(run):
+			waits = true
+			continue
+		case memo.done(run.LaunchID, id):
+			continue
+		case e.moot(ctx, handle, ev):
+			// LEFT TO DISPATCH, which drops it: a run told now of an item handed on
+			// since would act on one that is not the seat's.
+			e.leaveQueued(ctx, handle, runs, ev, o, stayMoot, capped, memo)
+			return true, false
+		}
+		joined, answered := e.joinRun(ctx, handle, at, id, wake, o, memo)
+		if !answered || joined {
+			return answered, false
+		}
+		refused = true
+	}
+	if refused && !waits {
+		e.explainWait(ctx, handle, ev, id, e.writesAsPerson(o, handle), takesNoMoreLine, e.waitsTold.tell)
+	}
+	return true, waits && !refused && parkedRun(to[0].run)
+}
+
+// parkedRun reports whether run is parked, on a person, another run or a meet, or
+// answered and not yet carried on. One being collected, or wrapping up after its
+// turn, is back or gone within minutes.
+func parkedRun(run sandbox.PendingRun) bool {
+	return slices.Contains(sandbox.Awaiting, run.Status) || run.Status == sandbox.StatusAnswered
+}
+
+// takesNow reports whether run's record takes a message for its job now.
+func takesNow(run sandbox.PendingRun) bool { return run.LaunchID != "" && run.TakesItems() }
+
+// joinRun files wake id, from o, on at's run for its job, marked in memo where the
+// record took or refused it: joined says it took it, and answered is false where
+// the ledger or the record did not answer, which decides nothing.
+func (e *Engine) joinRun(ctx context.Context, handle string, at routed, id string, wake steer.Wake,
+	o wakeOrigin, memo *routeMemo) (joined, answered bool) {
+
+	run := at.run
+	var err error
+	if wake.Earlier, err = e.runSteers.earlierRuns(ctx, handle, id); err != nil {
+		log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID, "wake_id", id,
+			"error", err.Error(), "detail", "the completion ledger could not be read for an earlier run "+
+				"of the message; the next read files the wake again")
+		return false, false
+	}
+	wake = e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
+	err = e.runSteers.fileWake(ctx, run.TurnID, run.LaunchID, wake)
+	rule, refused := refusalRule(err)
+	switch {
+	case err == nil:
+		memo.file(run.LaunchID, id)
+		e.noteRouted(ctx, handle, run, id, routeJoined, at.rule, "", nil)
+		return true, true
+	case refused:
+		// NEVER AGAIN FOR THIS JOB: the record said no.
+		memo.mark(run.LaunchID, id)
+		e.noteRouted(ctx, handle, run, id, routeRefused, rule, string(rule), err)
+		return false, true
+	}
+	// THE STORE DID NOT ANSWER: undecided, so the next read asks again.
+	log.WarnContext(ctx, "seat_wake_not_filed", "seat", handle, "turn_id", run.TurnID,
+		"wake_id", id, "error", err.Error(),
+		"detail", "the run's record could not be reached; the next read files the wake again")
+	return false, false
+}
+
+// leaveQueued decides ev, from o, for a turn of its own for every job of runs
+// that had not, counted and said once for them all as why, and, at the seat's
+// cap, its writer told it runs after the running work ([Engine.tellWaiting]); one
+// worked already, or moot, runs nothing. BELOW THE CAP THE DISPATCHER DECIDES
+// whether it waits at all, and tells.
+func (e *Engine) leaveQueued(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
+	o wakeOrigin, why string, capped bool, memo *routeMemo) {
+
+	id, news := ev.ID.String(), false
+	for _, run := range runs {
+		if run.LaunchID != "" && !memo.done(run.LaunchID, id) {
+			memo.mark(run.LaunchID, id)
+			news = true
+		}
+	}
+	if !news {
+		return
+	}
+	e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, ruleNone, why, nil)
+	if capped && why != stayWorked && why != stayMoot {
+		e.tellWaiting(ctx, handle, ev, id, e.writesAsPerson(o, handle))
 	}
 }
 
@@ -903,15 +1211,102 @@ func (e *Engine) noteRouted(ctx context.Context, handle string, run sandbox.Pend
 	case routeJoined:
 		log.InfoContext(ctx, "seat_wake_joined", "seat", handle, "turn_id", run.TurnID, "job", run.LaunchID,
 			"wake_id", wakeID, "rule", string(rule))
-	case routeAbsorbed:
-		log.InfoContext(ctx, "seat_wake_absorbed", "seat", handle, "turn_id", run.TurnID, "job", run.LaunchID,
-			"wake_id", wakeID, "detail", "it asks nothing and adds nothing the running work needs; its delivery "+
-				"is skipped as absorbed by the running turn")
 	case routeRefused:
 		log.InfoContext(ctx, "seat_wake_left_queued", "seat", handle, "turn_id", run.TurnID,
 			"job", run.LaunchID, "wake_id", wakeID, "rule", string(rule), "reason", why, "error", err.Error(),
-			"detail", "the run's record took no more for this job; the wake runs as a turn of its own")
+			"detail", "the run's record took no more for this job; another run about the same work takes "+
+				"the wake, or this one's next job, else it runs as a turn of its own")
 	default:
 		log.DebugContext(ctx, "seat_wake_left_queued", "seat", handle, "wake_id", wakeID, "reason", why)
 	}
+}
+
+// writesAsLead reports whether o writes as a lead of seat handle for run: the
+// chart's answer ([ChartAuthority.Leads]), as `steer_turn` decides it, for
+// whom o writes as ([wakeOrigin.as]) where that is a seat and o carries no
+// login. A chart that cannot tell, a writer that is nobody or a stranger, and
+// a write for the run's requester under another pin ([pinApart]) is no.
+func (e *Engine) writesAsLead(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin) bool {
+	writes := o.as(handle)
+	if o.login != "" || writes.Kind != types.ActsAsSeat || pinApart(run, o) {
+		return false
+	}
+	return e.leadsSeat(ctx, writes.Seat, handle)
+}
+
+// leadsSeat reports whether the seat lead leads handle's on the chart; false
+// where that cannot be read.
+func (e *Engine) leadsSeat(ctx context.Context, lead, handle string) bool {
+	leads, err := ChartAuthorityOf(e).Leads(ctx, lead, handle)
+	return err == nil && leads
+}
+
+// writesAsPerson reports whether o writes as a person toward seat's runs,
+// read from whom it writes as ([wakeOrigin.as]): a human seat writing for
+// nobody else, carrying no login.
+func (e *Engine) writesAsPerson(o wakeOrigin, seat string) bool {
+	writes := o.as(seat)
+	return o.login == "" && o.workingFor == nil && writes.Kind == types.ActsAsSeat && e.seatIsHuman(writes.Seat)
+}
+
+// isRequester reports whether o writes as run's requester, both read in one
+// order ([types.ActingAs]), under the run's pin ([pinApart]); never where
+// either is nobody or a stranger.
+func isRequester(run sandbox.PendingRun, o wakeOrigin) bool {
+	writes := o.as(run.AgentHandle)
+	return somebody(writes) && writes.Same(runAs(run)) && !pinApart(run, o)
+}
+
+// pinApart reports whether o is a write for the seat run works for under
+// another pin than the run's ([types.SamePin]), whatever login either carried.
+// ONE PIN, ONE REQUESTER (ADR-0109): it is another writer's, never the
+// requester's nor a lead's. A person's own message carries no carrier, and at
+// most what they hold now, so it is never apart.
+func pinApart(run sandbox.PendingRun, o wakeOrigin) bool {
+	writes, runs := o.as(run.AgentHandle), runAs(run)
+	return o.workingFor != nil && writes.Kind == types.ActsAsSeat && runs.Kind == types.ActsAsSeat &&
+		writes.Seat == runs.Seat && !types.SamePin(writes.Within, runs.Within)
+}
+
+// routeMemo is what a router remembers across reads, by job: the wakes decided
+// for it, those of them filed for it, and those a held inbox kept from it,
+// counted once ([Engine.mailHeld]).
+type routeMemo struct{ decided, filed, held map[string]map[string]bool }
+
+func newRouteMemo() *routeMemo {
+	return &routeMemo{decided: map[string]map[string]bool{}, filed: map[string]map[string]bool{},
+		held: map[string]map[string]bool{}}
+}
+
+func (m *routeMemo) done(job, id string) bool { return m.decided[job][id] }
+
+func (m *routeMemo) mark(job, id string) { note(m.decided, job, id) }
+
+// file marks wake id decided for job, and filed for it.
+func (m *routeMemo) file(job, id string) {
+	m.mark(job, id)
+	note(m.filed, job, id)
+}
+
+// hold reports whether wake id is news as kept from job, and remembers it.
+func (m *routeMemo) hold(job, id string) bool { return note(m.held, job, id) }
+
+// note adds id to job's set of by, and reports whether it was not in it.
+func note(by map[string]map[string]bool, job, id string) bool {
+	if by[job] == nil {
+		by[job] = map[string]bool{}
+	}
+	news := !by[job][id]
+	by[job][id] = true
+	return news
+}
+
+// prune forgets every job runs no longer holds.
+func (m *routeMemo) prune(runs []sandbox.PendingRun) {
+	gone := func(job string, _ map[string]bool) bool {
+		return !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return run.LaunchID == job })
+	}
+	maps.DeleteFunc(m.decided, gone)
+	maps.DeleteFunc(m.filed, gone)
+	maps.DeleteFunc(m.held, gone)
 }

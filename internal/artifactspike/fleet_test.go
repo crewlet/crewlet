@@ -194,7 +194,7 @@ func joinData(tb testing.TB, q *js.Queue, id string) *dataNode {
 			}
 		}),
 		Node: db, DB: db.Replicated(),
-		Checkpoint: checkpoint.At, CheckpointStoredAt: checkpoint.StoredAt,
+		Checkpoint: checkpoint.At, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
 		StreamCreatedAt: stats.CreatedAt.UTC(), NodeID: id, Metrics: recorder,
 	})
 	if err != nil {

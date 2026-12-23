@@ -18,32 +18,49 @@ import (
 // they carry no credential, and a struct logged whole is a call site's choice.
 // A record is never dropped: refusing one would trade a credential in a log
 // for a hole in it.
-type redacting struct{ next slog.Handler }
+type redacting struct {
+	next slog.Handler
+	// component is the subsystem bound on this handler, outside every group: who a
+	// watcher of the lines at error is told of ([WatchErrors]).
+	component string
+	grouped   bool
+}
 
 // Enabled is the destination's.
 func (h redacting) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level)
 }
 
-// Handle hands the record on with its message and attributes redacted.
+// Handle hands the record on with its message and attributes redacted, to a watcher of
+// the lines at error too.
 func (h redacting) Handle(ctx context.Context, r slog.Record) error {
 	out := slog.NewRecord(r.Time, r.Level, redact.Secrets(r.Message), r.PC)
 	r.Attrs(func(a slog.Attr) bool {
 		out.AddAttrs(redactAttr(a))
 		return true
 	})
+	if out.Level >= slog.LevelError {
+		tellErrorWatches(h.component, out)
+	}
 	return h.next.Handle(ctx, out)
 }
 
 // WithAttrs binds attrs redacted, so a bound attribute is redacted once rather
 // than on every record.
 func (h redacting) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return redacting{next: h.next.WithAttrs(redactAttrs(attrs))}
+	h.next = h.next.WithAttrs(redactAttrs(attrs))
+	for _, a := range attrs {
+		if a.Key == componentKey && !h.grouped {
+			h.component = a.Value.String()
+		}
+	}
+	return h
 }
 
 // WithGroup opens a group on the destination.
 func (h redacting) WithGroup(name string) slog.Handler {
-	return redacting{next: h.next.WithGroup(name)}
+	h.next, h.grouped = h.next.WithGroup(name), true
+	return h
 }
 
 // redactAttrs is attrs, each redacted.

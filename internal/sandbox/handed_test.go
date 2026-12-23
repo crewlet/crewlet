@@ -18,7 +18,7 @@ import (
 )
 
 // EVERY SECRET A LAUNCH HANDS ITS BOX IS KEPT FOR ITS SESSION'S SCRUB, AND
-// NOTHING ELSE IS: credential positions ([LaunchRequest.Secrets]), MCP servers'
+// NOTHING ELSE IS: credential positions ([Given.Secrets]), MCP servers'
 // env, headers and resolved urls, the run's own export token, every string of
 // the seeded login and where it lives. Not a seat's handle, email, setting,
 // telemetry protocol, unresolved reference or setup step's file: scrubbed by
@@ -40,23 +40,23 @@ func TestEverySecretALaunchHandsItsBoxIsKeptForTheScrubAndNothingElse(t *testing
 		`"private_key":"a-private-key-of-the-seats"}`
 	req := LaunchRequest{
 		Spec: Spec{CredentialFiles: map[string]string{".claude/.credentials.json": login}},
-		Secrets: []string{"resolved-env-token", "credential-named-token", "  ", "resolved-env-token",
+		given: Given{Secrets: []string{"resolved-env-token", "credential-named-token", "  ", "resolved-env-token",
 			keyDocument},
-		Setup: []SetupStep{{
-			Env: map[string]string{"NPM_TOKEN": "${NPM_TOKEN}"},
-			Files: map[string]string{
-				"/home/user/.npmrc":     "//registry.example.com/:_authToken=${NPM_TOKEN}",
-				"/home/user/git-env.sh": "git config user.name agent-swe-the-seat",
-			},
-		}},
-		MCPServers: map[string]MCPServer{
-			"zapier": {Name: "zapier", Transport: TransportHTTP,
-				URL:     "https://mcp.example.com/s/url-path-secret-value/mcp",
-				Headers: map[string]string{"Authorization": "Bearer mcp-header-value"},
-				Secrets: []string{"url-path-secret-value"}},
-			"files": {Name: "files", Transport: TransportStdio, Command: "mcp-files",
-				Env: map[string]string{"API_TOKEN": "mcp-env-value"}},
-		},
+			Setup: []SetupStep{{
+				Env: map[string]string{"NPM_TOKEN": "${NPM_TOKEN}"},
+				Files: map[string]string{
+					"/home/user/.npmrc":     "//registry.example.com/:_authToken=${NPM_TOKEN}",
+					"/home/user/git-env.sh": "git config user.name agent-swe-the-seat",
+				},
+			}},
+			MCPServers: map[string]MCPServer{
+				"zapier": {Name: "zapier", Transport: TransportHTTP,
+					URL:     "https://mcp.example.com/s/url-path-secret-value/mcp",
+					Headers: map[string]string{"Authorization": "Bearer mcp-header-value"},
+					Secrets: []string{"url-path-secret-value"}},
+				"files": {Name: "files", Transport: TransportStdio, Command: "mcp-files",
+					Env: map[string]string{"API_TOKEN": "mcp-env-value"}},
+			}},
 	}
 	env := map[string]string{
 		"CREWLET_AGENT_HANDLE": "agent-swe-the-seat", "CREWLET_AGENT_EMAIL": "agent-swe@example.com",
@@ -175,7 +175,7 @@ func TestAServiceAccountKeysPublishedConstantsStayInItsSessions(t *testing.T) {
 	}
 	key := document(constants, account)
 	for how, values := range map[string][]string{
-		"handed by the launch":      handedSecrets(LaunchRequest{Secrets: []string{key}}, nil).Values,
+		"handed by the launch":      handedSecrets(LaunchRequest{given: Given{Secrets: []string{key}}}, nil).Values,
 		"seeded as the box's login": loginValues([]byte(key)),
 	} {
 		for member, value := range account {
@@ -197,7 +197,7 @@ func TestAServiceAccountKeysPublishedConstantsStayInItsSessions(t *testing.T) {
 		"universe_domain": "vendor.example.com",
 		"client_email":    "agent-swe@vendor.example.com",
 	}
-	values := handedSecrets(LaunchRequest{Secrets: []string{document(other)}}, nil).Values
+	values := handedSecrets(LaunchRequest{given: Given{Secrets: []string{document(other)}}}, nil).Values
 	for member, value := range other {
 		if !slices.Contains(values, value) {
 			t.Errorf("a document of another format keeps its %s (%q) in its sessions: %q", member, value, values)
@@ -277,7 +277,7 @@ func TestAnIssuedDocumentIsScrubbedByEveryStringItHolds(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		launched := awsSessionDocument("ASIALAUNCHEDKEY00001", "the-launched-secret-key",
 			"the-launched-session-token", "2026-08-23T12:15:00Z")
-		handed := handedSecrets(LaunchRequest{Secrets: []string{launched}}, nil)
+		handed := handedSecrets(LaunchRequest{given: Given{Secrets: []string{launched}}}, nil)
 		for _, want := range []string{launched, "ASIALAUNCHEDKEY00001", "the-launched-secret-key",
 			"the-launched-session-token", "2026-08-23T12:15:00Z"} {
 			if !slices.Contains(handed.Values, want) {
@@ -823,7 +823,7 @@ func TestATokenTheLaunchWritesInAKeptBoxIsSealedWithItsJob(t *testing.T) {
 		var relaunch LaunchResult
 		rig.resumer.during = func(ctx context.Context, r PendingRun) {
 			req := launchReq(r.TurnID)
-			req.Secrets = []string{"the-relaunchs-own-token"}
+			req.Given = gives(Given{Secrets: []string{"the-relaunchs-own-token"}})
 			res, err := rig.coordinator.Launch(ctx, rig.manager, req)
 			if err != nil {
 				t.Errorf("relaunch: %v", err)
@@ -862,13 +862,13 @@ func TestATokenTheLaunchWritesInAKeptBoxIsSealedWithItsJob(t *testing.T) {
 // Mutation: collect the values without withoutServerNames, and it goes red.
 func TestAServerNameALaunchDeclaresIsNeverTakenOutByValue(t *testing.T) {
 	t.Parallel()
-	req := LaunchRequest{
+	req := LaunchRequest{given: Given{
 		Secrets: []string{"cloudhost", `{"profile":"cloudhost","secret":"a-real-secret-value"}`},
 		MCPServers: map[string]MCPServer{
 			"cloudhost": {Name: "cloudhost", Transport: TransportStdio, Command: "cloud",
 				Env: map[string]string{"CLOUD_PROFILE": "cloudhost", "CLOUD_KEY": "an-env-secret-value"}},
 		},
-	}
+	}}
 	handed := handedSecrets(req, nil)
 	if slices.Contains(handed.Values, "cloudhost") {
 		t.Errorf("the handed set %q holds the server's own name, which every tool name of it carries",
@@ -895,7 +895,9 @@ func TestALaunchsGitletCredentialIsWrittenIntoItsBoxAndSealedWithItsJob(t *testi
 		const access = "the-launchs-gitlet-credential"
 		rig, _, keep := keepingRigWith(t, nil)
 		req := launchReq("t1")
-		req.RunEnv = func(string, EngineHost) (LaunchEnv, error) { return LaunchEnv{GitAccess: access}, nil }
+		req.RunEnv = func(string, EngineHost, map[string]string) (LaunchEnv, error) {
+			return LaunchEnv{GitAccess: access}, nil
+		}
 		res, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
 		if err != nil {
 			t.Fatalf("Launch: %v", err)

@@ -13,9 +13,9 @@ export type SatelliteJob = Exclude<SeatJob, "executor">;
 export const SEAT_JOB_WORDS = {
   executor: { label: "Model" },
   review: { label: "Reviewer", runs: "Checks the executor’s work before the turn ends." },
-  triage: {
-    label: "Wake triage",
-    runs: "Sorts a message to this seat from someone else while its run works. A fast model keeps it cheap.",
+  intake: {
+    label: "Intake",
+    runs: "Decides whether new work starts beside this seat’s runs or waits, for an agent set to decide. A fast model keeps it cheap.",
   },
 } as const satisfies Record<SeatJob, { label: string }> &
   Record<SatelliteJob, { label: string; runs: string }>;

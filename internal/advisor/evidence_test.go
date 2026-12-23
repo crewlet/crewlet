@@ -358,6 +358,66 @@ func hasClass(a advisor.Answer, class advisor.Class) bool {
 	return slices.ContainsFunc(a.Findings, func(f advisor.Finding) bool { return f.Class == class })
 }
 
+// ONE SERVER THAT HAS SAID NOTHING HIDES NO OTHER'S WORD AND CLOSES NOTHING: what the rest
+// said opens and refreshes the findings of the classes that go by it, and one no reading
+// shows any more stays open until the silent server has spoken, when it closes. Each such
+// class says who it waits for. A class that goes by no such word closes as ever.
+//
+// Mutations: close on a silence; hold every class.
+func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
+	t.Parallel()
+	in := advisor.Inputs{Company: company(t, stallShape), Revision: "r1", Integrations: []integration.State{}}
+	loud := advisor.Evidence{Until: monday,
+		Own: advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-1", Failed: 2}},
+			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: 2},
+		Errors: []advisor.EngineError{{Name: "backup_failed", Lines: 9, Nodes: 1}},
+		Gone:   []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Logs: 14}}}
+	waits := []advisor.Class{advisor.ClassBackupNotOffsite, advisor.ClassBackupUncopied, advisor.ClassBackupUnproven,
+		advisor.ClassEngineError}
+	var stored []advisor.Stored
+	for _, f := range advisor.ReadWithEvidence(in, loud).Findings {
+		if slices.Contains(waits, f.Class) || f.Class == advisor.ClassNodeGone {
+			stored = append(stored, storedAs(t, observed(f), advisor.StateOpen))
+		}
+	}
+	if len(stored) != len(waits)+1 {
+		t.Fatalf("premise: %d findings of the %d classes", len(stored), len(waits)+1)
+	}
+	// NOBODY SAYS ANY OF IT NOW, one of them because it has not spoken.
+	quiet := advisor.Evidence{Until: monday, Own: advisor.OwnBackups{Silent: []string{"data-1"}},
+		ErrorsSilent: []string{"data-1", "seats-2"},
+		Errors:       []advisor.EngineError{{Name: "code_repos_not_applied", Lines: 5, Nodes: 1}}}
+	closed := func(a advisor.Answer) (out []advisor.Class) {
+		r := evidenceRun()
+		r.Cuts = a.Partial
+		for _, s := range advisor.Reconcile(stored, nil, r) {
+			if s.Step == advisor.StepClose {
+				out = append(out, s.Stored.Observation.Finding.Class)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	a := advisor.ReadWithEvidence(in, quiet)
+	if !hasClass(a, advisor.ClassEngineError) {
+		t.Error("while one server is silent the error another keeps logging is not found")
+	}
+	if got := closed(a); !slices.Equal(got, []advisor.Class{advisor.ClassNodeGone}) {
+		t.Errorf("while one server is silent the run closes %q, want the gone server's alone", got)
+	}
+	for _, class := range waits {
+		if !slices.ContainsFunc(a.Silent, func(s advisor.Silence) bool {
+			return s.Class == class && strings.Contains(s.Reason, "data-1")
+		}) {
+			t.Errorf("%s says nothing of the server it waits for: %+v", class, a.Silent)
+		}
+	}
+	quiet.Own.Silent, quiet.ErrorsSilent = nil, nil
+	if got := closed(advisor.ReadWithEvidence(in, quiet)); len(got) != len(waits)+1 {
+		t.Errorf("once every server has spoken the run closes %q, want all of them", got)
+	}
+}
+
 // A PERSON WHO TAKES ONE AGENT'S RECOMMENDATION NEARLY EVERY TIME is told so,
 // as the owner's call: the fix is a draft Ask Crewlet writes for review, never
 // a change, and below the threshold nothing is said.

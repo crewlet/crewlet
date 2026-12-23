@@ -19,7 +19,7 @@
 // constant rather than the component keeps this module free of React, which is
 // what lets it stay a leaf every screen and every test can reach.
 import { EMPTY_VALUE } from "@crewlethq/ui";
-import { dateTimeFormat, type DateShape } from "./formatters.ts";
+import { dateTimeFormat, numberFormat, type DateShape } from "./formatters.ts";
 import { zone } from "./prefs.ts";
 import { isWholeReference } from "./references.ts";
 
@@ -753,6 +753,11 @@ export function fmtBytes(n: number | null | undefined): string {
   return `${v < 10 && u > 0 ? v.toFixed(1) : Math.round(v)} ${units[u]}`;
 }
 
+const TWO_FIGURES: Intl.NumberFormatOptions = Object.freeze({ maximumSignificantDigits: 2 });
+
+/** A count of processors in use, to two figures: "3.1", "0.04", "12". */
+export const fmtCores = (n: number) => numberFormat(undefined, TWO_FIGURES).format(n);
+
 // ---------------------------------------------------------------------------
 // Text
 // ---------------------------------------------------------------------------
@@ -965,7 +970,7 @@ const WALL: DateShape = Object.freeze({
  * phase elsewhere in this tree, and an unqualified `PHASE_ORDER` is how one of
  * two unrelated orders gets changed in the other's name.
  */
-const LLM_PHASE_ORDER = ["default", "review", "triage"];
+const LLM_PHASE_ORDER = ["default", "review", "intake"];
 
 /** One row of a seat's model setting: which phase, and the chain it runs on. */
 export interface PhaseChain {

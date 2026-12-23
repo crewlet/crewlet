@@ -123,6 +123,9 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// session holds an earlier job's records of notes, which a note of the
 	// same text this run is handed was never delivered as.
 	line(chatRunStartFrom())
+	// AND IN ITS RECORDS OF REQUESTS, wherever this release keeps them
+	// ([qwenRequestsFrom]).
+	b.WriteString(qwenRequestsFrom())
 	// THE USAGE FILE'S SIZE, past which its run's line is read ([qwenUsageBefore]).
 	line(qwenUsageBefore(paths))
 	// THE RECORD, before the harness starts ([parseSessionRecord]).
@@ -132,51 +135,85 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`if [ "$k" = yes ]; then m=load; else m=new; fi`)
 	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
 	b.WriteString(qwenRecallStart(paths))
-	// ITS CHAT FILE, named for the live count once Qwen Code writes it ([qwenPointer]).
-	b.WriteString(qwenPointer(paths) + "\n")
+	// THE FILE ITS REQUESTS ARE RECORDED IN, named for the count ([qwenPointer]).
+	named, unnamed := qwenPointer(paths)
+	b.WriteString(named)
 	b.WriteString(launchHarness("node "+q(paths.QwenHelper())+" run "+q(paths.QwenHelperConfig())+` "$s" "$m"`, paths))
-	line(`kill "$qwp" 2> /dev/null`)
+	b.WriteString(unnamed)
 	line(qwenOwn(paths))
 	b.WriteString(qwenLost())
 	b.WriteString(qwenRecallRead())
 	b.WriteString(chatCapture(paths, paths.QwenDir(), QwenCode{}))
+	line(`qrestore; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }
 
-// qwenPointer starts, in the background as qwp, a watcher that names in
-// [Paths.CountRecord] the run's session chat file once Qwen Code writes it, as
-// [qwenLocate] finds it, with its lines as the run began (n,
-// [chatRunStartFrom]), for the live count ([qwenChatRecord]).
-func qwenPointer(paths Paths) string {
-	q := shellword.Quote
-	pointer := q(paths.CountRecord())
-	return `( while kill -0 $$ 2> /dev/null; do ` + qwenOwn(paths) +
-		`; if [ -n "$cf" ]; then printf '%s\n%s\n' "$cf" "$n" > ` + pointer + `.next && mv -f ` +
-		pointer + `.next ` + pointer + `; exit 0; fi; sleep 0.1; done ) & qwp=$!`
+// WHERE A SESSION'S REQUESTS ARE RECORDED IS READ OFF THE BOX, never off its
+// release: Qwen Code 0.28.4 writes each as lines of the session's chat file,
+// 0.31.0 the same lines in a file beside it and none in the chat file
+// (measured). So the count is named whichever of the two the run's first is
+// written to ([qwenPointer]), and what the script itself reads of the run's
+// requests it reads of both ([qwenNewLines]).
+
+// qwenTelemetryExt ends that file's name, `<session>.telemetry.json` beside
+// `<session>.jsonl`: one JSON object a line, whatever the name says.
+const qwenTelemetryExt = ".telemetry.json"
+
+// qwenRequestsFrom is the shell, run once the session's chat file "$cf" is gated
+// ([chatRunStartFrom]), that sets where the run's own records of requests begin:
+// qwtn, the lines of the session's telemetry file, and qwcb, the byte the chat
+// file ends at, 1 where there is none.
+func qwenRequestsFrom() string {
+	return unreadRecordShell + `qwtn=0 qwcb=1; if [ -n "$cf" ]; then qwcb=$(wc -c < "$cf" | tr -d ' '); qwf=${cf%.jsonl}` +
+		qwenTelemetryExt + `; ! crplain "$qwf" || qwtn=$(wc -l < "$qwf" | tr -d ' '); fi` + "\n"
 }
 
+// qwenPointer is the [watcher] that names in [Paths.CountRecord], for the count
+// ([qwenChatRecord]), the file the run's requests are recorded in and its lines
+// as the run began: the telemetry file once it holds another, else the chat
+// file, as [qwenLocate] finds it, once it gained such a record. A request's
+// start is recorded as it is sent, before its answer. A run whose harness is
+// over and recorded none made none, and its chat file is named.
+func qwenPointer(paths Paths) (start, stop string) {
+	pointer := shellword.Quote(paths.CountRecord())
+	start, stop = watcher("qwp", `while ! gone $$; do if qwname; then break; fi; sleep 0.1; done; `+
+		watcherIdle)
+	return `qwname() { ` + qwenOwn(paths) + `; [ -n "$cf" ] || return 1; qwf=${cf%.jsonl}` + qwenTelemetryExt + ` qwl=$qwtn
+if ! crplain "$qwf" || [ "$(wc -l < "$qwf" | tr -d ' ')" = "$qwl" ]; then qwf=$cf qwl=$n
+[ -n "${1-}" ] || [ "$(tail -c +"$qwcb" "$cf" | grep -a -c '"subtype":"ui_telemetry"')" != 0 ] || return 1; fi
+printf '%s\n%s\n' "$qwf" "$qwl" > ` + pointer + `.next && mv -f ` + pointer + `.next ` + pointer + `; }
+` + start, stop + `[ -s ` + pointer + ` ] || qwname over || :` + "\n"
+}
+
+// qwenNewLines is the shell function qwnew: the lines the session's chat file
+// (cf, [qwenLocate]) gained past those it held as the run began (n,
+// [chatRunStartFrom]), then those its telemetry file did (past qwtn,
+// [qwenRequestsFrom]), saying one of the two it cannot read.
+const qwenNewLines = `qwnew() { [ -n "$cf" ] || return 0; ! crrecord "$cf" || crpast "${n:-0}" "$cf"; echo
+qwf=${cf%.jsonl}` + qwenTelemetryExt + `; ! crrecord "$qwf" || crpast "${qwtn:-0}" "$qwf"; }
+`
+
 // qwenLost is the part of a run's script that reads, once its harness is over,
-// the chat file (cf, [qwenLocate]) past the lines it held as the run began (n,
-// [chatRunStartFrom]) for a request Qwen Code lost and sent again, the main
-// agent's or a subagent's: an `api_error` record naming no `status_code` whose
-// prompt a later request is started for, its connection made. Its notifications
-// end a lost request and a refused one alike (measured on 0.28.4). A record's
-// own text escapes its quotes, so none matches. It reads there too for a request
-// with no answer ([qwenUnanswered]).
+// the run's records of its requests ([qwenNewLines]) for one Qwen Code lost and
+// sent again, the main agent's or a subagent's: an `api_error` record naming no
+// `status_code` whose prompt a later request is started for, its connection
+// made. Its notifications end a lost request and a refused one alike (measured
+// on 0.28.4). A record's own text escapes its quotes, so none matches. It reads
+// there too for a request with no answer ([qwenUnanswered]).
 func qwenLost() string {
 	q := shellword.Quote
 	const id = `function id(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `
-	return unreadRecordShell + lostRequestShell + `[ -z "$cf" ] || { ! crrecord "$cf" || crpast "${n:-0}" "$cf"; } | awk ` +
+	return unreadRecordShell + lostRequestShell + qwenNewLines + `qwnew | awk ` +
 		q(id+`/`+unreadRecordERE+`/ { print } `+
 			`/"event.name":"qwen-code.api_error"/ && !/"status_code":/ && !/ECONNREFUSED|ENOTFOUND|EAI_AGAIN/ { lost[id("prompt_id")] = 1 } `+
 			`/"event.name":"request_lifecycle"/ && /"phase":"started"/ && (id("promptId") in lost) { print "lost" }`) +
-		` | crlost '^lost$'` + "\n" + `[ -z "$cf" ] || crpast "${n:-0}" "$cf" 2> /dev/null | ` + qwenUnanswered + "\n"
+		` | crlost '^lost$'` + "\n" + `qwnew 2> /dev/null | ` + qwenUnanswered + "\n"
 }
 
-// qwenUnanswered reads the chat file's lines for a request begun and not ended, or
-// ended `cancelled` ([unansweredMark]). THE STREAM SHOWS NONE OF A SUB-AGENT'S THAT
-// WORKS IN THE BACKGROUND, the chat file each one (measured on 0.28.4).
+// qwenUnanswered reads those records for a request begun and not ended, or ended
+// `cancelled` ([unansweredMark]). THE STREAM SHOWS NONE OF A SUB-AGENT'S THAT
+// WORKS IN THE BACKGROUND, the records each one (measured on 0.28.4).
 var qwenUnanswered = `awk ` + shellword.Quote(
 	`/^[{].*"kind":"request",.*"event.name":"request_lifecycle"/ && match($0, /"executionId":"[^"]*"/) { i = substr($0, RSTART, RLENGTH); `+
 		`if (/"phase":"started"/) o[i] = 1; else if (!/"outcome":"cancelled"/) delete o[i] } `+

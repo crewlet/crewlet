@@ -257,6 +257,7 @@ func (p *Parser) route(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	if !ok {
 		return nil
 	}
+	base.Comment = declared(base, event, comment)
 	actor := base.Metadata[notify.ActorField]
 
 	// SUBSCRIBERS AND MENTIONS TOGETHER, as one tier above the space
@@ -470,6 +471,21 @@ func (p *Parser) leadCopy(base notify.Inbound, space, actor string, reg *notify.
 	}}
 }
 
+// declared is the comment n, assembled from event, is one of ([notify.Commented]),
+// nil for an event that is none just made. CONFLUENCE NEVER SAYS WHETHER ONE IS ON
+// A PASSAGE, nor on which: its event has no field for it (developer.atlassian.com,
+// "Webhook module", comment_created).
+func declared(n notify.Inbound, event string, comment map[string]any) *types.NotificationComment {
+	if event != "comment_created" || storageOf(comment) == "" {
+		return nil
+	}
+	made := notify.Commented(n.Metadata, n.Body, "")
+	if made != nil {
+		made.Unplaced = true
+	}
+	return made
+}
+
 // base assembles the notification every recipient's copy is made from.
 func (p *Parser) base(body, page, comment map[string]any, event, space, pageID string) (notify.Inbound, bool) {
 	title := firstOf(str(page, "title"), str(comment, "title"))
@@ -574,6 +590,13 @@ func withVia(base notify.Inbound, via string) notify.Inbound {
 	}
 	meta[RoutedViaField] = via
 	base.Metadata = meta
+	if base.Comment == nil && via != ViaMention {
+		// Never a mention outside a new comment: an ask of its own, which a
+		// turn takes up.
+		base.Happened = notify.Happening(happened(via, meta["event_type"]),
+			types.NotificationFact{Label: "Page", Value: base.Subject},
+			types.NotificationFact{Label: "Link", Value: meta["url"]})
+	}
 	return base
 }
 

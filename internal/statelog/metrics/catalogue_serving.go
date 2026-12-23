@@ -80,7 +80,8 @@ func servingInstruments() []Instrument {
 				"apply it. Only the maintenance duty's holder reports it, as " +
 				"it does the three beside it, each read every quarter of an " +
 				"hour. Above zero for longer than an upgrade takes, no node " +
-				"applies it: the `harness_memory_still_waits` lines say why.",
+				"applies it: the `harness_memory_still_waits` and " +
+				"`harness_memory_passed_over` lines say why.",
 		},
 		{
 			Name: HarnessMemoryWaitingBytes, Kind: KindGauge, Unit: UnitBytes,
@@ -100,8 +101,9 @@ func servingInstruments() []Instrument {
 			Name: HarnessMemoryWaitingAge, Kind: KindGauge, Unit: UnitSeconds,
 			Shows: "How long the oldest harness memory that waits has " +
 				"waited, zero where none does. At a day " +
-				"`harness_memory_held_up` fires; at 29 days it is dropped and " +
-				"its run says so.",
+				"`harness_memory_held_up` fires; at 29 days, or sooner where no " +
+				"live node can open it and its seat needs the room, it is " +
+				"dropped and its run says so.",
 		},
 		// ---- artifact uploads and the publish pipeline -------------------
 		{

@@ -519,6 +519,37 @@ func alarmOf(report statelog.Report, kind statelog.Kind) (statelog.Alarm, bool) 
 	return statelog.Alarm{}, false
 }
 
+// THE REPORT HANDS THE ALARM HOW OLD THE LOG'S FIRST RECORD IS: with the age of its
+// records unread, that alone says whether a trim blocked for weeks costs anything.
+//
+// Mutation: leave the age out, and a stuck trim whose age term fails is never said.
+func TestATrimWithAnUnreadAgeIsJudgedByTheLogsFirstRecord(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	if _, err := e.IAMWriter().InvalidateAll(ctx,
+		statelog.NewOpID(time.Now(), "age-unread"), "a record to keep"); err != nil {
+		t.Fatalf("write a record to the identity log: %v", err)
+	}
+	name := iamdomain.Domain{}.Name()
+	if err := r.fleet.PutFloor(ctx, coord.TrimFloor{
+		Domain: name, Generation: r.state.Domain(name).runner.Committed().Generation, Floor: 1,
+		BlockedBy: string(statelog.TermAgeFloor), BlockedSince: time.Now().UTC().Add(-60 * 24 * time.Hour),
+		Terms: []coord.TrimTerm{{Name: string(statelog.TermAgeFloor), Detail: "the leader did not answer"}},
+		At:    time.Now().UTC(), By: "node-a",
+	}); err != nil {
+		t.Fatalf("publish the blocked floor: %v", err)
+	}
+	if rep := r.Report(ctx); alarmedOver(rep, statelog.KindTrimBlocked, name) {
+		t.Errorf("a log whose records are minutes old raised trim_blocked over one unread age: %+v", rep.Alarms)
+	}
+	r.cfg.MinAgeRaw = "1ns"
+	if rep := r.Report(ctx); !alarmedOver(rep, statelog.KindTrimBlocked, name) {
+		t.Errorf("a log whose first record is past the window raised %+v over an unread age, want trim_blocked", rep.Alarms)
+	}
+}
+
 // alarmed reports whether a report carries an alarm of a kind.
 func alarmed(report statelog.Report, kind statelog.Kind) bool {
 	for _, a := range report.Alarms {

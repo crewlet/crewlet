@@ -3,6 +3,7 @@
 package procgroup
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -25,4 +26,9 @@ func groupLiving(int) (bool, error) {
 // group that spent nothing.
 func groupCPU(int) (time.Duration, error) {
 	return 0, errors.ErrUnsupported
+}
+
+// uses has no record to read either.
+func (t *Tally) uses(context.Context, map[string]bool) (Use, map[string]Use, error) {
+	return Use{}, nil, errors.ErrUnsupported
 }

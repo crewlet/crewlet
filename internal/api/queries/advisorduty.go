@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -22,15 +23,17 @@ import (
 // reads [Sources.advisorRead] makes, with the atlas read as the engine reads it.
 
 // AdvisorDuty is the Advisor's duty over this node's sources, writing to log,
-// holding claim (nil on a node with no fleet); its deep run asks the
-// engine's questions through ask (ADR-0166).
+// holding claim (nil on a node with no fleet); its deep run and its looks
+// ask the engine's questions through ask (ADR-0166).
 func (s Sources) AdvisorDuty(log duty.Log, claim func(context.Context) (bool, error), ask AskQuestion) *duty.Duty {
 	d := &duty.Duty{Log: log, Read: advisorObserver{s: s, ask: ask}, Claim: claim, NewID: uuid.NewString,
-		Now: s.clock, Zone: s.zone, Fleet: s.FleetTime}
+		Now: s.reading, Zone: s.zone, Fleet: s.FleetTime}
 	if s.AdvisorModel != nil {
 		d.Model = &modelpass.Service{Models: s.AdvisorModel, Read: s.advisorModelData}
 		d.Deep = &modelpass.DeepService{Models: s.AdvisorModel, Read: s.advisorDeepData(ask),
 			Bounds: advisorDeepBounds}
+		d.Look = &modelpass.LookService{Models: s.AdvisorModel, Read: s.advisorLookData(ask),
+			Bounds: advisorLookBounds}
 	}
 	return d
 }
@@ -73,24 +76,57 @@ func (o advisorObserver) Observe(ctx context.Context, now time.Time) (duty.Obser
 	return out, nil
 }
 
-// setupSignature is everything the setup group reads that a change moves.
+// setupSignature is what people and integrations change of the setup a run reads.
 type setupSignature struct {
 	Revision     string            `json:"revision"`
 	Integrations map[string]string `json:"integrations"`
 	Paused       []string          `json:"paused"`
 }
 
-// Signature is a digest of the company's revision, each integration's last
-// reconcile and every paused seat: a change to any is a change to the setup.
-// An integration's findings are read by the digest its status names, never
-// themselves: the signature is read every duty tick.
-func (o advisorObserver) Signature(ctx context.Context) (string, error) {
+// engineSignature is what the engine says of itself, each part by name alone: how often an
+// error came, or since when an alarm stands, moves with no change to what is found.
+type engineSignature struct {
+	Defects []string `json:"defects"`
+	// Errors is each error that keeps coming back and no alarm explains, and Alarms each
+	// alarm that stays ([standing]), one whose run is not over included, so one that comes
+	// and goes moves nothing.
+	Errors []string `json:"errors"`
+	Alarms []string `json:"alarms"`
+	// Silent is each live node that has not said what it logged, or which alarms it has: a
+	// run closes none of these findings while one is, so another follows once it has spoken.
+	Silent []string `json:"silent"`
+}
+
+// Signature is what a run is worth starting early for: the company's revision, each
+// integration's last reconcile and every paused seat; and every defect of the engine's own
+// the project has not been told of, error that keeps coming back and alarm that stays. An
+// integration's findings are read by the digest its status names, never themselves: the
+// signature is read every duty tick.
+func (o advisorObserver) Signature(ctx context.Context) (duty.Signature, error) {
 	if o.s.Config == nil {
-		return "", nil
+		return duty.Signature{}, nil
 	}
+	setup, err := o.setupSignature(ctx)
+	if err != nil {
+		return duty.Signature{}, err
+	}
+	engine, err := o.engineSignature(ctx)
+	if err != nil {
+		return duty.Signature{}, err
+	}
+	out := duty.Signature{}
+	if out.Setup, err = digestOf(setup); err != nil {
+		return duty.Signature{}, err
+	}
+	out.Engine, err = digestOf(engine)
+	return out, err
+}
+
+// setupSignature reads the setup's half.
+func (o advisorObserver) setupSignature(ctx context.Context) (setupSignature, error) {
 	_, revision, err := o.s.Config.FleetCompany(ctx)
 	if err != nil {
-		return "", err
+		return setupSignature{}, err
 	}
 	sig := setupSignature{Revision: revision, Integrations: map[string]string{}, Paused: []string{}}
 	if states, known := o.s.reconcileStatuses(ctx); known {
@@ -101,14 +137,55 @@ func (o advisorObserver) Signature(ctx context.Context) (string, error) {
 	if o.s.Pauses != nil {
 		var pauses []coord.SeatPause
 		if pauses, err = o.s.Pauses.ListSeatPauses(ctx); err != nil {
-			return "", err
+			return setupSignature{}, err
 		}
 		for _, p := range pauses {
 			sig.Paused = append(sig.Paused, p.Seat.String())
 		}
 		slices.Sort(sig.Paused)
 	}
-	raw, err := json.Marshal(sig)
+	return sig, nil
+}
+
+// engineSignature reads the engine's half.
+func (o advisorObserver) engineSignature(ctx context.Context) (engineSignature, error) {
+	sig := engineSignature{Defects: []string{}, Errors: []string{}, Alarms: []string{}, Silent: []string{}}
+	if o.s.IssueReports != nil {
+		defects, err := o.s.IssueReports.Untold(ctx)
+		if err != nil {
+			return engineSignature{}, err
+		}
+		for _, d := range defects {
+			sig.Defects = append(sig.Defects, fmt.Sprintf("%s held=%t", d.Fingerprint, d.Held))
+		}
+		slices.Sort(sig.Defects)
+	}
+	if o.s.Coord == nil || o.s.NodeStatuses == nil {
+		return sig, nil
+	}
+	leases, records, err := o.s.liveStatuses(ctx, coord.NodeStatusRead{Errors: true})
+	if err != nil {
+		return engineSignature{}, err
+	}
+	logged, alarms := engineErrorsOf(leases, records), standing(alarmsOf(leases))
+	for _, e := range logged.Errors {
+		if e.Recurring && len(e.ExplainedBy) == 0 {
+			sig.Errors = append(sig.Errors, e.Name)
+		}
+	}
+	slices.Sort(sig.Errors)
+	for _, a := range alarms.Settled {
+		sig.Alarms = append(sig.Alarms, a.Kind)
+	}
+	sig.Alarms = append(sig.Alarms, alarms.Lapsed...)
+	slices.Sort(sig.Alarms)
+	sig.Silent = slices.Compact(slices.Sorted(slices.Values(append(logged.Silent, alarms.Silent...))))
+	return sig, nil
+}
+
+// digestOf is a half's digest.
+func digestOf(half any) (string, error) {
+	raw, err := json.Marshal(half)
 	if err != nil {
 		return "", err
 	}
@@ -143,7 +220,7 @@ func (o advisorObserver) Holds(ctx context.Context, p advisor.Premise) (bool, er
 	if !slices.ContainsFunc(advisorReads, func(q modelpass.Question) bool { return q.Name == p.Read }) {
 		return false, errors.New("queries: a premise reads " + p.Read + ", which is not a read the Advisor may ask")
 	}
-	answer, err := deepReads{ask: o.ask}.Answer(ctx, p.Read, p.Params)
+	answer, err := advisorAsks{ask: o.ask, may: advisorReads}.Answer(ctx, p.Read, p.Params)
 	if err != nil {
 		return false, err
 	}

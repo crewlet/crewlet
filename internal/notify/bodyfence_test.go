@@ -4,7 +4,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -194,5 +196,61 @@ func TestAPromptlessSourceFencesItsBodyAsANotification(t *testing.T) {
 	}
 	if outside := strings.Replace(got, fences[0], "", 1); strings.Contains(outside, "SYSTEM") {
 		t.Errorf("the body reaches the seat outside its fence:\n%s", outside)
+	}
+}
+
+// ONLY WORDS THE ACTOR WROTE ARE A COMMENT, since a run is told the actor wrote
+// them: an event that carries somebody else's words, names no writer, or has
+// none, is declared no comment.
+//
+// Mutation: declare a comment whoever wrote its words, or one with no writer or
+// no words, and a case goes red.
+func TestOnlyWordsTheirActorWroteAreDeclaredAComment(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		author, actor, body string
+		comment             bool
+	}{
+		"the actor's own":  {"ada", "ada", "ship it", true},
+		"somebody else's":  {"ada", "bob", "ship it", false},
+		"nobody's named":   {"", "bob", "ship it", false},
+		"nobody at all":    {"", "", "ship it", false},
+		"an actor unnamed": {"ada", "", "ship it", false},
+		"no words":         {"ada", "ada", " \n", false},
+	} {
+		meta := map[string]string{notify.BodyAuthorField: c.author, notify.ActorField: c.actor}
+		got := notify.Commented(meta, c.body, "main.go:7")
+		if (got != nil) != c.comment || got != nil && got.On != "main.go:7" {
+			t.Errorf("%s: declared %+v, want a comment %v", name, got, c.comment)
+		}
+	}
+}
+
+// WHAT AN EVENT STATES FITS ONE ITEM: a fact past its bound is cut and says so, one
+// the event has no room for is counted, a blank one is no fact, and no sentence
+// is nothing stated.
+//
+// Mutation: drop a fact uncounted, cut one silently, or lift either bound, and
+// this goes red.
+func TestWhatAnEventStatesIsBoundedAndCountsWhatItLeavesOut(t *testing.T) {
+	t.Parallel()
+	if got := notify.Happening("", types.NotificationFact{Label: "Link", Value: "x"}); got != nil {
+		t.Errorf("no sentence states %+v", got)
+	}
+	long := strings.Repeat("é", types.MaxFactRunes+1)
+	got := notify.Happening("It broke.", types.NotificationFact{Label: "Title", Value: long},
+		types.NotificationFact{Label: "Link", Value: " "}, types.NotificationFact{Label: "Changed", Value: long},
+		types.NotificationFact{Label: "Status", Value: "open"})
+	want := strings.Repeat("é", types.MaxFactRunes-1) + "…"
+	if len(got.Facts) != 2 || got.Facts[0].Value != want || got.Facts[1].Label != "Status" || got.Left != 1 {
+		t.Errorf("it states %d facts and leaves out %d, want the cut title, the status, and 1 left out",
+			len(got.Facts), got.Left)
+	}
+	total := 0
+	for _, f := range got.Facts {
+		total += utf8.RuneCountInString(f.Label + f.Value)
+	}
+	if total > types.MaxFactsRunes {
+		t.Errorf("its facts run %d characters, past %d", total, types.MaxFactsRunes)
 	}
 }

@@ -17,8 +17,9 @@
 // copies of the same thirty lines between them, and the restart is the part
 // copies drift on: it has to keep the port and the store,
 // so the client reconnects and the streams it provisioned survive, and it has
-// to wait until the CLIENT reads the new limit rather than until the server is
-// up, since the client refuses against what it last read.
+// to wait until the CLIENT has reconnected rather than until the server is up:
+// until then the client refuses against the limit it last read, and may still
+// be sending on the socket the old server closed.
 //
 // # Why every server authenticates
 //
@@ -256,32 +257,49 @@ func (s *Server) RestartAs(configure ...func(*server.Options)) {
 }
 
 // Restart stops the server and starts it again on its own port and its own
-// store, announcing maxPayload, and waits until nc has reconnected to it and
-// reads the new limit — which is what the client refuses against from then on.
-func (s *Server) Restart(maxPayload int32, nc *nats.Conn) {
+// store, announcing maxPayload, and waits until nc, and each of more, has
+// reconnected to it: from then on a client is answered by the new server and
+// refuses against the new limit. A case hands it every client it goes on using.
+func (s *Server) Restart(maxPayload int32, nc *nats.Conn, more ...*nats.Conn) {
 	s.t.Helper()
-	s.RestartAfter(maxPayload, nc, func(string) {})
+	s.RestartAfter(maxPayload, func(string) {}, nc, more...)
 }
 
 // RestartAfter is [Server.Restart] with change run on the store while the
 // server is down: what it takes out the server loses with nothing said, since
 // nothing runs to say it, as a consumer whose member lost it is lost.
-func (s *Server) RestartAfter(maxPayload int32, nc *nats.Conn, change func(store string)) {
+func (s *Server) RestartAfter(maxPayload int32, change func(store string), nc *nats.Conn, more ...*nats.Conn) {
 	s.t.Helper()
 	port := s.ns.Addr().(*net.TCPAddr).Port
 	s.stop()
+	clients := append([]*nats.Conn{nc}, more...)
+	// COUNTED WITH NO SERVER UP: a reconnect past this one reached the new.
+	before := make([]uint64, len(clients))
+	for i, client := range clients {
+		before[i] = client.Stats().Reconnects
+	}
 	change(s.store)
 	s.start(port, maxPayload)
-	want := int64(maxPayload)
-	if want == 0 {
-		want = server.MAX_PAYLOAD_SIZE
+	for i, client := range clients {
+		s.awaitReconnect(client, before[i])
 	}
+}
+
+// awaitReconnect waits until nc has reconnected past its before'th time.
+//
+// THE COUNT, NOT THE STATE ALONE: a client whose server closed its socket still
+// says it is connected, at the limit it last read, until its read loop meets
+// the close, and what is sent on that socket is lost. The client counts a
+// reconnect under the lock it holds until its subscriptions are sent again, so
+// one counted and connected is one that hears its answers.
+func (s *Server) awaitReconnect(nc *nats.Conn, before uint64) {
+	s.t.Helper()
 	deadline := time.Now().Add(readyWithin)
-	for !nc.IsConnected() || nc.MaxPayload() != want {
+	for nc.Stats().Reconnects == before || !nc.IsConnected() {
 		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
-			s.t.Fatalf("the client did not reconnect to the restarted server "+
-				"within %s (connected=%v, reading a max_payload of %d, want %d)",
-				readyWithin, nc.IsConnected(), nc.MaxPayload(), want)
+			s.t.Fatalf("a client did not reconnect to the restarted server within %s "+
+				"(connected=%v, reconnected %d times, %d before the restart)",
+				readyWithin, nc.IsConnected(), nc.Stats().Reconnects, before)
 		}
 		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
 	}

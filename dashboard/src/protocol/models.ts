@@ -231,21 +231,22 @@ export interface CatalogueModel {
   released?: string;
 }
 
-/** A model name the harness resolves itself; `model` and `version` are what it resolves to on the vendor's own service, where the engine knows. */
+/** A model name the harness resolves itself, and the model it runs today on the vendor's own service. */
 export interface ModelAlias {
   id: string;
   name: string;
-  detail: string;
-  model?: string;
-  version?: string;
+  model: string;
 }
 
-/** `llm_models`: the models a harness can run, from models.dev, with its own aliases and docs. */
+/** `llm_models`: the models a harness can run, from models.dev, with its own aliases as the
+ * harness installed on the answering node names them, and its docs. */
 export interface ModelsAnswer {
   source: "models.dev" | "none";
   fetched_at: string | null;
   provider: string;
   aliases: ModelAlias[];
+  /** Why the harness could not be asked for its aliases; absent where it was, or has none. */
+  aliases_reason?: string;
   models: CatalogueModel[];
   docs_url: string;
   reason?: string;

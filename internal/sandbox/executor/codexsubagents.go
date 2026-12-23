@@ -103,9 +103,9 @@ const codexSubagentsEvent = "crewlet.subagents"
 // `end` leaves the loop (a server stopped takes the rest, measured), `say` is
 // the next turn's brief ([codexNoteEvent]), heard (sn) once it is over, a beat
 // (bp) meanwhile; [codexHoldLost], or a note's turn said over running work (tk)
-// failing with the server gone, fails the run ([codexHoldLostEvent]). An
-// unwritable brief ends it; the last turn not failed gives the status.
-func codexRun(paths Paths, limit int, hold bool) string {
+// failing with the server gone, fails the run ([codexHoldLostEvent]). The last
+// turn not failed gives the status, then [codexPasses] waits for its memory.
+func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 	q := shellword.Quote
 	sock := q("unix://" + paths.CodexSocket())
 	settled, follow, pointer := q(paths.CodexSettled()), q(paths.CodexFollowUp()), q(paths.CountRecord())
@@ -126,7 +126,7 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	}
 	line(`codexrun() { cp=; trap '%send "$cp" again; exit 143' TERM`, trap)
 	line(`exec 3<&0`)
-	line(`codex exec --json --remote %s "$@" - <&3 3<&- & cp=$!`, sock)
+	line(`%scodex exec --json --remote %s "$@" - <&3 3<&- & cp=$!`, codexTurnDue(paths, wait), sock)
 	line(`exec 3<&-`)
 	line(`wait "$cp"; c=$?; ft=; nt=1; rm -f %s`, owed)
 	if hold {
@@ -160,10 +160,11 @@ func codexRun(paths Paths, limit int, hold bool) string {
 	if hold {
 		line(`bf=%s; te=%s; tf=%s; tk=0; ts=0; fi`, follow, codexFurtherEvent, codexFurtherFailedEvent)
 	}
-	line(`%s; %scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
-		turn, beat, sock, brief, beaten)
+	line(`%s; %s%scodex exec --json --remote %s resume "$tid" - < %s & cp=$!; wait "$cp"; fc=$?; nt=$((nt + 1))%s`,
+		turn, beat, codexTurnDue(paths, wait), sock, brief, beaten)
 	line(`[ "$fc" = 0 ] || { %sprintf '{"type":"%%s"}\n' %s; break; }%s`, lost, failed, given)
 	line(`done`)
+	b.WriteString(codexPasses(paths, wait))
 	line(`exit "$c"; }`)
 	return b.String()
 }

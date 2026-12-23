@@ -21,7 +21,7 @@ import "slices"
 // Phase names one pass of the turn engine.
 type Phase string
 
-// The phases. Execute and Review are the turn's own two passes; Triage is
+// The phases. Execute and Review are the turn's own two passes; Intake is
 // the scope a seat's work spills into, with its
 // own provider chain so an operator can point cheap work at a cheap model.
 //
@@ -36,11 +36,11 @@ type Phase string
 const (
 	Execute Phase = "execute"
 	Review  Phase = "review"
-	// Triage decides one wake to a busy seat from somebody other than its
-	// running run's requester (ADR-0168): a one-tool structured decision on
-	// the engine host. Its own chain because it runs on every such wake and
-	// decides only a label, so an operator points it at a cheap model.
-	Triage Phase = "triage"
+	// Intake decides what a busy seat set to `sandbox.concurrency: auto` takes
+	// on (ADR-0169): a one-tool structured decision on the engine host. Its
+	// own chain because it runs on every new piece of work and decides only a
+	// label, so an operator points it at a cheap model.
+	Intake Phase = "intake"
 )
 
 func (p Phase) String() string { return string(p) }

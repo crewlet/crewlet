@@ -139,6 +139,9 @@ var tagKeys = map[string]string{
 	"tool":        "tool",
 	"repo":        "repo",
 	"dir":         "dir",
+	// WHICH REVISION of the company a record is about, so a listing of what
+	// changed can open the revision that did.
+	"revision_id": "revision_id",
 	// And a model gesture's (types.ModelActed): which gesture, and on which
 	// providers.llm entry. `provider_key` means that entry wherever a
 	// payload carries it (a phase's record, a fallback, an executor's

@@ -169,6 +169,9 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 			// back with that run ended ([Release.BoxAnswered]).
 			result, read = boxed, true
 			run.BoxAnswered = true
+			if run, err = c.markAnswered(ctx, run, result); err != nil {
+				return nil, c.collectFailed(ctx, run, storeSilent(ctx, err))
+			}
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, ErrBoxHostSilent), !verdict.givenUp:
 			return nil, c.collectFailedAt(ctx, run, err, verdict)
 		default:

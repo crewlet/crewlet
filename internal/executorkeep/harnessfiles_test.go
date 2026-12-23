@@ -127,6 +127,31 @@ func TestEveryReasonAnswersWhetherItHoldsRemovals(t *testing.T) {
 	}
 }
 
+// A STORE LEFT OUT IS NAMED WHATEVER CAME BEFORE IT, first, since what is kept with
+// it goes by what became of it: past the bound the last named is counted in its
+// place, or the one before where that alone holds the turn's removals, and a copy
+// of the naming keeps its own.
+//
+// Mutations, each red: name it last; count it past the bound; count the one that
+// holds the removals; or write it into the shared array.
+func TestAStoreLeftOutIsNamedPastTheBound(t *testing.T) {
+	t.Parallel()
+	var l LeftOuts
+	for i := range LeftOutNamedMax {
+		l.Add(fmt.Sprintf("projects/%d", i), LeftOtherKey)
+	}
+	l.Add("memory/a.md", LeftTooLarge)
+	before := l
+	l.AddStore("memory.sqlite", LeftStoreRefused, 5)
+	if len(l.Files) != LeftOutNamedMax || l.More != 2 || !l.HoldRemovals() ||
+		l.Files[0] != (LeftOut{Path: "memory.sqlite", Why: LeftStoreRefused, Size: 5}) {
+		t.Errorf("past the bound the naming is %+v, want the store first and the removals still held", l)
+	}
+	if before.More != 1 || before.Files[0].Path != "projects/0" || before.Files[LeftOutNamedMax-1].Path != "memory/a.md" {
+		t.Errorf("the copy taken before is now %+v", before)
+	}
+}
+
 // A FILE THAT HOLDS THE TURN'S REMOVALS IS NAMED WHATEVER CAME BEFORE IT: past
 // the bound the first such takes a named one's place, the count unchanged, and
 // a copy of the naming taken before keeps its own. Mutations, each red: count it

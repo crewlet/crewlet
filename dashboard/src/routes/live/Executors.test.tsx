@@ -1393,17 +1393,17 @@ test("an executor closed by a reply too long to take is not drawn as answered", 
 });
 
 /**
- * A LAUNCH WAITING FOR ITS NODE'S MEMORY SAYS SO, and since when: other runs
- * on the node hold the memory its box's harness run needs, and "Setting up
- * the box" would say it was making progress it is not.
+ * A LAUNCH WAITING FOR ROOM ON ITS NODE SAYS SO, and since when: other runs on
+ * the node hold what its own needs, and "Setting up the box" would say it was
+ * making progress it is not.
  *
  * Mutation: read the status alone, and the board says "Setting up the box."
  */
-test("a launch waiting for its node's memory says so", () => {
-  const row = (memory_wait_since: string) =>
-    ({ status: "launching", memory_wait_since }) as unknown as ExecutorRow;
+test("a launch waiting for room on its node says so", () => {
+  const row = (room_wait_since: string) =>
+    ({ status: "launching", room_wait_since }) as unknown as ExecutorRow;
   expect(doingLine(row("2026-12-09T10:00:00Z"))).toMatch(
-    /^Waiting since .+ for the node's memory, which other runs hold\.$/,
+    /^Waiting since .+ for room on its node, which other runs hold\.$/,
   );
   expect(doingLine(row(""))).toBe("Setting up the box.");
 });

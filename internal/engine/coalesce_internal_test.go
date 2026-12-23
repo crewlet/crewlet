@@ -23,12 +23,23 @@ func TestAMergeOfTiedInstantsTakesItsLastConstituentWhole(t *testing.T) {
 	first.Source, second.Source = "notify.first", "notify.second"
 	at := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 	first.Timestamp, second.Timestamp = at, at
+	for _, ev := range []*events.Event{first, second} {
+		said, _ := events.DataAs[*types.ExternalNotification](ev)
+		said.Comment = &types.NotificationComment{}
+		said.Happened = notify.Happening("An issue was closed.")
+	}
 
 	merged, ok := mergeNotifications(notify.NewPrompts(), []*events.Event{first, second})
 	if !ok {
 		t.Fatal("two notifications did not merge")
 	}
 	n, _ := events.DataAs[*types.ExternalNotification](merged)
+	if n != nil && n.Comment != nil {
+		t.Error("two writers' messages are declared one comment, so a run is handed both as the last one's")
+	}
+	if n != nil && n.Happened != nil {
+		t.Error("two events are stated as one, so a run is told of the last alone")
+	}
 	if n == nil || n.Sender != "Bo" {
 		t.Fatalf("the merged body mirrors %+v, want the last message's sender Bo", n)
 	}

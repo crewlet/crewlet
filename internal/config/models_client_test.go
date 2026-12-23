@@ -110,7 +110,7 @@ roles:
     handle: flat
     llm: big
     llm_review: big
-    llm_triage: big
+    llm_intake: big
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -222,26 +222,13 @@ func TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads(t *testing.T) {
 				t.Errorf("%s: %s %q, want the profile's %q", name, tc.field, tc.got, tc.want)
 			}
 		}
-		levels, _ := p.EffortLevels("")
+		levels := p.EffortLevels()
 		efforts, err := clientsource.Property(facts, "efforts")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := clientsource.Strings(efforts); !slices.Equal(got, levels) {
 			t.Errorf("%s: efforts %v, want the profile's %v", name, got, levels)
-		}
-		// Each rule as its strings in order: the match, then its levels.
-		var wantRules, gotRules []string
-		if p.Effort != nil {
-			for _, rule := range p.Effort.Models {
-				wantRules = append(append(wantRules, rule.Match), rule.Levels...)
-			}
-		}
-		if models, err := clientsource.Property(facts, "effortModels"); err == nil {
-			gotRules = clientsource.Strings(models)
-		}
-		if !slices.Equal(gotRules, wantRules) {
-			t.Errorf("%s: effortModels %q, want the profile's %q", name, gotRules, wantRules)
 		}
 	}
 }
@@ -296,7 +283,7 @@ func TestEverySignInTheModelsWizardOffersIsOneTheEngineTakes(t *testing.T) {
 			t.Fatal(err)
 		}
 		effort := ""
-		if levels, _ := p.EffortLevels(""); len(levels) > 0 {
+		if levels := p.EffortLevels(); len(levels) > 0 {
 			effort = "\n      effort: " + levels[0]
 		}
 		model := "m"

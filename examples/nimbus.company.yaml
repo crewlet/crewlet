@@ -127,7 +127,7 @@ providers:
     # seat's executor too; opencode reads `model` in its own grammar,
     # <provider>/<model> (anthropic/claude-sonnet-5).  The rest serve only a
     # seat's reviewer and side passes, through llm_review /
-    # llm_triage.
+    # llm_intake.
     #
     # PREREQUISITE: the `claude` binary on the machine running
     # `crewlet run`, and one of these, once, with the keyring and founder

@@ -31,6 +31,7 @@ const T1 = oid("e1e1e1e");
 const HEAD = oid("aaaaaaa");
 const C17 = oid("c17");
 const page = { position: CODE_POSITION, level: "stale" };
+// An age the page says is given with a half, since its clock may be a second behind this one.
 const NOW = Date.now();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const LISTING = () => jsonAnswer({ repos: [{ name: "web" }, { name: "api" }], ...page });
@@ -49,7 +50,7 @@ function entry<M extends object>(repo: string, place: number, number: number, mo
     method: "merge",
     enqueued_by: { handle: "cto", kind: "agent" },
     state: "waiting",
-    enqueued_at: ago(12),
+    enqueued_at: ago(12.5),
     ...more,
   };
 }
@@ -59,7 +60,7 @@ const WEB44 = entry("web", 1, 44, {
   state: "testing",
   candidate_id: "cand-1",
   train: "t1",
-  enqueued_at: ago(16),
+  enqueued_at: ago(16.5),
 });
 const WEB43 = entry("web", 2, 43, {
   title: "checkout: retry a declined card once with the network token",
@@ -90,8 +91,8 @@ const API17 = {
   enqueued_by: { handle: "cto", kind: "agent" },
   reason: "check_failed",
   checks: ["e2e"],
-  enqueued_at: ago(23),
-  ejected_at: ago(20),
+  enqueued_at: ago(23.5),
+  ejected_at: ago(20.5),
   tested_in: { candidate_id: "cand-9", base_oid: oid("5c3e8b1"), commit_oid: C17 },
 };
 

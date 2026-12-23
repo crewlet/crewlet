@@ -169,9 +169,6 @@ func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 		return nil, nil
 	}
 	handle := ident.turn.AgentHandle
-	// THE CONVERSATIONS' MARKS BEFORE THE LEDGER: a claim moves its own after
-	// it records the wake joined, so a mark a wake's own claim moved is never
-	// read without that join.
 	past := map[string]bool{}
 	keys := []string{}
 	for _, w := range wakes {
@@ -183,8 +180,8 @@ func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 		past[w.ID] = seen
 		keys = append(keys, w.Keys...)
 		for _, t := range w.Triggers {
-			keys = append(keys, workkey.Derive([]string{t}), joinedKey(t), steeredKey(t), absorbedKey(t),
-				handedBackKey(t), handedBackWorkedKey(t))
+			keys = append(keys, workkey.Derive([]string{t}), joinedKey(t), handedBackKey(t),
+				handedBackWorkedKey(t))
 		}
 	}
 	by, err := s.completions.WorkedBy(ctx, handle, keys)
@@ -209,16 +206,17 @@ func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
 // run joined is dropped where dispatch recorded so ([Dispatcher.dropJoined]);
 // one any other turn's key names is dropped by that key ([Dispatcher.dropWorked]),
 // joined or not: a claim writes its join and its keys with one turn id, so a key
-// with another was there before it, and its drop left no record. The
-// conversation's mark drops only an unjoined one: a claim moves that mark itself.
+// with another was there before it, and its drop left no record. So is one whose
+// conversation a completed turn read past, joined or not: dispatch may have
+// absorbed it before the run's read was confirmed, and records nothing of it here.
 func dropped(by map[string]string, past bool, w steer.Wake) bool {
 	for _, t := range w.Triggers {
 		joinedBy, joined := by[joinedKey(t)]
 		another := func(key string) bool { turn, ok := by[key]; return ok && (!joined || turn != joinedBy) }
 		worked, ranOwn := by[handedBackWorkedKey(t)]
 		switch {
-		case by[handedBackKey(t)] == droppedAsJoined, ranOwn && worked == "", past && !joined,
-			another(workkey.Derive([]string{t})), another(steeredKey(t)), another(absorbedKey(t)),
+		case by[handedBackKey(t)] == droppedAsJoined, ranOwn && worked == "", past,
+			another(workkey.Derive([]string{t})),
 			slices.ContainsFunc(w.Keys, another):
 			return true
 		}
@@ -227,10 +225,10 @@ func dropped(by map[string]string, past bool, w steer.Wake) bool {
 }
 
 // seenPast reports whether dispatch would absorb w's delivery
-// ([Dispatcher.absorbed]): it asks nothing, and its conversation was read to or
-// past it.
+// ([Dispatcher.absorbed]): it is one a mark may absorb ([steer.Wake.Seen]), and
+// its conversation was read to or past it.
 func (s *runSteers) seenPast(ctx context.Context, handle string, w steer.Wake) (bool, error) {
-	if s.seen == nil || w.OwesAnswer || w.Seen == "" || w.Partition == "" {
+	if s.seen == nil || w.Seen == "" || w.Partition == "" {
 		return false, nil
 	}
 	at, err := statelog.ParsePosition(w.Seen)

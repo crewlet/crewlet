@@ -402,14 +402,13 @@ func (a *App) mountCapacity(mount func(string, authz.Effect, http.HandlerFunc)) 
 }
 
 // serveReanchorStatus answers GET /worklet/retention/reanchor: the stream's own
-// creation instant, which the confirmation has to echo, and the case a reanchor
-// would answer now: `recreated` (followed from its first surviving record),
-// `restored` (from its end) or `abandoned` (from this node's own checkpoint, a
-// generation only an evicted peer held made void), with the sequence the
-// checkpoint would go to, or why there is nothing to re-anchor. A restored log
-// holding records this node's rows lack also answers `discards` (the newest) and
-// `discarding`, why a reanchor refuses them without `discard=true`; `splitting` is
-// why it refuses whatever is passed, a peer having re-anchored another log.
+// creation instant, which the confirmation has to echo, the case a reanchor would
+// answer now (`recreated`, `restored` or `abandoned`, [statelog.ReanchorCase]) and the
+// sequence the checkpoint would go to, or why there is nothing to re-anchor. A
+// restored log holding records this node's rows lack also answers `discards` (the
+// newest) and `discarding`, why a reanchor refuses them without `discard=true`;
+// `splitting` is why it refuses whatever is passed, a peer having re-anchored
+// another log.
 //
 // A SEPARATE READ, so the confirmation says "I looked at the thing I am
 // re-anchoring", not one call confirming against its own output.
@@ -455,6 +454,12 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if view.Splitting != "" {
 		answer["splitting"] = view.Splitting
+	}
+	if view.Lacking != "" {
+		answer["lacking"] = view.Lacking
+	}
+	if view.OwnCopy {
+		answer["own_copy"] = true
 	}
 	writeJSON(w, http.StatusOK, answer)
 }

@@ -41,6 +41,9 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 	got := w.Jobs()
 	slices.Sort(got)
 	want := []string{
+		// The names of the records each identity log's rows hold, per node like its
+		// ledger, swept by what the trim removed and not by an age.
+		"access_consumed",
 		// Not webhook_deliveries, rate_limits, turn_completions or
 		// config_apply_status: coordination buckets, which the broker
 		// ages.
@@ -50,27 +53,33 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// The activation's bodies no pointer names: content addressed, a
 		// key per document, so each activation leaves one behind.
 		"activation_bodies",
+		"advisor_consumed",
 		// The advisor log's operation ledger (see pages_ops).
 		"advisor_ops",
 		// A comment record's notices to people, divergent, each node's own,
 		// swept at the company's inbox horizon (artifactsdomain.NoticeJobs).
 		"artifact_notifications",
+		"artifactdata_consumed",
 		// The datastore log's operation ledger (see pages_ops). Its
 		// documents, history and tombstones are Replicated: their
 		// retention rides each record.
 		"artifactdata_ops",
+		"artifacts_consumed",
 		// The artifacts log's. Its history and trash are Replicated,
 		// retired by a record (the applier's history term, the trash
 		// reaper), not a local delete.
 		"artifacts_ops",
+		"assistant_consumed",
 		// Each human seat's Ask Crewlet instructions, beside its Home board.
 		"assistant_instructions",
 		// The assistant log's. Its conversations are Replicated (the trash
 		// reaper's retention purge), and its anchors go by the trim (see
 		// pages_ops).
 		"assistant_ops",
+		"atlas_consumed",
 		// The atlas log's operation ledger (see pages_ops).
 		"atlas_ops",
+		"chat_consumed",
 		// The chat log's operation ledger, and not its anchors (see
 		// pages_ops).
 		"chat_ops",
@@ -78,6 +87,7 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// age: unswept, a removed seat's cursors, mutes and do-not-disturb
 		// stay for the life of the deployment.
 		"chat_read_state",
+		"code_consumed",
 		// The code log's notices, a person's and a seat's, each kind its
 		// own horizon: per node, because the table is divergent.
 		"code_notifications",
@@ -93,6 +103,7 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// the stream leader, so a listing's cost grows with every removal.
 		"coordination_markers",
 		"events",
+		"executor_consumed",
 		// The executor log's operation ledger. Its sessions are Replicated
 		// (the trash reaper's retention delete), and its anchors go by the
 		// trim (see pages_ops).
@@ -105,6 +116,7 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// unswept, a removed seat's widgets stay for the life of the
 		// deployment.
 		"home_board",
+		"iam_consumed",
 		// The identity estate's ledger, per data node like every domain's.
 		// Not its authentication trail's horizons: those rows are
 		// identity-claimed, so a record on the log retires them, never one
@@ -126,6 +138,7 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// closed, as the channels'.
 		"meets",
 		"meets_idle",
+		"pages_consumed",
 		// Every registered domain's `<domain>_ops` ledger, a row per applied
 		// record. Per node, because the rows record what THIS applier
 		// wrote: a fleet singleton would tidy one node only.
@@ -163,6 +176,7 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// and tell tasks a close unblocked. Unregistered, a job never runs.
 		"tracker_abandoned_merges",
 		"tracker_abandoned_moves",
+		"tracker_consumed",
 		"tracker_duplicate_ranks",
 		// The poll of the pull requests tasks wait on, for what no webhook
 		// delivered (ADR-0121).

@@ -41,7 +41,7 @@ function company(): CompanyDocument {
                 handle: "mapped",
                 llm: { default: "old", review: ["old", "fast"] },
               },
-              { name: "Flat", handle: "flat", llm: "old", llm_triage: ["fast", "old"] },
+              { name: "Flat", handle: "flat", llm: "old", llm_intake: ["fast", "old"] },
             ],
           },
         ],
@@ -56,11 +56,11 @@ const role = (doc: CompanyDocument, handle: string) =>
 
 describe("the categories", () => {
   // GROUPED BY THE MODEL EACH JOB WANTS: the review alone (a strong model),
-  // apart from a busy seat's wake triage (a fast one, a bounded call under a
+  // apart from a busy seat's intake (a fast one, a bounded call under a
   // fixed deadline), so one model chosen serves every job it writes.
   it("group the jobs that want the same kind of model", () => {
     expect(CATEGORY_JOBS.reviews).toEqual(["review"]);
-    expect(CATEGORY_JOBS.routines).toEqual(["triage"]);
+    expect(CATEGORY_JOBS.routines).toEqual(["intake"]);
   });
 
   it("cover every seat job exactly once", () => {
@@ -71,7 +71,7 @@ describe("the categories", () => {
   it("name the fields they write", () => {
     expect(categoryFields("coding")).toEqual(["llm"]);
     expect(categoryFields("reviews")).toEqual(["llm_review"]);
-    expect(categoryFields("routines")).toEqual(["llm_triage"]);
+    expect(categoryFields("routines")).toEqual(["llm_intake"]);
   });
 });
 
@@ -129,12 +129,12 @@ describe("applySeatTarget", () => {
   });
 
   it("one job writes its own field, a mapping's executor its default, and leaves the rest", () => {
-    const flat = applySeatTarget(company(), "flat", ["triage"], "fleet:opus").doc;
+    const flat = applySeatTarget(company(), "flat", ["intake"], "fleet:opus").doc;
     expect(role(flat, "flat")).toEqual({
       name: "Flat",
       handle: "flat",
       llm: "old",
-      llm_triage: "fleet:opus",
+      llm_intake: "fleet:opus",
     });
     const mapped = applySeatTarget(company(), "mapped", ["executor"], "big").doc;
     expect(role(mapped, "mapped").llm).toEqual({ default: "big", review: ["old", "fast"] });
@@ -170,7 +170,7 @@ describe("intentOf", () => {
   });
 
   it("reads uses no one choice describes as custom", () => {
-    const uses: Uses = { ...noUses(), jobs: { ...noUses().jobs, review: ["a"], triage: ["a"] } };
+    const uses: Uses = { ...noUses(), jobs: { ...noUses().jobs, review: ["a"], intake: ["a"] } };
     expect(intentOf(uses)).toBe("custom");
     expect(categoryState(uses, "a", "reviews")).toBe("all");
   });
@@ -178,7 +178,7 @@ describe("intentOf", () => {
   it("switches a whole category for one seat", () => {
     const on = withCategory(noUses(), "a", "reviews", true);
     expect(on.jobs.review).toEqual(["a"]);
-    expect(on.jobs.triage).toEqual([]);
+    expect(on.jobs.intake).toEqual([]);
     expect(categoryState(on, "a", "reviews")).toBe("all");
     expect(categoryState(withCategory(on, "a", "reviews", false), "a", "reviews")).toBe("none");
   });
@@ -193,12 +193,12 @@ describe("applyUses", () => {
       usesForIntent("routines", ["flat"], false),
     );
     const flat = role(doc, "flat");
-    expect(flat.llm_triage).toBe("big");
+    expect(flat.llm_intake).toBe("big");
     expect(flat.llm_review).toBeUndefined();
     expect(flat.llm).toBe("old");
     // THE FALLBACKS IT DROPPED are named for the review; `fast`, the model the
     // job ran on first, is the change itself, which the review lists apart.
-    expect(dropped).toEqual([{ seat: "flat", job: "triage", keys: ["old"] }]);
+    expect(dropped).toEqual([{ seat: "flat", job: "intake", keys: ["old"] }]);
   });
 
   it("clears the mapping's own key, which the flat field would shadow", () => {
@@ -225,16 +225,16 @@ describe("applyUses", () => {
     for (const handle of ["flat", "mapped"]) {
       const r = role(doc, handle);
       expect(r.llm).toBe("big");
-      for (const field of ["llm_review", "llm_triage"]) expect(r[field]).toBeUndefined();
+      for (const field of ["llm_review", "llm_intake"]) expect(r[field]).toBeUndefined();
     }
     expect(role(doc, "lead").llm).toBe("old");
   });
 
   it("takes a model off a job by removing it from the field, keeping the rest", () => {
     const start = company();
-    const was: Uses = { ...noUses(), jobs: { ...noUses().jobs, triage: ["flat"] } };
+    const was: Uses = { ...noUses(), jobs: { ...noUses().jobs, intake: ["flat"] } };
     const { doc } = applyUses(start, "fast", was, noUses());
-    expect(role(doc, "flat").llm_triage).toBe("old");
+    expect(role(doc, "flat").llm_intake).toBe("old");
   });
 
   it("deletes a field the model was alone in, so the job resolves as an unset one", () => {
@@ -245,7 +245,7 @@ describe("applyUses", () => {
       usesForIntent("routines", ["lead"], false),
       noUses(),
     );
-    expect(role(doc, "lead").llm_triage).toBeUndefined();
+    expect(role(doc, "lead").llm_intake).toBeUndefined();
   });
 
   it("writes the Advisor's one model, and clears it only where it is taken off the model it runs on", () => {

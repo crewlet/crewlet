@@ -35,8 +35,18 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
+// number is a decision number's characters, wherever they stand.
+const number = `D[1-9][0-9]{2,3}`
+
 // citation is the shape of a decision number.
-var citation = regexp.MustCompile(`\bD[1-9][0-9]{2,3}\b`)
+var citation = regexp.MustCompile(`\b` + number + `\b`)
+
+// mayCite is whether a file can hold a citation at all. It opens with a letter
+// the regexp package can jump to, where citation's `\b` leaves it none and is
+// slow over every comment of the tree, most of all under the race detector.
+// Sound because no reader below adds a character: each reads the file's own,
+// or blanks some.
+var mayCite = regexp.MustCompile(number)
 
 // notProse are the directories whose text is fixtures or build output: test
 // data, the dashboard source's builds and the release build's output.
@@ -94,15 +104,23 @@ func TestNoTextCitesADecisionByNumber(t *testing.T) {
 // finder is how a file named name is read for citations, nil for one that is
 // not read.
 func finder(name string) func([]byte) []string {
+	var find func([]byte) []string
 	switch filepath.Ext(name) {
 	case ".go":
-		return goCitations
+		find = goCitations
 	case ".ts", ".tsx", ".js", ".mjs":
-		return scriptCitations
+		find = scriptCitations
 	case ".md":
-		return markdownCitations
+		find = markdownCitations
+	default:
+		return nil
 	}
-	return nil
+	return func(src []byte) []string {
+		if !mayCite.Match(src) {
+			return nil
+		}
+		return find(src)
+	}
 }
 
 // goCitations is every citation in a Go file's comments, as "line: text".
@@ -203,29 +221,31 @@ func blankUntil(out []byte, open int, quote byte) int {
 // template or regular-expression literal; anywhere in Markdown. A leading
 // zero is no citation.
 //
-// Mutation: read Go string literals, stop blanking any literal kind, or let
-// the pattern take a leading zero, and a case goes red.
+// Mutation: read Go string literals, stop blanking any literal kind, let the
+// pattern take a leading zero, or have mayCite pass over a file that cites, and
+// a case goes red.
 func TestACitationIsFoundOnlyWhereAReaderReadsIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
-		find func([]byte) []string
+		file string
 		src  string
 		want int
 	}{
-		{"a Go comment", goCitations, "package x\n// as D113 says\nvar a = 1 /* D9281 */\n", 2},
-		{"a Go string", goCitations, "package x\nvar a, b = \"D123\", `D456`\n", 0},
-		{"a channel id", goCitations, "package x\n// the channel D0123\n", 0},
-		{"a word holding one", goCitations, "package x\n// BD123 and D123x\n", 0},
-		{"script comments", scriptCitations, "// D134\nconst a = 1; /* D135 */\n", 2},
-		{"script code", scriptCitations, "const a = D134;\n", 1},
-		{"script strings", scriptCitations, "const a = \"D134\" + 'D135' + `D136 ${x}`;\n", 0},
-		{"a script regex", scriptCitations, "const r = /D134/.test(x); // D135\n", 1},
-		{"a division", scriptCitations, "const r = a / b; // D135\nconst s = c / d;\n", 1},
-		{"an escaped quote", scriptCitations, "const a = \"\\\"D134\"; // D135\n", 1},
-		{"markdown", markdownCitations, "Decided in D153.\n\n`D154` too\n", 2},
+		{"a Go comment", "x.go", "package x\n// as D113 says\nvar a = 1 /* D9281 */\n", 2},
+		{"no space around it", "x.go", "package x\n//(D113)\n", 1},
+		{"a Go string", "x.go", "package x\nvar a, b = \"D123\", `D456`\n", 0},
+		{"a channel id", "x.go", "package x\n// the channel D0123\n", 0},
+		{"a word holding one", "x.go", "package x\n// BD123 and D123x\n", 0},
+		{"script comments", "x.ts", "// D134\nconst a = 1; /* D135 */\n", 2},
+		{"script code", "x.ts", "const a = D134;\n", 1},
+		{"script strings", "x.ts", "const a = \"D134\" + 'D135' + `D136 ${x}`;\n", 0},
+		{"a script regex", "x.ts", "const r = /D134/.test(x); // D135\n", 1},
+		{"a division", "x.ts", "const r = a / b; // D135\nconst s = c / d;\n", 1},
+		{"an escaped quote", "x.ts", "const a = \"\\\"D134\"; // D135\n", 1},
+		{"markdown", "x.md", "Decided in D153.\n\n`D154` too\n", 2},
 	} {
-		if got := c.find([]byte(c.src)); len(got) != c.want {
+		if got := finder(c.file)([]byte(c.src)); len(got) != c.want {
 			t.Errorf("%s: found %q, want %d", c.name, got, c.want)
 		}
 	}

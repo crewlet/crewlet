@@ -39,6 +39,8 @@ type AdvisorLog interface {
 	// RunProgress is every progress line one run wrote, oldest first.
 	RunProgress(ctx context.Context, run string, fresh statelog.Freshness) ([]advisordomain.ProgressLine, error)
 	PendingRequests(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
+	// Looks is the newest looks into findings, one that has not ended with no status.
+	Looks(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
 	LastRunOfClasses(ctx context.Context, fresh statelog.Freshness) (map[string]time.Time, error)
 	Reports(ctx context.Context, cursor string, limit int, fresh statelog.Freshness) ([]advisordomain.ReportRow, string, error)
 	Report(ctx context.Context, week string, fresh statelog.Freshness) (advisordomain.ReportRow, bool, error)
@@ -134,6 +136,9 @@ type AdvisorFinding struct {
 	Impact          *AdvisorImpact       `json:"impact"`
 	Evidence        AdvisorEvidence      `json:"evidence"`
 	Fix             advisor.Fix          `json:"fix"`
+	// Look is what the Advisor's model found when it last looked into it, null where it
+	// has not.
+	Look *AdvisorLook `json:"look"`
 	AdvisorFindingInsight
 }
 
@@ -187,7 +192,7 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 		Area: f.Area, Severity: f.Severity, Title: f.Title, Why: f.Why, Item: f.Item,
 		Names: nonNil(f.Names), Path: f.Path, State: advisor.State(row.State),
 		OpenedAt: row.OpenedAt, Revision: row.Revision, SeenBefore: row.SeenBefore, Fix: f.Fix,
-		Subject: AdvisorSubject{Kind: f.Subject.Kind, ID: advisor.SubjectID(f.Subject), Name: f.Subject.Name,
+		Subject: AdvisorSubject{Kind: f.Subject.Kind, ID: advisor.SubjectID(f.Subject), Name: advisor.SubjectName(f.Subject),
 			Seat: f.Subject.Seat, Unit: f.Subject.Unit, Schedule: f.Subject.Schedule},
 		Evidence: AdvisorEvidence{Window: o.Window, Facts: []AdvisorFact{}, Records: []AdvisorRecordRef{}}}
 	// THE ENTRIES AN ATLAS FIX ACTS ON, filled at the read for an asker who
@@ -202,7 +207,8 @@ func (v findingView) finding(row advisordomain.FindingRow) (AdvisorFinding, erro
 	for _, r := range f.Records {
 		out.Evidence.Records = append(out.Evidence.Records, AdvisorRecordRef{Kind: r.Kind, ID: r.ID})
 	}
-	out.AdvisorFindingInsight = insightOf(f, out.Evidence.Facts)
+	out.AdvisorFindingInsight, out.Look = insightOf(f, out.Evidence.Facts), lookOf(row)
+	out.Actions = afterLook(out.Actions, out.Look)
 	// A PREMISE'S LAST CHECK is the last rules run that asked every open
 	// finding's premise again (ADR-0166).
 	if f.Premise != nil {
@@ -441,6 +447,8 @@ type AdvisorEpisode struct {
 // AdvisorFindingDetail is one finding with its history and earlier episodes.
 type AdvisorFindingDetail struct {
 	AdvisorFinding
+	// Looking is whether the Advisor's model is looking into it now.
+	Looking  bool                  `json:"looking"`
 	History  []AdvisorHistoryEntry `json:"history"`
 	Episodes []AdvisorEpisode      `json:"episodes"`
 }
@@ -475,6 +483,9 @@ func (s Sources) advisorFinding(ctx context.Context, p Params) (any, error) {
 		return nil, err
 	}
 	out := AdvisorFindingDetail{AdvisorFinding: f, History: []AdvisorHistoryEntry{}, Episodes: []AdvisorEpisode{}}
+	if out.Looking, err = s.beingLookedInto(ctx, row); err != nil {
+		return nil, err
+	}
 	organization := s.organization()
 	for _, h := range history {
 		entry := AdvisorHistoryEntry{At: h.At, Event: string(h.Event), By: AdvisorActor{Kind: "engine"},

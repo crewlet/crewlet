@@ -73,7 +73,7 @@ func TestACopysTakenPlaceIsNeverListedAsTheRuns(t *testing.T) {
 			before, _ := os.Lstat(place)
 			spec := codexSpec(r.skills)
 			spec.ListedAs, spec.held = listedAs, &homeNames{read: true, taken: map[string]string{}}
-			_, err = copyPlanned(plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard})
+			_, err = copyPlanned(t.Context(), plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard})
 			if err == nil || err.Error() != "the home's skills hold late:s already" {
 				t.Errorf("listedAs %q, %s: the copy over it returned %v", listedAs, kind, err)
 			}
@@ -167,7 +167,7 @@ func TestACopyThatNeverLandsIsTakenOffTheList(t *testing.T) {
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.ENOTEMPTY}
 	}
 	t.Cleanup(func() { renameCopy = renameNoReplace })
-	if _, err := copyPlanned(plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard}); err == nil {
+	if _, err := copyPlanned(t.Context(), plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard}); err == nil {
 		t.Fatal("the copy onto a place taken while it was built succeeded")
 	}
 	unlisted(t, spec, "a rename refused")
@@ -201,7 +201,7 @@ func TestACopyNeverReplacesWhatCameToItsPlace(t *testing.T) {
 		return renameNoReplace(from, to)
 	}
 	t.Cleanup(func() { renameCopy = renameNoReplace })
-	_, err := copyPlanned(plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard})
+	_, err := copyPlanned(t.Context(), plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard})
 	if err == nil || err.Error() != "the home's skills hold late:s already" {
 		t.Errorf("the copy onto a directory made after the check returned %v", err)
 	}
@@ -227,7 +227,7 @@ func TestACopyWhoseFileChangedIsTakenOffTheList(t *testing.T) {
 	if err := os.Rename(data+".new", data); err != nil { // another file, as a checkout's pull would make
 		t.Fatal(err)
 	}
-	if _, err := copyPlanned(plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard}); !errors.Is(err,
+	if _, err := copyPlanned(t.Context(), plan, spec, filepath.Join(r.state, stagingDir), &skips{stderr: io.Discard}); !errors.Is(err,
 		errChanged) {
 		t.Errorf("the copy of a changed file returned %v, want errChanged", err)
 	}
@@ -373,12 +373,12 @@ func TestALaunchRefusesAListingRuleItDoesNotKnow(t *testing.T) {
 	r := newRepoRun(t, nil)
 	spec := museSpec(r.skills)
 	spec.ListedAs = "hermes"
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: spec})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: spec})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := checkoutLaunch(t.Context(), config, r.work, strings.NewReader(""), &bytes.Buffer{}, os.Getenv)
+	err := checkoutLaunch(t.Context(), config, strings.NewReader(""), &bytes.Buffer{}, os.Getenv)
 	if err == nil || !strings.Contains(err.Error(), "listedAs") {
 		t.Fatalf("the launch with listedAs hermes returned %v, want it refused naming listedAs", err)
 	}

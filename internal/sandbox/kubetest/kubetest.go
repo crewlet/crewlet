@@ -4,7 +4,8 @@
 // and memory quota, finalizers that hold a deleted pod until [Cluster.Release],
 // owner-reference collection of a removed pod's Secrets, a delete's UID
 // precondition, dry runs that store nothing, watches that answer each change,
-// the resource metrics API's pod metrics, and the API server's clock. Its
+// the namespace's quotas and what is taken of them, the resource metrics API's
+// pod metrics, and the API server's clock. Its
 // kubelet marks a pod ready once its Secret exists ([Cluster.OnSecret]) and,
 // for a pod mounting a claim, the scheduler has placed it. Claims, nodes and
 // storage classes are claims.go's: binding at a claim's first pod, the
@@ -26,6 +27,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,6 +64,10 @@ type Cluster struct {
 	// RequestsMemoryMiB, where above zero, is how much memory the requests of
 	// the pods that have not ended may add up to, in MiB.
 	RequestsMemoryMiB int
+	// Admit, where set, changes each pod as its create is admitted, before a quota
+	// judges it: a runtime class's overhead and a priority class are set so. It runs
+	// under the cluster's lock, and is set before the cluster is used.
+	Admit func(pod *corev1.Pod)
 	// OnSecret, where set, is told each Secret once it is created and the pod
 	// it belongs to, in place of the kubelet's [Cluster.Ready]. It runs on its
 	// own goroutine, as a kubelet starts a pod apart from the create: the fake
@@ -84,6 +90,8 @@ type Cluster struct {
 	now        time.Time
 	metrics    map[string]metricsv1beta1.PodMetrics
 	noMetrics  int
+	quotas     []corev1.ResourceQuota
+	noQuotas   int
 	expire     int
 	watches    int
 	noSecrets  bool
@@ -124,6 +132,7 @@ func New(t testing.TB) *Cluster {
 	core.PrependReactor("*", "secrets", c.failingFirst(c.secretReaction))
 	core.PrependReactor("*", "persistentvolumeclaims", c.failingFirst(c.claimReaction))
 	core.PrependReactor("*", "storageclasses", c.classReaction)
+	core.PrependReactor("list", "resourcequotas", c.quotaReaction)
 	core.PrependWatchReactor("pods", c.watchReaction)
 	metrics := metricsfake.NewSimpleClientset()
 	metrics.PrependReactor("list", "pods", c.metricsReaction)
@@ -331,6 +340,22 @@ func (c *Cluster) SetRequestsMemoryMiB(n int) {
 	c.RequestsMemoryMiB = n
 }
 
+// SetQuotas has the namespace answer quotas as they stand, beside the one
+// [Cluster.Quota] and [Cluster.RequestsMemoryMiB] make. They refuse no pod.
+func (c *Cluster) SetQuotas(quotas ...corev1.ResourceQuota) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.quotas = quotas
+}
+
+// RefuseQuotas answers a list of the namespace's quotas with code (403 where the
+// account may not read them); 0 serves it.
+func (c *Cluster) RefuseQuotas(code int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.noQuotas = code
+}
+
 // Refused is how many pod creates the quota refused, dry runs apart.
 func (c *Cluster) Refused() int {
 	c.mu.Lock()
@@ -470,13 +495,11 @@ func (c *Cluster) createLocked(a k8stesting.CreateAction) (runtime.Object, error
 	if _, held := c.pods[p.Name]; held {
 		return nil, apierrors.NewAlreadyExists(corev1.Resource("pods"), p.Name)
 	}
-	running, requested := 0, 0
-	for _, held := range c.pods {
-		if held.Status.Phase != corev1.PodSucceeded && held.Status.Phase != corev1.PodFailed {
-			running++
-			requested += requestedMiB(held)
-		}
+	if c.Admit != nil {
+		p = p.DeepCopy()
+		c.Admit(p)
 	}
+	running, requested := c.takenLocked()
 	refuse := func(msg string) error {
 		if dry {
 			c.dryRefused++
@@ -504,9 +527,22 @@ func (c *Cluster) createLocked(a k8stesting.CreateAction) (runtime.Object, error
 	return stored.DeepCopy(), nil
 }
 
-// requestedMiB is the memory p's containers request, in MiB.
+// takenLocked is what the pods that have not ended take of the quota: how many
+// they are, and the memory their requests add up to, in MiB.
+func (c *Cluster) takenLocked() (running, requested int) {
+	for _, held := range c.pods {
+		if held.Status.Phase != corev1.PodSucceeded && held.Status.Phase != corev1.PodFailed {
+			running++
+			requested += requestedMiB(held)
+		}
+	}
+	return running, requested
+}
+
+// requestedMiB is the memory p's containers request, with its runtime class's overhead,
+// in MiB.
 func requestedMiB(p *corev1.Pod) int {
-	total := 0
+	total := int(p.Spec.Overhead.Memory().Value() >> 20)
 	for _, ctr := range p.Spec.Containers {
 		if q, ok := ctr.Resources.Requests[corev1.ResourceMemory]; ok {
 			total += int(q.Value() >> 20)
@@ -632,6 +668,39 @@ func (c *Cluster) metricsReaction(k8stesting.Action) (bool, runtime.Object, erro
 	for _, name := range slices.Sorted(maps.Keys(c.metrics)) {
 		m := c.metrics[name]
 		list.Items = append(list.Items, *m.DeepCopy())
+	}
+	return true, list, nil
+}
+
+// quotaReaction lists the namespace's quotas: crewlet-company, where one bounds
+// anything, and those of [Cluster.SetQuotas].
+func (c *Cluster) quotaReaction(k8stesting.Action) (bool, runtime.Object, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch gr := corev1.Resource("resourcequotas"); c.noQuotas {
+	case 0:
+	case http.StatusForbidden:
+		return true, nil, apierrors.NewForbidden(gr, "", errors.New("cannot list resourcequotas"))
+	default:
+		return true, nil, apierrors.NewInternalError(errors.New("the API server answers no quota"))
+	}
+	hard, used := corev1.ResourceList{}, corev1.ResourceList{}
+	running, requested := c.takenLocked()
+	if c.Quota >= 0 {
+		hard[corev1.ResourcePods] = *resource.NewQuantity(int64(c.Quota), resource.DecimalSI)
+		used[corev1.ResourcePods] = *resource.NewQuantity(int64(running), resource.DecimalSI)
+	}
+	if c.RequestsMemoryMiB > 0 {
+		hard[corev1.ResourceRequestsMemory] = *resource.NewQuantity(int64(c.RequestsMemoryMiB)<<20, resource.BinarySI)
+		used[corev1.ResourceRequestsMemory] = *resource.NewQuantity(int64(requested)<<20, resource.BinarySI)
+	}
+	list := &corev1.ResourceQuotaList{}
+	if len(hard) > 0 {
+		list.Items = append(list.Items, corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: "crewlet-company"},
+			Spec: corev1.ResourceQuotaSpec{Hard: hard}, Status: corev1.ResourceQuotaStatus{Hard: hard, Used: used}})
+	}
+	for i := range c.quotas {
+		list.Items = append(list.Items, *c.quotas[i].DeepCopy())
 	}
 	return true, list, nil
 }

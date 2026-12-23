@@ -63,8 +63,17 @@ func ModelSources(s *queries.Sources, e *engine.Engine) {
 	s.Catalogue = modelcatalog.New(modelcatalog.Options{})
 }
 
-// modelSource is the engine as `llm_entries` reads it.
+// modelSource is the engine as `llm_entries` and `llm_models` read it.
 type modelSource struct{ e *engine.Engine }
+
+func (m modelSource) HarnessNames(ctx context.Context, harness string) ([]queries.ModelAliasRow, error) {
+	names, err := m.e.HarnessNames(ctx, harness)
+	out := make([]queries.ModelAliasRow, 0, len(names))
+	for _, n := range names {
+		out = append(out, queries.ModelAliasRow{ID: n.ID, Name: n.Name, Model: n.Model})
+	}
+	return out, err
+}
 
 func (m modelSource) LocalModels() []queries.LocalModel {
 	rows := m.e.LocalModels()

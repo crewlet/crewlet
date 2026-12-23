@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -321,6 +322,11 @@ func (p *Parser) base(body map[string]any, parties notify.Parties) (notify.Inbou
 	if summary != "" {
 		subject += " " + summary
 	}
+	var declared *types.NotificationComment
+	if event == "comment_created" && len(comment) > 0 {
+		// Never an edit or a deletion, which the comment's words do not say.
+		declared = notify.Commented(meta, text, "")
+	}
 	return notify.Inbound{
 		Source:    Backend,
 		EventType: event,
@@ -328,6 +334,7 @@ func (p *Parser) base(body map[string]any, parties notify.Parties) (notify.Inbou
 		Subject:   subject,
 		Body:      text,
 		Metadata:  meta,
+		Comment:   declared,
 	}, true
 }
 

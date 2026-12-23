@@ -95,7 +95,7 @@ func TestAStoppedLogRaisesOneAlarmNamingIt(t *testing.T) {
 	// THE STOP ENDS, as a reanchor ends it, with the refused read still counted.
 	at := running.runner.Committed()
 	at.Generation++
-	if err := running.runner.Reanchored(at, running.runner.StreamCreatedAt(), time.Time{}); err != nil {
+	if err := running.runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: running.runner.StreamCreatedAt()}); err != nil {
 		t.Fatalf("Reanchored: %v", err)
 	}
 	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) || alarmed(rep, statelog.KindReadRefusals) {

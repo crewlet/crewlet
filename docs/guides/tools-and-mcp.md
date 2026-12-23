@@ -848,7 +848,8 @@ sets a threshold; the alarm table says what is wrong.
 - `fleet_health` answers a page of nodes at a time by id (`limit` 1 to 100, 25
   by default; `next` back as `cursor`). `firing` narrows it to nodes with an
   alarm firing, counting the nodes that cannot say as `unevaluated`; `node`
-  reads one node, with every figure of its machine.
+  reads one node, with every figure of its machine. What the boxes on Kubernetes
+  use together is on every page of a listing.
 - `code_status` pages its Gitlet nodes the same way, the hot list on the first
   page alone; `node` reads one Gitlet node. A page asks only the Gitlet nodes it
   lists, so cost and wait do not grow with the fleet; the fleet's first page

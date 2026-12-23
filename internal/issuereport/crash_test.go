@@ -274,15 +274,17 @@ func TestAHeldReportIsKeptAndNeverSent(t *testing.T) {
 	}
 }
 
-// writeCopy writes a node's copy of the setting, as a process before this one did.
-func writeCopy(t *testing.T, dir, word string) string {
+// leaves writes files into a node's folder, as a process before this one did.
+func leaves(t *testing.T, dir string, files map[string]string) string {
 	t.Helper()
 	kept := filepath.Join(dir, NextStartDir)
 	if err := os.MkdirAll(kept, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(kept, settingFile), []byte(word), 0o600); err != nil {
-		t.Fatal(err)
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(kept, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return kept
 }
@@ -297,85 +299,60 @@ func disarmed(t *testing.T) {
 	t.Cleanup(func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) })
 }
 
-// OFF MEANS OFF ACROSS A RESTART: a node whose copy says off arms nothing, and
-// what an earlier process left is deleted unread. Not parallel: crash output is
-// the process's.
-func TestOffMeansOffAcrossARestart(t *testing.T) {
-	disarmed(t)
-	dir := t.TempDir()
-	kept := writeCopy(t, dir, settingOff)
-	for _, name := range []string{crashFile, leftCrashFile} {
-		if err := os.WriteFile(filepath.Join(kept, name), []byte(moduleTrace("panic: x", modulePrefix+"internal/x.f")), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	n, err := OpenNextStart(dir, releaseOrigin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exists(filepath.Join(kept, crashFile)) || exists(filepath.Join(kept, leftCrashFile)) {
-		t.Error("an off copy kept the last crash")
-	}
-	if left, err := n.Apply(false); err != nil || left != nil {
-		t.Errorf("an off revision handed over %v, %v", left, err)
-	}
-}
-
-// AN ON COPY ARMS AT START, AND THE FIRST REVISION DECIDES: on reads the last
-// process's crash once, off deletes it unread and disarms.
-func TestAnOnCopyArmsAndTheFirstRevisionDecides(t *testing.T) {
+// EVERY BUILD KEEPS ITS CRASH, a development one's too, on a fresh file nobody else
+// can read, and what the last process left is handed over once and deleted. Not
+// parallel: crash output is the process's.
+func TestTheLastCrashIsHandedOverOnce(t *testing.T) {
 	disarmed(t)
 	last := moduleTrace("panic: assignment to entry in nil map", modulePrefix+"internal/x.f")
-	for _, revision := range []bool{true, false} {
+	for name, origin := range map[string]Origin{"a release": releaseOrigin,
+		"a development build": {Build: Build{Version: "dev"}}} {
 		dir := t.TempDir()
-		kept := writeCopy(t, dir, settingOn)
-		if err := os.WriteFile(filepath.Join(kept, crashFile), []byte(last), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		n, err := OpenNextStart(dir, releaseOrigin)
+		kept := leaves(t, dir, map[string]string{crashFile: last})
+		n, err := OpenNextStart(dir, origin)
 		if err != nil {
 			t.Fatal(err)
 		}
 		armed, err := os.Stat(filepath.Join(kept, crashFile))
 		if err != nil || armed.Size() != 0 || armed.Mode().Perm() != 0o600 {
-			t.Fatalf("crash output not armed on a fresh 0600 file: %v %v", armed, err)
+			t.Fatalf("%s: crash output is not a fresh 0600 file: %v %v", name, armed, err)
 		}
-		left, err := n.Apply(revision)
-		if err != nil {
-			t.Fatal(err)
+		left, err := n.Left()
+		if err != nil || len(left) != 1 || left[0].Class != ClassProcessCrashed {
+			t.Errorf("%s: handed over %+v, %v; want the crash", name, left, err)
 		}
-		if revision && (len(left) != 1 || left[0].Class != ClassProcessCrashed) {
-			t.Errorf("an on revision handed over %+v", left)
+		if exists(filepath.Join(kept, leftCrashFile)) || !exists(filepath.Join(kept, crashFile)) {
+			t.Errorf("%s: the last crash is still there, or this process's file is not", name)
 		}
-		if !revision && left != nil {
-			t.Errorf("an off revision read the last crash: %+v", left)
-		}
-		if exists(filepath.Join(kept, leftCrashFile)) || exists(filepath.Join(kept, crashFile)) != revision {
-			t.Errorf("revision %v left the crash files as they were", revision)
-		}
-		if again, _ := n.Apply(revision); again != nil {
-			t.Errorf("the last crash was handed over twice")
-		}
-		if copied, _ := os.ReadFile(filepath.Join(kept, settingFile)); (string(copied) == settingOn) != revision {
-			t.Errorf("the copy says %q after revision %v", copied, revision)
+		if again, err := n.Left(); err != nil || again != nil {
+			t.Errorf("%s: handed over again: %+v, %v", name, again, err)
 		}
 	}
 }
 
-// AN INERT BUILD ARMS NOTHING, whatever its copy says.
-func TestAnInertBuildKeepsNoCrash(t *testing.T) {
+// A CRASH NOBODY READ YET OUTLIVES A PROCESS THAT ENDED TOO SOON to apply a revision,
+// and a newer crash takes its place. Not parallel: crash output is the process's.
+func TestACrashWaitsForAProcessThatReadsIt(t *testing.T) {
 	disarmed(t)
-	dir := t.TempDir()
-	kept := writeCopy(t, dir, settingOn)
-	n, err := OpenNextStart(dir, Origin{Build: Build{Version: "dev"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exists(filepath.Join(kept, crashFile)) {
-		t.Error("an inert build armed crash output")
-	}
-	if left, _ := n.Apply(true); left != nil || exists(filepath.Join(kept, crashFile)) {
-		t.Error("an inert build armed on a revision")
+	older := moduleTrace("panic: assignment to entry in nil map", modulePrefix+"internal/x.older")
+	newer := moduleTrace("panic: assignment to entry in nil map", modulePrefix+"internal/x.newer")
+	for name, c := range map[string]struct {
+		crash string
+		want  Site
+	}{
+		"a process that did not crash": {"", "internal/x.older"},
+		"a process that crashed too":   {newer, "internal/x.newer"},
+	} {
+		dir := t.TempDir()
+		leaves(t, dir, map[string]string{leftCrashFile: older, crashFile: c.crash})
+		n, err := OpenNextStart(dir, releaseOrigin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		left, err := n.Left()
+		if err != nil || len(left) != 1 || left[0].Location.Site != c.want {
+			t.Errorf("after %s: handed over %+v, %v; want the crash at %s", name, left, err, c.want)
+		}
 	}
 }
 
@@ -383,10 +360,10 @@ func TestAnInertBuildKeepsNoCrash(t *testing.T) {
 var t0Migration = migrationMark{Estate: store.EstateNode, Version: "0150_a_session_that_ran_out_of_context_is_retired.sql",
 	From: 149, Failure: store.MigrationConstraint}
 
-// A FAILED MIGRATION IS KEPT ONLY ON A TAGGED RELEASE WHOSE COPY SAYS ON, for a
-// failure of the engine's own, and reported once by the next start that applies
-// on: its file as the site, the two numbers and the driver's class. Not
-// parallel: an on copy arms the process's crash output.
+// A FAILED MIGRATION IS KEPT ONLY ON A TAGGED RELEASE, for a failure of the
+// engine's own, and handed over once by the next start: its file as the site, the
+// two numbers and the driver's class. Not parallel: a start arms the process's
+// crash output.
 func TestAFailedMigrationIsReportedByTheNextStart(t *testing.T) {
 	disarmed(t)
 	failed := fmt.Errorf("engine: store: %w", &store.MigrationError{Estate: store.EstateNode,
@@ -396,19 +373,17 @@ func TestAFailedMigrationIsReportedByTheNextStart(t *testing.T) {
 	pseudo := Origin{Build: Build{Version: "v0.1.1-0.20261106203610-4fa80e3baf3d", Commit: CommitHash(strings.Repeat("a", 40))}}
 	for name, c := range map[string]struct {
 		origin Origin
-		copied string
 		err    error
 		kept   bool
 	}{
-		"a tagged release":       {tagged, settingOn, failed, true},
-		"an unreleased build":    {pseudo, settingOn, failed, false},
-		"a copy that says off":   {tagged, settingOff, failed, false},
-		"the host's failure":     {tagged, settingOn, &store.MigrationError{Failure: store.MigrationEnvironment, Err: errors.New("busy")}, false},
-		"no migration's failure": {tagged, settingOn, errors.New("engine: the keyring is invalid"), false},
+		"a tagged release":       {tagged, failed, true},
+		"an unreleased build":    {pseudo, failed, false},
+		"the host's failure":     {tagged, &store.MigrationError{Failure: store.MigrationEnvironment, Err: errors.New("busy")}, false},
+		"no migration's failure": {tagged, errors.New("engine: the keyring is invalid"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			kept := writeCopy(t, dir, c.copied)
+			kept := leaves(t, dir, nil)
 			n, err := OpenNextStart(dir, c.origin)
 			if err != nil {
 				t.Fatal(err)
@@ -430,12 +405,12 @@ func TestAFailedMigrationIsReportedByTheNextStart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			left, err := next.Apply(true)
+			left, err := next.Left()
 			if err != nil || len(left) != 1 || left[0].Class != ClassMigrationFailed ||
 				left[0].Location.Site != "internal/store/schema/node/"+Site(t0Migration.Version) {
 				t.Fatalf("handed over %+v, %v", left, err)
 			}
-			if again, _ := next.Apply(true); len(again) != 0 || exists(filepath.Join(kept, migrationFile)) {
+			if again, _ := next.Left(); len(again) != 0 || exists(filepath.Join(kept, migrationFile)) {
 				t.Errorf("the failed migration was kept after it was handed over")
 			}
 		})

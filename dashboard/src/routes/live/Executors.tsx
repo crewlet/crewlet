@@ -330,10 +330,10 @@ export function doingLine(run: ExecutorRow): string {
   if (run.ending) return endingLine(run.ending);
   switch (run.status) {
     case "launching":
-      // A LAUNCH WAITING FOR ITS NODE'S MEMORY says so: other runs on the
-      // node hold it, and this one starts as they give it back.
-      return run.memory_wait_since
-        ? `Waiting since ${fmtDateTime(run.memory_wait_since)} for the node's memory, which other runs hold.`
+      // A LAUNCH WAITING FOR ROOM ON ITS NODE says so: other runs on the node
+      // hold it, and this one starts as they give it back.
+      return run.room_wait_since
+        ? `Waiting since ${fmtDateTime(run.room_wait_since)} for room on its node, which other runs hold.`
         : "Setting up the box.";
     case "running":
       // HELD, NOT STUCK: the run waits on work its agent left running, which

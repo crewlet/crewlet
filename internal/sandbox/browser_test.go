@@ -401,7 +401,8 @@ func TestTheNetworkCheckRunsWithTheRunsEnvironmentBeforeAnythingIsWritten(t *tes
 		}
 	}
 	req := browserReq("t1", Container)
-	req.Spec.Env = map[string]string{"HTTPS_PROXY": "http://proxy.example.com:3128", "NPM_TOKEN": "npm-..."}
+	env := map[string]string{"HTTPS_PROXY": "http://proxy.example.com:3128", "NPM_TOKEN": "npm-..."}
+	req.Given = gives(Given{Env: env})
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -411,7 +412,7 @@ func TestTheNetworkCheckRunsWithTheRunsEnvironmentBeforeAnythingIsWritten(t *tes
 		t.Fatalf("the check ran %d times, want once", len(got))
 	}
 	opts := got[0]
-	for k, v := range req.Spec.Env {
+	for k, v := range env {
 		if opts.Env[k] != v {
 			t.Errorf("the check ran with %s=%q, want the run's %q", k, opts.Env[k], v)
 		}
@@ -671,7 +672,7 @@ func TestABrowserThatWouldHideTheBridgeIsWithheld(t *testing.T) {
 // of MCP tools its runner states its harness hides them all from
 // (MCPDeferrer), against how many tools what named the job says its servers
 // list (Opening.Tools) and the engine says the box's own servers list
-// (LaunchRequest.MCPTools), so servers that a browser would bring to the
+// (Given.MCPTools), so servers that a browser would bring to the
 // count have the browser withheld as bridge_deferred and the run handed no
 // browser server, and servers a tool short of it have the browser readied
 // and handed.
@@ -696,7 +697,7 @@ func TestALaunchWeighsItsRunnersCountAgainstWhatItsOpeningLists(t *testing.T) {
 			rig.runner.DeferAt = deferAt
 			rig.provider.Made = func(box *FakeSandbox) { ensureAnswers(box, readyEnsure) }
 			req := browserReq("t1", Container)
-			req.MCPTools = c.inBox
+			req.Given = gives(Given{MCPTools: c.inBox})
 			req.Opened = func(job OpenedJob) (Opening, error) {
 				return Opening{Servers: map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP,
 					URL: "https://engine.example.com/mcp/" + job.LaunchID, AlwaysLoaded: true}},
@@ -743,8 +744,9 @@ func TestEnsureRunsWithTheRunsEnvironmentInTheBoxsHome(t *testing.T) {
 		}
 	}
 	req := browserReq("t1", Container)
-	req.Spec.Env = map[string]string{"NPM_CONFIG_REGISTRY": "https://registry.example.com/", "NPM_TOKEN": "npm-..."}
-	req.RunEnv = func(string, EngineHost) (LaunchEnv, error) {
+	req.Given = gives(Given{Env: map[string]string{"NPM_CONFIG_REGISTRY": "https://registry.example.com/",
+		"NPM_TOKEN": "npm-..."}})
+	req.RunEnv = func(string, EngineHost, map[string]string) (LaunchEnv, error) {
 		return LaunchEnv{Env: map[string]string{"CREWLET_JOB": "job-env"}}, nil
 	}
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
@@ -893,7 +895,7 @@ func TestEnsureRunsAfterTheBoxIsReadyAndBeforeTheHarness(t *testing.T) {
 		note("refresh")
 	})
 	first, again := browserReq("t1", Container), browserReq("t1", Container)
-	first.Setup, first.ReadBox = []SetupStep{{Name: "deps", Commands: []string{"make deps"}}}, true
+	first.Given, first.ReadBox = gives(Given{Setup: []SetupStep{{Name: "deps", Commands: []string{"make deps"}}}}), true
 	first.Decided = func(LaunchDecision) { note("decided") }
 	again.Decided = first.Decided
 	keptLaunch(t, rig, c, first, again)

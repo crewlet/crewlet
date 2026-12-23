@@ -31,7 +31,8 @@ type fakeLog struct {
 	order   []string
 	// explained is every explanation written.
 	explained []advisor.Explained
-	// progress is every deep run's progress line, as "run: text".
+	// mu guards what a run beside the ticks writes too. progress is every deep run's
+	// progress line, as "run: text".
 	mu       sync.Mutex
 	progress []string
 	// checkpoints is the newest checkpoint each run wrote.
@@ -41,14 +42,34 @@ type fakeLog struct {
 	lines []duty.Line
 	// started is the start each run's lines carry.
 	started map[string]fleettime.Started
+	// looks is every look begun, ended by its run's record, and looked every answer kept.
+	looks  []advisor.LookRun
+	looked []advisor.Looked
+	// keepErr is why the log refuses an answer, given is when each answer it was asked to
+	// keep was given, and clock what it stamps a look's begin with.
+	keepErr func(advisor.Looked) error
+	given   []time.Time
+	clock   interface{ Now() time.Time }
 }
 
-func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error)      { return l.live, nil }
+func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.live), nil
+}
+
 func (l *fakeLog) Dismissed(context.Context) ([]advisor.Stored, error) { return nil, nil }
-func (l *fakeLog) Requested(context.Context) ([]duty.Request, error)   { return l.requested, nil }
 func (l *fakeLog) Expire(context.Context, time.Time) error             { l.expired++; return nil }
 
+func (l *fakeLog) Requested(context.Context) ([]duty.Request, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.requested, nil
+}
+
 func (l *fakeLog) LastDone(context.Context) (map[string]fleettime.Started, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	out := map[string]fleettime.Started{}
 	for _, r := range l.runs {
 		for _, s := range r.Scopes {
@@ -116,7 +137,15 @@ func (l *fakeLog) Record(_ context.Context, t advisor.Transition, _ time.Time) e
 }
 
 func (l *fakeLog) RecordRun(_ context.Context, r duty.Run) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.runs = append(l.runs, r)
+	if i := slices.IndexFunc(l.looks, func(k advisor.LookRun) bool { return k.ID == r.ID }); i >= 0 {
+		summary, said := r.Model.(lookSummary)
+		l.looks[i].Ended, l.looks[i].Failed = r.EndedAt.Shown(), r.Status != duty.RunDone
+		l.looks[i].Spent = !said || summary.spent
+		return nil
+	}
 	l.requested = nil
 	l.order = append(l.order, "run")
 	return nil
@@ -135,11 +164,43 @@ func (l *fakeLog) Explain(_ context.Context, e advisor.Explained) error {
 	return nil
 }
 
+func (l *fakeLog) Looks(context.Context) ([]advisor.LookRun, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.looks), nil
+}
+
+func (l *fakeLog) BeginLook(_ context.Context, run string, findings []string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.looks = append(l.looks, advisor.LookRun{ID: run, Findings: findings, Began: l.lookClock()})
+	return nil
+}
+
+// KeepLook keeps k, which its finding stands as looked into from then on.
+func (l *fakeLog) KeepLook(_ context.Context, given time.Time, k advisor.Looked) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.given = append(l.given, given)
+	if l.keepErr != nil {
+		if err := l.keepErr(k); err != nil {
+			return err
+		}
+	}
+	l.looked = append(l.looked, k)
+	if i := slices.IndexFunc(l.live, func(s advisor.Stored) bool { return s.ID == k.ID }); i >= 0 {
+		l.live[i].Look = &advisor.PastLook{Severity: k.Severity, Outcome: k.Outcome, Cause: k.Cause, At: l.lookClock()}
+	}
+	return nil
+}
+
 func (l *fakeLog) Tally(context.Context, time.Time, time.Time) (advisor.Tally, error) {
 	return l.tally, nil
 }
 
 func (l *fakeLog) WriteReport(_ context.Context, r advisor.Report) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.reports == nil {
 		l.reports = map[string]advisor.Report{}
 	}
@@ -148,10 +209,12 @@ func (l *fakeLog) WriteReport(_ context.Context, r advisor.Report) error {
 	return nil
 }
 
-// fakeReader observes what it holds, behind a signature a test moves.
+// fakeReader observes what it holds, behind a signature a test moves: signature is its
+// setup's half, and engine the engine's.
 type fakeReader struct {
 	observed  []advisor.Observation
 	signature string
+	engine    string
 	reads     int
 	metrics   []advisor.Metric
 	weeks     []advisor.Span
@@ -175,7 +238,9 @@ func (r *fakeReader) Observe(context.Context, time.Time) (duty.Observed, error) 
 	return duty.Observed{Observations: r.observed, Silent: r.silent, Partial: r.partial}, nil
 }
 
-func (r *fakeReader) Signature(context.Context) (string, error) { return r.signature, nil }
+func (r *fakeReader) Signature(context.Context) (duty.Signature, error) {
+	return duty.Signature{Setup: r.signature, Engine: r.engine}, nil
+}
 
 // Holds answers whether a premise holds by its read's name, holding where unnamed.
 func (r *fakeReader) Holds(_ context.Context, p advisor.Premise) (bool, error) {
@@ -268,6 +333,55 @@ func TestAConfigActivationRunsTheSetupClassesNow(t *testing.T) {
 	if r.reads != 2 || l.runs[len(l.runs)-1].Trigger != duty.TriggerEvent {
 		t.Fatalf("%d reads, last run %+v; want a run on the change", r.reads, l.runs[len(l.runs)-1])
 	}
+}
+
+// WHAT THE ENGINE SAYS OF ITSELF RUNS THE RULES AT MOST EVERY FIVE MINUTES: one fault says
+// it several ways one after another, and each run reads the company's week. It is taken by
+// the next that may run, or by a change to the setup, which waits for nothing; a model's
+// pass alone takes none of it, so what came up beside one is not lost for an hour.
+//
+// Mutations: run on every change; hold the setup to the same; take the signature with a
+// model's pass alone.
+func TestWhatTheEngineSaysRunsTheRulesAtMostEveryFiveMinutes(t *testing.T) {
+	t.Parallel()
+	l, r, m, c := &fakeLog{}, &fakeReader{signature: "r1", engine: "e1"}, &fakeModel{}, &clock{now: start}
+	d := newDuty(l, r, m, c)
+	step(t, d)
+	reads := 1
+	tick := func(after time.Duration, want bool, what string) {
+		t.Helper()
+		c.now = c.now.Add(after)
+		step(t, d)
+		if want {
+			reads++
+		}
+		if r.reads != reads {
+			t.Fatalf("%s: %d reads, want %d", what, r.reads, reads)
+		}
+		if want && l.runs[len(l.runs)-1].Trigger != duty.TriggerEvent {
+			t.Errorf("%s: the run is %q, want an event's", what, l.runs[len(l.runs)-1].Trigger)
+		}
+	}
+	r.engine = "e2"
+	tick(duty.Tick, false, "a minute after the last run")
+	tick(duty.EngineEvery-duty.Tick, true, "five minutes after it")
+	tick(duty.EngineEvery, false, "with nothing new said")
+	r.engine, r.signature = "e3", "r2"
+	tick(duty.EngineEvery, true, "a change to both")
+	r.signature = "r3"
+	tick(duty.Tick, true, "a change to the setup a minute after a run")
+
+	// THE MORNING'S MODEL PASS comes up a minute after a run, beside something new.
+	c.now = start.Add(21*time.Hour - duty.Tick)
+	step(t, d)
+	reads++
+	passes := m.passes
+	r.engine = "e4"
+	tick(2*duty.Tick, false, "beside the model's pass")
+	if m.passes != passes+1 {
+		t.Fatalf("premise: %d model passes, want one more than %d", m.passes, passes)
+	}
+	tick(duty.EngineEvery, true, "after a model's pass alone")
 }
 
 // A PRESS ON ANY NODE IS RUN BY THE HOLDER, everything at once, under the

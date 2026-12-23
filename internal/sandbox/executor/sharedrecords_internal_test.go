@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/boxhome"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -89,6 +91,40 @@ func TestAQwenRunIsChargedTheUsageLinesThatNameItsHome(t *testing.T) {
 					t.Errorf("the total reads %+v (%v), want %d requests, unwritten %v", total, err, want, unwritten)
 				}
 			})
+		}
+	}
+}
+
+// ONLY A QWEN RUN'S OWN LINES SAY WHETHER THEY COUNT IT ALONE: in a ~/.qwen two
+// homes share, another box's line, of a release that says so or of one that does
+// not, neither takes the session's earlier runs off a total that leaves them out
+// nor leaves them in one that counts them.
+//
+// Mutation: ask a line whether it is its run's alone before whose it is, and the
+// first row goes red; ask only the last line, and the second does.
+func TestAnotherBoxsUsageLineSaysNothingOfAQwenRunsOwn(t *testing.T) {
+	t.Parallel()
+	boxes := siblingBoxes(t, true)
+	paths := PathsFor(boxes[0])
+	line := func(home, scoped string) string {
+		return `{"sessionId":"s","project":"` + home + `/workspace",` + scoped +
+			`"models":{"m":{"requests":3,"inputTokens":30,"outputTokens":15,"cachedTokens":0}}}` + "\n"
+	}
+	const alone = `"runScoped":true,`
+	own, other := paths.Home, PathsFor(boxes[1]).Home
+	earlier := recordSpend{spend: runSpend{input: 10, output: 5}, requests: 1}
+	for _, c := range []struct {
+		name, file        string
+		requests, in, out int
+	}{
+		{"its own says so, another's does not", line(other, "") + line(own, alone), 3, 30, 15},
+		{"another's says so, its own does not", line(own, "") + line(other, alone), 2, 20, 10},
+	} {
+		put(t, paths.WorkDir(), filepath.Base(paths.QwenUsageBefore()), "0\n")
+		put(t, paths.QwenDir(), "usage_record.jsonl", c.file)
+		total, err := QwenCode{}.usageTotal(t.Context(), homeFiles(boxes[0]), paths, &earlier)
+		if err != nil || total.why != "" || total.requests != c.requests || total.spend.input != c.in || total.spend.output != c.out {
+			t.Errorf("%s: the total reads %+v (%v), want %d requests, %d in, %d out", c.name, total, err, c.requests, c.in, c.out)
 		}
 	}
 }
@@ -203,7 +239,7 @@ func TestABoxsShellTellsWhoseADirectoryIsAsTheEngineDoes(t *testing.T) {
 // BOX'S HOME: where another box's home leads to the same ~/.grok, a log is the
 // run's by its session, or by the directory its Grok started in, its own shell's
 // among them; another box's is not; and one that shows a request and says neither
-// leaves the spend short and the count unknown, never lower in silence. Only
+// leaves the spend short and is named beside the count, never in it. Only
 // Grok's own line above the first answer says it. In a ~/.grok in the home every
 // log is the run's, whatever it names.
 //
@@ -277,11 +313,102 @@ func TestAGrokRunIsChargedTheDaemonLogsOfItsHome(t *testing.T) {
 					t.Errorf("the run is charged %d requests, want %d", got, requests)
 				}
 				n, _, err := (Grok{}).storeRequests(t.Context(), boxes[0], p)
-				if errors.Is(err, errStoreAnswer) != unread || !unread && (n != steps || err != nil) {
-					t.Errorf("the cap's count read %d (%v), want it unknown: %v, else %d", n, err, unread, steps)
+				var names []string
+				if unread {
+					names = []string{"daemon-2-bb.log"}
+				}
+				if n.requests != steps || n.unplaced != len(names) || !slices.Equal(n.names, names) || err != nil {
+					t.Errorf("the cap's count read %+v (%v), want %d steps and %q beside them", n, err, steps, names)
 				}
 			})
 		}
+	}
+}
+
+// A PERSON'S OWN GROK BESIDE A CAPPED RUN FAILS NO RUN WITHIN ITS CAP: a daemon
+// log that does not say whose it is, one of a Grok with no MCP server among them,
+// leaves the cap judged by the steps known to be the run's, live and at its
+// collection alike, its spend short, its turn count said unknown and the log
+// named. A log or the launch's sizes that cannot be read still fail the run, as
+// do logs none of which is known to be its own.
+//
+// Mutations, each red: fail a run on any unplaced log; judge none by its known
+// steps; leave a log's name out of the note, or of the failure; take no known
+// step as none made; judge a run whose logs were not read by its stream's
+// requests.
+func TestAPersonsGrokBesideACappedRunFailsNoRunWithinItsCap(t *testing.T) {
+	t.Parallel()
+	main, other := grokFixture(t, "resumed-subagent.daemon-log.txt"), string(grokFixture(t, "capture-retried.daemon-log.txt"))
+	_, rest, _ := strings.Cut(string(main), `"conversationId":"`)
+	session, _, _ := strings.Cut(rest, `"`)
+	const from = "[mcp user] serving /home/user" + grokServingEnd + "\n"
+	theirs := []byte(strings.Replace(other, from, "[mcp user] serving /home/someone/project"+grokServingEnd+"\n", 1))
+	noServer := []byte(strings.Replace(other, from, "", 1))
+	if session == "" || bytes.Equal(theirs, noServer) || strings.Count(other, from) != 1 {
+		t.Fatal("the fixtures are not the logs this test takes them for")
+	}
+	const own, beside, steps = "daemon-1-aa.log", "daemon-2-bb.log", 3
+	unreadable := func(path string) {
+		if err := errors.Join(os.Remove(path), os.Mkdir(path, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		logs     map[string][]byte
+		turnCap  int
+		after    func(p Paths)
+		named    string // in the transcript, none where the count is known or there is no cap
+		past     bool
+		uncounts string // what the run's record says instead of its steps, none where it counts them
+	}{
+		"within its cap":              {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps, named: beside},
+		"within its cap, no server":   {logs: map[string][]byte{own: main, beside: noServer}, turnCap: steps, named: beside},
+		"past its cap by its own":     {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps - 1, named: beside, past: true},
+		"no cap":                      {logs: map[string][]byte{own: main, beside: theirs}},
+		"more of them than are named": {logs: map[string][]byte{own: main, beside: theirs, "daemon-3 s.log": theirs, "daemon-4-dd.log": noServer, "daemon-5-ee.log": theirs}, turnCap: steps, named: beside + ", daemon-3?s.log, daemon-4-dd.log and 1 more"},
+		"its own log unreadable":      {logs: map[string][]byte{own: main, beside: theirs}, turnCap: steps, after: func(p Paths) { unreadable(filepath.Join(p.GrokDaemonLogs(), own)) }, uncounts: "could not be read where the run left it (" + own + ")"},
+		"the launch's sizes gone bad": {logs: map[string][]byte{own: main}, turnCap: steps, after: func(p Paths) { unreadable(p.GrokDaemonStart()) }, uncounts: "could not be read where the run left it, so"},
+		"none known to be the run's":  {logs: map[string][]byte{beside: theirs}, turnCap: steps, uncounts: "shows no step known to be its own (" + beside + " may be another Grok's)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := siblingBoxes(t, true)[0]
+			p := PathsFor(box)
+			added := grokDaemonRunIn(t, p, session, nil, c.logs)
+			for path, body := range map[string]string{Grok{}.Output(p).Stdout: grokStream + string(added),
+				p.Findings(): "Outcome: succeeded", p.ExitCode(): "0"} {
+				if err := box.WriteFile(t.Context(), path, []byte(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.after != nil {
+				c.after(p)
+			}
+			runner, handle := New(Grok{}), sandbox.RunHandle{TurnCap: c.turnCap}
+			live, err := Watch(runner, runner.Count(handle)).Read(t.Context(), box)
+			if (err != nil) != (c.uncounts != "") || live.PastCap(c.turnCap) != c.past {
+				t.Errorf("the live count read %+v (%v), past the cap: %v; want it past: %v, unknown: %q", live, err,
+					live.PastCap(c.turnCap), c.past, c.uncounts)
+			}
+			res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Success != (!c.past && c.uncounts == "") || res.TurnCapExceeded != c.past ||
+				strings.Contains(res.Error, "its steps were not counted") != (c.uncounts != "") || !strings.Contains(res.Error, c.uncounts) {
+				t.Errorf("collected success %v, exceeded %v (%q); want past its cap: %v, its cap not held for: %q",
+					res.Success, res.TurnCapExceeded, res.Error, c.past, c.uncounts)
+			}
+			said := strings.Contains(res.Transcript, "this run's turn count is unknown")
+			if said != (c.named != "") || !strings.Contains(res.Transcript, c.named) {
+				t.Errorf("the transcript says %q, want the count said unknown and %q named", res.Transcript, c.named)
+			}
+			if !slices.Contains(res.Withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: sandbox.WithheldRefused}) ||
+				len(c.logs) > 1 && res.SpendGapWhy != types.SpendWhyRecordRefused {
+				t.Errorf("withheld %v, spend marked %q (%q); want the record named and the spend short", res.Withheld,
+					res.SpendGap, res.SpendGapWhy)
+			}
+		})
 	}
 }
 

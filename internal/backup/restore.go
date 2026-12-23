@@ -109,10 +109,14 @@ func readManifest(dir string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, fmt.Errorf("restore: read %s: %w", filepath.Join(dir, ManifestName), err)
 	}
+	return parseManifest(filepath.Join(dir, ManifestName), body)
+}
+
+// parseManifest is [readManifest] of the bytes found at where.
+func parseManifest(where string, body []byte) (Manifest, error) {
 	var loose Manifest
 	if err := json.Unmarshal(body, &loose); err != nil {
-		return Manifest{}, fmt.Errorf("%w: %s is not a manifest: %w", ErrUnverified,
-			filepath.Join(dir, ManifestName), err)
+		return Manifest{}, fmt.Errorf("%w: %s is not a manifest: %w", ErrUnverified, where, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
@@ -289,9 +293,10 @@ func verifyObjects(ctx context.Context, dir string, m Manifest, progress Progres
 	return nil
 }
 
-// indexEntry is one line of [ObjectIndexName]: an object's name in the bucket,
-// its file in the backup, and the digest it was carried at.
+// indexEntry is one line of [ObjectIndexName]: an object's key and name in the
+// bucket, its file in the backup, and the digest it was carried at.
 type indexEntry struct {
+	key  objstore.Key
 	name string
 	dir  string
 	rel  string
@@ -321,28 +326,33 @@ func (e indexEntry) verify(ctx context.Context) (int64, error) {
 // at once, stopping at the first error.
 func eachObject(ctx context.Context, dir string, o *ObjectArtifact,
 	fn func(context.Context, indexEntry) error) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(restoreConcurrency)
+	err := eachLine(gctx, dir, o, func(e indexEntry) {
+		g.Go(func() error { return fn(gctx, e) })
+	})
+	// THE FIRST CALL THAT FAILED, whose end is all the reading saw.
+	if failed := g.Wait(); failed != nil {
+		return failed
+	}
+	return err
+}
+
+// eachLine calls fn for every object the index lists, in its order, until ctx ends.
+func eachLine(ctx context.Context, dir string, o *ObjectArtifact, fn func(indexEntry)) error {
 	index := filepath.Join(o.Dir, ObjectIndexName)
 	f, _, err := openIn(dir, index)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(restoreConcurrency)
 	lines := bufio.NewScanner(f)
-	for lines.Scan() {
+	for lines.Scan() && ctx.Err() == nil {
 		e, err := parseIndexLine(dir, o.Dir, lines.Text())
 		if err != nil {
-			_ = g.Wait()
 			return err
 		}
-		if gctx.Err() != nil {
-			break
-		}
-		g.Go(func() error { return fn(gctx, e) })
-	}
-	if err := g.Wait(); err != nil {
-		return err
+		fn(e)
 	}
 	if err := lines.Err(); err != nil {
 		return fmt.Errorf("restore: read %s: %w", index, err)
@@ -354,12 +364,12 @@ func eachObject(ctx context.Context, dir string, o *ObjectArtifact,
 func parseIndexLine(dir, objectsDir, line string) (indexEntry, error) {
 	digest, name, ok := strings.Cut(line, "  ")
 	hash, hashErr := objstore.ParseHash(digest)
-	_, keyErr := objstore.KeyOfName(name)
+	key, keyErr := objstore.KeyOfName(name)
 	if !ok || hashErr != nil || keyErr != nil {
 		return indexEntry{}, fmt.Errorf("%w: %s has the line %q, which names no object",
 			ErrUnverified, ObjectIndexName, line)
 	}
-	return indexEntry{name: name, dir: dir, rel: filepath.Join(objectsDir, filepath.FromSlash(name)),
+	return indexEntry{key: key, name: name, dir: dir, rel: filepath.Join(objectsDir, filepath.FromSlash(name)),
 		hash: hash}, nil
 }
 

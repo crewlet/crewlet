@@ -43,6 +43,7 @@ diagnostics:                            # optional: what this engine may say abo
   issue_reports:                        #   the company. See Engine Issue Reports.
     enabled: false                      # off by default: an administrator's, and anonymous, typed
                                         #   reports of the engine's own defects, nothing of the company's.
+                                        #   Off, the engine still finds them and tells the company alone.
 notification_rate_limit: 10             # optional — inbound notifications one seat may be woken by
                                         #   per second. 0 (the DEFAULT) is unlimited, so the valve is
                                         #   off unless you set it. Drop-based safety valve against
@@ -175,11 +176,11 @@ Per-role model for the side call:
 roles:
   - name: Engineer
     llm: sonnet                         # the seat's own model — what the executor runs on
-    llm_triage: haiku                   # cheap/fast model for a busy seat's wake triage and intake
+    llm_intake: haiku                   # cheap/fast model for what a busy seat takes on
 ```
 
-It names a `providers.llm` key (see [Providers](#providers)). The triage runs
-under a fixed deadline and pays a harness launch each call, which is why it
+It names a `providers.llm` key (see [Providers](#providers)). It is asked only on a seat set to
+`sandbox.concurrency: auto`, runs under a fixed deadline and pays a harness launch each call, which is why it
 wants a fast model rather than the seat's own — see
 [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency).
 An executor run is its harness's own loop, uncapped unless
@@ -400,8 +401,9 @@ providers:
                                         #   its slot for its whole run, and subscription plans
                                         #   throttle concurrency hard; a model call made inside one
                                         #   of a run's tool calls on the same entry borrows the
-                                        #   run's slot. Executor runs are not counted:
-                                        #   node.max_box_runs sizes their memory
+                                        #   run's slot. Executor runs are not counted: a node
+                                        #   starts one where it has room (Deployment, "How many
+                                        #   runs a node takes")
       env: {}                           # optional — extra child env, ${ENV_VAR}-resolved. The
                                         #   child gets an ALLOWLISTED environment, never the
                                         #   engine's, so declare anything else the harness needs here —
@@ -662,7 +664,8 @@ stream:
                                     #   cannot back it. UNSET, the broker sizes
                                     #   itself: three quarters of that volume's
                                     #   free space when its JetStream came up,
-                                    #   plus what it already occupies there,
+                                    #   plus what it and this node's own backups
+                                    #   already occupy there,
                                     #   which is what a single-engine host should
                                     #   have. MEASURED ONCE, AT BOOT, on either
                                     #   path — a disk that later grows or shrinks
@@ -1093,16 +1096,23 @@ stream:
                                     #   the reference company's rate. How long
                                     #   the history is kept is the company
                                     #   document's atlas.retention_days
-  # advisor_log_max_bytes: 67108864 #   the advisor log, where the Advisor's
+  # advisor_log_max_bytes: 536870912
+                                    #   the advisor log, where the Advisor's
                                     #   findings, runs, weekly reports and
                                     #   alarm episodes are kept with their
-                                    #   history (64 MiB..64 GiB). UNSET TAKES
-                                    #   64 MiB, its floor, sized by what the
-                                    #   Advisor records rather than by the
-                                    #   disk: about ten days of a completely
-                                    #   blocked trim at the reference company's
-                                    #   ~6 MB a day. Closed findings are kept
-                                    #   90 days, runs 30, reports 26 weeks
+                                    #   history, and what each node's machine
+                                    #   did (64 MiB..64 GiB). UNSET TAKES
+                                    #   512 MiB, sized by what the Advisor
+                                    #   records (~6 MB a day at the reference
+                                    #   company) and by the nodes (~1.2 MB a
+                                    #   day each) rather than by the disk, and
+                                    #   scaled down as far as 64 MiB where the
+                                    #   broker is short, which holds min_age's
+                                    #   week of that company's on one node:
+                                    #   with more on a small host, set it.
+                                    #   Closed findings are kept 90 days, runs
+                                    #   and the machines' history 30, reports
+                                    #   26 weeks
   # code_log_max_bytes: 11453246122 #   the code log's ceiling (1 GiB..1 TiB):
                                     #   the ordered stream a repository's refs,
                                     #   packs and settings move on. It runs on
@@ -1393,15 +1403,17 @@ store:
                                     #   recently used first; at least 1 GiB when
                                     #   set. UNSET is derived at every boot from
                                     #   the ROOM the cache can use: the volume's
-                                    #   free space PLUS what the cache already
-                                    #   holds (so a warm restart derives what
-                                    #   its first boot did), LESS what a broker
+                                    #   free space PLUS what the cache and this
+                                    #   node's own backups already hold (so a
+                                    #   warm restart derives what its first
+                                    #   boot did), LESS what a broker
                                     #   storing its streams on that volume may
                                     #   still write under its limit, the
                                     #   request spools' allowance and the
                                     #   facts' patch spools. Half of that
                                     #   where the volume also holds the store,
-                                    #   its snapshots or the broker's streams,
+                                    #   its snapshots, its backups or the
+                                    #   broker's streams,
                                     #   seven eighths of a volume of its own;
                                     #   never more, no floor, no ceiling, and
                                     #   a volume leaving NO room refuses
@@ -1606,16 +1618,38 @@ logging:
     max_backups: 5      # kept as <path>.1 (newest) … <path>.5.
                         #   0 keeps none — one file, and no history (default 5)
 
+backup:                   # optional: this node's own backups, on with no setup
+                          #   where it holds data. See the Backups guide
+  enabled: true           # unset = true; false leaves them to a person, whom
+                          #   retention.backup_owner names
+  dir: ""                 # where they go, as <dir>/<node id>/<time>; empty is
+                          #   backups/ beside store.path, and a relative path
+                          #   is from there too. Another disk survives this one
+  interval: 6h            # how old the newest may be before another (30m..360h);
+                          #   unset = 6h, or half of backup_max_age if shorter
+  keep_last: 2            # how many of the newest are kept (0 = 2, at most 100)
+  keep_daily: 3           # of how many days (UTC) the last one is kept as well;
+                          #   unset = 3, 0 keeps none, at most 366
+  offsite:                # optional: a bucket each of them is copied to as well.
+                          #   Unset copies them nowhere
+    s3:                   # the fields of store.objects.s3. Each node keeps to
+                          #   <prefix><node id>/, so nodes may share a bucket
+      region: eu-west-1
+      bucket: acme-backups
+      prefix: crewlet/    # at most 512 bytes
+      access_key_id: ${BACKUP_S3_ACCESS_KEY_ID}
+      secret_access_key: ${BACKUP_S3_SECRET_ACCESS_KEY}
+    keep_last: 4          # how many of the newest are kept there (0 = 4, at most 100)
+    keep_daily: 14        # of how many days the last one is kept there as well;
+                          #   unset = 14, 0 keeps none, at most 366
+
 retention:
-  backup_owner: platform-oncall   # who owns this deployment's backups: a
-                                  #   person, a team, a scheduler's name. Free
-                                  #   text, read by a human at the moment an
-                                  #   alarm names it. `crewlet validate` warns
-                                  #   when it is unset, and every start logs
-                                  #   it — a company that never backs up never
-                                  #   trims, so "who is responsible for this"
-                                  #   has a real answer on every deployment
-                                  #   that intends to keep working
+  backup_owner: platform-oncall   # who answers for the backups where a person
+                                  #   owes them: backup.enabled is false, or
+                                  #   backup_floor is operator. Free text: a
+                                  #   person, a team, a scheduler's name.
+                                  #   Unset there, `crewlet validate` warns and
+                                  #   every start logs it
 
 dictation:                # optional: voice dictation, on with no setup. See
                           #   the Voice Dictation guide
@@ -1834,9 +1868,9 @@ units:
 | `avatar` | dict | no | **Agent seats only.** How the dashboard draws the seat: `character`, one of the thirty Crewlet characters (`crewlet`, `hexlet`, `peaklet`, `prismlet`, `towerlet`, `bricklet`, `gemlet`, `coglet`, `pluslet`, `shieldlet`, `stacklet`, `sparklet`, `cloudlet`, `foxlet`, `rocketlet`, `crownlet`, `cactlet`, `wisplet`, `heartlet`, `flasklet`, `chiplet`, `duolet`, `chatlet`, `pagelet`, `archlet`, `dashlet`, `octlet`, `conelet`, `hivelet`, `folderlet`), and `color`, one of `purple`, `cyan`, `green`, `amber`, `rose` or `blue`. Either may be omitted: the engine picks the absent part from the seat's handle (minted once, never changes), so a renamed seat keeps its look. Every read that serves a seat to the dashboard serves the resolved look. Presentation only: no prompt, route or placement reads it. An id outside those lists, or the block on a human seat, is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to). The org builder offers both as pickers in the seat's editor and Add dialog, which suggests a character no agent wears yet |
 | `goal` | string | no | Individual mission statement |
 | `backstory` | string | no | Personality, background, expertise |
-| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer and side passes |
+| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `intake` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer and side passes |
 | `llm_review` | string | no | Per-phase override (alternative to the dict-shaped `llm`) |
-| `llm_triage` | string | no | Cheap/fast model for the [triage](../concepts/turn-engine.md#per-phase-llm-models) of a wake that reaches the seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), and, with `sandbox.concurrency: auto`, for [what the seat takes on while it works](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on); falls back to `llm` |
+| `llm_intake` | string | no | Cheap/fast model that decides, with `sandbox.concurrency: auto`, [what the seat takes on while it works](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on); falls back to `llm` |
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
 | `email` | string | no | Seat email address. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
@@ -1852,7 +1886,7 @@ units:
 | `integrations.slack` | dict | no | This seat's own Slack app: `enabled`, and for an app created by hand its `bot_token` and `signing_secret` as whole `${VAR}`s. With an app configuration token on the company block the engine creates the app and seals both under names derived from the handle, so a block of only `enabled: true` is the ordinary one; the seat speaks in its unit's `channel` |
 | `project` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Project` / `org.Role.Project`). The team's tracker project as identity: an item naming nobody in the org chart routes to the unit lead, it is the project the team files work under, and on Worklet it is what an item filed with no `unit` belongs to, whoever filed it (see [Worklet](../guides/worklet.md#which-team-an-item-belongs-to)). **Vendor-neutral**: names a Worklet or Jira project, whichever [`tracker.backend`](#tracker) the company runs, so switching backends does not rewrite the org chart. **Not** an MCP credential, and it does **not** scope knowledge reads. Keys are an upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`), the shape every backend accepts |
 | `space` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Space` / `org.Role.Space`). The team's knowledge container as identity: a page change naming nobody routes to the unit lead, and it is where the team writes. Vendor-neutral and shaped like `project`. It does **not** scope reads (read scope is the org-wide `knowledge.scope` only). The reserved containers (`knowledge.skills_container`, default `TS`, and `knowledge.root_space`, default `HOME`) are refused here |
-| `sandbox` | dict | no | What this seat's [executor box](../concepts/code-sandbox.md#a-seats-own-box-settings--rolesandbox) reads beyond `providers.sandbox`. Every agent seat's executor is its harness's own run in a box, placed by the `run_in` of the `providers.llm` entry the launch picks (empty takes `providers.sandbox.default_run_in`), so the block places and gates nothing: **absent means the engine-wide settings alone**. Ten keys: `setup`, per-seat provisioning applied after `providers.sandbox.setup`; `env`, the environment injected into the run, where external-service tokens are declared (a `${VAR}` resolving to nothing is left out and the run still starts, logging `sandbox_env_unresolved` naming the key; see [credentials and the run environment](../concepts/code-sandbox.md#credentials-and-the-run-environment)); `optional_keys`, the keys of `env` whose absence is expected, left out without that line (a setup step declares its own `optional_keys`, over its `env` and the paths of its `files`); `mcp.servers`, which of the seat's MCP servers the harness gets beside its tool bridge; `pause_ttl_seconds`, how long a box blocked on a person's answer stays paused (unset inherits `providers.sandbox.default_pause_ttl_seconds`, `0` never holds a paused box, negative refused); `max_turns`, the agentic-round cap on one of the seat's runs (unset inherits `providers.sandbox.default_max_turns`, uncapped when that is unset too; `0` uncapped; negative refused; no ceiling of Crewlet's ([the round cap](../concepts/code-sandbox.md#engine-provider--providerssandbox))); `hold_check_seconds`, how often the seat's agent is asked again whether to keep a run open for work its finished turn left running (unset inherits `providers.sandbox.default_hold_check_seconds`, 7200 when that is unset too; below 60 refused; see [who decides when a run ends](../concepts/code-sandbox.md#who-decides-when-a-run-ends)); `max_concurrent_runs`, how many of the seat's runs hold it at once, at most one per conversation (unset is 2; below 1 refused; see [how a coding task runs](../concepts/code-sandbox.md#how-a-coding-task-runs)); `concurrency`, how the seat uses the room below that cap: `fixed` (the default) starts another run whenever there is room, `auto` has the seat decide, while one of its runs works, whether to take new work on now or finish first, one `llm_triage` call a decision (see [a seat can decide what it takes on](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on)); and `browser`, a headless Chromium in the seat's box that its harness drives, refused unless every run of the seat lands in a `container` box off its host's network, on an entry that keeps the web, and withheld at a launch whose box runs on another kernel than the engine's or may reach the host's loopback, or whose harness would then hide the seat's own tools behind its search (see [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)). Any other key is refused as unknown. A setup step's `files` entry (the seat's or an engine-wide one) that a box the seat runs in would refuse is refused on the write, naming the step, path and seat. A `direct` box writes a file only inside its own home (minted per box), so it takes a relative path and refuses every absolute one; a `container` box writes only under its home mount at `/home/user`; either refuses another account's home (`~name/…`), a backslash after a leading `~` (`~\…`), the home itself and a directory above it. Name such a file relative to the box's home (`.npmrc`, or `~/.npmrc`), which every cell writes under its home, or have a step command write it under `"$HOME"` ([setup steps](../concepts/code-sandbox.md#setup-steps--provisioning-the-box)) |
+| `sandbox` | dict | no | What this seat's [executor box](../concepts/code-sandbox.md#a-seats-own-box-settings--rolesandbox) reads beyond `providers.sandbox`. Every agent seat's executor is its harness's own run in a box, placed by the `run_in` of the `providers.llm` entry the launch picks (empty takes `providers.sandbox.default_run_in`), so the block places and gates nothing: **absent means the engine-wide settings alone**. Ten keys: `setup`, per-seat provisioning applied after `providers.sandbox.setup`; `env`, the environment injected into the run, where external-service tokens are declared (a `${VAR}` resolving to nothing is left out and the run still starts, logging `sandbox_env_unresolved` naming the key; see [credentials and the run environment](../concepts/code-sandbox.md#credentials-and-the-run-environment)); `optional_keys`, the keys of `env` whose absence is expected, left out without that line (a setup step declares its own `optional_keys`, over its `env` and the paths of its `files`); `mcp.servers`, which of the seat's MCP servers the harness gets beside its tool bridge; `pause_ttl_seconds`, how long a box blocked on a person's answer stays paused (unset inherits `providers.sandbox.default_pause_ttl_seconds`, `0` never holds a paused box, negative refused); `max_turns`, the agentic-round cap on one of the seat's runs (unset inherits `providers.sandbox.default_max_turns`, uncapped when that is unset too; `0` uncapped; negative refused; no ceiling of Crewlet's ([the round cap](../concepts/code-sandbox.md#engine-provider--providerssandbox))); `hold_check_seconds`, how often the seat's agent is asked again whether to keep a run open for work its finished turn left running (unset inherits `providers.sandbox.default_hold_check_seconds`, 7200 when that is unset too; below 60 refused; see [who decides when a run ends](../concepts/code-sandbox.md#who-decides-when-a-run-ends)); `max_concurrent_runs`, the most of the seat's runs that hold it at once, at most one per conversation (unset is 2, or no number where `concurrency` is `auto`; below 1 refused; see [how a coding task runs](../concepts/code-sandbox.md#how-a-coding-task-runs)); `concurrency`, how the seat takes on work beside its runs, up to that number: `fixed` (the default) starts another run whenever there is room, `auto` has the seat decide, while one of its runs works, whether to take new work on now or finish first, one `llm_intake` call a decision (see [a seat can decide what it takes on](../concepts/code-sandbox.md#a-seat-can-decide-what-it-takes-on)); and `browser`, a headless Chromium in the seat's box that its harness drives, refused unless every run of the seat lands in a `container` box off its host's network, on an entry that keeps the web, and withheld at a launch whose box runs on another kernel than the engine's or may reach the host's loopback, or whose harness would then hide the seat's own tools behind its search (see [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)). Any other key is refused as unknown. A setup step's `files` entry (the seat's or an engine-wide one) that a box the seat runs in would refuse is refused on the write, naming the step, path and seat. A `direct` box writes a file only inside its own home (minted per box), so it takes a relative path and refuses every absolute one; a `container` box writes only under its home mount at `/home/user`; either refuses another account's home (`~name/…`), a backslash after a leading `~` (`~\…`), the home itself and a directory above it. Name such a file relative to the box's home (`.npmrc`, or `~/.npmrc`), which every cell writes under its home, or have a step command write it under `"$HOME"` ([setup steps](../concepts/code-sandbox.md#setup-steps--provisioning-the-box)) |
 | `placement` | dict | no | Which nodes may run this seat; absent means any node that runs seats (see [Placement](../guides/fleet.md#placement)). Agent seats only: a human seat carrying one is refused. `node` pins it to one node id and `labels` names pairs a node must **all** carry under [`node.labels`](../concepts/configuration.md#nodelabels); give both and both must hold. Compared exactly against what a node advertises, so each part takes the shape a node's own is held to. A **label key**: not empty, at most 63 bytes, no whitespace or unprintable character (`zone`, `topology.example.com/rack`). A **label value**: at most 64 bytes of printable characters; may hold inner spaces or be empty, but none around it (a node's values are trimmed). A selector names **at most 16 labels**, as many as a node can carry. **`node`** is a node id: starts with a letter or digit, holds only letters, digits, `.`, `_` or `-`, at most 64 characters, compared as written, so a `${VAR}` is not resolved here. A selector outside these shapes could never match a node, so it is refused at validation naming the field, not left for the fleet to report as `seats_unplaceable` |
 | `schedules` | list | no | Role-scoped recurring tasks, see [Schedules](#schedules) |
 

@@ -19,6 +19,7 @@ import {
   mayReadRecord,
   mayReadTrail,
   seatRun,
+  lastRunsWords,
   placementWords,
   sandboxWords,
   seatSchedules,
@@ -34,6 +35,7 @@ import type {
   ConfigRole,
   ScheduleRow,
   SeatActivityRow,
+  SeatLastRuns,
   TurnRow,
 } from "~/protocol/index.ts";
 
@@ -341,6 +343,23 @@ describe("the setup card's words", () => {
     // first; turned off, which is the default, it adds nothing.
     expect(sandboxWords(role({ sandbox: { browser: true } }))).toBe("A browser");
     expect(sandboxWords(role({ sandbox: { browser: false } }))).toBe("The catalogue's defaults");
+  });
+
+  // A FIGURE READ OF NO RUN IS LEFT OUT, never said as zero: a kubernetes box has no
+  // average, and a machine whose processors were not counted has no cores.
+  test("what the last runs used is said by the figures that were measured", () => {
+    const words = (used: SeatLastRuns) => {
+      const { most, over } = lastRunsWords(used);
+      return `${most} · ${over}`;
+    };
+    const memory = 3171 * 1024 ** 2;
+    expect(words({ count: 10, cores: 0.82, most_cores: 3.914, most_memory_bytes: memory })).toBe(
+      "Up to 3.1 GiB and 3.9 cores, 0.82 on average · its last 10 runs",
+    );
+    expect(words({ count: 1, most_cores: 0.998, most_memory_bytes: memory })).toBe(
+      "Up to 3.1 GiB and 1 core · its last run",
+    );
+    expect(words({ count: 2, most_memory_bytes: memory })).toBe("Up to 3.1 GiB · its last 2 runs");
   });
 
   test("placement is a pinned node, a set of labels, or any node", () => {

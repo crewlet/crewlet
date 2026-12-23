@@ -56,6 +56,9 @@ const (
 	kubeAnnotateTurn   = "crewlet.ai/box-turn"
 	kubeAnnotateCheck  = "crewlet.ai/box-check"
 	kubeAnnotateSeat   = "crewlet.ai/box-seat"
+	// kubeForRun and kubeForCheck are what kubeLabelFor says a box is for.
+	kubeForRun   = "run"
+	kubeForCheck = "check"
 )
 
 // kubeStartBudget bounds how long a box's pod may take to be ready: a node
@@ -126,9 +129,12 @@ type KubeBoxes struct {
 	// ungranted is when each seat's learned size was last not granted
 	// ([KubeBoxes.noteUngranted]).
 	ungranted map[uuid.UUID]time.Time
-	// metricsSaid is the resource metrics API's state as the meter last said
-	// it ([KubeBoxes.meterSamples]).
-	metricsSaid string
+	// metricsSaid and quotaSaid are how the last read of the resource metrics API
+	// and of the namespace's quotas went ([KubeBoxes.sayRead]).
+	metricsSaid, quotaSaid string
+	// extras is what the cluster gave the last box this node made, or the newest it
+	// found, nil until it knows of one ([KubeBoxes.boxExtras]).
+	extras *podExtras
 	// absent is when the sweep first found each box owner's node gone
 	// from the fleet ([KubeBoxes.sweep]).
 	absent map[string]time.Time
@@ -284,6 +290,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 		}
 		return nil, k.createRefusal(asking, err)
 	}
+	k.noteExtras(made)
 	defer func() {
 		if err != nil {
 			cleanup := context.WithoutCancel(ctx)
@@ -399,7 +406,7 @@ func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID, turn string, loss e
 // RunBoxes lists the box pods this node made for a run, for its host's sweep
 // ([Manager.HostBoxes]).
 func (k *KubeBoxes) RunBoxes(ctx context.Context) ([]HostBox, error) {
-	pods, err := k.list(ctx, "run")
+	pods, err := k.list(ctx, kubeForRun)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +421,7 @@ func (k *KubeBoxes) RunBoxes(ctx context.Context) ([]HostBox, error) {
 
 // CheckBoxes lists the box pods this node made for a check attempt.
 func (k *KubeBoxes) CheckBoxes(ctx context.Context) ([]CheckBox, error) {
-	pods, err := k.list(ctx, "check")
+	pods, err := k.list(ctx, kubeForCheck)
 	if err != nil {
 		return nil, err
 	}
@@ -778,9 +785,9 @@ func kubeSeat(spec Spec) uuid.UUID {
 }
 
 func (k *KubeBoxes) labels(spec Spec) map[string]string {
-	purpose := "run"
+	purpose := kubeForRun
 	if spec.Check != "" {
-		purpose = "check"
+		purpose = kubeForCheck
 	}
 	return map[string]string{
 		kubeLabelManagedBy: "crewlet", kubeLabelComponent: "box", kubeLabelOwner: k.owner, kubeLabelFor: purpose,

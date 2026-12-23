@@ -1,0 +1,22 @@
+-- A checkpoint keeps the newest instant this node consumed.
+--
+-- # What was missing
+--
+-- A checkpoint names its record by the broker's instant (0020), and a log
+-- restored from an older copy and written past these rows holds another record
+-- at that sequence. A compacted log keeps one record a subject, so on the
+-- vectors' and the usage log that sequence is often empty, restored or not, and
+-- an empty one said nothing: a node that was away went on from above its
+-- checkpoint, and never read what was written below it since the restore.
+--
+-- newest_stored_at is the newest broker instant among every record consumed up
+-- to the checkpoint. The node consumed all the log held there, so a record at or
+-- below the checkpoint that is newer was written since a restore. The
+-- checkpoint's own instant does not say that: the broker stamps a record by its
+-- leader's clock, so the record before it can be the newer one.
+--
+-- # Why zero
+--
+-- Zero is UNKNOWN, as stored_at's is, and an empty checkpoint is then judged by
+-- nothing. It is only ever raised.
+ALTER TABLE statelog_cursor ADD COLUMN newest_stored_at INTEGER NOT NULL DEFAULT 0;

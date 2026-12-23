@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // threadsFixture is a file of testdata/<dir>: a measured run's records and
@@ -595,5 +596,139 @@ mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{
 	named, err := os.ReadFile(p.ClaudeAgentRecords())
 	if err != nil || string(named) != "0 "+transcript+"\n" {
 		t.Errorf("the script named %q (%v), want the transcript its harness wrote last", named, err)
+	}
+}
+
+// A RECORD THE SCRIPT COULD NOT NAME YET IS ASKED FOR AGAIN, never counted from
+// no lines before: a count takes a record's lines once, as it first follows it.
+// So of a continued session, whose record holds 3 requests of an earlier run and
+// 2 of this one, nothing is counted while the first naming fails, then 2; and a
+// naming that fails later leaves the count as it stood until the next.
+//
+// Mutation: name a record with no lines before it where those could not be read,
+// and the first reading counts 5, as does every later one.
+func TestARecordWhoseFirstNamingFailedIsCountedFromTheLinesItHeld(t *testing.T) {
+	t.Parallel()
+	muse := func(p Paths) string { return museSubagentDir(p) }
+	for name, c := range map[string]struct {
+		runner         *Runner
+		at             func(p Paths, agent string) string
+		request        func(i int) string
+		launch, define func(p Paths) string
+		naming         func(p Paths) string
+	}{
+		ClaudeCodeName: {NewClaudeCode(), func(p Paths, agent string) string {
+			return p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents/" + agent + ".jsonl"
+		}, func(i int) string {
+			return fmt.Sprintf(`{"type":"assistant","message":{"id":"msg_%d"}}`, i)
+		}, func(p Paths) string {
+			return "s=" + claudeThreadsSession + "\n" + claudeThreads(p) + "cp " + p.ClaudeThreadLines() + " " + p.ClaudeThreadLines() + ".launch\n"
+		}, func(p Paths) string {
+			// THE LAUNCH'S COUNT STANDS: its definition counts the lines anew.
+			return "s=" + claudeThreadsSession + "\n" + claudeThreads(p) + "cp " + p.ClaudeThreadLines() + ".launch " + p.ClaudeThreadLines() + "\n"
+		}, func(Paths) string { return "crthreads" }},
+		KimiName: {NewKimi(), func(p Paths, agent string) string {
+			return p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/" + agent + "/wire.jsonl"
+		}, func(i int) string {
+			return fmt.Sprintf(`%s,"agentId":"a",%s,"id":"%d"}}`, kimiLoopPrefix, kimiStepNeedle, i)
+		}, func(p Paths) string { return "s=" + kimiThreadsSession + "\n" + kimiLinesBefore(p) }, func(p Paths) string {
+			return "s=" + kimiThreadsSession + "\n" + unreadRecordShell + kimiThreads(p)
+		}, func(Paths) string { return "crthreads" }},
+		MuseName: {NewMuse(), func(p Paths, agent string) string { return muse(p) + "/subagent/" + agent + "/session.jsonl" }, museTrace,
+			func(p Paths) string {
+				before, _ := museChildUsage(p)
+				return "s=" + museSubagentSession + " k=yes\n" + before + "printf '%s\\n0\\n' " + shellword.Quote(muse(p)+"/session.jsonl") + " > " + p.CountRecord() + "\n"
+			}, func(p Paths) string { return unreadRecordShell + museChildrenNamed(p) },
+			func(p Paths) string { return "musechildren " + shellword.Quote(muse(p)) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box, p := threadsBox(t)
+			holds := func(agent string, requests int) {
+				body := ""
+				for i := range requests {
+					body += c.request(i) + "\n"
+				}
+				putAt(t, c.at(p, agent), body)
+			}
+			// The main agents', which this run asked nothing of.
+			switch name {
+			case KimiName:
+				holds(kimiMain, 1)
+			case MuseName:
+				putAt(t, muse(p)+"/session.jsonl", "{}\n")
+			}
+			holds("agent-a1", 3)
+			runSh(t, c.launch(p))
+			holds("agent-a1", 5)
+			counter := c.runner.Count(sandbox.RunHandle{})
+			for i, naming := range []struct {
+				fails bool
+				late  bool
+				want  int
+			}{{true, false, 0}, {false, false, 2}, {true, true, 2}, {false, true, 3}} {
+				if naming.late {
+					holds("agent-a2", 1)
+				}
+				stands := ""
+				if naming.fails {
+					// The lines before unread, the agents listed all the same.
+					stands = `sed() { [ "$1" != -n ] || return 1; command sed "$@"; }` + "\n"
+				}
+				runSh(t, c.define(p)+stands+"if "+c.naming(p)+"; then :; fi\n")
+				live, err := counter.Read(t.Context(), box, sandbox.RequestCount{})
+				if err != nil || live.Requests != naming.want {
+					t.Errorf("naming %d (failing: %v): the count reads %+v (%v), want the %d this run made and named",
+						i+1, naming.fails, live, err, naming.want)
+				}
+			}
+		})
+	}
+}
+
+// WHERE A LAUNCH COULD NOT WRITE HOW MANY LINES A RECORD HELD, as on a full disk,
+// NO RECORD IS NAMED, for a wrong count would charge an earlier run's requests as
+// this one's for good; and the run's usage says a record went unread.
+//
+// Mutation: go on past a count not written, and the names stand, unsaid.
+func TestLinesALaunchCouldNotWriteNameNoRecord(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		session      string
+		at           func(p Paths, agent string) string
+		before       func(p Paths) string
+		after        func(p Paths) string
+		lines, names func(p Paths) string
+	}{
+		ClaudeCodeName: {claudeThreadsSession, func(p Paths, agent string) string {
+			return p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents/" + agent + ".jsonl"
+		}, claudeThreads, func(Paths) string { return "crthreads || crunread\n" }, Paths.ClaudeThreadLines, Paths.ClaudeAgentRecords},
+		KimiName: {kimiThreadsSession, func(p Paths, agent string) string {
+			return p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/" + agent + "/wire.jsonl"
+		}, func(p Paths) string { return kimiLinesBefore(p) + kimiThreads(p) }, func(p Paths) string {
+			return "crthreads || :\n" + kimiUsage(p)
+		}, Paths.KimiLinesBefore, Paths.KimiAgentRecords},
+	} {
+		for how, full := range map[string]bool{"written": false, "not written": true} {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				_, p := threadsBox(t)
+				putAt(t, p.SessionReport(), c.session+"\n")
+				for _, agent := range []string{"agent-a1", "agent-a2", "agent-a3"} {
+					putAt(t, c.at(p, agent), "{}\n{}\n{}\n")
+				}
+				script := "s=" + c.session + "\n"
+				if full {
+					script += `printf() { case "$1 $3" in '%s %s\n '*agent-a2*) return 1;; esac; command printf "$@"; }` + "\n"
+				}
+				said := string(runSh(t, script+c.before(p)+"unset -f printf\n"+c.after(p)))
+				_, linesErr := os.Lstat(c.lines(p))
+				_, namesErr := os.Lstat(c.names(p))
+				if os.IsNotExist(linesErr) != full || os.IsNotExist(namesErr) != full || strings.Contains(said, unreadRecordMark) != full {
+					t.Errorf("the lines read %q, the names %q and the usage %q; want no file and a record unread: %v",
+						readAt(c.lines(p)), readAt(c.names(p)), said, full)
+				}
+			})
+		}
 	}
 }

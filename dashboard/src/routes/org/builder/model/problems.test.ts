@@ -202,7 +202,7 @@ describe("placeProblems", () => {
   // A WARNING IS SAID IN THE WORDS THE ENGINE WROTE FOR A PERSON, where it
   // wrote some, on every surface the builder draws it: the banner, the review
   // and the node's own editor. The operator's sentence named
-  // `providers.llm.default` and `llm_triage` to a founder. A problem has no
+  // `providers.llm.default` and `llm_intake` to a founder. A problem has no
   // such words and keeps its own. Mutation: place `source.message` for a
   // warning, and the first expectation goes red.
   test("a warning reads in the engine's words for a person, beside the operator's on its source", () => {
@@ -211,9 +211,9 @@ describe("placeProblems", () => {
       problems: [problem(["units", 1, "roles", 0, "goal"])],
       warnings: [
         {
-          ...warning(["units", 1, "roles", 0, "llm_triage"]),
-          message: "account-executive's wake triage runs on providers.llm.default",
-          person: "The wake triage runs on the same model as the agent's own work.",
+          ...warning(["units", 1, "roles", 0, "llm_intake"]),
+          message: "account-executive's intake runs on providers.llm.default",
+          person: "The intake runs on the same model as the agent's own work.",
         },
         warning(["units", 1]),
       ],
@@ -221,10 +221,10 @@ describe("placeProblems", () => {
     const seat = index.byNode.get("seat:account-executive")!;
     expect(seat.map((p) => p.message)).toEqual([
       'problem at ["units",1,"roles",0,"goal"]',
-      "The wake triage runs on the same model as the agent's own work.",
+      "The intake runs on the same model as the agent's own work.",
     ]);
     expect(seat[1]!.source.message).toBe(
-      "account-executive's wake triage runs on providers.llm.default",
+      "account-executive's intake runs on providers.llm.default",
     );
     expect(index.byNode.get("unit:sales")!.map((p) => p.message)).toEqual(["a warning"]);
   });
@@ -237,7 +237,7 @@ describe("placeProblems", () => {
     const { sent } = sentFixture();
     const index = placeProblems(sent, {
       warnings: [
-        warning(["units", 1, "roles", 0, "llm_triage"]),
+        warning(["units", 1, "roles", 0, "llm_intake"]),
         warning(["units", 1, "roles", 0, "llm_review"]),
         warning(["units", 1, "roles", 0, "llm"]),
       ],

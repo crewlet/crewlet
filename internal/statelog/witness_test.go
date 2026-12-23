@@ -67,7 +67,7 @@ func (f *probeFetch) offerFramed(seq uint64, framed []byte) {
 func (f *probeFetch) offerFramedStored(seq uint64, storedAt time.Time, framed []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.queue = append(f.queue, statelog.Message{
+	m := statelog.Message{
 		Seq:      seq,
 		StoredAt: storedAt,
 		Payload:  framed,
@@ -77,7 +77,9 @@ func (f *probeFetch) offerFramedStored(seq uint64, storedAt time.Time, framed []
 			f.acked[seq]++
 			return nil
 		},
-	})
+	}
+	f.queue = append(f.queue, m)
+	f.log[seq] = m
 }
 
 // sealedUnder frames the probe envelope under a key this fleet's test ring

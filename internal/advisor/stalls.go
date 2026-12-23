@@ -114,7 +114,7 @@ var stallWords = map[Class]said{
 	ClassBudgetStopped: {"Agents stopped on their token budget while holding open work.",
 		"That work waits until the budget window resets, however pressing it is. A seat whose budget " +
 			"is spent takes no turn until then."},
-	ClassWorkConcentrated: {"One agent holds most of the open work.", concentratedWhyAt(1)},
+	ClassWorkConcentrated: {"One agent holds most of the open work.", concentratedWhyAt(1, true)},
 	ClassWorkBottleneck: {"Open work waits on one item.",
 		"Nothing that waits on it, directly or through other items, moves until it does. It is the " +
 			"company's critical path."},
@@ -143,9 +143,33 @@ var stallWords = map[Class]said{
 	ClassPoolWaits: {"Callers queued for a database connection on a node.",
 		"Every request, turn and write on that node waited with them. Its database pool had no " +
 			"connection free when they asked."},
-	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
-		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
-			"agents' runs, so each launch queued until one ended."},
+	ClassBackupUnproven: {"A node's backups have not passed a test restore.",
+		"A backup that would not restore is found out on the day it is needed. Each node reads its " +
+			"newest back once a day, as a restore would. On this one none has passed for a day since one was " +
+			"due, or two in a row failed."},
+	ClassBackupUncopied: {"A node's backups are not reaching their bucket.",
+		"A backup beside what it backs up is lost with it. This node is told to copy each one to a " +
+			"bucket, and one has waited more than a day."},
+	ClassBackupNotOffsite: {"Your company's backups are only on its own servers.",
+		"A server that is lost takes the backups on it along. With one server that is the whole company. " +
+			"With several, each holds all of it, so it takes losing every one of them."},
+	ClassNodeGone: {"A server that keeps your company's data is gone.",
+		"Crewlet can't tell a server that is off from one that is lost, so it waits for it. The logs keep " +
+			"every change for it until it's evicted, and a log that fills up refuses more. The message " +
+			"broker works while more than half of its members do, and counts this one until it's removed."},
+	ClassEngineDefect: {"Crewlet hit a bug in its own code.",
+		"The mistake is Crewlet's own, so it takes a new release to fix it. It can come back until one " +
+			"does, and the Crewlet team has not heard of it from your company."},
+	ClassEngineError: {"Crewlet keeps hitting the same error.",
+		"It came back five times or more within an hour, so it isn't passing by itself. Something a " +
+			"server relies on may be failing, such as its disk, its network or a service it calls. " +
+			"What Crewlet was doing when it logged the error isn't done until that is fixed."},
+	ClassBoxRoomHeld: {"Agents waited for room on a node before they could start.",
+		"Their work waited with them. Other agents' runs, or something else on the machine, held the " +
+			"memory or the processors theirs needed, so each waited until enough was free."},
+	ClassBoxQuotaHeld: {"Agents waited for room in your company's Kubernetes quota.",
+		"Their work waited with them. The quota holds every agent's runs, on whichever server, and was full, " +
+			"so each waited until another run ended."},
 	ClassMergeNoChecks: {"Merges a delegate allowed still went to a person.",
 		"Every merge into this repository waits on a person. A delegate's allow stands only where the " +
 			"code host shows the change passed CI."},
@@ -475,15 +499,19 @@ func workConcentrated(c *config.Company, ev Evidence) []Finding {
 func concentratedWhy(c *config.Company, seat string) string {
 	role, _ := roleOf(c, seat)
 	if role == nil {
-		return concentratedWhyAt(1)
+		return concentratedWhyAt(1, true)
 	}
 	return concentratedWhyAt(role.Seat().Sandbox.ConcurrentRuns())
 }
 
-// concentratedWhyAt is the why for an agent that runs runs turns at once.
-func concentratedWhyAt(runs int) string {
+// concentratedWhyAt is the why for an agent that runs runs turns at once, or as many
+// as it takes on where nothing limits them.
+func concentratedWhyAt(runs int, limited bool) string {
 	const lead = "Its work waits in line while other agents have little to do."
-	if runs <= 1 {
+	switch {
+	case !limited:
+		return lead + " This agent decides for itself how many turns it takes at once."
+	case runs <= 1:
 		return lead + " An agent takes one turn at a time."
 	}
 	return fmt.Sprintf("%s This agent takes at most %d turns at once (its sandbox.max_concurrent_runs).", lead, runs)

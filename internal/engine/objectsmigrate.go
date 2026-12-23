@@ -128,11 +128,7 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 			return report, err
 		}
 	}
-	s3 := objects.S3
-	bucket, err := s3obj.Open(ctx, s3obj.Config{
-		Endpoint: s3.Endpoint, Region: s3.Region, Bucket: s3.Bucket, Prefix: s3.Prefix,
-		PathStyle: s3.PathStyle, AccessKeyID: s3.AccessKeyID, SecretAccessKey: s3.SecretAccessKey,
-	})
+	bucket, err := s3obj.Open(ctx, bucketConfig(objects.S3))
 	if err != nil {
 		return report, migrationRefused("the target bucket did not pass its probe: %v", err)
 	}

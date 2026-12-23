@@ -54,7 +54,7 @@ func TestTheBrokerIsKeyedFromTierA(t *testing.T) {
 	} {
 		b := twoKeyBootstrap(t)
 		shape(&b)
-		cfg, err := streamConfig(&b)
+		cfg, err := streamConfig(t.Context(), &b)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -100,7 +100,7 @@ func TestOpenStreamCountsItsBrokersRefusals(t *testing.T) {
 		// A PORT LOST BETWEEN THE PROBE AND THE BIND says nothing about the
 		// case; anything else is the answer.
 		b.Stream.Leaf.Port = freeLoopbackPort(t)
-		cfg, err := streamConfig(&b)
+		cfg, err := streamConfig(t.Context(), &b)
 		if err != nil {
 			t.Fatal(err)
 		}

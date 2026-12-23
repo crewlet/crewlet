@@ -22,7 +22,7 @@ func TestANodesSummaryOfItselfHoldsNoCredential(t *testing.T) {
 	boot.Stream.Type = config.StreamNATS
 	boot.Stream.URL = "nats://" + canary + "@nats-1.internal:4222,nats://user:" + canary + "@nats-2.internal:4222/" + canary
 	boot.Store.Objects.Backend = config.ObjectBackendS3
-	boot.Store.Objects.S3 = config.ObjectsS3{
+	boot.Store.Objects.S3 = config.S3Bucket{
 		Endpoint: "https://" + canary + ":" + canary + "@s3.acme.example:9000/" + canary + "?k=" + canary,
 		Region:   "eu-west-1", Bucket: "acme-files", Prefix: canary,
 		AccessKeyID: canary, SecretAccessKey: canary,

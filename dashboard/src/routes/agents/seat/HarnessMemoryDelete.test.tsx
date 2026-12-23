@@ -175,12 +175,12 @@ test("a skill's delete names a record file the engine could not take its record 
   ).toBeGreaterThan(0);
 });
 
-// A FILE'S DELETE THAT TOOK A DIRECTORY'S FILES WITH IT SAYS SO, with the
-// engine's why, and one that took none adds nothing.
-test("a delete that took a directory's files with it names the directory", () => {
-  expect(alsoLandedWords({ with: "" })).toBeUndefined();
-  expect(alsoLandedWords({ with: "memories/summaries", with_why: "Each is of it." })).toBe(
-    "The files in memories/summaries went with it. Each is of it.",
+// A FILE'S DELETE THAT TOOK OTHERS WITH IT NAMES EACH, with the engine's why, and
+// one that took none adds nothing.
+test("a delete that took other files with it names each", () => {
+  expect(alsoLandedWords({ with: [] })).toBeUndefined();
+  expect(alsoLandedWords({ with: ["memories", "marks"], with_why: "Each is of it." })).toBe(
+    "Deleted with it: memories, marks. Each is of it.",
   );
 });
 

@@ -127,16 +127,18 @@ export function ranked(findings: readonly AdvisorKeptFinding[]): AdvisorKeptFind
 
 /**
  * Who a report's finding is about, as the report names it: a seat's or a
- * unit's name as it is, and a subject that is the only one of its kind (the
- * company, the atlas), which the engine names by its kind, in words.
+ * unit's name as it is, and in words a subject the engine names by its kind
+ * alone, being the only one of it (the company, the atlas) or named by the
+ * finding's title (an alarm).
  */
 export function reportSubject(subject: string): string {
-  return SINGLETON_SUBJECTS[subject] ?? subject;
+  return NAMED_BY_KIND[subject] ?? subject;
 }
 
-const SINGLETON_SUBJECTS: Readonly<Record<string, string>> = {
+const NAMED_BY_KIND: Readonly<Record<string, string>> = {
   company: "The company",
   atlas: "The atlas",
+  alarm: "An alarm",
 };
 
 /** A report's week in words: `2026-W47` is "Week 47 of 2026"; anything else as it is. */

@@ -110,8 +110,14 @@ func builtAt(now time.Time, models []coord.ModelStatus) []coord.ModelStatus {
 // wrote them, spans included.
 func presentNodeAsWritten(t *testing.T, backend coord.Backend, id string, record *coord.NodeStatusRecord) {
 	t.Helper()
+	presentNodeAs(t, backend, id, []string{"seats"}, record)
+}
+
+// presentNodeAs is [presentNodeAsWritten] for a node of these roles.
+func presentNodeAs(t *testing.T, backend coord.Backend, id string, roles []string, record *coord.NodeStatusRecord) {
+	t.Helper()
 	presence, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
-		Owner: id + ":1", TTL: time.Minute, Meta: map[string]any{"roles": []string{"seats"}},
+		Owner: id + ":1", TTL: time.Minute, Meta: map[string]any{"roles": roles},
 	})
 	if err != nil || presence == nil {
 		t.Fatalf("claim %s's presence: %v, %v", id, presence, err)

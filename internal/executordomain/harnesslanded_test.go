@@ -50,7 +50,7 @@ func TestAnApplyAskedAgainLandsOnce(t *testing.T) {
 			if _, err := w.ApplyHarnessTurn(t.Context(), call, ht); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/a.md", ""); err != nil {
+			if _, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/a.md", nil); err != nil {
 				t.Fatal(err)
 			}
 			res := again(t, w, call, ht)

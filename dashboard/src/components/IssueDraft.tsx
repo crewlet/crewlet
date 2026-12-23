@@ -1,7 +1,8 @@
 /**
- * The issue drafted for a step a review marked as a likely bug in Crewlet
- * (`lib/issueDraft.ts`): its title and its text, to edit, open in GitHub's form
- * or copy.
+ * An issue drafted for Crewlet's tracker (`lib/issueDraft.ts`), about a step a
+ * review marked ([StepIssueDraft]), a bug the engine found in itself, or a finding the
+ * Advisor's model put down to one: its title and its text, to edit, open in GitHub's
+ * form or copy.
  *
  * IT FOLLOWS THE PAGE UNTIL A PERSON CHANGES IT. A finding is checked again
  * every hour and its counts move, which belongs in a draft nobody has touched
@@ -66,7 +67,7 @@ function DeclaredDrafts({ boxes }: { boxes: DraftBoxes }) {
     boxesDraft(open, {
       scope: "The issue you are drafting for Crewlet (not filed)",
       help:
-        "An issue for Crewlet's public tracker, about a step that went wrong: each open " +
+        "An issue for Crewlet's public tracker, about a likely bug in Crewlet: each open " +
         "draft's title and description are fields. You can propose text for either. Anybody " +
         "can read an issue, so propose none that names a person, a company, a path or an " +
         "address. Where a description is cut, ask for the rest of it before you propose " +
@@ -76,30 +77,50 @@ function DeclaredDrafts({ boxes }: { boxes: DraftBoxes }) {
   return null;
 }
 
-/** One draft, on a page within [IssueDrafts]. */
-export function IssueDraft({
-  about,
-  place = 0,
-  mark,
-  counted,
-}: {
+/** What every draft says of itself. */
+interface Drafted {
   /** What it is about, under which this tab keeps what somebody writes in it. */
   about: string;
   /** Where it stands among the page's drafts, which no other on the page shares. */
   place?: number;
+}
+
+/** The draft about a step a review marked, on a page within [IssueDrafts]. */
+export function StepIssueDraft({
+  mark,
+  counted,
+  ...drafted
+}: Drafted & {
   mark: StepMark;
   /** How often its finding's turns met it, where a finding offers the draft. */
   counted?: StepsCounted | undefined;
 }) {
   const version = useLastHealth()?.version ?? "";
+  return (
+    <IssueDraft {...drafted} topic={mark.tool} draft={issueDraft(mark, { version, counted })} />
+  );
+}
+
+/** One draft, on a page within [IssueDrafts]. */
+export function IssueDraft({
+  about,
+  place = 0,
+  topic,
+  draft,
+}: Drafted & {
+  /** What Ask Crewlet calls it by: "Title of the issue about {topic}". */
+  topic: string;
+  /** What the page would say now, until a person changes it. */
+  draft: IssueText;
+}) {
   const [written, setWritten] = useDraftState<IssueText | null>(() => keptIssue(about));
   useEffect(() => keepIssue(about, written), [about, written]);
-  const text = written ?? issueDraft(mark, { version, counted });
+  const text = written ?? draft;
   const link = issueLink(text);
   const change = (part: Partial<IssueText>) => setWritten((now) => ({ ...(now ?? text), ...part }));
   useDraftBox({
     path: `issue_${place}.title`,
-    label: `Title of the issue about ${mark.tool}`,
+    label: `Title of the issue about ${topic}`,
     hint: "One line",
     rank: place * 2,
     value: text.title,
@@ -116,7 +137,7 @@ export function IssueDraft({
   });
   useDraftBox({
     path: `issue_${place}.description`,
-    label: `Description of the issue about ${mark.tool}`,
+    label: `Description of the issue about ${topic}`,
     hint: "Markdown",
     rank: place * 2 + 1,
     value: text.body,

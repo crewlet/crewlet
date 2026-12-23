@@ -425,7 +425,7 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 	}
 
 	j := &scriptJob{t: t, dir: dir, home: home, paths: paths, exited: make(chan error, 1), alive: alive}
-	args := append(append([]string{}, argv[1:]...), "-c", script)
+	args := append(append([]string{}, argv[1:]...), scriptFile(t, script))
 	j.cmd = exec.Command(argv[0], args...) //nolint:gosec // the script under test
 	j.cmd.Dir = dir
 	j.cmd.Env = append(append([]string{
@@ -515,7 +515,7 @@ func startPieces(t *testing.T, sh boxShell, body string) *scriptJob {
 		argv = []string{"sh"}
 	}
 	j := &scriptJob{t: t, dir: dir, home: dir, paths: executor.Paths{Home: dir}, exited: make(chan error, 1)}
-	args := append(append([]string{}, argv[1:]...), "-c", sh.prelude+body)
+	args := append(append([]string{}, argv[1:]...), scriptFile(t, sh.prelude+body))
 	j.cmd = exec.Command(argv[0], args...) //nolint:gosec // the pieces under test
 	j.cmd.Dir = dir
 	j.cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "FAKE_DIR=" + dir}
@@ -756,8 +756,8 @@ const busyboxKill = `kill() { for a; do [ -n "$a" ] || return 0; done; command k
 
 // boxShells is every sh a box's image may run the script under that this
 // machine has, once per binary: the sh on PATH, which the runner names; dash
-// (Debian, Ubuntu); bash --posix (Fedora, RHEL, Arch); and busybox ash (Alpine,
-// which OpenCode 2's musl builds are for). AND ALWAYS the sh on PATH with
+// (Debian, Ubuntu); bash --posix (Fedora, RHEL, Arch); busybox ash (Alpine,
+// which OpenCode 2's musl builds are for); and mksh. AND ALWAYS the sh on PATH with
 // [busyboxKill], so a machine without busybox, as most CI runners are, still
 // runs the cases busybox's kill tripped the script on.
 func boxShells(t *testing.T) []boxShell {
@@ -767,6 +767,7 @@ func boxShells(t *testing.T) []boxShell {
 		{name: "dash", argv: []string{"dash"}},
 		{name: "bash-posix", argv: []string{"bash", "--posix"}},
 		{name: "busybox", argv: []string{"busybox", "sh"}},
+		{name: "mksh", argv: []string{"mksh"}},
 	}
 	seen := map[string]bool{}
 	var shells []boxShell

@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -33,6 +35,16 @@ func caught() bool { return true }
 // engine has read the positions register — which every case not about a
 // reanchor keeps, so no case starts a pass over every day it did not ask for.
 func unseen() (usage.Generations, bool) { return nil, false }
+
+// intact is a log that still holds everything the named node published.
+type intact string
+
+func (n intact) At(context.Context, uint64) (string, []byte, time.Time, bool, error) {
+	id := coord.DocumentKey(string(n), "2026-09-23", "seat-1")
+	return topics.LogSubject(topics.UsageLogPrefix, string(usage.KindSeat), id), nil, time.Time{}, true, nil
+}
+
+func (intact) Bounds(context.Context) (uint64, uint64, error) { return 1, 1, nil }
 
 // openStore is a fresh node with both estates migrated.
 func openStore(t testing.TB) *store.DB {

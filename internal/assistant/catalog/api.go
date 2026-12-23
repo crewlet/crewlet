@@ -58,6 +58,10 @@ var genericReadQuery = map[string]url.Values{
 	"GET /agents/{id}": seatAlone,
 	// A HARNESS FILE'S PARTS, cut where one step reads them ([harnessPartsModelReadsWhole]).
 	"GET /agents/{id}/memory/harness/{harness}/file": {"parts_bytes": {strconv.Itoa(harnessPartsModelReadsWhole)}},
+	// A MACHINE'S HISTORY has some fifty lines of figures, each as long as the
+	// points it is read in: thirty of them fit one step, a server's two volumes
+	// included, where the route's own default does not.
+	"GET /fleet/history/{node}": {"points": {"30"}},
 	// A ROOM ANSWERS WHOLE, so fifteen of the largest fit one step where
 	// [GenericPage] of them do not.
 	"GET /chatlet/channels": {"limit": {"15"}},

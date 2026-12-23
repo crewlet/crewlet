@@ -26,13 +26,13 @@ func copilotSpec(skills string) checkoutSpec {
 // config's file, which copilot-launch reads.
 func copilotLaunchRun(t *testing.T, r repoRun, first ...string) string {
 	t.Helper()
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, First: first, checkoutSpec: copilotSpec(r.skills)})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, First: first, checkoutSpec: copilotSpec(r.skills)})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(t.Context(), config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
+	if err := checkoutLaunch(t.Context(), config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	return config

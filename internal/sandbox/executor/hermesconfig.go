@@ -229,7 +229,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 		}
 	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts below the start directory theirs ([Hermes.checkoutHome]);
+	// the checkouts in the workspace theirs ([Hermes.checkoutHome]);
 	// a box with none starts without them, its gate saying so.
 	var nested *hermesNestedHand
 	if err = writeNoteHelper(ctx, box, paths.HermesNoteHelper()); err == nil {
@@ -237,7 +237,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 	} else if !errors.Is(err, errNoHelperBuild) {
 		return "", err
 	}
-	launch := h.checkoutHome(paths).launchConfig(hermesCheckouts(paths), req.ReportedRepos)
+	launch := h.checkoutHome(paths).launchConfig(paths, hermesCheckouts(paths), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.HermesCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
@@ -323,7 +323,8 @@ func hermesInstall(paths Paths) string {
 	// 0.23.3's code): the carry script writes the plugin's name into the run
 	// home's config.yaml itself. AT EVERY LAUNCH, since that file is a person's and
 	// its installer's to put back, and never over a disable, which it refuses.
-	line(`po=$(hcarry plugon %[1]s %[2]s); case "$po" in 'crewlet-carry ok') ;; 'crewlet-carry short '?*) unchecked "${po#crewlet-carry short }";; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent'"'"'s configuration does not take the run'"'"'s own plugin: %%s. The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; *) echo 'crewlet: %[1]s could not be added to the plugins Hermes Agent loads (plugins.enabled in its config.yaml), so the run does not start' >&2; exit 1;; esac`,
+	b.WriteString(hermesLauncherRefusal(paths))
+	line(`po=$(hcarry plugon %[1]s %[2]s); case "$po" in 'crewlet-carry ok') ;; 'crewlet-carry short '?*) unchecked "${po#crewlet-carry short }";; 'crewlet-carry refused '*) printf 'crewlet: Hermes Agent'"'"'s configuration does not take the run'"'"'s own plugin: %%s. The run was refused before Hermes Agent started.\n' "${po#crewlet-carry refused }" >&2; exit 1;; *) hlauncher; echo 'crewlet: %[1]s could not be added to the plugins Hermes Agent loads (plugins.enabled in its config.yaml), so the run does not start' >&2; exit 1;; esac`,
 		hermesPluginName, q(paths.HermesLastWord()))
 	return b.String()
 }

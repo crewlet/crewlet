@@ -20,7 +20,7 @@ import {
   type ModelSignInRoute,
 } from "~/contract/models.ts";
 import { listed } from "~/lib/format.ts";
-import { categoryFields, type JobCategory } from "~/lib/modelUses.ts";
+import { categoryFields, type JobCategory, type SeatJob } from "~/lib/modelUses.ts";
 
 type Tone = "success" | "neutral" | "warning" | "danger" | "info";
 
@@ -164,7 +164,7 @@ export const ASSISTANT_USE = {
 /** The Advisor: the model it explains its findings and writes its weekly summary with. */
 export const ADVISOR_USE = {
   label: "Advisor",
-  tip: "Sets advisor.model. The Advisor is the company's, so no seats are picked; its checks run without a model too, with no explanations.",
+  tip: "Sets advisor.model. The Advisor is the company's, so no seats are picked; its checks run without a model too, but nothing then explains a finding or looks into its cause.",
 } as const;
 
 /** Every seat job at once. */
@@ -174,20 +174,15 @@ export const EVERYTHING = {
 } as const;
 
 /**
- * The category whose jobs have a fixed deadline, and the quiet note shown when
- * the model chosen is not a fast one. The deadlines are the engine's
- * (llm-backends.md, "Auxiliary work and latency"): a busy seat's wake triage
- * has 90 seconds. A note, never a block: a slow model is cut off and
- * does less, it does not stall a turn.
+ * What a job with a fixed deadline says under its name where its model is
+ * chosen (llm-backends.md, "Auxiliary work and latency"). SAID OF THE JOB,
+ * never judged of a model: which model is fast is its vendor's to say, and its
+ * name does not. A note, never a block: a slow model is cut off and does less,
+ * it does not stall a turn.
  */
-export const FAST_NOTE: Partial<Record<JobCategory, string>> = {
-  routines: "These run on a deadline (90 s), so pick a fast model.",
+export const DEADLINE_NOTE: Partial<Record<SeatJob, string>> = {
+  intake: "On a deadline, so pick a fast model",
 };
-
-/** Whether a model name reads as a vendor's fast tier. */
-export function isFastModel(model: string): boolean {
-  return /haiku|mini|nano|flash|lite/i.test(model);
-}
 
 /** A harness's product name, or its key for a custom one. */
 export function product(harness: string): string {

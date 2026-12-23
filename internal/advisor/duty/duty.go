@@ -6,12 +6,20 @@
 // # When it runs
 //
 // It asks every [Tick] what is due. The rule pass (the setup and evidence
-// groups, one reading of everything) runs hourly and as soon as the setup it
-// reads changes: a new revision of the company, a seat paused or resumed, an
-// integration's reconcile. The model pass runs once a day at [ModelPassHour]
-// on the company clock where the company assigns the Advisor a model. A
-// person's Run is a request on the log, which the holder takes on its next
-// tick, so a press on any node runs on the one that holds the duty.
+// groups, one reading of everything) runs hourly, as soon as the setup it reads
+// changes (a new revision of the company, a seat paused or resumed, an
+// integration's reconcile), and within [EngineEvery] of what the engine says of
+// itself changing: a defect of its own, an error that keeps coming back, an alarm
+// that stays. The model pass runs once a day at [ModelPassHour]
+// on the company clock where the company assigns the Advisor a model, whatever
+// comes of it: only one that failed is tried again, the more rarely the longer
+// that lasts ([PassRetry]). A person's Run is a request on the log, which the
+// holder takes on its next tick, so a press on any node runs on the one that
+// holds the duty.
+//
+// That model also looks into the findings no rule can fix, beside the tick: the
+// holder asks which are due once a run ends, and every [LookEvery] (look.go,
+// ADR-3210).
 //
 // Each is due on the fleet's time (ADR-0203): a run's start and end are
 // stamped as fleettime Starts, and a step ages each group's last run, and
@@ -26,27 +34,38 @@
 // that holds the lease and runs no deep run closes each run that wrote progress
 // and has no row ([Log.Unowned]): a run this holder keeps for its record is
 // recorded again; the newest begun within the current slot, while a deep run is
-// still due, is taken over under its own id and resumes from its checkpoint;
-// any other is recorded interrupted, from the start its lines carry, minted on
-// the fleet's time once before it ran, to this holder's reading as it closes
-// it, whatever its own clock reads of the start. Lines carrying no start (an
-// older build's) make a run of no length at the close. A person's press keeps
-// its request, which the next holder runs (ADR-0166).
+// still due, is taken over under its own id and resumes from its checkpoint,
+// within what that says is left of its bounds; any other is recorded
+// interrupted, with what its checkpoint says it spent, from the start its lines
+// carry, minted on the fleet's time once before it ran, to this holder's reading
+// as it closes it, whatever its own clock reads of the start. Lines carrying no
+// start (an older build's) make a run of no length at the close. A person's press
+// keeps its request, which the next holder runs (ADR-0166).
 //
 // A holder writes only what it provably owns: its last successful claim is
-// younger than [LeaseTTL]. A renewal that fails for that long stops its deep
-// run, and a deep run ending past it records nothing, for the next holder.
+// younger than [LeaseTTL]. The claim is renewed every [Tick], beside a step that
+// runs for longer (a model pass has [ModelPassFor]). Where a peer has the lease,
+// or no renewal has succeeded for its TTL, the step, the deep run and the look in
+// flight all end, and record nothing, for the next holder. A run whose model was
+// done by then is paid for, so it is kept here (found.go) and recorded should the
+// lease come back, what it found only where no newer reading stands.
+//
+// What the log refuses is written again without what it refused. Any other failure
+// says nothing of whether the log took the write, so what a model was paid for (what
+// it found, a run's record, an answer of a look, a week's report) is written at every
+// tick until the log takes it, and is kept once: nothing is paid for again because the
+// log was away.
 //
 // # Every step has a deadline
 //
 // The rule pass's reading ([ObserveFor]), the daily model pass
-// ([ModelPassFor]) and a report's summary ([SummaryFor]) each have one, and a
-// deep run's reads before its loop take [ObserveFor] while its loop takes its
-// own minutes. Every read and write of the log is the estate router's, bounded
-// a node at a time (internal/estate's ReadAttempt and writeAttempt). A step
-// past its deadline says so on its record: a rules run fails with the reason
-// on every class, a model pass's summary gives it, and a report is written
-// without its summary.
+// ([ModelPassFor]) and a report's summary ([SummaryFor]) each have one, and the
+// reads before a deep run's loop or a look's take [ObserveFor] while each loop
+// takes its own minutes. Every read and write of the log is the estate
+// router's, bounded a node at a time (internal/estate's ReadAttempt and
+// writeAttempt). A step past its deadline says so on its record: a rules run
+// fails with the reason on every class, a model pass's summary gives it, and a
+// report is written without its summary.
 //
 // # What it never does
 //
@@ -59,7 +78,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
@@ -75,12 +96,20 @@ var log = logging.Get("advisor.duty")
 const Tick = time.Minute
 
 // LeaseTTL is how long a holder's claim lasts unrenewed: three ticks, so a node
-// that stops is replaced within three minutes and a slow tick never loses it.
+// that stops is replaced within three minutes, and a renewal that fails has another
+// before the claim runs out.
 const LeaseTTL = 3 * Tick
 
 // RulePassEvery is the rule pass's backstop when nothing changes: the evidence
 // classes read a week, so an hour moves their counts by little.
 const RulePassEvery = time.Hour
+
+// EngineEvery is how close together runs for what the engine says of itself may
+// come. One fault says it several ways over some minutes (its errors, then the
+// alarm, then a node that restarts and is not heard from), and every run reads the
+// company's whole week, on a fleet that is struggling already. Five minutes takes a
+// fault in as one run or two.
+const EngineEvery = 5 * time.Minute
 
 // ModelPassHour is the company-clock hour the daily model pass starts at,
 // before a working day, after the night's schedules have run.
@@ -116,15 +145,25 @@ type Reader interface {
 	// Observe reads the company once at now: every finding the rule groups
 	// observe, the sources it could not read, and the subjects the company has.
 	Observe(ctx context.Context, now time.Time) (Observed, error)
-	// Signature is a cheap read of everything the setup group reads, which
-	// changes when any of it does.
-	Signature(ctx context.Context) (string, error)
+	// Signature is a cheap read of what a run is worth starting early for.
+	Signature(ctx context.Context) (Signature, error)
 	// Holds asks a finding's premise again: whether it holds now.
 	Holds(ctx context.Context, p advisor.Premise) (bool, error)
 	// Week reads the week [from, to) a report is written for: its numbers,
 	// and the sources it could not read; [advisor.ErrWeekUnmeasured] for a
 	// week the company's records do not reach back over all of.
 	Week(ctx context.Context, from, to time.Time) ([]advisor.Metric, []string, error)
+}
+
+// Signature is what a run is worth starting early for, in two halves, each a digest
+// that changes when any of it does.
+type Signature struct {
+	// Setup is what people and integrations change, which starts a run on the next
+	// tick: whoever changed it is waiting to see what it did.
+	Setup string
+	// Engine is what the engine says of itself, which starts one at most every
+	// [EngineEvery].
+	Engine string
 }
 
 // DayReader is a [Reader] that reads a week day by day as well: each company
@@ -173,6 +212,10 @@ type ModelRun struct {
 	// Partial reports a pass its bound cut short that listed what it had:
 	// its findings open or refresh, and nothing it did not list closes.
 	Partial bool
+	// Failed reports a pass that came to no end of its own: its model did not answer,
+	// or the company's budget was spent. It is worth trying again, where another after
+	// one that reached its ceiling costs as much and comes to the same.
+	Failed bool
 }
 
 // Log is the advisor log as the duty reads and writes it.
@@ -188,7 +231,8 @@ type Log interface {
 	Requested(ctx context.Context) ([]Request, error)
 	// Record publishes one transition decided at now.
 	Record(ctx context.Context, t advisor.Transition, now time.Time) error
-	// RecordRun publishes how one run ended.
+	// RecordRun publishes how one run ended, once: [advisordomain.ErrInvalid] is a record
+	// the log will never take, and any other error may have been taken.
 	RecordRun(ctx context.Context, r Run) error
 	// Expire publishes the day's retention at now, once a day.
 	Expire(ctx context.Context, now time.Time) error
@@ -212,6 +256,14 @@ type Log interface {
 	// Explain writes the model's explanation of a finding's verdict; one
 	// whose verdict moved since is left for the next pass.
 	Explain(ctx context.Context, e advisor.Explained) error
+	// Looks is the newest looks, each with the findings it was begun for.
+	Looks(ctx context.Context) ([]advisor.LookRun, error)
+	// BeginLook writes that run begins to look into findings.
+	BeginLook(ctx context.Context, run string, findings []string) error
+	// KeepLook writes what a look into one finding came to, given at given: however often it
+	// is written so, it is kept once. A finding the log no longer holds is let go, and its
+	// errors are [Log.RecordRun]'s.
+	KeepLook(ctx context.Context, given time.Time, l advisor.Looked) error
 }
 
 // Line is one line of a deep run's progress: when, what it says, what step it
@@ -265,6 +317,9 @@ type Run struct {
 	Model any
 	// Kind is what the run did: the rules (the empty kind), or a deep run.
 	Kind advisordomain.RunKind
+	// found is what its model found, which the log is given before the record: nil where
+	// no model ran, or came to no end of its own.
+	found *found
 }
 
 // Count is how many findings of the run took step, every scope together.
@@ -311,6 +366,8 @@ type Duty struct {
 	Model ModelPass
 	// Deep is the Advisor's investigation, nil where none runs (ADR-0166).
 	Deep DeepPass
+	// Look looks into what the rules offer no change for, nil where nothing does.
+	Look LookPass
 	// Claim claims or renews the lease, nil on a node with no fleet.
 	Claim func(ctx context.Context) (bool, error)
 	// NewID mints a run's id.
@@ -321,17 +378,22 @@ type Duty struct {
 	// judged on (the engine's FleetTime).
 	Fleet fleettime.Clock
 
-	signature string
-	// reported is the week whose report this holder saw written.
+	signature Signature
+	// reported is the week whose report this holder saw written, and composed the report
+	// the log has not said it took, whose summary is paid for.
 	reported string
-	// deep is the deep run in flight on this holder.
+	composed *advisor.Report
+	// deep is the deep run in flight on this holder, and look the look.
 	deep deepState
+	look lookState
 }
 
-// Serve runs the duty until ctx ends.
+// Serve runs the duty until ctx ends, and returns once nothing it started runs on.
 func (d *Duty) Serve(ctx context.Context) {
 	t := time.NewTicker(Tick)
 	defer t.Stop()
+	defer d.cancelLook()
+	defer d.cancelDeep()
 	for {
 		if err := d.Step(ctx); err != nil && ctx.Err() == nil {
 			log.WarnContext(ctx, "advisor_duty_step_failed", "error", err.Error())
@@ -344,75 +406,145 @@ func (d *Duty) Serve(ctx context.Context) {
 	}
 }
 
-// Step is one tick: claim the lease, then run what is due.
+// Step is one tick: claim the lease, then do what is due while it is held.
 func (d *Duty) Step(ctx context.Context) error {
-	if d.Claim != nil {
-		at := d.Now().UTC()
-		held, err := d.Claim(ctx)
-		if err != nil {
-			// UNRENEWED FOR ITS TTL the lease may be a peer's, which closes
-			// or resumes the deep run here: it stops.
-			if !d.holds(d.Now().UTC()) {
-				d.cancelDeep()
-			}
-			return fmt.Errorf("claim the advisor's lease: %w", err)
-		}
-		if !held {
-			// A peer runs it, and this node's setup signature would be
-			// stale when it next takes over: forget it. A deep run in
-			// flight here is the new holder's to run again.
-			d.signature = ""
-			d.claimed(time.Time{})
-			d.cancelDeep()
-			return nil
-		}
+	held, err := d.renew(ctx)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("claim the advisor's lease: %w", err)
+	case held:
+		held, err = d.tick(ctx)
+	}
+	if !held {
+		// A PEER RUNS IT, OR MAY: what flies or waits here is its to close and to run again,
+		// and this node's signature would be stale by the time it holds the lease next.
+		d.signature = Signature{}
+		d.cancelDeep()
+		d.cancelLook()
+	}
+	return err
+}
+
+// renew claims the lease, or claims it again, and answers whether it is provably this
+// holder's: a claim nobody answered leaves it so for the rest of its TTL.
+func (d *Duty) renew(ctx context.Context) (bool, error) {
+	if d.Claim == nil {
+		return true, nil
+	}
+	at := d.Now()
+	held, err := d.Claim(ctx)
+	switch {
+	case err != nil:
+		return d.holds(), err
+	case held:
 		d.claimed(at)
+	default:
+		d.claimed(time.Time{})
 	}
-	if d.deepFlying() {
-		// THE LEASE IS RENEWED, and nothing else runs beside the deep run.
-		return nil
+	return held, nil
+}
+
+// errLeaseLost is a step stopped as its lease was lost.
+var errLeaseLost = errors.New("the advisor's lease was lost during a step, which stopped: the next holder runs it again")
+
+// tick does what is due, renewing the lease beside it, and answers whether it is still held.
+// A step takes minutes where the model passes, many times the lease's TTL: were the lease to
+// run out under it, a peer would run the same again, and a look beside it would lose its
+// answers. What starts here flies under ctx, and the rest ends with the lease.
+func (d *Duty) tick(ctx context.Context) (bool, error) {
+	step, stop := context.WithCancel(ctx)
+	defer stop()
+	held := true
+	var renewing sync.WaitGroup
+	if d.Claim != nil {
+		renewing.Go(func() { held = d.keepRenewing(step, stop) })
 	}
-	now := d.Now().UTC()
-	kept := d.recordKept(ctx)
+	err := d.writeKept(step)
+	// NOTHING STARTS BESIDE A DEEP RUN.
+	if !d.deepFlying() {
+		err = errors.Join(err, d.runDue(step, ctx, d.Now().UTC()))
+		// WHAT RAN TOOK ITS TIME, minutes where the model passed, so the look reads the clock anew.
+		err = errors.Join(err, d.lookInto(step, ctx, d.Now().UTC()))
+	}
+	stop()
+	renewing.Wait()
+	if !held {
+		return false, errLeaseLost
+	}
+	return true, err
+}
+
+// keepRenewing renews the lease every [Tick] until step ends, and ends it with stop where the
+// lease is lost. It answers whether the lease is still held.
+func (d *Duty) keepRenewing(step context.Context, stop context.CancelFunc) bool {
+	t := time.NewTicker(Tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-step.Done():
+			return true
+		case <-t.C:
+		}
+		held, err := d.renew(step)
+		if !held {
+			stop()
+			return false
+		}
+		if err != nil && step.Err() == nil {
+			log.WarnContext(step, "advisor_lease_not_renewed", "error", err.Error())
+		}
+	}
+}
+
+// writeKept writes again what the log did not say it took: a look's answers, then what each
+// run's model found and how the run ended.
+func (d *Duty) writeKept(ctx context.Context) error {
+	return errors.Join(d.keepWaiting(ctx), d.recordKept(ctx))
+}
+
+// runDue runs what is due at now: what people pressed, else the rules, the model pass and the
+// deep run, each by its cadence. A deep run flies under flights.
+func (d *Duty) runDue(ctx, flights context.Context, now time.Time) error {
 	all, err := d.Log.Requested(ctx)
 	if err != nil {
-		return errors.Join(kept, fmt.Errorf("read the requested runs: %w", err))
+		return fmt.Errorf("read the requested runs: %w", err)
 	}
 	if len(all) > 0 {
-		return errors.Join(kept, d.pressed(ctx, now, all))
+		return d.pressed(ctx, flights, now, all)
 	}
 	last, err := d.cadence(ctx)
 	if err != nil {
-		return errors.Join(kept, fmt.Errorf("read when each group last ran: %w", err))
+		return fmt.Errorf("read when each group last ran: %w", err)
 	}
-	resumed, unowned := d.closeUnowned(ctx, now, last)
+	resumed, unowned := d.closeUnowned(ctx, flights, now, last)
 	if resumed {
-		return errors.Join(kept, unowned)
+		return unowned
 	}
-	kept = errors.Join(kept, unowned)
 	signature, err := d.Read.Signature(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_setup_signature_unread", "error", err.Error())
+		log.WarnContext(ctx, "advisor_signature_unread", "error", err.Error())
 	}
 	trigger := TriggerSchedule
 	rules := last.due(string(advisor.GroupEvidence), RulePassEvery) ||
 		last.due(string(advisor.GroupSetup), RulePassEvery)
-	if !rules && err == nil && signature != d.signature {
+	if !rules && err == nil && (signature.Setup != d.signature.Setup ||
+		signature.Engine != d.signature.Engine && last.due(string(advisor.GroupSetup), EngineEvery)) {
 		rules, trigger = true, TriggerEvent
 	}
 	if d.deepDue(last) {
-		d.startDeep(ctx, now, TriggerSchedule, "", []string{d.NewID()}, nil)
-		return kept
+		d.startDeep(flights, now, TriggerSchedule, "", []string{d.NewID()}, nil)
+		return unowned
 	}
-	model := d.Model != nil && d.Model.Assigned() && last.before(string(advisor.GroupModel), d.slot(last.at()))
+	model := d.passDue(last)
 	if !rules && !model {
-		return errors.Join(kept, d.report(ctx, now))
+		return errors.Join(unowned, d.report(ctx, now))
 	}
-	if err == nil {
+	// TAKEN BY THE RUN THAT READS IT: a model pass alone reads none of it.
+	if err == nil && rules {
 		d.signature = signature
 	}
 	run := d.run(ctx, now, rules, model, trigger, "", d.NewID())
-	return errors.Join(kept, d.conclude(ctx, run), d.Log.Expire(ctx, now), d.report(ctx, now))
+	return errors.Join(unowned, d.conclude(ctx, run), d.Log.Expire(ctx, now), d.report(ctx, now))
 }
 
 // report writes the last whole week's report once it is due: on the Monday
@@ -423,13 +555,37 @@ func (d *Duty) report(ctx context.Context, now time.Time) error {
 	if now.Before(due) || d.reported == week {
 		return nil
 	}
+	// COMPOSED ONCE, however often the log is away as it is written: its summary is paid for.
+	if d.composed == nil || d.composed.Week != week {
+		r, err := d.compose(ctx, now, week, from, to)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			d.reported = week
+			return nil
+		}
+		d.composed = r
+	}
+	err := d.Log.WriteReport(ctx, *d.composed)
+	if err != nil {
+		err = fmt.Errorf("write the report of %s: %w", week, err)
+	}
+	if err == nil || refused(err) {
+		// ONE THE LOG REFUSES is given up on this holder: composed again it would say the same.
+		d.reported, d.composed = week, nil
+	}
+	return err
+}
+
+// compose is the report of the week [from, to), nil where it has one or can have none.
+func (d *Duty) compose(ctx context.Context, now time.Time, week string, from, to time.Time) (*advisor.Report, error) {
 	written, err := d.Log.Report(ctx, week)
 	if err != nil {
-		return fmt.Errorf("read the report of %s: %w", week, err)
+		return nil, fmt.Errorf("read the report of %s: %w", week, err)
 	}
 	if written != nil {
-		d.reported = week
-		return nil
+		return nil, nil
 	}
 	metrics, unread, err := d.Read.Week(ctx, from, to)
 	switch {
@@ -437,23 +593,22 @@ func (d *Duty) report(ctx context.Context, now time.Time) error {
 		// A WEEK BEFORE THE COMPANY, or one it began within: its numbers
 		// would read as a measured week, so it has no report.
 		log.InfoContext(ctx, "advisor_report_week_unmeasured", "week", week)
-		d.reported = week
-		return nil
+		return nil, nil
 	case err != nil:
-		return fmt.Errorf("read the week %s: %w", week, err)
+		return nil, fmt.Errorf("read the week %s: %w", week, err)
 	}
 	tally, err := d.Log.Tally(ctx, from, to)
 	if err != nil {
-		return fmt.Errorf("count the findings of %s: %w", week, err)
+		return nil, fmt.Errorf("count the findings of %s: %w", week, err)
 	}
 	live, err := d.Log.Live(ctx)
 	if err != nil {
-		return fmt.Errorf("read the open findings for %s: %w", week, err)
+		return nil, fmt.Errorf("read the open findings for %s: %w", week, err)
 	}
 	before, _, _, _ := advisor.ReportWeek(from, d.Zone())
 	last, err := d.Log.Report(ctx, before)
 	if err != nil {
-		return fmt.Errorf("read the report of %s: %w", before, err)
+		return nil, fmt.Errorf("read the report of %s: %w", before, err)
 	}
 	r := advisor.Report{Week: week, From: from, To: to, Metrics: advisor.Against(metrics, last),
 		Unread: unread, Tally: tally, Top: advisor.TopOf(live, to), Days: d.days(ctx, week, from, to)}
@@ -468,11 +623,7 @@ func (d *Duty) report(ctx context.Context, now time.Time) error {
 		}
 		r.Summary = summary
 	}
-	if err := d.Log.WriteReport(ctx, r); err != nil {
-		return fmt.Errorf("write the report of %s: %w", week, err)
-	}
-	d.reported = week
-	return nil
+	return &r, nil
 }
 
 // days is the week [from, to) day by day, where the reader reads days: a
@@ -489,6 +640,35 @@ func (d *Duty) days(ctx context.Context, week string, from, to time.Time) []advi
 		return nil
 	}
 	return days
+}
+
+// PassRetry is how soon at the soonest a daily pass that failed is tried again. The wait is as
+// long as the day has gone without one where that is longer, so it doubles: a model that is away
+// all day is asked six times, and one back within the hour is asked at its end.
+const PassRetry = time.Hour
+
+// passOwed reports whether the day's pass is still to be made: since its slot none is over, and
+// no investigation concluded, which reads more than it does.
+func (d *Duty) passOwed(last cadence) bool {
+	if d.Model == nil || !d.Model.Assigned() {
+		return false
+	}
+	slot := d.slot(last.at())
+	return last.before(string(advisor.GroupModel), slot) && last.before(PassScope, slot)
+}
+
+// passDue reports whether the day's pass is to be made now: at its slot, and again where it
+// failed once its wait is over ([PassRetry]).
+func (d *Duty) passDue(last cadence) bool {
+	if !d.passOwed(last) {
+		return false
+	}
+	slot := d.slot(last.at())
+	if last.before(PassTriedScope, slot) {
+		return true
+	}
+	ago := last.last[PassTriedScope].Age(last.fleet)
+	return ago >= PassRetry && ago >= last.at().Sub(slot)-ago
 }
 
 // slot is the latest model pass start at or before now, on the company clock.
@@ -519,10 +699,27 @@ type cadence struct {
 }
 
 // cadence reads when each scope and group last concluded, on a reading of the
-// fleet's time pinned now.
+// fleet's time pinned now. A pass whose record waits for the log was made all the
+// same; what the rules concluded is the log's alone to say, since a run of theirs
+// costs nothing to make again.
 func (d *Duty) cadence(ctx context.Context) (cadence, error) {
 	last, err := d.Log.LastDone(ctx)
-	return cadence{last: last, fleet: advisor.FleetReading(d.Fleet)}, err
+	if err != nil {
+		return cadence{}, err
+	}
+	out := cadence{last: map[string]fleettime.Started{}, fleet: advisor.FleetReading(d.Fleet)}
+	maps.Copy(out.last, last)
+	d.deep.mu.Lock()
+	defer d.deep.mu.Unlock()
+	for _, run := range d.deep.unrecorded {
+		for _, s := range run.Scopes {
+			paid := MarksAPass(s.Scope) || s.Scope == DeepScope || s.Scope == string(advisor.GroupModel)
+			if paid && run.EndedAt.After(out.last[s.Scope]) {
+				out.last[s.Scope] = run.EndedAt
+			}
+		}
+	}
+	return out, nil
 }
 
 // due reports whether scope last concluded at least every ago, or never: its
@@ -551,6 +748,8 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 	reading := advisor.Reading{At: now, Fleet: advisor.FleetReading(d.Fleet)}
 	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: reading.Fleet.Started(), Status: RunDone}
 	defer func() { run.EndedAt = d.ended(run.StartedAt) }()
+	// WHAT IT OPENS is asked about at once ([Duty.lookInto]).
+	defer d.askLook()
 	var observed []advisor.Observation
 	if rules {
 		observeCtx, cancel := deadline(ctx, ObserveFor, "the rule pass's reading")
@@ -574,7 +773,10 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 		}
 	}
 	if model {
-		observed = append(observed, d.modelPass(ctx, now, &reading, &run)...)
+		// WRITTEN BEFORE THE RULES' STEPS, which close what a rule says of the same.
+		if err := d.modelPass(ctx, now, reading.Fleet, &run); err != nil {
+			log.WarnContext(ctx, "advisor_findings_wait_for_the_log", "run", id, "error", err.Error())
+		}
 	}
 	if len(reading.Groups) == 0 {
 		return run
@@ -588,7 +790,7 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 		run.Status = RunFailed
 		return run
 	}
-	run.Scopes = scopesOf(reading)
+	run.Scopes = append(run.Scopes, scopesOf(reading)...)
 	moved := map[string]bool{}
 	for _, t := range advisor.Reconcile(live, observed, reading) {
 		if err := d.Log.Record(ctx, t, now); err != nil {
@@ -598,11 +800,7 @@ func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigge
 		if t.Stored != nil {
 			moved[t.Stored.ID] = true
 		}
-		f := t.Observed
-		if f == nil {
-			f = &t.Stored.Observation
-		}
-		scope := advisor.ScopeOf(f.Finding)
+		scope := advisor.ScopeOf(about(t).Finding)
 		for i := range run.Scopes {
 			if run.Scopes[i].Scope == scope {
 				run.Scopes[i].Steps[t.Step]++
@@ -686,8 +884,9 @@ func (d *Duty) recheckPremises(ctx context.Context, now time.Time, live []adviso
 	return scope
 }
 
-// modelPass runs the model, adding its group to reading where it concluded.
-func (d *Duty) modelPass(ctx context.Context, now time.Time, reading *advisor.Reading, run *Run) []advisor.Observation {
+// modelPass makes the day's pass for run and writes what it found, answering why not where the
+// log has yet to take it. One whose findings so far cannot be read is not made, at no cost.
+func (d *Duty) modelPass(ctx context.Context, now time.Time, fleet fleettime.Clock, run *Run) error {
 	dismissed, err := d.Log.Dismissed(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "advisor_dismissed_unread", "error", err.Error())
@@ -702,19 +901,20 @@ func (d *Duty) modelPass(ctx context.Context, now time.Time, reading *advisor.Re
 	defer cancel()
 	pass, err := d.Model.Run(passCtx, now, dismissed, live)
 	run.Model = pass.Summary
+	run.Scopes = append(run.Scopes, marked(PassTriedScope))
 	if err != nil {
 		log.WarnContext(ctx, "advisor_model_pass_failed", "error", err.Error())
 		return nil
 	}
-	for _, e := range pass.Explained {
-		if err := d.Log.Explain(ctx, e); err != nil {
-			log.WarnContext(ctx, "advisor_explanation_not_recorded", "finding", e.ID, "error", err.Error())
-		}
+	if !pass.Failed {
+		run.Scopes = append(run.Scopes, marked(PassScope))
 	}
+	reading := advisor.Reading{At: now, Fleet: fleet}
 	if pass.Concluded {
-		reading.Groups = append(reading.Groups, advisor.GroupModel)
+		reading.Groups = []advisor.Group{advisor.GroupModel}
 	}
-	return pass.Observations
+	d.finds(run, reading, pass)
+	return d.settle(ctx, run.found)
 }
 
 // scopesOf is every scope of every group r ran, done or unread.

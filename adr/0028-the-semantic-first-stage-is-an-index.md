@@ -27,8 +27,11 @@ out of the k-means and never counted as their own answer), and PUBLISHES it as
 a record on the vector log; every holder's applier installs it, files each
 vector written after it as it is written, and re-files the older rows as
 reassign records say. The index's generation is the centroids record's own
-position, which the broker mints once, so two trainings are two generations
-rather than one number with two meanings. Filing is integer Hamming arithmetic
+position, whose sequence the broker mints once, so on every node two trainings
+are two generations rather than one number with two meanings. A record about an index names it by
+that record's sequence and its centroids' digest, never by the generation: each
+node re-anchors its own copy of the vector log, so one index can stand at two
+generations in one fleet. Filing is integer Hamming arithmetic
 with the lowest list winning a tie, so every holder files every row in the
 same list on every architecture.
 

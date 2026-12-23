@@ -35,19 +35,26 @@ type keyState struct {
 
 	// ineffective is every fix, by digest, that did not take effect.
 	ineffective []string
+
+	// lookedEpisode is the episode the model looked into last, and lookUntil when
+	// an episode of the key stops opening with that look, on the log's clock.
+	lookedEpisode string
+	lookUntil     int64
 }
 
 // loadKey reads one key's row by its id.
 func loadKey(ctx context.Context, tx *sql.Tx, keyID string) (keyState, error) {
 	var (
-		k                          keyState
-		current, severity, episode sql.NullString
-		ineffective                string
+		k                                  keyState
+		current, severity, episode, looked sql.NullString
+		lookUntil                          sql.NullInt64
+		ineffective                        string
 	)
 	err := tx.QueryRowContext(ctx, `
-		SELECT version, episodes, current_episode, hold_until, hold_severity, hold_episode, ineffective
+		SELECT version, episodes, current_episode, hold_until, hold_severity, hold_episode, ineffective,
+			looked_episode, look_until
 		FROM advisor_keys WHERE key_id = ?`, keyID).Scan(&k.version, &k.episodes, &current, &k.hold,
-		&severity, &episode, &ineffective)
+		&severity, &episode, &ineffective, &looked, &lookUntil)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return keyState{}, nil
@@ -56,6 +63,7 @@ func loadKey(ctx context.Context, tx *sql.Tx, keyID string) (keyState, error) {
 	}
 	k.found, k.current = true, current.String
 	k.holdSeverity, k.holdEpisode = Severity(severity.String), episode.String
+	k.lookedEpisode, k.lookUntil = looked.String, lookUntil.Int64
 	if err := json.Unmarshal([]byte(ineffective), &k.ineffective); err != nil {
 		return keyState{}, fmt.Errorf("advisordomain: key %s's ineffective fixes do not decode: %w", keyID, err)
 	}
@@ -79,6 +87,25 @@ func (k keyState) holds(severity Severity, logNow time.Time) bool {
 // clock: the key holds a hold that lapses, and severity does not outrank it.
 func (k keyState) datedHold(severity Severity) bool {
 	return k.hold.Valid && k.hold.Int64 != 0 && severity.Rank() <= k.holdSeverity.Rank()
+}
+
+// standingLook is the look an episode of the key opening at `at` starts with, as a
+// row keeps it, and the log's stamp of it: the last one's until its span is out.
+// It reads the episode looked into, so a look an episode started with is not
+// carried on past that span.
+func (k keyState) standingLook(ctx context.Context, tx *sql.Tx, at int64) (look string, stamped int64, err error) {
+	if k.lookedEpisode == "" || at >= k.lookUntil {
+		return "", 0, nil
+	}
+	err = tx.QueryRowContext(ctx, `SELECT look, looked_at FROM advisor_findings WHERE id = ?`,
+		k.lookedEpisode).Scan(&look, &stamped)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", 0, nil
+	case err != nil:
+		return "", 0, fmt.Errorf("advisordomain: read the look into episode %s: %w", k.lookedEpisode, err)
+	}
+	return look, stamped, nil
 }
 
 // withIneffective is the key's ineffective list with digest added once, as a

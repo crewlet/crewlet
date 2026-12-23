@@ -3,7 +3,9 @@ package provenance
 import (
 	"crypto/rand"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -110,9 +112,10 @@ const (
 	SourceChangeReview      Source = "change_review"
 	SourceChangeComment     Source = "change_comment"
 	// SourceAPIAnswer is an API's answer: a route's own JSON the Dashboard
-	// Assistant read as the person it acts for, or a growth vendor's answer
-	// an agent's tool read (ADR-0170), carrying whatever text its records
-	// hold, which colleagues, customers and vendors wrote.
+	// Assistant read as the person it acts for, a question of the engine's the
+	// Advisor's model asked, or a growth vendor's answer an agent's tool read
+	// (ADR-0170), carrying whatever text its records hold, which colleagues,
+	// customers and vendors wrote.
 	SourceAPIAnswer Source = "api_answer"
 	// SourcePageContext is what the person's open screen told the assistant
 	// about itself: its title, filters and selection, whose labels are names
@@ -484,6 +487,62 @@ func nextMarker(s, opening, closing string) (int, bool) {
 		return o, true
 	}
 	return c, false
+}
+
+// MaxPlaceRunes bounds the part of an item a comment is said to be on as a reader is
+// shown it ([Place]): past a file's path in any tree somebody works in, and a
+// quarter of a comment's own words, so a long one never crowds them out.
+const MaxPlaceRunes = 256
+
+// OneLine is value, a name, a title or a path somebody else chose, as the engine
+// may write it in a line of its own outside every fence: on one line, at most
+// limit characters of it, defused under b, and "" where nothing is left to show. A
+// line break could otherwise end the engine's line and open another, and a rune
+// with no glyph (a format or private-use one) shows as U+FFFD: it hides what a
+// reader sees, and quoting would spell it as up to ten.
+func OneLine(b Boundary, value string, limit int) string {
+	value = strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
+			return ' '
+		case !unicode.IsGraphic(r):
+			return unicode.ReplacementChar
+		}
+		return r
+	}, value))
+	if runes := []rune(value); len(runes) > limit {
+		value = string(runes[:limit])
+	}
+	if value == "" {
+		return ""
+	}
+	return Neutralise(b, value)
+}
+
+// Quoted is [OneLine] in quotes, which say where a value ends that could read as
+// the engine's own words, "" for nothing to show.
+func Quoted(b Boundary, value string, limit int) string {
+	shown := OneLine(b, value, limit)
+	if shown == "" {
+		return ""
+	}
+	return strconv.QuoteToGraphic(shown)
+}
+
+// Place is on, the part of an item a comment was written on, as [Quoted] shows it.
+func Place(b Boundary, on string) string {
+	return Quoted(b, Shortened(on, MaxPlaceRunes), MaxPlaceRunes)
+}
+
+// Shortened is value held to limit characters with its middle left out, so a long
+// path keeps the line it ends in.
+func Shortened(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	head := (limit - 1) / 2
+	return string(runes[:head]) + "…" + string(runes[len(runes)-(limit-1-head):])
 }
 
 // Neutralise applies the fence's two escapes without the fence.

@@ -7,8 +7,15 @@ import (
 )
 
 // codexMemoryDirs are the directories under Codex's home it keeps its memory
-// in, by the version of it a person chose, the newest its default.
-var codexMemoryDirs = []string{"memories", "memories_v2"}
+// in, by the version of it a person chose; codexMemoryDir is the newest's, its
+// default.
+var codexMemoryDirs = []string{"memories", codexMemoryDir}
+
+const codexMemoryDir = "memories_v2"
+
+// codexMemoryStores are the databases Codex keeps the jobs of each in, beside its
+// own state.
+var codexMemoryStores = []string{"memories_1.sqlite", codexMemoryDatabase}
 
 // codexBaselineFile is the stored path of the file naming the baseline of the
 // memory directory dir: the git tree Codex last consolidated, an id and no

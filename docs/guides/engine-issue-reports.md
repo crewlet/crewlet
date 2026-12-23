@@ -1,8 +1,10 @@
 # Engine Issue Reports
 
-A company can opt in to having its engine file an anonymous issue on [`crewlet/crewlet`](https://github.com/crewlet/crewlet/issues?q=label%3Aauto-report) when it detects a defect in itself. The same defect on any number of engines is one issue. It is **off by default**, and only an administrator can turn it on.
+Every engine looks for defects in its own code. It keeps a record of each for your company, lists them in **Settings › Diagnostics**, and the Advisor makes [a finding](advisor.md#patterns-the-engine-is-handling) of each, with an issue drafted for you to file.
 
-This is not telemetry. Nothing is sent about how the company uses the engine (no counts of turns or seats, timings or features). A report exists only because a defect crossed a threshold.
+A company can opt in to having its engine tell the project by itself: it then files an anonymous issue on [`crewlet/crewlet`](https://github.com/crewlet/crewlet/issues?q=label%3Aauto-report). The same defect on any number of engines is one issue. That is **off by default**, and only an administrator can turn it on.
+
+This is not telemetry. Nothing is recorded or sent about how the company uses the engine (no counts of turns or seats, timings or features). A record exists only because a defect crossed a threshold.
 
 ```mermaid
 flowchart LR
@@ -15,7 +17,7 @@ The engine holds no GitHub credential. A small relay holds one and files the iss
 
 ## Turning it on or off
 
-**Settings › Diagnostics** has the switch, the exact JSON a report would send, and every report your company has sent. Or set it in the company document:
+**Settings › Diagnostics** has the switch, the exact JSON a report would send, and every defect the engine found, each with its report and whether it was sent. Or set it in the company document:
 
 ```yaml
 diagnostics:
@@ -25,9 +27,9 @@ diagnostics:
 
 Only an administrator can change it. A lead's write that touches it is refused like any other setting's, and the change is a revision like any other.
 
-Off means off. Nothing is counted, kept or sent, and a revision that turns it off cancels a send under way and forgets what was counted.
+Off means nothing is sent, and a revision that turns it off cancels a send under way. What the engine finds is still recorded for your company alone.
 
-Each node keeps the setting it last applied in an `issue-reports` folder beside its database (the directory of `store.path`), readable by the engine's user alone. While it says on, the Go runtime also writes a crash's output there, so the next start can report a crash that ended the process, an early-boot one included. A release tag's build also leaves a note there when a schema migration stops the node starting: which file, after which, and the driver's class of refusal. The next process's first revision decides: on reads each once and deletes it, off deletes it unread. With it off, nothing is written.
+A crash that ends the process is recorded by the node's next start, an early-boot one included: the Go runtime writes its output to an `issue-reports` folder beside the node's database (the directory of `store.path`), readable by the engine's user alone. A release tag's build also leaves a note there when a schema migration stops the node starting: which file, after which, and the driver's class of refusal. The next process reads each once, as it applies its first revision, and deletes it.
 
 ## Which builds report
 
@@ -38,7 +40,7 @@ Only a build of readable code from an unmodified tree sends anything:
 - `go install`, whose module checksum identifies the code. It records no commit, so the relay resolves its version to one;
 - a clean build of this repository's code, whose module pseudo-version, such as `v0.1.1-0.20261106203610-4fa80e3baf3d`, states the commit it recorded.
 
-Any other build stays inert with the setting on, and Settings › Diagnostics says so and why:
+Any other build sends nothing with the setting on, and Settings › Diagnostics says so and why. It still records what it finds. Such a build is:
 
 - a development build: version `dev` or `(devel)`, any version of no shape above, or a hash that is not the commit it recorded;
 - a build from a tree with uncommitted changes, whatever its version says;
@@ -108,7 +110,7 @@ No filter is relied on: a report's type has no field that could hold such text. 
 | `turn.failure_loop` | One seat's turns failed 5 times in a row within an hour at the same function, with an error the engine could not attribute to a provider, credential, budget, box or environment, and that was no panic (reported as `engine.panicked`, never counted here); or a message on a seat's inbox used up its whole delivery budget on such failures, reported at once with `message_lost` set. Each function is its own issue. The function is the one the failure left the engine's code through, as recorded while the error passes; where none recorded it, the report names the class's own site |
 | `queue.dead_lettered` | A message on a seat's inbox used up its whole delivery budget on hand-backs (deliveries returned to the queue rather than run), while no node was draining and every node ran one build. `defer_cause` says why the last was handed back (`seat_moved`, `shedding`, `pause_unread`, `executor_holds`, `hold_refused`, `parked`, `answer_owed` or `draining`); each cause is its own issue |
 | `engine.panicked` | A panic was recovered where the engine contains one; `scope` says where: a turn, a tool call, a prefetched context block, a seat's loop, a queue handler or listener, the coordination store, a push's hook, an exchange relayed from another node, an API request, a live socket's frame, a pass of a loop serving every socket (the health tick, the chat fan-out and read-state watch, an artifact room's decision), or the take of a run's session out of its box (`session_take`: the scrub of its archive, or the meter beside it). `panic_kind` is from a closed list (nil dereference, index or slice out of range, nil map write, failed type assertion, division by zero, closed channel, panic raised on purpose, or another runtime error); the panic's value is never read. Each function that panics is its own issue. A panic in code that reads input from outside your company before authentication (webhook receivers, sign-in, credential, token and signature checks, a box's routes, every route served without a credential) is sent with its function alone and no frames |
-| `process.crashed` | The process ended on a crash the Go runtime could not recover from, found by the node's next start ([turning it on or off](#turning-it-on-or-off)). `fatal_kind` says what: a panic nothing recovered (with its `panic_kind`), a map used by two goroutines at once, a lock or wait group misused, a stack past its limit, a native library's fault, every goroutine asleep, or another fatal error; each is its own issue per function. It names the engine function on top of the crashing goroutine and up to five frames. Never reported: a host that ran out of memory or threads, or a process stopped from outside (a kill, a node drain, an unclean shutdown). A crash with any frame in code that reads input from outside your company before authentication, or that runs a tool call on arguments a model chose, is never sent: it is kept in your company's record as `Kept private`, and Settings › Diagnostics offers to copy it into a [private report](https://github.com/crewlet/crewlet/security/advisories/new), since whoever can steer such a crash can stop every node |
+| `process.crashed` | The process ended on a crash the Go runtime could not recover from, found by the node's next start ([turning it on or off](#turning-it-on-or-off)). `fatal_kind` says what: a panic nothing recovered (with its `panic_kind`), a map used by two goroutines at once, a lock or wait group misused, a stack past its limit, a native library's fault, every goroutine asleep, or another fatal error; each is its own issue per function. It names the engine function on top of the crashing goroutine and up to five frames. Never reported: a host that ran out of memory or threads, or a process stopped from outside (a kill, a node drain, an unclean shutdown). A crash with any frame in code that reads input from outside your company before authentication, or that runs a tool call on arguments a model chose, is never sent, whatever is found of it later: it is kept in your company's record as `Kept private`, and Settings › Diagnostics and the Advisor's finding offer to copy it into a [private report](https://github.com/crewlet/crewlet/security/advisories/new), since whoever can steer such a crash can stop every node |
 | `store.migration_failed` | A numbered schema migration of a release tag's build failed on a node's database, reported on the node's next successful start. The site is the migration file, `from_migration` the last file the database had applied, and `sql_error_class` the driver's class of refusal (`constraint`, `statement`, `misuse` or `other`); each file is its own issue. A busy, read-only or damaged file, a disk that is full, at its quota or read-only, and a cancelled start are the host's and never reported, nor is any non-release build (upgrades between unreleased builds are unsupported). The data that made it fail never leaves the node |
 
 A failure the engine can attribute to something outside it is never reported: a spent plan, a refused credential, an unreachable sandbox host, or an outage of the engine's environment (coordination store not answering, no data node serving, a busy store, the event queue down, a full, read-only or failing disk). Each is recorded under a kind of its own rather than `error` ([how a failed turn is classified](../concepts/turn-engine.md#engine-driven-failed-outcome)).
@@ -123,7 +125,9 @@ The catalogue is one table in `internal/issuereport`, published as [`schema/issu
 
 ## How often
 
-A fingerprint is sent at most once in seven days per company, however many nodes detect it: the record is shared in the coordination store and one node wins the right to send. The relay finds the open issue by fingerprint and files nothing new, which the Reports list shows as `duplicate`. A report the relay never accepted shows as `failed` and may go again a day later. The seven days and the day are counted on the coordination store's clock from when the outcome was recorded, so no node's clock shortens them. A send whose node stopped before it settled is taken over three hours after the coordination store took its claim, by the clock of the node taking it over: an hour, and two for [the clocks](deployment.md#every-machines-clock).
+A fingerprint is sent at most once in seven days per company, however many nodes detect it: the record is shared in the coordination store and one node wins the right to send. The relay finds the open issue by fingerprint and files nothing new, which Settings › Diagnostics shows as `Already reported`. A report the relay never accepted shows as `Didn't send` and may go again a day later. The seven days and the day are counted on the coordination store's clock from when the outcome was recorded, so no node's clock shortens them. A send whose node stopped before it settled is taken over three hours after the coordination store took its claim, by the clock of the node taking it over: an hour, and two for [the clocks](deployment.md#every-machines-clock).
+
+A defect kept for your company alone shows as `Not sent`, and is recorded again at most once a day while it goes on. Turn reports on, and it goes the next time it occurs. A company keeps at most 256 records: past that a new defect takes the place of the oldest, never of one kept private.
 
 Reporting never slows a turn or fails the engine: the queue is bounded and a report past it is dropped until the defect next occurs. Sending retries a few times with jittered backoff, then stops; a failure is logged without report content.
 

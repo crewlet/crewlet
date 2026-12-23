@@ -165,8 +165,11 @@ type Stored struct {
 	Reason   CloseReason
 	ClosedAt time.Time
 	ClosedBy string
-	// OpenedAt is when the episode opened.
-	OpenedAt time.Time
+	// OpenedAt is when the episode opened, and SnoozedUntil when a person's snooze of it
+	// ends, zero where nobody snoozed it.
+	OpenedAt, SnoozedUntil time.Time
+	// Look is the last look into it, nil where none was.
+	Look *PastLook
 	// VerdictDigest is what the episode decides now, by [VerdictDigest], and
 	// ExplainedDigest the verdict the model's explanation was written for:
 	// an explanation of another verdict is not shown.
@@ -209,7 +212,7 @@ func FleetReading(fleet fleettime.Clock) fleettime.Clock {
 }
 
 // holdsOpen reports whether r, not observing f, says nothing of it: r was cut
-// short, or a cut record may have dropped f.
+// short, or it saw only part of what would show f.
 func (r Reading) holdsOpen(f Finding) bool {
 	return r.Partial || slices.ContainsFunc(r.Cuts, func(c Cut) bool { return c.Holds(f) })
 }

@@ -7,16 +7,16 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
-// boxBudget is the node's box budget, sized by the line it kept for its boxes'
-// harness runs as it started ([Engine.limitMemory]): what every launch the
-// engine weighed waits for ([agentLauncher.boxWeight]). A node that kept no
-// line admits every launch at once.
+// boxBudget is the node's box budget, of the room it had for its boxes as it
+// started ([Engine.limitMemory]): what every launch waits for, for what its run
+// needs ([agentLauncher.needs]). A node that keeps no room admits every launch at
+// once.
 func (e *Engine) boxBudget() *sandbox.BoxBudget {
-	var line int64
+	var room sandbox.BoxRoom
 	if kept := e.boxMemory.Load(); kept != nil {
-		line = kept.line
+		room = kept.room
 	}
-	return sandbox.NewBoxBudget(line, boxBudgetMeter{metrics: e.metrics})
+	return sandbox.NewBoxBudget(room, boxBudgetMeter{metrics: e.metrics})
 }
 
 // boxBudgetMeter records the node's box budget into its recorder
@@ -31,17 +31,18 @@ func (m boxBudgetMeter) BoxWaited(granted bool, waited time.Duration) {
 	if !granted {
 		outcome = "ended"
 	}
-	m.metrics.Observe(metrics.ExecutorBoxMemoryWait, waited, metrics.Attrs{"outcome": outcome})
+	m.metrics.Observe(metrics.ExecutorBoxRoomWait, waited, metrics.Attrs{"place": "node", "outcome": outcome})
 }
 
-func (m boxBudgetMeter) BoxHeld(bytes int64) {
-	m.metrics.Set(metrics.ExecutorBoxMemoryHeldBytes, float64(bytes), nil)
+func (m boxBudgetMeter) PodWaited(waited time.Duration) {
+	m.metrics.Observe(metrics.ExecutorBoxRoomWait, waited, metrics.Attrs{"place": "quota", "outcome": "admitted"})
+}
+
+func (m boxBudgetMeter) BoxHeld(held sandbox.BoxRoom) {
+	m.metrics.Set(metrics.ExecutorBoxRoomMemory, float64(held.Memory), nil)
+	m.metrics.Set(metrics.ExecutorBoxRoomCores, float64(held.CPU)/1000, nil)
 }
 
 func (m boxBudgetMeter) BoxCorrected(bytes int64) {
-	m.metrics.Add(metrics.ExecutorBoxMemoryCorrectedBytes, uint64(bytes), nil)
-}
-
-func (m boxBudgetMeter) BoxReclaimed() {
-	m.metrics.Add(metrics.ExecutorBoxMemoryReclaimed, 1, nil)
+	m.metrics.Add(metrics.ExecutorBoxRoomCorrected, uint64(bytes), nil)
 }

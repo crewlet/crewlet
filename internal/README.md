@@ -32,7 +32,7 @@
 | `atlas/codescan` | Reads a Gitlet or forge repository's deploy and dependency files into LIKELY atlas claims by exact keys only, in the repository's own voice (ADR-0133, ADR-0136). |
 | `atlaswake` | Wakes the agent seat that owns an atlas entry when it drifts, at most once a UTC day, bounded by a coordination record claimed before the publish. |
 | `atlasdomain` | The state log's thirteenth domain: what people, agents and integrations' reads tell the engine about what the company runs on, as claims on one subject an entry (ADR-0126). |
-| `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes and their history, runs, weekly reports, alarm episodes), one subject a finding key. |
+| `advisordomain` | The state log's fourteenth domain: what the Advisor found and what became of it (each finding key's episodes, runs, weekly reports, alarm episodes), and what each node's machine did. |
 | `configplane` | The control plane: how a fleet agrees which company configuration it runs, via an append-only activation pointer and per-node apply status, and the posture a node takes when it lacks the current one. |
 | `seat` | Which seats this node runs: greedy fair-share claim and give-back by lease, a freshness-based admission gate, the heartbeat and presence row, and the watchdog. |
 | `estate` | Routes every node's reads and writes of the replicated estate, signed, to the one data node (or, for git work, the Gitlet node) whose copy serves it, with read-your-writes floors and a failover rule per operation. |
@@ -131,6 +131,7 @@
 | `providers/llm/chain` | The seat's model fallback: an `llm.Provider` over its entries tried in order, per call, with a per-launch `Pick` for executors and `Unready`/`KnownLimit` to answer without a call |
 | `providers/llm/fleet` | The LLM fleet balancer: which member of a fleet of entries takes a seat job's next piece of work, from its sign-ins' readings, sit-outs and refusals, and the walk a failed call takes |
 | `providers/llm/llmtest` | A scripted-model provider for tests that drives the tool host through its real MCP session, as a harness does |
+| `providers/llm/wiretest` | TEST-ONLY: a stand-in model provider over HTTP, answering each API a harness asks a model in from one script, so a real harness runs with no vendor and no key. |
 | `providers/llm/harness` | The only model backend: drives a vendor's own harness as a process, with a seat home per call, the seat's tools served as one MCP server, and a spent sign-in benched on this node. |
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
 | `providers/embeddings` | The vector backend: the one place a text becomes a vector for the knowledge corpus and knowledge search queries, enforcing each model's input limits. |
@@ -153,9 +154,9 @@
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
-| `procgroup` | Signals a child process tree as one group, ends what left the group, tells whether a recorded group is still the same one, and sums a group's CPU |
-| `procfs` | What Linux's `/proc` says of this process: the mounts it sees and the control groups that may hold it to less than its machine has. |
-| `machine` | What this node's machine is doing: its processors, memory, volumes, network and pressure, measured against what the node may use of them. |
+| `procgroup` | Signals a child process tree as one group, ends what left it, tells whether a recorded group is still the same one, and counts what a tree uses |
+| `procfs` | What Linux's `/proc` says of a process: the mounts it sees, and the control groups it is in, what they hold it to and what they use. |
+| `machine` | What this node's machine is doing: its processors, memory, volumes, network and pressure, and what of them the node may and does use. |
 | `nodememory` | The memory this node's processes may hold, the least of the machine's and every cgroup limit above the process: the one reader for every bound that is a share of it. |
 | `nodebudget` | The lines of a node's memory budget beside Gitlet's lanes (the Go runtime's share, the page cache, the read lane), which Gitlet's reserve and the Go memory limit both read. |
 | `nodebudget/nodeshape` | What a node of a given configuration holds memory for, which the engine sizes its lines from, and the memory reference page generated from it. |
@@ -234,7 +235,9 @@
 | `auxspend` | The seats' auxiliary-model spend, recorded: the `Use` attribution and its `Budget` meter, and the `Ledger` coalescing calls into `auxiliary_spend` records |
 | `tracing` | OpenTelemetry wiring: one always-installed TracerProvider configured from `OTEL_*`, and the conversion between OTel spans and the event envelope's trace ids |
 | `notify` | The backend-neutral notification spine: conversation keys, digest coalescing, party resolution, the rate valve, wake-body fencing, and thread reads and status writes across chat surfaces. |
+| `notify/notifytest` | Test-only: what a source's stated events owe a run they may join, asserted from each source's own tests |
 | `backup` | A restorable copy of a node's store, streams and objects, taken from inside the engine because it alone reaches all three; the manifest, written last, is the claim. |
+| `backupschedule` | A data node backing itself up with nobody asking: when the next one is due, read off its own directory, which older ones stay, and what gives way when the disk runs short. |
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `slack`, `gitlab`, `github`, `jira`, `confluence`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
@@ -246,7 +249,8 @@
 | `searchconsole` | Google Search Console, Site Verification and the Indexing API: every method in one catalog, offered as growth tools at the seat's level and sites, as its Google growth identity. |
 | `googleplay` | Google Play: every Android Developer, Reporting and reports bucket method in one catalog, edits opened and committed by the engine, writes classed by their target, as the seat's Google growth identity. |
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
-| `issuereport` | Opt-in anonymous reports of the engine's own defects, built from typed fields only and filed by a relay as GitHub issues. |
+| `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
+| `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |
@@ -312,6 +316,7 @@
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
+| `harnesscheck` | TEST-ONLY: the daily check of each harness's newest release: drives the one on `PATH` as the engine does, against a stand-in model, and says which facts this build no longer reads of it. |
 | `programtest` | Test support: writes a program a case then runs, under the fork lock, so no child forked meanwhile holds it open and has the kernel refuse it (`WriteFile`). |
 | `imagetest` | Test support: a container image a case runs, built from its Dockerfile once a process, held by the runtime, or loaded from a cache directory CI keeps between runs (`Provide`). |
 | `e2e` | The gates only a whole running node can answer: a real engine, API and scripted-model turn, with the dashboard's own protocol module reading the frames that come out; no exported surface, runs in `make test-solo` |

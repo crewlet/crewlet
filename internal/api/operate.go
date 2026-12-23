@@ -477,13 +477,16 @@ func (a *App) serveOperateSchedule(w http.ResponseWriter, _ *http.Request) {
 // its UTC start, sortable, and unique while this node takes one at a time.
 const operateBackupLayout = "20060102T150405.000000000Z"
 
+// operateBackupSetting is the Tier A field that names the staging directory.
+const operateBackupSetting = "operate.backup_dir"
+
 func (a *App) serveOperateBackup(w http.ResponseWriter, r *http.Request) {
 	held, err := operateBackups(a.operateStaging)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
 			logging.Remote(auth.ClientOf(r)), "error", err)
-		httpjson.FailWith(w, unnamedDestination.status, unnamedDestination.code,
-			map[string]string{"hint": unnamedDestination.hint})
+		bad := badSetting(operateBackupSetting)
+		httpjson.FailWith(w, bad.status, bad.code, map[string]string{"hint": bad.hint})
 		return
 	}
 	if held >= a.operateBackupLimit {
@@ -492,8 +495,12 @@ func (a *App) serveOperateBackup(w http.ResponseWriter, r *http.Request) {
 				"operate.backup_limit"})
 		return
 	}
-	dir := filepath.Join(a.operateStaging, a.now().UTC().Format(operateBackupLayout))
-	a.takeBackup(w, r, operateActor, dir, false)
+	to := destination{setting: operateBackupSetting,
+		dir: filepath.Join(a.operateStaging, a.now().UTC().Format(operateBackupLayout))}
+	// THE MANIFEST ALONE, with no path of this host's.
+	if _, manifest, ok := a.takeBackup(w, r, operateActor, to); ok {
+		writeJSON(w, http.StatusOK, manifest)
+	}
 }
 
 // operateBackups counts the backups the staging directory holds: its entries

@@ -682,7 +682,7 @@ type Call struct {
 
 	// Wrote is the records the call's committed writes created or wrote
 	// (turnctx.Written.Wrote), named as a wake about each is, which the run's
-	// router reads to hand such a wake to the running run (ADR-0167).
+	// router reads to hand such a wake to the running run (ADR-3065).
 	Wrote []types.WrittenRecord
 
 	// Abandoned marks a call NOBODY WAITED FOR when it returned: its harness

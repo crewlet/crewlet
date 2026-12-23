@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -193,5 +194,39 @@ func TestAnAWSRoleStillPropagatingSettles(t *testing.T) {
 	}
 	if !tokens.settling() || tokens.refused() {
 		t.Errorf("settling = %v, refused = %v: want the role settling", tokens.settling(), tokens.refused())
+	}
+}
+
+// endsAtSTS is a transport whose caller's time runs out as it asks STS.
+type endsAtSTS struct {
+	base http.RoundTripper
+	end  func()
+}
+
+func (t endsAtSTS) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/sessions" {
+		return t.base.RoundTrip(r)
+	}
+	t.end()
+	return nil, r.Context().Err()
+}
+
+// AN AWS SESSION CUT OFF BEFORE STS ANSWERED IS ASKED FOR AGAIN, never told as
+// the connection's or the role's to fix: its SDK answers an error of its own for
+// a request its caller's time ended.
+//
+// Mutation: take the issuer's own judgement of it, and it goes red.
+func TestAnAWSSessionCutOffIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	r := awsRig(t, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r.e.awsIssuer.HTTP = &http.Client{Transport: endsAtSTS{base: r.e.awsIssuer.HTTP.Transport, end: cancel}}
+	_, tokens := r.e.seatResolver(ctx, r.c, r.c.Org.AgentSeatByHandle("builder"), runTokenLife)
+	if _, issued := tokens.Lookup(tokens.name); issued {
+		t.Fatal("the premise: the session is not issued")
+	}
+	if failed := tokens.failure(tokens.name); failed.said == "" || !failed.passes {
+		t.Errorf("the session cut off is told as %+v, want it asked for again", failed)
 	}
 }

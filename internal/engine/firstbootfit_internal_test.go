@@ -175,34 +175,18 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 		return 1 - float64(fit(unset, free, "")[trackerLog].Bytes)/
 			float64(fit(unset, free, codeLog)[trackerLog].Bytes)
 	}
-	// THE BAND: the whole gibibytes around 100 GiB on which the fraction
-	// prints as it does there, walked outward from it, because it rises past
-	// the band and comes back down through it: a far volume printing the same
-	// figure is the descent, not the range the guide names.
-	band := fmt.Sprintf("%.1f", 100*shorter(100*gib))
-	inBand := func(free int64) bool { return fmt.Sprintf("%.1f", 100*shorter(free)) == band }
-	from, to := 100*gib, 100*gib
-	for from-gib >= 16*gib && inBand(from-gib) {
-		from -= gib
+	// WHERE IT IS THE MOST: from the least volume the guide's table names the mutation
+	// log is made a little shorter by each gibibyte more, since the asks that follow the
+	// volume leave the flat ones behind, up to where the asks that follow it are at their
+	// clamps; past that the code log costs it less and less, until nothing is scaled.
+	const least = 50 * gib
+	most := least
+	for most <= 700*gib && shorter(most+gib) >= shorter(most)-1e-6 {
+		most += gib
 	}
-	for to+gib <= 700*gib && inBand(to+gib) {
-		to += gib
-	}
-
-	// WHERE IT STOPS GROWING: above the band the mutation log is made a
-	// little shorter still, until the code log's ask reaches its clamp; past
-	// that it holds, and from where the mutation log's own ask nears ITS
-	// clamp the code log costs it less and less, until nothing is scaled.
-	var rises int64
-	for free := to; free <= 700*gib; free += gib {
-		if shorter(free+gib) < shorter(free)-1e-6 {
-			rises = free
-			break
-		}
-	}
-	if rises == 0 {
-		t.Fatalf("the mutation log is made shorter by the code log on every volume above %d GiB free, "+
-			"and the guide says it stops", to/gib)
+	if most <= 200*gib || most > 700*gib {
+		t.Fatalf("the code log costs the mutation log the most at %d GiB free, and the guide says it goes "+
+			"on costing more past 200 GiB and then stops", most/gib)
 	}
 
 	// THE WORDS, each held to the range it is true over.
@@ -212,9 +196,8 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 		low, top float64
 	}{
 		{"the code log makes the mutation log about a fifth shorter", shorter(100 * gib), 0.175, 0.225},
-		{"a little less below that", shorter(from) - shorter(from-gib), 1e-7, 0.05},
-		{"and a little more above it", shorter(to+gib) - shorter(to), 1e-7, 0.05},
-		{"up to about 19 %", shorter(rises), 0.185, 0.195},
+		{"about a fifth shorter at the least volume too", shorter(least), 0.175, 0.225},
+		{"about a fifth shorter at the most", shorter(most), 0.175, 0.225},
 		{"a 64 GiB volume's vector changelog is less than the corpus",
 			float64(fit(unset, 64*gib, "")[vectors].Bytes) / peak, 0, 1},
 	} {
@@ -256,9 +239,9 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 			fmt.Sprintf("with less than about %d GiB free the %s asks are more than the logs' share "+
 				"of it", everyAskFrom, numberWord(t, len(order))),
 			fmt.Sprintf("its quarter of the broker's limit, about %.0f %% of the free space", share),
-			fmt.Sprintf("about a fifth (%s %%) shorter on any first boot between about %d and %d GiB "+
-				"free, a little less below that and a little more above it, up to about 19 %% (%.1f %%) "+
-				"until about %d GiB free", band, from/gib, to/gib, 100*shorter(rises), rises/gib),
+			fmt.Sprintf("on a first boot with %d GiB free or more, about a fifth shorter (%.1f %% at %d GiB "+
+				"free, %.1f %% at 100 GiB free and %.1f %% at about %d GiB free, the most)", least/gib,
+				100*shorter(least), least/gib, 100*shorter(100*gib), 100*shorter(most), most/gib),
 			fmt.Sprintf("The changelog is created at %s GiB on 100 GiB free, where it would be %s GiB "+
 				"without the code log: that re-embedding then leaves %d %% of it free, where "+
 				"without the code log it leaves about %d %%.", at(unset, 100*gib, "", vectors),
@@ -379,19 +362,6 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 	}
 	if len(rows) == 0 || !rows[len(rows)-1].andUp {
 		t.Errorf("replication.md's table ends on no row of the volumes on which nothing is scaled")
-	}
-	// THE BAND ENDS WHERE THE CHAT LOG'S ASK STOPS GROWING: below its 8 GiB
-	// the chat log asks a sixteenth of the free space, in proportion with
-	// every derived ask, so the code log costs the mutation log one fraction
-	// of it; from where its ask holds, the others take the room it no longer
-	// asks for, and the fraction grows.
-	chatFull := leastFree(t, func(free int64) bool {
-		return firstBootAsks(t, unset, free, "")[chatlet.Domain{}.Name()].Bytes >= int64(chatlet.ChatLogMaxBytes)
-	}, true)
-	if end := float64(to) / float64(gib); end < chatFull || end > chatFull+8 {
-		t.Errorf("the mutation log stops being %s %% shorter at %d GiB free, and the chat log's ask stops "+
-			"growing at about %.0f GiB: the band the guide prints ends where the chat log's ask holds",
-			band, to/gib, chatFull)
 	}
 }
 

@@ -2,16 +2,15 @@
 // the attribution every caller of the auxiliary seam states, and the node's
 // LEDGER that coalesces each call into an `auxiliary_spend` record. The ledger
 // is the only place a call's spend is kept: none is part of a segment's charge
-// to its work item, a turn-stage call (a parked run's wake triage) included,
-// which is filed under the run and unit of work it served (ADR-0022).
+// to its work item (ADR-0022).
 //
 // # Why the record is separate from the counter
 //
-// Every auxiliary completion — a busy seat's wake triage, the provider park's
-// probe, the Advisor's model pass, a person's Dashboard Assistant — is charged
-// to the fleet's token counters, and until this package none reached an event, so
-// every spend figure folded from events understated the counters by exactly
-// that. The record is made at the same ONE SEAM the charge is, and
+// Every auxiliary completion — a busy seat's intake, the provider park's
+// probe, the Advisor's model pass, a person's Dashboard Assistant — is
+// charged to the fleet's token counters, and until this package none reached
+// an event, so every spend figure folded from events understated the counters
+// by exactly that. The record is made at the same ONE SEAM the charge is, and
 // independently of it: the counter exists only where a coordination store
 // does and only for a scope a budget can name, and a figure a person reads
 // must not depend on either. A call with no counter is still recorded; a call
@@ -29,29 +28,29 @@
 //
 // # A call is charged through the meter its caller hands it
 //
-// A [Use] may carry a BUDGET METER ([Budget]) — a seat's wake triage its seat's,
-// a person's assistant turn its own — and the seam charges the call through it
-// rather than through the bare counter. An auxiliary call is post-charged — its
-// size is known only from its answer, and by then there is nothing left for a
-// verdict to stop — but the next call on that meter does have something to
-// stop, and it asks the meter first whether a refusal is certain. A meter that
-// heard only its own rounds' answers never learned of the window an auxiliary
-// call filled, so that round was sent, billed by the vendor and then refused.
-// And the seam asks the meter before the auxiliary call too ([Budget.Held]):
-// once the window is full the call is refused like any round, so it is not made.
+// A [Use] may carry a BUDGET METER ([Budget]) — a person's assistant turn its
+// own — and the seam charges the call through it rather than through the bare
+// counter. An auxiliary call is post-charged — its size is known only from
+// its answer, and by then there is nothing left for a verdict to stop — but
+// the next call on that meter does have something to stop, and it asks the
+// meter first whether a refusal is certain. A meter that heard only its own
+// rounds' answers never learned of the window an auxiliary call filled, so
+// that round was sent, billed by the vendor and then refused. And the seam
+// asks the meter before the auxiliary call too ([Budget.Held]): once the
+// window is full the call is refused like any round, so it is not made.
 //
 // # One record per key per flush
 //
 // A [Ledger] holds a bucket per (stage, seat or person, turn, purpose, model,
 // provider entry, company day) and publishes each as one record when it
-// flushes — every [coalesce.FlushInterval]; for one turn's buckets, before the
-// turn's end is published; and at the node's stop. An Advisor pass of seventy
-// calls is one record. The DAY IS IN THE KEY, so a bucket closes at midnight on the company's
-// clock rather than straddling it, and the record is stamped with its last
-// call's instant — the day the counters charged it in — however late its flush
-// ran. The fold, the flush, the backlog and the stop are internal/coalesce's,
-// which the reads of unit repositories are recorded by too: this package says
-// only what a record of spend is.
+// flushes — every [coalesce.FlushInterval], and at the node's stop. An
+// Advisor pass of seventy calls is one record. The DAY IS IN THE KEY, so a
+// bucket closes at midnight on the company's clock rather than straddling it,
+// and the record is stamped with its last call's instant — the day the
+// counters charged it in — however late its flush ran. The fold, the flush,
+// the backlog and the stop are internal/coalesce's, which the reads of unit
+// repositories are recorded by too: this package says only what a record of
+// spend is.
 //
 // The stop is ordered after every producer of auxiliary calls and before the
 // custody flush and the stream close, so no late call is recorded into a
@@ -96,16 +95,12 @@ type Use struct {
 	// Purpose is what the call is for — one value per caller.
 	Purpose types.AuxPurpose
 
-	// TurnID is the run the call serves, and WorkKey the
-	// unit of work behind it (ADR-0017). Empty for a call that serves no
-	// turn — a background pass, a person's assistant — and for one whose
-	// caller could not say, which is then filed on the seat's day alone.
-	TurnID  string
-	WorkKey string
+	// TurnID is the assistant's turn the call serves. Empty for a call that
+	// serves none, a background pass's.
+	TurnID string
 
 	// Budget is the meter ([Budget]) the seam charges the call through and
-	// asks before making it: set by a seat's wake triage (the turn stage) to
-	// its seat's meter, and by a person's assistant turn on the calls it makes
+	// asks before making it: set by a person's assistant turn on the calls it makes
 	// beside its rounds (the operator stage), so the charge and the record
 	// read one instant. Refused on the background stage: a background pass
 	// serves no turn, and a turn's meter has no say over spend no turn made.
@@ -163,9 +158,9 @@ func (u Use) Validate() error {
 		return fmt.Errorf("%w: stage %q is not one of %s", ErrUnattributed, u.Stage, words.Or(types.AuxStages))
 	case !u.Purpose.Valid():
 		return fmt.Errorf("%w: purpose %q is not a purpose this build publishes", ErrUnattributed, u.Purpose)
-	case u.Budget != nil && u.Stage != types.AuxStageTurn && u.Stage != types.AuxStageOperator:
+	case u.Budget != nil && u.Stage != types.AuxStageOperator:
 		return fmt.Errorf("%w: a %s call carries a turn's budget meter, which only the "+
-			"turn and operator stages are charged through", ErrUnattributed, u.Stage)
+			"operator stage is charged through", ErrUnattributed, u.Stage)
 	}
 	return nil
 }

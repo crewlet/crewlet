@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/textcut"
 
@@ -41,14 +43,30 @@ type DomainConsumer struct {
 	//
 	// NIL IS A REAL STATE: a reset that deleted and then failed to create
 	// leaves the broker with no consumer, and a handle still naming the
-	// deleted one would fail every fetch for the life of the process. Cleared
-	// instead, and rebuilt from want by [DomainConsumer.consumerFor].
+	// deleted one would fail every fetch for the life of the process. A fetch
+	// is refused then, until [DomainConsumer.ResumeAt] places the reader.
 	mu   sync.Mutex
 	cons jetstream.Consumer
 
-	// want is this consumer's configuration, kept so a handle cleared by a
-	// failed reset can be rebuilt.
-	want jetstream.ConsumerConfig
+	// place is the sequence cons hands over next to a pull not made yet, where
+	// an open, a rebuild, a move or a look left it. Zero is unknown: one kept
+	// though it stands elsewhere ([DomainConsumer.afterFailedRebuild]).
+	place uint64
+
+	// moved is a move no record handed over since has borne out, and vain one
+	// whose next delivery was not its first: the next step is a rebuild
+	// ([DomainConsumer.move]). A fetch that failed otherwise, as when a leader
+	// changes, says nothing against the move.
+	moved, vain bool
+
+	// acked is the newest record this reader may have acknowledged: through
+	// this handle, or, by whoever read before it, up to where it was opened or
+	// made anew. No further: an open keeps no consumer that handed over a record
+	// past its place, in this process or an earlier one, and a delete ends what
+	// is still on its way. NEVER THE BROKER'S FLOOR, which steps over what the
+	// log no longer holds, as a log of one record a subject has right above
+	// most places.
+	acked atomic.Uint64
 
 	// pull is the consumer's standing pull (pullrequest.go): the one inbox
 	// every fetch's request is answered on, and what it delivered that no
@@ -79,6 +97,22 @@ const domainConsumerMaxAckPending = statelog.FetchMessages
 // exists to release the broker's redelivery state, not to protect the applier.
 const domainConsumerAckWait = 30 * time.Second
 
+// resumeBound is how long one [DomainConsumer.ResumeAt] waits on the broker before its
+// loop is told, and asks again: until then the node's rows stand still.
+//
+// THREE SECONDS, a tenth of the ack window it exists to undercut. The old pull's requests have
+// up to a fifth of it to end ([requestsEnd]), the consumer's own leader up to half to move the
+// reader, which takes milliseconds, and a rebuild, a third of a second on a loaded fleet of
+// three, has the rest. What it cuts short is a write sent while its group had no leader,
+// dropped and not delayed, which the provisioning's own term ([jsprovision.AskTerm]) would
+// wait out for fifteen seconds with a leader long elected. On a broker slower than this the
+// next call goes on from what the last one's requests did.
+const resumeBound = 3 * time.Second
+
+// requestsEnd is how long a move waits for the old pull's requests to end: the applier's
+// stand [statelog.FetchWait]. One that stands longer has the reader rebuilt.
+const requestsEnd = statelog.FetchWait + lateEnd
+
 // DomainConsumer opens (or creates) this node's durable reader of a domain's
 // log, resuming at `after + 1`, past the SQL checkpoint (the beginning when
 // `after` is zero): never the head, which skips what was published before the
@@ -104,7 +138,8 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 	config := domainConsumerConfig(name, after)
 	// The handle exists before the broker-side consumer, so the rebuild below
 	// is [DomainConsumer.Reset] itself, whose half-done state is repairable.
-	handle := &DomainConsumer{q: q, stream: stream, name: name, want: config}
+	handle := &DomainConsumer{q: q, stream: stream, name: name}
+	handle.noteAcked(after)
 
 	// Only an absent consumer is created here, and whatever the broker ends up
 	// holding is judged by [DomainConsumer.resumeAt] — not through
@@ -252,13 +287,12 @@ func domainConsumerConfig(name string, after uint64) jetstream.ConsumerConfig {
 // sequence as immutable. An adoption calls it when its checkpoint jumps to a
 // snapshot's position (left alone, the consumer would deliver everything
 // between for the applier to drop), and an open when its consumer disagrees
-// with the rows ([Queue.DomainConsumer]). An adoption's applier resumes from
-// the checkpoint whatever the consumer says, so a failed reset there costs
-// only redeliveries; an open decides in [DomainConsumer.afterFailedRebuild].
+// with the rows ([Queue.DomainConsumer]). An adoption only logs a failed reset,
+// an open decides in [DomainConsumer.afterFailedRebuild].
 //
-// A delete that lands and a create that fails leave no consumer on the
-// broker, and the caller only logs this error, so the handle is CLEARED then
-// and the next fetch rebuilds it ([DomainConsumer.consumerFor]).
+// A delete that lands and a create that fails leave no consumer on the broker,
+// so the handle is CLEARED once the delete has landed, and fetches nothing until
+// the applier's start has placed the reader ([DomainConsumer.ResumeAt]).
 func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	config := domainConsumerConfig(c.name, after)
 	c.mu.Lock()
@@ -294,11 +328,8 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	// The delete has landed: the handle must not name a consumer the broker
 	// no longer has, and the standing pull's records came from it, so they go
 	// with its inbox; the new consumer hands them over again.
-	c.cons = nil
-	if c.pull != nil {
-		c.pull.close()
-		c.pull = nil
-	}
+	c.dropLocked()
+	c.acked.Store(after)
 	// Through [jsprovision.Place], with a budget of its own: placed by the
 	// same metadata group as the durable consumers beside it, it meets the
 	// same placement refusals and unanswered requests.
@@ -318,26 +349,37 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 					"this consumer; retrying until the provisioning deadline")
 		})
 	if err != nil {
-		// want is left as it was: a rebuild restores the consumer at its
-		// PREVIOUS position, not one the broker just refused. An adoption
-		// accepts the redeliveries that costs; an open never returns a
-		// handle in this state ([DomainConsumer.afterFailedRebuild]).
 		return fmt.Errorf("jetstream: recreate the domain consumer %s on %s at "+
 			"%d: %w", c.name, c.stream, after, err)
 	}
-	c.cons, c.want = cons, config
+	c.cons, c.place = cons, after+1
 	return nil
 }
 
+// dropLocked has the handle name no consumer and ends its pull, with what that held.
+// Held under c.mu.
+func (c *DomainConsumer) dropLocked() {
+	c.cons, c.place, c.moved, c.vain = nil, 0, false, false
+	if c.pull != nil {
+		c.pull.close()
+		c.pull = nil
+	}
+}
+
 // ResumeAt implements [statelog.Fetcher]: the next fetch begins with the first record
-// after `after`. A consumer placed there and never pulled from since is there already,
-// as every open and every reset leaves one; any other is rebuilt ([DomainConsumer.Reset]),
-// because what it delivered and nobody consumed would come back behind newer records.
+// after `after`. A consumer left there and never pulled from since is there already
+// ([DomainConsumer.place]). Of any other THE BROKER IS ASKED, never the pull, which ends
+// alike for a consumer that stays and for one the broker lost: one that stands there is kept
+// ([DomainConsumer.standsAt]); one that stands elsewhere is put back there
+// ([DomainConsumer.putBack]), as what it delivered and nobody consumed comes back an ack
+// window later, behind newer records; one that is gone is rebuilt ([DomainConsumer.Reset]);
+// and no answer within [resumeBound] is an error, to be asked again.
 func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
+	ctx, cancel := context.WithTimeout(ctx, resumeBound)
+	defer cancel()
 	c.mu.Lock()
-	closed := c.closed
-	there := c.cons != nil && c.pull == nil &&
-		c.want.OptStartSeq == domainConsumerConfig(c.name, after).OptStartSeq
+	closed, p := c.closed, c.pull
+	there := c.cons != nil && p == nil && c.place == after+1
 	c.mu.Unlock()
 	switch {
 	case closed:
@@ -346,38 +388,141 @@ func (c *DomainConsumer) ResumeAt(ctx context.Context, after uint64) error {
 	case there:
 		return nil
 	}
-	return c.Reset(ctx, after)
+	cons, err := c.lookup(ctx)
+	if errors.Is(err, jetstream.ErrConsumerNotFound) {
+		return c.putBack(ctx, nil, driftGone, 0, after)
+	}
+	var drift consumerDrift
+	var first uint64
+	if err == nil {
+		drift, first, err = c.standsAt(ctx, cons.CachedInfo(), p, after)
+	}
+	if err != nil {
+		return fmt.Errorf("jetstream: ask where the domain consumer %s on %s "+
+			"stands: %w", c.name, c.stream, err)
+	}
+	if drift != driftNone {
+		return c.putBack(ctx, cons, drift, first, after)
+	}
+	c.mu.Lock()
+	c.cons, c.place, c.moved, c.vain = cons, after+1, false, false
+	c.mu.Unlock()
+	return nil
 }
 
-// consumerFor is the current broker-side consumer, created if a failed reset
-// left none: here because this is where the absence is found, and every
-// caller wants the last reset's position. Idempotent: a consumer the broker
-// still has comes back from CreateConsumer unchanged.
-func (c *DomainConsumer) consumerFor(ctx context.Context) (jetstream.Consumer, error) {
+// putBack has the reader stand at the first record after `after`, where cons, nil for one
+// the broker no longer holds, does not: moved there ([DomainConsumer.move]), else rebuilt.
+// Each is a line of the log, naming the drift: a reader put back again and again is a fault
+// of the broker's that nothing else shows.
+func (c *DomainConsumer) putBack(ctx context.Context, cons jetstream.Consumer,
+	drift consumerDrift, first, after uint64) error {
+
+	attrs := []any{"stream", c.stream, "consumer", c.name, "drift", string(drift), "checkpoint", after}
+	notMoved := errors.New("the broker holds none")
+	if cons != nil {
+		attrs = c.driftAttrs(drift, cons.CachedInfo(), first, after)
+		if notMoved = c.move(ctx, cons, after); notMoved == nil {
+			c.q.log.InfoContext(ctx, "jetstream_domain_consumer_moved",
+				append(attrs, "detail", drift.detail())...)
+			return nil
+		}
+	}
+	if err := c.Reset(ctx, after); err != nil {
+		return fmt.Errorf("%w (not moved there: %w)", err, notMoved)
+	}
+	c.q.log.Log(ctx, drift.level(), "jetstream_domain_consumer_rebuilt",
+		append(attrs, "not_moved", notMoved.Error(), "detail", drift.detail())...)
+	return nil
+}
+
+// move has cons's OWN GROUP'S leader put it at the first record after `after`: a delete and a
+// create both wait on the metadata group, and drop while that has no leader. An error is why
+// it does not stand there, and the reader is rebuilt: an acknowledgement past the place may be
+// on its way, and would count for the record handed over again; or the last move was in vain.
+//
+// ONLY ONCE NO REQUEST OF THE OLD PULL STANDS. The broker serves those first, so the records
+// put back would go to an inbox nobody reads.
+//
+// NO ANSWER, all a server before 2.14 gives, is followed by a rebuild in the same call, and is
+// not a move not carried out. One that lands behind that, or behind the next move, sets the
+// reader back: its next delivery is out of the pull's count, so it is put back once more, with
+// records handed over twice and none skipped.
+func (c *DomainConsumer) move(ctx context.Context, cons jetstream.Consumer, after uint64) error {
+	c.mu.Lock()
+	p, vain := c.pull, c.vain
+	c.mu.Unlock()
+	acked := c.acked.Load()
+	switch {
+	case vain:
+		return errors.New("the last move handed over nothing in order")
+	case acked > after:
+		return fmt.Errorf("this node may have acknowledged past there, through %d", acked)
+	case p != nil && !p.ended(ctx, requestsEnd):
+		return errors.New("a request of the pull before still stands")
+	}
+	c.mu.Lock()
+	c.dropLocked()
+	c.mu.Unlock()
+	askCtx, cancel := context.WithTimeout(ctx, resumeBound/2)
+	defer cancel()
+	//metaterm:bound the consumer's own group answers it, never the metadata group; a rebuild follows (resumeBound)
+	if _, err := c.q.js.ResetConsumerToSequence(askCtx, c.stream, c.name, after+1); err != nil {
+		return fmt.Errorf("its own leader did not move it: %w", err)
+	}
+	c.mu.Lock()
+	c.cons, c.place, c.moved = movedConsumer{Consumer: cons, after: after}, after+1, true
+	c.mu.Unlock()
+	return nil
+}
+
+// movedConsumer is a consumer as a move leaves it, which the next pull counts from
+// ([puller.countFrom]): nothing delivered. NOT AS THE MOVE'S ANSWER SAYS, so the first
+// delivery of one that did not move is out of the pull's count, and fails the fetch.
+type movedConsumer struct {
+	jetstream.Consumer
+	after uint64
+}
+
+// CachedInfo implements [jetstream.Consumer].
+func (m movedConsumer) CachedInfo() *jetstream.ConsumerInfo {
+	at := jetstream.SequenceInfo{Stream: m.after}
+	return &jetstream.ConsumerInfo{Delivered: at, AckFloor: at}
+}
+
+// standsAt is how the consumer info describes disagrees with handing over the first record
+// after `after` next, to the reader p (nil for one that has not pulled yet): with that
+// position ([DomainConsumer.driftFrom]), or with the count of what reached p. A higher count
+// is a delivery p never had, and a lower one an answer from a member behind the leader that
+// served p, which would call a consumer in place that is past it.
+//
+// AN OLD ANSWER KEEPS NO READER STUCK: a leader just replaced may answer for a consumer whose
+// new one delivered a record p never had. The next delivery is then out of p's count
+// ([puller.outOfStep]) or the fetch is refused, and it is asked anew. Where nothing newer is
+// written that delivery is the lost record's own, once its ack window ends: 30 s at most.
+func (c *DomainConsumer) standsAt(ctx context.Context, info *jetstream.ConsumerInfo,
+	p *puller, after uint64) (drift consumerDrift, first uint64, err error) {
+
+	if p != nil && !p.countsWith(info) {
+		return driftMiscounted, 0, nil
+	}
+	judged := *info
+	if c.acked.Load() <= after {
+		judged.AckFloor.Stream = min(judged.AckFloor.Stream, after)
+	}
+	return c.driftFrom(ctx, &judged, after)
+}
+
+// placed is the consumer this handle reads, refused while it reads none: after a reset or a
+// move that failed, which the loop's next [DomainConsumer.ResumeAt] makes good before it
+// fetches again.
+func (c *DomainConsumer) placed() (jetstream.Consumer, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cons != nil {
-		return c.cons, nil
+	if c.cons == nil {
+		return nil, fmt.Errorf("jetstream: %s's reader stands nowhere, as the last "+
+			"attempt to place it failed; ResumeAt places it", c.name)
 	}
-	// The same budget and re-ask as Reset's create: the identical call,
-	// facing the identical transient conditions.
-	createCtx, cancelCreate := context.WithTimeout(ctx, c.q.provisioning().Budget)
-	defer cancelCreate()
-	var cons jetstream.Consumer
-	err := c.q.provisioning().Place(createCtx,
-		func(ctx context.Context) error {
-			c.q.noteConsumerProposal()
-			var e error
-			cons, e = c.q.js.CreateConsumer(ctx, c.stream, c.want)
-			return e
-		}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("jetstream: rebuild the domain consumer %s on "+
-			"%s after a reset that deleted it and could not create it again: %w",
-			c.name, c.stream, err)
-	}
-	c.cons = cons
-	return cons, nil
+	return c.cons, nil
 }
 
 // resumeAt leaves the handle holding a consumer that resumes at `after + 1`:
@@ -414,35 +559,18 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 			return fmt.Errorf("read the consumer's state: %w", err)
 		}
 	}
-	// Raw positions are judged first, and the stream's first sequence read
-	// only when it can change the answer ([consumerDrift.firstMatters]), so
-	// the in-flight consumer a busy restart leaves costs no request. When that
-	// read fails the skip is not credited and the consumer is rebuilt, which
-	// is always correct, so the failure does not fail the open.
-	drift := driftOf(info.Delivered.Stream, info.AckFloor.Stream,
-		info.NumAckPending, 0, after)
-	var first uint64
-	var firstErr error
-	if drift.firstMatters() {
-		if first, firstErr = c.q.firstSequence(ctx, c.stream); firstErr == nil {
-			drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream,
-				info.NumAckPending, first, after)
-		}
-	}
+	drift, first, firstErr := c.driftFrom(ctx, info, after)
 	if drift == driftNone {
 		// Kept as it is: every consumer of this name came from
 		// [domainConsumerConfig]. The rebuild below takes the boot's ctx, as
 		// [DomainConsumer.Reset] sets its own terms.
 		c.mu.Lock()
-		c.cons = cons
+		c.cons, c.place = cons, after+1
 		c.mu.Unlock()
 		return nil
 	}
 
-	attrs := []any{"stream", c.stream, "consumer", c.name, "drift", string(drift),
-		"checkpoint", after, "delivered", info.Delivered.Stream,
-		"ack_floor", info.AckFloor.Stream, "in_flight", info.NumAckPending,
-		"stream_first", first}
+	attrs := c.driftAttrs(drift, info, first, after)
 	if firstErr != nil {
 		attrs = append(attrs, "stream_first_error", firstErr.Error())
 	}
@@ -460,29 +588,52 @@ func (c *DomainConsumer) resumeAt(ctx context.Context, cons jetstream.Consumer,
 				"detail", "this node's reader disagrees with its checkpoint and "+
 					"could not be rebuilt there, so it is kept as the broker "+
 					"holds it, which costs time and no records — "+
-					drift.leftCosts()+"; the next open rebuilds it")...)
+					drift.leftCosts()+"; the applier's start puts it there")...)
 		return nil
-	}
-	// A warning only for acknowledged-past, which says the rows went
-	// backwards under this node id (a deletion or a restore); the other three
-	// are what an unclean stop or an adoption leaves, and a warning on every
-	// busy restart gets filtered out. Still a warning when the first sequence
-	// was unreadable, the detail saying it may instead be a node below the
-	// trim floor: demoted, the case it exists for would go unread.
-	level := slog.LevelInfo
-	if drift == driftAcknowledged {
-		level = slog.LevelWarn
 	}
 	detail := drift.detail()
 	if firstErr != nil {
+		// Still a warning for an acknowledged-past: demoted, the case it
+		// exists for would go unread.
 		detail += "; the stream's first sequence could not be read, so this " +
 			"was judged on raw positions — which is also what a reader the " +
 			"broker placed at a trimmed stream's first surviving record looks " +
 			"like, on a node below the trim floor"
 	}
-	c.q.log.Log(ctx, level, "jetstream_domain_consumer_rebuilt",
+	c.q.log.Log(ctx, drift.level(), "jetstream_domain_consumer_rebuilt",
 		append(attrs, "detail", detail)...)
 	return nil
+}
+
+// driftAttrs is what a line about a consumer that disagrees with its checkpoint names: the
+// two, and what they were judged on.
+func (c *DomainConsumer) driftAttrs(drift consumerDrift, info *jetstream.ConsumerInfo,
+	first, after uint64) []any {
+
+	return []any{"stream", c.stream, "consumer", c.name, "drift", string(drift),
+		"checkpoint", after, "delivered", info.Delivered.Stream,
+		"ack_floor", info.AckFloor.Stream, "in_flight", info.NumAckPending,
+		"stream_first", first}
+}
+
+// driftFrom is how the consumer info describes disagrees with a checkpoint at
+// `after`, with the stream's first sequence where it was read.
+//
+// Raw positions are judged first, and the first sequence read only when it can
+// change the answer ([consumerDrift.firstMatters]), so the in-flight consumer a
+// busy restart leaves costs no request. When that read fails the skip is not
+// credited and the drift stands: the rebuild it asks for is always correct.
+func (c *DomainConsumer) driftFrom(ctx context.Context, info *jetstream.ConsumerInfo,
+	after uint64) (drift consumerDrift, first uint64, firstErr error) {
+
+	drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream, info.NumAckPending, 0, after)
+	if drift.firstMatters() {
+		if first, firstErr = c.q.firstSequence(ctx, c.stream); firstErr == nil {
+			drift = driftOf(info.Delivered.Stream, info.AckFloor.Stream,
+				info.NumAckPending, first, after)
+		}
+	}
+	return drift, first, firstErr
 }
 
 // afterFailedRebuild is what an open does when the rebuild of a consumer that
@@ -511,11 +662,18 @@ func (c *DomainConsumer) afterFailedRebuild(ctx context.Context, drift consumerD
 		// The name carries the node id, so this is the old consumer (delete
 		// refused) or the rebuilt one (placed before the create failed):
 		// neither gives a record away, and both came from [domainConsumerConfig].
-		c.mu.Lock()
-		c.cons = held
-		c.mu.Unlock()
+		//
+		// WHERE THE OLD ONE STANDS IS LEFT UNSAID, so the loop's start puts
+		// it back once the broker can ([DomainConsumer.ResumeAt]).
 		info := held.CachedInfo()
-		return info != nil && !info.Created.Equal(judged.Created), nil
+		rebuilt = info != nil && !info.Created.Equal(judged.Created)
+		c.mu.Lock()
+		c.cons, c.place = held, 0
+		if rebuilt {
+			c.place = after + 1
+		}
+		c.mu.Unlock()
+		return rebuilt, nil
 	case errors.Is(err, jetstream.ErrConsumerNotFound):
 		return false, fmt.Errorf("this node's checkpoint is %d and its consumer "+
 			"disagreed with it (%s); the rebuild deleted it and could not "+
@@ -565,9 +723,27 @@ const (
 	// the records between for the applier to drop: after a crash, or a
 	// snapshot adoption at boot that moved the checkpoint.
 	driftBehind consumerDrift = "behind_checkpoint"
+
+	// driftMiscounted is a running node's consumer whose own count of its
+	// deliveries is not what reached this reader ([puller.countsWith]).
+	driftMiscounted consumerDrift = "delivery_count_differs"
+
+	// driftGone is a consumer a running node's broker no longer holds.
+	driftGone consumerDrift = "consumer_gone"
 )
 
-// detail is the operator's sentence for a rebuild.
+// level is the line's a reader is put back under: a warning only for acknowledged-past,
+// which says the rows went backwards under this node id (a deletion or a restore). The
+// others are what an unclean stop, an adoption or a dropped connection leaves, and a warning
+// on every busy restart gets filtered out.
+func (d consumerDrift) level() slog.Level {
+	if d == driftAcknowledged {
+		return slog.LevelWarn
+	}
+	return slog.LevelInfo
+}
+
+// detail is the operator's sentence for a reader put back at the checkpoint.
 func (d consumerDrift) detail() string {
 	switch d {
 	case driftAcknowledged:
@@ -578,16 +754,25 @@ func (d consumerDrift) detail() string {
 			"at the checkpoint and the node replays what its rows are missing"
 	case driftDelivered:
 		return "records past this node's checkpoint were delivered to a process " +
-			"that is gone and would come back only after the ack window; the " +
-			"reader is rebuilt at the checkpoint so they are delivered now"
+			"or a pull that is gone and would come back only after the ack " +
+			"window; the reader goes back to the checkpoint so they are " +
+			"delivered now"
 	case driftInFlight:
-		return "deliveries held for a process that is gone occupy the reader's " +
-			"in-flight ceiling until the ack window expires; the reader is " +
-			"rebuilt at the checkpoint without them"
+		return "deliveries held for a process or a pull that is gone occupy the " +
+			"reader's in-flight ceiling until the ack window expires; the " +
+			"reader goes back to the checkpoint without them"
 	case driftBehind:
 		return "the reader is below this node's checkpoint — an adoption or a " +
 			"restore moved the rows without it — and would deliver every record " +
-			"between for the applier to drop; it is rebuilt at the checkpoint"
+			"between for the applier to drop; it goes to the checkpoint"
+	case driftMiscounted:
+		return "the broker counts other deliveries than reached this node: one " +
+			"was lost on its way, as when a connection drops or the reader's " +
+			"leader moves, or the reader was made anew behind this node; it " +
+			"goes back to the checkpoint and what is missing is delivered now"
+	case driftGone:
+		return "the broker no longer holds this node's reader, so it is made " +
+			"anew at the checkpoint"
 	}
 	return ""
 }
@@ -757,15 +942,14 @@ func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 	if maxMessages <= 0 {
 		return nil, nil
 	}
-	// The standing pull first: it refuses a closed handle before anything is
-	// rebuilt for it, and sends nothing.
+	// The standing pull first: it refuses a closed handle, and sends nothing.
 	p, err := c.standing()
 	if err != nil {
 		return nil, err
 	}
-	// Ensured before a request is sent, so a handle a failed reset cleared is
-	// rebuilt before a request names a consumer the broker does not hold.
-	cons, err := c.consumerFor(ctx)
+	// Before a request is sent, which would name a consumer the broker does
+	// not hold.
+	cons, err := c.placed()
 	if err != nil {
 		return nil, err
 	}
@@ -775,8 +959,17 @@ func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 	case err != nil && ctx.Err() != nil, err == nil && len(msgs) == 0:
 		return nil, ctx.Err()
 	case err != nil:
+		if errors.Is(err, jsapi.ErrDeliveryLost) {
+			c.mu.Lock()
+			c.vain = c.moved
+			c.mu.Unlock()
+		}
 		return nil, fmt.Errorf("jetstream: fetch from %s: %w", c.name, err)
 	}
+	// In order from where the consumer was put, or the fetch had failed.
+	c.mu.Lock()
+	c.moved = false
+	c.mu.Unlock()
 	out := make([]statelog.Message, 0, len(msgs))
 	for _, msg := range msgs {
 		meta, unreadable := msg.Metadata()
@@ -791,13 +984,23 @@ func (c *DomainConsumer) Fetch(ctx context.Context, maxMessages, maxBytes int,
 			Seq:      meta.Sequence.Stream,
 			StoredAt: meta.Timestamp,
 			Payload:  msg.Data,
-			Ack:      func() error { return msg.Ack() },
-			// A nak is redelivered at once; an unacknowledged delivery
-			// waits out the ack window.
-			Release: func() error { return msg.Nak() },
+			Ack: func() error {
+				c.noteAcked(meta.Sequence.Stream)
+				return msg.Ack()
+			},
 		})
 	}
 	return out, nil
+}
+
+// noteAcked records an acknowledgement about to be sent ([DomainConsumer.acked]).
+func (c *DomainConsumer) noteAcked(seq uint64) {
+	for {
+		newest := c.acked.Load()
+		if seq <= newest || c.acked.CompareAndSwap(newest, seq) {
+			return
+		}
+	}
 }
 
 // standing is the handle's standing pull, made on first use.
@@ -947,9 +1150,9 @@ func (l *DomainLog) Group(ctx context.Context, name string, from uint64) (*Domai
 		MaxDeliver: -1,
 	}
 	if from > 0 {
-		// The broker clamps a start below the first record to it and one
-		// past the last to the next publish, so a mark from before a trim
-		// starts where it means to.
+		// The broker clamps a start below the first record to it, so a mark
+		// from before a trim starts where it means to. One past the end it
+		// waits for: what is written below it is never delivered.
 		cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, from
 	}
 	// Through [Queue.ensureDurableConsumer], so a group every node ensures

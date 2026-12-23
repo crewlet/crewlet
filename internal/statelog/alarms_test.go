@@ -198,16 +198,24 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"the write-ahead log beside crewlet-replicated.db is 2.0 GiB, held there for 7m by a " +
 				"copy to /var/lib/crewlet/snapshots/snapshot.part.db, which folds it back in when it ends",
 		},
-		"a harness whose largest resumed session the box line cannot hold": {
+		"a harness whose largest resumed session the node has no room for": {
 			statelog.KindBoxLineShort,
 			statelog.Reading{BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20,
 				BoxLineResumes: 180 << 20},
 			"claude-code resumes a session at up to 2.7 GiB",
 		},
-		"a launch waiting past the box line's threshold": {
-			statelog.KindBoxMemoryHeld,
-			statelog.Reading{BoxMemoryHeld: 2, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: 25 * time.Minute},
-			"2 launch(es) wait for this node's box line, swe's for 25m",
+		"a run waiting past the threshold for memory and processors": {
+			statelog.KindBoxRoomHeld,
+			statelog.Reading{BoxRoomHeld: 2, BoxRoomHeldSeat: "swe", BoxRoomHeldFor: 25 * time.Minute,
+				BoxRoomLacksMemory: 3 << 29, BoxRoomLacksCPU: 251},
+			"2 run(s) wait for room on this node, swe's for 25m, past 10m: the first in line is short of " +
+				"1.5 GiB of memory and 0.26 cores",
+		},
+		"agents waiting past the threshold for the boxes' quota": {
+			statelog.KindBoxQuotaHeld,
+			statelog.Reading{BoxQuotaHeld: 2, BoxQuotaHeldSeat: "swe", BoxQuotaHeldFor: 25 * time.Minute,
+				BoxQuotaLacks: "1 in pods and 0.5 in requests.cpu"},
+			"past 10m: the first in line is short of 1 in pods and 0.5 in requests.cpu",
 		},
 		"a held run's reports turned away for a check interval": {
 			statelog.KindRunHoldTurnedAway,
@@ -331,6 +339,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				HarnessMemoryOldest: 3 * time.Hour, HarnessMemorySeat: "swe", HarnessMemorySeatUsed: 27.0 / 32},
 			"27 job(s)' harness memory waits to be applied, the oldest for 3h",
 		},
+		"harness memory that waits under a key no node holds": {
+			statelog.KindHarnessMemoryHeldUp,
+			statelog.Reading{HarnessMemoryWaits: 1, HarnessMemoryOldest: 25 * time.Hour, HarnessMemorySeat: "swe",
+				HarnessMemoryMissingKey: "k-2026"},
+			`Some of it is sealed under key "k-2026", which no node says it holds`,
+		},
 		"harness memory that waits and does not read": {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryUnread: 2, HarnessMemoryUnreadSeat: "swe"},
@@ -384,6 +398,19 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				t.Errorf("one condition raised %v", kindsOf(got))
 			}
 		})
+	}
+}
+
+// A LAUNCH SHORT OF PROCESSORS ALONE NAMES NOTHING ELSE, and one core as one: the table
+// above holds that a detail says a thing, never where it ends.
+//
+// Mutations, each red: say "1 cores"; name the memory it is not short of.
+func TestALaunchShortOfOneCoreSaysSo(t *testing.T) {
+	t.Parallel()
+	alarm, _ := find(statelog.Evaluate(statelog.Reading{BoxRoomHeld: 1, BoxRoomHeldSeat: "qa",
+		BoxRoomHeldFor: time.Hour, BoxRoomLacksCPU: 1000}), statelog.KindBoxRoomHeld)
+	if !strings.HasSuffix(alarm.Detail, "past 10m: the first in line is short of 1 core") {
+		t.Errorf("detail = %q, want it to end with the one core the launch is short of", alarm.Detail)
 	}
 }
 
@@ -1133,6 +1160,29 @@ func TestNoBackupAtAllFiresAndSaysSoRatherThanNamingAnAge(t *testing.T) {
 			"exist", alarm.Detail)
 	}
 
+	// A LOG YOUNGER THAN THE POLICY IS OWED NONE YET, or every new company
+	// opens on an alarm its first scheduled backup is minutes from clearing. One
+	// whose age nobody knows is judged as old, never excused.
+	for name, tc := range map[string]struct {
+		age  *time.Duration
+		want bool
+	}{
+		"made this second":       {statelog.Age(0), false},
+		"as old as the policy":   {statelog.Age(policy), false},
+		"a minute older than it": {statelog.Age(policy + time.Minute), true},
+		"of an age nobody knows": {nil, true},
+	} {
+		got := statelog.Evaluate(statelog.Reading{BackupMaxAge: policy, LogAge: tc.age})
+		if _, firing := find(got, statelog.KindBackupAge); firing != tc.want {
+			t.Errorf("a log %s with no backup fires = %v, want %v", name, firing, tc.want)
+		}
+	}
+	stale := statelog.Reading{BackupAge: statelog.Age(policy + time.Minute), BackupMaxAge: policy,
+		LogAge: statelog.Age(time.Minute)}
+	if _, firing := find(statelog.Evaluate(stale), statelog.KindBackupAge); !firing {
+		t.Error("a young log excused a backup that is measured and old")
+	}
+
 	// THE MEASURED CASE STILL NAMES ITS AGE, so the two states are told
 	// apart by what the operator reads rather than only by a nil.
 	got = statelog.Evaluate(statelog.Reading{
@@ -1216,8 +1266,8 @@ func TestAnAlarmIsLoggedOnItsTransitionsAndTheGaugeIsALevel(t *testing.T) {
 // AN ENTRY NAMING SEVERAL LOGS IS A LINE PAIR PER LOG.
 //
 // The report carries a measurement taken alike on several logs once, naming
-// them ([statelog.AlarmDomain.Domains]) — a young fleet's missing backup, on
-// every log. That is how it is carried, and nothing about which log lines are
+// them ([statelog.AlarmDomain.Domains]) — a missing backup, on every log. That
+// is how it is carried, and nothing about which log lines are
 // written: each log it names raises its own `alarm_raised`, and one leaving it
 // while the rest stand writes its own `alarm_cleared`.
 //
@@ -1463,18 +1513,20 @@ func TestTheStandingAlarmsAreTheLatestEvaluationsOldestFirst(t *testing.T) {
 // node's own health card. A kind on several logs is dated by its OLDEST log (a
 // later log joining does not move it); a kind that stays up keeps its start
 // however its detail changes; before any evaluation there is nothing to mark,
-// which is not a node with nothing firing.
+// which is not a node with nothing firing. A kind that has just cleared is said as
+// that, once it stands on no log.
 //
 // Mutation: date a kind by its newest log, re-date it every evaluation, mark in
-// the table's order, or answer (nil, true) before an evaluation, and this fails.
+// the table's order, answer (nil, true) before an evaluation, or take a kind one
+// log let go of for a cleared one, and this fails.
 func TestAFiringAlarmIsMarkedSinceItWasRaised(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	clock := t0
 	tracker := statelog.NewTracker(nil, func() time.Time { return clock })
 
-	if marks, known := tracker.Marks(); known || marks != nil {
-		t.Fatalf("before any evaluation Marks = (%v, %v), want (nil, false)", marks, known)
+	if marks, lapsed, known := tracker.Marks(); known || marks != nil || lapsed != nil {
+		t.Fatalf("before any evaluation Marks = (%v, %v, %v), want nothing", marks, lapsed, known)
 	}
 
 	lag := func(detail string) statelog.Alarm {
@@ -1487,11 +1539,11 @@ func TestAFiringAlarmIsMarkedSinceItWasRaised(t *testing.T) {
 		return statelog.Alarm{Kind: statelog.KindTrimBlocked, Detail: "the trim has not advanced",
 			Domains: []statelog.AlarmDomain{{Domains: logs, Detail: "the trim has not advanced"}}}
 	}
-	marked := func(when string, want []coord.AlarmMark) {
+	marked := func(when string, want []coord.AlarmMark, cleared ...coord.AlarmLapse) {
 		t.Helper()
-		marks, known := tracker.Marks()
-		if !known || !slices.Equal(marks, want) {
-			t.Errorf("%s: Marks = (%v, %v), want (%v, true)", when, marks, known, want)
+		marks, lapsed, known := tracker.Marks()
+		if !known || !slices.Equal(marks, want) || !slices.Equal(lapsed, cleared) {
+			t.Errorf("%s: Marks = (%v, %v, %v), want (%v, %v, true)", when, marks, lapsed, known, want, cleared)
 		}
 		standing, _ := tracker.Standing()
 		kinds := make([]statelog.Kind, 0, len(marks))
@@ -1529,7 +1581,40 @@ func TestAFiringAlarmIsMarkedSinceItWasRaised(t *testing.T) {
 
 	clock = t0.Add(7 * time.Minute)
 	tracker.Observe(t.Context(), statelog.Evaluate(statelog.Reading{}))
-	marked("after an evaluation that raised nothing", []coord.AlarmMark{})
+	marked("after an evaluation that raised nothing", []coord.AlarmMark{},
+		coord.AlarmLapse{Kind: string(statelog.KindApplyLag)}, coord.AlarmLapse{Kind: string(statelog.KindTrimBlocked)},
+		coord.AlarmLapse{Kind: string(statelog.KindWALLarge)})
+}
+
+// WHOEVER ASKS WHAT STANDS READS NO CLOCK: it is as the latest evaluation judged it, one
+// verdict for the heartbeat, the health card and the atlas, which ask on goroutines of their
+// own while a case drives the evaluations on its clock. Mutation: judge it where it is
+// asked for, and an alarm settles between two evaluations.
+func TestAskingWhatStandsReadsNoClock(t *testing.T) {
+	t.Parallel()
+	reads, clock := 0, time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	tracker := statelog.NewTracker(nil, func() time.Time { reads++; return clock })
+	low := []statelog.Alarm{{Kind: statelog.KindVolumeLow, Detail: "1.0 GiB free"}}
+	settled := func() bool {
+		t.Helper()
+		before := reads
+		marks, _, known := tracker.Marks()
+		up, _ := tracker.Standing()
+		if !known || len(marks) != 1 || len(up) != 1 || reads != before {
+			t.Fatalf("it says %v and %v, known %v, on %d readings of the clock, want one alarm on none",
+				marks, up, known, reads-before)
+		}
+		return marks[0].Settled
+	}
+	tracker.Observe(t.Context(), low)
+	clock = clock.Add(statelog.SettledAfter)
+	if settled() {
+		t.Error("an alarm settled with no evaluation finding it still up")
+	}
+	tracker.Observe(t.Context(), low)
+	if !settled() {
+		t.Error("an alarm the evaluation found up for as long as it takes has not settled")
+	}
 }
 
 func find(alarms []statelog.Alarm, kind statelog.Kind) (statelog.Alarm, bool) {
@@ -1973,7 +2058,7 @@ func TestARaiseInsideTheRelapseWindowKeepsItsRunsStart(t *testing.T) {
 	low := []statelog.Alarm{{Kind: statelog.KindVolumeLow, Detail: "1.0 GiB free"}}
 	markedSince := func(when string, want time.Time, age time.Duration) {
 		t.Helper()
-		marks, _ := tracker.Marks()
+		marks, _, _ := tracker.Marks()
 		if len(marks) != 1 || !marks[0].Since.Equal(want) {
 			t.Errorf("%s: marks = %v, want one since %v", when, marks, want)
 		}
@@ -2000,6 +2085,127 @@ func TestARaiseInsideTheRelapseWindowKeepsItsRunsStart(t *testing.T) {
 	markedSince("raised again at the window", clock, 0)
 }
 
+// AN ALARM STAYS OR IT DOES NOT, AND THE NODE SAYS WHICH. It has settled once its run
+// has lasted [statelog.SettledAfter], at once where nothing but a person ends it, and
+// goes on having settled however it comes and goes: while it stands, and until it has
+// stayed clear for the relapse window. A condition that moves from one log to the next
+// is one run. One that is over, or cleared before it settled, is said without that word
+// for as long as it explains an error.
+//
+// Mutations, each red: settle a second early or late, by the raise and not the run, or
+// leave out what halts; call a clear settled that never did, or past the window; drop
+// one that still explains, or keep one that no longer does; go on with a run that is
+// over; judge each log alone; or name a kind both standing and cleared.
+func TestAnAlarmThatStaysIsSaidToHaveSettled(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	const low, stopped, held = statelog.KindVolumeLow, statelog.KindLogStopped, statelog.KindTrimBlocked
+	up := func(kinds ...statelog.Kind) []statelog.Alarm {
+		var out []statelog.Alarm
+		for _, k := range kinds {
+			out = append(out, statelog.Alarm{Kind: k, Detail: "up"})
+		}
+		return out
+	}
+	on := func(log string) []statelog.Alarm {
+		return []statelog.Alarm{{Kind: held, Detail: "held",
+			Domains: []statelog.AlarmDomain{{Domains: []string{log}, Detail: "held on " + log}}}}
+	}
+	type step struct {
+		at     time.Duration
+		alarms []statelog.Alarm
+		// settled, lapsed and past are what the node says then: the kinds standing
+		// that have settled, those that had and may yet come back as the same run, and
+		// those that are over and still explain an error.
+		settled, lapsed, past []statelog.Kind
+	}
+	const settle, window, explains = statelog.SettledAfter, statelog.RelapseWindow, statelog.ExplainsFor
+	for name, steps := range map[string][]step{
+		"one that stands": {
+			{at: 0, alarms: up(low)},
+			{at: settle - time.Second, alarms: up(low)},
+			{at: settle, alarms: up(low), settled: []statelog.Kind{low}},
+			{at: settle + time.Minute, lapsed: []statelog.Kind{low}},
+			{at: settle + time.Minute + window - time.Second, lapsed: []statelog.Kind{low}},
+			{at: settle + time.Minute + window, past: []statelog.Kind{low}},
+			{at: settle + time.Minute + explains - time.Second, past: []statelog.Kind{low}},
+			{at: settle + time.Minute + explains},
+		},
+		"one gone before it settles": {
+			{at: 0, alarms: up(low)},
+			{at: settle - time.Second, past: []statelog.Kind{low}},
+			{at: settle - time.Second + explains},
+		},
+		"one that comes and goes": {
+			{at: 0, alarms: up(low)},
+			{at: time.Minute, past: []statelog.Kind{low}},
+			{at: settle, alarms: up(low), settled: []statelog.Kind{low}},
+			{at: settle + time.Minute, lapsed: []statelog.Kind{low}},
+			{at: settle + window, alarms: up(low), settled: []statelog.Kind{low}},
+		},
+		"one that comes back once its run is over": {
+			{at: 0, alarms: up(low)},
+			{at: settle, lapsed: []statelog.Kind{low}},
+			{at: settle + window, alarms: up(low)},
+			{at: 2*settle + window, alarms: up(low), settled: []statelog.Kind{low}},
+		},
+		"one that only a person ends": {
+			{at: 0, alarms: up(stopped), settled: []statelog.Kind{stopped}},
+			{at: time.Second, lapsed: []statelog.Kind{stopped}},
+			{at: time.Second + window, past: []statelog.Kind{stopped}},
+		},
+		"one that moves to another log": {
+			{at: 0, alarms: on("pages")},
+			{at: settle, alarms: on("tracker"), settled: []statelog.Kind{held}},
+			{at: settle + window - time.Second, alarms: on("tracker"), settled: []statelog.Kind{held}},
+			{at: settle + window, alarms: on("chat"), settled: []statelog.Kind{held}},
+		},
+		"one raised on another log as the first is over": {
+			{at: 0, alarms: on("pages")},
+			{at: settle, lapsed: []statelog.Kind{held}},
+			{at: settle + window - time.Minute, alarms: on("tracker"), settled: []statelog.Kind{held}},
+			{at: settle + window, alarms: on("tracker")},
+			{at: 2*settle + window - time.Minute, alarms: on("tracker"), settled: []statelog.Kind{held}},
+		},
+		"one beside another": {
+			{at: 0, alarms: up(low)},
+			{at: settle, alarms: up(low, stopped), settled: []statelog.Kind{low, stopped}},
+			{at: settle + time.Minute, alarms: up(stopped), settled: []statelog.Kind{stopped},
+				lapsed: []statelog.Kind{low}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := t0
+			tracker := statelog.NewTracker(nil, func() time.Time { return clock })
+			for _, s := range steps {
+				clock = t0.Add(s.at)
+				tracker.Observe(t.Context(), s.alarms)
+				marks, lapsed, _ := tracker.Marks()
+				var settled []statelog.Kind
+				for _, m := range marks {
+					if m.Settled {
+						settled = append(settled, statelog.Kind(m.Kind))
+					}
+				}
+				var just, past []statelog.Kind
+				for _, l := range lapsed {
+					if l.Settled {
+						just = append(just, statelog.Kind(l.Kind))
+					} else {
+						past = append(past, statelog.Kind(l.Kind))
+					}
+				}
+				if len(marks) != len(s.alarms) || !slices.Equal(settled, s.settled) ||
+					!slices.Equal(just, s.lapsed) || !slices.Equal(past, s.past) {
+					t.Errorf("%s in, with %v up: settled %v, just cleared %v and over %v, want %v, %v and %v", s.at,
+						marks, settled, just, past, s.settled, s.lapsed, s.past)
+				}
+			}
+		})
+	}
+}
+
 // THE BOX ALARMS ARE DECIDED AT THEIR LINE: a run that fits the line exactly
 // and a launch waiting exactly the threshold raise nothing, nor counts holding
 // exactly the readings' budget or a node keeping none; a byte or a nanosecond
@@ -2018,10 +2224,14 @@ func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
 			BoxLineMost: 1 << 30}, false},
 		{statelog.KindBoxLineShort, statelog.Reading{BoxLineHarness: "codex", BoxLine: 1 << 30,
 			BoxLineMost: 1<<30 + 1}, true},
-		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
-			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm}, false},
-		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
-			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm + time.Nanosecond}, true},
+		{statelog.KindBoxRoomHeld, statelog.Reading{BoxRoomHeld: 1, BoxRoomHeldSeat: "swe",
+			BoxRoomHeldFor: statelog.BoxRoomHeldAlarm}, false},
+		{statelog.KindBoxRoomHeld, statelog.Reading{BoxRoomHeld: 1, BoxRoomHeldSeat: "swe",
+			BoxRoomHeldFor: statelog.BoxRoomHeldAlarm + time.Nanosecond}, true},
+		{statelog.KindBoxQuotaHeld, statelog.Reading{BoxQuotaHeld: 1, BoxQuotaHeldSeat: "swe",
+			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm}, false},
+		{statelog.KindBoxQuotaHeld, statelog.Reading{BoxQuotaHeld: 1, BoxQuotaHeldSeat: "swe",
+			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm + time.Nanosecond}, true},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 100,
 			ReadingBudget: 100}, false},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 101,

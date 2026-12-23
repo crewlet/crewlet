@@ -3,7 +3,6 @@ package harnessprofile
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -23,21 +22,9 @@ type Effort struct {
 	// Env is set on every call.
 	Env map[string]string `yaml:"env,omitempty"`
 
-	// Levels are every level the harness accepts, lowest first.
-	Levels []string `yaml:"levels,omitempty"`
-
-	// Models narrow Levels for the models the harness restricts: the first
-	// whose Match matches the model argument applies.
-	Models []EffortModels `yaml:"models,omitempty"`
-}
-
-// EffortModels is the levels a harness takes on the models Match names.
-type EffortModels struct {
-	// Match is a regular expression over the model argument, matched whole.
-	Match string `yaml:"match"`
-
-	// Levels are those of [Effort.Levels] these models take. None: the harness
-	// runs them with no effort setting at all.
+	// Levels are every level the harness accepts, lowest first. What one of
+	// them does on a model is the harness's and its vendor's: no profile says
+	// which model takes which.
 	Levels []string `yaml:"levels,omitempty"`
 }
 
@@ -58,20 +45,13 @@ func (p *Profile) TakesEffort() bool {
 		})
 }
 
-// EffortLevels is the levels the harness takes on model, its model argument
-// ([Profile.ModelArgument]), and whether a [EffortModels] rule narrowed them.
-// Nil where the harness takes none.
-func (p *Profile) EffortLevels(model string) (levels []string, narrowed bool) {
+// EffortLevels is the levels the harness takes, lowest first, nil where it
+// takes none.
+func (p *Profile) EffortLevels() []string {
 	if !p.TakesEffort() {
-		return nil, false
+		return nil
 	}
-	for _, rule := range p.Effort.Models {
-		re, err := regexp.Compile(`^(?:` + rule.Match + `)$`)
-		if err == nil && re.MatchString(model) {
-			return slices.Clone(rule.Levels), true
-		}
-	}
-	return slices.Clone(p.Effort.Levels), false
+	return slices.Clone(p.Effort.Levels)
 }
 
 // EffortArgs is the effort's argv for level, or nil for none.
@@ -112,15 +92,8 @@ func (e *Effort) clone() *Effort {
 	if e == nil {
 		return nil
 	}
-	out := &Effort{Args: slices.Clone(e.Args), ModelSuffix: e.ModelSuffix,
+	return &Effort{Args: slices.Clone(e.Args), ModelSuffix: e.ModelSuffix,
 		Env: maps.Clone(e.Env), Levels: slices.Clone(e.Levels)}
-	if e.Models != nil {
-		out.Models = make([]EffortModels, len(e.Models))
-		for i, rule := range e.Models {
-			out.Models[i] = EffortModels{Match: rule.Match, Levels: slices.Clone(rule.Levels)}
-		}
-	}
-	return out
 }
 
 // validateEffort reports an effort the engine could not pass as written.
@@ -154,16 +127,6 @@ func (p *Profile) validateEffort(add func(string, ...any)) {
 		}
 		seen[level] = true
 	}
-	for i, rule := range e.Models {
-		if _, err := regexp.Compile(rule.Match); err != nil || strings.TrimSpace(rule.Match) == "" {
-			add("effort.models[%d].match %q is not a regular expression", i, rule.Match)
-		}
-		for _, level := range rule.Levels {
-			if !seen[level] {
-				add("effort.models[%d].levels holds %q, which effort.levels does not", i, level)
-			}
-		}
-	}
 }
 
 // IsCredentialOrIsolation reports whether name is a variable the engine sets on
@@ -176,10 +139,9 @@ func (p *Profile) IsCredentialOrIsolation(name string) bool {
 	return isolated
 }
 
-// EffortProblem says why level is not one the harness takes on model, or ""
-// where it is. harness names it for a person; an empty model is judged on the
-// harness alone.
-func (p *Profile) EffortProblem(harness, model, level string) string {
+// EffortProblem says why level is not one the harness takes, or "" where it is.
+// harness names it for a person.
+func (p *Profile) EffortProblem(harness, level string) string {
 	if !p.TakesEffort() {
 		said := fmt.Sprintf("%s has no reasoning effort setting the engine can pass, so the "+
 			"level would reach nothing", harness)
@@ -188,15 +150,8 @@ func (p *Profile) EffortProblem(harness, model, level string) string {
 		}
 		return said
 	}
-	levels, narrowed := p.EffortLevels(model)
-	switch {
-	case slices.Contains(levels, level):
+	if slices.Contains(p.Effort.Levels, level) {
 		return ""
-	case narrowed && len(levels) == 0:
-		return fmt.Sprintf("%s runs %s with no reasoning effort setting, so the level would "+
-			"reach nothing", harness, model)
-	case narrowed:
-		return fmt.Sprintf("%s takes %s on %s, not %q", harness, words.Or(levels), model, level)
 	}
-	return fmt.Sprintf("%s takes %s, not %q", harness, words.Or(levels), level)
+	return fmt.Sprintf("%s takes %s, not %q", harness, words.Or(p.Effort.Levels), level)
 }

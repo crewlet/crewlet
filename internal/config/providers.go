@@ -284,8 +284,8 @@ type LLMProvider struct {
 	// what an API key allows, so more mostly buys rate-limit errors.
 	//
 	// THE PHASES ON THIS HOST ONLY, like timeout_seconds: an executor run is a
-	// process in its own box, whose memory node.max_box_runs sizes.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: node.max_box_runs sizes their memory."`
+	// process in its own box, which its node's cores and memory bound.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most."`
 
 	// Env is extra environment for every invocation, ${VAR}-resolved. The
 	// child gets an ALLOWLISTED environment, not the engine's, so anything the
@@ -809,7 +809,8 @@ func (c *Company) validateLLMModels() error {
 }
 
 // validateEffort refuses an effort the entry's harness would drop: a level its
-// merged profile does not take on the model, or any on a harness with none.
+// merged profile does not take, or any on a harness with none. What a level it
+// takes does on the entry's model is the harness's to decide.
 // ADMISSION, like validateModel: the levels are a vendor fact a newer peer may know.
 func (l *LLMProvider) validateEffort(path Path) error {
 	if l.Effort == "" || (l.Harness != "" && !l.Harness.Valid()) {
@@ -820,11 +821,7 @@ func (l *LLMProvider) validateEffort(path Path) error {
 		//nolint:nilerr // validateProfile reports a profile that does not load.
 		return nil
 	}
-	model := profile.ModelArgument(strings.TrimSpace(l.Model))
-	if envref.Has(l.Model) {
-		model = ""
-	}
-	problem := profile.EffortProblem("the "+l.HarnessName()+" harness", model, l.Effort)
+	problem := profile.EffortProblem("the "+l.HarnessName()+" harness", l.Effort)
 	if problem == "" {
 		return nil
 	}
@@ -1196,7 +1193,7 @@ func (l *LLMProvider) validateCredentials(path Path) error {
 	// would take it whole (harnessprofile.Profile.RouteValue); a ${VAR} is
 	// held to it once resolved, when the entry is built (harness.New). The
 	// error never holds the value, which may hold a credential.
-	for _, name := range profile.RouteEnv() {
+	for _, name := range profile.RouteEnv(l.Env) {
 		value := strings.TrimSpace(l.Env[name])
 		if value == "" || envref.Has(value) {
 			continue

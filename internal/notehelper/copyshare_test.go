@@ -16,7 +16,7 @@ import (
 // executor's does, and its tests drive both), for a run at state.
 func standInShare(state string) *copyShare {
 	return &copyShare{Held: state + "-copied", Box: "box",
-		Lock: `printf t > "$1.lock"; echo t; read -r a || :; rm -f "$1.lock"`, Gone: `rm -rf "$1/$2"`}
+		Lock: `printf t > "$1.lock"; echo t; read -r a || :; rm -f "$1.lock"`, Gone: `[ "$3" = "$(cat "$1.crewlet-shared.lock")" ] && rm -rf "$1/$2"`}
 }
 
 // A SKILLS DIRECTORY MOUNTED ON ITS OWN TAKES NO SHARED COPY, whatever its name
@@ -88,7 +88,7 @@ func treeOf(t *testing.T, dir string) map[string]string {
 //
 // Mutations, each red: write the list after the files; land SKILL.md in its
 // turn; leave what a failed landing landed; take it back without the lock;
-// take the taken name too; leave the list as written; drop from it the
+// take back one changed since; leave the list as written; drop from it the
 // directories an earlier copy left.
 func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 	t.Cleanup(func() { renameCopy = renameNoReplace })
@@ -111,6 +111,9 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 		"finds a name taken":        {at: "data", wrong: theirs, err: os.ErrExist, kept: true, files: map[string]string{"z/data": "THEIRS"}},
 		"finds a name taken as it finishes a killed landing": {killed: true, at: "data", wrong: theirs, err: os.ErrExist, kept: true,
 			files: map[string]string{"a": "A", "z/data": "THEIRS"}},
+		"fails once one that landed was changed": {at: "SKILL.md", wrong: func(to, _ string) error {
+			return errors.Join(os.WriteFile(filepath.Join(filepath.Dir(to), "a"), []byte("EDITED"), 0o600), syscall.EIO)
+		}, err: syscall.EIO, kept: true, files: map[string]string{"a": "EDITED"}},
 		"loses the lock": {at: "data", wrong: func(_, lock string) error { return os.WriteFile(lock, []byte("another"), 0o600) },
 			files: map[string]string{"a": "A", "z/data": "DATA", copyMark: copyMarkText}},
 	} {
@@ -161,7 +164,7 @@ func TestACopysListIsWrittenBeforeItLands(t *testing.T) {
 			}
 			return renameNoReplace(from, to)
 		}
-		err = held.land(built, "repo:s", list)
+		err = held.land(t.Context(), built, "repo:s", list)
 		held.release()
 		if (err != nil) != (c.wrong != nil) || c.err != nil && !errors.Is(err, c.err) {
 			t.Errorf("%s: the landing answered %v", name, err)
@@ -210,9 +213,53 @@ func TestAFileTheListDoesNotNameIsNoCopys(t *testing.T) {
 		if err = held.writeList("repo:s", listed); err != nil {
 			t.Fatal(err)
 		}
-		if there, _, err := held.stands("repo:s", list); err == nil || !strings.Contains(err.Error(), "which no run copied there") {
-			t.Errorf("with %q listed the copy stands as %q (%v), want a name taken", listed.lines, there, err)
+		if at, err := held.stands("repo:s", list); err == nil || !strings.Contains(err.Error(), "which no run copied there") {
+			t.Errorf("with %q listed the copy stands as %q (%v), want a name taken", listed.lines, at.there, err)
 		}
+	}
+}
+
+// A LOCK ANSWERED AS A FIRING'S WAIT ENDS IS NOT HAD: the shell told to end lets
+// go of it, so what came with it would be held by nothing.
+//
+// Mutation: take the answer whatever became of the wait, and it goes red.
+func TestALockAnsweredAsTheWaitEndsIsNotHad(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	spec := checkoutSpec{Skills: filepath.Join(root, "skills"), Share: standInShare(filepath.Join(root, "state"))}
+	spec.Share.Lock = `trap 'printf t > "$1.lock"; echo t; exit 0' TERM; while :; do sleep 0.02; done`
+	held, err := holdCopies(t.Context(), root, spec, 200*time.Millisecond) // for the trap to be set first
+	if err == nil {
+		held.release()
+	}
+	if !errors.Is(err, errLockAwaited) {
+		t.Errorf("the hold answered %v, want the lock waited for by a later firing", err)
+	}
+	if _, err = os.Lstat(spec.Skills + ".crewlet-shared.d"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an entry was recorded without the lock (%v)", err)
+	}
+}
+
+// A COPY OF ANOTHER VERSION NO RUN USES IS TAKEN OUT UNDER THE LOCK THE HELPER
+// HOLDS, by its token, and the run's own lands.
+//
+// Mutation: give the removal another token, and it goes red.
+func TestAnUnusedCopyOfAnotherVersionIsReplacedUnderTheLock(t *testing.T) {
+	t.Parallel()
+	spec, built, list := changedCopy(t, nil)
+	writeAt(t, filepath.Join(spec.Skills, "repo:s", "SKILL.md"), "OTHER")
+	writeAt(t, filepath.Join(spec.Skills+copyLists, "repo:s"), copyList{sum: strings.Repeat("0", 64), lines: list.lines[:1]}.text())
+	held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.release()
+	if err = held.land(t.Context(), built, "repo:s", list); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"SKILL.md": "SKILL", "a": "A", "sub/b": "B", copyMark: copyMarkText}
+	if got := treeOf(t, filepath.Join(spec.Skills, "repo:s")); !maps.Equal(got, want) {
+		t.Errorf("the directory holds %q, want the run's own, %q", got, want)
 	}
 }
 

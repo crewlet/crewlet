@@ -894,7 +894,7 @@ func TestTheScriptedHarnessAnswersTheBackendTheCompanyBuilds(t *testing.T) {
 	// A SIDE PASS: no tools, and an answer handed back whole.
 	side, err := provider.Complete(ctx, llm.Request{
 		Messages: []llm.Message{
-			{Role: llm.RoleSystem, Content: prompts.WakeTriageSystem},
+			{Role: llm.RoleSystem, Content: prompts.IntakeSystem},
 			{Role: llm.RoleUser, Content: "The founder asked for the weekly numbers, plainly."},
 		},
 	})
@@ -913,7 +913,7 @@ func TestTheScriptedHarnessAnswersTheBackendTheCompanyBuilds(t *testing.T) {
 	model.mu.Lock()
 	channels := slices.Clone(model.channels)
 	model.mu.Unlock()
-	if got := model.systemPrompts(); len(got) != 3 || got[2] != strings.TrimSpace(prompts.WakeTriageSystem) ||
+	if got := model.systemPrompts(); len(got) != 3 || got[2] != strings.TrimSpace(prompts.IntakeSystem) ||
 		channels[2] != channelReplace {
 		t.Errorf("the side pass was shown %q on %q, want its own prompt alone on %q", got, channels,
 			channelReplace)

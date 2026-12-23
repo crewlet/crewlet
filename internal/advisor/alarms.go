@@ -15,22 +15,26 @@ import (
 // fleet's heartbeat says only what stands now.
 
 // ClassPoolWaits is the owner's: a node whose callers queued for a database
-// connection again and again, or for long. ClassBoxMemoryHeld is the owner's
-// too: a node whose launches waited for its box line the same way.
+// connection again and again, or for long. ClassBoxRoomHeld is the owner's
+// too: a node whose launches waited for room on it the same way; and
+// ClassBoxQuotaHeld, a company whose agents waited so for its boxes' quota.
 // ClassFalseAlarm is the engine's: an objective alarm that fired and cleared
 // within minutes, time after time.
 const (
-	ClassPoolWaits     Class = "store.pool_waits"
-	ClassBoxMemoryHeld Class = "sandbox.box_memory_held"
-	ClassFalseAlarm    Class = "objective.false_alarm"
+	ClassPoolWaits    Class = "store.pool_waits"
+	ClassBoxRoomHeld  Class = "sandbox.box_room_held"
+	ClassBoxQuotaHeld Class = "sandbox.box_quota_held"
+	ClassFalseAlarm   Class = "objective.false_alarm"
 )
 
-// The alarm kinds these classes read, as the published alarm table names them
-// (internal/statelog's kinds, which this package does not import: a test holds
-// them equal).
+// The alarm kinds these classes read, and the backups' ([ClassNoVerifiedBackup]), as
+// the published alarm table names them (internal/statelog's kinds, which this package
+// does not import: a test holds them equal).
 const (
+	AlarmBackupAge     = "backup_age"
 	AlarmPoolStarved   = "pool_starved"
-	AlarmBoxMemoryHeld = "box_memory_held"
+	AlarmBoxRoomHeld   = "box_room_held"
+	AlarmBoxQuotaHeld  = "box_quota_held"
 	AlarmObjectiveBurn = "objective_burn"
 )
 
@@ -146,19 +150,63 @@ func poolWaits(ev Evidence, _ func(string) SeatKind) []Finding {
 	return out
 }
 
-// boxMemoryHeld is one finding per node whose `box_memory_held` alarm stood
-// often or long enough ([waitsOf]): its launches waited for the memory it
-// keeps for its boxes' harness runs, held by other runs' boxes.
-func boxMemoryHeld(ev Evidence, _ func(string) SeatKind) []Finding {
+// boxRoomHeld is one finding per node whose `box_room_held` alarm stood
+// often or long enough ([waitsOf]): its launches waited for the memory or the
+// processors their runs need, held by the runs at work.
+func boxRoomHeld(ev Evidence, _ func(string) SeatKind) []Finding {
 	var out []Finding
-	for _, w := range waitsOf(ev, AlarmBoxMemoryHeld) {
+	for _, w := range waitsOf(ev, AlarmBoxRoomHeld) {
 		item, facts := w.waitedItem()
-		out = append(out, stallFinding(ClassBoxMemoryHeld, AreaSetup, Subject{Kind: SubjectNode, Name: w.node},
+		out = append(out, stallFinding(ClassBoxRoomHeld, AreaSetup, Subject{Kind: SubjectNode, Name: w.node},
 			item, facts, nil,
-			Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "node.max_box_runs",
-				Sentence: fmt.Sprintf("Give %s more memory and restart it (raising node.max_box_runs where it "+
-					"is set), or run the seats it holds in a cell whose boxes have memory of their own.", w.node),
-				Unchanged: "Launches keep waiting for memory whenever the node runs this many agents at once."}))
+			Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "node.boxes",
+				Sentence: fmt.Sprintf("Give %s more memory or processors and restart it (raising node.boxes "+
+					"where that sets less than it has), or add a node that runs agents.", w.node),
+				Unchanged: "Launches keep waiting for room whenever the node runs this many agents at once."}))
+	}
+	return out
+}
+
+// boxQuotaHeld is one finding of the company, where `box_quota_held` stood often or
+// long enough on its nodes TAKEN TOGETHER ([standingAnywhere]): they wait for one quota,
+// and there is one thing to raise.
+func boxQuotaHeld(ev Evidence, _ func(string) SeatKind) []Finding {
+	ev.Episodes = standingAnywhere(ev, AlarmBoxQuotaHeld)
+	var out []Finding
+	for _, w := range waitsOf(ev, AlarmBoxQuotaHeld) {
+		item, facts := w.waitedItem()
+		out = append(out, stallFinding(ClassBoxQuotaHeld, AreaSetup, Subject{Kind: SubjectCompany}, item, facts, nil,
+			Fix{Kind: FixExternalStep, Options: []Option{}, Setting: "boxPods.quota",
+				Sentence: "Raise the quota of the namespace the agents' boxes run in (boxPods.quota on a company " +
+					"crewlet-operator runs), or let fewer agents run at once.",
+				Unchanged: "Agents keep waiting to start whenever this many run at once."}))
+	}
+	return out
+}
+
+// standingAnywhere is the stretches in which an alarm of kind stood on any node, as
+// episodes of one: those of several nodes that overlap are one, whose span is its stamps'
+// distance, as no one tracker measured it.
+func standingAnywhere(ev Evidence, kind string) []AlarmEpisode {
+	var all []AlarmEpisode
+	for _, e := range ev.Episodes {
+		if e.Kind == kind && !e.RaisedLogged.IsZero() {
+			e.Node = ""
+			all = append(all, e)
+		}
+	}
+	slices.SortFunc(all, func(a, b AlarmEpisode) int { return a.RaisedLogged.Compare(b.RaisedLogged) })
+	var out []AlarmEpisode
+	for _, e := range all {
+		if len(out) == 0 || !out[len(out)-1].ClearedLogged.IsZero() &&
+			e.RaisedLogged.After(out[len(out)-1].ClearedLogged) {
+			out = append(out, e)
+			continue
+		}
+		last := &out[len(out)-1]
+		if !last.ClearedLogged.IsZero() && (e.ClearedLogged.IsZero() || e.ClearedLogged.After(last.ClearedLogged)) {
+			last.ClearedLogged, last.StoodFor = e.ClearedLogged, 0
+		}
 	}
 	return out
 }

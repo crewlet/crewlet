@@ -751,6 +751,74 @@ func (t procTable) startedIn(entry string) (procs scanned, roots map[int]bool, e
 	return procs, roots, nil
 }
 
+// marked is [processes.marked] on this table.
+func (t procTable) marked(name string, values map[string]bool) (scanned, map[int]string, error) {
+	procs, err := t.scan()
+	if err != nil {
+		return nil, nil, err
+	}
+	marked := map[int]string{}
+	until := time.Now().Add(execWait)
+	for pid, p := range procs {
+		if p.Zombie {
+			continue // Its environment went first: its parent's it is.
+		}
+		raw, err := t.startedWith(pid, until)
+		if err != nil {
+			continue // As in startedIn: never one this caller can tell is its own.
+		}
+		if value := valueIn(strings.Split(string(raw), "\x00"), name); values[value] {
+			marked[pid] = value
+		}
+	}
+	return procs, marked, nil
+}
+
+// cpu is the CPU time pid has had with what it has waited for, none of another
+// user's, and false once it is gone.
+func (t procTable) cpu(pid int) (time.Duration, bool, error) {
+	hz, err := t.tickRate()
+	if err != nil {
+		return 0, false, err
+	}
+	raw, found, err := t.record(pid)
+	if errors.Is(err, fs.ErrPermission) {
+		return 0, true, nil
+	}
+	if err != nil || !found {
+		return 0, false, err
+	}
+	_, ticks, err := parseProcCPU(string(raw))
+	if err != nil {
+		return 0, false, fmt.Errorf("/proc/%d/stat: %w", pid, err)
+	}
+	return counted(ticks, uint64(time.Second), hz), true, nil
+}
+
+// memory is the bytes pid holds but for copies of files: its own, and its share of
+// what it holds with others (a file on a tmpfs among it), as the kernel adds them
+// up over its pages. Where that sum is not to be had (a kernel before 5.4, or a
+// process that forbids it), its own alone. One that has ended holds nothing.
+func (t procTable) memory(pid int) (int64, error) {
+	if raw, err := t.rollup(pid); err == nil {
+		if n, told := rollupMemory(string(raw)); told {
+			return n, nil
+		}
+	}
+	raw, err := t.statm(pid)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNoProcess) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	pages, err := parseStatm(string(raw))
+	if err != nil {
+		return 0, fmt.Errorf("/proc/%d/statm: %w", pid, err)
+	}
+	return pages * t.page, nil
+}
+
 // execWait is how long one listing waits, in all, for processes the kernel is
 // starting a program in. That takes it well under a millisecond, and the bound
 // is for one held up reading the program from a disk that does not answer.

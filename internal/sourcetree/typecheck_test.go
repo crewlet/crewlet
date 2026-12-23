@@ -1,6 +1,7 @@
 package sourcetree
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -203,8 +204,114 @@ func TestATypeCheckWithTestsReadsAPlainPackageWhereNoTestCompilesItAgain(t *test
 	}
 }
 
+// A GATE'S BODIES ARE THE ONES IT NAMES, AND THE REST OF THE UNIT STILL HOLDS
+// TOGETHER: what a named file's bodies use is recorded, across the files left
+// to their signatures, whose bodies are not read, and a file whose import only
+// a body uses, whose init or whose generic function go/types will not read
+// without a body is no error.
+//
+// Mutation: read every body, and the one that does not type-check fails the
+// run; leave out a generic function's or an init's, or keep the check for
+// unused imports, and go/types refuses other.go.
+func TestATypeCheckReadsOnlyTheBodiesAskedFor(t *testing.T) {
+	t.Parallel()
+	root := layout(t, map[string]string{
+		"go.mod":    "module example.com/m\n\ngo 1.25\n",
+		"p/read.go": "package p\n\nfunc Read() int { return other() + first([]int{1}) }\n",
+		"p/other.go": "package p\n\nimport \"strconv\"\n\n" +
+			"func other() int { n, _ := strconv.Atoi(\"1\"); return n }\n\n" +
+			"func first[T any](s []T) T { return s[0] }\n\nfunc init() { _ = other() }\n",
+		"p/broken.go": "package p\n\nfunc broken() int { return \"not an int\" }\n",
+	})
+	read := func(filename string) bool { return filepath.Base(filename) == "read.go" }
+	var other, atoi string
+	got := runCheck(t, root, TypeCheck{Bodies: read}, func(u *Unit) {
+		other, atoi = usedFrom(u, "other"), usedFrom(u, "Atoi")
+	})
+	if want := []checked{{"example.com/m/p", Package, "broken.go other.go read.go"}}; !slices.Equal(got, want) {
+		t.Errorf("checked %v, want %v", got, want)
+	}
+	if other != "example.com/m/p" {
+		t.Errorf("read.go's use of other is recorded as %q's, want example.com/m/p's", other)
+	}
+	if atoi != "" {
+		t.Errorf("other.go's body was read: its Atoi is recorded as %q's", atoi)
+	}
+}
+
+// A PACKAGE A TEST BINARY COMPILES AGAIN IS READ FOR ITS DECLARATIONS ALONE:
+// it is checked for the external tests that import it and judged by nobody,
+// so q's body, which does not type-check, is never read.
+//
+// Mutation: check it bodies and all, and the run fails on q.
+func TestATypeCheckReadsAPackageCompiledAgainForItsDeclarations(t *testing.T) {
+	t.Parallel()
+	root := typedModule(t)
+	if err := os.WriteFile(filepath.Join(root, "q", "q.go"), []byte("package q\n\nimport \"example.com/m/p\"\n\n"+
+		"func Use(t p.T) p.T { return \"not a T\" }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := runCheck(t, root, TypeCheck{Tests: true, Patterns: []string{"./p"}}, nil)
+	want := []checked{
+		{"example.com/m/p", WithTests, "export_test.go p.go p_test.go"},
+		{"example.com/m/p", External, "p_ext_test.go"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("checked %v, want %v", got, want)
+	}
+}
+
+// EXPORT DATA IS ASKED FOR ONCE A RUN, however many units, a package's own
+// tests included, import something no unit before them did: each call reads
+// the whole graph below what it is asked for, so one per unit made a gate over
+// most of the module take minutes.
+//
+// Not parallel: it names the run's go in CREWLET_GO, a script that counts.
+//
+// Mutation: ask for each unit's imports as it is checked, and go list is
+// asked for export data once for each of the three; ask without a's test's,
+// and it has none for testing.
+func TestATypeCheckAsksForExportDataOnce(t *testing.T) {
+	goCmd, err := toolchain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := layout(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"a/a.go": "package a\n\nimport \"errors\"\n\nvar A = errors.New(\"a\")\n",
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\n" +
+			"func TestA(t *testing.T) { t.Log(A) }\n",
+		"b/b.go": "package b\n\nimport \"strconv\"\n\nvar B = strconv.Itoa(1)\n",
+		"c/c.go": "package c\n\nimport \"unicode/utf8\"\n\nvar C = utf8.RuneError\n",
+	})
+	dir := t.TempDir()
+	calls, counting := filepath.Join(dir, "calls"), filepath.Join(dir, "go")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >>'%s'\nexec '%s' \"$@\"\n", calls, goCmd)
+	if err := os.WriteFile(counting, []byte(script), 0o700); err != nil { //nolint:gosec // run as the go command
+		t.Fatal(err)
+	}
+	t.Setenv("CREWLET_GO", counting)
+
+	if got := runCheck(t, root, TypeCheck{Tests: true}, nil); len(got) != 3 {
+		t.Fatalf("checked %v, want one unit of each of a, b and c", got)
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exports int
+	for line := range strings.Lines(string(log)) {
+		if strings.Contains(line, " -export ") {
+			exports++
+		}
+	}
+	if exports != 1 {
+		t.Errorf("go list was asked for export data %d times, want once:\n%s", exports, log)
+	}
+}
+
 // A CHECK BUILDS ONLY WHAT WHAT IT CHECKS IMPORTS: export data is asked for
-// the imports of each unit checked, never for the whole module, so a gate
+// what the units checked import, never for the whole module, so a gate
 // judging a few packages does not compile the rest, and a package nothing
 // checked imports, here one that does not compile, costs it nothing.
 //

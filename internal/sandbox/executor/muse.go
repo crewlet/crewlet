@@ -166,6 +166,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	b.WriteString(putOnSignal("museput"))
 	// THE HOME'S OWN SETTINGS AND RULES FILE BACK, the checkouts' copies gone
 	// and what a firing left out said, however the script exits
 	// ([checkoutHome.ended]); a run killed outright leaves them to the next
@@ -189,7 +190,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// Muse starts.
 	b.WriteString(launchedStands(paths.MuseSettings(), paths.MuseHeldSettings(), paths))
 	line("musewire() {\n%s}\nownhome musewire", museWiring(paths))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Muse.checkoutHome]), once the
+	// THE CHECKOUTS IN THE WORKSPACE ([Muse.checkoutHome]), once the
 	// plugin whose hook hands a later one is installed.
 	line(`mkdir -p %s %s || exit 1`, q(paths.MuseConfig()), q(paths.MuseSkills()))
 	b.WriteString(home.gate())
@@ -215,9 +216,12 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(holdStops(paths))
 	b.WriteString(traced)
 	b.WriteString(museEndedReport())
-	line(`museput; trap - TERM INT HUP`)
+	// THE HOME'S OWN BACK as soon as muse has stopped, for whoever waits for it; the
+	// traps stay on until the script is over, so a stop meanwhile ends as one.
+	line(`museput`)
 	b.WriteString(after)
 	b.WriteString(museCapture(paths))
+	line(`museput; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -430,20 +434,11 @@ func museChildUsage(paths Paths) (before, after string) {
 		`if [ -n "$x" ] && crrecords "$x/subagent"; then if ! crplain ` + lines + `; then crunread; else ` +
 		// A LISTING THAT FAILED IS AN EMPTY LINE, which names no file; a link is
 		// listed as a record is, and is none.
-		`{ find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo; } | ` +
-		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; ` +
-		`n=$(` + museChildBefore(paths) + `) || { crunread; continue; }; ` +
-		`crpast "${n:-0}" "$f" | grep -F -e ` + q(museCompletedNeedle) + ` -e ` + q(museTraceNeedle) + ` -e ` + q(museTerminalNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` +
-		q(unreadRecordMark) + `; crpast "${n:-0}" "$f" | ` + museShellsOut() + `; crpast "${n:-0}" "$f" | ` + museLost + `; ` +
-		`crpast "${n:-0}" "$f" | ` + museUnanswered + `; done; fi; fi` + "\n" + recordsRead()
+		eachWithLines(`find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo`, lines,
+			`crplain "$f" || { crunread; continue; }; crpast "${n:-0}" "$f" | grep -F -e `+q(museCompletedNeedle)+` -e `+q(museTraceNeedle)+` -e `+q(museTerminalNeedle)+` -e `+q(museCandidateNeedle)+` -e `+
+				q(unreadRecordMark)+`; crpast "${n:-0}" "$f" | `+museShellsOut()+`; crpast "${n:-0}" "$f" | `+museLost+`; `+
+				`crpast "${n:-0}" "$f" | `+museUnanswered, "crunread") + `; fi; fi` + "\n" + recordsRead()
 	return before, after
-}
-
-// museChildBefore is the shell that prints how many lines the subagent record
-// $f held as the run began, off [Paths.MuseChildLines], nothing for one it did
-// not hold: the one lookup the collection and the live count read a child by.
-func museChildBefore(paths Paths) string {
-	return `sed -n "\\|^ *[0-9][0-9]* $f\$|{s|^ *\([0-9][0-9]*\) .*|\1|p;q;}" ` + shellword.Quote(paths.MuseChildLines())
 }
 
 // museTraces is the two parts of a run's script around its harness that read
@@ -471,18 +466,17 @@ elif [ -n "$s" ] && crroot ` + sessions + `; then for y in ` + sessions +
 
 // musePointer is the two parts of a run's script around its harness that name
 // its records for the live count: the main thread's session.jsonl in
-// [Paths.CountRecord] once Muse writes it, with its lines as the run began
-// (mb, [museTraces]) ([Muse.liveRecord]); then, every [spawnedRecordsPoll]
-// seconds, each subagent's record in [Paths.MuseChildRecords] with its lines
-// at the launch, looked up as the collection looks them up
-// ([museChildBefore]), or none where those were not counted, as the
-// collection reads none ([Muse.threadsCount]). A watcher started before the
-// launch, stopped after it.
+// [Paths.CountRecord] once Muse writes it, with its lines as the run began (mb,
+// [museTraces]) ([Muse.liveRecord]); then, every [spawnedRecordsPoll] seconds,
+// each subagent's record in [Paths.MuseChildRecords] with its lines at the
+// launch, those the collection reads it past ([museChildUsage]), or none where
+// those were not counted, as the collection reads none ([Muse.threadsCount]). A
+// watcher started before the launch, stopped after it.
 func musePointer(paths Paths) (start, stop string) {
 	q := shellword.Quote
 	sessions, pointer := q(paths.MuseSessions()), q(paths.CountRecord())
-	start = museChildrenNamed(paths) + `( mf=; while [ -z "$mf" ] && kill -0 $$ 2> /dev/null; do for y in ` + sessions + `/*/*/*/"$s"; do if [ -s "$y/session.jsonl" ] && [ ! -L "$y" ]; then printf '%s\n%s\n' "$y/session.jsonl" "$mb" > ` + pointer + `.next && mv -f ` + pointer + `.next ` + pointer + `; mf=$y; break; fi; done; [ -n "$mf" ] || sleep 0.1; done
-while kill -0 $$ 2> /dev/null; do musechildren "$mf"; sleep ` + spawnedRecordsPoll + `; done ) &
+	start = museChildrenNamed(paths) + `( mf=; while [ -z "$mf" ] && ! gone $$; do for y in ` + sessions + `/*/*/*/"$s"; do if [ -s "$y/session.jsonl" ] && [ ! -L "$y" ]; then printf '%s\n%s\n' "$y/session.jsonl" "$mb" > ` + pointer + `.next && mv -f ` + pointer + `.next ` + pointer + `; mf=$y; break; fi; done; [ -n "$mf" ] || sleep 0.1; done
+while ! gone $$; do musechildren "$mf"; sleep ` + spawnedRecordsPoll + `; done ) &
 mwp=$!
 `
 	stop = `kill "$mwp" 2> /dev/null
@@ -492,12 +486,17 @@ mwp=$!
 
 // museChildrenNamed defines the script's `musechildren`: every subagent's
 // record under the session directory $1, with its lines at the launch, named
-// in [Paths.MuseChildRecords]; none where those lines were not counted.
+// in [Paths.MuseChildRecords]; none where those lines were not counted, and as
+// they stood where this naming could not read them or write a name ([threadsNamed]).
+// A find THAT STOPS MIDWAY names what it reached, the next naming the rest: the
+// count is only the live one's, and its collection lists them itself.
 func museChildrenNamed(paths Paths) string {
 	q := shellword.Quote
 	children := q(paths.MuseChildRecords())
-	return `musechildren() { if crplain ` + q(paths.MuseChildLines()) + `; then find "$1/subagent" -type f -name session.jsonl 2> /dev/null | LC_ALL=C sort | while IFS= read -r f; do n=$(` +
-		museChildBefore(paths) + `) || continue; printf '%s %s\n' "${n:-0}" "$f"; done; fi > ` + children + `.next && mv -f ` + children + `.next ` + children + `; }
+	lines := q(paths.MuseChildLines())
+	return `musechildren() { if crplain ` + lines + `; then ` +
+		eachWithLines(`find "$1/subagent" -type f -name session.jsonl 2> /dev/null`, lines, `printf '%s %s\n' "${n:-0}" "$f" || break`, "false") +
+		`; fi > ` + children + `.next && mv -f ` + children + `.next ` + children + `; }
 `
 }
 
@@ -1117,7 +1116,7 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	rules, skills := museForeignOn(settings)
 	spec := museCheckouts(paths, skills)
 	spec.Skipped = skipped
-	launch := Muse{}.checkoutHome(paths).launchConfig(spec, req.ReportedRepos)
+	launch := Muse{}.checkoutHome(paths).launchConfig(paths, spec, req.ReportedRepos)
 	err := box.WriteFile(ctx, paths.MuseCheckoutLaunch(), launch)
 	if err != nil {
 		return fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)

@@ -612,7 +612,7 @@ func TestARestoreThatCannotReachItsObjectStoreLeavesNoMarker(t *testing.T) {
 
 	bucket := s3fake.Start(t, "acme-files")
 	target := restoreTarget(t, boot)
-	target.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+	target.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: bucket.URL, Region: "us-east-1", Bucket: "no-such-bucket", PathStyle: true,
 		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
 	}}
@@ -637,7 +637,7 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
 	bucketA, bucketB := s3fake.Start(t, "acme-files"), s3fake.Start(t, "acme-files")
 	onBucket := func(b *config.Bootstrap, url string) {
-		b.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+		b.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 			Endpoint: url, Region: "us-east-1", Bucket: "acme-files", PathStyle: true,
 			AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
 		}}

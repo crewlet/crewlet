@@ -50,7 +50,15 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a run's changes since its launch": changedAfterCommand("/home/user/r", "/home/user/d"),
 		"a checkout home's put-back":       Codex{}.checkoutHome(p).restore(),
 		"a hold of a run's skills":         holdRunSkills([]runSkill{{name: "crewlet:a", file: []byte("a")}}, p.MuseSkills(), p.MuseSkillHeld, p),
-		"a look for dead runs' skills":     dropDeadSkills(p.MuseSkills())}
+		"a look for dead runs' skills":     dropDeadSkills(p.MuseSkills()),
+		"the helper's lock of the copies":  copyLockShell(), "the helper's lock of Copilot's config": copilotTrustLock(heldWhileRead),
+		"a run's end with the copies":   releaseCopies("/home/user/s", "/home/user/r", "box"),
+		"a run held for Codex's memory": codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet})}
+	point, err := copilotPointScript(t.Context(), p, sandbox.PointAsk{Model: "m"}, copilotPointWait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripts["where Copilot compacts"] = point
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
 	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
@@ -82,13 +90,13 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	}
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
-	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkouthome.go": true,
-		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
-		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
+	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkoutcopies.go": true, "checkouthome.go": true,
+		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
+		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true,
-		"pi.go": true, "planshed.go": true, "qwenrecall.go": true, "qwenusage.go": true, "runskills.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
+		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "runskills.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")
 	if err != nil {

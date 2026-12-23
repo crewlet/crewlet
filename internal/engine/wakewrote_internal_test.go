@@ -2,18 +2,15 @@ package engine
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -56,87 +53,24 @@ func TestAWakeIsAboutWhatARunWroteByExactIdentity(t *testing.T) {
 	}
 }
 
-// THE THIRD FIXED RULE: THE REQUESTER'S WAKE ABOUT A RECORD THE RUN WROTE JOINS,
-// ANYBODY ELSE'S IS TRIAGED. Checked after the conversation and the item, so a
-// wake both name keeps their rule; never for a type the run does not take, a
-// worked wake or another writer, whose wake about the record is a candidate
-// with the relation `wrote`; a wake about a record the run only read stays as
-// it did.
-//
-// Mutation: join another writer's wake about a written record, or check the
-// written set before the conversation, and a case goes red.
-func TestTheRequestersWakeAboutWhatTheRunWroteJoinsAndAnyoneElsesIsTriaged(t *testing.T) {
-	t.Parallel()
-	item := &types.WorkItem{Backend: types.WorkWorklet, ID: "task-1"}
-	run := sandbox.PendingRun{Requester: "lead", ConversationKey: "chat:C1", WorkItem: item}
-	elsewhere := wakeOrigin{requester: "lead", conversation: gitlet.ChangeConversation("c-1")}
-	wake := &events.Event{Type: types.ExternalNotification{}.EventType()}
-	ceo := elsewhere
-	ceo.requester = "ceo"
-	for _, tc := range []struct {
-		name          string
-		ev            *events.Event
-		o             wakeOrigin
-		worked, wrote bool
-		rule          routeRule
-		why           string
-		triaged       bool
-	}{
-		{"the requester about a record it wrote", wake, elsewhere, false, true, ruleWrote, "", false},
-		{"the requester in its conversation, a record it wrote too", wake,
-			wakeOrigin{requester: "lead", conversation: "chat:C1"}, false, true, ruleConversation, "", false},
-		{"the requester about its item, a record it wrote too", wake,
-			wakeOrigin{requester: "lead", conversation: "chat:C9", item: item}, false, true, ruleWorkItem, "", false},
-		{"another writer about a record it wrote", wake, ceo, false, true, ruleNone, stayWriter, true},
-		{"the requester about a record it only read", wake, elsewhere, false, false, ruleNone, stayOtherWork, false},
-		{"another writer about a record it only read", wake, ceo, false, false, ruleNone, stayWriter, false},
-		{"a worked wake about a record it wrote", wake, elsewhere, true, true, ruleNone, stayWorked, false},
-		{"a type the ledger does not key", &events.Event{Type: "agent_phase_started"}, elsewhere, false, true,
-			ruleNone, stayKind, false},
-	} {
-		rule, why := routeOf(run, tc.ev, tc.o, tc.worked, tc.wrote)
-		if rule != tc.rule || why != tc.why {
-			t.Errorf("%s: routed (%q, %q), want (%q, %q)", tc.name, rule, why, tc.rule, tc.why)
-		}
-		if rule != ruleNone {
-			continue
-		}
-		if got := candidate(why, wakeRelations{wrote: tc.wrote}); got != tc.triaged {
-			t.Errorf("%s: triaged %v, want %v", tc.name, got, tc.triaged)
-		}
-	}
-	r := newRouterRig(t)
-	if rel := r.e.relationsOf(t.Context(), "swe", run, ceo, true); !rel.wrote || rel.conversation || rel.item {
-		t.Errorf("another writer's wake about a written record relates as %+v, want wrote alone", rel)
-	}
-}
-
 // A WAKE ABOUT A RECORD THE RUN WROTE REACHES THE RUNNING RUN INSTEAD OF
-// WAITING. Before the run opens the change, the requester's review of it waits
-// as every wake about other work did; once the run's bridged call that opened
-// it is recorded (the ledger handing its log the record), a fresh read files
-// the review on the run's record for its job. A lead's review of the change is
-// triaged, told to the model as about something the running task wrote,
-// outside its fence, and its input joins; a review of a change the run never
-// wrote costs no triage.
+// WAITING, WHOEVER WROTE IT. Before the run opens the change, the requester's
+// comment on it waits as every wake about other work does; once the run's
+// bridged call that opened it is recorded (the ledger handing its log the
+// record), a fresh read files the comment on the run's record for its job, and a
+// colleague's comment on the change with it. A comment on a change the run never
+// wrote waits.
 //
 // Mutation: hand the store no Wrote from the ledger, read no written set in
-// routeSeat, or drop the relation from the triage's prompt, and this goes red.
+// routeSeat, or file the requester's comment alone, and this goes red.
 func TestAWakeAboutARecordTheRunWroteReachesTheRunningRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	r := newTriageRig(t)
-	script := &llmtest.Script{Runs: []llmtest.Run{decisionRun("input", "the reviewer's finding")}}
-	models, err := phase.NewRegistry([]phase.Entry{{Key: "cheap", Provider: script}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.e.epoch.current.Store(&Company{Org: r.e.Company().Org, Models: models})
-
-	review := r.reviewOf(t, "lead", "c-1", "rename the flag before it merges", 7)
+	r := newChartRig(t)
+	first := r.commentOn(t, "lead", "c-1", "rename the flag before it merges", 7)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
 	if got := r.filed(t); len(got) != 0 {
-		t.Fatalf("before the run wrote the change, the record holds wakes %v, want the review waiting", got)
+		t.Fatalf("before the run wrote the change, the record holds wakes %v, want the comment waiting", got)
 	}
 
 	row := mustRow(t, r.store, "run-1")
@@ -149,40 +83,23 @@ func TestAWakeAboutARecordTheRunWroteReachesTheRunningRun(t *testing.T) {
 		t.Fatalf("record the call that opened the change: %v", err)
 	}
 
-	other := r.reviewOf(t, "boss", "c-1", "the migration also needs a down step", 8)
-	unrelated := r.reviewOf(t, "ceo", "c-2", "looks good", 9)
+	other := r.commentOn(t, "ceo", "c-1", "the migration also needs a down step", 8)
+	unrelated := r.commentOn(t, "ceo", "c-2", "looks good", 9)
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
-	if got, want := r.filed(t), []string{review.ID.String(), other.ID.String()}; !slices.Equal(got, want) {
-		t.Fatalf("after the run opened the change, the record holds wakes %v, want the requester's review and "+
-			"the lead's input %v", got, want)
-	}
-	if slices.Contains(r.filed(t), unrelated.ID.String()) {
-		t.Error("a review of a change the run never wrote was filed")
-	}
-	seen := script.Seen()
-	if len(seen) != 1 {
-		t.Fatalf("the triage was asked %d times, want once, for the lead's review alone", len(seen))
-	}
-	var said strings.Builder
-	for _, m := range seen[0].Messages {
-		said.WriteString(m.Content)
-	}
-	text := said.String()
-	if why, fence := strings.Index(text, "about something the running task created or wrote"),
-		strings.Index(text, "the migration also needs a down step"); why < 0 || why > fence {
-		t.Errorf("the triage was not told, before the wake's words, that it is about what the task wrote:\n%s",
-			text)
+	if got, want := r.filed(t), []string{first.ID.String(), other.ID.String()}; !slices.Equal(got, want) {
+		t.Fatalf("after the run opened the change, the record holds wakes %v, want the requester's comment "+
+			"and the colleague's %v, and never the one of another change, %s", got, want, unrelated.ID)
 	}
 }
 
-// reviewOf publishes to swe's inbox seat's review of Gitlet change id as a
-// person, asking for changes, from the code log's record at seq, stamped with
-// the change's conversation as every code wake is.
-func (r *routerRig) reviewOf(t *testing.T, seat, change, words string, seq uint64) *events.Event {
+// commentOn publishes to swe's inbox seat's comment on Gitlet change id as a
+// person, from the code log's record at seq, stamped with the change's
+// conversation as every code wake is.
+func (r *routerRig) commentOn(t *testing.T, seat, change, words string, seq uint64) *events.Event {
 	t.Helper()
-	ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "review",
-		Sender: seat, Body: words, Addressed: true,
-		Metadata: map[string]string{gitlet.MetaChangeID: change, gitlet.MetaVia: string(gitlet.ReasonChangesRequested)},
+	ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "comment",
+		Sender: seat, Body: words, Addressed: true, Comment: &types.NotificationComment{},
+		Metadata: map[string]string{gitlet.MetaChangeID: change, gitlet.MetaVia: string(gitlet.ReasonThread)},
 		Writer:   &types.NotificationWriter{Kind: iam.ActorHuman, Seat: seat}}, events.TraceContext{})
 	conversation := gitlet.ChangeConversation(change)
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,

@@ -150,7 +150,7 @@ beforeEach(() => {
     source: "models.dev",
     fetched_at: null,
     provider: "anthropic",
-    aliases: [{ id: "sonnet", name: "Sonnet", detail: "The harness's latest Sonnet" }],
+    aliases: [{ id: "sonnet", name: "Sonnet", model: "claude-sonnet-5-5" }],
     models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }],
     docs_url: "https://example.com/models",
   };
@@ -868,7 +868,7 @@ test("a Codex model on a ChatGPT sign-in is created, then handed to the device s
     source: "models.dev",
     fetched_at: null,
     provider: "openai",
-    aliases: [{ id: "gpt-6", name: "GPT-6", detail: "" }],
+    aliases: [{ id: "gpt-6", name: "GPT-6", model: "gpt-6.1" }],
     models: [],
     docs_url: "",
   };
@@ -1496,13 +1496,13 @@ test.each([
     "a model it runs already joins",
     homeOf("sonnet"),
     { ticked: true, offered: true },
-    "default-fleet runs Sonnet already. Seats on the default fleet can run on this one too.",
+    "default-fleet runs claude-sonnet-5-5 already. Seats on the default fleet can run on this one too.",
   ],
   [
     "another model on its harness waits to be ticked",
     homeOf("default"),
     { ticked: false, offered: true },
-    "default-fleet runs opus. Tick this to let seats on the default fleet run on Sonnet too.",
+    "default-fleet runs opus. Tick this to let seats on the default fleet run on claude-sonnet-5-5 too.",
   ],
   [
     "a model on another harness is held out",

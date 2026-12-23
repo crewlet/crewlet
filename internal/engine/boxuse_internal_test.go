@@ -1,11 +1,15 @@
 package engine
 
 import (
+	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
 // A REMOVED SEAT'S BOX USES GO WITH IT, so a handle used again asks the
@@ -34,5 +38,44 @@ func TestARemovedSeatLeavesNoBoxUse(t *testing.T) {
 	all, err := fleet.ListSeatBoxUses(ctx)
 	if err != nil || len(all) != 1 || all[0].Seat != ceoSeat {
 		t.Errorf("after the ghost seat left the box uses are %+v (%v), want ceo's alone", all, err)
+	}
+}
+
+// WHAT A RUN USED IS KEPT FOR ITS AGENT'S NEXT ONES by the reading that finds it over,
+// beside what the runs before it did, in whole millicores and MiB; one nothing was
+// read of adds nothing, and one of an agent the company no longer has is nobody's.
+//
+// Mutation: keep one nothing was read of, and ten short runs in a row leave a next
+// one that is judged by nothing; or read the machine and keep none.
+func TestWhatARunUsedIsKeptForItsAgent(t *testing.T) {
+	t.Parallel()
+	e, fleet := boxedEngine(t)
+	ctx := t.Context()
+	e.epoch.current.Store(companyFor(t, "name: Acme\nroles:\n  - name: CEO\n    handle: ceo\n"))
+	e.keepRunUses(ctx, []machine.RunUse{
+		{Agent: "ceo", TurnID: "t1", MostMemory: 3<<30 + 5, Cores: new(0.4567), MostCores: new(3.9999)},
+		{Agent: "ghost", TurnID: "t2", MostMemory: 1 << 30},
+		{Agent: "ceo", TurnID: "t3"},
+	})
+	boxes := []machine.CountedBox{{Box: machine.Box{ID: "b1", Agent: "ceo", TurnID: "t4"},
+		Use: &procgroup.Use{Memory: 1 << 30}}}
+	meter := machine.NewMeter(func() []machine.Dir { return nil },
+		func(context.Context) (machine.Counted, error) { return machine.Counted{Boxes: boxes}, nil })
+	unread := e.readMachine(ctx, meter, "")
+	boxes = []machine.CountedBox{}
+	e.readMachine(ctx, meter, unread)
+	all, err := fleet.ListSeatBoxUses(ctx)
+	if err != nil || len(all) != 1 || all[0].Seat != ceoSeat {
+		t.Fatalf("kept %+v (%v), want ceo's alone", all, err)
+	}
+	for i := range all[0].Boxes {
+		if at := all[0].Boxes[i].At; at.IsZero() {
+			t.Errorf("a use is kept with no instant: %+v", all[0].Boxes[i])
+		}
+		all[0].Boxes[i].At = time.Time{}
+	}
+	want := []coord.BoxUse{{CPUMillicores: 3999, CPUAverageMillicores: 456, MemoryMiB: 3072}, {MemoryMiB: 1024}}
+	if !slices.Equal(all[0].Boxes, want) {
+		t.Errorf("ceo's runs are kept as %+v, want %+v", all[0].Boxes, want)
 	}
 }

@@ -588,8 +588,8 @@ func TestTrimRacesATransfer(t *testing.T) {
 	t.Run("an artefact the fleet trimmed past is not installed", func(t *testing.T) {
 		t.Parallel()
 		h := newJoinHarness(t)
-		h.stillUsable = func(context.Context, statelog.Manifest) error {
-			return errors.New("the trim floor is 6000 and this artefact stops at 4000")
+		h.stillUsable = func(context.Context, statelog.Manifest) (map[string]statelog.Placement, error) {
+			return nil, errors.New("the trim floor is 6000 and this artefact stops at 4000")
 		}
 		_, err := h.adopter(t).Join(t.Context())
 		if err == nil {

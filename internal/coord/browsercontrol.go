@@ -40,14 +40,13 @@ const BrowserControlRenewEvery = BrowserControlTTL / 3
 const MaxBrowserControlEnds = 4
 
 // MaxBrowserControlSpent is how many spent takes a browser control's record
-// carries apart from its ends ([BrowserControl.Spent]): twelve, the most that
-// leave a quarter of [MaxLeaseMetaBytes] spare at the record's worst, for a
-// newer build's keys (TestABrowserControlAtItsWorstFitsTheLeaseMetaBound). A
-// duplicate of a spent take is answered its end ([ControlEnded]) while the
-// record carries it, and arrives within a proxy's timeouts, a minute or two:
-// only a marked hold spends a take, so outrunning that takes twelve holds
-// marked and ended in between, far past a person's pace, and no failed ask's
-// withdrawn hold counts.
+// carries apart from its ends ([BrowserControl.Spent]). A duplicate of a spent
+// take is answered its end ([ControlEnded]) while the record carries it, and
+// arrives within a proxy's timeouts, a minute or two: only a marked hold spends
+// a take, so outrunning that takes twelve holds marked and ended in between, far
+// past a person's pace, and no failed ask's withdrawn hold counts. Twelve leave a
+// quarter of [MaxLeaseMetaBytes] spare at the record's worst, for a newer build's
+// keys (TestABrowserControlAtItsWorstFitsTheLeaseMetaBound).
 const MaxBrowserControlSpent = 12
 
 // BrowserControlResource names the lease of one executor launch's browser

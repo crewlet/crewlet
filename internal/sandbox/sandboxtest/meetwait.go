@@ -29,10 +29,12 @@ func heardWake(id string) *sandbox.SealedWake {
 // nothing; the first message is kept on the row
 // with its own clock; the same message again is heard before; a second one
 // waits for the next job, as mail beside a message changes nothing; the
-// carrying on is claimed as the engine's; and the next job opens with no wait.
+// carrying on is claimed as the engine's, a second message waiting then too; and
+// the next job opens with no wait.
 //
 // Mutation: drop the meet or job check in HearInMeet, keep the first
-// message under a second, or leave MeetWait on a new launch, and this goes red.
+// message under a second, hear nothing once the carrying on is claimed, or leave
+// MeetWait on a new launch, and this goes red.
 func testAWaitInAMeetIsCarriedOnOnceByItsMeetsNextMessage(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	launch := mustLaunched(t, s, run("t1"))
@@ -89,6 +91,9 @@ func testAWaitInAMeetIsCarriedOnOnceByItsMeetsNextMessage(t *testing.T, s sandbo
 		t.Fatalf("ClaimWaitOver = %+v, %v, %v; want the engine's claim, the message still on the row",
 			claimed.MeetWait, ok, err)
 	}
+	if got, err := hear(second); !errors.Is(err, sandbox.ErrHeardPending) {
+		t.Errorf("a second message as the first carries the run on = %q, %v; want ErrHeardPending", got, err)
+	}
 	if _, err := s.BeginLaunch(ctx, run("t1"), sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
@@ -98,32 +103,48 @@ func testAWaitInAMeetIsCarriedOnOnceByItsMeetsNextMessage(t *testing.T, s sandbo
 }
 
 // A WAIT IN A MEET HEARS WHAT COMES BEFORE ITS JOB PARKS. Between the ask and
-// the collection that parks it the job still runs, and a message then is kept
+// the park the job still runs, then is collected, and a message in either is kept
 // for the park, where filed as a note it would be an item of a job that ends
 // unread; mail alone carries the job on too, once.
 //
-// Mutation: hear only an awaiting row, or let mail write twice, and this goes
-// red.
+// Mutation: hear only an awaiting row, or none being collected, or let mail write
+// twice, and this goes red.
 func testAWaitInAMeetHearsWhatComesBeforeItsJobParks(t *testing.T, s sandbox.PendingStore) {
-	ctx := t.Context()
-	mustLaunched(t, s, run("t1"))
-	meet := uuid.New()
-	launch := askMeetWait(t, s, "t1", meet)
-	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusRunning {
-		t.Fatalf("the asking job is %s; want still running until it parks", got.Status)
+	for turn, collected := range map[string]bool{"t1": false, "t2": true} {
+		hearsBeforeItsPark(t, s, turn, collected)
 	}
-	if got, err := s.HearInMeet(ctx, "t1", sandbox.Hearing{Launch: launch, Meet: meet}); err != nil ||
+}
+
+// hearsBeforeItsPark is [testAWaitInAMeetHearsWhatComesBeforeItsJobParks] for one
+// run, its job still running or being collected.
+func hearsBeforeItsPark(t *testing.T, s sandbox.PendingStore, turn string, collected bool) {
+	t.Helper()
+	ctx := t.Context()
+	mustLaunched(t, s, run(turn))
+	meet := uuid.New()
+	launch := askMeetWait(t, s, turn, meet)
+	if got := mustGet(t, s, turn); got.Status != sandbox.StatusRunning || got.EndedToWait() {
+		t.Fatalf("the asking job is %s (ended to wait %v); want still running until it is collected", got.Status,
+			got.EndedToWait())
+	}
+	if collected {
+		claimed, ok, err := s.ClaimForResume(ctx, turn, sandbox.CompletionTail(launch), sandbox.Fence{})
+		if err != nil || !ok || !claimed.EndedToWait() {
+			t.Fatalf("collecting %s's job = %v, %v (ended to wait %v)", turn, ok, err, claimed.EndedToWait())
+		}
+	}
+	if got, err := s.HearInMeet(ctx, turn, sandbox.Hearing{Launch: launch, Meet: meet}); err != nil ||
 		got != sandbox.HeardNow {
 		t.Fatalf("mail for the asking job = %q, %v; want heard now", got, err)
 	}
-	if got, err := s.HearInMeet(ctx, "t1", sandbox.Hearing{Launch: launch, Meet: meet}); err != nil ||
+	if got, err := s.HearInMeet(ctx, turn, sandbox.Hearing{Launch: launch, Meet: meet}); err != nil ||
 		got != sandbox.HeardBefore {
 		t.Errorf("mail again = %q, %v; want heard before", got, err)
 	}
-	if err := s.MarkAwaiting(ctx, "t1", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
+	if err := s.MarkAwaiting(ctx, turn, sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
-	if got := mustGet(t, s, "t1").MeetWait; !got.Over() || !got.Mail || got.Heard != nil {
+	if got := mustGet(t, s, turn).MeetWait; !got.Over() || !got.Mail || got.Heard != nil {
 		t.Fatalf("the parked job holds %+v; want carried on by mail", got)
 	}
 }

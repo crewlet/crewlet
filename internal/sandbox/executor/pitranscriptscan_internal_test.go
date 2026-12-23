@@ -46,6 +46,7 @@ func piPersonVariants() []string {
 		msg("user", blocks(text(h.words), text(h.words+h.secret)), ""),
 		msg("user", blocks(`{"text":`+q(h.words)+`,"type":"text"}`), ""),
 		msg("user", blocks(text("a"), `5`), ""), msg("user", `{"a":1}`, ""), msg("user", `null`, ""),
+		msg("assistant", blocks(text("a"), `5`), ""),
 		msg("assistant", blocks(text("the words"), callOf("bash", `{"command":"ls"}`)), `,"stopReason":"toolUse"`),
 		msg("assistant", blocks(callOf("bash", `{"command":`+q(h.words)+`}`), text(h.words)), ""),
 		msg("assistant", blocks(callOf("read", `"a string"`), text(" "), callOf("x", `null`)), ""),

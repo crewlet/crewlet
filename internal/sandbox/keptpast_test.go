@@ -103,6 +103,24 @@ func TestARelaunchContinuesTheNewestKeptCaptureOfItsJobPastOneNotKept(t *testing
 				}
 				return refused
 			}},
+		// AS A DAMAGED SESSION'S PACK FAILS, which a full disk leaves: the take
+		// is stamped not kept, and the turn's end names it so for the next turn.
+		{name: "a pack its box refused", line: "(launch 1, capture 2) was not kept: refused: the box's " +
+			"session could not be taken: the session was not packed: its file is damaged",
+			newer: func(t *testing.T, rig *coordRig, _ *keptRestore, _ *takerStore, kept SessionCapture) SessionCapture {
+				rig.runner.Session.TakeErr = errors.New("the session was not packed: its file is damaged")
+				if spooled, _ := finalTake(t, rig, rig.get("t1"), rig.runner); spooled != nil {
+					t.Fatal("a take its box refused spooled a session")
+				}
+				row := rig.get("t1")
+				if row.Kept == nil || !row.Kept.samePlace(kept) || row.Capture == nil {
+					t.Fatalf("the row keeps %+v beside %+v, want the earlier capture kept", row.Kept, row.Capture)
+				}
+				if u := unkeptOf(row); u == nil || u.CaptureSeq != 2 || u.Loss != executorkeep.LossKeepFailed {
+					t.Errorf("the turn's end names %+v unkept, want the refused pack", u)
+				}
+				return *row.Capture
+			}},
 		{name: "begun with no taker, past what a capture can take",
 			line: "(launch 1, capture 2) was not kept: it was still being kept, or was begun and never finished",
 			newer: func(t *testing.T, rig *coordRig, _ *keptRestore, _ *takerStore, kept SessionCapture) SessionCapture {

@@ -55,7 +55,12 @@ import type { LogPosition } from "./session.ts";
 import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
-import type { MACHINE_HOLDINGS, OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
+import type {
+  MACHINE_HOLDINGS,
+  MACHINE_WINDOWS,
+  OBJECT_FINDINGS,
+  OBJECTS_STATES,
+} from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
@@ -143,6 +148,8 @@ import type {
 } from "../contract/integrations.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { ChangesAnswer } from "../contract/changes.ts";
+import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
   ExecutorSessionAnswer,
@@ -864,7 +871,7 @@ export interface Overlay {
   last_error?: ErrorInfo | null;
   budget?: BudgetMeter | null;
   /** The turns the seat is on, oldest first by start, `[]` when it is on none:
-   *  up to its `sandbox.max_concurrent_runs` at once, two by default. Always
+   *  up to its `sandbox.max_concurrent_runs` at once, where it has one. Always
    *  present, for `stopped_reason`'s reason. */
   turns?: LiveTurn[];
   /** The newest turn the seat ended, or null while none is known. */
@@ -1095,9 +1102,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
-  /** When the launch began waiting for its node's memory for its box's
-   *  harness run, which other runs hold; empty on every other row. */
-  memory_wait_since?: string;
+  /** When the launch began waiting for the memory and processors its run
+   *  needs on its node, which other runs hold; empty on every other row. */
+  room_wait_since?: string;
   /** What the run is held open for; null for one that is not, and absent on a
    *  live entry whose durable row has not been read yet. */
   hold?: RunHold | null;
@@ -1718,7 +1725,7 @@ export interface ConfigRole {
   token_budget?: TokenBudget;
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
-  llm_triage?: ProviderKeys;
+  llm_intake?: ProviderKeys;
   /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
   contact?: Record<string, string>;
   availability?: string;
@@ -1949,7 +1956,7 @@ export interface WriteResult {
  *
  *      llm: fast                        one provider for every phase
  *      llm: [fast, backup]              a fallback chain for every phase
- *      llm: {default: fast, triage: tiny} a chain per phase
+ *      llm: {default: fast, intake: tiny} a chain per phase
  *
  *  A phase left unset in the mapping form falls back to `default`. */
 export type ProviderKeys = string | string[];
@@ -1958,7 +1965,7 @@ export type PhaseLLM =
   | {
       default?: ProviderKeys;
       review?: ProviderKeys;
-      triage?: ProviderKeys;
+      intake?: ProviderKeys;
     };
 
 /**
@@ -2441,6 +2448,7 @@ export interface MachineReading {
   volumes?: MachineVolume[];
   network?: MachineNetwork;
   pressure?: MachinePressure;
+  crewlet?: MachineCrewlet;
   system?: MachineSystem;
 }
 
@@ -2503,12 +2511,119 @@ export interface MachinePressure {
   io?: number;
 }
 
+/** How much of the machine something uses. */
+export interface MachineShare {
+  /** How many processors it kept busy. */
+  cores?: number;
+  /** The memory it alone holds, file cache not in it. */
+  memory_bytes?: number;
+}
+
+/** What Crewlet itself uses of the machine. */
+export interface MachineCrewlet {
+  engine?: MachineShare;
+  /**
+   * The boxes its agents' runs work in together, and those a change is checked
+   * in. ABSENT where the node could not list them, never none.
+   */
+  runs?: MachineShare & { count: number };
+  checks?: MachineShare & { count: number };
+  /** The boxes that hold the most memory, that one first: fewer than the two counts say, on a node with many. */
+  boxes?: MachineBox[];
+}
+
+/** One box on the machine with something running in it. */
+export interface MachineBox extends MachineShare {
+  box: string;
+  /** The seat whose run works in it, by its handle, and that run's turn. */
+  agent?: string;
+  turn_id?: string;
+  /** The name of the check it is for, where it is no run's. */
+  check?: string;
+}
+
 /** What the machine runs, and since when it has been up. */
 export interface MachineSystem {
   os?: string;
   kernel?: string;
   arch?: string;
   booted_at?: string;
+}
+
+/** How long a stretch of a machine's history one answer is of. */
+export type MachineWindow = (typeof MACHINE_WINDOWS)[number];
+
+/** From when until when what a machine did is kept. */
+export interface MachineStretch {
+  from: string;
+  until: string;
+}
+
+/** `GET /fleet/history`: every node whose machine has a history, gone or not, the last heard of first. */
+export interface MachineHistoriesAnswer {
+  nodes: (MachineStretch & { node: string })[];
+  /** Every one there is, where the list stops short of it. */
+  total: number;
+}
+
+/** One figure at each step of a history, null where no reading of that step had it. */
+export type MachineColumn = (number | null)[];
+
+/** What each step's readings had of a figure on average, and the highest of them. */
+export interface MachineLine {
+  average: MachineColumn;
+  highest: MachineColumn;
+}
+
+/** [MachineShare] over the steps. */
+export interface MachineShareLines {
+  cores?: MachineLine;
+  memory_mib?: MachineLine;
+}
+
+/**
+ * `GET /fleet/history/{node}`: what a node's machine did, in steps
+ * (`queries.MachineHistory`). EVERY LIST IS AS LONG AS `at`, which leaves out a step
+ * with no reading; a figure no step had is ABSENT. Units are [MachineReading]'s but
+ * for a size, which is in MiB; `cores`, `room_mib` and `swap_total_mib` are the least
+ * there was in a step.
+ */
+export interface MachineHistoryAnswer extends MachineStretch {
+  node: string;
+  step_seconds: number;
+  /** All there is of this machine, however little of it this stretch shows. */
+  kept: MachineStretch;
+  /** When each step began. */
+  at: string[];
+  readings: number[];
+  cpu?: {
+    cores?: MachineColumn;
+    used?: MachineLine;
+    iowait?: MachineLine;
+    steal?: MachineLine;
+    load_average?: MachineLine;
+  };
+  memory?: {
+    room_mib?: MachineColumn;
+    used_mib?: MachineLine;
+    swap_total_mib?: MachineColumn;
+    swap_used_mib?: MachineLine;
+  };
+  network?: { in_bytes_per_second?: MachineLine; out_bytes_per_second?: MachineLine };
+  pressure?: { cpu?: MachineLine; memory?: MachineLine; io?: MachineLine };
+  crewlet?: {
+    engine?: MachineShareLines;
+    runs?: MachineShareLines & { count?: MachineLine };
+    checks?: MachineShareLines & { count?: MachineLine };
+  };
+  volumes?: {
+    mount: string;
+    holds: (MachineHolding | string)[];
+    room_mib?: MachineColumn;
+    used_mib?: MachineLine;
+    read_bytes_per_second?: MachineLine;
+    written_bytes_per_second?: MachineLine;
+  }[];
 }
 
 /** One alarm firing on a node, as the fleet's node row carries it. */
@@ -2929,7 +3044,7 @@ export interface RetentionAlarm {
  * One measurement an alarm stands on, and the logs it was taken on:
  * `statelog.AlarmDomain`. ONE LOG where a term is set, since a held trim's
  * instant and count are its own; EVERY LOG MEASURED IN THE SAME WORDS
- * otherwise, so a young fleet's missing backup arrives once, naming every log,
+ * otherwise, so a missing backup arrives once, naming every log,
  * and is drawn once.
  */
 export interface RetentionAlarmDomain {
@@ -3000,6 +3115,16 @@ export interface RetentionGateDomain {
   hint?: string;
 }
 
+/** What a seat's last runs used, a figure read of none of them absent. */
+export interface SeatLastRuns {
+  /** How many: at most ten, none older than seven days. */
+  count: number;
+  /** What one kept busy on average. */
+  cores?: number;
+  most_cores?: number;
+  most_memory_bytes?: number;
+}
+
 export interface FleetSeatLease {
   handle: string;
   /** The node holding it. `owner` beside it is the fencing token, not an id. */
@@ -3012,6 +3137,39 @@ export interface FleetSeatLease {
    * coordination store's clock), which a renewal does not move.
    */
   acquired_at: string;
+  /** Absent where nothing was measured of any. */
+  last_runs?: SeatLastRuns;
+}
+
+/** So much of what a quota allows, taken by anything it counts. */
+export interface QuotaTaken {
+  used: number;
+  hard: number;
+}
+
+/** What the quota on the boxes' namespace holds them to, what it does not limit absent. */
+export interface BoxQuota {
+  pods?: QuotaTaken;
+  /** What the boxes ask the cluster to set aside for them. */
+  requests_cores?: QuotaTaken;
+  requests_memory_bytes?: QuotaTaken;
+  /** The most they may each use, added up. */
+  limits_cores?: QuotaTaken;
+  limits_memory_bytes?: QuotaTaken;
+}
+
+/** The boxes on Kubernetes together (`coord.BoxPods`), as the node that counts them read them. */
+export interface BoxPods {
+  at: string;
+  runs: number;
+  checks: number;
+  /** How many of those the cluster has measured, which are the ones that follow. */
+  measured: number;
+  /** Absent where boxes are open and none is measured. */
+  cores?: number;
+  memory_bytes?: number;
+  /** Absent where it could not be read, and empty where nothing limits them. */
+  quota?: BoxQuota;
 }
 
 export interface FleetDutyLease {
@@ -3063,6 +3221,8 @@ export interface FleetAnswer {
   activation?: FleetActivation | null;
   /** Where the company's files are kept; absent where the node reads no record. */
   objects?: FleetObjects;
+  /** Absent where no node counts any, and where none could read them. */
+  box_pods?: BoxPods;
 }
 
 // ---------------------------------------------------------------------------
@@ -4804,12 +4964,11 @@ export interface ChatAnswer {
 }
 
 /** What a seat's running turn did with a message it took instead of a turn
- *  of its own: took it into the work (`joined`), read it there, finding it
- *  asks nothing (`absorbed`), read it and handed it back to wait for a turn of
- *  its own, which answers it (`handed_back`, replacing `joined`), or read it and
- *  was stopped by its sender before answering (`stopped`, replacing
- *  `joined` or `handed_back`). OPEN. */
-export type ChatTakenAs = "joined" | "absorbed" | "handed_back" | "stopped" | (string & {});
+ *  of its own: took it into the work (`joined`), read it and handed it back to
+ *  wait for a turn of its own, which answers it (`handed_back`, replacing
+ *  `joined`), or read it and was stopped by its sender before answering
+ *  (`stopped`, replacing `joined` or `handed_back`). OPEN. */
+export type ChatTakenAs = "joined" | "handed_back" | "stopped" | (string & {});
 
 /** A seat's running turn having taken a message it was reached by, while it
  *  has not answered it. */
@@ -4869,8 +5028,8 @@ export interface ChatMessageView {
   /** Which of them took it into a running turn instead of a turn of its own,
    *  and how, while they have not answered it. */
   taken?: ChatTake[];
-  /** Where a person's message stands with them (one whose running turn
-   *  absorbed it counts as answered); absent on anything that is not a
+  /** Where a person's message stands with them (one it stopped the
+   *  running turn of counts as answered); absent on anything that is not a
    *  person's message. */
   delivery?: ChatDelivery;
 }
@@ -9246,7 +9405,11 @@ export interface QueryMap {
   seat_activity: SeatActivityAnswer;
   fleet: FleetAnswer;
   fleet_broker: FleetBrokerAnswer;
+  machine_histories: MachineHistoriesAnswer;
+  machine_history: MachineHistoryAnswer;
   issue_reports: IssueReportsAnswer;
+  engine_errors: EngineErrorsAnswer;
+  changes: ChangesAnswer;
   go_live_review: GoLiveReviewAnswer;
   turn_outcomes: TurnOutcomesAnswer;
   diagnostics_insights: InsightsAnswer;

@@ -52,8 +52,9 @@ func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 	if !inbox.Ledgered(ev.Type) {
 		t.Error("the completion ledger does not key a meet's message")
 	}
-	if rule, stay := routeOf(sandbox.PendingRun{}, ev, wakeOrigin{}, false, false); rule != ruleNone || stay != stayKind {
-		t.Errorf("routing decided a meet's message: %q, %q", rule, stay)
+	if to, stay := routeOf([]sandbox.PendingRun{{TurnID: "run-1"}}, ev, wakeOrigin{}, false, false, nil, aLead); len(to) != 0 ||
+		stay != stayKind {
+		t.Errorf("routing decided a meet's message: %+v, %q", to, stay)
 	}
 	if _, words, label := said.Quoted(); words != said.Text || label.Source != provenance.SourceMeetMessage {
 		t.Errorf("its words are %q under %+v, want its text as a meet's message", words, label)

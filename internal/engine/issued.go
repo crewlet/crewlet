@@ -242,6 +242,24 @@ func (s *seatToken) link(name string) *seatToken {
 	return nil
 }
 
+// refusal is why the source's own issue failed and whether a wait clears it,
+// as its issuer judges it ([seatIssuer.refusal]), but for ONE ANSWER THAT IS NO
+// ISSUER'S: an issue cut off by the end of its request or its pass was not
+// answered in time, whatever the vendor's client makes of that, so nobody has
+// anything to fix and it is asked again.
+func (s *seatToken) refusal() (string, bool) {
+	said, passes := s.issuer.refusal(s.err)
+	switch {
+	case said == "":
+		return said, passes
+	case errors.Is(s.err, context.DeadlineExceeded):
+		return "no answer came in time (" + said + ")", true
+	case errors.Is(s.err, context.Canceled):
+		return said, true
+	}
+	return said, passes
+}
+
 // failure is why the issue the resolution attempted for name failed and
 // whether a wait clears it, or the zero [issueFailure] where it did not try,
 // issued, or met the integration's waiting story.
@@ -250,7 +268,7 @@ func (s *seatToken) failure(name string) issueFailure {
 	if t == nil || t.err == nil {
 		return issueFailure{}
 	}
-	said, passes := t.issuer.refusal(t.err)
+	said, passes := t.refusal()
 	if said == "" {
 		return issueFailure{}
 	}
@@ -282,7 +300,7 @@ func (s *seatToken) settling() bool {
 		if t.err == nil {
 			continue
 		}
-		if said, passes := t.issuer.refusal(t.err); said == "" && passes {
+		if said, passes := t.refusal(); said == "" && passes {
 			return true
 		}
 	}

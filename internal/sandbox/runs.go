@@ -333,7 +333,7 @@ const writtenKeyBytes = 16
 // the append writes, the listing matches and the tests read: the first
 // [writtenKeyBytes] of SHA-256 over its kind, a colon and its id (a kind holds
 // none, so no two records share an input), in hex. AN EXACT MEMBERSHIP INDEX,
-// never a likeness (ADR-0167), and never the authority: the log keeps the
+// never a likeness (ADR-3065), and never the authority: the log keeps the
 // records. Hex at a fixed width, so a set at [types.MaxWrittenRecords] weighs
 // 4.5 KiB of the row whatever its ids hold, where the records weigh up to 200
 // KB escaped. "" for a record no set holds.

@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -34,6 +35,11 @@ const codexRequestsEvent = "crewlet.codex_requests"
 // codexRequestsOpen writes it, on a line of its own whatever stands before.
 func codexRequestsOpen() string { return `printf '\n{"type":"` + codexRequestsEvent + `"}\n'` + "\n" }
 
+// codexLoggedEvent opens what it reads of the log, which is read whole each time:
+// the new reading takes the place of the last one, the rollouts' standing. A log
+// that is not there to read again leaves the last one.
+const codexLoggedEvent = "crewlet.codex_logged"
+
 // codexRequestLines prints a [codexRequestEvent] for each line of the server's
 // log that is one, by its place among the line's own keys, and nothing else of it.
 func codexRequestLines() string {
@@ -56,7 +62,8 @@ func codexRequestLines() string {
 // codexAskedRead is the part of `finish` that writes them.
 func codexAskedRead(paths Paths) string {
 	log := shellword.Quote(paths.CodexServerLog())
-	return `! crplain ` + log + ` || sed -n ` + shellword.Quote(codexRequestLines()) + ` ` + log + " 2> /dev/null\n"
+	return `! crplain ` + log + ` || { printf '\n{"type":"` + codexLoggedEvent + `"}\n'; sed -n ` +
+		shellword.Quote(codexRequestLines()) + ` ` + log + " 2> /dev/null; }\n"
 }
 
 // codexLoggedReply is a reply by its thread and what it spent, all that the server's
@@ -72,9 +79,8 @@ type codexAsker struct{ thread, model string }
 // codexAsked is the requests the app-server logged, less those a rollout
 // records.
 type codexAsked struct {
-	// replies is the logged replies of each kind less the recorded ones, in
-	// whichever order the two came.
-	replies map[codexLoggedReply]int
+	// answered is the logged replies of each kind, and kept the recorded ones.
+	answered, kept map[codexLoggedReply]int
 	// open is each asker's accepted requests less its replies, and recorded the
 	// threads a rollout records a reply of.
 	open     map[codexAsker]int
@@ -83,6 +89,19 @@ type codexAsked struct {
 	// explains a recorded reply the log seems to lack, and one no rollout
 	// records stays open.
 	incomplete map[string]int
+}
+
+// relogged forgets what the log said, which is about to be read again.
+func (a *codexAsked) relogged() { a.answered, a.open, a.incomplete = nil, nil, nil }
+
+// replies is the logged replies of each kind less the recorded ones.
+func (a *codexAsked) replies() map[codexLoggedReply]int {
+	less := map[codexLoggedReply]int{}
+	maps.Copy(less, a.answered)
+	for reply, n := range a.kept {
+		less[reply] -= n
+	}
+	return less
 }
 
 // logged takes one [codexRequestEvent].
@@ -103,7 +122,7 @@ func (a *codexAsked) logged(ev codexEvent) {
 		return
 	}
 	a.open[asker]--
-	a.count(ev.ThreadID, *ev.Tokens, 1)
+	countReply(&a.answered, ev.ThreadID, *ev.Tokens)
 }
 
 // record takes one rollout line, of the run's thread or a sub-agent's.
@@ -124,28 +143,28 @@ func (a *codexAsked) record(line []byte) {
 		a.recorded = map[string]bool{}
 	}
 	a.recorded[ev.Payload.ThreadID] = true
-	a.count(ev.Payload.ThreadID, *ev.Payload.Usage, -1)
+	countReply(&a.kept, ev.Payload.ThreadID, *ev.Payload.Usage)
 }
 
-// count adds n replies of thread that spent tokens.
-func (a *codexAsked) count(thread string, tokens codexTokens, n int) {
-	if a.replies == nil {
-		a.replies = map[codexLoggedReply]int{}
+// countReply adds to replies one of thread that spent tokens.
+func countReply(replies *map[codexLoggedReply]int, thread string, tokens codexTokens) {
+	if *replies == nil {
+		*replies = map[codexLoggedReply]int{}
 	}
-	a.replies[codexLoggedReply{thread, codexTokens{Input: tokens.Input, CachedInput: tokens.CachedInput,
-		CacheWriteInput: tokens.CacheWriteInput, Output: tokens.Output}}] += n
+	(*replies)[codexLoggedReply{thread, codexTokens{Input: tokens.Input, CachedInput: tokens.CachedInput,
+		CacheWriteInput: tokens.CacheWriteInput, Output: tokens.Output}}]++
 }
 
 // doubted reports whether a rollout records a reply the server's log has none
-// of, nor says ended incomplete, so that the two do not state replies alike, and whether the log holds one
-// on such a reply's own thread that no rollout has: then a reply may be there
-// twice, in two forms.
+// of, nor says ended incomplete, so that the two do not state replies alike, and
+// whether the log holds one on such a reply's own thread that no rollout has:
+// then a reply may be there twice, in two forms.
 func (a *codexAsked) doubted() (unlogged, twice bool) {
-	missing := map[string]int{}
-	for reply, n := range a.replies {
+	missing, replies := map[string]int{}, a.replies()
+	for reply, n := range replies {
 		missing[reply.thread] += max(-n, 0)
 	}
-	for reply, n := range a.replies {
+	for reply, n := range replies {
 		doubt := missing[reply.thread] > a.incomplete[reply.thread]
 		unlogged, twice = unlogged || doubt, twice || doubt && n > 0
 	}
@@ -161,7 +180,7 @@ func (a *codexAsked) unrecorded() (codexTokens, bool) {
 		return sum, false
 	}
 	any := false
-	for reply, n := range a.replies {
+	for reply, n := range a.replies() {
 		for ; n > 0; n-- {
 			sum, any = sum.plus(reply.tokens), true
 		}

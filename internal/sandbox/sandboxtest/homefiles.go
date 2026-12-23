@@ -749,6 +749,9 @@ func testAFileTheEngineKeepsIsReplacedThroughItsLink(t *testing.T, box sandbox.S
 			t.Errorf("%s: a step's file whose link leads to a read-only file = %v, want it refused naming %s",
 				at, err, asked)
 		}
+		if got, _ := edit.Peek(t, target); string(got) != "renewed" {
+			t.Errorf("%s: the read-only target holds %q after the refused step, want it untouched", at, got)
+		}
 	}
 	plain := homePath(box, ".ssh/id_closed")
 	edit.Plant(t, plain, []byte("the last launch's"))

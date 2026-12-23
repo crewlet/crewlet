@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -301,10 +302,10 @@ type saver interface {
 	// digest kept as every pack's is. It ends as [carrier.Pack] does
 	// ([packNothing] where the harness holds none of the session, [packFailed]
 	// where no save was made, its error stream saying why), or [packNoRoom]
-	// where its box lacks the memory to pack it now, and runs as it does. An
-	// error, and no script, where the record alone refuses the save: handed
-	// the record as the box holds it ([Runner.packNow]), a saver judges it
-	// before any script runs.
+	// where its box lacks the memory to pack it now, and runs as it does; one
+	// that could not check the session says so ([packUnchecked]). An error, and
+	// no script, where the record alone refuses the save, which a saver judges
+	// as the box holds it ([Runner.packNow]) before any script runs.
 	PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error)
 }
 
@@ -592,7 +593,8 @@ func (r *Runner) noteInstruction() string {
 }
 
 // Install prepares the box: the artefact directory every file of a run's is
-// written under ([Paths.WorkDir]), and the box's own bin directory first on
+// written under ([Paths.WorkDir]), no other account's to write whatever the
+// box's umask ([Paths.CodexSocket]), and the box's own bin directory first on
 // the run's PATH ([Paths.BinDir]). The harness ships in the image, which makes
 // a coding box a template rather than a per-run build, and provisioning (git
 // auth, registry credentials, toolchains) is the launch's setup steps, which
@@ -600,10 +602,8 @@ func (r *Runner) noteInstruction() string {
 func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 	box = homeFiles(box)
 	paths := PathsFor(box)
-	if _, err := box.Exec(ctx, "mkdir -p "+shellword.Quote(paths.BinDir()), sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: preparing %s: %w", paths.BinDir(), err)
-	}
-	return nil
+	return execOK(ctx, box, "mkdir -p "+shellword.Quote(paths.BinDir())+" && chmod go-w "+shellword.Quote(paths.WorkDir()),
+		"preparing "+paths.BinDir())
 }
 
 // ClearArtifacts removes what a previous run left in a reused box but the
@@ -1629,8 +1629,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	var refused []string
 
 	var (
-		result    sandbox.Result
-		ended     bool
+		result sandbox.Result
+		ended  bool
+		// begun is [decodedStream.begun]; a harness with no stream shows no start.
+		begun     = !out.Events
 		spent     *runSpend
 		request   contextRead
 		window    int64
@@ -1651,6 +1653,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
+		// uncounted is a store that gave no count, which leaves the stream's: requests, a session's title among them, and no agents' steps.
+		uncounted bool
+		// tally is the store's count where a log of its could not be told to
+		// be the run's ([storeTally]).
+		tally storeTally
 		// recordUnheld is unheld set by a record the stream could not read
 		// alone, which a store's count of the steps answers ([storeCounted]).
 		recordUnheld bool
@@ -1667,7 +1674,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result, spent, request = streamed.result, streamed.spent, streamed.request
 		gap, gapWhy, subagents = streamed.gap, streamed.gapWhy, streamed.subagents
 		shells, more = streamed.shells, streamed.shellsMore
-		window, limits, ended = streamed.window, streamed.limits, streamed.ended
+		window, limits, ended, begun = streamed.window, streamed.limits, streamed.ended, streamed.begun
 		requests, main = streamed.requests, streamed.main
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
@@ -1714,13 +1721,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if err != nil {
 				return sandbox.Result{}, err
 			}
-			spent, requests, gap, gapWhy = markTotal(spent, requests, total, gap, gapWhy)
+			spent, requests, gap, gapWhy = markTotal(spent, requests, total.answered(got.spent), gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
 	// asks it.
 	if sc, ok := r.harness.(storeCounted); ok {
-		n, began, err := sc.storeRequests(ctx, box, paths)
+		held, began, err := sc.storeRequests(ctx, box, paths)
 		reason := unreadStore(err)
 		switch {
 		case errors.Is(err, errGrokUnmarked):
@@ -1735,24 +1742,42 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		case err == nil && began:
 			// THE STORE COUNTED THE STEPS, so a record the stream could not read
 			// leaves the spend short and withheld, never the cap unheld.
-			requests, undecided = n, 0
+			requests, undecided = held.requests, 0
 			if recordUnheld {
 				unheld = ""
 			}
+			// A LOG THAT DOES NOT SAY WHOSE IT IS fails no run by itself: the cap is
+			// judged by the steps known to be the run's, as the launching node's
+			// watch judges it ([storeCount]), and the transcript names the log.
+			if held.unplaced > 0 {
+				tally = held
+				kept := sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: sandbox.WithheldRefused}
+				if !slices.Contains(pieces.withheld, kept) {
+					pieces.withheld = append(pieces.withheld, kept)
+				}
+			}
 		case err == nil:
 			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
-			// stream's count stands, a lower bound, never none.
+			// stream's count stands, never none, and no cap is judged by it.
+			uncounted = true
 			if handle.TurnCap > 0 && unheld == "" {
 				unheld = uncountedCap(handle.TurnCap, sandbox.WithheldRefused)
 			}
 		case reason == "":
 			return sandbox.Result{}, err
 		default:
-			// THE STREAM'S COUNT STANDS, a lower bound no cap is judged by.
+			// THE STREAM'S COUNT STANDS, which no cap is judged by.
+			uncounted = true
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: reason})
-			if handle.TurnCap > 0 && unheld == "" {
+			// ITS OWN WORD REPLACES what the stream's unread record said of the cap:
+			// both are of the one record, and this names what could not be read.
+			if handle.TurnCap > 0 && (unheld == "" || recordUnheld) {
 				unheld = uncountedCap(handle.TurnCap, reason)
+				var named *uncountedStore
+				if errors.As(err, &named) {
+					unheld = uncountedCapWhat(handle.TurnCap, named.what)
+				}
 			}
 			if spent == nil && !gap.Gapped() {
 				gap, gapWhy = types.SpendUnknown, types.SpendWhyRecordRefused
@@ -1820,6 +1845,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 				parsed.TranscriptElidedLines = result.TranscriptElidedLines
 				parsed.TranscriptElidedBytes = result.TranscriptElidedBytes
 				parsed.Steps, parsed.StepsDropped = result.Steps, result.StepsDropped
+				parsed.ModelAnswered = result.ModelAnswered
 			}
 			result = parsed
 			ended = ended || r.endsRun(raw)
@@ -2056,16 +2082,30 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if tailErr != nil {
 			return sandbox.Result{}, tailErr
 		}
+		// KNOWN NOT TO HAVE STARTED ([sandbox.Result.NotStarted]): its harness exited
+		// on a failure of its own, and everything it could have shown a turn or a
+		// request in was read and shows neither.
+		result.NotStarted = crashed && !killedOutside(code) && !cutOff && !begun &&
+			requests+undecided+doubted == 0 && len(refused) == 0 && !stepsUnknown &&
+			(result.SpendGap == "" || slices.Contains(unsaidBeforeTurn, result.SpendGapWhy))
+		if h, ok := r.harness.(resumeRefuser); ok && rec.continued && result.NotStarted {
+			if why := refusedResume(h.resumeRefusals(), result.Error, tail.shown); why != "" {
+				result.ResumeRefused, result.Error = true, why
+			}
+		}
+		if h, ok := r.harness.(modelUnreacher); ok && result.NotStarted {
+			result.ModelUnreached = refusedIn(h.unreached(), result.Error) || refusedIn(h.unreached(), tail.shown)
+		}
 		said = append(said, result.Error, tail.note())
 		errStream, unread = strings.TrimSpace(tail.shown), tail.before
 	default:
 		said = append(said, result.Error)
 	}
 
-	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, logged for whoever runs the
-	// node: the run started all the same, and one that succeeds shows its error
-	// stream to nobody. After the last read a collection can fail in: one that
-	// fails is made again, and would say it twice.
+	// WHAT ITS LAUNCH COULD NOT CHECK OF ITS BOX, or may have lost, logged for
+	// whoever runs the node: the run started all the same, and one that succeeds
+	// shows its error stream to nobody. After the last read a collection can fail
+	// in: one that fails is made again, and would say it twice.
 	if rec.unchecked != "" {
 		log.WarnContext(ctx, "harness_launch_unchecked", "harness", r.harness.Name(), "release", result.HarnessVersion,
 			"detail", sandbox.BoundFellBack(rec.unchecked))
@@ -2111,9 +2151,16 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
 	// not held (unheld, above), and the transcript says the count is unknown.
 	judged := handle.TurnCap
+	if uncounted {
+		judged = 0
+	}
 	if stepsUnknown && judged > 0 {
 		judged = 0
 		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnmarkedNote) + "\n" +
+			result.Transcript)
+	}
+	if tally.unplaced > 0 && handle.TurnCap > 0 {
+		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnplacedNote(tally)) + "\n" +
 			result.Transcript)
 	}
 	if verdict, past := capVerdict(judged, count, result.StoppedAtCap); past {
@@ -2580,8 +2627,9 @@ type decodedStream struct {
 	window int64
 	// limits is the run's last limit report line ([limitReporter]).
 	limits string
-	// ended is whether the stream said how the run ended ([Decoder.Ended]).
-	ended bool
+	// ended is whether the stream said how the run ended ([Decoder.Ended]), and
+	// begun whether its harness's turn began, or may have ([turnWatch]).
+	ended, begun bool
 	// requests is the model requests the stream shows ([Decoder.Requests]), and
 	// main its main agent's, where it tells them apart ([mainRequester]).
 	requests, main int

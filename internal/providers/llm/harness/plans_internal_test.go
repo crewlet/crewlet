@@ -425,7 +425,7 @@ func setUnnamed(p *Provider, step int) {
 // way. The profile's identity_env names what says where a call goes.
 //
 // Mutation: drop the identity_env fold from SignInID, and every pair below
-// shares one id.
+// shares one id; name the Vertex regions model by model, and a new model's do.
 func TestAnEnvSignInIsOneSignInPerPlaceItReaches(t *testing.T) {
 	t.Parallel()
 	plans := NewPlans([]byte("a fleet key"))
@@ -447,13 +447,20 @@ func TestAnEnvSignInIsOneSignInPerPlaceItReaches(t *testing.T) {
 		return map[string]string{"CLAUDE_CODE_USE_VERTEX": "1", "ANTHROPIC_VERTEX_PROJECT_ID": project,
 			"CLOUD_ML_REGION": "us-east5"}
 	}
+	// A MODEL NOTHING HERE HAS HEARD OF, in a region of its own.
+	model := func(region string) map[string]string {
+		env := vertex("acme-prod")
+		env["VERTEX_REGION_CLAUDE_9_9_OPUS"] = region
+		return env
+	}
 	gateway := func(url string) map[string]string {
 		return map[string]string{"ANTHROPIC_AUTH_TOKEN": "gw-token", "ANTHROPIC_BASE_URL": url}
 	}
 	for name, pair := range map[string][2]map[string]string{
-		"two Bedrock regions": {bedrock("us-east-1"), bedrock("eu-west-1")},
-		"two Vertex projects": {vertex("acme-prod"), vertex("acme-dr")},
-		"two gateways":        {gateway("https://gw-a.example.com"), gateway("https://gw-b.example.com")},
+		"two Bedrock regions":                  {bedrock("us-east-1"), bedrock("eu-west-1")},
+		"two Vertex projects":                  {vertex("acme-prod"), vertex("acme-dr")},
+		"two regions of a new model on Vertex": {model("us-east5"), model("europe-west1")},
+		"two gateways":                         {gateway("https://gw-a.example.com"), gateway("https://gw-b.example.com")},
 	} {
 		if id("a", pair[0]) == id("b", pair[1]) {
 			t.Errorf("%s share one sign-in", name)

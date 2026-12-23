@@ -54,9 +54,9 @@ var nodeStatusCases = []testCase{
 		since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 		want := map[string]coord.NodeStatus{
 			"n1": {InFlight: 1, AlarmsEvaluated: true, Alarms: []coord.AlarmMark{
-				{Kind: "backup_age", Since: since},
+				{Kind: "backup_age", Since: since, Settled: true},
 				{Kind: "apply_lag", Since: since.Add(2 * time.Minute)},
-			}},
+			}, AlarmsLapsed: []coord.AlarmLapse{{Kind: "clock_skew"}, {Kind: "volume_low", Settled: true}}},
 			"n2": {InFlight: 1, AlarmsEvaluated: true},
 			"n3": {InFlight: 1},
 		}

@@ -528,9 +528,6 @@ func TestABackupTakesWhatItsPreviousBackupHolds(t *testing.T) {
 	files, _ := filesStore(t)
 	held := upload(t, files, "first file", "second file")
 	filesNaming(t, db, held...)
-	// The previous backup is found through this node's own announcement,
-	// which needs a log position to make.
-	seedCursor(t, db, "CREWLET_TRACKER_LOG", 1, 7)
 	var read atomic.Int32
 	fleet := memory.NewFleet()
 	svc := build(t, backup.Options{
@@ -586,6 +583,53 @@ func TestABackupTakesWhatItsPreviousBackupHolds(t *testing.T) {
 	restoresWhole(t, filepath.Join(third, manifest.Objects.Dir), held)
 	if b, err := os.ReadFile(rotten); err != nil || string(b) != "first fil3" {
 		t.Errorf("the earlier artefact's file was changed: %q, %v", b, err)
+	}
+}
+
+// A BACKUP LINKS ITS FILES FROM THE ONE BESIDE IT, though this node announced a
+// newer one elsewhere: its schedule announces from the node's own disk several
+// times a day, and nothing there can be linked onto the disk a person backs up
+// to, so each of theirs would hold a whole copy of the company's files. Another
+// node's neighbour is not this node's to read; and with none of its own there,
+// what this node last announced is.
+//
+// Mutation: read the register alone and the third takes its files from the
+// second; take any neighbour and it takes them from the other node's.
+func TestABackupLinksItsFilesFromTheOneBesideIt(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	files, _ := filesStore(t)
+	filesNaming(t, db, upload(t, files, "first file", "second file")...)
+	seedCursor(t, db, "CREWLET_TRACKER_LOG", 1, 7)
+	fleet := memory.NewFleet()
+	service := func(node string) *backup.Service {
+		return build(t, backup.Options{Store: db, Estate: backup.HoldsReplicated, NodeID: node,
+			Holds: fleet, Backups: fleet, Now: func() time.Time { return clock },
+			Objects: &backup.Objects{Open: files.Open}})
+	}
+	ours, theirs := service("ours"), service("theirs")
+	reusedFrom := func(s *backup.Service, dir string) string {
+		t.Helper()
+		manifest, err := s.Take(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return manifest.Objects.ReusedFrom
+	}
+	disk, elsewhere := t.TempDir(), t.TempDir()
+	first := filepath.Join(disk, "first")
+	if got := reusedFrom(ours, first); got != "" {
+		t.Fatalf("the first backup took its files from %s", got)
+	}
+	want := filepath.Join(first, "objects")
+	if got := reusedFrom(ours, filepath.Join(elsewhere, "second")); got != want {
+		t.Errorf("with none beside it the second took its files from %q, want the last announced, %s", got, want)
+	}
+	if got := reusedFrom(theirs, filepath.Join(disk, "another-node")); got != "" {
+		t.Errorf("another node's first backup took its files from %s", got)
+	}
+	if got := reusedFrom(ours, filepath.Join(disk, "third")); got != want {
+		t.Errorf("the third took its files from %q, want this node's own beside it, %s", got, want)
 	}
 }
 

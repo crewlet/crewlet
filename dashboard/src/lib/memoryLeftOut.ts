@@ -28,7 +28,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "shared with the box's setup, which could not be listed, so none of the seat's files were put there or taken from there; a new box gets them again",
   unlisted:
     "could not be read whole: too much in it, a file in its directory's place, or a link or a directory that did not open",
-  evicted: "the oldest of the files its harness never loads, dropped for a newer file",
+  evicted:
+    "the oldest of the files its harness never loads, or can write again from its database, dropped for a newer file",
   outside_home: "a setting keeps it outside the box's home, which the seat's memory does not hold",
   holds_harness_files:
     "it lies at or around, or leads to, the harness's own files or another directory the seat carries",
@@ -50,7 +51,11 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "the run removed it, or text from it, while another file it changed was not kept, so the stored copy stands",
   state_file:
     "its harness's own state, with no note's text in it, whose change was not kept, so the stored copy stands",
+  rebuilt:
+    "its harness writes it again from the database kept with it, so the stored copy stands until then",
   untaken: "it was not taken out of the box, so what the run changed there is not kept",
+  unanswered:
+    "nothing answered whether what its harness left of its database may be kept, so the seat's stored copy stands",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named

@@ -278,10 +278,10 @@ func sameReach(a, b *chatlet.Reach) bool {
 
 // A RECEIPT SAYS A SEAT'S RUNNING TURN TOOK ITS MESSAGE, AND AN ANSWER STILL
 // LANDS OVER IT. The engine's take of a person's message ([chatlet.OpTake]) is
-// on the receipt its sender reads: one absorbed (read in the running turn,
-// asking nothing) counts as settled, one joined still waits for its answer,
-// which then reads in Answered alone. The first take stands, a take of a seat
-// the message keeps no receipt for is refused, and only the engine records one.
+// on the receipt its sender reads: one its sender stopped counts as settled,
+// one joined still waits for its answer, which then reads in Answered alone. The
+// first take stands, a take of a seat the message keeps no receipt for is
+// refused, and only the engine records one.
 //
 // Mutation: drop applyTake's update, read takes nowhere beside the page, or
 // count a joined take as settled, and this goes red.
@@ -304,15 +304,15 @@ func TestAReceiptSaysARunningTurnTookItsMessage(t *testing.T) {
 		}
 		r.drain()
 	}
-	take("cto", chatlet.TakenAbsorbed)
+	take("cto", chatlet.TakenStopped)
 	view := readOne(t, r, room, asked.Message.ID)
 	if view.Delivery != chatlet.DeliveryPartlyAnswered || len(view.Taken) != 1 ||
-		view.Taken[0].Handle != "cto" || view.Taken[0].As != chatlet.TakenAbsorbed {
-		t.Fatalf("after cto's running turn absorbed it the message reads %q taken %+v, want partly "+
+		view.Taken[0].Handle != "cto" || view.Taken[0].As != chatlet.TakenStopped {
+		t.Fatalf("after its sender stopped cto's running turn the message reads %q taken %+v, want partly "+
 			"answered with cto's take", view.Delivery, view.Taken)
 	}
 	take("dev", chatlet.TakenJoined)
-	take("dev", chatlet.TakenAbsorbed)
+	take("dev", chatlet.TakenJoined)
 	if _, err := r.store.TakeReceipt(t.Context(), engine, room, asked.Message.ID, "ghost",
 		chatlet.TakenJoined); !errors.Is(err, chatlet.ErrNotFound) {
 		t.Errorf("a take of a seat the message keeps no receipt for answered %v, want not found: "+
@@ -389,12 +389,44 @@ func TestAHandedBackMessagesReceiptSaysItWaitsForItsOwnTurn(t *testing.T) {
 	}
 }
 
+// A TAKE THIS BUILD DOES NOT KNOW STAYS A VALUE. A peer's record of one stops no
+// applier and fails no listing: the receipt carries the word as it was
+// written, the message still waits for its answer, and the answer lands over it.
+//
+// Mutation: refuse a take outside the known ones as it is applied or read, or
+// count one as settled, and this goes red.
+func TestATakeThisBuildDoesNotKnowStaysAValue(t *testing.T) {
+	t.Parallel()
+	r := newWriteRound(t, agents().withPeople("jane").withRank("dev"))
+	room := r.room(person("jane"), "engineering", "dev").Channel.ID
+	asked, err := r.store.Post(t.Context(), keyed(person("jane"), requested("k-ask")), room,
+		chatlet.NewMessage{Body: "@dev where are we on the release?", Mentions: []string{"dev"}})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	r.drain()
+	r.peerRecord(peerTake(t, room, asked.Message.ID, "absorbed"))
+	view := readOne(t, r, room, asked.Message.ID)
+	if view.Delivery != chatlet.DeliveryWaiting || len(view.Taken) != 1 || view.Taken[0].As != "absorbed" {
+		t.Fatalf("after a peer's unknown take the message reads %q taken %+v, want waiting, the word kept",
+			view.Delivery, view.Taken)
+	}
+	if _, err := r.store.Reply(t.Context(), keyed(seat("dev", "run-2"), requested("k-reply")),
+		room, asked.Message.ID, chatlet.NewMessage{Body: "on track for Friday"}); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	r.drain()
+	if view = readOne(t, r, room, asked.Message.ID); view.Delivery != chatlet.DeliveryAnswered {
+		t.Errorf("after the answer the message reads %q, want answered", view.Delivery)
+	}
+}
+
 // A MESSAGE ITS SENDER STOPPED IS WAITED ON NO LONGER. The running turn that
 // joined it was stopped by its own sender, so the stop replaces the join, or the
 // hand-back of a run that read it before; no later take replaces the stop, and
 // the message reads as owed no answer.
 //
-// Mutations: count only an absorbed take settled in deliveryOf, and it waits for
+// Mutations: count no take settled in deliveryOf, and it waits for
 // ever; replace a join alone, and it still promises a turn of its own.
 func TestAMessageItsSenderStoppedIsWaitedOnNoLonger(t *testing.T) {
 	t.Parallel()

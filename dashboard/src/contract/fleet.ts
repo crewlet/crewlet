@@ -2,8 +2,8 @@
  * The fleet's broker and object store, as the engine bounds them: the kinds
  * a node's broker can be and the disagreements named between the two records
  * of its membership, how long a removal may take, the states of the object
- * store's report, and what its audit finds of a file; and what a node keeps
- * on its machine's volumes.
+ * store's report, and what its audit finds of a file; what a node keeps on its
+ * machine's volumes, and how far back its history is read at once.
  *
  * Each is a COPY of something the engine owns, because this is a separate
  * build that cannot import a Go identifier — held to the engine's in both
@@ -68,6 +68,9 @@ export const OBJECT_FINDINGS = ["missing", "damaged", "unanswered"] as const;
  */
 export const OBJECT_COLLECT_INTERVAL_SECONDS = 3600;
 export const OBJECT_AUDIT_INTERVAL_SECONDS = 86400;
+
+/** How long a stretch of a machine's history one answer is of: `advisordomain.MachineWindows`. */
+export const MACHINE_WINDOWS = ["hour", "day", "week", "month"] as const;
 
 /** What a node keeps in a directory it writes to: `machine.Holdings`. */
 export const MACHINE_HOLDINGS = [

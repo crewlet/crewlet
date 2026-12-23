@@ -413,25 +413,30 @@ const (
 	openCodeSaveNeedBase   = 128 << 20
 )
 
-// openCodeSaveRoom defines crewlet_size (a file's bytes, 0 where it is none),
-// crewlet_save_room, which prints the room a save's export may take off
+// openCodeSaveRoom is [saveRoom] at an OpenCode save's need.
+var openCodeSaveRoom = saveRoom("export", openCodeSaveNeedFactor, openCodeSaveNeedBase)
+
+// saveRoom defines crewlet_size (a file's bytes, 0 where it is none),
+// crewlet_save_room, which prints the room a save's pack may take off
 // crewlet_memory's lines on its input ([sandbox.MemoryDomainScript]): the
 // domain's limit less what its kernel cannot reclaim, capped by the machine's
 // MemAvailable, else MemAvailable alone, else nothing; and crewlet_save_fits
-// DB WAL, which fails, saying both figures, where the export's need exceeds a
-// room read: in awk, whose numbers hold every byte count a box has, where a
-// shell's may be 32 bits (mksh). AN UNREAD ROOM REFUSES NOTHING: the node's
-// one pack slot still serializes such a pack where its box shares the node's
-// memory.
-var openCodeSaveRoom = `crewlet_size() { if [ -f "$1" ]; then ls -Lln "$1" | awk '{print $5}'; else echo 0; fi; }
+// FILE [WAL], which fails, saying both figures, where the need, factor times
+// their bytes plus base, exceeds a room read: in awk, whose numbers hold every
+// byte count a box has, where a shell's may be 32 bits (mksh). AN UNREAD ROOM
+// REFUSES NOTHING: the node's one pack slot still serializes such a pack where
+// its box shares the node's memory.
+func saveRoom(what string, factor, base int) string {
+	return `crewlet_size() { if [ -f "$1" ]; then ls -Lln "$1" | awk '{print $5}'; else echo 0; fi; }
 crewlet_save_room() {
 awk -F= '$1=="limit"{l=$2} $1=="held"{h=$2} $1=="avail_kb"{a=$2}
 END{n=""; if (l ~ /^[0-9]+$/ && h ~ /^-?[0-9]+$/) n=l-h; if (a ~ /^[0-9]+$/) {v=a*1024; if (n=="" || v<n) n=v}; if (n!="") {if (n<0) n=0; printf "%.0f\n", n}}'
 }
 crewlet_save_fits() {
-room=$(crewlet_save_room); need=$(awk -v d="${1:-0}" -v w="${2:-0}" 'BEGIN{printf "%.0f\n", ` + strconv.Itoa(openCodeSaveNeedFactor) + ` * (d + w) + ` + strconv.Itoa(openCodeSaveNeedBase) + `}')
-[ -z "$room" ] || awk -v n="$need" -v r="$room" 'BEGIN{exit !(n + 0 <= r + 0)}' || { echo "crewlet: the save's export needs about $need bytes of memory, and its box has $room" >&2; return 1; }
+room=$(crewlet_save_room); need=$(awk -v d="${1:-0}" -v w="${2:-0}" 'BEGIN{printf "%.0f\n", ` + strconv.Itoa(factor) + ` * (d + w) + ` + strconv.Itoa(base) + `}')
+[ -z "$room" ] || awk -v n="$need" -v r="$room" 'BEGIN{exit !(n + 0 <= r + 0)}' || { echo "crewlet: the save's ` + what + ` needs about $need bytes of memory, and its box has $room" >&2; return 1; }
 }`
+}
 
 // openCodeNotHeld matches OpenCode's answer to `session.get` on an id its
 // database does not hold: its NotFoundError, printed as "Session not found:
@@ -620,7 +625,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// ([OpenCode.Pack]).
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([OpenCode.checkoutHome]), before
+	// THE CHECKOUTS IN THE WORKSPACE ([OpenCode.checkoutHome]), before
 	// the server that reads their sections and skills starts.
 	b.WriteString(openCodeCheckoutsGate(paths))
 
@@ -1161,9 +1166,10 @@ func openCodeEndPath(times openCodeTimes) time.Duration {
 // forking the sleep and holding its pid (`w` set) is recorded (`s`) and acted
 // on once `z` holds it; and the pid is forgotten (`z=`) right after its
 // `wait`, since a `direct` box shares the host's pids and a later stop could
-// signal one reused.
+// signal one reused. SIGINT IS LEFT TO THE SCRIPT, which then stops it: every
+// other shell starts it so, and under mksh one ended it and left its sleep.
 func openCodeExporter(sync time.Duration, file string) string {
-	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep %[3]s "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
+	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap '' INT; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep %[3]s "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
 		strconv.FormatFloat(sync.Seconds(), 'f', -1, 64), file, openCodeSyncTag)
 }
 
@@ -1797,15 +1803,25 @@ func (OpenCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true}
 }
 
-// routing answers [router] with nothing: an OpenCode run's calls go where its
-// configuration's provider says, the provider its model names being the
-// entry's route ([harnessprofile.Profile.ModelNamesProvider]), and any
-// credential-named variable signs it in (env_sign_in). Measured on 2.3.2 with
-// no network (its catalogue fetched first): ANTHROPIC_BASE_URL,
-// OPENAI_BASE_URL and OPENROUTER_BASE_URL at a stand-in, its anthropic, openai
-// and openrouter models still dialled api.anthropic.com, api.openai.com and
-// openrouter.ai.
-func (OpenCode) routing() []routeVar { return nil }
+// openCodeRouting is every variable 2.3.2's provider plugins and its catalogue's
+// addresses take a part of where a model's calls go from: an Azure resource, a
+// cloud's region, project or profile and its file, a Cloudflare account and
+// gateway, and the hosts of Databricks, Snowflake, Neon and GitLab; and
+// ANTHROPIC_BASE_URL, for its claude-agent provider, the box's Claude Code. The
+// provider is the one its model names
+// ([harnessprofile.Profile.ModelNamesProvider]), and any credential-named variable
+// signs it in (env_sign_in). No other provider's address moves by one: with no
+// network, ANTHROPIC_BASE_URL, OPENAI_BASE_URL and OPENROUTER_BASE_URL at a
+// stand-in, its models still dialled their own hosts.
+var openCodeRouting = routes(roleEndpoint,
+	"ANTHROPIC_BASE_URL", "AWS_CONFIG_FILE", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_REGION",
+	"AZURE_COGNITIVE_SERVICES_RESOURCE_NAME", "AZURE_RESOURCE_NAME", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID",
+	"DATABRICKS_HOST", "GCLOUD_PROJECT", "GCP_PROJECT", "GITLAB_INSTANCE_URL", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_PROJECT",
+	"GOOGLE_VERTEX_LOCATION", "GOOGLE_VERTEX_PROJECT", "NEON_AI_GATEWAY_BASE_URL", "SNOWFLAKE_ACCOUNT",
+	"VERTEX_LOCATION")
+
+// routing answers [router] with [openCodeRouting].
+func (OpenCode) routing() []routeVar { return openCodeRouting }
 
 // Pins is nothing: OpenCode compacts near its model's own window, and its run's
 // layout is written into its configuration ([OpenCode.WriteConfig]).
@@ -2072,8 +2088,10 @@ type openCodeEvents struct {
 	readBound  int
 	transcript transcriptLines
 	// seq numbers the run's tool calls ([activityline]).
-	seq     int
-	errText string
+	seq int
+	// errText is the last error the stream carried, and errEvent its event
+	// whole, by whose `error.type` a spent plan is told ([sandbox.Result.Event]).
+	errText, errEvent string
 	// overflowed is whether the last error the stream carried is OpenCode's
 	// own for a conversation past its model's context.
 	overflowed bool
@@ -2186,7 +2204,7 @@ func (d *openCodeEvents) Line(line []byte) {
 			if !d.following {
 				d.answer(ev.Part.MessageID, chunk)
 			}
-			d.transcript.add(chunk)
+			d.transcript.said(chunk)
 		}
 	case openCodeWaitEvent:
 		var agents []string
@@ -2217,7 +2235,7 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.tool(d.seq, ev)
 	case "error":
 		d.ended = true
-		d.errText = errorText(ev.Error)
+		d.errText, d.errEvent = errorText(ev.Error), boundedEvent(line)
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
 	case openCodeShellEvent:
@@ -2597,7 +2615,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 	// for the later ones, so a count off them would be right only by luck. None
 	// reported counts as the one call the engine asked for.
 	if !success {
-		res.Error = d.errText
+		res.Error, res.Event = d.errText, d.errEvent
 		if d.countLost {
 			res.Error = openCodeCountLostWords
 		}

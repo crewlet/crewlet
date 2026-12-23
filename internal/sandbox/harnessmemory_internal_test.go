@@ -121,7 +121,8 @@ func memoryChange(path, content string) executorkeep.FileChange {
 // the run records it.
 //
 // Mutations, each red: apply off the claimed copy (the late author is lost);
-// apply a take whose digest differs; drop the senders at attach.
+// apply a take whose digest differs, or hand on the stores it was kept with, which
+// that record names; drop the senders at attach.
 func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -135,8 +136,9 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 	writes := &memoryApplies{}
 	c := &Coordinator{pending: store, memory: writes, life: ctx, recordBudget: time.Second}
 	takeOf(t, c, run, MemoryTake{Harness: "claude-code", Launch: "rewritten",
-		Changes: []executorkeep.FileChange{memoryChange("b.md", "b")}})
-	if len(writes.got) != 1 || len(writes.got[0].Changes) != 0 || writes.got[0].State != executorkeep.TakeUnbased {
+		Together: []executorkeep.Together{{Path: "s.sqlite", Digest: "no digest", With: []string{"b.md"}}},
+		Changes:  []executorkeep.FileChange{memoryChange("b.md", "b")}})
+	if len(writes.got) != 1 || len(writes.got[0].Changes) != 0 || writes.got[0].Together != nil || writes.got[0].State != executorkeep.TakeUnbased {
 		t.Fatalf("a take whose box's launch record was rewritten was handed on as %+v, want its naming "+
 			"alone", writes.got)
 	}
@@ -165,47 +167,149 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 }
 
 // A TAKE'S HARNESS IS ASKED ONLY WHERE THE BOX'S RECORD IS THE LAUNCH'S OWN and
-// the job is over, since the asking goes by that record. What it refuses is not
-// kept, and what it says of the rest is logged.
+// the job is over. Where it refuses, no change of the store nor of what is kept with
+// it is, each named, for the store's own reason where the take has one; every other
+// file is kept, and what it says is logged. Where nothing answers it is asked up to
+// three times, and the last silence is final too, named as unanswered.
 //
-// Mutations, each red: ask of another launch's record, or of a job that runs;
-// apply a take it refused; or drop its words.
+// Mutations, each red: ask of another launch's record, or of a job that runs; apply
+// what it refused; leave the rest out too; let a refused store's reason hold no
+// removal; drop its words; take the first silence for a refusal, or any for the
+// harness's word; ask once, or twice; leave the take to a next read.
 func TestATakesHarnessIsAskedOnlyByItsOwnLaunchsRecord(t *testing.T) {
+	every := func(why executorkeep.LeftOutReason) map[string]executorkeep.LeftOutReason {
+		return map[string]executorkeep.LeftOutReason{"a.md": why, "of/b.md": why, "s.sqlite": why}
+	}
 	for name, c := range map[string]struct {
 		launch  string
 		over    bool
 		refuses error
+		silent  int                   // how many asks nothing answers
+		left    executorkeep.LeftOuts // what the take itself left out
 		asked   int
 		state   executorkeep.TakeState
 		says    string
+		kept    []string
+		named   map[string]executorkeep.LeftOutReason
 	}{
-		"kept":             {launch: "launch-digest", over: true, asked: 1, state: executorkeep.TakeFinal, says: "one thread went"},
-		"refused":          {launch: "launch-digest", over: true, refuses: errors.New("it dropped them"), asked: 1, state: executorkeep.TakeUntaken, says: "it dropped them"},
-		"another's record": {launch: "rewritten", over: true, state: executorkeep.TakeUnbased},
-		"a running job":    {launch: "launch-digest", state: executorkeep.TakeStillRunning},
+		"kept": {launch: "launch-digest", over: true, asked: 1, state: executorkeep.TakeFinal, says: "one thread went",
+			kept: []string{"a.md", "of/b.md", "s.sqlite"}},
+		"refused": {launch: "launch-digest", over: true, refuses: errors.New("it dropped them"), asked: 1, state: executorkeep.TakeFinal, says: "it dropped them",
+			kept: []string{"a.md"}, named: map[string]executorkeep.LeftOutReason{"s.sqlite": executorkeep.LeftUntaken, "of/b.md": executorkeep.LeftUntaken}},
+		"refused, its store too": {launch: "launch-digest", over: true, refuses: errors.New("it was not kept"), asked: 1,
+			left:  executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "s.sqlite", Why: executorkeep.LeftStoreRefused}}},
+			state: executorkeep.TakeFinal, says: "it was not kept", kept: []string{"a.md"}, named: map[string]executorkeep.LeftOutReason{
+				"s.sqlite": executorkeep.LeftStoreRefused, "of/b.md": executorkeep.LeftUntaken}},
+		"answered at the third ask": {launch: "launch-digest", over: true, silent: 2, asked: 3, state: executorkeep.TakeFinal,
+			says: "one thread went", kept: []string{"a.md", "of/b.md", "s.sqlite"}},
+		"never answered": {launch: "launch-digest", over: true, silent: 9, asked: 3, state: executorkeep.TakeFinal,
+			says: "the box did not answer", kept: []string{"a.md"}, named: map[string]executorkeep.LeftOutReason{
+				"s.sqlite": executorkeep.LeftUnanswered, "of/b.md": executorkeep.LeftUnanswered}},
+		"another's record": {launch: "rewritten", over: true, state: executorkeep.TakeUnbased, named: every(executorkeep.LeftUnbased)},
+		"a running job":    {launch: "launch-digest", state: executorkeep.TakeStillRunning, named: every(executorkeep.LeftStillRunning)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
 			store, writes, asked := NewCoordStore(memory.NewFleet(), fleetOf(time.Now)), &memoryApplies{}, 0
 			run := memoryRun(t, store, "launch-digest", nil)
-			c2 := &Coordinator{pending: store, memory: writes, life: t.Context(), recordBudget: time.Second}
-			due, err := c2.dueMemory(t.Context(), run, nil, &FakeRunner{Memory: func(context.Context, Sandbox, MemoryRoom) MemoryTake {
-				return MemoryTake{Harness: "claude-code", Launch: c.launch, Changes: []executorkeep.FileChange{memoryChange("a.md", "a")},
-					Check: func(context.Context) (string, error) { asked++; return "one thread went", c.refuses }}
-			}}, errors.New("no box here"))
+			c2 := &Coordinator{pending: store, memory: writes, life: t.Context(), recordBudget: time.Second,
+				sessionRetry: time.Millisecond}
+			runner := &FakeRunner{Memory: func(context.Context, Sandbox, MemoryRoom) MemoryTake {
+				changes := []executorkeep.FileChange{memoryChange("a.md", "a"), memoryChange("of/b.md", "b")}
+				if c.left.Empty() {
+					changes = append(changes, executorkeep.FileChange{Path: "s.sqlite", Kind: executorkeep.FileMemory,
+						Format: executorkeep.WholeFile.Name(), Binary: true, Digest: executorkeep.FileDigest("s"), Size: 1})
+				}
+				return MemoryTake{Harness: "claude-code", Launch: c.launch, Changes: changes, LeftOut: c.left,
+					Together: []executorkeep.Together{{Path: "s.sqlite", Digest: executorkeep.FileDigest("s"), With: []string{"of"}}},
+					Check: func(context.Context) (string, error) {
+						if asked++; asked <= c.silent {
+							return "", fmt.Errorf("%w: the box did not answer", ErrMemoryUnanswered)
+						}
+						return "one thread went", c.refuses
+					}}
+			}}
+			due, err := c2.dueMemory(t.Context(), run, nil, runner, errors.New("no box here"))
 			if err != nil || due == nil {
 				t.Fatalf("a take of the run's memory is due as %+v, %v, want one", due, err)
 			}
 			due.untaken = nil // the box answers the take
 			c2.takeMemory(t.Context(), due, nil, c.over)
 			got := writes.applied()
-			if asked != c.asked || len(got) != 1 || got[0].State != c.state ||
-				(len(got[0].Changes) == 1) != (c.state == executorkeep.TakeFinal) {
-				t.Errorf("the harness was asked %d times and the take handed on as %+v; want %d and %s", asked, got, c.asked, c.state)
+			if asked != c.asked || len(got) != 1 || got[0].State != c.state {
+				t.Fatalf("the harness was asked %d times and the take handed on as %+v; want %d and %s", asked, got, c.asked, c.state)
+			}
+			var kept []string
+			for _, f := range got[0].Changes {
+				kept = append(kept, f.Path)
+			}
+			named := map[string]executorkeep.LeftOutReason{}
+			for _, f := range got[0].LeftOut.Files {
+				named[f.Path] = f.Why
+			}
+			if !slices.Equal(kept, c.kept) || !maps.Equal(named, c.named) {
+				t.Errorf("the take kept %q and named %v, want %q and %v", kept, named, c.kept, c.named)
+			}
+			if again, err := c2.dueMemory(t.Context(), run, nil, runner, errors.New("no box here")); err != nil || (again == nil) != (c.state == executorkeep.TakeFinal) {
+				t.Errorf("the read made again has a take due: %v (%v), want one only where this was not final", again != nil, err)
 			}
 			if said := logs.String(); c.says != "" && !strings.Contains(said, c.says) || c.asked == 0 && strings.Contains(said, "one thread went") {
 				t.Errorf("the take's log says %q, want %q", said, c.says)
 			}
+		})
+	}
+}
+
+// A BOX THAT HANGS COSTS THE RUN ITS DATABASE AND NOT ITS NOTES: all asks together
+// have half of what the take has left, so however late they start, the rest is applied
+// in time, and what the box was asked of is named as unanswered.
+//
+// Mutations, each red: ask in the take's whole time; take the end of the asks' time for
+// the take's own.
+func TestABoxThatHangsCostsTheRunItsDatabaseAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		spent, hangs time.Duration // before the first ask, and at most in each
+		asked        int
+	}{
+		"until its own limit":             {hangs: ControlTimeout, asked: 2},
+		"until its own limit, asked late": {spent: 150 * time.Second, hangs: ControlTimeout, asked: 1},
+		"for as long as it is waited for": {hangs: memoryTakeWait, asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				store, writes, asked := NewCoordStore(memory.NewFleet(), fleetOf(time.Now)), &memoryApplies{}, 0
+				run := memoryRun(t, store, "launch-digest", nil)
+				co := &Coordinator{pending: store, memory: writes, life: t.Context(), recordBudget: time.Second,
+					sessionRetry: sessionRetryBase}
+				hang := func(ctx context.Context, d time.Duration) {
+					held, cancel := context.WithTimeout(ctx, d)
+					defer cancel()
+					<-held.Done()
+				}
+				runner := &FakeRunner{Memory: func(ctx context.Context, _ Sandbox, _ MemoryRoom) MemoryTake {
+					hang(ctx, c.spent)
+					return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+						Changes:  []executorkeep.FileChange{memoryChange("a.md", "a"), memoryChange("of/b.md", "b")},
+						Together: []executorkeep.Together{{Path: "s.sqlite", Digest: executorkeep.FileDigest("s"), With: []string{"of"}}},
+						Check: func(ctx context.Context) (string, error) {
+							asked++
+							hang(ctx, c.hangs)
+							return "", fmt.Errorf("%w: the box did not answer", ErrMemoryUnanswered)
+						}}
+				}}
+				due, err := co.dueMemory(t.Context(), run, nil, runner, errors.New("no box here"))
+				if err != nil || due == nil {
+					t.Fatalf("a take of the run's memory is due as %+v, %v, want one", due, err)
+				}
+				due.untaken = nil // the box answers the take
+				co.takeMemory(t.Context(), due, nil, true)
+				got := writes.applied()
+				if asked != c.asked || len(got) != 1 || len(got[0].Changes) != 1 || got[0].Changes[0].Path != "a.md" ||
+					!slices.Contains(got[0].LeftOut.Files, executorkeep.LeftOut{Path: "of/b.md", Why: executorkeep.LeftUnanswered}) {
+					t.Errorf("the harness was asked %d times and the take handed on as %+v; want %d, a.md kept and of/b.md unanswered",
+						asked, got, c.asked)
+				}
+			})
 		})
 	}
 }

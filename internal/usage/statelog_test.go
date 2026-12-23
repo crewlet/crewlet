@@ -189,7 +189,7 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, estate store.Repli
 		Generations: unseen,
 		Zone:        func() *time.Location { return time.UTC },
 		Now:         func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact(statelogtest.SuiteWriter),
 	})
 	if err != nil {
 		return err

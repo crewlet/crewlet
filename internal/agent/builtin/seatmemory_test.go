@@ -28,7 +28,7 @@ import (
 type remover struct {
 	err   error
 	kept  []string
-	with  string
+	with  []string
 	asked []builtin.SeatMemoryTarget
 	by    []iam.Actor
 }
@@ -305,26 +305,26 @@ func TestADeleteNamesTheRecordsItCouldNotTake(t *testing.T) {
 	}
 }
 
-// A DELETE THAT TOOK A DIRECTORY'S FILES WITH IT SAYS SO, with why, and one that
+// A DELETE THAT TOOK OTHER FILES WITH IT SAYS SO, with why, and one that
 // took none names none.
 //
 // Mutation, red: drop the field from the answer.
-func TestADeleteNamesTheDirectoryThatWentWithIt(t *testing.T) {
+func TestADeleteNamesWhatWentWithIt(t *testing.T) {
 	t.Parallel()
-	for _, with := range []string{"", "memories/summaries"} {
+	for _, with := range [][]string{nil, {"memories", "memories-baseline"}} {
 		tool, ctx := memoryTool(t, &remover{with: with}, boundTo("jane"))
 		res, err := tool.Call(ctx, map[string]any{"handle": "@agent-cto", "harness": "hermes", "path": "threads.sqlite"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out struct {
-			With string `json:"with"`
-			Why  string `json:"with_why"`
+			With []string `json:"with"`
+			Why  string   `json:"with_why"`
 		}
 		if err := json.Unmarshal([]byte(res.Output), &out); err != nil {
 			t.Fatal(err)
 		}
-		if out.With != with || (out.Why != "") != (with != "") {
+		if !slices.Equal(out.With, with) || (out.Why != "") != (len(with) > 0) {
 			t.Errorf("a delete that took %q with it answered %q, why %q", with, out.With, out.Why)
 		}
 	}

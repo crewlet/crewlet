@@ -1,13 +1,17 @@
 package sandbox
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/hostbox"
 )
 
@@ -40,9 +44,6 @@ func NewContainerBoxOnHost(t *testing.T, root string) (Sandbox, string) {
 	box.(*containerBox).cli.path = runtime
 	return box, home
 }
-
-// CaptureLogs is [captureLogs], for the external tests.
-var CaptureLogs = captureLogs
 
 // containerOnHost is a stand-in runtime whose `exec` runs its command in this
 // host's /bin/sh, with the box's home spelled as home, the mount's host side,
@@ -145,3 +146,15 @@ func RetryKubeTooksEvery(k *KubeBoxes, every time.Duration) { k.homeWaits.took =
 
 // KubeTookTries is how often one end of a taker's box or take tries to write it.
 const KubeTookTries = int(kubeTookBudget / kubeTookRetry)
+
+// KubeRoom is what k's namespace has left of each of [podThings], what the next box of a
+// seat takes of it whose last ones used used at most, and the turns whose box it lists,
+// where claimed asks for them ([KubeBoxes.podRoom]).
+func KubeRoom(ctx context.Context, k *KubeBoxes, used coord.BoxUse, claimed bool) (left, next [5]int64,
+	made []string, err error) {
+	room, err := k.podRoom(ctx, claimed)
+	return room.left, room.next(used), slices.Sorted(maps.Keys(room.made)), err
+}
+
+// CaptureLogs is [captureLogs] for a case outside the package.
+var CaptureLogs = captureLogs

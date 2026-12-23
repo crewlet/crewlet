@@ -59,6 +59,11 @@ type SessionArchive struct {
 	// choose.
 	Path string
 
+	// Unchecked is what a save's pack could not check of the session it packed,
+	// and why, "" where it checked all its harness's pack does
+	// ([SessionSaver.PackSave]).
+	Unchecked string
+
 	// RunStart is where the run that packed the archive began in its session,
 	// as the run's script recorded it in its box ([RunStart]): the box's word,
 	// as the session's id and its release are, and kept by the take as the

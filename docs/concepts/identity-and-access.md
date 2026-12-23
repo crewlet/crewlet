@@ -2377,9 +2377,10 @@ operator, by design) can read it:
 - **Backups.** A `crewlet backup` carries the stream as well as the rows: one
   taken before the removal holds the person whole, and one taken after still
   holds the log's records for as long as the log did then. The erasure finishes
-  in each only when it is deleted or ages out: on the
-  [tiered schedule](../guides/backup.md#where-to-put-it-and-how-often), a
-  fortnight after it was taken. [Restoring
+  in each only when it is deleted or ages out: about three days after it was
+  taken on [each node's own schedule](../guides/backup.md#every-data-node-backs-itself-up)
+  as it comes, a fortnight on the
+  [tiered one](../guides/backup.md#where-to-put-it-and-how-often). [Restoring
   one](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all) taken
   before the removal brings the person back whole.
 - **A raw copy of `stream.store_dir`** (the cold runbook's copy, a filesystem or

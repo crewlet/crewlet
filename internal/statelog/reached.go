@@ -64,8 +64,8 @@ func reachedOver(reached Position, run []Record, arbitrated []string) Position {
 // own transaction ([checkpoints.settle]) or [Runner.unwind]. It verifies
 // nothing: the loop settles a doubt with none in flight
 // ([Runner.verifyBeforeApplying]). Durability is the loop's ([Runner.applyRun]):
-// an uncommitted barrier stays unacknowledged for a restart to re-deliver
-// ([FetchMessages] bounds them); a failure takes the loop's regime too.
+// an uncommitted barrier stays unacknowledged ([FetchMessages] bounds them); a
+// failure takes the loop's regime too.
 type checkpoints struct {
 	r *Runner
 
@@ -107,7 +107,7 @@ func (c *checkpoints) offer(ctx context.Context, w *store.Writer, run []Record) 
 
 // drain commits what is pending, one transaction at a time, until nothing is,
 // the loop wants the writer, a transaction fails, or an unsettled doubt covers
-// it ([Runner.mayCommitBeside]), which the loop gives back ([Runner.unwind]).
+// it ([Runner.mayCommitBeside]), which the loop drops ([Runner.unwind]).
 func (c *checkpoints) drain(ctx context.Context, w *store.Writer, done chan struct{}) {
 	defer close(done)
 	for {
@@ -183,35 +183,23 @@ func (c *checkpoints) holds() bool {
 	return c.done != nil || len(c.pending) > 0 || c.failed != nil
 }
 
-// stop waits for the transaction in flight and takes no further batch: the
-// loop is ending and its writer is about to close.
-func (c *checkpoints) stop() {
-	c.mu.Lock()
-	c.halt = true
-	done := c.done
-	c.mu.Unlock()
-	if done != nil {
-		<-done
-	}
-}
-
-// unwind gives back to the broker every record this loop holds past the moment
-// it last trusted the log ([Runner.doubtLocked]): its own, the reorder buffer's,
-// and those waiting beside it once the transaction in flight there returns, whose
-// failure is failed. The reached position goes back to the checkpoint; unplaced is a
-// compacted log's consumer that could not. Every loop begins here (loading the
+// unwind drops every record this loop holds past the moment it last trusted the
+// log ([Runner.doubtLocked]): its own, the reorder buffer's, and those waiting
+// beside it once the transaction in flight there returns, whose failure is
+// failed. The reached position and the log's reader go back to the checkpoint;
+// unplaced is a reader that could not. Every loop begins here (loading the
 // checkpoint is a doubt).
 //
 // EVERYTHING: the checkpoint's record vouches for none past it, and a restored log's
 // other records at the held sequences would be dropped as redeliveries, mixing two
 // histories' rows undetectably. The transaction beside is awaited, as it cannot be
-// called back; a batch it had not taken goes back too, which
+// called back; a batch it had not taken is dropped too, which
 // [Runner.mayCommitBeside] keeps it from taking meanwhile.
 func (r *Runner) unwind(ctx context.Context, beside *checkpoints, held []Record,
 	buffer *reorderBuffer) (failed, unplaced error) {
 
 	taken, failed := beside.settle()
-	back := slices.Concat(taken, held, buffer.held)
+	dropped := len(taken) + len(held) + len(buffer.held)
 	*buffer = reorderBuffer{}
 	r.mu.Lock()
 	// AT THE CHECKPOINT THE TRANSACTION LEFT: a commit since the doubt
@@ -219,58 +207,24 @@ func (r *Runner) unwind(ctx context.Context, beside *checkpoints, held []Record,
 	r.reached = r.cursor
 	at := r.cursor
 	r.mu.Unlock()
-	if len(back) > 0 {
+	if dropped > 0 {
 		r.logger.InfoContext(ctx, "statelog_apply_unwound",
 			"domain", r.domain.Name(), "stream", r.spec.Name,
-			"position", at.String(), "records", len(back),
-			"detail", "the records this node held past its checkpoint went back to "+
-				"the broker unapplied, because the log may since be another "+
-				"history — a fetch failed, or the log's end was read below what "+
-				"the node held; the broker delivers them again, and the record at "+
-				"the checkpoint is compared with the log's before anything past it "+
-				"is applied")
+			"position", at.String(), "records", dropped,
+			"detail", "the records this node held past its checkpoint were dropped "+
+				"unapplied, because the log may since be another history — a fetch "+
+				"failed, or the log's end was read below what the node held; this "+
+				"log's reader goes back to the checkpoint, from where the broker "+
+				"delivers them again, and the record at the checkpoint is compared "+
+				"with the log's before anything past it is applied")
 	}
-	if r.spec.Replay == ReplayCompacted {
-		// THE CONSUMER GOES BACK TO THE CHECKPOINT, never the records to the broker:
-		// it would deliver them behind newer ones already on their way. A strict loop
-		// waits at the hole that leaves. This one has none to see, so it would apply
-		// the newer ones, pass the late ones with its checkpoint and acknowledge them
-		// as copies of what it applied, their rows missing for good.
-		if err := r.fetch.ResumeAt(ctx, at.Seq); err != nil {
-			unplaced = fmt.Errorf("statelog: put %s's consumer back at %s: %w", r.spec.Name, at, err)
-		}
-		return failed, unplaced
+	// THE READER GOES BACK TO THE CHECKPOINT, never the records to the broker, which may
+	// count as delivered what never reached this loop: a strict log stands at that hole
+	// until the ack window ends, and for ever where the broker lost the consumer. A
+	// compacted one has no hole to see: a record arriving behind newer ones is passed by
+	// the checkpoint and acknowledged as a copy, its row missing for good.
+	if err := r.fetch.ResumeAt(ctx, at.Seq); err != nil {
+		unplaced = fmt.Errorf("statelog: put %s's reader back at %s: %w", r.spec.Name, at, err)
 	}
-	r.giveBack(ctx, back)
-	return failed, nil
-}
-
-// giveBack hands each record back to the broker unconsumed ([Message.Release]).
-//
-// A FAILED HAND-BACK IS A REDELIVERY AT THE ACK WINDOW, waited out behind the
-// hole it leaves on a strict log: one line naming how many, never a stop, never
-// a line a record, since it fails when the connection that failed a fetch is
-// still down, which is every record at once.
-func (r *Runner) giveBack(ctx context.Context, records []Record) {
-	failed := 0
-	var first error
-	var at Position
-	for _, rec := range records {
-		if rec.release == nil {
-			continue
-		}
-		if err := rec.release(); err != nil {
-			if failed++; first == nil {
-				first, at = err, rec.Position
-			}
-		}
-	}
-	if first != nil {
-		r.logger.WarnContext(ctx, "statelog_release_failed",
-			"domain", r.domain.Name(), "stream", r.spec.Name, "records", failed,
-			"position", at.String(), "error", first.Error(),
-			"detail", "records given back to the broker unapplied could not be "+
-				"handed back, so it delivers them again only once their "+
-				"acknowledgement window passes; position is the first of them")
-	}
+	return failed, unplaced
 }

@@ -19,7 +19,7 @@ import (
 )
 
 // THE AUXILIARY SEAM: every completion made for a seat outside a turn's phases
-// (a busy seat's wake triage, the provider park's probe, a retried model call)
+// (a busy seat's intake, the provider park's probe, a retried model call)
 // is wrapped by [auxiliarySeam.recordedMembers] on the chain its caller
 // resolved, which CHARGES it to the fleet's counters after the call (an agent
 // seat's to the seat and the company, anything else to the company alone) and
@@ -56,7 +56,7 @@ type auxiliarySeam struct {
 // recordedMembers wraps members of a chain the caller resolved so every
 // completion made through them is charged and recorded under use: the provider
 // park's probe, which asks the very members that refused (providerpark.go),
-// the wake triage and a retried call.
+// a busy seat's intake and a retried call.
 //
 // An attribution the record cannot be filed under (no stage or no purpose) is
 // refused before any call: every breakdown would show its spend as nothing in
@@ -113,7 +113,7 @@ func (s auxiliarySeam) seatOf(role *org.Role, stage types.AuxStage) auxspend.Sea
 // tokens are recorded whole, past a ceiling included, so every gate then reads
 // "no room". The gate is asked BEFORE the call, by its caller (the Advisor's
 // own, the answer's own for a person's question), except for a call that
-// carries a meter ([auxspend.Use.Budget]: a wake triage's, an assistant
+// carries a meter ([auxspend.Use.Budget]: an assistant
 // turn's): that meter is asked here, the one frame every such call passes. It
 // holds every window it has seen full, so a call it holds would be refused: it
 // is not made, nothing is charged or recorded, and the caller takes the error.

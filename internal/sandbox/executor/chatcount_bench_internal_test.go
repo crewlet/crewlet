@@ -15,8 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// BenchmarkAChatCountAtItsBounds measures Qwen Code's count: the take's meter
-// (meter) and a collection's of the box's copy, alone (copy) or with its
+// BenchmarkAChatCountAtItsBounds measures Qwen Code's count, and Copilot CLI's
+// of its journal, which keeps no ids: the take's meter (meter) and a
+// collection's of the box's copy, alone (copy) or with its
 // summary read on the same walk (summary), against [meterBaseHeldBytes] and
 // [baseTierReadBytes]. A line just within the bound passed over (skipped), in
 // words, an answer or a call's arguments, past it (past, failing the read), or
@@ -43,7 +44,7 @@ func BenchmarkAChatCountAtItsBounds(b *testing.B) {
 			{"ids", func() string { return h.ids(36) }},
 			{"ids_long", func() string { return h.ids(transcriptNameMaxBytes) }},
 		} {
-			if c.big == nil && c.name != "plain" {
+			if h.ids == nil && strings.HasPrefix(c.name, "ids") {
 				continue
 			}
 			for _, how := range []string{"meter", "copy", "summary"} {
@@ -55,8 +56,8 @@ func BenchmarkAChatCountAtItsBounds(b *testing.B) {
 
 // chatBenchHarness is how the bench writes a harness's chat file: its counter,
 // the line that anchors its count, and each case's line around a quoted value,
-// or the most ids it keeps of length n; and how its count reads the newest
-// summary on its walk (summarize).
+// or the most ids it keeps of length n, nil for a count that keeps none; and
+// how its count reads the newest summary on its walk (summarize).
 type chatBenchHarness struct {
 	name                         string
 	counter                      func() chatCounter
@@ -75,7 +76,7 @@ func chatBenchID(i, n int) string {
 	return id + strings.Repeat("-", n-len(id))
 }
 
-// chatBenchHarnesses is Qwen Code's.
+// chatBenchHarnesses is Qwen Code's and Copilot CLI's.
 func chatBenchHarnesses() []chatBenchHarness {
 	return []chatBenchHarness{
 		{name: QwenCodeName, counter: func() chatCounter { return new(qwenCounting) }, member: qwenMember.Name,
@@ -105,6 +106,24 @@ func chatBenchHarnesses() []chatBenchHarness {
 					parts[i] = `{"functionCall":{"id":"` + chatBenchID(i, n) + `","name":"n","args":{}}}`
 				}
 				return `{"type":"assistant","message":{"role":"model","parts":[` + strings.Join(parts, ",") + `]}}`
+			}},
+		{name: CopilotName, counter: func() chatCounter { return newCopilotCounting(nil) },
+			member:   copilotSessionState + "/" + copilotCountSession + "/events.jsonl",
+			isMember: func(name string) bool { return copilotJournal(copilotCountSession, name) }, release: "1.0.129",
+			anchor:  copilotCountBase,
+			skipped: func(q string) string { return `{"type":"session.info","data":{"message":` + q + `}}` },
+			words:   func(q string) string { return `{"type":"user.message","data":{"content":` + q + `}}` },
+			answer: func(q string) string {
+				return `{"type":"tool.execution_complete","data":{"toolCallId":"c1","success":true,"result":{"content":` +
+					q + `}}}`
+			},
+			call: func(q string) string {
+				return `{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"c1",` +
+					`"name":"bash","arguments":{"command":` + q + `}}]}}`
+			},
+			summarize: func(c chatCounter) {
+				summary := &summaryRead{claim: newSummaryClaim(context.Background(), new(passBudget))}
+				*c.(*copilotCounting) = *newCopilotCounting(summary)
 			}},
 	}
 }

@@ -150,7 +150,8 @@ describe("the Data panel's rows", () => {
     ]);
     await screen.findByText("Saved");
     await act(() => store.edit("rows", [{ rowId: "r1", field: "note", value: "New" }]));
-    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Retry" })));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await act(async () => fireEvent.click(retry));
     expect(await screen.findByText("1 change not confirmed")).toBeTruthy();
     await act(() => store.edit("rows", [{ rowId: "r1", field: "owner", value: "Too long" }]));
     expect(await screen.findByText("1 change not confirmed, 1 change not saved")).toBeTruthy();

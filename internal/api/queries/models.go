@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -89,10 +90,15 @@ type LocalModel struct {
 }
 
 // ModelSource is the engine's half of the model questions: what this node
-// resolved for each entry. Its alarms are the node's latest evaluation
-// ([Sources.Alarms]).
+// resolved for each entry, and what the harnesses installed on it call their
+// models. Its alarms are the node's latest evaluation ([Sources.Alarms]).
 type ModelSource interface {
 	LocalModels() []LocalModel
+
+	// HarnessNames answers the names harness resolves itself, as the one
+	// installed on this node says; none where it has none. An error says why it
+	// could not be asked, for a person.
+	HarnessNames(ctx context.Context, harness string) ([]ModelAliasRow, error)
 }
 
 // DeviceSignIns lists the fleet's device sign-ins in progress or lingering
@@ -819,7 +825,7 @@ var usedByPhases = []struct {
 }{
 	{phase.Execute, config.JobExecutor},
 	{phase.Review, config.JobReview},
-	{phase.Triage, config.JobTriage},
+	{phase.Intake, config.JobIntake},
 }
 
 // usedBy is every job the entry key runs, or is a fallback in the chain of:
@@ -984,24 +990,25 @@ func (s Sources) llmRunners(ctx context.Context, _ Params) (any, error) {
 
 // ModelsAnswer is `llm_models`: what a model step suggests for one harness.
 type ModelsAnswer struct {
-	Source    string               `json:"source"`
-	FetchedAt *time.Time           `json:"fetched_at"`
-	Provider  string               `json:"provider"`
-	Aliases   []ModelAliasRow      `json:"aliases"`
-	Models    []modelcatalog.Model `json:"models"`
-	DocsURL   string               `json:"docs_url"`
-	Reason    string               `json:"reason,omitempty"`
+	Source    string     `json:"source"`
+	FetchedAt *time.Time `json:"fetched_at"`
+	Provider  string     `json:"provider"`
+	// Aliases are the names the harness resolves itself, as the one installed
+	// on this node answers them. AliasesReason says why it could not be asked,
+	// absent where it was or where it has no such names.
+	Aliases       []ModelAliasRow      `json:"aliases"`
+	AliasesReason string               `json:"aliases_reason,omitempty"`
+	Models        []modelcatalog.Model `json:"models"`
+	DocsURL       string               `json:"docs_url"`
+	Reason        string               `json:"reason,omitempty"`
 }
 
-// ModelAliasRow is a model name the harness resolves itself.
+// ModelAliasRow is a model name the harness resolves itself, and the model it
+// runs today on the vendor's own service.
 type ModelAliasRow struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Detail string `json:"detail"`
-	// Model and Version are what it resolves to on the vendor's own service
-	// (the harness profile's), absent where the profile does not know.
-	Model   string `json:"model,omitempty"`
-	Version string `json:"version,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Model string `json:"model"`
 }
 
 // catalogueProviders is the catalogue provider each harness reads, where it reads
@@ -1013,11 +1020,12 @@ var catalogueProviders = map[string]string{"claude-code": "anthropic", "codex": 
 var namedProvider = []string{"opencode", "pi"}
 
 // llmModels answers the models one harness can be given: the catalogue's list for
-// the harness's provider, the aliases the harness resolves itself and its vendor's own
-// page. No credential is read or sent (decision D1): the list is the public
-// catalogue's, and the test call is what says whether a plan reaches a model. A
-// harness with no one catalogue provider (its vendor's own names, or a provider
-// its sign-in picks) answers its aliases and page alone.
+// the harness's provider, the names the installed harness resolves itself and its
+// vendor's own page. No credential is read or sent (decision D1): the list is the
+// public catalogue's, the harness is asked signed in to nothing, and the test call
+// is what says whether a plan reaches a model. A harness with no one catalogue
+// provider (its vendor's own names, or a provider its sign-in picks) answers its
+// own names and page alone.
 func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 	harness := p.String("harness")
 	profile, known := harnessprofile.Builtin(harness)
@@ -1033,10 +1041,21 @@ func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 				"provider is required (openrouter, anthropic, ...)", ErrBadParams, harness)
 		}
 	}
+	// BOTH AT ONCE: each can take seconds the first time, and a page waits for
+	// the slower of the two rather than for their sum.
+	var aliases []ModelAliasRow
+	var aliasesErr error
+	var asked sync.WaitGroup
+	asked.Go(func() { aliases, aliasesErr = s.Models.HarnessNames(ctx, harness) })
 	answer := modelcatalog.Answer{Source: modelcatalog.SourceNone, Models: []modelcatalog.Model{},
 		Reason: "the harness names its own models"}
+	var fetched modelcatalog.Answer
+	var err error
 	if provider != "" {
-		fetched, err := s.Catalogue.Provider(ctx, provider)
+		fetched, err = s.Catalogue.Provider(ctx, provider)
+	}
+	asked.Wait()
+	if provider != "" {
 		switch {
 		case errors.Is(err, modelcatalog.ErrUnknownProvider) && named:
 			return nil, &UnknownProviderError{Provider: provider}
@@ -1048,15 +1067,17 @@ func (s Sources) llmModels(ctx context.Context, p Params) (any, error) {
 			answer = fetched
 		}
 	}
-	out := ModelsAnswer{Source: answer.Source, Provider: provider, Aliases: []ModelAliasRow{},
+	out := ModelsAnswer{Source: answer.Source, Provider: provider, Aliases: aliases,
 		Models: answer.Models, DocsURL: profile.ModelsDocs, Reason: answer.Reason}
+	if out.Aliases == nil {
+		out.Aliases = []ModelAliasRow{}
+	}
+	if aliasesErr != nil {
+		out.AliasesReason = aliasesErr.Error()
+	}
 	if !answer.FetchedAt.IsZero() {
 		at := answer.FetchedAt
 		out.FetchedAt = &at
-	}
-	for _, a := range profile.ModelAliases {
-		out.Aliases = append(out.Aliases, ModelAliasRow{ID: a.ID, Name: a.Name, Detail: a.Detail,
-			Model: a.Model, Version: a.Version})
 	}
 	if named {
 		// SUCH A HARNESS TAKES <provider>/<model>, so that is the id it is offered.

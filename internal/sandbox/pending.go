@@ -1070,20 +1070,18 @@ type PendingRun struct {
 	// younger. Cleared wherever the row stops naming a box.
 	BoxSince coord.Stored[coord.InRuns] `json:"box_since,omitzero"`
 
-	// BoxWeight is what the box this row names holds of its node's box budget
-	// ([BoxBudget]): its run's harness at the session it resumes, written by
-	// the attach that names the box from its launch's admission. Read only
-	// beside a box the row names, so a row whose box went holds nothing
-	// whatever it still says: the node's budget recounts what its rows hold
-	// from them ([BoxBudget.Recount]). Zero for a box in a cell the budget does
-	// not count.
-	BoxWeight int64 `json:"box_weight,omitempty"`
+	// BoxRoom is the room on its node this row's job holds while it is at work in
+	// the box the row names ([BoxBudget], [PendingRun.jobAtWork]): what its launch
+	// was admitted for, written by the attach that names the box. The node's budget
+	// recounts what its rows hold from them ([BoxBudget.Recount]). Zero for a box
+	// that is not on the node's machine, and from a relaunch's reset to its attach:
+	// the box named then is the last job's.
+	BoxRoom BoxRoom `json:"box_room,omitzero"`
 
-	// MemoryWaitSince is when the launching run began waiting for its node's
-	// memory for its box's harness run ([BoxBudget]), which every reader of
-	// the run shows; zero where it waits for none. Cleared by the attach that
-	// names its box.
-	MemoryWaitSince time.Time `json:"memory_wait_since,omitzero"`
+	// RoomWaitSince is when the launching run began waiting for room on its
+	// node ([BoxBudget]), which every reader of the run shows; zero where it
+	// waits for none. Cleared by the attach that names its box.
+	RoomWaitSince time.Time `json:"room_wait_since,omitzero"`
 
 	// Placement is which configured backend holds this run's box.
 	//
@@ -1178,6 +1176,11 @@ type PendingRun struct {
 	// build unable to decode a row of the other, and under two each carries the
 	// other's in Extra.
 	SpentSessions []executorkeep.SpentSession `json:"spent_sessions,omitempty"`
+
+	// Unstarted is what the turn's jobs learned of a session they could not
+	// start in ([UnstartedMark], unstarted.go), which the turn's end says. The
+	// TURN'S, kept by every relaunch.
+	Unstarted *UnstartedMark `json:"unstarted,omitempty"`
 
 	// Summary is the newest compaction summary a box read of the turn's jobs
 	// kept ([SummaryStamp], summary.go), which the turn's end names on the
@@ -2027,7 +2030,7 @@ type BridgeLog struct {
 	// Wrote is every record the TURN'S calls created or wrote, each once, in
 	// the order the logs took them, named as a wake about it is
 	// ([types.WrittenRecord]): what a busy seat's router hands a wake about to
-	// the running run (internal/engine, ADR-0167). Folded in by the append
+	// the running run (internal/engine, ADR-3065). Folded in by the append
 	// taking a call's record ([BridgeAppend.Wrote]; late, abandoned and an
 	// earlier round's alike, as each ran), and KEPT BY EVERY OPENING as
 	// [BridgeLog.Committed] is, so it lives as long as the log through a park,
@@ -2395,6 +2398,10 @@ type PendingStore interface {
 	// nothing; a gone row is no error.
 	RetireSessions(ctx context.Context, turnID string, loss executorkeep.Loss, sessions []string) error
 
+	// MarkUnstarted writes [PendingRun.Unstarted], on a row in any state, as
+	// [PendingStore.RetireSessions] writes.
+	MarkUnstarted(ctx context.Context, turnID string, mark UnstartedMark) error
+
 	// OweEnd records on the row the end its turn owes the executor log
 	// ([PendingRun.OwedEnd]), answering the row as it stands after the write and
 	// whether this call wrote it.
@@ -2538,13 +2545,18 @@ type PendingStore interface {
 	MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error)
 
 	// HastenPasses brings the bound of job launch's passes forward to within
-	// from now on the store's clock, for a message waiting on them
-	// ([RunPasses.ForMail]): a FINISHING run's, or a RESUMED one's, whose caller
-	// says that its frame waits on them ([Coordinator.FinishingOn]). ONCE PER JOB,
-	// so the first message times it and no later one, and no next holder of the
-	// seat, puts it off. FALSE IS NOT AN ERROR: brought forward already, due
-	// sooner, ended, or another job's.
-	HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error)
+	// from now on the store's clock, for why ([RunPasses.Hastened]).
+	//
+	// [HasteForMail] takes a FINISHING run's, or a RESUMED one's, whose caller
+	// says that its frame waits on them ([Coordinator.FinishingOn]): never one
+	// whose answer waits. [HasteForRoom] takes that one alone, a RUNNING run with
+	// no ending: a launch waiting for the room they hold may be what its answer
+	// waits behind, and once claimed the answer waits for nothing.
+	//
+	// ONCE PER JOB, whatever for, so the first message times it and no later one,
+	// and no next holder of the seat, puts it off. FALSE IS NOT AN ERROR: brought
+	// forward already, due sooner, ended, or another job's.
+	HastenPasses(ctx context.Context, turnID, launch string, why PassHaste, within time.Duration) (bool, error)
 
 	// EndPasses records the engine's end of job launch's passes ([RunPasses.Over]):
 	// their bound, a stop, a loss. THE FIRST END STANDS. FALSE IS NOT AN ERROR:
@@ -2653,10 +2665,10 @@ type PendingStore interface {
 	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
-	// MarkMemoryWait stamps a launching run as waiting, since at, for its
-	// node's memory for its box ([PendingRun.MemoryWaitSince]); a run past
-	// launching is left as it stands. The attach naming its box clears it.
-	MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error
+	// MarkRoomWait stamps a launching run as waiting, since at, for room on
+	// its node ([PendingRun.RoomWaitSince]); a run past launching is left as it
+	// stands. The attach naming its box clears it.
+	MarkRoomWait(ctx context.Context, turnID string, at time.Time) error
 
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
 	// compare-and-swap: resumable and pollable at the same instant, since two writes expose
@@ -3108,11 +3120,11 @@ type PendingStore interface {
 	// ([RunNote.Wake]), the store's alone to file, and answers the item holding
 	// it: only while the record names that job, launching or running, its
 	// ending undecided, else [ErrWakeClosed]. It joins the job's newest item
-	// while that waits served to nobody, within [MaxItemWakes] and
-	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
-	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
-	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// while that waits served to nobody, within [MaxItemWakes],
+	// [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one, past what its
+	// [WakeRoom] may fill of [MaxJobWakes] or [MaxTurnWakes] [ErrWakesSpent]; one
+	// past [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is
+	// [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
 	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
@@ -3740,10 +3752,10 @@ type BoxRef struct {
 	SessionID   string
 	PauseTTLSec float64
 
-	// BoxWeight is the box's hold of its node's box budget, its launch's
-	// admission ([PendingRun.BoxWeight]); zero keeps the row's, as an attach
-	// that is not a launch's does.
-	BoxWeight int64
+	// BoxRoom is what the box holds of its node, its launch's admission
+	// ([PendingRun.BoxRoom]); zero keeps what the row says of the same box, as
+	// the attach of its job does, and holds nothing for another.
+	BoxRoom BoxRoom
 
 	// Since is the date of a box older than this launch, kept by the
 	// conversation's last turn or restored from its sealed archive
@@ -3761,6 +3773,11 @@ type BoxRef struct {
 	// ([PendingStore.Handed]): written beside the record by the attach naming the
 	// command, the one write saying the job exists.
 	Handed string
+
+	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
+	// written with the command as Handed is: it is read with those secrets,
+	// right before the box is made.
+	SignInID string
 
 	// Brief is which brief the launch handed the job's run ([LaunchRecord.Brief]),
 	// written with the command as Handed is, and NotContinued its verdict on the
@@ -3857,6 +3874,10 @@ type PriorBox struct {
 	// under ([LaunchRecord.Entry]): the one its copy of the session continues
 	// under, where its harness is not launch-routed ([EntryContinues]).
 	Entry string
+	// SignInID is what the job that used the box was signed in as
+	// ([LaunchRecord.SignInID]); "" for one whose job never started. After a
+	// [NoSignIn] job a login the engine did not seed is the agent's own.
+	SignInID string
 	// Writer is the release that wrote that copy, as the job's record's count named it
 	// ([LaunchRecord.CountRelease]): what the box's point is paired with where
 	// the copy is continued in place. "" where none was named.
@@ -4032,7 +4053,9 @@ type LaunchRecord struct {
 	ProviderKey string `json:"provider_key,omitempty"`
 
 	// SignInID is the sign-in identity the harness was handed at launch: the entry's
-	// harness SignInID, a keyed digest naming no credential. Empty where none.
+	// harness SignInID, a keyed digest naming no credential. Written by the attach
+	// naming the job's command ([BoxRef.SignInID]), so empty before the job exists;
+	// [NoSignIn] where none of the entry's does.
 	//
 	// WHY THE ROW CARRIES IT: a credential replaced while a job runs cannot reach it
 	// (a process's environment cannot change), so the job can end refused on the OLD

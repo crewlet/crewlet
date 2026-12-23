@@ -144,12 +144,13 @@ const (
 	EventClosed      Event = "closed"
 	EventExplained   Event = "explained"
 	EventReleased    Event = "released"
+	EventLooked      Event = "looked"
 )
 
 // Events are every history line, in the order an episode meets them.
 var Events = []Event{
 	EventOpened, EventRevised, EventApplied, EventIneffective, EventSnoozed, EventUnsnoozed,
-	EventUseful, EventClosed, EventExplained, EventReleased,
+	EventUseful, EventClosed, EventExplained, EventReleased, EventLooked,
 }
 
 // MoveEvents are the events a [Move] carries.
@@ -235,18 +236,49 @@ var ProgressSteps = []ProgressStep{ProgressNote, ProgressRead, ProgressVerdict, 
 // Valid reports whether a step is one this build knows.
 func (s ProgressStep) Valid() bool { return slices.Contains(ProgressSteps, s) }
 
+// LookOutcome is what the Advisor's model found when it looked into a finding.
+type LookOutcome string
+
+// The five outcomes.
+const (
+	// LookSetting is a setting that clears it, of the company's or of a node's own
+	// file.
+	LookSetting LookOutcome = "setting"
+	// LookByHand is something a person does that no setting does: a login, a
+	// disk, another system.
+	LookByHand LookOutcome = "by_hand"
+	// LookPassed is a fault that has passed, with nothing left to do.
+	LookPassed LookOutcome = "passed"
+	// LookBug is a bug in Crewlet, which no setting clears.
+	LookBug LookOutcome = "bug"
+	// LookUnclear is a cause it did not find.
+	LookUnclear LookOutcome = "unclear"
+)
+
+// LookOutcomes are the five.
+var LookOutcomes = []LookOutcome{LookSetting, LookByHand, LookPassed, LookBug, LookUnclear}
+
+// Valid reports whether an outcome is one this build knows.
+func (o LookOutcome) Valid() bool { return slices.Contains(LookOutcomes, o) }
+
 // RunKind is what a run does: its rules (with the daily model pass where one
-// runs), or an investigation on the Advisor's model (ADR-0166).
+// runs), an investigation on the Advisor's model (ADR-0166), or a look into
+// findings that opened, on the same model.
 type RunKind string
 
 // The kinds; the empty kind is a run of the rules, as every run before kinds was.
 const (
 	RunKindRules RunKind = "rules"
 	RunKindDeep  RunKind = "deep"
+	RunKindLook  RunKind = "look"
 )
 
-// RunKinds is every kind.
-var RunKinds = []RunKind{RunKindRules, RunKindDeep}
+// RunKinds is every kind, and PressedRunKinds the ones a person asks for: a
+// look is the engine's to begin.
+var (
+	RunKinds        = []RunKind{RunKindRules, RunKindDeep, RunKindLook}
+	PressedRunKinds = []RunKind{RunKindRules, RunKindDeep}
+)
 
 // Valid reports whether k is a kind, the empty one included.
 func (k RunKind) Valid() bool { return k == "" || slices.Contains(RunKinds, k) }

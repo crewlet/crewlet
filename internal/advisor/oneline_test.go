@@ -34,12 +34,13 @@ func whyLead(why string) string {
 }
 
 // LongLines is each of f's title and why lead longer than a row holds. Words
-// another package writes (a reconcile's, a model's, a document rule's) are not
-// this package's to bound. Exported for the external tests' sweeps.
+// another package writes (a reconcile's, a model's, a document rule's, an
+// alarm's) are not this package's to bound. Exported for the external tests' sweeps.
 func LongLines(f Finding) []string {
 	switch {
 	case f.Source == SourceReconcile, f.Source == SourceModel, f.Class == ClassDirectBox,
-		f.Class == ClassConfigAdvisory, f.Class == ClassConfigReference, f.Class == ClassConfigAdmission:
+		f.Class == ClassConfigAdvisory, f.Class == ClassConfigReference, f.Class == ClassConfigAdmission,
+		f.Class == ClassEngineAlarm:
 		return nil
 	}
 	var out []string
@@ -71,7 +72,9 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 	for _, s := range reviewWords {
 		fs = append(fs, words(ClassReviewIdle, s))
 	}
-	fs = append(fs, words(ClassWorkConcentrated, said{stallWords[ClassWorkConcentrated].title, concentratedWhyAt(12)}))
+	for _, why := range []string{concentratedWhyAt(12, true), concentratedWhyAt(0, false)} {
+		fs = append(fs, words(ClassWorkConcentrated, said{stallWords[ClassWorkConcentrated].title, why}))
+	}
 	for _, d := range atlasDetectors() {
 		for _, n := range []int{1, 1200} {
 			title, why := d.words(n)
@@ -104,10 +107,13 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 		Runs: []EndedRun{oom, oom}, Fires: fires,
 		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm"}, {Seat: "pm", Name: "standup", Target: "pm"}},
 		Unlinked: []OutsideUnlinked{{"github"}, {"github"}, {"github"}},
+		Alarms: FleetAlarms{Settled: []FleetAlarm{{Kind: "volume_low", Title: "Disk space is low",
+			Person: "A server's disk is nearly full.", Nodes: []string{"data-0"}}}},
 		Work: worklet.WorkPatterns{
 			Decisions: []worklet.DecisionTally{{Person: "owner", Asker: "app", Decided: minDecided, Recommended: minDecided}},
 			Settled:   []worklet.ChangeSettles{{Source: worklet.SettledByPoll, Count: 2, Newest: now}}}}
 	fs = append(fs, noVerifiedBackup(ev, nil)...)
+	fs = append(fs, engineAlarm(ev, nil)...)
 	fs = append(fs, approvalRubberStamp(ev, nil)...)
 	fs = append(fs, sandboxOutOfMemory(ev, nil)...)
 	fs = append(fs, inboundSilent(ev, nil)...)

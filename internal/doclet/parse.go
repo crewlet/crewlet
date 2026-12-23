@@ -330,10 +330,15 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 	// THE PAGE IS NAMED by its title (package named), so a line about the
 	// wake links to it.
 	subject := named.Words("").Name(named.PageRef(n.PageID, n.Title))
+	var declared *types.NotificationComment
+	if n.Kind == ChangeComment {
+		declared = notify.Commented(meta, body, "")
+	}
 	return notify.Inbound{
 		Source:      Source,
 		EventType:   string(n.Kind),
 		Sender:      record.Actor,
+		Comment:     declared,
 		Subject:     subject.Text,
 		SubjectRefs: subject.Refs,
 		Body:        body,
@@ -414,6 +419,14 @@ func withVia(base notify.Inbound, via string) notify.Inbound {
 	}
 	meta[RoutedViaField] = via
 	base.Metadata = meta
+	if base.Comment == nil && via != ViaMention {
+		// Never a mention outside a new comment: an ask of its own, which a
+		// turn takes up.
+		base.Happened = notify.Happening(happened(via, ChangeKind(base.EventType)),
+			types.NotificationFact{Label: "Page", Value: base.Subject},
+			types.NotificationFact{Label: "What happened", Value: changeLead(meta, "")},
+			types.NotificationFact{Label: "Link", Value: meta["url"]})
+	}
 	return base
 }
 

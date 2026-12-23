@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -171,6 +172,10 @@ type procTable struct {
 	// hz is how many clock ticks make a second, the unit a stat record's
 	// times are counted in.
 	hz func() (uint64, error)
+	// rollup reads /proc/<pid>/smaps_rollup and statm /proc/<pid>/statm, whose
+	// counts are of pages of page bytes.
+	rollup, statm func(pid int) ([]byte, error)
+	page          int64
 	// self is this process's pid, and children the pids the kernel lists as its
 	// children's, zombies and those whose record is hidden included.
 	self     int
@@ -255,6 +260,59 @@ func (t procTable) groupLiving(pgid int) (bool, error) {
 	return false, nil
 }
 
+// tickRate is how many clock ticks make a second, never none.
+func (t procTable) tickRate() (uint64, error) {
+	hz, err := t.hz()
+	if err == nil && hz == 0 {
+		err = errors.New("the kernel gave a clock of no ticks a second to count a stat record's times in")
+	}
+	return hz, err
+}
+
+// counted is the time n ticks of a clock take, any every of which take ns
+// nanoseconds. In two steps: a few minutes' ticks times a second in nanoseconds
+// can be past what 64 bits hold.
+func counted(n, ns, every uint64) time.Duration {
+	return time.Duration(n/every*ns + n%every*ns/every) //nolint:gosec // CPU time, never 292 years of it
+}
+
+// rollupMemory reads the bytes a /proc/<pid>/smaps_rollup says the process holds
+// but for copies of files: by its share of each page, anonymous or on a tmpfs.
+// False on a kernel that adds up only all of them.
+func rollupMemory(rollup string) (int64, bool) {
+	var total int64
+	told := 0
+	for line := range strings.Lines(rollup) {
+		name, value, _ := strings.Cut(line, ":")
+		if name != "Pss_Anon" && name != "Pss_Shmem" {
+			continue
+		}
+		number, unit, _ := strings.Cut(strings.TrimSpace(value), " ")
+		kb, err := strconv.ParseInt(number, 10, 64)
+		if err != nil || unit != "kB" || kb < 0 || kb > math.MaxInt64>>11 {
+			return 0, false
+		}
+		total += kb << 10
+		told++
+	}
+	return total, told == 2
+}
+
+// parseStatm reads the pages a /proc/<pid>/statm says the process holds for
+// itself: its second count, all it holds, less its third, what is a file's.
+func parseStatm(statm string) (int64, error) {
+	fields := strings.Fields(statm)
+	if len(fields) < 3 {
+		return 0, fmt.Errorf("%q is not counts of pages", statm)
+	}
+	held, err := strconv.ParseInt(fields[1], 10, 64)
+	files, filesErr := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || filesErr != nil {
+		return 0, fmt.Errorf("%q is not counts of pages", statm)
+	}
+	return max(0, held-files), nil
+}
+
 // groupCPU is the CPU the members of process group pgid have spent so far,
 // summed over every process's stat record (see [parseProcCPU]). Members are
 // found as [procTable.groupLiving] finds them, an exited one awaiting its reap
@@ -267,12 +325,9 @@ func (t procTable) groupLiving(pgid int) (bool, error) {
 // have been read, so one process's figure can be missed. A table that cannot
 // be listed, or a clock with no tick rate, gives nothing.
 func (t procTable) groupCPU(pgid int) (time.Duration, error) {
-	hz, err := t.hz()
+	hz, err := t.tickRate()
 	if err != nil {
 		return 0, err
-	}
-	if hz == 0 {
-		return 0, errors.New("the kernel gave a clock of no ticks a second to count a stat record's times in")
 	}
 	names, err := t.list()
 	if err != nil {
@@ -308,7 +363,7 @@ func (t procTable) groupCPU(pgid int) (time.Duration, error) {
 			ticks += n
 		}
 	}
-	spent := time.Duration(ticks/hz)*time.Second + time.Duration(ticks%hz)*time.Second/time.Duration(hz)
+	spent := counted(ticks, uint64(time.Second), hz)
 	if failed != nil {
 		return spent, fmt.Errorf("reading the CPU of process group %d's members: %w", pgid, failed)
 	}

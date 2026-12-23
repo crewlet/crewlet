@@ -11,7 +11,7 @@ import (
 // set aside fills what the inbox keeps, or an answer is owed: a pause hold under
 // one reason ([SeatHold]), lifted the moment none holds, at the transition
 // itself. Held, the mail waits on the broker in order at no cost, read by the
-// engine's router of the seat without being consumed (ADR-0167); a delivery
+// engine's router of the seat without being consumed (ADR-3065); a delivery
 // that reaches a held seat anyway is deferred. Below the cap a delivery waiting
 // on one of the runs waits aside, readmitted as the run leaves (seatcap.go). An
 // answer by turn travels on the control topic and its resume waits ([SeatFull],
@@ -61,6 +61,8 @@ func (c *Coordinator) HoldSeat(ctx context.Context, handle string) {
 // reconcile in progress marks the seat dirty and leaves, and the one in
 // progress goes round again.
 func (c *Coordinator) reconcileHold(ctx context.Context, handle string) {
+	// WHAT MOVES A SEAT'S HOLD moves its place in line for room too (roomline.go).
+	c.kickRoomLine()
 	if c.hold == nil || handle == "" {
 		return
 	}

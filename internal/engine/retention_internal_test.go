@@ -30,126 +30,124 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// probe answers a sequence's stored instant from a table, and reports which
-// sequences the search actually asked about.
+// probe is a log of stored instants, less what is gone, and counts what was asked of it.
+// searched, when set, is what its search looks through in place of stored: a leader just
+// replaced.
 type probe struct {
-	stored map[uint64]time.Time
-	gone   map[uint64]bool
-	fail   error
-	asked  []uint64
+	stored   map[uint64]time.Time
+	searched map[uint64]time.Time
+	gone     map[uint64]bool
+	fail     error
+	asked    int
 }
 
-func (p *probe) at(seq uint64) (time.Time, bool, error) {
-	p.asked = append(p.asked, seq)
-	if p.fail != nil {
-		return time.Time{}, false, p.fail
-	}
-	if p.gone[seq] {
-		return time.Time{}, false, nil
+func (p *probe) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	p.asked++
+	if p.fail != nil || p.gone[seq] {
+		return "", nil, time.Time{}, false, p.fail
 	}
 	stored, held := p.stored[seq]
-	return stored, held, nil
+	return "", nil, stored, held, nil
 }
 
-// TestTheAgeFloorNeverLetsTheTrimPassARecordInsideTheWindow: `min_age` is a
-// FLOOR on trimming, so every record younger than it is at or above the
-// answer. Read as a ceiling on retention, it trims exactly the records it was
-// set to keep.
-func TestTheAgeFloorNeverLetsTheTrimPassARecordInsideTheWindow(t *testing.T) {
+func (p *probe) Since(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+	p.asked++
+	if p.fail != nil {
+		return 0, time.Time{}, false, p.fail
+	}
+	in := p.stored
+	if p.searched != nil {
+		in = p.searched
+	}
+	var oldest uint64
+	for seq, stored := range in {
+		if !p.gone[seq] && !stored.Before(at) && (oldest == 0 || seq < oldest) { //fixedwait:stated the instants the test stored its records at
+			oldest = seq
+		}
+	}
+	return oldest, in[oldest], oldest > 0, nil
+}
+
+// THE TRIM NEVER PASSES A RECORD INSIDE THE WINDOW: `min_age` is a floor on trimming, so
+// every record younger than it, one exactly that old included, is at or above the answer.
+// A gap says nothing of an age: on a log that keeps one record a subject it is where one
+// was replaced, among the young as well as the old. An empty log has nothing to keep, and
+// must not block a fresh company's trim.
+//
+// Mutations: bisect by sequence with a gap read as old, and young records go; stop at a
+// gap, and a trimmed log never trims again; answer the first record, and nothing goes.
+func TestTheAgeFloorIsTheFirstRecordInsideTheWindow(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	cutoff := base.Add(50 * time.Minute)
-
 	stored := map[uint64]time.Time{}
 	for seq := uint64(1); seq <= 100; seq++ {
 		stored[seq] = base.Add(time.Duration(seq) * time.Minute)
 	}
-	p := &probe{stored: stored}
-
-	got, err := ageFloorOf(1, 100, 100, cutoff, p.at)
-	if err != nil {
-		t.Fatalf("ageFloorOf: %v", err)
-	}
-	// Record 50 sits exactly on the cutoff: its age has just reached
-	// `min_age`, so it is inside the window and kept. 1..49 may go.
-	if got != 50 {
-		t.Fatalf("age floor = %d, want 50 — the trim would %s", got,
-			map[bool]string{true: "delete a record inside min_age",
-				false: "keep records it is allowed to remove"}[got > 50])
-	}
-	for seq := got; seq <= 100; seq++ {
-		if stored[seq].Before(cutoff) {
-			t.Fatalf("record %d is older than the cutoff and is at or above the "+
-				"floor %d — the floor must be the FIRST record to keep", seq, got)
+	gaps := func(spans ...[2]uint64) map[uint64]bool {
+		gone := map[uint64]bool{}
+		for _, span := range spans {
+			for seq := span[0]; seq <= span[1]; seq++ {
+				gone[seq] = true
+			}
 		}
+		return gone
 	}
-	// A binary search, not a walk: a walk costs a broker round trip per
-	// record on every tick.
-	if len(p.asked) > 10 {
-		t.Fatalf("the search probed %d sequences over a span of 100 — it is "+
-			"walking rather than bisecting", len(p.asked))
+	for name, c := range map[string]struct {
+		gone map[uint64]bool
+		// cutoff is the minute the window begins at, which that record was stored at.
+		cutoff int
+		want   uint64
+	}{
+		"a whole log":                        {cutoff: 50, want: 50},
+		"a gap among the old":                {gone: gaps([2]uint64{20, 40}), cutoff: 50, want: 50},
+		"a gap among the young":              {gone: gaps([2]uint64{40, 90}), cutoff: 30, want: 30},
+		"a gap across the cutoff":            {gone: gaps([2]uint64{40, 60}), cutoff: 50, want: 61},
+		"replaced throughout":                {gone: gaps([2]uint64{3, 29}, [2]uint64{32, 70}, [2]uint64{75, 99}), cutoff: 30, want: 30},
+		"every record inside the window":     {cutoff: 0, want: 1},
+		"every record older than the window": {cutoff: 200, want: 101},
+		"an empty log":                       {gone: gaps([2]uint64{1, 100}), cutoff: 50, want: 101},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &probe{stored: stored, gone: c.gone}
+			stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 100, Messages: 100 - uint64(len(c.gone))}
+			got, err := firstSince(t.Context(), p, stats, base.Add(time.Duration(c.cutoff)*time.Minute))
+			if err != nil || got != c.want {
+				t.Errorf("the age term keeps from %d (%v), want %d", got, err, c.want)
+			}
+			if p.asked > 2 {
+				t.Errorf("finding it took %d reads, want at most 2", p.asked)
+			}
+		})
 	}
 }
 
-// TestTheAgeFloorReadsATrimmedHoleAsOldRatherThanAsMissing: a log purged below
-// its own floor has holes in the range the search bisects. A hole read as "not
-// older" stops the search inside it, so the trim never advances past the hole
-// and the log grows for ever with no term reporting a block.
-func TestTheAgeFloorReadsATrimmedHoleAsOldRatherThanAsMissing(t *testing.T) {
+// AN AGE NOBODY COULD READ IS NO FLOOR: the trim deletes by the answer. A broker that does
+// not answer is one case, and the other is a leader the cluster has just replaced, whose
+// "nothing so new" leaves out the newest records.
+//
+// Mutation: take "none" as it comes, and every record inside the window may go.
+func TestAnAgeThatWasNotReadIsNoFloor(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	cutoff := base.Add(50 * time.Minute)
-
-	stored := map[uint64]time.Time{}
-	gone := map[uint64]bool{}
-	for seq := uint64(1); seq <= 100; seq++ {
-		if seq >= 20 && seq <= 40 {
-			gone[seq] = true
-			continue
+	old := map[uint64]time.Time{1: base, 2: base.Add(time.Minute)}
+	stats := jetstream.LogStats{FirstSeq: 1, LastSeq: 3, Messages: 3}
+	down := errors.New("the leader did not answer")
+	for name, c := range map[string]struct {
+		log *probe
+		is  error
+	}{
+		"a broker that does not answer":     {log: &probe{fail: down}, is: down},
+		"a leader that lacks the log's end": {log: &probe{stored: old}},
+		"a search behind the log's own end": {log: &probe{stored: map[uint64]time.Time{1: base, 2: base.Add(time.Minute), 3: base.Add(3 * time.Hour)}, searched: old}},
+	} {
+		if got, err := firstSince(t.Context(), c.log, stats, base.Add(time.Hour)); err == nil || c.is != nil && !errors.Is(err, c.is) {
+			t.Errorf("%s: the age term keeps from %d (%v), want an error", name, got, err)
 		}
-		stored[seq] = base.Add(time.Duration(seq) * time.Minute)
-	}
-	got, err := ageFloorOf(1, 100, 79, cutoff, (&probe{stored: stored, gone: gone}).at)
-	if err != nil {
-		t.Fatalf("ageFloorOf: %v", err)
-	}
-	if got != 50 {
-		t.Fatalf("age floor = %d over a log with a purged hole, want 50: a hole "+
-			"read as young stops the search inside it and the trim never "+
-			"advances past it", got)
-	}
-}
-
-// TestAnEmptyLogsAgeTermPermitsEverythingRatherThanBlocking: a log with no
-// records has none older than the floor, and a term answering zero would
-// deadlock a fresh company's trim on a log with nothing to trim.
-func TestAnEmptyLogsAgeTermPermitsEverythingRatherThanBlocking(t *testing.T) {
-	t.Parallel()
-	got, err := ageFloorOf(0, 0, 0, time.Now(), func(uint64) (time.Time, bool, error) {
-		t.Fatal("an empty log was probed")
-		return time.Time{}, false, nil
-	})
-	if err != nil {
-		t.Fatalf("ageFloorOf: %v", err)
-	}
-	if got != 1 {
-		t.Fatalf("an empty log's age floor is %d, want 1 (its head plus one)", got)
-	}
-}
-
-// TestAnUnreadableProbeRefusesRatherThanGuessingAFloor is the third value: a
-// broker that could not answer is not a log whose records are all young, and a
-// floor guessed from a failed probe is one the trim deletes against.
-func TestAnUnreadableProbeRefusesRatherThanGuessingAFloor(t *testing.T) {
-	t.Parallel()
-	want := errors.New("broker unreachable")
-	if _, err := ageFloorOf(1, 100, 100, time.Now(),
-		(&probe{fail: want}).at); !errors.Is(err, want) {
-		t.Fatalf("err = %v, want the probe's own failure — a guessed floor here "+
-			"deletes records against a log nobody could read", err)
 	}
 }
 
@@ -186,7 +184,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	}
 	first := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 
-	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: first, previous: map[string]coord.TrimFloor{},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -198,11 +196,15 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	if !published[0].BlockedSince.Equal(first) {
 		t.Fatalf("blocked_since = %s, want %s", published[0].BlockedSince, first)
 	}
+	if !published[0].RemovedFrom.Equal(logMade) {
+		t.Fatalf("a tick that removed nothing names the stream created at %s, want %s",
+			published[0].RemovedFrom, logMade)
+	}
 
 	// THE DUTY MOVES to another node three hours later.
 	later := first.Add(3 * time.Hour)
 	peer := onDutysClock(&retention{fleet: r.fleet, nodeID: "node-b"})
-	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, fleetInputs{
+	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: later, previous: map[string]coord.TrimFloor{"tracker": published[0]},
 	}); err != nil {
 		t.Fatalf("publish from the new holder: %v", err)
@@ -255,7 +257,7 @@ func TestABlockedTrimIsSaidWhenItStartsChangesAndEnds(t *testing.T) {
 		for _, f := range published {
 			previous[f.Domain] = f
 		}
-		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, fleetInputs{
+		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{
 			at: at, previous: previous}); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
@@ -335,7 +337,7 @@ func TestATrimThatAdvancesClearsItsBlockedClock(t *testing.T) {
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermBackupFloor, Seq: 900, Known: true}},
 	}
-	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: first.Add(time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -366,7 +368,7 @@ func TestATrimThatAdvancedAndBlockedAgainStartsANewClock(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
+	}, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	published, _ := fleetFloors(ctx, r.fleet)
@@ -391,7 +393,7 @@ func TestABlockedTrimsClockSurvivesTheTermChangingUnderIt(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, fleetInputs{
+	}, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
 		at: first.Add(9 * time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -486,7 +488,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: 900, Known: true}},
-	}, statelog.LogEnds{First: 1}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
+	}, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
 		t.Fatalf("publish the advance: %v", err)
 	}
 	advanced, err := fleetFloors(ctx, r.fleet)
@@ -496,7 +498,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-	}, statelog.LogEnds{First: 1}, fleetInputs{
+	}, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{
 		at: now.Add(statelog.TrimInterval), previous: map[string]coord.TrimFloor{"tracker": advanced[0]},
 	}); err != nil {
 		t.Fatalf("publish the block: %v", err)
@@ -521,12 +523,117 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 // interface's own Fleet method, so a wrapper can embed it.
 type fleetRegister = coord.Fleet
 
+// THE NEWEST RECORD A TICK REMOVES IS FOUND TO THE MICROSECOND, whatever gaps stand
+// between it and where the tick stops, and is always a record's own instant.
+//
+// Mutations: stop a second short, and the last of a burst is missed; take an answer from
+// past the trim's end, and rows that hold everything read as another history's.
+func TestTheNewestRecordATickRemovesIsFound(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)
+	type stored struct {
+		seq uint64
+		at  time.Duration
+	}
+	const day = 24 * time.Hour
+	for name, tc := range map[string]struct {
+		held []stored
+		to   uint64
+		want time.Duration
+		none bool
+	}{
+		"the record right below":   {held: []stored{{1, 0}, {5, day}, {9, 3 * day}, {10, 4 * day}}, to: 10, want: 3 * day},
+		"a gap right below":        {held: []stored{{1, 0}, {5, day}, {20, 4 * day}}, to: 10, want: day},
+		"the last of a burst":      {held: []stored{{1, 0}, {5, day}, {6, day + time.Microsecond}, {7, day + 3*time.Microsecond}, {8, day + 9*time.Microsecond}}, to: 8, want: day + 3*time.Microsecond},
+		"the first alone":          {held: []stored{{1, 0}, {5, day}}, to: 2, want: 0},
+		"everything the log holds": {held: []stored{{1, 0}, {5, day}}, to: 6, want: day},
+		"nothing below":            {held: []stored{{5, day}}, to: 5, none: true},
+		"an empty log":             {to: 5, none: true},
+		"one a slower leader's clock put before the one below it": {held: []stored{{1, 0}, {5, 2 * day}, {6, day}, {9, 4 * day}}, to: 9, want: 2 * day},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := 0
+			since := func(_ context.Context, at time.Time) (uint64, time.Time, bool, error) {
+				asked++
+				for _, r := range tc.held {
+					if stored := base.Add(r.at); !stored.Before(at) { //fixedwait:stated the instants the case gives its records
+						return r.seq, stored, true, nil
+					}
+				}
+				return 0, time.Time{}, false, nil
+			}
+			got, err := newestBelow(t.Context(), since, tc.to, base.Add(365*day))
+			if err != nil || got.IsZero() != tc.none || !tc.none && !got.Equal(base.Add(tc.want)) {
+				t.Errorf("the newest record below %d is of %s (%v), want %s", tc.to, got, err, base.Add(tc.want))
+			}
+			if asked > 50 {
+				t.Errorf("a year's log took %d reads, want at most 50", asked)
+			}
+		})
+	}
+	down := errors.New("the leader did not answer")
+	if _, err := newestBelow(t.Context(), func(context.Context, time.Time) (uint64, time.Time, bool, error) {
+		return 0, time.Time{}, false, down
+	}, 5, base); !errors.Is(err, down) {
+		t.Errorf("a log that could not be read answered %v, want the tick told", err)
+	}
+}
+
+// A TICK THAT CANNOT FIND WHAT IT WOULD REMOVE IS BLOCKED, by the age term and with the
+// broker's answer, so its row starts the clock `trim_blocked` reads: an error alone left
+// the row as it was, and a log nobody trims any more would raise nothing.
+//
+// Mutations: go on without the instant, and the purge hides a restored log; ask it of a
+// log that claims an identity, or where nothing is removed, and each tick reads for nothing.
+func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
+	t.Parallel()
+	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, EachOwn: true, AgeFloor: 40, HasBackupFloor: true, BackupFloor: 90,
+		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 90}
+	permitted := statelog.Trim(in.Terms())
+	if permitted.Blocked() || permitted.To != 40 {
+		t.Fatalf("the premise: the terms permit removing below %d (%s: %s), want 40", permitted.To, permitted.BlockedBy, permitted.Detail)
+	}
+	at := time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)
+	var asked []uint64
+	answer := func(err error) func(uint64) (time.Time, error) {
+		asked = nil
+		return func(to uint64) (time.Time, error) {
+			asked = append(asked, to)
+			return at, err
+		}
+	}
+	ends := statelog.LogEnds{First: 1, Last: 90}
+	if d, newest := decideTrim(in, ends, answer(nil)); d.Blocked() || d.To != 40 || !newest.Equal(at) || !slices.Equal(asked, []uint64{40}) {
+		t.Errorf("it removes below %d, the newest of %s, asked for %v; want 40, %s, once", d.To, newest, asked, at)
+	}
+	d, newest := decideTrim(in, ends, answer(errors.New("the leader did not answer")))
+	if d.BlockedBy != statelog.TermAgeFloor || d.To != 0 || !newest.IsZero() ||
+		!strings.Contains(d.Detail, "the leader did not answer") {
+		t.Errorf("unanswered, it removes below %d, blocked by %q: %q; want nothing, by %s and with the answer",
+			d.To, d.BlockedBy, d.Detail, statelog.TermAgeFloor)
+	}
+	if d, _ := decideTrim(in, statelog.LogEnds{First: 40, Last: 90}, answer(errors.New("down"))); d.Blocked() || asked != nil {
+		t.Errorf("with nothing to remove it asked for %v and is blocked by %q", asked, d.BlockedBy)
+	}
+	if d, newest := decideTrim(in, ends, nil); d.To != 40 || !newest.IsZero() {
+		t.Errorf("on a log that claims an identity it removes below %d and names %s", d.To, newest)
+	}
+}
+
+// logMade is when the log of a case that publishes a row by hand was created: every row
+// names its stream.
+var logMade = time.Date(2031, 4, 1, 0, 0, 0, 0, time.UTC)
+
 // orderFleet is a register that notes what the log still held at the instant
 // a floor reached it, and can refuse the write.
 type orderFleet struct {
 	fleetRegister
 	stream *jetstream.DomainLog
 	refuse error
+
+	// then runs once a floor was written, where set.
+	then func()
 
 	// firstAt is the log's first surviving sequence when PutFloor ran.
 	firstAt uint64
@@ -542,7 +649,13 @@ func (f *orderFleet) PutFloor(ctx context.Context, row coord.TrimFloor) error {
 	if f.refuse != nil {
 		return f.refuse
 	}
-	return f.fleetRegister.PutFloor(ctx, row)
+	if err := f.fleetRegister.PutFloor(ctx, row); err != nil {
+		return err
+	}
+	if f.then != nil {
+		f.then()
+	}
+	return nil
 }
 
 // trimmedTracker is one node on a real embedded broker with its own trim
@@ -635,7 +748,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -664,6 +777,36 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 	}
 }
 
+// A TRIM STOPPED BEFORE ITS PURGE HAS SAID WHAT IT REMOVES, and of which stream. Said
+// after, a node killed between the two would leave a log short of records with a row
+// that says nothing was removed, and a node back on it would re-anchor over the hole.
+func TestATrimStoppedBeforeItsPurgeHasSaidWhatItRemoves(t *testing.T) {
+	t.Parallel()
+	_, back, running := trimmedTracker(t)
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatalf("read the log: %v", err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	r := onDutysClock(&retention{fleet: &orderFleet{fleetRegister: back.Fleet, stream: running.log, then: stop}, nodeID: "node-a"})
+	if _, err := r.apply(ctx, running.log, running.domain, running.runner.Committed().Generation, statelog.TrimDecision{
+		To:    stats.LastSeq,
+		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: stats.LastSeq, Known: true}},
+	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, time.Time{},
+		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}}); err == nil {
+		t.Fatal("the premise: a tick stopped after its row was written purged all the same")
+	}
+	if first, _, err := running.log.Bounds(t.Context()); err != nil || first != stats.FirstSeq {
+		t.Fatalf("the premise: the log starts at %d (%v), want the %d it held", first, err, stats.FirstSeq)
+	}
+	row, found, err := back.Fleet.Floor(t.Context(), running.domain.Name())
+	if err != nil || !found || row.Removed != stats.LastSeq || !row.RemovedFrom.Equal(stats.CreatedAt) {
+		t.Fatalf("the row says records were removed below %d of the stream created at %s (%v, %v), want %d of the one at %s",
+			row.Removed, row.RemovedFrom, found, err, stats.LastSeq, stats.CreatedAt)
+	}
+}
+
 // TestAFloorThatCouldNotBePublishedPurgesNothing is the failure half of that
 // order: a purge whose publish failed leaves the register naming the old floor
 // for as long as it refuses writes, and every write fence clears against it.
@@ -681,7 +824,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err == nil {
 		t.Fatal("a tick whose floor could not be published reported success")
 	}
@@ -817,7 +960,7 @@ func TestTheBackupTermFollowsTheOperatorsOwnPolicy(t *testing.T) {
 	engineFloor := onDutysClock(&retention{cfg: config.TrackerRetention{
 		BackupFloor: config.BackupFloorEngine,
 	}})
-	seq, _, _, have := engineFloor.backupTerm(points, "CREWLET_TRACKER_LOG")
+	seq, _, _, have := engineFloor.backupTerm(points, "CREWLET_TRACKER_LOG", 0, false)
 	if !have || seq != 900 {
 		t.Fatalf("under `engine` the term is (%d, %v), want the newest copy at 900",
 			seq, have)
@@ -825,7 +968,7 @@ func TestTheBackupTermFollowsTheOperatorsOwnPolicy(t *testing.T) {
 	operatorFloor := onDutysClock(&retention{cfg: config.TrackerRetention{
 		BackupFloor: config.BackupFloorOperator,
 	}})
-	seq, _, _, have = operatorFloor.backupTerm(points, "CREWLET_TRACKER_LOG")
+	seq, _, _, have = operatorFloor.backupTerm(points, "CREWLET_TRACKER_LOG", 0, false)
 	if !have || seq != 400 {
 		t.Fatalf("under `operator` the term is (%d, %v), want the acknowledgement "+
 			"at 400 — counting the engine's own copy trims against a backup "+
@@ -842,7 +985,7 @@ func TestAnUnverifiedBackupSatisfiesNoPolicy(t *testing.T) {
 	_, _, _, have := r.backupTerm([]coord.BackupPoint{{
 		Owner: "node-a", At: provedAt(time.Now()), Verified: false,
 		Streams: map[string]coord.Position{"S": {Stream: "S", Seq: 900}},
-	}}, "S")
+	}}, "S", 0, false)
 	if have {
 		t.Fatal("an unverified backup satisfied the backup term — the trim would " +
 			"delete the log against a copy nobody opened")
@@ -860,7 +1003,7 @@ func TestABackupThatDoesNotCoverALogIsNotABackupAtZero(t *testing.T) {
 		Streams: map[string]coord.Position{
 			"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 900},
 		},
-	}}, "CREWLET_TRACKER_VECTORS")
+	}}, "CREWLET_TRACKER_VECTORS", 0, true)
 	if have {
 		t.Fatalf("a backup covering another log answered (%d, true) for the "+
 			"vectors — an absent term must block rather than permit", seq)
@@ -887,13 +1030,111 @@ func TestTheBackupTermReadsTheNewestBackupCoveringItsLog(t *testing.T) {
 		},
 	}}
 	r := onDutysClock(&retention{cfg: config.TrackerRetention{BackupFloor: config.BackupFloorEngine}})
-	if seq, _, _, have := r.backupTerm(points, "CREWLET_TRACKER_LOG"); !have || seq != 900 {
+	if seq, _, _, have := r.backupTerm(points, "CREWLET_TRACKER_LOG", 0, false); !have || seq != 900 {
 		t.Errorf("tracker term = (%d, %v), want node-a's newer 900", seq, have)
 	}
-	seq, taken, _, have := r.backupTerm(points, "CREWLET_PAGES_LOG")
+	seq, taken, _, have := r.backupTerm(points, "CREWLET_PAGES_LOG", 0, false)
 	if !have || seq != 300 || !taken.Equal(provedAt(at.Add(-time.Hour))) {
 		t.Errorf("pages term = (%d at %v, %v), want node-b's 300 at its own "+
 			"instant — node-a's newer copy does not reach this log", seq, taken.Shown(), have)
+	}
+}
+
+// A BACKUP OF THE LOG BEFORE IT WAS RE-ANCHORED STANDS FOR NO COPY OF IT NOW, however new:
+// a node the reanchor passed goes on backing up its own rows. The trim and the alarm read
+// the peer's older copy of the log as it is, and where there is none they say why, on a
+// node that is itself the one passed too. A log each node re-anchors for itself goes by
+// time alone, since a higher generation there says nothing of a newer copy.
+//
+// Mutations: choose by time alone; take the highest generation whatever the log is at; skip
+// a copy where the log's generation is unread; judge by this node's own generation; order the
+// usage log's copies by generation.
+func TestABackupFromBeforeAReanchorStandsForNoLaterOne(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	e.stopRetention()
+	s := e.core.Load().log
+	tracker, days := s.Domain(worklet.Domain{}.Name()), s.Domain(usage.Domain{}.Name())
+	was := tracker.runner.Committed().Generation
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: s.nodeID})
+	now, logs := r.clock(), everyLog(s)
+	stats, err := tracker.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A PEER RE-ANCHORED THE TRACKER'S LOG, and this node's rows are from before.
+	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
+		NodeID: "node-peer", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {Generation: was + 1, Seq: stats.LastSeq,
+			AppliedThrough: stats.LastSeq, StreamCreatedAt: stats.CreatedAt}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(owner string, age time.Duration, trackerGen, usageGen uint32) coord.BackupPoint {
+		t.Helper()
+		p := coveringEvery(owner, now.Add(-age), logs)
+		p.Streams[tracker.spec.Name] = coord.Position{Stream: tracker.spec.Name, Generation: trackerGen, Seq: 7}
+		p.Streams[days.spec.Name] = coord.Position{Stream: days.spec.Name, Generation: usageGen, Seq: 7}
+		if err := e.backends.Fleet.PutBackupPoint(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	term := func(points ...coord.BackupPoint) statelog.Term {
+		t.Helper()
+		in := statelog.TrimInputs{Generation: was + 1, FleetTime: r.fleetTime.Pinned(), BackupMaxAge: r.cfg.BackupMaxAge()}
+		in.BackupFloor, in.BackupAt, in.BackupFloorGen, in.HasBackupFloor =
+			r.backupTerm(points, tracker.spec.Name, was+1, false)
+		for _, term := range in.Terms() {
+			if term.Name == statelog.TermBackupFloor {
+				return term
+			}
+		}
+		t.Fatal("the trim has no backup term")
+		return statelog.Term{}
+	}
+
+	own := put(s.nodeID, time.Hour, was, 0)
+	if got := term(own); got.Known || !strings.Contains(got.Detail, "is at generation") {
+		t.Errorf("over a copy from before the reanchor alone the term says %+v, want it to name the generation", got)
+	}
+	fired := backupAlarms(t, r.Report(t.Context()))
+	if detail := fired[tracker.domain.Name()]; !strings.Contains(detail, "since the log was re-anchored") {
+		t.Errorf("nothing of the tracker's log as it is was backed up, and backup_age says %q", detail)
+	}
+	if len(fired) != 1 {
+		t.Errorf("one log was re-anchored and backup_age names %v", fired)
+	}
+
+	peer := put("node-peer", 3*time.Hour, was+1, 5)
+	if got := term(own, peer); !got.Known || got.Seq != 7 {
+		t.Errorf("beside a peer's older copy of the log as it is the term says %+v", got)
+	}
+	// WHERE THE FLEET'S GENERATION IS UNREAD no copy is skipped for being ahead of it.
+	present, upTo := r.presentGenerations(t.Context(), s.running(), nil, readFloorsOf(t.Context(), nil, registeredNames()))
+	if name := tracker.domain.Name(); present[name] != was || upTo[name] != statelog.MaxGeneration {
+		t.Errorf("with every floor unread the log is at %d and counts copies up to %d, want %d and every one", present[name], upTo[name], was)
+	}
+	// A GENERATION ABANDONED WITH ITS NODE leaves a copy that is of no log there is.
+	gone := put("node-gone", 2*time.Hour, was+2, 0)
+	if got := term(own, peer, gone); !got.Known || got.Seq != 7 || got.Detail != term(own, peer).Detail {
+		t.Errorf("beside a copy of an abandoned generation the term says %+v", got)
+	}
+	if got := term(gone); got.Known {
+		t.Errorf("over a copy of an abandoned generation alone the term says %+v, want no backup", got)
+	}
+	report := r.Report(t.Context())
+	if fired := backupAlarms(t, report); len(fired) != 0 {
+		t.Errorf("every log has a copy inside the policy and backup_age names %v", fired)
+	}
+	for _, d := range report.Domains {
+		want := own.At.Shown()
+		if d.Domain == tracker.domain.Name() {
+			want = peer.At.Shown()
+		}
+		if !d.BackupAt.Equal(want) {
+			t.Errorf("%s's trim counts the copy of %s, want that of %s", d.Domain, d.BackupAt, want)
+		}
 	}
 }
 
@@ -1743,7 +1984,10 @@ func coveringEvery(owner string, at time.Time, logs map[string]string) coord.Bac
 // log, by name. The alarm must fire (`backup_floor` refuses until a backup
 // exists, so such a company never trims), but on the absence: an age filled in
 // to reach the threshold names a backup nobody took, beside a trim term saying
-// none was recorded.
+// none was recorded. And not before its logs are as old as the policy: a new
+// company is owed none yet.
+//
+// Mutation: leave out when a log was made, and the first report raises it.
 func TestANodeWithNoBackupReportsTheAbsenceRatherThanAnAge(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -1754,7 +1998,12 @@ func TestANodeWithNoBackupReportsTheAbsenceRatherThanAnAge(t *testing.T) {
 		t.Fatal("the node runs no log, so this case evaluates nothing")
 	}
 	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"})
+	if young := backupAlarms(t, r.Report(t.Context())); len(young) != 0 {
+		t.Errorf("a node made just now raised backup_age: %v", young)
+	}
 
+	owed := time.Now().UTC().Add(r.cfg.BackupMaxAge() + time.Hour)
+	r.now = func() time.Time { return owed }
 	none := r.Report(t.Context())
 	fired := backupAlarms(t, none)
 	for domain := range logs {
@@ -1777,7 +2026,7 @@ func TestANodeWithNoBackupReportsTheAbsenceRatherThanAnAge(t *testing.T) {
 
 	// AND A REAL BACKUP IS STILL MEASURED, per log, so the absence above is
 	// the state rather than a field nothing fills.
-	taken := time.Now().UTC().Add(-2 * time.Hour)
+	taken := owed.Add(-2 * time.Hour)
 	if err := e.backends.Fleet.PutBackupPoint(t.Context(),
 		coveringEvery("node-a", taken, logs)); err != nil {
 		t.Fatal(err)
@@ -1803,8 +2052,10 @@ func TestTheBackupAlarmAgesThePointThePolicyCounts(t *testing.T) {
 	e.stopRetention()
 	s := e.core.Load().log
 	logs := everyLog(s)
+	// On logs a day old, which are owed a backup by now.
+	owed := time.Now().UTC().Add(config.TrackerRetention{}.BackupMaxAge() + time.Hour)
 	if err := e.backends.Fleet.PutBackupPoint(t.Context(),
-		coveringEvery("node-a", time.Now().UTC().Add(-time.Hour), logs)); err != nil {
+		coveringEvery("node-a", owed.Add(-time.Hour), logs)); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -1817,7 +2068,7 @@ func TestTheBackupAlarmAgesThePointThePolicyCounts(t *testing.T) {
 		{config.BackupFloorOperator, true},
 	} {
 		r := onDutysClock(&retention{state: s, fleet: e.backends.Fleet, nodeID: "node-a",
-			cfg: config.TrackerRetention{BackupFloor: c.floor}})
+			cfg: config.TrackerRetention{BackupFloor: c.floor}, now: func() time.Time { return owed }})
 		fired := backupAlarms(t, r.Report(t.Context()))
 		for domain := range logs {
 			if _, got := fired[domain]; got != c.fires {
@@ -1874,7 +2125,7 @@ func TestEachLogIsTrimmedAndAgedByItsOwnAcknowledgement(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	for domain, stream := range logs {
-		seq, at, _, have := r.backupTerm(shared.backups, stream)
+		seq, at, _, have := r.backupTerm(shared.backups, stream, statelog.MaxGeneration, false)
 		if !have {
 			t.Errorf("%s: the backup term has no backup after every log was "+
 				"acknowledged in turn — a later acknowledgement withdrew this one",

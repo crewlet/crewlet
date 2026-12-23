@@ -287,8 +287,8 @@ type TurnQuery struct {
 	// carries — never by its name, for [EventLog.AgentPhases]' reason.
 	AgentID string
 
-	// Model narrows to turns whose COST used one — a phase or an in-turn
-	// auxiliary call, the rows the turn's Models lists.
+	// Model narrows to turns whose COST used one — a phase or a launch of its
+	// executor, the rows the turn's Models lists.
 	Model string
 
 	// WorkKey narrows to every RUN of one unit of work — the attempts at a
@@ -468,14 +468,12 @@ func (c TurnCursor) Before(start time.Time, id string) bool {
 }
 
 // inTurnCost is true of a row that is part of its turn's COST: every row but an
-// auxiliary record of a stage other than `turn`. A TURN'S COST IS ITS PHASES,
-// ITS EXECUTOR'S LAUNCHES AND ITS IN-TURN AUXILIARY SPEND (tokens.Record.InTurn
-// states it for the live window, and the Turn screen adds the same parts). A
-// record of another stage serves no turn, so one naming a turn id is no part
-// of what the work cost, and the list's `sort=-tokens` must not rank by it.
-// Rows that carry no spend have an empty stage and zero tokens, so they change
-// no sum.
-const inTurnCost = "spend_stage IN ('', 'turn')"
+// auxiliary record. A TURN'S COST IS ITS PHASES AND ITS EXECUTOR'S LAUNCHES
+// (tokens.Record.InTurn states it for the live window, and the Turn screen adds
+// the same parts). An auxiliary record naming a turn id is no part of what the
+// work cost, and the list's `sort=-tokens` must not rank by it. Rows that carry
+// no spend have an empty stage and zero tokens, so they change no sum.
+const inTurnCost = "spend_stage = ''"
 
 // turnCost sums one spend column over the rows of a turn's cost.
 func turnCost(column string) string {
@@ -1158,7 +1156,7 @@ func (q TurnQuery) partialsSQL(floorAt time.Time, read turnRead, probe int, from
 	// and a nameless row in its breakdown.
 	//
 	// THE SPEND AND THE MODELS ARE THE TURN'S COST ([inTurnCost]): its
-	// phases, its executor's launches and its in-turn auxiliary calls.
+	// phases and its executor's launches.
 	query := `
 		SELECT turn_id,
 		       MAX(work_key),
@@ -1242,7 +1240,7 @@ func (q TurnQuery) turnWhere(from, floor time.Time, read turnRead) ([]string, []
 	where, args = append(where, rows...), append(args, rowArgs...)
 	if q.Model != "" && !shares {
 		// ON THE TURN, not on the row: a turn is selected when ANY of
-		// its phases or its in-turn auxiliary calls used the model, which
+		// its phases or its executor's launches used the model, which
 		// is what a reader means by "turns on the cheap model".
 		//
 		// OVER THE ROWS OF ITS COST ([inTurnCost]), the predicate the

@@ -613,7 +613,7 @@ export function introducedWarnings(
  *
  * ONE READING FOR EVERY SCREEN THAT DRAWS A WARNING. `message` is the
  * operator's, the sentence `crewlet validate` prints, naming the document key
- * to change (`providers.llm.default`, `llm_triage`); drawn on a screen it
+ * to change (`providers.llm.default`, `llm_intake`); drawn on a screen it
  * put config paths in front of somebody who never sees the document. The
  * engine writes both, so a screen never words a warning by itself (ADR-0060).
  */

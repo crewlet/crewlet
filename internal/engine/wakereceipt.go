@@ -15,7 +15,7 @@ import (
 
 // A person's Chatlet message keeps a receipt for each seat it reached, which
 // its sender reads on the message. When a busy seat's running turn takes the
-// message (joined, steered or absorbed) instead of a turn of its own, the
+// message instead of a turn of its own, the
 // engine records that on the receipt, so the message never goes quiet unseen.
 
 // chatReceipt is the Chatlet message a wake was written as: its room and id.
@@ -52,8 +52,7 @@ type tookWakes struct {
 
 // tookOver is [runSteers.handedOver]: each wake's queued line comes down, and
 // a person's joined message's receipt says the running turn took it, written
-// off the path that read it, until the routers stop (an absorbed one's said so
-// before it was absorbed, [Engine.absorbWake]).
+// off the path that read it, until the routers stop.
 func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	var triggers []string
 	var people []steer.Wake
@@ -76,7 +75,7 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 		// the runs there then, it could wait past those it was first weighed beside.
 		e.intakes.take(handle, triggers, took.turn)
 	}
-	if took.as == chatlet.TakenAbsorbed || len(people) == 0 {
+	if len(people) == 0 {
 		return
 	}
 	routers := &e.wakeRouters

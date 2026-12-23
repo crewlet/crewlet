@@ -31,6 +31,27 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"sign_in_env": []any{"MY-TOKEN"}},
 			want:      "not an environment variable name",
 		},
+		"two sign-in routes of one id": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a"}, map[string]any{"id": "a"}}},
+			want:      "sign_in_routes[1] needs an id of its own",
+		},
+		"a sign-in route's name outside the grammar": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "address": []any{"MY-URL"}}}},
+			want:      `sign_in_routes[0] "MY-URL"`,
+		},
+		"a regional service whose variable is no endpoint of its route": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "endpoint": []any{"AWS_ENDPOINT_URL"},
+				"regional": map[string]any{"variable": "AWS_ENDPOINT_URL_S3", "service": "s3", "over": []any{"AWS_ENDPOINT_URL"}}}}},
+			want: "sign_in_routes[0] regional needs a service",
+		},
+		"a switch that skips signing and may not sign its route in": {
+			overrides: map[string]any{"sign_in_routes": []any{map[string]any{"id": "a", "skip": "SKIP_AUTH"}}},
+			want:      `sign_in_routes[0] skip "SKIP_AUTH"`,
+		},
+		"a provider named on a harness of one": {
+			overrides: map[string]any{"provider_named_by": "model"},
+			want:      "provider_named_by is set without env_sign_in",
+		},
 		"overlapping prefixes": {
 			overrides: map[string]any{"token_prefix": "sk-ant-", "api_key_prefix": "sk-ant-api03-"},
 			want:      "overlap",
@@ -111,10 +132,6 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"models_docs": "http://example.com/models"},
 			want:      "models_docs",
 		},
-		"an alias version with no model": {
-			overrides: map[string]any{"model_aliases": []any{map[string]any{"id": "opus", "version": "5.5"}}},
-			want:      "model_aliases[0] (opus) sets one of model and version",
-		},
 		"a status detail with no signed_in": {
 			overrides: map[string]any{"status_fields": map[string]any{"detail": []any{[]any{"message"}}}},
 			want:      "status_fields.detail is set with no status_fields.signed_in",
@@ -127,10 +144,25 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"logout_failure_markers": []any{"..."}},
 			want:      "logout_failure_markers[0]",
 		},
-		"an alias version its model does not name": {
-			overrides: map[string]any{"model_aliases": []any{map[string]any{"id": "opus",
-				"model": "claude-opus-5-5", "version": "6"}}},
-			want: "which its id does not name",
+		"a model read with no command": {
+			overrides: map[string]any{"model_read": map[string]any{"args": []any{}}},
+			want:      "model_read.args is empty",
+		},
+		"a model read of two lines": {
+			overrides: map[string]any{"model_read": map[string]any{"stdin": "{}\n{}"}},
+			want:      "model_read.stdin is one line",
+		},
+		"a model read that does not say where a name's model is": {
+			overrides: map[string]any{"model_read": map[string]any{"model": []any{}}},
+			want:      "model_read needs models, id and model",
+		},
+		"a model read's fence that signs in": {
+			overrides: map[string]any{"model_read": map[string]any{"fence": map[string]any{"ANTHROPIC_API_KEY": "x"}}},
+			want:      "model_read.fence sets ANTHROPIC_API_KEY, a credential",
+		},
+		"a plan read's fence that signs in": {
+			overrides: map[string]any{"plan_read": map[string]any{"fence": map[string]any{"CLAUDE_CODE_OAUTH_TOKEN": "x"}}},
+			want:      "plan_read.fence sets CLAUDE_CODE_OAUTH_TOKEN, a credential",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -236,35 +236,21 @@ func (k *kernel) cpuQuota(g procfs.Group) (float64, bool, error) {
 
 // cpuSpent is the CPU time g's processes have used, nil where nothing counts it.
 func (k *kernel) cpuSpent(g procfs.Group) (*counter, error) {
-	if g.V2 {
-		usec, there, err := k.sum(path.Join(g.Dir, "cpu.stat"), "usage_usec")
-		if err != nil || !there {
+	if !g.V2 {
+		// v1 counts it under a controller of its own, whose hierarchy may be
+		// another: the group of the same name there.
+		groups, err := procfs.Groups(k.root, procfs.CPUAcct)
+		at := slices.IndexFunc(groups, func(same procfs.Group) bool { return !same.V2 && same.Name == g.Name })
+		if err != nil || at < 0 {
 			return nil, err
 		}
-		return &counter{of: g.Dir, ns: usec * uint64(time.Microsecond)}, nil
+		g = groups[at]
 	}
-	// v1 counts it under a controller of its own, whose hierarchy may be
-	// another: the group of the same name there.
-	groups, err := procfs.Groups(k.root, procfs.CPUAcct)
-	if err != nil {
+	spent, told, err := g.CPUTime(k.root)
+	if err != nil || !told {
 		return nil, err
 	}
-	for _, same := range groups {
-		if same.V2 || same.Name != g.Name {
-			continue
-		}
-		name := path.Join(same.Dir, "cpuacct.usage")
-		text, there, err := procfs.Read(k.root, name)
-		if err != nil || !there {
-			return nil, err
-		}
-		ns, err := strconv.ParseUint(text, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("%s holds %q, not a count of nanoseconds", name, text)
-		}
-		return &counter{of: same.Dir, ns: ns}, nil
-	}
-	return nil, nil
+	return &counter{of: g.Dir, ns: uint64(spent)}, nil
 }
 
 // loadAverage is /proc/loadavg's three figures.
@@ -334,7 +320,10 @@ func (k *kernel) memory(l *look) (waits, error) {
 		if !set || limit >= info["MemTotal"] {
 			continue
 		}
-		used, err := k.groupMemory(g)
+		used, told, err := g.Held(k.root)
+		if err == nil && !told {
+			err = fmt.Errorf("%s sets a limit on memory and says nothing of its use", g.Dir)
+		}
 		if err != nil {
 			return in, err
 		}
@@ -408,30 +397,6 @@ func swapUsed(info map[string]int64) *int64 {
 	return new(max(0, total-free))
 }
 
-// groupMemory is what g's processes hold that cannot be had back without ending
-// or swapping something: all that counts against its limit, less the files (and,
-// where they are told, the slabs) the kernel drops before the limit ends anything.
-//
-// BY THE MEASURE OF MemAvailable, so a container's figure means what a machine's
-// does. A container runtime takes off only files read once (inactive_file), and
-// says a container that keeps reading the same ones is full.
-func (k *kernel) groupMemory(g procfs.Group) (int64, error) {
-	held, err := k.count(g.File("memory.current", "memory.usage_in_bytes"))
-	if err != nil {
-		return 0, err
-	}
-	gives := []string{"active_file", "inactive_file", "slab_reclaimable"}
-	if !g.V2 {
-		// The groups below it counted in, as its usage counts them.
-		gives = []string{"total_active_file", "total_inactive_file"}
-	}
-	given, _, err := k.sum(path.Join(g.Dir, "memory.stat"), gives...)
-	if err != nil {
-		return 0, err
-	}
-	return max(0, held-int64(min(given, math.MaxInt64))), nil
-}
-
 // groupSwap sets the swap g may use and uses on m: its own limit, or the
 // machine's whole where it has none. v1 counts it with the memory, and is not
 // told apart here.
@@ -445,16 +410,16 @@ func (k *kernel) groupSwap(g procfs.Group, info map[string]int64, m *Memory) err
 	}
 	total := field(info, "SwapTotal")
 	if most != "max" {
-		limit, limitErr := strconv.ParseUint(most, 10, 64)
+		limit, limitErr := procfs.Number(most)
 		if limitErr != nil {
 			return fmt.Errorf("%s holds %q, not a count of bytes", path.Join(g.Dir, "memory.swap.max"), most)
 		}
-		if total == nil || limit < uint64(*total) {
-			total = new(int64(min(limit, math.MaxInt64)))
+		if total == nil || limit < *total {
+			total = &limit
 		}
 	}
-	used, err := k.count(path.Join(g.Dir, "memory.swap.current"))
-	if err != nil {
+	used, told, err := procfs.Count(k.root, path.Join(g.Dir, "memory.swap.current"))
+	if err != nil || !told {
 		return err
 	}
 	m.SwapTotal, m.SwapUsed = total, &used
@@ -687,51 +652,9 @@ func (k *kernel) system(l *look) error {
 
 // ---- files --------------------------------------------------------------- //
 
-// lines hands each line of the file at name to read, which ends it with an
-// error; none where there is no such file.
+// lines is [procfs.Lines] of this kernel.
 func (k *kernel) lines(name string, read func(line string) error) error {
-	text, there, err := procfs.Read(k.root, name)
-	if err != nil || !there {
-		return err
-	}
-	for line := range strings.Lines(text) {
-		if err := read(strings.TrimSuffix(line, "\n")); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// sum adds up the counts name's file gives keys, one `key count` a line, and
-// whether it gives any.
-func (k *kernel) sum(name string, keys ...string) (uint64, bool, error) {
-	n, there := uint64(0), false
-	err := k.lines(name, func(line string) error {
-		key, value, _ := strings.Cut(line, " ")
-		if !slices.Contains(keys, key) {
-			return nil
-		}
-		v, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
-		if err != nil {
-			return fmt.Errorf("%s says %q, not a count", name, line)
-		}
-		n, there = n+v, true
-		return nil
-	})
-	return n, there, err
-}
-
-// count is the one number the file at name holds.
-func (k *kernel) count(name string) (int64, error) {
-	text, there, err := procfs.Read(k.root, name)
-	if err != nil {
-		return 0, err
-	}
-	n, err := strconv.ParseUint(text, 10, 64)
-	if !there || err != nil {
-		return 0, fmt.Errorf("%s holds %q, not a count", name, text)
-	}
-	return int64(min(n, math.MaxInt64)), nil
+	return procfs.Lines(k.root, name, read)
 }
 
 // counts is every one of fields as a count.

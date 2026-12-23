@@ -43,11 +43,12 @@ func hermesStream(t *testing.T, stream, requests string, extra ...string) []byte
 
 // A HERMES RUN IS REFUSED BY ITS RELEASE BEFORE ITS SCRIPT WRITES INTO THE
 // HERMES HOME: the release gate comes before the plugin and its enabling. The
-// launch writes the run's own skills there and nothing else, which the refused
-// script gives up (TestAHermesRunRefusedForItsReleaseLeavesNoSkillOfItsOwn).
+// launch writes nothing there but the run's own skills, by their hold's shell
+// alone ([holdRunSkills]), and the refused script gives those up
+// (TestAHermesRunRefusedForItsReleaseLeavesNoSkillOfItsOwn).
 //
 // Mutation: install before the refusal, or have WriteConfig write the plugin
-// into the Hermes home, and this goes red.
+// or a skill into the Hermes home itself, and this goes red.
 func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 	t.Parallel()
 	box := &writeLog{FakeSandbox: sandbox.NewFakeSandbox("b")}
@@ -58,8 +59,8 @@ func TestAHermesRunIsRefusedBeforeItWritesTheHermesHome(t *testing.T) {
 		t.Fatalf("WriteConfig: %v", err)
 	}
 	for _, path := range box.paths {
-		if strings.HasPrefix(path, p.HermesHome()+"/") && path != p.HermesSkills()+"/crewlet:deploy/SKILL.md" {
-			t.Errorf("WriteConfig wrote %s into the Hermes home, where only the run's skill goes before a release is read", path)
+		if strings.HasPrefix(path, p.HermesHome()+"/") {
+			t.Errorf("WriteConfig wrote %s into the Hermes home, where only the skills' hold writes before a release is read", path)
 		}
 	}
 	script := hermesScript(req, Session{ID: "s"}, p, hermesRunTimes())
@@ -215,44 +216,6 @@ func TestARefusedHermesKeyIsTheRunsFailure(t *testing.T) {
 	res := (Hermes{}).Parse(hermesFixture(t, "0.23.3", "stream-refused.jsonl"))
 	if res.Success || !strings.Contains(res.Error, "401") {
 		t.Fatalf("result = %+v, want a failure naming the refusal", res)
-	}
-}
-
-// A HERMES RESUME ITS CLIENT DROPPED IS A REFUSED RESUME, and nothing else is:
-// the run failed on Hermes's DISCONNECTED having made no model request. The
-// fixture is the stream measured on 0.23.3 (a session padded to 8 MiB, resumed
-// with -c: exit 1, no request, so the script appends no record line); its
-// init line's timestamp is the result's less its duration_ms. The same error
-// after a request is a turn lost mid-way, and another failure before one is
-// the run's own cause.
-//
-// Mutation: drop the declaration from Result, or its request or error check,
-// and a case goes red.
-func TestAHermesResumeItsClientDroppedIsARefusedResume(t *testing.T) {
-	t.Parallel()
-	measured := hermesFixture(t, "0.23.3", "stream-resume-refused.jsonl")
-	if !bytes.Contains(measured, []byte(`"error": "`+hermesDisconnected+`"`)) {
-		t.Fatal("the fixture's error is not the DISCONNECTED text the runner names")
-	}
-	for _, c := range []struct {
-		name   string
-		stream []byte
-		want   bool
-	}{
-		{"the measured refusal", measured, true},
-		{"the same error after a request", hermesStream(t, "stream-resume-refused.jsonl", "requests-steered.jsonl"),
-			false},
-		{"another failure before a request", hermesFixture(t, "0.23.3", "stream-refused.jsonl"), false},
-		{"a success", hermesStream(t, "stream-steered.jsonl", "requests-steered.jsonl"), false},
-	} {
-		res := (Hermes{}).Parse(c.stream)
-		if res.ResumeRefused != c.want {
-			t.Errorf("%s: resume refused %v, want %v (%+v)", c.name, res.ResumeRefused, c.want, res)
-		}
-		if c.want && (res.Success || res.Error != hermesDisconnected) {
-			t.Errorf("%s: success %v, error %q, want a failure in Hermes's own words", c.name, res.Success,
-				res.Error)
-		}
 	}
 }
 
@@ -509,9 +472,9 @@ func hermesLauncherIn(t *testing.T, bin, system string) {
 		}
 	}
 	run := "import runpy, sys; sys.path.insert(0, " + strconv.Quote(filepath.Join(bin, "py")) +
-		"); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+		"); import hermes_bootstrap; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
 	launcher := "#!/bin/sh\n[ \"$1 $2 $3 $4\" = '--run-module cProfile -o /dev/null' ] || exit 2\nshift 4\n" +
-		shellword.Quote(python) + " -I -c " + shellword.Quote(run) + " \"$@\"\nexit 0\n"
+		shellword.Quote(python) + " -I -S -c " + shellword.Quote(run) + " \"$@\"\nexit 0\n"
 	writeHostProgram(t, filepath.Join(bin, "hermes"), []byte(launcher), 0o700)
 }
 
@@ -697,7 +660,9 @@ def _resolve_hook_callback_timeout():
         return 30.0
     return 30.0 if timeout < 0 else min(timeout, 600.0)
 `,
-		"tools/__init__.py": "",
+		"tools/__init__.py":   "",
+		"mcp.py":              "",
+		"hermes_bootstrap.py": "",
 		"hermes_cli/config.py": `import copy, os
 from pathlib import Path
 import hermes_yaml
@@ -2444,7 +2409,7 @@ func TestAHermesGateThatDoesNotAnswerHandsNoCheckout(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "GATE-PASSED" {
 		t.Fatalf("the gate ended %v, saying %q; want it to go on, saying nothing", err, out)
 	}
-	for file, want := range map[string]string{"skipped": "crewlet: no repository below the working directory is handed " +
+	for file, want := range map[string]string{"skipped": "crewlet: no repository in the workspace is handed " +
 		"its instructions and skills: Hermes Agent 0.23.3 did not say within 1 seconds what they bring\n",
 		"gate.json": "{}\n", hermesNestedOff: ""} {
 		if got, err := os.ReadFile(filepath.Join(state, file)); err != nil || string(got) != want {

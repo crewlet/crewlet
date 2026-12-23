@@ -75,7 +75,7 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 		Domain: usage.Domain{}, Spec: spec,
 		Applier: usage.NewApplier(), Fetch: consumer,
 		Verifier: testVerifier(t), Log: log, Node: db, DB: db.Replicated(),
-		Checkpoint: checkpoint.At, CheckpointStoredAt: checkpoint.StoredAt,
+		Checkpoint: checkpoint.At, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
 		StreamCreatedAt: stats.CreatedAt.UTC(), NodeID: id,
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
 		Now:         func() time.Time { return now },
-		FireHistory: fireHistory,
+		FireHistory: fireHistory, Records: intact(id),
 	})
 	if err != nil {
 		t.Fatalf("%s: build the publisher: %v", id, err)

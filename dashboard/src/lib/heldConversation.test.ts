@@ -19,7 +19,7 @@ const held = {
 test("an item's hold is read off the notices by its conversation", () => {
   expect(itemHold([held], "t-1")).toEqual(held);
   expect(itemHold([held], "t-2")).toBeUndefined();
-  expect(itemHold([{ ...held, class: "alarm" }], "t-1")).toBeUndefined();
+  expect(itemHold([{ ...held, class: "engine.alarm" }], "t-1")).toBeUndefined();
   expect(itemHold(undefined, "t-1")).toBeUndefined();
   expect(heldItem(held)).toBe("t-1");
   expect(

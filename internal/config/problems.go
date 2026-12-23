@@ -982,17 +982,26 @@ func (b *Bootstrap) Warnings() []Warning {
 				"and again once it is older than `backup_max_age`"))
 	}
 
-	// NOBODY OWNS THE BACKUP. A company that never backs up never trims,
-	// since the log is the only copy of what no node has applied yet, so
-	// "who is responsible for this" has a real answer on every deployment
-	// that intends to keep working, and nowhere to write it is how it goes
-	// unasked.
-	if strings.TrimSpace(b.Retention.BackupOwner) == "" {
-		out = append(out, advisory(field("retention.backup_owner"),
-			"nobody is named as this deployment's backup owner. The trim "+
-				"stops when the newest backup ages past "+
-				"`stream.tracker_retention.backup_max_age`, and the alarm that says "+
-				"so has nobody to name"))
+	// A BACKUP A PERSON OWES HAS NO OWNER. The engine's schedule owes nobody
+	// one, so this is asked only where that does not run, or where the trim
+	// waits for a copy somebody says has left its host. And only of a node
+	// holding data: another cannot see whether the schedules run.
+	if b.Profile("").HoldsData() && strings.TrimSpace(b.Retention.BackupOwner) == "" {
+		switch {
+		case !b.BacksUp():
+			out = append(out, advisory(field("retention.backup_owner"),
+				"this node runs no backup schedule of its own, and nobody is named as "+
+					"the backup owner who takes one instead. The trim stops when the "+
+					"newest backup ages past `stream.tracker_retention.backup_max_age`, "+
+					"and the alarm that says so has nobody to name. Name the owner, or "+
+					"let the engine back itself up (`backup.enabled`)"))
+		case b.Stream.TrackerRetention.Floor() == BackupFloorOperator:
+			out = append(out, advisory(field("retention.backup_owner"),
+				"the trim waits for somebody to acknowledge each backup that left its "+
+					"host (`backup_floor: operator`), and nobody is named as the backup "+
+					"owner who does. The alarm that says an acknowledgement is late has "+
+					"nobody to name"))
+		}
 	}
 
 	// NOT HERE: an embedded stream with no `store_dir`. It was two

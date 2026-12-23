@@ -115,8 +115,8 @@ the same words the same way rather than deciding again from what it can no
 longer see. A past turn's account,
 wherever it is handed back to a seat, is defused under the turn's token. Every
 model call that reads somebody else's words on the seat's behalf reads them
-under a token minted for that call and beside the standing sentence: the wake
-triage reading a message that arrived mid-turn. Every
+under a token minted for that call and beside the standing sentence: a busy
+seat's intake weighing new work against its runs. Every
 function in the tree that builds a model's input, a provider request or the
 launch of a coding CLI's run (every seat's executor), names the test that
 holds its fences, or why it reads nobody's words, and a walk refuses one that

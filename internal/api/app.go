@@ -952,7 +952,7 @@ func New(opts Options) (*App, error) {
 	advisorRT, _ := opts.Runtime.(advisorRuntime)
 	if advisorRT != nil {
 		if reads, writes, ok := advisorRT.AdvisorLog(); ok {
-			sources.Advisor, a.advisor = reads, advisorLog{reads, writes}
+			sources.Advisor, sources.Machines, a.advisor = reads, reads, advisorLog{reads, writes}
 		}
 	}
 	// And each server's OAuth grant, which every node reads from the

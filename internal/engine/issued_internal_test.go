@@ -462,7 +462,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 		return []seataccess.BoxDefault{{Kind: fakeCloud, File: file}}
 	}
 	builder := c.Org.AgentSeatByHandle("builder")
-	run := e.runEnvironment(t.Context(), c, builder, nil, nil, e.boxDefaults(c.Config, "builder"))
+	run := launchEnvironment(t.Context(), e, c, builder, nil, nil, e.boxDefaults(c.Config, "builder"))
 	if len(run.setup) == 0 || run.setup[0].Name != integrationFilesStep {
 		t.Fatalf("setup = %+v, want the integrations' files first", run.setup)
 	}
@@ -487,7 +487,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	// A CREDENTIAL FILE IS THE INTEGRATION'S, so a person's file at its path,
 	// spelt from the home or not, is dropped for it; a setting file is theirs.
 	mine := []sandbox.SetupStep{{Name: "mine", Files: map[string]string{"~/" + path: "a person's own"}}}
-	own := e.runEnvironment(t.Context(), c, builder, nil, mine, e.boxDefaults(c.Config, "builder"))
+	own := launchEnvironment(t.Context(), e, c, builder, nil, mine, e.boxDefaults(c.Config, "builder"))
 	if own.setup[0].Name != integrationFilesStep || !strings.HasPrefix(own.setup[0].Files[path], "fake_issued_") {
 		t.Errorf("setup = %+v, want the vendor's credential file over a person's at its path", own.setup)
 	}
@@ -498,7 +498,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	literal := *file
 	literal.Ref, literal.Rewritten = "[default]\nregion = fr-par\n", false
 	settingSupply := []seataccess.BoxDefault{{Kind: fakeCloud, File: &literal}}
-	setting2 := e.runEnvironment(t.Context(), c, builder, nil, mine, settingSupply)
+	setting2 := launchEnvironment(t.Context(), e, c, builder, nil, mine, settingSupply)
 	if setting2.setup[0].Name == integrationFilesStep || setting2.homePaths != nil {
 		t.Error("the vendor's setting file was written over a person's file at the same path")
 	}
@@ -549,7 +549,7 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	}
 	builder := c.Org.AgentSeatByHandle("builder")
 	launch := func(settings *org.RoleSandbox) runEnv {
-		return e.runEnvironment(t.Context(), c, builder, settings, nil, e.boxDefaults(c.Config, "builder"))
+		return launchEnvironment(t.Context(), e, c, builder, settings, nil, e.boxDefaults(c.Config, "builder"))
 	}
 
 	run := launch(nil)

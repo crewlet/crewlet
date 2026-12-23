@@ -178,6 +178,9 @@ type Stream struct {
 	// [NewMatchStream]), nil in any other stream, which never builds what a
 	// piece stream does.
 	pieces MatchWriter
+	// tokens is a token stream's ([NewTokenStream]): its stages are the
+	// rules that name no value, and no keys' stage.
+	tokens bool
 	// set is the stage buffers it writes through from [Stream.Resume] to
 	// [Stream.Park], nil where its stages own theirs.
 	set *StageSet
@@ -565,19 +568,8 @@ type pipeline struct {
 func newPipeline(out *endSink, keys bool, hold int) *pipeline {
 	pieces := out.pieces != nil
 	table := rules()
-	// The rules over what the keys' stage writes, last first.
-	var next sink = out
-	var room *[]edit
-	if pieces {
-		room = new([]edit)
-	}
-	for i := len(table) - 1; i >= 0; i-- {
-		stage := ruleStage{r: table[i], to: next}
-		if pieces {
-			stage.raw, stage.handed = &rawMap{}, room
-		}
-		next = newRuleStage(stage)
-	}
+	// The rules over what the keys' stage writes.
+	next := stagesOf(table, out)
 	p := &pipeline{rules: next}
 	if !keys {
 		return p
@@ -614,6 +606,25 @@ func newPipeline(out *endSink, keys bool, hold int) *pipeline {
 		src.keys = p.keys
 	}
 	return p
+}
+
+// stagesOf is the first of table's rules' stages, each writing to the next and
+// the last to out, tracking where what it writes stands in the text as written
+// where out hands pieces.
+func stagesOf(table []rule, out *endSink) sink {
+	var next sink = out
+	var room *[]edit
+	if out.pieces != nil {
+		room = new([]edit)
+	}
+	for _, r := range slices.Backward(table) {
+		stage := ruleStage{r: r, to: next}
+		if out.pieces != nil {
+			stage.raw, stage.handed = &rawMap{}, room
+		}
+		next = newRuleStage(stage)
+	}
+	return next
 }
 
 // feeds is every stage's input in p.

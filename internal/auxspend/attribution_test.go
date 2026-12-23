@@ -53,7 +53,7 @@ func TestEveryAuxiliaryAttributionStatesItsPurpose(t *testing.T) {
 		// THE GATE COUNTS WHAT IT READ: a walk that found no attributions
 		// would pass having checked nothing. Eight is what the tree states
 		// (the Dashboard Assistant's four, the Advisor's pass, the provider
-		// park's two probes and the wake triage); a change that removes one
+		// park's two probes and a busy seat's intake); a change that removes one
 		// lowers this with it.
 		t.Fatalf("found %d attributions stating a purpose, want the eight the tree makes", stated)
 	}
@@ -218,7 +218,7 @@ func TestTheAttributionWalkParsesWhatCanBuildOne(t *testing.T) {
 	root := t.TempDir()
 	for path, body := range map[string]string{
 		"internal/a/a.go": "package a\n\nfunc f(e *E) {\n" +
-			"\te.call(ctx, auxspend.Use{Stage: types.AuxStageTurn})\n" +
+			"\te.call(ctx, auxspend.Use{Stage: types.AuxStageBackground})\n" +
 			"\te.call(ctx, auxspend.Use{Purpose: types.AuxSummary})\n}\n",
 		"cmd/c/c.go": "package main\n\nfunc g(e *E) {\n" +
 			"\te.call(ctx, auxspend.Use{Purpose: types.AuxSummary})\n}\n",

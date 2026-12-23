@@ -15,7 +15,7 @@ import (
 
 // checkoutHome is where a runner handing the checkouts below its working
 // directory their instructions and skills through the note helper's core
-// (internal/notehelper's "Checkouts below the working directory") keeps them:
+// (internal/notehelper's "Checkouts in the workspace") keeps them:
 // the helper, its state and launch config ([checkoutSpec]); the home
 // instruction file the harness reads (agents: the first candidate that exists,
 // else the first; none for a harness whose home file is never held, its
@@ -162,7 +162,8 @@ const stagingRecord = ".staging"
 // in its sibling staging ([siblingStagings]) and its record, and every other
 // box's whose lease lapsed: its script touches it as it does a shared hold's
 // entry ([heldRefresh], [heldLapseSeconds]), so one touched since is being
-// built in. A time that cannot be read removes nothing. A lapsed one is
+// built in. Now is the directory's own time ([heldNow]), and a time that
+// cannot be read removes nothing. A lapsed one is
 // renamed before it is removed, so a run that only stalled past its lease
 // finds its copy gone and moves no half of it into place. Nothing where the
 // skills directory is not there.
@@ -170,12 +171,12 @@ func (h checkoutHome) removeSiblingStaging() string {
 	if h.skills == "" {
 		return ":"
 	}
-	return fmt.Sprintf(`{ rm -rf %[1]s; rs=$(cd -P %[2]s 2> /dev/null && cd .. && pwd -P) && { rm -rf "$rs"/%[3]s; hrw=$(date +%%s); `+
+	return fmt.Sprintf(`{ rm -rf %[1]s; rs=$(cd -P %[2]s 2> /dev/null && cd .. && pwd -P) && { rm -rf "$rs"/%[3]s; %[8]s; `+
 		`for rsf in "$rs"/%[4]s*; do [ -d "$rsf" ] && [ ! -L "$rsf" ] || continue; %[5]s; `+
-		`case $hrw:$hra in :*|*:|*[!0-9:]*) continue;; esac; %[6]s; [ "$hrg" -ge %[7]d ] || continue; `+
+		`%[6]s; [ "$hrg" -ge %[7]d ] || continue; `+
 		`mv "$rsf" "$rsf.gone" 2> /dev/null && rm -rf "$rsf.gone"; done; }; } || :`,
 		shellword.Quote(h.state+stagingRecord), shellword.Quote(h.skills), shellword.Quote(siblingStagings+h.box),
-		siblingStagings, heldTime(`"$rsf"`), heldAge, heldLapseSeconds)
+		siblingStagings, heldTime(`"$rsf"`), heldAge, heldLapseSeconds, heldNow(`"$rs"/`+shellword.Quote(siblingStagings+h.box+".now")))
 }
 
 // checkoutSpec is what a runner's harness reads from a checkout's root, for
@@ -352,7 +353,7 @@ func (d checkoutSkillDir) MarshalJSON() ([]byte, error) {
 // checkoutSlot is one instruction slot as the helper reads it: Names, the
 // file names of which it hands the first, written as a list; or Tree, a
 // directory walked for its files, written as an object (internal/notehelper's
-// "Checkouts below the working directory").
+// "Checkouts in the workspace").
 type checkoutSlot struct {
 	Names []string
 	Tree  *checkoutTree
@@ -423,10 +424,11 @@ func (s checkoutSlot) MarshalJSON() ([]byte, error) {
 var checkoutUnlimited *int
 
 // launchConfig is the helper's checkout-launch config: spec, h's places, the
-// repositories the run pushes to first, and the seats' namespace reserved, so
-// no repository's skills are listed under it.
-func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
-	config := map[string]any{"state": h.state, "agents": h.sections, "first": repos,
+// box's workspace, where every clone is ([sandbox.CloneRecipe]) wherever the
+// harness starts, the repositories the run pushes to first, and the seats'
+// namespace reserved, so no repository's skills are listed under it.
+func (h checkoutHome) launchConfig(paths Paths, spec checkoutSpec, repos []string) []byte {
+	config := map[string]any{"workdir": sandbox.Workspace(paths.Home), "state": h.state, "agents": h.sections, "first": repos,
 		"instructions": spec.Instructions, "limit": spec.Limit, "firingLimit": spec.FiringLimit,
 		"skillDirs": spec.SkillDirs, "skills": h.skills, "copied": h.copied, "staging": siblingStagings + h.box,
 		"reserved":         append([]string{sandbox.SkillNamespace}, spec.Reserved...),

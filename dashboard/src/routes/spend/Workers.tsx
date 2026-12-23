@@ -1,7 +1,7 @@
 /**
  * "Auxiliary calls": what the model calls outside a phase spent, by what each
  * call was FOR — the rollup's `by_worker`, which the engine files every
- * `auxiliary_spend` record under by its purpose: a busy seat's wake triage, a
+ * `auxiliary_spend` record under by its purpose: a busy seat's intake, a
  * parked provider's probe, a person's Dashboard Assistant and the Advisor's
  * model.
  *

@@ -345,7 +345,7 @@ func TestANodeNamingAnotherObjectStoreIsRefusedNamingBoth(t *testing.T) {
 		t.Fatal(err)
 	}
 	boot := config.DefaultBootstrap()
-	boot.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+	boot.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: "http://127.0.0.1:1", Region: "us-east-1", Bucket: "code", Prefix: "nimbus/",
 		PathStyle: true,
 	}}
@@ -383,7 +383,7 @@ func TestTheObjectStoresBucketCountsIntoTheNodesRecorder(t *testing.T) {
 	boot := config.DefaultBootstrap()
 	// STATIC KEYS: with none the SDK's chain probes the machine for
 	// credentials (the instance metadata endpoint among them) first.
-	boot.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+	boot.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: srv.URL, Region: "us-east-1", Bucket: srv.Bucket(), PathStyle: true,
 		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
 	}}

@@ -653,12 +653,12 @@ func localNames(d ast.Decl) map[string]bool {
 // mayReferHelper reports whether a file the first pass left could refer to
 // a bubble-only helper, so that the helper's verification reads it.
 func mayReferHelper(s *source, pkgs map[string]*pkgDecls, module string, fset *token.FileSet) bool {
-	if p := pkgs[s.dir]; p != nil && len(p.helpers) > 0 && spellsAny(s.src, p.helpers) {
+	if p := pkgs[s.dir]; p != nil && spellsAny(s.src, p.helpers, false) {
 		return true
 	}
 	var imports *ast.File
 	for dir, p := range pkgs {
-		if dir == s.dir || !spellsAny(s.src, p.helpers) {
+		if dir == s.dir || !spellsAny(s.src, p.helpers, true) {
 			continue
 		}
 		if imports == nil {
@@ -676,9 +676,11 @@ func mayReferHelper(s *source, pkgs map[string]*pkgDecls, module string, fset *t
 	return false
 }
 
-func spellsAny(src []byte, names map[string]bool) bool {
+// spellsAny reports whether src spells one of names, or, with exported, one
+// of those another package can name.
+func spellsAny(src []byte, names map[string]bool, exported bool) bool {
 	for name := range names {
-		if bytes.Contains(src, []byte(name)) {
+		if (!exported || token.IsExported(name)) && bytes.Contains(src, []byte(name)) {
 			return true
 		}
 	}
@@ -1156,6 +1158,11 @@ func verifyHelper(fset *token.FileSet, dir string, h helperDecl, files []*source
 			if qual == "" {
 				continue
 			}
+		}
+		// A name in Go source is its bytes, so a file that does not spell
+		// the helper's holds no reference to it.
+		if !bytes.Contains(s.src, []byte(name)) {
+			continue
 		}
 		// HANDED WHOLE to synctest, or to a bubble runner in its runner's
 		// position, the helper is what the bubble runs.

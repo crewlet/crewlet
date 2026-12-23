@@ -53,9 +53,10 @@ var addressedEvents = map[string]bool{
 	CommentMention:     true,
 }
 
-// Addressed implements [notify.Prompt].
+// Addressed implements [notify.Prompt]: never one who only takes part, whom
+// nobody asked.
 func (Prompt) Addressed(n notify.Inbound) bool {
-	return addressedEvents[n.Metadata["event_type"]]
+	return addressedEvents[n.Metadata["event_type"]] && n.Metadata[TakesPartField] == ""
 }
 
 // WakesActor implements [notify.Prompt]: only a failed workflow run.
@@ -137,6 +138,10 @@ func (Prompt) Provenance(n notify.Inbound, parties notify.Parties) notify.Proven
 func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	var b strings.Builder
 	switch reason := n.Metadata["event_type"]; {
+	case n.Metadata[TakesPartField] != "":
+		// THE THREAD ALONE BROUGHT THEM: every shape below tells a seat what
+		// became of its own item and what to do about it.
+		watching(&b, n, parties)
 	case reason == PRReviewRequested:
 		reviewRequested(&b, n, parties)
 	case reason == PRAssigned || reason == IssueAssigned:
@@ -167,9 +172,55 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	return b.String()
 }
 
+// did is what each event that is no comment did, by routing reason: the sentence
+// its prompt opens on, and what a run already working on the item is told
+// ([notify.Happening]). A reason not here is told to no run, so its event runs as
+// a turn of its own: a mention, since a description somebody wrote is an ask to
+// the seat, and whatever a later API version adds.
+var did = map[string]string{
+	PRReviewRequested: "You have been requested to review a pull request.",
+	PRAssigned:        "You have been assigned a pull request.",
+	IssueAssigned:     "You have been assigned an issue.",
+	PRChangesRequested: "A reviewer has REQUESTED CHANGES on your pull request. " +
+		"It cannot merge until this is resolved.",
+	PRApproved:     "Your pull request has been APPROVED.",
+	PRMerged:       "Your pull request has been MERGED.",
+	WorkflowFailed: "A workflow run you triggered has FAILED.",
+	IssueClosed:    "An issue you are assigned to was CLOSED.",
+
+	PRClosed:                            "A pull request you take part in was closed without being merged.",
+	PRReviewed:                          "A pull request you take part in was reviewed, with no verdict.",
+	prStateChange("reopened"):           "A pull request you take part in was reopened.",
+	prStateChange("ready_for_review"):   "A pull request you take part in is ready for review.",
+	prStateChange("converted_to_draft"): "A pull request you take part in was turned back into a draft.",
+}
+
+// didToOthers is [did] for somebody who only takes part ([TakesPartField]), where
+// it says what the item is to the seat it is about: a run told a pull request is
+// its own, or an issue it holds was closed, would act on work that is not.
+var didToOthers = map[string]string{
+	PRChangesRequested: "A reviewer requested changes on a pull request you take part in.",
+	PRApproved:         "A pull request you take part in was approved.",
+	PRMerged:           "A pull request you take part in was merged.",
+	IssueClosed:        "An issue you take part in was closed.",
+}
+
+// happened is what the event meta describes did, as its recipient is told it; ""
+// for one with no sentence.
+func happened(meta map[string]string) string {
+	reason := meta["event_type"]
+	if meta[TakesPartField] != "" && didToOthers[reason] != "" {
+		return didToOthers[reason]
+	}
+	return did[reason]
+}
+
+// opening is the sentence n's prompt opens on ([happened]).
+func opening(n notify.Inbound) string { return happened(n.Metadata) + "\n\n" }
+
 // reviewRequested: somebody wants this seat to look at a diff.
 func reviewRequested(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("You have been requested to review a pull request.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Pull request", n)
 	b.WriteString("**Requested by:** " + senderLabel(n, parties) + "\n\n" +
 		"**Description:**\n" + orElse(n.Body, "(no description)") + "\n")
@@ -188,7 +239,7 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	if pr {
 		kind = "pull request"
 	}
-	b.WriteString("You have been assigned " + article(kind) + " " + kind + ".\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, capitalize(kind), n)
 	b.WriteString("**Assigned by:** " + senderLabel(n, parties) + "\n\n" +
 		"**Description:**\n" + orElse(n.Body, "(no description)") + "\n\n")
@@ -217,8 +268,7 @@ func assigned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // request open with nobody acting on it and a reviewer waiting. The opener is
 // the whole instruction: how to answer a review is the model's own.
 func changesRequested(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("A reviewer has REQUESTED CHANGES on your pull request. " +
-		"It cannot merge until this is resolved.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Pull request", n)
 	b.WriteString("**Reviewer:** " + senderLabel(n, parties) + "\n\n" +
 		"**Their summary:**\n" + orElse(n.Body, "(no summary — the review is "+
@@ -231,7 +281,7 @@ func changesRequested(b *strings.Builder, n notify.Inbound, parties notify.Parti
 // failure mode worth naming is an agent treating an approval as the end: an
 // approved pull request that nobody merges is work that never shipped.
 func approved(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("Your pull request has been APPROVED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Pull request", n)
 	b.WriteString("**Approved by:** " + senderLabel(n, parties) + "\n")
 	if strings.TrimSpace(n.Body) != "" {
@@ -247,7 +297,7 @@ func approved(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // else tells them — so the wake says who is owed the news, and that the issue
 // it was for is now this seat's to close.
 func merged(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("Your pull request has been MERGED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Pull request", n)
 	b.WriteString("**Merged by:** " + senderLabel(n, parties) + "\n")
 	b.WriteString("\nTell whoever asked for it that it has landed, and close" +
@@ -263,7 +313,7 @@ func merged(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // why this one is different, or it reads its own name as a routing mistake.
 // How to debug a red run is the model's own, and is not restated.
 func workflowFailed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("A workflow run you triggered has FAILED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Run", n)
 	b.WriteString("**Triggered by:** " + senderLabel(n, parties) + "\n")
 	b.WriteString("\nYou are being told about your own action deliberately." +
@@ -301,17 +351,19 @@ func mentioned(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // way of it. An agent that keeps working on a closed issue is spending a
 // budget on a deliverable nobody will take.
 func issueClosed(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
-	b.WriteString("An issue you are assigned to was CLOSED.\n\n")
+	b.WriteString(opening(n))
 	writeRef(b, "Issue", n)
-	b.WriteString("**Closed by:** " + senderLabel(n, parties) + "\n")
-	b.WriteString("\nStop any in-flight work on it.\n")
+	b.WriteString("**Closed by:** " + senderLabel(n, parties) + "\n\nStop any in-flight work on it.\n")
 }
 
 // watching: thread activity on something this seat merely follows.
 func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	reason := n.Metadata["event_type"]
-	b.WriteString("Activity on the code host reached you: " +
-		orElse(reason, "an update") + ".\n\n")
+	if happened(n.Metadata) != "" {
+		b.WriteString(opening(n))
+	} else {
+		b.WriteString("Activity on the code host reached you: " + orElse(reason, "an update") + ".\n\n")
+	}
 	writeRef(b, "On", n)
 	b.WriteString("**By:** " + senderLabel(n, parties) + "\n")
 	if where := diffLocation(n); where != "" {
@@ -333,15 +385,16 @@ func watching(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 // prompts, because a line comment reaches a seat through several of them —
 // a mention, a fan-out — and "somebody said this about your code" without
 // saying which code is a message the recipient has to go and reconstruct.
+// QUOTED: whoever named the file chose it, and it stands outside the fence.
 func diffLocation(n notify.Inbound) string {
 	path := n.Metadata["path"]
 	if path == "" {
 		return ""
 	}
 	if line := n.Metadata["line"]; line != "" {
-		return path + ":" + line
+		path += ":" + line
 	}
-	return path
+	return provenance.Place(n.Fence, path)
 }
 
 // writeRef renders the item reference and its link.
@@ -387,6 +440,10 @@ func ItemRef(metadata map[string]string) string {
 	}
 	return ""
 }
+
+// TakesPartField is the metadata key set where the thread's participants list
+// alone brought the event to its recipient.
+const TakesPartField = "takes_part"
 
 // RepoIDField is the metadata key carrying the repository's numeric id: the
 // one part of an item's identity a rename or a transfer does not change.

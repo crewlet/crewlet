@@ -10,13 +10,13 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// A TURN'S COST IS ITS PHASES AND ITS IN-TURN AUXILIARY SPEND, never a record
-// of another stage that names it.
+// A TURN'S COST IS ITS PHASES AND ITS EXECUTOR'S LAUNCHES, never an auxiliary
+// record that names it, of this build's stages or a newer one's.
 //
 // Only the first is what the work cost. Summed whole, the list's tokens column
 // and its `sort=-tokens` would rank a turn by spend that served no turn, and
 // name that record's model as one the turn ran on.
-func TestATurnsCostLeavesOtherStagesOut(t *testing.T) {
+func TestATurnsCostLeavesAuxiliaryRecordsOut(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
 	base := time.Now().UTC().Add(-time.Hour)
@@ -36,11 +36,11 @@ func TestATurnsCostLeavesOtherStagesOut(t *testing.T) {
 		at        time.Duration
 		total     int
 	}{
-		{"in-turn", "claude-haiku-4-5", types.AuxStageTurn, 500 * time.Millisecond, 300},
-		{"background", "a-background-model", types.AuxStageBackground, 10 * time.Second, 5000},
+		{"newer", "claude-haiku-4-5", "a_newer_stage", 500 * time.Millisecond, 300},
+		{"operator", "an-assistants-model", types.AuxStageOperator, 10 * time.Second, 5000},
 	} {
 		payload, err := json.Marshal(types.AuxiliarySpend{
-			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxWakeTriage,
+			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxIntake,
 			TurnID: "t-1", Model: aux.model, Calls: 1,
 			InputTokens: aux.total, TotalTokens: aux.total,
 		})
@@ -65,15 +65,14 @@ func TestATurnsCostLeavesOtherStagesOut(t *testing.T) {
 		t.Fatalf("turns = %+v, want the one", got)
 	}
 	one := got[0]
-	if one.TotalTokens != 220+300 || one.InputTokens != 200+300 {
-		t.Errorf("the turn costs %d (%d in), want 520 (500 in): its two phases and "+
-			"its in-turn call, without the 5000 of the background record", one.TotalTokens,
-			one.InputTokens)
+	if one.TotalTokens != 220 || one.InputTokens != 200 {
+		t.Errorf("the turn costs %d (%d in), want 220 (200 in): its two phases, without "+
+			"the 5300 of the auxiliary records", one.TotalTokens, one.InputTokens)
 	}
 	named := splitModels(one.Models)
 	slices.Sort(named)
-	if want := []string{"claude-haiku-4-5", "claude-opus-5"}; !slices.Equal(named, want) {
-		t.Errorf("models = %q, want exactly %q — the background record's model is not one the "+
+	if want := []string{"claude-opus-5"}; !slices.Equal(named, want) {
+		t.Errorf("models = %q, want exactly %q — an auxiliary record's model is not one the "+
 			"turn ran on", named, want)
 	}
 	if one.Phases != 2 {
@@ -81,7 +80,7 @@ func TestATurnsCostLeavesOtherStagesOut(t *testing.T) {
 	}
 
 	// AND THE ORDER BY TOKENS IS THE SAME SUM: a second turn that cost more
-	// than this one's phases but less than its phases with the background record
+	// than this one's phases but less than its phases with the auxiliary records
 	// added ranks above it.
 	seedTurn(t, log, "t-2", base.Add(time.Minute), "PM", func(rec *store.EventRecord, _ int) {
 		payload, err := json.Marshal(map[string]any{
@@ -98,20 +97,20 @@ func TestATurnsCostLeavesOtherStagesOut(t *testing.T) {
 		t.Fatalf("Turns by tokens: %v", err)
 	}
 	if len(ranked) != 2 || ranked[0].TurnID != "t-2" {
-		t.Errorf("by tokens = %v, want t-2 (820) above t-1 (520): the background record's "+
-			"5000 is no part of t-1's cost", turnIDs(ranked))
+		t.Errorf("by tokens = %v, want t-2 (820) above t-1 (220): the auxiliary records' "+
+			"5300 is no part of t-1's cost", turnIDs(ranked))
 	}
 
 	// AND THE MODEL FILTER IS THE MODELS COLUMN'S OWN PREDICATE: a turn is
-	// listed for a model its row names, and for no model only its
-	// background record used — the reader filtered for it would find a row saying
-	// it never ran on it.
+	// listed for a model its row names, and for no model only an auxiliary
+	// record used — the reader filtered for it would find a row saying it never
+	// ran on it.
 	for _, tc := range []struct {
 		model string
 		want  []string
 	}{
-		{"a-background-model", nil},
-		{"claude-haiku-4-5", []string{"t-1"}},
+		{"an-assistants-model", nil},
+		{"claude-haiku-4-5", nil},
 		{"claude-opus-5", []string{"t-2", "t-1"}},
 	} {
 		filtered, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Model: tc.model})
