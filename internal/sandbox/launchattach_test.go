@@ -150,9 +150,9 @@ func TestTheBoxBeforesHostIsToldOnceTheRowNamesTheNewBox(t *testing.T) {
 		t.Fatalf("ClaimForResume = %v, %v", won, err)
 	}
 	named := ""
-	rig.coordinator.nudge = func(context.Context, Nudge) {
+	rig.coordinator.nudge = func(ctx context.Context, _ Nudge) {
 		if named == "" {
-			named = rig.get("t1").SandboxID
+			named = rig.getIn(ctx, "t1").SandboxID
 		}
 	}
 	res, err := rig.coordinator.Launch(t.Context(), rig.manager, launchReq("t1"))
