@@ -1222,8 +1222,8 @@ const (
 	// NextBoxRestored is the box the last turn left, its home sealed and
 	// restored into a new box of the same setup.
 	NextBoxRestored NextBox = "restored"
-	// NextBoxTaken is a new box, the one the last turn left having gone on
-	// with another conversation's turn.
+	// NextBoxTaken is a new box, another turn having taken the one the last turn
+	// left: another conversation's, or one of this one whose launch was cut.
 	NextBoxTaken NextBox = "taken"
 	// NextBoxElsewhere is a new box, the one the last turn left being kept on
 	// the node the seat ran on then.
@@ -1312,8 +1312,7 @@ func BuildNextTurn(m NextTurn) string {
 		w.WriteString("\n\n## This " + said.turn + " is in a new box\n")
 		switch m.Box {
 		case NextBoxTaken:
-			w.WriteString("The box your last " + said.turn + " left went on with another conversation's " +
-				said.turn + ". ")
+			w.WriteString("Another " + said.turn + " took the box your last " + said.turn + " left. ")
 		case NextBoxElsewhere:
 			w.WriteString("The box your last " + said.turn + " left is kept on the node your seat ran on " +
 				"then, and this " + said.turn + " runs on another. " + unmovedSaid(m.Unmoved, said.turn))

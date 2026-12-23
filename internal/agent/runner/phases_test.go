@@ -337,6 +337,8 @@ type buildOpts struct {
 	// answer is the engine's read of a pickup's answer
 	// (runner.Config.PickupAnswer).
 	answer func(context.Context) (types.PickupAnswer, error)
+	// left reads how the turn's task ended for its seat ([runner.Config.TaskLeft]).
+	left func(context.Context) (*prompts.TaskLeft, error)
 
 	// runs is the runs in flight around the run ([runner.Config.Runs]).
 	runs runner.RunsAround
@@ -426,6 +428,7 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Task:              task,
 		Reply:             waiting,
 		PickupAnswer:      opts.answer,
+		TaskLeft:          opts.left,
 		Launcher:          launcher,
 		Resume:            recordedJob(opts.resume),
 		Fence:             opts.fence,

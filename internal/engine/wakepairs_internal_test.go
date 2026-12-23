@@ -223,7 +223,7 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped, r
 
 	state := map[string]string{"1": first, "w1": first, "2": second, "w2": second, "-": runAsksPerson}[want]
 	asks := first == runAsksPerson || second == runAsksPerson && conversation == "chat:C1"
-	memo := newRouteMemo()
+	route := newSeatRoute()
 	for n, by := range []string{"ceo", "lead", "boss", "peer"} {
 		answers := by == "ceo" && asks
 		if answers && !capped {
@@ -242,7 +242,7 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped, r
 		}
 		var at besideAnswer
 		if capped || routed {
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
 		} else {
 			var err error
 			if at, err = r.e.beside(ctx, "swe", []*events.Event{ev}); err != nil {
@@ -299,7 +299,7 @@ func TestARunWithItsAnswerComesAfterTheOneAtWork(t *testing.T) {
 	r.wroteIn(t, "run-2", "chat:C1")
 	r.runs.store = runsUnder{PendingStore: r.store, status: sandbox.StatusAnswered, turn: "run-1"}
 	ev := r.writes(t, "peer", 7)
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 	if !slices.Contains(r.idsOn(t, "run-2"), ev.ID.String()) || len(r.idsOn(t, "run-1")) != 0 {
 		t.Errorf("run-1 holds %v and run-2 %v, want the message on the run at work", r.idsOn(t, "run-1"),
 			r.idsOn(t, "run-2"))
@@ -325,14 +325,14 @@ func TestAStopWrittenAsARunIsAboutToWaitReachesTheRunItWaitsFor(t *testing.T) {
 				r.putIn(t, "run-1", state, "run-2")
 				r.recount(t, "run-2")
 				ran := func() [][]string { return nil }
-				memo := newRouteMemo()
+				route := newSeatRoute()
 				if !capped {
 					ran = subscribeBeside(t, r)
 				}
 				ev := r.writes(t, "lead", 7)
 				look := func(when string) {
 					if capped {
-						r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+						r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route)
 					}
 					if on1, on2 := r.idsOn(t, "run-1"), r.idsOn(t, "run-2"); len(on1) != 0 ||
 						!slices.Equal(on2, []string{ev.ID.String()}) || len(ran()) != 0 {

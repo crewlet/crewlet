@@ -333,7 +333,7 @@ func TestAReconnectToAServerBelowTheContractIsNamed(t *testing.T) {
 			}
 			t.Cleanup(nc.Close)
 			var logged bytes.Buffer
-			reconnectWatch{log: slog.New(slog.NewTextHandler(&logged, nil))}.reconnected(nc)
+			newReconnectWatch(slog.New(slog.NewTextHandler(&logged, nil))).reconnected(nc)
 			line := logged.String()
 			if got := strings.Contains(line, "jetstream_max_payload_below_contract"); got != tc.logged {
 				t.Fatalf("a reconnect to a server announcing %d logged %q, want a "+

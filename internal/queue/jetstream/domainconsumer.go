@@ -443,10 +443,10 @@ func (c *DomainConsumer) putBack(ctx context.Context, cons jetstream.Consumer,
 // ONLY ONCE NO REQUEST OF THE OLD PULL STANDS. The broker serves those first, so the records
 // put back would go to an inbox nobody reads.
 //
-// NO ANSWER, all a server before 2.14 gives, is followed by a rebuild in the same call, and is
-// not a move not carried out. One that lands behind that, or behind the next move, sets the
-// reader back: its next delivery is out of the pull's count, so it is put back once more, with
-// records handed over twice and none skipped.
+// NO ANSWER is followed by a rebuild in the same call, and is not a move not carried out. One
+// that lands behind that, or behind the next move, sets the reader back: its next delivery is
+// out of the pull's count, so it is put back once more, with records handed over twice and none
+// skipped.
 func (c *DomainConsumer) move(ctx context.Context, cons jetstream.Consumer, after uint64) error {
 	c.mu.Lock()
 	p, vain := c.pull, c.vain

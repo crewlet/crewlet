@@ -1215,18 +1215,17 @@
 //
 // A box is asked its harness's release before a run continues a session in it
 // ([Runner.CheckCarry], [Runner.CheckInPlace]) or its point is read
-// ([Runner.ReadBoxPoint]). The answer holds only while it names the release
-// the run runs, so:
+// ([Runner.ReadBoxPoint]). It holds only while it names the release the run
+// runs, so:
 //   - Every read runs under its launch's switches ([releaseAsk]): the unsets
-//     and pins of the harness's [Harness.Output] and [Harness.Pins], never a
-//     list beside them. Copilot 1.0.129 with auto-update on runs a newer
-//     cached package (measured). No pin a request moves (a model, an
-//     endpoint) picks a release.
+//     and pins of [Harness.Output] and [Harness.Pins], never a list beside
+//     them. Copilot on auto-update runs a newer cached package
+//     (measured); Hermes is asked in a home of its own ([hermesReleaseRead]).
+//     No pin a request moves (a model, an endpoint) picks a release.
 //   - No release changes under a session: Claude Code updates itself in the
-//     background by default, so every Claude Code run pins
-//     DISABLE_AUTOUPDATER=1 in the wrapper ([claudeSessionLayout]) and its
-//     settings pin ([claudeSettingsPin]), a managed settings file still
-//     winning.
+//     background, so each of its runs pins DISABLE_AUTOUPDATER=1 in the
+//     wrapper ([claudeSessionLayout]) and its settings ([claudeSettingsPin]),
+//     a managed settings file still winning.
 //
 // # A run ends on request
 //

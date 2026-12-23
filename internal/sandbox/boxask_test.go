@@ -354,107 +354,91 @@ func TestAnAskSealsOnlyUnderItsLicence(t *testing.T) {
 	})
 }
 
-// attachHook is a [PendingStore] that calls at once a launch attaches its box,
-// before its row names it.
-type attachHook struct {
-	PendingStore
-	at func()
+// stillTaken asks c for box, which a turn has taken, and wants it left where it is.
+func stillTaken(t *testing.T, c *Coordinator, ask ArchiveAsk, box string, provider *sealingProvider,
+	sealed *sealedLog) {
+
+	t.Helper()
+	reply := asking(t.Context(), t, c, ask)
+	if boxes, _ := c.sealing(); len(boxes) > 0 {
+		t.Fatalf("a seal was queued: %v", boxes)
+	}
+	if got := <-reply; got.Code != BoxArchiveUnsealed || got.Loss != executorkeep.BoxTaken {
+		t.Errorf("answered %+v, want %s %s", got, BoxArchiveUnsealed, executorkeep.BoxTaken)
+	}
+	if _, named := sealed.row(ask.Request.BaseTurn); named {
+		t.Error("the log names the box's archive")
+	}
+	if slices.Contains(provider.KilledIDs(), box) {
+		t.Error("the box was deleted")
+	}
 }
 
-func (s attachHook) AttachSandbox(ctx context.Context, turnID string, box BoxRef, fence Fence) error {
-	s.at()
-	return s.PendingStore.AttachSandbox(ctx, turnID, box, fence)
-}
-
-// A BOX THE ASKING TURN ITSELF TOOK AND NEVER RAN IN MOVES WITH IT: its launch
-// was cut here after the take and is made again on another node, which asks for
-// the box. It stays where the turn's row names it, or a launch of the turn is
-// still readying it here, and where the row cannot be read nothing is sealed.
+// A BOX A TURN HAS TAKEN IS SEALED FOR NOBODY, the turn that took it included:
+// the ask is answered taken, nothing is named, and the box is left alone.
 //
-// Mutations: refuse any taken box, and the first asker starts fresh while the
-// watch deletes the box; seal whatever the turn does here, and a box in use is.
-func TestABoxTheAskingTurnTookAndNeverRanInIsSealedForIt(t *testing.T) {
+// Mutation: seal the box for the turn that took it.
+func TestATakenBoxIsSealedForNobody(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		taker  string
-		row    func(box string) (PendingRun, bool, error)
-		launch bool
-		want   BoxArchiveCode
-		loss   executorkeep.BoxLoss
-	}{
-		"its row elsewhere": {want: BoxArchiveSealed, row: func(string) (PendingRun, bool, error) {
-			return PendingRun{TurnID: "next-t2", Status: StatusLaunching, LaunchNode: "node-b"}, true, nil
-		}},
-		"no row yet": {want: BoxArchiveSealed, row: func(string) (PendingRun, bool, error) {
-			return PendingRun{}, false, nil
-		}},
-		"its row naming the box": {want: BoxArchiveUnsealed, loss: executorkeep.BoxTaken,
-			row: func(box string) (PendingRun, bool, error) {
-				return PendingRun{TurnID: "next-t2", Status: StatusRunning, SandboxID: box}, true, nil
-			}},
-		"its row unread": {want: BoxArchiveUnsealed, loss: executorkeep.BoxFailed,
-			row: func(string) (PendingRun, bool, error) { return PendingRun{}, false, errRefusedCall }},
-		"taken by another turn": {taker: "t9", want: BoxArchiveUnsealed, loss: executorkeep.BoxTaken},
-	} {
+	for name, taker := range map[string]string{"another turn took it": "t9", "the asking turn took it": ""} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, store, _, m, sealed := sealingNode(t, 32<<30)
-				c := rig.coordinator
 				kept := askedBox(t, rig, m, logbook, "t2", "b1")
 				ask := askOf(kept, nil)
-				if lost, err := store.Take(t.Context(), kept.Box, "t2", cmp.Or(tc.taker, ask.Request.Turn)); err != nil ||
+				if lost, err := store.Take(t.Context(), kept.Box, "t2", cmp.Or(taker, ask.Request.Turn)); err != nil ||
 					lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
 				}
-				c.pending = &watchedStore{PendingStore: rig.pending, row: func(string) (PendingRun, bool, error) {
-					return tc.row(kept.Box)
-				}}
-				reply := asking(t.Context(), t, c, ask)
-				if tc.want == BoxArchiveSealed {
-					sealNext(t, c, kept.Box)
-				}
-				got := <-reply
-				if got.Code != tc.want || got.Loss != tc.loss {
-					t.Errorf("answered %+v, want %s %s", got, tc.want, tc.loss)
-				}
-				if _, named := sealed.row("t2"); named != (tc.want == BoxArchiveSealed) {
-					t.Errorf("the log names the box's archive: %v", named)
-				}
-				if gone := slices.Contains(provider.KilledIDs(), kept.Box); gone != (tc.want == BoxArchiveSealed) {
-					t.Errorf("the box was deleted: %v", gone)
-				}
+				stillTaken(t, rig.coordinator, ask, kept.Box, provider, sealed)
 			})
 		})
 	}
-	t.Run("a launch of it readying the box here", func(t *testing.T) {
-		t.Parallel()
-		inBubble(t, func(t *testing.T) {
-			rig, logbook, _, _, _, m, _ := sealingNode(t, 32<<30)
-			c := rig.coordinator
-			kept := askedBox(t, rig, m, logbook, "t2", "b1")
-			logbook.mu.Lock()
-			base := logbook.rows["t2"].TurnRow
-			logbook.mu.Unlock()
-			ask := askOf(kept, nil)
-			asked := false
-			c.pending = attachHook{PendingStore: rig.pending, at: func() {
-				asked = true
-				if reply := c.SealAsked(t.Context(), ask); reply.Code != BoxArchiveUnsealed ||
-					reply.Loss != executorkeep.BoxTaken {
-					t.Errorf("an ask for a box its turn is readying here = %+v, want taken", reply)
-				}
-				if boxes, _ := c.sealing(); len(boxes) > 0 {
-					t.Errorf("a seal was queued: %v", boxes)
-				}
-			}}
-			launchBase(t, rig, m, logbook, ask.Request.Turn, base, nil)
-			if !asked || rig.get(ask.Request.Turn).SandboxID != kept.Box {
-				t.Fatalf("the launch did not take the kept box (asked %v)", asked)
-			}
-			if len(c.kept.taking) != 0 {
-				t.Errorf("launches still counted under way: %v", c.kept.taking)
-			}
-		})
+}
+
+// A TURN THAT GOES ON ELSEWHERE does not get back the box it took before: its
+// seat moved to another node, whose launch of the turn asks the first for it.
+//
+// Mutation: seal the box for the turn that took it, once its row names another.
+func TestATurnThatWentOnElsewhereLeavesTheBoxItTook(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+		_, _, elsewhere, _, _, there, _ := sealingNode(t, 32<<30)
+		elsewhere.next = 100 // ids of its own, as two nodes' boxes have
+		kept := askedBox(t, rig, m, logbook, "t2", "b1")
+		logbook.mu.Lock()
+		base := logbook.rows["t2"].TurnRow
+		logbook.mu.Unlock()
+		ask := askOf(kept, nil)
+		launchBase(t, rig, m, logbook, ask.Request.Turn, base, nil)
+		if ran := rig.get(ask.Request.Turn); ran.SandboxID != kept.Box {
+			t.Fatalf("the premise: the turn runs in %q, not in the kept box %q", ran.SandboxID, kept.Box)
+		}
+		rig.suspend(ask.Request.Turn)
+
+		first, opts := rig.coordinator, rig.opts
+		lease := Fence{Owner: "node-b:2", Epoch: rigLease.Epoch + 1}
+		opts.Lease = leased(lease)
+		next, err := NewCoordinator(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(next.Stop)
+		next.SetManager(there)
+		next.node, next.keep, next.sessions, next.restore = "node-b", first.keep, first.sessions, first.restore
+		next.beginBudget, next.endWait, next.endPoll = first.beginBudget, first.endWait, first.endPoll
+		next.kept.heads, next.kept.meter, next.kept.archives = first.kept.heads, first.kept.meter, first.kept.archives
+		if err := next.RecoverSeat(t.Context(), "swe", lease.Owner, lease.Epoch, rigInbox, nil); err != nil {
+			t.Fatalf("RecoverSeat: %v", err)
+		}
+		if _, err := next.Launch(t.Context(), there, launchReq(ask.Request.Turn)); err != nil {
+			t.Fatalf("the turn's launch on the other node: %v", err)
+		}
+		if now := rig.get(ask.Request.Turn); now.SandboxID == kept.Box || now.LaunchNode != "node-b" {
+			t.Fatalf("the premise: the turn runs in %q on %q, want another box on node-b", now.SandboxID, now.LaunchNode)
+		}
+		stillTaken(t, first, ask, kept.Box, provider, sealed)
 	})
 }

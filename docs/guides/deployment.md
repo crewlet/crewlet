@@ -834,7 +834,17 @@ Each attempt gets **5 seconds** to connect and 5 more for TLS and the NATS hands
 
 **The servers must wait as long for a node's CONNECT.** A NATS server cuts a connection whose CONNECT has not arrived within its authorization timeout (2 seconds by default, counted from when it took the connection). The CONNECT follows the server's INFO across the link, so behind a deep queue it arrives later and a node whose connection dropped there is cut before it can authenticate, every time. Set `authorization { timeout: 5 }` in every server's configuration.
 
-**Run NATS server 2.14 or newer.** An older one doesn't know the request that moves a data node's reader back to its checkpoint after a lost delivery: the node waits 1.5 seconds for its answer each time, then deletes the reader and creates it again, which needs the cluster's metadata leader ([what moves a reader](replication.md#a-node-resumes-from-its-rows-never-from-its-reader)).
+**Run NATS server 2.14.10 or a later 2.14 release, or 2.15.3 or newer.** An older one deletes its copy of a whole stream when it cannot read one of that stream's files at a restart. On a single server that is the only copy, and the next node to boot gets a new, empty stream. 2.15.0 to 2.15.2 still do this. A node refuses to start on such a server, and on one whose version it cannot read:
+
+```text
+engine: stream: connect nats: jetstream: an external NATS server must run 2.14.10 or a later 2.14 release, or 2.15.3 or newer: the NATS server at nats://nats-1.internal:4222 runs 2.15.1, which deletes its copy of a whole stream when it cannot read one of that stream's files at a restart, the only copy where one server holds it: upgrade every server of that cluster
+```
+
+A pre-release counts as older than the release it names, so `2.15.3-RC.1` is refused.
+
+The refusal judges only the server a connection is on when its dial completes, which is the leaf node where one stands in front of the cluster. An older server met any other way is logged and not refused, as `jetstream_server_release_unsupported` at `ERROR` with its name and version: one a node reconnects to, once per connection, and one that leads an event stream or a state log when a node starts. A server that leads none of them at that moment is not seen.
+
+**Upgrade every server first, then Crewlet.** Until the last server is done, a node that starts may be refused, so name only the upgraded ones in `stream.url`. A node already running is not stopped.
 
 **Nothing on the way may terminate TCP.** The node reads its own sockets to tell a link still carrying a large message from one carrying nothing (what it read, and what the server's kernel acknowledged), so a buffering proxy between node and servers, a service mesh's sidecar among them, acknowledges for the servers and hides which. Exclude the servers' client port from mesh capture, as a [satellite's leaf link](satellite-nodes.md#what-a-satellite-still-needs) does.
 

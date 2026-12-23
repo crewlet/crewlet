@@ -980,7 +980,7 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 			value.AcquiredAt = mine.value.AcquiredAt
 			if opts.Preferred != "" && opts.Preferred != mine.value.Preferred {
 				// The hint moved within the tenure: pin it on the epoch record FIRST,
-				// so that bucket is never behind (PreferredResources reads only it).
+				// so that bucket is never behind (PreferredNodes reads only it).
 				if err = s.counter.pin(ctx, coord.CounterResource(resource), opts.Preferred); err != nil {
 					return claimed{}, err
 				}
@@ -1549,21 +1549,20 @@ func (s *Store) listLive(ctx context.Context, lanes []*lane,
 	return out, nil
 }
 
-// PreferredResources returns resources of this class whose hint names nodeID,
-// LAPSED ones included: the hint exists for a node back from a restart finding
-// the seats it had warm. So it reads only the EPOCHS bucket, which has no TTL:
-// every live lease has an epoch record, and every hint change writes it BEFORE
-// the lease record, so that bucket is never behind, whichever lane the lease
-// is in.
-func (s *Store) PreferredResources(ctx context.Context, class coord.Class, nodeID string) (map[string]struct{}, error) {
+// PreferredNodes returns the node each resource of this class was last claimed
+// for, LAPSED ones included: the hint exists for a resource nobody holds. So it
+// reads only the EPOCHS bucket, which has no TTL: every live lease has an epoch
+// record, and every hint change writes it BEFORE the lease record, so that bucket
+// is never behind, whichever lane the lease is in.
+func (s *Store) PreferredNodes(ctx context.Context, class coord.Class) (map[string]string, error) {
 	records, err := s.scanResourcesIn(ctx, class)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]struct{}{}
+	out := make(map[string]string, len(records))
 	for _, r := range records {
-		if r.Preferred == nodeID {
-			out[r.Resource] = struct{}{}
+		if r.Preferred != "" {
+			out[r.Resource] = r.Preferred
 		}
 	}
 	return out, nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -80,6 +81,10 @@ func (r *Refusal) Error() string { return r.Said }
 
 // Refuse is a refusal of kind, said.
 func Refuse(kind RefusalKind, said string) error { return &Refusal{Kind: kind, Said: said} }
+
+// DotsOnly reports whether value is dots alone, or empty: no product takes one
+// as an ID in a path, whatever shape its IDs have.
+func DotsOnly(value string) bool { return strings.Trim(value, ".") == "" }
 
 // ErrActHeld is the one failure of an act's lease (a product's Leaser) that
 // means another act on the account holds it: a provider wraps it, and a

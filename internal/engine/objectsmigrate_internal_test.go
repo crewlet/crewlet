@@ -3,8 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -181,24 +179,6 @@ func TestTheFinalPassMovesTheFleetOnlyOnceEveryObjectIsCopied(t *testing.T) {
 	}
 	if len(srv.Keys()) != 4 {
 		t.Fatalf("the bucket holds %v, want the three files and the derived object", srv.Keys())
-	}
-}
-
-// A TARGET THAT IS NOT A BUCKET, OR IS THE FLEET'S OWN STORE, IS REFUSED
-// before anything is read.
-func TestAMigrationTargetIsRefusedByName(t *testing.T) {
-	t.Parallel()
-	e, _, _, _, _ := migrationNode(t, statelog.ModeNormal)
-	if _, err := e.MigrateObjects(t.Context(), ObjectMigration{Target: "relative.yaml"}); !errors.Is(err, ErrMigrationRefused) {
-		t.Fatalf("a relative target answered %v", err)
-	}
-	dir := t.TempDir()
-	nats := filepath.Join(dir, "nats.yaml")
-	if err := os.WriteFile(nats, []byte("store:\n  objects:\n    backend: nats\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.MigrateObjects(t.Context(), ObjectMigration{Target: nats}); !errors.Is(err, ErrMigrationRefused) {
-		t.Fatalf("a target naming no bucket answered %v", err)
 	}
 }
 

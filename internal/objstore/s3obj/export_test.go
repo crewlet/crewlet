@@ -431,7 +431,7 @@ type lateBody struct {
 func (b *lateBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err != nil && b.ctx.Err() != nil {
-		time.Sleep(b.d)
+		time.Sleep(b.d) //fixedwait:simulated a stalled peer still holding a cancelled request's connection open
 	}
 	return n, err
 }
