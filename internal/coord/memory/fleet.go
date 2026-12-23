@@ -53,7 +53,7 @@ type Fleet struct {
 	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
 	follows      map[string]followEntry
 	chatReads    map[string]coord.ChatReadState
-	fires        map[string]map[string]time.Time
+	fires        map[string]map[string]uuid.UUID
 	custody      map[string]string
 	rebases      map[string]rebaseEntry
 	runs         map[string]coord.Record
@@ -329,7 +329,7 @@ func NewFleet() *Fleet {
 		meets:             map[uuid.UUID][]byte{},
 		follows:           map[string]followEntry{},
 		chatReads:         map[string]coord.ChatReadState{},
-		fires:             map[string]map[string]time.Time{},
+		fires:             map[string]map[string]uuid.UUID{},
 		custody:           map[string]string{},
 		rebases:           map[string]rebaseEntry{},
 		runs:              map[string]coord.Record{},
@@ -1087,27 +1087,27 @@ func (f *Fleet) toldOfMeet(id uuid.UUID, raw []byte) {
 
 // ---- the scheduled-fire claims ----------------------------------------- //
 
-// ClaimFire records one runner's claim on a minute, reporting whether this
-// call wrote it.
+// ClaimFire records one runner's claim on a minute, reporting whether claim
+// holds it.
 //
 // KEPT BY MINUTE, each minute's runners together, which is the shape the KV
 // backend's keys have and what lets [Fleet.FireMinuteClaimed] answer without
 // reading every claim.
-func (f *Fleet) ClaimFire(_ context.Context, minute, runner string, at time.Time) (bool, error) {
-	if minute == "" {
-		return false, errors.New("coord/memory: a fire claim needs a minute")
+func (f *Fleet) ClaimFire(_ context.Context, minute, runner string, claim uuid.UUID, _ time.Time) (bool, error) {
+	if minute == "" || claim == uuid.Nil {
+		return false, errors.New("coord/memory: a fire claim needs a minute and an id")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	runners := f.fires[minute]
-	if _, taken := runners[runner]; taken {
-		return false, nil
+	if holder, taken := runners[runner]; taken {
+		return holder == claim, nil
 	}
 	if runners == nil {
-		runners = map[string]time.Time{}
+		runners = map[string]uuid.UUID{}
 		f.fires[minute] = runners
 	}
-	runners[runner] = at.UTC()
+	runners[runner] = claim
 	return true, nil
 }
 

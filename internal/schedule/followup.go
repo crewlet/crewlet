@@ -111,9 +111,9 @@ func followUpDispatch(f executordomain.FollowUp, seat *org.Role, agentID uuid.UU
 
 // fireFollowUps fires every follow-up due by at, reading every page: a page
 // whose fires cannot be sent yet (a mailbox not confirmed, a claim unknown)
-// stays due for the next tick and never hides the rest. Returns how many were
-// published.
-func (s *Scheduler) fireFollowUps(ctx context.Context, company *org.Organization, at time.Time) int {
+// stays due for the next tick and never hides the rest, unless the store has
+// answered nothing until askBy. Returns how many were published.
+func (s *Scheduler) fireFollowUps(ctx context.Context, company *org.Organization, at, askBy time.Time) int {
 	if s.followUps == nil {
 		return 0
 	}
@@ -130,7 +130,10 @@ func (s *Scheduler) fireFollowUps(ctx context.Context, company *org.Organization
 			return fired
 		}
 		for _, f := range page {
-			if s.fireFollowUp(ctx, company, f, at) == fireSent {
+			if ctx.Err() != nil || !now().Before(askBy) {
+				return fired
+			}
+			if s.fireFollowUp(ctx, company, f, at, askBy) == fireSent {
 				fired++
 			}
 		}
@@ -147,7 +150,7 @@ func (s *Scheduler) fireFollowUps(ctx context.Context, company *org.Organization
 // between its claim and its publish, a peer's duty mid-send) is sent again
 // under the same event id ([FollowUpEventID]).
 func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization, f executordomain.FollowUp,
-	at time.Time) fireOutcome {
+	at, askBy time.Time) fireOutcome {
 	fire, loc, err := followUpFire(f, at)
 	if err != nil {
 		// The writer refused a cron or zone that does not parse, so this is
@@ -190,11 +193,12 @@ func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization,
 		if mailErr := s.mailboxes.ConfirmMailbox(ctx, agentID); mailErr != nil {
 			log.WarnContext(ctx, "followup_fire_deferred", "handle", f.Handle, "followup", f.ID.String(),
 				"fire_label", label, "error", mailErr)
-			return fireDeferred
+			return fireWaits
 		}
 	}
 	d := s.dispatcher()
 	wake := followUpDispatch(f, seat, agentID, key, fire)
+	wake.askBy = askBy
 	sent := d.dispatch(ctx, wake)
 	if sent.status == dispatchHeld {
 		sent = d.send(ctx, wake, d.trace(ctx))

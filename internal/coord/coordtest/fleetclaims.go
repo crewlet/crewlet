@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -457,9 +459,15 @@ var ledgerCases = []fleetCase{{
 
 // ---- the scheduled-fire claims ----------------------------------------- //
 
+// claimFire is one claim of its own, as another node's or another tick's is.
 func (h *fleetHarness) claimFire(minute, runner string, at time.Time) bool {
 	h.t.Helper()
-	won, err := h.f.ClaimFire(h.ctx, minute, runner, at)
+	return h.claimFireAs(uuid.New(), minute, runner, at)
+}
+
+func (h *fleetHarness) claimFireAs(claim uuid.UUID, minute, runner string, at time.Time) bool {
+	h.t.Helper()
+	won, err := h.f.ClaimFire(h.ctx, minute, runner, claim, at)
 	if err != nil {
 		h.t.Fatalf("ClaimFire(%s, %q): %v", minute, runner, err)
 	}
@@ -489,6 +497,27 @@ var fireCases = []fleetCase{{
 		// A different node, a different tick, the same identity.
 		if h.claimFire(minute, "cto", h.now().Add(time.Minute)) {
 			h.t.Error("the same fire was claimed twice, so every company gets two standups")
+		}
+	},
+}, {
+	// A claim whose answer was lost may have landed. Its maker asks again
+	// under the same id and has to be told the fire is its own: refused, it
+	// drops a fire nobody else sends either.
+	name: "a claim asked again finds itself, and nobody else's",
+	fn: func(h *fleetHarness) {
+		minute := "role|cto|standup|20260314T0900"
+		mine := uuid.New()
+		if !h.claimFireAs(mine, minute, "cto", h.now()) {
+			h.t.Fatal("the first claim lost")
+		}
+		if !h.claimFireAs(mine, minute, "cto", h.now().Add(time.Minute)) {
+			h.t.Error("a claim asked again was refused its own record")
+		}
+		if h.claimFire(minute, "cto", h.now()) {
+			h.t.Error("another claim was granted a fire that is held")
+		}
+		if !h.claimFireAs(mine, minute, "cto-2", h.now()) {
+			h.t.Error("the id is one runner's claim and refused another runner's fire")
 		}
 	},
 }, {
@@ -586,7 +615,10 @@ var fireCases = []fleetCase{{
 	// matters as much: answered "unclaimed", it writes a skip.
 	name: "an unnamed minute is an error, not a lost race or an empty answer",
 	fn: func(h *fleetHarness) {
-		won, err := h.f.ClaimFire(h.ctx, "", "cto", h.now())
+		if won, err := h.f.ClaimFire(h.ctx, "role|cto|standup|20260314T0900", "cto", uuid.Nil, h.now()); err == nil || won {
+			h.t.Errorf("a claim with no id = %v, %v; want an error, since every such claim is the same one", won, err)
+		}
+		won, err := h.f.ClaimFire(h.ctx, "", "cto", uuid.New(), h.now())
 		if err == nil {
 			h.t.Error("ClaimFire accepted an empty minute")
 		}

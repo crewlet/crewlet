@@ -316,7 +316,7 @@ So every node creates the subscription behind **every agent seat in the company*
 
 - the inbound router NAKs the delivery and the broker redelivers it;
 - a park's NAK returns the partition;
-- the scheduler confirms the seat's mailbox **before** it claims the fire, so a refusal leaves nothing behind, and a deferred fire is retried on the next tick (see [Scheduling](scheduling.md#fires-that-wait-for-a-seats-mailbox)).
+- the scheduler confirms the seat's mailbox **before** it claims the fire, so a refusal leaves nothing behind, and a deferred fire is retried on the next tick (see [Scheduling](scheduling.md#fires-that-wait-to-be-claimed)).
 
 So a trigger aimed at a seat nobody is running yet **waits** instead of vanishing:
 

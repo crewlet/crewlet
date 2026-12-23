@@ -251,6 +251,13 @@ func (h *harness) lastTick() time.Time {
 	return h.s.lastTick
 }
 
+// waiting is how many fires were found due and are not settled.
+func (h *harness) waiting() int {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	return len(h.s.waiting)
+}
+
 func (h *harness) tick(now time.Time) int {
 	h.t.Helper()
 	return h.s.Tick(h.t.Context(), now)
@@ -529,8 +536,8 @@ func TestAHandleNamingNoSeatDoesNotBurnTheClaim(t *testing.T) {
 	// still be able to fire, so nothing may be claimed.
 	h := build(t, roleOrg())
 	entry := Entries(h.currentOrg())[0]
-	loc := time.UTC
-	if h.s.fire(t.Context(), h.currentOrg(), entry, "ghost", tickAt(9, 0, 0), loc) != fireNotSent {
+	ghost := dueFire{entry: entry, handle: "ghost", at: tickAt(9, 0, 0), loc: time.UTC, claim: uuid.New()}
+	if h.s.fire(t.Context(), h.currentOrg(), ghost, now().Add(claimBudget)) != fireNotSent {
 		t.Fatal("fire to an unknown handle reported success")
 	}
 	if got := h.ledger.count(); got != 0 {
@@ -897,7 +904,7 @@ func TestTwoRestartsAfterAMissedTickRecordOneSkip(t *testing.T) {
 // AN UNREADABLE LEDGER RECORDS NOTHING. Nothing is dispatched either way, and
 // the choice is between a history row missing and a history row invented: a
 // skip written without knowing whether the fire ran is a miss that may never
-// have happened.
+// have happened. The next tick asks again, and records it then.
 func TestAnUnreadableMinuteRecordsNoSkip(t *testing.T) {
 	t.Parallel()
 	h := build(t, roleOrg())
@@ -907,6 +914,13 @@ func TestAnUnreadableMinuteRecordsNoSkip(t *testing.T) {
 	}
 	if got := h.ledger.count(); got != 0 {
 		t.Fatalf("the tick made %d claim(s) on a minute it could not read, want none", got)
+	}
+	h.ledger.readErr = nil
+	h.tick(tickAt(17, 0, 10))
+	h.tick(tickAt(17, 0, 20))
+	rows := h.ledger.rows(t)
+	if len(rows) != 1 || rows[0].Outcome != OutcomeSkippedCatchup || rows[0].TargetHandle != "" {
+		t.Fatalf("ledger rows once the minute could be read = %v, want one skipped_catchup row", rows)
 	}
 }
 
@@ -1308,12 +1322,9 @@ func TestAnUnreadableLedgerFiresNothing(t *testing.T) {
 	if got := len(h.q.inboxTasks()); got != 0 {
 		t.Fatalf("published %d tasks on an unreadable ledger, want 0", got)
 	}
-	// And the fire is not lost: the window has closed, but the next tick
-	// against a healthy store still has the ledger row absent, so a rewound
-	// window fires it.
+	// And the fire is not lost: it waits for a tick the store answers.
 	h.ledger.err = nil
-	h.seed(tickAt(8, 59, 30))
-	if got := h.tick(tickAt(9, 0, 30)); got != 1 {
+	if got := h.tick(tickAt(9, 0, 40)); got != 1 {
 		t.Fatalf("Tick after recovery = %d, want 1", got)
 	}
 }

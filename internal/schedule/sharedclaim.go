@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // The at-most-once guard, on the fleet.
@@ -30,9 +32,10 @@ import (
 // scheduler whose blast radius nobody can see from its type.
 type FireClaims interface {
 	// ClaimFire records one runner's claim on a minute, reporting whether
-	// THIS caller wrote it. The runner is empty for a catchup skip. An
+	// claim holds it: written by this call, or by an earlier one of the same
+	// claim that went unanswered. The runner is empty for a catchup skip. An
 	// error is UNKNOWN and the caller fails closed.
-	ClaimFire(ctx context.Context, minute, runner string, at time.Time) (bool, error)
+	ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error)
 
 	// FireMinuteClaimed reports whether any claim on the minute is held,
 	// for any runner or for none. An error is UNKNOWN.
@@ -88,7 +91,7 @@ func (c *SharedClaimer) Claim(ctx context.Context, run Run) (bool, error) {
 		at = run.FiredAt.Shown()
 	}
 	minute := FireMinuteKey(run.FireMinute)
-	won, err := c.fires.ClaimFire(ctx, minute, run.TargetHandle, at)
+	won, err := c.fires.ClaimFire(ctx, minute, run.TargetHandle, run.ClaimID, at)
 	if err != nil {
 		return false, fmt.Errorf("schedule: claim %s for runner %q on the fleet: %w",
 			minute, run.TargetHandle, err)

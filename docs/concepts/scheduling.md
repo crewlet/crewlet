@@ -246,8 +246,9 @@ relabeled, so two teams sharing a display name cannot share a fire. Every
 surface that shows a scope shows `scope_name` beside it (the handle, or the
 unit's key, resolved through the running company).
 
-The claim **fails closed**: a coordination store that cannot be read yields no
-dispatch and the next tick retries. This is the opposite polarity to the
+The claim **fails closed**: a coordination store that does not answer yields no
+dispatch, and [the fire waits](#fires-that-wait-to-be-claimed) for a later tick.
+This is the opposite polarity to the
 [completion ledger](seat-ownership.md#the-completion-ledger), deliberately: that
 one asks "has this work been done" (safe answer: re-run), this one "may I start"
 (safe answer: wait).
@@ -419,18 +420,31 @@ The schedule never waits for the answer: it fires whatever its last run is
 doing, as a failing or timed-out run never blocks its next tick
 ([Hard wall-clock timeout](#hard-wall-clock-timeout)).
 
-### Fires that wait for a seat's mailbox
+### Fires that wait to be claimed
 
-A fire is claimed only once its runner seat's mailbox (inbox and priority lane)
-is confirmed, because the claim is spent when written and a seat's inbox drops
-what is published while no mailbox covers it. If the broker refused to make the
-mailbox, the fire is not claimed and the tick keeps its window open, as a
-shedding tick does: the next tick evaluates the window again, leaves claimed
-fires alone, and claims and sends the waiting fire once the mailbox is
-confirmed. Fires of one schedule that waited this way reach the seat together
-and run once, as above. The window is held at most `catchup_max_seconds` (two
-hours by default); a fire still waiting past it is recorded `skipped_catchup`
-under its runner, so it is never lost without a row saying so.
+A due fire that cannot be claimed yet waits on the node that found it, and every
+later tick tries it again, as its schedule then stands in the organization. It
+waits for one of two things:
+
+- **Its runner seat's mailbox** (inbox and priority lane). A fire is claimed only
+  once that is confirmed, because the claim is spent when written and a seat's
+  inbox drops what is published while no mailbox covers it.
+- **The coordination store**, when a claim gets no answer. That claim may have
+  landed all the same, so its record names it: asked again, the node that made it
+  finds its own claim and sends the fire, and every other node is refused. It does
+  so even if the scheduler duty has moved to another node meanwhile.
+
+One tick waits at most ten seconds in all for a store that does not answer, then
+leaves the rest of its fires waiting.
+
+Fires of one schedule that waited reach the seat together and run once, as above.
+A fire waits at most `catchup_max_seconds` (two hours by default). Older, it is
+recorded `skipped_catchup` under its runner once the store can record it, so a
+fire missed in an outage is sent or shown as missed, never both. The same bound
+holds for the fires a node finds after it could not tick for a while. The wait is in
+the node's memory: a restart leaves only what
+[catchup](#missed-tick-catchup) finds, and a fire whose claim had landed
+unanswered is then neither sent nor in the history.
 
 ### A paused seat's fires are skipped
 
@@ -591,7 +605,7 @@ outlives the node and the turn that set it
   schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
   follow-up's id as its scope id and name, the fire's local minute as its label,
   `once` for a one-shot), held while the seat's
-  [mailbox](#fires-that-wait-for-a-seats-mailbox) is unconfirmed, and run under
+  [mailbox](#fires-that-wait-to-be-claimed) is unconfirmed, and run under
   the default [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
   ends a fire, recorded on the log: a one-shot is done, a recurrence moves to its
   next fire. Until then it stays due: while its seat is

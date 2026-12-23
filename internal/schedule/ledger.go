@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
@@ -108,6 +110,12 @@ type FireKey struct {
 type Run struct {
 	FireKey
 
+	// ClaimID names one claim of the fire, minted by whoever makes it and
+	// kept while its answer is outstanding: a claim whose answer was lost may
+	// have landed, and only its id tells it from somebody else's
+	// ([Claimer.Claim]). It is the fleet's alone; no history row keeps it.
+	ClaimID uuid.UUID
+
 	// ScheduledAt is the UTC instant the fire was due — for a catchup run,
 	// the tick being made up rather than the moment it ran.
 	ScheduledAt time.Time
@@ -142,15 +150,17 @@ type Run struct {
 // and a dispatcher that could also delete rows is a dispatcher whose blast
 // radius nobody can see from its type.
 type Claimer interface {
-	// Claim atomically records a fire, reporting whether THIS call wrote the
-	// row. True means the caller owns the fire and dispatches it; false means
-	// the identity already existed (another node's tick, or a pre-restart
+	// Claim atomically records a fire, reporting whether THIS claim holds
+	// it. True means the caller owns the fire and dispatches it; false means
+	// the identity was somebody else's (another node's tick, or a pre-restart
 	// run) and the caller must not.
 	//
 	// An error is UNKNOWN, and callers fail CLOSED on it: "do not fire" is the
 	// one safe answer. That is the opposite polarity of the completion
 	// ledger's, which asks "has this work been done" and so re-runs; this asks
-	// "may I start" and so waits for the next tick.
+	// "may I start" and so asks again on the next tick, under the same
+	// [Run.ClaimID]. An answered claim is never asked again: its id would be
+	// granted a second time. A [Ledger] keeps no id and answers false there.
 	Claim(ctx context.Context, run Run) (bool, error)
 
 	// MinuteClaimed reports whether ANY identity of this minute is claimed:

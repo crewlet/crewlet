@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -20,6 +22,7 @@ func fire(scopeID, name, label, target string) schedule.Run {
 			Scope: types.ScheduleScopeRole, ScopeID: scopeID,
 			ScheduleName: name, FireLabel: label, TargetHandle: target,
 		},
+		ClaimID:     uuid.New(),
 		ScheduledAt: fireAt, FiredAt: fleettime.StoredStarted(fireAt), Outcome: schedule.OutcomeFired,
 	}
 }
@@ -49,7 +52,7 @@ func TestTheDutyMovingDoesNotRefireWhatTheLastHolderClaimed(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("the first claim: won=%v err=%v", won, err)
 	}
-	won, err = second.Claim(ctx, run)
+	won, err = second.Claim(ctx, fire("cto", "standup", "20260314T0900", "cto"))
 	if err != nil {
 		t.Fatalf("the successor's claim: %v", err)
 	}
@@ -119,7 +122,7 @@ func TestADelimiterInANameDoesNotCollideWithItsNeighbour(t *testing.T) {
 
 type refusingFleet struct{ err error }
 
-func (r refusingFleet) ClaimFire(context.Context, string, string, time.Time) (bool, error) {
+func (r refusingFleet) ClaimFire(context.Context, string, string, uuid.UUID, time.Time) (bool, error) {
 	return false, r.err
 }
 
