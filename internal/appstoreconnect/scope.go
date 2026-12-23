@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -21,7 +22,7 @@ import (
 
 // A seat names its apps; every call is held to them (package doc, "Scope").
 // A resource type an app owns is generated from Apple's document
-// (ownedTypes); every owned resource a call names is placed in one of the
+// (topology_gen.go); every owned resource a call names is placed in one of the
 // seat's apps, and any other resource it names needs team_resources.
 
 // ErrUnplaced is a resource the engine could not place in any of the seat's
@@ -126,8 +127,6 @@ func refsOf(raw json.RawMessage) []resourceRef {
 	return nil
 }
 
-// upLink is an owned type's instance read and the to-one relationships it
-// includes toward its app, nearest first (topology_gen.go).
 // topologyTables are the generated placement tables (topology_gen.go).
 type topologyTables struct {
 	owned     map[string]bool
@@ -136,6 +135,8 @@ type topologyTables struct {
 	idFilters map[string]map[string]string
 }
 
+// upLink is an owned type's instance read and the to-one relationships it
+// includes toward its app, nearest first.
 type upLink struct {
 	path string
 	rels []string
@@ -148,6 +149,9 @@ type hop struct {
 	one   bool
 	limit int
 }
+
+// parent is the type of the resource h is read below.
+func (h hop) parent() string { return strings.Split(h.path, "/")[2] }
 
 // listPage is the page most of Apple's lists hold at most.
 const listPage = 200
@@ -165,10 +169,12 @@ const searchPages = 20
 // errElsewhere is a resource its team does not hold: another team may.
 var errElsewhere = errors.New("appstoreconnect: the team does not hold the resource")
 
-// placer places owned resources with the calling agent's own key.
+// placer places owned resources with the calling agent's own key; named are
+// all the resources the call names, the one being placed among them.
 type placer struct {
 	owners *owners
 	key    agentKey
+	named  []namedRef
 }
 
 // appOf is the app owned resource typ/id is in, [teamOwned] for one in no
@@ -247,37 +253,120 @@ func (pl placer) up(ctx context.Context, link upLink, typ, id string) (*resource
 }
 
 // search walks typ's related reads below each of apps looking for typ/id,
-// remembering the owned resources it reads as their app's.
+// remembering the owned resources it reads as their app's. A price point is
+// looked for below its own product alone when the call names one.
 func (pl placer) search(ctx context.Context, typ, id string, apps []string) (string, error) {
 	chain, ok := topology().downward[typ]
 	if !ok {
 		return "", fmt.Errorf("%w: %s %s cannot be placed in an app", ErrUnplaced, typ, id)
 	}
-	for _, app := range apps {
-		parents := []string{app}
-		for depth, h := range chain {
-			var next []string
-			for _, parent := range parents {
-				refs, err := pl.children(ctx, h, parent)
-				if err != nil {
-					return "", err
-				}
-				for _, r := range refs {
-					pl.owners.put(r.Type, r.ID, app)
-					if depth == len(chain)-1 && r.Type == typ && r.ID == id {
-						return app, nil
-					}
-					next = append(next, r.ID)
+	if last := chain[len(chain)-1]; last.limit > listPage {
+		product, err := pl.product(ctx, last.parent())
+		if err != nil {
+			return "", err
+		}
+		if product != nil {
+			app, err := pl.appOf(ctx, product.Type, product.ID, apps)
+			if err != nil {
+				return "", err
+			}
+			for _, territories := range pl.territories() {
+				if found, err := pl.below(ctx, []hop{last}, product.ID, app, typ, id, territories); found || err != nil {
+					return app, err
 				}
 			}
-			parents = next
+			return "", errElsewhere
+		}
+	}
+	for _, app := range apps {
+		if found, err := pl.below(ctx, chain, app, app, typ, id, ""); found || err != nil {
+			return app, err
 		}
 	}
 	return "", errElsewhere
 }
 
-// children are the resources hop reads below parent: one, or a list paged.
-func (pl placer) children(ctx context.Context, h hop, parent string) ([]resourceRef, error) {
+// product is the resource of type typ the call names, or the one a resource it
+// names is directly below (an offer's subscription); nil for neither.
+func (pl placer) product(ctx context.Context, typ string) (*resourceRef, error) {
+	for _, r := range pl.named {
+		if r.Type == typ {
+			return &r.resourceRef, nil
+		}
+	}
+	for _, r := range pl.named {
+		link, ok := topology().upward[r.Type]
+		if !ok {
+			continue
+		}
+		if parent, err := pl.up(ctx, link, r.Type, r.ID); err != nil || parent != nil && parent.Type == typ {
+			return parent, err
+		}
+	}
+	return nil, nil
+}
+
+// territories are the filters a product's price points are read with: the
+// territories the call names, a page or two, then "" for every one, up to
+// twenty pages.
+func (pl placer) territories() []string {
+	var ids []string
+	for _, r := range pl.named {
+		if r.Type == "territories" {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return []string{""}
+	}
+	return []string{strings.Join(ids, ","), ""}
+}
+
+// below walks chain down from parent, a resource of app's or app itself, and
+// reports whether it reaches typ/id, remembering the owned resources it reads
+// as app's: of a list past listPage only those the call names, since one
+// product's price points alone would fill the cache.
+func (pl placer) below(ctx context.Context, chain []hop, parent, app, typ, id, territories string) (bool, error) {
+	parents := []string{parent}
+	for depth, h := range chain {
+		q := url.Values{}
+		if h.limit > listPage {
+			q.Set("fields["+typ+"]", "territory")
+			if territories != "" {
+				q.Set("filter[territory]", territories)
+			}
+		}
+		var next []string
+		for _, parent := range parents {
+			refs, err := pl.children(ctx, h, parent, q)
+			if err != nil {
+				return false, err
+			}
+			found := false
+			for _, r := range refs {
+				if h.limit <= listPage || pl.names(r) {
+					pl.owners.put(r.Type, r.ID, app)
+				}
+				found = found || depth == len(chain)-1 && r.Type == typ && r.ID == id
+				next = append(next, r.ID)
+			}
+			if found {
+				return true, nil
+			}
+		}
+		parents = next
+	}
+	return false, nil
+}
+
+// names reports whether the call names r.
+func (pl placer) names(r resourceRef) bool {
+	return slices.ContainsFunc(pl.named, func(n namedRef) bool { return n.resourceRef == r })
+}
+
+// children are the resources hop reads below parent with query: one, or a list
+// paged.
+func (pl placer) children(ctx context.Context, h hop, parent string, query url.Values) ([]resourceRef, error) {
 	path := strings.Replace(h.path, "{id}", url.PathEscape(parent), 1)
 	if !mayRead(pl.key.role, path) {
 		return nil, fmt.Errorf("%w: reading %s", ErrRole, path)
@@ -285,7 +374,7 @@ func (pl placer) children(ctx context.Context, h hop, parent string) ([]resource
 	var out []resourceRef
 	cursor := ""
 	for range searchPages {
-		q := url.Values{}
+		q := maps.Clone(query)
 		if !h.one {
 			q.Set("limit", strconv.Itoa(max(h.limit, listPage)))
 		}
@@ -318,11 +407,13 @@ func (pl placer) children(ctx context.Context, h hop, parent string) ([]resource
 	return out, nil
 }
 
-// placeOwned is the app among the seat's that owned resource typ/id is in:
-// [teamOwned] for one in no app, a refusal for one elsewhere.
-func (p *Product) placeOwned(ctx context.Context, seat *config.RoleAppStoreConnect, m *made, typ, id string) (string,
-	error) {
-	app, err := placer{owners: p.owners, key: m.key}.appOf(ctx, typ, id, seat.Apps)
+// placeOwned is the app among the seat's that owned resource r, one of the
+// resources m names, is in: [teamOwned] for one in no app, a refusal for one
+// elsewhere.
+func (p *Product) placeOwned(ctx context.Context, seat *config.RoleAppStoreConnect, m *made, r namedRef,
+	named []namedRef) (string, error) {
+	typ, id := r.Type, r.ID
+	app, err := placer{owners: p.owners, key: m.key, named: named}.appOf(ctx, typ, id, seat.Apps)
 	switch {
 	case errors.Is(err, ErrRole):
 		return "", growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("this agent's key holds the %s role, which "+

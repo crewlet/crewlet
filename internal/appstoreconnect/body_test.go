@@ -1,0 +1,255 @@
+package appstoreconnect_test
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/appstoreconnect"
+	"github.com/crewlet/crewlet/internal/growth"
+)
+
+// subscriptions answers a read of app 111's subscriptions, "" for any other:
+// SUB1, whose price points are one page in the USA and one in France, SUB2 and
+// SUB1's promotional offer PO1. No subscription has a retention message, and
+// version V2 is app 222's.
+func (s *store) subscriptions(r *http.Request) string {
+	if r.Method != "GET" {
+		return ""
+	}
+	if id, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/subscriptions/"), "/pricePoints"); ok {
+		q := r.URL.Query()
+		in, cursor := q.Get("filter[territory]"), q.Get("cursor")
+		s.prices = append(s.prices, strings.TrimSpace(id+" "+in+" "+cursor))
+		page := func(next string, of ...string) string {
+			var data []string
+			for _, p := range of {
+				data = append(data, fmt.Sprintf(`{"type": "subscriptionPricePoints", "id": "P-%s"}`, p))
+			}
+			return fmt.Sprintf(`{"data": [%s], "links": {"next": %q}}`, strings.Join(data, ","), next)
+		}
+		switch {
+		case q.Get("limit") != "8000":
+			return ""
+		case id != "SUB1":
+			return page("", id)
+		case in != "":
+			return page("", strings.Split(in, ",")...)
+		case cursor == "2":
+			return page("", "FRA")
+		}
+		return page("https://api.example.com"+r.URL.Path+"?cursor=2", "USA")
+	}
+	return map[string]string{
+		"/v1/apps/111":                    `{"data": {"type": "apps", "id": "111", "attributes": {"bundleId": "com.example.notes"}}}`,
+		"/v1/apps/111/retentionMessages":  `{"data": []}`,
+		"/v1/apps/111/subscriptionGroups": `{"data": [{"type": "subscriptionGroups", "id": "SG1"}]}`,
+		"/v1/subscriptionGroups/SG1/subscriptions": `{"data": [{"type": "subscriptions", "id": "SUB1"},
+			{"type": "subscriptions", "id": "SUB2"}]}`,
+		"/v1/subscriptions/SUB1": `{"data": {"type": "subscriptions", "id": "SUB1", "relationships": {"group": {"data":
+			{"type": "subscriptionGroups", "id": "SG1"}}}}}`,
+		"/v1/subscriptionPromotionalOffers/PO1": `{"data": {"type": "subscriptionPromotionalOffers", "id": "PO1",
+			"relationships": {"subscription": {"data": {"type": "subscriptions", "id": "SUB1"}}}}}`,
+		"/v1/appStoreVersions/V2": `{"data": {"type": "appStoreVersions", "id": "V2", "relationships": {"app": {"data":
+			{"type": "apps", "id": "222"}}}}}`,
+	}[r.URL.Path]
+}
+
+type object = map[string]any
+
+func named(typ, id string) object { return object{"type": typ, "id": id} }
+
+func related(to any) object { return object{"data": to} }
+
+// prepare asks for operation with body, its path's ID where it has one.
+func prepare(t *testing.T, s *store, team bool, tool, operation, id string, body object) error {
+	t.Helper()
+	level := "operate"
+	if tool == appstoreconnect.ToolAdmin {
+		level = "administer"
+	}
+	p, _ := product(t, s, level, team)
+	args := object{"operation": operation, "body": body, "reason": "the next release"}
+	if id != "" {
+		args["path"] = object{"id": id}
+	}
+	_, err := p.Prepare(t.Context(), growth.Call{ID: "c1", Handle: "growth", Tool: tool, Args: args})
+	return err
+}
+
+// page is the body of a custom product page of app 111, as Apple's
+// documentation writes one: its version and its text are made in the same
+// call, each under an ID of its own. in, where set, changes it.
+func page(in func(data, version object, body object)) object {
+	data := object{"type": "appCustomProductPages", "attributes": object{"name": "Winter"},
+		"relationships": object{"app": related(named("apps", "111")),
+			"appCustomProductPageVersions": related([]any{named("appCustomProductPageVersions", "${new-version-id}")})}}
+	version := object{"type": "appCustomProductPageVersions", "id": "${new-version-id}",
+		"relationships": object{"appCustomProductPage": object{},
+			"appCustomProductPageLocalizations": related([]any{named("appCustomProductPageLocalizations", "${new-text-0}")})}}
+	body := object{"data": data, "included": []any{version,
+		object{"type": "appCustomProductPageLocalizations", "id": "${new-text-0}", "attributes": object{"locale": "en-US"}}}}
+	if in != nil {
+		in(data["relationships"].(object), version["relationships"].(object), body)
+	}
+	return body
+}
+
+// EVERY RESOURCE A BODY NAMES IS HELD TO THE AGENT'S APPS, wherever it stands
+// in the body, and the refusal says where that is; a resource the call makes
+// itself is in no app yet, and passes without a read.
+//
+// Mutation: read the resources of the body's data alone, or place a resource
+// the call makes, and this fails.
+func TestEveryResourceABodyNamesIsHeldToTheAgentsApps(t *testing.T) {
+	t.Parallel()
+	other := named("appStoreVersions", "V2")
+	const create = "appCustomProductPages_createInstance"
+	for at, in := range map[string]func(data, version, body object){
+		"data.relationships.appStoreVersionTemplate.data": func(data, _, _ object) {
+			data["appStoreVersionTemplate"] = related(other)
+		},
+		"data.relationships.templates.data[1]": func(data, _, _ object) {
+			data["templates"] = related([]any{named("appStoreVersions", "V1"), other})
+		},
+		"included[2]": func(_, _, body object) {
+			body["included"] = append(body["included"].([]any), other)
+		},
+		"included[0].relationships.appStoreVersion.data": func(_, version, _ object) {
+			version["appStoreVersion"] = related(other)
+		},
+		"included[0].relationships.appStoreVersions.data[1]": func(_, version, _ object) {
+			version["appStoreVersions"] = related([]any{named("appStoreVersions", "V1"), other})
+		},
+	} {
+		s := &store{state: "PREPARE_FOR_SUBMISSION"}
+		err := prepare(t, s, true, appstoreconnect.ToolOperate, create, "", page(in))
+		if refusal(err) != growth.RefusedForbidden || !strings.Contains(err.Error(), "`body."+at+"`") {
+			t.Errorf("another app's version at %s = %v, want it refused there", at, err)
+		}
+	}
+	s := &store{state: "PREPARE_FOR_SUBMISSION"}
+	if err := prepare(t, s, false, appstoreconnect.ToolOperate, create, "", page(nil)); err != nil {
+		t.Errorf("a page made with its version and its text = %v, want it taken", err)
+	}
+	if slices.ContainsFunc(s.kids, func(k string) bool { return strings.Contains(k, "${") }) {
+		t.Errorf("the requests %v ask for a resource the call makes", s.kids)
+	}
+	for _, id := range []any{"${new", "x${new}", 7.0} {
+		err := prepare(t, &store{}, true, appstoreconnect.ToolOperate, create, "", page(func(_, version, _ object) {
+			version["appStoreVersion"] = related(object{"type": "appStoreVersions", "id": id})
+		}))
+		if refusal(err) != growth.RefusedInvalid || !strings.Contains(err.Error(), "included[0].relationships.appStoreVersion") {
+			t.Errorf("a version of ID %v = %v, want it refused as invalid where it stands", id, err)
+		}
+	}
+}
+
+// AN ATTRIBUTE THAT NAMES A RESOURCE IS HELD AS A RELATIONSHIP IS: a price
+// point's ID, and an app's bundle ID, which is also what an app is given.
+//
+// Mutation: drop an entry of attributeRefs, or hold the bundle ID an app is
+// given, and this fails.
+func TestAnAttributeNamingAResourceIsHeld(t *testing.T) {
+	t.Parallel()
+	tiers := func(point string) object {
+		return object{"data": object{"type": "subscriptionPriceTierEqualizations",
+			"attributes":    object{"additionalPriceTiers": []any{object{"subscriptionPricePointId": point}}},
+			"relationships": object{"subscription": related(named("subscriptions", "SUB1"))}}}
+	}
+	changes := func(point string) object {
+		return object{"data": object{"type": "subscriptionPriceChangePreviews",
+			"attributes":    object{"proposedChanges": []any{object{"basePricePointId": point, "territoryId": "USA"}}},
+			"relationships": object{"subscription": related(named("subscriptions", "SUB1"))}}}
+	}
+	test := func(bundle string) object {
+		return object{"data": object{"type": "gameCenterMatchmakingRuleSetTests", "relationships": object{
+			"matchmakingRuleSet":  related(named("gameCenterMatchmakingRuleSets", "RS1")),
+			"matchmakingRequests": related([]any{named("gameCenterMatchmakingTestRequests", "${r1}")})}},
+			"included": []any{object{"type": "gameCenterMatchmakingTestRequests", "id": "${r1}",
+				"attributes": object{"requestName": "one", "bundleId": bundle}}}}
+	}
+	queue := func(bundle string) object {
+		return object{"data": object{"type": "gameCenterMatchmakingQueues",
+			"attributes":    object{"referenceName": "duels", "classicMatchmakingBundleIds": []any{"com.example.notes", bundle}},
+			"relationships": object{"ruleSet": related(named("gameCenterMatchmakingRuleSets", "RS1"))}}}
+	}
+	for _, c := range []struct {
+		operation, own, other, at string
+		body                      func(string) object
+	}{
+		{"subscriptionPriceTierEqualizations_createInstance", "P-USA", "P-SUB2",
+			"data.attributes.additionalPriceTiers[0].subscriptionPricePointId", tiers},
+		{"subscriptionPriceChangePreviews_createInstance", "P-USA", "P-SUB2",
+			"data.attributes.proposedChanges[0].basePricePointId", changes},
+		{"gameCenterMatchmakingRuleSetTests_createInstance", "com.example.notes", "com.example.other",
+			"included[0].attributes.bundleId", test},
+		{"gameCenterMatchmakingQueues_createInstance", "com.example.notes", "com.example.other",
+			"data.attributes.classicMatchmakingBundleIds", queue},
+	} {
+		if err := prepare(t, &store{}, true, appstoreconnect.ToolOperate, c.operation, "", c.body(c.own)); err != nil {
+			t.Errorf("%s naming the agent's own %s = %v, want it taken", c.operation, c.own, err)
+		}
+		err := prepare(t, &store{}, true, appstoreconnect.ToolOperate, c.operation, "", c.body(c.other))
+		if refusal(err) != growth.RefusedForbidden || !strings.Contains(err.Error(), "`body."+c.at+"`") {
+			t.Errorf("%s naming %s = %v, want it refused at %s", c.operation, c.other, err, c.at)
+		}
+	}
+	if err := prepare(t, &store{}, false, appstoreconnect.ToolAdmin, "apps_updateInstance", "111", object{"data": object{
+		"type": "apps", "id": "111", "attributes": object{"bundleId": "com.example.new"}}}); err != nil {
+		t.Errorf("giving the agent's own app a new bundle ID = %v, want it taken", err)
+	}
+}
+
+// A PRICE POINT IS LOOKED FOR BELOW ITS OWN PRODUCT: the subscription the call
+// names, or the one the offer it changes is of, at Apple's own page and first
+// in the territories the call names. A price that product does not have is
+// refused without reading another's.
+//
+// Mutation: search the whole app, ask for every territory first, stop at the
+// first page, or read the list again for each price, and this fails.
+func TestAPricePointIsLookedForBelowItsProduct(t *testing.T) {
+	t.Parallel()
+	price := func(point, territory string) object {
+		rels := object{"subscription": related(named("subscriptions", "SUB1")),
+			"subscriptionPricePoint": related(named("subscriptionPricePoints", point))}
+		if territory != "" {
+			rels["territory"] = related(named("territories", territory))
+		}
+		return object{"data": object{"type": "subscriptionPrices", "relationships": rels}}
+	}
+	offer := func(territories ...string) object {
+		var prices, included []any
+		for _, in := range territories {
+			prices = append(prices, named("subscriptionPromotionalOfferPrices", "${"+in+"}"))
+			included = append(included, object{"type": "subscriptionPromotionalOfferPrices", "id": "${" + in + "}",
+				"relationships": object{"subscriptionPricePoint": related(named("subscriptionPricePoints", "P-"+in)),
+					"territory": related(named("territories", in))}})
+		}
+		return object{"data": object{"type": "subscriptionPromotionalOffers", "id": "PO1",
+			"relationships": object{"prices": related(prices)}}, "included": included}
+	}
+	const create, update = "subscriptionPrices_createInstance", "subscriptionPromotionalOffers_updateInstance"
+	for name, c := range map[string]struct {
+		operation, id string
+		body          object
+		refused       growth.RefusalKind
+		reads         []string
+	}{
+		"a price in the territory named":   {create, "", price("P-FRA", "FRA"), "", []string{"SUB1 FRA"}},
+		"a price in another territory":     {create, "", price("P-FRA", "USA"), "", []string{"SUB1 USA", "SUB1", "SUB1  2"}},
+		"a price past the first page":      {create, "", price("P-FRA", ""), "", []string{"SUB1", "SUB1  2"}},
+		"an offer's price":                 {update, "PO1", offer("FRA"), "", []string{"SUB1 FRA"}},
+		"an offer's prices, read once":     {update, "PO1", offer("FRA", "USA"), "", []string{"SUB1 FRA,USA"}},
+		"a price its product doesn't have": {create, "", price("P-SUB2", ""), growth.RefusedForbidden, []string{"SUB1", "SUB1  2"}},
+	} {
+		s := &store{}
+		err := prepare(t, s, false, appstoreconnect.ToolPublish, c.operation, c.id, c.body)
+		if refusal(err) != c.refused || (err != nil) != (c.refused != "") || !slices.Equal(s.prices, c.reads) {
+			t.Errorf("%s = %v after reading the price points %q, want refusal %q after %q", name, err, s.prices,
+				c.refused, c.reads)
+		}
+	}
+}

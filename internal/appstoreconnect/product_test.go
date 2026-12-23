@@ -50,6 +50,8 @@ type store struct {
 	hang chan struct{}
 	// vendor is the vendor number the last sales read named.
 	vendor string
+	// prices is each read of a subscription's price points, "ID territories cursor".
+	prices []string
 	// tap, where set, sees each request once its answer is read in full, and
 	// fails it with its error as a lost connection would.
 	tap atomic.Pointer[func(*http.Request) error]
@@ -196,6 +198,10 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/a-gzip")
 		_, _ = w.Write(salesReport(r.URL.Query().Get("filter[reportType]")))
 	default:
+		if answer := s.subscriptions(r); answer != "" {
+			_, _ = io.WriteString(w, answer)
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"errors": [{"status": "404", "code": "NOT_FOUND", "title": "not found"}]}`)
 	}
