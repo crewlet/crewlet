@@ -30,6 +30,18 @@ const (
 	StoppedRounds  = "rounds"
 )
 
+// ran is cfg's run, what it came to beside its error: a loop that ends in one answers nothing
+// else, though the rounds before it are paid for ([toolloop.Progress]).
+func ran(ctx context.Context, cfg toolloop.Config) (toolloop.Result, error) {
+	progress := &toolloop.Progress{}
+	cfg.Progress = progress
+	res, err := toolloop.Run(ctx, cfg)
+	if res == nil {
+		return progress.Snapshot(), err
+	}
+	return *res, err
+}
+
 // pace is what a run has spent of its bounds.
 type pace struct {
 	meter  *ceilingMeter
@@ -84,7 +96,7 @@ func (p *pace) minutes() float64 { return p.now().Sub(p.start).Minutes() }
 // failed, "" where it did not. run is the context the loop ran in, held to the
 // run's minutes under ctx; finished says that it had handed over what it was to
 // before err ended it.
-func (p *pace) stop(ctx, run context.Context, res *toolloop.Result, err error, finished bool) (by, failed string) {
+func (p *pace) stop(ctx, run context.Context, res toolloop.Result, err error, finished bool) (by, failed string) {
 	var budget *toolloop.BudgetError
 	switch wound := p.woundDown(); {
 	case errors.As(err, &budget) && budget.Scope == CeilingScope:
@@ -97,7 +109,7 @@ func (p *pace) stop(ctx, run context.Context, res *toolloop.Result, err error, f
 		return "", "The Advisor's model did not answer: " + stopped(ctx, err).Error()
 	case wound != "":
 		return wound, ""
-	case res != nil && res.RoundsUsed >= p.bounds.Rounds:
+	case err == nil && res.RoundsUsed >= p.bounds.Rounds:
 		return StoppedRounds, ""
 	}
 	return StoppedDone, ""

@@ -4,11 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -18,9 +16,10 @@ import (
 
 // WHAT A LOOK SAYS IS CHECKED AGAINST WHAT IT WAS SHOWN. It reads errors and other records
 // that can quote anybody (a vendor's answer, a page, a message), and its words are read as
-// the Advisor's own. So they carry no address and no credential, repeat nobody at length,
-// and name no number or record that was not there to read. Words that do are sent back with
-// why, and are not kept where they come back the same: the outcome then stands without them.
+// the Advisor's own. So they carry no address, no telephone number and no credential, repeat
+// nobody at length, and name no number or record that was not there to read. Words that do
+// are sent back with why, and are not kept where they come back the same: the outcome then
+// stands without them.
 
 // The bounds of a look's words.
 const (
@@ -38,17 +37,40 @@ const (
 // Shown is what a look was shown: the engine's own words, which it may say again, and what
 // it read, whose words may be anybody's.
 type Shown struct {
-	numbers, records map[string]bool
-	engine, read     strings.Builder
+	// company is whose settings it may name.
+	company *config.Company
+	// numbers is each way to say a number it was shown, true where the engine's own words
+	// say it or a value of an answer is it, false where only somebody's words do.
+	numbers map[string]bool
+	records map[string]bool
+	// names is each address, file and other dotted name of the engine's own words, in lower
+	// case.
+	names        map[string]bool
+	engine, read strings.Builder
 }
 
-// NewShown is what a look into findings starts from: their own words.
-func NewShown(findings []Lookable) *Shown {
-	s := &Shown{numbers: map[string]bool{}, records: map[string]bool{}}
+// NewShown is what a look into findings starts from: their own words, and what company's
+// servers go by. What a model wrote of a finding is what it made of others' words, so it
+// vouches for none.
+func NewShown(company *config.Company, servers []string, findings []Lookable) *Shown {
+	s := &Shown{company: company, numbers: map[string]bool{}, records: map[string]bool{}, names: map[string]bool{}}
+	for _, id := range servers {
+		s.Engine(id)
+		s.names[strings.ToLower(id)] = true
+	}
 	for _, f := range findings {
-		s.Engine(strings.Join([]string{f.Title, f.Why, f.Item, f.Offered, f.Subject.Name}, "\n"))
+		s.vouch(string(f.Class))
+		words := strings.Join([]string{f.Title, f.Why, f.Item, f.Offered, f.Subject.Name}, "\n")
+		if f.Source == SourceModel {
+			s.value(words)
+		} else {
+			s.Engine(words)
+		}
 		for _, fact := range f.Facts {
-			s.number(float64(fact.Value))
+			s.number(float64(fact.Value), true)
+			if fact.Was != nil {
+				s.number(float64(*fact.Was), true)
+			}
 		}
 		for _, r := range f.Records {
 			s.records[r.ID] = true
@@ -61,7 +83,8 @@ func NewShown(findings []Lookable) *Shown {
 // answer that says the look's own question again is none, since it would vouch for whatever
 // the question held.
 func (s *Shown) Engine(text string) {
-	s.cites(text)
+	s.cites(text, true)
+	s.vouch(text)
 	s.engine.WriteString(inWords(text))
 }
 
@@ -83,47 +106,58 @@ func (s *Shown) Read(answer any) error {
 func (s *Shown) value(v any) {
 	switch v := v.(type) {
 	case string:
-		s.cites(v)
+		s.cites(v, false)
 		s.read.WriteString(inWords(v))
 	case float64:
-		s.number(v)
+		s.number(v, true)
 	case []any:
 		for _, each := range v {
 			s.value(each)
 		}
 	case map[string]any:
 		for key, each := range v {
-			s.cites(key)
+			s.cites(key, false)
 			s.value(each)
 		}
 	}
 }
 
-// cites adds the numbers and records text names.
-func (s *Shown) cites(text string) {
+// cites adds the numbers and records text names, own where the text is the engine's. A
+// count somebody wrote out whole may be said as a size, as a value's is; what they wrote as
+// a record may be a telephone number, and is none.
+func (s *Shown) cites(text string, own bool) {
+	text = asRead(text)
 	for _, id := range recordShaped().FindAllString(text, -1) {
-		s.records[id] = true
+		if own || !dialled(id) {
+			s.records[id] = true
+		}
 	}
 	for _, n := range numbersOf(text) {
-		s.numbers[n] = true
+		s.says(n, own)
+		if whole, err := strconv.ParseInt(strings.ReplaceAll(n, ",", ""), 10, 64); err == nil && whole >= 10_000 {
+			s.number(float64(whole), own)
+		}
 	}
 }
 
+// says adds one way to say a number.
+func (s *Shown) says(n string, own bool) { s.numbers[n] = own || s.numbers[n] }
+
 // number adds every way words say n: as it is, as a share in percent, and as a size.
-func (s *Shown) number(n float64) {
+func (s *Shown) number(n float64, own bool) {
 	said := func(v float64, units ...string) {
 		for _, places := range []int{0, 1} {
 			for _, unit := range append(units, "") {
-				s.numbers[trimmed(strconv.FormatFloat(v, 'f', places, 64))+unit] = true
+				s.says(trimmed(strconv.FormatFloat(v, 'f', places, 64))+unit, own)
 			}
 		}
 	}
 	if n == math.Trunc(n) && math.Abs(n) < 1<<53 {
 		for _, each := range spellings(int64(n)) {
-			s.numbers[each] = true
+			s.says(each, own)
 		}
 	} else {
-		s.numbers[strconv.FormatFloat(n, 'f', -1, 64)] = true
+		s.says(strconv.FormatFloat(n, 'f', -1, 64), own)
 		said(n)
 	}
 	if n > 0 && n < 1 {
@@ -138,8 +172,7 @@ func (s *Shown) number(n float64) {
 
 // Check answers why l, what a look says of f, may not be kept: its outcome with too little
 // or too much said for it, or words that are not plain, not its own, or cite what the look
-// was not shown. An advised value was never read, so an advice's numbers are not asked
-// about.
+// was not shown.
 func (s *Shown) Check(l Looked) error {
 	switch {
 	case !l.Outcome.Valid():
@@ -152,43 +185,71 @@ func (s *Shown) Check(l Looked) error {
 		return fmt.Errorf("%w: what has passed needs no advice", ErrUngrounded)
 	}
 	if l.Cause != "" {
-		if err := plain(l.Cause, MaxCauseBytes, MaxCauseSentences); err != nil {
-			return fmt.Errorf("the cause: %w", err)
-		}
-		if err := citesOnly(l.Cause, func(n string) bool { return s.numbers[n] },
+		if err := s.words(l.Cause, MaxCauseBytes, MaxCauseSentences, s.saysNumber,
 			func(id string) bool { return s.records[id] }); err != nil {
-			return fmt.Errorf("the cause: %w", err)
-		}
-		if err := s.OwnWords(l.Cause); err != nil {
 			return fmt.Errorf("the cause: %w", err)
 		}
 	}
 	if l.Advice != "" {
-		if err := plain(l.Advice, MaxAdviceBytes, 1); err != nil {
-			return fmt.Errorf("the advice: %w", err)
-		}
-		if err := s.OwnWords(l.Advice); err != nil {
+		// AN ADVISED VALUE WAS NEVER READ, so an advice's numbers are not asked about but for
+		// those a telephone has, nor are the names regions and models go by (eu-west-1).
+		if err := s.words(l.Advice, MaxAdviceBytes, 1, func(n string) bool {
+			return digitsIn(n) < longDigits || s.saysNumber(n) || l.Outcome == LookSetting && wholeMegabytes(n)
+		}, func(id string) bool {
+			return s.records[id] || id == strings.ToLower(id) && !isUUID(id) && !dialled(id)
+		}); err != nil {
 			return fmt.Errorf("the advice: %w", err)
 		}
 	}
 	return nil
 }
 
-// OwnWords refuses text that is not all text, sends its reader somewhere, holds what looks
+// wholeMegabytes reports whether n is a size as a setting takes one, of either kind.
+func wholeMegabytes(n string) bool {
+	size, err := strconv.ParseInt(strings.ReplaceAll(n, ",", ""), 10, 64)
+	return err == nil && (size%1_000_000 == 0 || size%(1<<20) == 0)
+}
+
+// saysNumber reports whether the look was shown n: by anybody, or by the engine where it is
+// as long as a telephone number.
+func (s *Shown) saysNumber(n string) bool {
+	own, shown := s.numbers[n]
+	return shown && (own || digitsIn(n) < longDigits)
+}
+
+// words refuses text that is not plain, cites what number or record does not hold for, or is
+// not the look's own.
+func (s *Shown) words(text string, maxBytes, maxSentences int, number, record func(string) bool) error {
+	if err := plain(text, maxBytes, maxSentences); err != nil {
+		return err
+	}
+	if err := s.ownWords(text); err != nil {
+		return err
+	}
+	return citesOnly(asRead(text), number, record)
+}
+
+// ownWords refuses text that is not all text, sends its reader somewhere, holds what looks
 // like a credential, or says at length what somebody else said.
-func (s *Shown) OwnWords(text string) error {
-	if !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) {
-		return fmt.Errorf("%w: it holds a character that is no text", ErrUngrounded)
+func (s *Shown) ownWords(text string) error {
+	said := asRead(text)
+	if !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) ||
+		strings.ContainsFunc(said, func(r rune) bool { return r > unicode.MaxASCII && unicode.IsDigit(r) }) {
+		return fmt.Errorf("%w: it holds a character that is no text, or a digit that is none of 0 to 9", ErrUngrounded)
 	}
-	if at := s.address(text); at != "" {
-		return fmt.Errorf("%w: it names an address, %s: say what it is instead", ErrUngrounded, at)
+	if at := s.address(said); at != "" {
+		return fmt.Errorf("%w: %s is an address, or a name that no setting and none of Crewlet's own words has: "+
+			"say what it is instead", ErrUngrounded, at)
 	}
-	if redact.Secrets(text) != text {
+	if number := s.telephone(said); number != "" {
+		return fmt.Errorf("%w: %s reads as a telephone number: leave it out", ErrUngrounded, number)
+	}
+	if redact.Secrets(said) != said {
 		return fmt.Errorf("%w: it holds what looks like a credential", ErrUngrounded)
 	}
-	said := strings.Fields(inWords(text))
-	for i := 0; i+maxEchoed < len(said); i++ {
-		row := " " + strings.Join(said[i:i+maxEchoed+1], " ") + " "
+	words := strings.Fields(inWords(text))
+	for i := 0; i+maxEchoed < len(words); i++ {
+		row := " " + strings.Join(words[i:i+maxEchoed+1], " ") + " "
 		if strings.Contains(s.read.String(), row) && !strings.Contains(s.engine.String(), row) {
 			return fmt.Errorf("%w: %q is word for word what it read: say it in your own words", ErrUngrounded,
 				strings.TrimSpace(row))
@@ -197,50 +258,10 @@ func (s *Shown) OwnWords(text string) error {
 	return nil
 }
 
-// dottedShaped is a name of two parts or more with a dot between them, with whatever runs on
-// behind it: a host, a setting, a file. Compiled at first use, as [recordShaped] is.
-var dottedShaped = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+/?`)
-})
-
-// fileEndings end the names of files the engine and its host keep and of the engine's own
-// source, none of them an end a host's name has.
-var fileEndings = []string{"conf", "crt", "csr", "db", "env", "go", "js", "json", "key", "log", "mjs", "pem", "sock",
-	"sql", "toml", "yaml", "yml"}
-
-// address is the first thing in text that leads somewhere: a mail address or a login, an IP
-// address, or a host's name. A setting and a file are none, nor is a name the engine's own
-// words hold, such as a node's.
-func (s *Shown) address(text string) string {
-	for _, word := range strings.Fields(text) {
-		if strings.Contains(word, "@") {
-			return word
-		}
-	}
-	for _, name := range dottedShaped().FindAllString(text, -1) {
-		parts := strings.Split(strings.TrimSuffix(name, "/"), ".")
-		last := strings.ToLower(parts[len(parts)-1])
-		numeric := !slices.ContainsFunc(parts, func(p string) bool { return strings.Trim(p, "0123456789") != "" })
-		switch {
-		case numeric && len(parts) == 4:
-			return name
-		case len(last) < 2 || strings.ContainsFunc(last, func(r rune) bool { return !unicode.IsLetter(r) }):
-			// NO HOST ENDS SO: a version, an abbreviation, a setting with an underscore.
-		case strings.HasSuffix(name, "/"):
-			return name
-		case slices.Contains(fileEndings, last), config.NamesSetting(name),
-			strings.Contains(s.engine.String(), " "+strings.ToLower(name)+" "):
-		default:
-			return name
-		}
-	}
-	return ""
-}
-
-// inWords is text as its words in lower case, without the marks around them, one space
-// between two and one at each end; "" where it has none.
+// inWords is text, as [asRead] reads it, as its words in lower case, without the marks
+// around them, one space between two and one at each end; "" where it has none.
 func inWords(text string) string {
-	words := strings.FieldsFunc(strings.ToLower(text), unicode.IsSpace)
+	words := strings.FieldsFunc(strings.ToLower(asRead(text)), unicode.IsSpace)
 	for i, w := range words {
 		words[i] = strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	}

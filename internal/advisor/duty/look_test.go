@@ -3,6 +3,7 @@ package duty_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,6 +83,12 @@ func (f *fakeLook) Look(ctx context.Context, now time.Time, findings []advisor.L
 		}
 	}
 	return lookSummary{spent: f.spent}, nil
+}
+
+func (f *fakeLook) wasStopped() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stopped
 }
 
 func (f *fakeLook) looks() [][]string {
@@ -310,12 +317,12 @@ func TestALookThatWaitsForItsRecordIsNotClosedAsInterrupted(t *testing.T) {
 	l := &fakeLog{live: []advisor.Stored{unanswered("f", advisor.SeverityBlocks, start, 0)}}
 	p := &fakeLook{}
 	d := lookingDuty(l, p, c)
-	log := &lookRefusing{fakeLog: l, refuse: 6}
+	log := &lookRefusing{fakeLog: l, refuse: 2}
 	d.Log = log
 	step(t, d)
 	d.WaitLook()
-	if log.refuse != 3 {
-		t.Fatalf("premise: %d refusals left as the look ends, want three used", log.refuse)
+	if log.refuse != 1 {
+		t.Fatalf("premise: %d refusals left as the look ends, want one used", log.refuse)
 	}
 	c.now = c.now.Add(duty.Tick)
 	if err := d.Step(t.Context()); err == nil {
@@ -327,10 +334,124 @@ func TestALookThatWaitsForItsRecordIsNotClosedAsInterrupted(t *testing.T) {
 	}
 	c.now = c.now.Add(duty.Tick)
 	step(t, d)
-	if got := recordOf(l, l.looks[0].ID); got == nil || got.Status == duty.RunInterrupted {
+	d.WaitLook()
+	if got := recordOf(l, l.looks[0].ID); got == nil || got.Status != duty.RunDone {
 		t.Errorf("recorded as %+v, want it as it ended", got)
 	}
 }
+
+// AN ANSWER THE LOG DID NOT SAY IT TOOK IS WRITTEN AGAIN AS IT WAS, words and all, at every
+// tick until it does, as the same write, and nothing else is looked into before: its words are
+// paid for, and a finding whose answer waits here reads as one with none. Mutations: keep its
+// outcome alone; let it go; look into the finding again meanwhile; write it as another.
+func TestAnAnswerTheLogDidNotTakeIsWrittenAgainAsItWas(t *testing.T) {
+	t.Parallel()
+	c := &clock{now: start}
+	l := &fakeLog{live: []advisor.Stored{unanswered("f", advisor.SeverityBlocks, start, 0)}}
+	l.keepErr = func(advisor.Looked) error { return errors.New("statelog: no answer from the broker") }
+	p := &fakeLook{}
+	d := lookingDuty(l, p, c)
+	step(t, d)
+	d.WaitLook()
+	for range 2 * duty.LookEvery / duty.Tick {
+		c.now = c.now.Add(duty.Tick)
+		if err := d.Step(t.Context()); err == nil {
+			t.Fatal("a tick whose answer was not taken said nothing of it")
+		}
+		d.WaitLook()
+	}
+	if len(l.looked) != 0 || len(p.looks()) != 1 {
+		t.Fatalf("while it waits: kept %+v after %d looks, want nothing kept and the one look", l.looked, len(p.looks()))
+	}
+	l.keepErr = nil
+	step(t, d)
+	d.WaitLook()
+	if len(l.looked) != 1 || l.looked[0].ID != "f" || l.looked[0].Cause != "The disk is full." ||
+		l.looked[0].Advice != "Free it." || len(l.looked[0].Read) != 1 || l.looked[0].Run != l.looks[0].ID {
+		t.Fatalf("kept %+v, want the answer as it was given", l.looked)
+	}
+	for _, at := range l.given {
+		if !at.Equal(l.given[0]) {
+			t.Fatalf("written as given at %v, want one instant for the one answer", l.given)
+		}
+	}
+	tries := len(l.given)
+	c.now = c.now.Add(duty.Tick)
+	step(t, d)
+	d.WaitLook()
+	if len(l.given) != tries {
+		t.Errorf("written %d times more once it was kept", len(l.given)-tries)
+	}
+}
+
+// AN ANSWER THAT WAITS GOES WITH THE LEASE: the next holder may have closed the look and had
+// another answer, which this one would write over. Mutation: write it once the lease is back.
+func TestAnAnswerThatWaitsGoesWithTheLease(t *testing.T) {
+	t.Parallel()
+	c := &clock{now: start}
+	l := &fakeLog{live: []advisor.Stored{unanswered("f", advisor.SeverityBlocks, start, 0)}}
+	l.keepErr = func(advisor.Looked) error { return errors.New("statelog: no answer from the broker") }
+	d := lookingDuty(l, &fakeLook{}, c)
+	held := true
+	d.Claim = func(context.Context) (bool, error) { return held, nil }
+	step(t, d)
+	d.WaitLook()
+	first := l.looks[0].ID
+	held = false
+	step(t, d)
+	held, l.keepErr = true, nil
+	step(t, d)
+	d.WaitLook()
+	if slices.ContainsFunc(l.looked, func(k advisor.Looked) bool { return k.Run == first }) {
+		t.Errorf("kept %+v, want nothing of the look the lease was lost with", l.looked)
+	}
+}
+
+// A LOOK WHOSE BEGIN NOBODY CAN TELL OF NEVER RUNS, and is recorded as one that spent nothing:
+// where the log did take its begin, whoever reads it next would else close it as stopped by a
+// server that died, which counts as paid for. One whose begin was refused stands nowhere.
+// Mutations: run it all the same; leave it to be closed; record it as spent.
+func TestALookWhoseBeginNobodyCanTellOfNeverRuns(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err      error
+		recorded bool
+	}{
+		"nobody can tell": {errors.New("statelog: no answer from the broker"), true},
+		"refused":         {fmt.Errorf("%w: a look names a finding", advisordomain.ErrInvalid), false},
+	} {
+		l := &fakeLog{live: []advisor.Stored{unanswered("f", advisor.SeverityBlocks, start, 0)}}
+		p := &fakeLook{}
+		d := lookingDuty(l, p, &clock{now: start})
+		d.Log = &beginLost{fakeLog: l, err: tc.err}
+		if err := d.Step(t.Context()); err == nil {
+			t.Errorf("%s: a tick whose look could not begin said nothing of it", name)
+		}
+		d.WaitLook()
+		if len(p.looks()) != 0 {
+			t.Errorf("%s: it ran all the same", name)
+		}
+		at := slices.IndexFunc(l.runs, func(r duty.Run) bool { return r.Kind == advisordomain.RunKindLook })
+		if at >= 0 != tc.recorded {
+			t.Fatalf("%s: runs %+v, want its record: %t", name, l.runs, tc.recorded)
+		}
+		if at < 0 {
+			continue
+		}
+		model, _ := l.runs[at].Model.(map[string]any)
+		if l.runs[at].Status != duty.RunFailed || model["spent"] != false || model["reason"] != duty.LookUnbegunSaid {
+			t.Errorf("%s: recorded as %+v, want it failed, saying why, on nothing", name, l.runs[at])
+		}
+	}
+}
+
+// beginLost is a log that answers a look's begin with err.
+type beginLost struct {
+	*fakeLog
+	err error
+}
+
+func (l *beginLost) BeginLook(context.Context, string, []string) error { return l.err }
 
 // AN ANSWER THE LOG REFUSES KEEPS ITS OUTCOME, so the finding is not paid for again.
 // Mutation: log the refusal and go on, and every look begins with it once more.
@@ -340,7 +461,7 @@ func TestAnAnswerTheLogRefusesKeepsItsOutcome(t *testing.T) {
 	l := &fakeLog{live: []advisor.Stored{unanswered("f", advisor.SeverityBlocks, start, 0)}}
 	l.keepErr = func(k advisor.Looked) error {
 		if k.Cause != "" || k.Advice != "" || len(k.Read) != 0 {
-			return errors.New("advisordomain: invalid: cause carries no control character")
+			return fmt.Errorf("%w: cause carries no control character", advisordomain.ErrInvalid)
 		}
 		return nil
 	}

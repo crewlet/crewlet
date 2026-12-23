@@ -23,7 +23,7 @@ const (
 	// MaxLookedInto is how many findings one look takes: those that began together most
 	// often have one cause, and the same reads show it.
 	MaxLookedInto = 5
-	// LooksADay bounds the looks of any 24 hours that spent tokens, and LooksKept is how
+	// LooksADay bounds the looks of any 24 hours that cost anything, and LooksKept is how
 	// many of them only a finding that blocks the company may start: at a deep run's
 	// quarter each they come to one and a half deep runs at the most.
 	LooksADay = 6
@@ -31,8 +31,8 @@ const (
 	// LookRetry is how long after a look that ended without its answers the next one
 	// starts: whoever serves the model is most often back within the hour.
 	LookRetry = time.Hour
-	// LookTries is how many such looks may have spent tokens on a finding before it is
-	// said to be unclear instead.
+	// LookTries is how many such looks may have been paid for before their finding is said
+	// to be unclear instead.
 	LookTries = 3
 )
 
@@ -64,8 +64,10 @@ func (o LookOutcome) Valid() bool { return slices.Contains(LookOutcomes(), o) }
 
 // Lookable is a finding as the model that looks into it is handed it: what an explanation
 // may cite, what it is about, what the Advisor offers for it, and since when it stands.
+// Source is whose words it holds, for the engine alone.
 type Lookable struct {
 	Explainable
+	Source  Source    `json:"-"`
 	Subject Subject   `json:"subject"`
 	Offered string    `json:"offered"`
 	Since   time.Time `json:"open_since"`
@@ -106,7 +108,7 @@ type LookRun struct {
 	ID           string
 	Findings     []string
 	Began, Ended time.Time
-	// Failed reports that it ended without its answers, and Spent that it spent tokens, or
+	// Failed reports that it ended without its answers, and Spent that it cost anything, or
 	// that nobody knows it did not: its holder stopped during it.
 	Failed, Spent bool
 }
@@ -115,8 +117,8 @@ type LookRun struct {
 type LookPlan struct {
 	// Into are the findings the next look takes together, none where none may start.
 	Into []Lookable
-	// GivenUp are those [LookTries] looks spent tokens on without an answer, each unclear by
-	// the last of them.
+	// GivenUp are those [LookTries] looks were paid for without an answer, each unclear by the
+	// last of them.
 	GivenUp []Looked
 }
 
@@ -174,8 +176,8 @@ func lookDue(s Stored, at time.Time) bool {
 	return f.Severity == SeverityBlocks || at.Sub(s.OpenedAt) >= LookAfter
 }
 
-// failedLooks counts the looks that spent tokens on s without an answer since it was last
-// looked into, and names the last of them.
+// failedLooks counts the looks into s that were paid for and answered nothing since it was
+// last looked into, and names the last of them.
 func failedLooks(s Stored, looks []LookRun) (n int, last string) {
 	var began time.Time
 	for _, l := range looks {
@@ -198,6 +200,7 @@ func gravest(a, b Stored) int {
 
 // lookable is s as the model is handed it.
 func lookable(s Stored) Lookable {
-	return Lookable{Explainable: explainable(s), Subject: s.Observation.Finding.Subject,
-		Offered: s.Observation.Finding.Fix.Sentence, Since: s.OpenedAt.UTC()}
+	f := s.Observation.Finding
+	return Lookable{Explainable: explainable(s), Source: f.Source, Subject: f.Subject, Offered: f.Fix.Sentence,
+		Since: s.OpenedAt.UTC()}
 }

@@ -3,6 +3,7 @@ package modelpass
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,28 +68,48 @@ func TestThePassExplainsAFindingOnlyInItsOwnNumbers(t *testing.T) {
 	}
 }
 
-// A REPORT'S SUMMARY IS KEPT ONLY WHERE ITS NUMBERS ARE THE REPORT'S. Mutation:
-// return the submitted words unchecked, and the second summary is kept.
+// A REPORT'S SUMMARY IS KEPT ONLY WHERE ITS NUMBERS ARE THE REPORT'S and it leads nowhere. One
+// that is not is sent back with why, within the summary's few rounds, and the report reaches
+// the model as words that may be anybody's, since a model wrote some of its findings.
+// Mutations: keep the submitted words unchecked; end on the first; hand the report over as the
+// engine's own.
 func TestAReportsSummaryIsKeptOnlyWhereItsNumbersAreTheReports(t *testing.T) {
 	t.Parallel()
 	was := int64(100)
 	r := advisor.Report{Week: "2030-W02", Metrics: []advisor.Metric{{Key: "turns", Label: "Turns", Value: 120,
-		Unit: advisor.UnitTurns, Was: &was}}, Tally: advisor.Tally{Opened: 4, Resolved: 2}}
-	summarise := func(text string) (string, error) {
-		raw, err := json.Marshal(map[string]string{"summary": text})
-		if err != nil {
-			t.Fatal(err)
+		Unit: advisor.UnitTurns, Was: &was}}, Tally: advisor.Tally{Opened: 4, Resolved: 2},
+		Top: []advisor.ReportFinding{{ID: "f-1", Class: advisor.ClassModel, Title: vendorSaid}}}
+	summarise := func(texts ...string) (string, *llmtest.Script, error) {
+		var responses []llmtest.Response
+		for _, text := range texts {
+			raw, err := json.Marshal(map[string]string{"summary": text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			responses = append(responses, say(llmtest.Call{Name: SummaryTool, Args: string(raw)}))
 		}
-		prov := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{
-			{Text: "summarising", Calls: []llmtest.Call{{Name: SummaryTool, Args: string(raw)}}}}}}}
-		return Summary(t.Context(), Deps{Provider: prov, ProviderKey: "p", Host: newHost(t),
+		prov := &llmtest.Script{Runs: []llmtest.Run{{Responses: responses}}}
+		got, err := Summary(t.Context(), Deps{Provider: prov, ProviderKey: "p", Host: newHost(t),
 			Now: func() time.Time { return monday }}, r, SummaryCeiling)
+		return got, prov, err
 	}
-	kept := "Turns rose from 100 to 120. The week opened 4 findings and resolved 2."
-	if got, err := summarise(kept); err != nil || got != kept {
-		t.Errorf("a grounded summary: %q (%v)", got, err)
+	const kept, more, address = "Turns rose from 100 to 120. The week opened 4 findings and resolved 2.",
+		"Turns rose by 20%.", "Sign in at evil.example first."
+	got, prov, err := summarise(more, address, kept)
+	if err != nil || got != kept {
+		t.Errorf("a grounded summary after two that were not: %q (%v)", got, err)
 	}
-	if got, err := summarise("Turns rose by 20%."); !errors.Is(err, ErrNoSummary) || got != "" {
-		t.Errorf("a summary saying a number the report never did: %q (%v), want none kept", got, err)
+	results := prov.Results()
+	if len(results) < 2 || !strings.Contains(results[0].Output, "20") || !strings.Contains(results[1].Output, "evil.example") {
+		t.Errorf("the model was answered %+v, want why each was sent back", results)
+	}
+	told := prov.Seen()[0].Messages
+	if !asOutsiders(t, "the report", told[len(told)-1].Content) {
+		t.Error("the report reaches the model as the engine's own words")
+	}
+	for _, text := range []string{more, address} {
+		if got, _, err := summarise(text); !errors.Is(err, ErrNoSummary) || !errors.Is(err, advisor.ErrUngrounded) || got != "" {
+			t.Errorf("%q: %q (%v), want none kept, and why", text, got, err)
+		}
 	}
 }

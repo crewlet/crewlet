@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/org"
@@ -274,9 +273,9 @@ const (
 // findings, and how many of the rest were dropped and why.
 func Ground(submitted []Submitted, served *Served, g Grounding) Grounded {
 	out := Grounded{Findings: []Finding{}, Dropped: map[Drop]int{}, Repaired: map[Repair]int{}}
-	listed := map[string]bool{}
+	listed, rule := map[string]bool{}, g.Wording()
 	for _, s := range submitted {
-		f, drop, repaired := ground(s, served, g)
+		f, drop, repaired := ground(s, served, g, rule)
 		if drop == "" && listed[Fingerprint(f)] {
 			drop = DropRepeat
 		}
@@ -299,8 +298,8 @@ func Ground(submitted []Submitted, served *Served, g Grounding) Grounded {
 
 // ground is s as a finding, how it was mended to be listed, or why it was
 // dropped. A NUMBER IS NEVER MENDED: one not in what was read, or a record not
-// read, drops the finding; its words, its subject and its fix are.
-func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) {
+// read, drops the finding; its words, by rule, its subject and its fix are.
+func ground(s Submitted, served *Served, g Grounding, rule Wording) (Finding, Drop, []Repair) {
 	var repaired []Repair
 	mend := func(r Repair) {
 		if !slices.Contains(repaired, r) {
@@ -329,9 +328,9 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 		// label the rule refuses, or none, is said by the engine; a unit
 		// missing or unknown is read off where the number was cited.
 		label := strings.TrimSpace(c.Label)
-		if label == "" || !plainWords(label, MaxAnalystFactLabel) {
-			if label = plainSaid(label, MaxAnalystFactLabel); label == "" {
-				label = plainSaid(labelOf(c.Key), MaxAnalystFactLabel)
+		if label == "" || rule.Problem(label, MaxAnalystFactLabel) != "" {
+			if label = rule.Said(label, MaxAnalystFactLabel); label == "" {
+				label = rule.Said(labelOf(c.Key), MaxAnalystFactLabel)
 			}
 			mend(RepairEngineWords)
 		}
@@ -351,16 +350,16 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 		facts = append(facts, fact)
 	}
 	said := func(text string, limit int) string {
-		if plainWords(text, limit) {
+		if rule.Problem(text, limit) == "" {
 			return text
 		}
 		mend(RepairEngineWords)
-		return plainSaid(text, limit)
+		return rule.Said(text, limit)
 	}
 	headline, title, why, item := said(s.Headline, MaxAnalystTitle), said(s.Title, MaxAnalystTitle),
 		said(s.Why, MaxAnalystWhy), said(s.Item, MaxAnalystTitle)
 	if strings.TrimSpace(title) == "" {
-		title = headlineFrom(facts)
+		title = rule.headlineFrom(facts)
 		mend(RepairEngineWords)
 	}
 	if g.Headlines && headline != "" {
@@ -369,7 +368,7 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 			values = append(values, fact.Value)
 		}
 		if !HeadlineGrounded(headline, values) {
-			headline = headlineFrom(facts)
+			headline = rule.headlineFrom(facts)
 			mend(RepairEngineWords)
 		}
 	}
@@ -378,7 +377,7 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 		severity = SeverityNote
 		mend(RepairEngineWords)
 	}
-	subject, ok := subjectIn(g.Company, s.Subject)
+	subject, ok := subjectIn(g.Company, s.Subject, rule)
 	if !ok {
 		subject = Subject{Kind: SubjectCompany}
 		mend(RepairSubject)
@@ -387,7 +386,7 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 	// plain line saying what a person would do.
 	fix, ok := buildFix(s.Fix, served, g)
 	if !ok {
-		fix = Fix{Kind: FixNone, Options: []Option{}, Sentence: fixWords(g.Company, s.Fix)}
+		fix = Fix{Kind: FixNone, Options: []Option{}, Sentence: rule.fixWords(g.Company, s.Fix)}
 		mend(RepairNoFix)
 	}
 	fix = costGate(g.Company, s, facts, fix)
@@ -414,23 +413,9 @@ func ground(s Submitted, served *Served, g Grounding) (Finding, Drop, []Repair) 
 // MaxAnalystRecords bounds the records one analyst finding names.
 const MaxAnalystRecords = 5
 
-// plainWords holds a line of words to its bound: no address, no markup, no
-// control character, so it is read as text wherever it is drawn.
-func plainWords(s string, limit int) bool {
-	if utf8.RuneCountInString(s) > limit || strings.Contains(s, "://") || strings.ContainsAny(s, "<>`[]") {
-		return false
-	}
-	for _, r := range s {
-		if r < ' ' {
-			return false
-		}
-	}
-	return true
-}
-
 // subjectIn is the submitted subject as the chart names it, false where it
-// names a seat the chart does not hold.
-func subjectIn(c *config.Company, s Subject) (Subject, bool) {
+// names a seat the chart does not hold, or no repository.
+func subjectIn(c *config.Company, s Subject, rule Wording) (Subject, bool) {
 	switch s.Kind {
 	case SubjectCompany:
 		return Subject{Kind: SubjectCompany}, true
@@ -439,7 +424,10 @@ func subjectIn(c *config.Company, s Subject) (Subject, bool) {
 			return Subject{Kind: SubjectSeat, Seat: s.Seat, Name: role.Name}, true
 		}
 	case SubjectRepository:
-		if plainWords(s.Name, MaxAnalystTitle) && s.Name != "" {
+		// A REPOSITORY MAY BE NAMED AS A SITE IS (acme/docs.acme.com), and never by a host: what
+		// stands before its slash is whose it is.
+		owner, name, _ := strings.Cut(s.Name, "/")
+		if s.Name != "" && rule.Problem(owner+"/"+strings.ReplaceAll(name, ".", "-"), MaxAnalystTitle+1) == "" {
 			return Subject{Kind: SubjectRepository, Name: s.Name}, true
 		}
 	}

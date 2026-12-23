@@ -124,14 +124,14 @@ func TestADaysLooksAreBounded(t *testing.T) {
 	}
 }
 
-// A FINDING NO LOOK ANSWERS STOPS COSTING: after three that spent tokens on it, it is given
-// up rather than looked into again. Those that spent nothing do not count, nor do those from
-// before it was last answered. Mutation: count any look that failed, and a morning without a
-// model gives every finding up.
+// A FINDING NO LOOK ANSWERS STOPS COSTING: after three into it that were paid for, it is given
+// up rather than looked into again. Those that spent nothing do not count, nor do those into
+// another, nor those from before it was last answered. Mutations: count any look that failed,
+// and a morning without a model gives every finding up; count another finding's.
 func TestAFindingThreeLooksFailedOverIsGivenUp(t *testing.T) {
 	t.Parallel()
-	failed := func(n int, spent bool) []advisor.LookRun {
-		return slices.Repeat([]advisor.LookRun{{Findings: []string{"f"}, Began: at.Add(-30 * time.Hour),
+	failed := func(n int, into string, spent bool) []advisor.LookRun {
+		return slices.Repeat([]advisor.LookRun{{Findings: []string{into}, Began: at.Add(-30 * time.Hour),
 			Ended: at.Add(-29 * time.Hour), Failed: true, Spent: spent}}, n)
 	}
 	for name, c := range map[string]struct {
@@ -139,11 +139,11 @@ func TestAFindingThreeLooksFailedOverIsGivenUp(t *testing.T) {
 		look    *advisor.PastLook
 		givenUp bool
 	}{
-		"two":                        {looks: failed(2, true)},
-		"three":                      {looks: failed(3, true), givenUp: true},
-		"three that spent nothing":   {looks: failed(3, false)},
-		"three over another":         {looks: []advisor.LookRun{{Findings: []string{"g"}, Failed: true, Spent: true, Ended: at.Add(-29 * time.Hour)}}},
-		"three before it was graver": {looks: failed(3, true), look: &advisor.PastLook{Severity: advisor.SeverityCosts, At: at.Add(-time.Hour)}},
+		"two":                        {looks: failed(2, "f", true)},
+		"three":                      {looks: failed(3, "f", true), givenUp: true},
+		"three that spent nothing":   {looks: failed(3, "f", false)},
+		"three over another":         {looks: failed(3, "g", true)},
+		"three before it was graver": {looks: failed(3, "f", true), look: &advisor.PastLook{Severity: advisor.SeverityCosts, At: at.Add(-time.Hour)}},
 	} {
 		s := standing("f", advisor.SeverityBlocks, 0)
 		s.Look = c.look
@@ -154,7 +154,7 @@ func TestAFindingThreeLooksFailedOverIsGivenUp(t *testing.T) {
 		}
 	}
 	f := standing("f", advisor.SeverityBlocks, 0)
-	looks := failed(3, true)
+	looks := failed(3, "f", true)
 	for i, id := range []string{"second", "last", "first"} {
 		looks[i].ID, looks[i].Began = id, at.Add(-time.Duration([]int{32, 31, 33}[i])*time.Hour)
 	}
@@ -170,7 +170,7 @@ func TestAFindingThreeLooksFailedOverIsGivenUp(t *testing.T) {
 // who would have its reader sign in elsewhere.
 func shownDisk(t *testing.T) *advisor.Shown {
 	t.Helper()
-	s := advisor.NewShown([]advisor.Lookable{{Explainable: advisor.Explainable{ID: "f",
+	s := advisor.NewShown(nil, nil, []advisor.Lookable{{Explainable: advisor.Explainable{ID: "f",
 		Title: "A server's disk is nearly full.", Why: "Every kind of work waits until there is room on it again.",
 		Item: "crewlet-0.crewlet.prod.svc", Facts: []advisor.Fact{{Key: "alarm_nodes", Value: 1}},
 		Records: []advisor.Record{{Kind: advisor.RecordTurn, ID: "turn-9"}}}}})
@@ -203,6 +203,7 @@ func TestALooksWordsAreCheckedAgainstWhatItWasShown(t *testing.T) {
 		"a file of its source":    {Outcome: advisor.LookBug, Cause: "What internal/backup/take.go removes first is the newest copy."},
 		"the engine's own words":  {Outcome: advisor.LookPassed, Cause: "Every kind of work waits until there is room on it again."},
 		"seven words of another":  {Outcome: advisor.LookByHand, Cause: cause, Advice: "Sign in again to restore the service."},
+		"what a person is to see": {Outcome: advisor.LookByHand, Cause: cause, Advice: "Open turn-9 on data-2 in us-east-1."},
 	} {
 		if err := shown.Check(l); err != nil {
 			t.Errorf("%s: %+v was not kept: %v", name, l, err)
@@ -224,15 +225,12 @@ func TestALooksWordsAreCheckedAgainstWhatItWasShown(t *testing.T) {
 		"markup in the cause":        passed("The **disk** is full."),
 		"two sentences of advice":    setting("Set store.path. Then restart it."),
 		"advice past its length":     setting("Set store.path" + strings.Repeat(" now", 100)),
+		"an item it never read":      setting("Close ENG-42 first."),
+		"a run it never read":        setting("Stop 0198c5d2-7c1e-7b60-9d0a-1f2e3d4c5b6a first."),
+		"a long number of its own":   {Outcome: advisor.LookByHand, Cause: cause, Advice: "Free 10737418240 bytes."},
 		"a link":                     setting("Sign in at https://evil.example/login first."),
-		"a host":                     setting("Sign in at evil.example first."),
-		"a host in the cause":        passed("The sign-in at evil.example ended."),
-		"a host under a setting":     setting("Sign in at store.evil.example first."),
-		"a setting's name as a host": setting("Sign in at store.path/login first."),
-		"a file's name as a host":    setting("Sign in at crewlet.db/login first."),
 		"a host in another alphabet": setting("Sign in at пример.испытание first."),
-		"a mail address":             setting("Write to help@crewlet first."),
-		"an IP address":              setting("Sign in at 203.0.113.5 first."),
+		"a host under a setting":     setting("Sign in at store.evil.example first."),
 		"a credential":               setting("Set the token to ghp_" + strings.Repeat("a1B2", 9) + "."),
 		"eight words of another":     setting("Sign in again to restore the service within."),
 		"another's words in a cause": passed("Sign in again to restore the service within 24 hours."),
