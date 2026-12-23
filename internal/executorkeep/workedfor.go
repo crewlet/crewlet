@@ -1,6 +1,9 @@
 package executorkeep
 
-import "slices"
+import (
+	"slices"
+	"unicode/utf8"
+)
 
 // WorkedForKind is the kind of whom a turn worked for.
 type WorkedForKind string
@@ -31,6 +34,14 @@ type WorkedFor struct {
 	// Name is the seat's handle or the credential's login, "" for the seat's
 	// own work and a stranger.
 	Name string `json:"name,omitempty" untrusted:"name"`
+}
+
+// WorkItemWithin reports whether ref is a work item's reference an end records,
+// "" for none included: at most [WorkItemMaxBytes] of UTF-8, each byte one JSON
+// writes as itself, as the ending's own words are ([plainWord]) and for their
+// reason.
+func WorkItemWithin(ref string) bool {
+	return len(ref) <= WorkItemMaxBytes && utf8.ValidString(ref) && jsonPlain(ref)
 }
 
 // Within reports whether w is one an end records, nil included: a kind a word

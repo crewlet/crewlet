@@ -59,7 +59,7 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 		"an end": {ConversationSubject(handle, conversation, turn), OpEnd, seatScope(handle),
 			End{V: 1, Handle: handle, Turn: turn, ConversationKey: conversation,
 				WorkKey: worst(WorkKeyMaxBytes), AskExcerpt: worst(AskExcerptMaxBytes),
-				WorkItem: worst(executorkeep.WorkItemMaxBytes),
+				WorkItem: strings.Repeat("w", executorkeep.WorkItemMaxBytes),
 				WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForKind(strings.Repeat("k", executorkeep.WordMaxBytes)),
 					Name: worst(executorkeep.ActorMaxBytes)},
 				Ending: ending, Served: served, SeenRemoval: 1 << 62}},

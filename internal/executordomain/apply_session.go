@@ -1189,7 +1189,7 @@ type endBody struct {
 // ([Session.WentOn]).
 func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
 	if !present(p.Handle) || !present(p.Turn) || !p.Ending.Within() ||
-		len(p.AskExcerpt) > AskExcerptMaxBytes || len(p.WorkItem) > executorkeep.WorkItemMaxBytes ||
+		len(p.AskExcerpt) > AskExcerptMaxBytes || !executorkeep.WorkItemWithin(p.WorkItem) ||
 		!p.WorkedFor.Within() || !servedValid(p.Served, p.ConversationKey) {
 		return 0, nil
 	}

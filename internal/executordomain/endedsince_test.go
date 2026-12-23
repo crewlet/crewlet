@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // EVERY TURN OF THE SEAT THAT ENDED WHILE A RUN WAITED IS TOLD ONCE, WHOEVER ASKED:
@@ -44,7 +45,7 @@ func TestEveryTurnOfTheSeatThatEndedMeanwhileIsTold(t *testing.T) {
 
 	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana",
 		ConversationKey: "chat:a", WorkItem: "worklet:t-1", After: after, Briefed: briefed,
-		Except: []string{waited}}, executordomain.RelaunchRead())
+		Except: []string{waited}}, statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestOnlyTheNewestEndedTurnsAreHandedOver(t *testing.T) {
 	}
 	first := n.session("ana", turns[0]).EndedAt
 	got, err := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana",
-		ConversationKey: "chat:a", At: first.Add(-1)}, executordomain.RelaunchRead())
+		ConversationKey: "chat:a", At: first.Add(-1)}, statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil {
 		t.Fatal(err)
 	}

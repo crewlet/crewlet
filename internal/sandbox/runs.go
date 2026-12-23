@@ -133,7 +133,7 @@ func requesterOf(run PendingRun) principal {
 func WorkedOn(run PendingRun) (string, *executorkeep.WorkedFor) {
 	var item string
 	if run.WorkItem != nil {
-		if item = run.WorkItem.Ref(); len(item) > executorkeep.WorkItemMaxBytes {
+		if item = run.WorkItem.Ref(); !executorkeep.WorkItemWithin(item) {
 			item = ""
 		}
 	}

@@ -405,7 +405,12 @@ func checkWord(field, word string) error {
 // (internal/executordomain.MaxRecordBytes). Each is a code constant (a
 // source's identifier, a decision, a loss), so none holds one.
 func plainWord(s string) bool {
-	if s == "" || len(s) > WordMaxBytes || strings.ContainsAny(s, "\"\\<>&\u2028\u2029") {
+	return s != "" && len(s) <= WordMaxBytes && jsonPlain(s)
+}
+
+// jsonPlain reports whether JSON writes every byte of s as itself.
+func jsonPlain(s string) bool {
+	if strings.ContainsAny(s, "\"\\<>&\u2028\u2029") {
 		return false
 	}
 	for i := range len(s) {

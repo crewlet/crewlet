@@ -869,8 +869,9 @@ func (w *Writer) End(ctx context.Context, c Call, n NewEnd) (statelog.Result, er
 	if err := checkServed(n.Served, n.ConversationKey); err != nil {
 		return statelog.Result{}, err
 	}
-	if err := checkText("the work item", n.WorkItem, executorkeep.WorkItemMaxBytes); err != nil {
-		return statelog.Result{}, err
+	if !executorkeep.WorkItemWithin(n.WorkItem) {
+		return statelog.Result{}, invalid("the work item %q is not a reference the log records: at most %d bytes, "+
+			"none of them one JSON escapes", n.WorkItem, executorkeep.WorkItemMaxBytes)
 	}
 	if !n.WorkedFor.Within() {
 		return statelog.Result{}, invalid("whom the turn worked for is not one the log records: %+v", *n.WorkedFor)
