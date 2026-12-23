@@ -128,27 +128,26 @@ type passed struct {
 
 // A TAB IS FOLLOWED THROUGH EVERY FRAME IT MAY PASS: on a page whose frames
 // each have a process of their own, passing a Tab on one frame a round, the
-// guard finds the field it ends in past two frames, and past one frame and
-// one inside it; asks a round a frame only until the focus settled with
-// nothing focused, then one, until told of a Tab again; and judges nothing
-// where a frame cannot be asked, tried twice and logged, but passes one that
-// went or is drawn in the page's own process. On the probe, on each Node.
+// guard finds the field it ends in past two frames, past one frame and one
+// inside it, and in one that came to the page meanwhile; and asks a round a
+// frame only until the focus settled with nothing focused, then one, until
+// told of a Tab again. On the probe, on each Node.
 //
 // Mutations, each red: ask one round; ask no round more for a frame inside
-// another; ask the frames before the page; ask every round each time; forget
-// no settled page at a Tab; pass a frame whose session does not open, or that
-// answers an error; refuse one that went, or that shares the page's process.
+// another; count the frames once; ask the frames before the page; ask every
+// round each time; forget no settled page at a Tab.
 func TestATabIsFollowedThroughEveryFrameItMayPass(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
 		var got struct {
-			Through passed            `json:"through"`
-			Nested  passed            `json:"nested"`
-			Still   []passed          `json:"still"`
-			Failing map[string]passed `json:"failing"`
+			Through passed   `json:"through"`
+			Nested  passed   `json:"nested"`
+			Late    passed   `json:"late"`
+			Still   []passed `json:"still"`
 		}
 		probe.Do(map[string]any{"op": "focus_passes"}, &got)
-		for what, p := range map[string]passed{"two frames": got.Through, "a frame and one inside it": got.Nested} {
+		for what, p := range map[string]passed{"two frames": got.Through, "a frame and one inside it": got.Nested,
+			"two frames into one that came meanwhile": got.Late} {
 			if p.Class != "sensitive" {
 				t.Errorf("a Tab through %s was found %+v, want the password field it ends in", what, p)
 			}
@@ -164,13 +163,34 @@ func TestATabIsFollowedThroughEveryFrameItMayPass(t *testing.T) {
 					i+1, p, rounds[i])
 			}
 		}
-		for way, judged := range map[string]bool{"shared": true, "gone": true, "unopened": false, "erring": false} {
+	})
+}
+
+// ONLY A FRAME THAT IS THERE AND CANNOT BE ASKED REFUSES A KEY: the guard
+// judges nothing on a page with one whose session does not open or answers
+// errors, tried again and logged once, and judges the page past one drawn in
+// its own process, and past two that go, though Playwright hears of each only
+// later, or go on to other processes. On the probe, on each Node.
+//
+// Mutations, each red: pass a frame whose session does not open, or that
+// answers errors; call it unknown; refuse one that went, one that moved, or
+// one drawn in the page's process; ask no page before reading whether one
+// went.
+func TestOnlyAFrameThatIsThereAndCannotBeAskedRefusesAKey(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Failing map[string]passed `json:"failing"`
+		}
+		probe.Do(map[string]any{"op": "focus_passes"}, &got)
+		for way, judged := range map[string]bool{"shared": true, "goes": true, "moves": true,
+			"unopened": false, "erring": false} {
 			p := got.Failing[way]
 			if judged && (p.Class != "safe" || len(p.Logged) != 0) {
-				t.Errorf("a page whose frame is %s was found %+v, want its document", way, p)
+				t.Errorf("a page of a frame %s was found %+v, want its document", way, p)
 			}
 			if !judged && (p.Class != "" || !slices.Equal(p.Logged, []string{"guard_failed"})) {
-				t.Errorf("a page whose frame is %s was found %+v, want no finding, logged once", way, p)
+				t.Errorf("a page of a frame %s was found %+v, want no finding, logged once", way, p)
 			}
 		}
 	})

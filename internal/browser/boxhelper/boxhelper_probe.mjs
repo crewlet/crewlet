@@ -553,15 +553,21 @@
 //                                          through two frames into a password
 //                                          field of a third (through), or
 //                                          through one and one inside it into
-//                                          a third's (nested); nothing on its
+//                                          a third's (nested), or into one
+//                                          that came to the page after it was
+//                                          asked twice (late); nothing on its
 //                                          way, checked twice and once told of
 //                                          a Tab (still); and one frame drawn
 //                                          in its page's process (shared), or
 //                                          whose session does not open
-//                                          (unopened), answers errors (erring)
-//                                          or went (gone), with what each
-//                                          logged, "" the class of a check that
-//                                          threw (failing)
+//                                          (unopened) or answers errors
+//                                          (erring), or two whose sessions end
+//                                          one after the other as each goes,
+//                                          told once the page answers (gone),
+//                                          or goes on to another process
+//                                          (moved), with what each logged, ""
+//                                          the class of a check that threw
+//                                          (failing)
 //   {"op":"field_ids","next":N}            the guard's ids (guard.mjs) of
 //                                          fields a, b and a again from N,
 //                                          beside a registry of boot
@@ -2452,10 +2458,13 @@ const commands = {
   // passes a Tab along path, "page" the page itself, one step each time the
   // process that has it is asked anything, and past one frame only once the
   // page was asked after: the slowest a browser may be. The last on the path
-  // keeps it, in a password field. asked counts each frame's asks.
+  // keeps it, in a password field. asked counts each frame's asks; at the one
+  // goes or moves names, its session ends, as it goes, told once the page was
+  // asked after, or as it moves; and the frame late is on the page once that
+  // was asked twice.
   async focus_passes() {
     const bounds = (await readConfig(folder)).control
-    const passing = (inside, path, opens = () => {}) => {
+    const passing = (inside, path, { opens = () => {}, late, moves = {}, goes = {} } = {}) => {
       const asked = {}
       const logged = []
       let at = 0
@@ -2486,22 +2495,36 @@ const commands = {
         }
         return {
           send: async (method, params = {}) => {
-            if (method === "Page.getFrameTree" && who !== "page") asked[who] = (asked[who] ?? 0) + 1
+            if (method === "Page.getFrameTree" && who === "page") looked++
+            if (method === "Page.getFrameTree" && who !== "page") {
+              asked[who] = (asked[who] ?? 0) + 1
+              if (asked[who] === goes[who]) frames[who].left = looked
+              if (asked[who] === moves[who] || frames[who].left < Infinity) throw ended()
+            }
             hears(who)
             return answers[method](params)
           },
           detach: async () => {},
         }
       }
+      let looked = 0
       const main = { parentFrame: () => null }
       const frames = {}
       for (const name of Object.keys(inside)) {
-        frames[name] = { name, parentFrame: () => frames[inside[name]] ?? main, isDetached: () => false }
+        const frame = { name, parentFrame: () => frames[inside[name]] ?? main, left: Infinity }
+        frames[name] = Object.assign(frame, { isDetached: () => looked > frame.left })
       }
       const page = Object.assign(new EventEmitter(), {
-        frames: () => [main, ...Object.values(frames)],
+        frames: () => [
+          main,
+          ...Object.values(frames).filter((frame) => !frame.isDetached() && (frame.name !== late || looked > 1)),
+        ],
         mainFrame: () => main,
-        context: () => ({ newCDPSession: async (frame) => opens(frame) ?? session(frame.name) }),
+        context: () => ({ newCDPSession: async (frame) => {
+            if (frame.left < Infinity) throw ended()
+            return opens(frame) ?? session(frame.name)
+          },
+        }),
       })
       const pages = new Pages({ boot: "00000000000000f0", newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
       const g = new guard.Guard({ pages, log: (kind) => logged.push(kind), bounds })
@@ -2526,23 +2549,23 @@ const commands = {
     still.push(await quiet.check())
     const ways = {
       shared: () => {
+      const ended = () => new Error("the probe's session is closed")
         throw new Error("This frame does not have a separate CDP session, it is a part of the parent frame's session")
       },
       unopened: () => {
         throw new Error("the probe opens no session")
       },
       erring: () => ({ send: async () => Promise.reject(new Error("the probe's frame answers nothing")), detach: async () => {} }),
-      gone: (frame) => {
-        frame.isDetached = () => true
-        throw new Error("the probe's frame is gone")
-      },
     }
     const failing = {}
-    for (const [way, opens] of Object.entries(ways)) {
-      const p = passing({ A: null }, ["page"], opens)
+    const cases = Object.entries(ways).map(([way, opens]) => [way, passing({ A: null }, ["page"], { opens })])
+    for (const way of ["goes", "moves"]) {
+      cases.push([way, passing({ A: null, B: null }, ["page"], { [way]: { A: 1, B: 2 } })])
+    }
+    for (const [way, p] of cases) {
       failing[way] = { ...(await p.check()), logged: p.logged }
     }
-    return { through, nested, still, failing }
+    return { through, nested, late, still, failing }
   },
   // field_ids is the guard's ids of fields a, b and a again from next,
   // beside a registry of boot 00000000000000f0 that draws 00000000000000a1
@@ -2553,6 +2576,7 @@ const commands = {
     const boots = ["00000000000000a1", "00000000000000b2"]
     const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log: () => {}, onChange: () => {} })
     const log = (kind, fields) => logged.push({ kind, ...fields })
+    const late = await passing(beside, ["page", "A", "page", "B", "page", "C"], { late: "C" }).check()
     const g = new guard.Guard({ pages, log, bounds: (await readConfig(folder)).control })
     g.restart()
     g.next = next

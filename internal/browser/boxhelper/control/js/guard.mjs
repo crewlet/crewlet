@@ -352,18 +352,19 @@ export class Guard {
   // and answers to DevTools keep their order (Chromium's channel-associated
   // interfaces, both pins), so the page is asked, then its frames in other
   // processes, then the page again, by the descent: each answer comes after
-  // the word sent before it. A Tab passes on from a frame that holds nothing
-  // to focus, so one that left nothing focused is asked after for as many
-  // rounds as it has frames to pass.
+  // the word sent before it. Where no element is focused a Tab may still be
+  // on its way: each frame lets its own focus go before it passes the Tab on,
+  // one frame a round at the least, so after as many rounds as it has frames
+  // to pass (round) none has it, and nothing is focused.
   async settled(record, copy, at) {
     const { tabs } = this
     let tree = await frameTree(record.session)
-    const passes = await this.round(record)
+    let passes = await this.round(record)
     let found = await this.descend(record, copy, at, tree)
     if (at.none && passes > 1 && this.still.get(record) !== tabs) {
       for (let pass = 1; pass < passes; pass++) {
         tree = await frameTree(record.session)
-        await this.round(record)
+        passes = Math.max(passes, await this.round(record))
       }
       found = await this.descend(record, copy, at, tree)
     }
@@ -404,14 +405,25 @@ export class Guard {
 
   // ask reads the tree of record's frame on a session of its own, opened the
   // first time and kept, or, for one drawn in its parent's process, which has
-  // none, does nothing: a session shows its frames.
+  // none, does nothing: a session shows its frames. A frame's session ends as
+  // it goes, or goes on to another process, before Playwright hears which, so
+  // once one fails the page is asked, whose answer comes after that word: a
+  // frame gone is passed, and one still there asked again on a session anew.
   async ask(record, kept, frame) {
-    try {
-      if (!kept.has(frame)) kept.set(frame, { session: await record.page.context().newCDPSession(frame) })
-      const f = kept.get(frame)
-      f.tree = await frameTree(f.session)
-    } catch (err) {
-      if (!frame.isDetached() && !describe(err).includes(SHARED)) throw err
+    for (let attempt = 1; ; attempt++) {
+      try {
+        if (!kept.has(frame)) kept.set(frame, { session: await record.page.context().newCDPSession(frame) })
+        const f = kept.get(frame)
+        f.tree = await frameTree(f.session)
+        return
+      } catch (err) {
+        kept.get(frame)?.session.detach().catch(() => {})
+        kept.delete(frame)
+        if (describe(err).includes(SHARED)) return
+        await frameTree(record.session)
+        if (frame.isDetached()) return
+        if (attempt > 1) throw err
+      }
     }
   }
 
