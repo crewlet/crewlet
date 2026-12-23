@@ -235,7 +235,7 @@ func TestATickRemovesTheAnchorsBelowWhatItPurged(t *testing.T) {
 	e, back, running := trimmedTracker(t)
 	at := time.Now().UTC()
 	for _, key := range []string{"ENG", "OPS"} {
-		mustApply(t, "the project "+key, func() (worklet.WriteResult, error) {
+		mustApply(t, e, "the project "+key, func() (worklet.WriteResult, error) {
 			return e.native.Load().writer.WriteDocument(t.Context(), "op-"+key,
 				worklet.ProjectSubject(key), "", worklet.Project{
 					V: worklet.DocumentVersion, Key: key, Name: "Project " + key,
@@ -297,6 +297,7 @@ func TestATickRemovesTheAnchorsBelowWhatItPurged(t *testing.T) {
 			NodeID: r.nodeID, At: now,
 			Domains: map[string]coord.DomainPosition{name: {
 				Generation: committed.Generation, Seq: committed.Seq,
+				StreamCreatedAt: running.runner.KeyedTo(),
 			}},
 		}},
 		backups: []coord.BackupPoint{{
@@ -344,7 +345,7 @@ func TestATickThatPurgesNothingSweepsBelowTheLogsFirstRecord(t *testing.T) {
 	t.Parallel()
 	e, back, running := trimmedTracker(t)
 	at := time.Now().UTC()
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-ENG",
 			worklet.ProjectSubject("ENG"), "", worklet.Project{
 				V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering",
@@ -400,7 +401,7 @@ func TestTheTrimsOwnDepsSignTheTrimmedRecord(t *testing.T) {
 	t.Parallel()
 	e, back, running := trimmedTracker(t)
 	at := time.Now().UTC()
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-ENG",
 			worklet.ProjectSubject("ENG"), "", worklet.Project{
 				V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering",
@@ -474,7 +475,7 @@ func TestATickWithNoAnchorBelowTheLogAppendsNothing(t *testing.T) {
 		statelog.TrimDecision{
 			BlockedBy: statelog.TermApplied,
 			Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}

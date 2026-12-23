@@ -41,11 +41,11 @@ var ErrMigrationRefused = errors.New("engine: the object store migration was ref
 
 // ObjectMigration is one `crewlet objects migrate --to s3` request.
 type ObjectMigration struct {
-	// Target is an absolute path ON THIS NODE'S HOST to a Tier A file
-	// whose store.objects block names the bucket the files move to: the
-	// file every node runs with once the move is made. Its ${VAR}
-	// references resolve from this node's environment, so a credential
-	// never crosses the API.
+	// Target is an absolute path ON THIS NODE'S HOST to a Tier A file, a
+	// regular file of at most 1 MiB, whose store.objects block names the
+	// bucket the files move to: the file every node runs with once the move
+	// is made. Its ${VAR} references resolve from this node's environment,
+	// so a credential never crosses the API.
 	Target string
 
 	// Final runs the final pass, which moves the fleet's record: see the
@@ -94,9 +94,9 @@ func (e *Engine) MigrateObjects(ctx context.Context, req ObjectMigration) (Objec
 		return ObjectMigrationReport{}, migrationRefused("the target %q is not an absolute path; it "+
 			"names a Tier A file on this node's host, not the caller's", req.Target)
 	}
-	target, err := config.LoadBootstrap(req.Target, config.NewResolver(e.environment()))
+	target, err := e.migrationTarget(req.Target)
 	if err != nil {
-		return ObjectMigrationReport{}, migrationRefused("the target file does not load: %v", err)
+		return ObjectMigrationReport{}, err
 	}
 	objects := target.Store.Objects
 	if objects.BackendOrDefault() != config.ObjectBackendS3 {

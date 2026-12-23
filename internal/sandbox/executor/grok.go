@@ -74,12 +74,11 @@ func (Grok) ResidentPeak() ResidentPeak { return measuredPeak("2.0.15", 489, 570
 // (measured on 2.0.15).
 func (Grok) Resumes() bool { return true }
 
-// grokSupported is the one Grok Build release this runner is written for, its
+// grokSupported is the Grok Build release this runner is written for, its
 // profile's executor floor ([runnerFloor]), every behaviour here measured on
 // it. An older box, or one whose release cannot be read, is refused before
-// anything runs; a newer one runs a session of its own and never continues
-// one; and a session continues only where its writer and the box both run it
-// exactly ([Grok.Continues], [grokSessionGate]).
+// anything runs; a newer one runs; and it is the oldest whose sessions are
+// continued ([Grok.releases]).
 func grokSupported() string { return runnerFloor(GrokName) }
 
 // Session is the session a Grok Build run works in ([Harness.Session]): the one
@@ -349,11 +348,6 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	}, " && ")
 	line(`s=%s sf=-r k=yes w= h= d=`, q(session.ID))
 	line(`x=%s/"$s"; [ -s "$x/session.sqlite" ] && [ -f "$x/meta.json" ] && [ ! -L "$x" ] && h=1`, sessions)
-	// A SESSION CONTINUES ON THE SUPPORTED RELEASE ALONE, read bare as the
-	// engine reads it ([releaseOf]): any other, or none that reads, starts a
-	// session of its own, saying so as [Grok.continuesInPlace] does.
-	line(`%s[ "$rv" = %s ] || w="this box runs Grok Build ${rv:-a release it could not read}, and a session continues only on %s, the release this runner is written for"`,
-		bareReleaseShell("rv"), q(grokSupported()), grokSupported())
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
 		line(`if [ -n "$h" ] && [ -s %s ]; then h=; fi`, carried)
@@ -361,9 +355,9 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`,
 			q(paths.SessionDigests()))
 	}
+	b.WriteString(Grok{}.releases().gate(session, paths))
 	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
+	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! { %s; }; then w='its archive could not be restored'`, restore)
 	line(`  elif ! { %s; }; then w=%s`, recordDigest(paths, "s"), q(restoreDigestUnrecorded))
 	line(`  fi`)
@@ -421,51 +415,16 @@ func (Grok) layout() archiveLayout { return archiveTar }
 // charges is false: its meter counts nothing ([carrier.charges]).
 func (Grok) charges(string, string) bool { return false }
 
-// Continues reports whether a session written by Grok Build release writer can
-// be continued in a box whose Grok Build is release box ([carrier]): only where
-// the box continues any session ([Grok.continuesInPlace]) and the writer is as
-// [Grok.ContinuesWriter] holds it.
+// releases is which releases of Grok Build continue a session ([releaseRule]).
+func (Grok) releases() releaseRule { return releaseRule{harness: "Grok Build", floor: grokSupported()} }
+
+// Continues is the rule of [Grok.releases] on a session carried to box ([carrier]).
 func (g Grok) Continues(box, writer string) (bool, string) {
-	if ok, why := g.continuesInPlace(box); !ok {
-		return false, why
-	}
-	return g.ContinuesWriter(writer)
+	return g.releases().continues(box, writer)
 }
 
-// continuesInPlace reports whether a box whose Grok Build is release box
-// continues a session at all, the copy it holds as much as one carried to it
-// ([inPlaceGate]): only on [grokSupported], as the run's own gate holds it
-// ([grokSessionGate]), so the engine asks before a relaunch hands the brief
-// that continues the box's copy.
-func (Grok) continuesInPlace(box string) (bool, string) {
-	if box == grokSupported() {
-		return true, ""
-	}
-	if box == "" {
-		box = "a release it could not read"
-	}
-	return false, fmt.Sprintf(grokBoxRefused, box, grokSupported())
-}
-
-// grokBoxRefused is why a box whose Grok Build is not [grokSupported]
-// continues no session, its own copy nor a carried one: the engine's check
-// and the run's gate say it alike.
-const grokBoxRefused = "this box runs Grok Build %.64s, and a session continues only on %s, the release this " +
-	"runner is written for"
-
-// ContinuesWriter is [Grok.Continues] judged of the writer alone ([carrier]):
-// only a session [grokSupported] wrote; one written by any other release, or
-// by one that named no release this build reads, is refused, saying so.
-func (Grok) ContinuesWriter(writer string) (bool, string) {
-	switch writer {
-	case grokSupported():
-		return true, ""
-	case "":
-		return false, writerNamedNoRelease("Grok Build")
-	}
-	return false, fmt.Sprintf("the session was written by Grok Build %.64s, and only a session %s wrote "+
-		"continues, the release this runner is written for", writer, grokSupported())
-}
+// ContinuesWriter is [Grok.Continues] judged of the writer alone ([carrier]).
+func (g Grok) ContinuesWriter(writer string) (bool, string) { return g.releases().writer(writer) }
 
 // meter is the take's meter of a Grok Build archive ([carrier.meter]): no
 // figure. This build reads no count or estimate of a Grok session's next
@@ -485,8 +444,7 @@ func grokCapture(paths Paths) string {
 // a take keeps ([trimAt]): [grokPackAt].
 func grokPack(paths Paths, at packAt) string { return grokPackAt(paths, at, trimAt()) }
 
-// trimRelease is the release Grok Build's trim was measured on ([trimmer]):
-// the one release a session continues on ([grokSupported]).
+// trimRelease is the release Grok Build's trim was measured on ([trimmer]).
 func (Grok) trimRelease() string { return grokSupported() }
 
 // grokPackAt packs the session s names into at.staged and moves it over

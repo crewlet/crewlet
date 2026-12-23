@@ -881,7 +881,11 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	for _, c := range in.State.Committed {
 		committed = append(committed, types.CommittedChange(c))
 	}
-	t.written = turnctx.WrittenFrom(in.State.Written, in.State.WrittenMany, committed...)
+	// THE ITEMS THE RUN'S CALLS WROTE TOO, off its log: a call made on the bridge
+	// is never in the set the park recorded.
+	items, more := in.Bridged.WrittenItems()
+	t.written = turnctx.WrittenFrom(slices.Concat(in.State.Written, items), in.State.WrittenMany || more,
+		committed...)
 	// WHAT THE RUN PUSHED ON GITLET is code the turn committed, collected here.
 	if len(in.Account.Pushed) > 0 {
 		t.written.Commit(types.CommittedCode)

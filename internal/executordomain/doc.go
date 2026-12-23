@@ -305,6 +305,7 @@
 // ([Reader.HarnessSets]) and one file whole ([Reader.HarnessFile],
 // [SessionStore.OpenHarnessFile]) as the seat's trail (`audit.seat.read`,
 // internal/api/queries' harnessmemory.go): reads and an open, never a record.
+// A text two runs changed is kept beside the set (harnessunmerged.go).
 //
 // # A seat searches its own rows by their words
 //

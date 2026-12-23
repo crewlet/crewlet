@@ -66,14 +66,15 @@ func TestTheSnapshotLoopCountsWhatTheTrimCounts(t *testing.T) {
 
 	if err := s.fleet.PutPositions(ctx, coord.NodePositions{
 		NodeID: "node-gone", At: now.UTC(),
-		Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): {Seq: 1}},
+		Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): {Seq: 1,
+			StreamCreatedAt: s.Domain(worklet.Domain{}.Name()).runner.KeyedTo()}},
 	}); err != nil {
 		t.Fatalf("publish node-gone's row: %v", err)
 	}
 	if got, want := others(now), []string{"node-gone", "node-joiner"}; !slices.Equal(got, want) {
 		t.Fatalf("with node-gone's row the fleet counts %v beside this node, want %v", got, want)
 	}
-	mustApply(t, "evict node-gone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "evict node-gone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(ctx, statelog.NewOpID(now, "evict-node-gone"), "node-gone")
 	})
 	if got, want := others(now), []string{"node-gone", "node-joiner"}; !slices.Equal(got, want) {

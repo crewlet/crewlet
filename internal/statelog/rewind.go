@@ -54,7 +54,7 @@ func (r *Runner) Rewound(now time.Time) (Rewind, bool) {
 	since := now
 	if r.ahead != nil {
 		out.Ahead, out.Last, since = true, r.ahead.last, r.ahead.since
-		at.Seq = r.ahead.at.Seq
+		at.Seq = r.ahead.reach()
 	}
 	if t := r.truncated; t != nil {
 		if !out.Ahead || (reach{t.Peer, t.Seq}).further(reach{r.nodeID, at.Seq}) {

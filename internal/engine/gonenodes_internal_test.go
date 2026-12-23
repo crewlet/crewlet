@@ -35,7 +35,8 @@ func TestANodeStillCountedIsGoneUntilEveryLogEvictsIt(t *testing.T) {
 		row := coord.NodePositions{NodeID: id, At: time.Now().UTC().Add(-48 * time.Hour),
 			Domains: map[string]coord.DomainPosition{}}
 		for _, name := range registeredNames() {
-			row.Domains[name] = coord.DomainPosition{Generation: 1, Seq: 1}
+			row.Domains[name] = coord.DomainPosition{Generation: 1, Seq: 1,
+				StreamCreatedAt: e.core.Load().log.Domain(name).runner.KeyedTo()}
 		}
 		if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
 			t.Fatalf("publish %s's row: %v", id, err)
@@ -67,7 +68,7 @@ func TestANodeStillCountedIsGoneUntilEveryLogEvictsIt(t *testing.T) {
 	}
 	every := len(registeredNames())
 	gone("before any eviction", every)
-	mustApply(t, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(time.Now(), "evict-one"), away)
 	})
 	gone("evicted on one log", every-1)

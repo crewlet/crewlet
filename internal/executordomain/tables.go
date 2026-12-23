@@ -33,10 +33,10 @@ var ReproducibleTables = []string{
 	"executor_followups",
 
 	// A seat's harness files, the turn that wrote each entry, what each
-	// such turn had read, what each of a set's newest takes left out, and when
-	// each file it lost went.
+	// such turn had read, what each of a set's newest takes left out, when each
+	// file it lost went, and each text no run has merged yet.
 	"executor_harness_files", "executor_harness_entries", "executor_harness_turns",
-	"executor_harness_left_out", "executor_harness_removals",
+	"executor_harness_left_out", "executor_harness_removals", "executor_harness_unmerged",
 
 	// The node gate's table and the reanchor's audit row.
 	"executor_evictions", "executor_log_generations",

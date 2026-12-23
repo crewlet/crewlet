@@ -80,3 +80,15 @@ func (w *Written) RecordsSince(before []types.WrittenRecord) []types.WrittenReco
 	}
 	return out
 }
+
+// ItemAmong is the first item written whose record is among records, whole: the
+// key and the project a record lacks. Nil where records hold no item.
+func (w *Written) ItemAmong(records []types.WrittenRecord) *types.WorkItem {
+	items, _ := w.Items()
+	for _, item := range items {
+		if slices.Contains(records, types.ItemWritten(item)) {
+			return &item
+		}
+	}
+	return nil
+}

@@ -346,7 +346,7 @@ export const ACTIONS = {
     // section: the executor log's record, which no question reads at a floor,
     // so it raises none; the seat's memory listing and the file are asked
     // again, and show the delete once this node has applied it.
-    args: ["handle", "harness", "path", "entry"],
+    args: ["handle", "harness", "path", "entry", "unmerged"],
     domain: null,
     apps: [],
     refreshes: ["seat_harness_memory", "seat_harness_file"],

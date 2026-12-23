@@ -1036,10 +1036,12 @@ func TestEveryQwenRunIsOnItsEntrysModel(t *testing.T) {
 // directory: it lies under that directory's key, its first line's cwd the
 // directory's realpath (the one field a resume checks) and every other byte
 // as carried, and the box's other copy of it under another key is gone. A
-// file whose first line names another session is refused and nothing filed.
+// file whose first line names another session, or no working directory where
+// Qwen Code writes it, is refused and nothing filed.
 //
 // Mutations, each red: keep the first line's cwd; file it under the recorded
-// key; leave another key's copy; file a chat file of another session.
+// key; leave another key's copy; file a chat file of another session, or one
+// that keeps its directory elsewhere.
 func TestACarriedQwenSessionIsFiledUnderTheBoxsOwnKey(t *testing.T) {
 	t.Parallel()
 	node := nodeForQwen(t)
@@ -1054,10 +1056,13 @@ func TestACarriedQwenSessionIsFiledUnderTheBoxsOwnKey(t *testing.T) {
 	first, rest, _ := bytes.Cut(carried, []byte("\n"))
 	for _, tc := range []struct {
 		name, session string
+		carried       []byte
 		code          int
 	}{
-		{"the session's own file", qwenCapturedSession, 0},
-		{"another session's file", "11111111-2222-4333-8444-000000000009", 1},
+		{"the session's own file", qwenCapturedSession, carried, 0},
+		{"another session's file", "11111111-2222-4333-8444-000000000009", carried, 1},
+		{"a file that keeps its directory elsewhere", qwenCapturedSession,
+			bytes.Replace(carried, []byte(`"cwd":`), []byte(`"directory":`), 1), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1065,7 +1070,7 @@ func TestACarriedQwenSessionIsFiledUnderTheBoxsOwnKey(t *testing.T) {
 			home, cwd := filepath.Join(dir, "qwen-home"), filepath.Join(dir, "work", "box")
 			stale := filepath.Join(home, "projects", "-work-old", "chats", tc.session+".jsonl")
 			staged := filepath.Join(dir, "in", "projects", "-work-proj", "chats", qwenCapturedSession+".jsonl")
-			for file, content := range map[string][]byte{stale: []byte("{}\n"), staged: carried} {
+			for file, content := range map[string][]byte{stale: []byte("{}\n"), staged: tc.carried} {
 				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 					t.Fatal(err)
 				}

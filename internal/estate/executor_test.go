@@ -559,7 +559,8 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 func harnessSetOf(handle, harness string) executordomain.HarnessSet {
 	return executordomain.HarnessSet{Handle: handle, Harness: harness, Version: "1.5",
 		Files:    []executordomain.HarnessFile{harnessFileOf(handle, harness, "MEMORY.md")},
-		LeftOuts: []executordomain.HarnessLeftOut{{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}}
+		LeftOuts: []executordomain.HarnessLeftOut{{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}},
+		Unmerged: []executordomain.HarnessUnmerged{unmergedOf("memory/a.md", "d1")}}
 }
 
 // harnessTurnOf is a turn's capture with every field set: its one change
@@ -616,6 +617,23 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 	return harnessFileOf(handle, harness, path), nil
 }
 
+func (l *logbook) HarnessUnmerged(_ context.Context, handle, harness, path, digest string,
+	fresh statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	l.asked("harness_unmerged", fresh)
+	if digest == "gone" {
+		return executordomain.HarnessUnmerged{}, fmt.Errorf("%w: %s's %s text %s", executordomain.ErrNotFound,
+			handle, harness, digest)
+	}
+	return unmergedOf(path, digest), nil
+}
+
+// unmergedOf is a text no run has merged, every field of it set.
+func unmergedOf(path, digest string) executordomain.HarnessUnmerged {
+	f := harnessFileOf("swe", "claude-code", path)
+	return executordomain.HarnessUnmerged{Path: path, Kind: f.Kind, Digest: digest, Size: 9, Content: "one run's",
+		Turn: endedTurn, Provenance: &executorkeep.TurnProvenance{Turn: endedTurn, Outside: true}, KeptAt: f.WrittenAt}
+}
+
 // harnessWrote records a harness write and answers it recorded, with what an
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
@@ -643,6 +661,11 @@ func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
 func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
 	handle, harness, path, key string) (executordomain.HarnessResult, error) {
 	return l.harnessWrote(fmt.Sprintf("remove_harness_entry:%s:%s:%s:%s", handle, harness, path, key), c), nil
+}
+
+func (l *logbook) RemoveHarnessUnmerged(_ context.Context, c executordomain.Call,
+	handle, harness, path, digest string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_unmerged:%s:%s:%s:%s", handle, harness, path, digest), c), nil
 }
 
 // EVERY EXECUTOR OPERATION CROSSES WHOLE, AND A CONSUMER CANNOT TELL LOCAL FROM
@@ -842,6 +865,17 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	if _, err := reads.HarnessFile(ctx, "swe", "claude-code", "gone.md", linearizable); !errors.Is(err,
 		executordomain.ErrNotFound) {
 		t.Errorf("a harness file the set does not hold crossed as %v", err)
+	}
+
+	unmerged, err := reads.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "d1", linearizable)
+	if err != nil || !reflect.DeepEqual(unmerged, unmergedOf("memory/a.md", "d1")) {
+		t.Errorf("unmerged text = (%+v, %v)", unmerged, err)
+	}
+	hereUnmerged, err := here.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "d1", linearizable)
+	sameHere(t, "unmerged text", unmerged, hereUnmerged, err)
+	if _, err := reads.HarnessUnmerged(ctx, "swe", "claude-code", "memory/a.md", "gone", linearizable); !errors.Is(err,
+		executordomain.ErrNotFound) {
+		t.Errorf("an unmerged text the set does not keep crossed as %v", err)
 	}
 
 	box, err := reads.BoxArchive(ctx, "swe", endedTurn, linearizable)
@@ -1073,6 +1107,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		},
 		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")
+		},
+		"remove_harness_unmerged:swe:claude-code:memory/a.md:d1": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessUnmerged(ctx, call, "swe", "claude-code", "memory/a.md", "d1")
 		},
 	} {
 		if res, err := write(); err != nil || !res.Recorded || res.Outcome != statelog.OutcomeApplied {

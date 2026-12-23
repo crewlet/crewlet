@@ -109,15 +109,16 @@ const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
 // files applied in order is stamped at: the op's own ([harnessVersion]) or, where
-// it writes an executable, an unloaded or a binary file, sizes one left out or is
-// wide, that field's ([harnessExecutableVersion], [harnessUnloadedVersion],
-// [harnessBinaryVersion], [harnessWideVersion]). A late apply's is
+// it writes an executable, an unloaded or a binary file, sizes one left out, is
+// wide, or keeps or drops an unmerged text, that field's ([harnessExecutableVersion],
+// [harnessUnloadedVersion], [harnessBinaryVersion], [harnessWideVersion],
+// [harnessUnmergedVersion]). A late apply's is
 // [HarnessLateRecordVersion].
 // Exported for the gate that writes any of them only once every node applying the
 // log reads them all (statelog.Readers), so a rolling upgrade defers none of a
 // seat's records behind one.
 const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
-	harnessBinaryVersion, harnessWideVersion)
+	harnessBinaryVersion, harnessWideVersion, harnessUnmergedVersion)
 
 // HarnessLateRecordVersion is the highest version a late apply's record is stamped
 // at: any other apply's, since it may write whatever one writes, or its own field's
@@ -221,6 +222,13 @@ const (
 // next turn reads off the row. An older build retains it: applied without it,
 // a session no run can start in would fail every turn there.
 const unstartedVersion = 28
+
+// harnessUnmergedVersion stamps a record that keeps a text its take left out, or
+// loses again or drops one it kept ([HarnessFiles.Unmerged],
+// [HarnessFiles.UnmergedAgain], [HarnessFiles.UnmergedGone]). An older build retains
+// it: applied without it, its rows would lack the text for good, and no run or person
+// would be handed it there. Gated as [HarnessRecordVersion] is.
+const harnessUnmergedVersion = 29
 
 // workedForVersion stamps an end naming the work item its turn was charged to
 // ([End.WorkItem]) or whom it worked for ([End.WorkedFor]), which the apply
@@ -347,6 +355,12 @@ var versionedFields = statelog.RecordFields{
 	{Name: "HarnessFiles.AsOf", Since: harnessAsOfVersion, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "as_of"}},
 	{Name: "HarnessFiles.Wide", Since: harnessWideVersion, Path: []string{"mutation", "wide"}},
+	{Name: "HarnessFiles.Unmerged", Since: harnessUnmergedVersion, Op: string(OpHarnessApply),
+		Path: []string{"mutation", "unmerged"}},
+	{Name: "HarnessFiles.UnmergedAgain", Since: harnessUnmergedVersion, Op: string(OpHarnessApply),
+		Path: []string{"mutation", "unmerged_again"}},
+	{Name: "HarnessFiles.UnmergedGone", Since: harnessUnmergedVersion,
+		Path: []string{"mutation", "unmerged_gone"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},

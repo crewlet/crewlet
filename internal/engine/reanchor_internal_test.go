@@ -82,18 +82,16 @@ func TestAReanchorsHighWaterMarkIsReadInItsOwnGeneration(t *testing.T) {
 	e, _ := aRunningNode(t)
 	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
 	// A CHECKPOINT, so this node's rows are keyed to a stream at all.
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-1", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write", "op-1", "node-x")
 	own := running.runner.Committed()
 	name := running.domain.Name()
 	for _, row := range []struct {
 		node string
 		at   coord.DomainPosition
 	}{
-		// ANOTHER GENERATION, far along its own stream.
-		{"elsewhere", coord.DomainPosition{Generation: own.Generation + 1, Seq: 99_999}},
+		// ANOTHER GENERATION of this node's own stream, so its number alone tells.
+		{"elsewhere", coord.DomainPosition{Generation: own.Generation + 1, Seq: 99_999,
+			StreamCreatedAt: running.runner.KeyedTo()}},
 		// THIS GENERATION ON ANOTHER STREAM: a node that came up with no
 		// rows on a rebuilt log counts it from 1 at the same generation
 		// number, so its sequence says nothing about this node's stream.
@@ -169,10 +167,7 @@ func TestOnlyAPeerHoldingHistoryTheLogDoesNotCountsAsAhead(t *testing.T) {
 	e, _ := aRunningNode(t)
 	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
 	for _, op := range []string{"op-1", "op-2"} {
-		if res, err := e.native.Load().writer.EvictNode(t.Context(), op, "node-"+op); err != nil ||
-			res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("a write: %+v, %v", res, err)
-		}
+		mustEvict(t, e, "a write", op, "node-"+op)
 	}
 	stance := running.runner.Stance()
 	own, record := stance.At, stance.StoredAt
@@ -266,10 +261,7 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 	// FIRST BOOT: history on the tracker's log.
 	e, back := bootNode(t, &b, cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write before the rebuild: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
 	lost := readCursorRow(t, e, worklet.Domain{}.Name()).created
 	// EVERY OTHER DOMAIN'S CHECKPOINT, as its applier left it — and a
 	// checkpoint at all on every other log a barrier can be put on, so a
@@ -365,11 +357,7 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 			running.runner.Committed().Generation == gen
 	})
 	waitUntil(t, 20*time.Second, "the node to admit seats again", hydrated(t, e2))
-	res, err := e2.native.Load().writer.EvictNode(t.Context(), "op-after", "node-y")
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write after the reanchor: %+v, %v — the domain was re-anchored "+
-			"and does not serve", res, err)
-	}
+	res := mustEvict(t, e2, "a write on the re-anchored domain", "op-after", "node-y")
 	if res.Position.Generation != gen {
 		t.Fatalf("the write landed at %s, want generation %d", res.Position, gen)
 	}
@@ -468,14 +456,14 @@ func TestARestoredBrokerIsReanchoredAtItsEndReplayingNothing(t *testing.T) {
 	e, back := bootNode(t, &b, cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	at := time.Now().UTC()
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-project",
 			worklet.ProjectSubject("ENG"), "", worklet.Project{
 				V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering",
 				CreatedAt: at, UpdatedAt: at,
 			}, worklet.ChangeProjectCreated, nil)
 	})
-	mustApply(t, "the task", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the task", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.CreateTask(t.Context(), "op-create", worklet.Task{
 			V: worklet.DocumentVersion, ID: "t-1", Project: "ENG", Type: "task",
 			Title: "copied", Status: worklet.StatusTodo,
@@ -483,7 +471,7 @@ func TestARestoredBrokerIsReanchoredAtItsEndReplayingNothing(t *testing.T) {
 			CreatedAt: at, UpdatedAt: at,
 		}, nil)
 	})
-	mustApply(t, "the first edit", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the first edit", func() (worklet.WriteResult, error) {
 		title, doing := "in the copy", worklet.StatusInProgress
 		return e.native.Load().writer.UpdateTask(t.Context(), "op-edit-1", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title, Status: &doing},
@@ -496,7 +484,7 @@ func TestARestoredBrokerIsReanchoredAtItsEndReplayingNothing(t *testing.T) {
 	// SECOND BOOT: the tail the copy never had.
 	e2, back2 := bootNode(t, &b, cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats again", hydrated(t, e2))
-	mustApply(t, "the edit after the copy", func() (worklet.WriteResult, error) {
+	mustApply(t, e2, "the edit after the copy", func() (worklet.WriteResult, error) {
 		title, done := "after the copy", worklet.StatusDone
 		return e2.native.Load().writer.UpdateTask(t.Context(), "op-edit-2", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title, Status: &done},
@@ -584,7 +572,7 @@ func TestARestoredBrokerIsReanchoredAtItsEndReplayingNothing(t *testing.T) {
 
 	// AND THE TASK IS WRITABLE: its last record on the log is the copy's, below
 	// the checkpoint, and the rows already hold it.
-	res := mustApply(t, "an edit after the reanchor", func() (worklet.WriteResult, error) {
+	res := mustApply(t, e3, "an edit after the reanchor", func() (worklet.WriteResult, error) {
 		title := "after the reanchor"
 		return e3.native.Load().writer.UpdateTask(t.Context(), "op-edit-3", "t-1", "ENG",
 			worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
@@ -597,16 +585,6 @@ func TestARestoredBrokerIsReanchoredAtItsEndReplayingNothing(t *testing.T) {
 		t.Fatalf("the task is %+v after the edit, want the new title over the "+
 			"status the rows held", got)
 	}
-}
-
-// mustApply runs one tracker write and requires it applied on this node.
-func mustApply(t *testing.T, what string, write func() (worklet.WriteResult, error)) statelog.Result {
-	t.Helper()
-	res, err := write()
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("%s: %+v, %v", what, res.Result, err)
-	}
-	return res.Result
 }
 
 // taskFields is what a rollback would change about a task.
@@ -645,10 +623,7 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 	name := running.domain.Name()
 	stream := running.spec.Name
 	for i, node := range []string{"node-p", "node-q"} {
-		if res, err := e.native.Load().writer.EvictNode(t.Context(), fmt.Sprintf("op-%d", i), node); err != nil ||
-			res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("a write before the rebuild: %+v, %v", res, err)
-		}
+		mustEvict(t, e, "a write before the rebuild", fmt.Sprintf("op-%d", i), node)
 	}
 	lost := running.runner.StreamCreatedAt()
 	own := running.runner.Committed()
@@ -776,10 +751,7 @@ func TestALogRebuiltUnderARunningNodeIsReanchoredWithTheInstantItsRefusalNames(t
 	e, js := aRunningNode(t)
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write before the rebuild: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
 
 	rebuildLog(t, js, worklet.Domain{}.Stream())
 	s.publishPositions(t.Context())
@@ -811,10 +783,7 @@ func TestALogRebuiltUnderARunningNodeIsReanchoredWithTheInstantItsRefusalNames(t
 		return running.runner.StreamIdentity() == nil &&
 			running.runner.Committed().Generation == gen
 	})
-	res, err := e.native.Load().writer.EvictNode(t.Context(), "op-after", "node-y")
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write after the reanchor: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write after the reanchor", "op-after", "node-y")
 	if got := running.runner.StreamCreatedAt(); statelog.IdentityOf(got, live, true) != statelog.StreamSame {
 		t.Fatalf("the runner is keyed to %s, want the rebuilt stream's %s", got, live)
 	}
@@ -842,10 +811,7 @@ func TestAReanchorOfThePagesLogIsThePagesOwn(t *testing.T) {
 	if _, _, err := store.EnsureContainer(t.Context(), testActivation, "ENG", "Engineering", "before"); err != nil {
 		t.Fatalf("a page write before the rebuild: %v", err)
 	}
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-tracker", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a tracker write: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a tracker write", "op-tracker", "node-x")
 	trackerBefore := readCursorRow(t, e, worklet.Domain{}.Name())
 
 	rebuildLog(t, js, doclet.Domain{}.Stream())
@@ -878,10 +844,8 @@ func TestAReanchorOfThePagesLogIsThePagesOwn(t *testing.T) {
 	if err := trackerRunner.StreamIdentity(); err != nil {
 		t.Fatalf("the tracker refuses after a reanchor of the pages log: %v", err)
 	}
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-tracker-after", "node-y"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied || res.Position.Generation != 0 {
-		t.Fatalf("a tracker write after a pages reanchor: %+v, %v — want applied "+
-			"in the tracker's own generation 0", res, err)
+	if res := mustEvict(t, e, "a tracker write after a pages reanchor", "op-tracker-after", "node-y"); res.Position.Generation != 0 {
+		t.Fatalf("the tracker write after a pages reanchor landed at %s, want the tracker's own generation 0", res.Position)
 	}
 
 	// A PAGE ROW FROM BEFORE IS WRITTEN AGAIN, in the new generation.
@@ -934,10 +898,8 @@ func TestAReanchorOfTheChatLogIsChatsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	operator := chatlet.Actor{Handle: "ops-1", Kind: chatlet.AuthorOperator, OperatorID: "ops-1"}
-	if res, err := gate.EvictNode(t.Context(), operator,
-		statelog.NewOpID(time.Now(), ""), "node-x"); err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a chat write before the rebuild: %+v, %v", res, err)
-	}
+	res, err := gate.EvictNode(t.Context(), operator, statelog.NewOpID(time.Now(), ""), "node-x")
+	requireApplied(t, running, "a chat write before the rebuild", res, err)
 	trackerBefore := readCursorRow(t, e, worklet.Domain{}.Name())
 
 	rebuildLog(t, js, chatlet.Domain{}.Stream())
@@ -971,10 +933,9 @@ func TestAReanchorOfTheChatLogIsChatsOwn(t *testing.T) {
 		r := running.runner
 		return r.StreamIdentity() == nil && r.Committed().Generation == gen
 	})
-	res, err := gate.EvictNode(t.Context(), operator, statelog.NewOpID(time.Now(), ""), "node-y")
-	if err != nil || res.Outcome != statelog.OutcomeApplied || res.Position.Generation != gen {
-		t.Fatalf("a chat write after the reanchor: %+v, %v — want applied in generation %d",
-			res, err, gen)
+	res, err = gate.EvictNode(t.Context(), operator, statelog.NewOpID(time.Now(), ""), "node-y")
+	if res = requireApplied(t, running, "a chat write after the reanchor", res, err); res.Position.Generation != gen {
+		t.Fatalf("the chat write after the reanchor landed at %s, want generation %d", res.Position, gen)
 	}
 	waitUntil(t, 10*time.Second, "the chat write to apply in the new generation", func() bool {
 		return countRows(t, e, `SELECT COUNT(*) FROM chat_evictions
@@ -1007,10 +968,8 @@ func TestAReanchorOfTheExecutorLogIsItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res, err := gate.EvictNode(t.Context(), reanchorOperator,
-		statelog.NewOpID(time.Now(), ""), "node-x"); err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("an executor write before the rebuild: %+v, %v", res, err)
-	}
+	res, err := gate.EvictNode(t.Context(), reanchorOperator, statelog.NewOpID(time.Now(), ""), "node-x")
+	requireApplied(t, running, "an executor write before the rebuild", res, err)
 	trackerBefore := readCursorRow(t, e, worklet.Domain{}.Name())
 
 	rebuildLog(t, js, executordomain.Domain{}.Stream())
@@ -1041,10 +1000,9 @@ func TestAReanchorOfTheExecutorLogIsItsOwn(t *testing.T) {
 		r := running.runner
 		return r.StreamIdentity() == nil && r.Committed().Generation == gen
 	})
-	res, err := gate.EvictNode(t.Context(), reanchorOperator, statelog.NewOpID(time.Now(), ""), "node-y")
-	if err != nil || res.Outcome != statelog.OutcomeApplied || res.Position.Generation != gen {
-		t.Fatalf("an executor write after the reanchor: %+v, %v — want applied in generation %d",
-			res, err, gen)
+	res, err = gate.EvictNode(t.Context(), reanchorOperator, statelog.NewOpID(time.Now(), ""), "node-y")
+	if res = requireApplied(t, running, "an executor write after the reanchor", res, err); res.Position.Generation != gen {
+		t.Fatalf("the executor write after the reanchor landed at %s, want generation %d", res.Position, gen)
 	}
 	waitUntil(t, 10*time.Second, "the executor write to apply in the new generation", func() bool {
 		return countRows(t, e, `SELECT COUNT(*) FROM executor_evictions
@@ -1076,10 +1034,8 @@ func TestAReanchorOfTheCodeLogIsGitletsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	operator := gitlet.Actor{ID: "ops-1", Kind: gitlet.ActorOperator, OperatorID: "ops-1"}
-	if res, err := store.EvictNode(t.Context(), operator,
-		statelog.NewOpID(time.Now(), ""), "node-x"); err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a code write before the rebuild: %+v, %v", res, err)
-	}
+	res, err := store.EvictNode(t.Context(), operator, statelog.NewOpID(time.Now(), ""), "node-x")
+	requireApplied(t, running, "a code write before the rebuild", res, err)
 	trackerBefore := readCursorRow(t, e, worklet.Domain{}.Name())
 
 	rebuildLog(t, js, gitlet.Domain{}.Stream())
@@ -1113,10 +1069,9 @@ func TestAReanchorOfTheCodeLogIsGitletsOwn(t *testing.T) {
 		r := running.runner
 		return r.StreamIdentity() == nil && r.Committed().Generation == gen
 	})
-	res, err := store.EvictNode(t.Context(), operator, statelog.NewOpID(time.Now(), ""), "node-y")
-	if err != nil || res.Outcome != statelog.OutcomeApplied || res.Position.Generation != gen {
-		t.Fatalf("a code write after the reanchor: %+v, %v — want applied in generation %d",
-			res, err, gen)
+	res, err = store.EvictNode(t.Context(), operator, statelog.NewOpID(time.Now(), ""), "node-y")
+	if res = requireApplied(t, running, "a code write after the reanchor", res, err); res.Position.Generation != gen {
+		t.Fatalf("the code write after the reanchor landed at %s, want generation %d", res.Position, gen)
 	}
 	waitUntil(t, 10*time.Second, "the code write to apply in the new generation", func() bool {
 		return countRows(t, e, `SELECT COUNT(*) FROM code_evictions
@@ -1132,10 +1087,7 @@ func TestAReanchorOfTheCodeLogIsGitletsOwn(t *testing.T) {
 func publishTurns(t *testing.T, running *runningLog, node, day string, turns int) statelog.Result {
 	t.Helper()
 	res, err := askTurns(t.Context(), running, node, day, turns)
-	if err != nil || res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("publish the seat-day at %d turn(s): %+v, %v", turns, res, err)
-	}
-	return res
+	return requireApplied(t, running, fmt.Sprintf("publish the seat-day at %d turn(s)", turns), res, err)
 }
 
 // askTurns is [publishTurns] answering whatever the publisher did.
@@ -1280,7 +1232,8 @@ func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 	// A PEER'S GENERATION IS READ OFF ITS ROW.
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{
 		NodeID: "node-peer", At: time.Now().UTC(),
-		Domains: map[string]coord.DomainPosition{name: {Generation: 3, Seq: 1, AppliedThrough: 1}},
+		Domains: map[string]coord.DomainPosition{name: {Generation: 3, Seq: 1, AppliedThrough: 1,
+			StreamCreatedAt: s.Domain(name).runner.KeyedTo()}},
 	}); err != nil {
 		t.Fatalf("publish the peer's row: %v", err)
 	}
@@ -1366,6 +1319,7 @@ func TestARefusedReanchorLeavesTheDomainServing(t *testing.T) {
 	if !errors.Is(err, statelog.ErrReanchorRefused) {
 		t.Fatalf("a reanchor confirming the wrong instant = %v, want a refusal", err)
 	}
+	// The publisher's budget is the claim: [mustEvict] would sit out that window.
 	res, err := e.native.Load().writer.EvictNode(t.Context(), "op-after-refusal", "node-x")
 	if err != nil || res.Outcome != statelog.OutcomeApplied {
 		t.Fatalf("a write after a refused reanchor: %+v, %v — the domain's loop "+
@@ -1606,10 +1560,7 @@ func TestTwoNodesCannotOpenOneGeneration(t *testing.T) {
 	s := e.core.Load().log
 	running := s.Domain(worklet.Domain{}.Name())
 	spec := running.spec
-	if res, err := e.native.Load().writer.EvictNode(t.Context(), "op-before", "node-x"); err != nil ||
-		res.Outcome != statelog.OutcomeApplied {
-		t.Fatalf("a write before the rebuild: %+v, %v", res, err)
-	}
+	mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
 	own := running.runner.Committed()
 	rebuildLog(t, js, spec)
 	s.publishPositions(t.Context())

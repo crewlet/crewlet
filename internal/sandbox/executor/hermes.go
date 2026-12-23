@@ -100,7 +100,7 @@ func (Hermes) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// hermesFloor is the one Hermes release the runner drives, its profile's
+// hermesFloor is the oldest Hermes release the runner drives, its profile's
 // executor floor ([runnerFloor]): the release every figure the runner rests on
 // was measured on.
 func hermesFloor() string { return runnerFloor(HermesName) }
@@ -144,8 +144,7 @@ func (Hermes) Script(req sandbox.RunRequest, session Session, paths Paths, _ str
 
 // hermesReleaseRefusal ends the run before it writes anything into the Hermes
 // home on a box whose Hermes names no release ([bareReleaseShell]) or one below
-// [hermesFloor], saying which it printed and which it needs. A newer release
-// runs, in a session of its own ([hermesSessionGate]).
+// [hermesFloor], saying which it printed and which it needs. A newer one runs.
 func hermesReleaseRefusal() string {
 	floor := hermesFloor()
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}

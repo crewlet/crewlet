@@ -163,6 +163,38 @@ type Checkpoint struct {
 	// these rows consumed or retained every record below it. On a log that claims an
 	// identity a reanchor may have discarded some of them.
 	FollowedFrom uint64
+
+	// Opener is the generation record the reanchor that placed this checkpoint
+	// appended, while the rows have not consumed it; zero for none.
+	Opener Opener
+}
+
+// Opener names the generation record of a reanchor whose checkpoint stands below it.
+// The record AT that checkpoint is on every copy of the log, while only the history this
+// node opened holds this one, so until the rows consume it this is what the log is
+// judged by ([Checkpoint.Judged]): a broker restored again from the same copy can hold
+// another node's opener of the same generation in its place.
+type Opener struct {
+	Generation uint32 // the one it opened
+	Seq        uint64
+	StoredAt   time.Time
+
+	// From is the generation the rows stood at before that reanchor, and Restored
+	// whether it was a restored log's, whose checkpoint every later one can repeat.
+	From     uint32
+	Restored bool
+}
+
+// Judged is the checkpoint by the record the log must hold for the rows to go on along
+// it: the one at the checkpoint, or the [Opener] above it. The rows account for
+// everything up to there: what lies between came before this node's own reanchor.
+func (c Checkpoint) Judged() Checkpoint {
+	if c.Opener.Seq <= c.At.Seq {
+		return c
+	}
+	c.At.Seq, c.StoredAt = c.Opener.Seq, c.Opener.StoredAt
+	c.NewestAt = later(c.NewestAt, c.StoredAt)
+	return c
 }
 
 // CheckpointOf reads ONE stream's committed checkpoint row, whole, out of the
@@ -174,11 +206,17 @@ type Checkpoint struct {
 // another's names no record this node ever consumed.
 func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint, bool, error) {
 	var generation, seq, created, storedAt, newest, followed int64
+	var reanchors reanchorRows
 	err := db.Read(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `
+		err := tx.QueryRowContext(ctx, `
 			SELECT generation, seq, stream_created_at, stored_at, newest_stored_at, followed_from
 			FROM statelog_cursor WHERE stream = ?`,
 			stream).Scan(&generation, &seq, &created, &storedAt, &newest, &followed)
+		if err != nil {
+			return err
+		}
+		reanchors, err = readReanchors(ctx, tx, stream)
+		return err
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -193,5 +231,6 @@ func CheckpointOf(ctx context.Context, db ReadEstate, stream string) (Checkpoint
 		NewestAt: decodeInstant(newest),
 
 		FollowedFrom: uint64(followed),
+		Opener:       reanchors.opener(uint64(seq)),
 	}, true, nil
 }

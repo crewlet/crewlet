@@ -74,7 +74,8 @@ func (s *Service) GetAudit(w http.ResponseWriter, r *http.Request) {
 		if raw == "" {
 			continue
 		}
-		value, err := strconv.ParseUint(raw, 10, 64)
+		// 63 bits: a composed position's range ([statelog.Position.Packed]).
+		value, err := strconv.ParseUint(raw, 10, 63)
 		if err != nil {
 			httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeBadParams,
 				map[string]string{"detail": field.name + " takes a log " +

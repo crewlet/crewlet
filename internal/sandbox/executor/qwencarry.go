@@ -17,8 +17,7 @@ import (
 // dash, which nothing pins. A resume checks only the first line's `cwd`, so
 // the restore ([qwenHelperScript]'s `restore`) rewrites that field and files
 // the session under the box's key; the run loads it over ACP (`session/load`),
-// history whole (0.28.4 elsewhere, 1.4 to 1.7 s for 5 MB; the one release it
-// continues on: [qwenRelease]). Writes are asynchronous, so a pack beside the harness
+// history whole (0.28.4 elsewhere, 1.4 to 1.7 s for 5 MB). Writes are asynchronous, so a pack beside the harness
 // can end mid-line, which the restore cuts back ([chatSessionGate]).
 
 // NO RECORD OF TAKES TRAVELS: a note is confirmed by the chat file's own
@@ -49,25 +48,18 @@ func (QwenCode) ArchiveFormat() int { return qwenArchiveFormat }
 // VersionCommand prints a box's Qwen Code release ([carrier]).
 func (QwenCode) VersionCommand() string { return "qwen --version" }
 
-// Continues reports whether a session Qwen Code release writer wrote in another
-// box can be continued by release box: both [qwenRelease] ([carrier],
-// [exactCarry]).
-func (QwenCode) Continues(box, writer string) (bool, string) {
-	return exactCarry("Qwen Code", qwenRelease(), box, writer)
+// releases is which releases of Qwen Code continue a session ([releaseRule]).
+func (QwenCode) releases() releaseRule {
+	return releaseRule{harness: "Qwen Code", floor: qwenRelease()}
 }
 
-// ContinuesWriter is [QwenCode.Continues] judged of the writer alone
-// ([carrier]): only a session [qwenRelease] wrote.
-func (QwenCode) ContinuesWriter(writer string) (bool, string) {
-	return exactWriter("Qwen Code", qwenRelease(), writer)
+// Continues is the rule of [QwenCode.releases] on a session carried to box ([carrier]).
+func (q QwenCode) Continues(box, writer string) (bool, string) {
+	return q.releases().continues(box, writer)
 }
 
-// continuesInPlace reports whether a box whose Qwen Code is release box
-// continues a session at all, the copy it holds as much as one carried to it
-// ([inPlaceGate]): only on [qwenRelease].
-func (QwenCode) continuesInPlace(box string) (bool, string) {
-	return exactInPlace("Qwen Code", qwenRelease(), box)
-}
+// ContinuesWriter is [QwenCode.Continues] judged of the writer alone ([carrier]).
+func (q QwenCode) ContinuesWriter(writer string) (bool, string) { return q.releases().writer(writer) }
 
 // Pack packs session now, as a run's script packs it once the harness exits
 // ([carrier]), held to the rule of a pack beside a working harness where
@@ -157,13 +149,13 @@ func qwenGate(paths Paths, fresh []freshCopy) chatGate {
 		`node ` + q(paths.QwenHelper()) + ` restore ` + q(paths.QwenHelperConfig()) + ` "$s" "$rf"`,
 	}, " && ")
 	return chatGate{
-		runner:  QwenCodeName,
-		harness: "Qwen Code",
-		locate:  qwenHeld(paths),
-		restore: restore,
-		cut:     qwenUnansweredCut(),
-		release: qwenRelease(),
-		fresh:   fresh,
+		runner:   QwenCodeName,
+		harness:  "Qwen Code",
+		locate:   qwenHeld(paths),
+		restore:  restore,
+		cut:      qwenUnansweredCut(),
+		releases: QwenCode{}.releases(),
+		fresh:    fresh,
 	}
 }
 

@@ -81,7 +81,8 @@ func ParseFeedCursor(raw string) (FeedCursor, error) {
 	if !ok || err != nil {
 		return FeedCursor{}, invalid("%q is not a feed cursor", raw)
 	}
-	position, err := strconv.ParseUint(seq, 10, 64)
+	// 63 bits: the position is a composed one ([statelog.Position.Packed]).
+	position, err := strconv.ParseUint(seq, 10, 63)
 	if err != nil {
 		return FeedCursor{}, invalid("%q is not a feed cursor", raw)
 	}

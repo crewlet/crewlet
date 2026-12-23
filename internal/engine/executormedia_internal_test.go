@@ -392,8 +392,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	if reads > sandbox.MediaReadersRoom {
 		t.Errorf("the gate's reads take %v at the floor, past its room, %v", reads, sandbox.MediaReadersRoom)
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "24.7s" {
-		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 24.7s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "26s" {
+		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 26s: "+
 			"restate it", got)
 	}
 }
@@ -764,7 +764,7 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 	for _, running := range identityLogs(t, s) {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
-			Seq: at.Seq, AppliedThrough: at.Seq}
+			Seq: at.Seq, AppliedThrough: at.Seq, StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	below := row.Domains[exec]
 	below.RecordVersion = executordomain.MediaCaptureVersion - 1

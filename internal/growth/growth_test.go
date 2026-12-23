@@ -515,6 +515,22 @@ func TestALazyCatalogIsBuiltOnceAtFirstUseAndValidated(t *testing.T) {
 	}
 }
 
+// DOTS ALONE ARE NEVER AN ID, nor is nothing: any other character makes a
+// value one a product's own rule judges.
+func TestDotsAloneAreNoID(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{"", ".", "..", "..."} {
+		if !growth.DotsOnly(v) {
+			t.Errorf("%q reads as more than dots", v)
+		}
+	}
+	for _, v := range []string{"1", "1.2", ".a", "a..", "..-", ". ."} {
+		if growth.DotsOnly(v) {
+			t.Errorf("%q reads as dots alone", v)
+		}
+	}
+}
+
 // A GROWTH LEVEL READS BY WHAT IT LETS AN AGENT DO, one name each, the same on
 // every product: View, Manage and Administer, least access first, and a level
 // this build does not know as written.

@@ -153,7 +153,7 @@ func TestTheHealthAlarmsCountAKindOnTwoLogsOnce(t *testing.T) {
 	for _, name := range logs {
 		generation := r.state.Domain(name).runner.Committed().Generation
 		ahead := coord.TrimFloor{Domain: name, Generation: generation + 1,
-			At: time.Now().UTC(), By: "node-b"}
+			RemovedFrom: r.state.Domain(name).runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-b"}
 		if err := r.fleet.PutFloor(ctx, ahead); err != nil {
 			t.Fatalf("publish a floor ahead of this node on %s: %v", name, err)
 		}

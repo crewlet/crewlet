@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/config"
@@ -131,9 +133,15 @@ func TestAStaleSeedNeverBecomesTheEnginesCompany(t *testing.T) {
 		t.Errorf("after the first reconcile the node serves %q %v, want Live with its "+
 			"one seat", name, seats)
 	}
-	if posture := reconciler.Posture(t.Context()); posture != configplane.PostureServe {
-		t.Errorf("the node's posture is %q, want %q: the fleet's revision applies",
-			posture, configplane.PostureServe)
+	// ASKED AGAIN WHERE THE STORE WAS LATE, for a minute of whole reads:
+	// [engine.Reconciler.Posture] answers that with serve too.
+	posture, err := reconciler.ReadPosture(t.Context())
+	for n := 1; n < int(time.Minute/engine.ProbeReadBudget) && errors.Is(err, context.DeadlineExceeded); n++ {
+		posture, err = reconciler.ReadPosture(t.Context())
+	}
+	if err != nil || posture != configplane.PostureServe {
+		t.Errorf("the node's posture is %q, %v, want %q: the fleet's revision applies",
+			posture, err, configplane.PostureServe)
 	}
 	if e.Tracker() == nil || e.Pages() == nil {
 		t.Errorf("the live company keeps Worklet and Doclet, and "+

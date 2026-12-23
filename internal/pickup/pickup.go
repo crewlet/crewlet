@@ -263,7 +263,7 @@ func Event(seat uuid.UUID, role string, item worklet.ReadyItem, key Key, ready i
 		Agent: seat.String(), RoleName: role,
 		// THE ADDRESS: the id where another task claimed the key first.
 		Item: item.ID, Key: worklet.ItemAddress(item.ID, item.Key, item.KeyCollision),
-		Status: string(item.Status), Moved: item.Moved, Progressed: item.Progressed,
+		Status: string(item.Status), Project: item.Project, Moved: item.Moved, Progressed: item.Progressed,
 		Why: item.Why, Ready: ready, ReadyCapped: capped, WorkingFor: item.For,
 		SubmittedBy: item.SubmittedBy, WaitsOn: item.WaitsOn,
 	}

@@ -1422,7 +1422,7 @@ const keepReadRoom = sessionRecordBudget
 // naming media is held to ([SessionPolicy.MediaApart]): the activation pointer,
 // four listings of small values (the live nodes' presences, the position
 // register's rows, the nodes' capture stamp records and the retired node ids)
-// and the executor log's evictions, this node's own rows. MEASURED, 24.7 s for
+// and the executor log's evictions, this node's own rows. MEASURED, 26 s for
 // a fleet at its widest (coord.MaxMaintenanceParticipants nodes, each record at
 // its widest, each reply at the floor pace, a read term a read; internal/engine's
 // TestTheMediaGatesReadsFitItsRoomAtTheFloor), so a record's budget
