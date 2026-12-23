@@ -213,8 +213,11 @@ func TestAnAgentThatSignsInItselfIsNeverGivenItsEntrysSignIn(t *testing.T) {
 // address of its own: every variable of the harness's table, headers and second
 // keys among them, the agent's there or absent.
 //
+// A cloud with no address of its own takes the agent's certain sign-in alone. The
+// names themselves are held apart (harnessprofile's namedRoutes).
+//
 // Mutations, each red: go by the credential-named variables alone; pair a key
-// with an address by how their names begin; drop a name from a profile's table.
+// with an address by how their names begin.
 func TestNothingAnEntrySignsInByIsLeftBesideAnAgentsOwn(t *testing.T) {
 	t.Parallel()
 	for _, name := range harnessprofile.ExecutorRunners() {
@@ -248,7 +251,11 @@ func TestNothingAnEntrySignsInByIsLeftBesideAnAgentsOwn(t *testing.T) {
 					if !strings.Contains(fmt.Sprint(entry.SandboxEnv()), "company-key") {
 						t.Fatalf("%s: the entry's %s is not in its env", route.ID, entrys)
 					}
-					for _, own := range names {
+					owns := names
+					if len(route.Address) == 0 {
+						owns = route.Signs
+					}
+					for _, own := range owns {
 						for _, there := range []bool{true, false} {
 							seat := runEnv{env: map[string]string{at[0]: agentURL}, absent: map[string]bool{}}
 							if there {
@@ -274,15 +281,22 @@ func TestNothingAnEntrySignsInByIsLeftBesideAnAgentsOwn(t *testing.T) {
 // WHAT COUNTS AS AN AGENT'S ADDRESS OR SIGN-IN: a cloud's region, set for its
 // own tools, only where that cloud is on; a provider's own key, whichever other
 // sign-in the harness has; and, on a harness of many providers, an absent key for
-// the provider the model is on alone.
+// the provider the model is on alone, and a key two of them share only where the
+// agent sets an address it serves. A tool's keys and region leave the entry's.
 //
 // Mutations, each red: count a region wherever it is set; judge an absent key
 // whatever the model's provider; leave the login's switch beside a key; take out
 // the switch of the route the agent signs in on; count a header as the sign-in of a
-// run whose key is absent, or leave it there.
+// run whose key is absent, or leave it there; take a shared key wherever one of
+// its routes is the agent's; record a run whose model's key was taken as the
+// entry's; count a switch that is off as a sign-in.
 func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 	t.Parallel()
 	bedrock := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
+	bearer := map[string]string{"AWS_REGION": "eu-west-1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
+	tool := map[string]string{"AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "tools-id", "AWS_SECRET_ACCESS_KEY": "tools-secret"}
+	openai := map[string]string{"HERMES_INFERENCE_PROVIDER": "openai-api", "OPENAI_API_KEY": "company-key",
+		"OPENROUTER_API_KEY": "company-router"}
 	for name, tc := range map[string]struct {
 		harness, model string
 		entry          map[string]string
@@ -309,6 +323,45 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 			gone: []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"}},
 		"a cloud's keys for its tools": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: map[string]string{"AWS_ACCESS_KEY_ID": "tool"}, entrys: true, login: true, want: bedrock},
+		"a cloud's keys and region for its tools": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: tool, entrys: true, login: true, want: bedrock},
+		"the same, the keys absent": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"AWS_REGION": "us-east-1"}, absent: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"},
+			entrys: true, login: true, want: bedrock},
+		"the same on OpenCode": {harness: "opencode", model: "amazon-bedrock/some-model", entry: bearer, values: tool,
+			entrys: true, login: true, want: map[string]string{"AWS_BEARER_TOKEN_BEDROCK": "company-key"}},
+		"keys in place of the entry's own": {harness: "claude-code", auth: harness.Auth{Mode: harness.AuthEnv},
+			entry: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ACCESS_KEY_ID": "company-id",
+				"AWS_SECRET_ACCESS_KEY": "company-secret", "AWS_SESSION_TOKEN": "company-session"},
+			values: tool, want: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ACCESS_KEY_ID": "tools-id"},
+			gone: []string{"AWS_SESSION_TOKEN"}},
+		"a cloud turned off that is not on": {harness: "claude-code", values: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "0"},
+			entrys: true, login: true},
+		"the entry's cloud turned off": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "0"}, unsigned: true, gone: []string{"AWS_BEARER_TOKEN_BEDROCK"}},
+		"an address and a header off the entry's cloud": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
+			values: map[string]string{"ANTHROPIC_BASE_URL": agentURL, "ANTHROPIC_CUSTOM_HEADERS": "x-agent: one"},
+			want:   map[string]string{"ANTHROPIC_BASE_URL": agentURL, "ANTHROPIC_CUSTOM_HEADERS": "x-agent: one"},
+			gone:   []string{"CLAUDE_CODE_USE_BEDROCK", "AWS_BEARER_TOKEN_BEDROCK"}},
+		"a key another route shares": {harness: "hermes", entry: openai, values: map[string]string{"OPENROUTER_API_KEY": "agents-key"},
+			entrys: true, login: true, want: map[string]string{"OPENAI_API_KEY": "company-key", "OPENROUTER_API_KEY": "agents-key"}},
+		"the same, no provider named": {harness: "hermes", login: true,
+			entry:  map[string]string{"OPENAI_API_KEY": "company-key", "OPENROUTER_API_KEY": "company-router"},
+			values: map[string]string{"OPENROUTER_API_KEY": "agents-key"}, want: map[string]string{"OPENAI_API_KEY": "company-key"}},
+		"another plan's key of one vendor": {harness: "hermes", entrys: true, login: true,
+			entry: map[string]string{"HERMES_INFERENCE_PROVIDER": "alibaba", "DASHSCOPE_API_KEY": "company-key",
+				"ALIBABA_CODING_PLAN_API_KEY": "company-plan"},
+			values: map[string]string{"ALIBABA_CODING_PLAN_API_KEY": "agents-key"}, want: map[string]string{"DASHSCOPE_API_KEY": "company-key"}},
+		"an address the model's key serves too": {harness: "hermes", entry: openai, unsigned: true,
+			values: map[string]string{"OPENROUTER_BASE_URL": agentURL, "OPENROUTER_API_KEY": "agents-key"},
+			want:   map[string]string{"OPENROUTER_API_KEY": "agents-key"}, gone: []string{"OPENAI_API_KEY"}},
+		"a key that serves the model's route last": {harness: "hermes", entrys: true, login: true,
+			entry: map[string]string{"HERMES_INFERENCE_PROVIDER": "openrouter", "OPENAI_API_KEY": "company-key",
+				"OPENROUTER_API_KEY": "company-router"},
+			values: map[string]string{"OPENAI_API_KEY": "agents-key"}, want: map[string]string{"OPENROUTER_API_KEY": "company-router"}},
+		"Codex by a token of its own": {harness: "codex", auth: harness.Auth{Mode: harness.AuthAPIKey, APIKey: "company-key"},
+			values: map[string]string{"CODEX_ACCESS_TOKEN": "agents-key"}, want: map[string]string{"CODEX_ACCESS_TOKEN": "agents-key"},
+			gone: []string{"CODEX_API_KEY"}},
 		"its own keys on the entry's cloud": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: map[string]string{"ANTHROPIC_BEDROCK_BASE_URL": agentURL, "AWS_ACCESS_KEY_ID": "agents-key"},
 			want:   map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_ACCESS_KEY_ID": "agents-key"},
@@ -367,6 +420,9 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 			if s := run.signIn; s.unsigned != tc.unsigned || s.entrys != tc.entrys || s.replacesLogin() == tc.login {
 				t.Errorf("the run is unsigned %v, on the entry's sign-in %v, its login left out %v; want %v, %v, %v",
 					s.unsigned, s.entrys, s.replacesLogin(), tc.unsigned, tc.entrys, !tc.login)
+			}
+			if s := run.signIn; s.unsigned && len(s.lacking) == 0 {
+				t.Error("the run starts signed in to nothing, and no variable is named for it")
 			}
 		})
 	}
@@ -441,9 +497,12 @@ func TestARunWithoutItsAgentsOwnSignInIsNotItsEntrys(t *testing.T) {
 // another's: the line names the agent's settings behind it. One nobody has signed
 // in to is no line, and nor is one the box is handed.
 //
+// THE RUN IS THEN NOT ITS ENTRY'S where the login was all the entry had for the
+// model's provider, so its refusal blames nobody's login.
+//
 // Not parallel: it reads the process-wide logger. Mutations, each red: say
 // nothing; say it of a login that is not there; name every
-// address the agent sets.
+// address the agent sets; record the run as the entry's.
 func TestALoginLeftOutForAnAgentsOwnKeyIsSaid(t *testing.T) {
 	both := map[string]string{"OPENAI_BASE_URL": agentURL, "OPENAI_API_KEY": "agents-key", "MODE": "strict",
 		"GEMINI_BASE_URL": agentURL}
@@ -458,9 +517,9 @@ func TestALoginLeftOutForAnAgentsOwnKeyIsSaid(t *testing.T) {
 		"another provider's address, a key": {settings: map[string]string{"GEMINI_BASE_URL": agentURL, "OPENAI_API_KEY": "agents-key"}, login: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			logs := captureEngineLogs(t)
+			logs, dir := captureEngineLogs(t), t.TempDir()
 			entry, err := harness.New(harness.Config{Key: "plan", Harness: "hermes", Model: "some-model",
-				StateDir: t.TempDir(), Timeout: time.Minute})
+				StateDir: dir, Timeout: time.Minute})
 			if err != nil {
 				t.Fatalf("harness.New: %v", err)
 			}
@@ -474,7 +533,16 @@ func TestALoginLeftOutForAnAgentsOwnKeyIsSaid(t *testing.T) {
 					}
 				}
 			}
-			newExecutorEnv(entry, runEnv{env: tc.settings}).signIn.logLoginLeftOut(t.Context(), "builder")
+			// THE MODEL ON A PROVIDER THE AGENT SETS NOTHING OF.
+			named, err := harness.New(harness.Config{Key: "plan", Harness: "hermes", Model: "some-model", StateDir: dir,
+				Timeout: time.Minute, Env: map[string]string{"HERMES_INFERENCE_PROVIDER": "nous"}})
+			if err != nil {
+				t.Fatalf("harness.New: %v", err)
+			}
+			if entrys := newExecutorEnv(named, runEnv{env: tc.settings}).signIn.entrys; entrys == tc.said {
+				t.Errorf("the run is recorded as its entry's: %v, its login left out: %v", entrys, tc.said)
+			}
+			newExecutorEnv(entry, runEnv{env: tc.settings}).signIn.logLeftOut(t.Context(), "builder")
 			told := logs.records("sandbox_entry_login_left_out", "builder")
 			if !tc.said {
 				if len(told) != 0 {
@@ -488,6 +556,44 @@ func TestALoginLeftOutForAnAgentsOwnKeyIsSaid(t *testing.T) {
 			line := fmt.Sprint(told[0])
 			if !strings.Contains(line, "OPENAI_API_KEY") || !strings.Contains(line, "OPENAI_BASE_URL") ||
 				strings.Contains(line, "MODE") || strings.Contains(line, "GEMINI") || strings.Contains(line, "agents-key") || strings.Contains(line, agentURL) {
+				t.Errorf("the line is %s, want the two settings named and no value", line)
+			}
+		})
+	}
+}
+
+// AN ENTRY'S SIGN-IN LEFT OUT FOR WHAT MAY BE NONE IS SAID: a routing header
+// beside the agent's address counts as its sign-in, so the line names the two. A
+// key beside them, a header alone and an address alone are no line.
+//
+// Not parallel: it reads the process-wide logger. Mutations, each red: say
+// nothing; say it beside a key; name a setting that is no part of it.
+func TestAnEntrysSignInLeftOutForAHeaderIsSaid(t *testing.T) {
+	const address, header, key = "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_API_KEY"
+	for name, tc := range map[string]struct {
+		settings map[string]string
+		said     bool
+	}{
+		"an address and a header":        {settings: map[string]string{address: agentURL, header: "x-team: one", "MODE": "strict"}, said: true},
+		"an address, a header and a key": {settings: map[string]string{address: agentURL, header: "x-team: one", key: "agents-key"}},
+		"a header":                       {settings: map[string]string{header: "x-team: one"}},
+		"an address":                     {settings: map[string]string{address: agentURL}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureEngineLogs(t)
+			entry, err := harness.New(harness.Config{Key: "plan", Harness: "claude-code", Model: "some-model", StateDir: t.TempDir(),
+				Timeout: time.Minute, Auth: harness.Auth{Mode: harness.AuthAPIKey, APIKey: "company-key"}})
+			if err != nil {
+				t.Fatalf("harness.New: %v", err)
+			}
+			run := newExecutorEnv(entry, runEnv{env: tc.settings})
+			run.signIn.logLeftOut(t.Context(), "builder")
+			told := logs.records("sandbox_entry_sign_in_left_out", "builder")
+			if (len(told) == 1) != tc.said || len(told) > 1 {
+				t.Fatalf("the log says %v, want a line: %v", told, tc.said)
+			}
+			if line := fmt.Sprint(told); tc.said && (!strings.Contains(line, address) || !strings.Contains(line, header) ||
+				strings.Contains(line, "MODE") || strings.Contains(line, "x-team") || strings.Contains(line, agentURL)) {
 				t.Errorf("the line is %s, want the two settings named and no value", line)
 			}
 		})

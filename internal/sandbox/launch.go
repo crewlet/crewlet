@@ -516,8 +516,8 @@ type Given struct {
 
 	// NoLogin is a run its entry's login ([Spec.CredentialFiles]) has no part
 	// in signing in, since its agent signs in itself, or nothing does: its box
-	// is seeded with none and keeps none. A harness may rank a login over the
-	// environment, and would send it to the agent's address.
+	// is seeded with none and keeps none. A run signs in only at the address that
+	// sign-in was configured with.
 	NoLogin bool
 
 	// HomePaths is each variable the job is handed a path in its box under,

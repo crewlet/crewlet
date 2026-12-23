@@ -25,8 +25,9 @@ type SignInRoute struct {
 	Address []string `yaml:"address,omitempty"`
 
 	// Place is as Address, for a variable other programs read too (a cloud's
-	// region, profile or project): an address only where the route is on, or an
-	// agent's setting for a cloud's own tool would count as its model's.
+	// region, profile or project): an address only where the route is on, and for
+	// a name of MaySign only where the agent itself turned it on, or an agent's
+	// settings for a cloud's own tool would count as its model's.
 	Place []string `yaml:"place,omitempty"`
 
 	// Signs is the variables that sign its calls in. Where the route has a switch,
@@ -35,7 +36,8 @@ type SignInRoute struct {
 
 	// MaySign is as Signs, for one that is no sign-in by itself (headers, a switch
 	// that skips a cloud's signing) or that other programs read too (a cloud's
-	// keys): a sign-in only beside an address of the route.
+	// keys): a sign-in only beside an address of the route, under a switch the
+	// agent itself turns on, or in place of the entry's own ([SignIns.displaces]).
 	MaySign []string `yaml:"may_sign,omitempty"`
 }
 
@@ -109,9 +111,16 @@ func (p *Profile) SignIns(own, entry map[string]string, model string) SignIns {
 // harness of many providers.
 func (s SignIns) ProviderKnown() bool { return s.provider != "" }
 
-// SignsProvider reports whether name signs in the provider of the run's model
-// ([SignIns.ProviderKnown]).
+// SignsProvider reports whether name, one of the agent's, signs in the provider
+// of the run's model ([SignIns.ProviderKnown]).
 func (s SignIns) SignsProvider(name string) bool {
+	return s.provider != "" && slices.ContainsFunc(s.profile.SignInRoutes, func(r SignInRoute) bool {
+		return r.ID == s.provider && s.signsIn(r, name)
+	})
+}
+
+// EntrySignsProvider is as SignsProvider, for a name of the entry's.
+func (s SignIns) EntrySignsProvider(name string) bool {
 	return s.provider != "" && slices.ContainsFunc(s.profile.SignInRoutes, func(r SignInRoute) bool {
 		return r.ID == s.provider && r.signs(name)
 	})
@@ -128,7 +137,7 @@ func (s SignIns) on(r SignInRoute) bool {
 		return switchedOn(value)
 	}
 	return switchedOn(s.entry[r.Switch]) && !slices.ContainsFunc(slices.Collect(maps.Keys(s.own)), func(name string) bool {
-		return strings.TrimSpace(s.own[name]) != "" && !r.signs(name) && s.profile.listed(name)
+		return strings.TrimSpace(s.own[name]) != "" && !r.signs(name) && s.profile.listed(name) && !s.Off(name)
 	})
 }
 
@@ -141,15 +150,52 @@ func switchedOn(value string) bool {
 	return true
 }
 
+// Off reports whether name is a switch the agent sets to off: no sign-in, but the
+// end of one of the entry's that needs it on.
+func (s SignIns) Off(name string) bool {
+	value, set := s.own[name]
+	return set && !switchedOn(value) && slices.ContainsFunc(s.profile.SignInRoutes, func(r SignInRoute) bool {
+		return r.Switch == name
+	})
+}
+
 // addresses is each of the agent's variables that is an address of r, sorted.
 func (s SignIns) addresses(r SignInRoute) []string {
 	names := r.Address
 	if s.on(r) {
 		names = slices.Concat(r.Address, r.Place)
 	}
+	return s.setOf(names)
+}
+
+// setOf is each of the agent's variables that one of names stands for, sorted.
+func (s SignIns) setOf(names []string) []string {
 	return s.set(func(name string) bool {
 		return slices.ContainsFunc(names, func(declared string) bool { return s.profile.standsFor(declared, name) })
 	})
+}
+
+// claims reports whether the agent makes r its own, so that anything of r it sets
+// is meant for its model: it sets r's address, or turns r on by its switch. A
+// place beside the entry's switch claims nothing.
+func (s SignIns) claims(r SignInRoute) bool {
+	return len(s.setOf(r.Address)) > 0 || r.Switch != "" && switchedOn(s.own[r.Switch])
+}
+
+// displaces reports whether name, which may sign r in, takes the place of the
+// entry's own sign-in there: the entry sets the credential too, to another value,
+// and signs r's calls in by nothing that ranks above it.
+func (s SignIns) displaces(r SignInRoute, name string) bool {
+	return s.on(r) && slices.Contains(r.MaySign, name) && IsCredentialName(name) &&
+		strings.TrimSpace(s.entry[name]) != "" && s.entry[name] != s.own[name] &&
+		!slices.ContainsFunc(r.Signs, func(certain string) bool { return strings.TrimSpace(s.entry[certain]) != "" })
+}
+
+// signsIn reports whether name, one of the agent's, would sign r's calls in as
+// the agent.
+func (s SignIns) signsIn(r SignInRoute, name string) bool {
+	return slices.Contains(r.Signs, name) ||
+		slices.Contains(r.MaySign, name) && (s.claims(r) || s.displaces(r, name))
 }
 
 // set is each of the agent's variables that is not blank and that match takes, sorted.
@@ -188,7 +234,7 @@ func (s SignIns) Addresses() []string {
 func (s SignIns) AddressesOf(name string) []string {
 	names := s.unrouted()
 	for _, r := range s.profile.SignInRoutes {
-		if r.Switch == name || r.signs(name) {
+		if r.Switch == name || s.signsIn(r, name) {
 			names = append(names, s.addresses(r)...)
 		}
 	}
@@ -200,10 +246,11 @@ func (s SignIns) AddressesOf(name string) []string {
 // itself, sorted: those the harness always signs in by, those of a route in use
 // or of one whose address the agent sets, and, for a harness that signs in by any
 // credential-named variable ([Profile.EnvSignIn]), one the entry sets too. Any
-// other credential is a tool's.
+// other credential is a tool's. A switch set to off is one only where the entry
+// has it on.
 func (s SignIns) Own() []string {
 	return s.set(func(name string) bool {
-		if s.profile.IsAddress(name) {
+		if s.profile.IsAddress(name) || s.Off(name) && !switchedOn(s.entry[name]) {
 			return false
 		}
 		_, entrys := s.entry[name]
@@ -214,10 +261,7 @@ func (s SignIns) Own() []string {
 // signsRoute reports whether name, set by the agent, signs one of the routes in.
 func (s SignIns) signsRoute(name string) bool {
 	return slices.ContainsFunc(s.profile.SignInRoutes, func(r SignInRoute) bool {
-		if len(s.addresses(r)) > 0 {
-			return r.signs(name)
-		}
-		return slices.Contains(r.Signs, name) && (s.on(r) || r.Switch == "" && !s.profile.EnvSignIn)
+		return s.signsIn(r, name) && (s.claims(r) || s.on(r) || r.Switch == "" && !s.profile.EnvSignIn)
 	})
 }
 
@@ -234,14 +278,19 @@ func (s SignIns) Certain(name string) bool {
 // are, and without it the agent's sign-in would be sent nowhere.
 func (s SignIns) KeepsSwitch(name string, own []string) bool {
 	return slices.ContainsFunc(s.profile.SignInRoutes, func(r SignInRoute) bool {
-		return r.Switch == name && s.on(r) && slices.ContainsFunc(own, r.signs)
+		return r.Switch == name && s.on(r) &&
+			slices.ContainsFunc(own, func(mine string) bool { return s.signsIn(r, mine) })
 	})
 }
 
-// SameRoute reports whether name and one of own sign in one route.
+// SameRoute reports whether name, one of the entry's, signs in a route that own,
+// the agent's sign-ins, take over: one of them signs it in, and the agent sets
+// its address or the run's model is on it. ELSEWHERE A SHARED KEY STAYS: it goes
+// to the entry's own address, and may be the one the model needs.
 func (s SignIns) SameRoute(name string, own []string) bool {
 	return slices.ContainsFunc(s.profile.SignInRoutes, func(r SignInRoute) bool {
-		return r.signs(name) && slices.ContainsFunc(own, r.signs)
+		return r.signs(name) && (len(s.setOf(r.Address)) > 0 || r.ID == s.provider) &&
+			slices.ContainsFunc(own, func(mine string) bool { return s.signsIn(r, mine) })
 	})
 }
 

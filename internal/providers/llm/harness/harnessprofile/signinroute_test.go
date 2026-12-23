@@ -52,6 +52,45 @@ func TestACloudsKeySignsInOnlyWhereItsRouteIsOn(t *testing.T) {
 	}
 }
 
+// WHAT ONLY MAY SIGN A CLOUD'S CALLS IN IS THE AGENT'S SIGN-IN WHERE THE AGENT
+// MEANS THAT CLOUD: by the cloud's address, by its own switch, or in place of the
+// same credential of the entry's. A region beside the entry's switch means a tool.
+//
+// Mutations, each red: count a place beside the entry's switch; forget the agent's
+// switch; count a credential the entry sets to the same value, or one beneath a
+// sign-in of the entry's that ranks above it; count a switch that is off.
+func TestACloudsOwnKeysAreTheAgentsSignInOnlyWhereItMeansThatCloud(t *testing.T) {
+	t.Parallel()
+	claude := mustBuiltin(t, "claude-code")
+	const on, id, region = "CLAUDE_CODE_USE_BEDROCK", "AWS_ACCESS_KEY_ID", "AWS_REGION"
+	bearer := map[string]string{on: "1", "AWS_BEARER_TOKEN_BEDROCK": "company-bearer"}
+	keys := map[string]string{on: "1", id: "company-id"}
+	for name, tc := range map[string]struct {
+		own, entry map[string]string
+		want       []string
+	}{
+		"a region and keys beside the entry's switch": {own: map[string]string{region: "r", id: "tool"}, entry: bearer},
+		"the cloud's address": {own: map[string]string{"ANTHROPIC_BEDROCK_BASE_URL": "https://agent.example.com", id: "own"},
+			entry: bearer, want: []string{id}},
+		"its own switch":             {own: map[string]string{on: "1", id: "own"}, entry: bearer, want: []string{id, on}},
+		"the entry's keys, others":   {own: map[string]string{id: "own"}, entry: keys, want: []string{id}},
+		"the entry's keys, the same": {own: map[string]string{id: "company-id"}, entry: keys},
+		"the entry's keys beneath its bearer": {own: map[string]string{id: "tool"},
+			entry: map[string]string{on: "1", id: "company-id", "AWS_BEARER_TOKEN_BEDROCK": "company-bearer"}},
+		"a switch that is off":          {own: map[string]string{on: "0"}},
+		"off where the entry has it on": {own: map[string]string{on: "0"}, entry: bearer, want: []string{on}},
+	} {
+		if got := claude.SignIns(tc.own, tc.entry, "some-model").Own(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: the agent's own sign-in is %v, want %v", name, got, tc.want)
+		}
+	}
+	// ANOTHER CLOUD TURNED OFF leaves the entry's on.
+	uses := claude.SignIns(map[string]string{"CLAUDE_CODE_USE_VERTEX": "0", region: "r", "AWS_BEARER_TOKEN_BEDROCK": "own"}, bearer, "some-model")
+	if got := uses.AddressesOf("AWS_BEARER_TOKEN_BEDROCK"); !slices.Equal(got, []string{region}) {
+		t.Errorf("with another cloud turned off, the addresses of the agent's bearer are %v, want %s", got, region)
+	}
+}
+
 func mustBuiltin(t *testing.T, name string) Profile {
 	t.Helper()
 	p, ok := Builtin(name)

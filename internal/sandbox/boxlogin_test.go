@@ -445,6 +445,29 @@ func TestABoxHoldsALoginOnlyForTheJobItSignsIn(t *testing.T) {
 	}
 }
 
+// A RELAUNCH'S GITLET CREDENTIAL OUTLASTS THE LOGIN'S REMOVAL, which takes the
+// job before's credential with it: the box's file holds the new job's.
+//
+// Mutation: write the credential before the login is settled, and the file is gone.
+func TestARelaunchsGitletCredentialIsWrittenAfterTheLoginIsTakenOut(t *testing.T) {
+	t.Parallel()
+	with := func(own bool, access string) LaunchRequest {
+		req := loginLaunch(map[string]string{loginRel: "/nonexistent/login.json"}, own)
+		req.RunEnv = func(string, EngineHost, map[string]string) (LaunchEnv, error) {
+			return LaunchEnv{GitAccess: access}, nil
+		}
+		return req
+	}
+	rig := newCoordRig(t)
+	box := relaunchedIn(t, rig, with(false, "first-access"), with(true, "second-access"), FakeLogin{})
+	if !box.Login().Dropped {
+		t.Fatal("the premise: the relaunch takes no login out")
+	}
+	if got, err := box.ReadFile(t.Context(), GitAccessFile); err != nil || string(got) != "second-access" {
+		t.Errorf("the box's Gitlet credential is %q (%v), want the relaunch's", got, err)
+	}
+}
+
 // A BOX WHOSE LOGIN CANNOT BE SETTLED IS NOT CONTINUED IN, on either side: it is
 // reclaimed, which tries the write-back again, and the job starts in a fresh one.
 //

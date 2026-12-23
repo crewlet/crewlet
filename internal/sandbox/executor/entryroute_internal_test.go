@@ -238,10 +238,11 @@ func TestAHermesKeyGoesWhereItsReleaseSendsIt(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN'S ROUTE IS WHAT ITS RELEASE NAMES: the variables 2.1.330's
+// A CLAUDE CODE RUN'S ROUTE IS WHAT ITS RELEASE NAMES: the variables 2.1.356's
 // binary names for where a call goes or how it is signed (the gateway and
-// cloud addresses, regions, the per-model Vertex regions, the platform
-// switches, the tokens and the switches that skip a cloud's own signing),
+// cloud addresses, regions, projects and workspaces, the per-model Vertex
+// regions, the platform switches, the tokens and keys, a workload's identity and
+// the switches that skip a cloud's own signing), with 2.1.330's one region name,
 // kept here as read and the runner's declaration held to them, so a name
 // dropped from both the declaration and the profile is caught.
 //
@@ -259,9 +260,15 @@ func TestAClaudeCodeRunsRouteIsWhatItsReleaseNames(t *testing.T) {
 		"CLAUDE_CODE_SKIP_VERTEX_AUTH", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
 		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_MANTLE",
 		"CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "VERTEX_REGION_CLAUDE_*",
+		"ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_AWS_API_KEY",
+		"ANTHROPIC_AWS_WORKSPACE_ID", "ANTHROPIC_GOOGLE_CLOUD_PROJECT", "ANTHROPIC_GOOGLE_CLOUD_LOCATION",
+		"ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+		"ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE", "AWS_BEARER_TOKEN_BEDROCK",
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION",
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
 	}
 	if got := slices.Sorted(slices.Values(routeNames(ClaudeCode{}.routing()))); !slices.Equal(got,
 		slices.Sorted(slices.Values(read))) {
-		t.Errorf("the Claude Code runner declares %v, and 2.1.330 names %v", got, read)
+		t.Errorf("the Claude Code runner declares %v, and 2.1.356 names %v", got, read)
 	}
 }

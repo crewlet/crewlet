@@ -483,29 +483,42 @@ claude-code:
     - "ANTHROPIC_GOOGLE_CLOUD_BASE_URL"
     - "ANTHROPIC_BEDROCK_REGION"
     - "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION"
+    # And the workspace, project and location those take, with the AWS SDK's
+    # own names for a region and an endpoint (2.1.356's binary).
+    - "ANTHROPIC_AWS_WORKSPACE_ID"
+    - "ANTHROPIC_GOOGLE_CLOUD_PROJECT"
+    - "ANTHROPIC_GOOGLE_CLOUD_LOCATION"
+    - "ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID"
+    - "AWS_DEFAULT_REGION"
+    - "AWS_ENDPOINT_URL_BEDROCK_RUNTIME"
     # Each model's own Vertex region: one variable per model, so by how they
     # all begin.
     - "VERTEX_REGION_CLAUDE_*"
   # Which of those are of one route, with what signs its calls in: the headers
-  # every request carries, a cloud's keys, and the switches that skip its signing.
+  # every request carries, a cloud's keys, a workload's identity, and the switches
+  # that skip a cloud's signing.
   sign_in_routes:
     - {id: anthropic, address: [ANTHROPIC_BASE_URL],
        signs: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN],
-       may_sign: [ANTHROPIC_CUSTOM_HEADERS]}
+       may_sign: [ANTHROPIC_CUSTOM_HEADERS, ANTHROPIC_PROFILE, ANTHROPIC_FEDERATION_RULE_ID,
+         ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE]}
     - {id: gateway, switch: CLAUDE_CODE_USE_GATEWAY, address: [ANTHROPIC_BASE_URL],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS]}
     - {id: bedrock, switch: CLAUDE_CODE_USE_BEDROCK, address: [ANTHROPIC_BEDROCK_BASE_URL],
-       place: [AWS_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION, ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
+         ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_BEDROCK_AUTH,
          ANTHROPIC_CUSTOM_HEADERS]}
     - {id: mantle, switch: CLAUDE_CODE_USE_MANTLE, address: [ANTHROPIC_BEDROCK_MANTLE_BASE_URL],
-       place: [AWS_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION, ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
+         ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_MANTLE_AUTH,
          ANTHROPIC_CUSTOM_HEADERS]}
     - {id: aws, switch: CLAUDE_CODE_USE_ANTHROPIC_AWS, address: [ANTHROPIC_AWS_BASE_URL],
-       place: [AWS_REGION, AWS_PROFILE],
+       place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_AWS_WORKSPACE_ID],
+       signs: [ANTHROPIC_AWS_API_KEY],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN,
          CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH, ANTHROPIC_CUSTOM_HEADERS]}
     - {id: vertex, switch: CLAUDE_CODE_USE_VERTEX, address: [ANTHROPIC_VERTEX_BASE_URL],
@@ -513,11 +526,12 @@ claude-code:
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_VERTEX_AUTH, ANTHROPIC_CUSTOM_HEADERS]}
     - {id: google-cloud, switch: CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD,
        address: [ANTHROPIC_GOOGLE_CLOUD_BASE_URL],
-       place: [ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION, "VERTEX_REGION_CLAUDE_*"],
+       place: [ANTHROPIC_GOOGLE_CLOUD_PROJECT, ANTHROPIC_GOOGLE_CLOUD_LOCATION, ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID],
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH,
          ANTHROPIC_CUSTOM_HEADERS]}
     - {id: foundry, switch: CLAUDE_CODE_USE_FOUNDRY,
-       address: [ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_FOUNDRY_RESOURCE], signs: [ANTHROPIC_FOUNDRY_API_KEY],
+       address: [ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_FOUNDRY_RESOURCE],
+       signs: [ANTHROPIC_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_AUTH_TOKEN],
        may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS]}
   # `auth login`, NOT `/login`. `claude` takes a bare argument as the PROMPT
   # ("Usage: claude [options] [command] [prompt]"), so `claude /login` never ran
@@ -1160,6 +1174,13 @@ codex:
   # first, and sends no Authorization header at all with only the second set
   # (measured on both releases).
   api_key_env: "CODEX_API_KEY"
+  # Where a login's refresh and its sign-out are sent. No variable moves a model
+  # call (measured on 0.171.0, codex.go), which CODEX_ACCESS_TOKEN signs in too
+  # (0.180.0's binary names the three).
+  identity_env: ["CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE"]
+  sign_in_routes:
+    - {id: openai, address: [CODEX_REFRESH_TOKEN_URL_OVERRIDE, CODEX_REVOKE_TOKEN_URL_OVERRIDE],
+       signs: [CODEX_API_KEY, CODEX_ACCESS_TOKEN]}
   api_key_prefix: "sk-"
   login_args: ["login"]
   status_args: ["login", "status"]
@@ -3142,6 +3163,9 @@ muse-code:
   # but it stores it in the credential file rather than printing it, so a
   # subscription seat authenticates from that file.
   api_key_env: "META_API_KEY"
+  # No variable moves its calls (measured on 1.4.25, muse.go).
+  sign_in_routes:
+    - {id: meta, signs: [META_API_KEY]}
   # `muse login` brokers the browser sign-in; `muse logout` removes the stored
   # credential and leaves an exported META_API_KEY alone. Both are real
   # subcommands, which matters because `muse` takes a bare argument as a

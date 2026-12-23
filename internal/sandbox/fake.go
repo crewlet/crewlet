@@ -908,11 +908,13 @@ type FakeLogin struct {
 	Unread, Refuse error
 }
 
-// DropLogin implements [loginHolder]: see [FakeSandbox.Login].
+// DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
+// credential goes with the login, as in a real box ([dropLogins]).
 func (s *FakeSandbox) DropLogin(_ context.Context, paths []string) (droppedLogin, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.login.Dropped, s.login.Paths = true, slices.Clone(paths)
+	delete(s.files, path.Clean(GitAccessFile))
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread}, s.login.Refuse
 }
 

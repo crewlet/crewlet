@@ -271,11 +271,9 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	}
 	if run.signIn.unsigned {
 		log.WarnContext(ctx, "sandbox_run_not_signed_in", "seat", handle, "provider_key", entry.Key(),
-			"variables", run.signIn.lacking,
-			"detail", "the agent sets its own model sign-in in role.sandbox and these variables of it resolved to "+
-				"nothing, so the run starts signed in to no model; the entry's own sign-in is not used in its place")
+			"variables", run.signIn.lacking, "detail", run.signIn.why)
 	}
-	run.signIn.logLoginLeftOut(ctx, handle)
+	run.signIn.logLeftOut(ctx, handle)
 	// THE SEAT'S OWN SERVERS, which the bridge joins once the job has a name:
 	// a scoped MCP server is a credential the box holds, and the bridge is the
 	// seat's engine-side surface (its colleagues, its channels, its memory,

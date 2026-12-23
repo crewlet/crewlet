@@ -42,9 +42,11 @@ type agentSignIn struct {
 	uses     harnessprofile.SignIns
 
 	// own is the names the agent signs the harness in by
-	// ([harnessprofile.SignIns.Own]), and lacking what it declares of them and of
-	// their addresses that resolved to nothing.
+	// ([harnessprofile.SignIns.Own]), and lacking those that leave the run
+	// without a sign-in, for the reason why: what it declares of them and of their
+	// addresses that resolved to nothing, where nothing else does.
 	own, lacking []string
+	why          string
 
 	// withheld is those of own the run is not given: the address each is for is
 	// absent, and the entry's is not where the agent configured it.
@@ -61,7 +63,7 @@ type agentSignIn struct {
 // is used in its place, unless the agent sets the address it is for: that
 // address is never the entry's sign-in's.
 func agentSignInOf(entry *harness.Provider, values map[string]string, absent map[string]bool) agentSignIn {
-	s := agentSignIn{entry: entry, profile: entry.Profile(), declared: map[string]string{}}
+	s := agentSignIn{entry: entry, profile: entry.Profile(), declared: map[string]string{}, why: absentSignIn}
 	maps.Copy(s.declared, values)
 	for name, optional := range absent {
 		if !optional {
@@ -101,31 +103,63 @@ func agentSignInOf(entry *harness.Provider, values map[string]string, absent map
 	s.unsigned = !s.entrys && (len(s.withheld) > 0 || !slices.ContainsFunc(certain, s.there))
 	if s.unsigned {
 		s.withheld = s.own
+		if len(s.lacking) == 0 {
+			s.lacking, s.why = s.own, turnedOff
+		}
 	}
 	return s
 }
 
+// Why a run starts signed in to no model ([agentSignIn.why]).
+const (
+	absentSignIn = "the agent sets its own model sign-in in role.sandbox and these variables of it resolved to " +
+		"nothing, so the run starts signed in to no model; the entry's own sign-in is not used in its place"
+	turnedOff = "the agent turns off, by these variables of role.sandbox, the cloud its entry signs in on, and sets " +
+		"no model sign-in of its own, so the run starts signed in to no model: take them out, or set one"
+	takenOver = "the agent sets, by these variables of role.sandbox, the address of a model provider and its own " +
+		"sign-in there; the entry's key for the run's model may be used at that address, so the run is not given it " +
+		"and starts signed in to no model: take the address out, or set the model's key beside it"
+)
+
 // there reports whether name, one of own, is a sign-in the run has.
 func (s agentSignIn) there(name string) bool {
-	return s.declared[name] != notThere && !slices.Contains(s.withheld, name)
+	return s.declared[name] != notThere && !slices.Contains(s.withheld, name) && !s.uses.Off(name)
 }
 
 // judgeProvider judges the run's sign-in on a harness of many providers BY THE
 // ONE ITS MODEL IS ON: an absent key of another's leaves the entry's for that
 // model. Where nothing the engine reads names it, a run with any other sign-in of
 // the entry's is not taken for one with none, and none with one of the agent's
-// for the entry's, which its refusal would then be held against.
+// for the entry's, which its refusal would then be held against. NOR IS ONE THE
+// ENTRY'S whose every sign-in for that provider is kept out of its box, since the
+// agent took over an address one key serves too: a key kept out leaves the run
+// with none, and a login, which may hold no sign-in for it, is said to be
+// ([agentSignIn.logLeftOut]).
 func (s *agentSignIn) judgeProvider() {
-	judged, left := s.own, false
-	if s.uses.ProviderKnown() {
-		judged = slices.DeleteFunc(slices.Clone(s.own), func(name string) bool { return !s.uses.SignsProvider(name) })
-	} else {
-		left = slices.ContainsFunc(slices.Collect(maps.Keys(s.entry.SandboxEnv())), func(name string) bool {
-			return !s.profile.IsAddress(name) && signInName(&s.profile, name) && !s.replaces(name)
-		})
+	entrys := slices.DeleteFunc(slices.Sorted(maps.Keys(s.entry.SandboxEnv())), func(name string) bool {
+		return s.profile.IsAddress(name) || !signInName(&s.profile, name)
+	})
+	kept := func(name string) bool { return !s.replaces(name) }
+	if !s.uses.ProviderKnown() {
+		s.entrys = len(s.own) == 0
+		s.unsigned = !s.entrys && !slices.ContainsFunc(entrys, kept) && !slices.ContainsFunc(s.own, s.there)
+		return
 	}
-	s.entrys = len(judged) == 0
-	s.unsigned = !s.entrys && !left && !slices.ContainsFunc(judged, s.there)
+	judged := slices.DeleteFunc(slices.Clone(s.own), func(name string) bool { return !s.uses.SignsProvider(name) })
+	entrys = slices.DeleteFunc(entrys, func(name string) bool { return !s.uses.EntrySignsProvider(name) })
+	switch {
+	case len(judged) > 0:
+		s.unsigned = !slices.ContainsFunc(judged, s.there)
+	case slices.ContainsFunc(entrys, kept):
+		s.entrys = true
+	case len(entrys) > 0 && len(s.own) > 0:
+		s.unsigned = true
+		if len(s.lacking) == 0 {
+			s.lacking, s.why = s.addressedOwn(), takenOver
+		}
+	default:
+		s.entrys = !s.replacesLogin() || !keepsLogin(s.entry)
+	}
 }
 
 // replaces reports whether name, of the entry's env, is a sign-in the agent's own
@@ -151,11 +185,10 @@ func (s agentSignIn) replaces(name string) bool {
 }
 
 // replacesLogin reports whether the agent's own sign-in stands in place of the
-// login its entry keeps, which is then kept out of the box: a harness that ranks
-// it over the environment would send it to the agent's address, as the entry's
-// own calls on a key are given none ([harness.Provider.SandboxCredentials]). For
-// a harness of many providers only where the agent sets that provider's address:
-// elsewhere the login may be the one its model needs.
+// login its entry keeps, which is then kept out of the box: a run signs in only at
+// the address that sign-in was configured with. For a harness of many providers
+// only where the agent sets that provider's address: elsewhere the login may be
+// the one its model needs.
 func (s agentSignIn) replacesLogin() bool {
 	return s.unsigned || len(s.own) > 0 && !s.profile.EnvSignIn || len(s.addressedOwn()) > 0
 }
@@ -173,12 +206,28 @@ func (s agentSignIn) addressedOwn() []string {
 	return slices.Compact(names)
 }
 
-// logLoginLeftOut says that seat's run is not handed a login its entry keeps, on
-// a harness whose one login may be of another vendor than the agent's sign-in, so
-// its model may be left with none. Elsewhere the agent's sign-in is the run's,
-// and a run with none is said already (sandbox_run_not_signed_in).
-func (s agentSignIn) logLoginLeftOut(ctx context.Context, seat string) {
-	if s.unsigned || !s.profile.EnvSignIn || !s.replacesLogin() || !keepsLogin(s.entry) {
+// logLeftOut says that seat's run is not given its entry's sign-in where that may
+// leave its model with none: where all the agent sets is what only an address
+// beside it makes a sign-in (a routing header, say), and where the entry's login,
+// on a harness whose one login may be of another vendor than the agent's, is left
+// out. A run with none for certain is said already (sandbox_run_not_signed_in).
+func (s agentSignIn) logLeftOut(ctx context.Context, seat string) {
+	if s.unsigned || len(s.own) == 0 {
+		return
+	}
+	if !s.profile.EnvSignIn {
+		if !slices.ContainsFunc(s.own, s.uses.Certain) {
+			names := append(s.addressedOwn(), s.own...)
+			slices.Sort(names)
+			log.WarnContext(ctx, "sandbox_entry_sign_in_left_out", "seat", seat, "provider_key", s.entry.Key(),
+				"variables", slices.Compact(names),
+				"detail", "the agent sets these variables, which count together as its own model sign-in, so the run "+
+					"is not given the entry's; if they do not sign it in, set the agent's own key or token beside "+
+					"them, or take out the address or what is beside it")
+		}
+		return
+	}
+	if !s.replacesLogin() || !keepsLogin(s.entry) {
 		return
 	}
 	log.WarnContext(ctx, "sandbox_entry_login_left_out", "seat", seat, "provider_key", s.entry.Key(),
