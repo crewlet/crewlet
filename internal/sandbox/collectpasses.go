@@ -47,7 +47,7 @@ func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, fence Fenc
 		// hastened would hold the message for their whole bound.
 		if c.givesBack != nil && c.givesBack(run) {
 			callCtx, callDone := c.endingCall(ctx)
-			_, err := c.pending.HastenPasses(callCtx, run.TurnID, run.LaunchID, PassesMailWait)
+			_, err := c.pending.HastenPasses(callCtx, run.TurnID, run.LaunchID, HasteForMail, PassesMailWait)
 			callDone()
 			if err != nil {
 				return run, fmt.Errorf("sandbox: ending run %s, whose harness's passes hold up a message "+
@@ -110,12 +110,21 @@ const passesPastBound = "past the bound its harness gave them"
 // waited on them [PassesMailWait]: no failure of theirs.
 const passesForMail = "a message was waiting for the run"
 
+// passesForRoom is its sentence for passes cut for a launch that waited for the
+// room they held [PassesRoomWait]: no failure of theirs either.
+const passesForRoom = "a launch was waiting for room on the node"
+
 // PassesMailWait is how long a job's passes go on once a message waits on them
 // ([PendingStore.HastenPasses]). NOT AT ONCE: every quick reply would cut the
 // turn before it off from its memory. THIRTY SECONDS is a judgement, not
 // measured: a wait a person puts up with, against the two minutes Qwen Code
 // gives one extraction and the five it gives a dream.
 const PassesMailWait = 30 * time.Second
+
+// PassesRoomWait is how long they go on once the turn's answer is found held up
+// with a launch waiting for their room ([Waiter.hastenForRoom]): as long as a
+// message leaves them, since a person waits for that answer too.
+const PassesRoomWait = PassesMailWait
 
 // passesAt is what a relaunch's frame found of passes it collects with no
 // verdict on the row ([Coordinator.framePasses]): past their bound, and past
