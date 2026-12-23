@@ -246,7 +246,7 @@ func streamDir(t *testing.T, root, stream string) string {
 // as it stays evicted. Even so they stand until a snapshot is there to replace them.
 //
 // Mutations: adopt wherever a peer re-anchored; leave B's standing on the log out; let a
-// readmission give rows up; answer for every copy of the usage days.
+// readmission give rows up; answer for every copy of the usage days; evict B on one log.
 func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
@@ -266,6 +266,8 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
 		})
 	}
+	// And an alarm, as a node alone for long enough raises by itself.
+	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
 
@@ -317,6 +319,13 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	appendEviction(t, b.Domain(tracker), "op-evict-b-again", d.b.Node.ID)
 	if got := asks(); got != (statelog.AskedRecord{}) {
 		t.Errorf("evicted again, B still asks for %+v", got)
+	}
+	// On every other log too, as the verb evicts: B's alarm is in no other database either.
+	for _, running := range b.running() {
+		if name := running.domain.Name(); name != tracker && running.domain.ClaimsIdentity() {
+			w := evictedWriters[name]
+			appendRecord(t, running, w.evictionSubject(d.b.Node.ID), w.eviction(t, d.b.Node.ID))
+		}
 	}
 	eb.Stop(context.Background())
 	backB.Close(context.Background())
