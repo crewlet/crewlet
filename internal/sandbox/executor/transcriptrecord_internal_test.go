@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -265,5 +267,75 @@ func TestALiveReadingShowsTheRecordFromItsFirstRead(t *testing.T) {
 	tr := reading.(*follower).events.decoded.transcript()
 	if tr.live || len(tr.lines) != 0 {
 		t.Errorf("the reading's decoder reads live (%t) or holds %d entries", tr.live, len(tr.lines))
+	}
+}
+
+// leadSaid is a message the seat lead said in a meet, as a run is told it.
+func leadSaid(words string) string {
+	return provenance.Fence(provenance.NewBoundary(), provenance.SourceMeetMessage, provenance.TrustColleague,
+		[]provenance.Author{{Kind: iam.ActorAgent, Seat: "lead"}}, words)
+}
+
+// A TRANSCRIPT OPENS ONCE, BEFORE ITS FIRST ENTRY, whatever that entry is: its harness's
+// words, the note of lines too long to read, said once, or a message the run heard, which
+// is numbered on from the opening's. One that has had no entry holds nothing.
+//
+// Mutations, each red: clear the skipped lines' count after their note is pushed
+// ([transcriptLines.flushSkipped]); number a message the run heard before the opening's.
+func TestATranscriptOpensOnceBeforeItsFirstEntry(t *testing.T) {
+	t.Parallel()
+	const opening = "[heard 1 lead] Which flag?\n"
+	for name, tc := range map[string]struct {
+		entries func(*transcriptLines)
+		want    string
+	}{
+		"its harness's words": {func(tr *transcriptLines) {
+			tr.said("On it.")
+			tr.said("Done.")
+		}, opening + "On it.\nDone."},
+		"lines too long to read": {func(tr *transcriptLines) {
+			tr.skip(3<<20, 2<<20)
+			tr.said("Done.")
+		}, opening + "[note] 1 line(s) of output, 3.0 MiB, not read: past the 2.0 MiB one line of a run's output may hold\nDone."},
+		"a message it heard": {func(tr *transcriptLines) { tr.heard("qa", "The old one.") }, opening + "[heard 2 qa] The old one."},
+		"none":               {func(*transcriptLines) {}, ""},
+	} {
+		var tr transcriptLines
+		tr.opens(leadSaid("Which flag?"))
+		tc.entries(&tr)
+		if got, _, _ := tr.result(); got != tc.want {
+			t.Errorf("%s: the transcript is\n%s\nwant\n%s", name, got, tc.want)
+		}
+	}
+}
+
+// AN OPENING PAST WHAT A TRANSCRIPT HOLDS RAW IS KEPT AS ANY TRANSCRIPT IS, its start and
+// its end with the middle counted, where its harness said nothing for it to come before.
+//
+// Mutations, each red: answer the lines held, which its redaction has taken ([openingOf]);
+// leave what it left out uncounted.
+func TestAnOpeningPastItsHoldIsKeptAsAnyTranscriptIs(t *testing.T) {
+	t.Parallel()
+	var told strings.Builder
+	messages := 0
+	for ; told.Len() <= 2*transcriptHoldBytes; messages++ {
+		told.WriteString(leadSaid(strings.Repeat("What the lead said.\n", 40) + "The end."))
+	}
+	b := sandbox.NewFakeSandbox("box-1")
+	p := PathsFor(b)
+	b.Put(p.Stream(), "")
+	b.Put(p.MeetTold(), told.String())
+	b.Put(p.Err(), "error: no such model\n")
+	b.Put(p.ExitCode(), "1")
+	res, err := NewClaudeCode().Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	got, end := res.Transcript, fmt.Sprintf("\n[heard %d lead] The end.\nerror: no such model", messages)
+	if !strings.HasPrefix(got, "[heard 1 lead] What the lead said.\n") || !strings.HasSuffix(got, end) ||
+		res.TranscriptElidedLines == 0 || res.TranscriptElidedBytes == 0 {
+		t.Errorf("the transcript is %d bytes, from %.60q to %q, %d lines and %d bytes left out; want its opening's "+
+			"start, its end %q and its middle counted", len(got), got, got[max(0, len(got)-80):],
+			res.TranscriptElidedLines, res.TranscriptElidedBytes, end)
 	}
 }

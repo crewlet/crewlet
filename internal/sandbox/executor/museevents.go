@@ -540,6 +540,9 @@ func (d *museEvents) result(p musePayload) {
 		d.transcript.left(call.seq, call.task)
 	case p.Facts.Outcome == "" || p.Facts.Outcome == "success":
 		d.transcript.exited(call.seq, ran.ExitCode, ran.printed(), activityline.Took{})
+		if meetToolOf(call.tool).hears {
+			d.transcript.answeredInMeet(p.Text)
+		}
 	default:
 		d.transcript.failed(call.seq, firstNonBlank(ran.failure(), p.Text, p.Facts.Outcome), activityline.Took{})
 	}

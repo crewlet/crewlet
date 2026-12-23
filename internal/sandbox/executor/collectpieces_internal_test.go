@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,7 +191,8 @@ func TestACollectionReadsNoMorePiecesWholeThanItsBudgetHolds(t *testing.T) {
 		}
 		whole := 0
 		for _, piece := range c.all() {
-			if piece != nil && piece != c.stream && piece != c.stderr {
+			// WHAT THE BRIEF TOLD OF A MEET is read within its own bound, below.
+			if piece != nil && piece != c.stream && piece != c.stderr && piece != c.told {
 				whole++
 			}
 		}
@@ -204,6 +206,34 @@ func TestACollectionReadsNoMorePiecesWholeThanItsBudgetHolds(t *testing.T) {
 	if most != sandbox.CollectWholePieces {
 		t.Errorf("the most pieces any harness's collection reads whole is %d; sandbox.CollectWholePieces "+
 			"holds room for %d", most, sandbox.CollectWholePieces)
+	}
+}
+
+// WHAT A BRIEF TOLD OF A MEET IS READ WITHIN A MEBIBYTE, a second's read, which is why no
+// box read's budget counts it: a file the box holds past it is refused unread, on what
+// the collection gave up, and the run and its transcript stand without it.
+//
+// Mutation: open it as any piece read whole, or raise its bound past a mebibyte.
+func TestWhatABriefToldOfAMeetIsReadWithinAMebibyte(t *testing.T) {
+	t.Parallel()
+	fence := leadSaid("Which flag?")
+	for name, tc := range map[string]struct {
+		size int
+		read bool
+	}{"a mebibyte": {1 << 20, true}, "a byte past it": {1<<20 + 1, false}} {
+		b, _ := collectedBox(1<<10, 1<<10)
+		b.Put(PathsFor(b).MeetTold(), fence+strings.Repeat("\n", tc.size-len(fence)))
+		before := b.Delivered()
+		res, err := NewClaudeCode().Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		kept := sandbox.Withholding{Piece: sandbox.WithheldWholePiece, Reason: sandbox.WithheldTooLarge}
+		if opened := strings.HasPrefix(res.Transcript, "[heard 1 lead] Which flag?"); opened != tc.read ||
+			slices.Contains(res.Withheld, kept) == tc.read || (b.Delivered()-before > 1<<20) != tc.read || !res.Success {
+			t.Errorf("%s: the transcript opens %.60q, given up %v, %d bytes read, the run a success %v; want it "+
+				"read %v and the run a success", name, res.Transcript, res.Withheld, b.Delivered()-before, res.Success, tc.read)
+		}
 	}
 }
 
