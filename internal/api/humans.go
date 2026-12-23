@@ -211,6 +211,12 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	if err != nil {
 		return nil, nil, err
 	}
+	// CHECKED HERE for the sealer's reason; built with the identity estate, so
+	// its absence is that estate's.
+	devices := e.PushDevices()
+	if devices == nil {
+		return nil, nil, errNoIdentityEstate
+	}
 	surface, err := authapi.New(authapi.Options{
 		Bootstrap: boot,
 		SignIn:    policy,
@@ -252,6 +258,9 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Issuer: issuer,
 		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
 		Claims: e.Backends().Fleet,
+		// THE BROWSERS PEOPLE ARE TOLD ON, the ones the sweep judges and
+		// messages go to.
+		Devices: devices,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the sign-in surface: %w", err)

@@ -1169,6 +1169,9 @@ iam_login_failures         # ONE per node per minute that had a failure, from
                            # what was presented, and never whom it named
 iam_stepup_completed       # a signed-in person confirming who they are
 iam_credential_minted, iam_credential_revoked, iam_mfa_reset
+iam_device_added           # a person turning notifications on in a browser
+iam_device_removed         # a person removing one of their devices. One that is
+                           # over with its session is no row: the session's is
 iam_invitation_cancelled   # an unredeemed invitation withdrawn: which one and
                            # by whom, never the address. It frees the address
                            # and the human seat the invitation held

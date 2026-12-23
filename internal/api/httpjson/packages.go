@@ -59,7 +59,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"plainjson": true, "platformmail": true, "prefetch": true, "procgroup": true,
 		"procgrouptest": true, "procfs": true, "prompts": true,
 		"prereqtest": true, "presence": true, "programtest": true, "provenance": true, "publishgate": true,
-		"provision": true, "queries": true, "queue": true, "queuetest": true, "readaudit": true, "reads": true, "recordseal": true, "redeliver": true,
+		"provision": true, "pushdevice": true, "queries": true, "queue": true, "queuetest": true, "readaudit": true, "reads": true, "recordseal": true, "redeliver": true,
 		"redact": true, "repoconfigapi": true, "research": true, "redacttest": true, "references": true, "reference": true, "regexlit": true, "regexlittest": true, "repoconfig": true, "rendezvous": true, "replicated": true, "routing": true, "runner": true, "runanswer": true, "runstep": true, "runtoken": true,
 		"s3fake": true, "s3obj": true, "sandbox": true, "scaleway": true, "sandboxtest": true, "boxscripttest": true, "scenario": true, "searchconsole": true,
 		"schedule": true, "scheduletest": true, "screen": true, "search": true, "seat": true,
@@ -74,7 +74,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
 		"ticket": true, "trashreap": true,
-		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webhooks": true, "webpush": true, "whsec": true, "wiregate": true,
+		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
 		"words": true, "workapi": true, "workkey": true, "worklet": true,
 	}
 })

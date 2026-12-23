@@ -306,6 +306,14 @@ func TestSummaries(t *testing.T) {
 		payload: IAMCredentialRevoked{Credential: "c-1", Owner: "p-1"},
 		want:    "A credential revoked for p-1",
 	}, {
+		name:    "a device added says whose",
+		payload: IAMDeviceAdded{Device: "d-1", Person: "p-1", Login: "jane.doe"},
+		want:    "jane.doe turned notifications on in a browser",
+	}, {
+		name:    "a device removed says who",
+		payload: IAMDeviceRemoved{Device: "d-1", Person: "p-1", By: "jane.doe", OperatorID: "pat:c-1"},
+		want:    "jane.doe turned notifications off in one of their browsers",
+	}, {
 		name:    "a sign-out nobody could be named for names no author",
 		payload: IAMSessionEnded{Person: "p-1", Lineage: "0192aabbccddeeff", Reason: EndLogout},
 		source:  "node-a",
