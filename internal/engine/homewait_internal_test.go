@@ -115,9 +115,16 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 				tc.stop(k)
 				return false
 			}}
+			// AS [buildSandbox] MAKES EVERY NODE'S: one with no records of its own
+			// looks for no kept box at all.
+			files, err := sandbox.NewKeptFiles(t.TempDir())
+			if err != nil {
+				t.Fatalf("NewKeptFiles: %v", err)
+			}
 			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: homes},
 				DefaultPlacement: sandbox.Direct, Runners: map[string]sandbox.Runner{"claude-code": k.jobs},
+				KeptBoxes: files,
 			})
 			if err != nil {
 				t.Fatalf("NewManager: %v", err)
