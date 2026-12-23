@@ -333,7 +333,7 @@ func (in ReanchorInputs) Splitting() error {
 	keyed := IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero())
 	if keyed == StreamRecreated {
 		// The eviction would be refused too ([Publisher.checkIdentity]).
-		gone = "If no live node holds that generation, " + rebuiltRemedy
+		gone = rebuiltRemedy
 	}
 	if first.Behind {
 		// Each was told to go on at the other, and neither could adopt. THE ONE
@@ -712,7 +712,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 				"now over rows it was never written for, with nothing left to reconcile the two from. "+
 				"Adopt %s instead. A node at a lower generation than that peer's does so by itself. Any "+
 				"other does once you stop it, "+MoveAside+" and start it, which gives up what only its "+
-				"rows hold. If no live node holds that generation, "+rebuiltRemedy, have, in.Stream, snapshot)
+				"rows hold. "+rebuiltRemedy, have, in.Stream, snapshot)
 		}
 		they := "it stands"
 		if len(peers) > 1 {

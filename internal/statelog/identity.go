@@ -473,8 +473,7 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		// BOTH ARE WRAPPED: this node's expectations are sequences on another
 		// stream, so the one write a passed generation excuses is still refused
 		// ([Publisher.checkIdentity]).
-		return fmt.Errorf("%w — and if no live node holds that generation, %s (%w)",
-			adopts, rebuiltRemedy, ErrStreamRecreated)
+		return fmt.Errorf("%w. %s (%w)", adopts, rebuiltRemedy, ErrStreamRecreated)
 	}
 	return fmt.Errorf("%w — and if no live node holds that generation because the peer "+
 		"that opened it is gone for good, an operator evicts that peer (`crewlet "+

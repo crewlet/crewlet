@@ -102,7 +102,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "goes on asking"},
 		// REBUILT AS WELL, where this node cannot write the eviction the last one
-		// advises, so the line may not send anybody to it.
+		// advises, so the line says where else it is written.
 		{statelog.StopNoDonorRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -112,7 +112,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return h
-		}, "bring back one that does, with its database: this node cannot evict it"},
+		}, "evict it there (`crewlet retention evict <peer> -confirm <peer> -force`)"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -404,9 +404,9 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") || strings.Contains(said, "crewlet retention") {
-			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and no "+
-				"command it would be refused", said)
+			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "This node can't evict it over these rows") {
+			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and then "+
+				"that the peer's eviction comes from elsewhere", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
 		if _, err := h.runner.RecheckPassed(t.Context(), 1, everyNodeRuns); err != nil {

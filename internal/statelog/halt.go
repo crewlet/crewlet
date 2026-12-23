@@ -113,12 +113,15 @@ const reanchorOnOne = "Start every data node first, since what only a stopped on
 // ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
 const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
 
-// rebuiltRemedy ends a log that was rebuilt under the rows AND re-anchored by a
-// peer, once no live node holds that peer's generation. It names no command: the
-// eviction and the reanchor that release any other such log are both refused here
-// ([Publisher.checkIdentity], [PermitReanchor]).
-const rebuiltRemedy = "bring back one that does, with its database: this node cannot evict it, since its rows " +
-	"are keyed to a stream that was deleted, and no command run here releases the log without it yet"
+// rebuiltRemedy is how this node's rows go on where a log was rebuilt under them AND
+// re-anchored by a peer. THE PEER'S EVICTION COMES FROM ELSEWHERE: rows keyed to a deleted
+// stream write none on the new one ([Publisher.checkIdentity]), and the reanchor waits for
+// it ([PermitReanchor]). The peer writes its own, or this node does over empty rows.
+const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, evict the " +
+	"peer, then re-anchor here every log this node refuses. This node can't evict it over these rows, which are " +
+	"keyed to a stream that was deleted. If the peer still runs, evict it there (`crewlet retention evict <peer> " +
+	"-confirm <peer> -force`) and stop it. If it's gone for good, stop this node, " + MoveAside + " and start it. " +
+	"Evict the peer from here, stop this node, put both files back in place of the new ones, and start it"
 
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
@@ -169,8 +172,7 @@ var stopWords = map[StopCause][2]string{
 		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
 		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
 		"not use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet " +
-		"retention status` on the peer why that takes none. If " +
-		"no live node holds the generation that peer opened, " + rebuiltRemedy},
+		"retention status` on the peer why that takes none. " + rebuiltRemedy},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
 		"`statelog_adoption_refused` or `statelog_estate_lost`, or on `statelog_rejoin_deferred` if a " +
@@ -183,9 +185,7 @@ var stopWords = map[StopCause][2]string{
 	StopUndecided: {undecidedWhat, keepPeers + "To keep this node's, stop the peer, evict it here " +
 		"(`crewlet retention evict <node> -confirm <node>`) and re-anchor here this log and every other one " +
 		"this node names: `crewlet retention reanchor -stream %s`"},
-	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers +
-		"This node's can't go on while a node holds the generation the peer opened. If no live node does, " +
-		rebuiltRemedy},
+	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers + rebuiltRemedy},
 }
 
 // overRebuilt is the cause a passed log's becomes where the log was rebuilt too.

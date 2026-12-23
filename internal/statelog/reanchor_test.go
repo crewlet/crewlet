@@ -224,15 +224,15 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		}
 	}
 
-	// ROWS KEYED TO THE STREAM THAT WAS DELETED cannot evict the peer either, so the
-	// refusal may not send anybody to a second one.
+	// ROWS KEYED TO THE STREAM THAT WAS DELETED cannot evict the peer, so the refusal says
+	// where else that is done: they may be the ones worth keeping.
 	in = reanchorInputs()
 	in.ReanchoredPeers = []string{"node-2"}
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)
-	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "bring back one that does") ||
-		!strings.Contains(said, statelog.MoveAside) || strings.Contains(said, "retention evict") {
-		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot, the peer back and no eviction", said)
+	if !strings.Contains(said, "Adopt its snapshot") || !strings.Contains(said, "evict it there") ||
+		!strings.Contains(said, "put both files back") || strings.Contains(said, "evict node-2") {
+		t.Errorf("over a rebuilt log the refusal says %q, want the snapshot and both ways to evict the peer elsewhere", said)
 	}
 	// ROWS KEYED TO NO STREAM are not held to a deleted one: that eviction goes through.
 	// Mutation: refuse it there as well and this fails.
@@ -329,11 +329,11 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	if !strings.Contains(level, statelog.MoveAside) || strings.Contains(level, "by itself") {
 		t.Errorf("where the peer's number is none above this node's the refusal says %q, want its rows moved aside", level)
 	}
-	// ROWS KEYED TO A DELETED STREAM cannot evict the peer.
+	// ROWS KEYED TO A DELETED STREAM cannot evict the peer from here.
 	rebuilt := reanchorInputs()
 	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-2", Needs: true}}
-	if said := says(rebuilt); strings.Contains(said, "retention evict") || !strings.Contains(said, "bring back one that does") {
-		t.Errorf("over a rebuilt log the refusal says %q, want no eviction", said)
+	if said := says(rebuilt); strings.Contains(said, "evict node-2") || !strings.Contains(said, "evict it there") {
+		t.Errorf("over a rebuilt log the refusal says %q, want the eviction elsewhere", said)
 	}
 	// WHERE THIS NODE RE-ANCHORED ONE PAST THE PEER TOO, sending it to the peer would
 	// send it round: the peer refuses in the same words, and neither can adopt.
