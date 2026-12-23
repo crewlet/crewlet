@@ -692,6 +692,10 @@ type seatRouters struct {
 	last    map[string]<-chan struct{}
 	routes  map[string]*seatRoute
 	stopped bool
+	// asked is each seat's question of its boxes now out, as its stop, and asking
+	// every one's goroutine ([Engine.askMakers]).
+	asked  map[string]context.CancelFunc
+	asking sync.WaitGroup
 	// marks is the receipts being written off a read's path ([Engine.tookOver]),
 	// waited out as the routers stop.
 	marks sync.WaitGroup
@@ -703,14 +707,9 @@ type seatRouters struct {
 type seatRoute struct {
 	mu   sync.Mutex
 	memo *routeMemo
-	// asking is held by the one question of the seat's boxes at a time
-	// ([Engine.askMakers]), never under mu.
-	asking chan struct{}
 }
 
-func newSeatRoute() *seatRoute {
-	return &seatRoute{memo: newRouteMemo(), asking: make(chan struct{}, 1)}
-}
+func newSeatRoute() *seatRoute { return &seatRoute{memo: newRouteMemo()} }
 
 // seatRoute is handle's, made on first use and let go once no run holds it.
 func (e *Engine) seatRoute(handle string) *seatRoute {
@@ -765,6 +764,9 @@ func (e *Engine) followSeat(handle string, busy bool) {
 	r, running := routers.running[handle]
 	if !busy {
 		delete(routers.routes, handle)
+		if stop := routers.asked[handle]; stop != nil {
+			stop()
+		}
 	}
 	switch {
 	case !busy && running:
@@ -825,12 +827,16 @@ func (e *Engine) stopRouters() {
 	for _, r := range routers.running {
 		r.cancel()
 	}
+	for _, stop := range routers.asked {
+		stop()
+	}
 	routers.running, routers.routes = nil, nil
 	ends := slices.Collect(maps.Values(routers.last))
 	routers.mu.Unlock()
 	for _, end := range ends {
 		<-end
 	}
+	routers.asking.Wait()
 	routers.marks.Wait()
 }
 
@@ -893,19 +899,17 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 	}
 }
 
-// routeSeat reads handle's held inbox (subject, group), and again while an event
-// waits on which box made its commit, asked between the reads with route's lock
-// let go ([Engine.askMakers]): everything else a read holds is decided first, and
-// the event on the runs as they then are. It answers as [Engine.readSeat] does.
+// routeSeat reads handle's held inbox (subject, group) under route's lock, and has
+// the seat's boxes asked what the read left open, waiting for no answer
+// ([Engine.askMakers]). It answers as [Engine.readSeat] does.
 func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, route *seatRoute) time.Duration {
-	for {
-		route.mu.Lock()
-		next, asks := e.readSeat(ctx, handle, subject, group, route.memo)
-		route.mu.Unlock()
-		if len(asks) == 0 || e.askMakers(ctx, handle, route, asks) != nil {
-			return next
-		}
+	route.mu.Lock()
+	next, asks := e.readSeat(ctx, handle, subject, group, route.memo)
+	route.mu.Unlock()
+	if len(asks) > 0 {
+		e.askMakers(handle, route, asks)
 	}
+	return next
 }
 
 // readSeat is one read of handle's held inbox (subject, group): every wake

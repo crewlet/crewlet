@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -57,8 +58,11 @@ func boxSilent(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult
 
 // inBoxes puts each run says names in a box of its own that says so, on a seat
 // that takes limit runs at once (its default where zero), and has the engine read
-// the seat's runs in them. Every question is held to [findMakerTimeout].
-func (r *routerRig) inBoxes(t *testing.T, limit int, says map[string]boxSays) (boxedRuns, map[string]*sandbox.FakeSandbox) {
+// the seat's runs in them, over a coordinator each of with has set what its case
+// needs on. Every question is held to [findMakerTimeout].
+func (r *routerRig) inBoxes(t *testing.T, limit int, says map[string]boxSays,
+	with ...func(*sandbox.CoordinatorOptions)) (boxedRuns, map[string]*sandbox.FakeSandbox) {
+
 	t.Helper()
 	provider := sandbox.NewFakeProvider()
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
@@ -75,12 +79,15 @@ func (r *routerRig) inBoxes(t *testing.T, limit int, says map[string]boxSays) (b
 	if limit > 0 {
 		opts.SeatCap = func(string) int { return limit }
 	}
+	for _, set := range with {
+		set(&opts)
+	}
 	coordinator, err := sandbox.NewCoordinator(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(coordinator.Stop)
-	r.e.sandbox.Store(&sandboxRuntime{pending: r.store, coordinator: coordinator})
+	r.e.useSandbox(r.store, coordinator)
 	listed := boxedRuns{PendingStore: r.store, boxes: map[string]string{}, nodes: map[string]string{},
 		jobs: map[string]string{}}
 	fakes := map[string]*sandbox.FakeSandbox{}
@@ -208,6 +215,7 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 			ev, route := r.checkFailed(t, commit, conversation), newSeatRoute()
 			for range 2 {
 				r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+				r.e.wakeRouters.asking.Wait()
 			}
 			if c.want != "" {
 				r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
@@ -238,17 +246,31 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 	}
 }
 
-// A BOX THAT DOES NOT ANSWER HOLDS UP ONLY WHAT WAITS ON IT, and once: every commit
-// a read names is one question of it, so two checks on one commit and one on
-// another cost one wait. A message the same read holds is on its run before the
-// box answers, and the dispatcher decides another meanwhile. That it could not
-// say is no "did not": it is asked again for its run's next job, and the box that
-// said is not.
+// hangingBox is a box that answers nothing until release is closed: hangs is told each
+// question, and left says one ended.
+func hangingBox(hangs chan<- string, release <-chan struct{}, left *atomic.Bool) boxSays {
+	return func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		hangs <- cmd
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		left.Store(true)
+		return boxSilent(ctx, cmd, opts)
+	}
+}
+
+// THE SEAT'S BOXES ARE ASKED ONE QUESTION AT A TIME, for every commit a read names,
+// however often its mail comes round meanwhile: two checks on one commit and one on
+// another are one question of each box, and the dispatcher sets a check aside behind
+// it, routing what came with it at once. That a box could not say is no "did not": it
+// is asked again for its run's next job, with all of a question's own time, and the
+// box that said is not.
 //
-// Mutation: ask per event or per commit, hold the seat's lock while the boxes are
-// asked, decide the rest of a read after them, or remember a silence for the turn, and
-// this goes red.
-func TestABoxThatDoesNotAnswerHoldsUpNoOtherMail(t *testing.T) {
+// Mutation: ask per event or per commit, start a second question beside the first, keep
+// what came with a check waiting too, give two questions one clock, or remember a
+// silence for the turn, and this goes red.
+func TestTheSeatsBoxesAreAskedOneQuestionAtATime(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	one, two := strings.Repeat("a", 40), strings.Repeat("b", 40)
@@ -256,15 +278,12 @@ func TestABoxThatDoesNotAnswerHoldsUpNoOtherMail(t *testing.T) {
 	r.startRun(t, "run-2", "chat:C2")
 	hangs, release := make(chan string, 8), make(chan struct{})
 	var left atomic.Bool
+	ends, hanging := make(chan time.Time, 8), hangingBox(hangs, release, &left)
 	listed, boxes := r.inBoxes(t, 3, map[string]boxSays{
 		"run-1": func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			hangs <- cmd
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-			left.Store(true)
-			return boxSilent(ctx, cmd, opts)
+			by, _ := ctx.Deadline()
+			ends <- by
+			return hanging(ctx, cmd, opts)
 		},
 		"run-2": saysMade(),
 	})
@@ -273,11 +292,9 @@ func TestABoxThatDoesNotAnswerHoldsUpNoOtherMail(t *testing.T) {
 	checks := []*events.Event{r.checkFailed(t, one, "github:run:1"), r.checkFailed(t, one, "github:run:2"),
 		r.checkFailed(t, two, "github:run:3")}
 	said := r.post(t, "lead", "chat:C1", "stop, do not push that", 7)
-	route, read := r.e.seatRoute("swe"), make(chan struct{})
-	go func() {
-		defer close(read)
-		r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
-	}()
+	route := r.e.seatRoute("swe")
+	read := func() { r.e.routeSeat(ctx, "swe", r.subject, r.group, route) }
+	read()
 	cmd := <-hangs
 	for _, commit := range []string{one, two} {
 		if !strings.Contains(cmd, commit) {
@@ -288,22 +305,242 @@ func TestABoxThatDoesNotAnswerHoldsUpNoOtherMail(t *testing.T) {
 		t.Errorf("while a box is asked run-1 holds %v, want the message read with the checks", ids)
 	}
 	other := r.post(t, "lead", "chat:C2", "and this", 8)
-	if at, err := r.e.beside(ctx, "swe", []*events.Event{other}); err != nil || at.Key == "" {
-		t.Errorf("while a box is asked another message waits behind %+v, %v, want run-2", at, err)
+	if at, err := r.e.beside(ctx, "swe", []*events.Event{checks[0], other}); err != nil || at.Key != makerKey {
+		t.Errorf("a check a box is asked about waits under %+v, %v, want %s", at, err, makerKey)
 	}
+	if ids := r.idsOn(t, "run-2"); !slices.Equal(ids, []string{other.ID.String()}) {
+		t.Errorf("run-2 holds %v, want the message that came with the check", ids)
+	}
+	read()
 	if left.Load() {
-		t.Error("the dispatcher waited for the box")
+		t.Error("the inbox waited for the box")
 	}
 	close(release)
-	<-read
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	r.e.wakeRouters.asking.Wait()
+	read()
+	r.e.wakeRouters.asking.Wait()
 	asked := func() [2]int { return [2]int{len(boxes["run-1"].Execs()), len(boxes["run-2"].Execs())} }
 	if got := asked(); got != [2]int{1, 1} {
 		t.Errorf("the boxes were asked %v times for %d checks, want once each", got, len(checks))
 	}
 	listed.jobs["run-1"] = "job-next"
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	read()
+	r.e.wakeRouters.asking.Wait()
 	if got := asked(); got != [2]int{2, 1} {
-		t.Errorf("on run-1's next job the boxes had been asked %v times, want its box again and no other", got)
+		t.Fatalf("on run-1's next job the boxes had been asked %v times, want its box again and no other", got)
+	}
+	if first, next := <-ends, <-ends; next.Equal(first) {
+		t.Errorf("the next question ends with the first, at %v", first)
+	}
+}
+
+// WHAT A BOX SAID ONCE STANDS: a later silence of it never hides the maker.
+//
+// Mutation: let the later answer overwrite, and the run whose box made the commit is
+// told of no later check on it.
+func TestALateSilenceHidesNoMaker(t *testing.T) {
+	t.Parallel()
+	memo := newRouteMemo()
+	memo.answer("c1", "run-1", boxAnswer{job: "job-1", told: true, made: true})
+	memo.answer("c1", "run-1", boxAnswer{job: "job-1"})
+	if got := memo.makerOf("c1"); got != "run-1" {
+		t.Errorf("after a later silence the maker is %q, want run-1", got)
+	}
+}
+
+// live runs swe's own dispatcher and router on its one inbox as the engine joins them,
+// run-1 (chat:C1) and run-2 (chat:C2) in boxes that say says, on a seat that takes limit
+// runs, answering the wakes of each turn that started.
+func (r *routerRig) live(t *testing.T, limit int, says map[string]boxSays) (map[string]*sandbox.FakeSandbox, func() []string) {
+	t.Helper()
+	r.startRun(t, "run-2", "chat:C2")
+	_, boxes := r.inBoxes(t, limit, says, func(opts *sandbox.CoordinatorOptions) {
+		opts.Hold, opts.Busy = attachedHold{seatHold{engine: r.e}}, r.e.seatRunsMoved
+	})
+	ran := subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) {
+		r.e.dispatch, d.Idle = d, r.e.nudgeRouter
+	})
+	t.Cleanup(r.e.stopRouters)
+	r.recount(t, "run-1")
+	r.recount(t, "run-2")
+	return boxes, func() []string {
+		started := slices.Concat(ran()...)
+		slices.Sort(started)
+		return started
+	}
+}
+
+// A BOX THAT DOES NOT ANSWER HOLDS UP ONLY WHAT WAITS ON IT, with the seat's router and
+// dispatcher both live on its inbox: a person's message written while a box is asked is on
+// its run, or its turn has started, before the box lets go, below the cap and at it. Both
+// checks then reach the run whose box made the commit, from one question of each box; one
+// on another commit is asked about as the first question ends, whatever ended it.
+//
+// Mutation: ask in the dispatcher's handler or in the router's loop, and the message waits
+// for the box; hand nothing back as the question ends, and a check waits for ever.
+func TestABoxThatDoesNotAnswerHoldsUpNoOtherMail(t *testing.T) {
+	t.Parallel()
+	const commit, another = "4a6357db00000000000000000000000000000000", "77aa57db00000000000000000000000000000000"
+	for name, c := range map[string]struct {
+		limit  int
+		room   string
+		second string // the commit the second check failed on
+		asked  int    // the questions of each box
+	}{
+		"below the cap":                    {3, "chat:C1", commit, 1},
+		"below the cap, about no run":      {3, "chat:C9", commit, 1},
+		"below the cap, on another commit": {3, "chat:C1", another, 2},
+		"at the cap":                       {2, "chat:C1", commit, 1},
+		"at the cap, on another commit":    {2, "chat:C1", another, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hangs, release := make(chan string, 8), make(chan struct{})
+			var left atomic.Bool
+			r := newChartRig(t)
+			boxes, ran := r.live(t, c.limit, map[string]boxSays{
+				"run-1": hangingBox(hangs, release, &left), "run-2": saysMade(commit, another)})
+			r.checkFailed(t, commit, "github:run:1")
+			<-hangs
+			r.checkFailed(t, c.second, "github:run:2")
+			said, turns := r.post(t, "lead", c.room, "stop, do not push that", 7).ID.String(), []string(nil)
+			if c.room == "chat:C9" {
+				turns = []string{said}
+			}
+			waitFor(t, "the person's message to be decided", func() bool {
+				return slices.Contains(ran(), said) || slices.Contains(r.idsOn(t, "run-1"), said)
+			})
+			if left.Load() {
+				t.Error("the person's message was decided only once the box let go")
+			}
+			close(release)
+			waitFor(t, "both checks to reach their maker", func() bool { return r.heldBy(t, "run-2") == 2 })
+			if got := ran(); !slices.Equal(got, turns) {
+				t.Errorf("turns started on %v, want %v", got, turns)
+			}
+			if got := [2]int{len(boxes["run-1"].Execs()), len(boxes["run-2"].Execs())}; got != [2]int{c.asked, c.asked} {
+				t.Errorf("the boxes were asked %v times, want %d each", got, c.asked)
+			}
+		})
+	}
+}
+
+// EVERY CHECK ARRIVES ONCE, whoever made its commit and however its question and the
+// checks after it fall, with router and dispatcher both live: on its maker, or as one turn
+// where none made it or both did, and as one turn too once its maker has left without
+// reading it. At the cap what is nobody's waits for a slot.
+//
+// Mutation: hand back what waited only where a box answered in time, drop the key a
+// question's end hands back before the check is set aside, or decide a check while its
+// boxes are still asked, and a check never runs, or runs on the wrong run.
+func TestEveryCheckArrivesOnceBesideTheQuestion(t *testing.T) {
+	t.Parallel()
+	const commit = "4a6357db00000000000000000000000000000000"
+	for _, limit := range []int{2, 3} {
+		for who, made := range map[string][2]bool{"run-2": {false, true}, "nobody": {}, "both": {true, true}} {
+			for before := range 4 {
+				t.Run(fmt.Sprintf("%s made it, %d at once, %d checks before the answer", who, limit, before), func(t *testing.T) {
+					t.Parallel()
+					release := make(chan struct{})
+					says := func(made bool) boxSays {
+						answer := saysMade()
+						if made {
+							answer = saysMade(commit)
+						}
+						return func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+							select {
+							case <-release:
+								return answer(ctx, cmd, opts)
+							case <-ctx.Done():
+								return boxSilent(ctx, cmd, opts)
+							}
+						}
+					}
+					r := newChartRig(t)
+					_, ran := r.live(t, limit, map[string]boxSays{"run-1": says(made[0]), "run-2": says(made[1])})
+					var checks []string
+					for i := range 3 {
+						if i == before {
+							close(release)
+						}
+						checks = append(checks, r.checkFailed(t, commit, fmt.Sprintf("github:run:%d", i)).ID.String())
+					}
+					if before == 3 {
+						close(release)
+					}
+					slices.Sort(checks)
+					if who == "run-2" {
+						waitFor(t, "every check to reach its maker", func() bool { return r.heldBy(t, "run-2") == 3 })
+						if got := ran(); len(got) != 0 {
+							t.Errorf("turns started on %v beside the maker", got)
+						}
+					} else if limit == 3 {
+						waitFor(t, "every check to start its turn", func() bool { return slices.Equal(ran(), checks) })
+					}
+					if err := r.store.SetStatus(t.Context(), "run-2", sandbox.StatusAwaiting, sandbox.Fence{}); err != nil {
+						t.Fatal(err)
+					}
+					r.recount(t, "run-2")
+					waitFor(t, "every check to start its turn", func() bool { return len(ran()) >= 3 })
+					r.e.stopRouters()
+					if got := ran(); !slices.Equal(got, checks) {
+						t.Errorf("turns started on %v, want each of %v once", got, checks)
+					}
+					if got := r.heldBy(t, "run-1"); got != 0 {
+						t.Errorf("run-1, which is not the one maker, holds %d checks", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A QUESTION ENDS WITH THE NODE'S ROUTERS, and with the seat's last run. The stop waits for
+// it and hands nothing back: the check set aside is still the broker's, acknowledged to
+// nobody, for the node that takes the seat next. With no run left there is no maker to
+// find, so the check starts its turn at once.
+//
+// Mutation: leave the question to its own time, and either waits ten seconds for a box
+// that is asked for nothing; drop the check as the question ends, and it is lost.
+func TestAQuestionEndsWithWhatItIsFor(t *testing.T) {
+	t.Parallel()
+	const commit = "4a6357db00000000000000000000000000000000"
+	for name, stops := range map[string]bool{"the node stops": true, "the last run leaves": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hangs, stopped := make(chan struct{}, 1), make(chan error, 1)
+			r := newChartRig(t)
+			_, ran := r.live(t, 3, map[string]boxSays{"run-1": func(ctx context.Context, cmd string,
+				opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				hangs <- struct{}{}
+				<-ctx.Done()
+				stopped <- ctx.Err()
+				return boxSilent(ctx, cmd, opts)
+			}})
+			check := r.checkFailed(t, commit, "github:run:1")
+			<-hangs
+			if stops {
+				r.e.stopRouters()
+			} else {
+				for _, turn := range []string{"run-1", "run-2"} {
+					if err := r.store.SetStatus(t.Context(), turn, sandbox.StatusAwaiting, sandbox.Fence{}); err != nil {
+						t.Fatal(err)
+					}
+					r.recount(t, turn)
+				}
+				waitFor(t, "the check to start its turn", func() bool { return len(ran()) == 1 })
+			}
+			if err := <-stopped; !errors.Is(err, context.Canceled) {
+				t.Errorf("the question ended by %v, want it stopped", err)
+			}
+			waiting, err := r.q.Waiting(t.Context(), r.subject, r.group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stops && (len(ran()) != 0 || waiting.Background+waiting.Priority != 1) {
+				t.Errorf("after the stop %d turns had started and %+v waits, want the check %s still on the inbox",
+					len(ran()), waiting, check.ID)
+			}
+		})
 	}
 }

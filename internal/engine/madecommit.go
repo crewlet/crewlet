@@ -14,8 +14,8 @@ import (
 )
 
 // findMakerTimeout bounds one question of a seat's boxes, which of them made the
-// commits its inbox names: a read of the inbox and its dispatch of an event wait
-// on it, and past it the event is routed as if no box had made its commit.
+// commits its inbox names: the events that name them wait aside for it, and past it
+// they are routed as if no box had made their commit.
 const findMakerTimeout = 10 * time.Second
 
 // boxAnswer is what a run's box said of a commit: that it made it, that it did
@@ -37,7 +37,7 @@ type boxAsk struct {
 // findMaker adds to work the run whose box made the commit ev names: a check
 // that failed on a branch the run pushed with git names nothing else of the
 // run's. Where a box has yet to say, it adds the question to asks and reports true,
-// and ev waits for the answer ([Engine.askMakers]), only where one could change
+// and ev waits aside for the answer ([Engine.askMakers]), only where one could change
 // whose it is: never where it is worked, where a run already ranks first
 // ([routed.farther], by capped), nor for the only run, already related. One a run's
 // record holds is that run's whatever a box says.
@@ -80,22 +80,60 @@ func (e *Engine) findMaker(handle string, runs []sandbox.PendingRun, ev *events.
 	return waits
 }
 
-// askMakers asks the boxes of asks, all at once, which of the commits each made,
-// and records what they said in route's memo: ONE QUESTION OF A BOX for every
-// commit a read names, all within [findMakerTimeout]. It holds route's lock for
-// neither the wait nor the question, so the seat's other mail is routed and
-// dispatched meanwhile, and whoever asks decides on the runs as they are after.
-// One question of the seat's boxes runs at a time: the router and the dispatcher
-// read the same event, and the second finds it answered. An error is ctx's
-// end, which answers nothing.
-func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute, asks boxAsks) error {
-	asking, cancel := context.WithTimeout(ctx, findMakerTimeout)
-	defer cancel()
-	select {
-	case route.asking <- struct{}{}:
-		defer func() { <-route.asking }()
-	case <-asking.Done():
+// makerKey is the key an event waits aside under on the seat's inbox while its boxes
+// are asked which of them made its commit. No run holds it.
+const makerKey = "commit-maker"
+
+// askMakers has the boxes of asks asked beside handle's inbox: NEITHER ITS ROUTER NOR
+// ITS DISPATCHER WAITS, since each reads the seat's mail one at a time. ONE QUESTION
+// OF A SEAT IS OUT AT A TIME, with all its own time; as it ends, what waits under
+// [makerKey] is handed back and the router reads again, so what it did not cover is
+// asked then. An end before the event is set aside hands it back too
+// ([queue.EventQueue.Readmit]).
+//
+// It ends early as the seat's last run leaves, and with the node's routers
+// ([Engine.stopRouters]), which hands nothing back: the event was acknowledged to
+// nobody, and the inbox's own end returns it.
+func (e *Engine) askMakers(handle string, route *seatRoute, asks boxAsks) {
+	routers := &e.wakeRouters
+	routers.mu.Lock()
+	defer routers.mu.Unlock()
+	if routers.stopped || routers.asked[handle] != nil {
+		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if routers.asked == nil {
+		routers.asked = map[string]context.CancelFunc{}
+	}
+	routers.asked[handle] = cancel
+	routers.asking.Go(func() {
+		defer cancel()
+		e.findOut(ctx, handle, route, asks)
+		routers.mu.Lock()
+		delete(routers.asked, handle)
+		stopped := routers.stopped
+		routers.mu.Unlock()
+		if !stopped {
+			e.handBackAsked(context.WithoutCancel(ctx), handle)
+		}
+	})
+}
+
+// handBackAsked hands back what waited on handle's boxes, and has the router read.
+func (e *Engine) handBackAsked(ctx context.Context, handle string) {
+	if rt := e.sandbox.Load(); rt != nil {
+		if _, err := rt.coordinator.HandBack(ctx, handle, makerKey); err != nil {
+			log.WarnContext(ctx, "seat_commit_maker_hand_back_failed", "seat", handle, "error", err.Error(),
+				"detail", "a failed check waits on until the next one is asked about, or this node lets the seat go")
+		}
+	}
+	e.nudgeRouter(handle)
+}
+
+// findOut asks the boxes of asks, all at once, which of the commits each made, and
+// records what they said in route's memo: one question of a box for every commit, all
+// within [findMakerTimeout], outside route's lock. ctx's end answers nothing.
+func (e *Engine) findOut(ctx context.Context, handle string, route *seatRoute, asks boxAsks) {
 	route.mu.Lock()
 	for turn, ask := range asks {
 		ask.commits = slices.DeleteFunc(ask.commits, func(c string) bool { return !route.memo.owes(c, ask.run) })
@@ -104,6 +142,8 @@ func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute,
 		}
 	}
 	route.mu.Unlock()
+	asking, cancel := context.WithTimeout(ctx, findMakerTimeout)
+	defer cancel()
 	turns := slices.Sorted(maps.Keys(asks))
 	made, errs := make([][]string, len(turns)), make([]error, len(turns))
 	var boxes sync.WaitGroup
@@ -111,8 +151,8 @@ func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute,
 		boxes.Go(func() { made[i], errs[i] = e.boxMade(asking, asks[turn].run, asks[turn].commits) })
 	}
 	boxes.Wait()
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("engine: asking the boxes of %s's runs for a commit: %w", handle, err)
+	if ctx.Err() != nil {
+		return
 	}
 	route.mu.Lock()
 	defer route.mu.Unlock()
@@ -132,7 +172,6 @@ func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute,
 			"error", errors.Join(errs...).Error(), "detail", "a check failed on a commit and a run's box could not "+
 				"say whether it made it; the event goes to the next closest run, or runs as a turn of its own")
 	}
-	return nil
 }
 
 // boxMade is those of commits that run's box made, an error where it could not
@@ -167,8 +206,11 @@ func (m *routeMemo) owes(commit string, run sandbox.PendingRun) bool {
 	return !asked || !said.told && said.job != run.LaunchID
 }
 
-// answer records what the box of turn said of commit.
+// answer records what the box of turn said of commit. What it said once stands.
 func (m *routeMemo) answer(commit, turn string, said boxAnswer) {
+	if m.boxes[commit][turn].told {
+		return
+	}
 	if m.boxes[commit] == nil {
 		m.boxes[commit] = map[string]boxAnswer{}
 	}

@@ -24,15 +24,15 @@ import (
 // seat decides for itself what it takes on (intake.go). At the cap the inbox is
 // held, as before.
 
-// besideAnswer is what a delivery below the seat's cap waits on: the key it
-// waits aside under, the run it waits behind (empty for a served conversation
-// whose run the listing did not name, and for the seat's own choice), the rule
-// its count names, whether that conversation's run is parked waiting on another
-// run (ADR-0176), which its writer is told, whether it only goes on waiting as
-// it did, with nothing to count or tell, and whether what was read before it may
-// have changed: a model was asked, which takes long enough, or the seat's mail
-// was held as it was read. An answer naming no key starts a turn beside the
-// seat's runs.
+// besideAnswer is what a delivery below the seat's cap waits on: the key it waits
+// aside under, the run it waits behind (empty for a served conversation whose run
+// the listing did not name, and for the seat's own choice), the rule its count
+// names, whether that conversation's run is parked waiting on another run
+// (ADR-0176), which its writer is told, whether there is nothing to count or tell
+// of it, as it only goes on waiting or waits on what a box says ([makerKey]), and
+// whether what was read before it may have changed: a model was asked, which
+// takes long enough, or the seat's mail was held as it was read. An answer naming
+// no key starts a turn beside the seat's runs.
 type besideAnswer struct {
 	Key, Run string
 	Rule     routeRule
@@ -114,40 +114,27 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 // relates to on the way ([Engine.routeWake]); the key a run names is checked
 // still held last, since the listing may trail the coordinator and a run parked
 // on a person holds none. An event whose commit a box has yet to speak for is
-// asked about first, and everything here read again after ([Engine.askMakers]).
+// asked about beside the inbox and waits aside for the answer ([Engine.askMakers]);
+// what came with it is routed at once.
 func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error) {
-	for {
-		at, asks, err := e.besideNow(ctx, handle, evs)
-		if err != nil || len(asks) == 0 {
-			return at, err
-		}
-		if err := e.askMakers(ctx, handle, e.seatRoute(handle), asks); err != nil {
-			return besideAnswer{}, err
-		}
-	}
-}
-
-// besideNow is [Engine.beside] on the seat's runs as they are, nothing of evs
-// decided where asks is not empty: what its boxes must say first.
-func (e *Engine) besideNow(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, boxAsks, error) {
 	rt := e.sandbox.Load()
 	if rt == nil {
-		return besideAnswer{}, nil, nil
+		return besideAnswer{}, nil
 	}
 	// A RUN PARKED ON ANOTHER RUN keeps its conversation busy too (ADR-0176),
 	// and so does a finishing one (ADR-2865).
 	if count := rt.coordinator.SeatCount(handle); count.Holding == 0 && count.Waiting == 0 {
-		return besideAnswer{}, nil, nil
+		return besideAnswer{}, nil
 	}
 	conversation := conversationIdentityOf(evs)
 	busy, err := rt.coordinator.ConversationBusy(ctx, handle, conversation)
 	if err != nil {
-		return besideAnswer{}, nil, err
+		return besideAnswer{}, err
 	}
 	var listed []sandbox.PendingRun
 	if e.runSteers != nil {
 		if listed, err = e.runSteers.store.ListActiveForSeat(ctx, handle); err != nil {
-			return besideAnswer{}, nil, fmt.Errorf("engine: reading %s's runs: %w", handle, err)
+			return besideAnswer{}, fmt.Errorf("engine: reading %s's runs: %w", handle, err)
 		}
 	}
 	var at besideAnswer
@@ -165,20 +152,22 @@ func (e *Engine) besideNow(ctx context.Context, handle string, evs []*events.Eve
 		route := e.seatRoute(handle)
 		var ok bool
 		if work, ok = e.workOf(ctx, handle, listed); !ok {
-			return besideAnswer{}, nil, fmt.Errorf("engine: reading what %s's runs wrote", handle)
+			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
 		}
 		answered := true
 		route.mu.Lock()
 		route.memo.prune(listed)
+		var asking []*events.Event
 		asks := boxAsks{}
 		for _, ev := range evs {
-			e.findMaker(handle, listed, ev, false, false, route.memo, work, asks)
-		}
-		if len(asks) > 0 {
-			route.mu.Unlock()
-			return besideAnswer{}, asks, nil
+			if e.findMaker(handle, listed, ev, false, false, route.memo, work, asks) {
+				asking = append(asking, ev)
+			}
 		}
 		for _, ev := range evs {
+			if slices.Contains(asking, ev) {
+				continue
+			}
 			about := e.relatedRuns(ctx, handle, listed, ev, work)
 			if len(about) == 0 {
 				continue
@@ -201,10 +190,14 @@ func (e *Engine) besideNow(ctx context.Context, handle string, evs []*events.Eve
 		// HELD AS IT WAS READ: nothing was filed, so it is screened again, and
 		// deferred, rather than set aside where the lift's read cannot find it.
 		if e.mailHeld(handle) {
-			return besideAnswer{Asked: true}, nil, nil
+			return besideAnswer{Asked: true}, nil
 		}
 		if !answered {
-			return besideAnswer{}, nil, fmt.Errorf("engine: filing what is about %s's runs' work on them", handle)
+			return besideAnswer{}, fmt.Errorf("engine: filing what is about %s's runs' work on them", handle)
+		}
+		if len(asks) > 0 {
+			e.askMakers(handle, route, asks)
+			return besideAnswer{Key: makerKey, Again: true}, nil
 		}
 	}
 	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
@@ -217,19 +210,19 @@ func (e *Engine) besideNow(ctx context.Context, handle string, evs []*events.Eve
 		return run.ConversationKey == conversation || slices.Contains(work[run.TurnID].served, conversation)
 	}
 	if at.Key != "" && (len(behind) == 0 || slices.ContainsFunc(behind, worksOn)) {
-		return at, nil, nil
+		return at, nil
 	}
 	for _, run := range behind {
 		key := sandbox.RunKey(run.TurnID)
 		held, err := rt.coordinator.KeyBusy(ctx, handle, key)
 		if err != nil {
-			return besideAnswer{}, nil, err
+			return besideAnswer{}, err
 		}
 		if held {
-			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun}, nil, nil
+			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun}, nil
 		}
 	}
-	return at, nil, nil
+	return at, nil
 }
 
 // relatedRuns is the runs of runs, every one the seat has listed, ev relates to
