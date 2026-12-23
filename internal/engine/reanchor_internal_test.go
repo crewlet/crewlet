@@ -1510,10 +1510,11 @@ func notReanchored(t *testing.T, e *Engine, domain string, before cursorRow, dur
 
 // takenOfItsOwn reports a record a log takes on a booting node whatever a
 // reanchor does: every alarm the node raises is kept as an episode on the
-// Advisor's log ([advisordomain.KindAlarm]), a write no reanchor of another log
-// makes.
+// Advisor's log ([advisordomain.KindAlarm]), and so is each minute of its machine
+// ([advisordomain.KindMachines]), writes no reanchor of another log makes.
 func takenOfItsOwn(domain string, env statelog.Envelope) bool {
-	return domain == (advisordomain.Domain{}).Name() && env.Kind == string(advisordomain.KindAlarm)
+	own := []string{string(advisordomain.KindAlarm), string(advisordomain.KindMachines)}
+	return domain == (advisordomain.Domain{}).Name() && slices.Contains(own, env.Kind)
 }
 
 // testActivation is the activation an internal test's direct container writes

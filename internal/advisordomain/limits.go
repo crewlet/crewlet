@@ -39,6 +39,11 @@ const (
 	// five findings and summary.
 	MaxReportBytes = 128 << 10
 
+	// MaxMachinesBytes bounds the machines one record holds, as JSON, to what a
+	// report's body may be: over a hundred and fifty at about 750 bytes each, and
+	// several of the widest, some 30 KB.
+	MaxMachinesBytes = MaxReportBytes
+
 	// MaxPageSize is the most rows a list page answers, DefaultPageSize what a
 	// page that names none takes.
 	MaxPageSize     = 100
@@ -82,4 +87,14 @@ const (
 
 	// AlarmRetention is how long a cleared alarm episode is kept.
 	AlarmRetention = 30 * 24 * time.Hour
+
+	// MachineRetention is how long what a machine did is kept.
+	MachineRetention = 30 * 24 * time.Hour
 )
+
+// MachinesKept is how finely what a machine did is kept, and for how long: by the half
+// hour, for as long as any of it is; by five minutes for eight days, so that any day of
+// the last week can be read whole; and by the minute for two hours, so that the last
+// hour can. The finer rows go a half hour's at a time.
+var MachinesKept = []Kept{{Span: 30 * time.Minute}, {Span: 5 * time.Minute, Keep: 8 * 24 * time.Hour},
+	{Span: time.Minute, Keep: 2 * time.Hour}}

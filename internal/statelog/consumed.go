@@ -96,6 +96,9 @@ func (t tables) newestConsumed(ctx context.Context, tx *sql.Tx) (ConsumedRecord,
 // consumed here at another one says nothing of those. BUT GENERATION 0 IS THE LOG'S
 // ALONE, so its record at any later generation here answers too. A node that starts empty
 // on a rebuilt log follows it at 0, and the one that re-anchored at 1.
+//
+// STRICTER THAN [logRecord.heldBy] ON PURPOSE: that asks for one record a log holds now,
+// this for a whole history, of which a reanchor can have kept rows that no log holds.
 func (t tables) holds(ctx context.Context, tx *sql.Tx, asked ConsumedRecord) (bool, error) {
 	if asked.StoredAt.IsZero() {
 		return false, nil
