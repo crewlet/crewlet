@@ -1433,9 +1433,10 @@ func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public b
 	completion, announcement := announcementOf(run, instant(w.mint), unreached)
 	askedRow(announcement, read)
 
-	// THE EVENTS COPY ONCE PER JOB: it is the record that the job finished,
-	// which the dashboard and the event store keep, and a job announced
-	// again is the same fact. Every announcement is routed to the seat.
+	// THE EVENTS COPY ONCE FOR EACH FACT ([Waiter.announcing]): it is the record
+	// that the job finished, or was given up, which the dashboard and the event
+	// store keep, and a job announced again is the same fact. Every announcement
+	// is routed to the seat.
 	if public {
 		if err := w.queue.Publish(ctx, topics.Event(completion.EventType()), announcement); err != nil {
 			return err

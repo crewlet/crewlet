@@ -8,7 +8,8 @@ import "time"
 // poll finds it over again; announcing every time would write an event record
 // per poll. As with the provider park notices (parknotice.go in the engine), a
 // notice goes out once per change, here a new job ([PendingRun.LaunchID]): the
-// events copy of a completion is published once per job. The seat still hears
+// events copy of a completion is published once per job, and once more where a
+// job given up unreached is seen over, its real end. The seat still hears
 // of a job it did not resume, since what made it wait may clear silently: the
 // holder's own conditions re-fire it ([Coordinator.Readmit]), and the repeat
 // is the backstop, on a doubling schedule from one poll interval to
@@ -26,8 +27,9 @@ import "time"
 const reannounceCeilingPolls = 20
 
 // announced is one turn's last announced job and its schedule: its turn's
-// answer, or, with over, its passes' end ([PendingRun.announcesOver]), each a
-// fact of its own, so the end's first announcement is never taken for a repeat.
+// answer, or, with over, its passes' end ([PendingRun.announcesOver]), or, with
+// unreached, that it was given up. Each is a fact of its own, so the first
+// announcement of the end is never taken for a repeat.
 type announced struct {
 	launch string
 	over   bool
@@ -42,12 +44,12 @@ type announced struct {
 }
 
 // announcing reports whether run's completion is due to be announced now, and
-// whether this is its job's first announcement, recording it as made. The
-// first is due at once; each one after it waits twice as long as the one
-// before, from the waiter's interval to [reannounceCeilingPolls] of them. It is
-// due at once again where it says what its seat's holder has not heard, on whose
-// word that holder closes the job's tools: a job given up unreached is now seen
-// over, or the run has a new holder, which may have opened them again. asGivenUp
+// whether this is the first announcement of what it says of the job, recording
+// it as made. The first is due at once, that of a job given up unreached and now
+// seen over among them; each one after it waits twice as long as the one before,
+// from the waiter's interval to [reannounceCeilingPolls] of them. It is due at
+// once again where the run has a new holder, which has not heard it and may have
+// opened the job's tools, which it closes on this word. asGivenUp
 // is unreached as the announcement says it: false for a job this waiter saw over,
 // whose box going silent since says nothing of it.
 func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, due bool) {
@@ -58,7 +60,7 @@ func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, d
 	seen = seen && last.launch == run.LaunchID
 	unreached = unreached && (!seen || last.unreached)
 	over, holder := run.announcesOver(), Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}
-	if !seen || last.times == 0 || last.over != over {
+	if !seen || last.times == 0 || last.over != over || (last.unreached && !unreached) {
 		w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, unreached: unreached,
 			holder: holder, at: now, times: 1}
 		return unreached, true, true
@@ -68,11 +70,10 @@ func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, d
 	if wait <= 0 || wait > ceiling {
 		wait = ceiling
 	}
-	unheard := (last.unreached && !unreached) || last.holder != holder
-	if !unheard && now.Sub(last.at) < wait {
+	if last.holder == holder && now.Sub(last.at) < wait {
 		return unreached, false, false
 	}
-	last.unreached, last.holder = unreached, holder
+	last.holder = holder
 	last.at, last.times = now, last.times+1
 	w.announced[run.TurnID] = last
 	return unreached, false, true

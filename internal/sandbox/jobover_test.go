@@ -144,12 +144,13 @@ func TestAJobsEndIsSaidBeforeItsTurnIsAskedToGoOn(t *testing.T) {
 // work behind the outage, so its completion says so, its seat's holder closes
 // nothing on it and owes it nothing, and a node taking the run over serves it
 // its tools again. Once the box answers and the job is found finished, that is
-// announced at once, not at the schedule's next turn, and is no second record of
-// the completion on the event stream.
+// announced at once, not at the schedule's next turn, and recorded on the event
+// stream, which held no end of the job until then; and only once.
 //
 // Mutation: announce it as any other, and a job at work loses its tools; record
 // its refusal as owed, and the next holder does not serve it; keep the schedule
-// as it stood, and the finished job's end waits up to five minutes to be heard.
+// as it stood, and the finished job's end waits up to five minutes to be heard;
+// announce it as a repeat, and no reader of the event stream hears of it.
 func TestAJobGivenUpUnreachedIsNotSaidToBeOver(t *testing.T) {
 	t.Parallel()
 	rig, over, _ := limited(t)
@@ -175,9 +176,9 @@ func TestAJobGivenUpUnreachedIsNotSaidToBeOver(t *testing.T) {
 		t.Fatalf("fired %d as the box answered and its job was found finished, want 1", fired)
 	}
 	ev, completion, public := rig.heard(t)
-	if completion.Unreached || public != 1 {
-		t.Fatalf("the finished job's completion says unreached %v, recorded %d times; want it seen over, "+
-			"recorded once", completion.Unreached, public)
+	if completion.Unreached || public != 2 {
+		t.Fatalf("the finished job's completion says unreached %v, %d records; want it seen over, "+
+			"recorded beside its being given up", completion.Unreached, public)
 	}
 	if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); controlResult(err).Outcome != queue.OutcomeAck {
 		t.Fatalf("the refused completion answered %v, want it acknowledged and owed", err)
@@ -187,6 +188,13 @@ func TestAJobGivenUpUnreachedIsNotSaidToBeOver(t *testing.T) {
 	}
 	if row := rig.get("t1"); !row.ToolsOver() {
 		t.Fatal("the record does not say the finished job is over")
+	}
+	rig.now = rig.now.Add(DefaultPollInterval)
+	if fired := rig.tick(); fired != 1 {
+		t.Fatalf("fired %d at the schedule's next turn, want 1", fired)
+	}
+	if _, _, public := rig.heard(t); public != 2 {
+		t.Fatalf("the finished job is recorded %d times once announced again, want 2 records in all", public)
 	}
 }
 
@@ -324,30 +332,42 @@ func TestAJobSeenOverStaysOverWhereItsBoxGoesSilent(t *testing.T) {
 // NOR IS IT FORGOTTEN WHERE THE BROKER REFUSED ITS ANNOUNCEMENT: made again with
 // the box silent by then, it says all the same that the job is over, whose tools
 // its seat's holder closes on that word, and is the end's one record on the event
-// stream.
+// stream, beside that of the giving up where the job was given up before.
 //
 // Mutation: forget an announcement that did not go out, and the finished job is
 // announced as given up, its tools left open.
 func TestAJobSeenOverStaysOverWhereItsAnnouncementIsRefused(t *testing.T) {
 	t.Parallel()
-	rig, over, _ := limited(t)
-	run := rig.launch("t1")
-	rig.runner.Finish(Result{Success: true})
-	rig.failPublishes(errors.New("the broker is unreachable"))
-	if fired := rig.tick(); fired != 0 {
-		t.Fatalf("the control: fired %d with the broker unreachable, want 0", fired)
-	}
-	rig.failPublishes(nil)
-	ev, completion := rig.givenUp(t, rig.silent)
-	if _, _, public := rig.heard(t); completion.Unreached || public != 1 {
-		t.Errorf("the finished job's completion says unreached %v, recorded %d times; want it seen over, "+
-			"recorded once", completion.Unreached, public)
-	}
-	if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); controlResult(err).Outcome != queue.OutcomeAck {
-		t.Fatalf("the refused completion answered %v, want it acknowledged and owed", err)
-	}
-	if got, want := over.said(), []string{"t1/" + run.LaunchID}; !slices.Equal(got, want) {
-		t.Errorf("the jobs said to be over are %v, want %v", got, want)
+	for name, givenUp := range map[string]bool{"found finished": false, "given up, then found finished": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, over, _ := limited(t)
+			run := rig.launch("t1")
+			records := 1
+			if givenUp {
+				rig.givenUp(t, rig.silent)
+				rig.silent.Store(false)
+				records = 2
+			}
+			rig.runner.Finish(Result{Success: true})
+			rig.failPublishes(errors.New("the broker is unreachable"))
+			rig.now = rig.now.Add(DefaultPollInterval)
+			if fired := rig.tick(); fired != 0 {
+				t.Fatalf("the control: fired %d with the broker unreachable, want 0", fired)
+			}
+			rig.failPublishes(nil)
+			ev, completion := rig.givenUp(t, rig.silent)
+			if _, _, public := rig.heard(t); completion.Unreached || public != records {
+				t.Errorf("the finished job's completion says unreached %v, %d records; want it seen over, %d",
+					completion.Unreached, public, records)
+			}
+			if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); controlResult(err).Outcome != queue.OutcomeAck {
+				t.Fatalf("the refused completion answered %v, want it acknowledged and owed", err)
+			}
+			if got, want := over.said(), []string{"t1/" + run.LaunchID}; !slices.Equal(got, want) {
+				t.Errorf("the jobs said to be over are %v, want %v", got, want)
+			}
+		})
 	}
 }
 
