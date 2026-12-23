@@ -441,10 +441,15 @@ Fires of one schedule that waited reach the seat together and run once, as above
 A fire waits at most `catchup_max_seconds` (two hours by default). Older, it is
 recorded `skipped_catchup` under its runner once the store can record it, so a
 fire missed in an outage is sent or shown as missed, never both. The same bound
-holds for the fires a node finds after it could not tick for a while. The wait is in
-the node's memory: a restart leaves only what
-[catchup](#missed-tick-catchup) finds, and a fire whose claim had landed
-unanswered is then neither sent nor in the history.
+holds for the fires a node finds after it could not tick for a while.
+
+The wait is in the node's memory, so a restart leaves only what
+[catchup](#missed-tick-catchup) finds. A fire whose claim had landed unanswered is
+not sent then, because the node no longer knows whether it was. It is recorded
+`skipped_catchup` under its runner instead: the node keeps each claim in its own
+database (`schedule_claims_open`) from before it asks until the answer is recorded,
+and asks the store about what is left there, whether or not it holds the scheduler
+duty.
 
 ### A paused seat's fires are skipped
 
@@ -751,7 +756,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 - **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`), as it does a follow-up's own (`followup/<seat>/<id>`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry carries the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
 - **`ScheduledTaskFired`** event (`crewlet.events.scheduled_task_fired`) is emitted per dispatch with `scope_type`, `scope_id`, `scope_name`, `schedule_name`, `target_handle`, `scheduled_at`, and `requested_by` for a run a person asked for now; it surfaces in the dashboard and event store.
 - The coordination store's `fires` slot is the at-most-once claim; the node's `scheduled_runs` table records what it dispatched, kept a week, and its usage day derives from it.
-- Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_no_runners`, `schedule_parse_failed`, `schedule_claim_failed` and `schedule_publish_failed` (a claimed fire whose publish failed is not retried, because the broker may already hold it).
+- Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_fire_left` (a fire this node claimed before a restart, recorded as skipped), `schedule_no_runners`, `schedule_parse_failed`, `schedule_claim_failed` and `schedule_publish_failed` (a claimed fire whose publish failed is not retried, because the broker may already hold it).
 
 ---
 

@@ -936,6 +936,15 @@ type Fires interface {
 	// writes a skip into the schedule's history. An empty minute is an
 	// error, because it names no minute at all.
 	FireMinuteClaimed(ctx context.Context, minute string) (bool, error)
+
+	// FireHeldBy reports whether claim holds the runner's fire of the minute,
+	// and claims nothing where nobody does.
+	//
+	// A scheduler that restarted asks it about a claim nobody answered: held,
+	// the fire is its own and nobody sends it. An error is UNKNOWN and never a
+	// false, which would drop the fire from the schedule's history. An empty
+	// minute is an error, and so is a claim with no id.
+	FireHeldBy(ctx context.Context, minute, runner string, claim uuid.UUID) (bool, error)
 }
 
 // Custody decides which data node keeps each stateless event batch (ADR-0025).

@@ -29,5 +29,8 @@ func TestAFireHeldByARecordNothingCanReadIsSomebodyElses(t *testing.T) {
 		if won, err := store.ClaimFire(t.Context(), minute, "cto", uuid.New(), time.Now()); won || err != nil {
 			t.Errorf("%s: ClaimFire = %v, %v; want false, nil", minute, won, err)
 		}
+		if held, err := store.FireHeldBy(t.Context(), minute, "cto", uuid.New()); held || err != nil {
+			t.Errorf("%s: FireHeldBy = %v, %v; want false, nil", minute, held, err)
+		}
 	}
 }

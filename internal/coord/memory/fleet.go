@@ -1121,6 +1121,16 @@ func (f *Fleet) FireMinuteClaimed(_ context.Context, minute string) (bool, error
 	return len(f.fires[minute]) > 0, nil
 }
 
+// FireHeldBy reports whether claim holds the runner's fire of the minute.
+func (f *Fleet) FireHeldBy(_ context.Context, minute, runner string, claim uuid.UUID) (bool, error) {
+	if minute == "" || claim == uuid.Nil {
+		return false, errors.New("coord/memory: a fire claim needs a minute and an id")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fires[minute][runner] == claim, nil
+}
+
 // ---- the custody claims ----------------------------------------------- //
 
 // ClaimCustody records node as the keeper of batch unless one is recorded,

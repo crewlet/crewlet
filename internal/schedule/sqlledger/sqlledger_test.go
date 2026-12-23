@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -103,6 +105,15 @@ func TestALedgerWithNoDatabaseSaysSo(t *testing.T) {
 			if _, err := tc.l.MinuteClaimed(ctx, schedule.FireMinute{}); !errors.Is(err, sqlledger.ErrNoDB) {
 				t.Errorf("MinuteClaimed = %v, want ErrNoDB", err)
 			}
+			if err := tc.l.OpenClaim(ctx, schedule.Run{}); !errors.Is(err, sqlledger.ErrNoDB) {
+				t.Errorf("OpenClaim = %v, want ErrNoDB", err)
+			}
+			if _, err := tc.l.OpenClaims(ctx); !errors.Is(err, sqlledger.ErrNoDB) {
+				t.Errorf("OpenClaims = %v, want ErrNoDB", err)
+			}
+			if err := tc.l.CloseClaim(ctx, uuid.New()); !errors.Is(err, sqlledger.ErrNoDB) {
+				t.Errorf("CloseClaim = %v, want ErrNoDB", err)
+			}
 		})
 	}
 }
@@ -162,24 +173,26 @@ func TestTheStatementsNameTheirColumns(t *testing.T) {
 	t.Parallel()
 	db := open(t)
 
-	rows, err := db.SQL().QueryContext(t.Context(), `SELECT * FROM scheduled_runs LIMIT 0`)
-	if err != nil {
-		t.Fatalf("read scheduled_runs: %v", err)
-	}
-	defer func() { _ = rows.Close() }()
-	got, err := rows.Columns()
-	if err != nil {
-		t.Fatalf("columns: %v", err)
-	}
-	slices.Sort(got)
-
-	want := []string{
-		"fire_label", "fired_at", "outcome", "schedule_name", "scheduled_at",
-		"scope_id", "scope_type", "target_handle", "trace_id",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("scheduled_runs columns = %v, want %v — the ledger's statements name the "+
-			"right-hand set, so a column that moved has to move in both places", got, want)
+	for table, want := range map[string][]string{
+		"scheduled_runs": {"fire_label", "fired_at", "outcome", "schedule_name", "scheduled_at",
+			"scope_id", "scope_type", "target_handle", "trace_id"},
+		"schedule_claims_open": {"claim_id", "fire_label", "outcome", "schedule_name", "scheduled_at",
+			"scope_id", "scope_type", "target_handle"},
+	} {
+		rows, err := db.SQL().QueryContext(t.Context(), `SELECT * FROM `+table+` LIMIT 0`)
+		if err != nil {
+			t.Fatalf("read %s: %v", table, err)
+		}
+		defer func() { _ = rows.Close() }()
+		got, err := rows.Columns()
+		if err != nil {
+			t.Fatalf("columns: %v", err)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s columns = %v, want %v — the ledger's statements name the "+
+				"right-hand set, so a column that moved has to move in both places", table, got, want)
+		}
 	}
 }
 

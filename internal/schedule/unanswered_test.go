@@ -67,16 +67,70 @@ func (f *silentFleet) FireMinuteClaimed(ctx context.Context, minute string) (boo
 	return f.Fleet.FireMinuteClaimed(ctx, minute)
 }
 
+func (f *silentFleet) FireHeldBy(ctx context.Context, minute, runner string, claim uuid.UUID) (bool, error) {
+	if f.unread {
+		return false, errSilent
+	}
+	return f.Fleet.FireHeldBy(ctx, minute, runner, claim)
+}
+
+// flakyHistory is this node's history with writes that can fail.
+type flakyHistory struct {
+	*MemoryLedger
+
+	// full fails every history row, and stuck every close of an open claim.
+	full, stuck bool
+}
+
+func (h *flakyHistory) Claim(ctx context.Context, run Run) (bool, error) {
+	if h.full {
+		return false, errSilent
+	}
+	return h.MemoryLedger.Claim(ctx, run)
+}
+
+func (h *flakyHistory) CloseClaim(ctx context.Context, claim uuid.UUID) error {
+	if h.stuck {
+		return errSilent
+	}
+	return h.MemoryLedger.CloseClaim(ctx, claim)
+}
+
 // onFleet is a harness whose claims the fleet decides, and what this node's own
 // history recorded of them.
-func onFleet(t *testing.T, fleet *silentFleet, o *org.Organization, apply ...func(*Options)) (*harness, *MemoryLedger) {
+func onFleet(t *testing.T, fleet *silentFleet, o *org.Organization, apply ...func(*Options)) (*harness, *flakyHistory) {
 	t.Helper()
-	history := NewMemoryLedger()
+	history := &flakyHistory{MemoryLedger: NewMemoryLedger()}
+	h := build(t, o, append([]func(*Options){claimingOn(t, fleet, history)}, apply...)...)
+	return h, history
+}
+
+// claimingOn wires a scheduler to a claimer over fleet and history, as the engine
+// does at each start.
+func claimingOn(t *testing.T, fleet *silentFleet, history Ledger) func(*Options) {
+	t.Helper()
 	claimer, err := NewSharedClaimer(fleet, history)
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	return build(t, o, append([]func(*Options){func(o *Options) { o.Ledger = claimer }}, apply...)...), history
+	return func(o *Options) { o.Ledger = claimer }
+}
+
+// restartOn is a restart of the node whose history this is: what it kept in
+// memory is gone, its claimer's included.
+func (h *harness) restartOn(fleet *silentFleet, history Ledger) {
+	h.t.Helper()
+	claimingOn(h.t, fleet, history)(&h.opts)
+	h.restart()
+}
+
+// outcomes is the history by the hour each fire was due and its runner.
+func (h *flakyHistory) outcomes() map[string]Outcome {
+	got := map[string]Outcome{}
+	for _, row := range h.Rows() {
+		got[row.FireLabel[9:]+" "+row.TargetHandle] = row.Outcome
+	}
+	return got
 }
 
 // A CLAIM NOBODY ANSWERED IS ASKED AGAIN, and the fire goes out exactly once
@@ -257,18 +311,129 @@ func TestAClaimThatLandedIsSentAfterTheDutyMoved(t *testing.T) {
 	}
 }
 
-// A RESTART FORGETS THE CLAIM IT MADE, so a fire whose claim landed is not sent:
-// nothing says whether the process before it had sent it.
-func TestAClaimThatLandedBeforeARestartIsNotSent(t *testing.T) {
+// A RESTART FORGETS THE CLAIMS IT MADE, so a fire whose claim landed is not sent:
+// nothing says whether the process before it had sent it. It is RECORDED AS
+// SKIPPED instead, whichever node holds the duty then, and once. One whose claim
+// did not land is anybody's, and leaves no trace of the claim.
+//
+// Mutation: drop the claims kept open, and a landed one is in no history; settle
+// them on the duty alone, and "the duty moved" is; record one the fleet holds
+// under no such claim, and "it did not land" is sent and skipped.
+func TestAClaimARestartLeftIsRecordedAsSkipped(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lands, moved bool
+		sent         int
+		want         map[string]Outcome
+	}{
+		"it landed":                           {lands: true, want: map[string]Outcome{"0900 qa": OutcomeSkippedCatchup}},
+		"it landed, and the duty moved":       {lands: true, moved: true, want: map[string]Outcome{"0900 qa": OutcomeSkippedCatchup}},
+		"it did not land":                     {sent: 1, want: map[string]Outcome{"0900 qa": OutcomeFired}},
+		"it did not land, and the duty moved": {moved: true, want: map[string]Outcome{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			holds := true
+			fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: c.lands}
+			h, history := onFleet(t, fleet, roleOrg(), func(o *Options) {
+				o.Duty = func(context.Context) (bool, error) { return holds, nil }
+			})
+			h.seed(tickAt(8, 59, 30))
+			h.tick(tickAt(9, 0, 10))
+			if rows := history.Rows(); len(rows) != 0 {
+				t.Fatalf("a fire whose claim is still asked for is recorded: %v", rows)
+			}
+
+			// The store is still silent when the node is back, so what is left
+			// stays open rather than being judged.
+			holds, fleet.unread = !c.moved, true
+			h.restartOn(fleet, history)
+			h.tick(tickAt(9, 0, 20))
+			if rows := history.Rows(); len(rows) != 0 {
+				t.Fatalf("a claim nobody could be asked about is recorded: %v", rows)
+			}
+			fleet.silent, fleet.unread = false, false
+			sent := h.tick(tickAt(9, 0, 30)) + h.tick(tickAt(9, 0, 40))
+			if sent != c.sent {
+				t.Errorf("the restarted node sent %d fires, want %d", sent, c.sent)
+			}
+			if got := history.outcomes(); !maps.Equal(got, c.want) {
+				t.Errorf("the history holds %v, want %v", got, c.want)
+			}
+			if open, err := history.OpenClaims(t.Context()); err != nil || len(open) != 0 {
+				t.Errorf("%d claims are still open (%v), want none", len(open), err)
+			}
+		})
+	}
+}
+
+// A FIRE THAT WAS SENT IS NEVER CALLED SKIPPED because its own claim could not be
+// closed, or its row not written, when it was. Mutation: settle before writing the
+// rows that are owed, and "its row was not written" reads as skipped.
+func TestASentFireIsNotSettledAsSkipped(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		full, stuck, restart bool
+	}{
+		"its claim was not closed":                    {stuck: true},
+		"its claim was not closed before the restart": {stuck: true, restart: true},
+		"its row was not written":                     {full: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet := &silentFleet{Fleet: memory.NewFleet()}
+			h, history := onFleet(t, fleet, roleOrg())
+			history.full, history.stuck = c.full, c.stuck
+			h.seed(tickAt(8, 59, 30))
+			if got := h.tick(tickAt(9, 0, 10)); got != 1 {
+				t.Fatalf("sent %d fires, want 1", got)
+			}
+			history.full, history.stuck = false, false
+			if c.restart {
+				h.restartOn(fleet, history)
+			}
+			h.tick(tickAt(9, 0, 20))
+			if got, want := history.outcomes(), (map[string]Outcome{"0900 qa": OutcomeFired}); !maps.Equal(got, want) {
+				t.Errorf("the history holds %v, want %v", got, want)
+			}
+			if open, err := history.OpenClaims(t.Context()); err != nil || len(open) != 0 {
+				t.Errorf("%d claims are still open (%v), want none", len(open), err)
+			}
+		})
+	}
+}
+
+// A SKIP A RESTART LEFT IS RECORDED AS THE SKIP IT WAS. Mutation: leave every
+// claim as a missed tick, and a paused seat's reads as one.
+func TestASkipARestartLeftKeepsItsReason(t *testing.T) {
 	t.Parallel()
 	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true}
-	h, _ := onFleet(t, fleet, roleOrg())
+	h, history := onFleet(t, fleet, roleOrg(), func(o *Options) {
+		o.Paused = func(uuid.UUID) (bool, error) { return true, nil }
+	})
 	h.seed(tickAt(8, 59, 30))
 	h.tick(tickAt(9, 0, 10))
 	fleet.silent = false
-	h.restart()
-	if got := h.tick(tickAt(9, 0, 40)); got != 0 {
-		t.Fatalf("the restarted node sent %d fires on a claim it cannot know is its own", got)
+	h.restartOn(fleet, history)
+	h.tick(tickAt(9, 0, 20))
+	if got, want := history.outcomes(), (map[string]Outcome{"0900 qa": OutcomeSkippedPaused}); !maps.Equal(got, want) {
+		t.Fatalf("the history holds %v, want %v", got, want)
+	}
+}
+
+// A FOLLOW-UP'S CLAIM IS NEVER LEFT: its row stays due and it is sent again after a
+// restart, so a skip beside it would be a lie. Mutation: keep every claim open.
+func TestAFollowUpsUnansweredClaimIsNotKept(t *testing.T) {
+	t.Parallel()
+	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true}
+	book := &followUpBook{}
+	book.put(followUpOf("qa", tickAt(9, 0, 0), ""))
+	h, history := onFleet(t, fleet, seatOnlyOrg(), withBook(book))
+	h.tick(tickAt(9, 0, 10))
+	open, err := history.OpenClaims(t.Context())
+	if rows := history.Rows(); fleet.asked != 1 || err != nil || len(open) != 0 || len(rows) != 0 {
+		t.Fatalf("%d claims asked for, %d kept open (%v), the history holds %v; want one that leaves nothing",
+			fleet.asked, len(open), err, rows)
 	}
 }
 

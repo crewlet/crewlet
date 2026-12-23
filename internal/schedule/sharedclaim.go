@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // The at-most-once guard, on the fleet.
@@ -27,7 +32,7 @@ import (
 // coord.Fires.
 //
 // Declared here rather than imported as coord's own interface for the reason
-// every consumer interface in this tree is: this package needs these two
+// every consumer interface in this tree is: this package needs these three
 // methods, and a scheduler that could reach the whole coordination store is a
 // scheduler whose blast radius nobody can see from its type.
 type FireClaims interface {
@@ -40,6 +45,10 @@ type FireClaims interface {
 	// FireMinuteClaimed reports whether any claim on the minute is held,
 	// for any runner or for none. An error is UNKNOWN.
 	FireMinuteClaimed(ctx context.Context, minute string) (bool, error)
+
+	// FireHeldBy reports whether claim holds the runner's fire of the minute,
+	// and claims nothing. An error is UNKNOWN.
+	FireHeldBy(ctx context.Context, minute, runner string, claim uuid.UUID) (bool, error)
 }
 
 // ErrNoFireClaims is a SharedClaimer built without the shared half.
@@ -49,9 +58,18 @@ var ErrNoFireClaims = errors.New("schedule: no fleet claim store")
 type SharedClaimer struct {
 	fires   FireClaims
 	history Ledger
+
+	// mu guards unrecorded: each fire the fleet granted whose history row could
+	// not be written, by its claim, so that [SharedClaimer.SettleLeft] writes
+	// what happened rather than what a claim left behind stands for.
+	mu         sync.Mutex
+	unrecorded map[uuid.UUID]Run
 }
 
-var _ Claimer = (*SharedClaimer)(nil)
+var (
+	_ Claimer    = (*SharedClaimer)(nil)
+	_ LeftClaims = (*SharedClaimer)(nil)
+)
 
 // NewSharedClaimer joins the fleet's claim to this node's audit ledger.
 //
@@ -63,7 +81,7 @@ func NewSharedClaimer(fires FireClaims, history Ledger) (*SharedClaimer, error) 
 	if fires == nil {
 		return nil, ErrNoFireClaims
 	}
-	return &SharedClaimer{fires: fires, history: history}, nil
+	return &SharedClaimer{fires: fires, history: history, unrecorded: map[uuid.UUID]Run{}}, nil
 }
 
 // Claim takes the fire on the fleet, then records it locally.
@@ -73,11 +91,11 @@ func NewSharedClaimer(fires FireClaims, history Ledger) (*SharedClaimer, error) 
 // dispatch this node is about to be refused, and an operator reading the
 // dashboard would see a fire that never happened.
 //
-// The local write is BEST EFFORT and its own answer is discarded. It is an
-// audit row: failing the claim because the row could not be written would turn
-// a full disk into a company whose crons stop, and a `false` from it means the
-// row is already there, which is not a reason to skip a fire the fleet has
-// just granted.
+// The local writes are BEST EFFORT and their own answers are discarded. They are
+// audit rows: failing the claim because one could not be written would turn
+// a full disk into a company whose crons stop, and a `false` from the history
+// means the row is already there, which is not a reason to skip a fire the fleet
+// has just granted.
 func (c *SharedClaimer) Claim(ctx context.Context, run Run) (bool, error) {
 	// The instant on the shared record is the fire's DUE time, never the
 	// wall clock: this package has exactly one clock and it is not here
@@ -91,23 +109,133 @@ func (c *SharedClaimer) Claim(ctx context.Context, run Run) (bool, error) {
 		at = run.FiredAt.Shown()
 	}
 	minute := FireMinuteKey(run.FireMinute)
+	kept := c.history != nil && run.LeftAs != ""
+	if kept {
+		if err := c.history.OpenClaim(ctx, run); err != nil {
+			log.WarnContext(ctx, "schedule_claim_not_kept", "error", err,
+				"schedule", run.ScheduleName, "scope_id", run.ScopeID, "fire", run.FireLabel,
+				"detail", "the fire is claimed all the same; if this node stops before the claim is "+
+					"answered, the schedule's history does not say that the fire was skipped")
+		}
+	}
 	won, err := c.fires.ClaimFire(ctx, minute, run.TargetHandle, run.ClaimID, at)
 	if err != nil {
 		return false, fmt.Errorf("schedule: claim %s for runner %q on the fleet: %w",
 			minute, run.TargetHandle, err)
 	}
-	if !won {
-		return false, nil
+	if c.history == nil {
+		return won, nil
 	}
-	if c.history != nil {
+	if won {
 		if _, err := c.history.Claim(ctx, run); err != nil {
 			log.WarnContext(ctx, "scheduled_run_not_recorded", "error", err,
 				"schedule", run.ScheduleName, "scope_id", run.ScopeID,
 				"fire", run.FireLabel,
 				"detail", "the fire was claimed and dispatched; only this node's audit row is missing")
+			if kept {
+				c.owe(run)
+				return true, nil
+			}
 		}
 	}
-	return true, nil
+	if kept {
+		c.closeClaim(ctx, run)
+	}
+	return won, nil
+}
+
+// owe keeps a granted fire whose history row is still to be written.
+func (c *SharedClaimer) owe(run Run) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.unrecorded[run.ClaimID] = run
+}
+
+// closeClaim forgets a claim whose answer is recorded. One it could not forget is
+// settled later, and finds that record.
+func (c *SharedClaimer) closeClaim(ctx context.Context, run Run) {
+	if err := c.history.CloseClaim(ctx, run.ClaimID); err != nil {
+		log.WarnContext(ctx, "schedule_claim_not_closed", "error", err,
+			"schedule", run.ScheduleName, "scope_id", run.ScopeID, "fire", run.FireLabel,
+			"detail", "the next tick closes it")
+	}
+}
+
+// SettleLeft settles each claim kept open that waits does not name: the fire is
+// recorded at at as [Run.LeftAs] where the fleet holds it under that claim, and
+// left alone where it does not, since then somebody else has it or nobody does.
+// Either way the claim is closed. One the fleet did not answer for stays open.
+//
+// A FIRE GRANTED AND NOT YET RECORDED comes first, as what it was, and while
+// that row cannot be written nothing is settled: its claim is open too, and would
+// be recorded as skipped beside a fire that was sent.
+func (c *SharedClaimer) SettleLeft(ctx context.Context, waits map[uuid.UUID]bool, at fleettime.Started) error {
+	if c.history == nil {
+		return nil
+	}
+	if err := c.recordOwed(ctx); err != nil {
+		return err
+	}
+	open, err := c.history.OpenClaims(ctx)
+	if err != nil {
+		return fmt.Errorf("schedule: read the claims left open: %w", err)
+	}
+	var failed []error
+	for _, run := range open {
+		if waits[run.ClaimID] {
+			continue
+		}
+		if err := c.settleOne(ctx, run, at); err != nil {
+			failed = append(failed, err)
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return errors.Join(failed...)
+}
+
+func (c *SharedClaimer) settleOne(ctx context.Context, run Run, at fleettime.Started) error {
+	minute := FireMinuteKey(run.FireMinute)
+	held, err := c.fires.FireHeldBy(ctx, minute, run.TargetHandle, run.ClaimID)
+	if err != nil {
+		return fmt.Errorf("schedule: ask the fleet whether the claim left on %s for runner %q landed: %w",
+			minute, run.TargetHandle, err)
+	}
+	if held {
+		run.FiredAt, run.Outcome = at, run.LeftAs
+		recorded, err := c.history.Claim(ctx, run)
+		if err != nil {
+			return fmt.Errorf("schedule: record the fire left on %s for runner %q: %w", minute, run.TargetHandle, err)
+		}
+		if recorded {
+			log.InfoContext(ctx, "schedule_fire_left", "schedule", run.ScheduleName, "scope_type", run.Scope,
+				"scope_id", run.ScopeID, "handle", run.TargetHandle, "fire_label", run.FireLabel,
+				"scheduled_at", run.ScheduledAt.Format(time.RFC3339), "outcome", run.Outcome,
+				"detail", "this node had claimed the fire and stopped asking before the claim was answered, "+
+					"so nobody sends it, and it is recorded as skipped")
+		}
+	}
+	if err := c.history.CloseClaim(ctx, run.ClaimID); err != nil {
+		return fmt.Errorf("schedule: close the claim left on %s for runner %q: %w", minute, run.TargetHandle, err)
+	}
+	return nil
+}
+
+// recordOwed writes the history rows [SharedClaimer.Claim] could not.
+func (c *SharedClaimer) recordOwed(ctx context.Context) error {
+	c.mu.Lock()
+	owed := slices.Collect(maps.Values(c.unrecorded))
+	c.mu.Unlock()
+	for _, run := range owed {
+		if _, err := c.history.Claim(ctx, run); err != nil {
+			return fmt.Errorf("schedule: record the fire %q sent on %s: %w", run.ScheduleName, run.FireLabel, err)
+		}
+		c.mu.Lock()
+		delete(c.unrecorded, run.ClaimID)
+		c.mu.Unlock()
+	}
+	return nil
 }
 
 // MinuteClaimed asks the FLEET whether any claim holds the minute, and never

@@ -235,6 +235,13 @@ var nodeEstatePlacements = []placement{
 			"used to be here alone, and a duty moving between nodes gave the " +
 			"new holder an empty ledger, so every company got two standups.",
 	},
+	{
+		Table: "schedule_claims_open",
+		Why: "The claims on a fire this node's scheduler asked the fleet for and has " +
+			"not recorded an answer to. Who holds a fire is the fleet's answer, in " +
+			"coordination; only this node knows which questions of its own it was " +
+			"still asking when it stopped.",
+	},
 
 	// -----------------------------------------------------------------
 	// A local cache of something coordination already decides. The

@@ -2265,7 +2265,7 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 // landed, and refusing the caller its own claim would lose the fire for good.
 func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error) {
 	if minute == "" || claim == uuid.Nil {
-		return false, errors.New("coord/kv: a fire claim needs a minute and an id")
+		return false, errNoFireClaim
 	}
 	raw, err := json.Marshal(fireRecord{Claim: claim, At: at.UTC()})
 	if err != nil {
@@ -2281,10 +2281,26 @@ func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim
 		// error, while a lost race marks the fire handled.
 		return false, unavailable("claim the fire", err)
 	}
+	// One that aged out since the create met it was not this claim's.
+	return f.fireHeldBy(ctx, key, claim)
+}
+
+// errNoFireClaim is a fire asked about with no minute or no claim to name.
+var errNoFireClaim = errors.New("coord/kv: a fire claim needs a minute and an id")
+
+// FireHeldBy reports whether claim holds the runner's fire of the minute.
+func (f *FleetStore) FireHeldBy(ctx context.Context, minute, runner string, claim uuid.UUID) (bool, error) {
+	if minute == "" || claim == uuid.Nil {
+		return false, errNoFireClaim
+	}
+	return f.fireHeldBy(ctx, fireKey(minute, runner), claim)
+}
+
+// fireHeldBy reads whose claim the record at key names. No record is nobody's.
+func (f *FleetStore) fireHeldBy(ctx context.Context, key string, claim uuid.UUID) (bool, error) {
 	held, err := f.get(ctx, f.fires, key)
 	switch {
 	case errors.Is(err, jetstream.ErrKeyNotFound):
-		// It aged out since the create met it, so it was not this claim's.
 		return false, nil
 	case err != nil:
 		return false, unavailable("read whose claim holds the fire", err)
