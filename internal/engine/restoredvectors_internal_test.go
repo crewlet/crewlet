@@ -42,8 +42,7 @@ func (quietPages) Coverage(context.Context, string, int) (int, int, error) { ret
 // where it followed the log from is read off its rows. What was written since stands.
 //
 // Mutations: the comparison left out of the tick; the position left out of the
-// checkpoint, and the log's own older record of a page decides nothing; the raw log read
-// in place of the verified one.
+// checkpoint, and the log's own older record of a page decides nothing.
 func TestTheVectorsARestoredLogLostReachTheOtherNodes(t *testing.T) {
 	t.Parallel()
 	vectors := search.Domain{}.Name()
@@ -88,6 +87,37 @@ func TestTheVectorsARestoredLogLostReachTheOtherNodes(t *testing.T) {
 	d.holdsSince(t, b)
 	if n := countRows(t, b, `SELECT COUNT(*) FROM kb_vectors WHERE text_sha = 'tail'`); n != 6 {
 		t.Errorf("node B holds %d vectors of the tail, want 6", n)
+	}
+}
+
+// A RECORD IS JUDGED BY ITS BODY, its signature opened: the frame around it says nothing of
+// a vector or a withdrawal. One this fleet did not sign is no record, as for every applier.
+//
+// Mutations: the raw log read in place of the verified one; a record nobody signed an error.
+func TestARecordIsComparedByItsBody(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	e.stopEmbedding()
+	running := e.core.Load().log.Domain(search.Domain{}.Name())
+	r := restoredVectors{log: running, db: e.backends.Store, fleet: e.backends.Fleet}
+
+	seq := putVector(t, e, "signed", "text", 1)
+	body, there, err := r.Payload(t.Context(), seq)
+	if err != nil || !there {
+		t.Fatalf("the vector's record at %d is there: %v (%v)", seq, there, err)
+	}
+	if env, err := search.DecodeEnvelope(body); err != nil || env.Op != search.OpEmbed || env.Subject.ID != "signed" {
+		t.Errorf("the record reads %+v (%v), want the vector of \"signed\"", env, err)
+	}
+
+	zero := uint64(0)
+	forged := search.Subject{Source: search.SourcePage, ID: "forged"}
+	at, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+forged.String(), "op-forged", &zero, body)
+	if err != nil {
+		t.Fatalf("append a record nobody signed: %v", err)
+	}
+	if body, there, err := r.Payload(t.Context(), at); err != nil || there {
+		t.Errorf("a record nobody signed is there: %v, %q (%v), want none and no error", there, body, err)
 	}
 }
 
