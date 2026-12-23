@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,10 +13,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
 // waitBound is the held wait's bound as the wait tool states it.
@@ -340,6 +345,298 @@ func TestAHeldWaitReturnsItsMessageOrOtherMailOrNothingAtItsBound(t *testing.T) 
 			}
 		})
 	})
+}
+
+// mailRig is [holdRig] for a run of harness, with the inbox its harness takes
+// its mail from.
+func mailRig(t *testing.T, harness string) (*Engine, *runSteers, *runInbox, string) {
+	t.Helper()
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+	steers, _ := steersOver(t, steerRing, store)
+	job := workingRunOn(t, store, steers, "run-1", harness)
+	return &Engine{runSteers: steers}, steers, boundInbox(t, steers, store, "run-1", job), job
+}
+
+// mailKinds files a run's other mail, by what it is.
+var mailKinds = map[string]func(t *testing.T, s *runSteers, job string){
+	"a message about the work": func(t *testing.T, s *runSteers, job string) {
+		t.Helper()
+		if err := s.fileWake(t.Context(), "run-1", job, wakeAbout("w-1", "also the docs")); err != nil {
+			t.Fatal(err)
+		}
+	},
+	"a person's note": func(t *testing.T, s *runSteers, _ string) {
+		t.Helper()
+		fileSealed(t, s, "run-1", steer.Note{ID: "n-1", Text: "also the docs", By: "founder"})
+	},
+}
+
+// waitEnds fails the case unless a held wait of job in a meet ends as want.
+func waitEnds(t *testing.T, e *Engine, job, which string, want meetHold) {
+	t.Helper()
+	if got := <-hold(t.Context(), e, job, uuid.New(), waitBound); got.err != nil || got.ended != want {
+		t.Fatalf("%s ended %+v; want %s", which, got, want)
+	}
+}
+
+// endsAsMailComes files mail while a wait of job holds, and fails the case
+// unless the wait ends for it.
+func endsAsMailComes(t *testing.T, e *Engine, job string, file func()) {
+	t.Helper()
+	end := hold(t.Context(), e, job, uuid.New(), waitBound)
+	synctest.Wait()
+	file()
+	if got := <-end; got.err != nil || got.ended != meetOtherMail {
+		t.Fatalf("the wait the mail came in ended %+v; want %s", got, meetOtherMail)
+	}
+	synctest.Wait()
+}
+
+// MAIL A HOOK HANDED THE RUN ENDS NO WAIT. The record calls such mail unread
+// until the job's session shows it taken, maybe not before the job is over, so
+// a wait that ended for every unread note ended at once each time it was called
+// again, and heard nobody. The wait the mail comes in ends for it, the hook
+// hands it over, and the next wait holds.
+//
+// Mutation: end a wait for mail a hook's live serve handed over
+// (served-mail-ends-each), and the second wait ends at once.
+func TestMailAHookHandedTheRunEndsNoWait(t *testing.T) {
+	t.Parallel()
+	for name, file := range mailKinds {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, steers, box, job := mailRig(t, executor.ClaudeCodeName)
+				endsAsMailComes(t, e, job, func() { file(t, steers, job) })
+				said := readHook(t, box.Take(t.Context(), mcpbridge.SteerEventToolBatch, hookCall())).Output.Context
+				if !strings.Contains(said, "also the docs") {
+					t.Fatalf("the step the wait ended is not handed the mail:\n%s", said)
+				}
+				waitEnds(t, e, job, "the wait after the run was handed its mail", meetNothingYet)
+			})
+		})
+	}
+}
+
+// MAIL WHOSE SERVE ITS HARNESS LOST ENDS A WAIT ONLY WHERE A STEP SERVES IT
+// AGAIN: a person's note, which its next step is handed, however many waits it
+// did not end while the run was thought to have it. A message about the work is
+// served to a job once, so one lost waits for a turn of its own.
+//
+// Mutation: end no wait for a lost serve (lost-mail-forgotten), hold a message to
+// a note's three serves (lost-wake-ends-one), or count a wait that mail did not
+// end as the one it ends (held-is-ended).
+func TestLostMailEndsAWaitOnlyWhereAStepServesItAgain(t *testing.T) {
+	t.Parallel()
+	for name, file := range mailKinds {
+		want := meetOtherMail
+		if name == "a message about the work" {
+			want = meetNothingYet
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, steers, box, job := mailRig(t, executor.ClaudeCodeName)
+				file(t, steers, job)
+				synctest.Wait()
+				call := hookCall()
+				if box.Take(t.Context(), mcpbridge.SteerEventToolBatch, call) == "" {
+					t.Fatal("the hook was handed nothing")
+				}
+				synctest.Wait()
+				waitEnds(t, e, job, "the wait after the hook handed it over", meetNothingYet)
+				box.Cancelled(t.Context(), *call)
+				synctest.Wait()
+				waitEnds(t, e, job, "the wait after the hook's answer was lost", want)
+			})
+		})
+	}
+}
+
+// A MESSAGE ENDS ONE WAIT THAT BEGINS WITH IT. Nothing says when a model took
+// what a poll queued in its box, that a harness asks for no mail, or that the
+// steps of a subagent that waits are handed none: such a message may still be on
+// its way when the next wait begins, so it ends that one too, and the step that
+// wait's answer ends hands it over if any does. A second message ends a wait as
+// the first did, joined to the first's item or not, and once the job's session
+// is over nothing is kept of either.
+//
+// Mutation: take a poll's serve for the model's having it (queued-is-taken), end
+// every wait for a message (ends-each), tell messages apart by their note
+// (mail-by-note), or keep what a wait began with past the job's session
+// (waits-kept, answered-after-kept).
+func TestAMessageEndsOneWaitThatBeginsWithIt(t *testing.T) {
+	t.Parallel()
+	poll := func(t *testing.T, box *runInbox) {
+		t.Helper()
+		if queued, _ := box.Wait(t.Context(), 0); len(queued) == 0 {
+			t.Fatal("the poll was handed nothing")
+		}
+	}
+	for name, tc := range map[string]struct {
+		harness string
+		asked   bool
+		takes   func(t *testing.T, box *runInbox)
+	}{
+		"queued by a poll":             {harness: executor.CodexName, takes: poll},
+		"a poll its plugin settles in": {harness: executor.OpenCodeName, takes: poll},
+		"a harness that never asks":    {harness: executor.ClaudeCodeName},
+		"a subagent that waits":        {harness: executor.ClaudeCodeName, asked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, steers, box, job := mailRig(t, tc.harness)
+				if tc.asked {
+					box.Take(t.Context(), mcpbridge.SteerEventToolBatch, hookCall())
+				}
+				for _, id := range []string{"w-1", "w-2"} {
+					endsAsMailComes(t, e, job, func() {
+						if err := steers.fileWake(t.Context(), "run-1", job, wakeAbout(id, "also the docs")); err != nil {
+							t.Fatal(err)
+						}
+					})
+					if tc.takes != nil {
+						tc.takes(t, box)
+						synctest.Wait()
+					}
+					waitEnds(t, e, job, "the first wait to begin with "+id, meetOtherMail)
+					waitEnds(t, e, job, "the second wait to begin with "+id, meetNothingYet)
+				}
+				box.Close()
+				waitEnds(t, e, job, "a wait answered once the session is over", meetOtherMail)
+				steers.waited.Range(func(job, _ any) bool {
+					t.Errorf("the session of %v is over, and what its last wait began with is kept", job)
+					return true
+				})
+			})
+		})
+	}
+}
+
+// A JOB OPENED AGAIN ON ITS NODE STILL REMEMBERS ITS WAITS: its new inbox is bound
+// before the bridge closes the one it had, which forgets its own alone.
+//
+// Mutation: have a closing inbox forget the job's, whichever inbox holds it
+// (closes-anothers), and every wait after ends for the same message.
+func TestAMessageEndsOneWaitOfAJobOpenedAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, steers, box, job := mailRig(t, executor.ClaudeCodeName)
+		boundInbox(t, steers, steers.store, "run-1", job)
+		box.Close()
+		if err := steers.fileWake(t.Context(), "run-1", job, wakeAbout("w-1", "also the docs")); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		waitEnds(t, e, job, "the first wait to begin with it", meetOtherMail)
+		waitEnds(t, e, job, "the second wait to begin with it", meetNothingYet)
+	})
+}
+
+// MAIL A HOOK LEFT OVER ENDS EACH WAIT UNTIL IT IS HANDED OVER. One answer to a
+// hook carries so much, so of as many of the longest notes as may wait some are
+// left for the step after: no wait keeps them from a run for its whole bound.
+//
+// Mutation: hold a message to one wait whatever the run was handed since
+// (left-over-ends-once), and a wait holds with a note the run never had.
+func TestMailAHookLeftOverEndsEachWaitUntilItIsHandedOver(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, steers, box, job := mailRig(t, executor.ClaudeCodeName)
+		for i := range steer.MaxPendingNotes {
+			fileSealed(t, steers, "run-1", steer.Note{ID: fmt.Sprintf("n-%d", i), By: "founder",
+				Text: strings.Repeat("x", steer.MaxNoteRunes)})
+		}
+		synctest.Wait()
+		unserved := func() bool {
+			return slices.ContainsFunc(mustRow(t, steers.store, "run-1").Steer.Notes, func(n sandbox.RunNote) bool {
+				return n.Served == ""
+			})
+		}
+		steps := 0
+		for ; unserved(); steps++ {
+			waitEnds(t, e, job, "a wait with mail left over", meetOtherMail)
+			if box.Take(t.Context(), mcpbridge.SteerEventToolBatch, hookCall()) == "" {
+				t.Fatal("the hook was handed nothing")
+			}
+			synctest.Wait()
+		}
+		if steps < 2 {
+			t.Fatalf("the mail took %d steps to hand over, want more than one", steps)
+		}
+		waitEnds(t, e, job, "the wait once all of it is handed over", meetNothingYet)
+	})
+}
+
+// MAIL THIS NODE CANNOT OPEN ENDS NO WAIT: no step here is handed it, whether it
+// is sealed under a key this node does not hold or not this run's at all.
+//
+// Mutation: judge the record's notes unopened (unopened-is-mail).
+func TestMailThisNodeCannotOpenEndsNoWait(t *testing.T) {
+	t.Parallel()
+	for name, file := range mailKinds {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, steers, _, job := mailRig(t, executor.ClaudeCodeName)
+				elsewhere, _ := steersOver(t, recordseal.OneKey("k2", "another fleet's key material"), steers.store)
+				end := hold(t.Context(), e, job, uuid.New(), waitBound)
+				synctest.Wait()
+				file(t, elsewhere, job)
+				if got := <-end; got.err != nil || got.ended != meetNothingYet {
+					t.Fatalf("the wait the mail came in ended %+v; want %s", got, meetNothingYet)
+				}
+				waitEnds(t, e, job, "the wait that began with it", meetNothingYet)
+			})
+		})
+	}
+}
+
+// MAIL THAT COMES WHILE A WAIT HOLDS ENDS IT HOWEVER IT IS FIRST SEEN. A view
+// follows the record's newest state, so mail a hook of a call beside the wait
+// was served as it came is seen served first; the model reads neither answer
+// until the held call returns. A late call's result, an earlier job's message
+// and mail read already end nothing.
+//
+// Mutation: judge mail that comes by its serves alone (came-served-ignored),
+// count a late call's result (late-call-is-mail) or another job's message
+// (another-jobs-mail).
+func TestMailThatComesServedEndsTheWaitItCameIn(t *testing.T) {
+	t.Parallel()
+	_, steers, job := holdRig(t)
+	sealed := func(id, job string) sandbox.RunNote {
+		wake, err := steers.sealWake("run-1", job, wakeAbout(id, "also the docs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sandbox.RunNote{ID: "wake:" + id, For: job, Wake: &sandbox.WakeItem{Wakes: []sandbox.SealedWake{wake}}}
+	}
+	wake := sealed("w-1", job)
+	served := wake
+	served.Served = job
+	served.Serves = []sandbox.HookServed{{Take: "take-1", Launch: job, Boundary: string(types.SteerBoundaryToolBatch)}}
+	read := served
+	read.Read = &sandbox.NoteRead{Launch: job}
+	for name, tc := range map[string]struct {
+		note sandbox.RunNote
+		want bool
+	}{
+		"unserved":             {wake, true},
+		"served as it came":    {served, true},
+		"read as it came":      {read, false},
+		"an earlier job's":     {sealed("w-0", "job-0"), false},
+		"a late call's result": {sandbox.RunNote{ID: "call:1", For: job, LateCall: &sandbox.LateCall{}}, false},
+	} {
+		mail := steers.mailFor("run-1", job)
+		if mail.ends(sandbox.NotesView{Found: true, LaunchID: job}) {
+			t.Fatalf("%s: the wait ended with no mail", name)
+		}
+		if got := mail.ends(sandbox.NotesView{Found: true, LaunchID: job,
+			Steer: sandbox.RunSteer{Notes: []sandbox.RunNote{tc.note}}}); got != tc.want {
+			t.Errorf("%s: the wait ends: %v, want %v", name, got, tc.want)
+		}
+	}
 }
 
 // A MESSAGE HANDED TO A CUT WAIT IS FILED FOR ITS JOB, ONCE. The delivery that

@@ -221,6 +221,48 @@ func TestAnEndingWhoseNotesCouldNotBeRecordedKeepsItsRecord(t *testing.T) {
 	}
 }
 
+// A NOTE AWAITS A STEP UNTIL A HOOK HANDS IT OVER ([RunNote.AwaitsStep]): one a
+// hook's live serve handed its job waits for no step, though it is unread; one
+// whose serve was lost does while it may be served again; and one a poll served
+// does until it is read, whatever names the serve.
+//
+// Mutation: count a hook's serve as a poll's, a poll's as a hook's, or a serve
+// past the bound, and this goes red.
+func TestANoteAwaitsAStepUntilAHookHandsItOver(t *testing.T) {
+	t.Parallel()
+	serves := func(boundary types.SteerBoundary, lost ServeLoss, n int) []HookServed {
+		out := make([]HookServed, 0, n)
+		for range n {
+			out = append(out, HookServed{Launch: "job-1", Boundary: string(boundary), Lost: lost})
+		}
+		return out
+	}
+	hook, poll := types.SteerBoundaryToolBatch, types.SteerBoundaryStep
+	wake := &WakeItem{}
+	for name, tc := range map[string]struct {
+		note RunNote
+		want bool
+	}{
+		"unserved":                       {RunNote{}, true},
+		"unserved, its job's":            {RunNote{For: "job-1", Wake: wake}, true},
+		"another job's":                  {RunNote{For: "job-0", Wake: wake}, false},
+		"read":                           {RunNote{Read: &NoteRead{Launch: "job-1"}}, false},
+		"handed over by a hook":          {RunNote{Served: "job-1", Serves: serves(hook, "", 1)}, false},
+		"its hook's serve lost":          {RunNote{Serves: serves(hook, ServeCancelled, 1)}, true},
+		"every serve it may have lost":   {RunNote{Serves: serves(hook, ServeCancelled, MaxNoteServes)}, false},
+		"a wake's one serve lost":        {RunNote{For: "job-1", Wake: wake, Serves: serves(hook, ServeAbsent, 1)}, false},
+		"an earlier job's serves":        {RunNote{Served: "job-0", Serves: slices.Repeat([]HookServed{{Launch: "job-0"}}, MaxNoteServes)}, true},
+		"queued by a poll":               {RunNote{Served: "job-1", PollServes: 1}, true},
+		"queued by a poll, named":        {RunNote{Served: "job-1", PollServes: 1, Serves: serves(poll, "", 1)}, true},
+		"a wake queued by a poll, named": {RunNote{For: "job-1", Wake: wake, Served: "job-1", PollServes: 1, Serves: serves(poll, "", 1)}, true},
+		"polled as often as it may be":   {RunNote{Served: "job-0", PollServes: MaxNoteServes}, false},
+	} {
+		if got := tc.note.AwaitsStep("job-1"); got != tc.want {
+			t.Errorf("%s: awaits a step of its job: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 // EACH NOTE ENDS AS ITS RECORD KNOWS IT, in one order of precedence
 // ([PendingRun.EndedNotes]): delivered, unconfirmed, missed, expired, each at
 // the step the record names; reads that handed a note over report nothing, and
