@@ -1187,7 +1187,8 @@ store it keeps, in a directory of each engine process's own under the
 process's temporary directory (`$TMPDIR`, else `/tmp`). Every spool of one
 process shares one fixed room of 481.17 MiB and every rebuild another of
 800 MiB, so two engines on one host need it twice, beside what their runs and
-tool servers write there. Nothing checks the room at boot: a take whose spool finds the disk
+tool servers write there, and the 25 MB of [Crewlet's own source](advisor.md#looking-into-a-finding)
+one keeps once the Advisor's model has looked into it. Nothing checks the room at boot: a take whose spool finds the disk
 full keeps nothing, and the turn's next launch continues the newest kept
 session ([A session's spools on its
 node](../concepts/code-sandbox.md#a-sessions-spools-on-its-node)).

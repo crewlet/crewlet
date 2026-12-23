@@ -88,6 +88,15 @@ func (s *Shown) Engine(text string) {
 	s.engine.WriteString(inWords(text))
 }
 
+// Source adds lines of a file of the engine's own source, which are its own words. Code is full
+// of dotted names that anybody may own as a host's (time.now), so they vouch for the file's
+// name and for none of theirs.
+func (s *Shown) Source(file, lines string) {
+	s.vouch(file)
+	s.cites(lines, true)
+	s.engine.WriteString(inWords(lines))
+}
+
 // Read adds an answer the look read.
 func (s *Shown) Read(answer any) error {
 	raw, err := json.Marshal(answer)
