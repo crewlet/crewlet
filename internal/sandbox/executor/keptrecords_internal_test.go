@@ -474,12 +474,14 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 // the call that makes the read safe from what a run left there: a refusal
 // read as no record ([setupRecordRefused]), or the record staged afresh by
 // the clear of what stood there ([clearLaunchFiles], [memoryListCommand],
-// [readSetupFiles]). A held copy is read by its hold alone ([holdHomeBytes]).
+// [readSetupFiles]). A held copy is read by the hold that has just made it:
+// [holdHomeBytes], and [codexHomeConfig] past its own.
 var keptReaders = map[string]string{
 	"memorySetup":           "setupRecordRefused",
 	"Runner.checkoutScopes": "setupRecordRefused",
 	"Runner.priorPlaces":    "setupRecordRefused",
 	"Runner.takeRow":        "setupRecordRefused",
+	"codexHomeConfig":       "holdHomeShell",
 	"codexThreadsChosen":    "readCodexAnswered",
 	"codexThreadsKept":      "readCodexAnswered",
 	"judgeSetup":            "readSetupFiles",
@@ -496,8 +498,8 @@ var keptReaders = map[string]string{
 // argument) is in keptReaders, and calls the guard it is listed with. A read
 // a new function makes plainly fails here, named.
 //
-// Mutation: read a held copy plainly in Kimi.WriteConfig, or drop
-// setupRecordRefused from memorySetup: this goes red.
+// Mutation: read a held copy plainly in Kimi.WriteConfig, drop the hold from
+// codexHomeConfig, or setupRecordRefused from memorySetup: this goes red.
 func TestEveryReadOfAKeptRecordGoesThroughAGuard(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/h"}
