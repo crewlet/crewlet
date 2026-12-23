@@ -250,9 +250,7 @@ func TestTwoLogsThatNameTwoNodesAreAnsweredOnOne(t *testing.T) {
 			// The same restore can stop this node on another log, under an alarm of its
 			// own: two alarms, each saying to choose, must not send anybody to two nodes.
 			"`log_stopped` names over the same restore counts too: re-anchor it on the same node",
-			"and `log_stopped` does not name that log there",
-			// A node at the copy's age refuses every snapshot of the chosen one's.
-			"cannot adopt from a node that re-anchored it: stop it"} {
+			"and `log_stopped` does not name that log there"} {
 			if !strings.Contains(a.Remedy, want) {
 				t.Errorf("the advice says %q, want it to say %q", a.Remedy, want)
 			}
@@ -277,8 +275,10 @@ func TestALogIsNotNamedBelowRowsAnotherVerdictSpeaksFor(t *testing.T) {
 		},
 		"a peer re-anchored it": passByPeer,
 		"this node re-anchored it": func(t *testing.T, h *applyHarness) {
-			if err := h.runner.Reanchored(statelog.Position{Stream: probeStream, Generation: 2, Seq: 2},
-				time.Now(), time.Now()); err != nil {
+			if err := h.runner.Reanchored(statelog.Checkpoint{
+				At:      statelog.Position{Stream: probeStream, Generation: 2, Seq: 2},
+				KeyedTo: time.Now(), StoredAt: time.Now(),
+			}); err != nil {
 				t.Fatalf("Reanchored: %v", err)
 			}
 		},

@@ -233,7 +233,8 @@ var ErrLogDiverged = errors.New("statelog: the log's record at this node's check
 
 // divergedLog is what established that a log diverged from an applier's rows:
 // the checkpoint, the broker instant of the record the checkpoint names, and
-// the instant of the record the log holds at the same sequence. The consumed
+// the instant of the record that shows it: the log's own at the same sequence, or a
+// newer one below it ([writtenSince]). The consumed
 // instant is never zero: a checkpoint that names no record is compared with
 // nothing ([Runner.VerifyCheckpoint]).
 type divergedLog struct {
@@ -241,16 +242,23 @@ type divergedLog struct {
 	consumed, held time.Time
 }
 
+// about reports whether d was found against the rows at checkpoint at, which
+// consumed the record stored at consumed. Any other is about rows a reanchor or an
+// adoption replaced.
+func (d divergedLog) about(at Position, consumed time.Time) bool {
+	return d.at == at && !consumed.IsZero() && SameRecord(d.consumed, consumed)
+}
+
 // err is the one sentence every refusal over a diverged log carries — the
 // applier's stop, a read's `wrong_stream` and a write's.
 func (d divergedLog) err(stream string) error {
-	// "AT", NEVER "PAST": a log written exactly to the checkpoint's sequence
-	// holds the other history's record there and nothing past it.
+	// "AT OR BELOW", NEVER "PAST": a log written exactly to the checkpoint's
+	// sequence holds nothing past it.
 	return fmt.Errorf("%w: this node's checkpoint on %s is at sequence %d, on the "+
-		"record the broker stored at %s, and the log's record at %d was stored at "+
-		"%s — the broker was restored from a copy older than these rows and another "+
-		"record has since been written at that sequence, so the log continues a "+
-		"history they are not; nothing past the checkpoint is applied, neither a "+
+		"record the broker stored at %s, and the log holds, or held until it was "+
+		"trimmed, at or below %d, one stored at %s that these rows never consumed — the "+
+		"broker was restored from a copy older than they are and has been written since, "+
+		"so the log continues a history they are not; nothing past the checkpoint is applied, neither a "+
 		"read nor a write can be answered from these rows, and an operator "+
 		"re-anchors them with `crewlet retention reanchor -stream %s` (the restored "+
 		"case) or replaces them with a peer's",
@@ -337,6 +345,10 @@ type passedGeneration struct {
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
 	waits StopCause
+
+	// kept is what [StopUndecided] waits over, as an operator reads it
+	// ([Runner.SnapshotKeptOut]). Said already, so two verdicts stay comparable.
+	kept string
 
 	// vanished is a writer that opened the generation and is gone, with nobody in
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).

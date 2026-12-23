@@ -52,6 +52,30 @@ func endFunction(stop time.Duration) string {
 `, int(stop/(100*time.Millisecond)))
 }
 
+// watcher is the two parts of a run's script around its harness that run loop
+// beside it, writing what the harness reports as it runs: start, which leaves
+// the loop's pid in the variable pid, and stop, before the script writes the
+// same itself. A loop polls by [watcherPoll], and ENDS ONLY WHEN TOLD OR WITH
+// ITS SCRIPT ([watcherIdle]): the shell reaps one that ended by itself, and stop
+// would then signal whatever has its pid since.
+//
+// SIGTERM ENDS IT BETWEEN TWO COMMANDS, so none it was waiting for outlives it:
+// a shell killed outright leaves its cp or mv to meet the script's own on the
+// same staging file, which then fails, or to put an older one back over it.
+// TOLD AGAIN until it goes, since one forked while the script traps SIGTERM can
+// lose the first ([endFunction]).
+func watcher(pid, loop string) (start, stop string) {
+	return "( trap exit TERM; " + loop + " ) & " + pid + "=$!\n", `end "$` + pid + `" again; ` + pid + "=\n"
+}
+
+// watcherPoll waits [spawnedRecordsPoll] out in a [watcher]'s loop. A `wait`,
+// which SIGTERM ends at once, the sleep left to run out: a sleep waited for as
+// a command would hold every run's end up to a second.
+const watcherPoll = "sleep " + spawnedRecordsPoll + " & wait $!"
+
+// watcherIdle is what a [watcher]'s loop does once it has written all it is for.
+const watcherIdle = "while kill -0 $$ 2> /dev/null; do " + watcherPoll + "; done"
+
 // endPrologue opens every run's script: the protocol's variables — endasked (a
 // request came), endhalted (the harness's end is under way), harness (its pid
 // while it runs), endedas (how the job ended, for [Paths.JobEnded]) — and its

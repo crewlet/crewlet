@@ -2,6 +2,7 @@ package usage_test
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"strings"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -32,6 +34,39 @@ type fleetLog struct {
 	held       map[string]bool
 	sent       []string
 	unresolved int
+	// onSend runs once, as the next record is sent.
+	onSend func()
+
+	// at is the subject the log holds at each sequence, and first where it starts.
+	at    map[uint64]string
+	first uint64
+}
+
+func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	subject, held := l.at[seq]
+	return subject, nil, time.Time{}, held, nil
+}
+
+func (l *fleetLog) Bounds(context.Context) (uint64, uint64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return max(l.first, 1), l.seq, nil
+}
+
+// restore takes every record past through away, with the operation each was sent
+// under, and has another node write the log past where it ended.
+func (l *fleetLog) restore(through uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq := range l.at {
+		if seq > through {
+			delete(l.at, seq)
+		}
+	}
+	l.held = map[string]bool{}
+	l.seq += 10
 }
 
 func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.Result, error) {
@@ -46,6 +81,10 @@ func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.
 		return statelog.Result{}, err
 	}
 	l.sent = append(l.sent, env.Subject.String())
+	if during := l.onSend; during != nil {
+		l.onSend = nil
+		during()
+	}
 	if l.unresolved > 0 {
 		l.unresolved--
 		return statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: req.OpID}, nil
@@ -56,6 +95,10 @@ func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.
 	}
 	l.held[req.OpID] = true
 	l.seq++
+	if l.at == nil {
+		l.at = map[uint64]string{}
+	}
+	l.at[l.seq] = topics.LogSubject(topics.UsageLogPrefix, env.Subject.Kind, env.Subject.ID)
 	rec := statelog.Record{Envelope: env, Payload: decision.Payload,
 		Position: statelog.Position{Stream: usage.Domain{}.Stream().Name, Generation: 1, Seq: l.seq}}
 	if err := applyRecord(ctx, l.own, rec); err != nil {
@@ -129,9 +172,25 @@ func fleetPublisherLogging(t *testing.T, own *store.DB, l *fleetLog, c *clock,
 	seen *seenGenerations, lines *refusalLines) *usage.Publisher {
 
 	t.Helper()
+	return buildFleetPublisher(t, own, l, l, c, seen, lines)
+}
+
+// fleetPublisherReading is [fleetPublisher] reading the log's records off records.
+func fleetPublisherReading(t *testing.T, own *store.DB, l *fleetLog, records usage.Records,
+	c *clock, seen *seenGenerations) *usage.Publisher {
+
+	t.Helper()
+	return buildFleetPublisher(t, own, l, records, c, seen, &refusalLines{})
+}
+
+func buildFleetPublisher(t *testing.T, own *store.DB, l *fleetLog, records usage.Records,
+	c *clock, seen *seenGenerations, lines *refusalLines) *usage.Publisher {
+
+	t.Helper()
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(c.now, nil),
-		Store: own, Log: l, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
+		Store: own, Log: l, Records: records, Estate: own.Replicated(), NodeID: "node-a",
+		Caught:      caught,
 		Generations: seen.get,
 		Zone:        func() *time.Location { return santiago },
 		Now:         c.now,
@@ -147,12 +206,11 @@ func fleetPublisherLogging(t *testing.T, own *store.DB, l *fleetLog, c *clock,
 // A RESTORED USAGE LOG WHOSE DAYS MOVED AFTER THE RESTORE CONVERGES AFTER THE
 // REANCHOR.
 //
-// Days moved while the peer waits for its reanchor are never applied (it
-// follows the log from its END) and node-a sends them no more: both would stay
-// stale 181 days. What reaches the peer is the rise in its generation: node-a
-// republishes every day its event log holds, under operation ids no earlier
-// copy carries (the broker would collapse an unchanged day onto the skipped
-// copy), and records the generations answered so a restart does not repeat.
+// Days node-a published into the tail the log lost are in its own rows alone, and it
+// sends them no more: on the peer both would stay stale 181 days. What reaches the
+// peer is the rise in its generation: node-a republishes every day its event log
+// holds, under operation ids no earlier copy carries (the broker would collapse an
+// unchanged day onto a copy the log lost), and records the generations answered so a restart does not repeat.
 // Mutations, each checked red: no pass on a rise; ids that do not cover the
 // generations; the pass recorded as answered before it settles; a restart
 // that does not read what was answered.
@@ -180,12 +238,12 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 		t.Fatalf("before the restore the peer holds %v five days back, want seat-2's 7", got)
 	}
 
-	// THE RESTORE: the peer's applier stops on a log that ends below its rows.
-	l.follow(false)
-	// AND NODE-A'S DAYS MOVE: yesterday's last turn written after midnight,
+	// THE TAIL THE RESTORE TAKES AWAY: the peer never applies what node-a publishes
+	// from here on. NODE-A'S DAYS MOVE IN IT: yesterday's last turn written after midnight,
 	// and a custody batch of five days back settled as kept.
 	ev.phase(yesterday.Add(13*time.Hour), "seat-1", "t1b", "execute", "", 50, 1)
 	keep(t.Context(), t, own, "late-batch", custodyPhase(t, "late", older.Add(time.Hour), santiago, "seat-2", 70))
+	l.follow(false)
 	c.set(noon.Add(time.Minute))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("the flush while the peer waits: %v", err)
@@ -194,7 +252,7 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 		t.Fatalf("node-a holds %v yesterday, want 55 — the late turn was not published", got)
 	}
 
-	// THE REANCHOR: the peer follows the log from its end, and its row names
+	// THE REANCHOR: the peer reads what is written from here on, and its row names
 	// its next generation.
 	l.follow(true)
 	c.set(noon.Add(2 * time.Minute))
@@ -217,8 +275,8 @@ func TestARestoredUsageLogConvergesAfterTheReanchor(t *testing.T) {
 		t.Errorf("after the reanchor the peer holds %v five days back, want node-a's 77", got)
 	}
 	recorded, ok, err := own.UsageRepublished(t.Context())
-	if err != nil || !ok || recorded != "node-a@0,node-b@1" {
-		t.Errorf("node-a recorded %q (%v, %v) as answered, want the generations of the rise",
+	if err != nil || !ok || recorded.Generations != "node-a@0,node-b@1" {
+		t.Errorf("node-a recorded %+v (%v, %v) as answered, want the generations of the rise",
 			recorded, ok, err)
 	}
 
@@ -272,8 +330,166 @@ func TestAPassThatDidNotSettleIsAnsweredAgain(t *testing.T) {
 			"process never finished answering is lost")
 	}
 	if recorded, ok, err := own.UsageRepublished(t.Context()); err != nil || !ok ||
-		recorded != "node-a@0,node-b@1" {
-		t.Errorf("after the restart's pass node-a recorded %q (%v, %v)", recorded, ok, err)
+		recorded.Generations != "node-a@0,node-b@1" {
+		t.Errorf("after the restart's pass node-a recorded %+v (%v, %v)", recorded, ok, err)
+	}
+}
+
+// A SNAPSHOT THAT REPLACED THE ROWS OWES EVERY DAY AGAIN, with no generation risen:
+// a day this node published into a tail the log lost is in no log and not in the
+// donor's rows, and it does not move, so no ordinary tick sends it. The donor holds
+// it afterwards, as this node does.
+func TestADayTheLogLostReachesTheDonorOnceItsRowsAreAdopted(t *testing.T) {
+	t.Parallel()
+	own, donor := openStore(t), openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	older := daysBack(noon, 5, 10)
+	ev := &events{t: t, db: own}
+	ev.phase(older, "seat-2", "t2", "execute", "", 7, 1)
+
+	// THE TAIL: published, applied here alone, and gone from the restored log with
+	// the operation it was sent under.
+	l := &fleetLog{t: t, own: own, peer: donor, held: map[string]bool{}}
+	seen := &seenGenerations{}
+	seen.set(usage.Generations{"node-a": 0, "node-b": 0})
+	c := &clock{t: noon}
+	p := fleetPublisher(t, own, l, c, seen)
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("the flush into the tail: %v", err)
+	}
+	if got := spendOn(t, own, older); got["seat-2"] != 7 {
+		t.Fatalf("the premise: node-a holds %v, want 7", got)
+	}
+	l.reset()
+	l.held = map[string]bool{}
+	l.follow(true)
+
+	// THE DONOR'S ROWS, which never held the day, in place of this node's.
+	if err := own.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+		for _, table := range []string{"usage_tokens", "usage_turns", "usage_tool_calls"} {
+			if _, err := tx.ExecContext(t.Context(), "DELETE FROM "+table); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("replace the rows: %v", err)
+	}
+	c.set(noon.Add(time.Minute))
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("a flush nobody told: %v", err)
+	}
+	if got := spendOn(t, own, older); got["seat-2"] != 0 {
+		t.Fatalf("an ordinary tick sent the day again (%v), so the case shows nothing", got)
+	}
+
+	nameTheCopy(t, own, "the-donors-rows")
+	c.set(noon.Add(2 * time.Minute))
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("the flush after the adoption: %v", err)
+	}
+	for node, db := range map[string]*store.DB{"node-a": own, "the donor": donor} {
+		if got := spendOn(t, db, older); got["seat-2"] != 7 {
+			t.Errorf("%s holds %v five days back after the adoption, want 7", node, got)
+		}
+	}
+}
+
+// nameTheCopy names db's replicated rows a new copy, as an adoption names the file
+// it is about to install.
+func nameTheCopy(t *testing.T, db *store.DB, name string) {
+	t.Helper()
+	if err := db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE statelog_estate SET instance = ? WHERE id = 1`, name)
+		return err
+	}); err != nil {
+		t.Fatalf("name the copy %s: %v", name, err)
+	}
+}
+
+// THE DAYS ARE OWED ONCE FOR EACH COPY OF THE ROWS, WHEREVER THE NODE WAS KILLED.
+//
+// An adoption names its file before the rename that installs it, so a kill leaves
+// one of two states: the old copy, which owes nothing, or the new one, which owes
+// every day to the next start. A pass that began on the old rows and settles after
+// the new ones are in place answers for the old: recorded for the new, the days the
+// donor lacks would be owed by nobody.
+// Mutations: settle for the copy the store holds at that moment; compare nothing.
+func TestAnAdoptionOwesTheDaysOnce(t *testing.T) {
+	t.Parallel()
+	own, peer := openStore(t), openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	older := daysBack(noon, 5, 10)
+	ev := &events{t: t, db: own}
+	ev.phase(older, "seat-2", "t2", "execute", "", 7, 1)
+
+	l := &fleetLog{t: t, own: own, peer: peer, peerFollow: true, held: map[string]bool{}}
+	seen := &seenGenerations{}
+	seen.set(usage.Generations{"node-a": 0, "node-b": 0})
+	c := &clock{t: noon}
+	p := fleetPublisher(t, own, l, c, seen)
+	ticks := 0
+	flush := func(p *usage.Publisher) int {
+		t.Helper()
+		l.reset()
+		ticks++
+		c.set(noon.Add(time.Duration(ticks) * time.Minute))
+		if err := p.Flush(t.Context()); err != nil {
+			t.Fatalf("flush %d: %v", ticks, err)
+		}
+		return l.sentOn(older.Format(time.DateOnly))
+	}
+	restart := func() *usage.Publisher { t.Helper(); return fleetPublisher(t, own, l, c, seen) }
+
+	once := flush(p)
+	if once == 0 {
+		t.Fatal("the premise: the first pass sent nothing five days back")
+	}
+	if n := flush(p); n != 0 {
+		t.Fatalf("a tick with nothing moved sent %d record(s) five days back", n)
+	}
+
+	nameTheCopy(t, own, "first")
+	end := l.seq
+	if n := flush(p); n != once {
+		t.Errorf("the tick after an adoption sent %d record(s) five days back, want one pass's %d", n, once)
+	}
+	if l.seq != end {
+		t.Errorf("days the log holds took it from %d to %d, want nothing new on it", end, l.seq)
+	}
+	if n := flush(p); n != 0 {
+		t.Errorf("the tick after the pass sent %d record(s) five days back again", n)
+	}
+
+	// KILLED BEFORE THE RENAME, or simply restarted: the same rows.
+	if n := flush(restart()); n != 0 {
+		t.Errorf("a restart on the same rows sent %d record(s) five days back", n)
+	}
+
+	// KILLED AFTER IT, with no publisher running. The broker has forgotten the
+	// operations by now, so the days land a second time and count once.
+	nameTheCopy(t, own, "second")
+	l.held = map[string]bool{}
+	p = restart()
+	if n := flush(p); n != once {
+		t.Errorf("the start after the kill sent %d record(s) five days back, want one pass's %d", n, once)
+	}
+	for node, db := range map[string]*store.DB{"node-a": own, "the peer": peer} {
+		if got := spendOn(t, db, older); got["seat-2"] != 7 {
+			t.Errorf("%s counts %v for a day that landed twice, want 7", node, got)
+		}
+	}
+	if n := flush(restart()); n != 0 {
+		t.Errorf("the start after that one sent %d record(s) five days back again", n)
+	}
+
+	// INSTALLED WHILE A PASS RUNS, and killed once that pass has settled.
+	nameTheCopy(t, own, "third")
+	l.onSend = func() { nameTheCopy(t, own, "fourth") }
+	flush(p)
+	if n := flush(restart()); n != once {
+		t.Errorf("the start after a pass that settled over new rows sent %d record(s) "+
+			"five days back, want one pass's %d", n, once)
 	}
 }
 
@@ -307,9 +523,9 @@ func TestANodeJoiningIsNotAReanchor(t *testing.T) {
 		t.Fatalf("the first flush: %v", err)
 	}
 	if first := lines.text(); !strings.Contains(first, "msg=usage_republish_started") ||
-		strings.Contains(first, "re-anchored") {
+		strings.Contains(first, "lost records") {
 		t.Errorf("a first start's pass logged %q, want usage_republish_started "+
-			"claiming no reanchor — none was run", first)
+			"claiming no loss — the log lost nothing", first)
 	}
 
 	l.reset()
@@ -321,8 +537,8 @@ func TestANodeJoiningIsNotAReanchor(t *testing.T) {
 	if n := l.sentOn(older.Format(time.DateOnly)); n != 0 {
 		t.Errorf("a node joining at generation zero sent %d record(s) five days back", n)
 	}
-	if recorded, _, _ := own.UsageRepublished(t.Context()); recorded != "node-a@0,node-c@0" {
-		t.Errorf("the join was recorded as %q, want the generations seen", recorded)
+	if recorded, _, _ := own.UsageRepublished(t.Context()); recorded.Generations != "node-a@0,node-c@0" {
+		t.Errorf("the join was recorded as %+v, want the generations seen", recorded)
 	}
 
 	seen.set(usage.Generations{"node-a": 0, "node-c": 0, "node-d": 2})
@@ -334,8 +550,8 @@ func TestANodeJoiningIsNotAReanchor(t *testing.T) {
 		t.Error("a node first seen above generation zero re-anchored its copy, and " +
 			"nothing five days back was sent again")
 	}
-	if got := lines.text(); !strings.Contains(got, "re-anchored") {
-		t.Errorf("the pass a rise started logged %q, want it to name the reanchor", got)
+	if got := lines.text(); !strings.Contains(got, "lost records") {
+		t.Errorf("the pass a rise started logged %q, want it to name the loss", got)
 	}
 }
 
@@ -366,8 +582,12 @@ func TestGenerationsRoundTripAndRise(t *testing.T) {
 		{"a node joined at zero", usage.Generations{"a": 1, "b": 0}, usage.Generations{"a": 1}, false},
 		{"a node first seen above zero", usage.Generations{"b": 1}, usage.Generations{}, true},
 		{"a node gone from the register", usage.Generations{}, usage.Generations{"a": 4}, false},
+		{"another node follows the first to a generation", usage.Generations{"a": 1, "b": 1},
+			usage.Generations{"a": 1, "b": 0}, false},
+		{"self opens one below another node's", usage.Generations{"a": 3, "self": 1},
+			usage.Generations{"a": 3, "self": 0}, true},
 	} {
-		if got := tc.seen.Rises(tc.was); got != tc.rises {
+		if got := tc.seen.Rises(tc.was, "self"); got != tc.rises {
 			t.Errorf("%s: %v rises above %v = %v, want %v", tc.name, tc.seen, tc.was, got, tc.rises)
 		}
 	}

@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // boxedRuns is a run store that lists each run in the box named for it, on the
@@ -40,8 +39,9 @@ func (s boxedRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sand
 // They are asked once, however often the inbox is read.
 //
 // Mutation: take the first of two makers, let a box that did not answer hide the
-// maker, ask on every read or without a bound, ask though a run's own
-// conversation names it, or not though that run waits on a person, or rank what a run wrote first, and a case goes red.
+// maker, ask on every read or without a bound, ask though a run's own conversation
+// names it, or not though that run waits on a person, for another run or, at the cap,
+// on its own call, or rank what a run wrote first, and a case goes red.
 func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 	t.Parallel()
 	const commit, did = "4a6357db00000000000000000000000000000000", "A workflow run you triggered has FAILED."
@@ -64,7 +64,8 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		conversation string
 		wrote        string // the run that wrote where it happened
 		pause, gone  bool   // the second run's box
-		asks         bool   // the first run waits on a person
+		state        string // what the first run does, working where empty
+		full         bool   // the seat is at its cap
 		elsewhere    string // the node the second run's box is on
 		want         string // the run it reaches
 		asked        int32
@@ -84,8 +85,16 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		"no box answered, the second wrote there": {one: silent, two: silent, wrote: "run-2", want: "run-2", asked: 2},
 		"a box is gone and the first wrote there": {one: none, two: made, gone: true, wrote: "run-1", want: "run-1", asked: 1},
 		"it is in a run's own conversation":       {one: none, two: made, conversation: "chat:C1", want: "run-1"},
-		"it is in the conversation of a run that asks": {one: none, two: made, conversation: "chat:C1", asks: true,
-			want: "run-2", asked: 1},
+		"it is in the conversation of a run that asks": {one: none, two: made, conversation: "chat:C1",
+			state: runAsksPerson, want: "run-2", asked: 1},
+		"it is in the conversation of a run that waits for another": {one: none, two: made, conversation: "chat:C1",
+			state: runAwaitsRun, want: "run-2", asked: 1},
+		"it is in the conversation of a run that asked to wait for another": {one: none, two: made,
+			conversation: "chat:C1", state: runAskedForRun, want: "run-2", asked: 2},
+		"it is in the conversation of a run on its own call": {one: none, two: made, conversation: "chat:C1",
+			state: runAwaitsCall},
+		"it is in the conversation of a run on its own call, at the cap": {one: none, two: made,
+			conversation: "chat:C1", state: runAwaitsCall, full: true, want: "run-2", asked: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -134,8 +143,9 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 			if c.gone {
 				boxes["run-2"] = "no-such-box"
 			}
-			if c.asks {
-				r.park(t, "run-1", sandboxtest.Question("staging or production?", sandbox.AskToRequester), "ceo")
+			r.putIn(t, "run-1", c.state, "run-2")
+			if c.full {
+				r.recount(t, "run-2")
 			}
 			r.runs.store = boxedRuns{PendingStore: r.store, boxes: boxes, nodes: map[string]string{"run-2": c.elsewhere}}
 			conversation := c.conversation

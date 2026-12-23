@@ -146,6 +146,9 @@ type asideStore struct {
 	storeZ, logZ    int64
 	mode            int64
 	modTime         time.Time
+	// releases are the holds its rebuild ends ([storeRelease]): none for a
+	// session's store, whose run goes on from it.
+	releases []storeRelease
 }
 
 // setAside gzips a store's or its log's member, member's place among the
@@ -606,11 +609,18 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 			}
 		}
 	}
+	var tables []string
 	for _, o := range objects {
 		if o.kind == "table" {
 			if err = r.copyTable(ctx, o.name); err != nil {
 				return err
 			}
+			tables = append(tables, o.name)
+		}
+	}
+	for _, rl := range r.e.releases {
+		if err = r.release(ctx, rl, tables); err != nil {
+			return err
 		}
 	}
 	if err = r.carrySequences(ctx); err != nil {
@@ -1171,12 +1181,14 @@ func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMark
 	buffers *redact.StageBuffers) ([]byte, error) {
 	out := v
 	if s.values != nil {
-		for at := 0; at < len(out); {
-			matched := s.values.match(out[at:])
+		for at, escaped := 0, false; at < len(out); {
+			matched := s.values.Match(out[at:], escaped)
 			if matched == 0 {
+				escaped = out[at] == '\\' && !escaped
 				at++
 				continue
 			}
+			escaped = false
 			copy(out[at:], marks.fit(out[at:at+matched]))
 			at += matched
 		}
@@ -1201,17 +1213,6 @@ func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMark
 			len(v))
 	}
 	return pieces.out, nil
-}
-
-// match is the length of the longest engine value t holds that b begins
-// with, 0 for none.
-func (t *valueTable) match(b []byte) int {
-	for _, value := range t.byFirst[b[0]] {
-		if bytes.HasPrefix(b, value) {
-			return len(value)
-		}
-	}
-	return 0
 }
 
 // storePieces writes a redaction's pieces ([redact.PieceWriter]) of in, each
@@ -1304,16 +1305,16 @@ func checkRebuilt(name, p string, s scrubber) error {
 }
 
 // engineWindows is every stretch of [windowBytes] of each engine value s
-// takes out.
+// takes out, as it is and as a JSON string holds it.
 func engineWindows(s scrubber) map[[windowBytes]byte]struct{} {
 	windows := map[[windowBytes]byte]struct{}{}
 	if s.values == nil {
 		return windows
 	}
-	for _, values := range s.values.byFirst {
-		for _, v := range values {
+	for _, old := range s.values.olds {
+		for _, v := range []string{old, jsonEscaped(old)} {
 			for i := 0; i+windowBytes <= len(v); i++ {
-				windows[[windowBytes]byte(v[i:i+windowBytes])] = struct{}{}
+				windows[[windowBytes]byte([]byte(v[i:i+windowBytes]))] = struct{}{}
 			}
 		}
 	}

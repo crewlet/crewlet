@@ -115,6 +115,16 @@
   - `internal/engine.TestAWriterIsToldOnceTheMeetsRecordAnswers`
   - `internal/engine.TestACloseACutWaitWasHandedEndsTheMeetForItsRun`
   - `internal/engine.TestARunWithItsAnswerComesAfterTheOneAtWork`
+  - `internal/engine.TestAMembersLastMessageReachesTheRunThoughTheMeetIsOver`
+  - `internal/engine.TestAWaitInAMeetHearsTheWordSetAsideForItsRun`
+  - `internal/engine.TestACommentAFullRunRefusedIsHandedOverOnceItEnds`
+  - `internal/engine.TestAStopWrittenAsARunIsAboutToWaitReachesTheRunItWaitsFor`
+  - `internal/engine.TestAWaitInAMeetHearsWhatComesAsItsJobEnds`
+  - `internal/engine.TestASecondMessageForAWaitThatHeardOneWaitsForTheNextJob`
+  - `internal/engine.TestAMessageForARunOnItsOwnCallsWaitsForItsNextJob`
+  - `internal/engine.TestALeaveTheMeetsRecordDidNotTakeIsTriedAgainBehindTheMail`
+  - `internal/engine.TestAMessageTheRunsRowDidNotAnswerForArrivesOnce`
+  - `internal/engine.TestALastMessageBehindTheCloseReachesTheNextJob`
   - `internal/agent/prompts.TestAnEventIsToldAsWhatHappenedAndAsNobodysWords`
   - `internal/notify.TestWhatAnEventStatesIsBoundedAndCountsWhatItLeavesOut`
   - `internal/github.TestAnEventStatesWhatHappened`
@@ -141,7 +151,7 @@
 
 **The run keeps its own requester's permissions** ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). A message is information that may also be a request; one that needs its writer's own authority is handed back and runs as their turn.
 
-**Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), part of that room being kept for the words of the run's requester and the seat's leads, never for an event (one push can fail ten checks), and, while the run is in a meet, one item more for the meet's messages, which never take the last kept one, or the wake is too large (`wake_too_large`); it then runs as a turn of its own. A meet's message runs none: its writer is told it was not delivered, and the engine's own word there, which has no writer to tell, waits for the run's next job. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
+**Only two things keep a wake about its work from a run.** The run's record takes no more: the job has ended (`record_closed`), the job's or the turn's wakes are spent (`wakes_spent`), part of that room being kept for the words of the run's requester and the seat's leads, never for an event (one push can fail ten checks), and, while the run is in a meet, one item more for the meet's messages, which never take the last kept one, or the wake is too large (`wake_too_large`); it then runs as a turn of its own. A meet's message runs none: its writer is told it was not delivered, and one with nobody to tell, the engine's own word or a member's last before the close, waits for the run's next job or its next wait in a meet. Or the seat's mail is held (`paused`): a person paused the seat, the whole company is held, or this node has not read which yet. The running work goes on and is handed nothing new, the mail keeps its order, and the lift has it read at once; if the run ends first, the mail runs as turns after the lift. `crewlet.seat.wakes.routed` names each.
 
 **What stays out**: a type the completion ledger does not key, a delegated review and a meet's wakes (each answered on a channel of its own), a schedule's fire (an instance of its own), a wake already worked, and one with no words. The seat's own comments wake nobody.
 
@@ -154,12 +164,18 @@
 **Whose work a wake is about is asked of every run the seat has**, one being collected, waiting on a person or finishing among them. A run that takes nothing now leaves its comments undecided: its next job takes them, or they run as turns once it ends. **How a message relates to a run comes before how old the run is**, in this order:
 
 1. An answer a parked run waits for, by the rule that matches one ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)), is that run's and offered to no other.
-2. A message in a run's own conversation is asked of the run whose conversation it is, and stays undecided while that run takes nothing.
+2. A message in a run's own conversation is asked of the run whose conversation it is, and stays undecided while that run is being collected or finishing.
 3. The run whose box made the commit a check failed on. A box made it, did not, or could not be asked, and only the first decides: where none says so, or two do, the next in this order has it. The boxes are asked only where the answer could change which run is told, and for ten seconds at most.
 4. The runs charged to its work item.
 5. The runs that read or wrote where it was written. Here and in 4, a run that works takes what one that waits does not.
 
-**A run left to a person comes after every other run the message is about, however close**: one that waits for the answer to its question, or has it and waits for its seat to be free. Its answer is its own by 1. Anything else is about work another run may be doing now, and a lead's "stop" must not wait days for an answer to reach it. A run that is being collected, or that the engine carries on by itself (it waits on another run, a meet or its own calls), keeps its place: a message in its conversation waits for its next job.
+**First a run that can take the message now, then the closer of two, and a run left to a person last.** A run that waits for another takes nothing until that one leaves, and that may be the very run a lead's "stop" is for. So the order above holds within each of three steps, and a run of a later step is asked only where no run of an earlier one is related:
+
+1. A run that works, or whose job is being collected or finishing, which lasts minutes; and, below the cap, one parked in a meet, where the message itself ends the wait, or on its own calls, which have returned.
+2. A run that waits for another run, from the moment its job asks to; and, at the cap, one parked in a meet or on its own calls, which no message reaches until a slot is free.
+3. A run left to a person: one that waits for the answer to its question, or has it and waits for its seat to be free. Its answer is its own by 1 of the order above; anything else might wait days for it.
+
+Below the cap a message waits aside for the run it is for, though another keeps its conversation busy: that one may wait for this very run.
 
 **Where every run a message is about is left to a person, none takes it**: below the cap it starts a turn of its own at once, and at the cap it waits on the inbox for the parked run's next job or a free slot, whichever is first.
 

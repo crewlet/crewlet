@@ -56,6 +56,10 @@ type Process struct {
 	// runs nothing and holds nothing but its table entry, so a caller
 	// waiting for a process to be gone treats it as gone.
 	Zombie bool
+
+	// Program is the kernel's short name for what the process runs, some fifteen
+	// bytes. A process may set its own, so it is a word to show and no identity.
+	Program string
 }
 
 // Inspect reads what the kernel reports about pid.

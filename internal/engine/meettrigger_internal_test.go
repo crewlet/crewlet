@@ -52,7 +52,7 @@ func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 	if !inbox.Ledgered(ev.Type) {
 		t.Error("the completion ledger does not key a meet's message")
 	}
-	if to, stay := routeOf([]sandbox.PendingRun{{TurnID: "run-1"}}, ev, wakeOrigin{}, false, nil, aLead); len(to) != 0 ||
+	if to, stay := routeOf([]sandbox.PendingRun{{TurnID: "run-1"}}, ev, wakeOrigin{}, false, false, nil, aLead); len(to) != 0 ||
 		stay != stayKind {
 		t.Errorf("routing decided a meet's message: %+v, %q", to, stay)
 	}

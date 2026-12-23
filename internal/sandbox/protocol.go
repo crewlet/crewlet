@@ -817,9 +817,9 @@ type Result struct {
 	// that session meets again, so none continues it ([resumeRefused]) and its
 	// record says so (types.ExecutorErrorResumeRefused). Set only by a runner
 	// whose decoder reads the refusal as its release was measured to say it;
-	// today Hermes Agent's alone (a resume answer past its client's 8 MiB
-	// frame). Read only on a run that did not succeed, and the box's word, as
-	// ContextExhausted is.
+	// today Hermes Agent's (a resume answer past its client's 8 MiB frame) and
+	// Pi's (a session file with no valid header). Read only on a run that did
+	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
 
 	// RoundCapped says the run ended on the round cap its launch handed it
@@ -1571,6 +1571,11 @@ type RunRequest struct {
 	// the box before the harness starts (harnessmemory.go), nil where the
 	// launch carries none: the runner then neither restores nor takes it.
 	Memory *HarnessMemory
+
+	// MemoryRoom is where the runner reads a store of Memory on this node, for
+	// a harness that must be told what it holds as its run starts; it is given
+	// back once the run has started. Nil is a launch with no room for it.
+	MemoryRoom MemoryRoom
 
 	// MemorySetup is where the runner's listing of what the box's setup left
 	// in the harness's shared memory comes from (harnesscarry.go).

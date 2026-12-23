@@ -13,6 +13,8 @@
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
   - `internal/sandbox/executor.TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
+  - `internal/sandbox/executor.TestAQwenSeatTurnsItsOwnMemoryOnAndOff`
+  - `internal/sandbox/executor.TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository`
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
@@ -35,7 +37,16 @@
   - `internal/sandbox.TestAStopTakesItsMemoryOnceTheHarnessIsGone`
   - `internal/sandbox.TestALossCarriesTheWebItsTakeSaw`
   - `internal/sandbox/executor.TestAnotherNodesTakeSeesTheWebTheRunSaw`
-  - `internal/engine.TestAnUnreadReadersGateNamesItsFilesUnknown`
+  - `internal/engine.TestATakeWhoseReadersAreUnreadIsAppliedNowhere`
+  - `internal/engine.TestWhatNoNodeAppliedIsAppliedInOrderLater`
+  - `internal/engine.TestOneNeverAppliedIsDroppedByName`
+  - `internal/engine.TestPastABoundTheNewestIsRefusedByName`
+  - `internal/engine.TestEveryNodeAppliesWhatItOpens`
+  - `internal/engine.TestWhatNoLiveNodeOpensEndsAtTheSeatsBound`
+  - `internal/engine.TestAnEndLetsSomethingIn`
+  - `internal/engine.TestASeatBehindALostKeyLearnsAgain`
+  - `internal/engine.TestAnOldDatabaseIsCopiedToAFreshKeyFirst`
+  - `internal/engine.TestARemovedSeatsWaitingMemoryGoesFirst`
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
@@ -95,6 +106,34 @@
   - `internal/sandbox.TestALossOfACompanyKeepingNoSessionIsReadForItsMemory`
   - `internal/sandbox.TestALaunchSealsForItsMemorysScrubWhereNoSessionIsKept`
   - `internal/sandbox.TestALostBoxNobodyReadNamesItsMemoryUntaken`
+  - `internal/sandbox.TestAFinalTakeOfNothingReplacesItsJobsEarlierWord`
+  - `internal/sandbox.TestAWaitingTakeSettlesItsOwnWordAlone`
+  - `internal/sandbox.TestAWaitingWordNeverTakesATakenRowBack`
+  - `internal/executorkeep.TestALateChangeNeverUndoesWhatWasDoneSince`
+  - `internal/executorkeep.TestALateRewriteOfAnEntryKeyedByItsTextIsKnownByItsPlace`
+  - `internal/executorkeep.TestAFormatDecidingItsOwnEntriesDecidesALateOne`
+  - `internal/executordomain.TestALateTurnFromTheSameBaseLosesOnlyTheFileBothRewrote`
+  - `internal/executordomain.TestALateApplyNeverUndoesWhatWasDoneSince`
+  - `internal/executordomain.TestATextALateTurnLostHoldsItsRemovals`
+  - `internal/executordomain.TestTwoRunsFromOneBaseLandAlikeHoweverTheyWaited`
+  - `internal/executordomain.TestALineACaptureAheadWroteIsJudgedByItsOwnTurn`
+  - `internal/executordomain.TestAPersonsDeleteStandsOnlyAfterTheFiling`
+  - `internal/executordomain.TestAFileGoneWithNoInstantStaysGone`
+  - `internal/executordomain.TestAFileALateRunRemovedStandsWithANewerLine`
+  - `internal/executordomain.TestARowsInstantIsNeverLoweredOnAnyNode`
+  - `internal/executorkeep.TestALineAppendedBelowAnOpenLastLineChangesOnlyItself`
+  - `internal/executordomain.TestARowNamesNoStoreItsObjectStoreLacks`
+  - `internal/executordomain.TestACaptureOfANewerBuildIsNotRefusedForGood`
+  - `internal/executordomain.TestALateApplyIsRefusedOnceItsSeatWasRemoved`
+  - `internal/executordomain.TestAnApplyNamingAnOldUploadIsRefused`
+  - `internal/executordomain.TestASeatsRemovalIsForgottenOnlyPastItsCutoff`
+  - `internal/executordomain.TestAJobsLastTakeIsItsOneWordOnTheSet`
+  - `internal/executordomain.TestAFullQueueDroppedIsStillReadAfterAsManyTakes`
+  - `internal/executordomain.TestATakeThatLeftNothingOutIsKnownWhileItIsTheNewest`
+  - `internal/estate.TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter`
+  - `internal/api/queries.TestLeftOutsAnOlderNodeDoesNotSayAreNull`
+  - `internal/api/queries.TestWhatEveryTakeLeavesOutIsOneLine`
+  - `internal/api/queries.TestMemoryThatWaitsIsSaidOnItsSeatsPage`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -130,16 +169,21 @@ order, naming `env_overlay` after `user_config`). No overlay reaches a run:
 it strips `GROK_CONFIG` and `GROK_CONFIG_PATH`. Nor could one set memory
 either way: its allowlist holds no memory key.
 A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
-own settings outrank. Each runner says whether its memory makes model calls of
-its own: none, off, counted or uncounted.
+own settings outrank. A memory feature its harness ships off by default (Qwen
+Code's structured recall, team memory and local memory) is neither turned on
+nor held off: a person's setting for it stands, and what it keeps in the
+workspace is carried, unless the workspace is itself a repository's checkout,
+whose files are the repository's (`in_checkout`). Each runner says whether its
+memory makes model calls of its own: none, off, counted or uncounted.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can
 be put around it. What stands in the fence's place:
 
 - **provenance**: every entry records the turn that wrote it and who that turn
-  read (the authors of every fenced answer its bridge served and the senders
-  that woke it, at most eight named and the rest counted once each, up to a
+  read (the authors of every fenced answer its bridge served, the senders that
+  woke it, and the seat itself where the run was handed its earlier sessions,
+  at most eight named and the rest counted once each, up to a
   bound past which the count says "more than"), whether any is
   outside the company, and whether the run called its harness's own web tool;
   a shell's own network calls cannot be seen and are not claimed;
@@ -392,9 +436,8 @@ is written after the apply, so a node that stops between the two, or a host
 slower than its asker, leaves a row that never heard of a take that landed. An
 apply that is not the final one names the final one's operation, and its
 decision publishes nothing where the ledger holds it. The other way round
-rights itself: the final take, landing last, replaces what the set names. A
-final take that found nothing changed puts nothing on the log, so what an
-untaken read named beside it stays on the set until the seat's next apply.
+rights itself: the final take, landing last, replaces what the untaken one
+named ([below](#amendment-a-late-apply-and-what-each-take-left-out)).
 
 **Every end of a job its run's record says started is read for its memory, or
 names it untaken**: a collection, a stop, a loss carried on and a loss that ends
@@ -407,3 +450,155 @@ and an apply that knows less than the set's own row leaves its marks set.
 
 What it costs: a later read that would have found more adds nothing, and what a
 process the run left behind writes after the job's last read is not kept.
+
+## Amendment: a late apply, and what each take left out
+
+A capture no data node could take when its job ended may be applied later, for
+up to the operation ledger's horizon. Its turn is over by then, which changes
+what may be written for it, so the request says when it was filed to wait
+(`HarnessTurn.FiledAt`).
+
+- **It lands as if it had landed when it was filed.** What another turn or a
+  person did to an entry after that stands, whether the turn rewrote or removed
+  it, and its file is named `changed_meanwhile`. What was done before, or by a
+  capture filed before it, is judged in order, so of two that waited the later has
+  the last word, as it would have had. What only the turn changed lands, what it
+  added included. It holds of every format merged by entry, not a list of them. A
+  format that decides each entry itself (Qwen Code's memory metadata) decides
+  these too, and of a file kept whole the first change applied stands, late or
+  not.
+- **The set's rows say what each was last changed as of**: a late record's
+  filing (`as_of`), any other's own broker instant, never lowered, and one for
+  each file it lost, until that is made again. An entry is as of the turn that wrote it, and as of its
+  file where it is gone or names none. So where somebody else touched the file
+  after the filing, an entry that a capture ahead removed stands removed and is
+  named. The filing is timed by the broker, as every record it is judged against
+  is, never by the clock of the node that took the capture. The queue and the log
+  are two streams, whose leaders may be two members of a cluster, and a leader
+  may give way to another: what was done within the difference of their clocks may
+  be judged on its other side.
+- **A removal nobody can date counts as after the filing**: of a file the set
+  lost and keeps no instant of, what the turn was given stays gone, and the file
+  is named; what the turn added lands. Qwen Code's metadata decides for itself
+  here too. An undated removal is one an older build applied, one past the operation ledger's horizon, which nothing that still
+  waits predates, and one past the 512 a set keeps, the oldest first. A file a
+  late capture makes where nothing says when the last one went is as of its
+  landing, for the same reason.
+- **What waits stays until an upgrade ends.** A late record has a version of its
+  own (`HarnessLateRecordVersion`), written once every node applying the log reads
+  it. A take applied as its job ends asks the lower one, so beside an older node
+  only what already waited is held back.
+- **A file a newer index line names stands.** A late turn that removed a file
+  whose line another turn wrote after the filing never saw that line, so the file
+  stays with it and is named `changed_meanwhile`.
+- **An entry with no name but its text is known by its place.** Hermes Agent's
+  memories have no key a rewrite keeps, so a rewrite is one entry gone and
+  another come. Hermes rewrites in place and appends what it adds (0.23.4, read):
+  between two entries the turn left alone, a new one beside one deleted since may
+  be that one reworded, so where nothing tells which is whose, all between them
+  stands as stored, and all the file where the turn moved entries. It does not
+  catch a turn that removes an entry and appends its rewording at the end. Such a
+  file is judged whole: in order unless it was changed after the filing. An entry
+  the turn only removed, reworded since, stands and its file is named.
+- **A key two waiting captures share can bring a deleted line back.** One added a
+  line under a key without having seen the line another run kept under it, a
+  second reworded that line, and a person deleted the file before either landed:
+  the first's line lands, and the second's rewording replaces it.
+- **Text lost so holds the turn's removals**, as every change not kept does: the
+  turn may have moved a note's text into the entry that did not land.
+- **A removed seat's capture is refused for good** (`ErrSeatRemoved`): a new
+  seat of the handle is another seat. The job's start, the earlier of the
+  operation's instant and the final take's it names, is held to the instant of
+  the seat's last removal. So the record of a removal outlives every operation
+  that rests on it: it is kept through the horizon whatever
+  `retention_days` says.
+- **An object too old to name is refused** (`ErrUploadStale`), late or not,
+  where the record is decided: past `objstore.RecordWithin` the collector may be
+  deleting it (ADR-0027). The caller uploads it again.
+- **A database this node's object store does not hold is not named**
+  (`ErrObjectNotHeld`): the fleet may have moved to another store while the
+  capture waited, and the row would replace one naming a copy that opens. It is
+  asked before the decision, which holds the write authority.
+- **A format or kind this node does not know is no refusal for good**
+  (`ErrUnknownFormat`): it is a newer build's, whose node applies it.
+
+**What a take left out is a row a take, not one a set.** The next apply used to
+replace or clear it, which was enough while the run's record said the same. A
+late take's run is gone, so its row is the only word of what became of it. The
+row is keyed by the take's operation, so a record applied twice writes one, and
+an apply asked again answers its own. A set keeps the newest 64, twice the
+captures that may wait for it: a queue dropped at once stays read until as many
+takes again have left something out.
+
+A take that left nothing out writes an empty row, only where the set lists
+others and only while it is the newest: a reader then knows that what is listed
+is past. It counts for no bound and the next take drops it. A take that changed
+nothing either goes on no log, so it says nothing of the ones before.
+
+**A job has one row, its last take's.** Two takes of one job share its launch's
+instant and its turn, so the later drops the earlier's row, though it leaves
+nothing out itself. A final take that found nothing changed goes on the log only
+where an earlier read of its job had named files. What it costs: where the first
+take ran past the horizon and the second was minted afresh, or a node stops
+between the run's record and the log, the earlier row stands beside the later.
+So it does where no node could apply the second and it may not wait either.
+
+**The seat's page says a file and reason once**, with how many takes left it out
+and the last one's turn, however many rows name it: a database its harness can
+never carry would else bury a change that was lost. Its instant is the apply's,
+which may be days after the run.
+
+## Amendment: a capture no node applied waits in the coordination store
+
+A company may run a single data node, and a run can end on a node that holds
+none. With no data node serving, or one not yet upgraded, a take had nowhere to
+go and its memory was lost. It is now sealed and filed in the coordination
+store, the one store every node reaches without a data node.
+
+**Applied under the take's own operation, late, in the order taken**, by any
+node that launches or takes from the seat, by the maintenance duty, and by every
+node's own turn at what has waited an hour: the duty's holder may lack a key
+another node has. Nothing excludes two of them: the operation makes the second write the first's. The
+order is the instant of filing, never earlier than what already waits, so one
+node's slow clock does not reorder a seat's captures. An entry that cannot be
+ended holds up those behind it: applied after them, it would lose to them what
+both changed.
+A record that does not read is not among them: nothing will ever apply it. While
+a fleet mixes builds, a node of one without this queue takes from the seat
+without looking at it, so its newer text may land first, which the older,
+applied late, leaves standing.
+
+**Every end is on the log, then on the run's record, then the entry goes**, and
+each step may be made again. A capture never to be applied is an apply of no
+file naming each, under an operation of its own that yields to the take's: had
+the take landed unseen, saying its files were dropped would be false. A key the
+node lacks is no such end, since another may hold it: a node ends one early only
+where its own seat's next would be refused behind it, at the seat's bound or the
+company's, its end lets that one in or what waits behind it, and every live node's
+status record says it cannot open it. What waits behind and opens is applied, never
+ended. A node that says nothing counts as one that can. An hour of
+finding it so is asked beside a day's age, since an upgrade or an outage may have
+held everything for that day. An entry
+whose take has not yet marked the run stays, ended, until it has, or that mark
+would say for good that something waits.
+
+**Past a bound the newest is refused**, named on its own run as it ends, except
+behind its seat's own that no live node opens.
+Dropping the oldest would lose what its run was told waits. The bounds are what
+the coordination store can give up without failing the leases and run records it
+holds beside them.
+
+**A database waits as its object, named by the entry's head**, which the
+collector reads (ADR-0206). Past `objstore.RecordWithin` no row may name that
+key (ADR-0027), so a drain first copies the object to a fresh key and writes the
+entry that names it.
+
+**Refused:**
+
+- **The node's own disk.** The box's node is often the one that goes, and
+  another node's launch could not read it.
+- **Leaving the box up until a data node serves.** A box is a run's cost and a
+  seat's slot, and its host is lost as easily.
+- **An object per capture with no record.** The order, the run and the bound
+  would each need a listing of the object store, which the collector would
+  empty a day later.

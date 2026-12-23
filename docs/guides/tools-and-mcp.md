@@ -345,7 +345,10 @@ before it finishes.
 and writes at most 128 MiB; past either the call is refused `turn_quota` and
 told to stop and report. A file the object store has no room for is refused
 [`store_full`](#when-a-tool-refuses), naming the file: nothing is published, and
-the same call is refused until an operator makes room. A version outside its
+the same call is refused until an operator makes room. A page or a design on an
+engine that doesn't hold its
+[runtime](../reference/artifact-runtime.md#versions-of-the-contract) is refused
+`unavailable`, at its publish, its restore and its render alike. A version outside its
 policy or its format is refused with every finding at once, the first 20 listed
 and the rest counted, and a closed format's refusal points at
 `get_artifact_format`. Any write tool (an artifact's or another) that answers a
@@ -605,6 +608,8 @@ names under its label. Each call that reaches the engine is audited as
 `repo_config_trust_acted`. An administrator lists every seat's trusts and
 revokes one on **Settings › Access › Repository configs** or the seat's
 Settings tab, or through [`/setup/access/repo-config-trusts`](../reference/api-endpoints.md#a-seats-trusted-repository-configs).
+Each job a turn starts is handed the trust as it is then, so one given or
+withdrawn while it waited to start counts for it.
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a
@@ -833,7 +838,8 @@ relation to it, and writes the caller's own record alone.
 
 Two read-only tools, `fleet_health` and `code_status`, read the deployment as
 an administrator does: every live node with the alarms its own table has
-firing, and the Gitlet nodes' caches and hottest repositories. One list on both
+firing and [what its machine is doing](fleet.md#what-each-machine-is-doing), and
+the Gitlet nodes' caches and hottest repositories. One list on both
 surfaces: a person's assistant holds them on the `admin` permission, and an
 agent seat is offered them only where its role carries the grant
 (`health_tools: true`); every other seat's surfaces leave them out. Neither
@@ -842,7 +848,8 @@ sets a threshold; the alarm table says what is wrong.
 - `fleet_health` answers a page of nodes at a time by id (`limit` 1 to 100, 25
   by default; `next` back as `cursor`). `firing` narrows it to nodes with an
   alarm firing, counting the nodes that cannot say as `unevaluated`; `node`
-  reads one node.
+  reads one node, with every figure of its machine. What the boxes on Kubernetes
+  use together is on every page of a listing.
 - `code_status` pages its Gitlet nodes the same way, the hot list on the first
   page alone; `node` reads one Gitlet node. A page asks only the Gitlet nodes it
   lists, so cost and wait do not grow with the fleet; the fleet's first page
@@ -2152,7 +2159,7 @@ A stdio server is a process **tree** (`npx` execs a launcher that execs the real
 
 On connect the engine (identifying itself as `crewlet`) negotiates the newest protocol the server speaks: it probes `server/discover` first and falls back to the legacy `initialize` handshake. Servers on older MCP SDKs may log a one-time "unknown method" warning for the probe; it is harmless and stays out of your console (see below).
 
-A stdio server's **stderr is never passed through raw**. Every line the child writes (banners, tracebacks, that probe warning) becomes a structured `server_stderr` DEBUG event attributed to the server. When a server fails to start, the last lines it wrote are surfaced with the failure as one `server_stderr_tail` ERROR event; that tail usually names the real cause (bad token, missing binary, import error). Run with `-debug` to watch a server's full stderr live.
+A stdio server's **stderr is never passed through raw**. Every line the child writes (banners, tracebacks, that probe warning) becomes a structured `server_stderr` DEBUG event attributed to the server, each `env` value of eight bytes or more that it repeats replaced by `[withheld]`. When a server fails to start, the last lines it wrote are surfaced with the failure as one `server_stderr_tail` ERROR event; that tail usually names the real cause (bad token, missing binary, import error). Run with `-debug` to watch a server's full stderr live.
 
 ### A server that dies, or will not start
 

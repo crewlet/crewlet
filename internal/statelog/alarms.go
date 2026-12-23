@@ -99,6 +99,18 @@ const (
 	// inside a maintenance window. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
+	// HarnessMemoryAlarmFraction is how much of either bound on the harness
+	// memory that waits may be used before an operator is told. Past the bound a
+	// run's memory is dropped, and a seat uses up the fifth left over in about
+	// six turns that each write some.
+	HarnessMemoryAlarmFraction = 0.8
+
+	// HarnessMemoryAlarmAge is how long harness memory may wait before an
+	// operator is told, however little of it there is. A DAY: the sweep has then
+	// tried it some ninety-five times, longer than a restart or an upgrade
+	// takes, and four weeks are left before it is dropped.
+	HarnessMemoryAlarmAge = 24 * time.Hour
+
 	// WALAlarmBytes is a write-ahead log large enough to say a checkpoint is not
 	// happening: a gibibyte, where the driver's 1 000-frame autocheckpoint keeps
 	// it at megabytes. A copy holds it too, for its whole run (store.DB.Copies):
@@ -302,6 +314,7 @@ const (
 
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
+	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
 
@@ -403,9 +416,11 @@ type Reading struct {
 	// BackupMaxAge is a deployment that wants no backup policy, not an alarm.
 	// Per DOMAIN ([ReportInputs.BackupMaxAge]). BackupAge is a pointer for
 	// HeadroomFraction's reason: zero is reassuring (verified this second), nil
-	// is "none ever recorded", and the condition says so in words.
+	// is "none ever recorded", and the condition says so in words. LogAge is how
+	// long the log has existed, nil where unknown: what "none" is judged by.
 	BackupAge    *time.Duration
 	BackupMaxAge time.Duration
+	LogAge       *time.Duration
 
 	// TrimBlockedFor is how long the trim has been unable to advance, and
 	// TrimBlockedBy names the term holding it. Per DOMAIN.
@@ -590,6 +605,23 @@ type Reading struct {
 	// fleet on S3, which reserves nothing. A zero MaxBytes is "not measured",
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
+
+	// HarnessMemoryWaits is how many captures of harness memory wait for a node
+	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
+	// the bound on that, and HarnessMemoryOldest how long the oldest has waited.
+	// ...Seat is the seat using the most of its own bound and ...SeatUsed how
+	// much of it, 1 being all. ...Unread is how many of their records do not read
+	// and ...UnreadSeat the seat of the first. ...MissingKey is a keyring key some
+	// of it is sealed under that no node says it holds. As the maintenance duty's
+	// holder last read them: zero on every other node.
+	HarnessMemoryWaits                        int
+	HarnessMemoryBytes, HarnessMemoryMaxBytes int64
+	HarnessMemoryOldest                       time.Duration
+	HarnessMemorySeat                         string
+	HarnessMemorySeatUsed                     float64
+	HarnessMemoryUnread                       int
+	HarnessMemoryUnreadSeat                   string
+	HarnessMemoryMissingKey                   string
 
 	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
 	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
@@ -1046,8 +1078,8 @@ type AlarmDomain struct {
 	// empty. One log wherever Term is set: a held trim's entry carries that
 	// log's own instant and count. Otherwise every log measured identically is
 	// carried once, naming them all, and each surface renders what it is given:
-	// a young fleet's missing backup was printed once per log under a headline
-	// that already said it.
+	// a missing backup was printed once per log under a headline that already
+	// said it.
 	Domains []string `json:"domains"`
 
 	// Detail is these logs' measurement, in the operator's units; under
@@ -1177,20 +1209,19 @@ var table = []rule{
 			"holds is lost. Then choose ONE node for the whole restore and run every " +
 			"line's command on it before anything else writes to the logs. A log that " +
 			"`log_stopped` names over the same restore counts too: re-anchor it on the " +
-			"same node. The first one run can already make every other data node replace " +
-			"its whole database with that node's, its newer rows of the other logs " +
-			"included, and two nodes that each re-anchor a log can adopt from neither. " +
-			"`crewlet retention status` shows which node is ahead on which log. Where a " +
-			"line names another node, the chosen one has nothing to re-anchor if its own " +
-			"rows end within that log and `log_stopped` does not name that log there; " +
-			"otherwise the command refuses there, and `-force` gives up what only the " +
-			"other node holds. Only the vectors and the usage days are re-anchored on " +
-			"each data node, as their lines say. A data node with nothing to re-anchor on " +
-			"one of those two cannot adopt from a node that re-anchored it: stop it, move " +
-			"its replicated database aside and start it. To give up a node's newer rows, " +
-			"while another data node still serves the log, move its replicated database " +
-			"aside and start it again, or evict it with `crewlet retention evict`. Where " +
-			"none does, bring the rows and the broker back from one backup with `crewlet " +
+			"same node. Every other data node then replaces its whole database with that " +
+			"node's, but waits while its rows hold what another log lost, until the chosen " +
+			"node re-anchors that log too. Two nodes that each re-anchor a log can adopt " +
+			"from neither. `crewlet retention status` shows which node is ahead on which " +
+			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
+			"if its own rows end within that log and `log_stopped` does not name that log " +
+			"there: stop the other node, move its replicated database aside and start it " +
+			"again. Otherwise the command refuses there, and `-force` gives up what only " +
+			"the other node holds. Only the vectors and the usage days are re-anchored on " +
+			"each data node, as their lines say. To give up a node's newer rows, while " +
+			"another data node still serves the log, move its replicated database aside " +
+			"and start it again, or evict it with `crewlet retention evict`. Where none " +
+			"does, bring the rows and the broker back from one backup with `crewlet " +
 			"restore`. See docs/guides/retention.md, \"Re-anchoring a recreated or " +
 			"restored log\".",
 	},
@@ -1281,18 +1312,23 @@ var table = []rule{
 		// One threshold: the newest backup passing backup_max_age (a second clause
 		// on how long the first had held made a 24-hour policy alarm at 48).
 		// Two states, as no backup at all is not an old one: both fire, the detail
-		// says which, and no age is fabricated for the first.
+		// says which, and no age is fabricated for the first. A LOG YOUNGER THAN
+		// THE POLICY is owed none yet: raised at once, every new company opened on
+		// an alarm its schedule clears within the hour, and a real one reads alike.
 		kind:  KindBackupAge,
 		title: "No recent backup",
 		person: "Without a recent verified backup, " +
 			"data logs are not cleaned up and grow until they refuse changes. " +
-			"Take a backup now.",
+			"Take one now, then see why none ran.",
 		fires: func(r Reading) (string, bool) {
 			if r.BackupMaxAge <= 0 {
 				return "", false
 			}
 			// Worded for one log or many: carried once after all their names.
 			if r.BackupAge == nil {
+				if r.LogAge != nil && *r.LogAge <= r.BackupMaxAge {
+					return "", false
+				}
 				return fmt.Sprintf("no verified backup has been "+
 					"recorded, and the policy asks for one every %s",
 					spoken(r.BackupMaxAge)), true
@@ -1303,7 +1339,10 @@ var table = []rule{
 				*r.BackupAge > r.BackupMaxAge
 		},
 		remedy: "Run `crewlet backup` against any node, whatever its roles, " +
-			"and check whatever was meant to run it; under `backup_floor: " +
+			"then find why none ran: a data node backs itself up unless " +
+			"`backup.enabled` is false, and its log says why it did not " +
+			"(`backup_schedule_skipped`, `backup_schedule_failed`), most often a " +
+			"disk without the room. Under `backup_floor: " +
 			"operator`, acknowledge each named log's off-host copy with " +
 			"`crewlet retention ack -stream <its stream> -position <n> " +
 			"-taken-at <t>`, n being the sequence the copy reaches and t the " +
@@ -1825,6 +1864,45 @@ var table = []rule{
 			"where it cannot. Or move the files to an S3-compatible bucket with `crewlet " +
 			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
+	},
+	{
+		// A day old, either bound at four fifths (a seat's own is what one seat
+		// whose memory is not applied meets, the company's what many do), or a
+		// record nobody reads, which no drain ends.
+		kind:  KindHarnessMemoryHeldUp,
+		title: "Saved agent memory is waiting",
+		person: "Memory your agents saved has not been stored yet, and some may be lost. Check that every " +
+			"server runs the same version.",
+		fires: func(r Reading) (string, bool) {
+			if r.HarnessMemoryUnread > 0 {
+				return fmt.Sprintf("%d record(s) of harness memory waiting to be applied cannot be read, the "+
+					"first of seat %s", r.HarnessMemoryUnread, r.HarnessMemoryUnreadSeat), true
+			}
+			missing := ""
+			if r.HarnessMemoryMissingKey != "" {
+				missing = fmt.Sprintf(". Some of it is sealed under key %q, which no node says it holds",
+					r.HarnessMemoryMissingKey)
+			}
+			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
+					"company's %s, and seat %s uses %.0f%% of its own bound%s",
+					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
+					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
+				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
+					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
+					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
+		},
+		remedy: "The `harness_memory_still_waits` lines name each seat and why. An upgrade left " +
+			"unfinished: finish it, since nothing is applied while a node reads records older than " +
+			"these. A key it is sealed under that no node holds, which this alarm names: put it back in " +
+			"`secrets.keys`, the same on every node. An executor log that refuses writes has an alarm of " +
+			"its own. What waits is applied within a quarter of an hour once it can be. Until then what its " +
+			"seat learns next waits behind it: past the seat's or the company's bound a newer run's memory " +
+			"is refused and named on that run. What still waits after 29 days is dropped, and so is, after a day " +
+			"and once either bound is reached, what no live node can open. The seat's Memory page names " +
+			"its files, or only counts them where no node could open it. A record that cannot be " +
+			"read is removed by itself a day after it was taken, and until then no unused file is deleted from " +
+			"the object store. " +
+			"With no data node running nothing raises this alarm, since a data node's reading does.",
 	},
 	{
 		kind:  KindObjectsBucketRaiseRefused,

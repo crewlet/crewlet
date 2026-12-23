@@ -161,17 +161,16 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 }
 
 // hermesScript is a Hermes run's script ([Hermes.Script]): the end protocol
-// (end.go), whose end request stops the gateway before the client; the
-// release, refused below [hermesFloor]; the plugin and skills installed
-// ([hermesInstall]); an earlier run's gateway stopped; the checkouts handed in
-// its system prompt ([hermesCheckouts]); the session settled and the overlay installed
-// ([hermesSessionGate]); the store holding it and the seat's other sessions
-// alone ([hermesSearched]); the run refused where the box would switch
-// its own server, plugin or hook off ([hermesGuard]); the session recorded; the
-// client under the end protocol ([launchHarness]), again after a discard
-// Hermes asks for ([hermesDiscard]); the gateway stopped, the checkouts'
-// copies removed and their skips said; the session indexed, the plugin's
-// record and the round cap's line added; the session packed ([hermesFinish]).
+// (end.go), whose request stops the gateway first; the Hermes home settled
+// ([hermesOwnHome]); the release, refused below [hermesFloor]; the plugin and
+// skills installed ([hermesInstall]); an earlier gateway stopped; the checkouts
+// handed ([hermesCheckouts]); the session settled, the overlay installed
+// ([hermesSessionGate]); the store left to it and the seat's others
+// ([hermesSearched]); the run refused where the guard or its own gateway says
+// ([hermesGuard], [hermesQuiet]); the session recorded; the client
+// ([launchHarness]), again after a discard ([hermesDiscard]); the gateway
+// stopped, the checkouts' copies removed, their skips said; the session
+// indexed, its record and cap line added; it is packed ([hermesFinish]).
 func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times hermesTimes) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -181,6 +180,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesStopGateway(paths, times.gateway))
 	b.WriteString(endHarness("endgw"))
 	line(`command -v hermes > /dev/null || { echo 'crewlet: no hermes on the box PATH' >&2; exit 127; }`)
+	b.WriteString(hermesOwnHome(paths)) // before any `hermes`, which writes into its home, --version too
 	b.WriteString(hermesReleaseRead)
 	b.WriteString(hermesReleaseRefusal())
 	b.WriteString(hermesCarryRun(paths))
@@ -207,9 +207,9 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
 	b.WriteString(hermesSearched(paths, req.Searched))
-	b.WriteString(hermesGuard(req))
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$v" > %s`,
-		q(paths.SessionRecord()))
+	b.WriteString(hermesGuard(req) + hermesQuiet)
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nunchecked %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$(printf '%%s' "$unc" | tr '\n' ' ' | head -c %d)" "$v" > %s`,
+		hermesUncheckedMax, q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.
@@ -368,11 +368,14 @@ func (Hermes) Output(paths Paths) Output {
 }
 
 // hermesRouting is every variable of a Hermes run's environment that names
-// where its model calls go, read from 0.23.3 with its own interpreter: each
-// provider's base_url_env_var in PROVIDER_REGISTRY; those its own code reads
-// apart (OpenRouter's, the Nous, Qwen and xAI logins', a local Ollama's); and
-// those the Anthropic and OpenAI SDKs it bundles read for a cloud client.
-// ANTHROPIC_BASE_URL was measured routing a run (code-sandbox.md, "Hermes
+// where its model calls go, read in 0.23.3, 0.23.4, 0.23.6, 1.0.0 and 1.0.8:
+// each provider's base_url_env_var in PROVIDER_REGISTRY (1.0 dropped Gemini's);
+// those its code reads apart (OpenRouter's, a custom endpoint's, the Codex,
+// Nous, Qwen and xAI logins', a local Ollama's, Bedrock's region and profile,
+// Vertex's project and region, the provider its configuration leaves open); and
+// those the SDKs it calls read for a cloud client (Anthropic's, OpenAI's,
+// boto3's, google-auth's), but for Anthropic's client for Vertex, which it never
+// makes. ANTHROPIC_BASE_URL was measured routing a run (code-sandbox.md, "Hermes
 // Agent"); its carry gate also holds a continued session to the route it froze.
 var hermesRouting = routes(roleEndpoint,
 	"ACTUAL_BASE_URL", "AI_GATEWAY_BASE_URL", "ALIBABA_CODING_PLAN_BASE_URL",
@@ -385,9 +388,12 @@ var hermesRouting = routes(roleEndpoint,
 	"STEPFUN_BASE_URL", "TOKENHUB_BASE_URL", "TOKENPLAN_BASE_URL", "UPSTAGE_BASE_URL", "XAI_BASE_URL",
 	"XIAOMI_BASE_URL", "OPENROUTER_BASE_URL", "NOUS_INFERENCE_BASE_URL", "NOUS_PORTAL_BASE_URL",
 	"HERMES_PORTAL_BASE_URL", "HERMES_QWEN_BASE_URL", "HERMES_XAI_BASE_URL", "OLLAMA_HOST",
+	"HERMES_CODEX_BASE_URL", "CUSTOM_BASE_URL", "HERMES_INFERENCE_PROVIDER",
+	"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "VERTEX_PROJECT_ID", "VERTEX_REGION",
 	"ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL",
 	"ANTHROPIC_GOOGLE_CLOUD_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "AWS_BEDROCK_BASE_URL",
-	"AZURE_OPENAI_ENDPOINT")
+	"AZURE_OPENAI_ENDPOINT", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT")
 
 // hermesTokenPlanRouting is two more such variables, named like credentials
 // (a TOKEN component), so under env_sign_in they sign Hermes in: their values
@@ -398,9 +404,10 @@ var hermesTokenPlanRouting = routes(roleSigns, "ALIBABA_TOKEN_PLAN_BASE_URL", "A
 func (Hermes) routing() []routeVar { return slices.Concat(hermesRouting, hermesTokenPlanRouting) }
 
 // Pins is HERMES_HOME, the box's own [Paths.HermesHome], whatever a profile
-// sets; HERMES_MANAGED_DIR, the run's overlay ([Paths.HermesManaged]); and
-// the plugin's settings file ([Paths.HermesPluginConfig]), which the gateway
-// the client starts inherits.
+// sets, or the home of its own the script moves the run to ([hermesOwnHome]);
+// HERMES_MANAGED_DIR, the run's overlay ([Paths.HermesManaged]); and the
+// plugin's settings file ([Paths.HermesPluginConfig]), which the gateway the
+// client starts inherits.
 func (Hermes) Pins(_ context.Context, _ sandbox.RunRequest, paths Paths) []Pinned {
 	return []Pinned{
 		{Name: "HERMES_HOME", Value: paths.HermesHome()},

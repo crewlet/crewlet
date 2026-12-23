@@ -80,6 +80,11 @@ import type {
   FleetSeatLease,
 } from "~/protocol/index.ts";
 import { BrokerKindTag, BrokerMembership } from "./FleetBroker.tsx";
+import { InUseCell, MachineCard, cpuInUse, diskInUse, memoryInUse, shareOf } from "./Machine.tsx";
+import { MachineUseCard } from "./MachineUse.tsx";
+import { MachineHistoryCard } from "./MachineHistory.tsx";
+import { BoxPodsCard } from "./BoxPods.tsx";
+import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -381,7 +386,7 @@ function FleetScreen() {
                   align: "right",
                   shrink: true,
                   // The node's peek says it too ("Running"), so it may give way
-                  // — last of the five, being the load an operator scans for.
+                  // — after the roles, being the load an operator scans for.
                   drop: 5,
                   // ABSENT IS NOT ZERO, and the engine is careful to send it
                   // absent: the presence heartbeat carries it only for a node
@@ -390,6 +395,37 @@ function FleetScreen() {
                   // operator must never be given for free.
                   sortValue: (n) => n.in_flight ?? null,
                   cell: (n) => <TableNumberCell value={n.in_flight} format={fmtCount} />,
+                },
+                // HOW FULL ITS MACHINE IS, the last to give way: which node is
+                // short of something is what this table is scanned for, and one
+                // press of the head sorts by it. Its peek has every figure.
+                {
+                  key: "cpu",
+                  header: "CPU",
+                  align: "right",
+                  shrink: true,
+                  drop: 8,
+                  sortValue: (n) => shareOf(cpuInUse(n.machine)),
+                  cell: (n) => <InUseCell of={cpuInUse(n.machine)} />,
+                },
+                {
+                  key: "memory",
+                  header: "Memory",
+                  align: "right",
+                  shrink: true,
+                  drop: 7,
+                  sortValue: (n) => shareOf(memoryInUse(n.machine)),
+                  cell: (n) => <InUseCell of={memoryInUse(n.machine)} />,
+                },
+                {
+                  key: "disk",
+                  header: "Disk",
+                  align: "right",
+                  shrink: true,
+                  drop: 6,
+                  // THE FULLEST OF ITS VOLUMES, the first the node runs out of.
+                  sortValue: (n) => shareOf(diskInUse(n.machine)),
+                  cell: (n) => <InUseCell of={diskInUse(n.machine)} />,
                 },
                 {
                   key: "posture",
@@ -428,13 +464,12 @@ function FleetScreen() {
                   // RIGHT, as a duration is in Seat placement and Company-wide
                   // duties on this same page.
                   align: "right",
-                  // FIRST TO GIVE WAY. Every row here holds an unexpired lease
-                  // — a node is listed exactly as long as it does — so this
-                  // column is a countdown that reads "healthy" by construction
-                  // until the moment the row leaves; the node's own page and
-                  // peek carry it as "Its own lease". At 1280 the nine
-                  // columns want about 840px of a 746px grid, and this is the
-                  // one whose absence costs the scan least.
+                  // FIRST TO GIVE WAY, being the one whose absence costs the
+                  // scan least. Every row here holds an unexpired lease — a
+                  // node is listed exactly as long as it does — so this column
+                  // is a countdown that reads "healthy" by construction until
+                  // the moment the row leaves; the node's own page and peek
+                  // carry it as "Its own lease".
                   drop: 1,
                   sortValue: (n) => n.expires_in ?? null,
                   cell: (n) => (
@@ -460,6 +495,10 @@ function FleetScreen() {
               ]}
             />
           </Card>
+
+          {data.box_pods && <BoxPodsCard pods={data.box_pods} />}
+
+          <GoneNodes live={nodes} now={now} />
 
           {nodes.some((n) => n.config_error) && (
             <Card>
@@ -771,7 +810,12 @@ export function NodeScreen({ id }: { id: string }) {
                 status={nodeFlags(node, data.this_node)}
                 facts={nodeFacts({ node, answer: data, version })}
               />
-              <NodePanels node={node} answer={data} now={now} />
+              <NodePanels
+                node={node}
+                answer={data}
+                now={now}
+                history={<MachineHistoryCard key={node.id} node={node.id} />}
+              />
               <Card>
                 <Card.Header>
                   <Card.Title>Placement</Card.Title>
@@ -797,7 +841,7 @@ export function NodeScreen({ id }: { id: string }) {
               </Card>
             </>
           ) : (
-            <NoSuchNode id={id} />
+            <GoneNode key={id} id={id} now={now} none={<NoSuchNode id={id} />} />
           ))}
       </QueryState>
     </>
@@ -1070,10 +1114,21 @@ const STANDING_TONE: Record<ConfigStanding["kind"], "critical" | "positive" | "c
 
 /**
  * What a node is doing, on its page and in the rail alike: whether it runs
- * the revision the fleet activated, the leases it holds, and the fleet-wide
- * duties that landed on it.
+ * the revision the fleet activated, how busy its machine is and with what, the
+ * leases it holds, and the fleet-wide duties that landed on it. `history` is what
+ * its machine did, whose charts only the page has the width for.
  */
-function NodePanels({ node, answer, now }: { node: FleetNode; answer: FleetAnswer; now: number }) {
+function NodePanels({
+  node,
+  answer,
+  now,
+  history,
+}: {
+  node: FleetNode;
+  answer: FleetAnswer;
+  now: number;
+  history?: ReactNode;
+}) {
   const seatBadge = useSeatBadgeOf();
   const { open: openPeek } = usePeekControls();
   const seats = answer.seats.filter((s) => s.node === node.id);
@@ -1132,6 +1187,10 @@ function NodePanels({ node, answer, now }: { node: FleetNode; answer: FleetAnswe
           )}
         </div>
       </Card>
+
+      <MachineCard machine={node.machine} now={now} />
+      <MachineUseCard machine={node.machine} />
+      {history}
 
       <Card padding="none">
         <Card.Header count={seats.length} subtitle="its own, and one per seat it holds">

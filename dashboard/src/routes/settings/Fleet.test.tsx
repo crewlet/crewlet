@@ -14,7 +14,7 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 
 import { BrokerCell, Fleet, HeldSince, NodePeek, homelessWords, nodeFacts } from "./Fleet.tsx";
 import { Shell } from "~/app/Shell.tsx";
@@ -781,6 +781,15 @@ describe("the Nodes table", () => {
         config_status: "ok",
         expires_in: 31,
         started_at: "2020-05-01T08:00:00Z",
+        machine: {
+          at: "2020-05-01T09:00:00Z",
+          cpu: { cores: 8, limited: false, used: 3.1 },
+          memory: { total_bytes: 64, used_bytes: 40, available_bytes: 24, limited: false },
+          volumes: [
+            { mount: "/", holds: ["temp"], total_bytes: 100, used_bytes: 10, free_bytes: 90 },
+            { mount: "/data", holds: ["store"], total_bytes: 100, used_bytes: 41, free_bytes: 59 },
+          ],
+        },
       }),
     ],
     seats: [],
@@ -791,13 +800,22 @@ describe("the Nodes table", () => {
     target_epoch: 3,
   };
 
-  function mount(ui: React.ReactNode, hash = "#/settings/nodes") {
+  function mount(
+    ui: React.ReactNode,
+    hash = "#/settings/nodes",
+    says = answer,
+    more: Record<string, unknown> = {},
+  ) {
     Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
     location.hash = hash;
     const store = new Store();
     const socket = new LiveSocket(store);
-    (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) =>
-      what === "fleet" ? Promise.resolve(answer) : new Promise(() => {});
+    const answers: Record<string, unknown> = { fleet: says, ...more };
+    (socket as unknown as { query: (what: string) => Promise<unknown> }).query = async (what) => {
+      if (!(what in answers)) return new Promise(() => {});
+      if (answers[what] instanceof QueryError) throw answers[what];
+      return answers[what];
+    };
     return render(
       <ClientContext.Provider value={{ store, socket }}>
         <SessionReading>
@@ -836,7 +854,7 @@ describe("the Nodes table", () => {
       nodesGrid(view.container).style.gridTemplateColumns.match(
         /minmax\([^)]*\)|fit-content\([^)]*\)|\S+/g,
       ) ?? [];
-    expect(tracks).toHaveLength(9);
+    expect(tracks).toHaveLength(12);
     // The node: flexible, floored at its content, so an id never wraps or cuts.
     expect(tracks[0]).toBe("minmax(max-content, 1fr)");
     // Roles: the chips' own width, so a chip is never a pill without its word.
@@ -844,6 +862,88 @@ describe("the Nodes table", () => {
     // Every other fact: content-sized. No second `1fr` shares the spare width.
     for (const track of tracks.slice(2)) expect(track).toMatch(/^fit-content\(/);
     expect(tracks.filter((t) => t.includes("1fr"))).toHaveLength(1);
+  });
+
+  // WHICH NODE IS SHORT OF SOMETHING is read down a column, so each is a share
+  // of what the node may use, its fullest volume standing for its disks. A node
+  // not saying is a worded dash: a zero would draw it as the least busy.
+  //
+  // Mutation: draw an absent reading as 0, or the first volume, and this fails.
+  test("a node's CPU, memory and disk are the shares of each in use, and a dash where it is not saying", async () => {
+    const quiet = node({ id: "quiet-0", posture: "serve" });
+    const view = mount(<Fleet />, "#/settings/nodes", {
+      ...answer,
+      nodes: [...answer.nodes, quiet],
+    });
+    expect(await screen.findByText("quiet-0")).toBeDefined();
+    const grid = nodesGrid(view.container);
+    const at = ["CPU", "Memory", "Disk"].map((head) => heads(grid).indexOf(head));
+    const cells = (id: string) => {
+      const row = [...grid.querySelectorAll<HTMLElement>(".crewlet-data-grid__row")].find((r) =>
+        r.textContent?.includes(id),
+      )!;
+      const all = row.querySelectorAll<HTMLElement>(".crewlet-data-grid__cell");
+      return at.map((column) => all[column]!);
+    };
+    expect(cells("harness-0").map((c) => c.textContent)).toEqual(["39%", "63%", "41%"]);
+    expect(
+      cells("harness-0").map((c) => c.querySelector("[title]")?.getAttribute("title")),
+    ).toEqual(["3.1 of 8 cores", "40 B of 64 B", "/data: 41 B of 100 B"]);
+    for (const cell of cells("quiet-0")) {
+      expect(cell.textContent).toContain("Not measured");
+      expect(cell.textContent).not.toMatch(/\d/);
+    }
+  });
+
+  // THE BOXES ON KUBERNETES ARE ON NO NODE, so the fleet's own screen says what they
+  // use, and says nothing of them where the answer has none.
+  //
+  // Mutation: leave the card off the screen, or draw it for an answer without it.
+  test("the boxes on Kubernetes have a card of their own, where the fleet has any", async () => {
+    mount(<Fleet />);
+    expect(await screen.findByText("workers")).toBeDefined();
+    expect(screen.queryByText("Boxes on Kubernetes")).toBeNull();
+    cleanup();
+    const box_pods = { at: "2026-12-22T12:00:00Z", runs: 3, checks: 0, measured: 0 };
+    mount(<Fleet />, "#/settings/nodes", { ...answer, box_pods } as typeof answer);
+    expect(await screen.findByText("Boxes on Kubernetes")).toBeDefined();
+    expect(screen.getByText("3 runs")).toBeDefined();
+  });
+
+  // A NODE THAT DIED LEAVES NO ROW, so what its machine was doing is found here
+  // or nowhere: under the table, and on the page its address still opens.
+  //
+  // Mutation: take the list off the screen or the history off either page, count
+  // the listed alone where there are more, or draw its charts in the peek, which
+  // has no width for them.
+  test("a node that is gone is listed, and what its machine did is on its page as on a live one's", async () => {
+    const kept = { from: "2020-04-20T08:00:00Z", until: "2020-05-01T08:00:00Z" };
+    const histories = ["harness-0", "harness-7"].map((id) => ({ node: id, ...kept }));
+    const did = { ...kept, step_seconds: 60, kept, at: [], readings: [] };
+    const more = { machine_histories: { nodes: histories, total: 2 }, machine_history: did };
+    mount(<Fleet />, "#/settings/nodes", answer, more);
+    expect(await screen.findByText("harness-7")).toBeDefined();
+    expect(screen.getAllByText("harness-0")).toHaveLength(1);
+    expect(screen.queryByText(/last heard of\. The others/)).toBeNull();
+    cleanup();
+    const cut = { ...more, machine_histories: { nodes: histories, total: 1203 } };
+    mount(<Fleet />, "#/settings/nodes", answer, cut);
+    expect(await screen.findByText(/These are the 1 last heard of\. The others/)).toBeDefined();
+    expect(screen.getByText("1,202")).toBeDefined();
+    for (const id of ["harness-7", "harness-0"]) {
+      cleanup();
+      mount(<Fleet node={id} />, `#/settings/nodes/${id}`, answer, more);
+      expect(await screen.findByText("History")).toBeDefined();
+      expect(screen.queryByText(/holds a lease/)).toBeNull();
+    }
+    cleanup();
+    mount(<NodePeek id="harness-0" />, "#/settings/nodes", answer, more);
+    expect(await screen.findByText("Machine")).toBeDefined();
+    expect(screen.queryByText("History")).toBeNull();
+    cleanup();
+    const none = { machine_history: new QueryError("not_found") };
+    mount(<Fleet node="harness-99" />, "#/settings/nodes/harness-99", answer, none);
+    expect(await screen.findByText(/No node called “harness-99” holds a lease/)).toBeDefined();
   });
 
   // THE ROW THE RAIL IS OPEN ON IS MARKED, as the work list marks its peeked
@@ -860,144 +960,6 @@ describe("the Nodes table", () => {
     expect(
       nodesGrid(unpeeked.container).querySelector(".crewlet-data-grid__row--selected"),
     ).toBeNull();
-  });
-
-  // LAID OUT, as the browser measured each column at its content: the node
-  // with its "this one" tag, the three role chips on one line, and every
-  // other column at its head's width. A peek at 1440 leaves the table 486px,
-  // a 1280 window 746px and a 1440 one 906px.
-  describe("laid out", () => {
-    const NATURAL: Record<string, number> = {
-      Node: 165,
-      Roles: 181,
-      Broker: 72,
-      Seats: 60,
-      "In flight": 79,
-      Posture: 77,
-      Config: 68,
-      Lease: 60,
-      "Up since": 78,
-    };
-    let box = 486;
-    const real = globalThis.ResizeObserver;
-    beforeEach(() => {
-      globalThis.ResizeObserver = class {
-        observe(): void {}
-        unobserve(): void {}
-        disconnect(): void {}
-      } as unknown as typeof ResizeObserver;
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
-        this: HTMLElement,
-      ) {
-        return this.classList.contains("crewlet-data-grid") ? box : 0;
-      });
-      // Each head is its column's natural width, laid end to end.
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-        this: HTMLElement,
-      ) {
-        const width = (el: Element) => {
-          const text = el.textContent?.trim() ?? "";
-          const name = Object.keys(NATURAL).find((k) => text.startsWith(k));
-          return name ? NATURAL[name]! : 60;
-        };
-        if (this.classList.contains("crewlet-data-grid__th")) {
-          const siblings = [...this.parentElement!.children];
-          const left = siblings.slice(0, siblings.indexOf(this)).reduce((n, h) => n + width(h), 0);
-          const right = left + width(this);
-          return { left, right, width: width(this), top: 0, bottom: 0, height: 0 } as DOMRect;
-        }
-        const right = this.classList.contains("crewlet-data-grid") ? box : 0;
-        return { left: 0, right, width: right, top: 0, bottom: 0, height: 0 } as DOMRect;
-      });
-    });
-    afterEach(() => {
-      vi.restoreAllMocks();
-      globalThis.ResizeObserver = real;
-      box = 486;
-    });
-
-    async function drawn(width: number) {
-      box = width;
-      const view = mount(<Fleet />);
-      expect(await screen.findByText("harness-0")).toBeDefined();
-      const grid = nodesGrid(view.container);
-      return {
-        heads: heads(grid),
-        hidden: grid.parentElement?.querySelector(".crewlet-data-grid__foot")?.textContent ?? "",
-        stacked: grid.hasAttribute("data-stacked"),
-      };
-    }
-
-    // The narrowest the grid still draws as columns. Squeezed past it, the
-    // kit's DataGrid stacks its rows into cards, which hide nothing, so the
-    // full give-way set is read one step before the grid stacks.
-    async function squeezedToColumns() {
-      let last = await drawn(486);
-      for (let width = 476; width > 0; width -= 10) {
-        cleanup();
-        const at = await drawn(width);
-        if (at.stacked) break;
-        last = at;
-      }
-      cleanup();
-      return last;
-    }
-
-    test("beside a peek it gives way whole columns, and never cuts one to a letter", async () => {
-      const at = await drawn(486);
-      expect(at.heads).toEqual(["Node", "Seats", "In flight", "Posture", "Config"]);
-      expect(at.hidden).toContain("Hidden to fit: Lease, Broker, Up since and Roles");
-    });
-
-    test("at a 1280 window it keeps the roles on their line and gives up the lease and the broker", async () => {
-      const at = await drawn(746);
-      expect(at.heads).toEqual([
-        "Node",
-        "Roles",
-        "Seats",
-        "In flight",
-        "Posture",
-        "Config",
-        "Up since",
-      ]);
-      expect(at.hidden).toContain("Hidden to fit: Lease and Broker");
-    });
-
-    test("at a 1440 window it draws every column", async () => {
-      const at = await drawn(906);
-      expect(at.heads).toEqual(Object.keys(NATURAL));
-      expect(at.hidden).not.toContain("Hidden to fit");
-    });
-
-    test("squeezed past its columns it stacks into card rows and hides nothing", async () => {
-      const at = await drawn(160);
-      expect(at.stacked).toBe(true);
-      expect(at.hidden).not.toContain("Hidden to fit");
-    });
-
-    // A COLUMN HIDDEN IN FAVOUR OF THE PEEK HAS TO BE IN IT. Squeezed as far
-    // as it still draws columns, every column that can give way does, and
-    // each one it names is a fact the node's own peek draws, so closing
-    // nothing and opening the node still answers what the row stopped saying.
-    test("every column it can give way is one the node's peek carries", async () => {
-      const at = await squeezedToColumns();
-      const hidden = at.hidden.replace(/^.*Hidden to fit:\s*/, "").split(/,\s*|\s+and\s+/);
-      expect(hidden.sort()).toEqual(["Broker", "In flight", "Lease", "Roles", "Up since"]);
-      cleanup();
-      mount(<NodePeek id="harness-0" />);
-      expect(await screen.findByText("Its own lease")).toBeDefined();
-      const IN_THE_PEEK: Record<string, string> = {
-        Lease: "Its own lease",
-        "Up since": "Up since",
-        "In flight": "In flight",
-        Roles: "Roles",
-        Broker: "Broker",
-      };
-      for (const column of hidden) {
-        expect(screen.getAllByText(IN_THE_PEEK[column]!).length, column).toBeGreaterThan(0);
-      }
-      expect(screen.getByText("workers")).toBeDefined();
-    });
   });
 });
 

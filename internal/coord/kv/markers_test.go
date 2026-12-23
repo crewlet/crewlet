@@ -157,8 +157,12 @@ func TestEveryBucketTheBrokerNeverAgesIsSwept(t *testing.T) {
 	if err := streams.Err(); err != nil {
 		t.Fatalf("list streams: %v", err)
 	}
+	buckets, err := f.sweptBuckets(ctx)
+	if err != nil {
+		t.Fatalf("the buckets a sweep walks: %v", err)
+	}
 	var swept []string
-	for _, kv := range f.ageless {
+	for _, kv := range buckets {
 		swept = append(swept, strings.TrimPrefix(kv.Bucket(), prefix+"_"))
 	}
 	slices.Sort(ageless)
@@ -167,7 +171,8 @@ func TestEveryBucketTheBrokerNeverAgesIsSwept(t *testing.T) {
 		t.Fatalf("the sweep covers %v, and the buckets the broker never ages "+
 			"are %v", swept, ageless)
 	}
-	for _, must := range []string{"sandbox_runs", "secrets", "mailboxes", "chat_reads", "statelog_positions"} {
+	for _, must := range []string{"sandbox_runs", "secrets", "mailboxes", "chat_reads", "statelog_positions",
+		"harness_pending"} {
 		if !slices.Contains(swept, must) {
 			t.Errorf("the %s bucket removes records and has no age, and the sweep does not cover it", must)
 		}

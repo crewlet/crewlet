@@ -353,7 +353,7 @@ func intakeLimits(state harness.PlanState, now time.Time) []prompts.IntakeLimit 
 	}
 	for _, s := range state.SittingOut {
 		i := slices.IndexFunc(out, func(l prompts.IntakeLimit) bool {
-			return l.Window == string(s.Window) && l.Model == s.Model
+			return llm.LimitReading{Window: llm.LimitWindow(l.Window), Model: l.Model}.SitsOut(s.Window, s.Of, s.Model)
 		})
 		if i >= 0 {
 			out[i].Reached = true

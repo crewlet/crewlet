@@ -325,6 +325,23 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsBucketBytes: 9 << 30, ObjectsBucketMaxBytes: 10 << 30},
 			"holds 9.0 GiB of its 10.0 GiB reservation",
 		},
+		"harness memory that waits near its bound": {
+			statelog.KindHarnessMemoryHeldUp,
+			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
+				HarnessMemoryOldest: 3 * time.Hour, HarnessMemorySeat: "swe", HarnessMemorySeatUsed: 27.0 / 32},
+			"27 job(s)' harness memory waits to be applied, the oldest for 3h",
+		},
+		"harness memory that waits under a key no node holds": {
+			statelog.KindHarnessMemoryHeldUp,
+			statelog.Reading{HarnessMemoryWaits: 1, HarnessMemoryOldest: 25 * time.Hour, HarnessMemorySeat: "swe",
+				HarnessMemoryMissingKey: "k-2026"},
+			`Some of it is sealed under key "k-2026", which no node says it holds`,
+		},
+		"harness memory that waits and does not read": {
+			statelog.KindHarnessMemoryHeldUp,
+			statelog.Reading{HarnessMemoryUnread: 2, HarnessMemoryUnreadSeat: "swe"},
+			"2 record(s) of harness memory waiting to be applied cannot be read, the first of seat swe",
+		},
 		"an object bucket raise a boot did not make": {
 			statelog.KindObjectsBucketRaiseRefused,
 			statelog.Reading{ObjectsBucketWanted: 10 << 30, ObjectsBucketKept: 1 << 30,
@@ -1122,6 +1139,29 @@ func TestNoBackupAtAllFiresAndSaysSoRatherThanNamingAnAge(t *testing.T) {
 			"exist", alarm.Detail)
 	}
 
+	// A LOG YOUNGER THAN THE POLICY IS OWED NONE YET, or every new company
+	// opens on an alarm its first scheduled backup is minutes from clearing. One
+	// whose age nobody knows is judged as old, never excused.
+	for name, tc := range map[string]struct {
+		age  *time.Duration
+		want bool
+	}{
+		"made this second":       {statelog.Age(0), false},
+		"as old as the policy":   {statelog.Age(policy), false},
+		"a minute older than it": {statelog.Age(policy + time.Minute), true},
+		"of an age nobody knows": {nil, true},
+	} {
+		got := statelog.Evaluate(statelog.Reading{BackupMaxAge: policy, LogAge: tc.age})
+		if _, firing := find(got, statelog.KindBackupAge); firing != tc.want {
+			t.Errorf("a log %s with no backup fires = %v, want %v", name, firing, tc.want)
+		}
+	}
+	stale := statelog.Reading{BackupAge: statelog.Age(policy + time.Minute), BackupMaxAge: policy,
+		LogAge: statelog.Age(time.Minute)}
+	if _, firing := find(statelog.Evaluate(stale), statelog.KindBackupAge); !firing {
+		t.Error("a young log excused a backup that is measured and old")
+	}
+
 	// THE MEASURED CASE STILL NAMES ITS AGE, so the two states are told
 	// apart by what the operator reads rather than only by a nil.
 	got = statelog.Evaluate(statelog.Reading{
@@ -1205,8 +1245,8 @@ func TestAnAlarmIsLoggedOnItsTransitionsAndTheGaugeIsALevel(t *testing.T) {
 // AN ENTRY NAMING SEVERAL LOGS IS A LINE PAIR PER LOG.
 //
 // The report carries a measurement taken alike on several logs once, naming
-// them ([statelog.AlarmDomain.Domains]) — a young fleet's missing backup, on
-// every log. That is how it is carried, and nothing about which log lines are
+// them ([statelog.AlarmDomain.Domains]) — a missing backup, on every log. That
+// is how it is carried, and nothing about which log lines are
 // written: each log it names raises its own `alarm_raised`, and one leaving it
 // while the rest stand writes its own `alarm_cleared`.
 //
@@ -1732,6 +1772,34 @@ func TestTheBucketAlarmFiresAtTwiceALogsHeadroom(t *testing.T) {
 		}), statelog.KindObjectsBucketNearCeiling)
 		if fired != c.fires {
 			t.Errorf("%d MiB of %d MiB: fired %v, want %v", c.bytes, c.max, fired, c.fires)
+		}
+	}
+}
+
+// THE WAITING MEMORY'S ALARM FIRES AT FOUR FIFTHS OF EITHER BOUND, the seat's or
+// the company's, once the oldest has waited a day however little waits, and for
+// one record nobody reads; and not on a node that measured nothing. Mutations,
+// each red: judge one bound alone; leave the age out; leave the unread out.
+func TestTheWaitingMemoryAlarmFiresWhereItIsHeldUp(t *testing.T) {
+	t.Parallel()
+	const day = statelog.HarnessMemoryAlarmAge
+	for _, c := range []struct {
+		bytes, max int64
+		seat       float64
+		age        time.Duration
+		unread     int
+		fires      bool
+	}{
+		{79, 100, 0.79, day - time.Second, 0, false}, {80, 100, 0.1, 0, 0, true}, {1, 100, 0.8, 0, 0, true},
+		{1, 100, 0.1, day, 0, true}, {0, 100, 0, 0, 1, true}, {0, 0, 0, 0, 0, false}, {5, 0, 0, 0, 0, false},
+	} {
+		_, fired := find(statelog.Evaluate(statelog.Reading{HarnessMemoryWaits: 1,
+			HarnessMemoryBytes: c.bytes << 20, HarnessMemoryMaxBytes: c.max << 20, HarnessMemorySeatUsed: c.seat,
+			HarnessMemoryOldest: c.age, HarnessMemoryUnread: c.unread,
+		}), statelog.KindHarnessMemoryHeldUp)
+		if fired != c.fires {
+			t.Errorf("%d MiB of %d MiB with a seat at %v, the oldest %s and %d unread: fired %v, want %v", c.bytes,
+				c.max, c.seat, c.age, c.unread, fired, c.fires)
 		}
 	}
 }

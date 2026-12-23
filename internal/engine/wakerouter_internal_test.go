@@ -79,7 +79,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			for _, run := range []sandbox.PendingRun{woken, unwoken} {
 				o := o
 				o.conversation, o.item = tc.conversation, tc.item
-				to, why := routeOf([]sandbox.PendingRun{run}, wake, o, false, worked, noLead)
+				to, why := routeOf([]sandbox.PendingRun{run}, wake, o, false, false, worked, noLead)
 				switch {
 				case tc.rule == ruleNone && (len(to) != 0 || why != stayOtherWork):
 					t.Errorf("%s about %s is for %+v (%q), want none, %q", writer, about, to, why, stayOtherWork)
@@ -117,7 +117,7 @@ func TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt(t *testing.T) {
 			wakeOrigin{conversation: "chat:C2", item: &types.WorkItem{}}, false, stayOtherWork},
 		{"no conversation on either side", sandbox.PendingRun{TurnID: "run-1"}, wake, wakeOrigin{}, false, stayOtherWork},
 	} {
-		if to, why := routeOf([]sandbox.PendingRun{tc.run}, tc.ev, tc.o, tc.worked, nil, noLead); len(to) != 0 ||
+		if to, why := routeOf([]sandbox.PendingRun{tc.run}, tc.ev, tc.o, tc.worked, false, nil, noLead); len(to) != 0 ||
 			why != tc.why {
 			t.Errorf("%s is for %+v (%q), want none, %q", tc.name, to, why, tc.why)
 		}
@@ -184,7 +184,7 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 		if tc.ev == assigned {
 			stays = stayUnsaid
 		}
-		to, why := routeOf(tc.runs, tc.ev, tc.o, false, nil, tc.lead)
+		to, why := routeOf(tc.runs, tc.ev, tc.o, false, false, nil, tc.lead)
 		switch {
 		case tc.want == "" && (len(to) != 0 || why != stays):
 			t.Errorf("%s: for %+v (%q), want none, %q", tc.name, to, why, stays)
@@ -546,7 +546,7 @@ func TestAnUnreadOrRefusedWakeRunsAsATurnOfItsOwn(t *testing.T) {
 	gone := mustRow(t, r.store, "run-1")
 	gone.LaunchID = "job-replaced"
 	memo := newRouteMemo()
-	r.e.routeWake(ctx, "swe", []sandbox.PendingRun{gone}, refused, nil, memo, nil)
+	r.e.routeWake(ctx, "swe", []sandbox.PendingRun{gone}, refused, nil, true, memo, nil)
 	if !memo.done("job-replaced", refused.ID.String()) {
 		t.Error("a refused filing is not decided for its job, so every read files it again")
 	}

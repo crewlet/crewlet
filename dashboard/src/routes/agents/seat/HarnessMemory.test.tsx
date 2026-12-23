@@ -5,7 +5,7 @@
  * queries before it draws one.
  */
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import {
@@ -13,10 +13,16 @@ import {
   HarnessFileRow,
   HarnessFileView,
   HarnessSets,
+  MemoryWaiting,
+  SetLeftOuts,
   TurnReadMarks,
 } from "./HarnessMemory.tsx";
 import { Router } from "~/app/router.tsx";
-import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMemory.ts";
+import type {
+  HarnessFileAnswer,
+  HarnessMemoryFile,
+  HarnessMemoryLeftOut,
+} from "~/contract/harnessMemory.ts";
 
 // THE DELETE CONTROL STANDS IN AS WHAT IT DELETES: its own suite
 // (`HarnessMemoryDelete.test.tsx`) holds the dialog and the press; these hold
@@ -105,7 +111,7 @@ test("a seat whose memory a vendor keeps says where, empty or not", () => {
     <Router>
       <HarnessSets
         handle="ana"
-        sets={[{ harness: "claude-code", files: [], left_out: null }]}
+        sets={[{ harness: "claude-code", files: [], left_outs: [] }]}
         now={NOW}
         vendorKept={[KEPT]}
       />
@@ -125,12 +131,12 @@ test("every harness lists its files by path, kind and writer, closed", () => {
           {
             harness: "claude-code",
             files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
-            left_out: null,
+            left_outs: [],
           },
           {
             harness: "codex",
             files: [file({ path: "AGENTS.md", kind: "instructions" })],
-            left_out: null,
+            left_outs: [],
           },
         ]}
         now={NOW}
@@ -278,42 +284,116 @@ test("a count that stopped says over that many more", () => {
   expect(screen.getByText("Read words by over 56 more")).toBeTruthy();
 });
 
-// WHAT A SET'S NEWEST APPLY LEFT OUT heads its panel, each file by why in
-// words (a newer build's reason as it came), with the turn whose take it was.
-test("a set's left-out files head its panel with their reasons and turn", () => {
+/** One line of what a set's takes left out, by the newest take alone. */
+function leftOut(over: Partial<HarnessMemoryLeftOut> = {}): HarnessMemoryLeftOut {
+  return {
+    path: "notes.md",
+    why: "delivered",
+    size: null,
+    files: 1,
+    takes: 1,
+    turn_id: TURN,
+    at: new Date(NOW).toISOString(),
+    newest: true,
+    ...over,
+  };
+}
+
+// WHAT A SET'S TAKES LEFT OUT heads its panel, the newest take's files by why
+// in words (a newer build's reason as it came) with the turn whose take it was
+// and when it was recorded, how many takes left it out, and what only earlier
+// ones did under it as past, at a press where there are many.
+//
+// Mutations, each red: draw one line for a file two reasons left out; say no
+// count; draw the past inside the warning; say it was applied, which a dropped one never is.
+test("a set's left-out files head its panel, the newest take's as a warning", () => {
+  const OLDER = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c22";
+  const past = (path: string) =>
+    leftOut({ path, why: "unapplied", newest: false, turn_id: OLDER, at: "2026-12-13T10:00:00Z" });
   render(
     <Router>
-      <HarnessSets
-        handle="ana"
-        sets={[
-          {
-            harness: "claude-code",
-            files: [file()],
-            left_out: {
-              turn_id: TURN,
-              at: new Date(NOW).toISOString(),
-              files: [
-                { path: "skills/deploy/SKILL.md", why: "delivered", size: null },
-                { path: "notes.md", why: "some_newer_reason", size: null },
-                { path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024 },
-              ],
-              more: 2,
-            },
-          },
+      <SetLeftOuts
+        lines={[
+          leftOut({ path: "skills/deploy/SKILL.md" }),
+          leftOut({ path: "notes.md", why: "some_newer_reason" }),
+          leftOut({ path: "notes.md", why: "removal_held" }),
+          leftOut({ path: "state.sqlite", why: "store_refused", size: 38 * 1024 * 1024, takes: 9 }),
+          leftOut({ path: "", why: "", files: 2 }),
+          ...["a.md", "b.md", "c.md", "d.md", "e.md"].map(past),
         ]}
         now={NOW}
-        vendorKept={[]}
       />
     </Router>,
   );
-  expect(screen.getByText("Left out of the last apply")).toBeTruthy();
+  expect(screen.getByText("Left out of its memory")).toBeTruthy();
   expect(screen.getByText(/among the launch's or its harness's own files/)).toBeTruthy();
+  expect(screen.getAllByText("notes.md")).toHaveLength(2);
   expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
   expect(screen.getByText(/38 MiB, a database that could not be rebuilt/)).toBeTruthy();
-  expect(screen.getByText("and 2 files more")).toBeTruthy();
-  expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
+  expect(screen.getByText("recorded just now, 9 times in all")).toBeTruthy();
+  expect(screen.getByText("2 files, not named")).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: TURN })[0]?.getAttribute("href")).toContain(
     `session=${TURN}`,
   );
+  expect(screen.getByText("Left out by earlier runs")).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: OLDER })).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+  expect(screen.getAllByRole("link", { name: OLDER })).toHaveLength(5);
+});
+
+// THE WARNING GOES WITH A TAKE THAT LEFT NOTHING OUT: what earlier ones did stays
+// readable, as past.
+//
+// Mutation: warn of a line no newest take left out.
+test("what only earlier takes left out is listed and warns of nothing", () => {
+  render(
+    <Router>
+      <SetLeftOuts lines={[leftOut({ newest: false })]} now={NOW} />
+    </Router>,
+  );
+  expect(screen.queryByText("Left out of its memory")).toBeNull();
+  expect(screen.getByText("Left out by earlier runs")).toBeTruthy();
+  expect(screen.getByText("notes.md")).toBeTruthy();
+});
+
+// MEMORY THAT WAITS IS SAID WITH ITS RUNS AND ITS AGE, what cannot be read apart,
+// and a store that did not say as not known; where nothing waits, nothing is.
+//
+// Mutations, each red: say nothing of the unread; draw null as none; draw none
+// as a warning.
+test("what waits of a seat's memory is said, and not known is not none", () => {
+  const since = new Date(NOW - 2 * 60 * 60 * 1000).toISOString();
+  render(<MemoryWaiting waiting={{ runs: 3, since, unread: 1 }} now={NOW} />);
+  expect(screen.getByText(/What 3 runs saved waits/).textContent).toContain("taken 2 hours ago");
+  expect(screen.getByText(/1 waiting record cannot be read/)).toBeTruthy();
+  cleanup();
+  render(<MemoryWaiting waiting={null} now={NOW} />);
+  expect(screen.getByText(/waits to be applied is not known/)).toBeTruthy();
+  cleanup();
+  const { container } = render(
+    <MemoryWaiting waiting={{ runs: 0, since: null, unread: 0 }} now={NOW} />,
+  );
+  expect(container.textContent).toBe("");
+});
+
+// NOT KNOWN IS NOT NONE: an older data node sends no list, and the panel says so,
+// where a set whose takes left nothing out says nothing.
+test("left-outs an older data node does not send are said not to be known", () => {
+  const sets = (left_outs: [] | null) => (
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[{ harness: "claude-code", files: [file()], left_outs }]}
+        now={NOW}
+        vendorKept={[]}
+      />
+    </Router>
+  );
+  render(sets(null));
+  expect(screen.getByText(/What its runs left out is not known/)).toBeTruthy();
+  cleanup();
+  render(sets([]));
+  expect(screen.queryByText(/left out/i)).toBeNull();
 });
 
 // A DELETE ON EVERY FILE, AND ON EVERY KEYED ENTRY OF ONE OPENED: a part with no
@@ -356,7 +436,7 @@ test("a skill lists its files under one delete of its directory, and they offer 
               file({ path: "skills/deploy/SKILL.md", ...inSkill }),
               file({ path: "skills/deploy/run.sh", ...inSkill }),
             ],
-            left_out: null,
+            left_outs: [],
           },
         ]}
         now={NOW}

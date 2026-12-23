@@ -62,7 +62,7 @@ func (e *Engine) buildArtifactUploads() (*artifactupload.Service, error) {
 	case e.router == nil:
 		return nil, fmt.Errorf("%w: it reaches no artifacts estate", ErrNoUploads)
 	}
-	runtimes, err := embeddedReleases(runtimeTree)
+	runtimes, err := embeddedReleases(static.FS(), runtimeTree)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (e *Engine) artifactLimits() artifacts.Limits {
 // embeddedKits is the artifact kit releases this build embeds, read once: the
 // tree is compiled into the binary.
 var embeddedKits = sync.OnceValues(func() (artifactupload.ReleaseSet, error) {
-	return embeddedReleases(kitTree)
+	return embeddedReleases(static.FS(), kitTree)
 })
 
 // kitVersion is the newest artifact kit release this build embeds, the one
@@ -134,9 +134,11 @@ func kitVersion() string {
 	return kits.Latest()
 }
 
-// embeddedReleases is the releases one embedded tree holds.
-func embeddedReleases(dir string) (artifactupload.ReleaseSet, error) {
-	tree, err := fs.Sub(static.FS(), dir)
+// embeddedReleases is the releases one tree of the embedded files holds: none,
+// and no error, where the build embedded no such directory, as a plain `go
+// build` may embed no page runtime (package static).
+func embeddedReleases(embedded fs.FS, dir string) (artifactupload.ReleaseSet, error) {
+	tree, err := fs.Sub(embedded, dir)
 	if err != nil {
 		return artifactupload.ReleaseSet{}, fmt.Errorf("engine: the embedded tree %s: %w", dir, err)
 	}

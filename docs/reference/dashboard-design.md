@@ -899,11 +899,11 @@ a screen, and every workspace and section the code declares is below.
 | `#/settings/delegated-decisions` | **Settings › Delegated decisions** ([Delegated decisions](../guides/delegated-decisions.md)): whether delegation is on, each rule as the engine numbers it (the kinds it delegates, its delegates, the people it escalates to, the paths a merge or deploy rule always puts to people and its spot-check rate), the limits the engine holds every delegate to, then the digest (what delegates decided on one company day, the last whole one unless `day=` names another), the spot-checks and the flagged denials of the week before, one toolbar narrowing all three and each list's foot saying how many of its rows it shows and whether the log held more (`delegated_decisions`) *(an administrator's and the people a rule escalates to; the engine refuses anybody else, so the row names no grant)*. The switch, **Add a rule** and each rule's change and removal write the `delegated_decisions` block (`PATCH /config`), an administrator's; the rule sheet offers the company's GitHub repositories, branches and check names (`delegated_repositories`, `delegated_branches`, `delegated_checks`) | `day=` (a company day, `2026-11-09`) · `q=` · `verdict=allow\|escalate\|deny` · `by=agent\|person\|engine` |
 | `#/settings/repo-configs` | **Repository configs**, every repository config an agent seat trusts ([`trust_repository_config`](../guides/tools-and-mcp.md)): the repository, the branch and commit it was read at, the harness, the digest and what each config directory held, who trusted it, when and why, narrowed by a search, each revoked after asking *(needs Admin access)* | |
 | `#/settings/audit` | **Audit log**: every write a person or a token made, every call they made at runtime and every watch and take of an agent's browser, the identity estate's own trail, every artifact's history (an administrator's read of somebody's private artifact said in words), and every configuration revision labelled with the kind of writer it recorded (`agent`, `human`, `operator` or `system`) *(needs Admin access)*. Where the company's plan [withholds the audit log](../guides/operate.md#withholding-features), the notice with the plan link alone, and where it withholds the export, the export's press answers with that notice. No detail route | `window=` · `actor=` · `kind=worklet\|doclet\|config\|credentials\|runtime\|identity\|artifacts` |
-| `#/settings/nodes` · `#/settings/nodes/{node}` | **Nodes**, leases (each seat's holder and **since** when), duties, config rollout, and the fleet broker's members as the nodes advertise them and as its metadata group counts them *(needs Admin access)* | |
+| `#/settings/nodes` · `#/settings/nodes/{node}` | **Nodes**: how much of each one's CPU, memory and fullest disk is in use, with every figure of its machine on its page and in its peek, no bar coloured by its fill (the alarm table judges), and under it what is using it: the engine, each run by its agent (leading to its executor), each check and everything else, the most memory first; leases (each seat's holder and **since** when), duties, config rollout, and the fleet broker's members as the nodes advertise them and as its metadata group counts them *(needs Admin access)* | |
 | `#/settings/config` · `#/settings/config/revisions` · `#/settings/config/revisions/{id}` | **Configuration** *(needs Admin access)*: `revisions` lands on the History lens; one revision's page draws no lenses. The Active lens's **Edit** (the document as YAML, a file importable over it, checked with `PUT /config?dry_run=true` before it is saved) and **Reload** (`POST /config/reload`), and a revision's **Revert to this revision** on its page and its peek (`POST /config/revisions/{id}/revert`, shown the diff it applies), each asked first and carrying the summary the person writes | `lens=active\|entities\|audit\|diff` |
 | `#/settings/gitlet` | **Settings › Gitlet**, Gitlet as an administrator runs it: the code log's row of the retention report (its ceiling, what it holds and the trim's terms, drawn as Backups & retention draws it), Gitlet's alarms firing on every node from the fleet's node rows, the longest-standing first, the configuration's scratch policy and identity domain, each unset field beside the default it reads as, and every protected repository's rules, a page at a time from the engine's listing of the protected repositories (`code_repos` with `protected`) — what each lets a push do and what its merge gate asks, the gate read from the repository's detail (asked for by name, `gates`) once, as its fold is first opened, who last set each rule and when (the same detail's `rule_sources`: a seat, a person or a credential, or the company document), and which surface sets its rules *(needs Admin access; not offered where the company hosts no code)*. Read-only | |
 | `#/settings/backups` · `#/settings/backups/{domain}` | **Backups & retention**: take a backup, what the fleet has backed up and the backup history, each state-log domain and what holds its trim; one domain *(needs Admin access)*. Its alarm list draws every standing alarm but the model, MCP and Gitlet kinds, which it names in one line with a link to the section that answers each (`lib/alarms.ts`, `alarmHome`). Domains live only under `backups/` | `at=alarms` (brings the alarm list into view) |
-| `#/settings/diagnostics` | **Settings › Diagnostics**, Admin's: the switch for [engine issue reports](../guides/engine-issue-reports.md) (`diagnostics.issue_reports.enabled`, written as any setting is: checked first, held on a warning it introduces until Save anyway, and marked applying until this node applies it) with what a report sends and what it never does, a plain notice where this build stays inert, the Reports list (defect, fingerprint, first sent, status, the relay's issue link, and the exact bytes sent), and a preview of each class's report built as a real one is |
+| `#/settings/diagnostics` | **Settings › Diagnostics**, Admin's: the switch for [engine issue reports](../guides/engine-issue-reports.md) (`diagnostics.issue_reports.enabled`, written as any setting is: checked first, held on a warning it introduces until Save anyway, and marked applying until this node applies it) with what a report sends and what it never does, a plain notice where this build stays inert, the list of the bugs the engine found in itself (defect, fingerprint, first found, status, the relay's issue link, and its report as it was sent or kept), and a preview of each class's report built as a real one is |
 | `#/settings/storage` | **File storage**, where the company's files are kept (the object store's backend, as a settings table row with its key), its collector's last passes from the fleet's own record, and the company's storage against the plan's quotas (`artifacts.limits`: artifact files, artifacts and datastores, each a figure over its ceiling with a bar, counted over every artifact, private ones and the trash included) *(needs Admin access)* | |
 | `#/account` | **Account**, the signed-in reader's own page, opened from the reader's own name in the user block at the sidebar's foot, from its menu (it has no sidebar row) or `g u`: the profile the directory holds and the reader's access, "Your access" (an administrator changes both), the password (changed with the current one, which ends every other session and personal token and keeps this browser), the second factor and recovery codes, where they are signed in (this browser marked, any other signed out by name, or everywhere), and their personal access tokens (minted, the value shown once, and revoked). A credential that is not a person's, a Tier A token's session whether or not it is bound to a seat, is told what it is and offered none of it, and asks the directory nothing; the engine answers a seat-bound token's session with a person's `kind`, so the page reads the login's grammar (`ownsAccount` in `lib/login.ts`) | |
 | `#/login` | **Sign in** *(outside the frame)* — a login or address and a password, the second factor when the engine asks for it, or an API token exchanged for a one-hour session | `next=` — where to go once signed in: a hash route of this dashboard, and anything else lands on Home; `login=` fills the login, and `after=reset` says the password was just set — what a reset link's own **Sign in** sends. Neither is a credential |
@@ -1891,7 +1891,7 @@ The **current turn** card shows where the turn is: Context, Execute ("in its box
 Beside it are the seat's open work (the five most urgent, and "All n") and its turns per company day over the fortnight the delta spans, today in the accent. The side column is:
 
 - **About**: the goal to three lines and the first three responsibilities to two each, as inline markdown, and "Show all" where that cut anything. A charter is the seat's prompt text and is never summarised.
-- **Setup**: the model chain and tool grants from the org projection, which carries both only to an admin (both derive from the seat's configuration); anybody else is told Admin access shows them, not that the seat has none. The sandbox, placement and workers come from the company document, read by an admin, or for the lead of the seat's unit from the seat's own entity and its home unit's (`GET /config/roles/{handle}`, `GET /config/units/{key}`), which the engine admits a lead to; anybody else is never asked and is told they are unread, with the access that reads them, or absent when the active revision names no seat by this handle. The node holding the seat now: the fleet's lease, asked only of an admin; for anybody else what the health push says, this node by name or "another node" (the seat's peek says it too). And Edit.
+- **Setup**: the model chain and tool grants from the org projection, which carries both only to an admin (both derive from the seat's configuration); anybody else is told Admin access shows them, not that the seat has none. The sandbox, placement and workers come from the company document, read by an admin, or for the lead of the seat's unit from the seat's own entity and its home unit's (`GET /config/roles/{handle}`, `GET /config/units/{key}`), which the engine admits a lead to; anybody else is never asked and is told they are unread, with the access that reads them, or absent when the active revision names no seat by this handle. The node holding the seat now: the fleet's lease, asked only of an admin; for anybody else what the health push says, this node by name or "another node" (the seat's peek says it too). What each run uses, for an admin: the most memory and CPU any of the seat's last ten runs used, and the CPU one used on average, off the same fleet read, with how many runs that is; "Not measured yet" where none was. And Edit.
 - **Schedules**.
 
 A person's Overview is **Their day**, or **Your day** on your own seat (with the way to your Inbox and My work):
@@ -4872,21 +4872,21 @@ Add checks the whole company with the server in it (the create-only `PUT /config
 
 **Models** is a card headed by its glyph, title and one line (*A model and its sign-in: a plan, an API key or a gateway.*), a row per model: its harness's mark, key and model; status, its word and dot on one line with when it changes in the tooltip ("Sitting out, back in 52 minutes"); its usage limits; how it signs in, the method alone; when it last answered; its menu. The model's page names the secret it reads.
 
-**Fleets** is a card of one table of parents and children, the kit's `OrgTable`: each fleet a row with its name and an add control that opens its Settings at Members, its status (*n/m ready*, toned by how many, or *Empty*), its utilization strategy (*Balanced* over *Within N points*, or *Sequential* over *In order*), its usage averaged over its plans, who it serves now (faces, their names on hover) and **More actions** (Settings, Delete fleet). Its members are child rows, each read as the Models table reads its model, with a trash to remove it and, in a Sequential fleet, a handle to drag (or Alt with Up or Down on its row). A fleet with no members has one *No members yet* row. `default-fleet`, which the engine makes, is listed like any other and never deleted: its **More actions** holds Settings alone. **Create fleet** is the card's primary action. A fleet with no member that can take work raises one alarm above the card, naming who waits and the first room. Removing a member says who moves to the other members, who waits where it was the last, and who stays pinned to it, then offers Undo; deleting a fleet moves whoever runs on it to another fleet or a model of its class, or to the default fleet, as one revision.
+**Fleets** is a card of one table of parents and children, the kit's `OrgTable`: each fleet a row with its name and an add control that opens its Settings at Members, its status (*n/m ready*, toned by how many, or *Empty*), its utilization strategy (*Balanced* over *Within N points*, or *Sequential* over *In order*), its usage averaged over its plans, who it serves now (faces, their names on hover) and **More actions** (Settings, Delete fleet). Its members are child rows, each read as the Models table reads its model, with a trash to remove it and, in a Sequential fleet, a handle to drag (or Alt with Up or Down on its row). A fleet with no members has one *No members yet* row. `default-fleet`, which the engine makes, is listed like any other and never deleted: its **More actions** holds Settings alone. **Create fleet** is the card's primary action. A fleet with no member that can take work raises one alarm above the card, naming who waits and the first room. Removing a member says who moves to the other members, who waits where it was the last, and who stays pinned to it, then offers Undo; deleting a fleet moves whoever runs on it, as one revision, to any fleet or model that takes their work, from the same picker as *Runs on*: it opens on a fleet that runs only the same models, else on the fleet's first member, else on the default fleet, so a delete confirmed at a glance changes nobody's model.
 
-**Who runs on which model** is a card of one table: Ask Crewlet, the Advisor and every seat, sorted by name, each with its picker under *Runs on* and its *Status*. A seat opens to a row per job the engine resolves for it, named by the org editor's words (`lib/seatJobs.ts`). Every picker lists **Fleets** (each with how many of its members have room, the default saying *Default*) then **Models** (each with its condition in one column at the row's end, a fast model marked in the pickers of a job with a deadline); a fleet with no members is an ordinary choice, and a seat on one reads *No members yet*. A seat whose jobs differ reads *Mixed* and its status is its worst job's. A member reads every value in a picker that does not open.
+**Who runs on which model** is a card of one table: Ask Crewlet, the Advisor and every seat, sorted by name, each with its picker under *Runs on* and its *Status*. A seat opens to a row per job the engine resolves for it, named by the org editor's words (`lib/seatJobs.ts`), and the job with a deadline says so under its name (*On a deadline, so pick a fast model*): no model is marked fast, since its name does not say so. Every picker lists **Fleets** (each with how many of its members have room, the default saying *Default*) then **Models** (each with its condition in one column at the row's end); a fleet with no members is an ordinary choice, and a seat on one reads *No members yet*. A seat whose jobs differ reads *Mixed* and its status is its worst job's. A member reads every value in a picker that does not open.
 
-- Every model is named in full on a picker's trigger and each option: harness mark, key and, quieter, the model it runs by name ("sub-4 · Claude Opus 5.5"), read from the entry's model id through the engine's `llm_models` answer (the harness's aliases with the version each follows, and the public catalogue's names); an id nothing names is said as itself. The list's model line, a model's page and the wizard's Review name it the same way.
+- Every model is named in full on a picker's trigger and each option: harness mark, key and, quieter, the model it runs by name ("sub-4 · Claude Opus 5.5"), read from the entry's model id through the engine's `llm_models` answer (the model each of the harness's own names runs, and the public catalogue's names); an id nothing names is said as itself, and so is a harness's own name on a cloud account or a gateway, which may run it as another model. The list's model line, a model's page and the wizard's Review name it the same way.
 - Every pick asks once (*Move <name> to <target>?*, from where to where, any fallback the write drops), then saves. A helper's writes its one key in a step (the dry run, then the write under the revision it read) and lists a model no helper can run on disabled beside the engine's reason. A seat's writes the document: every job writes `llm` alone and clears the satellites; one job writes its own field. While the confirm is open the row says what it ran on (*Was …*).
 - With no model there is nothing to pick, so the page draws one empty state in place of the tiles, the table and the cards: *No model yet*, what a model is in one line and, for an admin, **Add model**. Nothing else stands in it.
 
-**The fleet flow** is a page of its own, as the wizard is: *Create a fleet* or *Edit <fleet>*, with the steps Members (a framed checkbox per model, another class held with *Runs <class>; this fleet runs <class>.*; the name follows the first member's class until typed), Utilization (*Balanced* or *Sequential* with a moving diagram, Sequential adding its order) and Review. Creating a fleet moves no seat; a fleet with no members is created, and gains them from its Settings.
+**The fleet flow** is a page of its own, as the wizard is: *Create a fleet* or *Edit <fleet>*, with the steps Members (a framed checkbox per model, saying how it signs in and the model it runs; one on another harness held with *Runs on <harness>; this fleet runs on <harness>.*; the name follows the first member's model until typed), Utilization (*Balanced* or *Sequential* with a moving diagram, Sequential adding its order) and Review. Creating a fleet moves no seat; a fleet with no members is created, and gains them from its Settings.
 
 A model's page (`models/{id}`) has its sign-in (the route, the secret, when and by whom stored, its expiry, and on a harness login each node's state with the command that makes it there), its sit-out with **Retry now** and **Clear sit-out** for every model on its plan, its last answer and failure, usage over seven days, limits, and every place that runs on it, grouped by category with backups apart and Ask Crewlet and the Advisor named. **Test** runs the harness's own checks on the answering node and says each in words. A Codex model signs in with a device code: the page shows the address and code and follows the session until it ends.
 
 **Remove** says in one line what uses the model ("Used by 9 seats, Ask Crewlet, and the Advisor.", or that nothing does) and asks one question, where all of it moves: a model that fits every place, or Leave unset. It preselects a model only where every place already runs on it (a backup in its field, another of the seat's jobs, the other helper's model); otherwise it asks, *Choose a model*, and holds the button. *Choose per seat* opens a row per place, its name (a seat's jobs in the page's categories) and a picker, for the rare split. The list is read (`GET /config/llm-providers/{id}/references`), never asked as a refused dry run, and each complete set of moves is checked with a dry run as it changes; a refusal is said in its own words under the choice. A removal that moves everything to another model needs only the button; one that turns Ask Crewlet off, runs the Advisor with no model, or leaves seats with no model at all (the last model) asks for one tick of a box that says so. The model and every move are removed as one revision, and no config path is printed. Its own stored secrets (the ones nothing else reads, as the references read lists them) go with it by default, said in one ticked line naming them ("Delete its secret ANTHROPIC_API_KEY_SONNET"); one another model or setting still uses is said to stay. A caller the engine refuses `secrets.write` is told the secrets stay and that an admin deletes them in Settings › Secrets, and the model is removed without them. A secret the engine could not delete is said in the toast after the removal, with where to delete it.
 
-**Adding and editing a model is one wizard**, a page of its own in place of the list: the name and harness (fixed once the model exists), how it signs in, the model (the harness's aliases, each with the version it resolves to on the vendor's service where the engine knows it, the public catalogue's models, or any name as text), where it runs a seat's executor (for a harness with a runner), its limits, and a review of exactly what changes (where adding a model offers to add it to the default fleet, on where it runs that fleet's class; a company's first model always joins it, with every seat job and both helpers on no fleet set to the default fleet rather than pinned to it), where the test call is run with its button and said in one line (the failure's own words, the engine's detail on hover).
+**Adding and editing a model is one wizard**, a page of its own in place of the list: the name and harness (fixed once the model exists), how it signs in, the model (the harness's own names, each saying the model it runs today as the harness on the answering node reports it, the public catalogue's models, or any name as text), where it runs a seat's executor (for a harness with a runner), its limits, and a review of exactly what changes (where adding a model on the default fleet's harness offers to add it to that fleet, ticked where the fleet is empty or runs that very model, and otherwise naming what it runs; a company's first model always joins it, with every seat job and both helpers on no fleet set to the default fleet rather than pinned to it), where the test call is run with its button and said in one line (the failure's own words, the engine's detail on hover).
 
 **Finish and save** stands beside Continue from the first step where nothing the model needs is missing, so optional steps keep their defaults; on Review it is the primary action. It runs the test call where it has not passed (a new device sign-in has nothing to test until saved), the engine's check, then the save; a model saved after its test passed reads as having answered. A company with no place to run coding gets this engine's host, set up by the save of its first coding model, as Where it runs and Review say. A reload with something typed asks first. A pasted credential is tested before anything is stored and sealed before the document that names it is written; the document is checked with a dry run against the revision it edits and stored with `If-Match`, so a colleague's save in between is a conflict to re-read. A model joining the default fleet is written into it in the same revision as the model.
 **Secrets** lists the names the fleet holds, their key ids and provenance, and
@@ -5016,13 +5016,17 @@ design, reads as one sentence, not a table of `sole_node`).
 
 The record reads `backups`. **Take a backup** asks the node serving the page for
 a copy (`POST /backup`) in a directory on **that node's host**; the dialog names
-the host first, since nothing is downloaded. It offers a fresh directory beside
-that node's last copy when it has one (stamped to the second, never one a backup
-already went to, nothing when that copy sat directly under `/`). A relative path
-is refused before the round trip; the engine's refusal of a directory (occupied,
-or one its host cannot create or write) is said on the field.
+the host first, since nothing is downloaded. On a node with a schedule the field
+starts blank and may stay so: the copy then goes with that schedule's own, and the
+notice says where. On any other it offers a fresh directory beside that node's
+last copy when it has one (stamped to the second, never one a backup already went
+to, nothing when that copy sat directly under `/`), and one has to be named. A
+relative path is refused before the round trip; the engine's refusal of a
+directory (occupied, or one its host cannot create or write) is said on the field.
 - A backup already running on that node (`409 backup_running`) is said as that,
   not as a failed copy.
+- A disk with no room for it (`507 backup_no_room`) is said with the engine's
+  hint, which names how much the backup needs and how much is free.
 - A refusal the fleet's own state causes shows the engine's own hint: an object
   store that did not answer (`503 objects_unreachable`), a newer build's record
   on a log the backup replays (`409 record_unreadable`), a record signed under a
@@ -5035,13 +5039,31 @@ not stop the copy, and the outcome arrives as a notice either way. Figures:
 - **Oldest backup in use**: the oldest any log's trim reads (each log reads the
   newest counted backup covering it, so under `operator` there is one per log
   acknowledged; the stalest is the one the backup-age alarm leads with).
-- **Backups that count**: the `backup_floor` policy in words ("Any node's" or
-  "Confirmed only").
-- How many were requested and failed, over the span the event log reads (named
-  from the `event_history_seconds` the engine reports, not written into the
-  screen, or "in the newest N" when the history filled its page).
-- **Backup owner** (`retention.backup_owner`, "Nobody named" where nobody is,
-  with where that is set in words).
+- **Backup runs**: how many ran and failed, and how many failed their test
+  restore where any did, over the span the event log reads (named from the
+  `event_history_seconds` the engine reports, not written into the screen, or "in
+  the newest N entries" when the history filled its page).
+
+**Backup schedule** is a row per data node, drawn even where nothing is backed up
+yet: where it stands in words, when it next takes one, when one last passed its
+test restore, how often, how many it keeps, their size and the directory. "Off" (a
+schedule somebody switched off) and "Not reported yet" are two rows, never one. A
+backup that was due and is not there is a warning only for what does not pass by
+itself, no room and a copy that failed, and its row then says since when, why, and
+what to do; a node waiting for another backup, catching up or stopping says so and
+asks for nobody. **Tested** is a time, "Not yet", or a warning with its reason under
+the row: "Failed", "No room", "Not run", or "Overdue" once the node calls its
+backups unproven, which is what the Advisor sends a person here for. One backup that
+failed says that another is taken and tested by itself; what keeps that from
+happening is said instead of it. **Copied** is when the newest backup in the node's
+bucket was taken, "Copying now", "Not yet", "No bucket", or a warning with the
+bucket's own words under the row: "Failed", or "Overdue" once the node says one has
+waited more than a day. A **Bucket** column names the place, only where some node has
+one.
+
+**Backup policy** has **Backups that count**, the `backup_floor` policy in words
+("Any node's verified copy" or "Copies an operator confirmed"), and **Backup
+owner** (`retention.backup_owner`) only where somebody is named.
 
 **An alarm or a trim check the page can clear says so first**: the backup alarm
 points at Take a backup, the backup check links the dialog that takes one, and
@@ -5059,9 +5081,13 @@ and the two lists are not drawn. Otherwise:
   acknowledgement, never 0), reach, and whether the trim counts it. A row reads
   **counted · newest** where some log's trim reads it (the engine's choice, not
   the latest date), so a newer copy nobody verified reads **not verified**.
-- **Backup history**: every backup a person asked any node for over the event
-  log's 30 days, with the node that holds it, the person, the directory and
-  whether its manifest was written. A failure is drawn as one.
+- **Backup history**: every backup over the event log's 30 days, with the node
+  that holds it, the person who asked or "On schedule", the directory and whether
+  its manifest was written; and every test restore, naming itself in its outcome
+  ("Test passed", "Test failed") beside the backup it read. A failure is drawn as
+  one, and what nobody asked for says why under its row: whoever asks for a backup
+  is told as it fails, and nobody was there for that one. "Test not run" is a
+  warning: it says nothing about the backup.
 
 Neither table is derived from the other: the register keeps only each node's
 newest point and each log's newest acknowledgement, so a failed night shows in
@@ -5260,20 +5286,22 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
 static/dashboard/           THE BUILD OUTPUT — what the binary embeds, never
                             committed
 static/artifacts/           the third build target's output — the page runtime and
-                            the artifact kit — committed, and embedded beside it
+                            the artifact kit — embedded beside it; every kit and
+                            older runtime contract is committed
 static/protocol/            the second's, the wire protocol alone — never
                             committed, and embedded nowhere (see below)
 ```
 
-**The dashboard's build is not committed**: its names are content-hashed, so every change rewrote it and conflicted with every other. The make targets, CI and the images build it, a release's tag names a commit that carries it, and an engine built without it serves a page saying how to get it ([Installation](../getting-started/installation.md)). `static/artifacts` is committed, because a published page keeps the kit version it was made with; CI rebuilds it and fails on any difference, and on a commit that carries the other two trees (`make dashboard-check`).
+**The dashboard's build is not committed**: its names are content-hashed, so every change rewrote it and conflicted with every other. The make targets, CI and the images build it, a release's tag names a commit that carries it, and an engine built without it serves a page saying how to get it ([Installation](../getting-started/installation.md)). The page runtime is built the same way. Every kit version and every older runtime contract is committed, because a published page keeps the ones it was made with and a build writes only the newest; CI rebuilds `static/artifacts` and fails on any difference, and on a commit that carries the rest of the build (`make dashboard-check`).
 
 | To | Run |
 |---|---|
 | change the dashboard | edit `dashboard/src` and commit it; `make crewlet` builds an engine with it |
-| change the page runtime or the artifact kit | `make dashboard && git add -A -- static/artifacts` — then commit it with your source change |
+| change the page runtime | edit `dashboard/src/runtime` and commit it, as above; a change a page could tell apart moves `RUNTIME_CONTRACT`, and `static/runtime_test.go` says how to commit the contract it leaves behind |
+| move the artifact kit | `make dashboard && git add -A -- static/artifacts`, and append the version to the ledger in `static/kit_test.go` |
 | develop against a running engine | `make dashboard-dev` (proxies to `localhost:8000`) |
 | run its suites | `make dashboard-test` |
-| check the committed artifact tree is current | `make dashboard-check` |
+| check the committed kits are current, and that no build is committed | `make dashboard-check` |
 
 **The dev server forwards exactly what the source reaches.** `make
 dashboard-dev` proxies to an engine on `localhost:8000`, and
@@ -5681,9 +5709,9 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     `--color-text-tertiary` (6.1–6.6:1). Ten marks remain on the faint rung (two
     tree characters, a breadcrumb slash, four icons, three icon-only controls),
     each named in `styles/rungs.test.ts` with the reason it is one.
-17. **Commit the source, never the dashboard's build.** Only
-    `static/artifacts` is committed, and only a change to the page runtime or
-    the kit's version moves it (`make dashboard-check`).
+17. **Commit the source, never the dashboard's build.** Of what a build
+    writes, only a new version of the artifact kit is committed
+    (`make dashboard-check`).
 18. **Everything the page runs or loads is its own bundle.** The engine serves
     the shell under a Content-Security-Policy allowing scripts, styles, fonts,
     images and connections from this origin only (images also as `data:`, and

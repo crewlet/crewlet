@@ -800,10 +800,12 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 					"it is omitted")
 			force = fs.Bool("force", false,
 				"re-anchor although this node may not be the most caught-up "+
-					"on the stream its rows came from, or the positions "+
-					"register cannot be read. It never overrides a peer that "+
-					"has already re-anchored the stream: that peer's rows are "+
-					"the fleet's history in the new generation, and this node "+
+					"on the stream its rows came from, the positions "+
+					"register cannot be read, or the vectors' or usage log no "+
+					"longer holds records these rows lack. It never overrides a peer that "+
+					"has already re-anchored the stream, or another one: that "+
+					"peer's rows are the fleet's history in the new generation, "+
+					"and this node "+
 					"adopts its snapshot instead")
 			discard = fs.Bool("discard", false,
 				"re-anchor a RESTORED log although it holds records this "+
@@ -847,6 +849,9 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Nothing    string                `json:"nothing_to_reanchor"`
 		Discards   *statelog.TailRecord  `json:"discards"`
 		Discarding string                `json:"discarding"`
+		Splitting  string                `json:"splitting"`
+		Lacking    string                `json:"lacking"`
+		OwnCopy    bool                  `json:"own_copy"`
 	}
 	if err := client.get(ctx,
 		"/worklet/retention/reanchor?stream="+url.QueryEscape(ask.stream), &status); err != nil {
@@ -870,6 +875,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "There is nothing to re-anchor: %s\n", status.Nothing)
 			return errors.New("nothing to re-anchor")
 		}
+		if status.Splitting != "" {
+			// NOR ONE NO FLAG LETS THROUGH.
+			fmt.Fprintf(stdout, "%s\n", status.Splitting)
+			return errors.New("another node already re-anchored a log")
+		}
+		reanchorStandings(ctx, client, stdout)
 		flags := ""
 		if status.Discards != nil {
 			// WHAT IT WOULD DISCARD, before the command that would: the
@@ -878,8 +889,13 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "%s\n\n", status.Discarding)
 			flags = " -discard"
 		}
+		if status.Lacking != "" {
+			// AND WHAT IT WOULD GO ON WITHOUT, for the same reason.
+			fmt.Fprintf(stdout, "%s\n\n", status.Lacking)
+			flags += " -force"
+		}
 		fmt.Fprintf(stdout, "%s\n\nRe-run with:\n  crewlet retention reanchor "+
-			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor),
+			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy),
 			status.Stream, instant, flags)
 		return errors.New("confirm the stream's own created_at")
 	}
@@ -905,11 +921,14 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	}
 	from := fmt.Sprintf("from its first surviving record, after sequence %d",
 		answer.Cursor)
-	switch answer.Case {
-	case statelog.ReanchorRestored:
+	switch {
+	case answer.Case == statelog.ReanchorRestored && status.OwnCopy:
+		from = fmt.Sprintf("from the first record written since the restore, after sequence %d",
+			answer.Cursor)
+	case answer.Case == statelog.ReanchorRestored:
 		from = fmt.Sprintf("from its end, after sequence %d, replaying none of "+
 			"the records the restored copy kept", answer.Cursor)
-	case statelog.ReanchorAbandoned:
+	case answer.Case == statelog.ReanchorAbandoned:
 		from = fmt.Sprintf("from this node's own checkpoint, after sequence %d, "+
 			"with every record of the generation the evicted node abandoned void",
 			answer.Cursor)
@@ -926,6 +945,24 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	return nil
 }
 
+// reanchorStandings prints, before the first reanchor, every log that lost records
+// and how far each node's rows reach on it ([retentionLostTails]). The transition
+// moves one log, and the other nodes then replace their whole database: which node
+// is chosen decides about every log at once. Unread, it says so, never that there
+// is no other.
+func reanchorStandings(ctx context.Context, client *nodeClient, stdout io.Writer) {
+	var report retentionReport
+	if err := client.get(ctx, "/query/retention", &report); err != nil {
+		fmt.Fprintf(stdout, "Couldn't read how far each node's rows reach on the other logs (%v). Look at "+
+			"`crewlet retention status` before you confirm.\n\n", err)
+		return
+	}
+	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	retentionLostTails(w, report, "")
+	_ = w.Flush()
+	fmt.Fprintln(stdout)
+}
+
 // reanchorCaseText is what a reanchor of this case would do, in the words an
 // operator confirms against.
 //
@@ -934,7 +971,10 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 // recreated log holds none of what the rows came from, a restored one holds a
 // prefix the rows already have, and an abandoned one holds everything the rows
 // are missing in a generation nobody left can vouch for.
-func reanchorCaseText(c statelog.ReanchorCase, cursor uint64) string {
+//
+// ownCopy is a log each data node follows from its own rows, where no node adopts for
+// a reanchor and a restored log goes on from the first record written since.
+func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) string {
 	common := "A reanchor moves THIS log alone to its NEXT generation, declaring " +
 		"every position below it stale; its applier resumes on this node with no " +
 		"restart, and no other log moves."
@@ -946,6 +986,13 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64) string {
 			"CHECKPOINT, after sequence %d, in the generation after the evicted "+
 			"node's; every record written in the generation it abandoned is void "+
 			"here. %s Every other node adopts a snapshot from this one.", cursor, common)
+	}
+	if c == statelog.ReanchorRestored && ownCopy {
+		return fmt.Sprintf("This log was RESTORED from an older copy: it is the "+
+			"stream this node's rows are keyed to, and past the copy it is not "+
+			"their history. Each data node keeps its own rows of this log, so it is "+
+			"followed from the FIRST RECORD WRITTEN SINCE THE RESTORE, after "+
+			"sequence %d, and this node keeps what its rows hold past the copy. %s", cursor, common)
 	}
 	if c == statelog.ReanchorRestored {
 		return fmt.Sprintf("This log was RESTORED from an older copy: it is the "+

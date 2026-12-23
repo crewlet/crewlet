@@ -962,6 +962,24 @@ func TestAPublishTheStoreHasNoRoomForIsRefusedAsFull(t *testing.T) {
 	}
 }
 
+// A PUBLISH THIS ENGINE HOLDS NO RUNTIME FOR IS NO MISTAKE OF THE SEAT'S: no
+// argument would land it, so it is told why, that nothing was published and to
+// tell whoever runs the deployment. Mutation: class it with ErrContractUnknown.
+func TestAPublishWithoutThePagesRuntimeIsUnavailable(t *testing.T) {
+	t.Parallel()
+	r := newArtifactRig(t, artifactChart{}, requesters{}, nil)
+	h := r.f.seed("agent-cto", iam.ActorAgent, cto, nil, [2]string{"index.html", "x"})
+	why := artifacts.RuntimeMissing(artifacts.RuntimeContract, false)
+	r.f.publishErr = fmt.Errorf("%w: %s", artifactupload.ErrRuntimeMissing, why)
+	got := r.call(t, turnFor(t, "agent-cto"), builtin.PublishArtifactTool, map[string]any{
+		"artifact": h.ID.String(), "base_version": 1, "content": "y"})
+	if !got.Failed || tools.RefusalOf(got) != tools.RefusalUnavailable || !strings.Contains(got.Output, why) ||
+		!strings.Contains(got.Output, "Nothing was published") ||
+		!strings.Contains(got.Output, "whoever runs this deployment") {
+		t.Fatalf("answered %v %q", tools.RefusalOf(got), got.Output)
+	}
+}
+
 // A STORE THAT DID NOT ANSWER A PUBLISH IS A CONDITION, invited back as
 // write_project_file invites it, never a fault of the node. Mutation: drop the
 // store's classification and this fails.

@@ -15,11 +15,12 @@ import (
 
 // A node's status record is rows of the node status bucket, each under a key
 // of its class ([coord.NodeStatusRowKey]): `node_status.<node>`,
-// `mcp_status.<node>.<server>`, `model_status.<node>.<entry>` and
-// `growth_status.<node>`, each class declared at [coord.MaxNodeStatusRowBytes]
-// and read at the term ([nodeStatusHolding]). A node writes only under its own
-// name, and the node is stamped from the key. The bucket's age, the apply
-// status's, removes a dead node's rows (coord's nodestatusrecord.go).
+// `mcp_status.<node>.<server>`, `model_status.<node>.<entry>`,
+// `growth_status.<node>`, `machine_status.<node>` and `box_pods_status.<node>`,
+// each class declared at [coord.MaxNodeStatusRowBytes] and read at the term
+// ([nodeStatusHolding]). A node writes only under its own name, and the node is
+// stamped from the key. The bucket's age, the apply status's, removes a dead
+// node's rows (coord's nodestatusrecord.go).
 
 // PutNodeStatusRow writes one row of this node's status, replacing it unless
 // it holds a later epoch's.
@@ -35,7 +36,7 @@ func (f *FleetStore) PutNodeStatusRow(ctx context.Context, row coord.NodeStatusR
 		return err
 	}
 	if b, ok := f.nodeStatus.(settledBucket); ok {
-		if err := b.carriedBack(row.Key.Key(), row.Value); err != nil {
+		if err := b.carriedBack(row.Key.Key(), len(row.Value)); err != nil {
 			return err
 		}
 	}
@@ -148,14 +149,15 @@ func (f *FleetStore) removeNodeStatusEntry(ctx context.Context, kve jetstream.Ke
 // DeleteNodeStatus removes every row of a node written at an epoch no later
 // than through: its own row FIRST, so a listing whose pass meets the removal
 // reads the own row gone before any other, and counts none of the node rather
-// than part of it ([coord.AssembleNodeStatusRecords]); then its growth row,
-// then one pass over its named classes. One that is not there, or is a later
-// epoch's, is no error.
+// than part of it ([coord.AssembleNodeStatusRecords]); then each other row it has
+// one of, then one pass over its named classes. One that is not there, or is a
+// later epoch's, is no error.
 func (f *FleetStore) DeleteNodeStatus(ctx context.Context, node string, through int64) error {
 	if node == "" {
 		return fmt.Errorf("%w (removing one)", coord.ErrNoNodeStatus)
 	}
-	for _, class := range []coord.NodeStatusClass{coord.NodeStatusOwn, coord.NodeStatusGrowth} {
+	for _, class := range []coord.NodeStatusClass{coord.NodeStatusOwn, coord.NodeStatusGrowth,
+		coord.NodeStatusMachine, coord.NodeStatusBoxPods} {
 		if err := f.RemoveNodeStatusRow(ctx, coord.NodeStatusRowKey{Class: class, Node: node}, through); err != nil {
 			return err
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -152,6 +153,79 @@ func TestAModelScopedLimitHoldsOnlyThatModel(t *testing.T) {
 	}
 	if state := opus.Plan().State(now.Add(time.Minute)); len(state.SittingOut) != 1 || state.SittingOut[0].Model != "opus" {
 		t.Errorf("the plan reads %+v, want the one scoped window", state.SittingOut)
+	}
+}
+
+// A MODEL NOBODY LISTED IS LIMITED ALONE TOO. The week of a model released after
+// this build used to read as an unknown limit, which rested every model on the
+// plan until that week was over. Read from the run's event, or, where a run wrote
+// none, from the refusal's sentence.
+//
+// Mutation: read a limit's name by the profile's map alone, or its sentence by a
+// list of models, and the Sonnet entry sits out Zephyr's week.
+func TestALimitOnAModelNobodyListedHoldsThatModelAlone(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.October, 28, 16, 0, 0, 0, time.UTC)
+	const refused = `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,` +
+		`"result":"You've hit your Zephyr limit · resets Oct 31, 9am (UTC)"}`
+	for name, c := range map[string]struct{ limits, of string }{
+		"the run's event":     {rejected("seven_day_zephyr", now.Add(65*time.Hour)), "zephyr"},
+		"the sentence alone":  {},
+		"an event of no name": {limits: rejected("ninety_day", now.Add(65*time.Hour))},
+	} {
+		plans := NewPlans([]byte("a fleet key"))
+		zephyr := onPlans(t, plans, "default", "claude-zephyr-7-2", keyed("sk-ant-api03-shared"), "")
+		sonnet := onPlans(t, plans, "aux", "sonnet", keyed("sk-ant-api03-shared"), "")
+		for _, p := range []*Provider{zephyr, sonnet} {
+			p.now = func() time.Time { return now.Add(time.Minute) }
+		}
+		if !zephyr.RunEnded(t.Context(), RunEnd{Failed: true, Event: refused, Limits: c.limits, At: now}) {
+			t.Fatalf("%s: the refused run sat nothing out", name)
+		}
+		if held, ok := zephyr.SitOut(); !ok || held.Window != llm.LimitModel || held.Of != c.of ||
+			!held.ResetsAt.Equal(now.Add(65*time.Hour)) {
+			t.Errorf("%s: the Zephyr entry sits out %+v, %v, want its model's window (of %q) until its reset",
+				name, held, ok, c.of)
+		}
+		if err := sonnet.SittingOut(); err != nil {
+			t.Errorf("%s: the Sonnet entry sits out Zephyr's week: %v", name, err)
+		}
+	}
+}
+
+// WHICH WINDOW A REFUSAL SPENT IS THE VENDOR'S NAME FOR IT, which need not be a
+// model's: Claude Code 2.1.355 wrote these two lines for Fable's spent week
+// (against a stand-in for the vendor's API, cut to what is read).
+//
+// Mutation: drop the name on its way from the event to the sit-out, and none of
+// the sign-in's windows is the one it sits out.
+func TestARefusalNamesTheWindowItSpent(t *testing.T) {
+	t.Parallel()
+	const (
+		event = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1798217995,` +
+			`"rateLimitType":"seven_day_overage_included","unifiedWindows":{` +
+			`"five_hour":{"utilization":0.2,"resetsAt":1798217995,"status":"allowed"},` +
+			`"seven_day":{"utilization":0.4,"resetsAt":1798217995,"status":"allowed"},` +
+			`"seven_day_overage_included":{"utilization":1,"resetsAt":1798217995,"status":"rejected"}}}}`
+		result = `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":` +
+			`"You've hit your Fable limit · resets Dec 25, 4:59pm (UTC). Switch to another model to continue."}`
+	)
+	at := time.Date(2026, time.December, 22, 17, 0, 0, 0, time.UTC)
+	p := shipped(t, "claude-code", "fable")
+	p.now = func() time.Time { return at }
+	p.RunEnded(t.Context(), RunEnd{Failed: true, Event: result, Limits: event, At: at})
+	out, ok := p.SitOut()
+	if !ok || out.Window != llm.LimitModel || out.Model != "fable" {
+		t.Fatalf("the refused entry sits out %+v, %v, want its model's window", out, ok)
+	}
+	var spent []string
+	for _, l := range p.Plan().State(at).Limits {
+		if l.SitsOut(out.Window, out.Of, out.Model) {
+			spent = append(spent, l.Key())
+		}
+	}
+	if want := []string{"model/overage included"}; !slices.Equal(spent, want) {
+		t.Errorf("the entry sits out %v of its sign-in's windows, want %v", spent, want)
 	}
 }
 
@@ -351,7 +425,7 @@ func setUnnamed(p *Provider, step int) {
 // way. The profile's identity_env names what says where a call goes.
 //
 // Mutation: drop the identity_env fold from SignInID, and every pair below
-// shares one id.
+// shares one id; name the Vertex regions model by model, and a new model's do.
 func TestAnEnvSignInIsOneSignInPerPlaceItReaches(t *testing.T) {
 	t.Parallel()
 	plans := NewPlans([]byte("a fleet key"))
@@ -373,13 +447,20 @@ func TestAnEnvSignInIsOneSignInPerPlaceItReaches(t *testing.T) {
 		return map[string]string{"CLAUDE_CODE_USE_VERTEX": "1", "ANTHROPIC_VERTEX_PROJECT_ID": project,
 			"CLOUD_ML_REGION": "us-east5"}
 	}
+	// A MODEL NOTHING HERE HAS HEARD OF, in a region of its own.
+	model := func(region string) map[string]string {
+		env := vertex("acme-prod")
+		env["VERTEX_REGION_CLAUDE_9_9_OPUS"] = region
+		return env
+	}
 	gateway := func(url string) map[string]string {
 		return map[string]string{"ANTHROPIC_AUTH_TOKEN": "gw-token", "ANTHROPIC_BASE_URL": url}
 	}
 	for name, pair := range map[string][2]map[string]string{
-		"two Bedrock regions": {bedrock("us-east-1"), bedrock("eu-west-1")},
-		"two Vertex projects": {vertex("acme-prod"), vertex("acme-dr")},
-		"two gateways":        {gateway("https://gw-a.example.com"), gateway("https://gw-b.example.com")},
+		"two Bedrock regions":                  {bedrock("us-east-1"), bedrock("eu-west-1")},
+		"two Vertex projects":                  {vertex("acme-prod"), vertex("acme-dr")},
+		"two regions of a new model on Vertex": {model("us-east5"), model("europe-west1")},
+		"two gateways":                         {gateway("https://gw-a.example.com"), gateway("https://gw-b.example.com")},
 	} {
 		if id("a", pair[0]) == id("b", pair[1]) {
 			t.Errorf("%s share one sign-in", name)

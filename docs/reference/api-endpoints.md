@@ -211,6 +211,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/broker` | The fleet broker's membership: every live node's broker kind as its presence advertises it, the JetStream metadata group as a member reports it, and every disagreement (a member gone for good first). **Takes `admin`** (see [The broker's membership](#the-brokers-membership)) |
 | `POST` | `/fleet/broker/remove/{node}` | Remove a member from the metadata group through a live member's system account. `?confirm=` repeats the node id; refused while the node holds a live presence lease as a member unless `?force=true`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `POST` | `/fleet/broker/remove-peer/{peer}` | The same removal by the raft peer id `GET /fleet/broker` shows, for a voter whose name no member has heard. `?confirm=` repeats the peer id. **Takes `admin`** and a recent proof |
+| `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
+| `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
@@ -237,7 +239,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/advisor/findings/{id}/decision` | A person's decision on a finding, `{"decision": "snooze", "reopen", "useful" or "dismiss", "reason"}`: a snooze holds it off the list for 7 days; a dismissal names its `reason`, `wont_fix` (the key held quiet 90 days from when the Advisor's log took it, on that log's clock), `known` (30) or `wrong` (for good, and the model pass is told); `reopen` lifts a snooze, or a dismissal's hold and asks for a run now, so a condition that still stands opens again as a new finding within a minute (the dismissed one stays as it was). Answers the finding as it now reads; `409 conflict` where it moved since it was read. **Takes `advisor.run`**. A fix is never applied here: its change is sent through its own route by the person |
 | `POST` | `/advisor/findings/{id}/recheck` | Re-check an open finding before its fix is sent, `{"option": n}` (the fix's option, 0 by default), or before the work it moves is moved, `{"action": "reassign"}`: its class runs again now and answers `{outcome, finding, moved, previous_fix, preview, send, sends, moves, digest, checked_at, expires_at, refusal}`. `outcome` is `holds` (the same verdict and change), `changed` (the condition stands with another change, recorded as a new revision: `moved` says what moved and `previous_fix` the fix it replaced), `resolved` (the condition ended: the finding closes and nothing is sent) or `not_applicable` (its subject left or its change no longer builds: it is retired). On `holds` and `changed` a configuration fix carries `send`, the one request to send from the person's session (`PUT /config/{entity}/{id}` with the entity as it would become and `If-Match` the entity's tag as the re-check read it, its `dry_run_path` first), a `preview` of each field it writes, before and after, and `digest`; an option that changes several seats (its `change` and its `also`) carries every request in `sends`, in the order to send them, `send` the first, and its preview rows name each change; a reassignment answers `moves` instead (`send` null), each `{item, from, to, version, reason}`: an item the seat the finding is about still holds and nobody has started, read now, written by the person's session through `update_work_item` (`assignee` the seat, which they may change, `if_match` its `version`, and `reason`), its preview a row per item, and `applied` with its `digest` marks the finding applied once that seat holds none of them; send it before `expires_at` (10 minutes), else re-check again. `refusal` says who can make a change this server may not send (a configuration managed elsewhere); the finding stays open. `409 {outcome, state, detail}` for a finding no longer open, in words: `applied` (another window applied it, with `applied_at` and `effect_due_at`, until when its effect is checked) or `closed` (with `closed_at`). `503` when what the finding is read from could not be read just now, or was read only in part without it (an integration's findings record that may have dropped it, [Integration reconcile](../concepts/integration-reconcile.md#what-a-surfaces-records-keep)). **Takes `advisor.run`** |
 | `POST` | `/advisor/findings/{id}/applied` | Report that a re-checked change was sent, `{"digest"}`: the finding is marked `applied`, its effect checked by its class's runs until `effect_due_at` (an hour for the setup's classes, a week for a pattern of the week's, on the fleet's time), once the configuration holds the change. `409 {"outcome": "recheck"}` where the finding moved since the re-check or the configuration does not hold the change, and the re-check's `409` for a finding no longer open (`applied` or `closed`). **Takes `advisor.run`** |
-| `GET` | `/diagnostics/issue-reports` | The company's [engine issue reports](../guides/engine-issue-reports.md): whether they are on, the relay, every report sent with its status, the bytes it sent and the issue the relay named, and what a report of each class would say. **Takes `admin`**. The setting itself is `diagnostics.issue_reports.enabled`, written under `/config` |
+| `GET` | `/diagnostics/issue-reports` | The defects the engine found in itself, and the company's [engine issue reports](../guides/engine-issue-reports.md): whether they are on, the relay, every defect with its `status` (`unsent`, `sending`, `filed`, `duplicate`, `failed` or `held`), when it was first and last recorded (`first_at`, `last_at`), its report as it was sent or kept and the issue the relay named, and what a report of each class would say. **Takes `admin`**. The setting itself is `diagnostics.issue_reports.enabled`, written under `/config` |
 | `GET` | `/diagnostics/insights` | The company's [operating insights](../guides/operating-insights.md): the consent (`share`, `accepted`, and `always`, the classes sent without review), this build's catalogue schema and catalogue, the relay, and every record the fleet keeps with its status (`observed`, `queued`, `scheduled`, `sending`, `sent`, `failed` or `declined`), when it is due, the relay's last status code (`answer`) and the record itself. A send that never settled reads as `failed` three hours after the coordination store took its claim. **Takes `admin`**. The setting itself is `diagnostics.insights`, written under `/config` |
 | `POST` | `/diagnostics/insights/decisions` | An administrator's answer to a queued insight record, `{"class", "week", "choice": "send" or "decline"}`: send schedules it at its own random time within a day. **Takes `admin` and a step-up**. Refused `409` when the record is not waiting for a decision (sharing is not in review mode, or it was decided) |
 | `GET` | `/backups` | What the fleet has backed up: each node's newest point and the operator's newest acknowledgement of each log, as each log's trim reads them, and every backup a person asked a node for, failures included. **Takes `admin`** (see [below](#get-backups)) |
@@ -635,7 +637,7 @@ A request the node **cannot decide** (it holds no company yet) is `503 unavailab
 | `doclet` | The reads under `/doclet/pages/*` and `/containers`, the page questions, and writing Doclet's pages. A rename, the trash and a restore are also the container's lead's or the page's creator's; see [the write surface](#the-human-write-surface) |
 | `chatlet` | The reads under `/chatlet/*`, every `chat_*` question, the socket's eight `chat_*` pushes, and the chat tools of `/operator/mcp` and `/operator/act`, each made **as a seat**, so a principal acting as itself is refused them `unseated` whatever else it holds; which room it reaches is the chat domain's own rule, not a permission (see [Chatlet](#chatlet)). A room's horizon, an erase and a prune are `admin`'s instead, with a recent proof; see [A chat erase, prune or horizon](#a-chat-erase-prune-or-horizon) |
 | `gitlet` | Every door to the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): git under `/git/`, the reads under `/gitlet/*` and every `code_*` question but who read a repository and the Gitlet nodes' cache report, the inbox's code half, `code_mark_inbox`, `code_mark_viewed` and the socket's `inbox_changed` push for that half, a turn's `code_change` origin, and the code tools of `/operator/mcp` and `/operator/act`. A principal without it is refused `403 unauthorized` naming `gitlet` before any repository is read. Behind it, WHICH repository and what on it is the repository's grant ([Gitlet](#gitlet-git-and-gitlet)): a person maintains every one, a credential bound to no seat reads every one and pushes none. Who read a repository (`GET /gitlet/repos/{name}/readers`, `code_repo_readers`), a verify (`/gitlet/repos/{name}/verify`) and `code_status` are `admin`'s instead |
-| `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase and trace questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
+| `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/history*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase and trace questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
 | `audit.seat.read` | One seat's own trail: the seat's harness memory (`/agents/{id}/memory/harness` and one file's text), `turns?seat=` and `phases?seat=`, an executor's tail (`/executors/{turn_id}/tail`), and the seat's executor sessions with each one's transcript and plans (`/agents/{id}/sessions`, `/agents/{id}/sessions/{turn_id}`, `/agents/{id}/sessions/{turn_id}/plans`). Decided per seat: **its lead**, or `admin` |
 | `executors.browser.watch` | One seat's browser: the state it is in (`/executors/{turn_id}/browser`, `executor_browser`) and its screen (`/executors/{turn_id}/browser/frames`). Decided per seat: **its lead**, or `admin`. A person's alone: an agent seat is refused it (`seat_refused`), and Ask Crewlet never takes it (`assist_refused`), since a page, a title or an address can show a credential in clear |
 | `executors.browser.control` | Taking one seat's browser from its agent, renewing, letting go of and handing back the hold, and acting in the browser while holding it (`PUT` and `DELETE /executors/{turn_id}/browser/control`, `POST /executors/{turn_id}/browser/control/hand-back`, `POST /executors/{turn_id}/browser/input`). Decided per seat at every take, renewal, hand-back and batch: **its lead**, or `admin`; letting go of one's own hold asks nothing more. Only a person at their own dashboard session takes it: a machine token and a credential acting as itself are refused (`token_refused`), an agent seat (`seat_refused`), a person's own token or a session exchanged from one `403 forbidden`, and Ask Crewlet never takes it (`assist_refused`), since the agent, its run's record and its reviewer are told a person held it |
@@ -1914,7 +1916,7 @@ Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listi
 | `POST` | `/setup/integrations/ssh/hosts/{id}/test` | Test connection: reach (a failure says how, as a scan does), a pinned host key, a read certificate accepted, the gate's version, an unlisted command refused with 126, on a server that lets the atlas read it an inventory certificate whose command runs instead of the client's (`inventory_binding`), and with an operate user a certificate whose forced command runs instead of the client's. `{"ca": "next"}` tests the staged authority. Every test certificate is recorded on the access log before use. `{"host", "authority", "ok", "steps": [{"id", "ok", "detail"}], "at"}`, kept as the server's latest test with that authority: the last test written, so of overlapping tests the last to finish stands, whatever its `at` |
 | `GET` | `/setup/integrations/ssh/audit` | The access log, newest first: `kind=certificate` (the default), `kind=command`, or `kind=verdict` for verdicts on requests delegated to agent seats. Every kind is narrowed by `seat` (for a verdict, the seat whose request it is; `_engine` for the certificates and commands of the engine's own inventory, purpose `inventory`), `host`, `since` and `until` (RFC 3339), and paged by `cursor` and `limit` (1 to 100, 25 when unset). A verdict page is also narrowed by `delegation_kind` (the request's act: `ssh_operate`), `verdict` (`allow`, `escalate` or `deny`, what took effect), `by_kind` (`agent`, `person` or `engine`), `by` (the giving seat), `request` (one held call or ask), `final` and `sampled` (`true` or `false`); these on another kind are `400 invalid` naming the field. A command row carries its text opened for the administrator, any credential in it replaced by a marker; its output is never kept, only size and digest. A verdict row is `{"seat", "request", "kind", "rule", "turn", "by", "by_kind", "through", "asked", "confidence", "verdict", "final", "overruled", "sampled", "digest", "host", "user", "stdin_bytes", "stdin_sha256", "decision", "item", "at"}` with `subject` (what was decided), `reason` and `findings` opened and redacted as a command's text is, or `subject_unopened` where this node's keyring does not open them. `by` is empty for the engine; `asked` and `confidence` are an agent's answer; `overruled` is the engine's closed words for why it changed or made the verdict; `final` marks the verdict that decided the request (a panel member's that waited is not); `sampled` one chosen for a person's spot-check; `digest` the SHA-256 of the exact request decided. Each page is `{"kind", "rows", "next", "complete"}` |
 | `POST` | `/setup/integrations/ssh/rotation` | The certificate authority's rotation, `{"action": "stage" \| "promote" \| "cancel"}`. `stage` seals a new authority as `SSH_CERTIFICATE_AUTHORITY_NEXT`, which the rendered setup trusts beside the current one, and answers its `next_ca_public_key`; refused while one is staged. `promote` is refused until every server's last Test connection written with the staged authority passed on the server as it is now (of overlapping tests, the last to finish); it then seals it as the current authority, removes the staged copy and reference, and answers `ca_public_key` and the `retired_ca_public_key` (left out on a promote run again over a key already moved), which each server stops trusting once its setup runs again. `cancel` removes the staged authority's key and reference. No sealed key outlives its authority, and the engine never signs with one it has not promoted. Each writes a revision |
-| `GET` | `/secrets` | Every stored name with its `key_id`, `updated_at`, `updated_by` (the author), `updated_by_kind`, `operator_id` (the credential it was stored through, empty where none) and `source` (the write path, in its own word: `api` for `PUT /secrets/{name}` whoever calls it, `setup` for an integration's setup, `provision` for a provisioning pass, `cli` or `llm-login` for a `crewlet` command's own write to the fleet's store with its node's engine stopped (`crewlet secrets set`, and `crewlet llm`'s captured token or exported bundle; a provisioner's `-secret-store` run made that way records `provision`), `models` for a credential the Models page wrote, `mcp` for an MCP server's header or variable [stored from its page](#put-mcp-serversnamevalueskey) (the engine's own OAuth grants, `mcp-sign-in` and `integration-sign-in`, are never listed); see [the secret store](../concepts/secret-store.md#the-design)), and `write_only` (no reveal answers the value: true for one stored from Settings › MCP & tools). Also `engine_keys`, a count of the engine's own keys, `{"total": N, "by_key": {"<key id>": n}}`, naming none; and sealed values counted by key id: `identity_values`, `{"people": {"<key id>": n}, "invitations": {"<key id>": n}}` (a person's name, address and second-factor seed, and the address of every invitation still redeemable), `null` on a node with no identity estate; `assistant_values`, Ask Crewlet's, `{"values": {"<key id>": n}}` (a conversation's file counted by the key its content is sealed under in the object store), which no rekey moves (each leaves with its conversation), `null` on a node with no Ask Crewlet estate; `executor_values`, the seats' executor sessions, `{"values": {"<key id>": n}}` (each session a turn's row names, by the key its object is sealed under in the object store), which no rekey moves either (each leaves with its row), `null` on a node with no executor log; `access_values`, the access log's SSH commands and delegated-request verdicts, `{"values": {"<key id>": n}}`, which a rekey moves, `null` on a node with no access log. **Never a value**. A rekey keeps each row's `updated_*` and `source`: it re-seals a value it did not choose, so the row still says who stored it |
+| `GET` | `/secrets` | Every stored name with its `key_id`, `updated_at`, `updated_by` (the author), `updated_by_kind`, `operator_id` (the credential it was stored through, empty where none) and `source` (the write path, in its own word: `api` for `PUT /secrets/{name}` whoever calls it, `setup` for an integration's setup, `provision` for a provisioning pass, `cli` or `llm-login` for a `crewlet` command's own write to the fleet's store with its node's engine stopped (`crewlet secrets set`, and `crewlet llm`'s captured token or exported bundle; a provisioner's `-secret-store` run made that way records `provision`), `models` for a credential the Models page wrote, `mcp` for an MCP server's header or variable [stored from its page](#put-mcp-serversnamevalueskey) (the engine's own OAuth grants, `mcp-sign-in` and `integration-sign-in`, are never listed); see [the secret store](../concepts/secret-store.md#the-design)), and `write_only` (no reveal answers the value: true for one stored from Settings › MCP & tools). Also `engine_keys`, a count of the engine's own keys, `{"total": N, "by_key": {"<key id>": n}}`, naming none; and sealed values counted by key id: `identity_values`, `{"people": {"<key id>": n}, "invitations": {"<key id>": n}}` (a person's name, address and second-factor seed, and the address of every invitation still redeemable), `null` on a node with no identity estate; `assistant_values`, Ask Crewlet's, `{"values": {"<key id>": n}}` (a conversation's file counted by the key its content is sealed under in the object store), which no rekey moves (each leaves with its conversation), `null` on a node with no Ask Crewlet estate; `executor_values`, the seats' executor sessions, `{"values": {"<key id>": n}}` (each session a turn's row names, by the key its object is sealed under in the object store), which no rekey moves either (each leaves with its row), `null` on a node with no executor log; `waiting_memory_values`, the [harness memory that waits](../concepts/code-sandbox.md#harness-memory-that-waits-for-a-node) for a node, `{"values": {"<key id>": n}}` (each job's once under every key that seals part of it), which no rekey moves (each leaves once applied); `access_values`, the access log's SSH commands and delegated-request verdicts, `{"values": {"<key id>": n}}`, which a rekey moves, `null` on a node with no access log. **Never a value**. A rekey keeps each row's `updated_*` and `source`: it re-seals a value it did not choose, so the row still says who stored it |
 | `GET` | `/secrets/{name}` | The same fields for one name. `404 not_found` when it is unset, or the name is past the 255 bytes no row is stored under |
 | `GET` | `/secrets/{name}?reveal=true` | **Break-glass.** The decrypted value, `Cache-Control: no-store`, logged by name against the authenticated operator. The longest answer is some 384 KiB (the largest value a write admits, in the characters JSON spells longest) |
 | `POST` | `/secrets/reveal` | **Break-glass, for several names at once.** Body `{"names": ["GITLAB_TOKEN_SWE", …]}`, at most 64 names, each an environment-variable name; answer `{"values": {"<name>": "<value>"}, "missing": ["<name>"]}`: every name asked that is held, with its decrypted value (an empty one included), and every name nothing holds. Nothing beside the names asked is opened. `Cache-Control: no-store`, logged by every name asked against the authenticated operator, and decided on the reveal's own row before the body is read. A [CLI run resolving a company document through a running node](cli.md#where-a-command-reads-the-companys-values) uses it: having listed the names with `GET /secrets`, it asks for the variables its command reads that the node lists (and, with a `-secret-store` sink, the planned seats' tokens it reads back) in requests of at most 64, never one reveal per name. `400 invalid_body` for no names, more than 64, a field it does not read or a body that is not JSON; `400 invalid_name` for a name no `${VAR}` reference can hold or one past 255 bytes; `400 invalid_query` for any query parameter; `403 reserved_name` for the engine's own key. The longest answer is about 24 MiB (64 values of the largest size a write admits, each in the characters JSON spells longest) |
@@ -2058,11 +2060,12 @@ drawn as "no node knows".
   `{"advisor": "findings", "position": 0}` for the Advisor.
 - `limits` is the sign-in's vendor limit windows, the newest report of each
   across live nodes: `window` (`session`, `weekly`, `model`, `unknown`),
-  `hours` (0 where unsaid), `model` (a model window's family), `state` (`ok`,
-  `warning` from 80% used or the vendor's word, `reached`), `used` (the
-  fraction, null where unsaid or the window has turned over), `resets_at`,
-  `until` (where the model sits this window out), `seen` and `stale` (older than
-  30 minutes). Empty where the harness reports no window.
+  `hours` (0 where unsaid), `model` (the models a `model` window is of, as the
+  vendor names them), `state` (`ok`, `warning` from 80% used or the vendor's
+  word, `reached`), `used` (the fraction, null where unsaid or the window has
+  turned over), `resets_at`, `until` (where the model sits this window out),
+  `seen` and `stale` (older than 30 minutes). Empty where the harness reports no
+  window.
 - `alarms` is this node's latest evaluation of the five model alarms, each with
   its `title` and `person` (the kind's words for a company owner) beside its
   `detail` and `remedy`.
@@ -2086,7 +2089,7 @@ same words; `reading` says which was asked.
   "reading": "admin",
   "fleets": [{
     "key": "claude-opus", "name": "Claude Opus", "is_default": false,
-    "class": "Claude Opus", "harness": "claude-code", "strategy": "balanced",
+    "harness": "claude-code", "strategy": "balanced",
     "threshold_points": 5, "spread": 8,
     "members": [
       {"entry": "claude-max", "kind": "plan", "state": "available", "until": null, "why": "",
@@ -2165,8 +2168,7 @@ without it every cell reads `unconfigured`. A refusal carries its `fix`.
 
 ```json
 {"source": "models.dev", "fetched_at": "…", "provider": "anthropic",
- "aliases": [{"id": "sonnet", "name": "Sonnet", "detail": "The harness's latest Sonnet",
-   "model": "claude-sonnet-5-5", "version": "5.5"}],
+ "aliases": [{"id": "sonnet", "name": "Sonnet", "model": "claude-sonnet-5-5"}],
  "models": [{"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "family": "claude-opus",
    "released": "2026-…", "tool_call": true}],
  "docs_url": "https://code.claude.com/docs/en/model-config"}
@@ -2177,14 +2179,21 @@ key: no credential leaves the engine to name models, and whether a plan reaches
 one is what the test call says. Claude Code reads provider `anthropic`, Codex
 `openai` and Grok `xai`; OpenCode and Pi name their
 `provider` and are offered `<provider>/<id>`. Every other built-in harness names
-its own models and is answered its aliases and page with `"source": "none"`. An
-alias's `model` and `version` are what it resolves to on the vendor's service,
-from the harness profile, and are absent where the profile does not know. A copy
-is kept for a day and revalidated; a catalogue that cannot be read keeps the
-last copy and says how old it is in `reason`; with no copy the answer is
-`"source": "none"` with `models: []` and the `reason`. `400 bad_params` for an
-unknown `harness`, `custom`, or OpenCode or Pi without `provider`; `422
-unknown_provider` for a provider the catalogue does not list.
+its own models and is answered its aliases and page with `"source": "none"`.
+
+`aliases` are the names the harness gives its own models, each with the `model`
+it runs today on the vendor's service, as the harness installed on the answering
+node says (Claude Code alone is asked; every other harness has none). It is asked
+signed in to nothing and with no model call, and its answer is kept for a day or
+until it is updated. Where it cannot be asked, `aliases` is `[]` and
+`aliases_reason` says why.
+
+A copy of the catalogue is kept for a day and revalidated; a catalogue that
+cannot be read keeps the last copy and says how old it is in `reason`; with no
+copy the answer is `"source": "none"` with `models: []` and the `reason`.
+
+`400 bad_params` for an unknown `harness`, `custom`, or OpenCode or Pi without
+`provider`; `422 unknown_provider` for a provider the catalogue does not list.
 
 #### `PUT /llm/providers/{key}/credential`
 
@@ -3833,11 +3842,13 @@ the audit says who called what, and what became of it.
 never returns payloads, so the store promotes the audit's dimensions
 into each row's `tags`: `actor_kind` and `operator_id` (beside
 the row's own `actor` column), `tool` (an `operator_acted` call's tool),
-`dir` (a `backup_requested` copy's directory) and `conversation_id` (an
+`dir` (the directory of a `backup_requested` or `scheduled_backup_ended` copy, or of the one a
+`backup_tested` read back) and `conversation_id` (an
 `assistant_turn_completed` turn's conversation), beside `node`, the publishing node, which every event row carries. The dashboard's
 Audit log and backup history draw from these. A failure's kind is a tag too,
 `error_kind` (an `executor_collected` launch's `max_turns` or `out_of_memory`, a
-turn's `budget_exhausted`), and a spend record's row carries its `tokens` and
+turn's `budget_exhausted`, a `backup_tested`'s `unrestorable` or `not_run`), and a
+spend record's row carries its `tokens` and
 `calls` (a launch's are its harness's rounds).
 
 **What is not here.** A request refused before any tool ran (a read sent to
@@ -4271,6 +4282,8 @@ REST route calls, so the two surfaces cannot diverge:
 | `schedule_runs` | `{scope_type, scope_id, name, limit}` | `GET /schedules/{scope_type}/{scope_id}/{name}/runs`. ONE schedule's fires and what became of each, newest first, fifty to a page, read from the replicated usage history (every data node's fires, kept 181 days; see [`GET /schedules`](#get-schedules) for each run's fields and outcomes). Registered on every node that reads the usage domain. `scope_id` is the scope's IDENTITY (a seat's agent id, a unit's key), which is what a `schedules` row carries and what the dispatch ledger keys a fire on: hand back what that row gave you rather than the handle beside it. `schedules.recent_runs` is the COMPANY's fifty most recent fires across every schedule, so twenty hourly ones fill it in two and a half hours, so "did the standup fire this week" was unanswerable while every row of the answer sat in the table. The identity is all THREE parts and each is required: two units may each declare a `standup`, and a role and a unit may both, so a name alone merges two teams' histories. `truncated` says older fires are past this page (the read takes one row more than the page to know), so a schedule that has fired exactly fifty times is not called cut |
 | `schedules` | `{}` | `GET /schedules` |
 | `fleet_broker` | `{}` | `GET /fleet/broker`: what every live node advertises about its broker, the metadata group as a member reports it, and where the two disagree. **Takes `admin`**. See [below](#the-brokers-membership) |
+| `machine_histories` | `{}` | `GET /fleet/history`: which nodes' machines have a history, a node that is gone included. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
+| `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `delegated_decisions` | `{day}` | `GET /delegated-decisions`: the rules, the limits, a day's digest, the week's spot-checks and flagged denials. **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `delegated_repositories` | `{}` | `GET /delegated-decisions/repositories`: the company's GitHub repositories a rule's required checks can name. **Takes `admin`** |
 | `delegated_branches` | `{repo}` | `GET /delegated-decisions/branches`: one repository's branches. **Takes `admin`** |
@@ -4290,7 +4303,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `advisor_capacity` | `{range}` | `GET /advisor/capacity`: the hours each model entry was out on its usage limit, per company day, with the seats it held. **Takes `admin`** |
 | `issue_reports` | `{}` | `GET /diagnostics/issue-reports`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
 | `diagnostics_insights` | `{}` | `GET /diagnostics/insights`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
-| `backups` | `{}` | `GET /backups`: each node's newest backup, each log's newest acknowledgement and the backup history, the Settings › Backups & retention screen. **Takes `admin`**. See [below](#get-backups) |
+| `backups` | `{}` | `GET /backups`: each node's newest backup, each log's newest acknowledgement, where each node's own schedule stands and the backup history, the Settings › Backups & retention screen. **Takes `admin`**. See [below](#get-backups) |
 | `mcp_servers_status` | `{}` | `GET /mcp-servers`: each MCP server's condition and its per-node counts, the Servers tab of Settings › MCP & tools, the built-in tools by group, and (to an administrator) the MCP alarms standing on the answering node with the gesture that fixes each, and each agent's MCP tools against the tool budget. **Everybody's**, in two readings. See [below](#get-mcp-servers) |
 | `limits` | `{}` | The caps the engine holds the company's work to, as it ENFORCES them: `{limits: [{key, group, unit, value, default, off, default_off, settable, range}]}`, in drawing order. `key` is the setting's path in the company document (`turn_engine.max_iterations`, `turn_engine.delegation_depth_limit`, `turn_engine.executor_min_budget_tokens`, `notification_rate_limit`, `notification_coalesce_max_batch`, and `schedules.timeout_seconds`, the timeout every schedule takes unless it sets its own), then the settings other screens change in place: `inbox.retention_days`, `atlas.refresh_interval_seconds`, `code.scratch.idle_days`, `code.scratch.max_per_seat` and `chat.chatlet.message_retention_days`; `group` is `turn`, `delegation`, `notifications` or `schedules` for the caps Settings › Limits draws, and `inbox`, `atlas`, `code` or `chat` for the screen that draws the rest (`delegated` is the group of the rows `delegated_decisions` answers, never this question's); `unit` is `count`, `seconds`, `fraction`, `per_second` or `days`. `value` is what the applied company holds, which is the default wherever the document says nothing, and `default` is the engine's own, so a screen draws both and never keeps a copy of a default. There is no "was it written" flag, because the applied company does not remember. `off` marks a value that switches its limit off: a `notification_rate_limit` of 0 (no limit), an `executor_min_budget_tokens` or `min_tokens_per_task` of 0 (no floor), and a `message_retention_days` of 0 (messages kept for ever). `default_off` asks the same of `default`, so a screen saying which default a set value replaced says Off where the default is no limit. `settable` says whether `key` is a setting of the company document, which a `PATCH /config` of that path changes: true for every row but `schedules.timeout_seconds`, a constant of the engine's that each schedule overrides for itself. `range` is what the engine's validator admits for `key`, `{min, min_exclusive, max, or_zero}` in the row's own unit (`or_zero` admits 0 apart from `min` to `max`, as the message horizon's 0, or 30 to 3650 days) (a `fraction` as a share of one, `seconds` in seconds), read from the same declaration the validator holds the document to, so a screen says a value outside it before it sends anything; on every settable row, omitted on the constant. Empty on a node running no company. **Takes `admin`**, as the `config` question it is read beside does |
 | `settings` | `{}` | The company's settings that are not numbers, as the engine APPLIES them: `{settings: [{key, group, kind, value, default, set, off, has_off}]}`, in drawing order, each answered only where the company runs what it configures. `key` is the setting's path in the company document: `timezone` (group `company`, kind `zone`), `code.identity_domain` (group `code`, kind `text`, where Gitlet hosts code), and `knowledge.root_space` and `knowledge.skills_container` (kind `container`), `knowledge.scope` (kind `containers`) and `knowledge.vectors` (kind `switch`), group `knowledge`, where a knowledge base runs. `value` is what the engine applies, its default applied: a string, a list of strings or a boolean, by kind. `default` is what it applies where the document writes nothing, as derived for this company (search by meaning follows whether `providers.embeddings` is set). `set` says whether the document writes `key`, which these settings remember. `off` marks a value that switches the setting off (an empty skills container is no tool skills), and `has_off` says the setting has such an Off of its own, distinct from its default. No rule is carried: a change is checked by `PATCH /config?dry_run=true`, whose refusal says each problem in a person's words (`said`). Empty on a node running no company. **Takes `admin`**, as `limits` does |
@@ -5103,7 +5116,7 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 **Who may**: the seat's holder, whoever leads it, or `admin`; never a seat. Ask Crewlet proposes it (`delete_agent_memory`) for the person to approve.
 
-It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies", "records_kept", "records_kept_why"}` (`entry` only where one was named, `records_kept` only where a deleted skill's record file still holds its record because the delete could not read or key it, or could not read a kept skill's `SKILL.md` to tell the name, with why): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold and an entry its file lacks, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
+It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies", "with", "with_why", "records_kept", "records_kept_why"}` (`entry` only where one was named, `with` only where the file is a database whose threads' files are deleted with it, naming their directory, `records_kept` only where a deleted skill's record file still holds its record because the delete could not read or key it, or could not read a kept skill's `SKILL.md` to tell the name, with why): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold and an entry its file lacks, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
 
 ### Running a schedule now
 
@@ -6121,7 +6134,7 @@ names every log it stands on in **`domains`**: each entry is one measurement,
 its `detail`, and its own **`domains`** list of the logs it was taken on. That
 is one log for a held trim, with the `term` holding it and `since`, when it
 stopped advancing; otherwise every log measured in the same words, so a fleet
-with no backup yet is one entry naming every log. The alarm's own `detail` is
+that never had a backup is one entry naming every log. The alarm's own `detail` is
 then the most pressing log's.
 
 A log that would raise `trim_blocked` (held longer than its replay window plus
@@ -6169,6 +6182,13 @@ refusal's sentence. **`writes_refused`** is present while the node serves the
 domain's reads and refuses its writes: `code` `log_truncated`, with `detail`
 naming the peer whose rows hold records the log lost. Both are the answering
 node's own facts, like the replica block.
+
+**`lost_records`** is present while the answering node finds that the log lost
+records some node's rows hold, as after a broker restored from an older copy, on
+a log that claims identity. It lists each node that counts for the choice of
+where to re-anchor: `node_id`, `seq` (its position), `rows` (`within` the log,
+`past_end`, `other_history` or `other_stream`) and `furthest`, true for the one
+whose rows reach furthest of those the log lost.
 
 Each node's per-domain row carries **`generation_state`**: `current`, `left`
 (a generation the log has since left), `ahead` (one above the answering node's)
@@ -6380,7 +6400,7 @@ A log's Tier A ceiling is only the value its stream is created with; these route
 
 | Route | What it does |
 |---|---|
-| `GET /worklet/retention/reanchor?stream=NAME` | The LIVE stream's own `created_at`, read from the broker on the call (the instant a `wrong_stream` refusal names), the generation that stream's domain stands at, and what a reanchor run now would do: `case`: `recreated` (another stream than the rows are keyed to, followed from its first surviving record), `restored` (the same stream brought back from an older copy, ending below the checkpoint or holding another record at it since, followed from its end, one below the node's own generation record where an earlier attempt already appended it) or `abandoned` (the same stream, continuing in a generation only an evicted peer held, followed from this node's own checkpoint with that generation's records void), with `cursor`, the sequence the new checkpoint would sit at. With nothing to re-anchor there is no `case`, and `nothing_to_reanchor` says why. A restored log holding records this node's rows do not hold, written after the restore, also answers `discards` (the newest of them: `seq`, `kind`, `subject`, `writer`, `op_id`, `stored_at`, and `ledger_lost_before` when its operation is older than the instant this node's operation ledger may have lost rows from: the rows may hold it after all) and `discarding` (why a reanchor refuses without `discard=true`). `404 unknown_stream` for a stream this node does not run; `503 stream_unreadable` when the broker did not answer the read (worth retrying). |
+| `GET /worklet/retention/reanchor?stream=NAME` | The LIVE stream's own `created_at`, read from the broker on the call (the instant a `wrong_stream` refusal names), the generation that stream's domain stands at, and what a reanchor run now would do: `case`: `recreated` (another stream than the rows are keyed to, followed from its first surviving record), `restored` (the same stream brought back from an older copy, ending below the checkpoint or holding another record at it since, followed from its end, one below the node's own generation record where an earlier attempt already appended it, or on the vectors' and the usage log from the first record written since the restore) or `abandoned` (the same stream, continuing in a generation only an evicted peer held, followed from this node's own checkpoint with that generation's records void), with `cursor`, the sequence the new checkpoint would sit at. With nothing to re-anchor there is no `case`, and `nothing_to_reanchor` says why. A restored log holding records this node's rows do not hold, written after the restore, also answers `discards` (the newest of them: `seq`, `kind`, `subject`, `writer`, `op_id`, `stored_at`, and `ledger_lost_before` when its operation is older than the instant this node's operation ledger may have lost rows from: the rows may hold it after all) and `discarding` (why a reanchor refuses without `discard=true`). While a peer already re-anchored another log that claims identity, `splitting` says why one here is refused whatever is passed. `own_copy` is `true` for the vectors' and the usage log, of which each data node keeps its own copy. There `lacking` says that records of the log are gone which this node's rows never held, or that nobody can say so yet, and that a reanchor refuses without `force=true`. `404 unknown_stream` for a stream this node does not run; `503 stream_unreadable` when the broker did not answer the read (worth retrying). |
 | `POST /worklet/retention/reanchor?stream=NAME&confirm=<created_at>[&force=true][&discard=true]` | Runs that ONE domain's generation transition, answering with the new `generation`, the `case` it answered, the `cursor` its checkpoint went to (for a restored log, one below the generation record the transition appended; once that record is appended the transition finishes on its own, so a disconnecting client does not stop it halfway) and, when it discarded records written after a restore, the newest as `discarded`. No other domain's checkpoint moves, and the domain's applier resumes with no restart. |
 
 `confirm` is the `GET`'s value, supplied by the caller: it means *I looked at the thing I am re-anchoring*, so the two are separate round trips. It is compared as an instant at microsecond precision, so the RFC 3339 value the `GET` answers is accepted as it came. `force=true` overrides the rule that only the most caught-up node may re-anchor, for a fleet whose register cannot say; it never overrides a peer that has already re-anchored the stream, whose rows are the fleet's history in the new generation and which the refusal names. `discard=true` accepts that a restored log's records this node's rows do not hold (written after the restore, named by the `GET` as `discards`) are applied on no node; without it that reanchor is `409 reanchor_refused`, and with it the answer carries the newest as `discarded`. The flags are separate because neither answers the other's question. A node in a [capacity window](../guides/retention.md#changing-a-logs-ceiling) refuses every reanchor `409 reanchor_refused`, naming its mode: the reanchor appends a generation record, and the window's mode appends nothing.
@@ -6550,7 +6570,7 @@ An artifact is filed in at most one folder, and **a folder grants nothing**: who
 
 The API origin **never renders an artifact**:
 
-- `POST /artifacts/{id}/tickets` (`{"version": n, "document": "path"}`, the head by default) mints the frame the dashboard embeds a page in, or one artboard of a design: `frame_url` on the artifact origin under a one-hour view ticket bound to the caller's own sign-in or token, the `origin` its bridge must hear from, the `sandbox` and `allow` attributes the dashboard sets verbatim, and `capabilities`, what the ticket grants in canonical order (`[]` for none): the origin writes that on the page's runtime element, and the dashboard's host tells the page the same list at the handshake. The page is re-authorized on every document request there, so a withdrawn share, a sign-out or the trash closes it at once. `document` names the page the frame opens: left out for a page's entry, and always one artboard's path for a design, whose ticket opens that page and no other. A `document` that is not an HTML page of the version (a design's `canvas.json`, a stylesheet, a path the version does not hold, or none for a design) is `422 invalid`. A doc, a deck or a sheet is `409 artifact_not_framed`, and a deployment with no `api.artifacts.external_url` is `409 artifact_origin_unset`. Minting a frame records that the caller opened the artifact, at most once in fifteen minutes.
+- `POST /artifacts/{id}/tickets` (`{"version": n, "document": "path"}`, the head by default) mints the frame the dashboard embeds a page in, or one artboard of a design: `frame_url` on the artifact origin under a one-hour view ticket bound to the caller's own sign-in or token, the `origin` its bridge must hear from, the `sandbox` and `allow` attributes the dashboard sets verbatim, and `capabilities`, what the ticket grants in canonical order (`[]` for none): the origin writes that on the page's runtime element, and the dashboard's host tells the page the same list at the handshake. The page is re-authorized on every document request there, so a withdrawn share, a sign-out or the trash closes it at once. `document` names the page the frame opens: left out for a page's entry, and always one artboard's path for a design, whose ticket opens that page and no other. A `document` that is not an HTML page of the version (a design's `canvas.json`, a stylesheet, a path the version does not hold, or none for a design) is `422 invalid`. A doc, a deck or a sheet is `409 artifact_not_framed`, a deployment with no `api.artifacts.external_url` is `409 artifact_origin_unset`, and a version on a runtime contract this engine's binary does not hold is `409 artifact_runtime_missing`: its `detail` says whether the engine was built without the runtime ([Installation](../getting-started/installation.md)) or is older than the page, and what an operator does. Publishing such a page, or restoring such a version, is refused the same. Minting a frame records that the caller opened the artifact, at most once in fifteen minutes.
 
   **`?purpose=preview`** mints a gallery card's live preview: the same read under the same authorization as an open (a reader who may not open the artifact may not preview it, and an administrator's preview of an artifact only the admin path admits is still recorded as an elevated read), and nothing more than a read. A preview records no open and changes no Seen by list; its ticket carries the purpose, is granted only `assets`, `db` and `state` of what the version declares (never `identity` or `presence`, so the runtime offers no viewer and no room), and lives at most five minutes. The dashboard answers a preview's `db` read-only (a document, a page, a query, the schema, and a subscription answered once with the collection as it stands, each read as the reader), refusing every write and undo, pushing nothing after a subscription's answer and naming no viewer. A preview's `state` is a newcomer's: empty at first, what the page sets kept by the host for the frame's life (at most 64 keys of 16 KiB each), never the reader's own and never sent to the engine. Its frame files no ready report (`POST /artifacts/ready` refuses one as `422 invalid`). An unknown purpose is `422 invalid`, never read as an open.
 - `GET /artifacts/{id}/versions/{n}/source` answers a version's entry as JSON (`text`, `content_type`, `size`), read back and checked against its digest: how the dashboard reads a design's `canvas.json`, which it draws natively. Reading a design's source records that the caller opened it.
@@ -6600,7 +6620,7 @@ A framed version (`html`, `design`) **pins** the stylesheet adopted when it is p
 | `409` | `folder_name_taken` / `folder_limit` | A name its place already holds (the tools' class is `exists`), or past the company's or one folder's bound (class `conflict`) |
 | `409` | `folder_widens` | A move that would show a folder to more people, unconfirmed |
 | `422` | `folder_cycle` / `folder_depth` / `folder_ambiguous` | A folder moved into or beneath itself, deeper than four, or a path naming several folders the caller sees (`candidates`): the argument to change (class `invalid`) |
-| `409` | `artifact_not_framed` / `artifact_origin_unset` | See [Viewing a version](#viewing-a-version) |
+| `409` | `artifact_not_framed` / `artifact_origin_unset` / `artifact_runtime_missing` | See [Viewing a version](#viewing-a-version). The last also refuses the publish and the restore of a page or a design, storing nothing |
 | `409` | `conflict` | A frame whose ready time was already reported; see [Viewing a version](#viewing-a-version) |
 | `410` | `upload_expired` | The upload's window closed before it was finished |
 | `412` | `version_moved` | The head moved past the base; see [Publishing a version](#publishing-a-version) |
@@ -7490,11 +7510,13 @@ own), on every page, empty for none.
               "read": { "authors": [ { "kind": "agent", "seat": "cto" } ],
                         "more_authors": 0, "more_authors_past": false,
                         "outside": false, "web": true } } ] } ],
-      "left_out": { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
-                    "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null } ],
-                    "more": 0 } }
+      "left_outs": [
+        { "path": "skills/deploy/SKILL.md", "why": "delivered", "size": null,
+          "files": 1, "takes": 3, "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
+          "newest": true } ] }
   ],
   "vendor_kept": [],
+  "waiting": { "runs": 1, "since": "2026-12-14T11:40:00Z", "unread": 0 },
   "next_cursor": "claude-code",
   "read_level": "follower"
 }
@@ -7514,17 +7536,32 @@ a person or the engine wrote the file whole) and what that turn had read
 the first eight named and the rest counted in `more_authors` (counted up to 56,
 `more_authors_past` saying there were more), whether any is outside the company
 (`outside`), and whether it read web content nothing attributes (`web`). A
-harness's `left_out` is what its newest apply left out, kept on the log beside
-its files so it outlives the run (`null` where it left nothing out): the turn
-whose take it was, when it was applied, each file with why (the reasons are
-[the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
-newer build's is sent as it came), its `size` in bytes for a database, a file
-`changed_meanwhile` or an `other_key` directory (null for any other, and for a file the run emptied), and how many `more`. The `size` is
-the file's in the box, with its write-ahead log's, for `store_refused` and
-`still_running`; the stored copy's for `not_restored`; the turn's copy for
-`changed_meanwhile`, or the copy that stands where the turn removed it; the disk space all in the
-directory takes for `other_key`; and the rebuilt copy's for any other reason. No text: one
-file's is the next route.
+harness's `left_outs` is what its jobs' takes left out, kept on the log beside
+its files so it outlives its run and the seat's next take: one line for each
+file and reason, however many of the newest 64 takes that left anything out name
+it. Lines are in the order those takes were applied, the newest first. It is
+empty where none left anything out, and `null` where it is not known: the data
+node that answered runs a build that does not say. Each has the file's `path`,
+`why` it was left out (the reasons are [the
+take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
+newer build's is sent as it came), how many `takes` left it out, the last such
+take's turn (`turn_id`) and when the log recorded that take (`at`), which may be
+long after its run. `newest` says the set's newest take is one of them, so where
+it is false of every line, the newest take left nothing out. A line with an
+empty `path` and `why` is the files its takes could not name, `files` of them in
+the last such take; on every other line `files` is 1. `size` is in bytes for a
+database, a file `changed_meanwhile` or an `other_key` directory (null for any
+other, and for a file the run emptied): the file's in the box, with its
+write-ahead log's, for `store_refused` and `still_running`; the stored copy's
+for `not_restored`; the turn's copy for `changed_meanwhile`, or the copy that
+stands where the turn removed it; the disk space all in the directory takes for
+`other_key`; and the rebuilt copy's for any other reason. `waiting` is the
+seat's memory [waiting for a
+node](../concepts/code-sandbox.md#harness-memory-that-waits-for-a-node) that can
+apply it, on every page and in no harness's `files` yet: from how many `runs`,
+`since` when the oldest was taken (`null` for none), and how many more waiting
+records cannot be read (`unread`), which are never applied. It is `null` where
+the coordination store did not say. No text: one file's is the next route.
 
 ### `GET /agents/{id}/memory/harness/{harness}/file`
 
@@ -8102,7 +8139,7 @@ Backs the **Servers** tab of **Settings › MCP & tools**: every MCP server, wha
 
 `error_class` is why that instance failed, in the classes a person tells apart by what fixes them ([Tools and MCP › Why a server failed](../guides/tools-and-mcp.md#why-a-server-failed)), or `""` where none fits. `down_since` is when the longest-failed instance on the node stopped serving, or first failed to start, the same instant across the retries of one outage (`null` when none has failed). `restarts` is how many times the node brought the server's instances back since each was started from its spec, summed: a count that climbs while the server stays up is a server that flaps.
 
-The `url` is answered with credentials withheld. These read `redacted`: the value of any query parameter whose name marks a credential (`key`, `token`, `secret`, `sig`, `pass`, `auth`, `session`, `credential` and the like, any case) or whose value has a known credential's shape; a path segment of a known credential's shape; a fragment's credential (`#access_token=...`); a user name in the address. Scheme, host and port stay readable, and an address with nothing to withhold is answered as written.
+The `url` is answered with credentials withheld. These read `redacted`: the value of any query parameter whose name marks a credential (`key`, `token`, `secret`, `sig`, `pass`, `auth`, `session`, `credential` and the like, any case) or whose value has a known credential's shape; a parameter's name of such a shape, its value with it; a path segment of a known credential's shape; a fragment's credential (`#access_token=...`); a user name in the address. Scheme, host and port stay readable, and an address with nothing to withhold is answered as written.
 
 `unlisted_annotations` are the entry's `tool_annotations` keys that no instance started on a reporting node lists a tool for (by the server's own name or with the entry's `tool_prefix`), sorted: each overrides nothing anywhere it runs, a misspelling or a tool the server no longer serves. A key only SOME instances lack is not here, because a per-seat child serves what its seat's credentials reach (an `mcp-atlassian` child for a seat holding only a Jira credential lists no Confluence tool). Each node publishes the keys none of its own started instances lists, whole and as many as its 16 KiB status row holds (the first by sort), counting the rest, and the answer keeps those every such node names: past a node's cut it can miss a key but never names one an instance lists. `unlisted_annotations_count` is the list's length where every node's list was whole, and where one was cut the most keys the list may stand for (the fewest a started node counts), so a count above the list's length says a node's list was cut and the list may miss keys; with no instance started the list is empty and the count 0. Each instance's own keys are on its `tools_discovered` log line (`annotation_keys_unlisted`).
 
@@ -9007,6 +9044,13 @@ Each seat row carries `acquired_at`: since when its node has held it, an RFC
 `epoch` was minted and kept through renewals, so it moves exactly when `epoch`
 does: on a takeover, and on the same node re-claiming after its lease lapsed.
 
+It carries `last_runs` too: what the seat's last runs used, `count` of them, at most
+ten and none older than seven days. `most_memory_bytes` and `most_cores` are the most
+any of them used, and `cores` is what one kept busy on average, of the runs [on a
+node's own machine](../concepts/code-sandbox.md#what-each-run-used-is-kept) alone. A
+figure read of none of them is absent, as `last_runs` itself is where nothing was
+measured.
+
 Every node, seat and duty row carries `expires_in`: how long its lease has
 left, in whole seconds, on the coordination store's clock, never the serving
 node's ([Coordination](../concepts/coordination.md#the-three-valued-answer)).
@@ -9026,6 +9070,44 @@ evaluated its table and found nothing firing. A node with no evaluated table
 `alarms` field: "not saying", never "nothing is firing". The measurement and
 remedy are on the node's own `alarm_raised` log line.
 
+Each node row carries `machine`: what [the machine under that
+node](../guides/fleet.md#what-each-machine-is-doing) is doing, as the node
+measured it at `at` (its own clock, every 15 seconds). Where the node is held to
+less CPU or memory than its machine has (a container's limit, a service's, or the
+processors it is pinned to), `cpu` or `memory` is of that, and marked `limited`.
+
+| | |
+|---|---|
+| `cpu` | `cores` the node may use and how many were busy (`used`); the shares of their time, 0 to 1, spent waiting for a disk (`iowait`) and taken by their host (`steal`); `load_average` over 1, 5 and 15 minutes |
+| `memory` | `total_bytes`; `used_bytes`, which leaves out a file cache the kernel can drop; and `available_bytes`, what the node may still take: less than the rest of its limit where others have taken part of that. Swap beside them |
+| `volumes` | One per filesystem the node writes to, and one per directory held to a quota of its own: where it is mounted, or that directory (`mount`), what the node keeps there (`holds`: `store`, `snapshots`, `stream`, `git_cache`, `backups`, `temp`, `boxes`, `harnesses`), its size, what is taken and what the node may still write, and what its disk reads and writes a second |
+| `network` | Bytes in and out a second, loopback left out |
+| `pressure` | The share of the time, 0 to 1, some work stood waiting for a processor, for memory or for a disk |
+| `crewlet` | What Crewlet itself uses: the `engine`, and together the boxes its agents' `runs` and the `checks` of changes work in, each `count` of them with the `cores` they kept busy and the `memory_bytes` they hold, file cache left out, a figure absent where one of them could not say. `boxes` names the 16 of them that hold the most memory: each by its id (`box`), and either the handle of the agent whose run it is with that run's `turn_id`, or the name of the `check` it is for. A box nothing runs in is in none of these, nor is one on Kubernetes |
+| `system` | The OS, kernel and architecture, and since when the machine has been up |
+
+A figure the machine does not give is absent, never `0`: every rate until the
+node's second reading, `pressure` where the kernel does not count it (macOS
+among them), a volume's rates on macOS and where the node sees no disk under it (a
+network mount, a container's own root), `iowait` and `steal` under a CPU quota, and
+`load_average` wherever `cpu` is `limited`. `runs`, `checks` and `boxes` are absent
+where the node could not list its boxes, and `machine` itself from a node that has
+not said yet.
+
+`box_pods`, beside the rows, is what the [boxes on
+Kubernetes](../concepts/code-sandbox.md#kubernetes-boxes) use together. They run on
+the cluster's machines, so no node's `machine` has them. One node counts them, every
+15 seconds, and `at` is when, by the API server's clock.
+
+| | |
+|---|---|
+| `runs`, `checks` | How many boxes are open, by what they are for |
+| `measured` | How many of those the cluster's metrics server has measured, a box having no figure in its first minute. `cores` and `memory_bytes` are what these use together, absent while boxes are open and none is measured |
+| `quota` | What the quota on their namespace limits, each as so much `used` of the most there may be (`hard`): how many `pods` there are, what the boxes set aside (`requests_cores`, `requests_memory_bytes`) and what they may grow to (`limits_cores`, `limits_memory_bytes`). Of several quotas on one thing, the one with the least left. A run whose box needs more than is left waits until one ends. Empty where nothing limits them, and absent where the engine's account may not read it |
+
+It is absent itself where no node counts any: a company with no boxes on Kubernetes, or
+a cluster that does not answer.
+
 ```json
 {
   "nodes": [
@@ -9041,12 +9123,39 @@ remedy are on the node's own `alarm_raised` log line.
       "posture": "serve", "appliers_ready": 14, "appliers_total": 14,
       "admin": "serve",
       "alarms": [{"kind": "backup_age", "since": "2026-09-23T08:10:02Z",
-                  "title": "No recent backup", "person": "…"}]
+                  "title": "No recent backup", "person": "…"}],
+      "machine": {
+        "at": "2026-09-23T08:13:57.204Z",
+        "cpu": {"cores": 8, "limited": false, "used": 3.12, "iowait": 0.012, "steal": 0,
+                "load_average": [3.4, 2.9, 2.2]},
+        "memory": {"total_bytes": 33554432000, "used_bytes": 12345679872,
+                   "available_bytes": 21208752128, "limited": false,
+                   "swap_total_bytes": 0, "swap_used_bytes": 0},
+        "volumes": [{"mount": "/", "holds": ["store", "snapshots", "stream", "temp", "boxes", "harnesses"],
+                     "total_bytes": 510405902336, "used_bytes": 210405902336, "free_bytes": 274070896640,
+                     "read_bytes_per_second": 1203200, "written_bytes_per_second": 5406720}],
+        "network": {"in_bytes_per_second": 121856, "out_bytes_per_second": 54272},
+        "pressure": {"cpu": 0.018, "memory": 0, "io": 0.021},
+        "crewlet": {
+          "engine": {"cores": 0.21, "memory_bytes": 412090368},
+          "runs": {"count": 1, "cores": 1.46, "memory_bytes": 3221225472},
+          "checks": {"count": 1, "cores": 0.98, "memory_bytes": 805306368},
+          "boxes": [
+            {"box": "0f6c2b7d-91ae-4c35-8d0b-6a1f7e92c4b8", "agent": "backend-engineer",
+             "turn_id": "0199f1c2-7a41-7c1e-9d53-2f6a0b8e4c11", "cores": 1.46, "memory_bytes": 3221225472},
+            {"box": "5d1e88c0-a3f4-4b27-9c61-e0d58b3f7a12", "check": "unit-tests", "cores": 0.98,
+             "memory_bytes": 805306368}
+          ]
+        },
+        "system": {"os": "Debian GNU/Linux 12 (bookworm)", "kernel": "Linux 6.1.0-28-amd64",
+                   "arch": "amd64", "booted_at": "2026-09-01T06:12:44Z"}
+      }
     }
   ],
   "seats": [
     {"handle": "ceo", "node": "core-1", "owner": "core-1:8f2a",
-     "epoch": 4, "expires_in": 41, "acquired_at": "2026-09-23T08:02:11.482Z"}
+     "epoch": 4, "expires_in": 41, "acquired_at": "2026-09-23T08:02:11.482Z",
+     "last_runs": {"count": 10, "cores": 0.82, "most_cores": 3.914, "most_memory_bytes": 3325034496}}
   ],
   "duties": [{"duty": "maintenance", "node": "core-1", "expires_in": 41}],
   "unplaceable": [{"handle": "gpu-eng", "placement": "labels=gpu=true"}],
@@ -9083,6 +9192,17 @@ remedy are on the node's own `alarm_raised` log line.
         "damaged": 0,
         "unanswered": 0
       }
+    }
+  },
+  "box_pods": {
+    "at": "2026-09-23T08:13:55Z",
+    "runs": 3, "checks": 1, "measured": 3, "cores": 2.35, "memory_bytes": 4831838208,
+    "quota": {
+      "pods": {"used": 4, "hard": 20},
+      "requests_cores": {"used": 3.5, "hard": 16},
+      "requests_memory_bytes": {"used": 7516192768, "hard": 68719476736},
+      "limits_cores": {"used": 16, "hard": 64},
+      "limits_memory_bytes": {"used": 34359738368, "hard": 137438953472}
     }
   }
 }
@@ -9140,6 +9260,102 @@ come back on; comparing `config_epoch` with `target_epoch` alone reads it as
 current. Every dashboard figure counting nodes behind on config uses this rule,
 and **Settings › Nodes** names the revision each runs. See [Reading
 a stuck node](../concepts/control-plane.md#reading-a-stuck-node).
+
+### What each node's machine did
+
+```
+GET /fleet/history
+GET /fleet/history/{node}?window=day&until=2026-09-23T08:30:00Z&points=180
+```
+
+**Every node's machine has 30 days of history**, a node that is gone included, so
+what a server was doing before it died can still be read. One node with `workers`
+adds up the reading every live node's heartbeat carries, once a minute, and writes
+the minute to the Advisor's log, which every data node keeps
+([how long and how finely](../guides/retention.md#old-data-is-not-cold-data)). `GET /fleet`
+says what each machine does **now**, off the lease table alone.
+
+**`GET /fleet/history`** answers `{nodes, total}`, each node `{node, from, until}`,
+the last heard of first: at most 1000, `total` counting them all.
+
+**`GET /fleet/history/{node}`** answers one node's window in **columns**, every list
+as long as `at`:
+
+```json
+{
+  "node": "core-1", "from": "2026-09-23T07:30:00Z", "until": "2026-09-23T08:30:00Z",
+  "step_seconds": 60,
+  "kept": {"from": "2026-09-01T06:00:00Z", "until": "2026-09-23T08:30:00Z"},
+  "at": ["2026-09-23T08:28:00Z", "2026-09-23T08:29:00Z"],
+  "readings": [4, 4],
+  "cpu": {
+    "cores": [8, 8],
+    "used": {"average": [2.114, 3.871], "highest": [2.904, 6.42]},
+    "iowait": {"average": [0.012, 0.02], "highest": [0.03, 0.051]},
+    "steal": {"average": [0, 0], "highest": [0, 0.002]},
+    "load_average": {"average": [2.31, 2.97], "highest": [2.44, 3.6]}
+  },
+  "memory": {
+    "room_mib": [32011, 32011],
+    "used_mib": {"average": [11264, 11776], "highest": [11360, 13312]},
+    "swap_total_mib": [2048, 2048],
+    "swap_used_mib": {"average": [0, 0], "highest": [0, 0]}
+  },
+  "network": {
+    "in_bytes_per_second": {"average": [184320, 2310144], "highest": [201728, 9400320]},
+    "out_bytes_per_second": {"average": [52224, 61440], "highest": [60416, 90112]}
+  },
+  "pressure": {
+    "cpu": {"average": [0.02, 0.11], "highest": [0.03, 0.24]},
+    "memory": {"average": [0, 0], "highest": [0, 0]},
+    "io": {"average": [0.004, 0.009], "highest": [0.01, 0.02]}
+  },
+  "crewlet": {
+    "engine": {
+      "cores": {"average": [0.21, 0.24], "highest": [0.3, 0.41]},
+      "memory_mib": {"average": [871, 872], "highest": [871, 873]}
+    },
+    "runs": {
+      "count": {"average": [1, 1.5], "highest": [1, 2]},
+      "cores": {"average": [0.61, 2.204], "highest": [1.02, 4.9]},
+      "memory_mib": {"average": [1536, 2048], "highest": [1640, 3171]}
+    },
+    "checks": {
+      "count": {"average": [0, 0], "highest": [0, 0]},
+      "cores": {"average": [0, 0], "highest": [0, 0]},
+      "memory_mib": {"average": [0, 0], "highest": [0, 0]}
+    }
+  },
+  "volumes": [
+    {
+      "mount": "/var/lib/crewlet", "holds": ["store", "stream"],
+      "room_mib": [100219, 100219],
+      "used_mib": {"average": [39322, 39323], "highest": [39322, 39324]},
+      "read_bytes_per_second": {"average": [4096, 21504], "highest": [8192, 65536]},
+      "written_bytes_per_second": {"average": [741376, 1204224], "highest": [903168, 3145728]}
+    }
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `from`, `until` | The window, on the step. Without `until` it ends where this node's history does, so a node that is gone shows its last hour, day, week or month |
+| `step_seconds` | How long each step is: the shortest of 1, 2, 5, 10, 15 and 30 minutes and 1, 2, 3, 4, 6, 8, 12 and 24 hours that fits the window in `points` steps, and that the history is still that fine for |
+| `kept` | From when until when this node's history is kept |
+| `at`, `readings` | When each step began, and how many readings it adds up. **A step with no reading is left out**, so a node that was down leaves a gap between two instants |
+| `average`, `highest` | Of the readings of that step that had the figure. `null` where none did: not measured, never zero. A column no step has is left out |
+| `cores`, `room_mib`, `swap_total_mib` | The least the machine had in that step |
+| `cpu`, `memory`, `network`, `pressure`, `volumes` | The figures of a node row's [`machine`](#get-fleet), in the same units but for a size, which is in MiB. `pressure` is the share of the time work waited |
+| `crewlet` | The engine, the boxes its agents' runs work in and the boxes checks work in: how many (`count`), and the processors and memory of each |
+
+History is kept by the minute for 2 hours, by 5 minutes for 8 days and by the half
+hour for 30 days, so a step is never finer than what is left of its window. If the
+node that writes the history dies, every node's history lacks about a minute and a
+half, until another takes over.
+
+The questions are `machine_histories` and `machine_history`, so the [socket's query
+channel](#ws-wsstream) answers them too. A log that cannot be read answers `503`.
 
 ### The broker's membership
 
@@ -10036,7 +10252,9 @@ The routes whatever runs the engine calls with the operate grant, Tier A's [`ope
 
 ### `POST /backup`
 
-Copies this node's durable state into `?dir=`, a directory **on the engine's host**: both store files, every JetStream stream and coordination bucket, and every object holding a company file that a live row of the store copy names or that a record a restore replays from the copy names.
+Copies this node's durable state into a directory **on the engine's host**: both store files, every JetStream stream and coordination bucket, and every object holding a company file that a live row of the store copy names or that a record a restore replays from the copy names.
+
+`?dir=` names it, an absolute path. Left out, the copy joins the node's [scheduled backups](../guides/backup.md#every-data-node-backs-itself-up), kept and removed as they are; a node with no schedule then answers `400 no_destination`. An empty `?dir=` is refused the same way, so a script's unset variable never chooses for you.
 
 ```bash
 curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
@@ -10045,6 +10263,7 @@ curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
 
 ```json
 {
+  "dir": "/var/backups/crewlet/2026-08-30T18-00",
   "taken_at": "2026-08-30T18:00:00Z",
   "finished_at": "2026-08-30T18:00:01.412Z",
   "node_id": "node-0",
@@ -10066,17 +10285,18 @@ curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
 }
 ```
 
-The answer is the **manifest**, also written into the directory as `manifest.json`; its presence marks the backup complete. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
+The answer is the directory (`dir`) and the **manifest**, also written there as `manifest.json`; its presence marks the backup complete. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
 
 The route exists because the state is reachable only from inside the engine: the store is locked to the engine's process (the driver refuses a second process on a database file) and the embedded broker binds no socket. `crewlet backup` is a client of this route.
 
 It is **synchronous and can take a while**; the duration is a property of the data. A job outliving its request would need somewhere durable to record itself, and the only place is the store being copied. Cutting it off is safe: the store copy is renamed into place only after it verifies and the manifest is written last, so a client that gives up leaves an unfinished directory, not a false one.
 
-Eight refusals:
+Nine refusals:
 
 - **401 without a credential, and 403 without `admin`.** It writes every credential the company holds to a path the caller chooses, so only the deployment's own control reaches it.
-- **409 `backup_running`**: a backup is already running on this node. One runs at a time: the trim hold is keyed on the node, so two would share one pin and the first to finish would release the other's. Nothing is written, not even the directory; ask again once it finishes.
-- **400 for a destination this node cannot use**: relative, longer than 1,024 bytes (the fleet's backup register names the directory, `coord.MaxBackupDirBytes`), already occupied, one this host cannot create, read or make private (a path through a regular file, a missing or unwritable parent, a read-only mount), or a path the database engine mishandles. The reason is returned in `detail`, unlike every other route here, because it is the caller's own command to fix. A disk that fails or fills while the directory is prepared is the node's failure and answers `500`; so does a database volume with no room for the write-ahead log a copy would hold back there, refused before anything is copied, with the reason in the node's log (see [Backup](../guides/backup.md)).
+- **409 `backup_running`**: a backup is already running on this node, somebody's or [its own schedule's](../guides/backup.md#every-data-node-backs-itself-up). One runs at a time: the trim hold is keyed on the node, so two would share one pin and the first to finish would release the other's. Nothing is written, not even the directory; ask again once it finishes.
+- **400 for a destination this node cannot use**: relative, longer than 1,024 bytes (the fleet's backup register names the directory, `coord.MaxBackupDirBytes`), already occupied, one this host cannot create, read or make private (a path through a regular file, a missing or unwritable parent, a read-only mount), or a path the database engine mishandles. The reason is returned in `detail`, unlike every other route here, because it is the caller's own command to fix. A disk that fails while the directory is prepared is the node's failure and answers `500`.
+- **507 `backup_no_room`**: a disk has no room for the backup, and nothing of it is kept. `free_bytes` is what the disk had when the backup was asked for, `needed_bytes` what the backup needs there (absent for one stopped part-way, whose need nobody measured), and `hint` says both in words and what to do: make room, name a directory on another disk, or, where it is a database's own disk that is short of room for the write-ahead log a copy holds back, take the backup while the node writes less. On a disk the node writes to itself 1 GiB of the need is room left free (see [Backup](../guides/backup.md)).
 - **503 `objects_unreachable`**: the store copy names objects holding the company's files that the object store did not answer for. Check that the node reaches the store and take the backup again. `Retry-After: 4` is the broker's own election timeout: the default store is the data nodes' NATS bucket, which answers no sooner than its group elects a leader. The backup is refused rather than written without those objects, which may be intact there; the first object still unanswered after four asks stops the copy. An object the store *answered* it does not hold, or holds as bytes other than the file records, is lost whatever the backup does. It is listed in the manifest's `objects.lost` (each as `{"object", "named_by"}`, `named_by` being the file that named it) rather than refused, so one lost file never stops every later backup and, with them, the trim (see [Backup](../guides/backup.md)). It is listed only where the restored rows name it: a file the copy names that a later record replaced or removed is owed by nothing a restore brings back. On an S3 bucket each object is copied into `objects/` under the bucket's own layout and checked against its row as written. On the default `nats` backend the objects are in a stream the backup snapshots after every other (`objects.stream` names it; no object is copied on its own); afterwards the store is asked about each owed object, so the same refusal and `lost` list apply. Either way the backup owes, besides the copy's own, every object a record the restore replays from the copy names (a file written while the backup ran); `objects.replayed` counts those. An object only a [retired or derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names is neither copied, asked after nor listed.
 - **409 `record_unreadable`**: a log the backup reads past its store copy holds a record this build cannot read that may write a file, such as a newer build's during a rolling upgrade. Refused rather than guessed: take the backup from a node running the build that wrote the record, or from this one once upgraded. The `hint` says so.
 - **409 `record_unverified`**: a record past the store copy is signed under a key this node's `secrets.keys` does not hold, so the node cannot vouch for what it names. Add the key and restart the node, or back up from a node that holds it. The `hint` says so. A record no key of the fleet opens is bytes no node signed and refuses the backup as `500 backup_failed`, the reason in the node's log.
@@ -10084,13 +10304,13 @@ Eight refusals:
 - **503 `log_gap`**: a log a restore replays no longer holds every record between the copy's position and its snapshot (the trim ran past the copy, or the log has a hole). Take the backup again; `Retry-After: 1` because the next take makes a fresh copy past the gap and nothing has to happen in between (a second is the smallest wait the header carries, and zero would say not to come back). If refused the same way, the trim read past the backup's hold: look for `statelog_hold_not_renewed` (a missed renewal) in the node's log.
 - **A copy without the stream estate.** A node that dialled an external NATS cluster cannot snapshot the streams, so its manifest carries the store copies alone and `crewlet backup` says where the rest lives. Back that half up at the cluster, from the same moment.
 
-Every backup that began copying leaves a `backup_requested` event naming the caller, the node, the directory and whether it finished (a failed one too, since it may have left files). A destination refused with `400` and a `409 backup_running` are answered before a byte is copied and leave no event. Every other refusal (`record_unreadable`, `record_unverified`, `log_recreated`, `log_gap`, `objects_unreachable` among them) arrives with part of the copy in the directory and is recorded as a failed backup: see [the runtime audit](#the-runtime-audit-sourceoperator).
+A backup leaves a `backup_requested` event naming the caller, the node, the directory and whether it finished (a failed one too, since it may have left files). A destination refused with `400` and a `409 backup_running` are answered before a byte is copied and leave no event. Every other refusal is recorded as a failed backup: `backup_no_room`, which leaves nothing in the directory, and `record_unreadable`, `record_unverified`, `log_recreated`, `log_gap` and `objects_unreachable` among those that arrive with part of the copy in it: see [the runtime audit](#the-runtime-audit-sourceoperator).
 
 The engine sets no deadline; a client should give a long one. `crewlet backup` and the dashboard both wait up to **12 hours**, because the copy is bounded by the store, the stream estate and, on `s3`, the company's files, whose first copy is hours over a modest link; giving up early would report a failure while the engine finishes a good backup. In the dashboard: **Settings › Backups & retention › Take a backup**.
 
 ### `POST /objects/migrate`
 
-Copies every object the company's files name from the fleet's object store into an S3-compatible bucket, plus every object a derived row names (which the engine could rebuild, but would on every node), and on the final pass moves the fleet's record of where its files are. `crewlet objects migrate
+Copies every object the company's files name from the fleet's object store into an S3-compatible bucket, plus every object a derived row names (which the engine could rebuild, but would on every node) or a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) does, and on the final pass moves the fleet's record of where its files are. `crewlet objects migrate
 --to s3` is a client of this route; the procedure is in [Moving the files to a
 bucket](../concepts/object-store.md#moving-the-files-to-a-bucket).
 
@@ -10110,28 +10330,32 @@ bucket](../concepts/object-store.md#moving-the-files-to-a-bucket).
   "pass": {"referenced": 18211, "present": 18190, "copied": 21,
            "copied_bytes": 4194304, "unreadable": 0, "complete": true,
            "derived": {"referenced": 64, "present": 61, "copied": 3,
-                       "copied_bytes": 12582912, "unreadable": 0}},
+                       "copied_bytes": 12582912, "unreadable": 0},
+           "waiting": {"referenced": 2, "present": 1, "copied": 1,
+                       "copied_bytes": 40960, "unreadable": 0}},
   "next": "The fleet's files are in …"
 }
 ```
 
 `pass.present` counts objects the bucket already held at their size (and digest, where the provider keeps one), so a stopped pass resumes by running again. `pass.unreadable` counts objects the fleet's store could not give back whole (missing or damaged), named in `pass.unreadable_files`; no copy can bring them back, and `objects_missing` already counts them. `pass.derived` holds the same counts for the objects derived rows name ([live, retired and derived
-references](../concepts/object-store.md#live-retired-derived-and-expendable-references)), copied like a file's. An unreadable derived object is counted in `pass.derived.unreadable`, named nowhere, and never holds the final pass up: nothing is lost, the engine builds it again.
+references](../concepts/object-store.md#live-retired-derived-and-expendable-references)), copied like a file's. An unreadable derived object is counted in `pass.derived.unreadable`, named nowhere, and never holds the final pass up: nothing is lost, the engine builds it again. `pass.waiting` holds them for what waiting harness memory names, each object once; an unreadable one is likewise only counted, though no store has it.
 
 It is **synchronous** and runs to its end even if the client gives up, for the backup's reason. It needs `admin` and a recent proof of identity, like every deployment control. Refusals:
 
-- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path, does not load, names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
+- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path, does not load, names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, one still running seats or stopping with a run's results left to keep, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
   see](../concepts/object-store.md#what-a-build-cannot-see)). A final pass copies only what this build's tables name, and the store it leaves behind is deleted after it.
-- **503 `objects_migration_failed`**, with a `Retry-After`: the fleet's store or the bucket stopped answering. The body's `report` counts what was copied; the stores' own words are in this node's log. Run it again.
+- **503 `objects_migration_failed`**, with a `Retry-After`: the fleet's store, the bucket or the coordination store stopped answering. The body's `report` counts what was copied; the stores' own words are in this node's log. Run it again; after a final pass whose `report` says `sealed`, before any node leaves maintenance mode.
 
 ### `GET /backups`
 
 Backs **Settings › Backups & retention**: what the fleet has backed up. **It takes `admin`**: every row names a directory on a named host that holds the company's sealed credentials.
 
-Two records:
+What has been backed up is two records:
 
-- **`points`**: each node's NEWEST backup from the fleet's backup register (what each node announced when its manifest was written), plus the operator's newest acknowledgement of each log (`crewlet retention ack`, `kind: "operator"`), one point per log acknowledged, each covering that log alone. `counted` says the trim may count it: the `backup_floor` policy (`policy`) takes this owner's word and the copy was verified. A point is `newest` where some log's backup term reads it: for at least one log it covers, the newest counted point covering that log. Several can be, and under `operator` one per log acknowledged. `bytes` is the whole artefact (every database copy and stream snapshot), absent on an acknowledgement, which asserts a copy the engine never saw. `covers` is how far the copy reaches in each state-log stream. A node the fleet has [evicted](../guides/retention.md#eviction) from every log has no point: the trim's duty forgets it once the eviction takes effect.
-- **`history`**: every `POST /backup` a person made and every `POST /operate/v1/backup`, newest first, from the [runtime audit](#the-runtime-audit-sourceoperator) every data node keeps for the event log's 30 days: when it finished, the `node` whose disk holds it, who asked (`actor`, `actor_kind` and the credential, `operator_id`), the `dir`, and `outcome`, `applied` (manifest written) or `failed` (not written: the directory holds debris, not a backup). At most 100 rows; `more` says the page filled. `coverage` names the nodes the history was read from, since a node that did not answer takes its backups' rows with it.
+- **`points`**: each node's NEWEST backup, asked for or its own schedule's, from the fleet's backup register (what each node announced when its manifest was written), plus the operator's newest acknowledgement of each log (`crewlet retention ack`, `kind: "operator"`), one point per log acknowledged, each covering that log alone. `counted` says the trim may count it: the `backup_floor` policy (`policy`) takes this owner's word and the copy was verified. A point is `newest` where some log's backup term reads it: for at least one log it covers, the newest counted point covering that log. Several can be, and under `operator` one per log acknowledged. `bytes` is the whole artefact (every database copy and stream snapshot), absent on an acknowledgement, which asserts a copy the engine never saw. `covers` is how far the copy reaches in each state-log stream. A node the fleet has [evicted](../guides/retention.md#eviction) from every log has no point: the trim's duty forgets it once the eviction takes effect.
+- **`history`**: every backup somebody asked for (`POST /backup`, `POST /operate/v1/backup`), every one a node's [own schedule](../guides/backup.md#every-data-node-backs-itself-up) took and every test restore of one, newest first, from the event log every data node keeps for 30 days: when it finished, the `node` whose disk holds it, the `dir`, and `outcome`, `applied` (manifest written) or `failed` (not written: the directory holds debris, not a backup). `kind` is `asked` for one somebody asked for, which says who (`actor`, `actor_kind` and the credential, `operator_id`), and `scheduled` for a schedule's and `test` for a test restore, which name nobody. A `test` is `applied` where the backup in `dir` passed; `failed` with `refused` `true` is one no restore would take, and `false` a test that could not be run. A schedule that keeps failing, or keeps finding no room, has one row for the first. At most 100 rows; `more` says the page filled. `coverage` names the nodes the history was read from, since a node that did not answer takes its backups' rows with it.
+
+And **`nodes`**, where each data node's own backups stand, as its [status record](../concepts/coordination.md#its-status-record) last said it. `reported` is `false` for a node that has said nothing yet, and `schedule` is `null` for one that keeps none. A schedule says where its backups go (`dir`), how often (`interval_seconds`), how many it keeps (`kept`) and their size on disk (`bytes`), when the `newest` was taken and when the `next` is due, and when the one being written began (`taking`). `owed` is why one that was due is not there: `busy`, `behind`, `stopping`, `no_room` or `failed`, and `""` where none is. `since` is when it came due, and `needs` and `free` are what a `no_room` one asks of the disk and what the disk had, `needs` `0` where the disk filled part-way. `test` is where the node's test restores stand: when one last `passed`, when the backup began that the last one `refused` (`null` where it passed) and how many `in_a_row` have come to that; `since` when one was first due that has not passed, with `owed`, `needs` and `free` as above; and `unproven`, the node's word that two in a row failed or none has passed for a day since one was due. `copies` is where its copies [in a bucket](../guides/backup.md#off-the-node-to-a-bucket) stand, `null` on a node that makes none: `where` they are, how many are `kept` there, when the backup began that the `newest` there is of, and the one on its way (`copying`, `null` where none is); `since` when the node first had one newer than any there, `failure` why the last try did not copy it (the bucket's own words, `""` where none has failed), and `overdue`, the node's word that one has waited more than a day.
 
 ```json
 {
@@ -10142,11 +10366,23 @@ Two records:
      "covers": [{"stream": "CREWLET_TRACKER_LOG", "generation": 2, "seq": 9001}],
      "counted": true, "newest": true}
   ],
+  "nodes": [
+    {"node": "node-a", "reported": true,
+     "schedule": {"dir": "/var/lib/crewlet/backups/node-a", "interval_seconds": 21600,
+                  "kept": 4, "bytes": 335544320, "newest": "2026-09-29T22:10:00Z",
+                  "next": "2026-09-30T04:10:00Z", "taking": null, "owed": "",
+                  "since": null, "needs": 0, "free": 0,
+                  "test": {"passed": "2026-09-29T10:16:00Z", "refused": null, "in_a_row": 0,
+                           "since": null, "owed": "", "needs": 0, "free": 0, "unproven": false},
+                  "copies": {"where": "s3://acme-backups/crewlet/node-a/", "kept": 17,
+                             "newest": "2026-09-29T22:10:00Z", "copying": null, "since": null,
+                             "failure": "", "overdue": false}}}
+  ],
   "history": [
     {"id": "6ac15845-97c8-4ac2-9ac8-bfa7729a3572", "at": "2026-09-30T02:00:21Z",
-     "node": "node-a", "actor": "jane-founder", "actor_kind": "human",
+     "node": "node-a", "kind": "asked", "actor": "jane-founder", "actor_kind": "human",
      "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
-     "dir": "/var/backups/crewlet-20260930-0200", "outcome": "applied",
+     "dir": "/var/backups/crewlet-20260930-0200", "outcome": "applied", "refused": false,
      "summary": "jane-founder backed up to /var/backups/crewlet-20260930-0200 (25 streams)"}
   ],
   "more": false,

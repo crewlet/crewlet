@@ -13,15 +13,15 @@ import (
 )
 
 // attemptRecord is attempt as its box records it ([sandbox.Spec.Check]): the
-// key's JSON, which [recordedAttempt] reads back.
+// key's JSON, which [RecordedAttempt] reads back.
 func attemptRecord(attempt gitlet.CheckKey) (string, error) {
 	raw, err := json.Marshal(attempt)
 	return string(raw), err
 }
 
-// recordedAttempt is the attempt a box's record names, or why it names none
-// this runner reads.
-func recordedAttempt(record string) (gitlet.CheckKey, error) {
+// RecordedAttempt is the attempt a box's record names, or why it names none
+// this build reads.
+func RecordedAttempt(record string) (gitlet.CheckKey, error) {
 	var attempt gitlet.CheckKey
 	if err := json.Unmarshal([]byte(record), &attempt); err != nil {
 		return gitlet.CheckKey{}, err
@@ -58,7 +58,7 @@ func (r *Runner) reclaim(ctx context.Context) {
 		if judged == ReclaimPerWalk || ctx.Err() != nil {
 			continue
 		}
-		attempt, unread := recordedAttempt(box.Check)
+		attempt, unread := RecordedAttempt(box.Check)
 		if unread == nil && r.runs(attempt) {
 			continue
 		}

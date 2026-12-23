@@ -60,7 +60,7 @@ func flushFixed(t *testing.T, d store.UsageDay) *store.DB {
 		Fleet: fleettime.New(func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) }, nil),
 		Store: fixedDay{day: d}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
 		NodeID: "node-a", Caught: caught, Generations: unseen,
-		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
+		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory, Records: intact("node-a"),
 		Now: func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
 	})
 	if err != nil {

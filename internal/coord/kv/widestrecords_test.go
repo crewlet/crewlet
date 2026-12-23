@@ -67,7 +67,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		Preferred: widestLeaseName(), Protocol: math.MinInt, Meta: meta}
 	part := widestText(coord.MaxSessionClaimPartBytes)
 	node := strings.Repeat("n", coord.MaxNodeIDBytes)
-	s3 := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.ObjectsS3{
+	s3 := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: "http://" + strings.Repeat("😀", config.MaxExternalURLLength-len("http://")),
 		Bucket:   strings.Repeat("😀", config.MaxS3BucketLength),
 		Prefix:   strings.Repeat("😀", config.MaxS3PrefixLength)}}

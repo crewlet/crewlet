@@ -97,6 +97,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// (the trash reaper's retention delete), and its anchors go by the
 		// trim (see pages_ops).
 		"executor_ops",
+		// No table: the harness memory waiting in the coordination store,
+		// applied for a seat that launches nothing more, and dropped by name
+		// past the horizon.
+		"harness_memory_waiting",
 		// Each human seat's Home board, in the ageless positions register:
 		// unswept, a removed seat's widgets stay for the life of the
 		// deployment.

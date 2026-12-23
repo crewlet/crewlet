@@ -11,8 +11,8 @@
  * writes. They passed, because a fixture typed beside the screen agrees with
  * the screen whatever the engine sends. A suite drawing an alarm reads it here.
  *
- *  - `young`: no backup at all, minutes after the first boot. Every log is
- *    named, none of them held past its window, so no entry carries a term —
+ *  - `never_backed_up`: no backup at all, a day after the first boot. Every log
+ *    is named, none of them held past its window, so no entry carries a term —
  *    and all of them in ONE entry, since each measured the same sentence.
  *  - `held`: no backup at all, and every log's trim held by the backup term
  *    past its window, each keeping a count of its own past it.
@@ -24,7 +24,7 @@
 import { engineFile } from "~/test/engineFiles.ts";
 import type { RetentionAlarm } from "~/protocol/index.ts";
 
-export type AlarmScenario = "young" | "held" | "held_beside_a_blocked_trim" | "stale";
+export type AlarmScenario = "never_backed_up" | "held" | "held_beside_a_blocked_trim" | "stale";
 
 interface Golden {
   at: string;

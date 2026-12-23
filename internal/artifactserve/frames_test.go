@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
@@ -143,6 +144,65 @@ func TestAPreviewsFrameIsShortLivedAndDrawsOnly(t *testing.T) {
 	if _, err := r.frames.For(artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
 		Head: r.reads.head, Version: r.reads.versions[2], Purpose: "embed"}); err == nil {
 		t.Error("a frame was minted for a purpose this build does not know")
+	}
+}
+
+// TestNoFrameWithoutTheRuntimeItsPageRunsOn: an engine whose binary does not
+// hold the version's contract mints no frame and says which of the three it is.
+// Built without its runtime: both trees such a build embeds, and one that still
+// holds an older contract, which is committed. Older than the page: a node the
+// upgrade has not reached. And the page opens as soon as the engine has it.
+func TestNoFrameWithoutTheRuntimeItsPageRunsOn(t *testing.T) {
+	t.Parallel()
+	const own, newer, older = artifacts.RuntimeContract, "999.0.0", "0.9.0"
+	file := func(contract string) string { return "runtime/" + contract + "/runtime.js" }
+	r := newRig(t)
+	ask := func(name string, tree fstest.MapFS, contract string) error {
+		frames, err := artifactserve.NewFrames(r.tickets, r.origins, tree)
+		if err != nil {
+			t.Fatalf("%s: NewFrames: %v", name, err)
+		}
+		request := artifactserve.FrameRequest{Principal: r.person, Lineage: r.lineage,
+			Head: r.reads.head, Version: r.reads.versions[2]}
+		request.Version.Contract = contract
+		_, err = frames.For(request)
+		return err
+	}
+	for name, tc := range map[string]struct {
+		tree     fstest.MapFS
+		contract string
+		says     string
+	}{
+		"no directory":                 {fstest.MapFS{}, own, "built without the page runtime"},
+		"only its gitignore":           {fstest.MapFS{"runtime/.gitignore": {}}, own, "built without the page runtime"},
+		"an older contract, committed": {fstest.MapFS{file(older): {}}, own, "built without the page runtime"},
+		"a contract, no file": {fstest.MapFS{"runtime/" + own + "/THIRD_PARTY_NOTICES.txt": {}}, own,
+			"built without the page runtime"},
+		"a newer page":         {fstest.MapFS{file(own): {}}, newer, "upgrades this node"},
+		"an older page":        {fstest.MapFS{file(own): {}}, older, "does not carry it"},
+		"no contract":          {fstest.MapFS{file(own): {}}, "", "no page runtime contract"},
+		"a contract of a path": {fstest.MapFS{file(own): {}}, "../runtime/" + own, "no page runtime contract"},
+	} {
+		if err := ask(name, tc.tree, tc.contract); !errors.Is(err, artifactserve.ErrRuntimeMissing) ||
+			!strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: a page on contract %q answered %v, want one that says %q", name, tc.contract, err, tc.says)
+		}
+	}
+	for name, tree := range map[string]fstest.MapFS{
+		"its own":                      {file(own): {}},
+		"an older page, not built":     {file(older): {}},
+		"an older page beside its own": {file(own): {}, file(older): {}},
+	} {
+		contract := own
+		if strings.HasPrefix(name, "an older") {
+			contract = older
+		}
+		if err := ask(name, tree, contract); err != nil {
+			t.Errorf("%s: a page whose runtime the engine holds was refused: %v", name, err)
+		}
+	}
+	if _, err := artifactserve.NewFrames(r.tickets, r.origins, nil); err == nil {
+		t.Error("frames were built over no embedded tree, so none could say a runtime is missing")
 	}
 }
 

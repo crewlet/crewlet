@@ -471,7 +471,7 @@ func TestOperateMembersOnANodeWithoutTheDirectoryIsUnavailable(t *testing.T) {
 
 // AN OPERATE BACKUP IS WRITTEN UNDER THE DIRECTORY TIER A NAMES, in a new
 // directory of its own, and recorded as the operate grant's: the caller names
-// no path on this host.
+// no path on this host, and is answered none.
 func TestAnOperateBackupIsWrittenUnderItsStagingDirectory(t *testing.T) {
 	t.Parallel()
 	w := newOperateWorld(t, api.Options{})
@@ -482,6 +482,9 @@ func TestAnOperateBackupIsWrittenUnderItsStagingDirectory(t *testing.T) {
 	if filepath.Dir(w.backup.dir) != w.boot.Operate.StagingDir() {
 		t.Errorf("the backup went to %q, want a new directory under %q", w.backup.dir,
 			w.boot.Operate.StagingDir())
+	}
+	if strings.Contains(got.body, w.boot.Operate.StagingDir()) {
+		t.Errorf("the answer names the path on this host: %s", got.body)
 	}
 }
 
@@ -724,6 +727,21 @@ func TestABadStagingDirectoryNamesNoPath(t *testing.T) {
 	if got.status != http.StatusInternalServerError || strings.Contains(got.body, "/secret/host/path") ||
 		strings.Contains(got.body, w.boot.Operate.StagingDir()) {
 		t.Errorf("a bad staging directory answered %d: %s", got.status, got.body)
+	}
+}
+
+// AN OPERATE BACKUP WITH NO ROOM POINTS AT THE SETTING, not at a directory: whoever
+// asks for one names none, and Tier A's is the one to move.
+//
+// Mutation: answer it as POST /backup does and it asks for a directory.
+func TestAnOperateBackupWithNoRoomPointsAtItsSetting(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	w.backup.err = &backup.NoRoomError{Dir: w.boot.Operate.StagingDir(), Needs: 2 << 30, Free: 1 << 30}
+	got := do(t, w.app, http.MethodPost, "/operate/v1/backup", operateCredential)
+	if got.status != http.StatusInsufficientStorage || !strings.Contains(got.body, "backup_no_room") ||
+		!strings.Contains(got.body, "operate.backup_dir") || strings.Contains(got.body, w.boot.Operate.StagingDir()) {
+		t.Errorf("a staging directory with no room answered %d: %s", got.status, got.body)
 	}
 }
 

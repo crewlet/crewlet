@@ -29,9 +29,15 @@ const (
 	harnessTurnsKey   = "sqlite_autoindex_executor_harness_turns_1"
 	harnessLeftKey    = "sqlite_autoindex_executor_harness_left_out_1"
 
+	harnessRemovalsKey = "sqlite_autoindex_executor_harness_removals_1"
+
 	// harnessTurnIdx is a set's entries by the turn that wrote them:
 	// whether any still names a turn.
 	harnessTurnIdx = "executor_harness_entries_turn_idx"
+
+	// harnessLeftIdx is a set's takes that left something out by when each
+	// applied: the newest first, and which are past the bound.
+	harnessLeftIdx = "executor_harness_left_out_newest_idx"
 )
 
 // The statements the reads run, and the writer's decide reads a set by.
@@ -78,9 +84,12 @@ const (
 	harnessTurnStatement = `SELECT turn_id, authors, more_authors, outside, web FROM executor_harness_turns
 		INDEXED BY ` + harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
 
-	// harnessLeftOutStatement is what a set's newest apply left out.
+	// harnessLeftOutsStatement is what each of a set's takes left out, the
+	// newest first, and harnessLeftOutStatement one take's, by its operation.
+	harnessLeftOutsStatement = `SELECT turn_id, files, more, at FROM executor_harness_left_out INDEXED BY ` +
+		harnessLeftIdx + ` WHERE agent_handle = ? AND harness = ? ORDER BY version DESC`
 	harnessLeftOutStatement = `SELECT turn_id, files, more, at FROM executor_harness_left_out INDEXED BY ` +
-		harnessLeftKey + ` WHERE agent_handle = ? AND harness = ?`
+		harnessLeftKey + ` WHERE agent_handle = ? AND harness = ? AND op_id = ?`
 )
 
 // HarnessFile is one of a seat's harness files, as its row keeps it.
@@ -136,21 +145,27 @@ type HarnessEntry struct {
 	Provenance *executorkeep.TurnProvenance
 }
 
-// HarnessLeftOut is what a set's newest apply left out, and the turn whose
-// capture it was.
+// HarnessLeftOut is what one take of a set left out, the turn whose capture it
+// was, and when the log applied it.
 type HarnessLeftOut struct {
 	Turn string
 	At   time.Time
 	executorkeep.LeftOuts
 }
 
-// HarnessSet is one harness's files of a seat, in path order, and what its
-// newest apply left out (nil where it left nothing).
+// HarnessSet is one harness's files of a seat, in path order.
+//
+// LeftOuts is what its takes left out, the newest first, one for each job and
+// at most [executorkeep.HarnessLeftOutTakes]: read by [Reader.HarnessSets]
+// alone, for a person. An empty one leads them where the newest take left
+// nothing out. NIL IS NOT READ, never "none", which is empty: a launch
+// restores a set without them, and a data node of a build that kept only the
+// newest answers no such field.
 type HarnessSet struct {
-	Handle  string
-	Harness string
-	Files   []HarnessFile
-	LeftOut *HarnessLeftOut
+	Handle   string
+	Harness  string
+	Files    []HarnessFile
+	LeftOuts []HarnessLeftOut
 }
 
 // Bytes is what the set keeps of text, as its bound counts it
@@ -239,7 +254,8 @@ type HarnessPage struct {
 
 // HarnessSets reads a seat's harness sets after the harness `after` (empty for
 // the first), a harness that names files left out and keeps none among them,
-// their files' contents left out, as many whole sets as one answer
+// each with what its takes left out and without its files' contents, as many
+// whole sets as one answer
 // holds ([statelog.RowsOf]), at the level fresh asks for: what a person's view
 // of a seat's harness memory lists. An answer that may be missing a set is
 // [ErrIncomplete].
@@ -260,6 +276,9 @@ func (r *Reader) HarnessSets(ctx context.Context, handle, after string,
 			}
 			set, err := readHarnessSet(ctx, tx, handle, harness, harnessBareSetStatement)
 			if err != nil {
+				return err
+			}
+			if set.LeftOuts, err = readLeftOuts(ctx, tx, handle, harness); err != nil {
 				return err
 			}
 			if !held.TakeEncoded(set) {
@@ -337,7 +356,7 @@ func (r *Reader) HarnessFile(ctx context.Context, handle, harness, path string,
 }
 
 // readHarnessSet is one harness's set of a seat in tx, its files read by
-// statement, with their entries, provenance and newest left-out files.
+// statement, with their entries and provenance.
 func readHarnessSet(ctx context.Context, tx *sql.Tx, handle, harness, statement string) (HarnessSet, error) {
 	set := HarnessSet{Handle: handle, Harness: harness}
 	rows, err := tx.QueryContext(ctx, statement, handle, harness)
@@ -358,8 +377,7 @@ func readHarnessSet(ctx context.Context, tx *sql.Tx, handle, harness, statement 
 	if err = withHarnessEntries(ctx, tx, handle, harness, set.Files, harnessEntriesStatement); err != nil {
 		return HarnessSet{}, err
 	}
-	set.LeftOut, err = readLeftOut(ctx, tx, handle, harness)
-	return set, err
+	return set, nil
 }
 
 // scanHarnessFile reads one file row in [harnessColumns]' order.
@@ -459,24 +477,38 @@ func scanHarnessTurn(row rowScanner) (executorkeep.TurnProvenance, error) {
 	return p, nil
 }
 
-// readLeftOut is what a set's newest apply left out, nil where it left
-// nothing.
-func readLeftOut(ctx context.Context, tx *sql.Tx, handle, harness string) (*HarnessLeftOut, error) {
+// readLeftOuts is what each of a set's takes left out, the newest first, empty
+// and never nil where none did.
+func readLeftOuts(ctx context.Context, tx *sql.Tx, handle, harness string) ([]HarnessLeftOut, error) {
+	rows, err := tx.QueryContext(ctx, harnessLeftOutsStatement, handle, harness)
+	if err != nil {
+		return nil, err
+	}
+	out := []HarnessLeftOut{}
+	for rows.Next() {
+		take, scanErr := scanLeftOut(rows, handle, harness)
+		if scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		out = append(out, take)
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// scanLeftOut reads one take's row in [harnessLeftOutsStatement]'s order.
+func scanLeftOut(row rowScanner, handle, harness string) (HarnessLeftOut, error) {
 	var (
 		out   HarnessLeftOut
 		files string
 		at    int64
 	)
-	err := tx.QueryRowContext(ctx, harnessLeftOutStatement, handle, harness).Scan(&out.Turn, &files, &out.More, &at)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
-	case err != nil:
-		return nil, err
+	if err := row.Scan(&out.Turn, &files, &out.More, &at); err != nil {
+		return HarnessLeftOut{}, err
 	}
-	if err = json.Unmarshal([]byte(files), &out.Files); err != nil {
-		return nil, fmt.Errorf("executordomain: %s's %s left-out files: %w", handle, harness, err)
+	if err := json.Unmarshal([]byte(files), &out.Files); err != nil {
+		return HarnessLeftOut{}, fmt.Errorf("executordomain: %s's %s left-out files: %w", handle, harness, err)
 	}
 	out.At = store.DecodeTime(at)
-	return &out, nil
+	return out, nil
 }

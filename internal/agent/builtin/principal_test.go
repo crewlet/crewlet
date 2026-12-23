@@ -21,8 +21,8 @@ func boundPerson(login, seat string, grants ...iam.Grant) iam.Principal {
 		Seat: seat, Stage: iam.StageActive, Grants: grants}
 }
 
-// machine is a Tier A token nobody is bound through.
-func machine(id string, grants ...iam.Grant) iam.Principal {
+// machinePrincipal is a Tier A token nobody is bound through.
+func machinePrincipal(id string, grants ...iam.Grant) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: "token:" + id,
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: grants}
 }
@@ -87,7 +87,7 @@ func TestAMachineActorCannotSatisfyAnOwnRecordCheck(t *testing.T) {
 	for _, id := range []string{"ops", "ci", "release-bot"} {
 		// HOLDING THE TRACKER, which the own-record verbs ask beside the
 		// relation — so what refuses the token below is its NAME.
-		token := machine(id, iam.GrantWorklet)
+		token := machinePrincipal(id, iam.GrantWorklet)
 		actor := builtin.ActorOf(token)
 		if org.ValidHandle(actor.Handle) {
 			t.Errorf("a token acts as %q, which a seat could also be called",
@@ -127,7 +127,7 @@ func TestAnUnboundCredentialWritesAsItsLogin(t *testing.T) {
 		name string
 		kind worklet.AuthorKind
 	}{
-		"a token":          {machine("ops-bot"), "token:ops-bot", worklet.AuthorOperator},
+		"a token":          {machinePrincipal("ops-bot"), "token:ops-bot", worklet.AuthorOperator},
 		"an unbound human": {boundPerson("jane.doe", ""), "jane.doe", worklet.AuthorOperator},
 		"a bound human":    {boundPerson("jane.doe", "jane"), "jane", worklet.AuthorHuman},
 	} {
@@ -207,7 +207,7 @@ func TestAWriteWithNobodyBehindItIsRefused(t *testing.T) {
 		}
 	}
 	// AND A RESOLVED ONE IS WRITTEN AS THEMSELVES, which is the control.
-	resolved := iam.WithPrincipal(t.Context(), machine("ops"))
+	resolved := iam.WithPrincipal(t.Context(), machinePrincipal("ops"))
 	if actor, err := builtin.PrincipalActor(resolved, nil); err != nil ||
 		actor.Handle != "token:ops" {
 		t.Errorf("a resolved token writes as %+v (%v)", actor, err)

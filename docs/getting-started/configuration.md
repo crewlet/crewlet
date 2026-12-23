@@ -43,6 +43,7 @@ diagnostics:                            # optional: what this engine may say abo
   issue_reports:                        #   the company. See Engine Issue Reports.
     enabled: false                      # off by default: an administrator's, and anonymous, typed
                                         #   reports of the engine's own defects, nothing of the company's.
+                                        #   Off, the engine still finds them and tells the company alone.
 notification_rate_limit: 10             # optional — inbound notifications one seat may be woken by
                                         #   per second. 0 (the DEFAULT) is unlimited, so the valve is
                                         #   off unless you set it. Drop-based safety valve against
@@ -662,7 +663,8 @@ stream:
                                     #   cannot back it. UNSET, the broker sizes
                                     #   itself: three quarters of that volume's
                                     #   free space when its JetStream came up,
-                                    #   plus what it already occupies there,
+                                    #   plus what it and this node's own backups
+                                    #   already occupy there,
                                     #   which is what a single-engine host should
                                     #   have. MEASURED ONCE, AT BOOT, on either
                                     #   path — a disk that later grows or shrinks
@@ -1093,16 +1095,23 @@ stream:
                                     #   the reference company's rate. How long
                                     #   the history is kept is the company
                                     #   document's atlas.retention_days
-  # advisor_log_max_bytes: 67108864 #   the advisor log, where the Advisor's
+  # advisor_log_max_bytes: 536870912
+                                    #   the advisor log, where the Advisor's
                                     #   findings, runs, weekly reports and
                                     #   alarm episodes are kept with their
-                                    #   history (64 MiB..64 GiB). UNSET TAKES
-                                    #   64 MiB, its floor, sized by what the
-                                    #   Advisor records rather than by the
-                                    #   disk: about ten days of a completely
-                                    #   blocked trim at the reference company's
-                                    #   ~6 MB a day. Closed findings are kept
-                                    #   90 days, runs 30, reports 26 weeks
+                                    #   history, and what each node's machine
+                                    #   did (64 MiB..64 GiB). UNSET TAKES
+                                    #   512 MiB, sized by what the Advisor
+                                    #   records (~6 MB a day at the reference
+                                    #   company) and by the nodes (~1.2 MB a
+                                    #   day each) rather than by the disk, and
+                                    #   scaled down as far as 64 MiB where the
+                                    #   broker is short, which holds min_age's
+                                    #   week of that company's on one node:
+                                    #   with more on a small host, set it.
+                                    #   Closed findings are kept 90 days, runs
+                                    #   and the machines' history 30, reports
+                                    #   26 weeks
   # code_log_max_bytes: 11453246122 #   the code log's ceiling (1 GiB..1 TiB):
                                     #   the ordered stream a repository's refs,
                                     #   packs and settings move on. It runs on
@@ -1393,15 +1402,17 @@ store:
                                     #   recently used first; at least 1 GiB when
                                     #   set. UNSET is derived at every boot from
                                     #   the ROOM the cache can use: the volume's
-                                    #   free space PLUS what the cache already
-                                    #   holds (so a warm restart derives what
-                                    #   its first boot did), LESS what a broker
+                                    #   free space PLUS what the cache and this
+                                    #   node's own backups already hold (so a
+                                    #   warm restart derives what its first
+                                    #   boot did), LESS what a broker
                                     #   storing its streams on that volume may
                                     #   still write under its limit, the
                                     #   request spools' allowance and the
                                     #   facts' patch spools. Half of that
                                     #   where the volume also holds the store,
-                                    #   its snapshots or the broker's streams,
+                                    #   its snapshots, its backups or the
+                                    #   broker's streams,
                                     #   seven eighths of a volume of its own;
                                     #   never more, no floor, no ceiling, and
                                     #   a volume leaving NO room refuses
@@ -1606,16 +1617,38 @@ logging:
     max_backups: 5      # kept as <path>.1 (newest) … <path>.5.
                         #   0 keeps none — one file, and no history (default 5)
 
+backup:                   # optional: this node's own backups, on with no setup
+                          #   where it holds data. See the Backups guide
+  enabled: true           # unset = true; false leaves them to a person, whom
+                          #   retention.backup_owner names
+  dir: ""                 # where they go, as <dir>/<node id>/<time>; empty is
+                          #   backups/ beside store.path, and a relative path
+                          #   is from there too. Another disk survives this one
+  interval: 6h            # how old the newest may be before another (30m..360h);
+                          #   unset = 6h, or half of backup_max_age if shorter
+  keep_last: 2            # how many of the newest are kept (0 = 2, at most 100)
+  keep_daily: 3           # of how many days (UTC) the last one is kept as well;
+                          #   unset = 3, 0 keeps none, at most 366
+  offsite:                # optional: a bucket each of them is copied to as well.
+                          #   Unset copies them nowhere
+    s3:                   # the fields of store.objects.s3. Each node keeps to
+                          #   <prefix><node id>/, so nodes may share a bucket
+      region: eu-west-1
+      bucket: acme-backups
+      prefix: crewlet/    # at most 512 bytes
+      access_key_id: ${BACKUP_S3_ACCESS_KEY_ID}
+      secret_access_key: ${BACKUP_S3_SECRET_ACCESS_KEY}
+    keep_last: 4          # how many of the newest are kept there (0 = 4, at most 100)
+    keep_daily: 14        # of how many days the last one is kept there as well;
+                          #   unset = 14, 0 keeps none, at most 366
+
 retention:
-  backup_owner: platform-oncall   # who owns this deployment's backups: a
-                                  #   person, a team, a scheduler's name. Free
-                                  #   text, read by a human at the moment an
-                                  #   alarm names it. `crewlet validate` warns
-                                  #   when it is unset, and every start logs
-                                  #   it — a company that never backs up never
-                                  #   trims, so "who is responsible for this"
-                                  #   has a real answer on every deployment
-                                  #   that intends to keep working
+  backup_owner: platform-oncall   # who answers for the backups where a person
+                                  #   owes them: backup.enabled is false, or
+                                  #   backup_floor is operator. Free text: a
+                                  #   person, a team, a scheduler's name.
+                                  #   Unset there, `crewlet validate` warns and
+                                  #   every start logs it
 
 dictation:                # optional: voice dictation, on with no setup. See
                           #   the Voice Dictation guide

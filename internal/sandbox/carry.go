@@ -59,6 +59,11 @@ type SessionArchive struct {
 	// choose.
 	Path string
 
+	// Unchecked is what a save's pack could not check of the session it packed,
+	// and why, "" where it checked all its harness's pack does
+	// ([SessionSaver.PackSave]).
+	Unchecked string
+
 	// RunStart is where the run that packed the archive began in its session,
 	// as the run's script recorded it in its box ([RunStart]): the box's word,
 	// as the session's id and its release are, and kept by the take as the
@@ -462,9 +467,8 @@ type SessionTake struct {
 
 	// Scrub is every secret the engine itself put in the box, by value — its
 	// login, its environment's credentials ([HandedSecrets]) — which is taken
-	// out of every file of the archive in its raw form and in the form a JSON
-	// string holds it in, before the redaction every text leaving a box
-	// passes.
+	// out of every file of the archive as it is and as any JSON encoder writes
+	// it ([redact.Known]), before the redaction every text leaving a box passes.
 	Scrub []string
 
 	// MaxBytes is the largest archive kept, the take's bound's ([takeBound]):

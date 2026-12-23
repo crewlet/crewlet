@@ -50,6 +50,7 @@ func (b *reorderBuffer) admit(batch []Record, cursor Position, protocol ReplayPr
 
 	next := highest(run, cursor).Seq + 1
 	var ready []Record
+scan:
 	for _, rec := range b.held {
 		switch {
 		case rec.Position.Seq < next:
@@ -62,19 +63,13 @@ func (b *reorderBuffer) admit(batch []Record, cursor Position, protocol ReplayPr
 		default:
 			// A HOLE: everything above it waits. Stopping here keeps ready a
 			// PREFIX of held, so the remainder is carried by slicing.
-			b.held = b.held[len(ready):]
-			b.bytes = payloadBytes(b.held)
-			return b.checked(ready, next)
+			break scan
 		}
 	}
-	b.held = b.held[len(ready):]
-	b.bytes = payloadBytes(b.held)
-	return b.checked(ready, next)
-}
-
-// checked returns the ready prefix unless the buffer has grown past its bound.
-func (b *reorderBuffer) checked(ready []Record, next uint64) ([]Record, error) {
+	waiting := b.held[len(ready):]
+	b.bytes = payloadBytes(waiting)
 	if b.bytes > ReorderBufferBytes {
+		// THE READY ONES STAY HELD TOO: the loop is ending and gives back what is held.
 		return nil, stopFor(StopHole, fmt.Errorf("%w: %d bytes of records above sequence %d are "+
 			"waiting for a record that has not arrived, past the %d-byte reorder "+
 			"bound — a hole this wide in an ordered log is a stream that is not "+
@@ -82,6 +77,7 @@ func (b *reorderBuffer) checked(ready []Record, next uint64) ([]Record, error) {
 			"would produce state no other node holds",
 			ErrStopped, b.bytes, next, ReorderBufferBytes))
 	}
+	b.held = waiting
 	return ready, nil
 }
 

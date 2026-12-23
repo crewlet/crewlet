@@ -21,8 +21,8 @@ const findMakerTimeout = 10 * time.Second
 // that failed on a branch the run pushed with git names nothing else of the
 // run's, and one on a change another run only read is still its maker's. The
 // boxes are asked once per event (memo), and only where their answer could
-// change whose it is: never for a run's own conversation, unless that run is left
-// to a person ([leftToPerson]), nor for the only run, already related.
+// change whose it is: never where a run already ranks first ([routed.farther], by
+// capped), nor for the only run, already related.
 //
 // A BOX MADE IT, DID NOT, OR COULD NOT BE ASKED ([Engine.boxMade]), and only the
 // first decides: one that made it is the maker whatever another failed to say,
@@ -30,12 +30,12 @@ const findMakerTimeout = 10 * time.Second
 // do, ev is the next closest run's or a turn of its own, within
 // [findMakerTimeout].
 func (e *Engine) findMaker(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
-	memo *routeMemo, work map[string]runWork) {
+	capped bool, memo *routeMemo, work map[string]runWork) {
 
 	o := e.originOf(handle, ev)
 	if o.commit == "" || !relates(ev, o) || slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
-		rule := aboutRun(run, o, work[run.TurnID])
-		return rule == ruleConversation && !leftToPerson(run) || rule != ruleNone && len(runs) == 1
+		at := routed{run, aboutRun(run, o, work[run.TurnID])}
+		return at.rule != ruleNone && (len(runs) == 1 || at.farther(capped) == 0)
 	}) {
 		return
 	}

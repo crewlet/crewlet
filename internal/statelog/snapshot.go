@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -160,6 +161,16 @@ type DomainPosition struct {
 	// file does not keep is a corrupt snapshot.
 	Seq uint64 `json:"seq"`
 
+	// CheckpointStoredAt is the broker's instant for the record at Seq, zero
+	// where the file names none. A log restored from an older copy gives a
+	// sequence out twice and an instant once, so a recipient places the rows
+	// by it ([PlaceCopy], [CopyDiverged]).
+	CheckpointStoredAt time.Time `json:"checkpoint_stored_at,omitzero"`
+
+	// NewestStoredAt is the newest broker instant the rows consumed up to Seq, zero
+	// where the file does not know ([Checkpoint.NewestAt]).
+	NewestStoredAt time.Time `json:"newest_stored_at,omitzero"`
+
 	// RecordVersion is the highest record version the rows were APPLIED
 	// from, as the copy's checkpoint row records it ([FileCursor]). A
 	// recipient whose build reads less refuses: its rows would sit past a
@@ -289,7 +300,7 @@ type Snapshotter struct {
 	now  func() time.Time
 	log  *slog.Logger
 
-	// volumeFree measures what a volume has free: [store.VolumeFree], which
+	// volumeFree measures what a volume has free: [machine.FreeBytes], which
 	// only a case replaces (export_test.go), since what the machine running
 	// it has free is no condition a case can state.
 	volumeFree func(dir string) (int64, error)
@@ -322,7 +333,7 @@ func NewSnapshotter(d SnapshotDeps) (*Snapshotter, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Snapshotter{deps: d, now: now, log: logger, volumeFree: store.VolumeFree}, nil
+	return &Snapshotter{deps: d, now: now, log: logger, volumeFree: machine.FreeBytes}, nil
 }
 
 // ErrSkipped reports a tick that took no snapshot, carrying the reason.
@@ -499,6 +510,9 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 			Seq:             at.Position.Seq,
 			RecordVersion:   at.AppliedVersion,
 			Replay:          spec.Replay,
+
+			CheckpointStoredAt: at.StoredAt,
+			NewestStoredAt:     at.NewestAt,
 		}
 		// The stream's bounds are advisory, from live health because the
 		// file cannot know them.
@@ -739,13 +753,9 @@ type snapshotRoom struct {
 
 // space is what the gate weighs a take against, measured now.
 func (s *Snapshotter) space() (snapshotRoom, error) {
-	dir := s.deps.Dir
-	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
-		// Created on the first take, so measure the parent's volume.
-		dir = filepath.Dir(dir)
-	}
-	// Free to an unprivileged process ([store.VolumeFree]), which this is.
-	free, err := s.volumeFree(dir)
+	// Created on the first take, and measured before it as the volume it will
+	// be created on.
+	free, err := s.volumeFree(s.deps.Dir)
 	if err != nil {
 		return snapshotRoom{}, fmt.Errorf("statelog: %w", err)
 	}

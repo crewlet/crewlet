@@ -309,7 +309,7 @@ func TestAWriteFenceReadsItsFloorWithoutListingTheRegister(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), listingBound)
 	defer cancel()
-	got, err := s.floorOf(worklet.Domain{}.Name())(ctx, generation)
+	got, err := s.floorOf(worklet.Domain{})(ctx, generation)
 	if err != nil {
 		t.Fatalf("the tracker's write fence could not read its floor with the "+
 			"register's listings held: %v — every write at an expectation of "+

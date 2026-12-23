@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -46,6 +47,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	held := map[string]int{}
 	seatRows := make([]map[string]any, 0, len(seats))
 	byID := s.seatHandles()
+	lately := s.lastRuns(ctx)
 	for _, lease := range seats {
 		node := nodeOf(lease.Owner)
 		held[node]++
@@ -60,6 +62,11 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 			"acquired_at": isoOrEmpty(lease.AcquiredAt),
 		}
 		clocks.expiresIn(row, coord.ClassSeat, lease)
+		// WHAT ITS RUNS OF LATE USED, which its next one may: what makes one node's
+		// seats heavier than another's. ABSENT where none was measured.
+		if used, measured := lately[lease.Resource]; measured {
+			row["last_runs"] = used
+		}
 		seatRows = append(seatRows, row)
 	}
 	slices.SortFunc(seatRows, func(a, b map[string]any) int {
@@ -67,6 +74,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	})
 
 	applied := s.applyStatus(ctx)
+	statuses := s.statuses(ctx, nodes)
 	target := s.activation(ctx)
 	nodeRows := make([]map[string]any, 0, len(nodes))
 	profiles := make([]placement.NodeProfile, 0, len(nodes))
@@ -199,6 +207,13 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 				row["alarms"] = marks
 			}
 		}
+		// WHAT ITS MACHINE IS DOING, as the node itself last measured it.
+		// ABSENT from a node not saying (one mid-boot, a build older than the
+		// field), as is each figure inside it that machine does not give: a zero
+		// would draw either as a machine doing nothing.
+		if reading := statuses[id].Machine; reading != nil {
+			row["machine"] = reading
+		}
 		nodeRows = append(nodeRows, row)
 	}
 	slices.SortFunc(nodeRows, func(a, b map[string]any) int {
@@ -235,6 +250,11 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	}
 	if s.Objects != nil {
 		out["objects"] = s.objects(ctx)
+	}
+	// WHAT THE BOXES ON KUBERNETES USE TOGETHER, which run on machines no node is on.
+	// ABSENT where no node counts any, or none could read them.
+	if pods := coord.LatestBoxPods(statuses); pods != nil {
+		out["box_pods"] = pods
 	}
 	return out, nil
 }
@@ -274,6 +294,73 @@ func (s Sources) applyStatus(ctx context.Context) map[string]coord.NodeApply {
 	out := make(map[string]coord.NodeApply, len(rows))
 	for _, row := range rows {
 		out[row.NodeID] = row
+	}
+	return out
+}
+
+// statuses is what each live node's status record says of its machine, and of the
+// boxes on Kubernetes where it counts them, by node id, counted against nodes'
+// presence ([coord.LiveNodeStatuses]). DEGRADES as [Sources.applyStatus] does: a node
+// whose record cannot be read is one not saying, and its row stands.
+func (s Sources) statuses(ctx context.Context, nodes []coord.Lease) map[string]coord.NodeStatusRecord {
+	if s.NodeStatuses == nil {
+		return nil
+	}
+	records, err := s.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true, BoxPods: true})
+	if err != nil {
+		log.WarnContext(ctx, "fleet_node_statuses_failed", "error", err)
+		return nil
+	}
+	return coord.LiveNodeStatuses(records, nodes)
+}
+
+// SeatUseLister is what each seat's last boxes used, as the fleet answer reads it
+// ([coord.BoxUses]).
+type SeatUseLister interface {
+	ListSeatBoxUses(ctx context.Context) ([]coord.SeatBoxUse, error)
+}
+
+// lastRuns is what a seat's runs of late used, each figure nil where it was read of
+// none of them.
+type lastRuns struct {
+	Count      int      `json:"count"`
+	Cores      *float64 `json:"cores,omitempty"`
+	MostCores  *float64 `json:"most_cores,omitempty"`
+	MostMemory *int64   `json:"most_memory_bytes,omitempty"`
+}
+
+// lastRunsOf is used, of count runs, as an answer says it: its zeros are what was not
+// read ([coord.BoxUse]).
+func lastRunsOf(used coord.BoxUse, count int) lastRuns {
+	out := lastRuns{Count: count}
+	if used.CPUAverageMillicores > 0 {
+		out.Cores = new(float64(used.CPUAverageMillicores) / 1000)
+	}
+	if used.CPUMillicores > 0 {
+		out.MostCores = new(float64(used.CPUMillicores) / 1000)
+	}
+	if used.MemoryMiB > 0 {
+		out.MostMemory = new(used.MemoryMiB << 20)
+	}
+	return out
+}
+
+// lastRuns is each seat's, by its lease. DEGRADES as [Sources.applyStatus] does: a
+// seat nothing can be told of keeps its row.
+func (s Sources) lastRuns(ctx context.Context) map[string]lastRuns {
+	if s.SeatUses == nil {
+		return nil
+	}
+	kept, err := s.SeatUses.ListSeatBoxUses(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "fleet_last_runs_failed", "error", err)
+		return nil
+	}
+	out := make(map[string]lastRuns, len(kept))
+	for _, seat := range kept {
+		if used, runs := sandbox.SeatUse(seat.Boxes, s.clock()); runs > 0 {
+			out[coord.SeatResource(seat.Seat)] = lastRunsOf(used, runs)
+		}
 	}
 	return out
 }

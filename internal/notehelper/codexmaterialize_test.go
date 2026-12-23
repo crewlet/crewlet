@@ -121,31 +121,165 @@ func TestARolloutAPersonsCodexCompressedIsWrittenPlainAsCodexWouldWriteIt(t *tes
 	}
 }
 
-// A PLAIN ROLLOUT BESIDE A COMPRESSED ONE WINS: Codex writes it before it
-// removes the `.zst`, so it is the newer, and it is never overwritten; the
-// stale `.zst` is removed, since a resume would take it over a plain copy
-// elsewhere (measured on 0.171.0).
+// A PLAIN ROLLOUT BESIDE A COMPRESSED ONE WINS, the file itself or the one a
+// link there leads to: Codex writes it before it removes the `.zst`, so it is
+// the newer, and it is never overwritten; the stale `.zst` is removed, since a
+// resume would take it over a plain copy elsewhere (measured on 0.171.0).
 //
-// Mutation: decode over the plain file, or keep the `.zst`, and a check fails.
+// Mutation: decode over the plain file, take a link for no file, or keep the
+// `.zst`, and a row fails.
 func TestAPlainCodexRolloutBesideACompressedOneWins(t *testing.T) {
 	t.Parallel()
 	compressed, err := os.ReadFile(codexCompressedFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, z := compressedSessions(t, codexFixtureThread, compressed, time.Now())
 	newer := []byte(`{"type":"session_meta","payload":{"id":"` + codexFixtureThread + `"}}` + "\n")
-	if err = os.WriteFile(strings.TrimSuffix(z, ".zst"), newer, 0o600); err != nil {
+	for name, linked := range map[string]bool{"the file": false, "a link to it": true} {
+		sessions, z := compressedSessions(t, codexFixtureThread, compressed, time.Now())
+		plain := strings.TrimSuffix(z, ".zst")
+		file := plain
+		if linked {
+			file = filepath.Join(sessions, filepath.Base(plain))
+			if err = os.Symlink(file, plain); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = os.WriteFile(file, newer, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, said := materialize(t, "-sessions", sessions, "-thread", codexFixtureThread); code != exitDone {
+			t.Fatalf("%s: codex-materialize exited %d: %s", name, code, said)
+		}
+		if got, _ := os.ReadFile(plain); !bytes.Equal(got, newer) {
+			t.Errorf("%s: the plain rollout became %d bytes, want the plain file kept", name, len(got))
+		}
+		if to, _ := os.Readlink(plain); linked && to != file {
+			t.Errorf("%s: the link leads to %q, want it left leading to %s", name, to, file)
+		}
+		if _, err = os.Stat(z); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: the stale compressed rollout is left for a resume to take", name)
+		}
+	}
+}
+
+// A LINK THAT LEADS NOWHERE IS NO PLAIN ROLLOUT: a run links where a person
+// moved the file to the path Codex gave it, and Codex compressing it there
+// leaves that link dead. The compressed rollout beside it is the session's
+// only copy, so it is written plain in the link's place.
+//
+// Mutation: take any entry at the plain name for the rollout, or pass a link's
+// refusal over, and the session is gone.
+func TestACompressedCodexRolloutBesideADeadLinkIsWrittenPlain(t *testing.T) {
+	t.Parallel()
+	whole, err := os.ReadFile(codexRolloutFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed, err := os.ReadFile(codexCompressedFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions, z := compressedSessions(t, codexFixtureThread, compressed, time.Now())
+	plain := strings.TrimSuffix(z, ".zst")
+	if err = os.Symlink(filepath.Join(sessions, "nowhere", filepath.Base(plain)), plain); err != nil {
 		t.Fatal(err)
 	}
 	if code, said := materialize(t, "-sessions", sessions, "-thread", codexFixtureThread); code != exitDone {
 		t.Fatalf("codex-materialize exited %d: %s", code, said)
 	}
-	if got, _ := os.ReadFile(strings.TrimSuffix(z, ".zst")); !bytes.Equal(got, newer) {
-		t.Errorf("the plain rollout became %d bytes, want the plain file kept", len(got))
+	if got, err := os.ReadFile(plain); err != nil || !bytes.Equal(got, whole) {
+		t.Errorf("the plain rollout is %d bytes (%v), want the %d Codex compressed", len(got), err, len(whole))
+	}
+	if info, err := os.Lstat(plain); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("the plain name is no file of its own: %v", err)
 	}
 	if _, err = os.Stat(z); !errors.Is(err, fs.ErrNotExist) {
-		t.Error("the stale compressed rollout is left for a resume to take")
+		t.Error("the compressed rollout is left beside the plain one")
+	}
+	if left := leftovers(t, sessions); len(left) != 0 {
+		t.Errorf("left behind %q", left)
+	}
+}
+
+// WHAT HOLDS NO ROLLOUT COSTS NO COMPRESSED ONE: where the plain name is a
+// directory, an empty file, a file the box may not read (a row root, which
+// reads any, has not) or a link to no file, both are left as they were, the
+// helper exiting 1 and naming it.
+//
+// Mutation: ask only whether something is there, or whether it is a file, and
+// a row loses its `.zst`.
+func TestWhatHoldsNoCodexRolloutCostsNoCompressedOne(t *testing.T) {
+	t.Parallel()
+	compressed, err := os.ReadFile(codexCompressedFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]func(string) error{
+		"a directory":   func(at string) error { return os.Mkdir(at, 0o700) },
+		"an empty file": func(at string) error { return os.WriteFile(at, nil, 0o600) },
+		"a link to a directory": func(at string) error {
+			return errors.Join(os.Mkdir(at+".d", 0o700), os.Symlink(at+".d", at))
+		},
+		"a link to itself": func(at string) error { return os.Symlink(at, at) },
+	}
+	if os.Geteuid() != 0 {
+		rows["an unreadable file"] = func(at string) error { return os.WriteFile(at, []byte("{}\n"), 0) }
+	}
+	for name, put := range rows {
+		sessions, z := compressedSessions(t, codexFixtureThread, compressed, time.Now())
+		plain := strings.TrimSuffix(z, ".zst")
+		if err = put(plain); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Lstat(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, said := materialize(t, "-sessions", sessions, "-thread", codexFixtureThread)
+		if code != exitError || !strings.Contains(said, plain) {
+			t.Errorf("%s: codex-materialize exited %d saying %q, want %d naming %s", name, code, said, exitError, plain)
+		}
+		if got, err := os.ReadFile(z); err != nil || !bytes.Equal(got, compressed) {
+			t.Errorf("%s: the compressed rollout did not stay as it was: %v", name, err)
+		}
+		if after, err := os.Lstat(plain); err != nil || !os.SameFile(before, after) {
+			t.Errorf("%s: what was at the plain name did not stay: %v", name, err)
+		}
+		if left := leftovers(t, sessions); len(left) != 0 {
+			t.Errorf("%s: left behind %q", name, left)
+		}
+	}
+}
+
+// WHAT TOOK THE PLAIN NAME DURING THE DECODE IS JUDGED AS WHAT WAS THERE
+// BEFORE IT: a rollout stays and wins, and anything else is an error, so the
+// `.zst` is not removed for it.
+//
+// Mutation: pass a taken name over as done, or link over what took it, and a
+// row fails.
+func TestWhatTookThePlainCodexNameDuringTheDecodeIsJudgedToo(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		put  func(string) error
+		want string // what the plain name reads after, "" where linkPlain fails
+	}{
+		"a rollout":     {func(at string) error { return os.WriteFile(at, []byte("newer\n"), 0o600) }, "newer\n"},
+		"a dead link":   {func(at string) error { return os.Symlink(at+".gone", at) }, "decoded\n"},
+		"an empty file": {func(at string) error { return os.WriteFile(at, nil, 0o600) }, ""},
+		"a directory":   {func(at string) error { return os.Mkdir(at, 0o700) }, ""},
+	} {
+		dir := t.TempDir()
+		tmp, plain := filepath.Join(dir, ".materialize-1"), filepath.Join(dir, "rollout.jsonl")
+		if err := errors.Join(os.WriteFile(tmp, []byte("decoded\n"), 0o600), c.put(plain)); err != nil {
+			t.Fatal(err)
+		}
+		if err := linkPlain(tmp, plain); (err == nil) != (c.want != "") {
+			t.Errorf("%s: linking the decoded rollout in answered %v", name, err)
+		}
+		if got, _ := os.ReadFile(plain); string(got) != c.want {
+			t.Errorf("%s: the plain name reads %q, want %q", name, got, c.want)
+		}
 	}
 }
 

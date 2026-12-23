@@ -470,11 +470,11 @@ func TestATickWithNoAnchorBelowTheLogAppendsNothing(t *testing.T) {
 	gen := running.runner.Committed().Generation
 	// A BLOCKED TICK, which purges nothing: the floor is the log's own first
 	// record, and nothing is below it.
-	after, err := r.apply(t.Context(), running.log, running.domain.Name(), gen,
+	after, err := r.apply(t.Context(), running.log, running.domain, gen,
 		statelog.TrimDecision{
 			BlockedBy: statelog.TermApplied,
 			Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-		}, first, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}

@@ -269,6 +269,75 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	}
 }
 
+// A REANCHOR THAT WOULD SPLIT THE FLEET IS REFUSED, FORCED OR NOT, and says what to
+// do instead by whether the peer has this log to re-anchor.
+//
+// Mutation: let the force flag waive it, or advise the same either way.
+func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
+	t.Parallel()
+	restored := func(elsewhere ...statelog.ReanchoredElsewhere) statelog.ReanchorInputs {
+		in := reanchorInputs()
+		in.KeyedTo = reanchorCreated
+		in.FirstSeq, in.LastSeq, in.Elsewhere = 1, in.Position-50, elsewhere
+		return in
+	}
+	force := confirmed()
+	force.Force, force.Discard = true, true
+	says := func(in statelog.ReanchorInputs) string {
+		t.Helper()
+		_, err := statelog.PermitReanchor(in, force)
+		said, told := statelog.Tell(err)
+		if !errors.Is(err, statelog.ErrReanchorRefused) || !told {
+			t.Fatalf("a forced reanchor beside a peer's = %v, want it refused", err)
+		}
+		return said
+	}
+	needs := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true},
+		statelog.ReanchoredElsewhere{Stream: "THIRD", Peer: "node-2", Needs: true}))
+	for _, want := range []string{"node-2 already re-anchored OTHER and THIRD", "Re-anchor " + probeStream + " on node-2 too",
+		"with `-force`", "`crewlet retention evict node-2 -confirm node-2`"} {
+		if !strings.Contains(needs, want) {
+			t.Errorf("the refusal %q doesn't say %q", needs, want)
+		}
+	}
+	within := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"}))
+	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, "move its replicated database aside") ||
+		strings.Contains(within, "-force") {
+		t.Errorf("where the peer's rows end within the log the refusal says %q, want this node's rows given up", within)
+	}
+	// ROWS KEYED TO A DELETED STREAM cannot evict the peer.
+	rebuilt := reanchorInputs()
+	rebuilt.Elsewhere = []statelog.ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-2", Needs: true}}
+	if said := says(rebuilt); strings.Contains(said, "retention evict") || !strings.Contains(said, "bring back one that does") {
+		t.Errorf("over a rebuilt log the refusal says %q, want no eviction", said)
+	}
+	// WHERE THIS NODE RE-ANCHORED ONE PAST THE PEER TOO, sending it to the peer would
+	// send it round: the peer refuses in the same words, and neither can adopt.
+	both := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, Behind: true}
+	// The one given up EVICTS ITSELF: over a rebuilt log the other one can't.
+	const itself = "evict this node here (`crewlet retention evict node-1 -confirm node-1 -force`)"
+	const peerItself, peerHere = "evict node-2 on node-2 the same way", "`crewlet retention evict node-2 -confirm node-2`"
+	split := restored(both)
+	split.Node = "node-1"
+	if said := says(split); !strings.Contains(said, "neither can adopt from the other any more") ||
+		!strings.Contains(said, itself) || !strings.Contains(said, peerItself) || !strings.Contains(said, peerHere) ||
+		!strings.Contains(said, "what only its rows hold is given up") || strings.Contains(said, "adopts its snapshot") {
+		t.Errorf("where each re-anchored a log the refusal says %q, want one of the two evicted, on itself", said)
+	}
+	rebuilt.Elsewhere, rebuilt.Node = []statelog.ReanchoredElsewhere{both}, "node-1"
+	if said := says(rebuilt); !strings.Contains(said, itself) || !strings.Contains(said, peerItself) || strings.Contains(said, peerHere) {
+		t.Errorf("and over a rebuilt log %q, want no eviction of the peer from here", said)
+	}
+	// EACH NODE'S OWN COPY splits nothing, and nor does a fleet where nobody did.
+	own := restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"})
+	own.ClaimsIdentity = false
+	for name, in := range map[string]statelog.ReanchorInputs{"a log each node keeps": own, "no peer": restored()} {
+		if _, err := statelog.PermitReanchor(in, force); err != nil {
+			t.Errorf("%s: %v, want it permitted", name, err)
+		}
+	}
+}
+
 // A DOMAIN THAT CLAIMS NO IDENTITY IS NOT HELD TO THE FLEET GUARDS.
 //
 // Both guards protect the claim that two nodes at one checkpoint hold the same
@@ -402,6 +471,25 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 				return in
 			}(),
 			want: statelog.ReanchorRestored, cursor: 9_000,
+		},
+		// WHERE EACH NODE FOLLOWS ITS OWN ROWS, from the first record written
+		// since the restore, and never past the log's end.
+		"a restored log each node follows from its own rows": {
+			in: func() statelog.ReanchorInputs {
+				in := restored()
+				in.LastSeq, in.Diverged, in.ClaimsIdentity = in.Position+50, true, false
+				in.Start = 8_970
+				return in
+			}(),
+			want: statelog.ReanchorRestored, cursor: 8_969,
+		},
+		"such a log over rows that name no record": {
+			in: func() statelog.ReanchorInputs {
+				in := restored()
+				in.LastSeq, in.ClaimsIdentity, in.Start = in.Position-50, false, in.Position+1
+				return in
+			}(),
+			want: statelog.ReanchorRestored, cursor: 8_950,
 		},
 		// A REBUILT STREAM holds another record at every sequence, and it is
 		// the instant that says so first.
@@ -682,11 +770,12 @@ type reanchorRunner struct {
 	at      []statelog.Position
 	created []time.Time
 	names   []time.Time
+	newest  []time.Time
 	order   *[]string
 	during  func()
 }
 
-func (r *reanchorRunner) Reanchored(at statelog.Position, created, storedAt time.Time) error {
+func (r *reanchorRunner) Reanchored(cp statelog.Checkpoint) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.order != nil {
@@ -695,9 +784,10 @@ func (r *reanchorRunner) Reanchored(at statelog.Position, created, storedAt time
 	if r.during != nil {
 		r.during()
 	}
-	r.at = append(r.at, at)
-	r.created = append(r.created, created)
-	r.names = append(r.names, storedAt)
+	r.at = append(r.at, cp.At)
+	r.created = append(r.created, cp.KeyedTo)
+	r.names = append(r.names, cp.StoredAt)
+	r.newest = append(r.newest, cp.NewestAt)
 	return nil
 }
 
@@ -833,6 +923,33 @@ func TestAGenerationRecordCarriesItsOperatorWhole(t *testing.T) {
 	if got.By != "ops-1" || got.ByKind != "human" || got.OperatorID != "session:ops-1" {
 		t.Fatalf("the generation record names %+v, want ops-1, human, "+
 			"session:ops-1", got)
+	}
+}
+
+// A REANCHOR ACCOUNTS FOR WHAT THE TRIM REMOVED of a log each node follows for itself: the
+// operator accepted going on without it, and rows older than it would read as another
+// history's again.
+//
+// Mutation: name the checkpoint's own record alone, and neither the row nor the runner
+// knows of it.
+func TestAReanchorAccountsForTheNewestRecordRemoved(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	seedCursor(t, f.estate, probeStream,
+		statelog.Position{Stream: probeStream, Generation: 1, Seq: 9_000}, keyedCreated)
+	in := reanchorInputs()
+	in.FirstSeq, in.Lacks, in.RemovedAt = 42, true, reanchorCreated.Add(time.Hour)
+	guard := confirmed()
+	guard.Force = true
+	if _, err := statelog.Reanchor(t.Context(), f.deps(anonymousProbe{}), in, guard); err != nil {
+		t.Fatalf("Reanchor: %v", err)
+	}
+	cp, _, err := statelog.CheckpointOf(t.Context(), f.estate, probeStream)
+	if err != nil || !statelog.SameRecord(cp.NewestAt, in.RemovedAt) {
+		t.Errorf("the row accounts for records up to %s (%v), want %s", cp.NewestAt, err, in.RemovedAt)
+	}
+	if len(f.runner.newest) != 1 || !statelog.SameRecord(f.runner.newest[0], in.RemovedAt) {
+		t.Errorf("the runner accounts for records up to %v, want %s", f.runner.newest, in.RemovedAt)
 	}
 }
 

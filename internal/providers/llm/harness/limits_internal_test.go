@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +104,11 @@ func TestALimitReportOfAnotherShapeDegradesToWhatItSays(t *testing.T) {
 		{"a model's own window", `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning",` +
 			`"rateLimitType":"seven_day_opus","utilization":0.83,"resetsAt":1795413600}}`,
 			[]reading{{llm.LimitModel, 168, "opus", llm.LimitWarning, 0.83, 1795413600}}},
+		{"the windows of models no profile lists", `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed",` +
+			`"rateLimitType":"five_hour","unifiedWindows":{"seven_day_zephyr":{"utilization":0.4},` +
+			`"seven_day_kite_7":{"utilization":0.2}}}}`,
+			[]reading{{llm.LimitSession, 5, "", llm.LimitOK, -1, 0}, {llm.LimitModel, 168, "kite 7", llm.LimitOK, 0.2, 0},
+				{llm.LimitModel, 168, "zephyr", llm.LimitOK, 0.4, 0}}},
 		{"a status the map does not hold", strings.Replace(capturedLimitEvent, `"allowed_warning"`, `"throttled"`, 1), nil},
 		{"a line of the model's own words", `{"type":"assistant","rate_limit_info":{"status":"rejected"}}`, nil},
 	} {
@@ -155,6 +162,39 @@ func TestASignInKeepsTheNewestReadingOfEachWindow(t *testing.T) {
 		if got[i].Window != want.window || *got[i].Used != want.used || !got[i].Seen.Equal(want.seen) {
 			t.Errorf("window %d is %+v, want %s at %v seen %v", i, got[i], want.window, want.used, want.seen)
 		}
+	}
+}
+
+// A SIGN-IN KEEPS [MaxLimits] WINDOWS AND ALWAYS ITS PLAN'S OWN: the vendor names
+// its models' windows, so nothing but the engine bounds how many it hears of.
+// Past the bound the model windows heard longest ago go.
+//
+// Mutation: drop the bound, or let it take the oldest window whatever it is of,
+// and this is red.
+func TestASignInKeepsABoundedNumberOfModelWindows(t *testing.T) {
+	t.Parallel()
+	plan := newPlan()
+	plan.Observe([]llm.LimitReading{{Window: llm.LimitSession, State: llm.LimitOK}, {Window: llm.LimitWeekly, State: llm.LimitOK}},
+		reportedAt)
+	for i := range 3 * MaxLimits {
+		plan.Observe([]llm.LimitReading{{Window: llm.LimitModel, Model: "m" + strconv.Itoa(i), State: llm.LimitOK}},
+			reportedAt.Add(time.Duration(i+1)*time.Minute))
+	}
+	got := plan.State(reportedAt).Limits
+	if len(got) != MaxLimits || got[0].Window != llm.LimitSession || got[1].Window != llm.LimitWeekly {
+		t.Fatalf("the sign-in keeps %d windows, %+v; want %d, its plan's own first", len(got), got, MaxLimits)
+	}
+	var kept, newest []string
+	for _, l := range got[2:] {
+		kept = append(kept, l.Model)
+	}
+	for i := 2*MaxLimits + 2; i < 3*MaxLimits; i++ {
+		newest = append(newest, "m"+strconv.Itoa(i))
+	}
+	slices.Sort(kept)
+	slices.Sort(newest)
+	if !slices.Equal(kept, newest) {
+		t.Errorf("the sign-in keeps the windows of %v, want the newest heard, %v", kept, newest)
 	}
 }
 

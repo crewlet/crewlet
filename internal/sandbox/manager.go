@@ -331,6 +331,24 @@ func (m *Manager) Room(ctx context.Context, placement Placement) (bounded bool, 
 	return true, prober.Room(ctx)
 }
 
+// hostBoxer is a backend that makes its boxes on the engine host's own disk
+// ([Local.BoxDir]).
+type hostBoxer interface {
+	BoxDir() string
+}
+
+// HostRoom is where this node makes boxes on its own disk, and how much a new one
+// wants free there ([keptFreeFloor]): nothing where every cell this company
+// configured makes them elsewhere. The local cells share one root.
+func (m *Manager) HostRoom() (dir string, wants int64) {
+	for _, placement := range m.Placements() {
+		if here, ok := m.providers[placement].(hostBoxer); ok {
+			return here.BoxDir(), keptFreeFloor
+		}
+	}
+	return "", 0
+}
+
 // checkBoxLister is a backend that can list the boxes this node made with the
 // check attempt each was made for ([Local.CheckBoxes], [KubeBoxes.CheckBoxes]).
 type checkBoxLister interface {

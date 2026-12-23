@@ -3,6 +3,7 @@ package procgroup
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -54,13 +55,38 @@ func Responsible(pid int) (int, error) {
 // group and lost its parent is not listed. Nothing is under a root the table
 // does not hold, or holds under another start: its pid may be a stranger's.
 // One that ended while the table was read still lists its group ([settle]).
-func Under(root Running) ([]Running, error) {
+func Under(root Running) ([]Running, error) { return under(root, responsibleOrNone()) }
+
+// responsibleOrNone is [responsibleFor]'s call, or where there is none one that
+// names nobody.
+func responsibleOrNone() func(int32) int32 {
 	ask, err := responsibleFor()
 	if err != nil {
-		ask = func(int32) int32 { return 0 }
+		return func(int32) int32 { return 0 }
 	}
-	return under(root, ask)
+	return ask
 }
+
+// Descendants is what is [Under] this process. ANOTHER USER'S IS NOT NAMED: the
+// table is this user's alone, and no list of children says one is there.
+func Descendants() ([]Listed, error) {
+	self, err := Identify(os.Getpid())
+	if err != nil {
+		return nil, err
+	}
+	procs, err := table()
+	if err != nil {
+		return nil, err
+	}
+	var out []Listed
+	for _, p := range procs.below(Running(self), responsibleOrNone()) {
+		out = append(out, Listed{Running: p, Parent: procs[p.PID].Parent})
+	}
+	return out, nil
+}
+
+// hides is false: no listing here names a process [Hidden].
+func hides(int) (bool, error) { return false, nil }
 
 // under is [Under] asking ask who is responsible for each.
 func under(root Running, ask func(int32) int32) ([]Running, error) {
@@ -68,19 +94,26 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p, found := procs[root.PID]; !found || p.Start != root.Start {
-		return nil, nil
-	}
-	pid := root.PID
-	roots := map[int]bool{pid: true}
-	for other, p := range procs {
-		if p.Group == pid || int(ask(int32(other))) == pid { //nolint:gosec // a pid
-			roots[other] = true
+	return procs.below(root, ask), nil
+}
+
+// below is [under] on this table.
+func (s scanned) below(root Running, ask func(int32) int32) []Running {
+	all := s.with(s.tied(s.held(map[Running]bool{root: true}), ask))
+	delete(all, root.PID)
+	return s.living(all)
+}
+
+// tied is roots, and every process in the group of one of them or that one of
+// them is responsible for.
+func (s scanned) tied(roots map[int]bool, ask func(int32) int32) map[int]bool {
+	all := maps.Clone(roots)
+	for pid, p := range s {
+		if roots[p.Group] || roots[int(ask(int32(pid)))] { //nolint:gosec // a pid
+			all[pid] = true
 		}
 	}
-	all := procs.with(roots)
-	delete(all, pid)
-	return procs.living(all), nil
+	return all
 }
 
 // WithEnv is every living process of this user that was started with entry, a
@@ -91,22 +124,37 @@ func under(root Running, ask func(int32) int32) ([]Running, error) {
 // a shell importing it. An entry whose value is empty or holds '=' is refused
 // ([ErrAmbiguousEntry]), as no reading tells it from two variables.
 func WithEnv(entry string) ([]Running, error) {
+	procs, roots, err := startedIn(entry)
+	return procs.living(procs.with(roots)), err
+}
+
+// WithEnvBeside is [WithEnv] without beside and all that is [Under] one of
+// those, which it adds to beside: one reading of the table, however many they
+// are.
+func WithEnvBeside(entry string, beside map[Running]bool) ([]Running, error) {
+	procs, roots, err := startedIn(entry)
+	spared := procs.with(procs.tied(procs.held(beside), responsibleOrNone()))
+	return procs.without(procs.with(roots), spared, beside), err
+}
+
+// startedIn is the table, and the pids of what was started with entry.
+func startedIn(entry string) (procs scanned, roots map[int]bool, err error) {
 	want, err := newEnvEntry(entry)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	procs, err := table()
+	procs, err = table()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	roots := map[int]bool{}
+	roots = map[int]bool{}
 	until := time.Now().Add(execWait)
 	for pid, p := range procs {
 		if !p.Zombie && want.in(environment(pid, until)) {
 			roots[pid] = true
 		}
 	}
-	return procs.living(procs.with(roots)), nil
+	return procs, roots, nil
 }
 
 // environment is the environment pid was started with ([readEnvironment]),

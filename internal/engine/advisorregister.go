@@ -37,7 +37,7 @@ func advisorRegistrations() []registration {
 			}
 			fence := advisordomain.NewFence(s.estate().Reader(), s.nodeID)
 			name := advisordomain.Domain{}.Name()
-			fence.Floor = s.floorOf(name)
+			fence.Floor = s.floorOf(advisordomain.Domain{})
 			fence.Ends = s.logEndsOf(name, appendTo, runner)
 			fence.Committed = runner.Committed
 			return writeSeams{Rows: rows, Fence: fence,
@@ -71,7 +71,8 @@ func advisorRegistrations() []registration {
 		// The framework's one horizon: a person's decision is re-asked by the
 		// person, and the duty's writes on its next tick.
 		OpsRetention: statelog.OpsRetention,
-		// Not derived from the disk: its default is its floor
+		// Not derived from the disk, and scaled down to its floor where the
+		// broker is short, as the atlas log's is
 		// ([config.DefaultAdvisorLogMaxBytes]).
 		Ceiling: func(stream config.Stream, _ int64) domainCeiling {
 			bytes, derived := stream.AdvisorMaxBytes()

@@ -68,7 +68,8 @@ var ErrRestoreIncomplete = errors.New("engine: a restore onto this node did not 
 
 // RestoreOptions is one restore of a backup onto a stopped node.
 type RestoreOptions struct {
-	// From is the backup directory.
+	// From is the backup directory, or the address of a copy in the bucket this
+	// node's `backup.offsite.s3` names ([BackupCopies]).
 	From string
 	// DryRun verifies the backup and reports what the restore would replace,
 	// writing nothing.
@@ -98,6 +99,9 @@ type RestoreReport struct {
 	// Leftover is every stream the broker held that the backup does not
 	// name, and whether a forced restore deletes it.
 	Leftover []Leftover
+	// Fetched is where a copy fetched from a bucket is, which a dry run and a failed
+	// restore leave there; empty where there is none.
+	Fetched string
 	// Broker names where the streams went, empty when the backup has none.
 	Broker string
 	// Objects is what the restore wrote into an `s3` object store.
@@ -141,6 +145,9 @@ func refuseUnfinishedRestore(b *config.Bootstrap) error {
 // while the streams are restored, so an engine starting part way is refused,
 // and so is a start after a failure, by the marker.
 func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (RestoreReport, error) {
+	if strings.HasPrefix(opts.From, bucketScheme) {
+		return restoreCopy(ctx, b, opts)
+	}
 	if err := restorable(b); err != nil {
 		return RestoreReport{}, err
 	}
@@ -175,21 +182,13 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 		return report, err
 	}
 
-	nodePath := b.Store.Path
-	replicatedPath := store.ReplicatedPath(nodePath, b.Store.ReplicatedPath)
+	paths := storePaths(b)
 	locks := &storeLocks{held: map[string]func(){}}
 	defer locks.release()
-	if err = locks.holdExisting(opts.DryRun, nodePath, replicatedPath); err != nil {
+	if err = locks.holdExisting(opts.DryRun, paths...); err != nil {
 		return report, err
 	}
-	for _, path := range []string{nodePath, replicatedPath} {
-		if databaseAt(path) {
-			report.Held = append(report.Held, "the store file "+path)
-		}
-	}
-	if _, statErr := os.Stat(RestoreMarker(b)); statErr == nil {
-		report.Held = append(report.Held, "an unfinished restore ("+RestoreMarker(b)+")")
-	}
+	report.Held = storesHeld(b)
 
 	var broker *jetstream.Coordination
 	defer func() { broker.Close() }()
@@ -235,11 +234,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	// credential or an unreachable broker refuses with the node untouched.
 	var objects objstore.Backend
 	if b.Store.Objects.BackendOrDefault() == config.ObjectBackendS3 {
-		s3 := b.Store.Objects.S3
-		if objects, err = s3obj.Open(ctx, s3obj.Config{
-			Endpoint: s3.Endpoint, Region: s3.Region, Bucket: s3.Bucket, Prefix: s3.Prefix,
-			PathStyle: s3.PathStyle, AccessKeyID: s3.AccessKeyID, SecretAccessKey: s3.SecretAccessKey,
-		}); err != nil {
+		if objects, err = s3obj.Open(ctx, bucketConfig(b.Store.Objects.S3)); err != nil {
 			return report, fmt.Errorf("engine: the object store (store.objects.s3): %w", err)
 		}
 	}
@@ -251,7 +246,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 
 	// THE FIRST WRITE: the directories, then the marker, which only a
 	// completed restore removes.
-	if err = locks.holdNew(nodePath, replicatedPath); err != nil {
+	if err = locks.holdNew(paths...); err != nil {
 		return report, err
 	}
 	if err = writeMarker(b, opts.From); err != nil {
@@ -268,7 +263,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = broker.Seal(); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
-	if err = v.PlaceStores(ctx, nodePath, replicatedPath, opts.Progress); err != nil {
+	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
 	if err = os.Remove(RestoreMarker(b)); err != nil {
@@ -594,7 +589,7 @@ func brokerMayHold(b *config.Bootstrap) bool {
 // own embedded one on its store directory, with no leaf listener and no fsync
 // per write until [jetstream.Coordination.Seal], or the external one it dials.
 func openRestoreBroker(ctx context.Context, b *config.Bootstrap) (*jetstream.Coordination, error) {
-	cfg, err := streamConfig(b)
+	cfg, err := streamConfig(ctx, b)
 	if err != nil {
 		return nil, err
 	}

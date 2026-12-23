@@ -156,13 +156,13 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		route.mu.Lock()
 		route.memo.prune(listed)
 		for _, ev := range evs {
-			e.findMaker(ctx, handle, listed, ev, route.memo, work)
+			e.findMaker(ctx, handle, listed, ev, false, route.memo, work)
 			about := e.relatedRuns(ctx, handle, listed, ev, work)
 			if len(about) == 0 {
 				continue
 			}
 			if tells(ev) {
-				read, _ := e.routeWake(ctx, handle, listed, ev, nil, route.memo, work)
+				read, _ := e.routeWake(ctx, handle, listed, ev, nil, false, route.memo, work)
 				answered = read && answered
 			}
 			for _, at := range about {
@@ -189,7 +189,12 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs, work); carried {
 		behind = append(behind, run)
 	}
-	if at.Key != "" {
+	// UNDER THE KEY OF THE RUN IT IS FOR, though another keeps the conversation
+	// busy: that one may wait for this very run, and would hand it back too late.
+	worksOn := func(run sandbox.PendingRun) bool {
+		return run.ConversationKey == conversation || slices.Contains(work[run.TurnID].served, conversation)
+	}
+	if at.Key != "" && (len(behind) == 0 || slices.ContainsFunc(behind, worksOn)) {
 		return at, nil
 	}
 	for _, run := range behind {
@@ -202,7 +207,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun}, nil
 		}
 	}
-	return besideAnswer{}, nil
+	return at, nil
 }
 
 // relatedRuns is the runs of runs, every one the seat has listed, ev relates to
@@ -216,7 +221,7 @@ func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.
 	if !relates(ev, o) {
 		return nil
 	}
-	return aboutRuns(runs, ev, o, work,
+	return aboutRuns(runs, ev, o, false, work,
 		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
 }
 

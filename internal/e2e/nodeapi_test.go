@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
-	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -184,16 +183,6 @@ func wireAPI(
 	if err != nil {
 		return fail("setup surface", err)
 	}
-	// AS cmd/crewlet WIRES IT: the engine's own options, every registered log
-	// and the object stream included.
-	backupOpts, err := e.BackupOptions()
-	if err != nil {
-		return fail("backup", err)
-	}
-	copier, err := backup.New(backupOpts)
-	if err != nil {
-		return fail("backup", err)
-	}
 
 	// THE HUMAN SURFACES ARE NOT COPIED, the exception that shows the cure: the
 	// sign-in surface, the identity directory, the human write surface and the
@@ -296,7 +285,7 @@ func wireAPI(
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.
 		DeadLetters: feedDeadLetters(e),
-		Backup:      copier,
+		Backup:      e.Backups(),
 		// THE MOVE OF THE COMPANY'S FILES to an S3 bucket, which only the
 		// engine can make, as cmd/crewlet hands it: api.New requires it.
 		Objects: e,

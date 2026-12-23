@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -152,6 +153,11 @@ func (d *advisorDesk) ClearAlarm(_ context.Context, c advisordomain.Call, node, 
 	return d.wrote("clear:"+node+":"+kind+":"+instance+":"+a.ClearedAt.Format(time.RFC3339)+":"+a.StoodFor.String(), c)
 }
 
+func (d *advisorDesk) RecordMachines(_ context.Context, c advisordomain.Call,
+	m advisordomain.Machines) (statelog.Result, error) {
+	return d.wrote(fmt.Sprintf("machines:%s:%d:%v:%+v", m.Minute.Format(time.RFC3339), m.Part, m.Kept, m.Nodes), c)
+}
+
 func (d *advisorDesk) Expire(_ context.Context, c advisordomain.Call, day time.Time,
 	e advisordomain.Expiry) (statelog.Result, error) {
 	return d.wrote("expire:"+advisordomain.Day(day)+":"+e.ClosedFor.String(), c)
@@ -242,13 +248,35 @@ func (advisorDomainReads) AlarmEpisodesPage(context.Context, time.Time, string,
 	return nil, "", nil
 }
 
+// machineKept is the one machine the desk keeps a history of, and machineDid a step of it.
+var (
+	machineKept = advisordomain.MachineKept{Node: "data-1", From: time.Date(2027, 1, 17, 9, 0, 0, 0, time.UTC),
+		Until: time.Date(2027, 2, 16, 9, 1, 0, 0, time.UTC)}
+	machineDid = machine.Summary{Readings: 4, Cores: 2000, CPU: machine.Figure{4, 900, 500},
+		Volumes: []machine.VolumeSummary{{Mount: "/", Holds: []machine.Holding{"node"}, Room: 100, Used: machine.Figure{4, 80, 20}}}}
+)
+
+func (advisorDomainReads) MachineHistories(context.Context, statelog.Freshness) ([]advisordomain.MachineKept, int, error) {
+	return []advisordomain.MachineKept{machineKept}, 1207, nil
+}
+func (advisorDomainReads) MachineHistory(_ context.Context, q advisordomain.MachineQuery,
+	_ statelog.Freshness) (advisordomain.MachineHistory, bool, error) {
+	if q.Node != machineKept.Node {
+		return advisordomain.MachineHistory{}, false, nil
+	}
+	return advisordomain.MachineHistory{Kept: machineKept, From: q.Until.Add(-q.Window.Length()), Until: q.Until,
+		Step: time.Duration(q.Points) * time.Minute, Steps: []machine.Step{{At: q.Until, Did: machineDid}}}, true, nil
+}
+
 // THE ADVISOR LOG FROM A NODE HOLDING NO DATA IS A DATA NODE'S: an opening, a
-// dismissal's hold and an alarm's series cross whole with the version they
-// were decided from, the author and the operation; every refusal keeps its
-// identity; and a finding read back keeps its optional counts and its body.
+// dismissal's hold, an alarm's series and a minute of the machines cross whole
+// with the version they were decided from, the author and the operation; every
+// refusal keeps its identity; a finding read back keeps its optional counts
+// and its body, and a machine's history its stretch, its steps and whether there
+// is one.
 //
-// Mutation: drop IfMatch from advisorOpenArgs, or Instance from
-// advisorClearArgs, and the case goes red.
+// Mutation: drop IfMatch from advisorOpenArgs, Instance from advisorClearArgs,
+// or Found from advisorMachine, and the case goes red.
 func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
@@ -289,6 +317,12 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 		advisordomain.AlarmClear{ClearedAt: until, StoodFor: 7 * time.Minute}); err != nil {
 		t.Errorf("clear: %v", err)
 	}
+	measured := advisordomain.MachinesOf(until, map[string]machine.Summary{"data-1": {Readings: 4, Cores: 2000,
+		CPU: machine.Figure{4, 900, 500}, Volumes: []machine.VolumeSummary{{Mount: "/", Holds: []machine.Holding{"node"},
+			Room: 100, Used: machine.Figure{4, 80, 20}}}}})[0]
+	if _, err := w.RecordMachines(ctx, engineCall, measured); err != nil {
+		t.Errorf("record the machines: %v", err)
+	}
 	desk.mu.Lock()
 	want := []string{
 		"open:seats.idle_with_queue:seat:sre:" + advisorRow.ID + ":costs:540:4:" + string(advisorRow.Body) +
@@ -296,6 +330,8 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 		"move:seats.idle_with_queue:seat:sre:closed:dismissed:dismissed_wont_fix:2160h0m0s:false:costs:5" +
 			"|ana|human|" + ana.OpID,
 		"clear:data-1:pool_starved:replicated:2027-02-16T09:00:00Z:7m0s|engine|system|" + engineCall.OpID,
+		fmt.Sprintf("machines:2027-02-16T09:00:00Z:0:%v:%+v|engine|system|%s", advisordomain.MachinesKept,
+			measured.Nodes, engineCall.OpID),
 	}
 	if !slices.Equal(desk.calls, want) {
 		t.Errorf("the data node ran %v, want %v", desk.calls, want)
@@ -315,5 +351,19 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	counts, err := r.Counts(ctx, statelog.Freshness{})
 	if err != nil || counts[advisordomain.SeverityCosts] != 1 {
 		t.Errorf("the counts crossed as %v (%v)", counts, err)
+	}
+	if kept, total, err := r.MachineHistories(ctx, statelog.Freshness{}); err != nil || total != 1207 ||
+		!slices.Equal(kept, []advisordomain.MachineKept{machineKept}) {
+		t.Errorf("the machines with a history crossed as %v of %d (%v)", kept, total, err)
+	}
+	asked := advisordomain.MachineQuery{Node: machineKept.Node, Window: advisordomain.MachineWeek, Until: until, Points: 60}
+	history, found, err := r.MachineHistory(ctx, asked, statelog.Freshness{})
+	if kept := (advisordomain.MachineHistory{Kept: machineKept, From: until.AddDate(0, 0, -7), Until: until, Step: time.Hour,
+		Steps: []machine.Step{{At: until, Did: machineDid}}}); err != nil || !found || !reflect.DeepEqual(history, kept) {
+		t.Errorf("a machine's history crossed as %+v, found %v (%v), want %+v", history, found, err, kept)
+	}
+	asked.Node = "data-9"
+	if _, found, err := r.MachineHistory(ctx, asked, statelog.Freshness{}); err != nil || found {
+		t.Errorf("a machine nothing is kept of crossed as found %v (%v)", found, err)
 	}
 }

@@ -38,7 +38,7 @@ func recordedRows(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord
 }
 
 // everyPart reads every class of a node's status.
-var everyPart = coord.NodeStatusRead{MCP: true, Models: true, Growth: true}
+var everyPart = coord.NodeStatusRead{MCP: true, Models: true, Growth: true, Machine: true, BoxPods: true}
 
 // A NODE'S MCP, MODEL AND RUNNER ROWS AND WHAT IT RUNS ON LEAVE ITS PRESENCE
 // LEASE FOR ITS STATUS RECORD. The presence carries its placement half and

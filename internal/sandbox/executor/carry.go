@@ -67,19 +67,24 @@ type sessionRecord struct {
 	release string
 	// searched is the record's `searched` line, raw: each of the seat's other
 	// sessions the script did not take into its store, `id:why` apart by
-	// spaces ([searchSkipped]); Hermes's alone writes one.
+	// spaces ([searchSkipped]); Hermes's and Qwen Code's write one.
 	searched string
 	// unremoved is the record's `unremoved` line: why the script could not
 	// delete from its store the sessions earlier runs took in that this run
 	// was not handed ([sandbox.Result.SearchUnremoved]); "" where it could.
 	unremoved string
+	// unchecked is the record's `unchecked` line: what the launch could not
+	// check of its box, or loses, on the harness's release there
+	// ([hermesUnchecked]) or of the session it continues ([piUnchecked],
+	// [piEarlier], [piBehind]); "" where nothing. Hermes's and Pi's write one.
+	unchecked string
 }
 
 // parseSessionRecord reads a run's record of its session, a line each: `id`,
 // `continued <yes|no>`, `why` (why it started anew, else empty), `release`
 // (what --version printed), and before it `refused <loss>`, `searched`,
-// `unremoved` and, for
-// a run that continued, `from` within [recordFromMax] ([sessionRecord]). The
+// `unremoved`, `unchecked` and, for a run that continued, `from` within
+// [recordFromMax] ([sessionRecord]). The
 // first line of each key is the record's: the release, written last, may run
 // on into the harness's own lines, where an `id` or a `from` is not the
 // script's. An id no harness mints ([sandbox.ValidSessionID]) is no id; a
@@ -92,7 +97,7 @@ func parseSessionRecord(text string) sessionRecord {
 		rec                                         sessionRecord
 		readID, readContinued, readWhy, readRelease bool
 		readFrom, readRefused, readSearched         bool
-		readUnremoved                               bool
+		readUnremoved, readUnchecked                bool
 		from                                        string
 	)
 	for text != "" && (!readID || !readContinued || !readWhy || !readRelease) {
@@ -125,6 +130,9 @@ func parseSessionRecord(text string) sessionRecord {
 		case key == "unremoved" && !readUnremoved && !readRelease:
 			readUnremoved = true
 			rec.unremoved = value
+		case key == "unchecked" && !readUnchecked && !readRelease:
+			readUnchecked = true
+			rec.unchecked = value
 		case key == "release" && !readRelease:
 			readRelease = true
 			rec.release = value
@@ -533,13 +541,6 @@ func copyWriter(ctx context.Context, box sandbox.Sandbox) (writer, unknown strin
 // name ([copyWriter]).
 const copyWriterUnknown = "the box cannot say which release wrote its copy of the session: "
 
-// carryingHarness is a [Harness] that is a [carrier]: one whose release a box
-// is asked ([releaseAsk]).
-type carryingHarness interface {
-	Harness
-	carrier
-}
-
 // boxRelease is the release box's harness says, read by one login-shell exec
 // of its `--version` with the box's bin directory first on PATH as the
 // wrapper puts it ([withBoxBin]), under its launch's switches ([releaseAsk]),
@@ -548,6 +549,10 @@ type carryingHarness interface {
 func (r *Runner) boxRelease(ctx context.Context, box sandbox.Sandbox, carries carrier) (release, silent string, err error) {
 	return releaseIn(ctx, box, r.harness, carries)
 }
+
+// startsFrom is a [Harness] every start of which in a box, a read of its release
+// too, follows shell of its own.
+type startsFrom interface{ startsFrom(paths Paths) string }
 
 // releaseIn is [Runner.boxRelease] of h, whose carrier is carries.
 func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carrier) (release, silent string, err error) {

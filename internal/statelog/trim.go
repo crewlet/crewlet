@@ -180,6 +180,12 @@ type NodePosition struct {
 	Generation uint32
 	Seq        uint64
 
+	// StreamCreatedAt is the creation instant of the stream Seq was counted on, and
+	// LogDiverged that the log holds another record there
+	// ([coord.DomainPosition]): either way Seq is none of this log's.
+	StreamCreatedAt time.Time
+	LogDiverged     bool
+
 	// SnapshotSeq is its newest VERIFIED local snapshot's position, and
 	// HasSnapshot is false when it holds none.
 	SnapshotSeq uint64
@@ -219,7 +225,7 @@ type Hold struct {
 type TrimInputs struct {
 	// Generation is this domain's current generation. A term reported at a
 	// LOWER one is unknown and blocks: its sequences name a dead number
-	// space.
+	// space ([TrimInputs.unplaced]).
 	Generation uint32
 
 	// FleetTime is the fleet's time this tick, on which the backup's age is
@@ -263,25 +269,73 @@ type TrimInputs struct {
 	HasFeed      bool
 	FeedReadable bool
 
-	// AgeFloor is the newest sequence older than the configured age, which
-	// is computed locally and therefore never unknown.
-	AgeFloor uint64
+	// AgeFloor is the newest sequence older than the configured age, and
+	// AgeUnread why the log would not say how old its records are: a tick that
+	// cannot read that removes nothing, and says so like any term it cannot read.
+	AgeFloor  uint64
+	AgeUnread string
 
 	// HoldStale is how long the trim may watch a hold stand unrenewed
 	// before it is ignored.
 	HoldStale time.Duration
+
+	// EachOwn marks a log each data node re-anchors for itself
+	// ([Domain.ClaimsIdentity] false), and LogEnd is its last sequence.
+	// See [TrimInputs.unplaced].
+	EachOwn bool
+	LogEnd  uint64
+
+	// StreamCreatedAt is the live stream's creation instant ([TrimInputs.elsewhere]).
+	StreamCreatedAt time.Time
+}
+
+// unplaced is why a sequence somebody reported at generation is none of this
+// log's as it stands, and empty for one that is.
+//
+// A LOWER GENERATION names a dead number space, except on a log each node
+// re-anchors for itself: there the generations are one stream's, and nodes go on
+// standing at two of them. What shows a sequence from before a restore there is
+// that it stands past the log's end.
+func (in TrimInputs) unplaced(generation uint32, seq uint64) string {
+	switch {
+	case in.EachOwn && seq > in.LogEnd:
+		return fmt.Sprintf("is at %d, past this log's end at %d, so it counts records the log lost", seq, in.LogEnd)
+	case !in.EachOwn && generation < in.Generation:
+		return fmt.Sprintf("is at generation %d and this log is on %d, so it names a sequence space that "+
+			"no longer exists", generation, in.Generation)
+	}
+	return ""
+}
+
+// elsewhere is why the position a node reported is on another history than this log,
+// and empty for one that is on it. Neither the number nor the generation shows it: a
+// log built anew grows past the position a node that was down left on the deleted one,
+// and the trim would remove what that node has yet to read.
+func (in TrimInputs) elsewhere(n NodePosition) string {
+	switch {
+	case n.LogDiverged:
+		return fmt.Sprintf("is at %d, where this log holds another record than the one it applied", n.Seq)
+	case IdentityOf(n.StreamCreatedAt, in.StreamCreatedAt, true) == StreamRecreated:
+		return fmt.Sprintf("is at %d of a stream created %s, and this log's was created %s", n.Seq,
+			ConfirmationOf(n.StreamCreatedAt), ConfirmationOf(in.StreamCreatedAt))
+	}
+	return in.unplaced(n.Generation, n.Seq)
 }
 
 // Terms evaluates the six from what was read.
 func (in TrimInputs) Terms() []Term {
+	age := Term{Name: TermAgeFloor, Seq: in.AgeFloor, Known: true, Detail: fmt.Sprintf(
+		"the newest sequence older than the configured age is %d", in.AgeFloor)}
+	if in.AgeUnread != "" {
+		age = Term{Name: TermAgeFloor, Detail: "how old the log's records are could not be read: " + in.AgeUnread}
+	}
 	return []Term{
 		in.applied(),
 		in.minHold(),
 		in.backup(),
 		in.snapshotFloor(),
 		in.feed(),
-		{Name: TermAgeFloor, Seq: in.AgeFloor, Known: true, Detail: fmt.Sprintf(
-			"the newest sequence older than the configured age is %d", in.AgeFloor)},
+		age,
 	}
 }
 
@@ -298,13 +352,12 @@ func (in TrimInputs) applied() Term {
 	lowest := SeqUnbounded
 	var who string
 	for _, n := range in.Counted {
-		if n.Generation < in.Generation {
-			// A POSITION FROM A PREVIOUS GENERATION IS UNKNOWN, not
-			// old: its sequences name a dead number space.
-			return Term{Name: TermApplied, Detail: fmt.Sprintf(
-				"%s last reported at generation %d and this log is on %d, so "+
-					"its position names a sequence space that no longer exists",
-				n.NodeID, n.Generation, in.Generation)}
+		if why := in.elsewhere(n); why != "" {
+			// UNKNOWN, NOT OLD, whichever sequence it names. Only the node or its
+			// eviction ends it, so the detail says both.
+			return Term{Name: TermApplied, Detail: fmt.Sprintf("%s's last reported position %s. Start it, and "+
+				"re-anchor it if it asks for that, or evict it once you know it is gone "+
+				"(`crewlet retention evict %s -confirm %s`)", n.NodeID, why, n.NodeID, n.NodeID)}
 		}
 		if n.Seq < lowest {
 			lowest, who = n.Seq, n.NodeID
@@ -350,10 +403,8 @@ func (in TrimInputs) minHold() Term {
 			past = append(past, h.Owner+", unrenewed for "+h.Silent.Round(time.Second).String())
 			continue
 		}
-		if h.Generation < in.Generation {
-			return Term{Name: TermMinHold, Detail: fmt.Sprintf(
-				"the hold held by %s is at generation %d and this log is on %d",
-				h.Owner, h.Generation, in.Generation)}
+		if why := in.unplaced(h.Generation, h.Seq); why != "" {
+			return Term{Name: TermMinHold, Detail: "the hold held by " + h.Owner + " " + why}
 		}
 		live++
 		if h.Seq < lowest {
@@ -386,10 +437,8 @@ func (in TrimInputs) backup() Term {
 			"so nothing has left this host and the log is the only copy of what " +
 			"no node has applied yet"}
 	}
-	if in.BackupFloorGen < in.Generation {
-		return Term{Name: TermBackupFloor, Detail: fmt.Sprintf(
-			"the recorded backup is at generation %d and this log is on %d",
-			in.BackupFloorGen, in.Generation)}
+	if why := in.unplaced(in.BackupFloorGen, in.BackupFloor); why != "" {
+		return Term{Name: TermBackupFloor, Detail: "the recorded backup " + why}
 	}
 	// NEVER FRESH LATE: the copy is judged at the latest the fleet's time can
 	// be, against its start at the earliest, so a node behind or a taker
@@ -424,11 +473,13 @@ func (in TrimInputs) snapshotFloor() Term {
 		if !n.HasSnapshot {
 			continue
 		}
-		if n.SnapshotGeneration != in.Generation {
+		if in.unplaced(n.SnapshotGeneration, n.SnapshotSeq) != "" ||
+			!in.EachOwn && n.SnapshotGeneration > in.Generation {
 			// A SNAPSHOT FROM ANOTHER GENERATION IS NOT A DONOR, nor a
 			// block: nobody on this generation can adopt it, so the
 			// node holds none. Counted, it would license removing
-			// records no adoptable artefact covers.
+			// records no adoptable artefact covers. One past the end of
+			// a log each node re-anchors is refused by every joiner alike.
 			stale++
 			continue
 		}
@@ -441,9 +492,11 @@ func (in TrimInputs) snapshotFloor() Term {
 				"so that losing any one donor still leaves a usable artefact",
 			len(have), len(in.Counted), k)
 		if stale > 0 {
-			detail += fmt.Sprintf(", and %d more hold one from an earlier "+
-				"generation, which names a sequence space this log no longer has",
-				stale)
+			whose := "an earlier generation, which names a sequence space this log no longer has"
+			if in.EachOwn {
+				whose = "before the log lost records, past its end"
+			}
+			detail += fmt.Sprintf(", and %d more hold one from %s", stale, whose)
 		}
 		return Term{Name: TermSnapshotFloor, Detail: detail}
 	}
@@ -475,7 +528,7 @@ func (in TrimInputs) feed() Term {
 // they permit and publishes what it concluded.
 //
 // FIFTEEN MINUTES: a tick costs a handful of round trips per domain (a stream
-// info, a register listing, at most a binary search for the age floor), and
+// info, a register listing, one or two reads for the age floor), and
 // buys a cleared term (a backup landing, a node catching up) freeing disk
 // within a quarter hour rather than at the next restart.
 //

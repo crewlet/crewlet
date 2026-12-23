@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,36 @@ func TestEachEntrysRowIsItsSignInsStateOnThisNode(t *testing.T) {
 	}
 	if full := string(planOf(t, c).SignInID()); strings.Contains(plan.Plan, full) && len(full) > coord.ModelPlanChars {
 		t.Errorf("the row publishes the whole sign-in id %q", full)
+	}
+}
+
+// THE ROW NAMES THE WINDOW ITS REFUSAL NAMED, as the sign-in's own windows do, so
+// whoever reads the row tells which of them is spent. The event is Claude Code
+// 2.1.355's for Fable's spent week, cut to what is read: it names no model.
+//
+// Mutation: leave the name out of the row, and this fails.
+func TestASitOutsRowNamesTheWindowItsRefusalNamed(t *testing.T) {
+	t.Parallel()
+	at := time.Now()
+	c, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "fable"})
+	resets := at.Add(time.Hour).Unix()
+	event := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d,`+
+		`"rateLimitType":"seven_day_overage_included","unifiedWindows":{`+
+		`"seven_day":{"utilization":0.4,"resetsAt":%d,"status":"allowed"},`+
+		`"seven_day_overage_included":{"utilization":1,"resetsAt":%d,"status":"rejected"}}}}`, resets, resets, resets)
+	result := `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,` +
+		`"result":"You've hit your Fable limit"}`
+	if !planOf(t, c).RunEnded(t.Context(), harness.RunEnd{Failed: true, Event: result, Limits: event, At: at}) {
+		t.Fatal("the premise: the entry sits out")
+	}
+	row := rowOf(t, statusRecordOf(t, epochEngine(c)).Models, "plan")
+	if row.SittingOut == nil || row.SittingOut.Window != "model" || row.SittingOut.Of != "overage included" {
+		t.Fatalf("the row sits out %+v, want the window the event named", row.SittingOut)
+	}
+	if !slices.ContainsFunc(row.Limits, func(l coord.ModelLimit) bool {
+		return l.Window == row.SittingOut.Window && l.Model == row.SittingOut.Of
+	}) {
+		t.Errorf("the row's windows are %+v, and none is the one it sits out", row.Limits)
 	}
 }
 
