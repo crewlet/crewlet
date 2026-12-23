@@ -284,10 +284,16 @@ func (d *Duty) closeUnowned(ctx, flights context.Context, now time.Time, last ca
 		if i == resume {
 			continue
 		}
+		stood, err := d.Log.Resume(ctx, u.Run)
+		if err != nil {
+			// LEFT FOR THE NEXT TICK: closed now, what it had spent would never be said.
+			errs = append(errs, fmt.Errorf("read where the run %s stood: %w", u.Run, err))
+			continue
+		}
 		ended := d.ended(u.Started)
 		errs = append(errs, d.conclude(ctx, Run{ID: u.Run, Trigger: TriggerSchedule, StartedAt: begun(u, ended),
 			EndedAt: ended, Status: RunInterrupted, Kind: advisordomain.RunKindDeep,
-			Model: map[string]any{"status": string(advisor.PassFailed), "reason": InterruptedSaid}}))
+			Model: unfinished(InterruptedSaid, SpentBy(stood))}))
 	}
 	if resume < 0 {
 		return false, errors.Join(errs...)
@@ -314,24 +320,21 @@ func (d *Duty) runDeep(ctx context.Context, now time.Time, started fleettime.Sta
 	by, id string) (run Run) {
 	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: started, Status: RunDone, Kind: advisordomain.RunKindDeep}
 	defer func() { run.EndedAt = d.ended(run.StartedAt) }()
-	dismissed, err := d.Log.Dismissed(ctx)
-	var live []advisor.Stored
+	// A RUN TAKEN OVER RESUMES from the newest checkpoint it wrote. Where the log does not
+	// answer for one, the run fails: started over, it would spend its bounds again.
+	resume, err := d.Log.Resume(ctx, id)
+	var dismissed, live []advisor.Stored
+	if err == nil {
+		dismissed, err = d.Log.Dismissed(ctx)
+	}
 	if err == nil {
 		live, err = d.Log.Live(ctx)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "advisor_findings_unread", "error", err.Error())
+		log.WarnContext(ctx, "advisor_records_unread", "run", id, "error", err.Error())
 		run.Status = RunFailed
-		run.Model = map[string]any{"status": string(advisor.PassFailed),
-			"reason": cutWords("The Advisor's findings could not be read: " + err.Error())}
+		run.Model = unfinished(cutWords("The Advisor's own records could not be read: "+err.Error()), SpentBy(resume))
 		return run
-	}
-	// A RUN TAKEN OVER RESUMES from the newest checkpoint its request's run
-	// wrote; one that cannot be read starts over, as a run did before.
-	resume, err := d.Log.Resume(ctx, id)
-	if err != nil {
-		log.WarnContext(ctx, "advisor_checkpoint_unread", "run", id, "error", err.Error())
-		resume = nil
 	}
 	// EACH LINE AND EACH CHECKPOINT ON THE LOG as it is written, so any node
 	// reads the run's progress while it is in flight, and the next holder
@@ -543,8 +546,8 @@ func (r Run) costless() bool {
 }
 
 // write writes what run's model found and then its record. Where the log refuses the record it is
-// recorded as failed saying why, with what it concluded about, and then with only that its model's
-// pass was made, or the next tick would make it again.
+// recorded as failed saying why and what it spent, with what it concluded about, and then with only
+// that its model's pass was made, or the next tick would make it again.
 func (d *Duty) write(ctx context.Context, run *Run) error {
 	if err := d.settle(ctx, run.found); err != nil {
 		return err
@@ -555,8 +558,8 @@ func (d *Duty) write(ctx context.Context, run *Run) error {
 	}
 	log.WarnContext(ctx, "advisor_run_not_recorded", "run", run.ID, "error", err.Error())
 	run.Status = RunFailed
-	run.Model = map[string]any{"status": string(advisor.PassFailed),
-		"reason": cutWords("The run's record could not be kept, so it is recorded as failed: " + err.Error())}
+	run.Model = unfinished(cutWords("The run's record could not be kept, so it is recorded as failed: "+err.Error()),
+		SpentOf(run.Model))
 	if err = d.Log.RecordRun(ctx, *run); errors.Is(err, advisordomain.ErrInvalid) {
 		run.Classes = nil
 		run.Scopes = slices.DeleteFunc(slices.Clone(run.Scopes), func(s ScopeRun) bool { return !MarksAPass(s.Scope) })

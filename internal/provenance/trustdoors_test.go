@@ -218,6 +218,7 @@ var trustDoors = map[string]trustDoor{
 		"internal/advisor/modelpass.TestADeepRunReadsEveryAnswerAsSomebodyElsesWords",
 		"internal/advisor/modelpass.TestThePassReadsAFindingAModelWroteAsSomebodyElsesWords",
 		"internal/advisor/modelpass.TestAReportsSummaryIsKeptOnlyWhereItsNumbersAreTheReports",
+		"internal/advisor/modelpass.TestATakeoverReadsWhatTheRunBeforeWroteAsSomebodyElsesWords",
 	}},
 	"internal/assistant/catalog/writes.go:answersRun": {vendor, []string{
 		"internal/agent/builtin.TestAnExecutorsAskIsReadAtOneTrustThroughEveryDoor",

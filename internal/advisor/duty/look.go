@@ -153,8 +153,10 @@ func (d *Duty) looksSoFar(ctx context.Context) ([]advisor.LookRun, bool, error) 
 	return looks, false, nil
 }
 
-// LookInterruptedSaid is what a look recorded interrupted says of why.
-const LookInterruptedSaid = "The engine stopped during this look. What it had not answered is looked into again."
+// LookInterruptedSaid is what a look recorded interrupted says of why. A look keeps no measure of
+// what it spends as it goes.
+const LookInterruptedSaid = "The engine stopped during this look, so what it spent is not known. What it had not " +
+	"answered is looked into again."
 
 // keeps reports whether this holder ran run and the log has not taken its record yet.
 func (d *Duty) keeps(run string) bool {

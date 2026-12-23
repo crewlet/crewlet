@@ -34,12 +34,13 @@
 // that holds the lease and runs no deep run closes each run that wrote progress
 // and has no row ([Log.Unowned]): a run this holder keeps for its record is
 // recorded again; the newest begun within the current slot, while a deep run is
-// still due, is taken over under its own id and resumes from its checkpoint;
-// any other is recorded interrupted, from the start its lines carry, minted on
-// the fleet's time once before it ran, to this holder's reading as it closes
-// it, whatever its own clock reads of the start. Lines carrying no start (an
-// older build's) make a run of no length at the close. A person's press keeps
-// its request, which the next holder runs (ADR-0166).
+// still due, is taken over under its own id and resumes from its checkpoint,
+// within what that says is left of its bounds; any other is recorded
+// interrupted, with what its checkpoint says it spent, from the start its lines
+// carry, minted on the fleet's time once before it ran, to this holder's reading
+// as it closes it, whatever its own clock reads of the start. Lines carrying no
+// start (an older build's) make a run of no length at the close. A person's press
+// keeps its request, which the next holder runs (ADR-0166).
 //
 // A holder writes only what it provably owns: its last successful claim is
 // younger than [LeaseTTL]. The claim is renewed every [Tick], beside a step that

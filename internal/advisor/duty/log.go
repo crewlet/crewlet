@@ -411,8 +411,8 @@ func (l advisorLog) Looks(ctx context.Context) ([]advisor.LookRun, error) {
 	return out, nil
 }
 
-// spent reports whether a look cost anything, as its record says. One that does not say,
-// interrupted or its own record refused, may have.
+// spent reports whether a look cost anything, as its record says. One that does not say, as one
+// interrupted does not, may have.
 func spent(model json.RawMessage) bool {
 	var s struct {
 		Spent *bool `json:"spent"`

@@ -60,8 +60,9 @@ func tallyOf(items []AgendaItem) AgendaTally {
 // its agenda as a tally. Every part is bounded, so it fits the record
 // whatever the run did.
 func (r DeepRun) Kept() DeepRun {
-	out := DeepRun{Pass: r.Pass, StoppedBy: cut(r.StoppedBy, keptWordBytes), Minutes: r.Minutes, Bounds: r.Bounds,
-		Progress: []Progress{}, Resumed: r.Resumed, Skipped: cut(r.Skipped, keptWordBytes), KeptFrom: r.KeptFrom}
+	out := DeepRun{Pass: r.Pass, StoppedBy: cut(r.StoppedBy, keptWordBytes), TokensBefore: r.TokensBefore,
+		Minutes: r.Minutes, Bounds: r.Bounds, Progress: []Progress{}, Resumed: r.Resumed,
+		Skipped: cut(r.Skipped, keptWordBytes), KeptFrom: r.KeptFrom}
 	out.Findings, out.Explained = nil, nil
 	out.Model, out.Reason = cut(r.Model, keptWordBytes), cut(r.Reason, keptReasonByte)
 	out.Unread = []string{}

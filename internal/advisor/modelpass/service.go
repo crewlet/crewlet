@@ -112,9 +112,21 @@ func (s *DeepService) Assigned() bool { return s.Models.Assigned() }
 // is the engine's own checks.
 func (s *DeepService) Deep(ctx context.Context, now time.Time, dismissed, live []advisor.Stored,
 	io duty.DeepIO) (duty.ModelRun, error) {
+	// A CHECKPOINT THAT CANNOT BE READ starts the run over, as before resume.
+	var resume *Checkpoint
+	if len(io.Resume) > 0 {
+		var c Checkpoint
+		if err := json.Unmarshal(io.Resume, &c); err == nil {
+			resume = &c
+		}
+	}
 	failed := func(reason string, err error) (duty.ModelRun, error) {
 		run := DeepRun{Pass: advisor.Pass{Status: advisor.PassFailed, Reason: reason + err.Error(),
 			Dropped: map[advisor.Drop]int{}, Unread: []string{}}, Progress: []Progress{}}
+		if resume != nil {
+			so := resume.SoFar
+			run.TokensBefore, run.Minutes, run.Bounds = so.Tokens, so.Minutes, so.Bounds
+		}
 		return duty.ModelRun{Summary: run.Kept(), Failed: true}, fmt.Errorf("modelpass: %s%w", reason, err)
 	}
 	// ITS READS ARE THE RULE PASS'S, with the snapshot, held to its deadline.
@@ -140,14 +152,6 @@ func (s *DeepService) Deep(ctx context.Context, now time.Time, dismissed, live [
 	bounds := DefaultDeepBounds
 	if s.Bounds != nil {
 		bounds = s.Bounds(d.Company)
-	}
-	// A CHECKPOINT THAT CANNOT BE READ starts the run over, as before resume.
-	var resume *Checkpoint
-	if len(io.Resume) > 0 {
-		var c Checkpoint
-		if err := json.Unmarshal(io.Resume, &c); err == nil {
-			resume = &c
-		}
 	}
 	var keep func(Checkpoint)
 	if io.Checkpoint != nil {

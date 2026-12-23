@@ -182,6 +182,10 @@ func (m *ceilingMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool
 	return toolloop.SpendOutcome{}, false
 }
 
+// total is every token spent so far.
+func (m *ceilingMeter) total() int { return m.add(0) }
+
+// add counts tokens spent, and answers all of them so far.
 func (m *ceilingMeter) add(tokens int) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
