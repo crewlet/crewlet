@@ -3298,7 +3298,7 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// check interval, read at each judgement as its answers' is (runhold.go).
 		HoldCheck: func(handle string) time.Duration { return holdCheckOf(e.Company(), handle) },
 		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
-		// which a job found over gives its memory back to (boxbudget.go there).
+		// which a job found over gives its room back to (boxbudget.go there).
 		Boxes: rt.coordinator,
 		// AND EVERY RUN IT FINDS WORKING HAS ITS READING ADVANCED, so its
 		// collection goes on from it (executortail.go).

@@ -55,7 +55,7 @@ func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run 
 			run.Passes = &ended
 		}
 	}
-	// ITS MEMORY GOES BACK HERE, as a job's does on its poll's verdict
+	// ITS ROOM GOES BACK HERE, as a job's does on its poll's verdict
 	// ([Waiter.pollBounded]).
 	if over := run.JobPasses().Over; over != "" {
 		w.budget().JobOver(run.SandboxID, run.LaunchID)

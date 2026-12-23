@@ -642,7 +642,7 @@ type SessionBasis struct {
 	// PlainBytes is the plaintext the session the basis continues expands
 	// to, its kept capture's or its base's as the take counted it
 	// (sandbox.SessionCapture.PlainBytes): what the run resuming it holds of
-	// its node's memory (internal/engine's boxWeight). CopyPlain is the same
+	// its node's memory (internal/engine's needs). CopyPlain is the same
 	// of the job's own copy in its box, where its newest capture was final
 	// (sandbox.ContinuedSession.CopyPlain). Zero where none was counted.
 	PlainBytes, CopyPlain int64

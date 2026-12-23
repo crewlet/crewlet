@@ -786,9 +786,9 @@ type CoordinatorOptions struct {
 	// payload answers beside. Nil is a budget of this coordinator's own.
 	AnswerBudget *queue.AnswerBudget
 
-	// BoxBudget is the node's box budget, which every launch the engine
-	// weighed is admitted against before it gets a box
-	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
+	// BoxBudget is the node's box budget, which every launch whose room the
+	// engine reckoned is admitted against before it gets a box
+	// ([LaunchRequest.BoxRoom]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
 	// Heads decides whether a box kept after its turn is continued by anybody
@@ -977,9 +977,9 @@ type Coordinator struct {
 	boxStart  sync.Mutex
 	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
-	// memoryWaits is each launch waiting for the box line now, by turn
-	// ([Coordinator.MemoryWaits]).
-	memoryWaits memoryWaits
+	// roomWaits is each launch waiting for room now, by turn
+	// ([Coordinator.RoomWaits]).
+	roomWaits roomWaits
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and
@@ -2481,7 +2481,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		}
 	}
 	if over {
-		// ITS MEMORY GOES BACK where no poll said so first: passes this read cut,
+		// ITS ROOM GOES BACK where no poll said so first: passes this read cut,
 		// or a stopped job.
 		c.boxBudget.JobOver(run.SandboxID, run.LaunchID)
 	}
