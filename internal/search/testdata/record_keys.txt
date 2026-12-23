@@ -17,6 +17,8 @@ search.IndexRecord.rollout
 search.IndexRecord.seed
 search.IndexRecord.trained_on
 search.IndexRecord.why
+search.IndexVerdict below_min_corpus
+search.IndexVerdict not_worthwhile
 search.MeasureRecord.measurement
 search.MeasureRecord.probes
 search.Measurement.floor
@@ -25,6 +27,9 @@ search.Measurement.recall
 search.Measurement.shape
 search.Measurement.shape_source
 search.Measurement.sources
+search.QueryShape all
+search.QueryShape container
+search.QueryShape source
 search.ReassignRecord.batch
 search.ReassignRecord.batches
 search.RecordEnvelope.created_at
@@ -38,6 +43,9 @@ search.RecordEnvelope.writer
 search.RolloutRange.from
 search.RolloutRange.source
 search.RolloutRange.to
+search.Source ivf
+search.Source page
+search.Source task
 search.Subject.id
 search.Subject.source
 search.VectorRecord.container

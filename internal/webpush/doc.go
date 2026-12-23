@@ -24,8 +24,9 @@
 // [Sender.Send] makes one attempt and says what became of it ([Outcome]).
 // Whether to try again, when, and for how long the message is still worth
 // sending belong to the caller, who knows what the message is about. A
-// [Gone] subscription is over for good: the browser dropped it, or the person
-// turned notifications off there.
+// [Gone] subscription is over for good (the browser dropped it, or the person
+// turned notifications off there), unless it was made seconds ago: Google's
+// service may not know it yet, and answers alike of both.
 //
 // # Where it may go
 //

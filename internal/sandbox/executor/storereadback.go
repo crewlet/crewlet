@@ -112,20 +112,23 @@ func (r *rebuild) readRows(ctx context.Context, place, read string, n int, each 
 }
 
 // clean says whether v, a value of the copy, is one the scrub wrote, or one it
-// leaves as it is: a number, or a text the driver wrote its own way.
+// leaves as it is: a number, or a text the driver wrote its own way. A type the
+// driver is not known to hand over is neither.
 func (r *rebuild) clean(ctx context.Context, v any) (bool, error) {
 	if r.wrote.has(v) {
 		return true, nil
 	}
 	switch x := v.(type) {
 	case string:
-		scrubbed, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
+		scrubbed, err := scrubStoreValue(ctx, []byte(x), "", r.s, r.marks, r.buffers)
 		return string(scrubbed) == x, err
 	case []byte:
-		scrubbed, err := scrubStoreBlob(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
+		scrubbed, err := scrubStoreBlob(ctx, slices.Clone(x), "", r.s, r.marks, r.buffers)
 		return bytes.Equal(scrubbed, x), err
+	case nil, int64, float64:
+		return true, nil
 	}
-	return true, nil
+	return false, nil
 }
 
 // columnsOf are table's columns as `SELECT *` names them in db, read off a

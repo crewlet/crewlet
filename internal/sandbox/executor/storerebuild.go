@@ -809,7 +809,7 @@ func withoutRowid(create string) bool {
 // value is and refused unless it is one statement making an object of its
 // row's kind ([oneStatementOf]).
 func (r *rebuild) exec(ctx context.Context, o storeObject) error {
-	scrubbed, err := scrubStoreValue(ctx, []byte(o.sql.String), r.s, r.marks, r.buffers)
+	scrubbed, err := scrubStoreValue(ctx, []byte(o.sql.String), "", r.s, r.marks, r.buffers)
 	if err != nil {
 		return err
 	}
@@ -1026,15 +1026,17 @@ func (r *rebuild) readApart(ctx context.Context, read string, row *storeRow) err
 
 // copyRow writes row, each value scrubbed, through insert; for a row copied
 // apart, with the garbage of its read and scrub given back to the system
-// first.
+// first. A key and its value in neighbouring columns are taken out together.
 func (r *rebuild) copyRow(ctx context.Context, row *storeRow, insert *sql.Stmt, large bool) error {
 	var err error
+	key := ""
 	for i := range row.cells {
 		v := row.cells[i].v
 		row.cells[i].v, row.values[i] = nil, nil
-		if row.values[i], err = r.scrubbed(ctx, v); err != nil {
+		if row.values[i], err = r.scrubbed(ctx, v, key); err != nil {
 			return err
 		}
+		key = keyEnding(v)
 	}
 	if large {
 		debug.FreeOSMemory()
@@ -1068,25 +1070,41 @@ func (c *storeCell) Scan(src any) error {
 
 // scrubbedName is a table's name as the copy's scrubbed CREATE text names it.
 func (r *rebuild) scrubbedName(ctx context.Context, name string) (string, error) {
-	scrubbed, err := scrubStoreValue(ctx, []byte(name), r.s, r.marks, r.buffers)
+	scrubbed, err := scrubStoreValue(ctx, []byte(name), "", r.s, r.marks, r.buffers)
 	r.wrote.add(scrubbed)
 	return string(scrubbed), err
 }
+
+// keyEnding is the key a text or blob of a store ends in, its value in the next
+// column ([redact.KeyAtEnd]), or "".
+func keyEnding(v any) string {
+	switch x := v.(type) {
+	case string:
+		return redact.KeyAtEnd(x)
+	case []byte:
+		return redact.KeyAtEnd(string(x[max(0, len(x)-keyEndingBytes):]))
+	}
+	return ""
+}
+
+// keyEndingBytes is how much of a blob's end [keyEnding] copies to ask it.
+const keyEndingBytes = 1 << 10
 
 // scrubbed is a value read from the store as the copy holds it: text and blob
 // scrubbed at their own length, each kept its own kind; a number or NULL as
 // it came. ONE COPY IS WORKED ON and one written out, the value's own let go
 // once copied: a row is as large as the store, and every copy of it is held in
-// the child's memory at once (docs/concepts/code-sandbox.md).
-func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
+// the child's memory at once (docs/concepts/code-sandbox.md). key is the one the
+// row's value before it ends in ([keyEnding]).
+func (r *rebuild) scrubbed(ctx context.Context, v any, key string) (any, error) {
 	switch x := v.(type) {
 	case string:
-		out, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
+		out, err := scrubStoreValue(ctx, []byte(x), key, r.s, r.marks, r.buffers)
 		r.wrote.add(out)
 		return handOver(out), err
 	case []byte:
 		// The driver's bytes, which the scrub may not write.
-		out, err := scrubStoreBlob(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
+		out, err := scrubStoreBlob(ctx, slices.Clone(x), key, r.s, r.marks, r.buffers)
 		r.wrote.add(out)
 		return out, err
 	}
@@ -1178,11 +1196,12 @@ func ownMarker(b []byte) bool {
 // engine value taken out, then every shape of a secret redacted, as a text's
 // are ([scrubber], redact), each marker from the store's own ([storeMarkers]).
 // A value's length is its record's layout, so nothing moves. v is the caller's
-// own copy, which the scrub writes over.
-func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
+// own copy, which the scrub writes over; key is read before it
+// ([redactStoreValue]).
+func scrubStoreValue(ctx context.Context, v []byte, key string, s scrubber, marks *storeMarkers,
 	buffers *redact.StageBuffers) ([]byte, error) {
 	takeStoreValues(v, s, marks)
-	return redactStoreValue(ctx, v, nil, marks, buffers)
+	return redactStoreValue(ctx, v, key, nil, marks, buffers)
 }
 
 // takeStoreValues writes over each engine value v holds with its marker.

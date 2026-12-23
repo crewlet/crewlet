@@ -2,10 +2,12 @@ package executor
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/store"
@@ -18,6 +20,13 @@ const typedPassword = "password: Zz9Kq7Wm3Xv5Tn1R"
 // rebuiltCopy is a store made by stmts and its rebuild, run and its copy open.
 func rebuiltCopy(t *testing.T, stmts ...string) *rebuild {
 	t.Helper()
+	return rebuiltCopyOf(t, "", nil, stmts...)
+}
+
+// rebuiltCopyOf is [rebuiltCopy] of a store that insert, where one is named, puts
+// args into after stmts.
+func rebuiltCopyOf(t *testing.T, insert string, args []any, stmts ...string) *rebuild {
+	t.Helper()
 	ctx := t.Context()
 	e := &asideStore{name: "x.db", dir: t.TempDir()}
 	src, err := store.CreateForeign(ctx, e.storePath())
@@ -27,6 +36,11 @@ func rebuiltCopy(t *testing.T, stmts ...string) *rebuild {
 	for _, stmt := range stmts {
 		if _, err = src.ExecContext(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if insert != "" {
+		if _, err = src.ExecContext(ctx, insert, args...); err != nil {
+			t.Fatalf("%s: %v", insert, err)
 		}
 	}
 	if err = src.Close(); err != nil {
@@ -100,6 +114,90 @@ func TestACopyIsRefusedForAValueItsScrubDidNotWrite(t *testing.T) {
 			}
 			if err != nil && strings.Contains(err.Error(), "Zz9Kq7Wm3Xv5Tn1R") {
 				t.Errorf("the refusal holds the value: %v", err)
+			}
+		})
+	}
+}
+
+// A VALUE OF A TYPE THE DRIVER IS NOT KNOWN TO HAND OVER REFUSES THE COPY: nothing
+// has looked into it.
+//
+// Mutation: pass every type the check does not know.
+func TestACopyIsRefusedForAValueOfNoKnownType(t *testing.T) {
+	t.Parallel()
+	r := rebuiltCopy(t, "CREATE TABLE t(a TEXT)")
+	for name, c := range map[string]struct {
+		v     any
+		clean bool
+	}{
+		"no value":  {nil, true},
+		"a number":  {int64(7), true},
+		"a real":    {1.5, true},
+		"a time":    {time.Unix(0, 0), false},
+		"a boolean": {true, false},
+	} {
+		if got, err := r.clean(t.Context(), c.v); err != nil || got != c.clean {
+			t.Errorf("%s: clean %v (%v), want %v", name, got, err, c.clean)
+		}
+	}
+}
+
+// A KEY AND ITS VALUE IN NEIGHBOURING COLUMNS ARE TAKEN OUT TOGETHER, text or blob:
+// the value is starred at its own length, the key and every other column kept, and
+// the store saved again is as it was. Words beside a text that ends in no key are
+// kept, and so is a number.
+//
+// Mutation: read each value by itself; read it with the whole of the one before it
+// in front; or star the key's own length of it.
+func TestAKeyAndItsValueInNeighbouringColumnsAreTakenOutTogether(t *testing.T) {
+	t.Parallel()
+	const password, aws = "Zz9Kq7Wm3Xv5Tn1R", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYzz9Kq7Wm3X"
+	for name, c := range map[string]struct {
+		key, value any
+		kept       bool // the value is
+	}{
+		"password:":              {"password:", password, false},
+		"password=":              {"the password=", password, false},
+		"a prompt's line":        {"Enter password:\n", password, false},
+		"a JSON object's":        {`{"user":"dev","password":`, `"` + password + `"}`, false},
+		"an AWS profile's":       {"aws_secret_access_key = ", aws, false},
+		"an AWS variable's":      {"export AWS_SECRET_ACCESS_KEY=", aws, false},
+		"an AWS session's":       {`"SessionToken": `, aws, false},
+		"two blobs":              {[]byte("password:"), []byte(password), false},
+		"a text and a blob":      {"password:", []byte(password), false},
+		"a key further back":     {"the password is set", "plain words", true},
+		"a key's word in a word": {"done: ", "plain words", true},
+		"a number":               {"password:", int64(1234567890), true},
+		"a key with its value":   {"password: " + password, "plain words", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := rebuiltCopyOf(t, "INSERT INTO t VALUES (?, ?, ?)", []any{c.key, c.value, "the next column"}, "CREATE TABLE t(a, b, c)")
+			var key, value, next any
+			if err := r.to.QueryRowContext(t.Context(), "SELECT a, b, c FROM t").Scan(&key, &value, &next); err != nil {
+				t.Fatal(err)
+			}
+			own := strings.Contains(fmt.Sprint(c.key), password) // the key's column has the value
+			if (fmt.Sprint(key) != fmt.Sprint(c.key)) != own || fmt.Sprint(next) != "the next column" {
+				t.Errorf("the columns beside it are %q and %q, want them kept but for a value of their own", key, next)
+			}
+			if kept := fmt.Sprint(value) == fmt.Sprint(c.value); kept != c.kept {
+				t.Fatalf("the value is %q, want kept %v", value, c.kept)
+			}
+			if c.kept {
+				return
+			}
+			was, now := fmt.Sprintf("%s", c.value), fmt.Sprintf("%s", value)
+			if len(was) != len(now) || strings.Contains(now, was[2:len(was)-2]) {
+				t.Errorf("the value is %q, want it starred at its %d bytes", now, len(was))
+			}
+			again := rebuiltCopyOf(t, "INSERT INTO t VALUES (?, ?, ?)", []any{key, value, next}, "CREATE TABLE t(a, b, c)")
+			var second any
+			if err := again.to.QueryRowContext(t.Context(), "SELECT b FROM t").Scan(&second); err != nil {
+				t.Fatal(err)
+			}
+			if got := fmt.Sprintf("%s", second); got != now {
+				t.Errorf("saved again it is %q, want %q", got, now)
 			}
 		})
 	}

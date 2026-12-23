@@ -2,6 +2,7 @@ package statelogtest_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,11 +13,14 @@ import (
 )
 
 type (
+	keyedKind    string
+	keyedOp      string
+	keyedMood    string
 	keyedSubject struct {
-		Kind string `json:"k"`
+		Kind keyedKind `json:"k"`
 	}
 	keyedEnvelope struct {
-		Op      string       `json:"op"`
+		Op      keyedOp      `json:"op"`
 		Subject keyedSubject `json:"subject"`
 	}
 	keyedRecord struct {
@@ -26,6 +30,7 @@ type (
 	}
 	keyedFor struct {
 		Seat   string    `json:"seat"`
+		Mood   keyedMood `json:"mood"`
 		Grants []string  `json:"grants,omitempty"`
 		At     time.Time `json:"at"`
 	}
@@ -33,16 +38,33 @@ type (
 		Title string              `json:"title"`
 		For   map[string]keyedFor `json:"for,omitempty"`
 		Under []keyedPatch        `json:"under,omitempty"`
+		Moods []keyedMood         `json:"moods,omitempty"`
 	}
 )
 
 // keyedRoster is the keys of keyed's records that need no row.
 var keyedRoster = []string{"kind page", "op patch",
 	"statelogtest_test.keyedEnvelope.op", "statelogtest_test.keyedEnvelope.subject",
-	"statelogtest_test.keyedFor.at", "statelogtest_test.keyedFor.seat",
-	"statelogtest_test.keyedPatch.for", "statelogtest_test.keyedPatch.title",
+	"statelogtest_test.keyedFor.at", "statelogtest_test.keyedFor.mood", "statelogtest_test.keyedFor.seat",
+	"statelogtest_test.keyedMood calm",
+	"statelogtest_test.keyedPatch.for", "statelogtest_test.keyedPatch.moods", "statelogtest_test.keyedPatch.title",
 	"statelogtest_test.keyedPatch.under", "statelogtest_test.keyedRecord.for",
 	"statelogtest_test.keyedSubject.k"}
+
+// keyedValues is the constants each named string of keyed's records declares.
+func keyedValues(ops, kinds, moods []string) func(reflect.Type) []string {
+	return func(rt reflect.Type) []string {
+		switch rt {
+		case reflect.TypeFor[keyedOp]():
+			return ops
+		case reflect.TypeFor[keyedKind]():
+			return kinds
+		case reflect.TypeFor[keyedMood]():
+			return moods
+		}
+		return nil
+	}
+}
 
 // keyed is a domain whose records hold one type in two places, the table given
 // a row at each for the field it gained.
@@ -53,6 +75,9 @@ func keyed() statelogtest.Candidate {
 			{Name: "Patch.For.Grants", Op: "patch", Path: []string{"mutation", "for", "*", "grants"}},
 			{Name: "Op begin", Path: []string{"op"}, Equals: "begin"},
 			{Name: "Kind file", Path: []string{"subject", "k"}, Equals: "file"},
+			{Name: "For.Mood glad", Path: []string{"for", "mood"}, Equals: "glad"},
+			{Name: "Patch.For.Mood glad", Op: "patch", Path: []string{"mutation", "for", "*", "mood"}, Equals: "glad"},
+			{Name: "Patch.Moods glad", Path: []string{"mutation", "moods"}, Equals: "glad"},
 		}},
 		Record: keyedRecord{},
 		Payload: func(kind, op string) (any, error) {
@@ -73,11 +98,13 @@ func keyed() statelogtest.Candidate {
 //
 // Mutations: judge a key by its type alone, so a row at one path covers two;
 // ignore the op a row is narrowed to; skip an embedded struct's keys, or those
-// beneath a map or a list.
+// beneath a map or a list; ask for no value but the op's and the kind's; let a
+// key's own row, or a value's at another path, answer for a value; pass a value's
+// row at a key whose type has no such constant.
 func TestTheSuiteNamesAKeyWithNoRow(t *testing.T) {
 	t.Parallel()
-	ops, kinds := []string{"begin", "patch"}, []string{"file", "page"}
-	if errs := statelogtest.Keys(keyed(), ops, kinds, keyedRoster); len(errs) != 0 {
+	ops, kinds, moods := []string{"begin", "patch"}, []string{"file", "page"}, []string{"calm", "glad"}
+	if errs := statelogtest.Keys(keyed(), keyedValues(ops, kinds, moods), keyedRoster); len(errs) != 0 {
 		t.Fatalf("a domain with a row or a line for every key is refused: %v", errs)
 	}
 	row := func(at int, change func(*statelog.VersionedField)) func(*statelogtest.Candidate) {
@@ -88,10 +115,10 @@ func TestTheSuiteNamesAKeyWithNoRow(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
-		mutate     func(*statelogtest.Candidate)
-		ops, kinds []string
-		roster     []string
-		names      []string
+		mutate            func(*statelogtest.Candidate)
+		ops, kinds, moods []string
+		roster            []string
+		names             []string
 	}{
 		"no row at one of the two places": {
 			mutate: row(1, func(f *statelog.VersionedField) { f.Path = []string{"mutation", "grants"} }),
@@ -107,6 +134,25 @@ func TestTheSuiteNamesAKeyWithNoRow(t *testing.T) {
 		},
 		"an op with neither":  {ops: []string{"begin", "drop", "patch"}, names: []string{`"op drop"`, `op "drop"`}},
 		"a kind with neither": {kinds: []string{"file", "page", "tag"}, names: []string{`"kind tag"`}},
+		"a value with neither": {
+			moods: []string{"calm", "glad", "sad"},
+			names: []string{`"statelogtest_test.keyedMood sad"`, "at for.mood", "add that line to " + statelogtest.KeyRoster},
+		},
+		"no row for a value at one of its places": {
+			mutate: row(5, func(f *statelog.VersionedField) { f.Op = "begin" }),
+			names:  []string{"keyedMood glad", "mutation.for.*.mood"},
+		},
+		"no row for a value in a list": {
+			mutate: row(6, func(f *statelog.VersionedField) { f.Equals = "" }),
+			names:  []string{"keyedMood glad", "mutation.moods"},
+		},
+		"a row for a value no type declares": {
+			mutate: row(4, func(f *statelog.VersionedField) { f.Path = []string{"for", "seat"} }),
+			names:  []string{"For.Mood glad", "at for.seat", "keyedMood glad"},
+		},
+		"a line for a value no type declares": {
+			moods: []string{"glad"}, names: []string{"keyedMood calm", "no record"},
+		},
 		"a key of the envelope's off the list": {
 			roster: without(keyedRoster, "statelogtest_test.keyedEnvelope.op"), names: []string{"keyedEnvelope.op"},
 		},
@@ -139,10 +185,13 @@ func TestTheSuiteNamesAKeyWithNoRow(t *testing.T) {
 		if tc.kinds == nil {
 			tc.kinds = kinds
 		}
+		if tc.moods == nil {
+			tc.moods = moods
+		}
 		if tc.roster == nil {
 			tc.roster = keyedRoster
 		}
-		said := errors.Join(statelogtest.Keys(c, tc.ops, tc.kinds, tc.roster)...)
+		said := errors.Join(statelogtest.Keys(c, keyedValues(tc.ops, tc.kinds, tc.moods), tc.roster)...)
 		if said == nil {
 			t.Errorf("%s: the suite passes it", name)
 			continue

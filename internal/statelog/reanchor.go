@@ -178,9 +178,9 @@ type ReanchorInputs struct {
 	ReanchoredPeers []string
 
 	// FurtherOnDeleted are the peers whose rows, like this node's, are of a stream deleted
-	// since, at a later generation of it. They re-anchored nothing on the live one, but
-	// theirs is the later history. ANY refuses, force or no force, as above.
-	FurtherOnDeleted []string
+	// since, and from a later reanchor, the furthest first. They re-anchored nothing on the
+	// live one, but theirs is the later history. ANY refuses, force or no force, as above.
+	FurtherOnDeleted []FurtherPeer
 
 	// Elsewhere is every OTHER log a live peer re-anchored past this node's rows.
 	// ANY refuses, force or no force: this node adopts that peer's database
@@ -285,6 +285,15 @@ func (in ReanchorInputs) Lacking() error {
 		in.LacksSince.UTC().Format(time.RFC3339Nano))
 }
 
+// FurtherPeer is a peer of [ReanchorInputs.FurtherOnDeleted].
+type FurtherPeer struct {
+	Node string
+
+	// Level is whether the number its reanchor opens is none above this node's own, as
+	// [ReanchoredElsewhere.Level].
+	Level bool
+}
+
 // ReanchoredElsewhere is one other log a peer already re-anchored.
 type ReanchoredElsewhere struct {
 	// Stream is that log, and Peer who re-anchored it.
@@ -310,13 +319,74 @@ type ReanchoredElsewhere struct {
 	Deleted bool
 }
 
-// Splitting is the refusal of a reanchor while a peer already re-anchored another
-// log, nil where none did: the split it would make, then what to do instead, by
-// whether that peer has this log to re-anchor.
+// Splitting is the refusal no flag waives, nil where nothing splits the fleet: a peer
+// re-anchored this log past these rows, or stands further on the one that was deleted, or
+// re-anchored another log. It says the split a reanchor would make, then what to do instead.
+//
+// WHERE THERE IS NOTHING TO RE-ANCHOR the first is left to [ReanchorInputs.Case], whose
+// refusal names those peers itself.
 func (in ReanchorInputs) Splitting() error {
-	if !in.ClaimsIdentity || len(in.Elsewhere) == 0 {
+	if !in.ClaimsIdentity {
 		return nil
 	}
+	if len(in.ReanchoredPeers) > 0 {
+		if which, _, err := in.Case(); err == nil {
+			return in.splittingPassed(which)
+		}
+	}
+	if len(in.FurtherOnDeleted) > 0 {
+		return in.splittingFurther()
+	}
+	if len(in.Elsewhere) > 0 {
+		return in.splittingElsewhere()
+	}
+	return nil
+}
+
+// splittingPassed is [ReanchorInputs.Splitting] where a peer already re-anchored this log.
+func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
+	have, snapshot, evict := reanchoredPast(in.ReanchoredPeers)
+	if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
+		return refuseReanchor("%s already re-anchored %s, and this node's rows are "+
+			"from before that log was built again. A second reanchor would apply what the log holds "+
+			"now over rows it was never written for, with nothing left to reconcile the two from. "+
+			"Adopt %s instead. A node at a lower generation than that peer's does so by itself. Any "+
+			"other does once you stop it, "+MoveAside+" and start it, which gives up what only its "+
+			"rows hold. "+rebuiltRemedy, have, in.Stream, snapshot)
+	}
+	they := "it stands"
+	if len(in.ReanchoredPeers) > 1 {
+		they = "they stand"
+	}
+	gone := fmt.Sprintf("A peer that's gone for good is evicted (%s) before you "+
+		"re-run: an evicted peer's generation is abandoned, not the fleet's", evict)
+	return refuseReanchor("%s already re-anchored %s: %s at a "+
+		"later generation of it than this node's %d. A second reanchor from "+
+		"this node's rows would open that generation over a different prefix "+
+		"of the lost history, and the identity claim would be violated "+
+		"silently and for ever, with no log left to reconcile the two from. "+
+		"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
+}
+
+// splittingFurther is it where peers stand further on the stream that was deleted.
+func (in ReanchorInputs) splittingFurther() error {
+	peers := make([]string, len(in.FurtherOnDeleted))
+	for i, peer := range in.FurtherOnDeleted {
+		peers[i] = peer.Node
+	}
+	first, there := in.FurtherOnDeleted[0], peers[0]
+	hold := "holds"
+	if len(peers) > 1 {
+		hold, there = "hold", first.Node+", the furthest of them,"
+	}
+	return refuseReanchor("%s %s rows from a later reanchor of %s than this node's, made before that log was "+
+		"deleted, so the history to go on with is there. %s", words.And(peers), hold, in.Stream,
+		furtherRemedy(first, there, in.Stream))
+}
+
+// splittingElsewhere is it where a peer re-anchored another log, by whether that peer has
+// this one to re-anchor.
+func (in ReanchorInputs) splittingElsewhere() error {
 	stream, first := in.Stream, in.Elsewhere[0]
 	if first.Deleted {
 		return in.splittingDeleted(first)
@@ -357,11 +427,12 @@ func (in ReanchorInputs) Splitting() error {
 		words.And(logs), instead, gone)
 }
 
-// splittingDeleted is [ReanchorInputs.Splitting] where the peer re-anchored a stream that
-// was deleted since: its rows of that log are to be re-anchored again, and first. An
+// splittingDeleted is [ReanchorInputs.splittingElsewhere] where the peer re-anchored a stream
+// that was deleted since: its rows of that log are to be re-anchored again, and first. An
 // emptied node stands in nobody's way.
 func (in ReanchorInputs) splittingDeleted(first ReanchoredElsewhere) error {
-	remedy := furtherRemedy([]string{first.Peer}, first.Stream+" and every other log it names")
+	remedy := furtherRemedy(FurtherPeer{Node: first.Peer, Level: first.Level}, first.Peer,
+		first.Stream+" and every other log it names")
 	if first.Behind {
 		remedy = fmt.Sprintf("This node stands past %s's rows of another log as well, so one of the two has to "+
 			"give up what only its rows hold. Stop that one, "+MoveAside+" and start it. Then re-anchor on the "+
@@ -369,22 +440,23 @@ func (in ReanchorInputs) splittingDeleted(first ReanchoredElsewhere) error {
 			"here instead (`crewlet retention evict %s -confirm %s`) and re-run", first.Peer, first.Peer,
 			first.Peer, first.Peer)
 	}
-	return refuseReanchor("%s stands at a later generation of %s than this node, on the log that was deleted since. "+
-		"A snapshot is adopted whole, so the node whose rows go on re-anchors every log. %s", first.Peer,
+	return refuseReanchor("%s holds rows from a later reanchor of %s than this node's, made before that log was "+
+		"deleted. A snapshot is adopted whole, so the node whose rows go on re-anchors every log. %s", first.Peer,
 		first.Stream, remedy)
 }
 
-// furtherRemedy is what to do about peers that stand further on a deleted stream: logs are
-// re-anchored there, and one that never comes back is evicted here.
-func furtherRemedy(peers []string, logs string) string {
-	_, _, evict := reanchoredPast(peers)
-	there, one := peers[0], "it's"
-	if len(peers) > 1 {
-		there, one = "the one of them at the highest generation", "one is"
+// furtherRemedy is what to do about a peer that stands further on a deleted stream: logs are
+// re-anchored there, on it as there names it, and one that never comes back is evicted here.
+// This node then adopts by itself only below the number that opens, [FurtherPeer.Level].
+func furtherRemedy(peer FurtherPeer, there, logs string) string {
+	adopts := fmt.Sprintf("This node then adopts its snapshot by itself. Where this node's rows hold what the "+
+		"snapshot lacks, it keeps them, says so (`%s`) and waits for your decision", StopUndecidedRebuilt)
+	if peer.Level {
+		adopts = fmt.Sprintf("Then stop this node, "+MoveAside+" and start it, and it adopts %s's snapshot, which "+
+			"gives up what only this node's rows hold", peer.Node)
 	}
-	return fmt.Sprintf("Re-anchor %s on %s first. This node then adopts its snapshot by itself. Where this node's "+
-		"rows hold what the snapshot lacks, it keeps them, says so (`%s`) and waits for your decision. Only if %s "+
-		"gone for good, evict it (%s) and re-run", logs, there, StopUndecidedRebuilt, one, evict)
+	return fmt.Sprintf("Re-anchor %s on %s first. %s. Only if %s is gone for good, evict it (`crewlet "+
+		"retention evict %s -confirm %s`) and re-run", logs, there, adopts, peer.Node, peer.Node, peer.Node)
 }
 
 // ReanchorCase is which of the four things that can happen to a log under a
@@ -730,38 +802,6 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	// the fleet guards, as a fact about the log whichever node runs the verb.
 	if refusal := in.Discarding(); refusal != nil && !guard.Discard {
 		return ReanchorPlan{}, refusal
-	}
-	if peers := in.ReanchoredPeers; in.ClaimsIdentity && len(peers) > 0 {
-		have, snapshot, evict := reanchoredPast(peers)
-		if which == ReanchorRecreated && !in.KeyedTo.IsZero() {
-			return ReanchorPlan{}, refuseReanchor("%s already re-anchored %s, and this node's rows are "+
-				"from before that log was built again. A second reanchor would apply what the log holds "+
-				"now over rows it was never written for, with nothing left to reconcile the two from. "+
-				"Adopt %s instead. A node at a lower generation than that peer's does so by itself. Any "+
-				"other does once you stop it, "+MoveAside+" and start it, which gives up what only its "+
-				"rows hold. "+rebuiltRemedy, have, in.Stream, snapshot)
-		}
-		they := "it stands"
-		if len(peers) > 1 {
-			they = "they stand"
-		}
-		gone := fmt.Sprintf("A peer that's gone for good is evicted (%s) before you "+
-			"re-run: an evicted peer's generation is abandoned, not the fleet's", evict)
-		return ReanchorPlan{}, refuseReanchor("%s already re-anchored %s: %s at a "+
-			"later generation of it than this node's %d. A second reanchor from "+
-			"this node's rows would open that generation over a different prefix "+
-			"of the lost history, and the identity claim would be violated "+
-			"silently and for ever, with no log left to reconcile the two from. "+
-			"Adopt %s instead. %s", have, in.Stream, they, in.Generation, snapshot, gone)
-	}
-	if peers := in.FurtherOnDeleted; in.ClaimsIdentity && len(peers) > 0 {
-		stands := "stands"
-		if len(peers) > 1 {
-			stands = "stand"
-		}
-		return ReanchorPlan{}, refuseReanchor("%s %s at a later generation than this node's %d of the %s that was "+
-			"deleted, so the history to go on with is there. %s", words.And(peers), stands, in.Generation, in.Stream,
-			furtherRemedy(peers, in.Stream))
 	}
 	if refusal := in.Splitting(); refusal != nil {
 		return ReanchorPlan{}, refusal

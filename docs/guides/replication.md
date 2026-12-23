@@ -712,8 +712,10 @@ path from the record's root. A writer names every row its record carries (presen
 with any value but null), and a build reads exactly its own table's rows. A name
 means one thing for ever: it is never changed and never given to another field.
 The conformance suite every domain passes holds each table to the records its
-encoder actually writes, and every key those records may hold to a row or to the
-domain's list of the keys that need none.
+encoder actually writes, and every key those records may hold, and every value a
+key of an enumerated type may take, to a row or to the domain's list of those
+that need none. A new value needs a row where an older build can't apply a record
+that holds it, since that build has known the key all along.
 
 **A row is never removed.** The records on the log, each node's checkpoint and
 every snapshot go on naming the field, and a build whose table lost it would

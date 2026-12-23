@@ -864,6 +864,8 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 	e, _ := aRunningNode(t)
 	s := e.core.Load().log
 	quietHeartbeat(s)
+	// Its own trim publishes every log's floor at its start, over the one below.
+	quietRetention(t, e)
 	putVector(t, e, "page", "text", 1)
 	mustApply(t, e, "a record on the tracker's log", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(time.Now(), "evict"), "node-gone")

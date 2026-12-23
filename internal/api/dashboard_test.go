@@ -35,7 +35,8 @@ func tree() fstest.MapFS {
 		// ending that prefix.
 		"dashboard/assets-previous/index-Cndv8LWe.js": {Data: entryModule},
 		// The unhashed files the build keeps at stable paths.
-		"dashboard/crewlet-icon.svg": {Data: repeat(`<path d="M0 0h24v24H0z"/>`)},
+		"dashboard/crewlet-icon.svg":     {Data: repeat(`<path d="M0 0h24v24H0z"/>`)},
+		"dashboard/manifest.webmanifest": {Data: repeat(`{"name":"Crewlet"}`)},
 		// Already-compressed kinds, with bytes that are NOT (see font).
 		"dashboard/fonts/face.woff2": {Data: font},
 		"dashboard/images/brand.png": {Data: font},
@@ -43,6 +44,7 @@ func tree() fstest.MapFS {
 		// served as it is.
 		"dashboard/NOTICES.txt":    {Data: []byte("notices")},
 		"dashboard/favicon.ico":    {Data: []byte("icon-bytes")},
+		"dashboard/sw.js":          {Data: []byte("self.skipWaiting()")},
 		"dashboard/js/app.js":      {Data: []byte("export const app = 1")},
 		"dashboard/styles/app.css": {Data: []byte(":root{}")},
 		"dashboard/data.bin":       {Data: []byte{0x00, 0x01}},
@@ -211,6 +213,8 @@ func TestEachAssetKindGetsItsOwnType(t *testing.T) {
 		"/static/dashboard/styles/app.css": "text/css; charset=utf-8",
 		"/static/dashboard/index.html":     "text/html; charset=utf-8",
 		"/static/dashboard/favicon.ico":    "image/x-icon",
+		// A browser reads a manifest of the standard's own type.
+		"/static/dashboard/manifest.webmanifest": "application/manifest+json",
 		// A notice is read, so it is text a browser shows rather than a
 		// download.
 		"/static/dashboard/NOTICES.txt": "text/plain; charset=utf-8",
@@ -329,6 +333,8 @@ func TestTheShellAndEveryUnhashedFileRevalidate(t *testing.T) {
 		"/static/dashboard/index.html",
 		"/static/dashboard/fonts/face.woff2",
 		"/static/dashboard/NOTICES.txt",
+		"/static/dashboard/sw.js",
+		"/static/dashboard/manifest.webmanifest",
 		"/static/dashboard/assets-previous/index-Cndv8LWe.js",
 	} {
 		for _, headers := range []map[string]string{nil, {"Accept-Encoding": "gzip"}} {

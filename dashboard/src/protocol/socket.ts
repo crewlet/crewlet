@@ -76,6 +76,7 @@ import type {
   QueryMap,
   QueryName,
   QueryRefusal,
+  SessionAnswer,
 } from "./types.ts";
 
 const PATH = "/ws/stream";
@@ -362,20 +363,20 @@ interface Inflight {
 /** What the app hands the socket that the protocol alone cannot know. */
 export interface LiveSocketOptions {
   /**
-   * Asked with the person a `4401`'s `GET /auth/session` answered for, before
-   * the re-dial: whether this tab carries on as them. The app answers through
+   * Asked with the session a `4401`'s `GET /auth/session` answered, before the
+   * re-dial: whether this tab carries on in it. The app answers through
    * `lib/session.ts`'s `takeSession`, which hands the tab over — a reload with
    * nothing kept — where the session is somebody other than the person the tab
    * was read by, and answers false so nothing is dialled for them in it. A
    * socket handed nothing carries on with every session: the protocol knows
    * no reader, and neither does the e2e replay that drives it.
    */
-  takeSession?: (person: string) => boolean;
+  takeSession?: (session: SessionAnswer) => boolean;
 }
 
 export class LiveSocket {
   private store: Store;
-  private takeSession: (person: string) => boolean;
+  private takeSession: (session: SessionAnswer) => boolean;
   private sock: WebSocket | null = null;
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -1118,7 +1119,7 @@ export class LiveSocket {
   private async redialIfSignedIn(): Promise<void> {
     try {
       const session = await auth.session();
-      if (!this.takeSession(session.person)) return;
+      if (!this.takeSession(session)) return;
     } catch (err) {
       if (err instanceof RestError && err.needsSignIn) {
         this.authRejected();
@@ -1150,9 +1151,9 @@ export class LiveSocket {
    */
   private async learnReader(): Promise<void> {
     this.learning = true;
-    let person: string;
+    let session: SessionAnswer;
     try {
-      person = (await auth.session()).person;
+      session = await auth.session();
     } catch (err) {
       this.learning = false;
       if (err instanceof RestError && err.needsSignIn) this.authRejected();
@@ -1160,7 +1161,7 @@ export class LiveSocket {
       return;
     }
     this.learning = false;
-    if (this.isClosed || this.held || !this.takeSession(person)) return;
+    if (this.isClosed || this.held || !this.takeSession(session)) return;
     this.connect(true);
   }
 
