@@ -721,6 +721,25 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		ends = append(ends, d.readPastEnds(ctx, handle, surviving)...)
 		d.narrow(ctx, handle, held, surviving)
 	}
+	// AN END A RUN OF THE SEAT MADE is offered to its other runs now and WAITS FOR NONE: set
+	// aside, it would wait on the run that made it, and cut its harness's passes short as
+	// mail does. A run that takes none now reads it as it is carried on.
+	if own := slices.DeleteFunc(slices.Clone(ends), func(ev *events.Event) bool {
+		return endedIn(ev) == ""
+	}); len(own) > 0 {
+		at, result, unread := d.askBeside(ctx, handle, own)
+		switch {
+		case unread:
+			return nil, result, true
+		case at.Asked:
+			return d.gates(ctx, handle, surviving, held)
+		}
+		ends = without(ends, own)
+		if surviving = without(surviving, own); len(surviving) == 0 {
+			return nil, queue.Ack(), true
+		}
+		d.narrow(ctx, handle, held, surviving)
+	}
 	asks := slices.DeleteFunc(slices.Clone(surviving), tellsOwnEnd)
 
 	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT. A run parked on a
