@@ -254,7 +254,7 @@ func TestAnEndTakenBackIsNoEnd(t *testing.T) {
 				notice, _ := endedItem(how)
 				r.e.wakeTasks = c.tasks
 				ev := r.tracked(t, "op", "ceo", notice, 40)
-				r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+				r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 				if told := slices.Contains(r.filed(t), ev.ID.String()); told != c.told {
 					t.Errorf("the run is told of the end: %v, want %v", told, c.told)
 				}
@@ -354,7 +354,7 @@ func TestARunThatBeganAfterAnEndIsNotToldOfIt(t *testing.T) {
 			r.e.wakeTasks = tasks
 			r.tracked(t, "op", "ceo", notice, 40)
 			r.startRunOn(t, "run-2", "t-1")
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			for turn, want := range map[string]int{"run-1": 1, "run-2": 0} {
 				if got := r.heldBy(t, turn); got != want {
 					t.Errorf("%s holds %d messages, want %d", turn, got, want)

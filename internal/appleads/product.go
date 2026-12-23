@@ -68,9 +68,6 @@ type Leaser interface {
 // Product is Apple Ads for one engine.
 type Product struct {
 	deps Deps
-	// applyBound cuts everything an apply does under its lease
-	// (growth.ApplyBound).
-	applyBound time.Duration
 
 	mu    sync.Mutex
 	stamp string
@@ -108,7 +105,7 @@ func New(deps Deps) *Product {
 	if deps.TokenURL == "" {
 		deps.TokenURL = TokenURL
 	}
-	return &Product{deps: deps, applyBound: growth.ApplyBound}
+	return &Product{deps: deps}
 }
 
 // Catalog is the product's catalog.

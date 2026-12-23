@@ -401,7 +401,7 @@ func inbound(h hook, to target) notify.Inbound {
 	in := notify.Inbound{
 		Source: Backend, EventType: reason,
 		Sender: h.User.Username, Subject: subject, Body: body, Metadata: meta,
-		Happened: happenedTo(reason, subject, meta),
+		Happened: happenedTo(h, reason, subject, meta),
 	}
 	if h.Kind == "note" {
 		// A NOTE JUST MADE, as [bodyProvenance] names an author for that
@@ -416,12 +416,12 @@ func inbound(h hook, to target) notify.Inbound {
 
 // happenedTo states what an event that is no note did, for the recipient routed
 // by reason ([did]), and nothing for one the prompt has no sentence for.
-func happenedTo(reason, subject string, meta map[string]string) *types.NotificationEvent {
-	item, title := "Item", "Title"
+func happenedTo(h hook, reason, subject string, meta map[string]string) *types.NotificationEvent {
+	item, title, commit := "Item", "Title", ""
 	if reason == PipelineFailed {
-		item, title = "Merge request", "Pipeline"
+		item, title, commit = "Merge request", "Pipeline", h.Attrs.SHA
 	}
-	return notify.Happening(happened(meta),
+	return notify.HappeningAt(commit, happened(meta),
 		types.NotificationFact{Label: item, Value: ItemRef(meta)},
 		types.NotificationFact{Label: "Link", Value: meta["url"]},
 		types.NotificationFact{Label: title, Value: subject})

@@ -3657,7 +3657,7 @@ record the run created or wrote (below), and [a lead's message to the
 seat](#who-reaches-a-running-run) wherever it was written ([ADR-3065](https://github.com/crewlet/crewlet/blob/main/adr/3065-every-message-about-a-running-runs-work-joins-it.md)). A message about other work, a schedule's
 fire, a delegated review (answered on a channel of its own) and
 one the completion ledger has worked stay queued. Each wake is decided once per job (`crewlet.seat.wakes.routed`,
-rule `conversation`, `work_item`, `read`, `wrote` or `lead`). Only the engine files a wake,
+rule `conversation`, `work_item`, `read`, `wrote`, `commit` or `lead`). Only the engine files a wake,
 while the record names the job launching or running with its ending undecided,
 signed under the fleet keyring in a key domain of its own (`seat.wake.item`)
 bound to the turn, the job and the wake, so no writer of the coordination store
@@ -3838,15 +3838,15 @@ the source does not, the run is told so.
 
 **Of several runs, first one that can take it now, then the closest, and a run
 that waits on a person last.** An answer goes to the run that asked. Any other
-comment is for the run whose own conversation it was written in, then one working
-on the item, then one that read or wrote where it was written. A run that waits
-for another, from the moment it asks to, takes nothing now, and neither does one
-parked in a meet or on its own calls while the seat is at its cap, so a run at work
-the comment is also about comes before it. A comment in the conversation of a run
-being collected waits for that run's next job. Where
-every run it is about waits on a person, the comment starts a turn of its own, at
-the seat's cap once a slot is free or the parked run goes on; its writer is told
-it waits.
+comment is for the run whose own conversation it was written in, then the run
+whose box made the commit a check failed on, then one working on the item, then
+one that read or wrote where it was written. A run that waits for another, from
+the moment it asks to, takes nothing now, and neither does one parked in a meet
+or on its own calls while the seat is at its cap, so a run at work the comment
+is also about comes before it. A comment in the conversation of a run being
+collected waits for that run's next job. Where every run it is about waits on a
+person, the comment starts a turn of its own, at the seat's cap once a slot is
+free or the parked run goes on; its writer is told it waits.
 
 **And what happens to its work.** A failed check, a review, an assignment, a
 closed issue, an edited comment or the alarm it works on clearing reaches the
@@ -3871,11 +3871,28 @@ under [When a run does not start](#when-a-run-does-not-start)). Any other notice
 of a task the seat no longer holds is news to no run. Failures that arrive
 together reach it as one message. An event is matched as a comment is, so a
 failed check reaches a run that was woken by its pull request or merge request,
-or that opened or wrote on the change through its tools; one on a branch the run
-only pushed with git matches nothing and runs as a turn of its own. An event
-never uses the room kept for the requester's and a lead's words, whoever caused
-it: where the rest is full, a run is not told that its issue was closed, and the
-event runs as a turn of its own.
+or that opened or wrote on the change through its tools. An event never uses the
+room kept for the requester's and a lead's words, whoever caused it: where the
+rest is full, a run is not told that its issue was closed, and the event runs as
+a turn of its own.
+
+**A failed check on a branch the run only pushed with git reaches it by its
+commit.** GitHub's and GitLab's name nothing else of the run's, so the engine
+asks the boxes of the seat's working runs which of them made that commit, once
+however many checks fail on it, and tells that run, naming the commit: it may
+have pushed a newer one since. A box answers from git's own log of commits in
+the checkouts under its workspace, their worktrees and submodules, where a
+commit it made reads otherwise than one it fetched or checked out; no git is run
+and nothing is installed in them. A box that cannot be asked (gone, paused,
+silent, on another node) hides no maker another box names, and is asked again
+for its run's next job. Where no box says it made the commit, or two do, the
+event goes to the next closest run, or runs as a turn of its own. The same holds
+for a commit whose checkout keeps no such log (`core.logAllRefUpdates` off, a
+reftable repository), lies outside the workspace or was removed since, and for
+GitLab's merged results pipelines, which name the merge commit GitLab made and
+no box did. The event waits aside on the inbox for the answer, ten seconds at
+most, or twenty where another commit's boxes were being asked; the seat's other
+messages do not wait.
 
 **What asks for a turn of its own gets one**: a mention in a description, a
 question put for a decision, an answer that picks an option, an access review,

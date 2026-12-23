@@ -30,7 +30,7 @@ func (endsHere) Reanchored(statelog.Checkpoint) error { return nil }
 func addsATask(t *testing.T, e *Engine, id, project, title string) {
 	t.Helper()
 	at := time.Now().UTC()
-	mustApply(t, "the task "+title, func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the task "+title, func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.CreateTask(t.Context(), "op-"+id, worklet.Task{V: worklet.DocumentVersion, ID: id,
 			Project: project, Type: "task", Title: title, Status: worklet.StatusTodo, StatusGroup: worklet.GroupNotStarted,
 			Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
@@ -96,7 +96,7 @@ func thirdNodesCopy(t *testing.T, d divergedBroker) (config.Bootstrap, string) {
 	e, back := bootNode(t, &c, d.cfg)
 	waitUntil(t, 20*time.Second, "C to admit seats", hydrated(t, e))
 	at := time.Now().UTC()
-	mustApply(t, "C's project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "C's project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-c-project", worklet.ProjectSubject("NEW"), "",
 			worklet.Project{V: worklet.DocumentVersion, Key: "NEW", Name: "New", CreatedAt: at, UpdatedAt: at},
 			worklet.ChangeProjectCreated, nil)
@@ -534,7 +534,7 @@ func TestAReanchorDoesEveryLostOneAgain(t *testing.T) {
 	e, _ := bootNode(t, &node, cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	at := time.Now().UTC()
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.WriteDocument(t.Context(), "op-project", worklet.ProjectSubject("ENG"), "",
 			worklet.Project{V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering", CreatedAt: at, UpdatedAt: at},
 			worklet.ChangeProjectCreated, nil)

@@ -15,10 +15,12 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
@@ -26,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -48,6 +51,8 @@ type apple struct {
 	nextID    int
 	// cut closes the connection on every write, its answer never read.
 	cut bool
+	// hang, where set, holds every write's answer until it is closed.
+	hang chan struct{}
 	// stale turns away the token the first write carries, which makes
 	// nothing, and loses the token endpoint from then on (tokenLost), so no
 	// token is had to send the write again.
@@ -121,6 +126,10 @@ func (a *apple) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.writes = append(a.writes, r.Method+" cut")
 		conn, _, _ := http.NewResponseController(w).Hijack()
 		_ = conn.Close()
+		return
+	}
+	if a.hang != nil && r.Method == http.MethodPut {
+		<-a.hang
 		return
 	}
 	w.Header().Set("RateLimit-Limit", "100")
@@ -244,6 +253,16 @@ func parseForm(s string) (map[string]string, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// asked reports whether a request's path begins with prefix.
+func (a *apple) asked(prefix string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(a.requests, func(r string) bool {
+		_, path, _ := strings.Cut(r, " ")
+		return strings.HasPrefix(path, prefix)
+	})
 }
 
 func (a *apple) wrote() []string {
@@ -377,6 +396,13 @@ func leasedProduct(t *testing.T, a *apple, c *config.Company, l *leases) (*apple
 	t.Helper()
 	srv := httptest.NewServer(a)
 	t.Cleanup(srv.Close)
+	return productOver(t, srv.Client(), srv.URL, c, l)
+}
+
+// productOver is [leasedProduct] over an Apple client reaches at base.
+func productOver(t *testing.T, client *http.Client, base string, c *config.Company, l *leases) (*appleads.Product,
+	*audit) {
+	t.Helper()
 	key, _ := sec1(t)
 	au := &audit{t: t}
 	p := appleads.New(appleads.Deps{
@@ -387,7 +413,7 @@ func leasedProduct(t *testing.T, a *apple, c *config.Company, l *leases) (*apple
 			}
 			return v
 		},
-		HTTP: srv.Client(), Base: srv.URL, TokenURL: srv.URL + "/token", Audit: au, Leases: l,
+		HTTP: client, Base: base, TokenURL: base + "/token", Audit: au, Leases: l,
 		Now: func() time.Time { return now },
 	})
 	return p, au
@@ -561,6 +587,38 @@ func TestAPauseIsMadeAtOnceAndAnEnableIsSpend(t *testing.T) {
 	}
 }
 
+// AN APPLY ENDS WITHIN ITS LEASE: everything an act does under its lease is
+// cut at growth.ApplyBound, which the engine's lease outlives, and a write
+// cut there is recorded as an unknown outcome, since Apple may have made it.
+//
+// Mutation: apply on the caller's context, and this fails.
+func TestAnApplyEndsWithinItsLease(t *testing.T) {
+	t.Parallel()
+	// ON THE BUBBLE'S CLOCK, which moves only once the write is held, so the
+	// bound never runs out before the request leaves. Apple answers long after.
+	synctest.Test(t, func(t *testing.T) {
+		a := newApple()
+		a.hang = make(chan struct{})
+		time.AfterFunc(10*growth.ApplyBound, func() { close(a.hang) })
+		p, au := productOver(t, httpxtest.InProcess(t, a), "https://api.example.com", company("operate", true), &leases{})
+		pause := call("o1", appleads.ToolPause, map[string]any{"level": "keyword", "ids": []any{"701"}})
+		hold, err := p.Prepare(t.Context(), pause)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := p.Apply(t.Context(), pause, hold.Binding); err == nil {
+			t.Fatal("a write past the lease's bound answered no error")
+		}
+		if took := time.Since(start); took != growth.ApplyBound {
+			t.Errorf("the act ended after %s, want it cut at %s", took, growth.ApplyBound)
+		}
+		if last := au.last(); last.step != growth.StepFailed || last.rec.Failure != growth.FailureUnknownOutcome {
+			t.Errorf("the cut write is recorded as %+v, want failed with its outcome unknown", last)
+		}
+	})
+}
+
 // A daily budget lower is operate; a raise is spend, checked against the
 // account's caps with its capacity before and after (enabled, unended
 // campaigns alone), and refused past a cap before anybody is asked; a raise
@@ -683,6 +741,24 @@ func TestAnAllowedSpendIsMadeOnlyOnWhatWasApproved(t *testing.T) {
 	}
 }
 
+// AN ID IS NEVER DOTS ALONE: a path parameter of dots is refused as invalid,
+// and no campaign is asked for.
+//
+// Mutation: hold an ID to its letters alone, and this fails.
+func TestAnIDIsNeverDotsAlone(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{".", "..", "..."} {
+		a := newApple()
+		p, _ := product(t, a, company("read", false))
+		_, err := p.Run(t.Context(), call("r1", appleads.ToolRead, map[string]any{"operation": "campaignsIdGet",
+			"path": map[string]any{"id": id}}))
+		if refusal(err) != growth.RefusedInvalid || a.asked("/v1/campaigns/") {
+			t.Errorf("the campaign %q = %v after the requests %v, want it refused as invalid before one", id, err,
+				a.requests)
+		}
+	}
+}
+
 // A body naming another ad account's object is refused before it is sent,
 // however its path reads.
 //
@@ -696,6 +772,33 @@ func TestABodyNamingAnotherAccountsObjectIsRefused(t *testing.T) {
 		"body": map[string]any{"adGroupId": 802, "text": "notes", "matchType": "EXACT"}, "reason": "grow"}))
 	if refusal(err) != growth.RefusedForbidden || len(a.wrote()) != 0 {
 		t.Errorf("a keyword in another account's ad group answered %v and wrote %v", err, a.wrote())
+	}
+}
+
+// A BODY'S ID IS HELD TO THE PATH'S SHAPE: one an object's path could not take
+// is refused as invalid and no ad group is asked for, while an ID in digits,
+// written as a number or as text, is read.
+//
+// Mutation: read a body's ID as the call wrote it, and this fails.
+func TestABodysIDIsHeldToThePathsShape(t *testing.T) {
+	t.Parallel()
+	prepare := func(id any) (*apple, error) {
+		a := newApple()
+		p, _ := product(t, a, company("operate", true))
+		_, err := p.Prepare(t.Context(), call("k1", appleads.ToolSpend, map[string]any{"operation": "keywordsPost",
+			"body": map[string]any{"adGroupId": id, "text": "notes", "matchType": "EXACT"}, "reason": "grow"}))
+		return a, err
+	}
+	for _, id := range []any{"801/ads", "801?fields=id", "801#1", "801%2Fads", "..", []any{801}} {
+		if a, err := prepare(id); refusal(err) != growth.RefusedInvalid || a.asked("/v1/adgroups/") {
+			t.Errorf("the ad group %v = %v after the requests %v, want it refused as invalid before one", id, err,
+				a.requests)
+		}
+	}
+	for _, id := range []any{801, "801"} {
+		if a, err := prepare(id); refusal(err) == growth.RefusedInvalid || !a.asked("/v1/adgroups/801 ") {
+			t.Errorf("the ad group %v = %v after the requests %v, want it read", id, err, a.requests)
+		}
 	}
 }
 

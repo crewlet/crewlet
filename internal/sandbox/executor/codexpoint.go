@@ -25,7 +25,7 @@ import (
 // fetched for the question, which Codex answers from its bundled one without a
 // word, and could for the run a moment later.
 
-// codexPointWait bounds the question, in the box as well ([boundedInBox]): two
+// codexPointWait bounds the question, in the box as well ([sandbox.BoundedInBox]): two
 // starts of the harness, on the ground [harnessVersionWait] gives one.
 const codexPointWait = harnessVersionWait
 
@@ -77,7 +77,7 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, boundedInBox("sh -lc "+shellword.Quote(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+shellword.Quote(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: codexPointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, paths.CodexPoint())
 	if err != nil {
