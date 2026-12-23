@@ -226,7 +226,8 @@ func TestAnUnreadRecordIsNotAKnownCountOfNone(t *testing.T) {
 // as a later release may print, or a run something outside it killed.
 //
 // Mutation: judge by the requests alone, name one of these streams' events as one
-// that comes before a turn, or drop the exit check, and a case goes red.
+// that comes before a turn, take Qwen Code's open session for one of the script's
+// own lines, or drop the exit check, and a case goes red.
 func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 	t.Parallel()
 	recorded := func(parts ...string) string {
@@ -256,9 +257,12 @@ func TestARunWhoseTurnBeganDidNotFailToStart(t *testing.T) {
 			recorded("hermes", "0.23.3", "stream-refused.jsonl")},
 		"qwen code, a spent quota": {executor.NewQwenCode(), executor.QwenCode{}.Output, recorded("qwen", "0.28.4", "stream-quota.jsonl")},
 		"qwen code, a rate limit":  {executor.NewQwenCode(), executor.QwenCode{}.Output, recorded("qwen", "0.28.4", "stream-rate.jsonl")},
-		"pi, a dead bridge":        {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "deadbridge.stream.jsonl")},
-		"pi, a rate limit":         {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "ratelimit.stream.jsonl")},
-		"kimi code, a rate limit":  {executor.NewKimi(), executor.Kimi{}.Output, recorded("kimi", "2.7.2", "ratelimit.stream.jsonl")},
+		"qwen code, its session open and nothing after": {executor.NewQwenCode(), executor.QwenCode{}.Output,
+			`{"type":"crewlet_qwen_session","session_id":"` + refusedID + `"}` + "\n" +
+				`{"type":"crewlet_qwen_end","error":{"message":"Internal error"}}` + "\n"},
+		"pi, a dead bridge":       {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "deadbridge.stream.jsonl")},
+		"pi, a rate limit":        {executor.NewPi(), executor.Pi{}.Output, recorded("pi", "1.6.0", "ratelimit.stream.jsonl")},
+		"kimi code, a rate limit": {executor.NewKimi(), executor.Kimi{}.Output, recorded("kimi", "2.7.2", "ratelimit.stream.jsonl")},
 		"kimi code, a used-up quota": {executor.NewKimi(), executor.Kimi{}.Output,
 			recorded("kimi", "2.10.2", "quota.stream.jsonl")},
 		"grok build, a spent quota": {executor.NewGrok(), executor.Grok{}.Output,
