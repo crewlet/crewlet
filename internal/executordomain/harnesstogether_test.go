@@ -420,27 +420,41 @@ func TestANoteTakesTheRoomOfWhatItsHarnessWritesAgain(t *testing.T) {
 
 // A FILE KEPT WITH A STORE THE TAKE REFUSED STILL HOLDS WHAT THE TURN REMOVED: the
 // turn may have moved the note's text into it, and the store's own reason holds
-// nothing. The note stands, and the file is named untaken.
+// nothing. The note stands, and the file is named untaken; so is one left out as
+// written again before its store's loss was known, which held nothing then.
 //
-// Mutation, red: name the file for the store's reason as it is.
+// Mutations, each red: name the file for the store's reason as it is; hold nothing
+// for the one renamed.
 func TestAFileOfARefusedStoreHoldsWhatTheTurnRemoved(t *testing.T) {
 	t.Parallel()
-	n := newWriteNode(t, openExecutorLog(t), "node-a")
-	objects, _ := sessionStore(t, "k1")
-	w := harnessWriter(t, n, objects)
-	applyTurn(t, w, turnOf(newTurnID(), memory("notes/a.md", nil, some("a note"))))
-	turn := leaving(turnOf(newTurnID(), memory("notes/a.md", some("a note"), nil), memory("of/b.md", nil, some("a note, moved"))),
-		"state.sqlite", executorkeep.LeftStoreRefused)
-	turn.Together = []executorkeep.Together{{Path: "state.sqlite", With: []string{"of"}}}
-	res := applyTurn(t, w, turn)
-	for path, why := range map[string]executorkeep.LeftOutReason{"state.sqlite": executorkeep.LeftStoreRefused,
-		"of/b.md": executorkeep.LeftUntaken, "notes/a.md": executorkeep.LeftRemovalHeld} {
-		if !slices.ContainsFunc(res.LeftOut.Files, func(f executorkeep.LeftOut) bool { return f.Path == path && f.Why == why }) {
-			t.Errorf("%+v is left out, want %s among them as %s", res.LeftOut.Files, path, why)
-		}
-	}
-	if _, kept := fileIn(harnessSet(t, n), "notes/a.md"); !kept {
-		t.Error("the note whose text went into a file not kept is gone")
+	for name, c := range map[string]struct {
+		moved string
+		again []string
+	}{
+		"judged with its store":        {moved: "a note, moved"},
+		"written again, and no text":   {moved: "\xff", again: []string{"of/b.md"}},
+		"written again, and judged so": {moved: "a note, moved", again: []string{"of/b.md"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := newWriteNode(t, openExecutorLog(t), "node-a")
+			objects, _ := sessionStore(t, "k1")
+			w := harnessWriter(t, n, objects)
+			applyTurn(t, w, turnOf(newTurnID(), memory("notes/a.md", nil, some("a note"))))
+			turn := leaving(turnOf(newTurnID(), memory("notes/a.md", some("a note"), nil), memory("of/b.md", nil, some(c.moved))),
+				"state.sqlite", executorkeep.LeftStoreRefused)
+			turn.Together = []executorkeep.Together{{Path: "state.sqlite", With: []string{"of"}, Again: c.again}}
+			res := applyTurn(t, w, turn)
+			for path, why := range map[string]executorkeep.LeftOutReason{"state.sqlite": executorkeep.LeftStoreRefused,
+				"of/b.md": executorkeep.LeftUntaken, "notes/a.md": executorkeep.LeftRemovalHeld} {
+				if !slices.ContainsFunc(res.LeftOut.Files, func(f executorkeep.LeftOut) bool { return f.Path == path && f.Why == why }) {
+					t.Errorf("%+v is left out, want %s among them as %s", res.LeftOut.Files, path, why)
+				}
+			}
+			if _, kept := fileIn(harnessSet(t, n), "notes/a.md"); !kept {
+				t.Error("the note whose text went into a file not kept is gone")
+			}
+		})
 	}
 }
 

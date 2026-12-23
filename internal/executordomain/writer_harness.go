@@ -1254,9 +1254,9 @@ func (p *harnessPlanner) splitSkills(t HarnessTurn) map[string]bool {
 // person, or had no room, or its take left it out. JUDGED BY WHAT THE SET WOULD
 // HOLD, never by one cause at a time, so a store the turn left alone and another
 // changed counts too; and by its take's word, which names the digest it was given
-// where it left the store out. Each is named for its store's own reason, one
-// said to be written again from it too; files of another store, and of none, are
-// kept as they would be.
+// where it left the store out. Each is named for its store's own reason, one said
+// to be written again from it too, which holds the turn's removals where that
+// reason does; files of another store, and of none, are kept as they would be.
 func (p *harnessPlanner) together(t HarnessTurn) {
 	for _, at := range t.Together {
 		taken := slices.IndexFunc(t.LeftOut.Files, func(f executorkeep.LeftOut) bool { return f.Path == at.Path })
@@ -1285,6 +1285,9 @@ func (p *harnessPlanner) together(t HarnessTurn) {
 		for i, f := range p.leftOut.Files {
 			if f.Why == executorkeep.LeftRebuilt && at.Holds(f.Path) {
 				p.leftOut.Files[i].Why = why
+				if why.HoldsRemovals() && !p.losses.holds {
+					p.losses.holds, p.losses.grew = true, true
+				}
 			}
 		}
 	}
