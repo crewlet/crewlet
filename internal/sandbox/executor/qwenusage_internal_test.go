@@ -137,12 +137,13 @@ func TestAUsageLineOfTheRunsOwnIsChargedWhole(t *testing.T) {
 
 // A REQUEST THAT WAS REFUSED OR LOST IS NO STEP OF ITS RUN'S, though the usage
 // line counts it beside the answered ones: 0.31.0's says how many it was, 0.28.4's
-// does not, and the run's own record does. A session's earlier runs' come off with
-// their requests, never twice, and a line that says more failed than were made does
-// not read.
+// does not, and the run's own record does. Where both do, the line's word holds: it
+// counts its memory's own requests too, which the record may not hold. A session's
+// earlier runs' come off with their requests, never twice, and a line that says more
+// failed than were made does not read.
 //
-// Mutation: take none off, take the record's off beside the line's own, or leave
-// the earlier runs' among the run's, and a row goes red.
+// Mutation: take none off, take the record's off beside the line's own or in its
+// place, or leave the earlier runs' among the run's, and a row goes red.
 func TestARequestThatFailedIsNoStepOfItsRuns(t *testing.T) {
 	t.Parallel()
 	line := func(requests, errors string) string {
@@ -154,6 +155,7 @@ func TestARequestThatFailedIsNoStepOfItsRuns(t *testing.T) {
 		want            int
 	}{
 		"the line says":                  {line("5", `,"errors":1`), recordSpend{}, recordSpend{requests: 4, failed: 1}, 4},
+		"the line says one more":         {line("5", `,"errors":2`), recordSpend{}, recordSpend{requests: 3, failed: 1}, 3},
 		"the record says":                {line("5", ``), recordSpend{}, recordSpend{requests: 4, failed: 1}, 4},
 		"none failed":                    {line("5", ``), recordSpend{}, recordSpend{requests: 4}, 5},
 		"an earlier run's, the line's":   {line("9", `,"errors":2`), recordSpend{requests: 3, failed: 1}, recordSpend{requests: 4, failed: 1}, 4},
