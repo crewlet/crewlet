@@ -248,22 +248,22 @@
 //
 // # A domain consumer is held to its node's rows
 //
-// A node's domain consumer is kept at open only when it hands over exactly what
-// a fresh one at the checkpoint's next record would ([driftOf]); it can disagree
-// with the SQL checkpoint four ways ([consumerDrift] has their causes).
-// ACKNOWLEDGED PAST: the broker never delivers those records again, so on a
-// strict log the node stays unhydrated and writes on the missing subjects refuse
-// `behind`, and on a compacted log the node reports itself caught up with those
-// rows absent. DELIVERED PAST and IN FLIGHT at or below the checkpoint stall the
-// loop for the ack window; BEHIND costs the redeliveries between.
+// A node's domain consumer is kept, at open and each time its running loop goes
+// back to the checkpoint ([DomainConsumer.ResumeAt]), only when it hands over
+// exactly what a fresh one there would ([driftOf]); it can disagree four ways
+// ([consumerDrift] has their causes). ACKNOWLEDGED PAST: the broker never delivers
+// those records again, so on a strict log the node stays unhydrated and writes on
+// the missing subjects refuse `behind`, and on a compacted one it reports itself
+// caught up without those rows. DELIVERED PAST and IN FLIGHT at or below the
+// checkpoint stall the loop for the ack window; BEHIND costs the redeliveries
+// between.
 //
-// Every drift is rebuilt (one replicated delete and create), touching only this
-// node. When the rebuild fails, behind and in flight keep whichever consumer the
-// broker holds, with a warning, since failing a boot over an optimisation's
-// metadata write is worse than not rebuilding; the two drifts ahead of the rows
-// fail the open, as does a broker that cannot say which consumer it holds,
-// because a handle kept on a guess fails every fetch
-// ([DomainConsumer.afterFailedRebuild]).
+// An open rebuilds every drift (a replicated delete and create); a running loop has
+// the consumer's own leader move it, asking until it stands there. When an open's
+// fails, behind and in flight keep whichever consumer the broker holds, warning, as
+// no boot should fail over it; the two ahead of the rows fail the open, as does a
+// broker that cannot say which it holds, as a handle kept on a guess fails every
+// fetch ([DomainConsumer.afterFailedRebuild]).
 //
 // # Every connection presents a key
 //

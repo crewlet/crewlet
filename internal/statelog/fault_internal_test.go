@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -121,6 +122,31 @@ func TestAFaultPastTheBudgetIsReportedOncePerRun(t *testing.T) {
 		t.Fatalf("%d statelog_apply_faulted lines in total, want 4 — a run that "+
 			"began after the loop was restarted was never reported", got)
 	}
+}
+
+// A RETRY'S PAUSE DOUBLES TO ITS CEILING, AND ENDS WITH ITS LOOP: a broker that answers
+// nothing is asked every five seconds at most, and a node that stops does not wait it out.
+func TestARetrysPauseDoublesAndEndsWithItsLoop(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := &Runner{}
+		var pause time.Duration
+		waits := func(ctx context.Context, want time.Duration) {
+			t.Helper()
+			began := time.Now()
+			pause = r.backOff(ctx, pause)
+			if took := time.Since(began); took != want {
+				t.Errorf("the loop paused %s before it asked again, want %s", took, want)
+			}
+		}
+		for _, want := range []time.Duration{ApplyRetryBeat, 2 * ApplyRetryBeat, 4 * ApplyRetryBeat,
+			8 * ApplyRetryBeat, 16 * ApplyRetryBeat, ApplyRetryCeiling, ApplyRetryCeiling} {
+			waits(t.Context(), want)
+		}
+		ending, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		waits(ending, time.Second)
+	})
 }
 
 // A RUN ENDS ONLY ONCE EVERY PART THAT FAILED IN IT HAS SUCCEEDED AGAIN. A

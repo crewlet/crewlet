@@ -50,6 +50,9 @@ type wiredNode struct {
 	// spec is the probe log as this node runs it.
 	spec statelog.StreamSpec
 
+	// consumer is the node's own reader of the log on the broker.
+	consumer *js.DomainConsumer
+
 	// start runs the applier until the case ends. It is apart from building
 	// because the drain benchmark builds the node outside its timer and
 	// starts the applier inside it.
@@ -101,12 +104,21 @@ func ensureWiredLog(tb testing.TB, q *js.Queue) statelog.StreamSpec {
 // running ([running] starts it).
 func newWiredNode(tb testing.TB, q *js.Queue, nodeID string) *wiredNode {
 	tb.Helper()
-	return newWiredNodeWith(tb, q, nodeID, store.Options{})
+	return newWiredNodeWith(tb, q, nodeID, wiredOptions{})
 }
 
-// newWiredNodeWith is [newWiredNode] over a store opened with opts — a driver a
-// case wraps to hold or fail the node's commits.
-func newWiredNodeWith(tb testing.TB, q *js.Queue, nodeID string, opts store.Options) *wiredNode {
+// wiredOptions is what a case puts between a wired node and what is real.
+type wiredOptions struct {
+	// store opens the node's database: a driver a case wraps to hold or fail
+	// the node's commits.
+	store store.Options
+
+	// reader, when set, is what the applier reads the node's consumer through.
+	reader func(statelog.Fetcher) statelog.Fetcher
+}
+
+// newWiredNodeWith is [newWiredNode] with opts.
+func newWiredNodeWith(tb testing.TB, q *js.Queue, nodeID string, opts wiredOptions) *wiredNode {
 	tb.Helper()
 	spec := ensureWiredLog(tb, q)
 	log, err := q.DomainLog(tb.Context(), spec.Name)
@@ -122,7 +134,11 @@ func newWiredNodeWith(tb testing.TB, q *js.Queue, nodeID string, opts store.Opti
 		tb.Fatalf("open the consumer: %v", err)
 	}
 	tb.Cleanup(consumer.Close)
-	db, estate := storetest.OpenEstate(tb, filepath.Join(tb.TempDir(), "node.db"), opts, 1)
+	var reader statelog.Fetcher = consumer
+	if opts.reader != nil {
+		reader = opts.reader(consumer)
+	}
+	db, estate := storetest.OpenEstate(tb, filepath.Join(tb.TempDir(), "node.db"), opts.store, 1)
 	tb.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			tb.Errorf("close the store: %v", err)
@@ -146,7 +162,7 @@ func newWiredNodeWith(tb testing.TB, q *js.Queue, nodeID string, opts store.Opti
 	}
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
 		Domain: probeDomain{}, Spec: spec, Verifier: verifier,
-		Applier: newProbeApplier(), Fetch: consumer,
+		Applier: newProbeApplier(), Fetch: reader,
 		Log: log, Node: db, DB: estate,
 		Checkpoint:      statelog.Position{Stream: spec.Name, Generation: 1},
 		StreamCreatedAt: stats.CreatedAt.UTC(), NodeID: nodeID,
@@ -184,7 +200,8 @@ func newWiredNodeWith(tb testing.TB, q *js.Queue, nodeID string, opts store.Opti
 	if err != nil {
 		tb.Fatalf("NewReadIndex: %v", err)
 	}
-	n := &wiredNode{pub: pub, runner: runner, index: index, log: log, estate: estate, spec: spec}
+	n := &wiredNode{pub: pub, runner: runner, index: index, log: log, estate: estate,
+		spec: spec, consumer: consumer}
 	n.start = func() {
 		// THE CASE'S CONTEXT'S VALUES, NOT ITS END: [wiredNode.stop] stops
 		// the loop and says how it stopped; the case's context would cancel
@@ -353,7 +370,7 @@ func TestALinearizableReadStillWaitsForTheRecordBeforeItsBarrier(t *testing.T) {
 	t.Parallel()
 	hold := storetest.HoldCommits(t)
 	n := running(newWiredNodeWith(t, soloBroker(t, js.Config{SyncAlways: true}), "node-w",
-		store.Options{WrapDriver: hold.Wrap}))
+		wiredOptions{store: store.Options{WrapDriver: hold.Wrap}}))
 	ctx, cancel := context.WithTimeout(t.Context(), wiredOpBudget)
 	defer cancel()
 	subject := probeSubject("held")
