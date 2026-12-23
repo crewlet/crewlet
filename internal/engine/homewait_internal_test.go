@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -96,9 +97,9 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 		kind string
 		mail queue.Result
 	}{
-		"a drain, at the lead": {stop: drains, ended: byDrain, kind: "cancelled",
+		"a drain, at the lead": {stop: drains, ended: byDrain, kind: llm.KindCancelled.String(),
 			mail: queue.Result{Outcome: queue.OutcomeDefer, Cause: queue.DeferDraining}},
-		"a drain, at the launch": {answered: 1, stop: drains, ended: byDrain, kind: "cancelled",
+		"a drain, at the launch": {answered: 1, stop: drains, ended: byDrain, kind: llm.KindCancelled.String(),
 			mail: queue.Result{Outcome: queue.OutcomeDefer, Cause: queue.DeferDraining}},
 		"a person's stop, at the lead":   {stop: stops, ended: turn.Stopped, kind: runner.StoppedKind},
 		"a person's stop, at the launch": {answered: 1, stop: stops, ended: turn.Stopped, kind: runner.StoppedKind},
