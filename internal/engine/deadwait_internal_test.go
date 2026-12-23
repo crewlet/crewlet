@@ -39,13 +39,13 @@ func waitingTask(t *testing.T, e *Engine, status worklet.Status) string {
 	writer := e.native.Load().writer
 	at := time.Now().UTC()
 	key := fmt.Sprintf("D%05d", seededProjects.Add(1))
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return writer.WriteDocument(t.Context(), statelog.NewOpID(at, "project"),
 			worklet.ProjectSubject(key), "", worklet.Project{V: worklet.DocumentVersion, Key: key,
 				Name: "Waits " + key, CreatedAt: at, UpdatedAt: at}, worklet.ChangeProjectCreated, nil)
 	})
 	id := key + "-t0"
-	mustApply(t, "task "+id, func() (worklet.WriteResult, error) {
+	mustApply(t, e, "task "+id, func() (worklet.WriteResult, error) {
 		return writer.CreateTask(t.Context(), statelog.NewOpID(at, "create"), worklet.Task{
 			V: worklet.DocumentVersion, ID: id, Project: key, Type: "task", Title: "ship it",
 			Assignee: "ceo", Status: status, StatusGroup: status.Group(),
@@ -387,7 +387,7 @@ func askOn(t *testing.T, e *Engine, id string) {
 	t.Helper()
 	project, _, _ := strings.Cut(id, "-")
 	at := time.Now().UTC()
-	mustApply(t, "the ask", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the ask", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.UpdateTask(t.Context(), statelog.NewOpID(at, "ask"), id, project,
 			worklet.NoIfMatch, worklet.TaskPatch{Comment: &worklet.Comment{ID: "c1", Author: "ceo",
 				AuthorKind: worklet.AuthorAgent, Body: "Which head should ship?", Ask: "founder",

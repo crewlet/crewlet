@@ -1029,7 +1029,8 @@ SYSTEM_ENV = "HERMES_EPHEMERAL_SYSTEM_PROMPT"
 def renew(db_path, title, system_path):
     """Hermes freezes a session's client environment, the standing instructions among it, in its local
     policy (state_meta) as it creates the session, and a resume keeps it; the run's own are written there
-    before the resume, with the gateway stopped."""
+    before the resume, with the gateway stopped. A policy that holds no such environment is of a shape not
+    written here: nothing is, and "none" is the answer."""
     try:
         with open(system_path, encoding="utf-8") as f:
             # As the launch's $(cat) reads it, trailing newlines dropped.
@@ -1043,8 +1044,10 @@ def renew(db_path, title, system_path):
         if row is None:
             continue
         local = json.loads(row[0])
-        policy = local.get("policy") or {}
-        env = json.loads(policy.get("client_env_json") or "{}")
+        policy = local.get("policy")
+        if not isinstance(policy, dict) or not isinstance(policy.get("client_env_json"), str):
+            return "none"
+        env = json.loads(policy["client_env_json"])
         if system:
             env[SYSTEM_ENV] = system
         else:

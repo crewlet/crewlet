@@ -99,7 +99,7 @@ func TestAnotherWritersCommentReachesTheRunWithItsWriterStated(t *testing.T) {
 				ev := r.postAs(t, kind, writer, "the customer is on the EU region", uint64(7+i))
 				want[ev.ID.String()] = tc.want[writer]
 			}
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			got := map[string]steer.Relation{}
 			for _, w := range r.wakesFiled(t) {
 				got[w.ID] = w.Relation
@@ -127,7 +127,7 @@ func TestABusySeatsWakesAskNoModel(t *testing.T) {
 	r.post(t, "boss", "chat:C9", "stop the migration", 8)
 	r.post(t, "ceo", "chat:C2", "what is the build status", 9)
 	r.publish(t, "boss", "chat:C1", "nice work everyone", 10, false)
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); len(got) != 3 {
 		t.Fatalf("the record holds %d wakes, want the three for the run", len(got))
 	}
@@ -163,7 +163,7 @@ func TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem(t *testing.T) {
 		if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
 			t.Fatal(err)
 		}
-		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+		r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 		filed := r.wakesFiled(t)
 		if len(filed) != 1 || filed[0].Relation != steer.RelationOutside {
 			t.Fatalf("the record holds %+v, want the stranger's message as an outsider's", filed)
@@ -225,7 +225,7 @@ func TestAFailedCheckOnARunsOwnChangeReachesTheRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	got := r.wakesFiled(t)
 	if len(got) != 2 || len(mustRow(t, r.store, "run-1").Steer.Notes) != 1 {
 		t.Fatalf("the run's record holds %+v, want the two stated failures in one item", got)
@@ -258,14 +258,14 @@ func TestAWaitingPersonIsToldWhyOncePerWake(t *testing.T) {
 	r.e.applyChatStatus(ctx, chatletCompany(""))
 	t.Cleanup(func() { r.e.stopNotifications(context.Background()) })
 	ask := r.postChatlet(t, "ceo", "chat:C2", "can you also redo the logo?", 7)
-	memo := newRouteMemo()
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+	route := newSeatRoute()
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
 	after := "swe in room-1: " + runsAfterLine
 	if raised := hub.awaitRaise(t); raised[0] != after {
 		t.Fatalf("the waiting person was shown %q, want %q", raised, after)
 	}
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if r.e.waitsTold.tell("swe", ask.ID.String(), runsAfterLine) {
 		t.Fatal("the engine forgot it told the waiting person why")
 	}

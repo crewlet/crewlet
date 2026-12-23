@@ -26,11 +26,15 @@ const (
 
 var (
 	pathValue = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._~:-]{1,128}$`) })
+	typeName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9]{1,128}$`) })
 	queryKey  = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,40}(\[[A-Za-z0-9_.]{1,60}\])?$`)
 	})
 	placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([A-Za-z]+)\}`) })
 )
+
+// isID reports whether v has the shape of a resource's ID, never dots alone.
+func isID(v string) bool { return !growth.DotsOnly(v) && pathValue().MatchString(v) }
 
 // made is one call made concrete.
 type made struct {
@@ -137,8 +141,8 @@ func fillPath(template string, raw any) (string, error) {
 	out := placeholder().ReplaceAllStringFunc(template, func(ph string) string {
 		name := strings.Trim(ph, "{}")
 		v, _ := vals[name].(string)
-		if !pathValue().MatchString(v) {
-			bad = invalid("`path.%s` is the resource's ID: letters, digits and . _ ~ : - only.", name)
+		if !isID(v) {
+			bad = invalid("`path.%s` is the resource's ID: letters, digits and . _ ~ : - only, and never dots alone.", name)
 			return ph
 		}
 		used++
@@ -255,11 +259,18 @@ func (p *Product) place(ctx context.Context, seat *config.RoleAppStoreConnect, m
 func namedBy(m *made) ([]resourceRef, error) {
 	var out []resourceRef
 	add := func(typ, id string) error {
-		// A LOCAL ID names a resource the body itself creates (`${...}`).
-		if typ == "" || id == "" || strings.HasPrefix(id, "${") {
+		if typ == "" || id == "" {
 			return nil
 		}
-		if !pathValue().MatchString(id) {
+		// A TYPE IS ONE WORD of letters and digits, as every one of Apple's is.
+		if !typeName().MatchString(typ) {
+			return invalid("%q is not an App Store Connect resource type.", typ)
+		}
+		// A LOCAL ID names a resource the body itself creates (`${...}`).
+		if strings.HasPrefix(id, "${") {
+			return nil
+		}
+		if !isID(id) {
 			return invalid("%s ID %q is not an App Store Connect ID.", typ, id)
 		}
 		if !slices.Contains(out, resourceRef{Type: typ, ID: id}) {

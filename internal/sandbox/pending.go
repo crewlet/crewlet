@@ -882,8 +882,10 @@ type BridgeAppend struct {
 	Call BridgeCall
 
 	// Wrote is the records Call's committed writes created or wrote, folded
-	// into the log's set ([BridgeLog.Wrote]). A record's alone.
-	Wrote []types.WrittenRecord
+	// into the log's set ([BridgeLog.Wrote]), and WroteItem the first work item
+	// among them, whole ([BridgeLog.WroteItem]). A record's alone.
+	Wrote     []types.WrittenRecord
+	WroteItem *types.WorkItem
 }
 
 // AppendStep is which step of a bridged call one append is
@@ -2060,6 +2062,13 @@ type BridgeLog struct {
 	Wrote     []types.WrittenRecord `json:"wrote,omitempty"`
 	WroteMore bool                  `json:"wrote_more,omitempty"`
 
+	// WroteItem is the FIRST work item in Wrote, whole, with the key and the
+	// project its record lacks: a turn nothing at dispatch named an item for is
+	// charged to the one item it wrote (ADR-0022, [BridgeLog.WrittenItems]).
+	// ONLY THE FIRST, since a second charges the turn to neither and every
+	// append writes the log again. Kept as Wrote is.
+	WroteItem *types.WorkItem `json:"wrote_item,omitempty"`
+
 	// InFlight are the round's calls that have BEGUN AND NOT FINISHED: each entry,
 	// written by the bridge before its tool runs ([AppendBegin]), carries the call's
 	// identity beside the harness's id (no part of it). The one update takes it out and
@@ -2232,6 +2241,23 @@ func (l BridgeLog) Changes() []string {
 		out = committedOnce(out, call.Committed)
 	}
 	return out
+}
+
+// WrittenItems is the work items the turn's calls wrote, as far as the log names
+// them whole: the first ([BridgeLog.WroteItem]), and in more whether they wrote
+// another, or may have: a record refused for room ([BridgeLog.WroteMore]), or an
+// item the log holds by its record alone, as an older build's append leaves it.
+func (l BridgeLog) WrittenItems() (items []types.WorkItem, more bool) {
+	written := 0
+	for _, r := range l.Wrote {
+		if r.Kind == types.WrittenItem {
+			written++
+		}
+	}
+	if l.WroteItem != nil {
+		items = []types.WorkItem{*l.WroteItem}
+	}
+	return items, l.WroteMore || written != len(items)
 }
 
 // Told is the tellings among tellings ([RunSteer.Tellings]) of the log's own

@@ -1247,8 +1247,8 @@ type resumeInput struct {
 	Company *Company
 	Run     sandbox.PendingRun
 	// Bridged is the run's bridged tool log as the resume read it
-	// ([sandbox.ResumeRequest.Bridged]); empty on a close that judges no
-	// calls.
+	// ([sandbox.ResumeRequest.Bridged]), or as its ending did on a stopped
+	// turn's close ([sandbox.RunCalls]); empty on a reopening.
 	Bridged sandbox.BridgeLog
 	// BridgedRead is that read ([sandbox.ResumeRequest.BridgedRead]).
 	BridgedRead sandbox.LogRead
@@ -1728,6 +1728,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
+		TaskLeft:     e.taskLeftFor(in.Run),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
 		Sessions:     e.sessions,
@@ -3419,7 +3420,8 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 
 // Readmit hands back the seat's mail set aside under key, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
-// no turn, whoever ended the wait says so ([Engine.handBackIntakes]).
+// no turn, whoever ended the wait says so ([Engine.handBackIntakes],
+// [Engine.handBackAsked]).
 func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {

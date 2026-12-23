@@ -282,6 +282,22 @@ func (c *copyRead) last(ctx context.Context, subject string) (uint64, bool, erro
 	return newest, newest > 0, err
 }
 
+// next is the first sequence the stream holds at or past seq, zero where it holds
+// none: read from its headers on the leader's own copy.
+func (c *copyRead) next(ctx context.Context, seq uint64) (uint64, error) {
+	var held uint64
+	err := c.read(ctx, jetstream.ConsumerConfig{
+		Description:   fmt.Sprintf("a read of the first message %s holds from %d, headers only", c.stream, seq),
+		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
+		OptStartSeq:   seq,
+		HeadersOnly:   true,
+	}, 0, 0, func(d jsapi.Event) error {
+		held = d.Meta.Sequence.Stream
+		return atOrPast(d, seq)
+	})
+	return held, err
+}
+
 // since is the oldest sequence the stream holds stored at or after the instant at,
 // and when it was stored, with a zero sequence where it holds none: read from its
 // headers on the leader's own copy.

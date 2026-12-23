@@ -214,13 +214,13 @@ func raiseAlarmsOn(t *testing.T, e *Engine, node string, n int) {
 	if !ok {
 		t.Fatalf("%s reaches no advisor log", node)
 	}
+	advisor := e.core.Load().log.Domain(advisordomain.Domain{}.Name())
 	for i := range n {
 		name := fmt.Sprintf("raised-on-%s-alone-%d", node, i)
-		if res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), name)},
+		res, err := alarms.RaiseAlarm(t.Context(), advisordomain.Call{By: duty.Engine, OpID: statelog.NewOpID(time.Now(), name)},
 			advisordomain.AlarmRaise{Node: node, Kind: string(statelog.KindPoolStarved), Instance: name,
-				RaisedAt: time.Now().UTC()}); err != nil || res.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("an alarm of %s: %+v, %v", node, res, err)
-		}
+				RaisedAt: time.Now().UTC()})
+		requireApplied(t, advisor, "an alarm of "+node, res, err)
 	}
 }
 
@@ -261,7 +261,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	last := ""
 	for i := 0; eb.core.Load().log.Domain(tracker).runner.Committed().Seq < d.checkpoint.at.Seq+4; i++ {
 		last = fmt.Sprintf("on B alone %d", i)
-		mustApply(t, "an edit on B", func() (worklet.WriteResult, error) {
+		mustApply(t, eb, "an edit on B", func() (worklet.WriteResult, error) {
 			return eb.native.Load().writer.UpdateTask(t.Context(), fmt.Sprintf("op-b-%d", i), "t-1", "ENG",
 				worklet.NoIfMatch, worklet.TaskPatch{Title: &last}, worklet.ChangeFields, nil)
 		})

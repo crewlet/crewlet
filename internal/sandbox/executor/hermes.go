@@ -100,7 +100,7 @@ func (Hermes) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// hermesFloor is the one Hermes release the runner drives, its profile's
+// hermesFloor is the oldest Hermes release the runner drives, its profile's
 // executor floor ([runnerFloor]): the release every figure the runner rests on
 // was measured on.
 func hermesFloor() string { return runnerFloor(HermesName) }
@@ -142,14 +142,9 @@ func (Hermes) Script(req sandbox.RunRequest, session Session, paths Paths, _ str
 	return hermesScript(req, session, paths, hermesRunTimes())
 }
 
-// hermesReleaseRead reads the box's `hermes --version` once, as v: `Hermes
-// Agent v0.23.3 (2026.9.24) · upstream …` and lines about the install.
-const hermesReleaseRead = "v=$(hermes --version < /dev/null 2> /dev/null)\n"
-
-// hermesReleaseRefusal ends the run before anything is written into the Hermes
+// hermesReleaseRefusal ends the run before it writes anything into the Hermes
 // home on a box whose Hermes names no release ([bareReleaseShell]) or one below
-// [hermesFloor], saying which it printed and which it needs. A newer release
-// runs, in a session of its own ([hermesSessionGate]).
+// [hermesFloor], saying which it printed and which it needs. A newer one runs.
 func hermesReleaseRefusal() string {
 	floor := hermesFloor()
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}
@@ -162,8 +157,9 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 
 // hermesScript is a Hermes run's script ([Hermes.Script]): the end protocol
 // (end.go), whose request stops the gateway first; the Hermes home settled
-// ([hermesOwnHome]); the release, refused below [hermesFloor]; the plugin and
-// skills installed ([hermesInstall]); an earlier gateway stopped; the checkouts
+// ([hermesOwnHome]); the release read, the home readied for it where it must be
+// ([hermesReleaseRead]), and refused below [hermesFloor]; the plugin and skills
+// installed ([hermesInstall]); an earlier gateway stopped; the checkouts
 // handed ([hermesCheckouts]); the session settled, the overlay installed
 // ([hermesSessionGate]); the store left to it and the seat's others
 // ([hermesSearched]); the run refused where the guard or its own gateway says
@@ -181,7 +177,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(endHarness("endgw"))
 	line(`command -v hermes > /dev/null || { echo 'crewlet: no hermes on the box PATH' >&2; exit 127; }`)
 	b.WriteString(hermesOwnHome(paths)) // before any `hermes`, which writes into its home, --version too
-	b.WriteString(hermesReleaseRead)
+	b.WriteString(hermesReleaseRead(paths) + hermesReleaseUnread)
 	b.WriteString(hermesReleaseRefusal())
 	b.WriteString(hermesCarryRun(paths))
 	b.WriteString(hermesInstall(req, paths))
@@ -437,10 +433,13 @@ func (Hermes) artifactFiles(p Paths) []string {
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
 		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(), p.HermesInstalledSkills() + ".next",
-		p.HermesSessions() + ".next"}
+		p.HermesSessions() + ".next", p.HermesReleaseSaid()}
 }
 
 // artifactDirs is the staging directory a Hermes run installs its plugin and
-// skills from ([Paths.HermesStage]), and its managed scope, which every launch
-// writes afresh ([hermesInstallOverlay]).
-func (Hermes) artifactDirs(p Paths) []string { return []string{p.HermesStage(), p.HermesManaged()} }
+// skills from ([Paths.HermesStage]), its managed scope, which every launch
+// writes afresh ([hermesInstallOverlay]), and the home a read of the release cut
+// short leaves ([Paths.HermesReleaseHome]).
+func (Hermes) artifactDirs(p Paths) []string {
+	return []string{p.HermesStage(), p.HermesManaged(), p.HermesReleaseHome()}
+}

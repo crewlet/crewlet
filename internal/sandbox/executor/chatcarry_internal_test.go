@@ -35,13 +35,13 @@ func TestTheEngineAndBothGatesReadOneReleaseOffOnePrint(t *testing.T) {
 		{" 0.28.4", true, true},
 		{"0.28.4 (abc)", true, true},
 		{"0.28.4.", true, true},
-		{"0.29.0", true, false},
-		{"Qwen Code 0.29.0", true, false},
+		{"0.29.0", true, true},
+		{"Qwen Code 0.29.0", true, true},
 		{"0.28.4-nightly", false, false},
 		{"0.28.5-rc.1", true, false},
 		{"0.28.3", false, false},
 		{"0.27.9", false, false},
-		{"1.0.0", true, false},
+		{"1.0.0", true, true},
 		{"qwen nightly", false, false},
 		{"", false, false},
 	} {
@@ -54,7 +54,7 @@ func TestTheEngineAndBothGatesReadOneReleaseOffOnePrint(t *testing.T) {
 		gate, rv, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), " ")
 		release := releaseOf(tc.print)
 		engine, _ := QwenCode{}.Continues(release, qwenRelease())
-		if engine != tc.continues || (rv == qwenRelease()) != engine {
+		if engine != tc.continues || rv != release {
 			t.Errorf("%q: the engine reads %q and continues %v, the session gate reads %q; want both %v",
 				tc.print, release, engine, rv, tc.continues)
 		}

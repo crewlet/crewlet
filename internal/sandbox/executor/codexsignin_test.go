@@ -94,10 +94,7 @@ func TestACodexRunOnAnAPIKeyIsSignedInWithIt(t *testing.T) {
 				}
 			}
 			if c.resume != "" {
-				if err := box.WriteFile(t.Context(), p.CodexSessions()+"/2026/11/21/rollout-2026-11-21T09-00-00-"+thread+".jsonl",
-					[]byte(codexInstructionsLine("an earlier launch's")+"\n")); err != nil {
-					t.Fatal(err)
-				}
+				seedCodexThread(t, box, thread, codexInstructionsLine("an earlier launch's")+"\n")
 			}
 			var env map[string]string
 			if c.key != "" || name == "a login beside an empty key" {

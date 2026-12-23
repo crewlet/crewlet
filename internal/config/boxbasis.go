@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // BoxBasis is the fingerprint of what seat's box in cell is made from: the
@@ -131,12 +132,14 @@ func memoryArg(args []string) (int, string) {
 }
 
 // ramSize is a container runtime's memory size: a number and a binary unit.
-var ramSize = regexp.MustCompile(`^(\d+(?:\.\d+)?) ?([kKmMgGtT])?[iI]?[bB]?$`)
+var ramSize = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(\d+(?:\.\d+)?) ?([kKmMgGtT])?[iI]?[bB]?$`)
+})
 
 // ramInBytes reads a memory size as Docker and Podman do: binary units, no
 // unit for bytes; false for a size that does not parse or is not positive.
 func ramInBytes(s string) (int64, bool) {
-	m := ramSize.FindStringSubmatch(strings.TrimSpace(s))
+	m := ramSize().FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
 		return 0, false
 	}

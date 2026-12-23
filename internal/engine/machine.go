@@ -54,7 +54,13 @@ func (e *Engine) measureWith(ctx context.Context, meter *machine.Meter) {
 // the reading before could not.
 func (e *Engine) readMachine(ctx context.Context, meter *machine.Meter, unread string) string {
 	reading, since, err := meter.Read(ctx)
-	e.machine.latest.Store(&reading)
+	if e.machine.latest.Swap(&reading) == nil {
+		// SAID AS IT IS TAKEN, so a node that has just joined is shown with its
+		// machine. A later one takes the place of a reading already said, and waits
+		// for the record's own pace: said at once, it would be written right after
+		// the reading before it, whose rewrite is due at the same moment.
+		e.statusRowsMoved()
+	}
 	recordMachine(e.metrics, reading, since)
 	e.tellRoom(reading)
 	e.keepRunUses(ctx, since.Over)

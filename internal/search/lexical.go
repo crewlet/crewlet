@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -381,9 +382,13 @@ func excerptOf(title, body string) string {
 
 var (
 	// markdownBlockMark is what opens a line of a heading, a quote or a list.
-	markdownBlockMark = regexp.MustCompile(`^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
+	markdownBlockMark = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)`)
+	})
 	// markdownRule is a line of marks alone: a thematic break or a table's rule.
-	markdownRule = regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$|^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$`)
+	markdownRule = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$|^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$`)
+	})
 )
 
 // readingText is a Markdown body's block marks taken off, line by line.
@@ -397,10 +402,10 @@ func readingText(title, body string) string {
 	var out strings.Builder
 	first := true
 	for line := range strings.SplitSeq(body, "\n") {
-		if markdownRule.MatchString(line) || isCodeFence(line) {
+		if markdownRule().MatchString(line) || isCodeFence(line) {
 			continue
 		}
-		line = markdownBlockMark.ReplaceAllString(line, "")
+		line = markdownBlockMark().ReplaceAllString(line, "")
 		if strings.HasPrefix(strings.TrimSpace(line), "|") {
 			line = strings.ReplaceAll(line, "|", " ")
 		}

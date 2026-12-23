@@ -309,7 +309,7 @@ func seedTasks(t *testing.T, e *Engine, n int) {
 	writer := e.native.Load().writer
 	at := time.Now().UTC()
 	key := fmt.Sprintf("P%05d", seededProjects.Add(1))
-	mustApply(t, "the project", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
 		return writer.WriteDocument(t.Context(), statelog.NewOpID(at, "project"),
 			worklet.ProjectSubject(key), "", worklet.Project{
 				V: worklet.DocumentVersion, Key: key, Name: "Seeded " + key,
@@ -318,7 +318,7 @@ func seedTasks(t *testing.T, e *Engine, n int) {
 	})
 	for i := range n {
 		id := fmt.Sprintf("%s-t%04d", key, i)
-		mustApply(t, "task "+id, func() (worklet.WriteResult, error) {
+		mustApply(t, e, "task "+id, func() (worklet.WriteResult, error) {
 			return writer.CreateTask(t.Context(), statelog.NewOpID(at, "create"), worklet.Task{
 				V: worklet.DocumentVersion, ID: id, Project: key, Type: "task",
 				Title: fmt.Sprintf("seeded task %d about topic %d", i, i%7), Status: worklet.StatusTodo,

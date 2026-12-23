@@ -337,9 +337,9 @@ type SessionRestorer interface {
 	// CheckInPlace asks box whether its harness continues the copy of a
 	// session the box itself holds, before a relaunch there hands the brief
 	// that continues it: [Runner.CheckInPlace] in internal/sandbox/executor,
-	// which holds a harness that continues no session on a release it was not
-	// read for (Codex, Copilot, Kimi Code, Muse Code, Pi, Grok Build) to it, the
-	// box's release and the release that wrote the copy alike. Three answers, as CheckCarry's.
+	// which holds every harness but Claude Code to its release rule, on the
+	// box's release and the release that wrote the copy. Three answers, as
+	// CheckCarry's.
 	CheckInPlace(ctx context.Context, box Sandbox) (CarryCheck, error)
 }
 
