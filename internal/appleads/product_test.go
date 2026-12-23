@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
@@ -27,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -49,6 +51,8 @@ type apple struct {
 	nextID    int
 	// cut closes the connection on every write, its answer never read.
 	cut bool
+	// hang, where set, holds every write's answer until it is closed.
+	hang chan struct{}
 	// stale turns away the token the first write carries, which makes
 	// nothing, and loses the token endpoint from then on (tokenLost), so no
 	// token is had to send the write again.
@@ -122,6 +126,10 @@ func (a *apple) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.writes = append(a.writes, r.Method+" cut")
 		conn, _, _ := http.NewResponseController(w).Hijack()
 		_ = conn.Close()
+		return
+	}
+	if a.hang != nil && r.Method == http.MethodPut {
+		<-a.hang
 		return
 	}
 	w.Header().Set("RateLimit-Limit", "100")
@@ -388,6 +396,13 @@ func leasedProduct(t *testing.T, a *apple, c *config.Company, l *leases) (*apple
 	t.Helper()
 	srv := httptest.NewServer(a)
 	t.Cleanup(srv.Close)
+	return productOver(t, srv.Client(), srv.URL, c, l)
+}
+
+// productOver is [leasedProduct] over an Apple client reaches at base.
+func productOver(t *testing.T, client *http.Client, base string, c *config.Company, l *leases) (*appleads.Product,
+	*audit) {
+	t.Helper()
 	key, _ := sec1(t)
 	au := &audit{t: t}
 	p := appleads.New(appleads.Deps{
@@ -398,7 +413,7 @@ func leasedProduct(t *testing.T, a *apple, c *config.Company, l *leases) (*apple
 			}
 			return v
 		},
-		HTTP: srv.Client(), Base: srv.URL, TokenURL: srv.URL + "/token", Audit: au, Leases: l,
+		HTTP: client, Base: base, TokenURL: base + "/token", Audit: au, Leases: l,
 		Now: func() time.Time { return now },
 	})
 	return p, au
@@ -570,6 +585,38 @@ func TestAPauseIsMadeAtOnceAndAnEnableIsSpend(t *testing.T) {
 	if err != nil || enable.Class != growth.ClassSpend || enable.Ask.Money == nil {
 		t.Errorf("an enable was prepared as %+v (%v)", enable, err)
 	}
+}
+
+// AN APPLY ENDS WITHIN ITS LEASE: everything an act does under its lease is
+// cut at growth.ApplyBound, which the engine's lease outlives, and a write
+// cut there is recorded as an unknown outcome, since Apple may have made it.
+//
+// Mutation: apply on the caller's context, and this fails.
+func TestAnApplyEndsWithinItsLease(t *testing.T) {
+	t.Parallel()
+	// ON THE BUBBLE'S CLOCK, which moves only once the write is held, so the
+	// bound never runs out before the request leaves. Apple answers long after.
+	synctest.Test(t, func(t *testing.T) {
+		a := newApple()
+		a.hang = make(chan struct{})
+		time.AfterFunc(10*growth.ApplyBound, func() { close(a.hang) })
+		p, au := productOver(t, httpxtest.InProcess(t, a), "https://api.example.com", company("operate", true), &leases{})
+		pause := call("o1", appleads.ToolPause, map[string]any{"level": "keyword", "ids": []any{"701"}})
+		hold, err := p.Prepare(t.Context(), pause)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := p.Apply(t.Context(), pause, hold.Binding); err == nil {
+			t.Fatal("a write past the lease's bound answered no error")
+		}
+		if took := time.Since(start); took != growth.ApplyBound {
+			t.Errorf("the act ended after %s, want it cut at %s", took, growth.ApplyBound)
+		}
+		if last := au.last(); last.step != growth.StepFailed || last.rec.Failure != growth.FailureUnknownOutcome {
+			t.Errorf("the cut write is recorded as %+v, want failed with its outcome unknown", last)
+		}
+	})
 }
 
 // A daily budget lower is operate; a raise is spend, checked against the

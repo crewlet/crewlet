@@ -327,7 +327,7 @@ func (p *Product) applyReplies(ctx context.Context, call growth.Call, approved s
 		p.note(ctx, growth.StepVoid, rec)
 		return nil, growth.ErrMoved
 	}
-	act, cancel := context.WithTimeout(ctx, p.applyBound)
+	act, cancel := context.WithTimeout(ctx, growth.ApplyBound)
 	defer cancel()
 	out := Posted{App: m.app}
 	failed, unknown := 0, false
