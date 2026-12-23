@@ -124,8 +124,8 @@ const (
 )
 
 // routeRules is the closed set.
-var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleCommit, ruleLead, ruleNone, ruleRun,
-	rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
+var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleCommit, ruleLead, ruleNone,
+	ruleRun, rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
 	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeFailed, ruleIntakeDue, ruleIntakeSpent}
 
 // Valid reports whether r is one of [routeRules].
@@ -695,6 +695,13 @@ type seatRouters struct {
 type seatRoute struct {
 	mu   sync.Mutex
 	memo *routeMemo
+	// asking is held by the one question of the seat's boxes at a time
+	// ([Engine.askMakers]), never under mu.
+	asking chan struct{}
+}
+
+func newSeatRoute() *seatRoute {
+	return &seatRoute{memo: newRouteMemo(), asking: make(chan struct{}, 1)}
 }
 
 // seatRoute is handle's, made on first use and let go once no run holds it.
@@ -707,7 +714,7 @@ func (e *Engine) seatRoute(handle string) *seatRoute {
 	}
 	r := routers.routes[handle]
 	if r == nil {
-		r = &seatRoute{memo: newRouteMemo()}
+		r = newSeatRoute()
 		routers.routes[handle] = r
 	}
 	return r
@@ -865,11 +872,9 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 	backstop := time.NewTimer(wait)
 	defer backstop.Stop()
 	for {
-		route.mu.Lock()
-		if next := e.routeSeat(ctx, handle, subject, group, route.memo); next > 0 {
+		if next := e.routeSeat(ctx, handle, subject, group, route); next > 0 {
 			wait = next // an unread listing keeps what the last read decided
 		}
-		route.mu.Unlock()
 		backstop.Reset(wait)
 		select {
 		case <-ctx.Done():
@@ -880,27 +885,43 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 	}
 }
 
-// routeSeat is one read of handle's held inbox (subject, group): every wake
+// routeSeat reads handle's held inbox (subject, group), and again while an event
+// waits on which box made its commit, asked between the reads with route's lock
+// let go ([Engine.askMakers]): everything else a read holds is decided first, and
+// the event on the runs as they then are. It answers as [Engine.readSeat] does.
+func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, route *seatRoute) time.Duration {
+	for {
+		route.mu.Lock()
+		next, asks := e.readSeat(ctx, handle, subject, group, route.memo)
+		route.mu.Unlock()
+		if len(asks) == 0 || e.askMakers(ctx, handle, route, asks) != nil {
+			return next
+		}
+	}
+}
+
+// readSeat is one read of handle's held inbox (subject, group): every wake
 // [routeOf] gives a run holding the seat is filed for its job, each decided
-// once per job (memo keeps which, by job and wake id).
+// once per job (memo keeps which, by job and wake id), but an event that waits
+// on what the seat's boxes are still to be asked, which it returns.
 // NOTHING WHILE A DISPATCH OF THE SEAT RUNS here: the turn that launched the
 // run may not have recorded its own triggers worked yet ([Dispatcher.Idle]
 // nudges after). NOR WITHOUT EACH RUN'S WRITTEN SET ([Engine.workOf]): a
 // wake is decided once per job, so one decided without it is never weighed
 // with it. It answers how long the router waits for a nudge before the next
 // read ([routeBackstopFor]), zero where it could not list the seat's runs.
-func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, memo *routeMemo) time.Duration {
+func (e *Engine) readSeat(ctx context.Context, handle, subject, group string,
+	memo *routeMemo) (time.Duration, boxAsks) {
+
 	if e.dispatch != nil && e.dispatch.Running(handle) {
-		return 0
+		return 0, nil
 	}
 	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
-		return 0
+		return 0, nil
 	}
-	backstop := routeBackstopFor(listed)
-	e.routeRuns(ctx, handle, subject, group, memo, listed)
-	return backstop
+	return routeBackstopFor(listed), e.routeRuns(ctx, handle, subject, group, memo, listed)
 }
 
 // routeBackstopFor is [routeMeetBackstop] where any of runs, parked rows
@@ -912,16 +933,16 @@ func routeBackstopFor(runs []sandbox.PendingRun) time.Duration {
 	return routeBackstop
 }
 
-// routeRuns is [Engine.routeSeat]'s read of the inbox for listed, the seat's
+// routeRuns is [Engine.readSeat]'s read of the inbox for listed, the seat's
 // active listing.
 func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, memo *routeMemo,
-	listed []sandbox.PendingRun) {
+	listed []sandbox.PendingRun) boxAsks {
 
 	memo.prune(listed)
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
-		return
+		return nil
 	}
 	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
 	// listing: it never waits on the held inbox (meetroute.go).
@@ -932,18 +953,20 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		})
 	})
 	if len(mail) == 0 {
-		return
+		return nil
 	}
 	work, ok := e.workOf(ctx, handle, listed)
 	if !ok {
-		return
+		return nil
 	}
 	worked := e.workedOf(ctx, handle, mail)
 	// BELOW ITS CAP THE SEAT'S DISPATCHER READS THE SAME INBOX, so both rank the
 	// seat's runs alike, whichever reads a wake first.
-	capped := !e.startsBeside(handle)
+	capped, asks := !e.startsBeside(handle), boxAsks{}
 	for _, ev := range mail {
-		e.findMaker(ctx, handle, listed, ev, capped, memo, work)
+		if e.findMaker(handle, listed, ev, workedOn(ev, worked), capped, memo, work, asks) {
+			continue
+		}
 		if _, parked := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work); parked && capped {
 			// AT THE CAP what a parked run is to get waits for a slot too, hours
 			// perhaps: its writer is told, as for any other mail. Below it the
@@ -951,6 +974,13 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 			e.tellWaiting(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(e.originOf(handle, ev), handle))
 		}
 	}
+	return asks
+}
+
+// workedOn reports whether worked, the completion ledger's answer, has a key of
+// ev's.
+func workedOn(ev *events.Event, worked map[string]bool) bool {
+	return slices.ContainsFunc(deliveryKeys(ev), func(key string) bool { return worked[key] })
 }
 
 // workOf is what each of runs worked on beside its conversation and its item, by
@@ -1073,7 +1103,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	}
 	id := ev.ID.String()
 	o := e.originOf(handle, ev)
-	isWorked := slices.ContainsFunc(deliveryKeys(ev), func(key string) bool { return worked[key] })
+	isWorked := workedOn(ev, worked)
 	to, why := routeOf(runs, ev, o, isWorked, capped, work,
 		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
 	var wake steer.Wake
@@ -1097,9 +1127,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	// ONE MESSAGE, ONE RUN, by the runs' own records, which a restart or a
 	// move of the seat does not forget, and memo for one filed since they were
 	// read. A run being collected holds what it read before the ledger says so.
-	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
-		return run.HoldsWake(id) || memo.filed[run.LaunchID][id]
-	}) {
+	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return memo.holds(run, id) }) {
 		return true, false
 	}
 	if e.forParked(handle, runs, ev) {
@@ -1270,17 +1298,23 @@ func pinApart(run sandbox.PendingRun, o wakeOrigin) bool {
 // counted once ([Engine.mailHeld]).
 type routeMemo struct {
 	decided, filed, held map[string]map[string]bool
-	// makers is the turn whose box made the commit a wake names, by wake id, ""
-	// for none that could be told ([Engine.findMaker]).
-	makers map[string]string
+	// boxes is what each run's box said of a commit a wake names, by commit and
+	// turn ([Engine.askMakers]).
+	boxes map[string]map[string]boxAnswer
 }
 
 func newRouteMemo() *routeMemo {
 	return &routeMemo{decided: map[string]map[string]bool{}, filed: map[string]map[string]bool{},
-		held: map[string]map[string]bool{}, makers: map[string]string{}}
+		held: map[string]map[string]bool{}, boxes: map[string]map[string]boxAnswer{}}
 }
 
 func (m *routeMemo) done(job, id string) bool { return m.decided[job][id] }
+
+// holds reports whether run was handed the wake named id: by its record, or by
+// a filing since that was read.
+func (m *routeMemo) holds(run sandbox.PendingRun, id string) bool {
+	return run.HoldsWake(id) || m.filed[run.LaunchID][id]
+}
 
 func (m *routeMemo) mark(job, id string) { note(m.decided, job, id) }
 
@@ -1311,7 +1345,10 @@ func (m *routeMemo) prune(runs []sandbox.PendingRun) {
 	maps.DeleteFunc(m.decided, gone)
 	maps.DeleteFunc(m.filed, gone)
 	maps.DeleteFunc(m.held, gone)
-	maps.DeleteFunc(m.makers, func(_, turn string) bool {
-		return turn != "" && !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return run.TurnID == turn })
+	maps.DeleteFunc(m.boxes, func(_ string, said map[string]boxAnswer) bool {
+		maps.DeleteFunc(said, func(turn string, _ boxAnswer) bool {
+			return !slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return run.TurnID == turn })
+		})
+		return len(said) == 0
 	})
 }

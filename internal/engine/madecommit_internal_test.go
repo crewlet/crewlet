@@ -17,10 +17,10 @@ import (
 )
 
 // boxedRuns is a run store that lists each run in the box named for it, on the
-// node its launch says.
+// node its launch says and, where jobs names one, on that job.
 type boxedRuns struct {
 	sandbox.PendingStore
-	boxes, nodes map[string]string
+	boxes, nodes, jobs map[string]string
 }
 
 func (s boxedRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
@@ -28,26 +28,110 @@ func (s boxedRuns) ListActiveForSeat(ctx context.Context, handle string) ([]sand
 	for i, run := range runs {
 		runs[i].SandboxID, runs[i].Placement = s.boxes[run.TurnID], string(sandbox.Direct)
 		runs[i].LaunchNode = s.nodes[run.TurnID]
+		if job := s.jobs[run.TurnID]; job != "" {
+			runs[i].LaunchID = job
+		}
 	}
 	return runs, err
+}
+
+// boxSays is what a box answers a command with.
+type boxSays = func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error)
+
+// saysMade is a box that made commits, in a log's words.
+func saysMade(commits ...string) boxSays {
+	return func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		var log strings.Builder
+		for _, c := range commits {
+			log.WriteString(strings.Repeat("0", 40) + " " + c + " a <a@example.com> 1 +0000\tcommit: mine\n")
+		}
+		return sandbox.ExecResult{Stdout: log.String()}, nil
+	}
+}
+
+// boxSilent is a box that does not answer.
+func boxSilent(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	return sandbox.ExecResult{}, errors.New("the box did not answer")
+}
+
+// inBoxes puts each run says names in a box of its own that says so, on a seat
+// that takes limit runs at once (its default where zero), and has the engine read
+// the seat's runs in them. Every question is held to [findMakerTimeout].
+func (r *routerRig) inBoxes(t *testing.T, limit int, says map[string]boxSays) (boxedRuns, map[string]*sandbox.FakeSandbox) {
+	t.Helper()
+	provider := sandbox.NewFakeProvider()
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
+		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := sandbox.CoordinatorOptions{
+		Fleet: unmeasuredFleet, Answers: testAnswers(), Queue: r.q, Pending: r.store, Manager: manager,
+		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
+	}
+	if limit > 0 {
+		opts.SeatCap = func(string) int { return limit }
+	}
+	coordinator, err := sandbox.NewCoordinator(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(coordinator.Stop)
+	r.e.sandbox.Store(&sandboxRuntime{pending: r.store, coordinator: coordinator})
+	listed := boxedRuns{PendingStore: r.store, boxes: map[string]string{}, nodes: map[string]string{},
+		jobs: map[string]string{}}
+	fakes := map[string]*sandbox.FakeSandbox{}
+	for turn, say := range says {
+		made, err := provider.Create(t.Context(), sandbox.Spec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		box := made.(*sandbox.FakeSandbox)
+		box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			//fixedwait:measure a slow machine only shortens what is left, so it fails nothing
+			if by, ok := ctx.Deadline(); !ok || time.Until(by) > findMakerTimeout {
+				t.Errorf("a box is asked until %v, want %v at most", by, findMakerTimeout)
+			}
+			return say(ctx, cmd, opts)
+		}
+		fakes[turn], listed.boxes[turn] = box, box.ID()
+	}
+	r.runs.store = listed
+	return listed, fakes
+}
+
+// checkFailed publishes to swe's inbox a check that failed on commit, in
+// conversation.
+func (r *routerRig) checkFailed(t *testing.T, commit, conversation string) *events.Event {
+	t.Helper()
+	ev := events.New(types.ExternalNotification{NotificationSource: "github", SourceEventType: "workflow_run.failed",
+		Sender: "swe", Addressed: true, Writer: &types.NotificationWriter{Kind: iam.ActorAgent, Seat: "swe"},
+		Happened: notify.HappeningAt(commit, "A workflow run you triggered has FAILED.",
+			types.NotificationFact{Label: "Workflow", Value: "ci"})}, events.TraceContext{})
+	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation}
+	if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
+		t.Fatal(err)
+	}
+	return ev
 }
 
 // A FAILED CHECK REACHES THE RUN WHOSE BOX MADE THE COMMIT, before one that only
 // wrote where it happened, whatever another box said or failed to say. Where no
 // box says it made it, or two do, it goes to the run that wrote there or else to a
-// turn of its own: never dropped, and held up no longer than the boxes are given.
-// They are asked once, however often the inbox is read.
+// turn of its own. The boxes are asked once, however often the inbox is read, and
+// never for an event a run's record holds, which waits behind that run after a
+// restart too.
 //
-// Mutation: take the first of two makers, let a box that did not answer hide the
-// maker, ask on every read or without a bound, ask though a run's own conversation
-// names it, or not though that run waits on a person, for another run or, at the cap,
-// on its own call, or rank what a run wrote first, and a case goes red.
+// Mutation: take the first of two makers, let a silent box hide the maker, ask on
+// every read, though a run's conversation names it or its record holds it, let a held
+// event start a turn, ask nobody though that run waits or is on its own call at the
+// cap, or rank what a run wrote first, and a case goes red.
 func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 	t.Parallel()
-	const commit, did = "4a6357db00000000000000000000000000000000", "A workflow run you triggered has FAILED."
-	made := func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		return sandbox.ExecResult{Stdout: strings.Repeat("0", 40) + " " + commit + " a <a@example.com> 1 +0000\tcommit: mine\n"}, nil
-	}
+	const commit = "4a6357db00000000000000000000000000000000"
+	made, silent := saysMade(commit), boxSilent
 	none := func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		return sandbox.ExecResult{}, nil
 	}
@@ -55,12 +139,8 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		moved := strings.Repeat("0", 40) + " " + commit + " a <a@example.com> 1 +0000\t"
 		return sandbox.ExecResult{Stdout: moved + "fetch -q origin: storing head\n" + moved + "checkout: moving from main to feat\n"}, nil
 	}
-	silent := func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		return sandbox.ExecResult{}, errors.New("the box did not answer")
-	}
-	type answer = func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error)
 	for name, c := range map[string]struct {
-		one, two     answer
+		one, two     boxSays
 		conversation string
 		wrote        string // the run that wrote where it happened
 		pause, gone  bool   // the second run's box
@@ -68,7 +148,7 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 		full         bool   // the seat is at its cap
 		elsewhere    string // the node the second run's box is on
 		want         string // the run it reaches
-		asked        int32
+		asked        int
 	}{
 		"the first made it":                             {one: made, two: none, want: "run-1", asked: 2},
 		"the second made it, the first fetched it":      {one: fetched, two: made, want: "run-2", asked: 2},
@@ -101,53 +181,21 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 			ctx := t.Context()
 			r := newChartRig(t)
 			r.startRun(t, "run-2", "chat:C2")
-			provider := sandbox.NewFakeProvider()
-			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
-				Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
-				Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
-				Fleet: unmeasuredFleet, Answers: testAnswers(), Queue: r.q, Pending: r.store, Manager: manager,
-				Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(coordinator.Stop)
-			r.e.sandbox.Store(&sandboxRuntime{pending: r.store, coordinator: coordinator})
-			var asked atomic.Int32
-			boxes := map[string]string{}
-			for turn, says := range map[string]answer{"run-1": c.one, "run-2": c.two} {
-				made, err := provider.Create(ctx, sandbox.Spec{})
-				if err != nil {
+			listed, boxes := r.inBoxes(t, 0, map[string]boxSays{"run-1": c.one, "run-2": c.two})
+			listed.nodes["run-2"] = c.elsewhere
+			if c.pause {
+				if err := boxes["run-2"].Pause(ctx); err != nil {
 					t.Fatal(err)
-				}
-				box := made.(*sandbox.FakeSandbox)
-				box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-					asked.Add(1)
-					//fixedwait:measure a slow machine only shortens what is left, so it fails nothing
-					if by, ok := ctx.Deadline(); !ok || time.Until(by) > findMakerTimeout {
-						t.Errorf("a box is asked until %v, want %v at most", by, findMakerTimeout)
-					}
-					return says(ctx, cmd, opts)
-				}
-				if boxes[turn] = box.ID(); turn == "run-2" && c.pause {
-					if err := box.Pause(ctx); err != nil {
-						t.Fatal(err)
-					}
 				}
 			}
 			if c.gone {
-				boxes["run-2"] = "no-such-box"
+				listed.boxes["run-2"] = "no-such-box"
 			}
+			asked := func() int { return len(boxes["run-1"].Execs()) + len(boxes["run-2"].Execs()) }
 			r.putIn(t, "run-1", c.state, "run-2")
 			if c.full {
 				r.recount(t, "run-2")
 			}
-			r.runs.store = boxedRuns{PendingStore: r.store, boxes: boxes, nodes: map[string]string{"run-2": c.elsewhere}}
 			conversation := c.conversation
 			if conversation == "" {
 				conversation = "github:run:9"
@@ -155,17 +203,16 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 			if c.wrote != "" {
 				r.wroteIn(t, c.wrote, conversation)
 			}
-			ev := events.New(types.ExternalNotification{NotificationSource: "github", SourceEventType: "workflow_run.failed",
-				Sender: "swe", Addressed: true, Writer: &types.NotificationWriter{Kind: iam.ActorAgent, Seat: "swe"},
-				Happened: notify.HappeningAt(commit, did, types.NotificationFact{Label: "Workflow", Value: "ci"})},
-				events.TraceContext{})
-			ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation}
-			if err := r.q.Publish(ctx, r.subject, ev); err != nil {
-				t.Fatal(err)
-			}
-			memo := newRouteMemo()
+			ev, route := r.checkFailed(t, commit, conversation), newSeatRoute()
 			for range 2 {
-				r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+			}
+			if c.want != "" {
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
+				r.recount(t, c.want)
+				if at, err := r.e.beside(ctx, "swe", []*events.Event{ev}); err != nil || at.Run != c.want {
+					t.Errorf("what %s holds waits behind %+v, %v", c.want, at, err)
+				}
 			}
 			for _, turn := range []string{"run-1", "run-2"} {
 				want := 0
@@ -176,7 +223,7 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 					t.Errorf("%s holds %d messages, want %d", turn, got, want)
 				}
 			}
-			if got := asked.Load(); got != c.asked {
+			if got := asked(); got != c.asked {
 				t.Errorf("the boxes were asked %d times, want %d", got, c.asked)
 			}
 			if c.want == "run-1" {
@@ -186,5 +233,75 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A BOX THAT DOES NOT ANSWER HOLDS UP ONLY WHAT WAITS ON IT, and once: every commit
+// a read names is one question of it, so two checks on one commit and one on
+// another cost one wait. A message the same read holds is on its run before the
+// box answers, and the dispatcher decides another meanwhile. That it could not
+// say is no "did not": it is asked again for its run's next job, and the box that
+// said is not.
+//
+// Mutation: ask per event or per commit, hold the seat's lock while the boxes are
+// asked, decide the rest of a read after them, or remember a silence for the turn, and
+// this goes red.
+func TestABoxThatDoesNotAnswerHoldsUpNoOtherMail(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	one, two := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	r := newChartRig(t)
+	r.startRun(t, "run-2", "chat:C2")
+	hangs, release := make(chan string, 8), make(chan struct{})
+	var left atomic.Bool
+	listed, boxes := r.inBoxes(t, 3, map[string]boxSays{
+		"run-1": func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			hangs <- cmd
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			left.Store(true)
+			return boxSilent(ctx, cmd, opts)
+		},
+		"run-2": saysMade(),
+	})
+	r.recount(t, "run-1")
+	r.recount(t, "run-2")
+	checks := []*events.Event{r.checkFailed(t, one, "github:run:1"), r.checkFailed(t, one, "github:run:2"),
+		r.checkFailed(t, two, "github:run:3")}
+	said := r.post(t, "lead", "chat:C1", "stop, do not push that", 7)
+	route, read := r.e.seatRoute("swe"), make(chan struct{})
+	go func() {
+		defer close(read)
+		r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	}()
+	cmd := <-hangs
+	for _, commit := range []string{one, two} {
+		if !strings.Contains(cmd, commit) {
+			t.Errorf("the box is not asked of %s with the rest:\n%s", commit, cmd)
+		}
+	}
+	if ids := r.idsOn(t, "run-1"); !slices.Contains(ids, said.ID.String()) {
+		t.Errorf("while a box is asked run-1 holds %v, want the message read with the checks", ids)
+	}
+	other := r.post(t, "lead", "chat:C2", "and this", 8)
+	if at, err := r.e.beside(ctx, "swe", []*events.Event{other}); err != nil || at.Key == "" {
+		t.Errorf("while a box is asked another message waits behind %+v, %v, want run-2", at, err)
+	}
+	if left.Load() {
+		t.Error("the dispatcher waited for the box")
+	}
+	close(release)
+	<-read
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	asked := func() [2]int { return [2]int{len(boxes["run-1"].Execs()), len(boxes["run-2"].Execs())} }
+	if got := asked(); got != [2]int{1, 1} {
+		t.Errorf("the boxes were asked %v times for %d checks, want once each", got, len(checks))
+	}
+	listed.jobs["run-1"] = "job-next"
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	if got := asked(); got != [2]int{2, 1} {
+		t.Errorf("on run-1's next job the boxes had been asked %v times, want its box again and no other", got)
 	}
 }

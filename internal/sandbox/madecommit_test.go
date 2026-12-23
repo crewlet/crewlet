@@ -7,23 +7,35 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// shellBox is a box whose commands this machine's own shell runs.
+// shellBox is a box whose commands this machine's own shell runs, leading a
+// process group as in every cell, with bin before the rest of PATH where it is set.
 type shellBox struct {
 	sandbox.Sandbox
-	home string
+	home, bin string
 }
 
 func (b shellBox) Home() string { return b.home }
 
 func (b shellBox) Exec(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	out, err := exec.CommandContext(ctx, "/bin/sh", "-c", cmd).Output()
+	sh := "/bin/sh"
+	if _, err := os.Stat(filepath.Join(b.bin, "sh")); b.bin != "" && err == nil {
+		sh = filepath.Join(b.bin, "sh")
+	}
+	run := exec.CommandContext(ctx, sh, "-c", cmd)
+	run.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if b.bin != "" {
+		run.Env = append(os.Environ(), "PATH="+b.bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	}
+	out, err := run.Output()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return sandbox.ExecResult{ExitCode: exit.ExitCode(), Stdout: string(out)}, nil
 	}
@@ -188,6 +200,29 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 			r.run(t, "rebase", "--continue")
 			return r.head(t)
 		},
+		"a commit while a rebase stopped at a pick become empty": func(t *testing.T, r *madeRig) string {
+			if err := os.WriteFile(filepath.Join(r.repo, "c"), []byte("theirs\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.run(t, "add", "-A")
+			r.run(t, "commit", "-q", "-m", "the same as theirs")
+			r.own(t, "d", "mine")
+			r.git = r.git.Env("GIT_SEQUENCE_EDITOR=true", "GIT_EDITOR=true")
+			if _, _, err := r.git.Try(t, r.repo, nil, "rebase", "-i", "--reapply-cherry-picks", "origin/diverged"); err == nil {
+				t.Fatal("the rebase did not stop at the pick become empty")
+			}
+			r.run(t, "commit", "-q", "--allow-empty", "-m", "kept")
+			return r.head(t)
+		},
+		"a filter of the branch": func(t *testing.T, r *madeRig) string {
+			was := r.own(t, "d", "mine")
+			r.git = r.git.Env("FILTER_BRANCH_SQUELCH_WARNING=1")
+			r.run(t, "filter-branch", "-f", "--msg-filter", "sed s/mine/ours/", "HEAD~1..HEAD")
+			if r.head(t) == was {
+				t.Fatal("the filter made no commit")
+			}
+			return r.head(t)
+		},
 		"a commit in a worktree outside the workspace": func(t *testing.T, r *madeRig) string {
 			tree := filepath.Join(t.TempDir(), "tree")
 			r.run(t, "worktree", "add", "-q", tree, "-b", "side")
@@ -257,7 +292,8 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 			return r.ahead
 		},
 	}
-	// `git history` is newer than the oldest git a box may run.
+	// `git history`, and a `git replay` that moves its branch, are newer than the
+	// oldest git a box may run.
 	const pinned = "pinned"
 	latest := map[string]func(t *testing.T, r *madeRig) string{
 		"a reword of history": func(t *testing.T, r *madeRig) string {
@@ -266,6 +302,27 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 			r.run(t, "history", "reword", "HEAD")
 			if r.head(t) == was {
 				t.Fatal("the reword made no commit")
+			}
+			return r.head(t)
+		},
+		"a fixup of history": func(t *testing.T, r *madeRig) string {
+			was := r.own(t, "d", "mine")
+			if err := os.WriteFile(filepath.Join(r.repo, "d"), []byte("mine, mended\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.run(t, "add", "-A")
+			r.run(t, "history", "fixup", "HEAD")
+			if r.head(t) == was {
+				t.Fatal("the fixup made no commit")
+			}
+			return r.head(t)
+		},
+		"a replay": func(t *testing.T, r *madeRig) string {
+			r.run(t, "checkout", "-q", "-b", "side")
+			was := r.own(t, "d", "mine")
+			r.run(t, "replay", "--onto", "origin/ahead", "origin/main..side")
+			if r.head(t) == was {
+				t.Fatal("the replay made no commit")
 			}
 			return r.head(t)
 		},
@@ -285,7 +342,8 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 					t.Parallel()
 					r := newMadeRig(t, git(t))
 					id := act(t, r)
-					if got, err := sandbox.MadeCommit(t.Context(), r.box, id); err != nil || got != want {
+					made, err := sandbox.MadeCommits(t.Context(), r.box, []string{id})
+					if got := slices.Contains(made, id); err != nil || got != want {
 						log, _, _ := r.git.Try(t, r.repo, nil, "reflog")
 						t.Errorf("the box made it: %v, %v, want %v; its log:\n%s", got, err, want, log)
 					}
@@ -295,15 +353,120 @@ func TestACommitIsTheBoxsThatCreatedIt(t *testing.T) {
 	}
 }
 
+// A COMMIT IS FOUND WHEREVER IN A CHECKOUT IT WAS MADE, one question for all of
+// them: in a submodule however deep, in one of another submodule, in one of a second
+// worktree and in one named as git names its own directories; and past what a run
+// may leave among the logs, a pipe nothing writes, a link and a NUL. The commit
+// nobody made is told apart. Held on the machine's own find and grep and on busybox's.
+//
+// Mutation: name the depths a submodule's log is at, prune every directory
+// called objects, read what is no plain file, or drop grep's -a, and this goes red.
+func TestACommitIsFoundWhereverInACheckoutItWasMade(t *testing.T) {
+	t.Parallel()
+	busybox, err := exec.LookPath("busybox")
+	if err != nil {
+		t.Fatal("no busybox on PATH: a box may run its find and grep")
+	}
+	applets := t.TempDir()
+	for _, name := range []string{"sh", "find", "grep", "head", "test"} {
+		if err := os.Symlink(busybox, filepath.Join(applets, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newMadeRig(t, gittest.NewClient(t))
+	allow := func(dir string, args ...string) {
+		r.git.Run(t, dir, append([]string{"-c", "protocol.file.allow=always"}, args...)...)
+	}
+	mid := r.git.Init(t)
+	r.git.Commit(t, mid, map[string]string{"m": "1\n"}, "mid")
+	allow(mid, "submodule", "--quiet", "add", "file://"+r.forge, "inner")
+	r.run(t, "checkout", "-q", "-b", "feat")
+	for at, from := range map[string]string{"third/party/libs/inner": "file://" + r.forge, "mid": "file://" + mid,
+		"objects": "file://" + r.forge} {
+		if at == "mid" {
+			r.git.Run(t, mid, "commit", "-q", "-m", "inner")
+		}
+		allow(r.repo, "submodule", "--quiet", "add", from, at)
+	}
+	r.run(t, "commit", "-q", "-m", "submodules")
+	allow(r.repo, "submodule", "--quiet", "update", "--init", "--recursive")
+	tree := filepath.Join(t.TempDir(), "tree")
+	r.run(t, "worktree", "add", "-q", tree, "-b", "side")
+	allow(tree, "submodule", "--quiet", "update", "--init", "mid")
+
+	made := map[string]string{}
+	for name, dir := range map[string]string{"a submodule three deep": filepath.Join(r.repo, "third/party/libs/inner"),
+		"a submodule's submodule": filepath.Join(r.repo, "mid/inner"), "a worktree's submodule": filepath.Join(tree, "mid"),
+		"a submodule named objects": filepath.Join(r.repo, "objects")} {
+		r.git.Run(t, dir, "checkout", "-q", "--detach")
+		made[name] = r.git.Commit(t, dir, map[string]string{"z": name}, name)
+	}
+	logs := filepath.Join(r.repo, ".git", "logs")
+	log, err := os.OpenFile(filepath.Join(logs, "HEAD"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.WriteString("\x00\x00\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r.run(t, "checkout", "-q", "--detach")
+	made["a log with a NUL"] = r.own(t, "n", "after a NUL")
+	if err := syscall.Mkfifo(filepath.Join(logs, "refs", "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../HEAD", filepath.Join(logs, "refs", "link")); err != nil {
+		t.Fatal(err)
+	}
+	asked := append(slices.Collect(maps.Values(made)), r.ahead)
+	for userland, bin := range map[string]string{"this machine's": "", "busybox": applets} {
+		got, err := sandbox.MadeCommits(t.Context(), shellBox{home: r.box.home, bin: bin}, asked)
+		if err != nil {
+			t.Fatalf("%s: %v", userland, err)
+		}
+		for name, id := range made {
+			if !slices.Contains(got, id) {
+				t.Errorf("%s: the commit made in %s was not found", userland, name)
+			}
+		}
+		if slices.Contains(got, r.ahead) {
+			t.Errorf("%s: a commit only fetched reads as made here", userland)
+		}
+	}
+}
+
+// A SEARCH THAT HANGS ENDS IN THE BOX, at its own bound: an exec's timeout stops
+// only the engine's wait in two cells, and would leave one behind at each question.
+// This box's exec has no timeout, so its return is the search's own doing.
+//
+// Mutation: ask without [sandbox.BoundedInBox] and the search is waited out, and
+// answers "no".
+func TestASearchForACommitThatHangsEndsInTheBox(t *testing.T) {
+	t.Parallel()
+	r := newMadeRig(t, gittest.NewClient(t))
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "grep"), []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	made, err := sandbox.MadeCommits(t.Context(), shellBox{home: r.box.home, bin: bin}, []string{r.base})
+	if err == nil {
+		t.Errorf("a search that hung answered %v", made)
+	}
+}
+
 // A BOX THAT DID NOT ANSWER IS NO "NO": the run it is of may have made the commit,
 // so the caller is told. A box with no workspace yet has made nothing.
+//
+// What it did find is told beside the error.
 //
 // Mutation: read a search that failed as one that found nothing, a cut
 // answer as a whole one, or ask for less than a whole id, and this goes red.
 func TestABoxThatDidNotAnswerForACommitIsNoNo(t *testing.T) {
 	t.Parallel()
 	id := strings.Repeat("a", 40)
-	if made, err := sandbox.MadeCommit(t.Context(), shellBox{home: t.TempDir()}, id); made || err != nil {
+	if made, err := sandbox.MadeCommits(t.Context(), shellBox{home: t.TempDir()}, []string{id}); len(made) > 0 || err != nil {
 		t.Errorf("a box with no workspace = %v, %v, want no", made, err)
 	}
 	for name, box := range map[string]answerBox{
@@ -313,12 +476,18 @@ func TestABoxThatDidNotAnswerForACommitIsNoNo(t *testing.T) {
 		"whose answer was cut": {res: sandbox.ExecResult{Stdout: strings.Repeat(
 			strings.Repeat("0", 40)+" "+id+" a <a@example.com> 1 +0000\tcheckout: moving from main to feat\n", 1000)[:64<<10]}},
 	} {
-		if _, err := sandbox.MadeCommit(t.Context(), box, id); err == nil {
+		if _, err := sandbox.MadeCommits(t.Context(), box, []string{id}); err == nil {
 			t.Errorf("a box %s answered no", name)
 		}
 	}
+	other := strings.Repeat("b", 40)
+	found := strings.Repeat("0", 40) + " " + id + " a <a@example.com> 1 +0000\tcommit: mine\npartial\n"
+	if made, err := sandbox.MadeCommits(t.Context(), answerBox{res: sandbox.ExecResult{Stdout: found}},
+		[]string{id, other}); err == nil || !slices.Equal(made, []string{id}) {
+		t.Errorf("a box that could look only in part told %v, %v, want the one it found and an error", made, err)
+	}
 	for _, short := range []string{"", id[:12], id + "; true", strings.ToUpper(id)} {
-		if _, err := sandbox.MadeCommit(t.Context(), answerBox{}, short); err == nil {
+		if _, err := sandbox.MadeCommits(t.Context(), answerBox{}, []string{short}); err == nil {
 			t.Errorf("%q was asked about as a commit", short)
 		}
 	}

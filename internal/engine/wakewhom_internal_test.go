@@ -63,7 +63,7 @@ func TestASeatWritingForSomebodyLeadsOnlyAsThem(t *testing.T) {
 			r := newChartRig(t)
 			withSeats(r)
 			ev := r.postFor(t, tc.seat, tc.carrier, "chat:C9", "the customer is on the EU region", 7)
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			var want []string
 			if tc.joins {
 				want = []string{ev.ID.String()}

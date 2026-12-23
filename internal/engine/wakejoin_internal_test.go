@@ -105,15 +105,15 @@ func TestACommentOnARunThatTakesNothingNowIsKeptForIt(t *testing.T) {
 			r := newChartRig(t)
 			r.startRun(t, "run-2", "chat:C2")
 			r.runs.store = runsUnder{PendingStore: r.store, status: status}
-			memo := newRouteMemo()
+			route := newSeatRoute()
 			r.post(t, "ceo", "chat:C1", "and mind the EU region", 7)
 			r.post(t, "boss", "chat:C9", "stop, roll it back", 8)
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
 			if one, two := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); one != 0 || two != 0 {
 				t.Fatalf("the runs were filed %d and %d messages, want none", one, two)
 			}
 			r.runs.store = r.store
-			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
 			if one, two := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); one != 1 || two != 0 {
 				t.Errorf("once it takes messages again the runs hold %d and %d, want the comment on the first", one, two)
 			}
@@ -167,9 +167,9 @@ func TestACommentIsForTheRunWhoseConversationItIsIn(t *testing.T) {
 				case "refusing":
 					r.runs.store = refusingRun{PendingStore: r.store, turn: own.run}
 				}
-				memo := newRouteMemo()
+				route := newSeatRoute()
 				ev := r.post(t, "ceo", own.conversation, "and mind the EU region", 7)
-				r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
 				if got := r.heldBy(t, own.other) == 1; got != (state == "asking") {
 					t.Errorf("the run that only wrote there holds the comment: %v, want %v", got, state == "asking")
 				}
@@ -179,7 +179,7 @@ func TestACommentIsForTheRunWhoseConversationItIsIn(t *testing.T) {
 				for _, turn := range []string{own.run, own.other} {
 					refused := state == "refusing" && turn == own.run
 					decided := refused || state == "asking" && turn == own.other
-					if !filed && memo.done(mustRow(t, r.store, turn).LaunchID, ev.ID.String()) != decided {
+					if !filed && route.memo.done(mustRow(t, r.store, turn).LaunchID, ev.ID.String()) != decided {
 						t.Errorf("the comment is decided for %s: %v, want %v", turn, !decided, decided)
 					}
 				}
@@ -205,7 +205,7 @@ func TestAStopBehindLongCommentsIsShownWholeAndFirst(t *testing.T) {
 		}
 		words[r.post(t, by, "chat:C1", text, uint64(7+i)).ID.String()] = text
 	}
-	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 	row, shown := mustRow(t, r.store, "run-1"), 0
 	var items []openedNote
 	for _, n := range wakeItems(row.Steer.Notes) {
@@ -250,7 +250,7 @@ func TestAWriterIsToldNoRunTakesTheirMessageOnlyOnceNoneCan(t *testing.T) {
 			}
 			r.runs.store = runs
 			ev := r.commentOn(t, "ceo", "c-1", "rename the flag", 7)
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			if told := toldOf(r, ev) == takesNoMoreLine; told == waits {
 				t.Errorf("the writer is told no run takes it: %v, want %v (%q)", told, !waits, toldOf(r, ev))
 			}
@@ -354,14 +354,14 @@ func TestWhatAParkedRunWaitsForIsHandedToNoOther(t *testing.T) {
 			t.Parallel()
 			r := newChartRig(t)
 			c.park(t, r)
-			memo := newRouteMemo()
+			route := newSeatRoute()
 			ev := r.post(t, c.by, "chat:C1", "staging", 7)
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, memo)
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, route)
 			for _, turn := range c.untouched {
 				if got := r.heldBy(t, turn); got != 0 {
 					t.Errorf("%s holds %d messages, want none", turn, got)
 				}
-				if c.want == "" && memo.done(mustRow(t, r.store, turn).LaunchID, ev.ID.String()) {
+				if c.want == "" && route.memo.done(mustRow(t, r.store, turn).LaunchID, ev.ID.String()) {
 					t.Errorf("the message is decided for %s, want it asked about again once nothing waits for it", turn)
 				}
 			}
@@ -383,13 +383,13 @@ func TestAMessageARunReadIsHandedToNoOther(t *testing.T) {
 	ctx := t.Context()
 	r := newChartRig(t)
 	r.post(t, "ceo", "chat:C1", "and mind the EU region", 7)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := r.heldBy(t, "run-1"); got != 1 {
 		t.Fatalf("the run holds %d messages, want the comment", got)
 	}
 	r.startRun(t, "run-2", "chat:C1")
 	r.runs.store = runsUnder{PendingStore: r.store, status: sandbox.StatusResumed}
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := r.heldBy(t, "run-2"); got != 0 {
 		t.Errorf("the second run holds %d messages, want none of what the first read", got)
 	}
@@ -473,11 +473,11 @@ func TestACommentInAConversationARunAlreadyReadJoinsIt(t *testing.T) {
 	ctx := t.Context()
 	r := newChartRig(t)
 	r.post(t, "boss", "chat:C9", "stop, wrong region", 7)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	readByRun(t, r)
 	r.startRun(t, "run-2", "chat:C2")
 	r.post(t, "ceo", "chat:C9", "the EU one, please", 8)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if one, two := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); one != 2 || two != 0 {
 		t.Errorf("the runs hold %d and %d messages, want both on the run that read the first", one, two)
 	}
@@ -510,7 +510,7 @@ func TestAPersonWhoseCommentDoesNotReachItsRunIsToldWhyOnce(t *testing.T) {
 			tc.keeps(ctx, r)
 			ask := r.postChatlet(t, "ceo", "chat:C1", "and the logo", 7)
 			for range 2 {
-				r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 			}
 			if raised := hub.awaitLine(t, "swe in room-1: "+tc.line); len(raised) != 1 {
 				t.Errorf("the person was shown %q, want %q once", raised, tc.line)
@@ -553,7 +553,7 @@ func TestWhatACommentIsOnIsShownApartFromItsWords(t *testing.T) {
 			if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
 				t.Fatal(err)
 			}
-			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newRouteMemo())
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
 			filed := r.wakesFiled(t)
 			if len(filed) != 1 {
 				t.Fatalf("the record holds %+v, want the comment", filed)

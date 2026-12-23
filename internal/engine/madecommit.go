@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -12,98 +13,179 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// findMakerTimeout bounds asking every box of a seat which of them made a
-// commit: the seat's router and its dispatch of the event wait on it, and past
-// it the event is routed as if no box had made the commit.
+// findMakerTimeout bounds one question of a seat's boxes, which of them made the
+// commits its inbox names: a read of the inbox and its dispatch of an event wait
+// on it, and past it the event is routed as if no box had made its commit.
 const findMakerTimeout = 10 * time.Second
+
+// boxAnswer is what a run's box said of a commit: that it made it, that it did
+// not, or, untold, nothing. The first two hold for the turn; a box that could not
+// say is asked again for its run's next job, never twice for one.
+type boxAnswer struct {
+	job        string
+	told, made bool
+}
+
+// boxAsks is what the seat's boxes are still to be asked, by turn.
+type boxAsks map[string]boxAsk
+
+type boxAsk struct {
+	run     sandbox.PendingRun
+	commits []string
+}
 
 // findMaker adds to work the run whose box made the commit ev names: a check
 // that failed on a branch the run pushed with git names nothing else of the
-// run's, and one on a change another run only read is still its maker's. The
-// boxes are asked once per event (memo), and only where their answer could
-// change whose it is: never where a run already ranks first ([routed.farther], by
-// capped), nor for the only run, already related.
+// run's. Where a box has yet to say, it adds the question to asks and reports true,
+// and ev waits for the answer ([Engine.askMakers]), only where one could change
+// whose it is: never where it is worked, where a run already ranks first
+// ([routed.farther], by capped), nor for the only run, already related. One a run's
+// record holds is that run's whatever a box says.
 //
-// A BOX MADE IT, DID NOT, OR COULD NOT BE ASKED ([Engine.boxMade]), and only the
-// first decides: one that made it is the maker whatever another failed to say,
-// since a box that fetched the commit says it did not. Where none says so, or two
-// do, ev is the next closest run's or a turn of its own, within
-// [findMakerTimeout].
-func (e *Engine) findMaker(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
-	capped bool, memo *routeMemo, work map[string]runWork) {
+// A BOX MADE IT, DID NOT, OR COULD NOT SAY, and only the first decides: one that
+// made it is the maker whatever another failed to say, since a box that fetched the
+// commit says it did not. Where none says so, or two do, ev is the next closest
+// run's or a turn of its own.
+func (e *Engine) findMaker(handle string, runs []sandbox.PendingRun, ev *events.Event, worked, capped bool,
+	memo *routeMemo, work map[string]runWork, asks boxAsks) (waits bool) {
 
 	o := e.originOf(handle, ev)
-	if o.commit == "" || !relates(ev, o) || slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
+	if o.commit == "" || worked || !relates(ev, o) || slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
 		at := routed{run, aboutRun(run, o, work[run.TurnID])}
 		return at.rule != ruleNone && (len(runs) == 1 || at.farther(capped) == 0)
 	}) {
-		return
+		return false
 	}
-	id := ev.ID.String()
-	turn, asked := memo.makers[id]
-	if !asked {
-		turn = e.makerOf(ctx, handle, runs, o.commit)
-		if ctx.Err() != nil {
-			return // stopped, not answered: the next read asks again
+	maker, id := "", ev.ID.String()
+	if at := slices.IndexFunc(runs, func(run sandbox.PendingRun) bool { return memo.holds(run, id) }); at >= 0 {
+		maker = runs[at].TurnID
+	} else {
+		for _, run := range runs {
+			if memo.owes(o.commit, run) {
+				ask := asks[run.TurnID]
+				ask.run = run
+				if !slices.Contains(ask.commits, o.commit) {
+					ask.commits = append(ask.commits, o.commit)
+				}
+				asks[run.TurnID], waits = ask, true
+			}
 		}
-		memo.makers[id] = turn
+		maker = memo.makerOf(o.commit)
 	}
-	if turn != "" {
-		w := work[turn]
+	if maker != "" && !waits {
+		w := work[maker]
 		w.made = append(w.made, o.commit)
-		work[turn] = w
+		work[maker] = w
 	}
+	return waits
 }
 
-// makerOf is the turn of the one run of runs whose box made commit, "" where
-// none says it did or two do.
-func (e *Engine) makerOf(ctx context.Context, handle string, runs []sandbox.PendingRun, commit string) string {
-	ctx, cancel := context.WithTimeout(ctx, findMakerTimeout)
+// askMakers asks the boxes of asks, all at once, which of the commits each made,
+// and records what they said in route's memo: ONE QUESTION OF A BOX for every
+// commit a read names, all within [findMakerTimeout]. It holds route's lock for
+// neither the wait nor the question, so the seat's other mail is routed and
+// dispatched meanwhile, and whoever asks decides on the runs as they are after.
+// One question of the seat's boxes runs at a time: the router and the dispatcher
+// read the same event, and the second finds it answered. An error is ctx's
+// end, which answers nothing.
+func (e *Engine) askMakers(ctx context.Context, handle string, route *seatRoute, asks boxAsks) error {
+	asking, cancel := context.WithTimeout(ctx, findMakerTimeout)
 	defer cancel()
-	made, errs := make([]bool, len(runs)), make([]error, len(runs))
-	var asking sync.WaitGroup
-	for i, run := range runs {
-		if run.SandboxID == "" || !slices.Contains(sandbox.Holding, run.Status) {
-			continue
-		}
-		asking.Go(func() { made[i], errs[i] = e.boxMade(ctx, run, commit) })
+	select {
+	case route.asking <- struct{}{}:
+		defer func() { <-route.asking }()
+	case <-asking.Done():
 	}
-	asking.Wait()
-	maker := ""
-	for i, run := range runs {
-		switch {
-		case made[i] && maker != "":
-			return ""
-		case made[i]:
-			maker = run.TurnID
+	route.mu.Lock()
+	for turn, ask := range asks {
+		ask.commits = slices.DeleteFunc(ask.commits, func(c string) bool { return !route.memo.owes(c, ask.run) })
+		if asks[turn] = ask; len(ask.commits) == 0 {
+			delete(asks, turn)
 		}
 	}
-	if err := errors.Join(errs...); err != nil && maker == "" {
-		log.InfoContext(ctx, "seat_commit_maker_unknown", "seat", handle, "commit", commit, "error", err.Error(),
-			"detail", "a check failed on a commit and a run's box could not be asked whether it made it; "+
-				"the event goes to the next closest run, or runs as a turn of its own")
+	route.mu.Unlock()
+	turns := slices.Sorted(maps.Keys(asks))
+	made, errs := make([][]string, len(turns)), make([]error, len(turns))
+	var boxes sync.WaitGroup
+	for i, turn := range turns {
+		boxes.Go(func() { made[i], errs[i] = e.boxMade(asking, asks[turn].run, asks[turn].commits) })
 	}
-	return maker
+	boxes.Wait()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("engine: asking the boxes of %s's runs for a commit: %w", handle, err)
+	}
+	route.mu.Lock()
+	defer route.mu.Unlock()
+	var unknown []string
+	for i, turn := range turns {
+		for _, commit := range asks[turn].commits {
+			did := slices.Contains(made[i], commit)
+			route.memo.answer(commit, turn, boxAnswer{job: asks[turn].run.LaunchID, told: did || errs[i] == nil, made: did})
+			if errs[i] != nil && !did && !slices.Contains(unknown, commit) {
+				unknown = append(unknown, commit)
+			}
+		}
+	}
+	unknown = slices.DeleteFunc(unknown, func(c string) bool { return route.memo.makerOf(c) != "" })
+	if len(unknown) > 0 {
+		log.InfoContext(ctx, "seat_commit_maker_unknown", "seat", handle, "commits", unknown,
+			"error", errors.Join(errs...).Error(), "detail", "a check failed on a commit and a run's box could not "+
+				"say whether it made it; the event goes to the next closest run, or runs as a turn of its own")
+	}
+	return nil
 }
 
-// boxMade reports whether run's box made commit, an error where it could not be
-// asked: gone, paused (a reader resumes nothing), silent, or on another node's
-// host, which is that node's alone to touch.
-func (e *Engine) boxMade(ctx context.Context, run sandbox.PendingRun, commit string) (bool, error) {
+// boxMade is those of commits that run's box made, an error where it could not
+// say of the rest: gone, paused (a reader resumes nothing), silent, or on
+// another node's host, which is that node's alone to touch.
+func (e *Engine) boxMade(ctx context.Context, run sandbox.PendingRun, commits []string) ([]string, error) {
 	rt := e.sandbox.Load()
 	if rt == nil || rt.coordinator.Manager() == nil {
-		return false, fmt.Errorf("engine: run %s: this node reaches no box", run.TurnID)
+		return nil, fmt.Errorf("engine: run %s: this node reaches no box", run.TurnID)
 	}
 	if run.LaunchNode != e.id {
-		return false, fmt.Errorf("engine: the box of run %s is on node %s's host", run.TurnID, run.LaunchNode)
+		return nil, fmt.Errorf("engine: the box of run %s is on node %s's host", run.TurnID, run.LaunchNode)
 	}
 	box, _, err := rt.coordinator.Manager().Attach(ctx, sandbox.Placement(run.Placement), run.SandboxID, run.Harness)
 	if err != nil {
-		return false, fmt.Errorf("engine: reach the box of run %s: %w", run.TurnID, err)
+		return nil, fmt.Errorf("engine: reach the box of run %s: %w", run.TurnID, err)
 	}
-	made, err := sandbox.MadeCommit(ctx, box, commit)
+	made, err := sandbox.MadeCommits(ctx, box, commits)
 	if err != nil {
-		return false, fmt.Errorf("engine: run %s: %w", run.TurnID, err)
+		return made, fmt.Errorf("engine: run %s: %w", run.TurnID, err)
 	}
 	return made, nil
+}
+
+// owes reports whether run's box is still to be asked of commit: one it works in
+// that has not said, nor failed to for this job.
+func (m *routeMemo) owes(commit string, run sandbox.PendingRun) bool {
+	if run.SandboxID == "" || !slices.Contains(sandbox.Holding, run.Status) {
+		return false
+	}
+	said, asked := m.boxes[commit][run.TurnID]
+	return !asked || !said.told && said.job != run.LaunchID
+}
+
+// answer records what the box of turn said of commit.
+func (m *routeMemo) answer(commit, turn string, said boxAnswer) {
+	if m.boxes[commit] == nil {
+		m.boxes[commit] = map[string]boxAnswer{}
+	}
+	m.boxes[commit][turn] = said
+}
+
+// makerOf is the one turn whose box said it made commit, "" where none did or
+// two.
+func (m *routeMemo) makerOf(commit string) string {
+	maker := ""
+	for turn, said := range m.boxes[commit] {
+		if said.made && maker != "" {
+			return ""
+		}
+		if said.made {
+			maker = turn
+		}
+	}
+	return maker
 }

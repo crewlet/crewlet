@@ -187,7 +187,7 @@ const grokUnmarkedNote = "Grok Build's daemon logs show requests answered and no
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	res, err := box.Exec(ctx, boundedInBox(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
 		grokCapLines(paths)+`; else crunread; fi`+
 		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { r = 1 } $0 == "s" { n++ } $0 == "u" { a++ } `+
 		`END { if (r) print "unread"; else if (a && !n) print "unmarked"; else print "requests " n + 0 }'`,

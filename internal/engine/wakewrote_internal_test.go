@@ -68,7 +68,7 @@ func TestAWakeAboutARecordTheRunWroteReachesTheRunningRun(t *testing.T) {
 	ctx := t.Context()
 	r := newChartRig(t)
 	first := r.commentOn(t, "lead", "c-1", "rename the flag before it merges", 7)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); len(got) != 0 {
 		t.Fatalf("before the run wrote the change, the record holds wakes %v, want the comment waiting", got)
 	}
@@ -85,7 +85,7 @@ func TestAWakeAboutARecordTheRunWroteReachesTheRunningRun(t *testing.T) {
 
 	other := r.commentOn(t, "ceo", "c-1", "the migration also needs a down step", 8)
 	unrelated := r.commentOn(t, "ceo", "c-2", "looks good", 9)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got, want := r.filed(t), []string{first.ID.String(), other.ID.String()}; !slices.Equal(got, want) {
 		t.Fatalf("after the run opened the change, the record holds wakes %v, want the requester's comment "+
 			"and the colleague's %v, and never the one of another change, %s", got, want, unrelated.ID)

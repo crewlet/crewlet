@@ -232,7 +232,7 @@ func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
 	r := newChartRig(t)
 	asked := r.post(t, "lead", "chat:C1", "please keep the EU region", 7)
 	fact := r.post(t, "boss", "chat:C1", "the customer is on the EU region", 8)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
 	if got := r.filed(t); len(got) != 2 {
 		t.Fatalf("the record holds wakes %v, want the requester's %s and the lead's %s", got, asked.ID, fact.ID)
 	}
@@ -270,7 +270,7 @@ func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
 	if err := merged.q.Publish(ctx, merged.subject, ev); err != nil {
 		t.Fatal(err)
 	}
-	merged.e.routeSeat(ctx, "swe", merged.subject, merged.group, newRouteMemo())
+	merged.e.routeSeat(ctx, "swe", merged.subject, merged.group, newSeatRoute())
 	if got := merged.filed(t); len(got) != 0 {
 		t.Errorf("a merged burst of the requester's line and an outsider's was filed as one wake: %v", got)
 	}

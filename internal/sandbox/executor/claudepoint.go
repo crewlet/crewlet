@@ -21,7 +21,7 @@ import (
 // no hook or MCP server started. A run whose compaction is off never compacts,
 // refused or not: it ends itself as out of context (the same releases).
 
-// claudePointWait bounds the question, in the box as well ([boundedInBox]): it
+// claudePointWait bounds the question, in the box as well ([sandbox.BoundedInBox]): it
 // is one start of the harness, as the read [harnessVersionWait] bounds is. A
 // token count its API never answers holds it that long, and leaves no point.
 const claudePointWait = harnessVersionWait
@@ -70,7 +70,7 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, boundedInBox("sh -lc "+shellword.Quote(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+shellword.Quote(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: claudePointWait.Seconds()})
 	if err != nil {
 		return sandbox.BoxPoint{}, fmt.Errorf("executor: asking the box's Claude Code where it compacts: %w", err)

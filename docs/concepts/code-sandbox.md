@@ -3778,16 +3778,19 @@ closed, and the event runs as a turn of its own.
 
 **A failed check on a branch the run only pushed with git reaches it by its
 commit.** GitHub's and GitLab's name nothing else of the run's, so the engine
-asks the boxes of the seat's working runs, once per event, which of them made
-that commit, and tells that run, naming the commit: it may have pushed a newer
-one since. A box answers from git's own log of commits in the checkouts under
-its workspace, where a commit it made reads otherwise than one it fetched or
-checked out; no git is run and nothing is installed in them. A box that cannot be
-asked (gone, paused, silent, on another node) hides no maker another box names.
-Where no box says it made the commit, or two do, the event goes to the next
-closest run, or runs as a turn of its own, after ten seconds at most. So does one
+asks the boxes of the seat's working runs which of them made that commit, once
+however many checks fail on it, and tells that run, naming the commit: it may
+have pushed a newer one since. A box answers from git's own log of commits in the
+checkouts under its workspace, their worktrees and submodules, where a commit it
+made reads otherwise than one it fetched or checked out; no git is run and
+nothing is installed in them. A box that cannot be asked (gone, paused, silent, on
+another node) hides no maker another box names, and is asked again for its run's
+next job. Where no box says it made the commit, or two do, the event goes to the
+next closest run, or runs as a turn of its own, after ten seconds at most; the
+seat's other messages do not wait for the answer. The same holds for a commit
 whose checkout keeps no such log (`core.logAllRefUpdates` off, a reftable
-repository) or lies outside the workspace.
+repository), lies outside the workspace or was removed since, and for GitLab's
+merged results pipelines, which name the merge commit GitLab made and no box did.
 
 **What asks for a turn of its own gets one**: a mention in a description, a
 question put for a decision and its answer, an access review, an atlas entry to
