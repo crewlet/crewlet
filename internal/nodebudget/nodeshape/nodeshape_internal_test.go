@@ -5,6 +5,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -96,22 +97,23 @@ func TestANodeCountsTheCopiesItMakesOfItsBackups(t *testing.T) {
 	}
 }
 
-// A SET node.max_box_runs IS THE RUNS A NODE'S BOXES' LINE HOLDS; unset, the
-// line's floor is one.
+// A LIMIT ON A NODE'S BOXES MOVES NO LINE OF ITS MEMORY: node.boxes says when a run
+// may start, and what it leaves is for what else the machine runs, so the engine's
+// readings and Gitlet's lanes never grow into it.
 //
-// Mutation: leave it out of the node.
-func TestANodesBoxLineHoldsTheRunsItsConfigurationNames(t *testing.T) {
+// Mutation: hold the boxes' line to node.boxes.max_memory_mib.
+func TestALimitOnItsBoxesMovesNoLineOfANode(t *testing.T) {
 	t.Parallel()
-	floor := func(set int) int64 {
+	lines := func(limit config.NodeBoxes) nodebudget.Lines {
 		boot := &config.Bootstrap{}
-		boot.Node.MaxBoxRuns = set
+		boot.Node.Boxes = limit
 		n := Node(boot.Profile("node-a"), boot, 4)
 		n.Runs = claudeDirect
-		bytes, _ := n.BoxFloor()
-		return bytes
+		return n.WithSets(32*gibi, 4, 0)
 	}
-	if one, three := floor(0), floor(3); one == 0 || three != 3*one {
-		t.Errorf("node.max_box_runs 3 keeps a boxes' line of %d bytes and unset %d, want three runs and one", three, one)
+	free, held := lines(config.NodeBoxes{}), lines(config.NodeBoxes{MaxCores: 1, MaxMemoryMiB: 2048})
+	if free.Boxes == 0 || held != free {
+		t.Errorf("node.boxes of one core and 2 GiB keeps lines %+v, want what an unset one keeps, %+v", held, free)
 	}
 }
 

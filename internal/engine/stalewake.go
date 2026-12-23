@@ -6,9 +6,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -21,49 +23,120 @@ import (
 // dependent it names was finished, removed or no longer waits on the item; an
 // `unblocked` one also once its item is blocked again. A flow notice, told to
 // a lead, is moot once its item was finished or removed or has left the state
-// it told of, judged only where the read can tell ([worklet.FlowLeft]). Words
-// are never moot.
+// it told of, judged only where the read can tell ([worklet.FlowLeft]). The
+// notice that the seat's own task was handed on is moot from the start: it is for
+// a run at work on the task. Words are never moot.
 
 // dropStaleWakes is [Dispatcher.StaleWakes]: evs less the state notices whose
-// relation ended, each logged.
-func (e *Engine) dropStaleWakes(ctx context.Context, handle string, evs []*events.Event) []*events.Event {
-	tasks := e.wakeTasks
+// relation ended, each logged, and which of those left are moot all the same.
+//
+// THE NOTICE THAT TELLS THE END IS LEFT: it asks for no turn, but it is news to a
+// run at work on the item, which hears it before the dispatcher lets go of it.
+func (e *Engine) dropStaleWakes(ctx context.Context, handle string,
+	evs []*events.Event) (left, ends []*events.Event) {
+
+	tasks := e.taskReads()
 	if tasks == nil {
-		if e.router == nil {
-			return evs
-		}
-		tasks = e.router.Work()
+		return evs, nil
 	}
 	return staleWakes(ctx, tasks, worklet.TrackerNow(e.FleetTime()), handle, evs)
 }
 
-// moot reports whether ev is a state notice of a relation that ended since, which
-// no run is told of and dispatch drops ([Engine.dropStaleWakes]). THE NOTICE THAT
-// TELLS THE END IS NEWS to a run at work on the item: dispatch drops it because it
-// asks for no turn, and the run hears it first.
-func (e *Engine) moot(ctx context.Context, handle string, ev *events.Event) bool {
-	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && worklet.TellsAnEnd(n) {
-		return false
+// taskReads is the tracker a seat's task is judged on, nil on a node that reads none.
+func (e *Engine) taskReads() taskReader {
+	if e.wakeTasks != nil {
+		return e.wakeTasks
 	}
-	return len(e.dropStaleWakes(ctx, handle, []*events.Event{ev})) == 0
+	if e.router == nil {
+		return nil
+	}
+	return e.router.Work()
+}
+
+// taskLeftFor is the read of how run's task ended for its seat since the run began
+// ([worklet.LeftSeat]), for the brief of whatever carries its turn on: a notice of it
+// may have found the run waiting, its box gone, or its record full. Nil for a run on
+// no task of the tracker.
+func (e *Engine) taskLeftFor(run sandbox.PendingRun) func(context.Context) (*prompts.TaskLeft, error) {
+	tasks, item := e.taskReads(), run.WorkItem
+	if tasks == nil || item == nil || item.Backend != types.WorkWorklet || item.ID == "" {
+		return nil
+	}
+	return func(ctx context.Context) (*prompts.TaskLeft, error) {
+		detail, err := tasks.Task(ctx, item.ID, worklet.DetailWants{History: true},
+			statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)})
+		if errors.Is(err, worklet.ErrNoTask) {
+			// PURGED, its history with it.
+			return &prompts.TaskLeft{Key: item.Key, Removed: true}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, run.CreatedAt)
+		if !ok {
+			return nil, nil
+		}
+		return &prompts.TaskLeft{Key: left.Key, Finished: string(left.Status), Removed: left.Removed,
+			Holder: left.Holder, By: left.By}, nil
+	}
+}
+
+// moot reports whether ev is a state notice of a relation that ended since, which
+// no run is told of and dispatch drops ([Engine.dropStaleWakes]).
+func (e *Engine) moot(ctx context.Context, handle string, ev *events.Event) bool {
+	left, _ := e.dropStaleWakes(ctx, handle, []*events.Event{ev})
+	return len(left) == 0
 }
 
 // staleWakes is [Engine.dropStaleWakes] over tasks, each item's flow read at
 // now ([worklet.TrackerNow]).
 func staleWakes(ctx context.Context, tasks taskReader, now time.Time, handle string,
-	evs []*events.Event) []*events.Event {
-	out := evs[:0:0]
+	evs []*events.Event) (left, ends []*events.Event) {
+	left = evs[:0:0]
 	for _, ev := range evs {
 		item, reason, why := staleWake(ctx, tasks, now, handle, ev)
 		if why == "" {
-			out = append(out, ev)
+			left = append(left, ev)
 			continue
 		}
-		log.InfoContext(ctx, "work_wake_stale", "seat", handle, "event", ev.ID.String(),
-			"item", item, "reason", string(reason), "why", why,
-			"detail", "the item no longer asks anything of this seat; no turn runs for this wake")
+		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && worklet.TellsAnEnd(n) && why != holdsAgain {
+			left, ends = append(left, ev), append(ends, ev)
+			continue
+		}
+		noteStale(ctx, handle, ev, item, reason, why)
 	}
-	return out
+	return left, ends
+}
+
+// tellsOwnEnd reports whether ev is a state notice that a task the seat held is over
+// for it ([worklet.TellsAnEnd]): done with, or handed on. A task it FILED or was
+// mentioned on, finished, is no such notice: that asks it to check the outcome, or to
+// answer.
+func tellsOwnEnd(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	if !ok {
+		return false
+	}
+	reason, state := worklet.StateNotice(n)
+	return worklet.HandedOn(n) || state && reason.Held() && worklet.TellsAnEnd(n)
+}
+
+// noteStale logs ev, a wake about item under reason, dropped as why.
+func noteStale(ctx context.Context, handle string, ev *events.Event, item string, reason worklet.Reason, why string) {
+	log.InfoContext(ctx, "work_wake_stale", "seat", handle, "event", ev.ID.String(),
+		"item", item, "reason", string(reason), "why", why,
+		"detail", "the item no longer asks anything of this seat; no turn runs for this wake")
+}
+
+// noteUnheard logs the notices of an end that no run of the seat was at work to
+// hear, dropped as any other wake about an item that is over.
+func noteUnheard(ctx context.Context, handle string, ends []*events.Event) {
+	for _, ev := range ends {
+		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok {
+			noteStale(ctx, handle, ev, n.Metadata[worklet.MetaTaskID], worklet.Reason(n.Metadata[worklet.MetaVia]),
+				"it told the item's end, and no run of the seat is at work on it")
+		}
+	}
 }
 
 // staleWake names ev's item, its reason and why the wake is moot, or "" for a
@@ -76,6 +149,9 @@ func staleWake(ctx context.Context, tasks taskReader, now time.Time, handle stri
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	if !ok {
 		return "", "", ""
+	}
+	if worklet.HandedOn(n) {
+		return handedOnWake(ctx, tasks, handle, n, ev)
 	}
 	reason, state := worklet.StateNotice(n)
 	told, flow := worklet.WakeFlow(n.Metadata)
@@ -115,6 +191,31 @@ func staleWake(ctx context.Context, tasks taskReader, now time.Time, handle stri
 		return item, reason, "its dependents ended"
 	}
 	return "", "", ""
+}
+
+// holdsAgain is why the notice of a hand-off tells its seat no end any more.
+const holdsAgain = "the seat holds it again"
+
+// handedOnWake is [staleWake] for ev, the notice n that a task went from handle. It
+// is ALWAYS MOOT, a read that settles nothing included: it asks for no turn, and one
+// started from it would work on a task that is not the seat's.
+func handedOnWake(ctx context.Context, tasks taskReader, handle string,
+	n *types.ExternalNotification, ev *events.Event) (item string, reason worklet.Reason, why string) {
+
+	item, reason, why = n.Metadata[worklet.MetaTaskID], worklet.ReasonUnassigned, "reassigned"
+	at, err := statelog.ParsePosition(notify.TriggerOf(ev))
+	if item == "" || err != nil || at.IsZero() {
+		return item, reason, why
+	}
+	detail, err := tasks.Task(ctx, item, worklet.DetailWants{},
+		statelog.FloorAt(statelog.DefaultReadLevel(statelog.SurfaceSeat), at))
+	if ended := taskEnded(detail, err); ended != "" {
+		return item, reason, ended
+	}
+	if err == nil && detail.Task.Assignee == handle {
+		why = holdsAgain
+	}
+	return item, reason, why
 }
 
 // taskEnded is why a task a read answered with err is over, "removed" or

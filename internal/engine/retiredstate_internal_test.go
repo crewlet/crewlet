@@ -150,7 +150,9 @@ func TestAParkedRunIsSettledWhenItsItemCloses(t *testing.T) {
 	}{
 		{name: "done", item: worklet7, tasks: taskAt(worklet.StatusDone), settled: true},
 		{name: "cancelled", item: worklet7, tasks: taskAt(worklet.StatusCancelled), settled: true},
-		{name: "removed", item: worklet7, tasks: taskErr{worklet.ErrNoTask}, settled: true},
+		{name: "purged", item: worklet7, tasks: taskErr{worklet.ErrNoTask}, settled: true},
+		{name: "in the trash", item: worklet7, tasks: &staleTasks{tasks: map[string]worklet.Task{"task-7": {
+			Status: worklet.StatusInProgress, Removed: &worklet.Tombstone{By: "ceo"}}}}, settled: true},
 		{name: "in progress", item: worklet7, tasks: taskAt(worklet.StatusInProgress)},
 		{name: "on another tracker", item: &types.WorkItem{Backend: types.WorkJira, ID: "10042"},
 			tasks: taskAt(worklet.StatusDone)},

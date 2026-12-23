@@ -340,7 +340,7 @@ func TestADepartureTellsEachLeadOnceOfItsUnownedWork(t *testing.T) {
 		}
 		var byParser, byRows []string
 		for _, p := range parsed {
-			if !p.Held {
+			if !p.Held && worklet.Reason(p.Metadata[worklet.MetaVia]) != worklet.ReasonUnassigned {
 				byParser = append(byParser, p.To.Handle)
 			}
 		}

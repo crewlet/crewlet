@@ -93,7 +93,7 @@ func hermesGateCommand(paths Paths, model string, wait time.Duration) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`hskip() { printf 'crewlet: %%s\n' "$1" >> "$rr/skipped" && : > "$rr/%s" || exit 1; }`, hermesNestedOff)
-	line(`  hnone() { hskip "no repository below the working directory is handed its instructions and skills: $1" && echo '{}' > %s || exit 1; }`,
+	line(`  hnone() { hskip "no repository in the workspace is handed its instructions and skills: $1" && echo '{}' > %s || exit 1; }`,
 		gate)
 	line(`  if ! "$rh" -adapter hermes-peek -config %s < /dev/null > %s; then hnone 'the note helper could not name them'; else`,
 		q(paths.HermesCheckoutLaunch()), peek)

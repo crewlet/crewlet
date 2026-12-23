@@ -573,17 +573,17 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the budget the waiter recounts",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.BoxBudget() },
 	}},
-	"MemoryWaits": {{
-		name: "the launches waiting for the box line, read for an alarm",
-		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.MemoryWaits() },
+	"RoomWaits": {{
+		name: "the launches waiting for room on the node, read for an alarm",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.RoomWaits() },
 	}},
 	"BoxPass": {{
 		// A recount reads the rows it is handed and moves none of them.
 		name:    "a pass recounting what this run's box holds",
-		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(4, nil) },
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
 		call: func(t *testing.T, rig *coordRig) {
 			run, _, _ := rig.pending.Get(t.Context(), "t1")
-			run.BoxWeight = 4
+			run.BoxRoom = memoryRoom(4)
 			budget := rig.coordinator.BoxBudget()
 			rig.coordinator.BoxPass(t.Context(), budget.Mark(), []PendingRun{run})
 		},
@@ -1326,11 +1326,11 @@ func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID string, at tim
 	return s.inner.MarkBoxPaused(ctx, turnID, at)
 }
 
-func (s *refusingStore) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
-	if s.called("MarkMemoryWait") {
+func (s *refusingStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {
+	if s.called("MarkRoomWait") {
 		return errRefusedCall
 	}
-	return s.inner.MarkMemoryWait(ctx, turnID, at)
+	return s.inner.MarkRoomWait(ctx, turnID, at)
 }
 
 func (s *refusingStore) ReleaseBox(ctx context.Context, turnID string) error {

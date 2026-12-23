@@ -178,6 +178,7 @@ func TestAMootStateNoticeJoinsNoRun(t *testing.T) {
 	held := worklet.StatusInProgress
 	task := itemTask("t-1", held)
 	removal := worklet.Wake{Kind: worklet.ChangeRemoved, Before: task, After: task}.Notify(nil)
+	handOff, _ := endedItem(endings["handed to somebody"])
 	for name, c := range map[string]struct {
 		notice   *worklet.Notify
 		assignee string
@@ -192,6 +193,7 @@ func TestAMootStateNoticeJoinsNoRun(t *testing.T) {
 		"could not be read":         {statusNotice("t-1", nil), "qa", held, true, true, true},
 		"the notice of its end":     {cancelledTask("t-1", "swe"), "swe", worklet.StatusCancelled, false, true, false},
 		"the notice of its removal": {removal, "swe", "", false, true, false},
+		"the notice of a hand-off":  {handOff, "qa", held, false, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -211,8 +213,10 @@ func TestAMootStateNoticeJoinsNoRun(t *testing.T) {
 			if told := toldOf(r, ev); told != "" {
 				t.Errorf("its writer is told %q", told)
 			}
-			if kept := len(r.e.dropStaleWakes(t.Context(), "swe", []*events.Event{ev})); (kept == 1) != c.runs {
-				t.Errorf("dispatch keeps %d, want one: %v", kept, c.runs)
+			left, ends := r.e.dropStaleWakes(t.Context(), "swe", []*events.Event{ev})
+			if (len(left) == 1) != c.joins || (len(left) > len(ends)) != c.runs {
+				t.Errorf("dispatch leaves %d, %d of them an end's; want one left: %v, for a turn: %v",
+					len(left), len(ends), c.joins, c.runs)
 			}
 		})
 	}

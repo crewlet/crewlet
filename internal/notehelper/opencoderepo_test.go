@@ -24,17 +24,17 @@ func openCodeSpec(skills string) checkoutSpec {
 		ListedAs: listedOpenCode}
 }
 
-// openCodeLaunch runs checkout-launch in r's working directory under
+// openCodeLaunch runs checkout-launch over r's workspace under
 // OpenCode's spec.
 func (r repoRun) openCodeLaunch(t *testing.T) {
 	t.Helper()
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: openCodeSpec(r.skills)})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: openCodeSpec(r.skills)})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil || errs.Len() > 0 {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 }
@@ -128,13 +128,13 @@ func TestACopyNeverTakesTheNameOfASkillTheHarnessListsElsewhere(t *testing.T) {
 	deep := skillWalkOptions{Depth: 6}
 	spec.HomeSkills = []skillDirSlot{{Dir: filepath.Join(home, "skills"), Recursive: true, skillWalkOptions: deep},
 		{Dir: filepath.Join(r.work, ".opencode/skills"), Recursive: true, skillWalkOptions: deep}}
-	raw, _ := json.Marshal(launchConfig{State: r.state, Agents: r.agents, checkoutSpec: spec})
+	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents, checkoutSpec: spec})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err := checkoutLaunch(config, r.work, strings.NewReader(""), &errs, os.Getenv); err != nil {
+	if err := checkoutLaunch(config, strings.NewReader(""), &errs, os.Getenv); err != nil {
 		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
 	}
 	skill := func(name string) string { return "---\nname: " + name + "\ndescription: " + name + ".\n---\n" }

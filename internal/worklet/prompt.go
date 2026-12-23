@@ -255,6 +255,9 @@ func happened(kind ChangeKind, meta map[string]string, reason Reason) (did strin
 			return "A task you are assigned to changed.", false
 		}
 	case ReasonUnassigned:
+		if meta[MetaAssignee] == "" {
+			return "A task you were assigned to was taken off you, and nobody holds it now.", false
+		}
 		return "A task you were assigned to went to somebody else.", false
 	case ReasonReporter:
 		return "A task you filed changed.", false

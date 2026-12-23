@@ -61,13 +61,13 @@ func TestRunTurnReportsTheWaitingMessagesItsThreadShowedIt(t *testing.T) {
 		t.Fatalf("the turn reported %v as worked through, want only M1 (%v): the dispatch "+
 			"records exactly this, and a retried M1 is dropped on it", res.WorkedThrough, want)
 	}
-	// AND EVERY MESSAGE OF ANOTHER'S THE BLOCK HELD, answered by the turn or not.
+	// AND EVERY OTHER MESSAGE OF ANOTHER'S THE BLOCK HELD: M1's own key drops it.
 	var shown []string
-	for _, id := range []string{"1.0", "1.1", "1.2"} {
+	for _, id := range []string{"1.0", "1.2"} {
 		shown = append(shown, chatShownKey(slack.Backend, "C0ENG", id, ""))
 	}
 	if !slices.Equal(res.ShownThrough, shown) {
-		t.Errorf("the turn reported %v as shown, want every message but the seat's own (%v)", res.ShownThrough, shown)
+		t.Errorf("the turn reported %v as shown, want every message but the seat's own and the answered one (%v)", res.ShownThrough, shown)
 	}
 }
 

@@ -1,0 +1,435 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/ledger"
+	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// endedItem is swe's item t-1 as a person's change ended it for swe, with the
+// notice of that change and the tracker that reads it so.
+func endedItem(end ending) (*worklet.Notify, *staleTasks) {
+	before := itemTask("t-1", worklet.StatusInProgress)
+	after := before
+	end.change(&after)
+	tasks := &staleTasks{tasks: map[string]worklet.Task{"t-1": after}}
+	if end.kind == worklet.ChangeRemoved {
+		delete(tasks.tasks, "t-1")
+	}
+	return worklet.Wake{Kind: end.kind, Before: before, After: after}.Notify(nil), tasks
+}
+
+// ending is one way a task ends for the seat that held it.
+type ending struct {
+	kind   worklet.ChangeKind
+	change func(*worklet.Task)
+}
+
+// endings are the ways a task ends under a run at work on it: it is over, or it is
+// the seat's no longer.
+var endings = map[string]ending{
+	"cancelled":          {worklet.ChangeStatus, intoStatus(worklet.StatusCancelled)},
+	"finished":           {worklet.ChangeStatus, intoStatus(worklet.StatusDone)},
+	"removed":            {worklet.ChangeRemoved, func(*worklet.Task) {}},
+	"handed to somebody": {worklet.ChangeAssignee, func(task *worklet.Task) { task.Assignee = "qa" }},
+	"left to nobody":     {worklet.ChangeAssignee, func(task *worklet.Task) { task.Assignee = "" }},
+}
+
+func intoStatus(status worklet.Status) func(*worklet.Task) {
+	return func(task *worklet.Task) { task.Status, task.StatusGroup = status, status.Group() }
+}
+
+// endDispatcher is swe's dispatcher over r's engine, its stale notices and its
+// runs both asked, whose turns are counted in ran by the wakes each started on.
+func endDispatcher(r *routerRig, ran *[][]string) *Dispatcher {
+	return &Dispatcher{
+		Conditions: func(string) inbox.Conditions {
+			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true, SandboxAwaitsAnswer: true}
+		},
+		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now, NoteDeferred: func(string) {},
+		StaleWakes: r.e.dropStaleWakes, Beside: r.e.beside, SetAside: r.e.setAside, HoldAside: r.e.holdAside,
+		Turn: func(_ context.Context, req Request) (turn.Result, error) {
+			*ran = append(*ran, wakeIDsOf(req.Events))
+			return turn.Result{Decision: phase.Done}, nil
+		},
+	}
+}
+
+// BELOW THE SEAT'S CAP A RUN HEARS THAT ITS TASK IS OVER. There the dispatcher takes
+// the notice, not the router, and it both drops the notices of work that is over and
+// hands a run what is about its work: the run is told, no turn starts from it, and
+// none does once the run has left either.
+//
+// Mutation: drop the end's own notice with the others, before the seat's runs are
+// asked, and no run is ever told; keep it past them, and a turn starts on a task that
+// is over.
+func TestBelowTheCapARunHearsThatItsTaskEnded(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newItemRig(t)
+			coordinator := besideRigOf(t, r, 3)
+			notice, tasks := endedItem(how)
+			r.e.wakeTasks = tasks
+			ran := subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) { d.StaleWakes = r.e.dropStaleWakes })
+			ev := r.tracked(t, "op", "ceo", notice, 40)
+			if filed := r.filed(t); !slices.Equal(filed, []string{ev.ID.String()}) {
+				t.Errorf("the run is handed %v, want the notice of its task's end", filed)
+			}
+			runLeaves(t, r, coordinator)
+			if got := ran(); len(got) != 0 {
+				t.Errorf("turns ran on %v, want none on a task that is over", got)
+			}
+		})
+	}
+}
+
+// A COMPLETED TURN THAT READ PAST AN END HIDES IT FROM NO RUN: that turn was another, and
+// the one at work on the task is told all the same, no turn starting from it then or later.
+// Where the task is the seat's again, the notice is what it always was, read already.
+//
+// Mutations: let the seen-through mark drop the notice, and the run works on; keep it
+// whatever became of the task, and a turn starts on what a turn has read.
+func TestATurnThatReadPastAnEndHidesItFromNoRun(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		for _, over := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, still over %v", name, over), func(t *testing.T) {
+				t.Parallel()
+				r := newItemRig(t)
+				coordinator := besideRigOf(t, r, 3)
+				notice, tasks := endedItem(how)
+				if !over {
+					tasks = &staleTasks{tasks: map[string]worklet.Task{"t-1": itemTask("t-1", worklet.StatusInProgress)}}
+				}
+				r.e.wakeTasks = tasks
+				ran := subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) {
+					d.StaleWakes, d.SeenThrough = r.e.dropStaleWakes, r.seen
+				})
+				at, conversation := seenAt(trackerNotice(t, r.e.notify.registry, "op", "t-1", "ceo", worklet.AuthorHuman,
+					notice, 40, "swe"))
+				if err := r.seen.Advance(t.Context(), "swe", conversation, at); err != nil {
+					t.Fatal(err)
+				}
+				ev, want := r.tracked(t, "op", "ceo", notice, 40), []string(nil)
+				if over {
+					want = []string{ev.ID.String()}
+				}
+				if filed := r.filed(t); !slices.Equal(filed, want) {
+					t.Errorf("the run is handed %v, want %v", filed, want)
+				}
+				runLeaves(t, r, coordinator)
+				if got := ran(); len(got) != 0 {
+					t.Errorf("turns ran on %v, want none on what a turn has read", got)
+				}
+			})
+		}
+	}
+}
+
+// WHERE NO RUN WORKS ON WHAT ENDED, ITS NOTICE STARTS NO TURN, and what came with it
+// does: a person's words on the task run a turn that is not started on the notice.
+//
+// Mutation: keep the notice where no run took it, and a turn starts on it.
+func TestAnEndNoRunWorksOnStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := chartRigFor(t, newRouterRigFor(t, "lead", "chat:C1"))
+			besideRigOf(t, r, 3)
+			notice, tasks := endedItem(how)
+			r.e.wakeTasks = tasks
+			end := trackerNotice(t, r.e.notify.registry, "op-end", "t-1", "qa", worklet.AuthorHuman, notice, 41, "swe")
+			words := trackerNotice(t, r.e.notify.registry, "op-words", "t-1", "qa", worklet.AuthorHuman,
+				personMention("t-1", "c-1"), 40, "swe")
+			var ran [][]string
+			d := endDispatcher(r, &ran)
+			if got := d.Dispatch(t.Context(), "swe", []*events.Event{end}); got.Outcome != queue.OutcomeAck || len(ran) != 0 {
+				t.Errorf("the notice alone answered %v and ran %v, want acked unrun", got.Outcome, ran)
+			}
+			d.Dispatch(t.Context(), "swe", []*events.Event{words, end})
+			if len(ran) != 1 || !slices.Equal(ran[0], []string{words.ID.String()}) {
+				t.Errorf("turns ran on %v, want one on the words alone", ran)
+			}
+			if filed := r.filed(t); len(filed) != 0 {
+				t.Errorf("a run at work on something else is handed %v", filed)
+			}
+		})
+	}
+}
+
+// THE NOTICE OF AN END IS NOBODY'S ANSWER, AND LOSES NONE. A run parked on a question
+// is offered what a person wrote and never the notice beside it, which is newer and
+// would lend it its instant and its text; and the notice outlives the answer it came
+// with, so the run that carries on is told. A delivery that comes back, its node gone
+// before it was settled, gives the answer once and still tells the end.
+//
+// Mutations: offer the whole delivery, and the notice is part of the answer; settle it
+// with the answer, and the run is never told.
+func TestTheNoticeOfAnEndIsNobodysAnswer(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newItemRig(t)
+			besideRigOf(t, r, 3)
+			notice, tasks := endedItem(how)
+			r.e.wakeTasks = tasks
+			words := trackerNotice(t, r.e.notify.registry, "op-words", "t-1", "ceo", worklet.AuthorHuman,
+				personMention("t-1", "c-1"), 40, "swe")
+			end := trackerNotice(t, r.e.notify.registry, "op-end", "t-1", "ceo", worklet.AuthorHuman, notice, 41, "swe")
+			var ran, offered [][]string
+			d := endDispatcher(r, &ran)
+			d.Answer = func(_ context.Context, _ string, reply sandbox.Reply) (sandbox.AnswerDisposition, error) {
+				offered = append(offered, wakeIDsOf(reply.Events))
+				return sandbox.AnswerConsumed, nil
+			}
+			for _, delivery := range []string{"the first time", "come back"} {
+				got := d.Dispatch(t.Context(), "swe", []*events.Event{words, end})
+				if got.Outcome != queue.OutcomeAside {
+					t.Errorf("%s: the delivery answered %v, want set aside for the run", delivery, got.Outcome)
+				}
+				if len(offered) != 1 || !slices.Equal(offered[0], []string{words.ID.String()}) {
+					t.Errorf("%s: the answers offered are %v, want the words alone, once", delivery, offered)
+				}
+				if filed := r.filed(t); !slices.Equal(filed, []string{end.ID.String()}) {
+					t.Errorf("%s: the run is handed %v, want the end alone", delivery, filed)
+				}
+			}
+			d.Dispatch(t.Context(), "swe", []*events.Event{end})
+			if len(offered) != 1 || len(ran) != 0 {
+				t.Errorf("the notice alone was offered as an answer or ran a turn: %v, %v", offered, ran)
+			}
+		})
+	}
+}
+
+// A TASK THAT IS THE SEAT'S AGAIN ENDED FOR NOBODY. The notice that it went to
+// somebody else, read once the seat holds it again, tells a run nothing and starts no
+// turn; read while nobody can say who holds it, it is told, and still starts none.
+//
+// Mutations: tell the end whoever holds the task now, and the run stops work that is
+// its own; keep the notice a read could not settle for a turn, and one starts on a
+// colleague's task.
+func TestAHandOffTakenBackIsNoEnd(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ failing, told bool }{
+		"the seat holds it again": {false, false}, "could not be read": {true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newItemRig(t)
+			notice, _ := endedItem(endings["handed to somebody"])
+			r.e.wakeTasks = &staleTasks{failing: map[string]bool{"t-1": c.failing},
+				tasks: map[string]worklet.Task{"t-1": itemTask("t-1", worklet.StatusInProgress)}}
+			ev := r.tracked(t, "op", "ceo", notice, 40)
+			r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
+			if told := slices.Contains(r.filed(t), ev.ID.String()); told != c.told {
+				t.Errorf("the run is told of the hand-off: %v, want %v", told, c.told)
+			}
+			left, ends := r.e.dropStaleWakes(t.Context(), "swe", []*events.Event{ev})
+			if (len(ends) == 1) != c.told || len(left) != len(ends) {
+				t.Errorf("dispatch leaves %d, %d of them an end's; want an end: %v, and nothing for a turn",
+					len(left), len(ends), c.told)
+			}
+		})
+	}
+}
+
+// startRunOn puts a second run of swe's on the store, turn's, working item from a
+// conversation of its own.
+func (r *routerRig) startRunOn(t *testing.T, turn, item string) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := r.store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe",
+		Role: "SWE", Harness: "claude-code", TraceID: "tr-" + turn, CreatedAt: time.Now().UTC(), Requester: "lead",
+		ConversationKey: "chat:" + turn, WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: item, Key: "ENG-1"},
+		Steer: sandbox.RunSteer{Seat: r.runs.anchor(turn, sweAgent, "swe")}}, sandbox.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.store.MarkSuspended(ctx, turn,
+		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+		t.Fatalf("MarkSuspended = %v, %v", ok, err)
+	}
+}
+
+// EVERY RUN OF THE SEAT ON A TASK HEARS THAT IT IS OVER, once each: the one working in
+// the task's own conversation, and one that came to it from elsewhere. One on another
+// task hears nothing, and one that waits on a person is not waited for: it is told as
+// it is carried on. What a person writes there still goes to one run.
+//
+// Mutations: stop at the first run that takes the notice, and the second works on; wait for
+// the run that takes none, and neither is told.
+func TestEveryRunOnATaskHearsThatItEnded(t *testing.T) {
+	t.Parallel()
+	for name, how := range endings {
+		for _, capped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, at the cap %v", name, capped), func(t *testing.T) {
+				t.Parallel()
+				r := newItemRig(t)
+				r.startRunOn(t, "run-2", "t-1")
+				r.startRunOn(t, "run-3", "t-2")
+				r.startRunOn(t, "run-4", "t-1")
+				r.park(t, "run-4", sandboxtest.Question("which region?", sandbox.AskToRequester), "lead")
+				notice, tasks := endedItem(how)
+				r.e.wakeTasks = tasks
+				r.tracked(t, "op", "ceo", notice, 40)
+				r.tracked(t, "op-words", "ceo", personMention("t-1", "c-1"), 41)
+				memo := newRouteMemo()
+				for range 2 {
+					mail, err := r.q.Backlog(t.Context(), r.subject, r.group, routeReadLimit)
+					if err != nil {
+						t.Fatal(err)
+					}
+					runs, err := r.store.ListActiveForSeat(t.Context(), "swe")
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, ev := range mail {
+						if answered, _ := r.e.routeWake(t.Context(), "swe", runs, ev, nil, capped, memo, nil); !answered {
+							t.Errorf("the message %s was left undecided", ev.ID)
+						}
+					}
+				}
+				for turn, want := range map[string]int{"run-1": 2, "run-2": 1, "run-3": 0, "run-4": 0} {
+					if got := r.heldBy(t, turn); got != want {
+						t.Errorf("%s holds %d messages, want %d", turn, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A RUN CARRIED ON READS WHAT BECAME OF ITS TASK, for whichever tracker task it works on:
+// one over, one removed with its history, one a colleague holds now. A run on no task
+// of the tracker reads none, and a read that fails is an error, never "still yours".
+//
+// Mutation: answer nothing for a task that is gone, and the run works on.
+func TestACarriedOnRunReadsWhatBecameOfItsTask(t *testing.T) {
+	t.Parallel()
+	began := time.Now().UTC()
+	run := sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", CreatedAt: began,
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1"}}
+	over := itemTask("t-1", worklet.StatusCancelled)
+	over.Key, over.StatusEnteredAt = "ENG-1", began.Add(time.Minute)
+	for name, c := range map[string]struct {
+		tasks *staleTasks
+		want  *prompts.TaskLeft
+		fails bool
+	}{
+		"cancelled": {tasks: &staleTasks{tasks: map[string]worklet.Task{"t-1": over}},
+			want: &prompts.TaskLeft{Key: "ENG-1", Finished: "cancelled"}},
+		"gone": {tasks: &staleTasks{}, want: &prompts.TaskLeft{Key: "ENG-1", Removed: true}},
+		"still its seat's": {tasks: &staleTasks{tasks: map[string]worklet.Task{
+			"t-1": itemTask("t-1", worklet.StatusInProgress)}}},
+		"not read": {tasks: &staleTasks{failing: map[string]bool{"t-1": true}}, fails: true},
+	} {
+		e := &Engine{wakeTasks: c.tasks}
+		got, err := e.taskLeftFor(run)(t.Context())
+		if (err != nil) != c.fails || (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("a run whose task is %s reads %+v, %v; want %+v, failing %v", name, got, err, c.want, c.fails)
+		}
+	}
+	elsewhere := run
+	elsewhere.WorkItem = &types.WorkItem{Backend: types.WorkJira, ID: "t-1"}
+	if (&Engine{wakeTasks: &staleTasks{}}).taskLeftFor(elsewhere) != nil {
+		t.Error("a run on another tracker's item reads the engine's own tracker")
+	}
+}
+
+// stoppedRun is the phases of a turn whose run ended having done nothing, counting the
+// rounds it is sent back for.
+type stoppedRun struct{ rounds int }
+
+func (s *stoppedRun) Resume(context.Context, []ledger.Iteration) (turn.Work, turn.Surface, error) {
+	return turn.Work{Outcome: turn.OutcomeNoAction, Summary: "the task is over, so I stopped"}, turn.Surface{}, nil
+}
+
+func (s *stoppedRun) Execute(context.Context, int, string, []ledger.Iteration) (turn.Work, turn.Surface, error) {
+	s.rounds++
+	return turn.Work{Outcome: turn.OutcomeNoAction, Summary: "still nothing to do"}, turn.Surface{}, nil
+}
+
+func (s *stoppedRun) Review(context.Context, int, turn.Work, []ledger.Iteration) (turn.Review, error) {
+	return turn.Review{Decision: phase.Done}, nil
+}
+
+// A RUN TOLD THAT ITS TASK IS OVER MAY STOP. The notice asks for no answer and no act,
+// so the turn owes nothing for it: a run that stops ends its turn, with no round more
+// and nothing left to run again. News of a task the seat filed for somebody else still
+// asks it to check the outcome.
+//
+// Mutations: have the end owe what an assignment does, and the run is sent back to
+// write on a task that is over; have no finished task owe anything, and nobody checks
+// what the seat filed.
+func TestARunToldItsTaskIsOverMayStop(t *testing.T) {
+	t.Parallel()
+	type told struct {
+		notice *worklet.Notify
+		tasks  *staleTasks
+		owes   bool
+	}
+	cases := map[string]told{}
+	for name, how := range endings {
+		notice, tasks := endedItem(how)
+		cases[name] = told{notice, tasks, false}
+	}
+	before := itemTask("t-1", worklet.StatusInProgress)
+	before.Assignee, before.Reporter = "qa", "swe"
+	after := before
+	after.Status, after.StatusGroup = worklet.StatusDone, worklet.StatusDone.Group()
+	cases["finished, filed by the seat"] = told{
+		worklet.Wake{Kind: worklet.ChangeStatus, Before: before, After: after}.Notify(nil),
+		&staleTasks{tasks: map[string]worklet.Task{"t-1": after}}, true}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newItemRig(t)
+			r.e.wakeTasks = c.tasks
+			ev := r.tracked(t, "op", "ceo", c.notice, 40)
+			r.readWakes(t, 1)
+			row := mustRow(t, r.store, "run-1")
+			for _, n := range wakeItems(row.Steer.Notes) {
+				for _, w := range r.runs.openWakes("run-1", n) {
+					if w.OwesAnswer != c.owes {
+						t.Errorf("the run is told it asks for something: %v, want %v", w.OwesAnswer, c.owes)
+					}
+				}
+			}
+			run := &stoppedRun{}
+			res, err := turn.Run(t.Context(), run, turn.Settings{MaxIterations: 3},
+				turn.Input{RunID: "run-1", Reply: parkedReply(t, r.runs, row), Resume: true, Round: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (run.rounds > 0) != c.owes || (!c.owes && res.Decision != phase.Skipped) {
+				t.Errorf("the run that stopped was sent back %d times and its turn ended %q; want sent back: %v",
+					run.rounds, res.Decision, c.owes)
+			}
+			if err := r.runs.ended(t.Context(), r.owedRow(t, `{"outcome":"completed"}`, sandbox.EndFacts{})); err != nil {
+				t.Fatal(err)
+			}
+			if left, _ := r.dispatcher().dropWorked(t.Context(), "swe", []*events.Event{ev}); (len(left) == 1) != c.owes {
+				t.Errorf("after the turn %d deliveries are left to run, want one: %v", len(left), c.owes)
+			}
+		})
+	}
+}

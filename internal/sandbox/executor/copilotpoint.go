@@ -153,6 +153,10 @@ func copilotPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk, 
 	line(`printf '%%s' %s > "$gt/home/extensions/%s/extension.mjs" || exit 70`,
 		q(strings.Replace(copilotPointQuestion, copilotPointAnswer, paths.CopilotPoint()+"/answer", 1)), copilotPointExtension)
 	line(`cd "$gt/cwd" || exit 70; gc=$(pwd -P | sed 's/[\\"]/\\&/g')`)
+	// MADE BEFORE IT STARTS: its own shell makes the file only once the fifo is
+	// open at both ends, as the loop below starts to read it, and a complaint of a
+	// missing one would be the reason a person reads in place of Copilot's.
+	line(`: > "$gt/said" || exit 70`)
 	line(`COPILOT_HOME="$gt/home" copilot %s < "$gt/in" > "$gt/said" 2> "$gt/err" &`, strings.Join(flags, " "))
 	line(`gp=$!; trap '' PIPE; exec 3> "$gt/in"`)
 	line(`printf '%%s\n' %s "{\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"session/new\",\"params\":{\"cwd\":\"$gc\",\"mcpServers\":[]}}" >&3`,

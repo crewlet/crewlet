@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -115,32 +116,36 @@ func (r *pendingRig) unlisted(n int) {
 	r.store = answering
 }
 
-// fullOfKeyGone fills seat swe's bound with captures sealed under k1 and leaves
-// the rig a node that holds k2 alone, a day and more later.
+// fullOfKeyGone fills seat swe's bound with captures sealed under k1, a day and more
+// old, and one of now under k3, which a take waits behind: the rig's node holds k2.
 func fullOfKeyGone(t *testing.T) *pendingRig {
 	t.Helper()
 	r := newPendingRig(t)
 	r.log.err = errNoNodeServes
 	r.take(r.run("t1"))
-	for i := range coord.MaxHarnessPendingCaptures - 1 {
-		c := capturedOf(1, 10)
-		c.Provenance.Turn, c.Launch, c.MintedAt = fmt.Sprintf("f%d", i), "l", r.now
-		if err := r.file(t.Context(), r.writes.OpID(c), c); err != nil {
-			t.Fatal(err)
-		}
+	for i := range coord.MaxHarnessPendingCaptures - 2 {
+		r.waits("swe", fmt.Sprintf("f%d", i), "k1", 10)
 	}
 	r.log.err = nil
-	r.ring("k2")
 	r.now = r.now.Add(harnessPendingOrphan + time.Hour)
+	r.held()
 	return r
 }
 
-// WHAT NO LIVE NODE OPENS ENDS WHERE IT WOULD COST THE SEAT ITS NEXT, and only
-// there: at the seat's bound the oldest is dropped, named on its run, and the new
-// capture waits. It is left, and the new one refused, while a live node may open
-// it (one that holds its key, or a build too old to say), while the nodes cannot
-// be read, and until this node's turns have found it so for an hour: a day since
-// the take is not a day in which it could be applied.
+// held files one more of swe's that a take waits behind: too young to be lost, and
+// sealed under k3, which the rig's node, left holding k2, does not.
+func (r *pendingRig) held() {
+	r.t.Helper()
+	r.waits("swe", "held", "k3", 10)
+	r.ring("k2")
+}
+
+// WHAT NO LIVE NODE OPENS ENDS WHERE A CAPTURE THAT MUST WAIT HAS NO ROOM: at the
+// seat's bound the oldest is dropped, named on its run, and the new one waits. It is
+// left, and the new one refused, while a live node may open it (one that holds its
+// key, or a build too old to say), while the nodes cannot be read, and until this
+// node's turns have found it so for an hour: a day since the take is not a day in
+// which it could be applied.
 //
 // Mutations, each red: end it by its age alone; take a silent node as one that
 // cannot, or one of an older build that holds its key as one that can; end it at
@@ -214,9 +219,7 @@ func TestWhatNoLiveNodeOpensEndsAtTheSeatsBound(t *testing.T) {
 		"the nodes not read as it ends": {func(r *pendingRig) {
 			r.others(lacks)
 			stands(r)
-			r.nodes = func(context.Context) (map[string]*coord.HarnessReads, error) {
-				return nil, errors.New("the store is silent")
-			}
+			r.nodes = silentNodes
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -339,17 +342,17 @@ func came(left executorkeep.LeftOuts) executorkeep.LeftOutReason {
 	return left.Files[0].Why
 }
 
-// AN END LETS SOMETHING IN, the new capture or what waits behind it, and as few end
-// as that takes: from the oldest, one that opens here is applied rather than ended,
-// at both bounds alike, and with all of them out of the way the new one applies
-// whatever its size. One a live node may open, or that may not end yet, stops it
-// there; one that fits or changes nothing ends none, and another seat's never does.
+// WHAT ENDS MAKES ROOM FOR THE NEW ONE, at both bounds alike and with as few as that
+// takes, from the oldest; and none ends where all of the lost would not make it. One
+// a live node may open, or that is not lost yet, never does, whose bytes count for
+// nothing; nor does one for a capture that is applied, that fits or that changes
+// nothing, and another seat's never does.
 //
-// Mutations, each red: end nothing where the new one gets no room; end one more than
-// it takes; judge one bound alone; end for a capture that changes nothing; pass over
-// one that may not end, or end for its sake; end one that opens here; do not drain
-// again; ask the live nodes once for all.
-func TestAnEndLetsSomethingIn(t *testing.T) {
+// Mutations, each red: end what there is though it is too little; end one more than
+// it takes; judge one bound alone; end for a capture that changes nothing; end one
+// that is not lost; count the room of one that opens here; stop at one that is held;
+// ask the live nodes once for all.
+func TestWhatEndsMakesRoomForTheNewOne(t *testing.T) {
 	t.Parallel()
 	sized := func(size int) func(*sandbox.MemoryCapture) {
 		return func(c *sandbox.MemoryCapture) { c.Changes = capturedOf(1, size).Changes }
@@ -362,6 +365,7 @@ func TestAnEndLetsSomethingIn(t *testing.T) {
 	const applied, waits, refused = "", executorkeep.LeftPending, executorkeep.LeftUnapplied
 	for name, c := range map[string]struct {
 		waits func(*pendingRig)
+		held  bool              // a take waits behind one more, though all these are lost
 		crowd bool              // the company's bound is full too
 		then  func(*pendingRig) // once the lost ones have stood
 		as    func(*sandbox.MemoryCapture)
@@ -369,24 +373,17 @@ func TestAnEndLetsSomethingIn(t *testing.T) {
 		left  int // how many wait after it, the new one among them
 		came  executorkeep.LeftOutReason
 	}{
-		"what waits behind it opens here": {waits: func(r *pendingRig) {
+		"nothing holds it up, whatever its size": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 10<<10)
 			for i := range 5 {
 				r.waits("swe", fmt.Sprintf("o%d", i+2), "k2", 1<<20)
 			}
-		}, as: sized(1200 << 10), ended: []string{"o1"}, came: applied},
-		"the next is held by a live node, and room needs both": {waits: func(r *pendingRig) {
+		}, as: sized(1200 << 10), left: 1, came: applied},
+		"the lost one is too little, before two that are held": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 100<<10)
 			r.waits("swe", "o2", "k3", 3<<20)
 			r.waits("swe", "o3", "k3", 2200<<10)
-		}, as: sized(1 << 20), ended: []string{"o1"}, left: 2, came: refused},
-		"one opens here between two lost, before one that is held": {waits: func(r *pendingRig) {
-			r.waits("swe", "o1", "k1", 10)
-			r.waits("swe", "o2", "k2", 10)
-			r.waits("swe", "o3", "k1", 10)
-			r.waits("swe", "o4", "k3", 3<<20)
-			r.waits("swe", "o5", "k3", 2300<<10)
-		}, as: sized(1 << 20), ended: []string{"o1", "o3"}, left: 2, came: refused},
+		}, as: sized(1 << 20), left: 3, came: refused},
 		"the next is lost a day too late": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 10)
 		}, then: func(r *pendingRig) {
@@ -394,22 +391,13 @@ func TestAnEndLetsSomethingIn(t *testing.T) {
 			r.waits("swe", "o3", "k1", 2300<<10)
 			r.ring("k2")
 		}, as: sized(1 << 20), left: 3, came: refused},
-		"one opens here ahead of one lost a day too late": {waits: func(r *pendingRig) {
-			r.waits("swe", "o1", "k1", 10)
-			r.waits("swe", "o2", "k2", 10)
-			r.waits("swe", "o3", "k1", 10)
-		}, then: func(r *pendingRig) {
-			r.waits("swe", "o4", "k1", 3<<20)
-			r.waits("swe", "o5", "k1", 2300<<10)
-			r.ring("k2")
-		}, as: sized(1 << 20), ended: []string{"o1"}, left: 3, came: refused},
 		"many small files, wider than their text": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 60<<10)
 			r.waits("swe", "o2", "k1", 60<<10)
 			r.waits("swe", "o3", "k1", 60<<10)
 			r.waits("swe", "o4", "k1", 3<<20)
 			r.fillTo("o5", 100<<10)
-		}, as: func(c *sandbox.MemoryCapture) {
+		}, held: true, as: func(c *sandbox.MemoryCapture) {
 			c.Changes = nil
 			for i := range 400 {
 				f := capturedOf(1, 40).Changes[0]
@@ -417,45 +405,63 @@ func TestAnEndLetsSomethingIn(t *testing.T) {
 				f.Base = &executorkeep.FileBase{Digest: f.Digest}
 				c.Changes = append(c.Changes, f)
 			}
-		}, ended: []string{"o1", "o2"}, left: 4, came: waits},
+		}, ended: []string{"o1", "o2"}, left: 5, came: waits},
 		"it fits as it is": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 100<<10)
 			r.waits("swe", "o2", "k1", 3<<20)
 			r.fillTo("o3", 30<<10)
-		}, as: sized(10), left: 4, came: waits},
-		"it changes nothing": {waits: func(r *pendingRig) { filled(r, 0) }, as: func(c *sandbox.MemoryCapture) {
+		}, held: true, as: sized(10), left: 5, came: waits},
+		"it changes nothing": {waits: func(r *pendingRig) { filled(r, 1) }, held: true, as: func(c *sandbox.MemoryCapture) {
 			c.Changes = nil
 			c.LeftOut.Add("big.md", executorkeep.LeftNoRoom)
 		}, left: coord.MaxHarnessPendingCaptures, came: executorkeep.LeftNoRoom},
 		"the company's bound, and the oldest is enough": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 64<<10)
 			r.waits("swe", "o2", "k1", 64<<10)
-		}, crowd: true, as: sized(10), ended: []string{"o1"}, left: 2, came: waits},
+		}, held: true, crowd: true, as: sized(10), ended: []string{"o1"}, left: 3, came: waits},
 		"the company's bound, and all of them are too small": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 10)
 			r.waits("swe", "o2", "k1", 10)
-		}, crowd: true, as: sized(64 << 10), ended: []string{"o1", "o2"}, came: applied},
+		}, held: true, crowd: true, as: sized(64 << 10), left: 3, came: refused},
 		"the company's bound, and only another seat's is lost": {waits: func(r *pendingRig) {
 			r.waits("ana", "o1", "k1", 64<<10)
 			r.waits("swe", "o2", "k3", 64<<10)
 		}, crowd: true, as: sized(10), left: 2, came: refused},
+		"the company's bound, and the lost one is behind one that is held": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k3", 10)
+			r.waits("swe", "o2", "k1", 64<<10)
+		}, crowd: true, as: sized(10), ended: []string{"o2"}, left: 2, came: waits},
+		"one between them opens here, applied and still filed": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k1", 10)
+			unmarked := r.run("o2")
+			unmarked.Changes = capturedOf(1, 64<<10).Changes
+			r.ring("k2")
+			if err := r.file(r.t.Context(), r.writes.OpID(unmarked), unmarked); err != nil {
+				r.t.Fatal(err)
+			}
+			r.waits("swe", "o3", "k1", 64<<10)
+		}, held: true, crowd: true, as: sized(40 << 10), ended: []string{"o1", "o3"}, left: 3, came: waits},
+		"one that opens here waits behind one that is held": {waits: func(r *pendingRig) {
+			r.waits("swe", "o1", "k3", 10)
+			r.waits("swe", "o2", "k2", 64<<10)
+			r.waits("swe", "o3", "k1", 64<<10)
+		}, crowd: true, as: sized(40 << 10), ended: []string{"o3"}, left: 3, came: waits},
 		"both bounds, and the seat's alone would take one": {waits: func(r *pendingRig) {
 			r.waits("swe", "o00", "k1", 10)
 			r.waits("swe", "o01", "k1", 64<<10)
-			filled(r, 2)
-		}, crowd: true, as: sized(8 << 10), ended: []string{"o00", "o01"}, left: coord.MaxHarnessPendingCaptures - 1,
-			came: waits},
-		"both bounds, and the company's needs one that may not end": {waits: func(r *pendingRig) {
+			filled(r, 3)
+		}, held: true, crowd: true, as: sized(8 << 10), ended: []string{"o00", "o01"},
+			left: coord.MaxHarnessPendingCaptures - 1, came: waits},
+		"both bounds, and the company's needs one that is held": {waits: func(r *pendingRig) {
 			r.waits("swe", "o00", "k1", 10)
 			r.waits("swe", "o01", "k3", 64<<10)
 			filled(r, 2)
-		}, crowd: true, as: sized(8 << 10), ended: []string{"o00"}, left: coord.MaxHarnessPendingCaptures - 1,
-			came: refused},
+		}, crowd: true, as: sized(64 << 10), left: coord.MaxHarnessPendingCaptures, came: refused},
 		"the second's key comes back as the first ends": {waits: func(r *pendingRig) {
 			r.waits("swe", "o00", "k1", 10)
 			r.waits("swe", "o01", "k1", 64<<10)
-			filled(r, 2)
-		}, crowd: true, then: func(r *pendingRig) {
+			filled(r, 3)
+		}, held: true, crowd: true, then: func(r *pendingRig) {
 			key, crowd := "k3", r.store.(crowdedPendings)
 			crowd.ended = func() { key = "k1" }
 			r.store = crowd
@@ -468,10 +474,13 @@ func TestAnEndLetsSomethingIn(t *testing.T) {
 			t.Parallel()
 			r := newPendingRig(t)
 			c.waits(r)
+			r.lostAhead()
+			if c.held {
+				r.held()
+			}
 			if c.crowd {
 				r.crowd()
 			}
-			r.lostAhead()
 			if c.then != nil {
 				c.then(r)
 			}
@@ -487,12 +496,12 @@ func TestAnEndLetsSomethingIn(t *testing.T) {
 	}
 }
 
-// A SEAT BEHIND A LOST KEY LEARNS AGAIN, take after take, never refused until what is
-// lost expires: where what waits behind opens here, where the company's bound is full
-// and all of the seat's is lost and small, and where another live node holds the next,
-// which that node's own turn then applies.
+// A SEAT WITH A LOST KEY GOES ON LEARNING, take after take, and what is lost goes on
+// waiting for its key: where what waits behind opens here, where the company's bound
+// is full, and where another live node holds the next, once that node's own turn has
+// applied it.
 //
-// Mutation: end none that alone makes the new one no room.
+// Mutation: stop at a lost one.
 func TestASeatBehindALostKeyLearnsAgain(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -500,22 +509,23 @@ func TestASeatBehindALostKeyLearnsAgain(t *testing.T) {
 		crowd bool
 		size  int
 		first executorkeep.LeftOutReason // what the first take comes to; every later one is applied
+		lost  []string
 	}{
 		"the rest opens here": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 10<<10)
 			for i := range 5 {
 				r.waits("swe", fmt.Sprintf("o%d", i+2), "k2", 1<<20)
 			}
-		}, size: 1200 << 10},
+		}, size: 1200 << 10, lost: []string{"o1"}},
 		"the company's bound is full": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 10)
 			r.waits("swe", "o2", "k1", 10)
-		}, crowd: true, size: 64 << 10},
+		}, crowd: true, size: 64 << 10, lost: []string{"o1", "o2"}},
 		"another node holds the next": {waits: func(r *pendingRig) {
 			r.waits("swe", "o1", "k1", 100<<10)
 			r.waits("swe", "o2", "k3", 3<<20)
 			r.waits("swe", "o3", "k3", 2200<<10)
-		}, size: 1 << 20, first: executorkeep.LeftUnapplied},
+		}, size: 1 << 20, first: executorkeep.LeftUnapplied, lost: []string{"o1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -536,10 +546,13 @@ func TestASeatBehindALostKeyLearnsAgain(t *testing.T) {
 				r.ring("k3") // the other node, on its own turn
 				r.turns()
 				r.ring("k2")
-				if still := r.waiting(); len(still) != 0 {
-					t.Fatalf("%v still wait after day %d", still, day)
+				if still := r.waiting(); !slices.Equal(still, c.lost) || len(r.dropped()) != 0 {
+					t.Fatalf("%v still wait after day %d and %v ended, want %v and none", still, day, r.dropped(), c.lost)
 				}
-				r.now = r.now.Add(24 * time.Hour)
+				for range 24 * time.Hour / maintenance.Interval {
+					r.now = r.now.Add(maintenance.Interval)
+					r.turns()
+				}
 			}
 		})
 	}
@@ -563,21 +576,50 @@ func TestNothingEndsBesideANodeThatWouldNotReadIt(t *testing.T) {
 	}
 }
 
-// A DATABASE LEFT OUT FOR ONE THAT ENDS IS TAKEN AFTER ALL, sealed once, and so is
-// what means nothing without it: once the lost capture that changes it too has ended,
-// nothing ahead of the take does.
+// NOR ON A READ OF THE LIVE NODES THAT FAILED, though the next one answers: a drain
+// that could read them would have passed the lost one, and nothing need end.
+// Mutation: make room behind one whose nodes were not read.
+func TestNothingEndsWhereTheDrainDidNotReadTheNodes(t *testing.T) {
+	t.Parallel()
+	r := fullOfKeyGone(t)
+	r.stands()
+	r.log.ops = nil
+	answers, asked := r.nodes, 0
+	r.nodes = func(ctx context.Context) (map[string]*coord.HarnessReads, error) {
+		if asked++; asked == 1 {
+			return silentNodes(ctx)
+		}
+		return answers(ctx)
+	}
+	if left := r.take(r.run("new")); came(left) != executorkeep.LeftUnapplied || len(r.dropped()) != 0 ||
+		len(r.heads()) != coord.MaxHarnessPendingCaptures || asked == 0 {
+		t.Errorf("the new one came to %+v, %v ended and %d wait, the nodes asked %d times; want it refused and all as they were",
+			left, r.dropped(), len(r.heads()), asked)
+	}
+}
+
+// A DATABASE A LOST CAPTURE CHANGES TOO IS TAKEN ALL THE SAME, sealed once, with what
+// means nothing without it: applied, and where the take waits behind another, waiting
+// whole. A lost one is not ahead of it.
 //
-// Mutations, each red: judge room by what is left of the take; go on with what was
-// sealed behind the lost one; seal again what is sealed.
-func TestADatabaseBehindALostOneIsTakenOnceThatEnds(t *testing.T) {
+// Mutations, each red: stop at the lost one; count it as ahead.
+func TestADatabaseBehindALostOneIsTaken(t *testing.T) {
 	t.Parallel()
 	const at, other, content = "db/state.sqlite", "db/logs.sqlite", "a store's bytes"
 	store := func(path string) executorkeep.FileChange {
 		return executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
 			Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Binary: true}
 	}
-	for name, together := range map[string][]executorkeep.Together{"alone": nil, "with all that rests on it": {
-		{Path: at, Digest: executorkeep.FileDigest(content), With: []string{"of"}}}} {
+	kept := []executorkeep.Together{{Path: at, Digest: executorkeep.FileDigest(content), With: []string{"of"}}}
+	for name, c := range map[string]struct {
+		together []executorkeep.Together
+		held     bool
+	}{
+		"alone":                                  {},
+		"with all that rests on it":              {together: kept},
+		"alone, and waiting":                     {held: true},
+		"with all that rests on it, and waiting": {together: kept, held: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newPendingRig(t)
@@ -590,24 +632,83 @@ func TestADatabaseBehindALostOneIsTakenOnceThatEnds(t *testing.T) {
 			if err := r.file(t.Context(), r.writes.OpID(first), first); err != nil {
 				t.Fatal(err)
 			}
-			for i := range coord.MaxHarnessPendingCaptures - 1 {
-				r.waits("swe", fmt.Sprintf("f%d", i), "k1", 10)
-			}
 			r.lostAhead()
+			want, wait := 0, []string{"o1"}
+			if c.held {
+				r.held()
+				want, wait = 3, []string{"o1", "held", "new"}
+			}
 			sealed := 0
 			r.seals.now = func() time.Time { sealed++; return r.now }
 			taken := r.run("new")
-			taken.Changes, taken.Together = append(taken.Changes, store(other), store(at)), together
+			taken.Changes, taken.Together = append(taken.Changes, store(other), store(at)), c.together
 			open := &sandbox.HarnessStore{Size: int64(len(content)), Digest: executorkeep.FileDigest(content),
 				Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}
 			taken.Stores = map[string]*sandbox.HarnessStore{at: open, other: open}
 			left := r.take(taken)
-			if len(left.Files) != 3 || slices.ContainsFunc(left.Files, func(f executorkeep.LeftOut) bool {
+			if len(left.Files) != want || slices.ContainsFunc(left.Files, func(f executorkeep.LeftOut) bool {
 				return f.Why != executorkeep.LeftPending
-			}) || !slices.Equal(r.dropped(), []string{"o1"}) || sealed != 2 {
-				t.Errorf("%v ended, the take came to %+v and %d databases were sealed; want o1, its three files waiting and two",
-					r.dropped(), left.Files, sealed)
+			}) || !slices.Equal(r.waiting(), wait) || len(r.dropped()) != 0 || sealed != 2 {
+				t.Errorf("the take came to %+v, %v wait, %v ended and %d databases were sealed; want %d files waiting, %v, "+
+					"none and two", left.Files, r.waiting(), r.dropped(), sealed, want, wait)
 			}
+		})
+	}
+}
+
+// A DATABASE THAT IS NOT SEALED IN TIME COSTS ITSELF ALONE: the rest of the take has
+// a write's whole time left on the log, with a queue or without one, and where that
+// does not answer the time to be filed.
+//
+// Mutations, each red: seal it on all the time before the filing, or on the take's.
+func TestAStoreSealedTooSlowlyCostsTheRestNothing(t *testing.T) {
+	t.Parallel()
+	const at, content, text = "db/state.sqlite", "a store's bytes", "t1.md"
+	digest := executorkeep.FileDigest(content)
+	for name, c := range map[string]struct {
+		alone bool // the company keeps no queue
+		err   error
+		want  map[string]executorkeep.LeftOutReason
+	}{
+		"the log answers":              {want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom}},
+		"the log answers, no queue":    {alone: true, want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom}},
+		"the log answers nothing":      {err: errNoNodeServes, want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom, text: executorkeep.LeftPending}},
+		"nothing answers and no queue": {alone: true, err: errNoNodeServes, want: map[string]executorkeep.LeftOutReason{at: executorkeep.LeftNoRoom, text: executorkeep.LeftUnapplied}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newPendingRig(t)
+				r.log.err = c.err
+				if c.alone {
+					r.fleet.HoldHarnessPending(0)
+				}
+				var had time.Duration
+				r.log.within = func(ctx context.Context) {
+					by, _ := ctx.Deadline()
+					had = time.Until(by)
+				}
+				take := r.run("t1")
+				take.Changes = append(take.Changes, executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory,
+					Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content)), Binary: true})
+				take.Stores = map[string]*sandbox.HarnessStore{at: {Size: int64(len(content)), Digest: digest,
+					Open: func(ctx context.Context) (io.ReadCloser, error) {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}}}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+				left, _, waits := r.queued().ApplyMemory(ctx, take)
+				got := map[string]executorkeep.LeftOutReason{}
+				for _, f := range left.Files {
+					got[f.Path] = f.Why
+				}
+				filed := c.err != nil && !c.alone
+				if !maps.Equal(got, c.want) || waits != filed || (len(r.heads()) > 0) != filed || had < harnessPendingWrite {
+					t.Errorf("it came to %v, waiting %v with %d filed, the log given %s; want %v, waiting %v, and a write's %s",
+						got, waits, len(r.heads()), had, c.want, filed, harnessPendingWrite)
+				}
+			})
 		})
 	}
 }
@@ -627,8 +728,8 @@ func TestAGapOfTurnsStartsTheHourAgain(t *testing.T) {
 }
 
 // AN ENDED ONE THAT WOULD STAY FILED ENDS FOR NO ROOM: its take has not marked its
-// run yet, so its record waits for that and frees nothing. Mutation: leave the
-// row unasked.
+// run yet, so its record waits for that and frees nothing, and the next ends in its
+// place. Mutation: leave the row unasked.
 func TestOneItsTakeHasNotMarkedMakesNoRoom(t *testing.T) {
 	t.Parallel()
 	r := newPendingRig(t)
@@ -637,16 +738,22 @@ func TestOneItsTakeHasNotMarkedMakesNoRoom(t *testing.T) {
 	if err := r.file(t.Context(), r.writes.OpID(unmarked), unmarked); err != nil {
 		t.Fatal(err)
 	}
-	for i := range coord.MaxHarnessPendingCaptures - 1 {
-		r.waits("swe", fmt.Sprintf("f%d", i), "k1", 10)
+	for i := range coord.MaxHarnessPendingCaptures - 2 {
+		r.waits("swe", fmt.Sprintf("f%02d", i), "k1", 10)
 	}
-	r.ring("k2")
-	r.now = r.now.Add(harnessPendingOrphan + time.Hour)
-	r.stands()
-	r.log.ops = nil
-	r.take(r.run("new"))
-	if len(r.log.ops) != 0 || len(r.heads()) != coord.MaxHarnessPendingCaptures {
-		t.Errorf("the log was told %v and %d wait, want nothing told and all as they were", r.log.ops, len(r.heads()))
+	r.lostAhead()
+	r.held()
+	r.log.judge = func(executordomain.HarnessTurn) error {
+		if len(r.log.turns) > coord.MaxHarnessPendingCaptures {
+			return errors.New("more ended than wait: the take makes room for ever")
+		}
+		return nil
+	}
+	left := r.take(r.run("new"))
+	if still := r.waiting(); came(left) != executorkeep.LeftPending || !slices.Equal(r.dropped(), []string{"f00"}) ||
+		len(still) != coord.MaxHarnessPendingCaptures || still[0] != "t0" {
+		t.Errorf("the new one came to %+v, %v ended and %v wait; want it to wait, f00 ended and t0 still filed", left,
+			r.dropped(), still)
 	}
 }
 
@@ -721,22 +828,71 @@ func TestABuiltNodeTakesTurnsUntilItStops(t *testing.T) {
 	}
 }
 
-// SHORT OF THE BOUND NOTHING IS ENDED, however long no node has opened it: its
-// key may come back, and it costs the seat nothing yet. Mutation: end it once it
-// has stood.
-func TestWhatNoLiveNodeOpensWaitsWhileThereIsRoom(t *testing.T) {
+// A TAKE PASSES WHAT IS LOST, which goes on waiting: the take is applied at once, and
+// so is all that opens here behind the lost one, by this node's turns too. One that
+// may still be applied is waited for: taken within the day, opened by a live node or
+// by one that does not say, not found lost for an hour, or with the nodes not read.
+// Its key back, a passed one is applied after all, as of its filing.
+//
+// Mutations, each red: pass whatever does not open here; pass none; pass one where
+// the nodes are not read; end what is passed; judge a turn by the oldest, lost or
+// not.
+func TestATakePassesWhatIsLost(t *testing.T) {
 	t.Parallel()
-	r := newPendingRig(t)
-	r.log.err = errNoNodeServes
-	r.take(r.run("t1"))
-	r.log.err = nil
-	r.ring("k2")
-	r.now = r.now.Add(harnessPendingOrphan + time.Hour)
-	r.stands()
-	if left := r.take(r.run("t2")); len(left.Files) != 1 || left.Files[0].Why != executorkeep.LeftPending ||
-		len(r.heads()) != 2 {
-		t.Errorf("the new one came to %+v with %d waiting, want both to wait", left, len(r.heads()))
+	holds := func(id string) map[string]*coord.HarnessReads {
+		return map[string]*coord.HarnessReads{"n2": {Version: coord.HarnessPendingVersion, Keys: []string{id}}}
 	}
+	behind := func(r *pendingRig) {
+		r.waits("swe", "o2", "k2", 10)
+		r.now = r.now.Add(2 * harnessPendingTurnAge)
+	}
+	for name, c := range map[string]struct {
+		then   func(*pendingRig)
+		passes bool
+	}{
+		"lost":                             {then: func(*pendingRig) {}, passes: true},
+		"lost, and one behind it":          {then: func(r *pendingRig) { behind(r); r.stands() }, passes: true},
+		"a live node holds its key":        {then: func(r *pendingRig) { r.others(holds("k1")) }},
+		"a live node does not say":         {then: func(r *pendingRig) { r.others(map[string]*coord.HarnessReads{"n2": nil}) }},
+		"not found lost for an hour":       {then: func(r *pendingRig) { r.orphans.found(nil, r.now) }},
+		"the nodes cannot be read":         {then: func(r *pendingRig) { r.nodes = silentNodes }},
+		"taken within the day, and stands": {then: func(r *pendingRig) { r.now = r.heads()[0].ID.TakenAt.Add(harnessPendingOrphan) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPendingRig(t)
+			r.waits("swe", "o1", "k1", 10)
+			r.lostAhead()
+			c.then(r)
+			if still := r.waiting(); !slices.Equal(still, []string{"o1"}) {
+				t.Fatalf("%v wait before the take, want o1 alone, this node's turns having applied the rest", still)
+			}
+			left := r.take(r.run("new"))
+			if !c.passes {
+				if came(left) != executorkeep.LeftPending || !slices.Equal(r.waiting(), []string{"o1", "new"}) {
+					t.Errorf("the new one came to %+v and %v wait, want it to wait behind o1", left, r.waiting())
+				}
+				return
+			}
+			if len(left.Files) != 0 || !slices.Equal(r.waiting(), []string{"o1"}) || len(r.dropped()) != 0 {
+				t.Fatalf("the new one came to %+v, %v wait and %v ended; want it applied, o1 waiting and none ended", left,
+					r.waiting(), r.dropped())
+			}
+			filed := r.heads()[0].FiledAt
+			r.ring("k1")
+			r.turns()
+			last := r.log.turns[len(r.log.turns)-1]
+			if len(r.heads()) != 0 || last.Provenance.Turn != "o1" || !last.FiledAt.Equal(filed) {
+				t.Errorf("its key back, %v wait and the last applied is %s as of %s, want none and o1 as of %s", r.waiting(),
+					last.Provenance.Turn, last.FiledAt, filed)
+			}
+		})
+	}
+}
+
+// silentNodes is the live nodes where the store does not answer.
+func silentNodes(context.Context) (map[string]*coord.HarnessReads, error) {
+	return nil, errors.New("the store is silent")
 }
 
 // WHILE NOTHING CAN BE APPLIED NO CAPTURE IS FOUND ORPHANED: an upgrade that held

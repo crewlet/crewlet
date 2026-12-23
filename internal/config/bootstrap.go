@@ -967,16 +967,10 @@ type Node struct {
 	// It bounds the turn SEGMENTS this process runs itself (a launch, the collect,
 	// the review), not the executor runs between them: a turn suspends at its
 	// launch and frees its slot, and the seats this node holds bound those.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: node.max_box_runs sizes the memory those take); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: the node's cores and memory bound those, node.boxes at most); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
 
-	// MaxBoxRuns sizes the memory this node keeps for its seats' harness runs
-	// in boxes on its own host (a `direct` box, or a `container` box run_args
-	// give no memory of its own): that many runs at the largest one-turn peak
-	// among the harnesses its company places there. Zero (an absent key) keeps
-	// what the node's memory leaves past its other lines instead
-	// (internal/nodebudget). A node whose memory cannot hold the line beside
-	// its other lines does not start.
-	MaxBoxRuns int `yaml:"max_box_runs,omitempty" json:"max_box_runs,omitempty" js:"min=0" desc:"Harness runs in this node's direct (or unbounded container) boxes its memory is kept for, each at the largest one-turn peak among its company's harnesses; 0 keeps what its memory leaves past its other lines."`
+	// Boxes is the most of this node's machine its agents' runs are given at once.
+	Boxes NodeBoxes `yaml:"boxes,omitempty" json:"boxes,omitzero" desc:"The most cores and memory the agents' runs in this node's direct and container boxes are given at once, for a machine that runs something else too. Omit it to give them what the engine leaves."`
 }
 
 // nodeRoleNames is the vocabulary for the error message and the schema,
@@ -1001,11 +995,7 @@ func (n *Node) validate(path Path) error {
 				"effectively no limit", n.MaxConcurrent)
 	}
 
-	if n.MaxBoxRuns < 0 {
-		p.add(at(path, "max_box_runs"), ErrOutOfRange,
-			"must be 0 (keep what the node's memory leaves for its boxes' harness runs) or a positive "+
-				"number of runs, got %d", n.MaxBoxRuns)
-	}
+	p.wrap(n.Boxes.validate(at(path, "boxes")))
 
 	if n.ID != "" && !envref.Has(n.ID) && !nodeIDPattern().MatchString(n.ID) {
 		// A reference is checked after resolution, in ResolveNodeID.

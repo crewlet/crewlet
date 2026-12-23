@@ -625,7 +625,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// ([OpenCode.Pack]).
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([OpenCode.checkoutHome]), before
+	// THE CHECKOUTS IN THE WORKSPACE ([OpenCode.checkoutHome]), before
 	// the server that reads their sections and skills starts.
 	b.WriteString(openCodeCheckoutsGate(paths))
 
@@ -1166,9 +1166,10 @@ func openCodeEndPath(times openCodeTimes) time.Duration {
 // forking the sleep and holding its pid (`w` set) is recorded (`s`) and acted
 // on once `z` holds it; and the pid is forgotten (`z=`) right after its
 // `wait`, since a `direct` box shares the host's pids and a later stop could
-// signal one reused.
+// signal one reused. SIGINT IS LEFT TO THE SCRIPT, which then stops it: every
+// other shell starts it so, and under mksh one ended it and left its sleep.
 func openCodeExporter(sync time.Duration, file string) string {
-	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep %[3]s "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
+	return fmt.Sprintf(`( z= w= s= out=%[2]s; trap '' INT; trap 'if [ -n "$w" ]; then s=1; else trap "" TERM; unbound; [ -z "$z" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; }; rm -f "$out"; exit 0; fi' TERM; while :; do w=1; sleep %[1]s & z=$!; w=; [ -z "$s" ] || { kill -9 "$z" 2> /dev/null; wait "$z"; exit 0; }; wait "$z"; z=; keep %[3]s "$out" --server "$url"; done ) < /dev/null > /dev/null 2>&1`,
 		strconv.FormatFloat(sync.Seconds(), 'f', -1, 64), file, openCodeSyncTag)
 }
 
@@ -2076,8 +2077,10 @@ type openCodeEvents struct {
 	readBound  int
 	transcript transcriptLines
 	// seq numbers the run's tool calls ([activityline]).
-	seq     int
-	errText string
+	seq int
+	// errText is the last error the stream carried, and errEvent its event
+	// whole, by whose `error.type` a spent plan is told ([sandbox.Result.Event]).
+	errText, errEvent string
 	// overflowed is whether the last error the stream carried is OpenCode's
 	// own for a conversation past its model's context.
 	overflowed bool
@@ -2221,7 +2224,7 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.tool(d.seq, ev)
 	case "error":
 		d.ended = true
-		d.errText = errorText(ev.Error)
+		d.errText, d.errEvent = errorText(ev.Error), boundedEvent(line)
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
 	case openCodeShellEvent:
@@ -2601,7 +2604,7 @@ func (d *openCodeEvents) Result() sandbox.Result {
 	// for the later ones, so a count off them would be right only by luck. None
 	// reported counts as the one call the engine asked for.
 	if !success {
-		res.Error = d.errText
+		res.Error, res.Event = d.errText, d.errEvent
 		if d.countLost {
 			res.Error = openCodeCountLostWords
 		}

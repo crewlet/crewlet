@@ -121,10 +121,10 @@ func (w *Writer) RemoveTask(ctx context.Context, opID, id, project string,
 		with := id
 		child := stamp
 		child.RemovedWith = &with
-		// THE DESCENDANTS WAKE NOBODY: one removal is one thing that
-		// happened, and the root's notification says it.
+		// ONE REMOVAL IS ONE THING THAT HAPPENED, and the root's notification
+		// says it to everybody but who holds a descendant.
 		removal, err := w.tombstone(ctx, stepID(opID, "d/"+descendant.ID),
-			descendant.ID, descendant.Project, child, nil)
+			descendant.ID, descendant.Project, child, wentAlong(descendant, child))
 		if err = resolved(fmt.Sprintf("task %s's removal with %s",
 			descendant.ID, id), removal, err); err != nil {
 			return result, &SubtreeStopped{Verb: "removal", Root: id,
@@ -132,6 +132,21 @@ func (w *Writer) RemoveTask(ctx context.Context, opID, id, project string,
 		}
 	}
 	return result, nil
+}
+
+// wentAlong is the notice that task was removed with its parent, to who holds it
+// alone: their work on it is over, and the parent's notice names another task. Nil
+// where nobody holds it or it was finished already. It is a state notice of a task
+// that is over, so no turn starts from it (ADR-0162).
+func wentAlong(task Task, removed Tombstone) *Notify {
+	if task.Assignee == "" || task.Status.Group().Finished() {
+		return nil
+	}
+	after := task
+	after.Removed = &removed
+	notify := Wake{Kind: ChangeRemoved, Before: task, After: after}.Notify(nil)
+	notify.Snapshot.Reporter, notify.Snapshot.Watchers, notify.Snapshot.Collaborators = "", nil, nil
+	return notify
 }
 
 // RestoreTask clears a tombstone, at any age: its own verb, because

@@ -221,7 +221,7 @@ func (r *roundTrip) hears(name string, rec worklet.MutationRecord, staff, left [
 	}
 	var woken []string
 	for _, p := range parsed {
-		if !p.Held {
+		if !p.Held && worklet.Reason(p.Metadata[worklet.MetaVia]) != worklet.ReasonUnassigned {
 			woken = append(woken, p.To.Handle)
 		}
 	}

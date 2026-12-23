@@ -211,6 +211,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	b.WriteString(putOnSignal("cput"))
 	// THE HOME'S OWN SETTINGS AND INSTRUCTIONS BACK however the script exits;
 	// a run killed first leaves them to the next run's clear ([homeKeeper]).
 	// AND WHAT THE RUN'S HANDING LEFT OUT SAID first ([checkoutHome.saySkipped]),
@@ -251,7 +252,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// ([Copilot.liveRecord]).
 	line(`printf '%%s\n%%s\n' "$ev" "$el" > %s.next && mv -f %s.next %s`, q(paths.CountRecord()),
 		q(paths.CountRecord()), q(paths.CountRecord()))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Copilot.checkoutHome]), beside the
+	// THE CHECKOUTS IN THE WORKSPACE ([Copilot.checkoutHome]), beside the
 	// person's own instruction directories (pi, ps).
 	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; ps=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS+1}`)
 	b.WriteString(Copilot{}.checkoutHome(paths).prepare())
@@ -259,6 +260,9 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
 	b.WriteString(copilotUsage())
 	b.WriteString(copilotCapture(paths))
+	// THE HOME'S BACK BEFORE THE SCRIPT EXITS, not by its EXIT trap: in one,
+	// busybox runs no trap of the put-back's own ([heldFree]).
+	line(`cput; trap - EXIT TERM INT HUP`)
 	line(`exit "$code"`)
 	return b.String()
 }
@@ -762,7 +766,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return "", err
 		}
 	}
-	launch := c.checkoutHome(paths).launchConfig(copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
+	launch := c.checkoutHome(paths).launchConfig(paths, copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CopilotCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

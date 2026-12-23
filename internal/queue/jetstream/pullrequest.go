@@ -26,9 +26,9 @@ import (
 // Not the library's Consume / Messages: its prefetch keeps requests standing
 // ahead of the reader, holding records in flight whether or not an applier
 // runs, and needs a Stop nothing on the applier's side calls. Here only a fetch
-// sends a request, one at a time, and the buffer is the handle's, so the next
-// runner over it takes what the last left. A handle given up for good is
-// released ([puller.release]); a failed pull hands its buffer back with the
+// sends a request, one at a time, and the buffer is the handle's: what one fetch
+// leaves is the next one's. A handle given up for good is
+// released ([puller.release]); a failed pull drops its buffer with the
 // failure ([puller.fetch]); a status ends the request whose own reply subject
 // (`<inbox>.<n>`) it arrived on, never the oldest ([puller.deliver]).
 
@@ -42,6 +42,15 @@ import (
 // attachment's read of what a consumer holds now is not presumed gone at all
 // ([puller.ask]).
 const pullGrace = time.Second
+
+// lateEnd is how long past a request's own wait [puller.ended] still listens for the
+// status that ends it, which the server times from when it got the request. The status is
+// the proof; without one the request is taken for ended, as after a dropped connection.
+//
+// A HUNDRED MILLISECONDS, far above a round trip on a loaded fleet: the log's rows stand
+// still for it. A server later than this serves the old request first, which the new
+// pull's count shows ([puller.outOfStep]).
+const lateEnd = 100 * time.Millisecond
 
 // puller is one consumer's standing pull.
 type puller struct {
@@ -90,7 +99,7 @@ type puller struct {
 	// gone ([puller.emptiedAfter]).
 	emptied uint64
 	// failure is a status that ended a request as a failure, for the next
-	// fetch to report — handing back what the buffer held with it.
+	// fetch to report, dropping what the buffer held.
 	failure error
 	// released is the handle having been given up ([puller.release]): no
 	// fetch will run again, and a record the inbox still hands over is
@@ -176,6 +185,15 @@ func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
 	p.begun = info.NumAckPending > 0
 }
 
+// countsWith reports whether the consumer info describes has delivered exactly what
+// reached this pull, by its own count. A pull not counting yet takes its count from the
+// info ([puller.countFrom]).
+func (p *puller) countsWith(info *jetstream.ConsumerInfo) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.counting || info.Delivered.Consumer == p.arrived
+}
+
 // outOfStep is a delivery the consumer did not count next: what lies between never
 // arrived. NOT where all it missed is this record's own, on the first to arrive: the
 // handle closed before this one was handed it and gave it back, and nothing else is
@@ -183,6 +201,43 @@ func (p *puller) countFrom(info *jetstream.ConsumerInfo) {
 func (p *puller) outOfStep(meta *nats.MsgMetadata) bool {
 	handedOver := !p.begun && meta.Sequence.Consumer == p.arrived+meta.NumDelivered
 	return meta.Sequence.Consumer != p.arrived+1 && !handedOver
+}
+
+// ended waits until the server serves no request of p's any more, and reports whether that
+// was within the given time: each has filled, had its status, or outstood its wait by
+// [lateEnd]. The inbox stays, since that is where a status arrives; what else does is
+// buffered, for a caller about to drop it with the pull.
+//
+// NOTHING ENDS A REQUEST EARLIER: there is no message for it, and dropping the inbox does
+// not do it on a server with a leaf listener, which serves a request under two seconds old
+// without asking whether anybody listens.
+func (p *puller) ended(ctx context.Context, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	timer := time.NewTimer(within)
+	defer timer.Stop()
+	for {
+		now := time.Now()
+		wakeAt := deadline
+		p.mu.Lock()
+		p.requests = slices.DeleteFunc(p.requests, func(r *standingRequest) bool {
+			gone := r.until.Add(lateEnd - pullGrace)
+			if gone.After(now) && gone.Before(wakeAt) {
+				wakeAt = gone
+			}
+			return !gone.After(now)
+		})
+		standing := len(p.requests) > 0
+		p.mu.Unlock()
+		if !standing || !now.Before(deadline) || ctx.Err() != nil {
+			return !standing
+		}
+		timer.Reset(time.Until(wakeAt))
+		select {
+		case <-p.wake:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	}
 }
 
 // close ends the standing inbox. What it had buffered is dropped with it,
@@ -229,10 +284,9 @@ func (p *puller) release() {
 // handBack negatively acknowledges records no reader will take, which the
 // broker redelivers at once to whichever request of the consumer is waiting.
 //
-// A failed hand-back leaves the record in flight until the ack window, thirty
-// seconds of a strict log standing still, so it is logged: ONCE FOR THE CALL,
-// naming how many and the first, since a failed pull hands back everything
-// over the connection that just failed.
+// A failed hand-back leaves the record in flight until the ack window, so it is
+// logged: ONCE FOR THE CALL, naming how many and the first, since a handle closed
+// as its connection fails hands everything back over that connection.
 func (p *puller) handBack(msgs []*nats.Msg) {
 	failed, seq := 0, uint64(0)
 	var first error
@@ -378,10 +432,10 @@ func (p *puller) deliver(msg *nats.Msg) {
 // outlives this call goes on delivering into the buffer, and the next fetch
 // takes what it delivered.
 //
-// A CONTEXT THAT ENDS leaves everything delivered in the buffer: the records
-// are in flight against the consumer whoever holds them, and the next fetch
-// on this handle — the next runner's — takes them at once, where returned
-// beside the error they would be dropped by a caller that is stopping.
+// A CONTEXT THAT ENDS leaves everything delivered in the buffer, in flight
+// against the consumer: a caller that is stopping would drop what it was
+// returned beside the error. A loop that starts puts its reader back instead,
+// and the buffer goes with the pull ([DomainConsumer.ResumeAt]).
 func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 	wait time.Duration) ([]*nats.Msg, error) {
 
@@ -401,15 +455,14 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 		now := time.Now()
 		p.mu.Lock()
 		if failure := p.failure; failure != nil {
-			// WHAT THE PULL HELD GOES BACK WITH THE FAILURE, never to the
-			// next fetch: the applier reads a failure as the point after which
-			// the broker may be another history (a restore under a running
-			// node), so a record kept from before it would arrive as though
-			// delivered after. Handed back, the broker redelivers it as it is.
-			held := p.buffered
+			// WHAT THE PULL HELD GOES WITH THE FAILURE, never to the next
+			// fetch: the applier reads a failure as the point after which the
+			// broker may be another history (a restore under a running node),
+			// so a record kept from before it would arrive as though delivered
+			// after. The reader goes back to its checkpoint before it fetches
+			// again ([DomainConsumer.ResumeAt]), and is handed it as it is now.
 			p.buffered, p.failure = nil, nil
 			p.mu.Unlock()
-			p.handBack(held)
 			return nil, failure
 		}
 		for len(p.requests) > 0 && now.After(p.requests[0].until) {

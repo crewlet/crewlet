@@ -137,7 +137,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	b.WriteString(kimiSessionGate(session, paths, req.FreshWiring != nil))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
 	b.WriteString(kimiLinesBefore(paths))
-	// THE CHECKOUTS BELOW THE START DIRECTORY ([Kimi.checkoutHome]), and once
+	// THE CHECKOUTS IN THE WORKSPACE ([Kimi.checkoutHome]), and once
 	// Kimi has stopped, on a failure before and on a teardown's signal, the
 	// home's own AGENTS.md back, the copies removed and what a firing left out
 	// said, each step whatever came of the other ([everyStep]); a run killed
@@ -521,7 +521,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		TurnCap:       max(req.Limits.MaxTurns, 0),
 		ServerStartMs: kimiServerStartMs}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts below the start directory theirs ([Kimi.checkoutHome]); a
+	// the checkouts in the workspace theirs ([Kimi.checkoutHome]); a
 	// box with none starts without them, its gate saying so, unless the run
 	// asks how it ends, which it asks through the helper.
 	switch err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); {
@@ -532,7 +532,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	case !errors.Is(err, errNoHelperBuild):
 		return "", err
 	}
-	launch := k.checkoutHome(paths).launchConfig(kimiCheckouts(paths), req.ReportedRepos)
+	launch := k.checkoutHome(paths).launchConfig(paths, kimiCheckouts(paths), req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.KimiCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}

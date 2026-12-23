@@ -56,7 +56,7 @@ type harnessObjects interface {
 		digest string) (executorkeep.SealedObject, error)
 	OpenHarnessStore(ctx context.Context, f executordomain.HarnessFile) (io.ReadCloser, error)
 	HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error)
-	HarnessKeyID() string
+	HarnessFileSealed(size int64) (contentKey string, sealed int64)
 }
 
 // launchMemory is the seat's stored memory for harness, as its launch hands
@@ -270,58 +270,52 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		applying, cancel = withoutLast(ctx, harnessPendingFiling(c))
 	}
 	defer cancel()
-	taken, ended := c, 0
-	for {
-		var ahead []coord.HarnessPendingHead
-		var behind error
-		if waits {
-			ahead, behind = w.pending.before(applying, c)
+	var ahead []coord.HarnessPendingHead
+	var behind error
+	if waits {
+		ahead, behind = w.pending.before(applying, c)
+	}
+	// NEVER ON THE TIME KEPT TO APPLY OR FILE THE REST, which a slow store would cost
+	// c with its database.
+	sealing, sealed := applying, context.CancelFunc(func() {})
+	if behind == nil {
+		sealing, sealed = withoutLast(applying, harnessPendingWrite)
+	}
+	c = w.sealStores(sealing, c, ahead)
+	sealed()
+	if behind == nil {
+		res, err := w.apply(applying, c, time.Time{})
+		switch {
+		case err == nil && res.Yielded:
+			return res.LeftOut, executorkeep.TakeFinal, false
+		case err == nil:
+			return res.LeftOut, c.State, false
+		case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
+			return unapplied(err)
 		}
-		c = w.sealStores(ctx, c, ahead)
-		if behind == nil {
-			res, err := w.apply(applying, c, time.Time{})
-			switch {
-			case err == nil && res.Yielded:
-				return res.LeftOut, executorkeep.TakeFinal, false
-			case err == nil:
-				return res.LeftOut, c.State, false
-			case !waits, errors.Is(err, executordomain.ErrInvalid), errors.Is(err, queue.ErrTooLarge):
-				return unapplied(err)
-			}
-			behind = err
+		behind = err
+	}
+	// ROOM IS MADE ONLY WHERE WHAT IS AHEAD DOES NOT OPEN HERE: the drain has then
+	// found every node reading what an end writes ([harnessPending.attempt]). Each
+	// round ends one at least, or is the last.
+	err := w.pending.file(ctx, w.OpID(c), c)
+	for errors.Is(behind, errPendingNotHere) {
+		full, ok := errors.AsType[*pendingFull](err)
+		if !ok {
+			break
 		}
-		err := w.pending.file(ctx, w.OpID(c), c)
-		// ONCE, AND ONLY WHERE WHAT IS AHEAD DOES NOT OPEN HERE: the drain has then
-		// found every node reading what an end writes ([harnessPending.attempt]).
-		if full, ok := errors.AsType[*pendingFull](err); ok && ended == 0 && errors.Is(behind, errPendingNotHere) {
-			var made error
-			if ended, made = w.pending.makeRoom(applying, taken, full); ended > 0 {
-				c = sealedAlready(taken, c)
-				continue
-			}
+		if made := w.pending.makeRoom(applying, c, full); made != nil {
 			err = fmt.Errorf("%w, and no room was made: %w", err, made)
+			break
 		}
-		if err != nil {
-			return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))
-		}
-		log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,
-			"files", len(c.Changes), "detail", behind.Error())
-		return leftAs(c, executorkeep.LeftPending), c.State, true
+		err = w.pending.file(ctx, w.OpID(c), c)
 	}
-}
-
-// sealedAlready is taken, all its take changed, with each store sealed has an object
-// of named by it: what was left out of sealed for an entry that has ended since is
-// judged again, and nothing is uploaded twice.
-func sealedAlready(taken, sealed sandbox.MemoryCapture) sandbox.MemoryCapture {
-	taken.Changes = slices.Clone(taken.Changes)
-	for i, f := range taken.Changes {
-		at := slices.IndexFunc(sealed.Changes, func(s executorkeep.FileChange) bool { return s.Path == f.Path })
-		if at >= 0 {
-			taken.Changes[i].Object = sealed.Changes[at].Object
-		}
+	if err != nil {
+		return unapplied(fmt.Errorf("%w; it does not wait either: %w", behind, err))
 	}
-	return taken
+	log.InfoContext(ctx, "harness_memory_waits", "seat", c.Handle, "harness", c.Harness,
+		"files", len(c.Changes), "detail", behind.Error())
+	return leftAs(c, executorkeep.LeftPending), c.State, true
 }
 
 // withoutLast is ctx ended keep before its own deadline, so what follows it has

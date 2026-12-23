@@ -141,7 +141,7 @@ func TestAMessageATurnWasShownStartsNoTurnUnlessItAsks(t *testing.T) {
 		return ev
 	}
 	shown := shownThroughKeys(threadOf([]*events.Event{wake("msg-9", chatlet.OpPost, at(60), true)}),
-		[]prefetch.ShownMessage{{ID: "msg-1"}, {ID: "msg-2", Version: at(41)}})
+		[]prefetch.ShownMessage{{ID: "msg-1"}, {ID: "msg-2", Version: at(41)}}, nil)
 	for name, c := range map[string]struct {
 		ev   *events.Event
 		runs bool
@@ -166,5 +166,24 @@ func TestAMessageATurnWasShownStartsNoTurnUnlessItAsks(t *testing.T) {
 		if got := seat.drain(t, c.ev); got != want || len(seat.absorbed) != 1-want {
 			t.Errorf("%s ran %d turns and absorbed %d, want %d turns", name, got, len(seat.absorbed), want)
 		}
+	}
+}
+
+// A MESSAGE THE TURN ANSWERED IS RECORDED ONCE. Each key is a write the delivery waits
+// for, and the answered message's own drops its post already; an edit keeps the key of
+// the version shown, since the answered one is only for whom the turn worked.
+//
+// Mutations: key every message shown, and a thread of the trigger's writer's own
+// remarks costs twice its writes; key none answered, and the edit runs a turn for
+// somebody else.
+func TestAnAnsweredMessageIsRecordedOnce(t *testing.T) {
+	t.Parallel()
+	thread := notify.Thread{Backend: chatlet.Source, Channel: "room-1", Root: "msg-0"}
+	answered := []prefetch.ShownMessage{{ID: "msg-1"}, {ID: "msg-2", Version: "v2"}}
+	shown := append([]prefetch.ShownMessage{{ID: "msg-0"}}, answered...)
+	want := []string{chatShownKey(chatlet.Source, "room-1", "msg-0", ""),
+		chatShownKey(chatlet.Source, "room-1", "msg-2", "v2")}
+	if got := shownThroughKeys(thread, shown, answered); !slices.Equal(got, want) {
+		t.Errorf("the turn records %d keys for what it was shown, want msg-0's and msg-2's edit's alone", len(got))
 	}
 }

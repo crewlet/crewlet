@@ -29,6 +29,7 @@ func TestAnEmbedDutyGivenNoLoggerWritesThroughThePackagesOwn(t *testing.T) {
 		Standing: func(context.Context) (LogStanding, error) {
 			return LogStanding{}, nil
 		},
+		Restored: struct{ RestoredLog }{},
 		Embedder: widthOnly{},
 		Model:    "probe-model",
 		Corpora:  []Corpus{struct{ Corpus }{}},

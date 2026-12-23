@@ -288,6 +288,19 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(findingOn(run), "suite-node", opID, advisordomain.OpMove, sentinel(),
 			advisordomain.Move{Episode: episode, Event: advisordomain.EventClosed,
 				State: advisordomain.StateDismissed, Reason: reason, Hold: hold})
+	case "Op look":
+		return rawRecord(findingOn(run), "suite-node", "op-look", advisordomain.OpLook, sentinel(),
+			advisordomain.Look{Episode: run, Run: run, Severity: advisordomain.SeverityCosts, VerdictDigest: suiteDigest,
+				Outcome: advisordomain.LookUnclear})
+	case "Op begin":
+		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-begin", advisordomain.OpBegin, sentinel(),
+			advisordomain.RunBegun{Run: run, Trigger: advisordomain.TriggerEvent, RunKind: advisordomain.RunKindLook,
+				Findings: []string{run}})
+	case "RunKind look":
+		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-look-ended", advisordomain.OpRecord, sentinel(),
+			advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerEvent, StartedAt: fleettime.StoredStarted(suiteStamped),
+				EndedAt: fleettime.StoredStarted(suiteStamped), Status: advisordomain.RunDone, Classes: []byte(`[]`),
+				RunKind: advisordomain.RunKindLook})
 	case "Op measure":
 		return rawRecord(advisordomain.MachinesSubject(suiteStamped, 0), "suite-node", "op-measure",
 			advisordomain.OpMeasure, sentinel(),
