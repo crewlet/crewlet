@@ -1894,16 +1894,16 @@ func TestAReconcilerNeedsAStoreAndAnIdentity(t *testing.T) {
 // their whole budget. LIVENESS ALONE, so a store that never answers ends its case.
 const postureReads = int(time.Minute / engine.ProbeReadBudget)
 
-// concludedPosture is the posture r concludes from a read its store answered, or the
-// last read's error.
+// concludedPosture is the posture r concludes from a read its store answered in time, or
+// a read's error: the first that is no deadline, which a loaded runner does not explain.
 //
 // NEVER [engine.Reconciler.Posture] where the rule's answer is the claim: a read past
 // [engine.ProbeReadBudget], as a loaded runner's can be, it answers with serve, and
 // nothing tells that serve from one the rule concluded.
 func concludedPosture(ctx context.Context, r *engine.Reconciler) (posture configplane.Posture, err error) {
 	for range postureReads {
-		if posture, err = r.ReadPosture(ctx); err == nil {
-			return posture, nil
+		if posture, err = r.ReadPosture(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			return posture, err
 		}
 	}
 	return "", err
@@ -1921,15 +1921,16 @@ func (p *plane) posture(t *testing.T) configplane.Posture {
 }
 
 // A POSTURE READ THE STORE DOES NOT ANSWER IN TIME IS ASKED AGAIN, and is a failure
-// where no read is answered: neither is taken for a node that serves.
+// where no read is answered. One that fails at once is a failure though the next would be
+// answered. None is taken for a node that serves.
 //
-// Mutation: ask [engine.Reconciler.Posture] in [concludedPosture], and both halves are
-// red with its serve.
+// Mutations: ask [engine.Reconciler.Posture] in [concludedPosture], and all three are red
+// with its serve; ask again whatever the error, and the read that failed at once is red.
 func TestAPostureReadPastItsBudgetIsNotTakenForServe(t *testing.T) {
 	t.Parallel()
-	var late, blind atomic.Bool
+	var late, down atomic.Bool
 	p := newPlane(t, func(o *engine.ReconcilerOptions) {
-		o.Fleet = &latePlane{ReconcilePlane: &blindPlane{ReconcilePlane: o.Fleet, blind: &blind}, late: &late}
+		o.Fleet = &latePlane{ReconcilePlane: o.Fleet, late: &late, down: &down}
 	})
 	p.activate(t.Context(), t, grownCompanyDoc)
 
@@ -1941,23 +1942,32 @@ func TestAPostureReadPastItsBudgetIsNotTakenForServe(t *testing.T) {
 		t.Error("no read was held past its budget, so nothing is staged")
 	}
 
-	blind.Store(true)
+	down.Store(true)
 	if got, err := concludedPosture(t.Context(), p.recon); err == nil {
-		t.Errorf("posture = %q from a store that answers nothing, want its error", got)
+		t.Errorf("posture = %q past a read that failed at once, want its error", got)
+	}
+
+	over, end := context.WithDeadline(t.Context(), time.Now())
+	defer end()
+	if got, err := concludedPosture(over, p.recon); err == nil {
+		t.Errorf("posture = %q from a store that answers no read in time, want its error", got)
 	}
 }
 
-// latePlane holds its next read of the pointer, once told to, until that read's
-// context ends.
+// latePlane holds its next read of the pointer until that read's context ends, or fails
+// it at once, as told.
 type latePlane struct {
 	engine.ReconcilePlane
-	late *atomic.Bool
+	late, down *atomic.Bool
 }
 
 func (l *latePlane) Target(ctx context.Context) (coord.Activation, bool, error) {
-	if l.late.CompareAndSwap(true, false) {
+	switch {
+	case l.late.CompareAndSwap(true, false):
 		<-ctx.Done()
 		return coord.Activation{}, false, ctx.Err()
+	case l.down.CompareAndSwap(true, false):
+		return coord.Activation{}, false, errors.New("the control plane is unreachable")
 	}
 	return l.ReconcilePlane.Target(ctx)
 }
