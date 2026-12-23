@@ -1411,7 +1411,7 @@ const keepReadRoom = sessionRecordBudget
 // four listings of small values (the live nodes' presences, the position
 // register's rows, the nodes' capture stamp records and the retired node ids),
 // each counted node's record of what it reads on the executor log, by key, and
-// that log's evictions, this node's own rows. COMPUTED, 28.7 s for a fleet at its widest
+// that log's evictions, this node's own rows. COMPUTED, 29 s for a fleet at its widest
 // (coord.MaxMaintenanceParticipants nodes, each record at its widest, each reply
 // at the floor pace, a read term a read; internal/engine's
 // TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a

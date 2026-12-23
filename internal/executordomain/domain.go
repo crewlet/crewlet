@@ -32,11 +32,11 @@ const ExecutorLogMaxBytes = 512 << 20
 
 // MaxRecordBytes is the largest record this domain publishes: 128 KiB, measured
 // ([TestEveryRecordAtEveryCapFitsTheDeclaredBound]). The largest is an `end`,
-// 129,432 bytes at its caps: its prose fields and [MaxServed] keys escaped
+// 130,135 bytes at its caps: its prose fields and [MaxServed] keys escaped
 // (`<`, `>` and `&` to six bytes), its summary, and its engine words and the
-// 43 surfaces its reply can be owed on, words JSON writes as themselves
+// 33 surfaces its reply can be owed on, words JSON writes as themselves
 // (executorkeep.DeliveredMaxSurfaces). A `capture` at its caps, its
-// [MaxAbsorbs] absorbed turns included, is 78,790 bytes. The bound keeps 1.6
+// [MaxAbsorbs] absorbed turns included, is 80,937 bytes. The bound keeps 0.9
 // KiB of headroom over the worst case. The gate reserve on this log is sized by
 // it, so a bound far above the records holds back room no append can use: at 128
 // KiB the reserve's fleet term (seven 132 KiB appends and a MiB, about 1.9 MiB)

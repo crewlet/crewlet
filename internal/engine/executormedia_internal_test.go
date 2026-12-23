@@ -365,7 +365,7 @@ func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy)
 // The log's evictions are this node's own rows. A second at least stays spare,
 // and the figure is MediaReadersRoom's doc's.
 //
-// Mutation: drop a listing or the pointer, raise coord.MaxReadFields to 128, or
+// Mutation: drop a listing or the pointer, raise coord.MaxReadFields to 96, or
 // ask for every counted node's record at once.
 func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	t.Parallel()
@@ -389,8 +389,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
 			"lower what a record may hold (coord.MaxReadFields)", reads, spare, sandbox.MediaReadersRoom)
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "28.7s" {
-		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 28.7s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "29s" {
+		t.Errorf("the gate's reads take %s at the floor, and sandbox.MediaReadersRoom's doc states 29s: "+
 			"restate it", got)
 	}
 }

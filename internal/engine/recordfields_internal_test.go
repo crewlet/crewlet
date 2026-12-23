@@ -230,7 +230,7 @@ var fieldsRead = map[string][]string{
 
 // nearMaxReadFields is where a table is near its bound: past it there is still
 // room for the fields of a few changes while somebody makes more.
-const nearMaxReadFields = 80
+const nearMaxReadFields = 48
 
 // EVERY LOG READS EVERY FIELD ITS RECORDS MAY NAME, by the name they name it
 // with. The conformance suite walks the table a domain declares, so a row
