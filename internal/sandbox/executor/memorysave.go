@@ -39,11 +39,14 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
-	if err != nil && !setupRecordRefused(err) {
+	if setupRecordRefused(err) {
+		raw, err = nil, nil // as one there is none of
+	}
+	if err != nil {
 		return sandbox.MemoryTake{}, fmt.Errorf("executor: reading the box's record of its memory restore: %w", err)
 	}
 	var rec memoryLaunch
-	if err != nil || len(raw) == 0 || json.Unmarshal(raw, &rec) != nil || rec.Unread {
+	if len(raw) == 0 || json.Unmarshal(raw, &rec) != nil || rec.Unread {
 		return sandbox.MemoryTake{}, nil
 	}
 	take := sandbox.MemoryTake{Harness: r.harness.Name(), Launch: memoryLaunchDigest(raw)}

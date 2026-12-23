@@ -546,15 +546,16 @@ func (m memorySaver) tell(s *memoryState) string {
 		if t.Told {
 			continue
 		}
-		say, text := "", ""
-		if t.File == "" && t.ByPerson {
+		var say, text string
+		switch {
+		case t.File == "" && t.ByPerson:
 			say = fmt.Sprintf("A person deleted your note `%s` while you worked. It stays deleted, and what you wrote in "+
 				"it is not kept. Write it again only if somebody asks you to.", t.Path)
-		} else if t.File == "" {
+		case t.File == "":
 			say = fmt.Sprintf("Another run of yours deleted your note `%s` while you worked, so it stays deleted. It may "+
 				"have moved what the note said into another one: look there first, and write the note again only if "+
 				"something in it is missing.", t.Path)
-		} else {
+		default:
 			raw, err := os.ReadFile(t.File)
 			if err != nil {
 				continue

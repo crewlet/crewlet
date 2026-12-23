@@ -220,7 +220,8 @@ func (c *Coordinator) SaveMemory(ctx context.Context, turnID, launch string, sav
 	defer c.inflight.Done()
 	saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), memorySaveWait)
 	defer cancel()
-	defer context.AfterFunc(c.life, cancel)()
+	stop := context.AfterFunc(c.life, cancel)
+	defer stop()
 	saving, release, err := c.memorySaves.hold(saving, launch, false)
 	if err != nil {
 		return MemorySaved{}, fmt.Errorf("%w: an earlier save of the job goes on: %w", ErrMemoryNotSaved, err)

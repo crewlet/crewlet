@@ -1835,8 +1835,8 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			p.lose(f, executorkeep.LeftTooLarge, 0)
 			continue
 		}
-		captured, err := p.captured(t, f)
-		if err != nil {
+		var captured *string
+		if captured, err = p.captured(t, f); err != nil {
 			return err
 		}
 		if captured != nil && !utf8.ValidString(*captured) {

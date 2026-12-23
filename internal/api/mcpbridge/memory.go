@@ -117,7 +117,7 @@ func (b *Bridge) serveMemory(w http.ResponseWriter, r *http.Request, opened *bin
 		return
 	}
 	var in MemorySave
-	if err := json.Unmarshal(body, &in); err != nil {
+	if err = json.Unmarshal(body, &in); err != nil {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{
 			"detail": fmt.Sprintf("a save is a JSON object of files, handed and past: %v", err)})
 		return
