@@ -949,12 +949,15 @@ func (r leaderReads) Subjects(ctx context.Context, filter string, visit func(map
 // SubjectCount is how many subjects filter names, and the stream's last
 // sequence no later than the count ([jsapi.Leader.SubjectCount]).
 func (r leaderReads) SubjectCount(ctx context.Context, filter string) (held int, since uint64, err error) {
-	held, err = jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (int, error) {
-		n, last, err := r.l.SubjectCount(ctx, filter)
-		since = last
-		return n, jsapi.ClientError(err)
+	type count struct {
+		held  int
+		since uint64
+	}
+	c, err := jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (count, error) {
+		n, last, cerr := r.l.SubjectCount(ctx, filter)
+		return count{held: n, since: last}, jsapi.ClientError(cerr)
 	})
-	return held, since, err
+	return c.held, c.since, err
 }
 
 // Term is how long one read is given before it is asked again.
