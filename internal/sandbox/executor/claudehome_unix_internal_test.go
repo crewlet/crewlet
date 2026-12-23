@@ -3,6 +3,8 @@
 package executor
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -417,6 +419,56 @@ func TestAClaudeSettingsFileBehindLinksIsWrittenAtItsEnd(t *testing.T) {
 		leadsTo(t, linked+"/settings.json", "dotfiles/settings.json")
 		leadsTo(t, linked+"/dotfiles/settings.json", last)
 	})
+}
+
+// releaseBox is a box that answers how it was asked for its harness's release, or
+// that it could not be asked, and runs every other command.
+type releaseBox struct {
+	sandbox.Sandbox
+
+	home, release string
+	unasked       error
+	asks          int
+}
+
+func (b *releaseBox) ID() string { return "release" }
+
+func (b *releaseBox) Home() string { return b.home }
+
+func (b *releaseBox) Exec(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	if strings.Contains(cmd, ClaudeCode{}.VersionCommand()) {
+		b.asks++
+		return sandbox.ExecResult{Stdout: b.release}, b.unasked
+	}
+	out, err := exec.CommandContext(ctx, "sh", "-c", cmd).Output()
+	return sandbox.ExecResult{Stdout: string(out)}, err
+}
+
+// A BOX THAT COULD NOT BE ASKED FOR ITS RELEASE STARTS ITS RUN OVER A LINKED
+// DIRECTORY, as one whose release this cannot read does: only an older release it
+// states is refused.
+//
+// Mutation, red: refuse where the question failed.
+func TestABoxNotAskedForItsReleaseRunsClaudeCodeOverALinkedDirectory(t *testing.T) {
+	t.Parallel()
+	paths, _ := linkedClaudeHome(t, nil)
+	for _, tc := range []struct {
+		name string
+		box  releaseBox
+		says string // the refusal, "" for none
+	}{
+		{name: "not asked", box: releaseBox{unasked: errors.New("the box did not answer")}},
+		{name: "an older release", box: releaseBox{release: "2.1.143 (Claude Code)\n"}, says: "runs Claude Code 2.1.143, older than"},
+	} {
+		tc.box.home = paths.Home
+		err := ClaudeCode{}.refuseHome(t.Context(), &tc.box, paths)
+		if tc.box.asks != 1 {
+			t.Errorf("%s: the box was asked for its release %d times, want once", tc.name, tc.box.asks)
+		}
+		if tc.says == "" && err != nil || tc.says != "" && (err == nil || !strings.Contains(err.Error(), tc.says)) {
+			t.Errorf("%s: the run is refused with %v, want %q", tc.name, err, tc.says)
+		}
+	}
 }
 
 // A RUN SAYS WHERE ITS RELEASE KEPT NO SIGN-IN IN THE LINKED DIRECTORY: one it wrote
