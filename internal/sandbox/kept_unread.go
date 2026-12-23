@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,7 +63,7 @@ const keptWaitEvery = time.Second
 // its own, so the host's cutoff would meet a turn that did nothing but wait; its
 // trigger goes to the seat's next node.
 func (c *Coordinator) waitOver(ctx context.Context, req LaunchRequest) error {
-	if err := req.fenced(); err != nil {
+	if err := cmp.Or(req.fenced(), ctx.Err()); err != nil {
 		return err
 	}
 	if req.Draining != nil {
@@ -96,8 +97,9 @@ func (c *Coordinator) whileWaiting(ctx context.Context, req LaunchRequest) (cont
 }
 
 // askedUntil is err, a home's cell not answering under ctx
-// ([Coordinator.whileWaiting]), with why the wait was ended where something ended it: still a cluster that did
-// not answer, whichever call the end cut short.
+// ([Coordinator.whileWaiting]), with why the wait was ended where something
+// ended it: still a cluster that did not answer, whichever call the end cut
+// short.
 func askedUntil(ctx context.Context, err error) error {
 	why := context.Cause(ctx)
 	if err == nil || errors.Is(ctx.Err(), why) {
