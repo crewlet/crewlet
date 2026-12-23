@@ -91,6 +91,34 @@ func TestAnUploadARecordNamesIsKept(t *testing.T) {
 	}
 }
 
+// AN UPLOAD WHOSE NAME THIS BUILD CANNOT READ IS KEPT AND REPORTED, however old:
+// a newer build that spells it otherwise may have finished it. One that says no
+// name at all goes by the grace.
+//
+// Mutation: take the one for the other, and the newer build's file goes.
+func TestAnUploadWhoseNameCannotBeReadIsKeptAndReported(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.backend.begin(objstore.Pending{ID: "NAMELESS", Started: h.clock.Now()})
+	h.backend.begin(objstore.Pending{ID: "SPELLED-OTHERWISE", Started: h.clock.Now(), Unreadable: true})
+	if r, err := h.c.Collect(t.Context()); err != nil || r.SweepError != "" {
+		t.Fatalf("a sweep inside the grace = %+v, %v; want nothing to report", r, err)
+	}
+	h.clock.advance(PendingGrace + time.Hour)
+	r, err := h.c.Collect(t.Context())
+	if err != nil || !r.Completed || r.Abandoned != 1 {
+		t.Fatalf("a sweep = %+v, %v; want the nameless upload alone abandoned", r, err)
+	}
+	if !slices.Equal(h.backend.pendingIDs(), []string{"SPELLED-OTHERWISE"}) {
+		t.Fatalf("left pending: %q", h.backend.pendingIDs())
+	}
+	for _, said := range []string{"kept 1 ", "cannot read", "SPELLED-OTHERWISE"} {
+		if !strings.Contains(r.SweepError, said) {
+			t.Errorf("the report says %q; want it to say %q", r.SweepError, said)
+		}
+	}
+}
+
 // BYTES THE BACKEND KNOWS ARE NO OBJECT'S GO WHATEVER NAMES THE KEY: a put that
 // failed before the one that finished the object. Nothing is asked of the
 // estate for them.

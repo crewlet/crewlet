@@ -61,11 +61,13 @@ func (b *Backend) pieceTake(dataBytes int) int {
 // object's metadata subject ends ([nameToken]).
 //
 // THE PIECES' OWN WORD FOR WHOSE THEY ARE. Without it only the metadata joins
-// them to a name, and a copy of the bucket that lost the block file holding the
-// metadata shows a finished object as an upload that never finished. The
-// collector then asks what still names the object ([objstore.Pending]) before
-// it takes the pieces from every copy. ON EVERY PIECE, about 90 bytes beside
-// each 128 KiB: a copy that lost more than one file may have lost any of them.
+// them to a name, and a copy of the bucket that lost the metadata's block file
+// shows a finished object as an upload that never finished. The collector then
+// asks what still names the object ([objstore.Pending]) before it takes the
+// pieces from every copy. ON EVERY PIECE, about 90 bytes beside each 128 KiB: a
+// copy that lost more than one file may have lost any. A NEW SPELLING KEEPS THE
+// HEADER'S NAME: a build that cannot read what it says keeps the pieces, and
+// one that finds no such header does not ([objstore.Pending.Unreadable]).
 const objectHeader = "Crewlet-Object"
 
 // purgeWait bounds each step of a failed put's clean-up: the wait for the

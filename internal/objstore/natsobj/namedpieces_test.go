@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -197,6 +198,44 @@ func TestOnlyALaterUploadMakesPiecesALeftover(t *testing.T) {
 					tc.what, id, got, tc.leftover)
 			}
 		})
+	}
+}
+
+// PIECES THAT SAY WHOSE THEY ARE IN A WAY THIS BUILD CANNOT READ ARE NOT
+// PIECES THAT SAY NOTHING: a newer build may have spelled the name.
+//
+// Mutation: read a name that does not decode as none, and a sweep abandons the
+// newer build's files by the day's grace alone.
+func TestANameThatCannotBeReadIsNotTakenForNone(t *testing.T) {
+	t.Parallel()
+	client := memberClient(t)
+	b := open(t, client)
+	want := map[string]bool{}
+	for _, tc := range []struct {
+		header     nats.Header
+		unreadable bool
+	}{
+		{header: nil},
+		{header: nats.Header{"Another-Header": []string{"set"}}},
+		{header: nats.Header{natsobj.ObjectHeader: []string{"v2.not-base64!"}}, unreadable: true},
+		{header: nats.Header{natsobj.ObjectHeader: []string{""}}, unreadable: true},
+	} {
+		id := nuid.Next()
+		if _, err := client.PublishMsg(t.Context(), &nats.Msg{Subject: natsobj.PieceSubject(id),
+			Header: tc.header, Data: []byte("a piece")}); err != nil {
+			t.Fatal(err)
+		}
+		want[id] = tc.unreadable
+	}
+	got := map[string]bool{}
+	for _, p := range uploads(t, b) {
+		if p.Name != "" || p.Leftover {
+			t.Errorf("a piece with no name this build reads is pending as %+v", p)
+		}
+		got[p.ID] = p.Unreadable
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the uploads whose name cannot be read are %v, want %v", got, want)
 	}
 }
 

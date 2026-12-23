@@ -2324,7 +2324,8 @@ func (b *Backend) Pending(ctx context.Context, visit func(objstore.Pending) erro
 func (b *Backend) pendingOf(ctx context.Context, nuid string, first jsapi.Message) (
 	p objstore.Pending, unfinished bool, err error) {
 
-	p = objstore.Pending{ID: nuid, Name: objectOf(first), Started: first.Time.UTC()}
+	name, readable := objectOf(first)
+	p = objstore.Pending{ID: nuid, Name: name, Unreadable: !readable, Started: first.Time.UTC()}
 	if p.Name == "" {
 		return p, true, nil
 	}
@@ -2360,18 +2361,21 @@ func (b *Backend) follows(ctx context.Context, subject, earlier string) (bool, e
 	return newest[0] > newest[1], nil
 }
 
-// objectOf is the object the piece msg says it is of ([objectHeader]), empty
-// where it says none: an older build's piece, or another client's.
-func objectOf(msg jsapi.Message) string {
+// objectOf is the object the piece msg says it is of ([objectHeader]): empty
+// where it has no such header, an older build's piece or another client's, and
+// unreadable where the header is there and spells no name this build reads.
+func objectOf(msg jsapi.Message) (name string, readable bool) {
 	if len(msg.Header) == 0 {
-		return ""
+		return "", true
 	}
 	header, err := nats.DecodeHeadersMsg(msg.Header)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	name, _ := nameOfToken(header.Get(objectHeader))
-	return name
+	if _, said := header[objectHeader]; !said {
+		return "", true
+	}
+	return nameOfToken(header.Get(objectHeader))
 }
 
 // Abandon implements [objstore.Backend]: a purge of the pieces' subject.

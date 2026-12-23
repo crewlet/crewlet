@@ -118,7 +118,8 @@
 //     that is all. Elsewhere they may be a file whose metadata the broker's
 //     leader lost, so they go only as an object does: named by nothing, in
 //     the estate the pass pinned. One still named is KEPT AND REPORTED.
-//   - Under SOMEBODY ELSE'S NAME, never.
+//   - Under SOMEBODY ELSE'S NAME, never, nor under one this build cannot
+//     read, which is reported.
 //
 // What the sweep kept, could not judge or was refused (an S3 identity without
 // the right to list or abort uploads) is reported beside the collection
@@ -551,9 +552,10 @@ type CollectionReport struct {
 	Skipped string `json:"skipped,omitempty"`
 
 	// SweepError is what kept the sweep from abandoning uploads past the
-	// grace: the store refused it, the estate could not judge them, or
-	// something still names their objects, which the store shows no finished
-	// upload of. The collection does not fail with it.
+	// grace: the store refused it, the estate could not judge them, this
+	// build cannot read which objects they are of, or something still names
+	// their objects, which the store shows no finished upload of. The
+	// collection does not fail with it.
 	SweepError string `json:"sweep_error,omitempty"`
 
 	// At is when the pass ended, and Error what stopped it.
@@ -1131,6 +1133,10 @@ func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff, 
 		// unjudged is how many the estate could not judge, and why.
 		unjudged int
 		why      error
+		// unread is how many say which object they are of in a way this
+		// build cannot read, unreadIDs the first of them.
+		unread    int
+		unreadIDs []string
 	)
 	judge := func() error {
 		if len(batch) == 0 {
@@ -1164,6 +1170,14 @@ func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff, 
 		}
 		k, ours := keyNamed(p.Name)
 		switch {
+		case p.Unreadable:
+			// A NEWER BUILD'S SPELLING, by all this one can tell, and so
+			// maybe a file's: kept for a build that reads it.
+			unread++
+			if len(unreadIDs) < keptShown {
+				unreadIDs = append(unreadIDs, p.ID)
+			}
+			return nil
 		case p.Name == "":
 			// THE BACKEND KNOWS NO NAME FOR IT, so its age is all there
 			// is to go by.
@@ -1203,6 +1217,12 @@ func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff, 
 		log.WarnContext(ctx, "objects_sweep_unjudged", "kept", unjudged, "error", why,
 			"detail", "whether anything still names these uploads' objects could not be read, so "+
 				"they are kept until a pass can read it")
+	}
+	if unread > 0 {
+		said = append(said, fmt.Sprintf("kept %d that say which object they are of in a way this "+
+			"build cannot read: upload %s", unread, strings.Join(unreadIDs, ", ")))
+		log.WarnContext(ctx, "objects_sweep_unreadable", "kept", unread, "uploads", unreadIDs,
+			"detail", "a newer build may have stored these; one that reads their names judges them")
 	}
 	if kept > 0 {
 		said = append(said, fmt.Sprintf("kept %d whose objects are still named, though the store "+

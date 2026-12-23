@@ -10,6 +10,7 @@
   - `internal/objstore/collect.TestAnIncompleteEstateDeletesNothing`
   - `internal/objstore/collect.TestAnUnfinishedUploadIsAbandonedOnlyAfterTheGrace`
   - `internal/objstore/collect.TestAnUploadStillNamedIsKeptAndReported`
+  - `internal/objstore/collect.TestAnUploadWhoseNameCannotBeReadIsKeptAndReported`
   - `internal/objstore/collect.TestAnythingThisNodeCannotSeeDeletesNothing`
   - `internal/engine.TestTheEnginesCollectorKeepsWhatANewerBuildMayName`
   - `internal/engine.TestARolledBackCopyOfTheEstateIsUnseen`
@@ -67,7 +68,9 @@ upload in flight is pending too, and none takes as long as the grace. Where the
 backend cannot rule out that the bytes are a finished object's
 (`objstore.Pending.Leftover`), as the broker cannot once a copy has lost the
 message that finished one, an upload under a key also needs the third
-condition: still named, it is kept and reported.
+condition: still named, it is kept and reported. So is one that names its
+object in a way this build cannot read (`objstore.Pending.Unreadable`), since a
+newer build may have finished it.
 
 ## Why the obvious alternatives are wrong
 

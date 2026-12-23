@@ -217,6 +217,11 @@ type Pending struct {
 	// object, as an older build's put or another client's left them.
 	Name string
 
+	// Unreadable is whether the bytes DO name their object, in a spelling
+	// this build cannot read, as a newer one's may be: Name is empty, and
+	// never to be taken for bytes that name nothing.
+	Unreadable bool
+
 	// Leftover is whether the backend KNOWS these bytes are no finished
 	// object's: S3 keeps its unfinished uploads apart from its objects, and
 	// the broker's bucket says so where Name is a finished object made of a
