@@ -397,7 +397,7 @@ func (w *chatWaiter) Reached() statelog.Position {
 }
 
 // Voided voids nothing: this harness applies by hand and never re-anchors.
-func (w *chatWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *chatWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // StreamIdentity is always the live stream: this harness never rebuilds its
 // log, so every position the waiter holds is a sequence on it.

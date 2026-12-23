@@ -180,23 +180,24 @@ func (a *applier) waitBudgets() []time.Duration {
 }
 
 // voidedQuestion is one question a resolution asked the reanchor rules: a
-// record stamped with generation Gen, at sequence Seq.
+// record stamped with generation Gen, at sequence Seq, a node gate or not.
 type voidedQuestion struct {
-	Gen uint32
-	Seq uint64
+	Gen      uint32
+	Seq      uint64
+	NodeGate bool
 }
 
 // Voided answers what the staged rules answer, recording the question; with
 // none staged, no record is void.
-func (a *applier) Voided(gen uint32, seq uint64) (statelog.Reason, bool) {
+func (a *applier) Voided(gen uint32, seq uint64, nodeGate bool) (statelog.Reason, bool) {
 	a.mu.Lock()
 	rules := a.rules
-	a.voidedAsked = append(a.voidedAsked, voidedQuestion{Gen: gen, Seq: seq})
+	a.voidedAsked = append(a.voidedAsked, voidedQuestion{Gen: gen, Seq: seq, NodeGate: nodeGate})
 	a.mu.Unlock()
 	if rules == nil {
 		return "", false
 	}
-	return rules.Voided(gen, seq)
+	return rules.Voided(gen, seq, nodeGate)
 }
 
 // voidedQuestions is every question the reanchor rules were asked.

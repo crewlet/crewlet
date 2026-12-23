@@ -2665,7 +2665,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				}
 			}
 
-			void, isVoid := r.reanchors.voids(rec.Gen, rec.Position.Seq)
+			void, isVoid := r.reanchors.voids(rec.Gen, rec.Position.Seq, r.domain.NodeGate(rec.Envelope))
 			switch {
 			case isVoid:
 				// THE REANCHORS' RULES BEFORE EVERY OTHER ARM: a generation one abandoned,
@@ -3001,13 +3001,13 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 }
 
 // Voided reports whether this applier drops a record stamped with generation gen
-// at sequence seq under a rule a reanchor made (abandoned or
+// at sequence seq, a node gate or not, under a rule a reanchor made (abandoned or
 // overtaken), and which: the rules applyOne asks ([Voids]).
-func (r *Runner) Voided(gen uint32, seq uint64) (Reason, bool) {
+func (r *Runner) Voided(gen uint32, seq uint64, nodeGate bool) (Reason, bool) {
 	r.mu.Lock()
 	reanchors := r.reanchors
 	r.mu.Unlock()
-	return reanchors.voids(gen, seq)
+	return reanchors.voids(gen, seq, nodeGate)
 }
 
 // gatedRecord says that a durable record applies nowhere, and under which gate.

@@ -31,11 +31,19 @@ type reanchorRows []reanchorRow
 // voids is whether a reanchor made a record of generation gen at seq void, and which rule
 // did. EVERY ROW IS ASKED: a reanchor that left the checkpoint where it was has the same
 // records still to come as the one before it.
-func (rows reanchorRows) voids(gen uint32, seq uint64) (Reason, bool) {
+//
+// A NODE GATE ([Domain.NodeGate]) IS NEVER OVERTAKEN: that rule is for what was decided from
+// rows the restored log lost, and a gate is decided from none. The node a peer re-anchored
+// past evicts that peer in its own, lower generation, and [EvictedOnLog] counts it. An
+// abandoned generation still takes its gates along: the operator gave that history up.
+func (rows reanchorRows) voids(gen uint32, seq uint64, nodeGate bool) (Reason, bool) {
 	for _, r := range rows {
 		if gen > r.from && gen < r.opened {
 			return ReasonAbandoned, true
 		}
+	}
+	if nodeGate {
+		return "", false
 	}
 	for _, r := range rows {
 		if r.staleAfter > 0 && seq > r.staleAfter && gen < r.opened {

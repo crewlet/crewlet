@@ -371,7 +371,7 @@ func (r *roundTrip) get(ref string) doclet.Detail {
 
 // Voided voids nothing: this harness never re-anchors, so no generation is
 // ever abandoned.
-func (w *testWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // testWaiter is this node's own applier as the publisher and the reader see
 // it.

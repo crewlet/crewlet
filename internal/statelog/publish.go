@@ -86,12 +86,13 @@ type Waiter interface {
 type Voids interface {
 	// Voided reports whether this node's applier drops a record stamped
 	// with generation gen at sequence seq under a reanchor's rule, and
-	// which ([ReasonAbandoned], [ReasonOvertaken]).
+	// which ([ReasonAbandoned], [ReasonOvertaken]). nodeGate says it is a
+	// node gate, which is never overtaken.
 	//
 	// The framework's own gates, which no domain's [Gates] sees: a record
 	// they dropped wrote no ledger row, and a resolution that asked only
 	// the domain reported it as a ledger contract violation.
-	Voided(gen uint32, seq uint64) (Reason, bool)
+	Voided(gen uint32, seq uint64, nodeGate bool) (Reason, bool)
 }
 
 // Identity is whether this node's positions are sequences on the stream the
@@ -1505,7 +1506,7 @@ func (p *Publisher) voided(ctx context.Context, req Request, at Position,
 	ours bool, writer string, gen uint32, body []byte) (Reason, bool, error) {
 
 	if ours {
-		if reason, gated := p.voids.Voided(gen, at.Seq); gated {
+		if reason, gated := p.voids.Voided(gen, at.Seq, req.NodeGate); gated {
 			return reason, true, nil
 		}
 	}

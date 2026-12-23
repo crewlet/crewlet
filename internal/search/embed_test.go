@@ -2174,7 +2174,7 @@ type embedWaiter struct{}
 func (embedWaiter) Reached() statelog.Position { return statelog.Position{} }
 
 // Voided voids nothing: no reanchor places a rule on this harness's log.
-func (embedWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (embedWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // StreamIdentity is always the live stream: this harness never rebuilds its
 // log.

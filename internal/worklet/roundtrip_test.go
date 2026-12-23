@@ -475,7 +475,7 @@ func (r *roundTrip) ask(kv map[string]any) worklet.Answer {
 }
 
 // Voided voids nothing: this harness applies by hand and never re-anchors.
-func (w *testWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // testWaiter is this node's own applier as the publisher sees it.
 type testWaiter struct {

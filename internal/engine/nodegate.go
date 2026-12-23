@@ -404,13 +404,6 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			return only(statelog.GateOtherNode, "this node is evicted itself and "+
 				"writes nothing to any log: run the gesture through a node the fleet "+
 				"still counts, under the same operation id")
-		case statelog.ReasonOvertaken:
-			// A RECORD A RESTORED REANCHOR OVERTOOK: written from rows the
-			// reanchor did not keep. Always one that landed, and this node
-			// refuses the log until it re-keys to the new generation.
-			return only(statelog.GateOtherNode, "a restored reanchor had overtaken "+
-				"this node's rows when it wrote, and "+d.landedNowhere(refusal.Position,
-				"a node on the log's current generation"))
 		case statelog.ReasonAbandoned:
 			return only(statelog.GateOtherNode, "this node wrote in a generation a "+
 				"reanchor abandoned, and "+d.landedNowhere(refusal.Position,
@@ -489,10 +482,10 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 // node wrote, which this node's append was collapsed onto
 // ([statelog.Unavailable.CopyWriter]) and a gate dropped: the id reached this
 // node inside the duplicate window from a node that had written under it and
-// was since evicted, or wrote in a generation a reanchor abandoned or
-// overtook. Those three are exactly the gates that blame a writer
-// ([statelog.Reason.BlamesWriter]); the fallback names a reason a later build
-// adds. The gate is about the copy's writer: this node passed its own fences,
+// was since evicted, or wrote in a generation a reanchor abandoned: the gates
+// that blame a writer ([statelog.Reason.BlamesWriter]) and drop a node gate,
+// which no restored reanchor overtakes. The fallback names a reason a later
+// build adds. The gate is about the copy's writer: this node passed its own fences,
 // so it is the node to finish the gesture here once the broker lets go of the
 // id, and cannot apply twice since the copy in the way applies nowhere.
 func (d DomainGate) anotherNodesCopy(refusal *statelog.Unavailable) string {
@@ -500,8 +493,6 @@ func (d DomainGate) anotherNodesCopy(refusal *statelog.Unavailable) string {
 	switch refusal.Reason {
 	case statelog.ReasonEvicted:
 		why = "that node is evicted"
-	case statelog.ReasonOvertaken:
-		why = "that node wrote it from rows a restored reanchor had overtaken"
 	case statelog.ReasonAbandoned:
 		why = "that node wrote it in a generation a reanchor abandoned"
 	}

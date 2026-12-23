@@ -649,8 +649,10 @@ func TestAWriteAReanchorVoidedIsRefusedUnderItsRule(t *testing.T) {
 		// node, onto which this node's append is collapsed.
 		nodeGen, copyGen uint32
 		filler           bool
-		reason           statelog.Reason
-		asked            voidedQuestion
+		// gate makes the write a node gate, which the rules are told.
+		gate   bool
+		reason statelog.Reason
+		asked  voidedQuestion
 	}{{
 		// THIS NODE'S OWN APPEND, stamped in the generation a restored
 		// reanchor overtook and landing after its generation record at 1.
@@ -676,10 +678,17 @@ func TestAWriteAReanchorVoidedIsRefusedUnderItsRule(t *testing.T) {
 		name: "copy overtaken", generation: 2, after: 1, before: 2, staleAfter: 1,
 		nodeGen: 2, copyGen: 1, filler: true,
 		reason: statelog.ReasonOvertaken, asked: voidedQuestion{Gen: 1, Seq: 2},
+	}, {
+		// THIS NODE'S OWN EVICTION OF A PEER, asked about AS a node gate, which
+		// an abandoned generation takes along and a restored reanchor never
+		// overtakes.
+		name: "own gate abandoned", generation: 2, after: 0, before: 2,
+		nodeGen: 1, gate: true,
+		reason: statelog.ReasonAbandoned, asked: voidedQuestion{Gen: 1, Seq: 1, NodeGate: true},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t)
+			h := newHarnessFor(t, gatingDomain{})
 			h.gen.Store(tc.nodeGen)
 			h.applier.mu.Lock()
 			h.applier.committed.Generation = tc.nodeGen
@@ -702,7 +711,13 @@ func TestAWriteAReanchorVoidedIsRefusedUnderItsRule(t *testing.T) {
 					Generation: tc.nodeGen, Seq: 1_000})
 			}
 
-			res, err := h.write(probeSubject("a"), "op-voided", "mine")
+			write := func() (statelog.Result, error) { return h.write(probeSubject("a"), "op-voided", "mine") }
+			if tc.gate {
+				write = func() (statelog.Result, error) {
+					return h.gate("node-b", "op-voided", "evict", evictionRecord)
+				}
+			}
+			res, err := write()
 			var refusal *statelog.Unavailable
 			if !errors.As(err, &refusal) || refusal.Reason != tc.reason {
 				t.Fatalf("a write the reanchor's rule voided = (%+v, %v), want a "+
@@ -741,6 +756,7 @@ func TestTheRunnerAnswersTheRulesItsCheckpointCarries(t *testing.T) {
 	for _, tc := range []struct {
 		gen    uint32
 		seq    uint64
+		gate   bool
 		reason statelog.Reason
 	}{
 		{gen: 3, seq: 50, reason: statelog.ReasonAbandoned},
@@ -748,11 +764,14 @@ func TestTheRunnerAnswersTheRulesItsCheckpointCarries(t *testing.T) {
 		{gen: 1, seq: 150, reason: statelog.ReasonOvertaken},
 		{gen: 1, seq: 50},
 		{gen: 5, seq: 150},
+		// A NODE GATE is never overtaken, and goes with its generation.
+		{gen: 1, seq: 150, gate: true},
+		{gen: 4, seq: 150, gate: true, reason: statelog.ReasonAbandoned},
 	} {
-		reason, voided := runner.Voided(tc.gen, tc.seq)
+		reason, voided := runner.Voided(tc.gen, tc.seq, tc.gate)
 		if voided != (tc.reason != "") || reason != tc.reason {
-			t.Errorf("a record of generation %d at %d is voided %v (%q), want %q",
-				tc.gen, tc.seq, voided, reason, tc.reason)
+			t.Errorf("a record of generation %d at %d (a node gate: %v) is voided %v (%q), want %q",
+				tc.gen, tc.seq, tc.gate, voided, reason, tc.reason)
 		}
 	}
 }

@@ -517,9 +517,9 @@ type ReanchorPlan struct {
 	// StaleAfter is, for the RESTORED case, the sequence of the generation
 	// record the transition appended, else zero. A record after it written
 	// in a generation below Generation is void wherever this checkpoint is
-	// followed from ([ReasonOvertaken]): other nodes write in the old
-	// generation until they learn of the move, decided from rows the
-	// reanchor did not keep. An abandoned reanchor keeps such records, since
+	// followed from ([ReasonOvertaken]), but for a node gate: other nodes
+	// write in the old generation until they learn of the move, decided from
+	// rows the reanchor did not keep. An abandoned reanchor keeps such records, since
 	// there the other nodes' rows are the history these continue.
 	StaleAfter uint64
 }
@@ -527,7 +527,8 @@ type ReanchorPlan struct {
 // keeps is the generation up to which the reanchors before this one go on saying what is
 // void. ALL OF THEM where the checkpoint stays, which still has the records they judged to
 // come, but for the lost ones this does again. NONE where it moves: a rebuilt log is another
-// history, and a restored one's end is past all of them, with every older generation void.
+// history, and a restored one's end is past all of them, with every older generation void
+// but for the node gates, which every node standing on it applies alike.
 func (p ReanchorPlan) keeps() uint32 {
 	if p.Case == ReanchorAbandoned || p.Case == ReanchorRepeated {
 		return p.From

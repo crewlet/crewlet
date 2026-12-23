@@ -691,7 +691,7 @@ func (w *rigWaiter) Truncated() error      { return nil }
 
 // Voided voids nothing: the rig applies by hand and never re-anchors, so no
 // generation is ever abandoned or overtaken under it.
-func (w *rigWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *rigWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 func (w *rigWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {

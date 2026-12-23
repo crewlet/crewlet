@@ -280,6 +280,7 @@ const (
 	// by a node the move had overtaken before it learned of it, from the rows
 	// the reanchor did not keep — the copy's age. It produces rows nowhere the
 	// reanchor's checkpoint is followed from — see [ReanchorPlan.StaleAfter].
+	// Never a node gate, which is decided from no rows.
 	ReasonOvertaken Reason = "overtaken"
 
 	// ReasonLogFull — the log is at its byte ceiling and refuses
