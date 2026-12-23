@@ -182,6 +182,18 @@ const BOUNDS: Readonly<Record<string, string>> = {
   rounds: "its round limit",
 };
 
+/** What a deep run spent of its bounds, in words; "" where its record does not say. */
+function spentWords(b: ViewRun["budget"]): string {
+  return b
+    ? `${fmtCount(b.tokens)} of ${fmtCount(b.tokens_ceiling)} tokens in ${b.minutes} of ${b.minutes_ceiling} minutes`
+    : "";
+}
+
+/** The clause on what a run that did not finish had cost; "" where it cost nothing it knows of. */
+function costWords(b: ViewRun["budget"]): string {
+  return b && b.tokens > 0 ? `, having used ${spentWords(b)}` : "";
+}
+
 /**
  * The last run, in words.
  *
@@ -199,13 +211,13 @@ export function runWords(run: ViewRun, now: number): string {
     case "interrupted":
       // ITS OWNER STOPPED (the engine restarted, or another node took the
       // duty) before it ended, and the engine closed it as such.
-      return `The last ${deep ? "deep run" : "run"} stopped ${ago(run.endedAt ?? run.startedAt, now)}. ${run.reason ?? "It did not finish."}`;
+      return `The last ${deep ? "deep run" : "run"} stopped ${ago(run.endedAt ?? run.startedAt, now)}${costWords(run.budget)}. ${run.reason ?? "It did not finish."}`;
     case "failed":
       // A DEEP RUN THAT ENDED AS IT BEGAN NEVER RAN (no model, for one), and
       // says why in the engine's words.
       if (deep) {
         const ran = run.endedAt !== null && run.endedAt !== run.startedAt;
-        return `The last deep run did not ${ran ? "finish" : "run"}.${run.reason ? ` ${run.reason}` : ""}`;
+        return `The last deep run did not ${ran ? "finish" : "run"}${costWords(run.budget)}.${run.reason ? ` ${run.reason}` : ""}`;
       }
       return `The last run did not finish. It started ${ago(run.startedAt, now)}.`;
   }
@@ -229,10 +241,7 @@ export function runWords(run: ViewRun, now: number): string {
         : ` The deep investigation could not run.${run.reason ? ` ${run.reason}` : ""}`;
     return `All checks ran ${ago(run.endedAt ?? run.startedAt, now)}.${found}${part}`;
   }
-  const b = run.budget;
-  const spent = b
-    ? `${fmtCount(b.tokens)} of ${fmtCount(b.tokens_ceiling)} tokens in ${b.minutes} of ${b.minutes_ceiling} minutes`
-    : "";
+  const spent = spentWords(run.budget);
   const bound = run.stoppedBy && run.stoppedBy !== "done" ? (BOUNDS[run.stoppedBy] ?? null) : null;
   const head = bound
     ? `The deep run ended ${ago(run.endedAt ?? run.startedAt, now)} at ${bound}, so its list may be short.`

@@ -59,6 +59,9 @@ func (*memAdvisor) LatestRun(context.Context, statelog.Freshness) (advisordomain
 func (*memAdvisor) PendingRequests(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
 	return nil, nil
 }
+func (*memAdvisor) Looks(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return nil, nil
+}
 func (*memAdvisor) Unowned(context.Context, statelog.Freshness) ([]advisordomain.UnownedRun, error) {
 	return nil, nil
 }
@@ -84,6 +87,12 @@ func (*memAdvisor) Tally(context.Context, time.Time, time.Time, statelog.Freshne
 	return advisordomain.Tally{}, nil
 }
 func (*memAdvisor) Explain(context.Context, advisordomain.Call, string, advisordomain.Explanation) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*memAdvisor) Look(context.Context, advisordomain.Call, string, advisordomain.Look) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*memAdvisor) BeginRun(context.Context, advisordomain.Call, advisordomain.RunBegun) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }
 func (*memAdvisor) WriteReport(context.Context, advisordomain.Call, advisordomain.Report) (statelog.Result, error) {

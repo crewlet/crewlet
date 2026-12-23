@@ -101,14 +101,18 @@ func TestAPageFixIsLabelledWithWhatItDoes(t *testing.T) {
 
 // A RUN'S SUMMARY NAMES WHAT IT CONCLUDED ABOUT EACH CLASS, apart from its
 // scopes: a class's line is listed in `classes` with its reason, and never
-// counted as a scope run. Mutation: count the classes' lines as scopes, and
-// classes_run doubles.
+// counted as a scope run, nor is one that says only that a pass was made.
+// Mutations: count either as a scope, and classes_run counts what it never
+// concluded about.
 func TestARunsSummaryNamesWhatItConcludedAboutEachClass(t *testing.T) {
 	t.Parallel()
 	lines, err := json.Marshal([]duty.ScopeRecord{
 		{Class: "evidence/flow", Status: advisordomain.ClassDone, Opened: 1},
 		{Class: "capacity.add_seat", Status: advisordomain.ClassDone, Outcome: advisor.OutcomeSilent, Reason: "Why."},
 		{Class: "run.round_cap", Status: advisordomain.ClassDone, Outcome: advisor.OutcomeClear},
+		{Class: duty.PassTriedScope, Status: advisordomain.ClassDone},
+		{Class: duty.PassScope, Status: advisordomain.ClassDone},
+		{Class: duty.DeepPassScope, Status: advisordomain.ClassDone},
 	})
 	if err != nil {
 		t.Fatal(err)

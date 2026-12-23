@@ -36,14 +36,14 @@ func (r *agendaReads) Answer(_ context.Context, name string, _ map[string]any) (
 	case "work_items":
 		items := make([]any, 200)
 		for i := range items {
-			items[i] = map[string]any{"key": fmt.Sprintf("GP-%d", i+1), "assignee": "sre", "status": "todo",
+			items[i] = map[string]any{"key": fmt.Sprintf("GP-%d", i+1), "assignee": "qa", "status": "todo",
 				"title": strings.Repeat("a task that waits ", 8)}
 		}
 		return map[string]any{"total": 200, "items": items}, nil
 	case "tokens":
-		return map[string]any{"rows": []any{map[string]any{"handle": "app-engineer", "input_tokens": 1_384_000_000,
+		return map[string]any{"rows": []any{map[string]any{"handle": "dev", "input_tokens": 1_384_000_000,
 			"cache_read_tokens": 1_350_000_000, "output_tokens": 600_000, "turns": 137}},
-			"previous": []any{map[string]any{"handle": "app-engineer", "input_tokens": 138_000_000}}}, nil
+			"previous": []any{map[string]any{"handle": "dev", "input_tokens": 138_000_000}}}, nil
 	}
 	return nil, errors.New("the capacity tables are not in service")
 }
@@ -86,14 +86,14 @@ func TestTheDeepRunAnswersItsWholeAgendaInFewTokens(t *testing.T) {
 		}
 		return f
 	}
-	split := deepFinding("app-engineer read 1350000000 cached tokens in 137 turns.",
+	split := deepFinding("dev read 1350000000 cached tokens in 137 turns.",
 		fact("cache", "Cache reads", "read_2.rows[0].cache_read_tokens", "tokens", 1_350_000_000, ""),
 		fact("input", "Input tokens", "read_2.rows[0].input_tokens", "tokens", 1_384_000_000, "read_2.previous[0].input_tokens"),
 		fact("turns", "Turns", "read_2.rows[0].turns", "turns", 137, ""))
-	unsplit := deepFinding("app-engineer spent 1384000000 tokens in 137 turns.",
+	unsplit := deepFinding("dev spent 1384000000 tokens in 137 turns.",
 		fact("input", "Input tokens", "read_2.rows[0].input_tokens", "tokens", 1_384_000_000, ""),
 		fact("turns", "Turns", "read_2.rows[0].turns", "turns", 137, ""))
-	unitless := deepFinding("sre holds 200 items.", map[string]any{"key": "items", "label": "Items",
+	unitless := deepFinding("qa holds 200 items.", map[string]any{"key": "items", "label": "Items",
 		"value": 200, "from": "read_1.total"})
 	raw, err := json.Marshal(map[string]any{"findings": []any{split, unsplit, unitless}})
 	if err != nil {
@@ -102,9 +102,9 @@ func TestTheDeepRunAnswersItsWholeAgendaInFewTokens(t *testing.T) {
 	prov := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{
 		{Text: "starting", Calls: []llmtest.Call{{Name: SnapshotTool, Args: `{}`}, {Name: ListReadsTool, Args: `{}`}}},
 		{Text: "reading", Calls: []llmtest.Call{
-			{Name: ReadTool, Args: `{"name":"work_items","params":{"assignee":"sre","status_group":"todo"}}`}}},
+			{Name: ReadTool, Args: `{"name":"work_items","params":{"assignee":"qa","status_group":"not_started"}}`}}},
 		{Text: "looking", Calls: []llmtest.Call{{Name: LookTool, Args: `{"at":"read_1.items[150]"}`},
-			{Name: ReadTool, Args: `{"name":"work_items","params":{"status_group":"todo","assignee":"sre"}}`},
+			{Name: ReadTool, Args: `{"name":"work_items","params":{"status_group":"not_started","assignee":"qa"}}`},
 			{Name: SnapshotTool, Args: `{}`}}},
 		{Text: "done already", Calls: []llmtest.Call{{Name: SubmitTool, Args: `{"findings":[]}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
@@ -113,8 +113,8 @@ func TestTheDeepRunAnswersItsWholeAgendaInFewTokens(t *testing.T) {
 			{Name: ReadTool, Args: `{"name":"advisor_capacity"}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
 			verdict("A3", "unreadable", "the capacity tables could not be read", "advisor_capacity"),
-			{Name: AddTool, Args: `{"question":"Did app-engineer's tokens jump, and is it the cache?"}`},
-			{Name: ReadTool, Args: `{"name":"tokens","params":{"seat":"app-engineer","previous":true}}`}}},
+			{Name: AddTool, Args: `{"question":"Did dev's tokens jump, and is it the cache?"}`},
+			{Name: ReadTool, Args: `{"name":"tokens","params":{"seat":"dev","previous":true}}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
 			verdict("A4", "refuted", "the jump is cache reads, 1.35B of 1.38B", "read_2.rows[0].cache_read_tokens")}},
 		{Text: "submitting", Calls: []llmtest.Call{{Name: SubmitTool, Args: string(raw)}}},
@@ -147,9 +147,9 @@ func TestTheDeepRunAnswersItsWholeAgendaInFewTokens(t *testing.T) {
 		t.Errorf("the early submission was answered %+v, want it refused naming the open items", results[early])
 	}
 	// 6b: a line per read and per verdict, in words.
-	for _, want := range []string{"Reading the company's numbers", "Reading work items for sre, todo",
+	for _, want := range []string{"Reading the company's numbers", "Reading work items for qa, not started",
 		"Could not read advisor_capacity", "Confirmed: 30 items wait against 10 the week before",
-		"Could not check: the capacity tables could not be read", "Reading token spend for app-engineer"} {
+		"Could not check: the capacity tables could not be read", "Reading token spend for dev"} {
 		if !slices.Contains(told, want) {
 			t.Errorf("progress %q was not told: %q", want, told)
 		}

@@ -10,9 +10,9 @@ import (
 // adds what no detector names. Everything else is a constant beside its use
 // (internal/advisor/duty and internal/advisor/modelpass).
 type Advisor struct {
-	Model string `yaml:"model,omitempty" json:"model,omitempty" desc:"The providers.llm entry the Advisor's model runs on: it explains findings and adds what no rule names, each checked against the engine's records before it is listed. Absent: the Advisor's rules still run, and its model does not."`
+	Model string `yaml:"model,omitempty" json:"model,omitempty" desc:"The providers.llm entry the Advisor's model runs on: it explains findings, adds what no rule names, and looks by itself into what causes a finding with no ready fix, each checked against the engine's records before it is listed. Absent: the Advisor's rules still run, and its model does not."`
 	// Deep bounds the Advisor's investigation on its model (ADR-0166).
-	Deep AdvisorDeep `yaml:"deep,omitempty" json:"deep,omitzero" desc:"What one investigation by the Advisor's model may spend. It runs nightly, early on Monday before the weekly report, and when an administrator asks."`
+	Deep AdvisorDeep `yaml:"deep,omitempty" json:"deep,omitzero" desc:"What one investigation by the Advisor's model may spend. It runs nightly, early on Monday before the weekly report, and when an administrator asks. A look into what causes a finding may spend a quarter of its tokens and half its minutes, up to 6 times a day."`
 }
 
 // AdvisorDeep is what one deep run may spend; zero takes the default.
