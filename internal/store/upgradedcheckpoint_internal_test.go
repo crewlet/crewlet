@@ -69,7 +69,7 @@ func TestAnUpgradedCheckpointKeepsWhatItsReanchorMadeVoid(t *testing.T) {
 	}
 }
 
-// AN UPGRADED CHECKPOINT NAMES NO FIELD ITS ROWS NEEDED (replicated migration 0250), whatever
+// AN UPGRADED CHECKPOINT NAMES NO FIELD ITS ROWS NEEDED (replicated migration 0253), whatever
 // version they were applied at: every build that reads a checkpoint's names reads every field
 // from before there were names. A checkpoint that said nothing would stop its log at the first
 // record needing a field, and have every snapshot of the file refused.
@@ -77,7 +77,7 @@ func TestAnUpgradedCheckpointKeepsWhatItsReanchorMadeVoid(t *testing.T) {
 // Mutation: add the column with no default.
 func TestAnUpgradedCheckpointNamesNoFieldItsRowsNeeded(t *testing.T) {
 	t.Parallel()
-	pool, upgrade := builtBefore(t, "0250_a_record_names_the_fields_it_needs.sql")
+	pool, upgrade := builtBefore(t, "0253_a_record_names_the_fields_it_needs.sql")
 	if _, err := pool.ExecContext(t.Context(), `INSERT INTO statelog_cursor (stream, generation, seq,
 		stream_created_at, updated_at, applied_version) VALUES ('followed', 0, 30, 1, 1, 7)`); err != nil {
 		t.Fatalf("place the checkpoint: %v", err)
