@@ -1791,6 +1791,12 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	if err != nil {
 		return err
 	}
+	return p.planTurn(t)
+}
+
+// planTurn is [harnessPlanner.applyTurn] of a capture judged against what its job
+// saved last.
+func (p *harnessPlanner) planTurn(t HarnessTurn) error {
 	p.stand(t)
 	split := p.splitSkills(t)
 	p.leftOut.Join(t.LeftOut)
@@ -1835,8 +1841,8 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			p.lose(f, executorkeep.LeftTooLarge, 0)
 			continue
 		}
-		var captured *string
-		if captured, err = p.captured(t, f); err != nil {
+		captured, err := p.captured(t, f)
+		if err != nil {
 			return err
 		}
 		if captured != nil && !utf8.ValidString(*captured) {
@@ -1891,12 +1897,14 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	if p.together(t); p.losses.grew {
 		return nil
 	}
-	if err = p.keepUnmerged(t); err != nil {
+	if err := p.keepUnmerged(t); err != nil {
 		return err
 	}
-	if p.saved, err = p.savedNow(t); err != nil {
+	saved, err := p.savedNow(t)
+	if err != nil {
 		return err
 	}
+	p.saved = saved
 	p.answers, err = p.standingFor(t)
 	return err
 }

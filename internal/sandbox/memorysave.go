@@ -220,7 +220,7 @@ func (c *Coordinator) SaveMemory(ctx context.Context, turnID, launch string, sav
 	defer c.inflight.Done()
 	saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), memorySaveWait)
 	defer cancel()
-	stop := context.AfterFunc(c.life, cancel)
+	stop := context.AfterFunc(c.life, cancel) //nolint:contextcheck // the coordinator's own lifetime (c.life), never a caller's
 	defer stop()
 	saving, release, err := c.memorySaves.hold(saving, launch, false)
 	if err != nil {
