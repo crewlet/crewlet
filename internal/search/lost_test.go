@@ -120,6 +120,13 @@ func (h *embedHarness) restore(from *logCopy, followed uint64) {
 	}
 	h.consumed = from.end
 	h.generation++
+	h.placeCheckpoint(from.end, followed)
+}
+
+// placeCheckpoint has the estate stand at seq of the log in this generation, followed from
+// sequence followed.
+func (h *embedHarness) placeCheckpoint(seq, followed uint64) {
+	h.t.Helper()
 	if err := statelog.NameEstate(h.t.Context(), h.db.Replicated(), h.now); err != nil {
 		h.t.Fatal(err)
 	}
@@ -127,8 +134,10 @@ func (h *embedHarness) restore(from *logCopy, followed uint64) {
 		_, err := tx.ExecContext(h.t.Context(), `
 			INSERT INTO statelog_cursor
 				(stream, generation, seq, stream_created_at, updated_at, followed_from, applied_version)
-			VALUES (?, ?, ?, 1, 0, ?, 0)`,
-			name, int64(h.generation), int64(from.end), int64(followed))
+			VALUES (?, ?, ?, 1, 0, ?, 0)
+			ON CONFLICT (stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq,
+				followed_from = excluded.followed_from`,
+			search.Domain{}.Stream().Name, int64(h.generation), int64(seq), int64(followed))
 		return err
 	}); err != nil {
 		h.t.Fatalf("place the checkpoint: %v", err)
@@ -355,8 +364,9 @@ func TestALogIsComparedOnceARestoreAndACopy(t *testing.T) {
 	t.Parallel()
 	h := newEmbedHarness(t)
 	copied := h.embedded(1, "t-kept", "t-lost")
-	if h.view.walks != 0 {
-		t.Fatalf("the log was read %d times, and nobody restored it", h.view.walks)
+	h.placeCheckpoint(h.consumed, 0)
+	if n, err := h.duty.Tick(t.Context()); err != nil || n != 0 || h.view.walks != 0 {
+		t.Fatalf("on a log nobody restored it published %d (%v) and read the log %d times", n, err, h.view.walks)
 	}
 	h.restore(copied, 2)
 	applied := h.consumed
