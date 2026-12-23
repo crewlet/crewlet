@@ -374,8 +374,10 @@ func (l *bridgeLedger) Record(ctx context.Context, runID string, call mcpbridge.
 			Abandoned: call.Abandoned,
 		},
 		// The records its writes created or wrote, which the run's router
-		// hands a wake about to the run ([Engine.routeSeat]).
-		Wrote: call.Wrote,
+		// hands a wake about to the run ([Engine.routeSeat]), and the first
+		// work item among them, which may name the turn's
+		// ([completedWorkItem]).
+		Wrote: call.Wrote, WroteItem: call.WroteItem,
 	}
 	recorded, err := l.appendRetrying(ctx, runID, a)
 	if err != nil && !recorded {

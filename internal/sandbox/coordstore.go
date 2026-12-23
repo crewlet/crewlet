@@ -526,7 +526,7 @@ func (l BridgeLog) opened(launch string, o logOpening) (BridgeLog, []BridgeCall)
 	read := o.reads(l)
 	if l.Round != o.round {
 		next := BridgeLog{Launch: launch, Round: o.round, Committed: slices.Clone(l.Committed),
-			Wrote: slices.Clone(l.Wrote), WroteMore: l.WroteMore}
+			Wrote: slices.Clone(l.Wrote), WroteMore: l.WroteMore, WroteItem: l.WroteItem}
 		next.PriorCalls, next.PriorCallsElided = l.priorFor(o.round)
 		if !read {
 			return next, nil
@@ -2945,16 +2945,25 @@ func (l *BridgeLog) take(a BridgeAppend, stamp func(BridgeCall) BridgeCall) (log
 		// runner or bound ([keptCall]).
 		l.appendCall(stamp(call))
 	}
-	l.wrote(a.Wrote)
+	l.wrote(a.Wrote, a.WroteItem)
 	return taken, true, nil
 }
 
 // wrote folds records into the turn's written set ([BridgeLog.Wrote]), marking
-// it full where one was refused for room; nothing it holds is dropped.
-func (l *BridgeLog) wrote(records []types.WrittenRecord) {
+// it full where one was refused for room; nothing it holds is dropped. item, the
+// first work item among them, is kept where the log holds none yet
+// ([BridgeLog.WroteItem]) and the set took its record, its key and project held
+// to a record's id bound and never cut: a tracker's are a tenth of it.
+func (l *BridgeLog) wrote(records []types.WrittenRecord, item *types.WorkItem) {
 	var full bool
 	l.Wrote, full = types.FoldWritten(l.Wrote, records...)
 	l.WroteMore = l.WroteMore || full
+	if l.WroteItem != nil || item == nil || !slices.Contains(l.Wrote, types.ItemWritten(*item)) ||
+		max(len(item.Key), len(item.Project)) > types.MaxWrittenIDBytes {
+		return
+	}
+	whole := *item
+	l.WroteItem = &whole
 }
 
 // takeEarlier lists a, a record of an earlier round ([takeEarlier]), as a late
@@ -2968,7 +2977,7 @@ func (l *BridgeLog) takeEarlier(a BridgeAppend, stamp func(BridgeCall) BridgeCal
 	call := a.Call
 	call.Seq, call.Late = 0, true
 	l.appendCall(stamp(call))
-	l.wrote(a.Wrote)
+	l.wrote(a.Wrote, a.WroteItem)
 	return true
 }
 

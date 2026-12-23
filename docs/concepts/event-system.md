@@ -744,8 +744,8 @@ agent_turn_started         # a turn, or a resumed segment of one, beginning —
                            # work item the turn is charged to (`work_item`
                            # {backend, id, key, project}, absent when nothing
                            # named one) and the rule that named it
-                           # (`work_item_basis`: trigger, asked_by, resume,
-                           # sole_write), what woke it, and `resumed` — a
+                           # (`work_item_basis`: trigger, called_by or
+                           # resume), what woke it, and `resumed` — a
                            # turn parked on its executor publishes one
                            # per resumed segment under the same turn_id. Its depth is
                            # the envelope's delegation_depth. Every start is

@@ -1247,8 +1247,8 @@ type resumeInput struct {
 	Company *Company
 	Run     sandbox.PendingRun
 	// Bridged is the run's bridged tool log as the resume read it
-	// ([sandbox.ResumeRequest.Bridged]); empty on a close that judges no
-	// calls.
+	// ([sandbox.ResumeRequest.Bridged]), or as its ending did on a stopped
+	// turn's close ([sandbox.RunCalls]); empty on a reopening.
 	Bridged sandbox.BridgeLog
 	// BridgedRead is that read ([sandbox.ResumeRequest.BridgedRead]).
 	BridgedRead sandbox.LogRead

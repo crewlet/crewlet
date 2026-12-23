@@ -123,10 +123,12 @@ type WorkPickup struct {
 	// Agent and RoleName are the seat, as [TaskAssigned] carries it.
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
-	// Item is the task's id, Key its address and Status where it stands.
-	Item   string `json:"item"`
-	Key    string `json:"key"`
-	Status string `json:"status"`
+	// Item is the task's id, Key its address, Status where it stands and
+	// Project its project: the item the turn is charged to (ADR-0022).
+	Item    string `json:"item"`
+	Key     string `json:"key"`
+	Status  string `json:"status"`
+	Project string `json:"project,omitempty"`
 	// Moved is the log position of the last change to the item that would
 	// have woken the seat, and Progressed the seat's own last progress on it
 	// when started: with the seat, the item and its status, the pickup's
