@@ -310,7 +310,7 @@ func keep(archive io.Reader, limit int64) (*held, error) {
 		return nil, err
 	}
 	// NO NAME FROM HERE ON, so nothing is left behind by a process that is killed.
-	if err := os.Remove(f.Name()); err != nil {
+	if err = os.Remove(f.Name()); err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
 	size, err := pack(f, tar.NewReader(packed), limit)
