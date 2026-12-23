@@ -27,13 +27,17 @@ import (
 )
 
 // clusterHomes is a cell every node reaches, which keeps its homes' records
-// itself and answers a list of them where answers says so, or never.
+// itself and answers a list of them where answers says so, else with unasked, or
+// never where that is nil.
 type clusterHomes struct {
 	*sandbox.FakeProvider
 	// answers is asked by each list whether the cell answers it.
 	answers func() bool
 	// kept is what it answers.
 	kept []sandbox.KeptBox
+	// unasked is what a list of a cluster that stayed away answers once its wait
+	// ran out: at once here, no case waiting that long.
+	unasked error
 }
 
 func (c clusterHomes) KeptRecords() sandbox.KeptBoxes { return c }
@@ -64,6 +68,9 @@ func (c clusterHomes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 	if c.answers() {
 		return c.kept, nil
 	}
+	if c.unasked != nil {
+		return nil, c.unasked
+	}
 	<-ctx.Done()
 	return nil, sandbox.Because(sandbox.WhyProviderUnavailable, ctx.Err())
 }
@@ -82,9 +89,9 @@ func (clusterHomes) Forget(context.Context, sandbox.KeptBox) error { return nil 
 // Its mail is settled as the end's, never as an outage's: a stopped turn's is
 // spent, a drained node's handed on with no failure of the seat counted.
 //
-// Mutation: hand the wait no word of either, drop the lead's unread home on its
-// way to the launch, have the launch wait unasked, class the end as the
-// cluster's, or fail a drained turn's delivery, and a case goes red.
+// Mutation: hand the wait no word of either, have the launch wait unasked, class
+// the end as the cluster's, or fail a drained turn's delivery, and a case goes
+// red.
 func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -116,22 +123,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 				tc.stop(k)
 				return false
 			}}
-			// AS [buildSandbox] MAKES EVERY NODE'S: one with no records of its own
-			// looks for no kept box at all.
-			files, err := sandbox.NewKeptFiles(t.TempDir())
-			if err != nil {
-				t.Fatalf("NewKeptFiles: %v", err)
-			}
-			manager, err := sandbox.NewManager(sandbox.ManagerOptions{
-				Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: homes},
-				DefaultPlacement: sandbox.Direct, Runners: map[string]sandbox.Runner{"claude-code": k.jobs},
-				KeptBoxes: files,
-			})
-			if err != nil {
-				t.Fatalf("NewManager: %v", err)
-			}
-			k.c.catalogue = manager
-			k.e.sandbox.Load().coordinator.SetManager(manager)
+			k.over(t, homes)
 			// A BOUND FOR A WAIT NOTHING ENDS, which the case then fails by.
 			ctx, cancel := context.WithTimeout(k.ctx, 20*time.Second)
 			defer cancel()
@@ -147,7 +139,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			if atLead := tc.answered == 0; (unread != nil) != atLead || atLead && !tc.ended(unread) {
 				t.Errorf("the lead's home unread = %v, want it ended by the stop where the lead waited", unread)
 			}
-			_, err = k.launch(t, l, basis, "")
+			_, err := k.launch(t, l, basis, "")
 			if kind := runner.ErrorKind(err); !tc.ended(err) || kind != tc.kind {
 				t.Errorf("the launch = %v, recorded as %q; want it ended by the stop, as %q", err, kind, tc.kind)
 			}
@@ -162,6 +154,69 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			if got.Outcome != tc.mail.Outcome || got.Cause != tc.mail.Cause {
 				t.Errorf("its mail was answered %s (%q), want %s (%q)",
 					got.Outcome, got.Cause, tc.mail.Outcome, tc.mail.Cause)
+			}
+			if jobs := k.jobs.Started(); len(jobs) != 0 {
+				t.Errorf("%d jobs started, want none", len(jobs))
+			}
+		})
+	}
+}
+
+// over has k's node run its boxes in homes alone.
+func (k conversingLaunch) over(t *testing.T, homes clusterHomes) {
+	t.Helper()
+	// AS [buildSandbox] MAKES EVERY NODE'S: one with no records of its own looks
+	// for no kept box at all.
+	files, err := sandbox.NewKeptFiles(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewKeptFiles: %v", err)
+	}
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: homes},
+		DefaultPlacement: sandbox.Direct, Runners: map[string]sandbox.Runner{"claude-code": k.jobs},
+		KeptBoxes: files,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	k.c.catalogue = manager
+	k.e.sandbox.Load().coordinator.SetManager(manager)
+}
+
+// A START WHOSE LEAD WAITED FOR A SILENT CLUSTER ENDS ON WHAT THE LEAD HEARD: its
+// launch asks the cluster nothing more, which would hold the turn as long again,
+// and one that answers by then does not have the run start past the home, which
+// it would have no lead for.
+//
+// Mutation: drop the lead's unread home on its way to the launch, and both cases
+// go red.
+func TestALaunchEndsOnTheHomeItsLeadCouldNotAskFor(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"away throughout": false, "back for the launch": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k := newConversingLaunch(t, 0, 0)
+			k.log.endedTurn("t1", "s-t1", "t1's", 1000)
+			asked := 0
+			k.over(t, clusterHomes{FakeProvider: sandbox.NewFakeProvider(),
+				answers: func() bool { asked++; return back && asked > 1 },
+				kept: []sandbox.KeptBox{{Box: "box-1", Turn: "t1", Handle: k.seat.Handle(),
+					Harness: "claude-code", Placement: sandbox.Direct}},
+				unasked: sandbox.Because(sandbox.WhyProviderUnavailable, errors.New("the API server is away"))})
+
+			l := k.launcher("t2", k.read("t2"))
+			l.fence = k.e.seatFence(k.seat.Handle())
+			basis := l.ProbeSession(k.ctx)
+			if !basis.ContinuesBase() || basis.Base.HomeUnread == nil || !basis.Base.HomeUnread.Waited || asked != 1 {
+				t.Fatalf("the premise: the lead read %+v after asking %d times, want its home unread after one wait",
+					basis.Base, asked)
+			}
+			_, err := k.launch(t, l, basis, "")
+			if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable {
+				t.Errorf("the launch = %v, want it ended, its provider unavailable", err)
+			}
+			if asked != 1 {
+				t.Errorf("the start asked the cluster %d times, want its lead's one wait alone", asked)
 			}
 			if jobs := k.jobs.Started(); len(jobs) != 0 {
 				t.Errorf("%d jobs started, want none", len(jobs))
