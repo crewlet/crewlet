@@ -26,7 +26,7 @@ export const SENDS = Object.freeze({
   "DOM.resolveNode": Object.freeze(["backendNodeId", "executionContextId", "objectGroup"]),
   "Page.getFrameTree": Object.freeze([]),
   "Page.createIsolatedWorld": Object.freeze(["frameId", "worldName"]),
-  "Runtime.evaluate": Object.freeze(["expression", "contextId", "objectGroup"]),
+  "Runtime.evaluate": Object.freeze(["expression", "contextId", "returnByValue", "objectGroup"]),
   "Runtime.callFunctionOn": Object.freeze([
     "functionDeclaration",
     "objectId",

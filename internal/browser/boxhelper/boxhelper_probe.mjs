@@ -488,11 +488,14 @@
 //                                          epoch's letting go as the control's
 //                                          does; "view" [F] puts t1 in view
 //                                          with F's fields over it, none for
-//                                          null, a press on it landing on a
-//                                          popup select in a frame of another
-//                                          process where F has framed, offered
-//                                          (its read and that frame's session's
-//                                          detach each a call on the page);
+//                                          null, a press on it left of 100
+//                                          landing on a popup select in a frame
+//                                          of another process where F has
+//                                          framed, offered (its read and that
+//                                          frame's session's detach each a call
+//                                          on the page), past 200 on the page's
+//                                          own content, and past 400 on what
+//                                          holds it back until its release;
 //                                          "frame" [F] sets F's fields
 //                                          over every frame; "dialog" [D] has a
 //                                          dialog open on t1 or not, its page
@@ -511,8 +514,12 @@
 //                                          batch it told the screen drew, each
 //                                          event's word to the prompts that it
 //                                          touched the page, true where it
-//                                          closes a popup, and every log entry
-//                                          so far
+//                                          closes a popup, every log entry so
+//                                          far, and what it told the guard:
+//                                          "tab", "resting", "ended", "a press"
+//                                          or "a release", with " on the page"
+//                                          or " on a frame" where it knew
+//                                          (told)
 //   {"op":"input_lists"}                   every kind of event, and each
 //                                          closed list's values, the input
 //                                          reads a batch's events against,
@@ -540,7 +547,74 @@
 //   {"op":"framed","url":U,"gone":G}       answer once a frame of the page in
 //                                          view of that supervisor is at U, or
 //                                          with G true once none is, as
-//                                          Playwright tells the page
+//                                          Playwright tells the page, and the
+//                                          browser has it there too
+//   {"op":"asking","url":U,"past":N}       answer once that supervisor's guard
+//                                          began more than N checks, and the
+//                                          last is over, or waits while the
+//                                          page in view's frame at U has a
+//                                          question to answer; with no N, at
+//                                          once: how many began (begun), and
+//                                          whether the last is over (over)
+//   {"op":"keep_finding"}                  keep the guard's next finding, once
+//                                          made, from what asked for it until
+//                                          give_finding
+//   {"op":"give_finding"}                  give it
+//   {"op":"focus_passes"}                  what the guard finds on stand-in
+//                                          pages whose frames each have a
+//                                          process of their own, and how often
+//                                          it asked each: a Tab on its way
+//                                          through two frames into a password
+//                                          field of a third (through), or
+//                                          through one and one inside it into
+//                                          a third's (nested), or into one
+//                                          that came to the page after it was
+//                                          asked twice (late); nothing on its
+//                                          way, checked before a Tab the page
+//                                          keeps, after it and again (still);
+//                                          a Tab that ran off the page's end,
+//                                          which lost the focus until brought
+//                                          to the front (ended), or for good
+//                                          before the Tab, checked as still is
+//                                          (adrift);
+//                                          and, after a Tab, one frame drawn
+//                                          in its page's process (shared), or
+//                                          whose session does not open
+//                                          (unopened) or answers errors
+//                                          (erring), or two whose sessions end
+//                                          one after the other as each goes,
+//                                          told once the page answers (gone),
+//                                          or goes on to another process
+//                                          (moved), with what each logged, ""
+//                                          the class of a check that threw
+//                                          (failing)
+//   {"op":"focus_beside"}                  what the guard finds on a stand-in
+//                                          page beside a frame that hangs
+//                                          (silent) or answers errors
+//                                          (failing), by where the page says
+//                                          its focus is and what was sent it
+//                                          (found): the first check's class,
+//                                          "waits" or "refused" (first), how
+//                                          often it brought the page to the
+//                                          front (fronted), ten for another
+//                                          tab, and paused for the frame
+//                                          (pauses), how often the next
+//                                          paused (again), and the class once
+//                                          the frame says it has the focus
+//                                          (then); beside none that hangs, the
+//                                          finding where no document has the
+//                                          focus and each frame names a field,
+//                                          by its type (nobody); and by check
+//                                          of one key after another, its class
+//                                          and how often each process was asked
+//                                          (keys)
+//   {"op":"tab_keys","n":N,"settled":E,    press Tab N times on the page in
+//    "sent":B}                             view, as the model's tools do, the
+//                                          guard told of none, once the
+//                                          supervisor logged that the hold of
+//                                          epoch E settled; with sent all at
+//                                          once, answered as the browser took
+//                                          them, whether or not the page did
 //   {"op":"field_ids","next":N}            the guard's ids (guard.mjs) of
 //                                          fields a, b and a again from N,
 //                                          beside a registry of boot
@@ -784,6 +858,14 @@ const files = (texts = {}) => async (file) => (Object.hasOwn(texts, file) ? Stri
 // refused is a Withheld's answer.
 const refused = (err) => ({ reason: err.reason, cause: err.cause, detail: err.detail })
 
+// BODY is what a document's body says of itself, the element it names where
+// nothing in it is focused.
+const BODY = { tag: "body", rest: true }
+
+// turning is a clock whose every wait is over once all else at hand is done,
+// for what stand-ins that answer at once are asked.
+const turning = { setTimeout: (fn) => setImmediate(fn), clearTimeout: clearImmediate, now: () => 0 }
+
 let supervisor
 let edits
 // holding is the hold op's hold, with every cut it asked, end it told and
@@ -794,6 +876,16 @@ let holding
 let controlling
 let inputting
 let attachedControl
+// asks is each frame the attached control's guard asked where the focus is
+// and has no answer from, one entry an ask, looks the asking ops that wait on
+// it, begun how many checks that guard began, over the last that is over, and
+// keeping what keeps its next finding, {given, give}, a promise and what settles
+// it.
+const asks = []
+const looks = new Set()
+let begun = 0
+let over = 0
+let keeping
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
@@ -880,6 +972,33 @@ const attachments = {
       liveView({
         control: (supervisor, view) => {
           attachedControl = control(supervisor, view)
+          const { guard: g } = attachedControl
+          const ask = g.ask.bind(g)
+          const check = g.check.bind(g)
+          const tell = () => {
+            for (const look of [...looks]) look()
+          }
+          g.ask = async (record, kept, frame, wait) => {
+            asks.push(frame)
+            tell()
+            try {
+              return await ask(record, kept, frame, wait)
+            } finally {
+              asks.splice(asks.indexOf(frame), 1)
+            }
+          }
+          g.check = async (...args) => {
+            const turn = ++begun
+            let finding
+            try {
+              finding = await check(...args)
+            } finally {
+              over = Math.max(over, turn)
+              tell()
+            }
+            await keeping?.given
+            return finding
+          }
           return attachedControl
         },
       }).attach(s),
@@ -1350,6 +1469,7 @@ function focusing(doc, depth, node, tag) {
     "Page.createIsolatedWorld": ({ frameId }) => ({ executionContextId: n(frameId) }),
     "Runtime.evaluate": ({ contextId, expression }) => {
       if (expression === "document") return { result: { objectId: "document" } }
+      if (expression === guard.FOCUSED) return { result: { value: [true, node !== undefined, node !== undefined] } }
       return { result: node === undefined ? {} : { objectId: `e${contextId}` } }
     },
     "DOM.describeNode": ({ objectId }) => {
@@ -1360,7 +1480,7 @@ function focusing(doc, depth, node, tag) {
     "Runtime.callFunctionOn": ({ objectId, returnByValue }) => {
       if (returnByValue !== true) return { result: { objectId: `e${n(objectId) + 1}` } }
       if (tag === undefined) throw new Error("the probe's page went away")
-      return { result: { value: { tag } } }
+      return { result: { value: { tag, has: true, focused: true } } }
     },
     "Runtime.releaseObjectGroup": () => ({}),
   }
@@ -1371,6 +1491,29 @@ function focusing(doc, depth, node, tag) {
     },
     detach: async () => {},
   }
+}
+
+// browserAt settles once the browser itself has page's frame at url, which
+// Playwright and the page's server may hear of before it, a batch sent by then
+// going unanswered. A frame drawn in its page's process is no target of the
+// browser's, so its page's word is all there is.
+async function browserAt(page, url) {
+  const frame = page.frames().find((f) => f.url() === url)
+  if (frame === undefined) return
+  try {
+    await (await page.context().newCDPSession(frame === page.mainFrame() ? page : frame)).detach()
+  } catch (err) {
+    if (String(err?.message).includes("part of the parent frame's session")) return
+    throw err
+  }
+  console.error(`framed: waiting for the browser to have ${url}`)
+  const session = await page.context().browser().newBrowserCDPSession()
+  await new Promise((resolve, reject) => {
+    const told = ({ targetInfo }) => targetInfo.url === url && resolve()
+    for (const event of ["Target.targetCreated", "Target.targetInfoChanged"]) session.on(event, told)
+    session.send("Target.setDiscoverTargets", { discover: true }).catch(reject)
+  })
+  await session.detach()
 }
 
 const commands = {
@@ -2187,6 +2330,7 @@ const commands = {
         stall: false,
         hold: undefined,
         dialog: false,
+        told: [],
       }
       n.findings = [{ class: "safe", typed: false, inserts: true, picker: "" }]
       const touch = (kind) => (...a) => {
@@ -2197,7 +2341,7 @@ const commands = {
       // framed is t1's DevTools session where a press lands on a popup
       // select in a frame of another process, whose read is a call of kind
       // read and whose session's letting go one of kind detach.
-      const session = (answers) => ({ send: async (method) => answers[method]?.() ?? {}, detach: touch("detach") })
+      const session = (answers) => ({ send: async (method, params) => answers[method]?.(params) ?? {}, detach: touch("detach") })
       const metrics = () => ({ cssLayoutViewport: { pageX: 0, pageY: 0, clientWidth: 100, clientHeight: 100 } })
       const inner = session({
         "Page.getFrameTree": () => ({ frameTree: { frame: { id: "f1" } } }),
@@ -2209,8 +2353,12 @@ const commands = {
       })
       const framed = session({
         "Page.getLayoutMetrics": metrics,
-        "DOM.getNodeForLocation": () => ({ backendNodeId: 1, frameId: "f0" }),
-        "DOM.describeNode": () => ({ node: { nodeName: "IFRAME", frameId: "f1" } }),
+        "DOM.getNodeForLocation": ({ x }) => ({ backendNodeId: x < 200 ? 1 : x < 400 ? 3 : 4, frameId: "f0" }),
+        "DOM.describeNode": ({ backendNodeId: id }) => ({ node: id === 1 ? { nodeName: "IFRAME", frameId: "f1" } : { nodeName: "P" } }),
+        "DOM.resolveNode": ({ backendNodeId: id }) => ({ object: { objectId: id === 4 ? "held" : "o3" } }),
+        "Runtime.callFunctionOn": ({ objectId, arguments: [first] }) => ({
+          result: { value: first.objectId === undefined && { picker: "", labelled: objectId === "held" } },
+        }),
         "DOM.getBoxModel": () => ({ model: { content: [0, 0, 100, 0, 100, 100, 0, 100] } }),
       })
       const frames = [{}, {}]
@@ -2240,7 +2388,14 @@ const commands = {
         },
         byID: (id) => (id === n.view?.id ? n.view : undefined),
       }
-      const guarding = new guard.Guard({ pages, log: () => {}, bounds: config.control })
+      const guarding = new guard.Guard({ clock, pages, log: () => {}, bounds: config.control })
+      guarding.tabbed = () => void n.told.push("tab")
+      guarding.ended = () => void n.told.push("ended")
+      guarding.moving = () => true
+      guarding.resting = async () => void n.told.push("resting")
+      const lands = (on) => (on === undefined ? "" : on === frames[0] ? " on the page" : " on a frame")
+      guarding.pressed = (record, on) => void n.told.push("a press" + lands(on))
+      guarding.released = (record, on) => void n.told.push("a release" + lands(on))
       guarding.check = async (record, options = {}) => {
         const found = n.findings.length > 1 ? n.findings.shift() : n.findings[0]
         await touch("check")(options)
@@ -2308,8 +2463,8 @@ const commands = {
     }
     const answered = call === "new" ? undefined : calls[call](...args)
     await settledChains()
-    const { sent, applied, drew, touched, logged } = n
-    return { answered: answered ?? null, sent, applied, drew, touched, logged, now: clock.now() }
+    const { sent, applied, drew, touched, logged, told } = n
+    return { answered: answered ?? null, sent, applied, drew, touched, logged, told, now: clock.now() }
   },
   // input_lists is every kind of event, and every value of each closed list,
   // the box reads a batch's events against, and every reason it refuses one
@@ -2352,21 +2507,413 @@ const commands = {
   },
   // framed answers once a frame of the page in view is at url, or with gone
   // once none is: Playwright sets a frame's address, or forgets the frame, as
-  // it tells the page, in one turn.
+  // it tells the page, in one turn. Until then each telling goes to stderr
+  // with where the frames are, which a case that waits in vain fails with. A
+  // frame at url is waited for in the browser too (browserAt).
   async framed({ url, gone = false }) {
     const page = attachedControl?.view.pages.view?.page
     if (page === undefined) throw new Error("no page is in view")
     const tells = ["framenavigated", "framedetached"]
     await new Promise((resolve) => {
       const told = () => {
-        if (page.frames().some((frame) => frame.url() === url) === gone) return
+        const at = page.frames().map((frame) => frame.url())
+        if (at.includes(url) === gone) return void console.error(`framed: the page's frames are at ${at.join(", ")}`)
         for (const event of tells) page.off(event, told)
         resolve()
       }
       for (const event of tells) page.on(event, told)
       told()
     })
+    if (!gone) await browserAt(page, url)
     return { url }
+  },
+  // tab_keys presses Tab n times on the page in view, as the model's tools do,
+  // once the hold of epoch settled ended for them; with sent it answers once the
+  // browser took them all, which answers a session's calls in turn.
+  async tab_keys({ n, settled, sent }) {
+    const ended = (e) => e.kind === "hold_settled" && e.epoch === settled
+    if (!events.some(ended)) {
+      await new Promise((resolve) => {
+        const listener = (e) => {
+          if (!ended(e)) return
+          logged.delete(listener)
+          resolve()
+        }
+        logged.add(listener)
+      })
+    }
+    const { page, session } = attachedControl.view.pages.view
+    if (sent) {
+      const tab = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }
+      for (let i = 0; i < n; i++) {
+        for (const type of ["rawKeyDown", "keyUp"]) session.send("Input.dispatchKeyEvent", { type, ...tab }).catch(() => {})
+      }
+      await session.send("Page.getNavigationHistory")
+      return {}
+    }
+    for (let i = 0; i < n; i++) await page.keyboard.press("Tab")
+    return {}
+  },
+  // asking answers once the guard's last check, begun past the past-th, waits
+  // while the frame at url has a question to answer, or is over; with no past,
+  // at once.
+  async asking({ url, past }) {
+    await new Promise((resolve) => {
+      const look = () => {
+        const waits = over === begun || asks.some((frame) => frame.url() === url)
+        if (past !== undefined && (begun <= past || !waits)) return
+        looks.delete(look)
+        resolve()
+      }
+      looks.add(look)
+      look()
+    })
+    return { begun, over: over === begun }
+  },
+  // keep_finding keeps the guard's next finding until give_finding gives it.
+  async keep_finding() {
+    let give
+    keeping = { given: new Promise((resolve) => (give = resolve)), give }
+    return {}
+  },
+  async give_finding() {
+    keeping.give()
+    keeping = undefined
+    return {}
+  },
+  // focus_passes is what guards of their own find on stand-in pages whose
+  // frames each hold a process of their own, as the header says. Such a page
+  // passes a Tab along path, "page" the page itself, one step each time the
+  // process that has it is asked anything, and past one frame only once the
+  // page was asked after: the slowest a browser may be. The last on the path
+  // keeps it, in a password field. asked counts each frame's asks; at the one
+  // goes or moves names, its session ends, as it goes, told once the page was
+  // asked after, or as it moves; and the frame late is on the page once that
+  // was asked twice.
+  async focus_passes() {
+    const bounds = (await readConfig(folder)).control
+    const passing = (inside, path, { opens = () => {}, late, moves = {}, goes = {}, lost = 0 } = {}) => {
+      const asked = {}
+      const listed = {}
+      const logged = []
+      let at = 0
+      let passed = false
+      let looked = 0
+      const hears = (who) => {
+        if (path[at] === who && (who === "page" || !passed)) {
+          at++
+          passed = who !== "page"
+        }
+        if (who === "page") passed = false
+      }
+      const last = path.at(-1)
+      const session = (who) => {
+        const focused = () => at === path.length && last !== "page" && (who === "page" || who === last)
+        const answers = {
+          "Page.getFrameTree": () => ({ frameTree: { frame: { id: who, loaderId: "L1" } } }),
+          "Page.createIsolatedWorld": () => ({ executionContextId: 1 }),
+          "Runtime.evaluate": ({ expression }) =>
+            expression === "document"
+              ? { result: { objectId: "document" } }
+              : expression === guard.FOCUSED
+                ? { result: { value: [who === "page" ? lost === 0 : focused(), focused(), who !== "page" && focused()] } }
+                : { result: { objectId: focused() ? "focused" : "body" } },
+          "DOM.describeNode": ({ objectId }) => {
+            if (objectId === "document") return { node: { backendNodeId: 1, localName: "" } }
+            if (objectId === "body") return { node: { backendNodeId: 3, localName: "body" } }
+            return { node: { backendNodeId: 2, ...(who === "page" ? { localName: "iframe", frameId: last } : { localName: "input" }) } }
+          },
+          "Runtime.callFunctionOn": ({ objectId }) => {
+            const body = { ...BODY, has: who === "page" && lost === 0 }
+            const field = { tag: "input", native: "input", type: "password", has: true, focused: true }
+            return { result: { value: objectId === "body" ? body : field } }
+          },
+          "Runtime.releaseObjectGroup": () => ({}),
+        }
+        return {
+          send: async (method, params = {}) => {
+            if (method === "Page.getFrameTree" && who === "page") looked++
+            if (method === "Page.getFrameTree" && who !== "page") {
+              listed[who] = (listed[who] ?? 0) + 1
+              if (listed[who] === goes[who]) frames[who].left = looked
+              if (listed[who] === moves[who] || frames[who].left < Infinity) throw ended()
+            }
+            if (params.expression === guard.FOCUSED && who !== "page") asked[who] = (asked[who] ?? 0) + 1
+            hears(who)
+            return answers[method](params)
+          },
+          detach: async () => {},
+        }
+      }
+      const ended = () => new Error("the probe's session is closed")
+      const main = { parentFrame: () => null }
+      const frames = {}
+      for (const name of Object.keys(inside)) {
+        const frame = { name, parentFrame: () => frames[inside[name]] ?? main, left: Infinity }
+        frames[name] = Object.assign(frame, { isDetached: () => looked > frame.left })
+      }
+      const page = Object.assign(new EventEmitter(), {
+        frames: () => [
+          main,
+          ...Object.values(frames).filter((frame) => !frame.isDetached() && (frame.name !== late || looked > 1)),
+        ],
+        mainFrame: () => main,
+        bringToFront: async () => void (lost = Math.max(lost - 1, 0)),
+        context: () => ({ newCDPSession: async (frame) => {
+            if (frame.left < Infinity) throw ended()
+            return opens(frame) ?? session(frame.name)
+          },
+        }),
+      })
+      const pages = new Pages({ boot: "00000000000000f0", newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
+      const g = new guard.Guard({ clock: turning, pages, log: (kind) => logged.push(kind), bounds })
+      const record = { id: "t1", page, session: session("page") }
+      const check = async () => {
+        for (const name of Object.keys(asked)) delete asked[name]
+        try {
+          const found = await g.check(record)
+          return { class: found.class, field: found.field ?? "", asked: { ...asked } }
+        } catch {
+          return { class: "", field: "", asked: { ...asked } }
+        }
+      }
+      return { g, record, check, logged }
+    }
+    const beside = { A: null, B: null, C: null }
+    const tabbed = (inside, path, options) => {
+      const p = passing(inside, path, options)
+      p.g.tabbed(p.record)
+      return p
+    }
+    const through = await tabbed(beside, ["page", "A", "page", "B", "page", "C"]).check()
+    const nested = await tabbed({ A: null, D: "A", B: null }, ["page", "A", "D", "A", "page", "B"]).check()
+    const late = await tabbed(beside, ["page", "A", "page", "B", "page", "C"], { late: "C" }).check()
+    const quiet = passing(beside, ["page"])
+    const still = [await quiet.check()]
+    quiet.g.tabbed(quiet.record)
+    still.push(await quiet.check(), await quiet.check())
+    const ended = [await tabbed(beside, ["page"], { lost: 1 }).check()]
+    const gone = passing(beside, ["page"], { lost: Infinity })
+    const adrift = [await gone.check()]
+    gone.g.tabbed(gone.record)
+    adrift.push(await gone.check(), await gone.check())
+    const ways = {
+      shared: () => {
+        throw new Error("This frame does not have a separate CDP session, it is a part of the parent frame's session")
+      },
+      unopened: () => {
+        throw new Error("the probe opens no session")
+      },
+      erring: () => ({ send: async () => Promise.reject(new Error("the probe's frame answers nothing")), detach: async () => {} }),
+    }
+    const failing = {}
+    const cases = Object.entries(ways).map(([way, opens]) => [way, tabbed({ A: null }, ["page"], { opens })])
+    for (const way of ["goes", "moves"]) {
+      cases.push([way, tabbed({ A: null, B: null }, ["page"], { [way]: { A: 1, B: 2 } })])
+    }
+    for (const [way, p] of cases) {
+      failing[way] = { ...(await p.check()), logged: p.logged }
+    }
+    return { through, nested, late, still, ended, adrift, failing }
+  },
+  // focus_beside is what a guard of its own finds on a stand-in page beside
+  // frames A and B, each in a process of its own, as the header says. at is
+  // where the page says its focus is, "own" a text field of its own, a frame's
+  // name, or "none"; has names each that says it has the focus, itself or in a
+  // frame within, and on the one whose field is the one focused. Each frame
+  // names a password field, or a text field where plain. A hangs, or answers
+  // errors, until the case lets it answer; gives is on once the page is brought
+  // to the front.
+  async focus_beside() {
+    const bounds = (await readConfig(folder)).control
+    const beside = ({ at, has, on = "", gives = "", failing = false, hangs = true, plain = false }) => {
+      const page = { at, has, on, asked: {}, pauses: 0, fronted: 0 }
+      let answer
+      const held = new Promise((resolve) => (answer = resolve))
+      let hung = hangs
+      const session = (who) => {
+        const says = () => ({ has: page.has.includes(who), focused: page.on === who })
+        const answers = {
+          "Page.getFrameTree": () => ({ frameTree: { frame: { id: who, loaderId: "L1" } } }),
+          "Page.createIsolatedWorld": () => ({ executionContextId: 1 }),
+          "Runtime.evaluate": ({ expression }) => {
+            if (expression === "document") return { result: { objectId: "document" } }
+            if (expression === guard.FOCUSED) {
+              const { has, focused } = says()
+              return { result: { value: [has, who !== "page" || page.at !== "none", has && focused] } }
+            }
+            return { result: { objectId: who === "page" && page.at === "none" ? "body" : "focused" } }
+          },
+          "DOM.describeNode": ({ objectId }) => {
+            if (objectId === "document") return { node: { backendNodeId: 1, localName: "" } }
+            if (objectId === "body") return { node: { backendNodeId: 3, localName: "body" } }
+            const named = who === "page" && page.at !== "own"
+            return { node: { backendNodeId: 2, ...(named ? { localName: "iframe", frameId: page.at } : { localName: "input" }) } }
+          },
+          "Runtime.callFunctionOn": ({ objectId }) => {
+            const field = { tag: "input", native: "input", type: who === "page" || plain ? "text" : "password" }
+            return { result: { value: { ...(objectId === "body" ? BODY : field), ...says() } } }
+          },
+          "Runtime.releaseObjectGroup": () => ({}),
+        }
+        return {
+          send: async (method, params = {}) => {
+            if (method === "Page.getFrameTree") page.asked[who] = (page.asked[who] ?? 0) + 1
+            if (who === "A" && hung) {
+              if (failing) throw new Error("the probe's frame answers nothing")
+              await held
+            }
+            return answers[method](params)
+          },
+          detach: async () => {},
+        }
+      }
+      const main = { parentFrame: () => null }
+      const frames = ["A", "B"].map((name) => ({ name, parentFrame: () => main, isDetached: () => false }))
+      const shown = Object.assign(new EventEmitter(), {
+        frames: () => [main, ...frames],
+        mainFrame: () => main,
+        bringToFront: async () => {
+          page.fronted++
+          if (page.has === "") Object.assign(page, { has: gives, on: gives === "page" ? "" : gives })
+        },
+        context: () => ({ newCDPSession: async (frame) => session(frame.name), pages: () => [shown, second] }),
+      })
+      const second = { bringToFront: async () => void (page.fronted += 10) }
+      const pages = new Pages({ boot: "00000000000000f0", newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
+      const pausing = { ...turning, setTimeout: (fn) => turning.setTimeout(() => (page.pauses++, fn())) }
+      const g = new guard.Guard({ clock: pausing, pages, log: () => {}, bounds })
+      const record = { id: "t1", page: shown, session: session("page") }
+      const answers = () => {
+        hung = false
+        answer()
+      }
+      return { g, record, page, main, frames, answers }
+    }
+    // turns lets all else at hand be done, and checked is a check's class,
+    // "waits" where it has not settled by then, or "refused" where it threw.
+    const turns = async () => {
+      for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve))
+    }
+    const checked = async ({ g, record }) => {
+      const check = { found: "waits" }
+      check.done = g.check(record).then(
+        (f) => Object.assign(check, { found: f?.class, field: f?.field }),
+        () => (check.found = "refused"),
+      )
+      await turns()
+      return check
+    }
+    const own = { at: "own", has: "page", on: "page" }
+    const none = { at: "none", has: "page" }
+    const lost = { at: "none", has: "" }
+    const tab = ({ g, record }) => g.tabbed(record)
+    const cases = {
+      own,
+      none,
+      ended: { ...own, sent: ({ g }) => g.ended() },
+      ended_released: {
+        ...own,
+        sent: ({ g, record, main }) => {
+          g.ended()
+          g.released(record, main)
+        },
+      },
+      ended_pressed_other: {
+        ...own,
+        sent: ({ g, record, frames }) => {
+          g.ended()
+          g.pressed(record, frames[1])
+        },
+      },
+      ended_pressed: {
+        ...own,
+        sent: ({ g, record, main }) => {
+          g.ended()
+          g.pressed(record, main)
+        },
+      },
+      named: { at: "A", has: "pageA", on: "A" },
+      stale: { ...own, has: "pageB", on: "B" },
+      tabbed: { ...none, sent: tab },
+      tabbed_past: { ...own, sent: tab },
+      tabbed_pressed: {
+        ...own,
+        sent: (c) => {
+          tab(c)
+          c.g.pressed(c.record, c.main)
+        },
+      },
+      tabbed_rested: {
+        ...own,
+        sent: async (c) => {
+          tab(c)
+          await c.g.resting(c.record)
+          c.g.pressed(c.record, c.main)
+        },
+      },
+      tabbed_resting: {
+        ...none,
+        sent: async (c) => {
+          tab(c)
+          await c.g.resting(c.record)
+          Object.assign(c.page, own)
+          c.g.pressed(c.record, c.main)
+        },
+      },
+      pressed: { ...own, sent: ({ g, record, frames }) => g.pressed(record, frames[0]) },
+      pressed_other: { ...own, sent: ({ g, record, frames }) => g.pressed(record, frames[1]) },
+      pressed_unread: { ...own, sent: ({ g, record }) => g.pressed(record, undefined) },
+      released: { ...own, sent: ({ g, record, frames }) => g.released(record, frames[0]) },
+      lost,
+      lost_given_page: { ...lost, gives: "page" },
+      lost_given_B: { ...lost, gives: "B" },
+    }
+    const found = {}
+    for (const [name, { sent = () => {}, ...as }] of Object.entries(cases)) {
+      found[name] = {}
+      for (const [way, failing] of [["silent", false], ["failing", true]]) {
+        const c = beside({ ...as, failing })
+        c.g.pressed(c.record, c.main)
+        await sent(c)
+        c.page.pauses = 0
+        const first = await checked(c)
+        const row = { first: first.found, fronted: c.page.fronted, pauses: c.page.pauses, again: 0 }
+        if (first.found !== "waits") {
+          await checked(c)
+          row.again = c.page.pauses - row.pauses
+        }
+        Object.assign(c.page, { has: "A", on: "A" })
+        c.answers()
+        await first.done
+        await turns()
+        row.then = (await checked(c)).found
+        found[name][way] = row
+      }
+    }
+    // Nothing hanging and no document with the focus, each frame names a
+    // password field still, or a text field.
+    const nobody = {}
+    for (const [name, plain] of [["password", false], ["text", true]]) {
+      const check = await checked(beside({ ...lost, hangs: false, plain }))
+      nobody[name] = { class: check.found, field: check.field ?? "" }
+    }
+    // keys is what each check of one key after another asks, a hold ended just
+    // before: with the page's own field focused, twice; with nothing, twice;
+    // with frame B's; once B says it does not have it, though the page still
+    // names it; once B has it and the page names nothing, twice; and once A
+    // has it instead.
+    const c = beside({ ...own, hangs: false })
+    c.g.ended()
+    const keys = []
+    const none_on = (who) => ({ at: "none", has: who, on: who })
+    const steps = [own, own, { ...none, on: "" }, {}, { at: "B", has: "pageB", on: "B" }, { at: "B", has: "pageA", on: "A" }]
+    for (const step of [...steps, none_on("B"), {}, none_on("A")]) {
+      Object.assign(c.page, step, { asked: {} })
+      const { class: is } = await c.g.check(c.record)
+      keys.push({ class: is, asked: { ...c.page.asked } })
+    }
+    return { found, nobody, keys }
   },
   // field_ids is the guard's ids of fields a, b and a again from next,
   // beside a registry of boot 00000000000000f0 that draws 00000000000000a1
@@ -2377,7 +2924,7 @@ const commands = {
     const boots = ["00000000000000a1", "00000000000000b2"]
     const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log: () => {}, onChange: () => {} })
     const log = (kind, fields) => logged.push({ kind, ...fields })
-    const g = new guard.Guard({ pages, log, bounds: (await readConfig(folder)).control })
+    const g = new guard.Guard({ clock, pages, log, bounds: (await readConfig(folder)).control })
     g.restart()
     g.next = next
     const ids = [g.idOf("a"), g.idOf("b"), g.idOf("a")]
@@ -2421,7 +2968,7 @@ const commands = {
     for (const [way, focus] of Object.entries(ways)) {
       const boot = "00000000000000f0"
       const pages = new Pages({ boot, newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
-      const g = new guard.Guard({ pages, log: () => {}, bounds })
+      const g = new guard.Guard({ clock, pages, log: () => {}, bounds })
       const main = {}
       const page = Object.assign(new EventEmitter(), {
         frames: () => [main],
@@ -2450,7 +2997,7 @@ const commands = {
   // 00000000000000f0, draws a new boot.
   async field_words() {
     const pages = new Pages({ boot: "00000000000000f0", newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
-    const g = new guard.Guard({ pages, log: () => {}, bounds: (await readConfig(folder)).control })
+    const g = new guard.Guard({ clock, pages, log: () => {}, bounds: (await readConfig(folder)).control })
     const job = aCheckin.job
     g.confirm(job, 1, "f1")
     const held = g.confirmed(job, 1, "f1")
