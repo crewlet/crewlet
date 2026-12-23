@@ -268,3 +268,68 @@ func TestASessionOfItsOwnSavesUnderItsOwnToken(t *testing.T) {
 		t.Error("a wiring with no route for the session's own token was taken")
 	}
 }
+
+// AN INDEX THE LAUNCH LAID IN TWO FILES IS SAVED AS THE ONE THE SEAT STORES, as a take
+// of the same box reads it: the lines of both, neither the pointer's nor the second
+// file; a second file that is gone drops no line; with both gone the index is.
+//
+// Mutations, each red: save each half as a file; send the box's own digest as the
+// base's; read a half that was not sent as emptied.
+func TestAnIndexInTwoFilesIsSavedAsOne(t *testing.T) {
+	t.Parallel()
+	stored, laid := laidIndex(300)
+	r, box, dir := memoryBox(t)
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{laid}}}
+	cleared, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
+	if err == nil {
+		_, err = r.restoreMemory(t.Context(), box, PathsFor(box), req, cleared)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	const added = "- [New](new.md) — new\n"
+	halves := []string{claudeMemoryIndex, executorkeep.ClaudeIndexMore}
+	for _, step := range []struct {
+		name string
+		edit func()
+		want string // what the set holds then, "" for no index
+	}{
+		{"a line added to the first", func() {
+			raw, err := os.ReadFile(filepath.Join(dir, claudeMemoryIndex)) //nolint:gosec // the case's own dir
+			if err != nil {
+				t.Fatal(err)
+			}
+			put(t, dir, claudeMemoryIndex, added+string(raw))
+		}, stored + added},
+		{"the second gone", func() { remove(t, filepath.Join(dir, executorkeep.ClaudeIndexMore)) }, stored + added},
+		{"both gone", func() { remove(t, filepath.Join(dir, claudeMemoryIndex)) }, ""},
+	} {
+		step.edit()
+		var sent []sandbox.MemorySent
+		for _, half := range halves {
+			raw, err := os.ReadFile(filepath.Join(dir, half)) //nolint:gosec // the case's own dir
+			sent = append(sent, sandbox.MemorySent{Path: cm + half, Content: string(raw), Removed: err != nil})
+		}
+		got, err := r.SaveMemory(t.Context(), box, nil, sent)
+		if err != nil || len(got.Changes) != 1 || got.Changes[0].Path != cm+claudeMemoryIndex {
+			t.Fatalf("%s: saved %+v, %v", step.name, got.Changes, err)
+		}
+		change := got.Changes[0]
+		if taken, _ := takenIndex(t, r, box, stored); taken == nil || taken.Digest != change.Digest ||
+			taken.Base.Digest != change.Base.Digest || change.Base.Digest != laid.Stored {
+			t.Errorf("%s: the save is %s on %s, not as the take's", step.name, change.Digest, change.Base.Digest)
+		}
+		m, err := executorkeep.MergeOn(executorkeep.ClaudeMemoryIndex, &stored, change.Base, change.Captured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := ""
+		if m.Content != nil {
+			kept = *m.Content
+		}
+		lines := func(s string) []string { return slices.Sorted(strings.SplitSeq(s, "\n")) }
+		if !slices.Equal(lines(kept), lines(step.want)) {
+			t.Errorf("%s: the set would hold %d lines, want %d", step.name, len(lines(kept)), len(lines(step.want)))
+		}
+	}
+}

@@ -580,8 +580,15 @@ type CoordinatorOptions struct {
 	// SeatCap is the most runs a seat holds at once, at most one per
 	// conversation (seatcap.go): the engine's, from the seat's
 	// sandbox.max_concurrent_runs, read at every check so an apply moves the
-	// next one. Nil, or an answer below one, is one.
+	// next one, and math.MaxInt for a seat no number limits. Nil, or an answer
+	// below one, is one.
 	SeatCap func(handle string) int
+
+	// SeatStart is what the engine knows of a seat's next turn, asked of each seat
+	// this node holds as the seats waiting for room are judged (roomline.go), and
+	// never under this coordinator's lock. It answers from the node's memory. Nil has
+	// every seat free to start, and none needing room.
+	SeatStart func(handle string) SeatStart
 
 	// Readings is this node's readings of the runs whose boxes it hosts
 	// ([LiveFeeds]): every collection of a run's box here takes the run's,
@@ -898,8 +905,10 @@ type Coordinator struct {
 	// [CoordinatorOptions.GivesBack].
 	served    func(ctx context.Context, run PendingRun) []string
 	givesBack func(run PendingRun) bool
-	// seatCap is [CoordinatorOptions.SeatCap].
-	seatCap func(handle string) int
+	// seatCap and seatStart are [CoordinatorOptions.SeatCap] and
+	// [CoordinatorOptions.SeatStart].
+	seatCap   func(handle string) int
+	seatStart func(handle string) SeatStart
 	// readings is [CoordinatorOptions.Readings].
 	readings ReadingTaker
 	// busy is [CoordinatorOptions.Busy].
@@ -993,8 +1002,10 @@ type Coordinator struct {
 	// kept is the node's kept boxes (keptbox.go).
 	kept keptState
 	// roomWaits is each launch waiting for room now, by turn
-	// ([Coordinator.RoomWaits]).
+	// ([Coordinator.RoomWaits]), and room the seats whose mail waits for it, with
+	// what turns were given as they started (roomline.go), under mu.
 	roomWaits roomWaits
+	room      roomLine
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and
@@ -1162,7 +1173,10 @@ type Coordinator struct {
 	life     context.Context
 	end      context.CancelFunc
 	inflight sync.WaitGroup
-	closed   bool
+	// loops are what runs for all of life, which Stop waits for as well. APART FROM
+	// inflight, or whoever waits for the work under way would wait for the stop.
+	loops  sync.WaitGroup
+	closed bool
 
 	// lastCalls ends one teardown's grace after the stop ends life, cutting
 	// endLastCalls: life CARRIES it ([stopBoundKey]), so every call work on life
@@ -1270,6 +1284,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		served:             opts.Served,
 		givesBack:          opts.GivesBack,
 		seatCap:            opts.SeatCap,
+		seatStart:          opts.SeatStart,
 		readings:           opts.Readings,
 		busy:               opts.Busy,
 		node:               opts.Node,
@@ -1386,10 +1401,17 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		}
 		return make(chan struct{}, n)
 	})
+	// THE LINE FOR THE NODE'S ROOM, and its caller for the coordinator's life
+	// (roomline.go).
+	c.room = roomLine{seats: map[string]*roomSeat{}, claims: map[*RoomClaim]struct{}{}, kick: make(chan struct{}, 1)}
+	if c.boxBudget.keeps() {
+		c.boxBudget.tell(c.kickRoomLine)
+	}
+	c.loops.Go(func() { c.keepRoomLine(c.life) })
 	if c.kept.heads != nil {
-		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
+		c.loops.Go(func() { c.RunKeptWatch(c.life) })
 		if c.kept.archives != nil {
-			c.inflight.Go(func() { c.runSealer(c.life) })
+			c.loops.Go(func() { c.runSealer(c.life) })
 		}
 	}
 	return c, nil
@@ -1425,6 +1447,8 @@ func (c *Coordinator) Stop() {
 	c.mu.Unlock()
 	c.end()
 	grace := time.AfterFunc(discardGrace, func() { c.endLastCalls(errStopGrace) })
+	// THE LOOPS FIRST: one may still start work.
+	c.loops.Wait()
 	c.inflight.Wait()
 	// Nothing is left to wait for, so the grace ends.
 	grace.Stop()
@@ -6649,6 +6673,9 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
+	// AND ITS PLACE IN LINE FOR ROOM: its mail is the successor's.
+	delete(c.room.seats, handle)
+	c.kickRoomLine()
 	c.releaseUnreadPassesLocked(handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })
 	maps.DeleteFunc(c.waitingRuns, func(_ string, r heldRun) bool { return r.handle == handle })

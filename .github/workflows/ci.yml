@@ -252,11 +252,10 @@ jobs:
   # certifies, and what it deliberately does not, is written at its top.
   signoff:
     name: sign-off
-    # Pull requests only: the step reads `github.event.pull_request.*`, which a
-    # push does not populate, so a push would check an empty range and pass. The
-    # merge commit GitHub writes is composed after every check reports, so its
-    # trailer rests on the repository's merge-message settings, which nothing
-    # here can assert.
+    # Pull requests only: the steps judge the two sides of the merge commit such
+    # a run checks out, and a push has no pull request's number. The merge commit
+    # GitHub writes is composed after every check reports, so its trailer rests on
+    # the repository's merge-message settings, which nothing here can assert.
     if: github.event_name == 'pull_request'
     runs-on: *linux
     timeout-minutes: 5 # slowest green 2.0
@@ -267,14 +266,12 @@ jobs:
           # Not shallow: a single-commit fetch has neither the base nor the
           # branch's history, so there would be no range to walk.
           fetch-depth: 0
-      # The pull request's own base and head, not origin/main..HEAD: the
-      # checkout sits on the merge ref, and a fork's origin is the fork. Both
-      # pass through the environment, never pasted into the script.
+      # HEAD^1 IS THE MAIN THIS RUN MERGES WITH, HEAD^2 the pull request's head.
+      # Never the event's `base.sha`: a push leaves it where main was when the
+      # pull request opened, and what main took since, such as the piece below
+      # this one in a series, would be judged as the pull request's own.
       - name: every commit carries a Signed-off-by trailer
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: scripts/check-signoff.sh "$BASE_SHA" "$HEAD_SHA"
+        run: scripts/check-signoff.sh HEAD^1 HEAD^2
       # The gate's own suite: bash reading git history, which no Go test
       # reaches, and which regresses silently both ways: a gate that stops
       # failing certifies nothing, and one that starts failing wedges every pull
@@ -288,10 +285,8 @@ jobs:
       - name: every decision record added is numbered by its pull request
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
+        run: scripts/check-adr-numbers.sh HEAD^1 HEAD^2 "$PR_NUMBER"
       - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: scripts/check-adr-numbers_test.sh
       # The release commit's own suite (`make release-commit-test`), with

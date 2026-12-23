@@ -408,7 +408,7 @@ func TestALaunchHandsItsBoxEachFilesExecutableBit(t *testing.T) {
 	mem, err := harnessLaying{}.memory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
 		{Path: "skills/deploy/SKILL.md", Inline: true, Content: "a"},
 		{Path: "skills/deploy/run.sh", Inline: true, Content: "b", Executable: true},
-	}}, &harnessSeals{}, "swe", "hermes")
+	}}, &harnessSeals{}, "swe", "hermes", memoryWork{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +519,7 @@ func TestASkillsFileNoObjectTookIsNamedByItsBase(t *testing.T) {
 func TestALaunchHandsItsBoxAStoreToStream(t *testing.T) {
 	t.Parallel()
 	mem, err := harnessLaying{}.memory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
-		{Path: "db/state.sqlite", Binary: true, Size: 30, Digest: "d"}}}, &harnessSeals{}, "swe", "codex")
+		{Path: "db/state.sqlite", Binary: true, Size: 30, Digest: "d"}}}, &harnessSeals{}, "swe", "codex", memoryWork{})
 	if err != nil || len(mem.Files) != 1 || mem.Files[0].Store == nil {
 		t.Fatalf("the box is handed %+v, %v, want one store", mem, err)
 	}
@@ -586,7 +586,7 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mem := e.launchMemory(t.Context(), seat, executor.ClaudeCodeName)
+	mem := e.launchMemory(t.Context(), seat, executor.ClaudeCodeName, memoryWork{})
 	if mem == nil || len(mem.Files) != 1 || mem.Files[0].Store == nil || mem.Files[0].Content != "" {
 		t.Fatalf("the next launch is handed %+v, want the one store to stream", mem)
 	}

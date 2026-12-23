@@ -224,7 +224,7 @@ func (h meetHolder) decide(ctx context.Context, seats []string, said []meetStays
 			if why := h.keptOut(ctx, seat, said); why != "" {
 				answer = declined(seat, why)
 			} else {
-				answer = h.claim(seat)
+				answer = h.claim(ctx, seat)
 			}
 		}
 		out = append(out, answer)
@@ -249,32 +249,49 @@ func (h meetHolder) standing(ctx context.Context, seat string) (answer meetSeatA
 	if why := h.e.meetMayStart(ctx, h.conversation, seat); why != "" {
 		return declined(seat, why), true
 	}
+	switch room, err := h.rt.coordinator.HasRoom(ctx, seat, h.e.turnNeeds(ctx, seat)); {
+	case err != nil:
+		sayRoomUnasked(ctx, seat, err)
+		return declined(seat, claimRefusal(err)), true
+	case !room:
+		return declined(seat, meet.ReasonNoRoom), true
+	}
 	return meetSeatAnswer{}, false
 }
 
-// claim is seat's answer with a slot claimed for its start. The coordinator holds
-// the seat's cap under its lock, whatever was read before.
-func (h meetHolder) claim(seat string) meetSeatAnswer {
+// claim is seat's answer with a slot, and its run's room, claimed for its start. The
+// coordinator holds the seat's cap and the room under its lock, whatever was read before.
+func (h meetHolder) claim(ctx context.Context, seat string) meetSeatAnswer {
 	epoch, owned := h.e.node.Host().MayStart(seat)
 	if !owned {
 		return declined(seat, meet.ReasonUnavailable)
 	}
-	claim, err := h.rt.coordinator.ClaimMeet(seat, h.conversation, h.id)
-	switch {
-	case errors.Is(err, sandbox.ErrSeatFull):
-		return declined(seat, meet.ReasonAtCapacity)
-	case errors.Is(err, sandbox.ErrConversationBusy):
-		return declined(seat, meet.ReasonBusyOnWork)
-	case err != nil:
-		return declined(seat, meet.ReasonUnavailable)
+	claim, err := h.rt.coordinator.ClaimMeet(ctx, sandbox.MeetAsk{Handle: seat, Conversation: h.conversation,
+		Meet: h.id, Needs: h.e.turnNeeds(ctx, seat)})
+	if err != nil {
+		return declined(seat, claimRefusal(err))
 	}
 	return meetSeatAnswer{Seat: seat, State: meet.StateCalled, Claim: claim, Epoch: epoch}
 }
 
+// claimRefusal is why a seat whose claim was refused with err cannot join.
+func claimRefusal(err error) meet.Reason {
+	switch {
+	case errors.Is(err, sandbox.ErrSeatFull):
+		return meet.ReasonAtCapacity
+	case errors.Is(err, sandbox.ErrNoRoom):
+		return meet.ReasonNoRoom
+	case errors.Is(err, sandbox.ErrConversationBusy):
+		return meet.ReasonBusyOnWork
+	}
+	return meet.ReasonUnavailable
+}
+
 // meetMayStart is why a turn of seat may not start on conversation, a meet's,
-// now, "" where it may: a person holding the conversation it would continue, the
-// seat's budget or models, or its runs at its cap. A meet's call decides each
-// seat by it, and so does a later message no run of the seat was there to take.
+// now, "" where it may, its run's room aside: a person holding the conversation it
+// would continue, the seat's budget or models, or its runs at its cap. A meet's call
+// decides each seat by it, and so does a later message no run of the seat was there to
+// take.
 func (e *Engine) meetMayStart(ctx context.Context, conversation, seat string) meet.Reason {
 	if seatID, err := e.seatID(seat); err != nil {
 		return meet.ReasonUnavailable
@@ -297,6 +314,26 @@ func (e *Engine) meetMayStart(ctx context.Context, conversation, seat string) me
 		return meet.ReasonAtCapacity
 	}
 	return ""
+}
+
+// meetRunRoom takes the room the run of a meet's turn on seat needs, now or not at all
+// ([sandbox.Coordinator.RoomNow]): the others in the meet wait for its answer. turn is
+// the one a start runs, "" for one not named yet.
+func (e *Engine) meetRunRoom(ctx context.Context, seat, turn string) (*sandbox.RoomClaim, error) {
+	rt := e.sandbox.Load()
+	if rt == nil {
+		return nil, nil
+	}
+	room, err := rt.coordinator.RoomNow(ctx, seat, turn, e.turnNeeds(ctx, seat))
+	if err != nil && !errors.Is(err, sandbox.ErrNoRoom) {
+		sayRoomUnasked(ctx, seat, err)
+	}
+	return room, err
+}
+
+func sayRoomUnasked(ctx context.Context, seat string, err error) {
+	log.WarnContext(ctx, "meet_room_unasked", "seat", seat, "error", err.Error(),
+		"detail", "whether there is room for the seat's run could not be read, so it is not in the meet")
 }
 
 // joined is seat's answer where one of its runs is on the caller's work: joined

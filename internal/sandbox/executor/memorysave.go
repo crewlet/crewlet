@@ -57,6 +57,7 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		return sandbox.MemoryTake{}, err
 	}
 	scrubber := newScrubber(scrub)
+	sent = joinSentIndexes(row, rec, sent)
 	sent = slices.SortedFunc(slices.Values(sent), func(a, b sandbox.MemorySent) int { return cmp.Compare(a.Path, b.Path) })
 	for i, f := range sent {
 		scope, in := row.scopeOf(paths, f.Path)
@@ -69,7 +70,7 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		change := executorkeep.FileChange{Path: f.Path, Kind: scope.Kind, Format: row.formatOf(f.Path),
 			Unloaded: row.unloaded(paths, f.Path), StateFile: row.stateFile(paths, f.Path)}
 		if base, had := rec.Base[f.Path]; had {
-			change.Base = &base
+			change.Base = rec.onStored(f.Path, base)
 		}
 		if !f.Removed {
 			// SCRUBBED AS A TAKE SCRUBS IT, so what the log keeps of the save and what
@@ -81,6 +82,42 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		take.Changes = append(take.Changes, change)
 	}
 	return take, nil
+}
+
+// joinSentIndexes is sent with each index a launch may have cut in two as the one file
+// the seat stores, as a take reads it ([memoryRead.joinIndexes]). Its helper sends both
+// halves the box holds, so one that is not among sent is gone.
+func joinSentIndexes(row memoryStore, rec memoryLaunch, sent []sandbox.MemorySent) []sandbox.MemorySent {
+	read, runs, gone := memoryRead{files: map[string]string{}}, map[string]bool{}, map[string]bool{}
+	index := func(p string) (string, bool) {
+		if at, more := row.moreOf(p); more && !rec.delivers(p) {
+			return at, true
+		}
+		_, cut := row.moreFor(p)
+		return p, cut
+	}
+	out := slices.DeleteFunc(slices.Clone(sent), func(f sandbox.MemorySent) bool {
+		at, cut := index(f.Path)
+		if cut && f.Removed {
+			gone[at] = true
+		} else if cut {
+			read.files[f.Path] = f.Content
+			runs[at] = runs[at] || f.Path == at && f.Executable
+		}
+		return cut
+	})
+	read.joinIndexes(row, rec)
+	for at, content := range read.files {
+		delete(gone, at)
+		out = append(out, sandbox.MemorySent{Path: at, Content: content, Executable: runs[at]})
+	}
+	for _, at := range read.tooLarge {
+		delete(gone, at) // the job's end names it
+	}
+	for at := range gone {
+		out = append(out, sandbox.MemorySent{Path: at, Removed: true})
+	}
+	return out
 }
 
 // TakeSavedMemory is [sandbox.MemorySaver]'s.
@@ -104,6 +141,7 @@ func (r *Runner) TakeSavedMemory(ctx context.Context, box sandbox.Sandbox, scrub
 // has none.
 func (rec *memoryLaunch) savedAs(saved map[string]*executorkeep.FileBase) {
 	for p, base := range saved {
+		delete(rec.Stored, p) // the launch's, which the save took the place of
 		if base == nil {
 			delete(rec.Base, p)
 			continue

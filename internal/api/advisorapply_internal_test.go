@@ -81,6 +81,9 @@ func (l *applyLog) Checkpoint(context.Context, string, statelog.Freshness) (json
 func (l *applyLog) PendingRequests(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
 	return nil, nil
 }
+func (*applyLog) Looks(context.Context, statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return nil, nil
+}
 func (*applyLog) Unowned(context.Context, statelog.Freshness) ([]advisordomain.UnownedRun, error) {
 	return nil, nil
 }
@@ -106,6 +109,12 @@ func (l *applyLog) Tally(context.Context, time.Time, time.Time, statelog.Freshne
 	return advisordomain.Tally{}, nil
 }
 func (l *applyLog) Explain(context.Context, advisordomain.Call, string, advisordomain.Explanation) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*applyLog) Look(context.Context, advisordomain.Call, string, advisordomain.Look) (statelog.Result, error) {
+	return statelog.Result{}, nil
+}
+func (*applyLog) BeginRun(context.Context, advisordomain.Call, advisordomain.RunBegun) (statelog.Result, error) {
 	return statelog.Result{}, nil
 }
 func (l *applyLog) WriteReport(context.Context, advisordomain.Call, advisordomain.Report) (statelog.Result, error) {

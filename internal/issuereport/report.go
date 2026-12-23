@@ -1,6 +1,7 @@
 package issuereport
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -177,6 +178,18 @@ func versionHash(version string) string {
 // `v1.2.3` or a numbered prerelease, never a pseudo-version or the image of main.
 func (o Origin) Tagged() bool {
 	return o.InertReason() == "" && taggedShape().MatchString(string(o.Build.Version))
+}
+
+// SourceRef names this build's source in the public repository: the commit it recorded,
+// or for a go install the commit its version ends in or its tag. It is "" for a build that
+// may not report ([Origin.InertReason]): nobody else has its source, and the nearest
+// one's would mislead whoever read it.
+func (o Origin) SourceRef() string {
+	if o.InertReason() != "" {
+		return ""
+	}
+	version := string(o.Build.Version)
+	return cmp.Or(string(o.Build.Commit), versionHash(version), version)
 }
 
 // HarnessName is a coding CLI with an in-box runner.

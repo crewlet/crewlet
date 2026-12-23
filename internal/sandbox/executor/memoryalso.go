@@ -374,6 +374,7 @@ func (row memoryStore) wroteWherePlaced(ctx context.Context, box sandbox.Sandbox
 	if err != nil {
 		return false, err
 	}
+	read.joinIndexes(row, rec)
 	held := read.listed()
 	for p, base := range rec.Base {
 		if !within(p, sc.stored()) {

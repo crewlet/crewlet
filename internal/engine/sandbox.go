@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -3075,6 +3076,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// AND A SEAT HOLDS UP TO ITS CAP OF RUNS, one per conversation
 		// (ADR-0169).
 		SeatCap: e.seatRunCap,
+		// AND WHAT ITS NEXT TURN WOULD NEED of the node, where one could start
+		// (turnroom.go).
+		SeatStart: e.seatStart,
 		// AND EVERY COLLECTION OF A RUN'S BOX HERE goes on from the node's
 		// reading of the run (executortail.go).
 		Readings: e.readingTaker(),
@@ -3552,10 +3556,18 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // is built ([Engine.turnGate]): boot builds the coordinator before assigning
 // the node, so choosing then would leave every node ungated.
 func (e *Engine) admitResume(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
+	return e.admitHolding(ctx, handle, conversation, route, nil)
+}
+
+// admitHolding is [Engine.admitResume] for a turn that comes holding what letGo gives
+// back before it waits for one of the node's turns ([node.Node.AdmitTurnHolding]).
+func (e *Engine) admitHolding(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute,
+	letGo func()) (context.Context, func(), error) {
+
 	if e.node == nil {
 		return ctx, func() {}, nil
 	}
-	ctx, release, err := e.node.AdmitTurn(ctx, handle, conversation)
+	ctx, release, err := e.node.AdmitTurnHolding(ctx, handle, conversation, letGo)
 	switch {
 	case err == nil:
 		if refusal, refused := e.seatCannotRun(ctx, handle, route); refused {
@@ -3583,13 +3595,18 @@ func (e *Engine) admitResume(ctx context.Context, handle, conversation string, r
 // seatRunCap is how many of handle's runs hold its seat at once, and how many
 // of its turns a node admits ([node.Config.SeatTurns], [sandbox.CoordinatorOptions.SeatCap]):
 // the seat's sandbox.max_concurrent_runs in the current epoch, the default for
-// a seat the epoch does not resolve (ADR-0169).
+// a seat the epoch does not resolve (ADR-0169), and math.MaxInt, which no seat
+// reaches, for one that no number limits.
 func (e *Engine) seatRunCap(handle string) int {
 	var box *org.RoleSandbox
 	if role := e.seatRole(handle); role != nil {
 		box = role.Sandbox
 	}
-	return box.ConcurrentRuns()
+	runs, limited := box.ConcurrentRuns()
+	if !limited {
+		return math.MaxInt
+	}
+	return runs
 }
 
 // besideFloor is what handle's other runs holding its seat are counted to
