@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/personpush"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -66,6 +68,36 @@ func (s Sources) PersonWaits(ctx context.Context) (personpush.Waits, error) {
 		out.Items = append(out.Items, items...)
 	}
 	return out, nil
+}
+
+// PersonQuiet is when the do-not-disturb the person ctx acts for set in chat
+// ends, zero for one who set none and for one who reads no chat of the engine's.
+func (s Sources) PersonQuiet(ctx context.Context) (time.Time, error) {
+	who, err := s.chatOf(ctx)
+	if err != nil || who == "" {
+		return time.Time{}, err
+	}
+	state, measured := s.chatReadState(ctx, who)
+	if !measured {
+		return time.Time{}, errReadStateUnreadable("whether you are in do-not-disturb")
+	}
+	return state.DNDUntil, nil
+}
+
+// chatOf is who the caller is in the engine's chat, "" for one who reads none
+// there: the company's chat is a vendor's, which tells its people itself, or
+// chat is not theirs to read, whoever holds no seat included.
+func (s Sources) chatOf(ctx context.Context) (string, error) {
+	kept, err := keptHere(s.Chat)
+	if err != nil || !kept {
+		return "", err
+	}
+	who, err := s.chatViewer(ctx, authz.ActionChatRead)
+	var refused *Refusal
+	if errors.As(err, &refused) {
+		return "", nil
+	}
+	return who, err
 }
 
 // seatNames is the running company's name for each of its seats.
@@ -122,10 +154,27 @@ func (r personReader) runs(ctx context.Context) ([]personpush.Item, bool, error)
 	for _, w := range waiting {
 		if w.waits() {
 			items = append(items, personpush.Parked(r.names, personpush.Run{PendingRun: w.run,
-				Since: waitingSince(w.run), Asks: readsQuestion(w.run, w.reach), Names: w.reach.Tracker}))
+				Since: cameToPeople(w.run), Asks: readsQuestion(w.run, w.reach), Names: w.reach.Tracker}))
 		}
 	}
 	return items, true, nil
+}
+
+// cameToPeople is when run came to wait on the people who answer it: when it
+// asked, or, for a call put to delegates first, when it was escalated to them.
+//
+// ZERO WHERE NOTHING SAYS WHEN, for a call that waits on people while its
+// delegates still hold it: they are out of time, or delegation was turned off
+// since. Dated by its asking, somebody who looked before it was theirs would be
+// taken to have seen it.
+func cameToPeople(run sandbox.PendingRun) time.Time {
+	if held := run.HeldCall; held != nil && held.Delegation != nil {
+		if held.Delegation.Escalated == nil {
+			return time.Time{}
+		}
+		return held.Delegation.Escalated.At
+	}
+	return askedAt(run)
 }
 
 // work is the tracker's notices.
@@ -178,6 +227,11 @@ func notices[N worklet.InboxNotice | gitlet.InboxNotice | artifactsdomain.InboxN
 			return nil, false, fmt.Errorf("queries: the %s half of an inbox answered a %T", source.Name(), n.Extra)
 		}
 		if item, told := say(row); told {
+			// ONE THEY PUT OFF waits again since it came back.
+			//fleettime:local a snooze only shapes what its person is told
+			if back := n.SnoozedUntil; back != nil && back.After(item.At) {
+				item.At = *back
+			}
 			items = append(items, item)
 		}
 	}
@@ -186,20 +240,9 @@ func notices[N worklet.InboxNotice | gitlet.InboxNotice | artifactsdomain.InboxN
 
 // chat is where the engine's chat waits on the seat they hold.
 func (r personReader) chat(ctx context.Context) ([]personpush.Item, bool, error) {
-	// A COMPANY WHOSE CHAT IS A VENDOR'S is told of it by the vendor.
-	kept, err := keptHere(r.s.Chat)
-	if err != nil || !kept {
-		return nil, true, err
-	}
-	who, err := r.s.chatViewer(ctx, authz.ActionChatRead)
-	var refused *Refusal
-	switch {
-	case errors.As(err, &refused):
-		// CHAT IS NOT THEIRS TO READ, whoever holds no seat included: nothing
-		// there is theirs to be told.
-		return nil, true, nil
-	case err != nil:
-		return nil, false, err
+	who, err := r.s.chatOf(ctx)
+	if err != nil || who == "" {
+		return nil, err == nil, err
 	}
 	state, measured := r.s.chatReadState(ctx, who)
 	if !measured {

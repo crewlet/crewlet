@@ -21,9 +21,10 @@
 // are drawn from, and nothing is kept when it happens. So a thing settled on
 // any screen before its person was told of it is never told, a restart neither
 // loses one nor tells it twice, and no second list has to be kept in step with
-// the first. What tells two readings of one thing apart is its [Item.Key], the
-// same at every read, and its [Item.Mark], which rises when the same thing has
-// something new to say (a room's next message, a budget spent again).
+// the first. One thing is told from another by its [Item.Key], the same at every
+// read, and what it said before from something new to say by when it came to wait
+// ([Item.At]: a room's next message, a notice put off and back) or, where nothing
+// says when, by its [Item.Mark] (a limit raised and spent again).
 //
 // A source that could not be read whole is named beside the items
 // ([Waits.Partial]), because an item missing from one is not an item settled.
