@@ -43,8 +43,15 @@ func Of(js jetstream.JetStream) (API, error) {
 
 // ErrNoMessage is a stream leader answering that it holds no message where one
 // was asked for: none on the subject, or none at the sequence. An ANSWER, not
-// a failure — and only the leader's: see [Leader].
+// a failure — and only the leader's: see [Leader], whose reads give it only once a
+// second question agrees ([Leader.Confirm], [Leader.At]).
 var ErrNoMessage = errors.New("jsapi: the stream leader holds no such message")
+
+// ErrUnread is a stream leader that holds a message where one was asked for and
+// could not read it: out of file handles, or its disk or mount failing it. NOT AN
+// ANSWER about the message, so a caller takes it as a store it could not reach.
+var ErrUnread = errors.New("jsapi: the stream leader holds a message there that it could not read; " +
+	"see that server's log for the file it could not open")
 
 // Message is one stored message as a stream's leader answered it.
 type Message struct {
@@ -319,13 +326,47 @@ func (l *Leader) Term() time.Duration { return jsprovision.ReadTerm + l.arrival 
 
 // Last answers the newest message on subject, or [ErrNoMessage]. Subject may
 // be a FILTER — `$O.<bucket>.M.>` — and the answer is then the newest message
-// on any subject it matches.
+// on any subject it matches, ">" included ([EverySubject]).
 func (l *Leader) Last(ctx context.Context, subject string) (Message, error) {
-	msg, err := l.get(ctx, server.JSApiMsgGetRequest{LastFor: subject})
+	if subject == ">" {
+		return l.lastOfAll(ctx)
+	}
+	msg, err := l.confirmed(ctx, server.JSApiMsgGetRequest{LastFor: subject},
+		func(ctx context.Context) (bool, error) { return l.Names(ctx, subject) })
 	if err != nil {
 		return Message{}, err
 	}
 	return l.on(msg, subject)
+}
+
+// EverySubject is ">" as the two filters that make it up. ASKED FOR ">" ITSELF, a
+// server answers what the stream's last sequence holds (nats-server v2.15.3,
+// LoadLastMsg, FilteredState), and that sequence outlives its message: with it
+// removed the answer is "none", whatever the stream holds before it.
+var EverySubject = [...]string{"*", "*.>"}
+
+// lastOfAll is [Leader.Last] on ">": the message at the stream's last sequence, or
+// where none is read there the newer of [EverySubject]'s.
+func (l *Leader) lastOfAll(ctx context.Context) (Message, error) {
+	ctx, cancel := l.within(ctx)
+	defer cancel()
+	newest, err := l.get(ctx, server.JSApiMsgGetRequest{LastFor: ">"})
+	if !errors.Is(err, ErrNoMessage) {
+		return newest, err
+	}
+	for _, filter := range EverySubject {
+		msg, err := l.Last(ctx, filter)
+		if err != nil && !errors.Is(err, ErrNoMessage) {
+			return Message{}, err
+		}
+		if msg.Sequence > newest.Sequence {
+			newest = msg
+		}
+	}
+	if newest.Sequence == 0 {
+		return Message{}, ErrNoMessage
+	}
+	return newest, nil
 }
 
 // First answers the oldest message on subject, or [ErrNoMessage]; subject may
@@ -343,7 +384,15 @@ func (l *Leader) First(ctx context.Context, subject string) (Message, error) {
 // whichever replica the broker places it, one still catching up included, and
 // such a replica says it has nothing more where the leader has.
 func (l *Leader) Next(ctx context.Context, subject string, from uint64) (Message, error) {
-	msg, err := l.get(ctx, server.JSApiMsgGetRequest{Seq: from, NextFor: subject})
+	msg, err := l.confirmed(ctx, server.JSApiMsgGetRequest{Seq: from, NextFor: subject}, func(ctx context.Context) (bool, error) {
+		if from == 0 {
+			return l.Names(ctx, subject)
+		}
+		// THE INDEX COUNTS A SUBJECT'S MESSAGES and says not where they are,
+		// so what tells is where the newest one lies.
+		newest, err := l.newest(ctx, subject)
+		return newest != nil && newest.Sequence >= from, err
+	})
 	if err != nil {
 		return Message{}, err
 	}
@@ -370,30 +419,119 @@ func (l *Leader) on(msg Message, subject string) (Message, error) {
 	return msg, nil
 }
 
-// At answers the message at seq, on whatever subject it is, or
-// [ErrNoMessage].
-func (l *Leader) At(ctx context.Context, seq uint64) (Message, error) {
-	return l.get(ctx, server.JSApiMsgGetRequest{Seq: seq})
+// newest is [Leader.Last]'s message, or nil where the stream holds none there.
+func (l *Leader) newest(ctx context.Context, subject string) (*Message, error) {
+	msg, err := l.Last(ctx, subject)
+	switch {
+	case errors.Is(err, ErrNoMessage):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return &msg, nil
 }
 
-// Since answers the oldest message stored at or after the instant at, on whatever
-// subject, or [ErrNoMessage] where the leader holds none.
-//
-// THE NEXT ON ANY SUBJECT, never the instant alone: asked by instant alone the server
-// loads exactly the sequence its search ends on, which on a stream with holes can
-// hold nothing, and answers "none" over the messages after it (nats-server v2.15.3,
-// jsMsgGetRequest).
-func (l *Leader) Since(ctx context.Context, at time.Time) (Message, error) {
-	msg, err := l.get(ctx, server.JSApiMsgGetRequest{StartTime: &at, NextFor: ">"})
-	if err != nil {
+// LastIfNamed is [Leader.Last] for a subject expected to hold nothing: the index is
+// asked first, so that answer costs one request, and a message there two.
+func (l *Leader) LastIfNamed(ctx context.Context, subject string) (Message, error) {
+	ctx, cancel := l.within(ctx)
+	defer cancel()
+	switch named, err := l.Names(ctx, subject); {
+	case err != nil:
 		return Message{}, err
+	case !named:
+		return Message{}, ErrNoMessage
 	}
-	if msg.Time.Before(at) {
-		return Message{}, fmt.Errorf("jsapi: the leader of %s answered with sequence %d, stored at %s, "+
-			"for the oldest message since %s", l.stream, msg.Sequence,
-			msg.Time.UTC().Format(time.RFC3339Nano), at.UTC().Format(time.RFC3339Nano))
+	return l.Last(ctx, subject)
+}
+
+// within is ctx for one read, however many requests it takes: held to one
+// request's bound where its caller set no deadline, since what a boot or a duty
+// waits for a read is counted at that.
+func (l *Leader) within(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, set := ctx.Deadline(); set || l.timeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, l.timeout+l.arrival)
+}
+
+// confirmed is the leader's answer to q, [ErrNoMessage] only as [Leader.Confirm]
+// takes it.
+func (l *Leader) confirmed(ctx context.Context, q server.JSApiMsgGetRequest,
+	held func(context.Context) (bool, error)) (Message, error) {
+
+	ctx, cancel := l.within(ctx)
+	defer cancel()
+	var msg Message
+	found, err := l.Confirm(func() (found bool, err error) {
+		if msg, err = l.get(ctx, q); errors.Is(err, ErrNoMessage) {
+			return false, nil
+		}
+		return err == nil, err
+	}, func() (bool, error) { return held(ctx) })
+	switch {
+	case err != nil:
+		return Message{}, err
+	case !found:
+		return Message{}, ErrNoMessage
 	}
 	return msg, nil
+}
+
+// Confirm answers whether read found a message, and takes "nothing" for an answer
+// only where held, asked after it, finds the leader holding none there either
+// ([Leader.Names], or where the newest message lies). For this type's own reads,
+// and a caller's through the client or a consumer.
+//
+// THE SERVER ANSWERS "NO MESSAGE" FOR EVERY ERROR OF ITS STORE (nats-server
+// v2.15.3, jsMsgGetRequest), a file it can't open among them. Believed, that
+// answer ends whatever the message stood for: the box of a run at work was killed
+// on it. Where held says there is one, read is ASKED ONCE MORE: the message may
+// have been written, or its file have opened, since. Still nothing where one is
+// held is [ErrUnread]. The second question is put only once read found nothing.
+func (l *Leader) Confirm(read, held func() (bool, error)) (bool, error) {
+	for range 2 {
+		if found, err := read(); found || err != nil {
+			return found, err
+		}
+		there, err := held()
+		if err != nil {
+			return false, fmt.Errorf("jsapi: ask whether %s holds what its leader did not find: %w", l.stream, err)
+		}
+		if !there {
+			return false, nil
+		}
+	}
+	return false, fmt.Errorf("jsapi: read %s from its leader: %w", l.stream, ErrUnread)
+}
+
+// At answers the message at seq, on whatever subject it is, or [ErrNoMessage].
+// filter is what the caller knows of its subject, ">" for nothing.
+//
+// NO INDEX NAMES A SEQUENCE, so where the read finds nothing the leader is asked
+// what follows from seq on filter ([Leader.Next]): a later message, or none, says
+// that seq holds none, since a server looking BY SEQUENCE for the next one stops at a
+// file it cannot open or read (nats-server v2.15.3, LoadNextMsg). It does step over one
+// damaged record in a file that reads, and over a file it lost: those read as none.
+func (l *Leader) At(ctx context.Context, filter string, seq uint64) (Message, error) {
+	ctx, cancel := l.within(ctx)
+	defer cancel()
+	msg, err := l.get(ctx, server.JSApiMsgGetRequest{Seq: seq})
+	if !errors.Is(err, ErrNoMessage) {
+		return msg, err
+	}
+	next, err := l.Next(ctx, filter, seq)
+	if err == nil && next.Sequence != seq {
+		return Message{}, ErrNoMessage
+	}
+	return next, err
+}
+
+// AtWhere is [Leader.At] with held, whether seq holds a message, in place of the
+// question what follows it: that is answered with a whole message of any size, and
+// one whose reply is past the transport closes a leaf's link ([ReplyBytes]).
+func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Context) (bool, error)) (Message, error) {
+	return l.confirmed(ctx, server.JSApiMsgGetRequest{Seq: seq}, held)
 }
 
 // Leading is the server that leads the stream, by its name, and how many

@@ -2029,35 +2029,24 @@ var errShort = fmt.Errorf("natsobj: list the bucket: the broker left out more th
 // walk that was not handed them, since being the stream's last sequence before
 // it. One the leader answers is handed to visit, whether it was put meanwhile
 // or the broker left it out, which it counts, and one deleted by now is gone.
-// ONE THE LEADER HOLDS AND CANNOT READ FAILS THE LISTING: a caller would take
-// the object for gone.
-//
-// THE LEADER'S "NO MESSAGE" IS HELD TO ITS INDEX TOO, since a leader that
-// cannot read the message answers that as well.
+// ONE THE LEADER HOLDS AND CANNOT READ FAILS THE LISTING ([jsapi.ErrUnread]): a
+// caller would take the object for gone.
 func (b *Backend) leftOut(ctx context.Context, left []string, since uint64,
 	visit func(*jetstream.ObjectInfo) error) (int, error) {
 
 	leader, dropped := b.leaderFor(metaSubjects), 0
 	for _, subject := range left {
 		newest, err := leader.Last(ctx, subject)
-		held := 1
-		if errors.Is(err, jsapi.ErrNoMessage) {
-			held, _, err = leader.SubjectCount(ctx, subject)
-		}
 		name, ok := nameOfMeta(subject)
 		if !ok {
 			name = subject
 		}
 		switch {
+		case errors.Is(err, jsapi.ErrNoMessage):
+			continue
 		case err != nil:
 			return dropped, fmt.Errorf("natsobj: list the bucket: ask the stream's leader about %s, "+
-				"which the listing left out: %w", name, err)
-		case held == 0:
-			continue
-		case newest.Sequence == 0:
-			return dropped, fmt.Errorf("natsobj: list the bucket: the broker left out %s, whose "+
-				"metadata the stream's leader holds and does not answer; where it could not read a "+
-				"file, its log names it", name)
+				"which the broker left out of the listing: %w", name, err)
 		case newest.Sequence <= since:
 			if dropped == leftOutMost {
 				return dropped, errShort
@@ -2178,8 +2167,8 @@ func (b *Backend) walkMeta(ctx context.Context, bytes uint64, visit func(*messag
 // after and through through, one read each, and answers how many: what a
 // replica behind had not stored, or the newest name, dropped. READ AND NOT ONLY
 // COUNTED, since a replica behind handed over a name's older metadata, which
-// names pieces an upload has replaced. Where the leader answers nothing it
-// ends: that is deleted, or the leader cannot read it, which its index shows.
+// names pieces an upload has replaced. Where the leader holds nothing more it
+// ends: that is deleted. One it holds and cannot read fails the listing.
 func (b *Backend) past(ctx context.Context, after, through uint64, visit func(*message) error) (int, error) {
 	leader, read := b.leaderFor(metaSubjects), 0
 	for after < through {

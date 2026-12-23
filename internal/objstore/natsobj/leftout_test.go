@@ -32,9 +32,8 @@ import (
 // finished objects to abandon. The broker says nothing of such a file (package
 // doc), which here opens and fails every read, as a bad disk's does.
 //
-// Mutation: drop [natsobj.Backend]'s look at what a listing left out, and this
-// goes red; believe the leader's "no message found" for a name left out, and
-// "every_file" does.
+// Mutation: take the leader's "no message" for an answer (jsapi's confirmed), and
+// every case goes red.
 func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -94,6 +93,9 @@ func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 //
 // Uploads arrive until the listing ends, however long the broker takes to read
 // to the end, each deleting the one before it, so they never fill the bucket.
+//
+// Mutation: drop [natsobj.Backend]'s look at what a listing left out, or step over
+// a name there that the leader cannot read, and this goes red.
 func TestAnUploadMeanwhileEndsNoShortListing(t *testing.T) {
 	t.Parallel()
 	b, want, _ := brokenBucket(t, func(blocks []string) []string { return blocks[1:2] })
@@ -132,8 +134,8 @@ func TestAnUploadMeanwhileEndsNoShortListing(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a listing passed naming %d of the %d objects held before it", kept, len(want))
 	}
-	if !strings.Contains(err.Error(), "the broker left out") {
-		t.Fatalf("a listing with uploads arriving ended %v, want it to name an object left out", err)
+	if !errors.Is(err, jsapi.ErrUnread) {
+		t.Fatalf("a listing with uploads arriving ended %v, want ErrUnread", err)
 	}
 }
 

@@ -29,15 +29,14 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
-// createRounds bounds [createKey]'s loop. A create takes one round, two over
-// a marker (the refusal, then the write at its revision), three if the marker
-// is swept in between. More needs another writer removing the key inside this
-// one's read-to-write window, or on a replicated bucket a peer's create of the
-// key still IN FLIGHT (refused, and the leader reads nothing until it lands),
-// which ends when the peer commits: at three replicas, 200 bursts of 16
-// concurrent creates of one key needed at most two writes. Eight is that twice
-// over with room; exhausting it is UNKNOWN ([contended]), never the key held,
-// since losing says nothing about who holds it.
+// createRounds bounds [createKey]'s loop. A create takes one round, over a marker
+// too, and two if the marker is swept between its read and the write. More needs
+// another writer writing or removing the key inside this one's read-to-write
+// window, or on a replicated bucket a peer's create of the key still IN FLIGHT
+// (refused, and the leader reads nothing until it lands), which ends when the peer
+// commits: at three replicas, 200 bursts of 16 concurrent creates of one key needed
+// at most two writes. Eight is that twice over with room; exhausting it is UNKNOWN
+// ([contended]), never the key held, since losing says nothing about who holds it.
 const createRounds = 8
 
 // errCreateUnanswered marks the one [createKey] failure after which the key
@@ -52,8 +51,8 @@ var errCreateUnanswered = errors.New("the create was sent and its answer was not
 // createKey writes value under key, stating beside with it (nil: nothing), only
 // when the key holds no live value, answering the revision written, or an error
 // wrapping [jetstream.ErrKeyExists] when the stream LEADER holds a live value.
-// Each refused round asks the leader: a live value is the key existing, a marker
-// the revision to write over, nothing (never written, or swept) a write at zero.
+// Each round reads from the leader before it writes: a live value is the key
+// existing, a marker the revision to write over, nothing a write at zero.
 // NOT the bucket's Create, whose retry reads a DIRECT get any replica answers
 // (package doc, "Every single-key read is the leader's"), returns a replicated
 // stream's refusal as a bare API error (a lost race read as an outage), and
@@ -63,9 +62,6 @@ var errCreateUnanswered = errors.New("the create was sent and its answer was not
 func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
 	key string, value []byte, beside stated) (uint64, error) {
 
-	// Resolved up front though only a refused create reads, for
-	// [eachEntryUnder]'s reason: a client on an API this engine does not
-	// speak fails every create, not only those that raced.
 	read, err := newLeaderReader(js, kv)
 	if err != nil {
 		return 0, err
@@ -81,9 +77,26 @@ func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 			return h.update(c, k, v, at, beside)
 		}
 	}
-	var expect uint64 // zero: the key must hold no message at all
+	// EACH ROUND READS, THEN WRITES. The first asks the leader's index and reads
+	// only what it names; a refusal says something was there, so a later one reads.
+	// The broker's own check that a key holds nothing passes over a message it
+	// cannot read (nats-server v2.15.3), and a write at zero made on its word alone
+	// would replace a value somebody holds. A value stored between the read and the
+	// write is left to that check, in a file written a moment ago.
+	last := read.lastIfNamed
 	for range createRounds {
-		revision, err := write(ctx, key, value, expect)
+		var over uint64 // zero: the key must hold no message at all
+		switch held, err := last(ctx, key); {
+		case errors.Is(err, jetstream.ErrKeyNotFound):
+			// Never written, or its marker swept.
+		case err != nil:
+			return 0, err
+		case held.Operation() == jetstream.KeyValuePut:
+			return 0, fmt.Errorf("%w: %s holds revision %d", jetstream.ErrKeyExists, key, held.Revision())
+		default:
+			over = held.Revision()
+		}
+		revision, err := write(ctx, key, value, over)
 		switch {
 		case err == nil:
 			return revision, nil
@@ -95,20 +108,9 @@ func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 			// back (most often nothing in time) is not its answer.
 			return 0, fmt.Errorf("%w: %w", errCreateUnanswered, err)
 		}
-		// REFUSED, like every round before it: a failure from here on
-		// left the key as it found it.
-		last, err := read.last(ctx, key)
-		switch {
-		case errors.Is(err, jetstream.ErrKeyNotFound):
-			// Never written, or its marker swept since the refusal.
-			expect = 0
-		case err != nil:
-			return 0, err
-		case last.Operation() == jetstream.KeyValuePut:
-			return 0, fmt.Errorf("%w: %s holds revision %d", jetstream.ErrKeyExists, key, last.Revision())
-		default:
-			expect = last.Revision()
-		}
+		// REFUSED, like every round before it: a failure of the next
+		// round's read left the key as it found it.
+		last = read.last
 	}
 	return 0, contended("create", kv.Bucket()+"/"+key)
 }
