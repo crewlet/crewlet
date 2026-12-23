@@ -122,7 +122,7 @@ func TestAShortLeaderHandsOverAtOnceAndNotAgainWithinAMinute(t *testing.T) {
 				t.Errorf("%s: handed over again after %s: %+v", name, c.sooner, hand)
 			}
 		}
-		if !r.unsettled(noon.Add(10 * lookEvery)) {
+		if !r.unsettled(noon.Add(lookEvery - time.Second)) {
 			t.Errorf("%s: a short leader isn't looked at again soon", name)
 		}
 		if hand, _ = r.look(copies(short, true), whole(c.server), noon.Add(c.after)); len(hand) != 1 {
@@ -168,10 +168,9 @@ func TestAHandOverInVainIsTriedEverMoreRarely(t *testing.T) {
 	}
 }
 
-// A leader's copies are looked at every few seconds while the counts may still move: for a
-// minute after it is elected, and after a member was away. A short copy off the lead isn't,
-// once its difference stands.
-func TestAFreshLeadIsLookedAtEveryFewSeconds(t *testing.T) {
+// A member looks at its copies every few seconds while the counts may still move: for a
+// minute after it is elected, and after another was away, whoever leads.
+func TestAFreshCopyIsLookedAtEveryFewSeconds(t *testing.T) {
 	t.Parallel()
 	whole, b := held("a", 266, 1, 266), copies(held("b", 266, 1, 266), false)
 	for name, c := range map[string]struct {
@@ -179,12 +178,11 @@ func TestAFreshLeadIsLookedAtEveryFewSeconds(t *testing.T) {
 		after func(r *record)
 		want  bool
 	}{
-		"nothing happened":             {true, func(*record) {}, false},
-		"this member was elected":      {true, func(r *record) { r.elected("S", "a", noon) }, true},
-		"another member was":           {true, func(r *record) { r.elected("S", "b", noon) }, false},
-		"a member was away":            {true, func(r *record) { clear(r.heard); r.unheard("", noon) }, true},
-		"elected, and led by another":  {false, func(r *record) { r.elected("S", "a", noon) }, false},
-		"another member's copy unseen": {false, func(r *record) { clear(r.heard); r.unheard("", noon) }, false},
+		"nothing happened":         {true, func(*record) {}, false},
+		"this member was elected":  {true, func(r *record) { r.elected("S", "a", noon) }, true},
+		"another member was":       {true, func(r *record) { r.elected("S", "b", noon) }, false},
+		"a member was away":        {true, func(r *record) { clear(r.heard); r.unheard("", noon) }, true},
+		"away, and led by another": {false, func(r *record) { clear(r.heard); r.unheard("", noon) }, true},
 	} {
 		r := newRecord("a")
 		r.look(copies(whole, c.leads), b, noon.Add(-time.Second))
@@ -297,8 +295,8 @@ func TestAShortCopyIsReportedUntilItIsWhole(t *testing.T) {
 	if got := r.short(); len(got) != 1 || got[0] != (Short{Stream: "S", Member: "b", Missing: 69, Since: noon}) {
 		t.Fatalf("after a minute %+v is reported, want S, 69 that b holds", got)
 	}
-	if r.unsettled(later) {
-		t.Error("a difference that stands is still looked at every few seconds")
+	if !r.unsettled(later) {
+		t.Error("a copy that stays short is not looked at every few seconds")
 	}
 	for name, c := range map[string]struct {
 		own, others map[string]streamCopy
@@ -339,17 +337,17 @@ func TestOneLookRaisesNoAlarm(t *testing.T) {
 	}
 }
 
-// A member that joins may hold what this leader lost, so a leader knows whose copies it
-// hasn't compared since it last asked: of the streams it leads, not its own, and until the
+// A member that joins may hold what this one lost, so each knows whose copies it hasn't
+// compared since it last asked: of every stream it holds, not its own, and until the
 // member's answer names the stream.
-func TestALeaderKnowsWhichCopiesItHasNotCompared(t *testing.T) {
+func TestAMemberKnowsWhichCopiesItHasNotCompared(t *testing.T) {
 	t.Parallel()
 	r := newRecord("a")
 	whole := held("a", 266, 1, 266)
 	b, c := copies(held("b", 266, 1, 266), false), copies(held("c", 266, 1, 266), false)
 	r.look(copies(whole, false), b, noon)
-	if r.unheard("", noon) || r.unheard("c", noon) {
-		t.Error("a member that leads nothing waits for a copy")
+	if !r.unheard("", noon) || !r.unheard("c", noon) {
+		t.Error("a member that leads nothing waits for no copy, and may be short itself")
 	}
 	r.look(copies(whole, true), b, noon)
 	if !r.unheard("", noon) || !r.unheard("c", noon) || r.unheard("b", noon) || r.unheard("a", noon) || r.unheard("z", noon) {
@@ -365,9 +363,13 @@ func TestALeaderKnowsWhichCopiesItHasNotCompared(t *testing.T) {
 		t.Error("every copy compared, and one still waited for")
 	}
 	clear(r.heard)
-	r.look(copies(whole, false), map[string]streamCopy{}, noon)
+	r.look(map[string]streamCopy{}, b, noon)
+	if !r.unheard("", noon) {
+		t.Error("a member whose server doesn't report its copy yet waits for no comparison")
+	}
+	r.look(map[string]streamCopy{}, map[string]streamCopy{}, noon)
 	if r.unheard("", noon) {
-		t.Error("a member that lost the lead still waits for a copy")
+		t.Error("a member that no longer holds the stream still waits for a copy")
 	}
 }
 
