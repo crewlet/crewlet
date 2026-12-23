@@ -98,13 +98,14 @@ func (c *Coordinator) whileWaiting(ctx context.Context, req LaunchRequest) (cont
 // askedUntil is err, a home's cell not answering under ctx
 // ([Coordinator.whileWaiting]). A WAIT SOMETHING ENDED IS THAT END, a call its
 // caller gave up on ([context.Canceled]), and never the cluster's failure:
-// marked as one, a person's stop or a drain would be told as an outage.
+// marked as one, a person's stop or a drain would be told as an outage. So err
+// is told in words and never wrapped.
 func askedUntil(ctx context.Context, err error) error {
 	why := context.Cause(ctx)
 	if err == nil || errors.Is(ctx.Err(), why) {
 		return err // nothing ended it, or its caller's own end
 	}
-	return fmt.Errorf("the wait for it was ended: %w (%w: %v)", why, ctx.Err(), err)
+	return fmt.Errorf("the wait for it was ended: %w (%w: %s)", why, ctx.Err(), err.Error())
 }
 
 // homeLeft is the record of the home turn left in a cell keeping its own
