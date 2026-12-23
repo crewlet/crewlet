@@ -48,13 +48,13 @@ func (AntigravityCLI) releases() releaseRule {
 }
 
 // Continues is the rule of [AntigravityCLI.releases] on a session carried to box ([carrier]).
-func (h AntigravityCLI) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (a AntigravityCLI) Continues(box, writer string) (bool, string) {
+	return a.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [AntigravityCLI.Continues] judged of the writer alone ([carrier]).
-func (h AntigravityCLI) ContinuesWriter(writer string) (bool, string) {
-	return h.releases().writer(writer)
+func (a AntigravityCLI) ContinuesWriter(writer string) (bool, string) {
+	return a.releases().writer(writer)
 }
 
 // agyConversation is the shell word of the store of the conversation whose id

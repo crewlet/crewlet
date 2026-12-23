@@ -516,12 +516,12 @@ func (Muse) charges(string, string) bool { return false }
 func (Muse) releases() releaseRule { return releaseRule{harness: "Muse Code", floor: museSupported()} }
 
 // Continues is the rule of [Muse.releases] on a session carried to box ([carrier]).
-func (h Muse) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (m Muse) Continues(box, writer string) (bool, string) {
+	return m.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [Muse.Continues] judged of the writer alone ([carrier]).
-func (h Muse) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (m Muse) ContinuesWriter(writer string) (bool, string) { return m.releases().writer(writer) }
 
 // meter is the take's meter of a Muse Code archive ([carrier.meter]): no
 // figure. This build reads no count or estimate of a Muse session's next

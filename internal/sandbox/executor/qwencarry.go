@@ -54,12 +54,12 @@ func (QwenCode) releases() releaseRule {
 }
 
 // Continues is the rule of [QwenCode.releases] on a session carried to box ([carrier]).
-func (h QwenCode) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (q QwenCode) Continues(box, writer string) (bool, string) {
+	return q.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [QwenCode.Continues] judged of the writer alone ([carrier]).
-func (h QwenCode) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (q QwenCode) ContinuesWriter(writer string) (bool, string) { return q.releases().writer(writer) }
 
 // Pack packs session now, as a run's script packs it once the harness exits
 // ([carrier]), held to the rule of a pack beside a working harness where

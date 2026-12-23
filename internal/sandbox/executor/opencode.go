@@ -453,12 +453,12 @@ func (OpenCode) releases() releaseRule {
 }
 
 // Continues is the rule of [OpenCode.releases] on a session carried to box ([carrier]).
-func (h OpenCode) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (o OpenCode) Continues(box, writer string) (bool, string) {
+	return o.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [OpenCode.Continues] judged of the writer alone ([carrier]).
-func (h OpenCode) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (o OpenCode) ContinuesWriter(writer string) (bool, string) { return o.releases().writer(writer) }
 
 // openCodeOlderCheck is the script's refusal of a box whose OpenCode 2 is
 // older than [openCodeRelease], its release read off `$v` as [releaseOf]

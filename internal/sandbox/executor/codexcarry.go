@@ -65,15 +65,15 @@ func (Codex) charges(_, member string) bool { return codexIsMember(member) }
 func (Codex) releases() releaseRule { return releaseRule{harness: "Codex", floor: codexCarryRelease} }
 
 // Continues is the rule of [Codex.releases] on a session carried to box ([carrier]).
-func (h Codex) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (c Codex) Continues(box, writer string) (bool, string) {
+	return c.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [Codex.Continues] judged of the writer alone ([carrier]):
 // the release that LAST ran the session (the record's `--version`), never the
 // rollout's session_meta.cli_version, which names the one that began it: a resume
 // writes no new session_meta (measured on 0.171.0).
-func (h Codex) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (c Codex) ContinuesWriter(writer string) (bool, string) { return c.releases().writer(writer) }
 
 // resumeRead reports whether release is the one whose resume this build read,
 // [codexCarryRelease]: it replays the rollout whole, appends the new turn to

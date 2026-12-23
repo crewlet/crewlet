@@ -419,12 +419,12 @@ func (Grok) charges(string, string) bool { return false }
 func (Grok) releases() releaseRule { return releaseRule{harness: "Grok Build", floor: grokSupported()} }
 
 // Continues is the rule of [Grok.releases] on a session carried to box ([carrier]).
-func (h Grok) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (g Grok) Continues(box, writer string) (bool, string) {
+	return g.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [Grok.Continues] judged of the writer alone ([carrier]).
-func (h Grok) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (g Grok) ContinuesWriter(writer string) (bool, string) { return g.releases().writer(writer) }
 
 // meter is the take's meter of a Grok Build archive ([carrier.meter]): no
 // figure. This build reads no count or estimate of a Grok session's next

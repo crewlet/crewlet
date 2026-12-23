@@ -538,12 +538,12 @@ func (Copilot) releases() releaseRule {
 }
 
 // Continues is the rule of [Copilot.releases] on a session carried to box ([carrier]).
-func (h Copilot) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (c Copilot) Continues(box, writer string) (bool, string) {
+	return c.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [Copilot.Continues] judged of the writer alone ([carrier]).
-func (h Copilot) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (c Copilot) ContinuesWriter(writer string) (bool, string) { return c.releases().writer(writer) }
 
 // copilotCapture is the part of a run's script that packs its session once its
 // harness has exited ([copilotPack]), trimmed by the box's bare release

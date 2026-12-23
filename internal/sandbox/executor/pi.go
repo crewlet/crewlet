@@ -503,10 +503,10 @@ func (Pi) charges(string, string) bool { return false }
 func (Pi) releases() releaseRule { return releaseRule{harness: "Pi", floor: piSupported()} }
 
 // Continues is the rule of [Pi.releases] on a session carried to box ([carrier]).
-func (h Pi) Continues(box, writer string) (bool, string) { return h.releases().continues(box, writer) }
+func (p Pi) Continues(box, writer string) (bool, string) { return p.releases().continues(box, writer) }
 
 // ContinuesWriter is [Pi.Continues] judged of the writer alone ([carrier]).
-func (h Pi) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (p Pi) ContinuesWriter(writer string) (bool, string) { return p.releases().writer(writer) }
 
 // meter is the take's meter of a Pi archive ([carrier.meter]): no figure.
 // This build reads no count or estimate of a Pi session's next request off

@@ -41,12 +41,12 @@ func (Kimi) Resumes() bool { return true }
 func (Kimi) releases() releaseRule { return releaseRule{harness: "Kimi Code", floor: kimiSupported()} }
 
 // Continues is the rule of [Kimi.releases] on a session carried to box ([carrier]).
-func (h Kimi) Continues(box, writer string) (bool, string) {
-	return h.releases().continues(box, writer)
+func (k Kimi) Continues(box, writer string) (bool, string) {
+	return k.releases().continues(box, writer)
 }
 
 // ContinuesWriter is [Kimi.Continues] judged of the writer alone ([carrier]).
-func (h Kimi) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
+func (k Kimi) ContinuesWriter(writer string) (bool, string) { return k.releases().writer(writer) }
 
 // meter is the take's meter of a Kimi archive ([carrier.meter]): no figure.
 // This build reads no count or estimate of a Kimi session's next request off
