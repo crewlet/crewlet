@@ -159,7 +159,7 @@ func (w *Waiter) closing(ctx context.Context, run PendingRun, box Sandbox, runne
 		return pollRunning
 	}
 	if !marked {
-		return pollRunning
+		return pollUnsaid
 	}
 	log.WarnContext(ctx, "sandbox_run_past_harness", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 		"agent", run.AgentHandle, "sandbox_id", run.SandboxID, "harness", run.Harness,

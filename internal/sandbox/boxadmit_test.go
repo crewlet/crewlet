@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -460,6 +461,61 @@ func TestAJobGivenUpAndFoundAtWorkHoldsItsMemoryAgain(t *testing.T) {
 	rig.tick()
 	if budget.Held() != (BoxRoom{}) {
 		t.Errorf("the budget holds %+v once the job is over, want nothing", budget.Held())
+	}
+}
+
+// A JOB GIVEN UP HOLDS ITS MEMORY AGAIN FROM THE FIRST POLL THAT SEES IT AT WORK,
+// with no collection of it to wait for, which its seat may refuse for hours. A run
+// let in meanwhile stays, so the two may hold more than the node has: nothing is
+// ended for it, and the next launch waits. A poll that fails has seen nothing.
+//
+// Mutations, each red: hold nothing on a poll that sees the job at work, or that
+// finds it entering its harness's passes; or hold it on a poll that failed.
+func TestAJobGivenUpHoldsItsMemoryAgainOnceAPollSeesItAtWork(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		state JobState
+		err   error
+		holds int64 // both runs' memory after the poll
+	}{
+		"at work":                       {state: JobRunning, holds: 12},
+		"entering its harness's passes": {state: JobFinishing, holds: 12},
+		"its box does not say":          {err: errors.New("exec: i/o timeout"), holds: 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := budgeted(t)
+			silent, killed := rig.silencer(), rig.killed()
+			run := holdsMemory(t, rig, rig.launch("t1"), 6)
+			rig.givenUp(t, silent)
+			holdsMemory(t, rig, rig.launch("t2"), 6)
+			budget := rig.coordinator.boxBudget
+			if budget.Held() != memoryRoom(6) {
+				t.Fatalf("the control: %+v is held with one job given up and one at work, want 6", budget.Held())
+			}
+
+			silent.Store(false)
+			rig.runner.PassCeiling = time.Hour
+			rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: time.Hour})
+			rig.runner.PollFunc = func(_ context.Context, box Sandbox) (JobState, error) {
+				if box.ID() != run.SandboxID {
+					return JobRunning, nil
+				}
+				return tc.state, tc.err
+			}
+			rig.now = rig.now.Add(DefaultPollInterval)
+			rig.tick()
+			if budget.Held() != memoryRoom(tc.holds) {
+				t.Errorf("%+v is held after the poll, want %d", budget.Held(), tc.holds)
+			}
+			if *killed != 0 || rig.get("t1").Status != StatusRunning || rig.get("t2").Status != StatusRunning {
+				t.Errorf("%d jobs were killed and the runs are %s and %s, want both left at work", *killed,
+					rig.get("t1").Status, rig.get("t2").Status)
+			}
+			if tc.holds > 6 {
+				waiting(t, budget, 1)
+			}
+		})
 	}
 }
 

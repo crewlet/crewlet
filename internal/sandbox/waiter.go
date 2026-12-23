@@ -807,6 +807,7 @@ func (w *Waiter) rowContext(ctx context.Context) (context.Context, context.Cance
 // duplicate announcement is harmless — the coordinator claims once — so it
 // takes the pass's context, not the task's.
 func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run PendingRun, read time.Time) bool {
+	mark := w.budget().Mark()
 	state := w.pollOne(taskCtx, manager, run)
 	// A LOSS IS RECORDED BEFORE IT IS ANNOUNCED, as the verdict on a gone
 	// launch node is ([Waiter.endGone]): the completion only routes it to
@@ -815,6 +816,11 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		return false
 	}
 	w.keepReading(run, state)
+	if state == pollRunning || state == pollAnswered {
+		// SEEN AT WORK, it holds its room again where the poll that gave it up
+		// with its box out of reach let it go.
+		w.budget().JobAtWork(mark, run.SandboxID, BoxHold{Launch: run.LaunchID, Room: run.BoxRoom})
+	}
 	switch state {
 	case pollAnswered:
 		// ITS ROOM STAYS: its harness works on ([Waiter.pollPasses] gives it back).
@@ -840,7 +846,7 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 // will take it: its box is out of reach or gone, or its job was read back.
 func (w *Waiter) keepReading(run PendingRun, state pollState) {
 	switch state {
-	case pollRunning, pollDone, pollAnswered:
+	case pollUnsaid, pollRunning, pollDone, pollAnswered:
 		w.readings.Advance(run)
 	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		w.readings.Forget(run.TurnID, run.LaunchID)
@@ -1030,7 +1036,8 @@ func (w *Waiter) forget(runs []PendingRun) {
 type pollState int
 
 const (
-	pollRunning       pollState = iota // not yet, or a transient error: retry next pass
+	pollUnsaid        pollState = iota // nothing learnt of the job, not reached or its poll failed: retry next pass
+	pollRunning                        // the job was seen at work
 	pollDone                           // the job finished
 	pollAnswered                       // the turn's answer is due, the job at work on in its harness's passes
 	pollGone                           // the box could not be reached for the give-up window
@@ -1081,7 +1088,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// was paused by whatever moved it — or its record could not be
 		// read to say: nothing to keep alive, nothing to poll this tick,
 		// and not a failure to reach the box.
-		return pollRunning
+		return pollUnsaid
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -1089,7 +1096,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			// nothing about whether this box can be reached. A task ended at
 			// its DEADLINE is counted below — a box that did not answer
 			// inside the bound.
-			return pollRunning
+			return pollUnsaid
 		}
 		streak, giveUp := w.fail(run.TurnID, err)
 		log.WarnContext(ctx, "sandbox_connect_failed",
@@ -1099,7 +1106,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			"error", err.Error())
 		switch {
 		case !giveUp:
-			return pollRunning
+			return pollUnsaid
 		case errors.Is(err, ErrBoxGone) && streak.outOfMemory:
 			return pollLostBoxMemory
 		case errors.Is(err, ErrBoxGone):
@@ -1162,7 +1169,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		if w.heldOver(ctx, run, box, runner, manager.HostGrace()) {
 			return pollDone
 		}
-		return pollRunning
+		return pollUnsaid
 	}
 	switch state {
 	case JobEnded:

@@ -914,7 +914,7 @@ func TestThePollNeverWakesABoxItsRunHasMovedOnFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := rig.waiter.pollOne(t.Context(), rig.manager, listed); got != pollRunning {
+	if got := rig.waiter.pollOne(t.Context(), rig.manager, listed); got != pollUnsaid {
 		t.Errorf("the poll of a run that moved on = %v; want nothing done", got)
 	}
 	if !box.Paused() {

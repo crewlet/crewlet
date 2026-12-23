@@ -2497,13 +2497,14 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		// anything of the job is ended, and left as it is where it is at work,
 		// ITS ROOM HELD AGAIN, which the poll that gave it up let go. A poll that
 		// cannot say ends nothing either: a read that failed.
+		mark := c.boxBudget.Mark()
 		state, pollErr := runner.Poll(ctx, box, run.Handle())
 		if pollErr != nil {
 			return Result{}, false, fmt.Errorf("sandbox: asking whether run %s's job is still at work: %w",
 				run.TurnID, pollErr)
 		}
 		if !state.Over() {
-			c.boxBudget.JobAtWork(run.SandboxID, BoxHold{Launch: run.LaunchID, Room: run.BoxRoom})
+			c.boxBudget.JobAtWork(mark, run.SandboxID, BoxHold{Launch: run.LaunchID, Room: run.BoxRoom})
 			return Result{}, false, errJobAtWork
 		}
 	}

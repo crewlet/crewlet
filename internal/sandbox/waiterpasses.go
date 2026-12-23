@@ -174,7 +174,7 @@ func (w *Waiter) enterFinishing(ctx context.Context, run PendingRun, box Sandbox
 	if !won {
 		// Marked already, or the run moved on: the next pass reads the row
 		// as it stands, and a job marked in its passes is theirs to announce.
-		return pollRunning
+		return pollUnsaid
 	}
 	return pollAnswered
 }
