@@ -2546,6 +2546,8 @@ func TestACheckpointPastTheEndIsTheRunnersVerdictWhileTheEndStaysBelow(t *testin
 	}); err != nil {
 		t.Fatalf("rewrite the checkpoint: %v", err)
 	}
+	// Nothing is delivered meanwhile, or the loop has left 1 before it is seen there.
+	h.fetch.withhold = 4
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	errs := make(chan error, 1)
