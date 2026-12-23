@@ -37,6 +37,7 @@ type AdvisorReader interface {
 	Checkpoint(ctx context.Context, run string, fresh statelog.Freshness) (json.RawMessage, bool, error)
 	Run(ctx context.Context, id string, fresh statelog.Freshness) (advisordomain.RunRow, bool, error)
 	PendingRequests(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
+	Looks(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error)
 	Unowned(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.UnownedRun, error)
 	LastRunOfClasses(ctx context.Context, fresh statelog.Freshness) (map[string]time.Time, error)
 	ClassRunsPage(ctx context.Context, after string, fresh statelog.Freshness) (map[string]time.Time, string, error)
@@ -65,8 +66,10 @@ type AdvisorWriter interface {
 		ifMatch uint64) (statelog.Result, error)
 	Explain(ctx context.Context, c advisordomain.Call, key string,
 		e advisordomain.Explanation) (statelog.Result, error)
+	Look(ctx context.Context, c advisordomain.Call, key string, l advisordomain.Look) (statelog.Result, error)
 	Release(ctx context.Context, c advisordomain.Call, key string, ifMatch uint64) (statelog.Result, error)
 	RequestRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunRequest) (statelog.Result, error)
+	BeginRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunBegun) (statelog.Result, error)
 	RecordRun(ctx context.Context, c advisordomain.Call, r advisordomain.RunRecord) (statelog.Result, error)
 	Progress(ctx context.Context, c advisordomain.Call, p advisordomain.RunProgress) (statelog.Result, error)
 	WriteReport(ctx context.Context, c advisordomain.Call, r advisordomain.Report) (statelog.Result, error)
@@ -264,6 +267,11 @@ var opAdvisorPending = advisorRead("advisor.pending_requests",
 		return r.PendingRequests(ctx, a.Fresh)
 	}).cappedAt(advisordomain.MaxPending, advisordomain.MaxRunRowBytes)
 
+var opAdvisorLooks = advisorRead("advisor.looks",
+	func(ctx context.Context, r AdvisorReader, a advisorFreshArgs) ([]advisordomain.RunRow, error) {
+		return r.Looks(ctx, a.Fresh)
+	}).cappedAt(advisordomain.MaxLooks, advisordomain.MaxRunRowBytes)
+
 var opAdvisorUnowned = advisorRead("advisor.unowned_runs",
 	func(ctx context.Context, r AdvisorReader, a advisorFreshArgs) ([]advisordomain.UnownedRun, error) {
 		return r.Unowned(ctx, a.Fresh)
@@ -437,6 +445,17 @@ var opAdvisorExplain = advisorWrite("advisor.explain",
 		return w.Explain(ctx, a.Call, a.Key, a.Explanation)
 	})
 
+type advisorLookArgs struct {
+	Call advisordomain.Call
+	Key  string
+	Look advisordomain.Look
+}
+
+var opAdvisorLook = advisorWrite("advisor.look",
+	func(ctx context.Context, w AdvisorWriter, a advisorLookArgs) (statelog.Result, error) {
+		return w.Look(ctx, a.Call, a.Key, a.Look)
+	})
+
 type advisorReleaseArgs struct {
 	Call    advisordomain.Call
 	Key     string
@@ -456,6 +475,16 @@ type advisorRequestArgs struct {
 var opAdvisorRequestRun = advisorWrite("advisor.request_run",
 	func(ctx context.Context, w AdvisorWriter, a advisorRequestArgs) (statelog.Result, error) {
 		return w.RequestRun(ctx, a.Call, a.Request)
+	})
+
+type advisorBeginArgs struct {
+	Call  advisordomain.Call
+	Begun advisordomain.RunBegun
+}
+
+var opAdvisorBeginRun = advisorWrite("advisor.begin_run",
+	func(ctx context.Context, w AdvisorWriter, a advisorBeginArgs) (statelog.Result, error) {
+		return w.BeginRun(ctx, a.Call, a.Begun)
 	})
 
 type advisorRecordArgs struct {
@@ -637,6 +666,11 @@ func (x AdvisorReads) PendingRequests(ctx context.Context, fresh statelog.Freshn
 	return call(ctx, x.r, opAdvisorPending, nil, advisorFreshArgs{Fresh: fresh})
 }
 
+// Looks answers the newest looks into findings, begun last first.
+func (x AdvisorReads) Looks(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.RunRow, error) {
+	return call(ctx, x.r, opAdvisorLooks, nil, advisorFreshArgs{Fresh: fresh})
+}
+
 // Unowned answers the runs that wrote progress and have no row: their holder
 // stopped mid-run.
 func (x AdvisorReads) Unowned(ctx context.Context, fresh statelog.Freshness) ([]advisordomain.UnownedRun, error) {
@@ -770,6 +804,12 @@ func (x AdvisorWrites) Explain(ctx context.Context, c advisordomain.Call, key st
 	return call(ctx, x.r, opAdvisorExplain, nil, advisorExplainArgs{Call: c, Key: key, Explanation: e})
 }
 
+// Look writes what the model found when it looked into an episode.
+func (x AdvisorWrites) Look(ctx context.Context, c advisordomain.Call, key string,
+	l advisordomain.Look) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorLook, nil, advisorLookArgs{Call: c, Key: key, Look: l})
+}
+
 // Release lifts a key's hold.
 func (x AdvisorWrites) Release(ctx context.Context, c advisordomain.Call, key string,
 	ifMatch uint64) (statelog.Result, error) {
@@ -780,6 +820,12 @@ func (x AdvisorWrites) Release(ctx context.Context, c advisordomain.Call, key st
 func (x AdvisorWrites) RequestRun(ctx context.Context, c advisordomain.Call,
 	r advisordomain.RunRequest) (statelog.Result, error) {
 	return call(ctx, x.r, opAdvisorRequestRun, nil, advisorRequestArgs{Call: c, Request: r})
+}
+
+// BeginRun writes a run the engine begins for some findings.
+func (x AdvisorWrites) BeginRun(ctx context.Context, c advisordomain.Call,
+	r advisordomain.RunBegun) (statelog.Result, error) {
+	return call(ctx, x.r, opAdvisorBeginRun, nil, advisorBeginArgs{Call: c, Begun: r})
 }
 
 // RecordRun writes a run's end.
