@@ -281,14 +281,12 @@ func holdFields(t *testing.T, what string, documented, rendered map[string]any) 
 	t.Helper()
 	for _, key := range slices.Sorted(maps.Keys(rendered)) {
 		if _, ok := documented[key]; !ok {
-			t.Errorf("%s carries %q and the reference's GET /fleet example does not",
-				what, key)
+			t.Errorf("%s carries %q and the reference's example does not", what, key)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(documented)) {
 		if _, ok := rendered[key]; !ok {
-			t.Errorf("the reference's GET /fleet example names %q on %s, which "+
-				"does not carry it", key, what)
+			t.Errorf("the reference's example names %q on %s, which does not carry it", key, what)
 		}
 	}
 }

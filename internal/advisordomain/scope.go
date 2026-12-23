@@ -220,6 +220,11 @@ func KeyScope(key string) statelog.ScopeSet {
 	return statelog.ScopeSet{Paths: []string{ScopeTerm{Kind: TermFinding, ID: KeyID(key)}.Path()}}
 }
 
+// MachinesScope is the closure of a read about what the machines did.
+func MachinesScope() statelog.ScopeSet {
+	return statelog.ScopeSet{Paths: []string{ScopeTerm{Kind: TermMachines}.Path()}}
+}
+
 // RunsScope is the closure of a read about the runs.
 func RunsScope() statelog.ScopeSet {
 	return statelog.ScopeSet{Paths: []string{ScopeTerm{Kind: TermRuns}.Path()}}

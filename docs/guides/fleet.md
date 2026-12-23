@@ -930,6 +930,13 @@ what is using the machine listed under it. `GET /fleet` carries every figure
 to an assistant or an agent, and each node exports its own as `crewlet.node.*`
 [metrics](../reference/metrics.md).
 
+**What each machine did is kept for 30 days**, a node that is gone included. A
+node's page draws its last hour, day, week or month: CPU and memory with Crewlet's
+own part of them, each disk, the network and how long work waited. A server that
+died has left the table, so it's listed under it, with when it was last heard of,
+and its page opens on its last hour. Ask Crewlet reads the same history
+([`GET /fleet/history`](../reference/api-endpoints.md#what-each-nodes-machine-did)).
+
 - **A node held to less CPU or memory than its machine has is measured against
   that**: a container's limit, a service's, or the processors it is pinned to. On
   Kubernetes this needs no metrics server. A box that runs as a pod of its own is

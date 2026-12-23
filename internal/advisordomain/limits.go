@@ -67,6 +67,16 @@ const (
 	// condition that returns every day.
 	MaxEpisodes = 200
 
+	// MaxMachines is the most machines one read lists the histories of: a thousand
+	// nodes within thirty days, those last heard of kept.
+	MaxMachines = 1000
+
+	// MinMachinePoints and MaxMachinePoints bound the steps a machine's history is
+	// answered in: a month's days, and more than a day by five minutes has (288), a
+	// week by half hours (336) or a month by two hours (360).
+	MinMachinePoints = 30
+	MaxMachinePoints = 400
+
 	// MaxRunRowBytes bounds one run's row as a read answers it: its class
 	// summary and model pass at their bounds, and a kibibyte for its ids,
 	// words and instants (each within MaxWordBytes or a timestamp).
