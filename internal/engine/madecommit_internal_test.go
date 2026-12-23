@@ -476,6 +476,14 @@ func TestEveryCheckArrivesOnceBesideTheQuestion(t *testing.T) {
 						}
 					} else if limit == 3 {
 						waitFor(t, "every check to start its turn", func() bool { return slices.Equal(ran(), checks) })
+					} else {
+						// A parked run's box is asked nothing: run-2 leaves once both have said.
+						waitFor(t, "both boxes to answer", func() bool {
+							route := r.e.seatRoute("swe")
+							route.mu.Lock()
+							defer route.mu.Unlock()
+							return len(route.memo.boxes[commit]) == 2
+						})
 					}
 					if err := r.store.SetStatus(t.Context(), "run-2", sandbox.StatusAwaiting, sandbox.Fence{}); err != nil {
 						t.Fatal(err)
