@@ -1,14 +1,14 @@
 /**
  * A seat's turns and its calls in flight, as the live overlay states them.
  *
- * A seat runs up to its `sandbox.max_concurrent_runs` turns at once, one per
- * conversation (`livestate.Overlay.Turns`), and each turn has at most one call
- * in flight (`live_calls`, paired with its turn by `turn_id`). Every reader of
- * a seat's turn reads it here, so no screen assumes one.
+ * A seat runs up to its `sandbox.max_concurrent_runs` turns at once, any number
+ * where nothing limits it, one per conversation (`livestate.Overlay.Turns`), and
+ * each turn has at most one call in flight (`live_calls`, paired with its turn by
+ * `turn_id`). Every reader of a seat's turn reads it here, so no screen assumes
+ * one.
  *
  * A ROW READ AS ONE TURN reads its FIRST turn ([turnOf]) and that turn's call
- * ([callOf]): at the default cap of one, the seat's only turn — what every
- * one-line summary drew before a seat could run more. A surface that lists
+ * ([callOf]), which is all a one-line summary has room for. A surface that lists
  * running turns lists each one ([eachTurn]), so a seat on two turns is two
  * rows, each a seat row narrowed to its turn, which every one-turn reader then
  * reads unchanged.

@@ -580,7 +580,8 @@ type CoordinatorOptions struct {
 	// SeatCap is the most runs a seat holds at once, at most one per
 	// conversation (seatcap.go): the engine's, from the seat's
 	// sandbox.max_concurrent_runs, read at every check so an apply moves the
-	// next one. Nil, or an answer below one, is one.
+	// next one, and math.MaxInt for a seat no number limits. Nil, or an answer
+	// below one, is one.
 	SeatCap func(handle string) int
 
 	// SeatStart is what the engine knows of a seat's next turn, asked of each seat

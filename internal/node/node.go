@@ -169,7 +169,8 @@ type Config struct {
 
 	// SeatTurns is how many turns a seat runs at once on this node, at most
 	// one per conversation ([Node.AdmitTurn]): the engine's, from the seat's
-	// sandbox.max_concurrent_runs. Nil, or an answer below one, is one.
+	// sandbox.max_concurrent_runs, and math.MaxInt for a seat no number limits.
+	// Nil, or an answer below one, is one.
 	SeatTurns func(handle string) int
 
 	// SeatTurnEnded runs when a turn admitted on a seat ([Node.AdmitTurn])
