@@ -4977,8 +4977,8 @@ node, so every node serves the same screen.
   restore from a backup or upload again. An audit that failed afterwards is said
   in its row and never clears the callout.
 - A collection that stopped judging keeps what it deleted first in its row; a
-  refused sweep of unfinished uploads is a warning naming the permissions an S3
-  identity needs.
+  sweep of unfinished uploads that was refused, or kept some, is a warning with
+  the report's words, and on S3 the permissions the identity needs.
 - A record the coordination store would not give up is said as that, not as a
   collector that has not run.
 - Nothing to press: the store keeps its own copies.
