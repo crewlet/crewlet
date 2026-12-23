@@ -33,12 +33,11 @@ import (
 // end, or steps over the name and goes on counting it as still to come. The
 // file is one that opens and fails every read, as a bad disk's does, on a
 // member just restarted, which holds no message in memory. The bucket's
-// ceiling is small enough for blocks of 32 kB, so a few objects fill several,
-// and the newest file holds the metadata of the newest object alone.
+// ceiling is small enough for blocks of 32 kB, so a few objects fill several.
 //
 // Mutation: drop [natsobj.Backend]'s look at what a listing left out, and this
 // goes red; believe the leader's "no message found" for a name left out, and
-// "all_but_its_newest_file" does.
+// "every_file" does.
 func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -49,7 +48,7 @@ func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 		{"its_oldest_file", func(blocks []string) []string { return blocks[:1] }},
 		{"a_later_file", func(blocks []string) []string { return blocks[1:2] }},
 		{"its_newest_file", func(blocks []string) []string { return blocks[len(blocks)-1:] }},
-		{"all_but_its_newest_file", func(blocks []string) []string { return blocks[:len(blocks)-1] }},
+		{"every_file", func(blocks []string) []string { return blocks }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -65,17 +64,13 @@ func TestABucketTheBrokerCannotReadWholeIsNotListedShort(t *testing.T) {
 			}
 			srv, b := start()
 			var want, blocks []string
-			for i := 0; ; i++ {
+			for i := 0; len(blocks) < 3; i++ {
 				name := fmt.Sprintf("files/kept-%02d", i)
 				if err := b.Put(t.Context(), name, bytes.NewReader(bytes.Repeat([]byte{byte(i)}, 6<<10)),
 					objstore.PutMeta{}); err != nil {
 					t.Fatal(err)
 				}
-				want = append(want, name)
-				before := len(blocks)
-				if blocks = blockFiles(t, dir); before >= 2 && len(blocks) > before {
-					break
-				}
+				want, blocks = append(want, name), blockFiles(t, dir)
 			}
 			srv.Shutdown()
 			_, b = start()
