@@ -94,7 +94,7 @@ func TestEveryAnswerReadsTheSourcesClock(t *testing.T) {
 				default:
 					return true
 				}
-				if isFunc && isSourcesClock(fn) {
+				if isFunc && isSourcesReading(fn) {
 					allowed++
 					return true
 				}
@@ -107,12 +107,12 @@ func TestEveryAnswerReadsTheSourcesClock(t *testing.T) {
 	}
 	// A FLOOR ON WHAT WAS READ, because a walk of the wrong directory finds
 	// nothing to object to and passes; and the fallback itself must be
-	// found, or the walk is not looking where the clock is.
+	// found, or the walk is not looking where the reading is.
 	if read < 10 {
 		t.Fatalf("read %d source files — the walk is not in this package", read)
 	}
 	if allowed != 1 {
-		t.Fatalf("found the wall-clock fallback in Sources.clock %d time(s), want "+
+		t.Fatalf("found the wall-clock fallback in Sources.reading %d time(s), want "+
 			"exactly once", allowed)
 	}
 }
@@ -133,10 +133,10 @@ func timeImport(file *ast.File) string {
 	return ""
 }
 
-// isSourcesClock reports whether fn is the Sources method that falls back to
-// the wall clock.
-func isSourcesClock(fn *ast.FuncDecl) bool {
-	if fn.Name.Name != "clock" || fn.Recv == nil || len(fn.Recv.List) != 1 {
+// isSourcesReading reports whether fn is the Sources method that falls back to
+// the wall clock, which Sources.clock reads in UTC.
+func isSourcesReading(fn *ast.FuncDecl) bool {
+	if fn.Name.Name != "reading" || fn.Recv == nil || len(fn.Recv.List) != 1 {
 		return false
 	}
 	recv := fn.Recv.List[0].Type
