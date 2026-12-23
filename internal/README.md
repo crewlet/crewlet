@@ -148,6 +148,7 @@
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |
 | `skillname` | The one rewrite of a skill's name as a harness lists it (Grok Build's), for the engine and the note helper alike. |
+| `boxhome` | Whose a record in a harness's directory out of the box's home is, by the directory it names, for the engine and the note helper alike. |
 | `copilottrust` | The folders Copilot's `config.json` trusts at a start, for the engine and the note helper alike. |
 | `repoconfig` | The one reading of a checkout's own harness config a seat may trust: which files count, their digest and a remote's key, for the engine and the note helper alike. |
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
@@ -252,6 +253,8 @@
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
+| `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |
+| `personpush` | What waits on a person, said as their own devices are told it: one line for each thing, worded from the domains' rows. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |
 | `capability` | What one agent seat can reach, as the seat is told it: a pure snapshot of its access, the closed list of what counts as a change, the difference between two snapshots, and the two prompt sections that say them. |

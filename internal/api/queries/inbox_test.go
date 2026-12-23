@@ -28,7 +28,7 @@ func inboxSources(t *testing.T) (queries.Sources, *stubWork, *stubCode) {
 	work := &stubWork{inbox: worklet.InboxAnswer{Notices: []worklet.InboxNotice{{RecordID: "t-1",
 		LogStream: "CREWLET_TRACKER_LOG", LogGeneration: 1, LogSeq: 4, At: at.Add(10 * time.Minute),
 		Reason: worklet.ReasonMention, Kind: worklet.ChangeKind("comment"), SubjectID: "task-1",
-		SubjectKey: "ENG-1"}}}}
+		SubjectKey: "ENG-1", Task: "task-1", TaskNow: &worklet.NoticeTask{Title: "Fix the login page"}}}}}
 	host := &stubCode{answer: func(q gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
 		return gitlet.ReadAnswer{Level: q.Fresh.Level, Inbox: &gitlet.InboxPage{Handle: q.Inbox.Handle,
 			Notices: []gitlet.InboxNotice{{RecordID: "c-1", LogStream: "CREWLET_CODE_LOG", LogGeneration: 1,
@@ -123,6 +123,14 @@ func TestWorkletNoticesNeedWorklet(t *testing.T) {
 	}
 	if want := []string{"tracker", "code"}; !slices.Equal(sourcesOf(page), want) {
 		t.Errorf("the page read the sources %v, want %v", sourcesOf(page), want)
+	}
+	// EACH NOTICE SAYS WHAT IT IS ABOUT BY NAME, whichever source told it.
+	var named []string
+	for _, n := range page.Notices {
+		named = append(named, n.Subject.Key+" "+n.Subject.Title)
+	}
+	if want := []string{"web!1 Retry once", "ENG-1 Fix the login page"}; !slices.Equal(named, want) {
+		t.Errorf("the page's notices are about %q, want %q", named, want)
 	}
 }
 

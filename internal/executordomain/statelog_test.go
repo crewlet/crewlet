@@ -246,6 +246,23 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.AsOf = suiteStamped
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.Unmerged":
+		h, left := harnessOf(id), "what "+id+" left"
+		h.Unmerged = []executordomain.HarnessUnmerged{{Path: "memory/" + id + "-lost.md", Kind: executorkeep.FileMemory,
+			Digest: executorkeep.FileDigest(left), Size: int64(len(left)), Content: left, Turn: h.Turn.Turn}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.UnmergedAgain":
+		h := harnessOf(id)
+		h.UnmergedAgain = []executordomain.HarnessUnmergedText{{Path: "memory/" + id + ".md",
+			Digest: executorkeep.FileDigest(id)}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.UnmergedGone":
+		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"), executordomain.OpHarnessRemove, seatScope(id)
+		payload = executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code",
+			UnmergedGone: []executordomain.HarnessUnmergedText{{Path: "memory/" + id + ".md",
+				Digest: executorkeep.FileDigest(id)}}}
 	case "HarnessFiles.Wide":
 		// ONE FILE MORE than a build before it applies, each removed.
 		wide := executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code", Wide: true}
@@ -380,6 +397,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.FollowUpSet{V: 1, Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
 			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
 			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}}
+	case "FollowUpSet.WorkItem":
+		// A FOLLOW-UP NAMING THE WORK IT IS ON: an older build retains the
+		// record rather than hold a row whose fires are charged to nothing.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{V: 1, Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+			WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}}
 	case "RecordEnvelope.Op followup_cancel":
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpCancel, seatScope(id)
 		payload = executordomain.FollowUpCancel{V: 1, Handle: id, ID: suiteFollowUp(id)}
@@ -407,6 +432,18 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpEnd, seatScope(id)
 		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, Served: []string{"chat:other"}}
+	case "End.WorkItem":
+		// A TURN CHARGED TO A WORK ITEM, which a run of the seat on that item is
+		// told of when it is carried on.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, WorkItem: "worklet:t-1"}
+	case "End.WorkedFor":
+		// A TURN THAT SAYS WHOM IT WORKED FOR.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending:    executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+			WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"}}
 	case "End.Ending.Unkept.Loss":
 		// A TURN WHOSE NEWEST CAPTURE WAS NOT KEPT, naming why in the one
 		// vocabulary: an older build retains the end rather than say it bare.
@@ -530,13 +567,14 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 // no case for, one writing an executable or an unloaded file or a store at its
 // bit's version, a late one above them, so a build with no column for any never
 // applies it without, and one of more files than those builds hold above them all,
-// late or not, so none refuses what the rest of the fleet applies. Mutations, each
-// red: drop one op's row from the versioned-field table; drop any field's; leave the
-// wide one's version out of either gate.
+// late or not, so none refuses what the rest of the fleet applies; and one that keeps
+// or drops a text no run has merged above those. Mutations, each red: drop one op's row
+// from the versioned-field table; drop any field's; leave the newest one's version out
+// of either gate.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
 	const ops, executable, unloaded, binary, late = 16, 20, 23, 25, 26
-	const wide = executordomain.HarnessWideVersion
+	const wide, unmerged = executordomain.HarnessWideVersion, executordomain.HarnessUnmergedVersion
 	for name, want := range map[string]int{
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
@@ -547,6 +585,9 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"HarnessFiles.LeftOut.Files.Size":                                  binary,
 		"HarnessFiles.AsOf":                                                late,
 		"HarnessFiles.Wide":                                                wide,
+		"HarnessFiles.Unmerged":                                            unmerged,
+		"HarnessFiles.UnmergedAgain":                                       unmerged,
+		"HarnessFiles.UnmergedGone":                                        unmerged,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
@@ -568,7 +609,8 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	if wide <= late {
 		t.Errorf("a wide record is stamped %d, no more than a late one's %d", wide, late)
 	}
-	if a, b := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion; a != wide || b != wide {
-		t.Errorf("the gates ask for %d, and of a late record %d; want %d of both, since either may be wide", a, b, wide)
+	if a, b := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion; a != unmerged || b != unmerged {
+		t.Errorf("the gates ask for %d, and of a late record %d; want %d of both, since either may keep a text no "+
+			"run has merged", a, b, unmerged)
 	}
 }

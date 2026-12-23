@@ -844,12 +844,13 @@ func TestAPiNoteIsHeldOnlyByAnAnswerOnItsBranch(t *testing.T) {
 // A PI RUN'S EXTENSION IS WRITTEN WITH THE RUN'S OWN WIRING: every engine
 // server registered and the tool bridge's own required, the notes route, the
 // cap, the seat's system text told of notes, each skill by the absolute path it
-// is written at with the name it is listed under; a fresh session's copy with
-// the job's other token; and the mcp.json files whose entry would stand in for
+// is written at with the name it is listed under; the session record, which says
+// whether the run continues one; a fresh session's copy with the job's other
+// token; and the mcp.json files whose entry would stand in for
 // one of its servers, which the extension checks at the first turn.
 //
 // Mutation: leave the fresh copy on the continued token, drop the required
-// bridge, drop the mcp.json files, or key a skill by a
+// bridge, drop the mcp.json files or the session record, or key a skill by a
 // relative path: this goes red.
 func TestAPiRunsExtensionCarriesItsOwnWiring(t *testing.T) {
 	t.Parallel()
@@ -899,7 +900,7 @@ func TestAPiRunsExtensionCarriesItsOwnWiring(t *testing.T) {
 		}
 		if !slices.Equal(s.Required, []string{"crewlet"}) || s.Cap != 7 || s.Notes != "http://e/mcp/"+token+"/steer" ||
 			s.SkillURL != "http://e/mcp/"+token+"/skill" || s.Skills[skill] != "crewlet:deploy" ||
-			!strings.HasPrefix(s.System, "SEAT\n\n") ||
+			!strings.HasPrefix(s.System, "SEAT\n\n") || s.Record != p.SessionRecord() ||
 			!slices.Equal(s.MCPFiles, []string{p.PiAgentDir() + "/mcp.json", ".pi/mcp.json"}) {
 			t.Errorf("%s is written %+v", path, s)
 		}

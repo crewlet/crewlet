@@ -669,6 +669,16 @@ func (b *kubeBox) WriteFileStaged(ctx context.Context, p string, content []byte,
 	return b.homeFiles().writeFile(ctx, p, abs, at, content)
 }
 
+// ReplaceFileStaged is [kubeBox.WriteFile] through the staged file stage
+// ([stagedWrites]).
+func (b *kubeBox) ReplaceFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	abs, at, err := b.stagedIn(p, stage)
+	if err != nil {
+		return err
+	}
+	return b.files().writeFile(ctx, p, abs, at, content)
+}
+
 // homeFiles is the box's home as a home file's writes reach it ([scripted]).
 func (b *kubeBox) homeFiles() scripted {
 	s := b.files()
@@ -692,7 +702,7 @@ func (b *kubeBox) stagedIn(p, stage string) (string, string, error) {
 // writeFile is p, walked as abs, written whole through the staged file stage.
 func (b scripted) writeFile(ctx context.Context, p, abs, stage string, content []byte) error {
 	_, err := b.write(ctx, p, writingBy(b.walk, abs, stage, int64(len(content)), b.home), bytes.NewReader(content))
-	return err
+	return unnamed(err, path.Base(stage))
 }
 
 // write runs a write's script with payload on stdin, answering the line it
@@ -771,7 +781,7 @@ func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content
 	}
 	if staged != nil {
 		unstage()
-		return staged
+		return unnamed(staged, path.Base(stage))
 	}
 	n, ended := source.read()
 	if !ended {
@@ -779,7 +789,7 @@ func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content
 		return fmt.Errorf("sandbox: %s staged %s before its content ended", b.name, p)
 	}
 	_, err := b.write(context.WithoutCancel(ctx), p, landingBy(b.walk, abs, at, n, b.home), nil)
-	return err
+	return unnamed(err, path.Base(stage))
 }
 
 // errContentUnread is a write whose own content failed to read: the engine's

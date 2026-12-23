@@ -17,6 +17,12 @@ const AgyArchiveFormat = agyArchiveFormat
 // with, once [agyNotesRecord] adds its token.
 const agyNotesTake = "11111111-0000-4000-8000-00000000a6a1"
 
+// AgyTake is [agyNotesTake], and AgyTakeToken the token a note of it ends with.
+const (
+	AgyTake      = agyNotesTake
+	AgyTakeToken = claudeTakePrefix + agyNotesTake + "]"
+)
+
 // agyNotesRecord is the notes fixture's record (a run whose PreInvocation
 // hook injected MARK-NOTE-ONE, measured on 1.5.30), its message ending with
 // the token of take, as the run's hook answers end with one.

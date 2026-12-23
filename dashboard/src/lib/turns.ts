@@ -88,7 +88,8 @@ export function turnIdOf(row: AgentRow | null | undefined): string {
 /**
  * The tab a watch link opens a running turn on: the TRANSCRIPT, where the
  * phase it is on is drawn open with its rounds arriving (`routes/live/Turn.tsx`
- * opens a live phase's card as it mounts). Every other link to a turn lands on
+ * opens a live phase's card as it mounts). A link that says "Transcript" opens
+ * it too, whether the turn runs or has ended. Every other link to a turn lands on
  * the Timeline, the page's default, because a reader following a turn from a
  * list or a record is asking what it did and how long each part took. A
  * reader who pressed "Watch live" is asking what it is doing NOW, and on the

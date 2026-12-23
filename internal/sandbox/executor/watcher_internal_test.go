@@ -83,8 +83,12 @@ mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{
 		t.Fatal(err)
 	}
 	defer func() { _ = out.Close() }()
-	cmd := exec.CommandContext(t.Context(), sh, "-c", //nolint:gosec // the script under test
-		claudeScript(sandbox.RunRequest{Brief: "x"}, Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace))
+	// A FILE, as a run's wrapper runs it: it may be longer than one argument.
+	if err = os.WriteFile(p.HarnessScript(), []byte(claudeScript(sandbox.RunRequest{Brief: "x"},
+		Session{ID: claudeThreadsSession}, p, "", sandbox.JobStopGrace)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), sh, p.HarnessScript()) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader("x"), out, out
 	runErr := cmd.Run()
@@ -93,7 +97,8 @@ mkdir -p ` + filepath.Dir(transcript) + `; echo '{"type":"assistant","message":{
 	for _, err = os.Stat(filepath.Join(held, "first")); err != nil; _, err = os.Stat(filepath.Join(held, "first")) {
 		select {
 		case <-giveUp:
-			t.Fatal("the watcher's naming never ended")
+			said, _ := os.ReadFile(out.Name())
+			t.Fatalf("the watcher's naming never ended; the script: %v:\n%s", runErr, said)
 		case <-time.After(20 * time.Millisecond): //fixedwait:liveness
 		}
 	}

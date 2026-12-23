@@ -162,6 +162,44 @@ func TestEveryBadgeCountsWhatWaitsOnTheReaderOnce(t *testing.T) {
 	}
 }
 
+// A ROOM SET TO EVERY MESSAGE WAITS POST BY POST, whomever each names, in a
+// room the reader is in and in one they only read; a reply still waits by its
+// thread, so one in a thread they never joined does not. Their own words, what
+// they read and a room they muted wait on nobody, set to every message or not.
+//
+// Mutation: drop the level from the room's rule and the two posts naming nobody
+// go; read only the rooms they are in and #pub goes; count replies by the level
+// and the thread bob never joined waits.
+func TestARoomSetToEveryMessageWaitsPostByPost(t *testing.T) {
+	t.Parallel()
+	h := newReadHarness(t)
+	for _, room := range []string{"ops", "quiet"} {
+		h.apply(readCreateRoom(room, room, chatlet.KindPublic, "jane", "bob"))
+	}
+	h.apply(readCreateRoom("pub", "pub", chatlet.KindPublic, "jane"))
+	read := h.apply(waitPost("ops", "", "read", "jane", "before he looked", false)).Packed()
+	h.apply(waitPost("ops", "", "plain", "jane", "release is on track", false))
+	h.apply(waitPost("ops", "", "named", "jane", "@bob please look", false, "bob"))
+	h.apply(waitPost("ops", "", "self", "bob", "thanks", false))
+	h.apply(waitPost("ops", "plain", "reply", "jane", "tagged v2", false))
+	h.apply(waitPost("pub", "", "news", "jane", "we moved office", false))
+	h.apply(waitPost("quiet", "", "hushed", "jane", "nothing urgent", false))
+
+	marks := chatlet.ReaderMarks{Known: true, Cursors: map[string]int64{"ops": read}}
+	if got := places(h.waitingRail(marks).Waiting); !slices.Equal(got, []string{"ops/=1"}) {
+		t.Fatalf("at the default bob waits on %v, want the one post naming him", got)
+	}
+	marks.Every = map[string]bool{"ops": true, "pub": true, "quiet": true}
+	marks.Muted = map[string]bool{"quiet": true}
+	if got := places(h.waitingRail(marks).Waiting); !slices.Equal(got,
+		[]string{"ops/=2", "pub/=1"}) {
+		t.Errorf("with every message bob waits on %v, want both posts of #ops and the one of #pub", got)
+	}
+	if got := h.waitingActivity(marks).Unread; got.Mention != 1 || got.Reply != 0 {
+		t.Errorf("Activity counts %+v, want the one post naming him", got)
+	}
+}
+
 // READING A THREAD CLEARS IT EVERYWHERE AND NOTHING ELSE: its own place, moved
 // past its newest reply from any tab, takes it off the rail and out of
 // Activity's counts, and every other room and thread still waits.

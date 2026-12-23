@@ -131,7 +131,7 @@ func (e *Engine) closeStoppedTurn(ctx context.Context, run sandbox.PendingRun,
 	company := e.Company()
 	stop := &stopError{pause: pauseOfStop(*run.Stop), handle: run.AgentHandle}
 	if len(run.ExecuteState) > 0 {
-		if err := e.closeParkedTurn(ctx, company, run, stop); err != nil {
+		if err := e.closeParkedTurn(ctx, company, run, bridged, stop); err != nil {
 			return executorkeep.Ending{}, err
 		}
 	}
@@ -140,7 +140,8 @@ func (e *Engine) closeStoppedTurn(ctx context.Context, run sandbox.PendingRun,
 
 // closeParkedTurn closes ON THE RECORD the turn that was parked on a run a
 // person stopped: its `stopped` completion and its AgentTurnStopped, charged
-// what the run had spent.
+// what the run had spent, and judged by what its calls had written, off the log
+// its ending read. An unread log is one that may have written any item.
 //
 // Its telemetry is assembled as a resume's ([Engine.describeResume]), so the
 // close is charged and stated as a resumed segment stopped at its first round,
@@ -148,7 +149,7 @@ func (e *Engine) closeStoppedTurn(ctx context.Context, run sandbox.PendingRun,
 // publishes the same records, and the item's charge, keyed on the segment,
 // collapses in the tracker's ledger.
 func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sandbox.PendingRun,
-	stop *stopError) error {
+	bridged sandbox.RunCalls, stop *stopError) error {
 
 	state, ok, err := execstate.Decode(run.ExecuteState)
 	if err != nil || !ok {
@@ -163,8 +164,9 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 			"applied company", run.TurnID)
 	}
 	seat := company.Org.AgentSeatByHandle(run.AgentHandle)
+	state.WrittenMany = state.WrittenMany || bridged.Unread != nil
 	in := resumeInput{
-		Company: company, Run: run, State: state,
+		Company: company, Run: run, State: state, Bridged: bridged.Log,
 		Turn:        resumedTurn(run, seat, company.Org, e.rowHolds(run)),
 		InputTokens: run.Stop.InputTokens, OutputTokens: run.Stop.OutputTokens,
 		CacheRead: run.Stop.CacheReadTokens, CacheWrite: run.Stop.CacheWriteTokens,

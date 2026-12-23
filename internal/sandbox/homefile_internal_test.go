@@ -3,12 +3,14 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
@@ -363,5 +365,154 @@ func TestAHomeFileAskedThroughANewlineIsRefusedByName(t *testing.T) {
 	if got, err := h.ReadFile(t.Context(), DefaultHome+"/.a\nb/f"); !errors.As(err, &refused) ||
 		refused.Refusal != PathDenied || !strings.Contains(err.Error(), "newline") {
 		t.Errorf("ReadFile through ~/.a\\nb = %q, %v; want it refused naming the newline", got, err)
+	}
+}
+
+// shelllessBox is a box whose execs find no shell.
+type shelllessBox struct{ *FakeSandbox }
+
+func (shelllessBox) Exec(context.Context, string, ExecOptions) (ExecResult, error) {
+	return ExecResult{ExitCode: 127, Stderr: "sh: not found"}, nil
+}
+
+// A STREAM TO A NEW FILE THE BOX COULD NOT RESOLVE SAYS WHAT FAILED, naming the
+// file: no refusal of the box's own came before it, as nothing was there.
+//
+// Mutation: hand the resolution no refusal to name, and this goes red.
+func TestAStreamToANewFileTheBoxCouldNotResolveNamesIt(t *testing.T) {
+	t.Parallel()
+	h, err := NewHomeFiles(shelllessBox{NewFakeSandbox("box-1")}, DefaultHome+"/.crewlet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.WriteStream(t.Context(), DefaultHome+"/new.json", strings.NewReader("x"))
+	if err == nil || strings.Contains(err.Error(), "%!w") || !strings.Contains(err.Error(), "new.json was not written") ||
+		!strings.Contains(err.Error(), "sh: not found") {
+		t.Errorf("WriteStream = %v; want it to name the file and what the box said", err)
+	}
+}
+
+// A HOME FILE IS JUDGED WRITABLE AS A WRITE THROUGH ITS LINKS WOULD LAND, in
+// every shell a box may run and by the twin alike: a regular file whose mode
+// grants a write, or nothing yet, under a directory the box's user may write
+// in (the nearest that stands, where its directories are still to be made);
+// a pipe, a directory or a file on the way is no regular file, a file of no
+// write bit is read-only, and a closed directory is named.
+//
+// Mutation: judge the file's mode by the user's access, skip the walk up to
+// the directory that stands, or answer any of them writable, and a case goes
+// red.
+func TestAHomeFileIsJudgedWritableAsItsWriteWouldLand(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "find", "a box's judge of its home files runs it", "install findutils")
+	dir := t.TempDir()
+	for _, d := range []string{"open", "closed", "pipe", "is-dir"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"open/f", "open/ro", "closed/f", "open/other"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The modes past the umask, and the directory closed through its handle.
+	if err := errors.Join(os.Chmod(filepath.Join(dir, "open/ro"), 0o444),
+		os.Chmod(filepath.Join(dir, "open/other"), 0o060)); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "pipe/p"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := os.Open(filepath.Join(dir, "closed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closed.Chmod(0o700); _ = closed.Close() }) //nolint:gosec // the case's own directory
+	if err = closed.Chmod(0o500); err != nil {
+		t.Fatal(err)
+	}
+	twin := NewFakeSandbox("twin")
+	twin.files[dir+"/open/f"], twin.files[dir+"/open/ro"], twin.files[dir+"/closed/f"] = nil, nil, nil
+	twin.files[dir+"/open/other"], twin.files[dir+"/is-dir/.keep"] = nil, nil
+	twin.specials[dir+"/pipe/p"] = "a named pipe"
+	twin.modes[dir+"/open/ro"], twin.modes[dir+"/closed"], twin.modes[dir+"/open/other"] = 0o444, 0o500, 0o060
+	cases := map[string]string{
+		"open/f": homeWritable, "open/new": homeWritable, "open/a/b/new": homeWritable,
+		"open/other": homeWritable, "open/ro": homeNoWrite, "pipe/p": homeNotRegular, "is-dir": homeNotRegular,
+		"open/f/under": homeNotRegular, "closed/f": homeDirClosed + " " + dir + "/closed",
+		"closed/new/f": homeDirClosed + " " + dir + "/closed",
+	}
+	for shell, argv := range sweepShells(t) {
+		for asked, want := range cases {
+			env := map[string]string{homeAskedVar: filepath.Join(dir, asked)}
+			cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", homeWritableScript)...) //nolint:gosec // the case's own script
+			cmd.Env = append(os.Environ(), homeAskedVar+"="+env[homeAskedVar])
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("%s: the judge of %s failed: %v (%s)", shell, asked, err, out)
+			}
+			if got := lastLine(string(out)); got != want {
+				t.Errorf("%s judged %s as %q, want %q", shell, asked, got, want)
+			}
+			if got := lastLine(twin.homeWritable(env).Stdout); got != want {
+				t.Errorf("the twin judged %s as %q, want %q", asked, got, want)
+			}
+		}
+	}
+}
+
+// A HOME FILE WHOSE WRITE WOULD BE REFUSED IS REFUSED BY NAME BEFORE IT IS
+// WRITTEN ([HomeFiles.Writable]), through its links: one into the engine's own
+// directory, round a loop, to a read-only file or a pipe; a link to a writable
+// file, a plain file and a file out of the home pass.
+//
+// Mutation: skip the resolve, or the judge, and a case goes red.
+func TestAHomeFileAWriteWouldRefuseIsRefusedBeforeItIsWritten(t *testing.T) {
+	t.Parallel()
+	twin := NewFakeSandbox("twin")
+	home := twin.Home()
+	twin.files[home+"/dotfiles/mcp.json"], twin.files[home+"/dotfiles/ro.json"] = nil, nil
+	twin.files[home+"/.crewlet/tok"] = nil
+	twin.modes[home+"/dotfiles/ro.json"] = 0o444
+	twin.specials[home+"/dotfiles/pipe"] = "a named pipe"
+	twin.LinkInPlace(home+"/.kimi/mcp.json", "../dotfiles/mcp.json")
+	twin.LinkInPlace(home+"/.kimi/tok.json", "../.crewlet/tok")
+	twin.LinkInPlace(home+"/.kimi/ro.json", "../dotfiles/ro.json")
+	twin.LinkInPlace(home+"/.kimi/pipe.json", "../dotfiles/pipe")
+	twin.LinkInPlace(home+"/.kimi/loop.json", "loop.json")
+	h, err := NewHomeFiles(twin, ".crewlet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// want is the refusal a path answers, "" none; notRegular is
+	// [NotRegularFileError]'s.
+	const notRegular PathRefusal = "not-regular"
+	for asked, want := range map[string]PathRefusal{
+		".kimi/mcp.json": "", "plain.json": "", "/srv/elsewhere": "",
+		".kimi/tok.json": PathEngineDir, ".kimi/loop.json": PathLoops, ".kimi/ro.json": PathDenied,
+		".kimi/pipe.json": notRegular,
+	} {
+		p := asked
+		if !filepath.IsAbs(p) {
+			p = home + "/" + asked
+		}
+		err := h.Writable(t.Context(), p)
+		var refused *PathRefusedError
+		var notFile *NotRegularFileError
+		switch want {
+		case "":
+			if err != nil {
+				t.Errorf("%s was refused (%v), want it writable", asked, err)
+			}
+		case notRegular:
+			if !errors.As(err, &notFile) {
+				t.Errorf("%s answered %v, want refused as no regular file", asked, err)
+			}
+		default:
+			if !errors.As(err, &refused) || refused.Refusal != want {
+				t.Errorf("%s answered %v, want refused as %s", asked, err, want)
+			}
+		}
 	}
 }

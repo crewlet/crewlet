@@ -97,5 +97,6 @@ func (boxOnly) Sources() (streamed, boxed bool) { return false, true }
 
 // Read implements [sandbox.Counter].
 func (b boxOnly) Read(ctx context.Context, box sandbox.Sandbox, _ sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	return b.part.Read(ctx, box)
 }

@@ -1,6 +1,8 @@
 package executor_test
 
 import (
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -191,7 +193,8 @@ func TestWhatACheckoutACopilotRunDoesNotStartInBringsIt(t *testing.T) {
 // failed. Within it the run answers, or with $HOME/late is stopped after its
 // first answer (row R15h). $HOME/armonce runs the extension at the first
 // attempt alone, $HOME/early exits before any session starts, as a failed
-// sign-in does. Each attempt's home file, brief, directory and dirs are kept.
+// sign-in does. $HOME/unheld plays a session Copilot reads nothing of, the
+// extension's mark left and its first prompt refused (exit 1, no request). Each attempt's home file, brief, directory and dirs are kept.
 const copilotBudgetStandIn = `#!/bin/sh
 case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
@@ -215,6 +218,12 @@ mkdir -p "$d"; printf '{"type":"user.message","data":{"content":"brief"}}\n' >> 
 [ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] || [ -e "$HOME/noext" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
 [ -z "$ext" ] || [ ! -e "$HOME/armonce" ] || : > "$HOME/noext"
+if [ -n "$ext" ] && [ -e "$HOME/unheld" ] && grep -q '^continued yes$' "$HOME/.crewlet/session"; then
+  : > "$HOME/.crewlet/copilot-unheld"
+  printf '%s\n' '{"type":"session.resume","data":{"eventCount":1}}' '{"type":"session.tools_updated","data":{}}' \
+    '{"type":"session.warning","data":{"warningType":"hook","message":"blocked"}}' '{"type":"assistant.idle","data":{}}' '{"type":"result","exitCode":1}'
+  exit 1
+fi
 if [ "$size" -gt "$(cat "$HOME/limit")" ]; then
   [ "$src" = resume ] || [ -z "$ext" ] || [ -e "$HOME/leave" ] || rm -rf "$d"
   printf '%s\n' '{"type":"session.warning","data":{"warningType":"compaction_static_context_blocked","message":"Static system messages and tool definitions exceed the budget."}}' \
@@ -589,5 +598,37 @@ func TestACopilotExtensionThatNeverRanIsSeenFromItsMissingMark(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A SESSION COPILOT HOLDS NOTHING OF IS A REFUSED RESUME, though Copilot opened
+// it and its stream says so: the extension refused the run's one prompt, so no
+// turn of it began, and the script ends the run once, packing nothing over the
+// session's last archive.
+//
+// Mutation: drop the script's line, or read the stream's first event as a turn
+// begun all the same: this goes red.
+func TestACopilotRunWhoseSessionIsHeldEmptyIsARefusedResume(t *testing.T) {
+	t.Parallel()
+	runner, box := copilotBudgetBox(t, 1<<20, "alpha")
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
+		t.Fatalf("the first run failed: %s", res.Error)
+	}
+	id := strings.TrimSpace(boxFile(t, box, box.Home()+"/seen/id"))
+	plantFile(t, box.Home()+"/unheld", "")
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "again", Resume: id})
+	if !res.NotStarted || !res.ResumeRefused || !strings.Contains(res.Error, "Copilot holds no message of the session this run continues: "+id) {
+		t.Fatalf("the run ended not started %v, refused %v, saying %q", res.NotStarted, res.ResumeRefused, res.Error)
+	}
+	if attempts := copilotAttemptsSeen(t, box); len(attempts) != 2 {
+		t.Errorf("Copilot was launched %d times over both runs, want once each", len(attempts))
+	}
+	if _, err := os.Stat(executor.PathsFor(box).SessionCapture()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the run left an archive of the empty session (%v)", err)
+	}
+	// A COPILOT THAT LOADS NO EXTENSION asks nothing, so its run goes on.
+	plantFile(t, box.Home()+"/noext", "")
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "again", Resume: id}); !res.Success {
+		t.Errorf("a run whose extension never loaded failed: %s", res.Error)
 	}
 }

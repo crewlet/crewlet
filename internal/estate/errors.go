@@ -399,6 +399,7 @@ var typedKinds = []typedKind{
 	{"statelog.ErrSkipped", reflect.TypeFor[*statelog.ErrSkipped]()},
 	{"statelog.FreshnessError", reflect.TypeFor[*statelog.FreshnessError]()},
 	{"statelog.EvictionRefusal", reflect.TypeFor[*statelog.EvictionRefusal]()},
+	{"statelog.MissingRecord", reflect.TypeFor[*statelog.MissingRecord]()},
 	{"statelog.ReadmissionRefusal", reflect.TypeFor[*statelog.ReadmissionRefusal]()},
 	{"statelog.ReanchorNotApplied", reflect.TypeFor[*statelog.ReanchorNotApplied]()},
 	{"statelog.Refused", reflect.TypeFor[*statelog.Refused]()},
@@ -431,6 +432,7 @@ var typedKinds = []typedKind{
 	{"advisordomain.ErrFutureVersion", reflect.TypeFor[*advisordomain.ErrFutureVersion]()},
 	{"executordomain.ErrFutureVersion", reflect.TypeFor[*executordomain.ErrFutureVersion]()},
 	{"executordomain.PartOfSkillError", reflect.TypeFor[*executordomain.PartOfSkillError]()},
+	{"executordomain.TakenError", reflect.TypeFor[*executordomain.TakenError]()},
 
 	{"estate.ErrUnserved", reflect.TypeFor[*ErrUnserved]()},
 

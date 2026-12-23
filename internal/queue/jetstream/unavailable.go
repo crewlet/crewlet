@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -27,13 +28,12 @@ var ErrConnectionLost = fmt.Errorf("jetstream: the broker connection is closed f
 // answer looks like from above"): wrapped, never replaced, so the client's
 // message and its sentinels still read. In order: an already marked error as
 // it is; [ErrClosed] when Stop raced the call; [ErrConnectionLost] when the
-// connection is closed for good; [queue.ErrUnavailable] while it is down,
-// whatever the call met, a caller's deadline included (the connection is why
-// nothing answered); [queue.ErrUnavailable] for silence on an up connection
-// ([jsprovision.Unanswered], [jetstream.ErrNoStreamResponse], [reconnecting]);
-// anything else (the broker's own refusal, this node's fault) unmarked. The
-// state is read AFTER the failure, so a connection back in between leaves a
-// caller's deadline the context's error, not an outage.
+// connection is closed for good; [queue.ErrUnavailable] while it is down, a
+// caller's deadline included, for silence on an up connection
+// ([jsprovision.Unanswered], [jetstream.ErrNoStreamResponse], [reconnecting])
+// and for a message its server could not read ([jsapi.ErrUnread]); anything else
+// (the broker's own refusal, this node's fault) unmarked. The state is read AFTER
+// the failure, so a connection back in between leaves a caller's deadline as it is.
 func (q *Queue) brokerFailed(ctx context.Context, err error) error {
 	switch {
 	case err == nil, errors.Is(err, queue.ErrNotLive), errors.Is(err, queue.ErrUnavailable),
@@ -50,7 +50,7 @@ func (q *Queue) brokerFailed(ctx context.Context, err error) error {
 	case status != nats.CONNECTED:
 		return fmt.Errorf("%w: %w", connectionDown(status), err)
 	case jsprovision.Unanswered(ctx, err), errors.Is(err, jetstream.ErrNoStreamResponse),
-		reconnecting(err):
+		reconnecting(err), errors.Is(err, jsapi.ErrUnread):
 		return fmt.Errorf("%w: %w", queue.ErrUnavailable, err)
 	}
 	return err

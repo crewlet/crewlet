@@ -716,8 +716,8 @@ func (r *retention) floorSubjects() []floorSubject {
 		if l.runner == nil {
 			continue
 		}
-		out = append(out, floorSubject{domain: l.domain,
-			generation: l.runner.Committed().Generation})
+		stance := l.runner.Stance()
+		out = append(out, floorSubject{domain: l.domain, generation: stance.At.Generation, created: stance.KeyedTo})
 	}
 	return out
 }
@@ -870,7 +870,19 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	if err != nil {
 		return statelog.Position{}, fmt.Errorf("read the log's clock: %w", err)
 	}
-	generation := running.runner.Committed().Generation
+	stance := running.runner.Stance()
+	generation := stance.At.Generation
+	if keyed := stance.KeyedTo; running.domain.ClaimsIdentity() &&
+		statelog.IdentityOf(keyed, stats.CreatedAt, true) == statelog.StreamRecreated {
+		// A FLOOR AT THIS NODE'S GENERATION WOULD NAME THE LIVE STREAM, whose numbers
+		// started again: where these rows stood higher, every node on it would read a
+		// fleet ahead of it and refuse its own rows. Such a node gives the duty back
+		// ([dutyDecline]), so a node on that stream trims it; this is the tick that
+		// began on a verdict from before the log was built again.
+		return statelog.Position{}, fmt.Errorf("this node's rows are of the stream created %s and the log's "+
+			"was created %s, so it neither publishes a floor there nor purges until it is on that one",
+			statelog.ConfirmationOf(keyed), statelog.ConfirmationOf(stats.CreatedAt))
+	}
 
 	in := statelog.TrimInputs{
 		Generation: generation,
@@ -895,7 +907,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	in.BackupFloor, in.BackupAt, in.BackupFloorGen, in.HasBackupFloor =
 		r.backupTerm(shared.backups, running.spec.Name, shared.upTo[name], in.EachOwn)
 	in.FeedAckFloor, in.HasFeed, in.FeedReadable = r.feedTerm(ctx, running)
-	in.AgeFloor, err = firstSince(ctx, running.log, stats, clock.At().Add(-r.cfg.MinAge()))
+	in.AgeFloor, err = firstSince(ctx, running.log, running.spec.Replay, stats, clock.At().Add(-r.cfg.MinAge()))
 	if err != nil {
 		in.AgeUnread = err.Error()
 	}
@@ -904,8 +916,8 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	var find func(to uint64) (time.Time, error)
 	if !running.domain.ClaimsIdentity() {
 		find = func(to uint64) (time.Time, error) {
-			// THE LOG'S CLOCK, which stamped them: under one behind it the search ends early.
-			return newestBelow(ctx, running.log.Since, to, clock.At())
+			at, _, findErr := running.log.Before(ctx, to)
+			return at, findErr
 		}
 	}
 	decision, newest := decideTrim(in, ends, find)
@@ -1130,9 +1142,10 @@ func removes(decision statelog.TrimDecision, ends statelog.LogEnds) bool {
 }
 
 // decideTrim is what a tick may remove by in's terms, and the instant of the newest of it as
-// find answers for the point they permit ([newestBelow]; nil on a log that claims an
-// identity). ONE IT CANNOT FIND BLOCKS as the age term, published like any block: a purge
-// whose row did not say it would hide a restored log from the rows it was trimmed past.
+// find answers for the point they permit ([jetstream.DomainLog.Before], zero for none:
+// [coord.TrimFloor.RemovedAt]; nil on a log that claims an identity). ONE IT CANNOT FIND
+// BLOCKS as the age term, published like any block: a purge whose row did not say it would
+// hide a restored log from the rows it was trimmed past.
 func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 	find func(to uint64) (time.Time, error)) (statelog.TrimDecision, time.Time) {
 
@@ -1146,36 +1159,6 @@ func decideTrim(in statelog.TrimInputs, ends statelog.LogEnds,
 		return statelog.Trim(in.Terms()), time.Time{}
 	}
 	return decision, newest
-}
-
-// newestBelow is the broker's instant of the newest record held below to, zero where
-// there is none ([coord.TrimFloor.RemovedAt]): the last one a tick removes.
-//
-// BY INSTANT, to the microsecond a checkpoint keeps ([statelog.Removed.Newer]): on a log
-// that keeps one record a subject the sequence below to may hold nothing. Each step
-// halves what lies between a record found and now, so a year takes 45 reads. What it
-// answers is always a record's own instant: too old a one, should two leaders' clocks
-// disagree, finds less missing and never what is not.
-func newestBelow(ctx context.Context, since func(context.Context, time.Time) (uint64, time.Time, bool, error),
-	to uint64, now time.Time) (time.Time, error) {
-
-	seq, newest, ok, err := since(ctx, time.Unix(0, 0).UTC())
-	if err != nil || !ok || seq >= to {
-		return time.Time{}, err
-	}
-	for now.Sub(newest) > time.Microsecond {
-		mid := newest.Add(now.Sub(newest) / 2)
-		seq, at, ok, err := since(ctx, mid)
-		switch {
-		case err != nil:
-			return time.Time{}, err
-		case ok && seq < to && !at.Before(mid):
-			newest = at
-		default:
-			now = mid
-		}
-	}
-	return newest.UTC(), nil
 }
 
 // nextRemoved is what a tick publishes of the stream created at created
@@ -1215,6 +1198,10 @@ func (r *retention) publish(ctx context.Context, domain statelog.Domain, generat
 
 	name := domain.Name()
 	previous, had := shared.previous[name]
+	if ofAnotherStream(previous, created) {
+		// NOTHING OF IT IS THIS LOG'S: neither its floor nor how long its trim was blocked.
+		previous, had = coord.TrimFloor{}, false
+	}
 	floor, at, err := nextFloor(previous, had, !domain.ClaimsIdentity(), generation, decision.To, ends)
 	if err != nil {
 		return err
@@ -1575,36 +1562,42 @@ type agedLog interface {
 }
 
 // firstSince is the first sequence of log, whose state is stats, that holds a record
-// stored at or after cutoff: what the age term keeps from, exclusive like every term's.
-// One past the end where every record is older, or the log is empty.
+// stored at or after cutoff, on the log's clock (ADR-0210): what the age term keeps from,
+// exclusive like every term's. One past the end where every record is older, or it is empty.
 //
 // ASKED OF THE BROKER BY INSTANT, never bisected by sequence: a log that keeps one record
-// a subject has a gap wherever one was replaced, which says nothing of the age of what
-// lies beside it. THE CUTOFF IS ON THE LOG'S CLOCK, which stamped every record
-// (ADR-0210): on a node's, one ahead would trim records younger than min_age.
+// a subject has a gap wherever one was replaced, which says nothing of what lies beside it.
 //
-// "NONE" COUNTS ONLY FROM A LEADER THAT HOLDS THE LOG'S END, and an older record there:
-// one the cluster has just replaced lacks the newest, and would let them go.
-func firstSince(ctx context.Context, log agedLog, stats jetstream.LogStats, cutoff time.Time) (uint64, error) {
-	if stats.Messages == 0 || stats.FirstSeq > stats.LastSeq {
+// THE RECORD RIGHT BEFORE THE ANSWER SHOWS THAT NOTHING YOUNGER WAS PASSED OVER, held and
+// older: before "none" the one at the log's end, which a leader just elected may lack, and
+// before any other on a STRICT log, whose holes are only ever a loss. The search goes past a
+// file its leader lost, and a purge removes what it held from the members that hold it still.
+func firstSince(ctx context.Context, log agedLog, replay statelog.ReplayProtocol, stats jetstream.LogStats,
+	cutoff time.Time) (uint64, error) {
+
+	if stats.LastSeq == 0 || stats.FirstSeq > stats.LastSeq {
+		// EMPTY BY ITS ENDS, never by its count: none held between them is a loss.
 		return stats.LastSeq + 1, nil
 	}
 	seq, _, ok, err := log.Since(ctx, cutoff)
-	if err != nil {
+	switch {
+	case err != nil:
 		return 0, err
-	}
-	if ok {
+	case !ok:
+		seq = stats.LastSeq + 1
+	case replay != statelog.ReplayStrict || seq <= stats.FirstSeq:
 		return min(seq, stats.LastSeq+1), nil
 	}
-	_, _, storedAt, held, err := log.At(ctx, stats.LastSeq)
+	_, _, storedAt, held, err := log.At(ctx, seq-1)
 	switch {
 	case err != nil:
 		return 0, err
 	case !held || !storedAt.Before(cutoff):
-		return 0, fmt.Errorf("the log's leader holds nothing stored since %s, and the record at the "+
-			"log's end, %d, is not an older one it holds", cutoff.UTC().Format(time.RFC3339Nano), stats.LastSeq)
+		return 0, fmt.Errorf("the log's leader finds nothing stored since %s before %d, and the record at %d "+
+			"is not an older one it holds. It lacks records: let a stream member that holds them lead",
+			cutoff.UTC().Format(time.RFC3339Nano), seq, seq-1)
 	}
-	return stats.LastSeq + 1, nil
+	return min(seq, stats.LastSeq+1), nil
 }
 
 // gauges publishes the capacity and gate figures a collector reads.

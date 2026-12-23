@@ -1359,7 +1359,7 @@ It prints the store the files are in (the fleet's NATS bucket `OBJ_crewlet_files
 or an S3 bucket with endpoint, bucket and prefix), the node that ran the last
 passes of the `object-collector` duty, and one line per pass:
 
-- **Last collection**: objects listed in the store, objects deleted for being older than a day with no row naming them, and uploads begun over a day ago and never finished, which it abandoned. A collection that stopped judging says why (`stopped judging: …`: the node's view of the estate was incomplete, so an unreadable row might name any object) beside what it had deleted before stopping; one that stopped says what stopped it; one that did not finish says `incomplete`. A sweep of unfinished uploads the store refused (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`) is a line of its own beneath.
+- **Last collection**: objects listed in the store, objects deleted for being older than a day with no row naming them, and uploads begun over a day ago and never finished, which it abandoned. A collection that stopped judging says why (`stopped judging: …`: the node's view of the estate was incomplete, so an unreadable row might name any object) beside what it had deleted before stopping; one that stopped says what stopped it; one that did not finish says `incomplete`. A sweep of unfinished uploads the store refused (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`), or that [kept some past the day](../concepts/object-store.md#unfinished-uploads), is a line of its own beneath.
 - **Last audit**: from the last audit to run to its end: files the company's rows name, files the store does not hold (**missing**), files held at the wrong size or digest or as nothing readable (**damaged**), and files it failed twice to answer for while answering for the rest (**unanswered**). An audit that failed after it is said beneath, never in its place. When any file cannot be read it lists them (the file, which of the three was found, its object's key; the first hundred by name, and how many more) to restore from a [backup](../guides/backup.md) or upload again.
 
 Before the collector has finished a pass (on a new fleet, in the minute or so
@@ -2518,7 +2518,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The three cases are where the log is followed **from**:
+The four cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2533,17 +2533,25 @@ The three cases are where the log is followed **from**:
   verb refuses unless `-force` goes on without them. If any other log
   also holds records the rows do **not** (written after the restore, by a node
   whose rows were the copy's age), they would be applied on no node, so the
-  verb names the newest and refuses unless you pass `-discard`. The
+  verb names the newest and refuses unless you pass `-discard`. It refuses the
+  same way, naming the range, where a trim has already taken some. The
   alternative is to keep them: do not re-anchor this node,
   replace its rows with a peer's instead;
 - **abandoned**: it is the same stream and holds every record the rows are
   missing, but it continues in a generation only a peer the fleet has since
   **evicted** held; it is followed from this node's own checkpoint, in the
   generation after the evicted peer's, and every record of the generation it
-  skips is void.
+  skips is void;
+- **repeated**: it is the same stream, restored from a copy older than this
+  node's own last reanchor of it, before its rows had read that one's record.
+  It is followed from this node's own checkpoint again, as that reanchor had it.
+  What other nodes wrote in the generations it skips is void, so the verb
+  names the newest such record and refuses unless you pass `-discard`. After a
+  *restored* reanchor the case is *restored* again.
 
 A same-stream log that reaches the checkpoint, holding there the record the
-checkpoint names, and continues in no abandoned generation is none of these:
+checkpoint names and the record of this node's last reanchor, and continues in
+no abandoned generation, is none of these:
 the verb prints that there is nothing to re-anchor. The answer names the case and the sequence the checkpoint went to, and,
 with `-discard`, the newest record it discarded.
 
@@ -2560,7 +2568,8 @@ the domain's applier resumes with no restart.
 For every log that keeps a generation record (tracker, knowledge
 base, identity estate, artifacts log, artifact datastore,
 Ask Crewlet, chat, executor log, code log) it refuses while any peer
-has already re-anchored the stream, **naming the peer**: that peer's rows are the fleet's
+has already re-anchored the stream (on a recreated one, whatever this node's own
+generation was), **naming the peer**: that peer's rows are the fleet's
 history in the new generation, and this node adopts its snapshot instead. A
 peer gone for good is released by evicting it first
 ([`crewlet retention evict`](../guides/retention.md#eviction)): an evicted peer counts

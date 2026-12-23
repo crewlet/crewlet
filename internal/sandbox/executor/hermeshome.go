@@ -1,8 +1,10 @@
 package executor
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -63,6 +65,54 @@ func hermesOwnHome(paths Paths) string {
 		"%WORD%", q(paths.HermesLastWord()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
+}
+
+// hermesSignIn is what a run says that signs in with its linked Hermes home's
+// login in place of the company's ([hermesSignInSaid]).
+const hermesSignIn = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
+
+// hermesNotGiven opens what a run says whose Hermes home is the box's own and which
+// has not all of the company's Hermes login ([hermesSignInSaid]).
+const hermesNotGiven = "not given to the run, of the login the company set for the seat: "
+
+// hermesSignInSaid is the part of a run's script that says whose sign-in the run
+// uses, in its record too (`unchecked`, [hermesCarryRun]): where the box is meant to
+// hold the company's Hermes login and its Hermes home itself is a link out of it,
+// since the engine writes no login through that link and a setup step that made it
+// took the place of one written before. THE SCRIPT SAYS IT, NOT THE SEED'S LOG: the
+// seed runs before the setup steps, and fails only where the link stood already.
+//
+// In a home of the box's own, where a file of that login is a link, it names each
+// login file the run was not given and what is there. All are written or none, so
+// it names those the box lacks too, and a link that is a settings file alone as the
+// reason. A FILE THAT IS THERE IS NOT NAMED: the seed may have written it before a
+// setup step made the link. NEVER WHOSE SIGN-IN WINS, which the files decide.
+func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
+	home := paths.HermesHome() + "/"
+	elsewhere := func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, home) }
+	logins := slices.DeleteFunc(slices.Clone(req.Logins), elsewhere)
+	if len(logins) == 0 {
+		return ""
+	}
+	beside := ""
+	if settings := slices.DeleteFunc(slices.Clone(req.LoginFiles), func(rel string) bool {
+		return elsewhere(rel) || slices.Contains(logins, rel)
+	}); len(settings) > 0 {
+		beside = strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%SETTINGS%", shellQuoteAll(settings)).Replace(
+			`  [ -n "$hhl" ] || [ -z "$hhk" ] || for hhf in %SETTINGS%; do
+    if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="${hhk#, }, since $hhf is a link that leads elsewhere and a login's files are given whole or not at all" hhk=; break; fi
+  done
+`)
+	}
+	return strings.NewReplacer("%SIGNIN%", shellword.Quote(hermesSignIn), "%NOT%", shellword.Quote(hermesNotGiven),
+		"%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins), "%BESIDE%", beside).Replace(`if [ "$hhin" = 1 ]; then unchecked %SIGNIN%; else hhl= hhk=
+  for hhf in %LOGINS%; do
+    if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="$hhl${hhl:+, }$hhf (a link there leads elsewhere, and Hermes finds what stands where it leads)"
+    elif [ ! -e %BOX%/"$hhf" ]; then hhk="$hhk, $hhf (not in this box)"; fi
+  done
+%BESIDE%  [ -z "$hhl" ] || unchecked %NOT%"$hhl$hhk"
+fi
+`)
 }
 
 // hermesOwnConfig keeps the config.yaml of a home of the run's own, A COPY OF THE

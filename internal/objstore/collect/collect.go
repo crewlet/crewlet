@@ -108,12 +108,22 @@
 // names. A listing of the names never shows them, and each can be a gibibyte,
 // so every collection also asks the backend for them (objstore.Backend's
 // Pending) and abandons the ones begun more than [PendingGrace] ago, on the
-// backend's clock as a stored object's age is — every
-// upload still in flight is pending too, and none takes that long — that are
-// named by no name or by a key also minted past the grace; never one under
-// somebody else's name. It needs no estate: an upload that never finished is
-// named by no row. A sweep the backend refuses — an S3 identity without the right to list or abort
-// uploads — is reported beside the collection rather than failing it.
+// backend's clock as a stored object's age is — every upload still in flight
+// is pending too, and none takes that long:
+//
+//   - Under NO NAME, by that alone: broker pieces that do not say whose
+//     they are.
+//   - Under A KEY, once it too was minted past the grace. Where the backend
+//     KNOWS the bytes are no finished object's (objstore.Pending.Leftover)
+//     that is all. Elsewhere they may be a file whose metadata the broker's
+//     leader lost, so they go only as an object does: named by nothing, in
+//     the estate the pass pinned. One still named is KEPT AND REPORTED.
+//   - Under SOMEBODY ELSE'S NAME, never, nor under one this build cannot
+//     read, which is reported.
+//
+// What the sweep kept, could not judge or was refused (an S3 identity without
+// the right to list or abort uploads) is reported beside the collection
+// ([CollectionReport.SweepError]) rather than failing it.
 //
 // # Audit: what the store has lost
 //
@@ -541,8 +551,11 @@ type CollectionReport struct {
 	// full. What it deleted before it stopped is counted above either way.
 	Skipped string `json:"skipped,omitempty"`
 
-	// SweepError is what stopped the sweep of unfinished uploads — which
-	// the collection does not wait on, and so does not fail with.
+	// SweepError is what kept the sweep from abandoning uploads past the
+	// grace: the store refused it, the estate could not judge them, this
+	// build cannot read which objects they are of, or something still names
+	// their objects, whose bytes they may be. The collection does not fail
+	// with it.
 	SweepError string `json:"sweep_error,omitempty"`
 
 	// At is when the pass ended, and Error what stopped it.
@@ -767,9 +780,10 @@ func (c *Collector) Collect(ctx context.Context) (CollectionReport, error) {
 	var r CollectionReport
 	cut, err := c.readCutoff(ctx)
 	if err == nil {
-		err = c.collect(ctx, &r, cut)
+		j := &judgement{opts: &c.opts}
+		err = c.collect(ctx, &r, cut, j)
 		if ctx.Err() == nil {
-			c.sweep(ctx, &r, cut)
+			c.sweep(ctx, &r, cut, j)
 		}
 	}
 	if err != nil && ctx.Err() != nil {
@@ -846,21 +860,79 @@ func (e errUnseen) Error() string {
 	return "this node cannot read every row that may name an object, so nothing is deleted: " + e.why
 }
 
-func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff) error {
-	// THE ESTATE IS PINNED AT THE FIRST JUDGEMENT, not before the listing:
-	// a pass that finds nothing past the grace decides nothing, and a
-	// barrier it took anyway would be a record on every domain's log each
-	// hour, and on every log a node boots with, written for no reader. A
-	// pin taken after the listing began is still at least as new as the
-	// moment the pass began, which is all the rule asks: every name a key
-	// past the grace will ever have was written before then.
-	var (
-		// from is the sources the pass judges by, its coordination records
-		// already read ([References.recordsRead]).
-		from   References
-		v      view
-		pinned bool
-	)
+// judgement is what a pass judges its keys by, the collection's and then the
+// sweep's: whether anything names them, in ONE estate.
+//
+// THE ESTATE IS PINNED AT THE FIRST QUESTION, not before the listing: a pass
+// that finds nothing past the grace decides nothing, and a barrier it took
+// anyway would be a record on every domain's log each hour, written for no
+// reader. A pin taken after the listing began is still at least as new as the
+// moment the pass began, which is all the rule asks: every name a key past the
+// grace will ever have was written before then.
+type judgement struct {
+	opts *Options
+	// from is the sources the pass judges by, its coordination records
+	// already read ([References.recordsRead]), and at what they are read at.
+	from   References
+	at     view
+	pinned bool
+	// stopped is why the pass can judge nothing more, kept so the sweep never
+	// waits on a second barrier or judges what the collection could not.
+	stopped error
+}
+
+// named is which of keys anything names, or why the pass cannot say: [errPin],
+// [errUnseen] and [errIncomplete] hold for the rest of it.
+func (j *judgement) named(ctx context.Context, keys []objstore.Key) (map[objstore.Key]struct{}, error) {
+	if j.stopped != nil {
+		return nil, j.stopped
+	}
+	if !j.pinned {
+		if j.stopped = j.pin(ctx); j.stopped != nil {
+			return nil, j.stopped
+		}
+		j.pinned = true
+	}
+	refs, complete, err := j.from.referenced(ctx, keys, j.at)
+	if err != nil {
+		return nil, err
+	}
+	if !complete {
+		j.stopped = errIncomplete
+		return nil, j.stopped
+	}
+	return refs, nil
+}
+
+// pin brings the estate current.
+//
+// WHAT THIS BUILD CANNOT SEE is asked before the pin, with the pin's own reason
+// to be late: a pass with nothing past the grace asks nothing. An answer that
+// could not be had is a failed pin — tried again in ten minutes — never a pass
+// that went ahead.
+func (j *judgement) pin(ctx context.Context) error {
+	if j.opts.Unseen != nil {
+		why, err := j.opts.Unseen(ctx)
+		if err != nil {
+			return errPin{fmt.Errorf("reading what this node cannot see that may name an object: %w", err)}
+		}
+		if why != "" {
+			return errUnseen{why}
+		}
+	}
+	from, err := j.opts.References.recordsRead(ctx)
+	if err != nil {
+		return errPin{err}
+	}
+	at, err := from.pin(ctx)
+	if err != nil {
+		return errPin{err}
+	}
+	j.from, j.at = from, at
+	return nil
+}
+
+func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff, j *judgement) error {
 	// THE DELETIONS RUN BESIDE THE LISTING, at most [deleteConcurrency] at
 	// once; the listing waits only when all are in flight. The estate is read
 	// by this goroutine alone, and a failed deletion ends dctx, which stops
@@ -939,38 +1011,9 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff
 			return nil
 		}
 		defer func() { batch = batch[:0] }()
-		if !pinned {
-			// WHAT THIS BUILD CANNOT SEE is asked before the pin, with
-			// the pin's own reason to be late: a pass with nothing past
-			// the grace asks nothing. An answer that could not be had is
-			// a failed pin — tried again in ten minutes — never a pass
-			// that went ahead.
-			if c.opts.Unseen != nil {
-				why, uerr := c.opts.Unseen(dctx)
-				if uerr != nil {
-					return errPin{fmt.Errorf("reading what this node cannot "+
-						"see that may name an object: %w", uerr)}
-				}
-				if why != "" {
-					return errUnseen{why}
-				}
-			}
-			read, rerr := c.opts.References.recordsRead(dctx)
-			if rerr != nil {
-				return errPin{rerr}
-			}
-			at, perr := read.pin(dctx)
-			if perr != nil {
-				return errPin{perr}
-			}
-			from, v, pinned = read, at, true
-		}
-		refs, complete, rerr := from.referenced(dctx, batch, v)
+		refs, rerr := j.named(dctx, batch)
 		if rerr != nil {
 			return rerr
-		}
-		if !complete {
-			return errIncomplete
 		}
 		var unnamed []objstore.Key
 		for _, k := range batch {
@@ -1064,42 +1107,134 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff
 	return nil
 }
 
+// keptShown is how many of the uploads a sweep kept its report names, beside
+// how many there are: five take about four hundred of the thousand bytes the
+// fleet's record gives the sentence, and the audit names the files.
+const keptShown = 5
+
 // sweep abandons the uploads begun more than the grace ago and never
 // finished: see the package doc. A failure is the report's, never the pass's.
-func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff) {
+func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff, j *judgement) {
 	backend := c.opts.Store.Backend()
+	abandon := func(p objstore.Pending) error {
+		if err := backend.Abandon(ctx, p); err != nil {
+			return err
+		}
+		r.Abandoned++
+		return nil
+	}
+	var (
+		// batch is the uploads whose keys wait to be judged, keys theirs.
+		batch []objstore.Pending
+		keys  []objstore.Key
+		// kept is how many are still named, shown the first of them.
+		kept  int
+		shown []string
+		// unjudged is how many the estate could not judge, and why.
+		unjudged int
+		why      error
+		// unread is how many say which object they are of in a way this
+		// build cannot read, unreadIDs the first of them.
+		unread    int
+		unreadIDs []string
+	)
+	judge := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		defer func() { batch, keys = batch[:0], keys[:0] }()
+		refs, err := j.named(ctx, keys)
+		if err != nil {
+			// KEPT, AND THE SWEEP GOES ON: what needs no judgement does not
+			// wait for an estate that cannot give one.
+			unjudged, why = unjudged+len(batch), err
+			return nil
+		}
+		for i, p := range batch {
+			if _, named := refs[keys[i]]; !named {
+				if aerr := abandon(p); aerr != nil {
+					return aerr
+				}
+				continue
+			}
+			kept++
+			if len(shown) < keptShown {
+				shown = append(shown, fmt.Sprintf("%s (upload %s)", p.Name, p.ID))
+			}
+		}
+		return nil
+	}
 	err := backend.Pending(ctx, func(p objstore.Pending) error {
 		if !p.Started.Before(cut.stored) {
 			return nil
 		}
 		k, ours := keyNamed(p.Name)
 		switch {
-		case p.Name == "":
-			// NAMED BY NOTHING, so nothing could ever read or delete
-			// it: the pieces of a put that died before naming them.
-		case ours:
-			// A KEY'S UPLOAD, past the grace by its key's own instant
-			// too, for the rule a finished object is judged by.
-			if !k.Minted().Before(cut.minted) {
-				return nil
+		case p.Unreadable:
+			// A NEWER BUILD'S SPELLING, by all this one can tell, and so
+			// maybe a file's: kept for a build that reads it.
+			unread++
+			if len(unreadIDs) < keptShown {
+				unreadIDs = append(unreadIDs, p.ID)
 			}
-		default:
+			return nil
+		case p.Name == "":
+			// THE BACKEND KNOWS NO NAME FOR IT, so its age is all there
+			// is to go by.
+			return abandon(p)
+		case !ours:
 			// SOMEBODY ELSE'S upload, under a shared prefix: theirs.
 			return nil
+		case !k.Minted().Before(cut.minted):
+			// A KEY'S UPLOAD is past the grace by its key's own instant
+			// too, for the rule a finished object is judged by.
+			return nil
+		case p.Leftover:
+			return abandon(p)
 		}
-		if err := backend.Abandon(ctx, p); err != nil {
-			return err
+		batch, keys = append(batch, p), append(keys, k)
+		if len(batch) < JudgeBatch {
+			return nil
 		}
-		r.Abandoned++
-		return nil
+		return judge()
 	})
+	// AS THE COLLECTION DOES: a listing that left undated uploads out handed
+	// on every one it could date.
+	if err == nil || errors.Is(err, objstore.ErrUndated) {
+		err = errors.Join(err, judge())
+	}
+	var said []string
 	if err != nil {
-		r.SweepError = err.Error()
+		said = append(said, err.Error())
 		log.WarnContext(ctx, "objects_sweep_failed", "error", err, "abandoned", r.Abandoned,
 			"detail", "uploads that never finished are kept, and billed, until a sweep can "+
 				"list and abandon them — on S3 the identity needs "+
 				"s3:ListBucketMultipartUploads and s3:AbortMultipartUpload")
 	}
+	if unjudged > 0 {
+		said = append(said, fmt.Sprintf("kept %d past the grace, whose objects could not be judged: %v",
+			unjudged, why))
+		log.WarnContext(ctx, "objects_sweep_unjudged", "kept", unjudged, "error", why,
+			"detail", "whether anything still names these uploads' objects could not be read, so "+
+				"they are kept until a pass can read it")
+	}
+	if unread > 0 {
+		said = append(said, fmt.Sprintf("kept %d that say which object they are of in a way this "+
+			"build cannot read: upload %s", unread, strings.Join(unreadIDs, ", ")))
+		log.WarnContext(ctx, "objects_sweep_unreadable", "kept", unread, "uploads", unreadIDs,
+			"detail", "a newer build may have stored these; one that reads their names judges them")
+	}
+	if kept > 0 {
+		said = append(said, fmt.Sprintf("kept %d whose objects are still named, either files the "+
+			"store lost the end of or what failed tries left beside whole files: %s", kept,
+			strings.Join(shown, ", ")))
+		log.WarnContext(ctx, "objects_sweep_kept_named", "kept", kept, "uploads", shown,
+			"detail", "a file or a record names the object these bytes say they are of. Where the "+
+				"audit finds that object missing or damaged, the member leading the bucket's "+
+				"stream may have lost the message that finished it, which another member still "+
+				"holds; where it does not, a failed try most likely left them beside a whole file")
+	}
+	r.SweepError = strings.Join(said, "; ")
 }
 
 // Audit asks the store for every object a required table names, and counts the

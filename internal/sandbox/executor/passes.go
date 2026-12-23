@@ -97,6 +97,7 @@ func (r *Runner) PassBound() time.Duration {
 // build does not read leaves the job WORKING, logged: its harness ends as one
 // with no passes does, its passes and all.
 func (r *Runner) PassMark(ctx context.Context, box sandbox.Sandbox, _ sandbox.RunHandle) (sandbox.PassMark, bool, error) {
+	box = homeFiles(box)
 	f, ok := r.harness.(finisher)
 	if !ok {
 		return sandbox.PassMark{}, false, nil

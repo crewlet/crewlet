@@ -939,8 +939,9 @@ func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 // [executor.Paths.HarnessScript], and hands the box's login shell a command
 // sourcing the first, so no launch meets the one argument Linux takes
 // (MAX_ARG_STRLEN, 128 KiB), which Claude Code's script passes at 140 KB under
-// a home of 200 bytes. Nor does any command of the clear before it: under a
-// home of 3,800 bytes, every command any runner hands the box is under that.
+// a home of 200 bytes. Nor does any command before it: under a home of 3,800
+// bytes, or the longest a Codex run's socket allows, every command any runner
+// hands the box is under that, a seat's skills to lay out among them.
 //
 // Mutation: hand the shell the script itself again, the wrapper the
 // harness's script, or the clear's steps their names as arguments, and every
@@ -949,7 +950,14 @@ func TestNoLaunchIsAnArgument(t *testing.T) {
 	t.Parallel()
 	long := "/" + strings.Repeat("h", 3799)
 	for _, h := range executor.Registered() {
-		for _, home := range []string{"", long} {
+		homes, req := []string{"", long}, sandbox.RunRequest{Brief: "x"}
+		if h.Name() == executor.CodexName {
+			homes[1] = long[:executor.MaxCodexSocketPath-len(executor.Paths{}.CodexSocket())]
+		}
+		if s, ok := h.(interface{ HandsSkills() bool }); ok && s.HandsSkills() {
+			req.Skills, req.SkillLoads = handedSkills(), skillWiring()
+		}
+		for _, home := range homes {
 			t.Run(fmt.Sprintf("%s/home of %d bytes", h.Name(), len(home)), func(t *testing.T) {
 				t.Parallel()
 				runner := executor.New(h)
@@ -967,18 +975,13 @@ func TestNoLaunchIsAnArgument(t *testing.T) {
 				if home != "" {
 					b = homedAt{fake, home}
 				}
-				_, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "x"})
+				_, err := runner.Start(t.Context(), b, req)
 				for _, e := range fake.Execs() {
 					// The kernel counts the argument's closing NUL: 131,072 bytes is refused.
 					if len(e.Command) >= 128<<10 {
 						t.Errorf("the box was handed a command of %d bytes, past the one argument Linux takes: %.200s",
 							len(e.Command), e.Command)
 					}
-				}
-				// A Codex run's socket is refused past a unix socket's path first.
-				if home != "" && h.Name() == executor.CodexName && err != nil &&
-					strings.Contains(err.Error(), "unix socket's path") {
-					return
 				}
 				if err != nil {
 					t.Fatalf("Start: %v", err)

@@ -92,8 +92,8 @@ export function badgesAreMeasured(answer: { read_state?: boolean } | null | unde
  * What waits on the reader, place by place, as EVERY badge in the frame counts
  * it: the sidebar's Chatlet row, Menu, each room's row and each thread's line.
  *
- * THE ENGINE'S ONE COUNT (`chat_channels`' `waiting`), the same rows Activity
- * marks unread: a direct conversation's unread posts, a message naming the
+ * THE ENGINE'S ONE COUNT (`chat_channels`' `waiting`): the unread posts of a
+ * direct conversation or of a room set to every message, a message naming the
  * reader or the room, and a reply in a thread they follow, each once, in rooms
  * they have not muted. Counted there so no two badges can differ; whether it
  * was measured at all is [badgesAreMeasured]'s.
@@ -136,7 +136,7 @@ export function chatWaiting(answer: ChatChannelsAnswer | null | undefined): Chat
 
 /** What waits on the reader in Chatlet, as the sidebar's badge says it. */
 export interface ChatAttention {
-  /** Unread direct messages, mentions and replies in threads they follow. */
+  /** Everything that waits on them in chat, summed ([ChatWaiting.value]). */
   value: number;
   /** A count stopped at the engine's bound, or rooms were left out: a floor. */
   capped: boolean;

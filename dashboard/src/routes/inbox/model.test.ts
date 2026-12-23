@@ -79,6 +79,7 @@ function notice(id: string, extra: Partial<WorkInboxNotice> = {}): WorkInboxNoti
     addressed: false,
     kind: "comment",
     subject_id: "t",
+    reply_to_you: false,
     read: false,
     ...extra,
   };

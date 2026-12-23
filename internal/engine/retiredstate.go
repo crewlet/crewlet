@@ -16,7 +16,8 @@ import (
 
 // A parked run no build will resume is settled, never retried: one parked at a
 // retired state version no live node reads (execstate.ErrRetired), and one whose
-// question is about a work item finished since. A newer version still waits.
+// question is about a work item that ended while it waited. A newer version still
+// waits.
 
 // parkedRunUnresumable is [sandbox.CoordinatorOptions.Unresumable]: the run's
 // parked state judged as a resume would decode it, then the item it asked about.
@@ -30,7 +31,7 @@ func (e *Engine) parkedRunUnresumable(ctx context.Context, run sandbox.PendingRu
 }
 
 // itemFinished judges a parked run whose Worklet item was finished or removed
-// since it asked: its question is moot, so it is settled rather than answered.
+// while it waited: its question is moot, so it is settled rather than answered.
 func (e *Engine) itemFinished(ctx context.Context, run sandbox.PendingRun) (*sandbox.Unresumable, error) {
 	if e.router == nil {
 		return nil, nil
@@ -44,19 +45,30 @@ type taskReader interface {
 		fresh statelog.Freshness) (worklet.TaskDetail, error)
 }
 
-// finishedItem is [Engine.itemFinished] over tasks.
+// finishedItem is [Engine.itemFinished] over tasks. AN END SINCE THE RUN ASKED,
+// never the item as it stands nor an end before it ([worklet.TaskLeft.Before]):
+// a turn may begin on an item already over (a comment on a closed task, a
+// follow-up scheduled on one), and a run that ended its item itself still means
+// what it asked.
 func finishedItem(ctx context.Context, tasks taskReader, run sandbox.PendingRun) (*sandbox.Unresumable, error) {
 	item := run.WorkItem
 	if item == nil || item.Backend != types.WorkWorklet || item.ID == "" {
 		return nil, nil
 	}
-	detail, err := tasks.Task(ctx, item.ID, worklet.DetailWants{},
+	detail, err := tasks.Task(ctx, item.ID, worklet.DetailWants{History: true},
 		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)})
-	if taskEnded(detail, err) == "" {
-		if err != nil {
-			return nil, fmt.Errorf("engine: reading work item %s of parked run %s: %w", item.ID, run.TurnID, err)
+	switch {
+	case errors.Is(err, worklet.ErrNoTask):
+		// PURGED, whenever that was: nothing of it is left to ask about, and
+		// nothing dates it.
+	case err != nil:
+		return nil, fmt.Errorf("engine: reading work item %s of parked run %s: %w", item.ID, run.TurnID, err)
+	default:
+		// A HAND-OVER IS NO END: the item is open, so its question may stand.
+		left, ok := worklet.LeftSeat(detail, run.AgentHandle, run.TurnID, run.AskedAt, run.WakeIDs)
+		if !ok || left.Before || left.Status == "" && !left.Removed {
+			return nil, nil
 		}
-		return nil, nil
 	}
 	return &sandbox.Unresumable{Reason: types.ExecutorFailureItemFinished, Detail: "the work item " +
 		"the run's question was about was finished or removed while it waited, so the question is " +

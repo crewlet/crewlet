@@ -186,20 +186,29 @@ const howRowsGo = "with the end of a later turn of its conversation that was han
 // read: the pages already read stand, and the rest is gone with its object.
 const nothingMore = "nothing more of its transcript can be read"
 
-// noSession is the turn of ask, of which the seat keeps no row: said as the
-// ways a row goes, the first of them the one a reader following a conversation
-// meets — an end absorbs every turn its read handed out, deleting their rows,
-// and an absorbed row leaves no word of the turn that took it. Where the
-// session was being read — a later page, or the row read again after its
-// object failed — its row went while it was, and that is said.
-func noSession(ask Ask, reading bool) error {
+// noSession is the turn of ask, of which the seat keeps no row, as why, the row's
+// read, answered: the turn that carried its conversation on where a later turn's end
+// took the row and one is kept ([executordomain.TakenError]), else the ways a row
+// goes. Where the session was being read (a later page, or the row read again after
+// its object failed), its row went while it was, and that is said.
+func noSession(ask Ask, reading bool, why error) error {
+	how := howRowsGo
+	var taken *executordomain.TakenError
+	if errors.As(why, &taken) && taken.CarriedIn != "" {
+		how = "with the end of a later turn of its conversation, which the turn " + taken.CarriedIn +
+			" carries on from: read that turn's session"
+	}
 	if reading {
 		return fmt.Errorf("%w: %s keeps no executor session of the turn %s any more: its row went "+
-			"while the session was read, %s, and %s", ErrNoSession, ask.Handle, ask.Turn, howRowsGo,
+			"while the session was read, %s, and %s", ErrNoSession, ask.Handle, ask.Turn, how,
 			nothingMore)
 	}
+	if taken != nil {
+		return fmt.Errorf("%w: %s keeps no executor session of the turn %s any more: its row went %s",
+			ErrNoSession, ask.Handle, ask.Turn, how)
+	}
 	return fmt.Errorf("%w: %s keeps no executor session of the turn %s: the turn may have recorded "+
-		"none, or its row went: %s", ErrNoSession, ask.Handle, ask.Turn, howRowsGo)
+		"none, or its row went: %s", ErrNoSession, ask.Handle, ask.Turn, how)
 }
 
 // Read reads a page of the session of the seat's turn ask names: the row at
@@ -226,7 +235,7 @@ func Read(ctx context.Context, ask Ask, src Source) (Page, error) {
 	read, err := src.Rows.Session(ctx, ask.Handle, ask.Turn, ask.Fresh)
 	switch {
 	case errors.Is(err, executordomain.ErrNotFound):
-		return Page{}, noSession(ask, reading)
+		return Page{}, noSession(ask, reading, err)
 	case err != nil:
 		return Page{}, err
 	}
@@ -252,7 +261,7 @@ func Read(ctx context.Context, ask Ask, src Source) (Page, error) {
 	again, err := src.Rows.Session(ctx, ask.Handle, ask.Turn, ReadAgain())
 	switch {
 	case errors.Is(err, executordomain.ErrNotFound):
-		return Page{}, noSession(ask, true)
+		return Page{}, noSession(ask, true, err)
 	case err != nil && ctx.Err() != nil:
 		return Page{Read: read}, ctx.Err()
 	case err != nil:

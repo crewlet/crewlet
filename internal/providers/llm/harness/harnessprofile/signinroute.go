@@ -281,22 +281,39 @@ func (s SignIns) awsRegion() string {
 	return ""
 }
 
-// The regions of the partitions whose hosts end as awsAddress writes them.
-var (
-	awsRegions = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^((us|eu|ap|sa|ca|me|af|il|mx)|us-gov)-[a-z]+-[0-9]+$`)
-	})
-	awsChinaRegions = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^cn-[a-z]+-[0-9]+$`) })
-)
+// AWSPartition is a partition of AWS whose services' hosts end in Domain. Regions is
+// its regions' names, as an expression both Go and a box's grep -E read.
+type AWSPartition struct{ Regions, Domain string }
 
-// awsAddress is service's own address in region, "" for a region of a partition
-// whose hosts end otherwise, or for what is no region.
+// Address is service's own address in region, one of the partition's.
+func (p AWSPartition) Address(service, region string) string {
+	return "https://" + service + "." + region + "." + p.Domain
+}
+
+// AWSPartitions is the partitions whose hosts are known. Another's region has no
+// address here, and neither does what is no region.
+func AWSPartitions() []AWSPartition {
+	return []AWSPartition{
+		{Regions: `^((us|eu|ap|sa|ca|me|af|il|mx)|us-gov)-[a-z]+-[0-9]+$`, Domain: "amazonaws.com"},
+		{Regions: `^cn-[a-z]+-[0-9]+$`, Domain: "amazonaws.com.cn"},
+	}
+}
+
+var awsRegions = sync.OnceValue(func() []*regexp.Regexp {
+	var out []*regexp.Regexp
+	for _, p := range AWSPartitions() {
+		out = append(out, regexp.MustCompile(p.Regions))
+	}
+	return out
+})
+
+// awsAddress is service's own address in region, "" where it is not known
+// ([AWSPartitions]).
 func awsAddress(service, region string) string {
-	switch {
-	case awsRegions().MatchString(region):
-		return "https://" + service + "." + region + ".amazonaws.com"
-	case awsChinaRegions().MatchString(region):
-		return "https://" + service + "." + region + ".amazonaws.com.cn"
+	for i, p := range AWSPartitions() {
+		if awsRegions()[i].MatchString(region) {
+			return p.Address(service, region)
+		}
 	}
 	return ""
 }

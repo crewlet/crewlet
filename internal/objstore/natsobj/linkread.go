@@ -1,6 +1,7 @@
 package natsobj
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,9 +18,9 @@ import (
 // ([Config.Window]). A pull is the one thing a reader can admit, so it asks
 // every pull itself ([jsapi.Pulls]), its bytes taken from the window first and
 // given back once the pull has ended: a download's pull is one piece
-// ([pieceBound]), a walk's the window, and a message larger than either is
-// pulled again alone at the transport's bound. A slow reader holds nothing of
-// the window: what it has not handed over has already crossed.
+// ([pieceBound]), a walk's the window, a listing's the names that fill it, and
+// a message larger than its pull is pulled again alone at the transport's
+// bound. A slow reader holds nothing: what it has not handed over has crossed.
 //
 // THE SILENCE IS THE LINK'S ([reading.judge]), as a put's is ([Backend.held]):
 // the consumer is made again when its heartbeats stop on a still link, or once
@@ -56,8 +57,8 @@ func (r *reading) handed(ctx context.Context) (*message, error) {
 		case len(r.hand) == 0:
 			// A PULL THAT ENDED WITH NOTHING, its expiry or its bytes: the
 			// read's stall still runs, across as many pulls as it takes.
-			if since := time.Since(r.word); r.stall > 0 && since >= r.stall && !r.b.held(since) {
-				return nil, fmt.Errorf("no message arrived for %v: %w", since.Round(time.Second),
+			if since := time.Since(r.word); since >= r.stall && !r.b.held(since) {
+				return nil, fmt.Errorf("%w for %v: %w", errSilent, since.Round(time.Second),
 					context.DeadlineExceeded)
 			}
 		}
@@ -72,6 +73,11 @@ func (r *reading) handed(ctx context.Context) (*message, error) {
 // takes of the window: the piece and what the broker counts beside it.
 func pieceBound(want int) int { return want + deliveryOverhead }
 
+// listedName is what one name of a listing is counted at in a pull across a
+// link: the engine's own metadata is about 460 bytes delivered, its subject,
+// headers and reply subject among them.
+const listedName = 512
+
 // fill asks r's next pull, its bytes taken from the link's window first and
 // given back once the pull has ended, and reads it whole into r's hand: one
 // message of the piece a get reads next ([reading.want]), up to the batch of a
@@ -83,17 +89,28 @@ func pieceBound(want int) int { return want + deliveryOverhead }
 // that long past its end.
 func (r *reading) fill(ctx context.Context) error {
 	n, bound := r.batch, r.b.window.Size()
+	limit := bound
 	switch {
+	case r.cfg.DeliverPolicy == jetstream.DeliverLastPerSubjectPolicy:
+		// A LISTING'S PULL IS BOUNDED BY ITS NAMES, NEVER BY BYTES: the
+		// server takes a last-per-subject consumer's next message off its
+		// list before it finds the pull has no room for it, and never
+		// delivers it (nats-server v2.15.3, consumer.go's getNextMsg). A
+		// name a pull lost, and a finished object the collector abandoned.
+		n, limit = min(n, max(bound/listedName, 1)), 0
 	case r.alone:
 		n, bound, r.alone = 1, r.b.transport(), false
+		limit = bound
 	case r.want > 0:
 		n, bound = 1, pieceBound(r.want)
+		limit = bound
 	}
 	if err := r.b.window.Take(ctx, bound); err != nil {
 		return err
 	}
 	defer r.b.window.Give(bound)
-	if err := r.pulls.AskToEnd(n, bound, linkExpiry, linkHeartbeat); err != nil {
+	expiry := cmp.Or(r.b.expiry, linkExpiry)
+	if err := r.pulls.AskToEnd(n, limit, expiry, min(linkHeartbeat, expiry/2)); err != nil {
 		return err
 	}
 	heard, read := r.heard()
@@ -164,12 +181,9 @@ func (r *reading) heard() (time.Time, uint64) {
 func (r *reading) judgedAt(heard time.Time) time.Time {
 	now := time.Now()
 	next := now.Add(quietWait)
-	at := []time.Time{heard.Add(2 * linkHeartbeat)}
+	at := []time.Time{heard.Add(2 * linkHeartbeat), r.word.Add(r.stall)}
 	if r.fresh {
 		at = append(at, heard.Add(quietWait))
-	}
-	if r.stall > 0 {
-		at = append(at, r.word.Add(r.stall))
 	}
 	for _, t := range at {
 		if t.After(now) && t.Before(next) {
@@ -199,8 +213,8 @@ func (r *reading) judge(ctx context.Context, heard time.Time, read uint64, bound
 		}
 		r.fresh = false
 	}
-	if since := time.Since(r.word); r.stall > 0 && since >= r.stall && !r.b.held(since) {
-		return fmt.Errorf("no message arrived for %v: %w", since.Round(time.Second), context.DeadlineExceeded)
+	if since := time.Since(r.word); since >= r.stall && !r.b.held(since) {
+		return fmt.Errorf("%w for %v: %w", errSilent, since.Round(time.Second), context.DeadlineExceeded)
 	}
 	if quiet < 2*linkHeartbeat {
 		return nil
@@ -245,7 +259,7 @@ func (r *reading) again(ctx context.Context) (*message, error) {
 			r.stop(ctx)
 			msg, err = r.open(ctx)
 		}
-		if err == nil || !jsprovision.Unanswered(ctx, err) || (r.stall > 0 && time.Since(r.word) >= r.stall) {
+		if err == nil || !jsprovision.Unanswered(ctx, err) || time.Since(r.word) >= r.stall {
 			return msg, err
 		}
 		pause := time.NewTimer(quietWait)

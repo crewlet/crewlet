@@ -51,6 +51,10 @@ type ReaderMarks struct {
 
 	// Muted are the rooms the reader silenced: nothing in them waits.
 	Muted map[string]bool
+
+	// Every are the rooms the reader set to every message: each post in one
+	// waits, whomever it names. A mute outranks it.
+	Every map[string]bool
 }
 
 // ThreadRef names one thread by its room and its root message.

@@ -8,14 +8,13 @@ func (p Paths) MuseConfig() string { return p.Home + "/.config/muse" }
 
 // MuseSettings is the box home's user settings, which hold a run's standing
 // instructions after the home's own ([museMergeSystem]), its MCP servers,
-// added and removed by name ([museWiring]), and Muse's own rewrite on the
-// notes plugin's approval while it runs, and are put back as it ends.
+// added by name ([museWiring]), and Muse's own rewrite on the notes plugin's
+// approval while it runs, and are put back whole as it ends ([musePutBack]).
 func (p Paths) MuseSettings() string { return p.MuseConfig() + "/settings.json" }
 
 // MuseHeldSettings is the box home's own settings as a run found them, held
-// while the run's stand in their place ([museMergeSystem]) and put back as it
-// ends ([museRestore]) or by the next clear ([Muse.mendHome]): empty where
-// the home had none.
+// ([holdHomeAt]) while the run's stand in their place and put back as it ends
+// or by the next clear ([musePutBack]).
 func (p Paths) MuseHeldSettings() string { return p.WorkDir() + "/muse-home-settings.json" }
 
 // MuseSessions is the directory Muse Code files every session's directory in,
@@ -44,8 +43,7 @@ func (p Paths) MuseChildRecords() string { return p.WorkDir() + "/muse-child-rec
 func (p Paths) MuseSkills() string { return p.Home + "/.agents/skills" }
 
 // MuseServersAdded is the names of the MCP servers a run added to the box
-// home's settings, one a line, by which its script takes them out as it ends
-// ([museUnwire]), or the next clear where it was killed first ([Muse.mendHome]).
+// home's settings, one a line, which its guard holds Muse to ([museGuard]).
 func (p Paths) MuseServersAdded() string { return p.WorkDir() + "/muse-servers-added" }
 
 // MuseServers is the directory of a Muse Code run's MCP server definitions,

@@ -556,6 +556,13 @@ func (l liveChat) reader() (estate.Chat, error) {
 	return estate.Chat{}, nativeAbsent(l.engine, started, "Chatlet")
 }
 
+// Kept answers whether this node serves chat, as [liveWork.Kept] answers the
+// tracker's half.
+func (l liveChat) Kept() error {
+	_, err := l.reader()
+	return err
+}
+
 // Reach is a post's dry run ([queries.ChatDrafter]), through the same router
 // the post itself is sent through.
 func (l liveChat) Reach(ctx context.Context, actor chatlet.Actor, channelID, replyTo string,

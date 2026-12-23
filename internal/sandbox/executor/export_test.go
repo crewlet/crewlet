@@ -21,6 +21,9 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// MaxCodexSocketPath is the longest socket path a Codex run is started with.
+const MaxCodexSocketPath = maxCodexSocketPath
+
 // ClearOf is the script box's clear wrote for its shell to source
 // ([Paths.ClearScript]), failing t where none was written and sourced.
 func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {
@@ -346,6 +349,7 @@ const (
 	ClaudeSkillsFloor      = claudeSkillsFloor
 	ClaudeNotesFloor       = claudeNotesFloor
 	ClaudeSettingsPinFloor = claudeSettingsPinFloor
+	ClaudeAddressHolder    = claudeAddressHolder
 )
 
 // ReleaseAtLeast reports whether a Claude Code release is at or after floor,
@@ -719,6 +723,9 @@ func (p Paths) MemoryAnnounced() string { return p.memoryAnnounced() }
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 
+// UnreadRecordShell is what a script reads its run's records through.
+const UnreadRecordShell = unreadRecordShell
+
 // RecordParts is the parts of h's script that read what the run of session
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
@@ -727,6 +734,12 @@ func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		return before, after // its script owes its stream no reading of a record
 	}
 	return before + recordsDue(), after
+}
+
+// CodexMetaLine is the line Codex opens the rollout of thread with, one of session's.
+func CodexMetaLine(session, thread string) string {
+	return `{"timestamp":"2026-12-16T22:19:32.293Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + session +
+		`","id":"` + thread + `","timestamp":"2026-12-16T22:19:32.289Z"}}` + "\n"
 }
 
 func recordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
@@ -750,7 +763,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
 			copilotJournalAtLaunch(), copilotUsage()
 	case GrokName:
-		return grokRunStart(p), grokDaemonUsage(p)
+		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + grokRunStart(p), grokDaemonUsage(p)
 	case HermesName:
 		return "", hermesRecordLines(p)
 	case KimiName:
@@ -910,3 +923,10 @@ func MuseThreads(p Paths, session string) string {
 	before, _ := museChildUsage(p)
 	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
 }
+
+// ClaudeAddressPin is the step of a Claude Code run's script that writes its
+// addresses into the settings named by $cs.
+var ClaudeAddressPin = claudeAddressPin
+
+// ClaudeAWSPins is what that step writes of AWS's endpoints for routes.
+var ClaudeAWSPins = claudeAWSPins

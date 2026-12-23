@@ -656,3 +656,86 @@ func TestTheNoticeOfAnEndStartsATurnForTheSeatsOtherRole(t *testing.T) {
 		}
 	}
 }
+
+// A SEAT'S OWN TURN THAT ENDS ITS TASK TELLS THE SEAT'S OTHER RUNS, by one notice on the
+// seat's queue that names the turn, asks for nothing whatever else the seat is to the task,
+// and is let through to its own actor. A change that ends nothing, one no turn made and one
+// of a task another seat holds tell its maker nothing; nor is a person told, who has no run.
+//
+// Mutations: tell only what somebody else ended, and the seat's other run works on; mark it
+// as its reporter's too, and the seat starts a turn on its own change; leave the turn out,
+// and the run that made the change is told of it.
+func TestASeatsOwnEndIsForItsOtherRuns(t *testing.T) {
+	t.Parallel()
+	into := func(status worklet.Status) func(*worklet.Task) {
+		return func(task *worklet.Task) { task.Status, task.StatusGroup = status, status.Group() }
+	}
+	cases := map[string]struct {
+		kind         worklet.ChangeKind
+		set          func(*worklet.Task)
+		turn, holder string
+		comment      *worklet.Comment
+		human, told  bool
+	}{
+		"finished":  {kind: worklet.ChangeStatus, set: into(worklet.StatusDone), turn: "turn-1", told: true},
+		"cancelled": {kind: worklet.ChangeStatus, set: into(worklet.StatusCancelled), turn: "turn-1", told: true},
+		"finished with words": {kind: worklet.ChangeStatus, set: into(worklet.StatusDone), turn: "turn-1",
+			comment: &worklet.Comment{ID: "c-1", Body: "shipped", Author: "cy", AuthorKind: worklet.AuthorAgent}, told: true},
+		"removed": {kind: worklet.ChangeRemoved, set: func(*worklet.Task) {}, turn: "turn-1", told: true},
+		"handed on": {kind: worklet.ChangeAssignee, set: func(task *worklet.Task) { task.Assignee = "bo" },
+			turn: "turn-1", told: true},
+		"moved on": {kind: worklet.ChangeStatus, set: into(worklet.StatusInReview), turn: "turn-1"},
+		"no turn":  {kind: worklet.ChangeStatus, set: into(worklet.StatusDone)},
+		"another's": {kind: worklet.ChangeStatus, set: into(worklet.StatusDone), turn: "turn-1",
+			holder: "bo"},
+		"a person": {kind: worklet.ChangeStatus, set: into(worklet.StatusDone), turn: "turn-1", human: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			before := worklet.Task{ID: "t-1", Key: "ENG-1", Project: "ENG", Title: "wire it", Reporter: "cy",
+				Status: worklet.StatusInProgress, StatusGroup: worklet.GroupActive, Assignee: "cy"}
+			if c.holder != "" {
+				before.Assignee = c.holder
+			}
+			after := before
+			c.set(&after)
+			record := parseRecord(worklet.Wake{Kind: c.kind, Before: before, After: after, Comment: c.comment}.Notify(nil))
+			record.Actor, record.ActorKind, record.TurnID = "cy", worklet.AuthorAgent, c.turn
+			reg := registry(t, "ana", "bo", "cy")
+			if c.human {
+				o := &org.Organization{Name: "nimbus",
+					Roles: []*org.Role{{Name: "CY", DeclaredHandle: "cy", Kind: org.KindHuman}}}
+				o.Normalize()
+				reg = notify.NewRegistry(o, nil)
+			}
+			routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record), reg)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			var own []notify.Routed
+			for _, r := range routed {
+				if r.To.Handle == "cy" {
+					own = append(own, r)
+				}
+			}
+			if !c.told {
+				if len(own) != 0 {
+					t.Errorf("its maker is told %+v, want nothing", own)
+				}
+				return
+			}
+			if len(own) != 1 {
+				t.Fatalf("the seat's queue gets %d notices, want one", len(own))
+			}
+			n := own[0]
+			if n.Metadata[worklet.MetaSeatEnd] != string(worklet.SeatEndTold) ||
+				n.Metadata[worklet.MetaEndedIn] != "turn-1" || n.Held || n.Happened == nil {
+				t.Errorf("the seat is told %+v, want an end that starts no turn, made in turn-1", n)
+			}
+			if !(worklet.Prompt{}).WakesActor(n.Inbound) {
+				t.Error("the notice is dropped as the seat's own action")
+			}
+		})
+	}
+}

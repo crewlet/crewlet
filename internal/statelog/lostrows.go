@@ -44,6 +44,19 @@ func LostRowsSaid(lost []LostRows) string {
 	return words.And(said)
 }
 
+// UnreadSaid is what follows [LostRowsSaid] where the logs streams could not be asked, so
+// that a list somebody decides by never reads as whole when it is not; empty for none.
+func UnreadSaid(streams []string) string {
+	if len(streams) == 0 {
+		return ""
+	}
+	said := make([]words.Said, len(streams))
+	for i, stream := range streams {
+		said[i] = words.Said(stream)
+	}
+	return ". Whether this node's rows also hold records that " + words.And(said) + " lost couldn't be read yet"
+}
+
 // RowsTheLogLost is what the rows at checkpoint cp hold of its log that the log,
 // whose stream was created at created, does not; nil where it holds them all, or
 // where nothing can be compared ([CheckpointDiverged]).
@@ -58,6 +71,10 @@ func LostRowsSaid(lost []LostRows) string {
 func RowsTheLogLost(ctx context.Context, log CheckpointLog, node NodeEstate, created time.Time,
 	ends LogEnds, cp Checkpoint) (*LostRows, error) {
 
+	// ONE HELD, THE OTHER GONE: rows below the record that opened their generation keep
+	// what its reanchor kept, though the log holds the one at their checkpoint.
+	opener := cp.Opener.Seq > cp.At.Seq
+	cp = cp.Judged()
 	lost := &LostRows{Stream: cp.At.Stream, To: cp.At.Seq}
 	if cp.At.Seq == 0 {
 		return nil, nil
@@ -69,11 +86,13 @@ func RowsTheLogLost(ctx context.Context, log CheckpointLog, node NodeEstate, cre
 	if err != nil {
 		return nil, err
 	}
-	if found && recorded.about(cp.At, cp.StoredAt) {
+	if found && recorded.about(cp) {
 		return lost, nil
 	}
 	if pastEnd(cp.At.Seq, ends.Last) {
-		lost.From = ends.Last + 1
+		if !opener {
+			lost.From = ends.Last + 1
+		}
 		return lost, nil
 	}
 	check, _, err := compareRecord(ctx, log, cp, ends, nil)

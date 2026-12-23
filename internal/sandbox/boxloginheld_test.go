@@ -175,12 +175,16 @@ func TestALoginNotPutInIsSaid(t *testing.T) {
 }
 
 // A JOB ITS ENTRY'S LOGIN WAS KEPT OUT OF IS NOT ON RECORD AS SIGNED IN BY IT, so
-// nothing of how it ends is counted on the entry's sign-in.
+// nothing of how it ends is counted on the entry's sign-in, and its run is not told
+// that the login is in its box.
 //
-// Mutation: record the entry's sign-in all the same.
+// Mutations, each red: record the entry's sign-in all the same; tell the run by the
+// files its entry names.
 func TestAJobItsLoginWasKeptOutOfIsNotTheEntrys(t *testing.T) {
 	t.Parallel()
-	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	shared := filepath.Join(t.TempDir(), "login.json")
+	writeFile(t, shared, firstLogin)
+	entrys := map[string]string{loginRel: shared}
 	for keptOut, want := range map[string]string{"": "3f9a1c0e22b1d4", loginRel: NoSignIn} {
 		t.Run("kept out for "+keptOut, func(t *testing.T) {
 			t.Parallel()
@@ -188,6 +192,9 @@ func TestAJobItsLoginWasKeptOutOfIsNotTheEntrys(t *testing.T) {
 			relaunchedIn(t, rig, loginLaunch(entrys, false), loginLaunch(entrys, false), FakeLogin{KeptOut: keptOut})
 			if got := rig.get("t1").Launch.SignInID; got != want {
 				t.Errorf("the job is on record as signed in as %q, want %q", got, want)
+			}
+			if told := rig.runner.Started()[1].SeededLogin; told != (keptOut == "") {
+				t.Errorf("the run is told its login is in its box: %v", told)
 			}
 		})
 	}

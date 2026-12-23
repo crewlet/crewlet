@@ -158,6 +158,30 @@ func TestAnObjectPutThroughOneMemberIsWholeThroughEvery(t *testing.T) {
 	}
 }
 
+// A NAME PUT AGAIN HOLDS THE LAST PUT, through whichever member each came: a
+// put's metadata says what it replaces, which a cluster's leader judges before
+// it proposes the write, and one member as it stores it.
+//
+// Mutation: send the metadata over nothing alone, and the second put fails.
+func TestANamePutAgainHoldsTheLastPut(t *testing.T) {
+	f := startFleet(t)
+	buckets := make([]*natsobj.Backend, replicas)
+	for i := range replicas {
+		buckets[i] = f.bucket(t, i)
+	}
+	name := objstore.KeyAt(time.Now()).Name()
+	for n := range 2 * replicas {
+		b := buckets[n%replicas]
+		data := fmt.Appendf(nil, "put %d", n)
+		if err := b.Put(t.Context(), name, bytes.NewReader(data), objstore.PutMeta{}); err != nil {
+			t.Fatalf("put %d of the name: %v", n, err)
+		}
+		if info, err := b.Stat(t.Context(), name); err != nil || info.Digest != objstore.HashOf(data) {
+			t.Fatalf("after put %d the name holds %+v, %v", n, info, err)
+		}
+	}
+}
+
 // AN OBJECT IS READ ACROSS A CHANGE OF ITS STREAM'S LEADER: the leader's member
 // shuts down, handing its leadership over, and a stat and a get through another
 // member, asked at once, answer from the new leader inside the read's deadline.

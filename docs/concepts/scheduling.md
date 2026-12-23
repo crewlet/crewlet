@@ -615,6 +615,11 @@ outlives the node and the turn that set it
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`
   ([Conversation Sessions](conversation-sessions.md#schedules)).
+- **It is on its turn's work item.** A fire's turn is charged to the item the turn
+  that set it was on, or to none where that turn was on none
+  ([Which work a turn is on](turn-engine.md#which-work-a-turn-is-on)). Like any
+  other message about an item, it waits while another run of the seat works on
+  that item.
 - **Cancelled by the seat or a person.** The seat cancels its own, and no other
   seat's, even one it leads or one that works for it. A person reads a seat's pending ones on its
   **Schedules** tab, or every seat's on the company's **Schedules** page (the
@@ -698,7 +703,7 @@ Every other wake comes from a change, so a turn that did not start the work (sea
   - An agent's assignment or filing in a turn somebody woke is worked for that somebody; the history row keeps whom (`working_for`).
   - Work the seat filed for itself is its own, unless filed in a turn for somebody; its own take of an item counts only when made for somebody, so a take-back on its own initiative still works for whoever assigned it before.
 
-The wake is a `work_pickup` naming the item, its status and why it was chosen, stamped with the instant of the change its key names and filed under the item's Worklet conversation (`work:task:<id>`, the key every wake about the item carries), so the turn continues the item's session. It carries that change's log position (`trigger_position`), so the turn reads the item no older, and its completion moves the seat's
+The wake is a `work_pickup` naming the item, its status and why it was chosen, stamped with the instant of the change its key names and filed under the item's Worklet conversation (`work:task:<id>`, the key every wake about the item carries), so the turn continues the item's session; the turn is [charged to the item](turn-engine.md#which-work-a-turn-is-on). It carries that change's log position (`trigger_position`), so the turn reads the item no older, and its completion moves the seat's
 [seen-through mark](event-system.md#inbox-batching--coalescing) on the item, so queued state notices the turn read past start no turn
 ([ADR-0162](../../adr/0162-an-item-in-progress-says-why-it-is-not-moving.md)).
 

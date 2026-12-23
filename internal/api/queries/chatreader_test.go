@@ -25,6 +25,11 @@ func (noReaderViews) Activity(context.Context, string, chatlet.ActivityQuery,
 	return chatlet.Activity{}, errNoReaderViews
 }
 
+func (noReaderViews) Waiting(context.Context, string, chatlet.WaitingQuery,
+	statelog.Freshness) (chatlet.WaitingMessages, error) {
+	return chatlet.WaitingMessages{}, errNoReaderViews
+}
+
 func (noReaderViews) Threads(context.Context, string, chatlet.ThreadsQuery,
 	statelog.Freshness) (chatlet.FollowedThreads, error) {
 	return chatlet.FollowedThreads{}, errNoReaderViews
@@ -72,6 +77,17 @@ func (s *stubChat) Activity(_ context.Context, viewer string, q chatlet.Activity
 		out.Items = []chatlet.ActivityItem{}
 	}
 	out.Served, out.ReadState = chatServed, q.Marks.Known
+	return out, nil
+}
+
+func (s *stubChat) Waiting(_ context.Context, viewer string, q chatlet.WaitingQuery,
+	fresh statelog.Freshness) (chatlet.WaitingMessages, error) {
+	if err := s.asked(viewer, fresh); err != nil {
+		return chatlet.WaitingMessages{}, err
+	}
+	s.waiting = q
+	out := s.waits
+	out.Served = chatServed
 	return out, nil
 }
 

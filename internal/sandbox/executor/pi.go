@@ -179,7 +179,7 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	// said, each step whatever came of the other ([everyStep]); a run killed
 	// outright leaves the put-back to the next run's clear ([homeKeeper]).
 	home := Pi{}.checkoutHome(paths)
-	line(`piput() { %s; }`, everyStep(home.restore(), home.saySkipped()))
+	line(`piput() { %s; }`, home.ended(Pi{}.homeRestore(paths)))
 	line(`piquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; piput; exit "$1"; }`)
 	line(`trap piput EXIT; trap 'piquit 143' TERM; trap 'piquit 130' INT; trap 'piquit 129' HUP`)
 	line(`mkdir -p %s %s || exit 1`, q(paths.PiAgentDir()), q(paths.PiCheckoutSkills()))
@@ -665,6 +665,7 @@ func (Pi) readsCommands() {}
 // removes first ([Pi.artifactDirs]).
 func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	skills := make(map[string]string, len(req.Skills))
 	for _, s := range req.Skills {
 		file, err := skillFile(s.Listed(), s.Description, s.Body)
@@ -733,7 +734,7 @@ func (p Pi) writeExtension(ctx context.Context, box sandbox.Sandbox, paths Paths
 	}
 	settings := piExtensionSettings{System: system, Cap: max(req.Limits.MaxTurns, 0),
 		Required: piRequired(servers), MCPFiles: piMCPFiles(paths), SettingsFiles: piSettingsFiles(paths),
-		Listed: len(skills) > 0, Checkouts: nested}
+		Listed: len(skills) > 0, Checkouts: nested, Record: paths.SessionRecord()}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		settings.Servers = append(settings.Servers, piServer{Name: name, Config: piMCP(servers[name])})
 	}

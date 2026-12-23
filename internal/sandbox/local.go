@@ -438,6 +438,28 @@ func seedCredentials(
 	return seeded
 }
 
+// loginsHeld is the paths of files whose engine-host source is there
+// ([RunRequest.LoginFiles]), and of those that hold a login by their rule
+// ([RunRequest.Logins]): an entry names every file its login may hold, so one
+// nobody signed in to names files too, and a logout leaves a mixed one its
+// settings. ONE THAT CANNOT BE READ OR JUDGED IS NOT NAMED: a run speaks of the
+// login the company set, and nothing here shows that it set one.
+func loginsHeld(files map[string]string, rules map[string]harnessprofile.FileRule) (there, held []string) {
+	for _, rel := range slices.Sorted(maps.Keys(files)) {
+		content, err := os.ReadFile(files[rel]) //nolint:gosec // the entry's own login, at the path its harness keeps it
+		if err != nil {
+			continue
+		}
+		there = append(there, rel)
+		rule := rules[rel]
+		rule.Name = filepath.Base(files[rel])
+		if login, err := rule.HoldsLogin(content); err == nil && login {
+			held = append(held, rel)
+		}
+	}
+	return there, held
+}
+
 // seedLogin seeds one login into a box, every file the shared directory
 // holds of it or none, and reports what it seeded. Each file is handed whole,
 // a mixed one's settings with its login, and held to its login alone
@@ -1537,7 +1559,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	}
 	box := &containerBox{
 		layout: layout, cli: l.cli, container: name,
-		env: spec.Env, credentials: seeded,
+		env: spec.Env, credentials: seeded, secrets: spec.Secrets,
 	}
 	// PROVEN BEFORE THE BOX IS HANDED OUT. Both properties this mode rests
 	// on fail silently and only much later — see verifyMount — so the box is

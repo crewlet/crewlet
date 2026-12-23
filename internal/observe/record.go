@@ -234,9 +234,9 @@ func FeedRow(rec store.EventRecord) livestate.FeedRow {
 		Category: rec.Category, TraceID: rec.TraceID, SpanID: rec.SpanID,
 		ParentSpanID: rec.ParentSpanID, Topic: topic,
 		Failed: rec.Failed,
-		// The row's own copy of the promoted column, which is the same
-		// value [Envelope] reads off the tag.
+		// The row's own copies of the promoted columns, which are the same
+		// values [Envelope] reads off the tags.
 		AgentID: rec.AgentID,
-		MeetID:  rec.Tags["meet_id"],
+		MeetID:  rec.MeetID,
 	}
 }

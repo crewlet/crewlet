@@ -239,6 +239,10 @@ var modelCalls = map[string]modelCall{
 		none: "it builds a request of the launch's model and environment alone, only to " +
 			"take the pins the launch starts Copilot with for the question of where it " +
 			"compacts, a session opened and sent no message, which runs no model"},
+	"internal/sandbox/kept_unread.go:launch": {
+		none: "it builds a request of a launch's fence and drain alone, for the wait for a " +
+			"kept home to ask whether that launch is over; no box is started with it, and it " +
+			"holds no words"},
 	// The summary of a conversation's earlier messages: the cards they showed
 	// read fenced under the call's token, and the summary defused.
 	"internal/assistant/summary.go:summaryRequest": {tests: []string{

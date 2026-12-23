@@ -89,7 +89,7 @@ type memoryLaunch struct {
 	// against.
 	Base map[string]executorkeep.FileBase `json:"base,omitempty"`
 
-	// Installed is each file the run's script installs after the restore
+	// Installed is each skill file the launch wrote and holds
 	// ([memoryStore.Installs]), by its digest: the launch's, as is all of
 	// its directory.
 	Installed map[string]string `json:"installed,omitempty"`
@@ -249,6 +249,14 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		setups := func(p string) bool { return !row.under(row.Carried, row.homeRel(paths, p)) }
 		if slices.ContainsFunc(read.tooLarge, setups) || slices.ContainsFunc(read.unread, setups) {
 			return setupState{}, nil // A FILE NO DIGEST HOLDS cannot be put back as the setup's
+		}
+		// WHAT ANOTHER BOX'S RUN HOLDS A TEXT OF is the setup's, maybe, and not to
+		// be read: the scope is let be while the box is kept, or that text would
+		// be no owner's once it is back.
+		for dir, hides := range read.held {
+			if s, in := row.scopeOf(paths, dir); in && hides {
+				unseen[s.stored()] = true
+			}
 		}
 		out := make(map[string]setupFile, len(read.files))
 		for p := range read.files {
@@ -462,9 +470,47 @@ type memoryRead struct {
 	// never is each path a scope holds that its row never carries
 	// ([executorkeep.LeftNeverCarried] where it lies in a carried entry).
 	never []string
+
+	// held is each directory of a skill a run holds the file of, this box's or
+	// another's ([writeRunSkills]), and whether the hold keeps a text that stood
+	// there. The file is the run's, so it is in none of the above, but in
+	// heldText, by its digest: "" past the per-file bound, "-" unread.
+	held     map[string]bool
+	heldText map[string]string
+
+	// copied is each directory a run's copy of a repository's skill lies in, or
+	// lay in and left what nobody landed ([copyLists]): in held too, and none of
+	// its files in any of the above.
+	copied map[string]bool
 }
 
-// listed is every path the listing named.
+// inHeld reports whether p lies in a directory of held ([memoryRead.held]).
+func inHeld(held map[string]bool, p string) bool {
+	for dir := range held {
+		if within(p, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// isHeldText reports whether f, a path under the box's home, is the file of a
+// skill of held, or lies in a directory of copied.
+func (m memoryRead) isHeldText(row memoryStore, paths Paths, f string) bool {
+	for dir := range m.copied {
+		if within(f, row.homeRel(paths, dir)) {
+			return true
+		}
+	}
+	for p := range m.heldText {
+		if row.homeRel(paths, p) == f {
+			return true
+		}
+	}
+	return false
+}
+
+// listed is every path the listing named, but a held skill's file.
 func (m memoryRead) listed() map[string]bool {
 	out := make(map[string]bool, len(m.files)+len(m.tooLarge)+len(m.unread))
 	for p := range m.files {
@@ -490,6 +536,9 @@ func (m memoryRead) asLeft(p string) setupFile {
 type memoryListScope struct {
 	dir, stored, checkout, parent, key string
 	besideAlone, file                  bool
+
+	// skills is a scope runs' own skills may stand in ([heldSkillsShell]).
+	skills bool
 
 	// enter is a take's listing, which reads the files behind a link at the
 	// scope as the harness does ([listTaken]). Every other names the link
@@ -602,7 +651,14 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		if s.above {
 			missing = `; else reached ` + q(s.dir)
 		}
-		list := `if [ -d ` + q(s.dir) + ` ]; then ` + files(s.dir, `"$each"`) + find(s) + q(s.dir) + ` ! -type d` +
+		// A COPIED SKILL IS NOT WALKED: it is no owner's here, and as many as other
+		// runs' repositories hold would take the bounds from the seat's.
+		passing, passed := "", ""
+		if s.skills {
+			passing, passed = `set --; `+eachCopied(s.dir, `set -- "$@" -path `+q(s.dir)+`/"$(printf '%s\n' "${skc##*/}" | `+
+				`sed 's/[][*?\\]/\\&/g')" -prune -o; `), ` "$@"`
+		}
+		list := `if [ -d ` + q(s.dir) + ` ]; then ` + passing + files(s.dir, `"$each"`) + find(s) + q(s.dir) + passed + ` ! -type d` +
 			`; elif [ -L ` + q(s.dir) + ` ]; then ` + linked + missing + `; fi`
 		if s.file {
 			// A FILE SCOPE IS ITS ONE PATH, never walked: what stands there is
@@ -664,7 +720,8 @@ func memoryListScopes(paths Paths, row memoryStore, places map[string]string,
 			continue
 		}
 		s := memoryListScope{dir: cmp.Or(dir, "."), stored: sc.stored(),
-			checkout: sc.inCheckout(paths, path.Join(row.Root(paths), dir)), file: sc.File}
+			checkout: sc.inCheckout(paths, path.Join(row.Root(paths), dir)), file: sc.File,
+			skills: sc.Shared && sc.Kind == executorkeep.FileSkill}
 		if sc.Key != nil {
 			s.parent, s.besideAlone = sc.at(), unlooked
 			if ok {
@@ -822,16 +879,36 @@ func listTaken(ctx context.Context, box sandbox.Sandbox, paths Paths, row memory
 // bounds, reading at most [memoryListingMaxBytes] of the listing.
 func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, places map[string]string,
 	scopes []memoryListScope, each string, bounds memoryBounds) (memoryRead, error) {
-	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.WorkDir(), paths.memoryListing(), scopes, each, bounds),
-		"listing the seat's memory"); err != nil {
-		return memoryRead{}, err
+	cmd := memoryListCommand(row.Root(paths), paths.WorkDir(), paths.memoryListing(), scopes, each, bounds)
+	// NAMED BEFORE THE LISTING AND AFTER: a hold taken or let go of while it
+	// reads is in one of the two, so no run's text is read as anybody's own.
+	if held := heldSkillsShell(row.Root(paths), scopes); held != "" {
+		cmd = held + "( " + cmd + "\n) > /dev/null; mlr=$?; " + held + "exit \"$mlr\""
+	}
+	res, err := box.Exec(ctx, cmd, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return memoryRead{}, fmt.Errorf("executor: listing the seat's memory: %w", err)
 	}
 	body, err := box.OpenFile(ctx, paths.memoryListing())
 	if err != nil {
 		return memoryRead{}, fmt.Errorf("executor: reading the listing of the seat's memory: %w", err)
 	}
 	defer func() { _ = body.Close() }()
-	read := memoryRead{files: map[string]string{}, executable: map[string]bool{}}
+	read := memoryRead{files: map[string]string{}, executable: map[string]bool{}, held: map[string]bool{},
+		heldText: map[string]string{}, copied: map[string]bool{}}
+	for said := range strings.SplitSeq(res.Stdout, "\x00") {
+		if said == "" {
+			continue
+		}
+		dir := said[1:]
+		read.held[dir] = read.held[dir] || said[0] == 'O'
+		if said[0] == 'C' {
+			read.copied[dir] = true
+		}
+	}
 	for _, s := range scopes {
 		if !s.besideAlone {
 			read.unlisted = append(read.unlisted, s.stored)
@@ -870,9 +947,23 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			continue
 		}
 		rel = row.toStored(rel, places)
+		if inHeld(read.copied, rel) {
+			continue
+		}
 		if _, in := row.scopeOf(paths, rel); !in {
-			if row.inScope(rel) {
+			if row.inScope(rel) && !slices.ContainsFunc(strings.Split(rel, "/"), skillRecord) {
 				read.never = append(read.never, rel)
+			}
+			continue
+		}
+		if _, held := read.held[path.Dir(rel)]; held && path.Base(rel) == executorkeep.SkillFile {
+			switch rec.kind {
+			case 'F':
+				read.heldText[rel] = executorkeep.FileDigest(rec.content)
+			case 'B':
+				read.heldText[rel] = ""
+			default:
+				read.heldText[rel] = "-"
 			}
 			continue
 		}
@@ -1066,6 +1157,9 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		if sides, err = homeSides(ctx, box, paths.Home, row.scopeParents(paths, nil)); err != nil {
 			return memoryCleared{}, err
 		}
+		if err = r.letGoOfDeadSkills(ctx, box, paths, row, notInside(sides)); err != nil {
+			return memoryCleared{}, err
+		}
 		if setup.setupState, err = memorySetup(ctx, box, paths, row, req.MemorySetup, notInside(sides)); err != nil {
 			return memoryCleared{}, err
 		}
@@ -1160,12 +1254,17 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		}
 	}
 	logLeftAlone(ctx, box, r.harness.Name(), left)
+	unseen := slices.DeleteFunc(slices.Sorted(maps.Keys(setup.Unseen)),
+		func(s string) bool { return slices.Contains(setup.uncleared, s) })
+	logLeft(ctx, box, r.harness.Name(), unseen, "what the box's setup left there could not be read as the box was made (hidden, or "+
+		"another run's skill stood over it): while this box is kept the seat's files are neither put there nor taken from there, "+
+		"and a new box gets them again")
 	if setup.Files == nil {
 		return setup, nil
 	}
 	alone := notInside(sides)
 	maps.Copy(alone, setup.Unseen)
-	lost, _, err := r.clearShared(ctx, box, paths, row, &req, setup.Files, alone)
+	lost, _, err := r.clearShared(ctx, box, paths, row, setup.Files, alone)
 	maps.Copy(setup.Lost, lost)
 	return setup, err
 }
@@ -1385,6 +1484,7 @@ func (r *Runner) priorPlaces(ctx context.Context, box sandbox.Sandbox, paths Pat
 // clear keeps them. A record not the engine's or refused, or no listing, is
 // [sandbox.ErrSetupUnknown]; a box that did not answer, the read's error.
 func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) (sandbox.SetupReverted, error) {
+	box = homeFiles(box)
 	if !r.RevertsSetup() {
 		return sandbox.SetupReverted{}, nil
 	}
@@ -1392,6 +1492,9 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	paths := PathsFor(box)
 	outside, err := row.scopesOutside(ctx, box, paths, nil)
 	if err != nil {
+		return sandbox.SetupReverted{}, err
+	}
+	if err = r.letGoOfDeadSkills(ctx, box, paths, row, outside); err != nil {
 		return sandbox.SetupReverted{}, err
 	}
 	setup, err := memorySetup(ctx, box, paths, row, sandbox.MemorySetup{From: from}, outside)
@@ -1404,7 +1507,7 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	// WHAT THE REVERT PASSES OVER IS UNSEEN FROM HERE ON: the steps may bring it
 	// back into the home with the seat's restored files in it.
 	maps.Copy(outside, setup.Unseen)
-	lost, hidden, err := r.clearShared(ctx, box, paths, row, nil, setup.Files, outside)
+	lost, hidden, err := r.clearShared(ctx, box, paths, row, setup.Files, outside)
 	unseen := sharedOf(paths, row, outside)
 	for _, s := range hidden {
 		unseen[s] = true
@@ -1422,19 +1525,38 @@ func (r *Runner) RevertsSetup() bool {
 
 var _ sandbox.SetupReverter = (*Runner)(nil)
 
+// letGoOfDeadSkills puts back what stood at each skill of row's shared scopes
+// that only dead runs still hold ([dropDeadSkills]), before a listing: a dead
+// run's text is no owner's, and what it held is. One that will not go back is
+// left held, so passed over, and logged. A scope of outside is not the box's.
+func (r *Runner) letGoOfDeadSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	outside map[string]bool) error {
+	for _, s := range sharedListScopes(paths, row, outside) {
+		if !s.skills {
+			continue
+		}
+		dir := path.Join(row.Root(paths), s.dir)
+		res, err := sourced(ctx, box, paths, dropDeadSkills(dir))
+		if err != nil {
+			return fmt.Errorf("executor: letting go of the skills dead runs hold in %s: %w", dir, err)
+		}
+		logHoldSaid(ctx, "skills", dir, res.Stderr)
+	}
+	return nil
+}
+
 // clearShared empties row's shared scopes in box of everything no owner is
 // shown to own, ON A FIRST LAUNCH TOO: what another seat or an older build
 // left there would otherwise load into this seat's run, and be taken for its
 // own. Kept are the harness's own files ([memoryStore.Others]) and its state
-// ([memoryStore.Never]), what the run's script installs ([memoryStore.Installs]),
-// and the box's setup (setup, [memorySetup]) as [judgeSetup] finds it; a
-// revert (req nil) keeps no install, which the run's script writes after the
-// restore. A directory emptied is removed; a scope in a checkout is the
+// ([memoryStore.Never]), every skill another box's run holds, whose own it puts
+// back ([memoryRead.held]), and the box's setup (setup, [memorySetup]) as
+// [judgeSetup] finds it. A directory emptied is removed; a scope in a checkout is the
 // repository's, and one of alone not the box's ([memoryStore.scopesOutside]) or of
 // a setup no listing saw ([setupState.Unseen]): none is touched. It answers the
 // scopes whose setup was lost, and those hidden from above.
 func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	req *sandbox.RunRequest, setup map[string]setupFile, alone map[string]bool) (lost map[string]bool, hidden []string, err error) {
+	setup map[string]setupFile, alone map[string]bool) (lost map[string]bool, hidden []string, err error) {
 	setup = maps.Clone(setup)
 	maps.DeleteFunc(setup, func(f string, _ setupFile) bool {
 		s, in := row.scopeOfHome(paths, f)
@@ -1464,12 +1586,6 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 			return nil, nil, err
 		}
 	}
-	var installs map[string]string
-	if row.Installs != nil && req != nil {
-		if installs, err = row.Installs(*req); err != nil {
-			return nil, nil, err
-		}
-	}
 	root := row.Root(paths)
 	listed := read.listed()
 	// WHAT STANDS WHERE THE SETUP HAD A DIRECTORY, a link to one included, is
@@ -1483,7 +1599,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	kept := map[string]bool{}
 	for p := range listed {
 		at := row.homeRel(paths, p)
-		kept[p] = keepSetup[at] || (!setupDirs[at] && (seeded[p] || installedIn(installs, p)))
+		kept[p] = keepSetup[at] || inHeld(read.held, p) || (!setupDirs[at] && seeded[p])
 	}
 	// A SKILL NO OWNER NAMES GOES WHOLE, its never-listed state (.git, its
 	// dependencies) with it, unless something kept lies under it.
@@ -1591,6 +1707,8 @@ func judgeSetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 		switch want := setup[f]; {
 		case slices.Contains(found.hidden, scope.stored()):
 			lost[scope.stored()] = true
+		case found.isHeldText(row, paths, f): // its run puts the setup's back
+			keep[f] = true
 		case inPlace[f] && inBox[f] == want:
 			keep[f] = true
 		case copies[f] == want:
@@ -1756,10 +1874,11 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		_, isDelivered := rec.Delivered[f.Path]
 		scope, in := row.scopeOf(paths, f.Path)
 		at, placed := row.toBox(f.Path, placing.places)
-		if (isDelivered || linked(f.Path) || installedIn(rec.Installed, f.Path)) && scope.Kind == executorkeep.FileSkill {
+		runs := installedIn(rec.Installed, f.Path) || inHeld(delivered.held, f.Path)
+		if (isDelivered || linked(f.Path) || runs) && scope.Kind == executorkeep.FileSkill {
 			rec.skip(f)
 		}
-		if !in || !placed || isDelivered || linked(f.Path) || installedIn(rec.Installed, f.Path) ||
+		if !in || !placed || isDelivered || linked(f.Path) || runs ||
 			slices.Contains(closed, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
 		}
@@ -1868,8 +1987,8 @@ func writeMemoryLaunch(ctx context.Context, box sandbox.Sandbox, paths Paths, re
 	return memoryLaunchDigest(raw), nil
 }
 
-// installedIn reports whether p lies in a directory the run's script
-// installs, of installed ([memoryLaunch.Installed]).
+// installedIn reports whether p lies in the directory of a skill the launch
+// wrote, of installed ([memoryLaunch.Installed]).
 func installedIn(installed map[string]string, p string) bool {
 	for i := range installed {
 		if within(p, path.Dir(i)) {
@@ -2119,21 +2238,23 @@ func throughDelivered(delivered map[string]string, p string) bool {
 
 // behindLinks is what of a seat's stored set a run put behind a link below a
 // scope, which no listing follows: each such link, or whatever else that is no
-// file, and each skill any part of which lies there.
+// file, and each skill any part of which lies there. A skill another run holds
+// ([memoryRead.held]) hides the seat's as a link does.
 type behindLinks struct {
 	links, skills []string
+	held          map[string]bool
 	skillOf       func(p string) (string, bool)
 }
 
-// keptBehind is [behindLinks] of unread, the paths a take could not read, over
-// base, what the launch restored. A skill is ONE ENTRY ([executorkeep.SkillDir]):
+// keptBehind is [behindLinks] of read, what a take listed, over base, what the
+// launch restored. A skill is ONE ENTRY ([executorkeep.SkillDir]):
 // half of one, its text newer than the files it names, is no skill the seat ever
 // had, so it is kept as it was stored, whole, and the rest of the scope is taken.
-func keptBehind(unread []string, base map[string]executorkeep.FileBase) behindLinks {
-	b := behindLinks{skillOf: func(p string) (string, bool) {
+func keptBehind(read memoryRead, base map[string]executorkeep.FileBase) behindLinks {
+	b := behindLinks{held: read.held, skillOf: func(p string) (string, bool) {
 		return executorkeep.SkillDir(p, func(f string) bool { _, ok := base[f]; return ok })
 	}}
-	for _, u := range unread {
+	for _, u := range slices.Concat(read.unread, slices.Collect(maps.Keys(read.held))) {
 		hides := false
 		for p := range base {
 			if !within(p, u) {
@@ -2154,7 +2275,7 @@ func keptBehind(unread []string, base map[string]executorkeep.FileBase) behindLi
 // holds reports whether p, stored, is kept as it was: behind a link, or part of
 // a skill some of which is.
 func (b behindLinks) holds(p string) bool {
-	if slices.ContainsFunc(b.links, func(l string) bool { return within(p, l) }) {
+	if slices.ContainsFunc(b.links, func(l string) bool { return within(p, l) }) || inHeld(b.held, p) {
 		return true
 	}
 	dir, ok := b.skillOf(p)
@@ -2187,6 +2308,7 @@ func memoryLaunchDigest(raw []byte) string {
 // of a restore takes nothing.
 func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []string,
 	room sandbox.MemoryRoom) (sandbox.MemoryTake, error) {
+	box = homeFiles(box)
 	row, on := memoryOf(r.harness.Name())
 	if !on {
 		return sandbox.MemoryTake{}, nil
@@ -2321,8 +2443,8 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			return true, true
 		}
 		if installedIn(rec.Installed, p) {
-			was, installed := rec.Installed[p]
-			return true, !installed || not(was)
+			_, installed := rec.Installed[p] // judged below: the home's own is back at it
+			return true, !installed
 		}
 		if was, ok := rec.Setup[row.homeRel(paths, p)]; ok {
 			return true, not(was.Digest)
@@ -2350,11 +2472,14 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			take.LeftOut.Add(p, executorkeep.LeftDelivered)
 		}
 	}
-	held := keptBehind(read.unread, rec.Base)
+	held := keptBehind(read, rec.Base)
 	for _, p := range held.named() {
 		// NOT UNLISTED, which holds no removal: what the turn took out of a note
 		// may lie behind the link alone, and the next launch replaces the link.
 		take.LeftOut.Add(p, executorkeep.LeftUntaken)
+	}
+	if err = r.nameChangedSkills(ctx, box, paths, rec.Installed, read, &take); err != nil {
+		return sandbox.MemoryTake{}, err
 	}
 	launched := maps.Clone(rec.Delivered)
 	if launched == nil {
@@ -2522,6 +2647,30 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 	}
 	return take, nil
+}
+
+// nameChangedSkills names in take each of installed, the skill files the
+// launch wrote, that is not told to read as written when the run gave it up
+// ([Paths.RunSkillsUnchanged]): a note's text may have gone into one, and the
+// home's own stands there since. Where nothing gave it up, a killed run's, the
+// file still stands as the run left it and is judged as it reads.
+func (r *Runner) nameChangedSkills(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	installed map[string]string, read memoryRead, take *sandbox.MemoryTake) error {
+	if len(installed) == 0 {
+		return nil
+	}
+	raw, err := readIfAny(ctx, box, paths, paths.RunSkillsUnchanged())
+	if err != nil {
+		return fmt.Errorf("executor: reading which of the run's skills it left as they were: %w", err)
+	}
+	unchanged := strings.Split(string(raw), "\n")
+	for _, p := range slices.Sorted(maps.Keys(installed)) {
+		text, stands := read.heldText[p]
+		if !slices.Contains(unchanged, path.Base(path.Dir(p))) && (!stands || text != installed[p]) {
+			take.LeftOut.Add(p, executorkeep.LeftDelivered)
+		}
+	}
+	return nil
 }
 
 // MemoryPlaces is each directory the runner's harness keeps the seat's memory

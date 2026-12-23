@@ -514,20 +514,23 @@ func canonicalKind(kind Kind) types.ChannelKind {
 // roomLine is [roomLabel] naming the room (package named), so a line about
 // the wake links to it.
 func roomLine(n *Notify) named.Line {
-	return named.Words("").Name(named.RoomRef(n.ChannelID, roomLabel(n)))
+	return named.Words("").Name(named.RoomRef(n.ChannelID, roomLabel(n.ChannelName, n.ChannelKind)))
 }
 
-// roomLabel is how a room is named in a notification's subject line.
+// NamedRoom is c as a line names it ([roomLabel]).
+func NamedRoom(c Channel) named.Ref { return named.RoomRef(c.ID, roomLabel(c.Name, c.Kind)) }
+
+// roomLabel is how a line names a room.
 //
 // THE NAME WITH ITS SIGIL where there is one, because `#launch` is what a
 // person would write and what the agent has to recognise in the conversation.
 // A direct conversation has no name at all, and its id is not one — so it is
 // described by what it IS rather than rendered as a uuid nobody can place.
-func roomLabel(n *Notify) string {
-	if n.ChannelName != "" {
-		return "#" + n.ChannelName
+func roomLabel(name string, kind Kind) string {
+	if name != "" {
+		return "#" + name
 	}
-	if n.ChannelKind.Direct() {
+	if kind.Direct() {
 		return "a direct conversation"
 	}
 	return "a chat room"

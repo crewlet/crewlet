@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsinflight"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -56,6 +58,19 @@ func (b *Backend) pieceTake(dataBytes int) int {
 	}
 	return jsapi.RequestBytes(dataBytes)
 }
+
+// objectHeader is the header every piece of a put names its object in, as the
+// object's metadata subject ends ([nameToken]).
+//
+// THE PIECES' OWN WORD FOR WHOSE THEY ARE. Without it only the metadata joins
+// them to a name, and a copy of the bucket that lost the metadata's block file
+// shows a finished object as an upload that never finished. The collector then
+// asks what still names the object ([objstore.Pending]) before it takes the
+// pieces from every copy. ON EVERY PIECE, about 90 bytes beside each 128 KiB: a
+// copy that lost more than one file may have lost any. A NEW SPELLING KEEPS THE
+// HEADER'S NAME: a build that cannot read what it says keeps the pieces, and
+// one that finds no such header does not ([objstore.Pending.Unreadable]).
+const objectHeader = "Crewlet-Object"
 
 // purgeWait bounds each step of a failed put's clean-up: the wait for the
 // acknowledgements still out, and each purge after it.
@@ -179,6 +194,12 @@ type put struct {
 	// is not held a purge's [purgeWait] on a connection that answers
 	// nothing.
 	metaOut, piecesOut bool
+	// metaOwed is whether the metadata was sent and nothing has yet said
+	// that the stream stored it, or never will: it may be stored later.
+	metaOwed bool
+	// refused is why the leader did not store the metadata it was last sent,
+	// where the name held something else ([put.publishMeta]).
+	refused error
 }
 
 // run publishes r's pieces and then the metadata naming them, and answers once
@@ -187,6 +208,7 @@ func (p *put) run(ctx context.Context, r io.Reader, m objstore.PutMeta) error {
 	body := objstore.ContextReader(ctx, r)
 	buf := make([]byte, p.size)
 	digest := sha256.New()
+	whose := nats.Header{objectHeader: []string{nameToken(p.name)}}
 	var size uint64
 	var chunks uint32
 	for {
@@ -205,7 +227,8 @@ func (p *put) run(ctx context.Context, r io.Reader, m objstore.PutMeta) error {
 		}
 		if n > 0 {
 			_, _ = digest.Write(buf[:n])
-			if err := p.publish(ctx, &nats.Msg{Subject: pieceSubject(p.nuid), Data: buf[:n]}, false); err != nil {
+			if err := p.publish(ctx, &nats.Msg{Subject: pieceSubject(p.nuid), Header: whose, Data: buf[:n]},
+				false); err != nil {
 				return err
 			}
 			size += uint64(n)
@@ -237,19 +260,64 @@ func (p *put) run(ctx context.Context, r io.Reader, m objstore.PutMeta) error {
 	if err != nil {
 		return fmt.Errorf("encode its metadata: %w", err)
 	}
-	msg := nats.NewMsg(metaSubject(p.name))
-	msg.Header.Set(jetstream.MsgRollup, jetstream.MsgRollupSubject)
-	msg.Data = data
-	if err := p.publish(ctx, msg, true); err != nil {
-		return err
-	}
-	if err := p.wait(ctx, func() bool { return p.out == 0 }); err != nil {
+	if err := p.nameObject(ctx, data); err != nil {
 		return err
 	}
 	p.mu.Lock()
 	p.timer.Stop()
 	p.mu.Unlock()
 	return nil
+}
+
+// nameObject publishes meta, the put's metadata, OVER WHAT THE NAME HOLDS NOW
+// and never over what comes after: over nothing first, all a key put once ever
+// needs, and over what the leader holds where that is refused, an earlier put's.
+//
+// Sent with the rollup alone, the metadata of a put that failed on a link that
+// stopped carrying replaced a later put's once the link moved again, and the
+// file then named the failed put's pieces, already purged.
+func (p *put) nameObject(ctx context.Context, meta []byte) error {
+	err := p.publishMeta(ctx, meta, 0)
+	if !outOfDate(err) {
+		return err
+	}
+	_, over, err := p.b.metaAt(ctx, p.name)
+	if err != nil && !errors.Is(err, objstore.ErrNotFound) && !errors.Is(err, objstore.ErrCorrupt) {
+		return fmt.Errorf("read what the name holds: %w", err)
+	}
+	return p.publishMeta(ctx, meta, over)
+}
+
+// publishMeta publishes meta where the newest message under the name is at the
+// stream sequence over, none for zero, and answers the leader's refusal where
+// it is not. A refusal while another write to the name is in flight compared
+// nothing and is waited out ([jsinflight.Decide]).
+func (p *put) publishMeta(ctx context.Context, meta []byte, over uint64) error {
+	return jsinflight.Decide(ctx, jsapi.Budget(p.b.js, 0), func(ctx context.Context) error {
+		msg := nats.NewMsg(metaSubject(p.name))
+		msg.Header.Set(jetstream.MsgRollup, jetstream.MsgRollupSubject)
+		msg.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(over, 10))
+		msg.Data = meta
+		p.mu.Lock()
+		p.refused = nil
+		p.mu.Unlock()
+		if err := p.publish(ctx, msg, true); err != nil {
+			return err
+		}
+		if err := p.wait(ctx, func() bool { return p.out == 0 }); err != nil {
+			return err
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.refused
+	})
+}
+
+// outOfDate is whether err is the leader's answer to metadata sent over
+// another message than the name's newest.
+func outOfDate(err error) bool {
+	var api *jetstream.APIError
+	return errors.As(err, &api) && api.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence
 }
 
 // publish sends msg — the put's metadata where meta — once its share is taken
@@ -265,7 +333,7 @@ func (p *put) publish(ctx context.Context, msg *nats.Msg, meta bool) error {
 	}
 	p.mu.Lock()
 	if meta {
-		p.metaOut = true
+		p.metaOut, p.metaOwed = true, true
 	} else {
 		p.piecesOut = true
 	}
@@ -291,10 +359,22 @@ func (p *put) publish(ctx context.Context, msg *nats.Msg, meta bool) error {
 
 // answered is the broker's answer to one message: its acknowledgement, or err
 // — the stream refused it, the connection lost it, or the put gave up on it
-// ([jetstream.JetStream.CleanupPublisher]) — which fails the put at once.
+// ([jetstream.JetStream.CleanupPublisher]) — which fails the put at once, but
+// for metadata refused over what the name holds, which [put.publishMeta] reads.
 // Called once for each message the publish sent, msg, so its take of the
 // window comes back exactly once.
 func (p *put) answered(msg *nats.Msg, err error) {
+	refused := outOfDate(err) || jsinflight.InFlight(err)
+	p.mu.Lock()
+	// ANY OTHER ERROR DECIDES NOTHING: a connection lost, above all, whose
+	// broker may yet read what was sent on it.
+	if err == nil || refused || jsprovision.StreamFull(err) {
+		p.metaOwed = false
+	}
+	if refused {
+		p.refused, err = err, nil
+	}
+	p.mu.Unlock()
 	p.settle(msg)
 	if err != nil {
 		p.cancel(err)
@@ -372,12 +452,13 @@ func (p *put) wait(ctx context.Context, ready func() bool) error {
 // ctx ends with nothing the put's caller does: the failure is often the
 // caller giving up. It waits up to [purgeWait] for acknowledgements still out
 // (purged before them, a put through a leaf had pieces land after the purge),
-// purges the METADATA FIRST where published, since one whose acknowledgement
-// was lost may have landed and would name pieces the next purge removes, then
-// the pieces, each within [purgeWait]. A piece a very slow or thawed link
-// delivers after that is an unfinished upload the collector abandons a day
-// later ([Backend.Pending]). A piece refused because the bucket holds its
-// whole reservation fails the put at once, answered as [objstore.ErrFull].
+// takes the METADATA back FIRST where published ([put.unname]), then the
+// pieces, each within [purgeWait]. METADATA IT CANNOT TAKE BACK KEEPS ITS
+// PIECES, an object whole under a name no row holds, until a put of the name
+// replaces it or the collector deletes it. A piece a very slow or thawed link
+// delivers after the purge is an unfinished upload ([Backend.Pending]). A piece
+// refused because the bucket holds its whole reservation fails the put at
+// once, answered as [objstore.ErrFull].
 func (p *put) clean(ctx context.Context) {
 	p.mu.Lock()
 	if p.timer != nil {
@@ -391,10 +472,12 @@ func (p *put) clean(ctx context.Context) {
 	metaOut, piecesOut := p.metaOut, p.piecesOut
 	p.mu.Unlock()
 	if metaOut {
-		if err := p.purge(ctx, metaSubject(p.name)); err != nil {
+		if err := p.unname(ctx); err != nil {
 			log.WarnContext(ctx, "natsobj_put_cleanup_failed", "name", p.name, "subject", metaSubject(p.name),
-				"error", err.Error(), "detail", "a failed put's metadata may still name its "+
-					"pieces; the collector deletes an object no row names a day after it was written")
+				"error", err.Error(), "detail", "a failed put's metadata may name its pieces, "+
+					"now or once it is stored, so they are kept; the collector takes what no "+
+					"row names a day later")
+			return
 		}
 	}
 	if !piecesOut {
@@ -407,7 +490,38 @@ func (p *put) clean(ctx context.Context) {
 	}
 }
 
-// purge removes every message on subject, within [purgeWait].
+// unname purges the metadata this put stored, if it landed, within [purgeWait].
+//
+// WHAT THE LEADER HOLDS IS READ FIRST, and the purge bounded to it as a
+// delete's is ([Backend.purgeThrough]): a purge by the name alone, sent on a
+// link that stopped carrying, is applied once the link moves again, and took
+// the metadata of a later put that had finished meanwhile. An acknowledgement
+// that was lost is why the read is needed: it is where the sequence was.
+//
+// METADATA STILL OWED AN ANSWER, and not under the name, is an error: a link
+// that moves again as the leader is asked delivers it after the leader's answer,
+// and it would name pieces already purged. NOTED BEFORE THE READ: an answer that
+// comes after says it is stored now, not that the read saw it.
+func (p *put) unname(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, purgeWait)
+	defer cancel()
+	p.mu.Lock()
+	owed := p.metaOwed
+	p.mu.Unlock()
+	info, seq, err := p.b.metaAt(ctx, p.name)
+	switch {
+	case err == nil && info.NUID == p.nuid:
+		return p.b.purgeThrough(ctx, metaSubject(p.name), seq)
+	case err != nil && !errors.Is(err, objstore.ErrNotFound) && !errors.Is(err, objstore.ErrCorrupt):
+		return err
+	case owed:
+		return errors.New("the stream has not answered for it, and may store it yet")
+	}
+	return nil
+}
+
+// purge removes every piece on subject, within [purgeWait]: no bound is
+// needed, since a NUID is one put's.
 func (p *put) purge(ctx context.Context, subject string) error {
 	ctx, cancel := context.WithTimeout(ctx, purgeWait)
 	defer cancel()

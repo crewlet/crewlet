@@ -41,7 +41,36 @@ type loginHolder interface {
 
 	// LoginAddresses is each address the login the box holds came with at rel.
 	LoginAddresses(rel string) []string
+
+	// LoginGiven reports whether the box was given a login: a file of one was
+	// written into it, not only named, as an entry's nobody signed in to is, and
+	// not kept out of it or failed.
+	LoginGiven() bool
 }
+
+// launchSeeded reports whether req's launch put its entry's login into box, which
+// signs its job in there ([RunRequest.SeededLogin], [PointAsk.SeededLogin]).
+func launchSeeded(req LaunchRequest, box Sandbox) bool {
+	holder, holds := Inner(box).(loginHolder)
+	return holds && len(req.Spec.CredentialFiles) > 0 && holder.LoginGiven()
+}
+
+// givenLogin is [loginHolder.LoginGiven] by a box's record: a file that was not
+// there to write has no digest.
+func givenLogin(seeded map[string]seededCredential) bool {
+	for _, rec := range seeded {
+		if rec.Seed != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// LoginGiven implements [loginHolder].
+func (b *directBox) LoginGiven() bool { return givenLogin(b.credentials) }
+
+// LoginGiven implements [loginHolder].
+func (b *containerBox) LoginGiven() bool { return givenLogin(b.credentials) }
 
 // droppedLogin is what a box's logins held as they were taken out of it, for the
 // scrub of the job that continues there ([Coordinator.sealHanded]): the session it
@@ -66,7 +95,7 @@ type droppedLogin struct {
 // WHOSE A FILE IS GOES BY THE SIGN-IN, not the entry's name: one entry signed in
 // anew is another, and two entries on one login are the same.
 func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior PriorBox, box Sandbox) (droppedLogin, error) {
-	holder, holds := box.(loginHolder)
+	holder, holds := Inner(box).(loginHolder)
 	switch {
 	case !holds:
 		return droppedLogin{}, nil
@@ -92,7 +121,7 @@ func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior 
 // ENDS THE LAUNCH. A file is looked at only where it may name an address of one.
 func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, box Sandbox, stepped bool) (droppedLogin, error) {
 	var dropped droppedLogin
-	holder, holds := box.(loginHolder)
+	holder, holds := Inner(box).(loginHolder)
 	if holds && stepped {
 		var err error
 		if dropped, err = holder.HoldSeeded(ctx, req.Spec.CredentialFiles, req.Spec.CredentialRules, req.Spec.LoginPaths); err != nil {

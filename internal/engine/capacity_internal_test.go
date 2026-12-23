@@ -2774,7 +2774,7 @@ func TestOnlyAPeerAtALaterGenerationHasReanchoredTheStream(t *testing.T) {
 			"vectors": {Generation: 9, AppliedThrough: 900},
 		}},
 	}
-	got := reanchoredPeers(rows, "tracker", 3, "self", nil)
+	got := reanchoredPeers(rows, "tracker", pastRows{own: 3}, nil, "self", nil)
 	want := []string{"already-reanchored", "reanchored-onto-an-empty-log"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("re-anchored peers = %v, want exactly %v: this node is not its own "+
@@ -2782,6 +2782,43 @@ func TestOnlyAPeerAtALaterGenerationHasReanchoredTheStream(t *testing.T) {
 			"re-anchored the stream, and one at a LATER generation has — a second "+
 			"independent reanchor would keep a different prefix under the same "+
 			"number", got, want)
+	}
+}
+
+// ON A LOG BUILT AGAIN THE NUMBERS START AGAIN. A peer at 1 of the new stream is past rows
+// that stood at 3 of the old one, and so is one whose opener the log holds. A node that
+// came up on the new stream with no rows re-anchored nothing, and one at 1 of the old
+// stream isn't past them either. An evicted peer counts as neither.
+//
+// Mutations: compare the new stream's numbers with the rows' own; count a node at 0; take
+// a peer on the old stream for one on the new; leave out who only opened; count an evicted.
+func TestOnALogBuiltAgainAnyOfItsNumbersIsPastTheRows(t *testing.T) {
+	t.Parallel()
+	old := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	anew := old.Add(time.Hour)
+	row := func(node string, gen uint32, stream time.Time) coord.NodePositions {
+		return coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{
+			"tracker": {Generation: gen, StreamCreatedAt: stream}}}
+	}
+	rows := []coord.NodePositions{row("self", 3, old), row("on-the-new", 1, anew), row("fresh", 0, anew),
+		row("below-on-the-old", 1, old), row("above-on-the-old", 4, old), row("evicted", 1, anew)}
+	openers := map[uint32]string{1: "opened-alone", 2: "self", 3: "evicted"}
+	past := pastOf(3, old, anew)
+	if past.after() != 0 {
+		t.Errorf("its openers are read after %d, want all of them", past.after())
+	}
+	got := reanchoredPeers(rows, "tracker", past, openers, "self", map[string]bool{"evicted": true})
+	if want := []string{"above-on-the-old", "on-the-new", "opened-alone"}; !slices.Equal(got, want) {
+		t.Errorf("over a rebuilt log the peers past these rows are %v, want %v", got, want)
+	}
+	if same := pastOf(3, old, old); same.after() != 3 || same.passed(rows[1].Domains["tracker"]) {
+		t.Errorf("over the stream the rows came from a peer at 1 is past rows at 3, or its openers read after %d", same.after())
+	}
+	// FROM ROWS ON THE NEW STREAM a higher number of the deleted one is past nothing.
+	// Mutation: compare the numbers whatever the stream.
+	got = reanchoredPeers(append(rows, row("later-on-the-new", 2, anew)), "tracker", pastOf(1, anew, anew), nil, "self", nil)
+	if want := []string{"later-on-the-new"}; !slices.Equal(got, want) {
+		t.Errorf("past rows at 1 of the new stream are %v, want %v", got, want)
 	}
 }
 

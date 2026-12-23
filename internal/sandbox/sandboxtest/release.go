@@ -272,6 +272,11 @@ func testAReleaseCountsAFailedCollectionOntoTheJob(t *testing.T, s sandbox.Pendi
 			t.Fatalf("release %d: released=%v err=%v", i, released, err)
 		}
 	}
+	// THE COUNT ALONE SAYS NOTHING OF THE JOB, which may have been given up with
+	// its box out of reach: that it was seen over is the release's own word.
+	if mustGet(t, s, "t1").Launch.SeenOver {
+		t.Error("a failed collection whose release says nothing of the job recorded it as seen over")
+	}
 	facts := mustGet(t, s, "t1").Launch
 	if facts.CollectFailures != 2 || !facts.CollectFailingSince.Equal(first) {
 		t.Errorf("the job's record = %d failures since %v; want 2 since the first, %v",
@@ -305,6 +310,18 @@ func testAReleaseCountsAFailedCollectionOntoTheJob(t *testing.T, s sandbox.Pendi
 			got.CollectFailures, got.CollectFailingSince, later)
 	}
 
+	// A JOB SEEN OVER STAYS SO, whatever a later failure's release says of it.
+	for i, seen := range []bool{true, false} {
+		over := releaseOf(mustClaim(t, s, "t1"))
+		over.CollectFailedAt, over.SeenOver = later, seen
+		if released, err := s.ReleaseClaim(t.Context(), "t1", over); err != nil || !released {
+			t.Fatalf("release %d of a job seen over: released=%v err=%v", i, released, err)
+		}
+		if !mustGet(t, s, "t1").Launch.SeenOver {
+			t.Errorf("after release %d the record does not say the job was seen over", i)
+		}
+	}
+
 	// A release cannot say a collection both read the box and failed to.
 	claimed := mustClaim(t, s, "t1")
 	both := releaseOf(claimed)
@@ -316,7 +333,8 @@ func testAReleaseCountsAFailedCollectionOntoTheJob(t *testing.T, s sandbox.Pendi
 
 	// And the next launch is a new job, with an allowance of its own.
 	mustBeginLaunch(t, s, run("t1"))
-	if got := mustGet(t, s, "t1").Launch; got.CollectFailures != 0 || !got.CollectFailingSince.IsZero() {
+	if got := mustGet(t, s, "t1").Launch; got.CollectFailures != 0 || !got.CollectFailingSince.IsZero() ||
+		got.SeenOver {
 		t.Errorf("a new launch inherited the last job's failed collections: %+v", got)
 	}
 }
