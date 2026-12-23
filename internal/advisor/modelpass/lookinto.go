@@ -148,7 +148,7 @@ var _ toolloop.Surface = (*lookSurface)(nil)
 
 func newLookSurface(d LookData, p *pace, answered func(advisor.Looked)) *lookSurface {
 	s := &lookSurface{data: d, pace: p, answered: answered, given: map[string]bool{}, sent: map[string]int{},
-		shown: advisor.NewShown(d.Findings)}
+		shown: advisor.NewShown(d.Company, d.Servers, d.Findings)}
 	s.reading = newReading(d.Reads, subjectsOf(d.Company, d.Servers), func(Progress) {}, func() {})
 	return s
 }
@@ -424,9 +424,11 @@ The outcomes:
 How each answer is checked before anybody sees it:
 - The cause is one to three plain sentences, at most 600 characters. The advice is one, at most 400.
 - Every number and every id in the cause is one you read, written as you read it. Compute none.
-- Your own words: copy no message, and name no web address, host or mail address. Say what it is instead, such as
-  "the sign-in at the model's vendor".
-- No markup, and no read's or tool's name. Call a server by its id, an agent by its handle, a setting by its path.
+- Your own words: copy no message, and name no web address, host, mail address or telephone number. Say what it is
+  instead, such as "the sign-in at the model's vendor". A name with a dot in it is taken for an address, unless it is
+  a file, a setting, or in the documentation you read.
+- No markup, and no read's or tool's name. Call a server by its id, an agent by its handle, a setting by its path as
+  the configuration names it.
 - Prefer unclear to a guess. An answer that is wrong costs the administrator more than none.`
 
 // LookService is the look over the duty ([duty.LookPass]).

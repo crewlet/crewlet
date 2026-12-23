@@ -56,6 +56,13 @@ func decodedAs(t reflect.Type) reflect.Type {
 // keys as the parent's. Nil for a key the struct does not define, which the
 // decoder refuses itself.
 func fieldFor(t reflect.Type, key string) reflect.Type {
+	_, into := fieldAt(t, key)
+	return into
+}
+
+// fieldAt is [fieldFor] with where a value of t holds that field, nil where an
+// inlined map takes the key.
+func fieldAt(t reflect.Type, key string) ([]int, reflect.Type) {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		tag := f.Tag.Get("yaml")
@@ -67,11 +74,11 @@ func fieldFor(t reflect.Type, key string) reflect.Type {
 			switch inner := decodedAs(f.Type); {
 			case inner == nil:
 			case inner.Kind() == reflect.Struct:
-				if got := fieldFor(inner, key); got != nil {
-					return got
+				if at, got := fieldAt(inner, key); got != nil {
+					return append([]int{i}, at...), got
 				}
 			case inner.Kind() == reflect.Map:
-				return inner.Elem()
+				return nil, inner.Elem()
 			}
 			continue
 		}
@@ -82,10 +89,10 @@ func fieldFor(t reflect.Type, key string) reflect.Type {
 			name = strings.ToLower(f.Name)
 		}
 		if name == key {
-			return f.Type
+			return []int{i}, f.Type
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // eachScalar walks node as the decoder will read it into t, handing visit

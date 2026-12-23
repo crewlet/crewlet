@@ -211,6 +211,7 @@ type deepSurface struct {
 	data     DeepData
 	reading  *reading
 	pace     *pace
+	wording  advisor.Wording
 	progress func(Progress)
 	// checkpoint is told where the run stands, nil where nobody keeps it.
 	checkpoint func(Checkpoint)
@@ -232,7 +233,8 @@ type deepSurface struct {
 var _ toolloop.Surface = (*deepSurface)(nil)
 
 func newDeepSurface(d DeepData, p *pace, progress func(Progress), checkpoint func(Checkpoint)) *deepSurface {
-	s := &deepSurface{data: d, pace: p, progress: progress, checkpoint: checkpoint, agenda: agendaOf(d)}
+	s := &deepSurface{data: d, pace: p, wording: deepGrounding(d, nil, nil).Wording(), progress: progress,
+		checkpoint: checkpoint, agenda: agendaOf(d)}
 	s.reading = newReading(d.Reads, subjectsOf(d.Company, nil), s.line, s.keep)
 	return s
 }
@@ -351,10 +353,9 @@ func (s *deepSurface) say(args map[string]any) toolloop.ToolResult {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalNotRunning,
 			Output: "this run has said enough progress lines; go on without them"}
 	}
-	if text == "" || len([]rune(text)) > maxProgressRunes || strings.Contains(text, "://") ||
-		strings.ContainsAny(text, "<>`\n") {
+	if why := s.problem(text, maxProgressRunes); why != "" {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
-			Output: fmt.Sprintf("a progress line is one plain line of at most %d characters", maxProgressRunes)}
+			Output: fmt.Sprintf("a progress line is one plain line of at most %d characters, and this %s", maxProgressRunes, why)}
 	}
 	s.mu.Lock()
 	s.said++
@@ -370,6 +371,13 @@ const maxRunLines = advisordomain.MaxProgressLines
 // line keeps one step and tells it, its text cut to one plain short line and
 // its detail and why to one line within the log's bound.
 func (s *deepSurface) line(p Progress) {
+	// A READ'S DETAIL IS THE CALL IT MADE, in the model's own parameters, which the error that
+	// answered it may say again: where those lead somewhere, neither says it.
+	if said := s.wording.Said(p.Detail, advisordomain.MaxProgressBytes); p.Step == advisordomain.ProgressRead &&
+		said != p.Detail {
+
+		p.Detail, p.Why = said, s.wording.Said(p.Why, advisordomain.MaxProgressBytes)
+	}
 	text := strings.Join(strings.Fields(p.Text), " ")
 	if r := []rune(text); len(r) > maxProgressRunes {
 		text = string(r[:maxProgressRunes-1]) + "…"
@@ -389,10 +397,13 @@ func (s *deepSurface) line(p Progress) {
 	}
 }
 
-// plainLine reports one plain line of at most n characters: no link, no
-// markup, no line break.
-func plainLine(text string, n int) bool {
-	return text != "" && len([]rune(text)) <= n && !strings.Contains(text, "://") && !strings.ContainsAny(text, "<>`\n")
+// problem is why text is no plain line of at most n characters as the administrator may
+// read it from the run ([advisor.Wording]), "" where it is one.
+func (s *deepSurface) problem(text string, n int) string {
+	if text == "" {
+		return "is empty"
+	}
+	return s.wording.Problem(text, n)
 }
 
 // verdict records one agenda item's verdict, or answers why it cannot.
@@ -405,8 +416,8 @@ func (s *deepSurface) verdict(args map[string]any) toolloop.ToolResult {
 	note, _ := args["note"].(string)
 	read, _ := args["read"].(string)
 	note, read = strings.TrimSpace(note), strings.TrimSpace(read)
-	if !plainLine(note, maxVerdictNote) {
-		return refuse(fmt.Sprintf("the note is one plain line of at most %d characters", maxVerdictNote))
+	if why := s.problem(note, maxVerdictNote); why != "" {
+		return refuse(fmt.Sprintf("the note is one plain line of at most %d characters, and this %s", maxVerdictNote, why))
 	}
 	numbers := []AgendaNumber{}
 	list, _ := args["numbers"].([]any)
@@ -459,9 +470,9 @@ var verdictWords = map[Verdict]string{
 func (s *deepSurface) add(args map[string]any) toolloop.ToolResult {
 	question, _ := args["question"].(string)
 	question = strings.TrimSpace(question)
-	if !plainLine(question, maxVerdictNote) {
+	if why := s.problem(question, maxVerdictNote); why != "" {
 		return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
-			Output: fmt.Sprintf("a question is one plain line of at most %d characters", maxVerdictNote)}
+			Output: fmt.Sprintf("a question is one plain line of at most %d characters, and this %s", maxVerdictNote, why)}
 	}
 	s.mu.Lock()
 	if s.added >= maxAgendaAdded {
@@ -644,7 +655,7 @@ How each finding is checked before anyone sees it:
 - One finding per cause: put every affected seat in one finding rather than one finding per seat.
 - Offer only a fix the engine builds: round_cap or token_budget for an agent seat, open_item with an item
   key you cite, open_seat with an agent's handle, or none.
-- Title at most 120 characters, why at most 600, plain sentences, no links or markup. Severity is costs or note.`
+` + wordsRule
 
 // deepOpening is a deep run's first messages: its bounds and its agenda,
 // said once, and where a run taken over stands.

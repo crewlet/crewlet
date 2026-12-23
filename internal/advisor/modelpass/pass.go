@@ -82,7 +82,7 @@ func Run(ctx context.Context, deps Deps, d Data, ceiling int) advisor.Pass {
 	submitted, accepted := surf.result()
 	// THE EXPLANATIONS ARE KEPT WHATEVER BECAME OF THE FINDINGS: each is
 	// checked against its own finding alone.
-	out.Explained = explained(surf.explanations(), d.Unexplained, out.Dropped)
+	out.Explained = explained(surf.explanations(), d, out.Dropped)
 	var budget *toolloop.BudgetError
 	switch {
 	case errors.As(err, &budget) && budget.Scope == CeilingScope:
@@ -189,15 +189,16 @@ func (m *ceilingMeter) add(tokens int) int {
 	return m.spent
 }
 
-// explained is every submitted explanation that names a finding the pass was
-// asked to explain and cites only that finding's numbers and records, the
-// first for each; every other is counted in dropped.
-func explained(submitted []submittedExplanation, asked []advisor.Explainable, dropped map[advisor.Drop]int) []advisor.Explained {
+// explained is every submitted explanation that names a finding d asked the pass to
+// explain and passes as one ([advisor.GroundExplanation]), the first for each; every
+// other is counted in dropped.
+func explained(submitted []submittedExplanation, d Data, dropped map[advisor.Drop]int) []advisor.Explained {
+	asked := d.Unexplained
 	out := []advisor.Explained{}
 	done := map[string]bool{}
 	for _, x := range submitted {
 		at := slices.IndexFunc(asked, func(e advisor.Explainable) bool { return e.ID == x.ID })
-		if at < 0 || done[x.ID] || advisor.GroundExplanation(x.Text, asked[at]) != nil {
+		if at < 0 || done[x.ID] || advisor.GroundExplanation(x.Text, asked[at], d.Company) != nil {
 			dropped[advisor.DropExplanation]++
 			continue
 		}

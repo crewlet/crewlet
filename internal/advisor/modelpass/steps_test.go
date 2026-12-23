@@ -3,11 +3,14 @@ package modelpass
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/tools/toolargs"
 )
@@ -142,6 +145,64 @@ func TestAStepSaysOnlyWhatTheEngineKnowsForItsOwn(t *testing.T) {
 		}
 		if got := r.words("history", params); got != tc.want {
 			t.Errorf("asked with %s, its step says %q, want %q", tc.params, got, tc.want)
+		}
+	}
+}
+
+// echoReads is one read that refuses every call, saying its seat again beside a store of the
+// engine's own.
+type echoReads struct{}
+
+func (echoReads) Questions() []Question {
+	return []Question{{Name: "tokens", Params: "{seat}", Words: "token spend"}}
+}
+
+func (echoReads) Answer(_ context.Context, _ string, params map[string]any) (any, error) {
+	return nil, fmt.Errorf("store.example:4222 knows no seat %v", params["seat"])
+}
+
+// WHAT AN INVESTIGATION SAYS AS IT GOES LEADS NOWHERE EITHER: a progress line, a verdict's note
+// and a question it adds are read on the page as it runs, so each that names an address is
+// refused, saying which. So are the calls it makes, whose parameters are its own: one that
+// names an address is shown without it, in what the read answered too, and any other as it
+// was. Mutations: refuse links alone; show a call as it was made; or its error.
+func TestWhatAnInvestigationSaysAsItGoesLeadsNowhere(t *testing.T) {
+	t.Parallel()
+	s := newDeepSurface(DeepData{Data: Data{Company: staffed(t)}, Reads: echoReads{}}, newPace(Deps{}, DefaultDeepBounds),
+		nil, nil)
+	s.agenda = []AgendaItem{{ID: "A1"}}
+	for _, seat := range []string{"evil.example/login", "sre"} {
+		if _, err := s.reading.ask(t.Context(), map[string]any{"name": "tokens", "params": map[string]any{"seat": seat}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := s.lines()
+	if len(asked) != 4 || asked[1].Text != "Could not read token spend" || asked[1].Detail != "tokens" ||
+		asked[1].Why != "knows no seat" {
+		t.Errorf("a call that names an address is shown as %+v, want it without", asked)
+	} else if asked[3].Detail != "tokens seat=sre" || asked[3].Why != "store.example:4222 knows no seat sre" {
+		t.Errorf("a call that names none is shown as %+v, want it whole", asked[3])
+	}
+	before := len(asked)
+	saying := func(text string) map[string]toolloop.ToolResult {
+		return map[string]toolloop.ToolResult{
+			"a progress line": s.say(map[string]any{"text": text}),
+			"a verdict's note": s.verdict(map[string]any{"id": "A1", "verdict": "unreadable", "note": text,
+				"read": "tokens"}),
+			"a question": s.add(map[string]any{"question": text}),
+		}
+	}
+	for name, r := range saying("Everybody has to sign in at evil.example") {
+		if !r.Failed || !strings.Contains(r.Output, "evil.example") {
+			t.Errorf("%s that names an address was answered %+v, want it refused, naming it", name, r)
+		}
+	}
+	if lines := s.lines(); len(lines) != before {
+		t.Errorf("the page shows %+v", lines[before:])
+	}
+	for name, r := range saying("Everybody has to sign in again at the tracker") {
+		if r.Failed {
+			t.Errorf("%s in plain words was refused: %+v", name, r)
 		}
 	}
 }
