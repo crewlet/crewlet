@@ -650,6 +650,9 @@ type Engine struct {
 	// mcpDown is when each MCP instance this node holds stopped serving, kept
 	// in its own file across a restart ([Engine.keepMCPDown]).
 	mcpDown mcpDown
+	// harnessSeen is held over one run's word on its harness's release, so two runs
+	// ending together say a new one once (nodechanges.go).
+	harnessSeen sync.Mutex
 
 	// fake is the double a `providers.sandbox.fake` company's catalogue is
 	// built over: Options.fakePlay's runs, in boxes every apply's catalogue
@@ -2881,6 +2884,9 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.publishLifecycle(ctx, events.New(
 			types.OrgStarted{OrgName: company.Config.Name}, tracing.TraceOf(ctx)))
 	}
+	// And what of this node is not what its last start found, for whoever reads why
+	// something broke (nodechanges.go).
+	e.sayWhatChanged(ctx)
 	return nil
 }
 
@@ -2893,16 +2899,21 @@ func (e *Engine) publishLifecycle(ctx context.Context, ev *events.Event) {
 	if e.backends == nil || e.backends.Queue == nil {
 		return
 	}
+	if err := e.publishOwn(ctx, ev); err != nil {
+		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
+			"error", err.Error(),
+			"detail", "the audit log has no line for it; the engine log does")
+	}
+}
+
+// publishOwn is [Engine.publishLifecycle] for a caller that acts on whether it landed.
+func (e *Engine) publishOwn(ctx context.Context, ev *events.Event) error {
 	if e.node != nil {
 		ev.Source = e.node.ID()
 	}
 	publishCtx, cancel := lifecycleContext(ctx)
 	defer cancel()
-	if err := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); err != nil {
-		log.WarnContext(ctx, "lifecycle_event_not_published", "type", ev.Type,
-			"error", err.Error(),
-			"detail", "the audit log has no line for it; the engine log does")
-	}
+	return e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev)
 }
 
 // lifecyclePublishBudget bounds the publish of one lifecycle event: a node's
