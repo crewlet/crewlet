@@ -108,6 +108,19 @@ func (s *store) asked(segment string) bool {
 	})
 }
 
+// reads counts the requests whose path begins with prefix.
+func (s *store) reads(prefix string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, k := range s.kids {
+		if strings.HasPrefix(strings.Fields(k)[1], prefix) {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

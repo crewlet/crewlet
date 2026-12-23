@@ -189,12 +189,7 @@ func TestACallNamesABoundedNumberOfResources(t *testing.T) {
 	for points, want := range map[int]growth.RefusalKind{400: "", 401: growth.RefusedInvalid} {
 		s := &store{answers: map[string]string{}}
 		err := prepare(t, s, false, appstoreconnect.ToolPublish, "appPriceSchedules_createInstance", "", s.schedule(points))
-		reads := 0
-		for _, k := range s.kids {
-			if strings.Contains(k, "/appPricePoints/") {
-				reads++
-			}
-		}
+		reads := s.reads("/v3/appPricePoints/")
 		if refusal(err) != want || (err != nil) != (want != "") || want == "" && reads != points || want != "" && len(s.kids) != 0 {
 			t.Errorf("a schedule of %d price points = %v after %d requests, %d of them for a price point, want refusal %q",
 				points, err, len(s.kids), reads, want)

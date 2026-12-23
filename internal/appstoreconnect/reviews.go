@@ -188,7 +188,7 @@ func (p *Product) replies(ctx context.Context, call growth.Call) (made, []reply,
 			return made{}, nil, invalid("`replies[%d].text` is 1 to %d characters; it is %d.", i, replyLimit, n)
 		}
 		seen[id] = true
-		found, err := placer{owners: p.owners, key: m.key}.appOf(ctx, "customerReviews", id, []string{app})
+		found, err := p.placer(m.key, nil).appOf(ctx, "customerReviews", id, []string{app})
 		if err != nil || found != app {
 			return made{}, nil, growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("review %s is not a review "+
 				"of app %s. No call was made.", id, app))

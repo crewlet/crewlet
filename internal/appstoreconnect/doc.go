@@ -76,7 +76,9 @@
 // refused with the read that shows whose the price point is. An owned resource
 // whose links are all null is in no app, and the team's; one whose link Apple
 // leaves out is refused, since the answer doesn't say. Every placement read
-// goes through the calling agent's own key.
+// goes through the calling agent's own key; those up are made climbsAtOnce at a
+// time and each once for a call, and the first resource refused in the body's
+// order is the one the refusal names.
 //
 // The cache of placements is filled only from placements and from answers
 // rooted at the seat's app through owned hops, never from an answer rooted at

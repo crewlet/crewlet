@@ -217,6 +217,8 @@ func (p *Product) place(ctx context.Context, seat *config.RoleAppStoreConnect, m
 	if err != nil {
 		return err
 	}
+	pl := p.placer(m.key, named)
+	pl.climbAll(ctx, seat.Apps)
 	teamWide, teamAt := false, ""
 	for _, r := range named {
 		app := r.ID
@@ -229,7 +231,7 @@ func (p *Product) place(ctx context.Context, seat *config.RoleAppStoreConnect, m
 			}
 			continue
 		case topology().owned[r.Type]:
-			if app, err = p.placeOwned(ctx, seat, m, r, named); err != nil {
+			if app, err = pl.placeOwned(ctx, seat, r.resourceRef); err != nil {
 				return standing(r.at, err)
 			}
 		case referenceTypes[r.Type]:

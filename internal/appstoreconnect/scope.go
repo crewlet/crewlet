@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/growth"
@@ -170,58 +171,136 @@ const searchPages = 20
 var errElsewhere = errors.New("appstoreconnect: the team does not hold the resource")
 
 // placer places owned resources with the calling agent's own key; named are
-// all the resources the call names, the one being placed among them.
+// all the resources the call names, the one being placed among them, and ups
+// the reads up already made for it.
 type placer struct {
 	owners *owners
 	key    agentKey
 	named  []namedRef
+	ups    *ups
+}
+
+// placer is a placer of the resources named, by the agent's key.
+func (p *Product) placer(key agentKey, named []namedRef) placer {
+	return placer{owners: p.owners, key: key, named: named, ups: &ups{by: map[resourceRef]*upRead{}}}
 }
 
 // appOf is the app owned resource typ/id is in, [teamOwned] for one in no
 // app, or [errElsewhere]: read up its to-one links where Apple's document has
 // one, else searched down from apps through owned types alone.
 func (pl placer) appOf(ctx context.Context, typ, id string, apps []string) (string, error) {
-	var walked []resourceRef
-	found := func(app string) (string, error) {
-		for _, r := range walked {
-			pl.owners.put(r.Type, r.ID, app)
-		}
-		return app, nil
+	way, app, placed, err := pl.climb(ctx, resourceRef{Type: typ, ID: id})
+	if err == nil && !placed {
+		top := way[len(way)-1]
+		app, err = pl.search(ctx, top.Type, top.ID, apps)
 	}
-	for range maxUp {
-		if typ == "apps" {
-			return found(id)
-		}
-		if a, ok := pl.owners.get(typ, id); ok {
-			return found(a)
-		}
-		link, ok := topology().upward[typ]
-		if !ok {
-			a, err := pl.search(ctx, typ, id, apps)
-			if err != nil {
-				return "", err
-			}
-			walked = append(walked, resourceRef{Type: typ, ID: id})
-			return found(a)
-		}
-		parent, err := pl.up(ctx, link, typ, id)
-		if err != nil || parent == nil {
-			if err == nil {
-				// EVERY LINK TO AN APP IS NULL: the resource is in no app.
-				return found(teamOwned)
-			}
-			return "", err
-		}
-		walked = append(walked, resourceRef{Type: typ, ID: id})
-		typ, id = parent.Type, parent.ID
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("%w: %s %s", ErrUnplaced, typ, id)
+	for _, r := range way {
+		pl.owners.put(r.Type, r.ID, app)
+	}
+	return app, nil
 }
 
-// up reads typ/id's first to-one link toward its app that names a resource:
+// climb reads up from r by to-one links. way is r and what is above it, as far
+// as it isn't placed yet; app is the app they are in, [teamOwned] for none,
+// where placed, and else way's last is to be searched for.
+func (pl placer) climb(ctx context.Context, r resourceRef) (way []resourceRef, app string, placed bool, err error) {
+	for range maxUp {
+		if r.Type == "apps" {
+			return way, r.ID, true, nil
+		}
+		if app, placed = pl.owners.get(r.Type, r.ID); placed {
+			return way, app, true, nil
+		}
+		way = append(way, r)
+		link, ok := topology().upward[r.Type]
+		if !ok {
+			return way, "", false, nil
+		}
+		var parent *resourceRef
+		if parent, err = pl.up(ctx, link, r.Type, r.ID); err != nil {
+			return nil, "", false, err
+		}
+		if parent == nil {
+			// EVERY LINK TO AN APP IS NULL: the resource is in no app.
+			return way, teamOwned, true, nil
+		}
+		r = *parent
+	}
+	return nil, "", false, fmt.Errorf("%w: %s %s", ErrUnplaced, r.Type, r.ID)
+}
+
+// climbsAtOnce is how many resources of one call are read up from at a time:
+// 350 prices at a second a read take 45 s of the five minutes a built-in tool
+// has, and one after another six minutes.
+const climbsAtOnce = 8
+
+// climbAll makes the reads up that placing each of the call's resources will
+// ask for, climbsAtOnce at a time, and starts no more once one is in none of
+// apps or can't be read. It decides nothing: the resources are then placed in
+// the call's own order, which these reads answer, so a refusal is the same
+// one every time. A search down stays there, since one list places many.
+func (pl placer) climbAll(ctx context.Context, apps []string) {
+	var next atomic.Int64
+	var stop atomic.Bool
+	var climbs sync.WaitGroup
+	for range min(climbsAtOnce, len(pl.named)) {
+		climbs.Go(func() {
+			for !stop.Load() {
+				i := int(next.Add(1)) - 1
+				if i >= len(pl.named) {
+					return
+				}
+				_, app, placed, err := pl.climb(ctx, pl.named[i].resourceRef)
+				if err != nil || placed && app != teamOwned && !slices.Contains(apps, app) {
+					stop.Store(true)
+				}
+			}
+		})
+	}
+	climbs.Wait()
+}
+
+// ups are the reads up made to place one call's resources, each made once
+// however many of them lead through it.
+type ups struct {
+	mu sync.Mutex
+	by map[resourceRef]*upRead
+}
+
+// upRead is one read up: its answer, once done is closed.
+type upRead struct {
+	done   chan struct{}
+	parent *resourceRef
+	err    error
+}
+
+// up is typ/id's parent toward its app, read once for a call ([placer.readUp]).
+func (pl placer) up(ctx context.Context, link upLink, typ, id string) (*resourceRef, error) {
+	r := resourceRef{Type: typ, ID: id}
+	pl.ups.mu.Lock()
+	read, begun := pl.ups.by[r]
+	if !begun {
+		read = &upRead{done: make(chan struct{})}
+		pl.ups.by[r] = read
+	}
+	pl.ups.mu.Unlock()
+	if !begun {
+		defer close(read.done)
+		read.parent, read.err = pl.readUp(ctx, link, typ, id)
+		return read.parent, read.err
+	}
+	// THE CALL'S OWN CONTEXT ends the read waited for.
+	<-read.done
+	return read.parent, read.err
+}
+
+// readUp reads typ/id's first to-one link toward its app that names a resource:
 // nil where Apple answers null for every one, and a refusal where none names a
 // resource and one is left out or can't be read, which says nothing of its app.
-func (pl placer) up(ctx context.Context, link upLink, typ, id string) (*resourceRef, error) {
+func (pl placer) readUp(ctx context.Context, link upLink, typ, id string) (*resourceRef, error) {
 	path := strings.Replace(link.path, "{id}", url.PathEscape(id), 1)
 	if !mayRead(pl.key.role, path) {
 		return nil, fmt.Errorf("%w: placing %s %s", ErrRole, typ, id)
@@ -425,17 +504,15 @@ func (pl placer) children(ctx context.Context, h hop, parent string, query url.V
 	return out, nil
 }
 
-// placeOwned is the app among the seat's that owned resource r, one of the
-// resources m names, is in: [teamOwned] for one in no app, a refusal for one
-// elsewhere.
-func (p *Product) placeOwned(ctx context.Context, seat *config.RoleAppStoreConnect, m *made, r namedRef,
-	named []namedRef) (string, error) {
+// placeOwned is the app among the seat's that owned resource r is in:
+// [teamOwned] for one in no app, a refusal for one elsewhere.
+func (pl placer) placeOwned(ctx context.Context, seat *config.RoleAppStoreConnect, r resourceRef) (string, error) {
 	typ, id := r.Type, r.ID
-	app, err := placer{owners: p.owners, key: m.key, named: named}.appOf(ctx, typ, id, seat.Apps)
+	app, err := pl.appOf(ctx, typ, id, seat.Apps)
 	switch {
 	case errors.Is(err, ErrRole):
 		return "", growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("this agent's key holds the %s role, which "+
-			"may not read %s %s to find its app. No call was made.", roleName(m.key.role), typ, id))
+			"may not read %s %s to find its app. No call was made.", roleName(pl.key.role), typ, id))
 	case err != nil && !errors.Is(err, errElsewhere):
 		return "", said(err)
 	case err == nil && (app == teamOwned || slices.Contains(seat.Apps, app)):
