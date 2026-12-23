@@ -55,10 +55,12 @@
 // run's ending can arrive again at any age, past its end mark's horizon. An
 // ending moves only the launch it names: it takes a run off the panel only if
 // the panel holds that launch, and a failure ends or fails its turn only from
-// the launch the turn is on — the run the panel holds for the turn, or, the
-// panel holding none, any launch of a turn not seen resumed (its launch was
-// not seen: the API came up mid-run) and none of a resumed segment, which has
-// launched nothing the panel saw. So an ending of a launch the turn has left
+// the launch the turn is on — the run the panel holds for the turn, or held
+// until its job's end, or, there being none, any launch of a turn not seen
+// resumed (its launch was not seen: the API came up mid-run) and none of a
+// resumed segment, which has launched nothing the panel saw. A job's end does
+// not end its run, which can still be lost or stopped until its turn resumes:
+// that is no repeat of the job's end. So an ending of a launch the turn has left
 // is inert at any age. A parked turn whose failure is not read so (its
 // launch's announcement lost, the publish being best effort, or its run taken
 // off the panel by a reconcile before the failure arrived) ends on the turn
@@ -319,10 +321,10 @@ type LiveState struct {
 	executors map[string]*heldExecutor
 
 	// endedRuns holds each run the events ended, by its turn and launch
-	// ([runKey]), for [endedRunHorizon]: a reconcile that read the durable
-	// record before it caught up does not put that launch back, and a repeat
-	// of the ending is a no-op. Kept across a feed gap: no event reopens a
-	// launch that ended.
+	// ([runKey]) and by its ending ([endingKey]), for [endedRunHorizon]: a
+	// reconcile that read the durable record before it caught up does not put
+	// that launch back, and a repeat of the ending is a no-op. Kept across a
+	// feed gap: no event reopens a launch that ended.
 	endedRuns *expiringSet
 
 	// endedTurns holds each turn that ENDED, so a straggler of it — a
@@ -665,7 +667,7 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// again, past the broker's window) and a no-op by the run's key, whatever
 	// the run's turn did since: no second feed row, no change. See
 	// [endedRunHorizon] for how long the key is held.
-	if runEnding(env.Type) && s.endedRuns.has(runKey(str(payload, "turn_id"), str(payload, "launch_id")), s.clock()) {
+	if s.repeatedEnding(*env, payload) {
 		return change
 	}
 
@@ -689,6 +691,12 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// state machine below. A LOST run is the one exception that reaches a
 	// seat: it settles the parked turn that was waiting for it.
 	if _, ok := executorEvents[env.Type]; ok {
+		if flag(payload, "unreached") {
+			// GIVEN UP WITH ITS BOX OUT OF REACH ([types.ExecutorFinished.Unreached]),
+			// which ends nothing: the job may be at work, and its record says
+			// running. What ends it, or the next reconcile, takes the run off.
+			return change
+		}
 		// A RUN MOVES ITS SEAT'S STATE: one that starts makes it working,
 		// one that asks a question makes it need somebody, one that ends
 		// returns it to whatever else is true of it.

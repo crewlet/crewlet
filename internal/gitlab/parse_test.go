@@ -388,9 +388,12 @@ func TestOnlyAFailedPipelineIsRouted(t *testing.T) {
 
 func TestAFailedPipelineReachesWhoeverTriggeredIt(t *testing.T) {
 	t.Parallel()
+	const commit = "bcbb5ec396a2c0f828686f14fac9b80b780504f2"
 	body := hook("pipeline", map[string]any{
-		"object_attributes": map[string]any{"status": "failed"},
-		"merge_request":     map[string]any{"iid": 42},
+		// As GitLab documents the hook ("Webhook events", "Pipeline events").
+		"object_attributes": map[string]any{"status": "failed", "ref": "master", "tag": false,
+			"sha": commit, "before_sha": commit, "source": "merge_request_event"},
+		"merge_request": map[string]any{"iid": 42},
 	})
 	body.Body["user"] = map[string]any{"username": agentSWE}
 
@@ -404,6 +407,9 @@ func TestAFailedPipelineReachesWhoeverTriggeredIt(t *testing.T) {
 	notifytest.States(t, routed[0].Inbound, gitlab.Prompt{}.Build(routed[0].Inbound, nil), true)
 	if facts := routed[0].Happened.Facts; len(facts) == 0 || !strings.HasSuffix(facts[0].Value, "!42") {
 		t.Errorf("the failure's facts are %+v, want its merge request first", facts)
+	}
+	if got := routed[0].Happened.Commit; got != commit {
+		t.Errorf("the failure is stated of commit %q, want %q", got, commit)
 	}
 }
 

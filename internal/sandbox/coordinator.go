@@ -447,6 +447,16 @@ type CoordinatorOptions struct {
 	// the bridge (drain.go).
 	Ended func(runID string)
 
+	// JobOver is called for each completion of a job this node hears as its
+	// seat's holder ([Coordinator.OnCompleted]), before the turn's admission is
+	// asked, but one given up unreached; and once more after Recovered for a job
+	// heard over while that ran. So it comes more than once per job, and for an
+	// earlier job of a run launched again: it is idempotent and takes the job, not
+	// the run. It exists for what Ended does. A completion can wait for hours on
+	// its seat's conditions, and what is left of a job that is over calls nothing
+	// meanwhile. Nil closes nothing before the collection.
+	JobOver func(runID, launchID string)
+
 	// Recovered is told of each run this node takes over still RUNNING in its
 	// box, as it recovers the seat ([Coordinator.RecoverSeat]): before the seat's
 	// mailbox opens, once the run is fenced to this lease or could not be written
@@ -875,6 +885,8 @@ type Coordinator struct {
 	// pushes is [CoordinatorOptions.Pushes].
 	pushes RunPushes
 	ended  func(runID string)
+	// jobOver is [CoordinatorOptions.JobOver].
+	jobOver func(runID, launchID string)
 	// recovered is [CoordinatorOptions.Recovered].
 	recovered func(ctx context.Context, run PendingRun)
 	// connectSettled is [CoordinatorOptions.ConnectSettled].
@@ -1122,6 +1134,10 @@ type Coordinator struct {
 	// [Coordinator.waitOwed].
 	signals map[signal]uint64
 
+	// stops are the persons' stops of each seat this node has made or is
+	// making, by handle (stopmissed.go). Under mu.
+	stops map[string]seatStops
+
 	// launchStops are the stops decided on this node's runs while still
 	// LAUNCHING, by turn id, for the launching frame to take
 	// ([Coordinator.LaunchStopped]). Under mu.
@@ -1265,6 +1281,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		answers:            opts.Answers,
 		leads:              opts.Leads,
 		ended:              opts.Ended,
+		jobOver:            opts.JobOver,
 		recovered:          opts.Recovered,
 		connectSettled:     opts.ConnectSettled,
 		endingKnown:        opts.EndingKnown,
@@ -1351,6 +1368,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		holdDirty:    map[string]bool{},
 		holdGen:      map[string]uint64{},
 		signals:      map[signal]uint64{},
+		stops:        map[string]seatStops{},
 		launchStops:  map[string]launchStop{},
 		finishing:    map[string]bool{},
 		frames:       map[string]int{},
@@ -1389,7 +1407,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	// life (keptbox.go).
 	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
-	c.kept.parked, c.kept.taking = map[restingBox]int64{}, map[string]int{}
+	c.kept.parked = map[restingBox]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)
 	c.kept.restores = sync.OnceValue(func() chan struct{} {
@@ -1868,6 +1886,16 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 		return fmt.Errorf("%w: %w", ErrResumeElsewhere,
 			notHeld(ctx, ev.AgentHandle, ev.TurnID, "claiming a completion"))
 	}
+	// THE JOB IS OVER, AND SO ARE ITS TOOLS, whatever becomes of its completion
+	// from here: a full node keeps it waiting inside the admission below, and a
+	// seat at a limit or paused refuses it for as long as that lasts. NOT SOONER,
+	// since nothing knows the job is over before the poll that finds it so, a poll
+	// interval after its end at most, or minutes while its box's host does not
+	// answer. A job given up unreached may still be working, and keeps its tools
+	// until its collection ends it.
+	if !ev.Unreached {
+		c.sayOver(ev.AgentHandle, ev.TurnID, ev.LaunchID)
+	}
 	// ADMITTED BEFORE THE CLAIM, held through the resume ([TurnGate]). A refusal
 	// leaves the run unclaimed and running, and the waiter announces again
 	// (reannounce.go); its condition decides what the caller does with this
@@ -2101,6 +2129,10 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// THE CLAIM AS THE READ LEAVES IT, marked once its box answered
 	// ([Coordinator.collect]): every later hand-back carries it.
 	run, result, end, err := c.collect(ctx, run)
+	if errors.Is(err, errJobAtWork) {
+		c.leftAtWork(ctx, run)
+		return run, Result{}, false, nil
+	}
 	if err != nil {
 		// ONE VERDICT ON THE READ'S FAILURE ([collectVerdict]), acted on as it is,
 		// never re-judged at a later clock reading. A read only the box's host
@@ -2190,6 +2222,21 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	}
 	run.Launch = c.publishCollected(ctx, run, result)
 	return run, result, true, nil
+}
+
+// leftAtWork gives back the claim of a job given up with its box out of reach
+// that its collection found at work ([errJobAtWork]): uncounted, and ending the
+// run of failed collections, since the box answered. The completion is settled
+// and nothing is owed for it: the job is its waiter's again, which announces it
+// at once when it is over ([Waiter.announcing]).
+func (c *Coordinator) leftAtWork(ctx context.Context, run PendingRun) {
+	run.BoxAnswered = true
+	log.InfoContext(ctx, "sandbox_collect_job_at_work", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent", run.AgentHandle, "sandbox_id", run.SandboxID,
+		"detail", "the job was given up with its box out of reach, and its box answers now with the job at "+
+			"work; nothing of it is ended, and its completion is announced once it is over")
+	// A claim that did not go back was ended and announced by the hand-back itself.
+	_ = c.unclaimAt(ctx, run, collectUnrevertedDetail, failure{}, nil, BudgetWindow{})
 }
 
 // collectFailed answers a collection that could not read its box back: ask
@@ -2496,6 +2543,22 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		if !ended {
 			ended = true
 			c.markEndedAtDeadline(ctx, run)
+		}
+	}
+	if run.ClaimedUnreached && !capped && !run.ToolsOver() {
+		// GIVEN UP WITH ITS BOX OUT OF REACH, which answers now: asked before
+		// anything of the job is ended, and left as it is where it is at work,
+		// ITS ROOM HELD AGAIN, which the poll that gave it up let go. A poll that
+		// cannot say ends nothing either: a read that failed.
+		mark := c.boxBudget.Mark()
+		state, pollErr := runner.Poll(ctx, box, run.Handle())
+		if pollErr != nil {
+			return Result{}, false, fmt.Errorf("sandbox: asking whether run %s's job is still at work: %w",
+				run.TurnID, pollErr)
+		}
+		if !state.Over() {
+			c.boxBudget.JobAtWork(mark, run.SandboxID, BoxHold{Launch: run.LaunchID, Room: run.BoxRoom})
+			return Result{}, false, errJobAtWork
 		}
 	}
 	switch {
@@ -4725,6 +4788,10 @@ func (c *Coordinator) handingBackLocked(run PendingRun, detail string, failed fa
 		c.blockedAnsweredLocked(earlier, false)
 	}
 	cr.write = c.writingCountLocked(run, StatusResumed, cr.release.To)
+	cr.stops = c.stopsMadeLocked(run.AgentHandle)
+	if a := c.live[run.TurnID]; a != nil {
+		cr.stops = a.stops
+	}
 	c.releases[run.TurnID] = cr
 	return cr, moved
 }
@@ -5985,7 +6052,9 @@ func (c *Coordinator) rearmOwed(ctx context.Context, runs []PendingRun) {
 			if c.carriedLocked(run.TurnID) {
 				continue
 			}
-			ev, trigger := announcementOf(run, instant(c.mint))
+			// OF A JOB THAT IS OVER: none given up unreached is owed
+			// ([Coordinator.oweRefused]).
+			ev, trigger := announcementOf(run, instant(c.mint), false)
 			kept := refusedCompletion{cond: run.Launch.RefusalOwed, ev: ev, trigger: trigger}
 			c.keepLocked(kept)
 			c.refireLocked(kept)
@@ -6143,9 +6212,10 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 		// WHAT THE BOX CALLS IS SERVED HERE NOW ([CoordinatorOptions.Recovered])
 		// unless a newer lease owns the run; an unanswered fence is no such
 		// evidence, and what is served acts only while this node holds the seat,
-		// just granted.
+		// just granted. CLOSED AGAIN where the job's end was heard meanwhile.
 		if c.recovered != nil && served {
 			c.recovered(ctx, run)
+			c.sayOverAgain(run)
 		}
 	case StatusAnswered:
 		// AN ANSWER THE PREVIOUS OWNER RECORDED AND NEVER RESUMED WITH (it

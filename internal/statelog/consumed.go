@@ -54,8 +54,8 @@ const (
 // holdsRecord is whether consuming rec leaves the rows holding it: not a record of the
 // framework's own, nor one a reanchor made void ([Runner.applyOne]).
 func (r *Runner) holdsRecord(rec Record) bool {
-	return r.domain.ClaimsIdentity() && !frameworkRecord(rec.Subject.Kind) &&
-		!r.void.abandons(rec.Gen) && !r.void.overtakes(rec.Position.Seq, rec.Gen)
+	_, void := r.reanchors.voids(rec.Gen, rec.Position.Seq)
+	return r.domain.ClaimsIdentity() && !frameworkRecord(rec.Subject.Kind) && !void
 }
 
 // writeConsumed names the records of one transaction, in it.

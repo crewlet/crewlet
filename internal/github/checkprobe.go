@@ -231,7 +231,7 @@ func targetOf(decl check.Probe, target map[string]string) error {
 		}
 	}
 	owner, name, ok := strings.Cut(target["repo"], "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+	if !ok || !isName(owner) || !isName(name) || strings.Contains(name, "/") {
 		return fmt.Errorf("%w: target.repo %q is not owner/name", check.ErrInvalid, target["repo"])
 	}
 	return nil

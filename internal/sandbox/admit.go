@@ -372,7 +372,7 @@ func (c *Coordinator) keepHeldOnRow(run PendingRun, trigger *events.Event, hold 
 	if hold.Condition == "" {
 		return false
 	}
-	ev, announced := announcementOf(run, instant(c.mint))
+	ev, announced := announcementOf(run, instant(c.mint), false)
 	if trigger == nil {
 		trigger = announced
 	}
@@ -403,13 +403,15 @@ func (c *Coordinator) keepHeldOnRow(run PendingRun, trigger *events.Event, hold 
 // record as this holder's obligation ([PendingStore.OweRefusal],
 // [LaunchRecord.RefusalOwed]); every other answer is returned as it is. Every
 // acknowledged refusal is recorded, not one marked [ErrUnannounced], a store's
-// silence, [SeatLost] or [Draining]. Where the record does not land the refusal
-// is not acknowledged: the answer is the store's silence, or this node's ended
-// context. See the package doc, "Owed refusals".
+// silence, [SeatLost] or [Draining], nor that of a job given up unreached, which
+// may still be working: the record would call it over ([PendingRun.ToolsOver]), and
+// its waiter announces it again while its box is out of reach. Where the record
+// does not land the refusal is not acknowledged: the answer is the store's
+// silence, or this node's ended context. See the package doc, "Owed refusals".
 func (c *Coordinator) oweRefused(ctx context.Context, ev types.ExecutorFinished, answer error) error {
 	var refused *TurnRefused
 	if !errors.As(answer, &refused) || refused.Condition == "" || refused.Condition == SeatLost ||
-		refused.Condition == Draining || errors.Is(answer, ErrUnannounced) ||
+		refused.Condition == Draining || ev.Unreached || errors.Is(answer, ErrUnannounced) ||
 		errors.Is(answer, ErrStoreSilent) {
 		return answer
 	}
@@ -650,7 +652,7 @@ func (c *Coordinator) liftAndRefire(kept refusedCompletion) {
 // so one re-fire is on its way at a time. See the package doc, "Kept
 // completions".
 func (c *Coordinator) refireLifted(run PendingRun, cond Condition) {
-	ev, trigger := announcementOf(run, instant(c.mint))
+	ev, trigger := announcementOf(run, instant(c.mint), false)
 	lifted := rowHold{cond: cond, number: run.Holds}
 	c.mu.Lock()
 	defer c.mu.Unlock()

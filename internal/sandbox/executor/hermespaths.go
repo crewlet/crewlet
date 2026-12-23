@@ -10,6 +10,15 @@ func (p Paths) HermesHome() string { return p.Home + "/.hermes" }
 // of the box's own, KEPT BETWEEN RUNS ([hermesOwnHome]).
 func (p Paths) HermesRunHome() string { return p.WorkDir() + "/hermes-home" }
 
+// HermesReleaseHome is the Hermes home a read of the release asks `hermes
+// --version` in, in place of the run's ([hermesReleaseRead]): made anew by each
+// read and removed by it.
+func (p Paths) HermesReleaseHome() string { return p.WorkDir() + "/hermes-release" }
+
+// HermesReleaseSaid is the error stream of the read's last command
+// ([hermesReleaseRead]), which says why a box's Hermes names no release.
+func (p Paths) HermesReleaseSaid() string { return p.WorkDir() + "/hermes-release.err" }
+
 // HermesStateDB is Hermes's session store, the SQLite database a session lives
 // in ([hermesCarry]).
 func (p Paths) HermesStateDB() string { return p.HermesRunHome() + "/state.db" }

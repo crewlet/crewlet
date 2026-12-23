@@ -68,12 +68,10 @@ func (Muse) ResidentPeak() ResidentPeak { return measuredPeak("1.4.25", 318, 572
 // on an id its data directory holds resumes it (measured on 1.4.25).
 func (Muse) Resumes() bool { return true }
 
-// museSupported is the one Muse Code release this runner is written for, its
+// museSupported is the Muse Code release this runner is written for, its
 // profile's executor floor ([runnerFloor]), every behaviour here measured on
-// it. An older box is refused before anything runs; a newer one runs a
-// session of its own and never continues one; and a session continues only
-// where its writer and the box both run it exactly ([Muse.Continues],
-// [museSessionGate]).
+// it. An older box is refused before anything runs; a newer one runs; and it is
+// the oldest whose sessions are continued ([Muse.releases]).
 func museSupported() string { return runnerFloor(MuseName) }
 
 // museDeferral is how many tools, across a run's MCP servers, make Muse Code
@@ -355,7 +353,7 @@ func museSessionGate(session Session, paths Paths, rewired bool) string {
 		"mkdir -p " + q(in),
 		"tar -xzf " + carried + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
 		// THE ONE SESSION DIRECTORY the archive holds, under its day.
-		`{ y=; for z in ` + q(in) + `/*/*/*/"$s"; do [ -d "$z" ] && [ ! -L "$z" ] && [ -f "$z/session.jsonl" ] && ` +
+		`{ y=; for z in ` + q(in) + `/*/*/*/"$s"; do [ -d "$z" ] && [ ! -L "$z" ] && [ -s "$z/session.jsonl" ] && ` +
 			`[ ! -L "$z/session.jsonl" ] && y=$z; done; [ -n "$y" ]; }`,
 		`e=${y#` + q(in+"/") + `}`,
 		// THE BOX'S OWN COPIES GO only now, once the archive is known to
@@ -367,11 +365,6 @@ func museSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`s=%s k=yes w= h= d=`, q(session.ID))
 	b.WriteString(museFind(paths))
 	line(`[ -n "$x" ] && h=1`)
-	// A SESSION CONTINUES ON THE SUPPORTED RELEASE ALONE, read bare as the
-	// engine reads it ([releaseOf]): any other, or none that reads, starts a
-	// session of its own.
-	line(`%s[ "$rv" = %s ] || w="this box runs Muse Code ${rv:-a release it could not read}, and a session continues only on %s, the release this runner is written for"`,
-		bareReleaseShell("rv"), q(museSupported()), museSupported())
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
 		line(`if [ -n "$h" ] && [ -s %s ]; then h=; fi`, carried)
@@ -379,9 +372,9 @@ func museSessionGate(session Session, paths Paths, rewired bool) string {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`,
 			q(paths.SessionDigests()))
 	}
+	b.WriteString(Muse{}.releases().gate(session, paths))
 	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
+	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! { %s; }; then w='its archive could not be restored'`, restore)
 	// Continued only once its digest is recorded and read back, for
 	// [claudeSessionGate]'s reason.
@@ -520,55 +513,26 @@ func (Muse) VersionCommand() string { return "muse --version" }
 // layout is a Muse Code archive's: a gzipped tar of the session's files.
 func (Muse) layout() archiveLayout { return archiveTar }
 
+// ownFields are Muse Code's: the spans of a rules file it admitted
+// (`rules_authorization_blocks`), without which it refuses the session's
+// resume, and where it keeps its sign-in (`credential_backend`: `file`).
+func (Muse) ownFields() ownFields {
+	return ownFields{anywhere: []string{"rules_authorization_blocks", "credential_backend"}}
+}
+
 // charges is false: its meter counts nothing ([carrier.charges]).
 func (Muse) charges(string, string) bool { return false }
 
-// Continues reports whether a session written by Muse Code release writer can
-// be continued in a box whose Muse Code is release box ([carrier]): only where
-// the box continues any session ([Muse.continuesInPlace]) and the writer is
-// as [Muse.ContinuesWriter] holds it. Any other pair starts a session of its
-// own, saying which release it found.
+// releases is which releases of Muse Code continue a session ([releaseRule]).
+func (Muse) releases() releaseRule { return releaseRule{harness: "Muse Code", floor: museSupported()} }
+
+// Continues is the rule of [Muse.releases] on a session carried to box ([carrier]).
 func (m Muse) Continues(box, writer string) (bool, string) {
-	if ok, why := m.continuesInPlace(box); !ok {
-		return false, why
-	}
-	return m.ContinuesWriter(writer)
+	return m.releases().continues(box, writer)
 }
 
-// continuesInPlace reports whether a box whose Muse Code is release box
-// continues a session at all, the copy it holds as much as one carried to it
-// ([inPlaceGate]): only on [museSupported], as the run's own gate holds it
-// ([museSessionGate]), so the engine asks before a relaunch hands the brief
-// that continues the box's copy.
-func (Muse) continuesInPlace(box string) (bool, string) {
-	if box == museSupported() {
-		return true, ""
-	}
-	if box == "" {
-		box = "a release it could not read"
-	}
-	return false, fmt.Sprintf(museBoxRefused, box, museSupported())
-}
-
-// museBoxRefused is why a box whose Muse Code is not [museSupported]
-// continues no session, its own copy nor a carried one: the engine's check
-// and the run's gate say it alike.
-const museBoxRefused = "this box runs Muse Code %.64s, and a session continues only on %s, the release this " +
-	"runner is written for"
-
-// ContinuesWriter is [Muse.Continues] judged of the writer alone ([carrier]):
-// only a session [museSupported] wrote; one written by any other release, or
-// by one that named no release this build reads, is refused, saying so.
-func (Muse) ContinuesWriter(writer string) (bool, string) {
-	switch writer {
-	case museSupported():
-		return true, ""
-	case "":
-		return false, writerNamedNoRelease("Muse Code")
-	}
-	return false, fmt.Sprintf("the session was written by Muse Code %.64s, and only a session %s wrote "+
-		"continues, the release this runner is written for", writer, museSupported())
-}
+// ContinuesWriter is [Muse.Continues] judged of the writer alone ([carrier]).
+func (m Muse) ContinuesWriter(writer string) (bool, string) { return m.releases().writer(writer) }
 
 // meter is the take's meter of a Muse Code archive ([carrier.meter]): no
 // figure. This build reads no count or estimate of a Muse session's next

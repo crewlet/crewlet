@@ -8,8 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// trimRelease is the release Copilot's trim was measured on ([trimmer]): the
-// one release a session continues on ([copilotFloor]).
+// trimRelease is the release Copilot's trim was measured on ([trimmer]).
 func (Copilot) trimRelease() string { return copilotFloor() }
 
 // copilotTrimmedKinds are the events a 1.0.129 resume never reads before its

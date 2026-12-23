@@ -127,6 +127,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 	if taken.err == nil {
+		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
 		c.continued(t, taken)
 	}
 
@@ -213,6 +214,10 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 		}
 	})
 	c.fact(t, "point", func(f *fact) {
+		if taken.count == nil {
+			f.declined("a box is asked only for a session that was counted")
+			return
+		}
 		third := c.box(t)
 		point, err := c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
 			Release: check.Version, Model: c.rig.model, Anchor: taken.anchor, Env: c.env(third)})
@@ -223,7 +228,7 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 			f.declined("%s", point.Why)
 		case point.Mark != "":
 			f.broke("the box says no point at which its harness summarises a session (%s): %s", point.Mark, point.Why)
-		case taken.count != nil && taken.count.Mark == "" && !point.SendsWhole(taken.count, taken.anchor, goOnBrief):
+		case taken.count.Mark == "" && !point.SendsWhole(taken.count, taken.anchor, goOnBrief):
 			f.broke("a session of a few lines would be read as one its harness may summarise: counted at %d tokens "+
 				"under %q, against a point of %d under %q", taken.count.Tokens, taken.anchor, point.Tokens, point.Anchor)
 		}
@@ -239,6 +244,7 @@ type check struct {
 	rig      rig
 	server   *wiretest.Server
 	model    *script
+	home     string // every box's, for a rig that stays put
 
 	mu      sync.Mutex
 	release string
@@ -300,7 +306,17 @@ func (c *check) box(t *testing.T) sandbox.Sandbox {
 	if keep == "" {
 		t.Cleanup(func() { _ = os.RemoveAll(state) })
 	}
-	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: state})
+	options := sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: state}
+	if c.rig.staysPut {
+		// The last box's is moved, not removed: what it left running may still write there.
+		if c.home == "" {
+			c.home = filepath.Join(state, "home")
+		} else if err = os.Rename(c.home, filepath.Join(state, "last")); err != nil {
+			t.Fatalf("the last box's home, out of a new one's place: %v", err)
+		}
+		options.Home = c.home
+	}
+	local, err := sandbox.NewLocal(options)
 	if err != nil {
 		t.Fatalf("NewLocal: %v", err)
 	}
@@ -315,9 +331,6 @@ func (c *check) box(t *testing.T) sandbox.Sandbox {
 	writeFile(t, filepath.Join(box.Home(), ".profile"), "export PATH="+shellword.Quote(os.Getenv("PATH"))+"\n")
 	for path, body := range c.rig.home {
 		writeFile(t, filepath.Join(box.Home(), path), strings.ReplaceAll(body, "{HOME}", box.Home()))
-	}
-	for _, path := range c.rig.shared {
-		link(t, path, box.Home())
 	}
 	if err = c.runner.Install(t.Context(), box); err != nil {
 		t.Fatalf("Install: %v", err)
@@ -348,22 +361,6 @@ func clonable(t *testing.T, box sandbox.Sandbox) string {
 	repository(t, box, at, map[string]string{"AGENTS.md": cloneRule, "CLAUDE.md": cloneRule,
 		".agents/skills/" + cloneName + "/SKILL.md": skill, ".claude/skills/" + cloneName + "/SKILL.md": skill})
 	return at
-}
-
-// link has home hold path as the account's own home does, where that has it.
-func link(t *testing.T, path, home string) {
-	t.Helper()
-	own, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("the home the harness was installed in: %v", err)
-	}
-	if _, err = os.Stat(filepath.Join(own, path)); errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	at := filepath.Join(home, path)
-	if err = errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.Symlink(filepath.Join(own, path), at)); err != nil {
-		t.Fatalf("setting the harness up: %v", err)
-	}
 }
 
 func writeFile(t *testing.T, path, body string) {
@@ -423,9 +420,7 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 		}
 	}
 	out.err, out.asked = err, c.server.Asked()[before:]
-	c.mu.Lock()
-	c.release = cmp.Or(c.release, out.HarnessVersion)
-	c.mu.Unlock()
+	c.named(out.HarnessVersion)
 	raw, _ := box.ReadFile(context.WithoutCancel(t.Context()), executor.PathsFor(box).Err())
 	for line := range strings.Lines(string(raw)) {
 		for _, name := range []string{"crewlet: ", "notehelper: "} {
@@ -436,6 +431,14 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 	}
 	c.log(t, what, out, raw)
 	return out
+}
+
+// named records the release the harness says it is, which the report is headed by:
+// the doctor's where no run came far enough to say one.
+func (c *check) named(release string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.release = cmp.Or(c.release, release)
 }
 
 // over waits for the run in box to be.
@@ -516,10 +519,11 @@ func (r ran) agentRequests() int {
 // takenSession is a run's session as a capture keeps it.
 type takenSession struct {
 	archive sandbox.SessionArchive
-	body    []byte
-	count   *sandbox.ResumedCount
-	anchor  string
-	err     error
+	// packed is what the run packed, and body that as the take keeps it.
+	packed, body []byte
+	count        *sandbox.ResumedCount
+	anchor       string
+	err          error
 	// resumeRead is whether this build read how its release resumes one
 	// ([sandbox.TakenSession.ResumeRead]).
 	resumeRead bool
@@ -528,6 +532,12 @@ type takenSession struct {
 // take takes the session of r, box's last run, as the engine's capture does.
 func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	t.Helper()
+	var out takenSession
+	if r.Captured != nil {
+		if out.packed, out.err = os.ReadFile(r.Captured.Path); out.err != nil {
+			return out
+		}
+	}
 	taken, err := c.runner.TakeSession(t.Context(), box, sandbox.SessionTake{
 		Session: r.SessionID, MaxBytes: executorkeep.SessionMaxBytes, Scrub: []string{key},
 		Spool: sandbox.SessionSpool{Dir: t.TempDir(), Take: func(int64) error { return nil }, Give: func(int64) {},
@@ -539,7 +549,7 @@ func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	if err != nil {
 		return takenSession{err: err}
 	}
-	out := takenSession{archive: taken.Archive, resumeRead: taken.ResumeRead}
+	out.archive, out.resumeRead = taken.Archive, taken.ResumeRead
 	out.body, out.err = io.ReadAll(taken.Body)
 	_ = taken.Body.Close()
 	if taken.Count != nil {

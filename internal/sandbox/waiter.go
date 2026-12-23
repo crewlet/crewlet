@@ -838,6 +838,7 @@ func (w *Waiter) refreshBox(ctx context.Context, manager *Manager, run PendingRu
 // duplicate announcement is harmless — the coordinator claims once — so it
 // takes the pass's context, not the task's.
 func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run PendingRun, read time.Time) bool {
+	mark := w.budget().Mark()
 	state := w.pollOne(taskCtx, manager, run)
 	// A LOSS IS RECORDED BEFORE IT IS ANNOUNCED, as the verdict on a gone
 	// launch node is ([Waiter.endGone]): the completion only routes it to
@@ -846,6 +847,11 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		return false
 	}
 	w.keepReading(run, state)
+	if state == pollRunning || state == pollAnswered {
+		// SEEN AT WORK, it holds its room again where the poll that gave it up
+		// with its box out of reach let it go.
+		w.budget().JobAtWork(mark, run.SandboxID, BoxHold{Launch: run.LaunchID, Room: run.BoxRoom})
+	}
 	switch state {
 	case pollAnswered:
 		// ITS ROOM STAYS: its harness works on ([Waiter.pollPasses] gives it back).
@@ -857,8 +863,11 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		w.budget().JobOver(run.SandboxID, run.LaunchID)
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
 		// so the coordinator frees the seat and settles the run (its
-		// collection fails to reach the box too) instead of it hanging.
-		return w.announce(ctx, run, read)
+		// collection fails to reach the box too) instead of it hanging. It
+		// SAYS SO, unless the row knows the job's tools are over
+		// ([PendingRun.ToolsOver]): such a job may still be working
+		// ([types.ExecutorFinished.Unreached]).
+		return w.announceAs(ctx, run, read, state == pollGone && !run.ToolsOver())
 	}
 	return false
 }
@@ -868,26 +877,35 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 // will take it: its box is out of reach or gone, or its job was read back.
 func (w *Waiter) keepReading(run PendingRun, state pollState) {
 	switch state {
-	case pollRunning, pollDone, pollAnswered:
+	case pollUnsaid, pollRunning, pollDone, pollAnswered:
 		w.readings.Advance(run)
 	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		w.readings.Forget(run.TurnID, run.LaunchID)
 	}
 }
 
-// announce announces run's job's completion where its schedule makes one due
-// ([Waiter.announcing]), reporting whether it did; read is when the store was
-// asked for the row run was read from ([rowAskedField]).
+// announce announces run's job's completion, the job seen over, where its
+// schedule makes one due ([Waiter.announcing]), reporting whether it did; read is
+// when the store was asked for the row run was read from ([rowAskedField]).
 func (w *Waiter) announce(ctx context.Context, run PendingRun, read time.Time) bool {
-	first, due := w.announcing(run)
+	return w.announceAs(ctx, run, read, false)
+}
+
+// announceAs is [Waiter.announce] for a job seen over or, with unreached, one
+// given up with its box out of reach ([types.ExecutorFinished.Unreached]) that
+// this waiter never saw over ([Waiter.announcing]).
+func (w *Waiter) announceAs(ctx context.Context, run PendingRun, read time.Time, unreached bool) bool {
+	unreached, first, due := w.announcing(run, unreached)
 	if !due {
 		return false
 	}
-	publish := w.publishCompletion
+	var err error
 	if run.announcesOver() {
-		publish = w.publishOver
+		err = w.publishOver(ctx, run, first, read)
+	} else {
+		err = w.publishCompletion(ctx, run, first, read, unreached)
 	}
-	if err := publish(ctx, run, first, read); err != nil {
+	if err != nil {
 		w.unannounce(run.TurnID)
 		log.WarnContext(ctx, "sandbox_completion_publish_failed",
 			"turn_id", run.TurnID, "error", err.Error())
@@ -1049,7 +1067,8 @@ func (w *Waiter) forget(runs []PendingRun) {
 type pollState int
 
 const (
-	pollRunning       pollState = iota // not yet, or a transient error: retry next pass
+	pollUnsaid        pollState = iota // nothing learnt of the job, not reached or its poll failed: retry next pass
+	pollRunning                        // the job was seen at work
 	pollDone                           // the job finished
 	pollAnswered                       // the turn's answer is due, the job at work on in its harness's passes
 	pollGone                           // the box could not be reached for the give-up window
@@ -1100,7 +1119,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// was paused by whatever moved it — or its record could not be
 		// read to say: nothing to keep alive, nothing to poll this tick,
 		// and not a failure to reach the box.
-		return pollRunning
+		return pollUnsaid
 	}
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -1108,7 +1127,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			// nothing about whether this box can be reached. A task ended at
 			// its DEADLINE is counted below — a box that did not answer
 			// inside the bound.
-			return pollRunning
+			return pollUnsaid
 		}
 		streak, giveUp := w.fail(run.TurnID, err)
 		log.WarnContext(ctx, "sandbox_connect_failed",
@@ -1118,7 +1137,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			"error", err.Error())
 		switch {
 		case !giveUp:
-			return pollRunning
+			return pollUnsaid
 		case errors.Is(err, ErrBoxGone) && streak.outOfMemory:
 			return pollLostBoxMemory
 		case errors.Is(err, ErrBoxGone):
@@ -1175,7 +1194,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		if w.heldOver(ctx, run, box, runner, manager.HostGrace()) {
 			return pollDone
 		}
-		return pollRunning
+		return pollUnsaid
 	}
 	switch state {
 	case JobEnded:
@@ -1389,8 +1408,9 @@ func (w *Waiter) reapOne(ctx context.Context, manager *Manager, run PendingRun) 
 // coordinator ([Coordinator.RecoverSeat]), so the two never say the job
 // differently. at is the announcement's instant, one reading of the mint
 // ([instant]): a waiter publishes it twice and a coordinator hands it to a
-// resume as its trigger, so the queue never stamps it.
-func announcementOf(run PendingRun, at time.Time) (types.ExecutorFinished, *events.Event) {
+// resume as its trigger, so the queue never stamps it. unreached is
+// [types.ExecutorFinished.Unreached].
+func announcementOf(run PendingRun, at time.Time, unreached bool) (types.ExecutorFinished, *events.Event) {
 	completion := types.ExecutorFinished{
 		Agent:       run.AgentID,
 		AgentHandle: run.AgentHandle,
@@ -1403,6 +1423,7 @@ func announcementOf(run PendingRun, at time.Time) (types.ExecutorFinished, *even
 		SandboxID: run.SandboxID,
 		Harness:   run.Harness,
 		Finishing: run.JobPasses() != nil,
+		Unreached: unreached,
 	}
 	// Carry the original trace so the completion turn nests under the turn
 	// that started the job rather than opening a root of its own.
@@ -1431,13 +1452,16 @@ func instant(mint func() fleettime.Started) time.Time {
 // announcement the dashboard's running-sandboxes panel watches, and the
 // per-seat control copy is a command to the one node holding the seat, which a
 // fleet-wide group would hand to a non-owner (N-1)/N of the time.
-func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public bool, read time.Time) error {
-	completion, announcement := announcementOf(run, instant(w.mint))
+func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public bool, read time.Time,
+	unreached bool,
+) error {
+	completion, announcement := announcementOf(run, instant(w.mint), unreached)
 	askedRow(announcement, read)
 
-	// THE EVENTS COPY ONCE PER JOB: it is the record that the job finished,
-	// which the dashboard and the event store keep, and a job announced
-	// again is the same fact. Every announcement is routed to the seat.
+	// THE EVENTS COPY ONCE FOR EACH FACT ([Waiter.announcing]): it is the record
+	// that the job finished, or was given up, which the dashboard and the event
+	// store keep, and a job announced again is the same fact. Every announcement
+	// is routed to the seat.
 	if public {
 		if err := w.queue.Publish(ctx, topics.Event(completion.EventType()), announcement); err != nil {
 			return err

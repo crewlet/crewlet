@@ -135,7 +135,7 @@ func (k *KubeBoxes) appendUse(ctx context.Context, seat uuid.UUID, used coord.Bo
 		return ctx.Err()
 	}
 	defer unlock()
-	return KeepSeatUse(ctx, k.uses, seat, used)
+	return KeepSeatUse(ctx, k.uses, seat, used, RunSpent{})
 }
 
 // lockSeat holds seat's record for one keep, so two boxes of the seat ending

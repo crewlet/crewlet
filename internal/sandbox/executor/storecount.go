@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -63,25 +62,6 @@ func (e *uncountedStore) Unwrap() error { return errStoreAnswer }
 // judged, and would hold the collection for the box's own two minutes
 // ([sandbox.ControlTimeout]) a count.
 const storeCountWait = sandbox.FailureReadWait
-
-// boundedInBox is cmd, a question asked of the box, ending IN THE BOX at wait
-// with every process it started: an exec's timeout stops only the engine's wait
-// ([sandbox.Sandbox.Exec]), and a count stuck on a pipe put in a record's place
-// would pile up a process a tick until the box ends. A watcher KILLs the
-// shell's process group at wait; a cmd ending first TERMs it, and its trap
-// KILLs its sleep (`$!`): a TERM landing before the sleep's exec is caught by
-// the handler it inherits, and lost. Neither waits on the other: busybox ash's
-// wait can miss a child's end there. `-$$` is the shell's own group in every
-// cell: a direct exec is detached into one, a container's or a pod's leads its
-// session (runc; local_box.go's containerBox.StartBackground), and where a
-// runtime leads none the kill finds no such group, since a live shell's pid
-// names one only it leads. Its stdio is /dev/null, so no exec waits on it.
-func boundedInBox(cmd string, wait time.Duration) string {
-	return fmt.Sprintf("( trap 'kill -s KILL $! 2> /dev/null; exit 0' TERM; sleep %d & wait $!; "+
-		"kill -s KILL -- -$$ ) > /dev/null 2>&1 < /dev/null & crw=$!\n( %s\n)\ncrx=$?; kill $crw 2> /dev/null; "+
-		"exit $crx\n",
-		int(wait.Seconds()), cmd)
-}
 
 // unreadStore is why a store's count could not be read where the box answered
 // ([refusedRecord], [errStoreAnswer]), "" for a box that did not or no error.
@@ -139,7 +119,7 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 			firstLine(string(raw), transcriptDetailLimit), errStoreAnswer)
 	}
 	q := shellword.Quote
-	res, err := box.Exec(ctx, boundedInBox(hermesCarryAsk(paths, fmt.Sprintf("requests %s %s %d",
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(hermesCarryAsk(paths, fmt.Sprintf("requests %s %s %d",
 		q(paths.HermesStateDB()), q(session), after)), storeCountWait),
 		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {

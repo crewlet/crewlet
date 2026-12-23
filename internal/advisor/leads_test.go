@@ -124,6 +124,7 @@ func TestWhatOnlyLooksLikeAnAddressIsKept(t *testing.T) {
 		"Free room in /var/lib/crewlet/ for crewlet.log and crewlet.db-wal, which hold 3.4GB.",
 		"Look at crewlet.yaml:12, crewlet.db:12:4 and /etc/systemd/system/crewlet.service.d/limits.conf.",
 		"Keep 3:1 of them from 9:05 on, as turn 01941234-1234-7654-8901-123456789012 did.",
+		"Read go.mod, internal/store/schema/events.sql and internal/browser/page.mjs of its source.",
 		"Open data-2:8080 and take the engine.error findings by their turn_failed.reason, one by one.",
 		"Raise it step by step…then wait...then look again.",
 		"Set providers.llm.main.model to claude-opus-5-5, which us-east-1 and eu-west-1 serve.",
@@ -142,6 +143,28 @@ func TestWhatOnlyLooksLikeAnAddressIsKept(t *testing.T) {
 	// A COUNT SOMEBODY WROTE OUT is said as a size too, as a value of an answer is.
 	if err := shown.Check(advisor.Looked{Outcome: advisor.LookPassed, Cause: "It wrote 734 MB, which is over."}); err != nil {
 		t.Errorf("a size was refused: %v", err)
+	}
+}
+
+// THE ENGINE'S SOURCE VOUCHES FOR ITS FILES AND FOR NO NAME IN ITS CODE: a file it read may be
+// named, one whose ending is a country's too, and its lines' numbers and words said again. An
+// expression of theirs that reads as a host may be somebody's. Mutations: take a file's lines
+// for a page's of the documentation; leave out its name, its numbers or its words.
+func TestSourceVouchesForItsFilesAlone(t *testing.T) {
+	t.Parallel()
+	shown := advisor.NewShown(nil, nil, []advisor.Lookable{{Explainable: advisor.Explainable{ID: "f"}}})
+	shown.Source("internal/sandbox/run.sh", "wait 45 # Every call waits until there is room on it again, by time.now.")
+	if err := shown.Read("Every call waits until there is room on it again."); err != nil {
+		t.Fatal(err)
+	}
+	for cause, kept := range map[string]bool{
+		"In internal/sandbox/run.sh every call waits until there is room on it again, 45 minutes.": true,
+		"It waits for time.now in internal/sandbox/run.sh.":                                        false,
+		"It waits in internal/sandbox/stop.sh.":                                                    false,
+	} {
+		if err := shown.Check(advisor.Looked{Outcome: advisor.LookBug, Cause: cause}); (err == nil) != kept {
+			t.Errorf("%q answered %v, want it kept: %t", cause, err, kept)
+		}
 	}
 }
 

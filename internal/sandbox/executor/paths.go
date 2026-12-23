@@ -724,21 +724,22 @@
 // directory is left out: no session is kept in one.
 //
 // A CREDENTIAL'S KEY ([credentialKey]) is read on the key's own words,
-// lowercase: a password's, as redact names them (redact.NamesPassword);
-// `token`, `key` and `auth` only as the whole key; or a name a credential
-// carries anywhere in it (an API key or token, an access, refresh, session,
-// security, auth, bearer, identity or registry token, a private key or token,
-// an authorization, a secret, a credential, an OpenID Connect ID token). The
-// names are read WITH THE KEY'S SEPARATORS DROPPED, since each format joins a
-// name's words its own way: `aws_session_token`, `SessionToken` and
-// `sessionToken` are one key, and AWS's `X-Amz-Security-Token` header is read
-// by its security token. Never `token`, `key` or `auth` at large: a transcript
-// counts its tokens and names its sessions in keys of its own (`input_tokens`,
-// `sessionId`), an access key's id is no secret (`AccessKeyId`), and a
-// commit's author and a server's OAuth settings are no credential (`author`,
-// `oauth_provider`); an ID token's `id` is read only as a word of its own,
-// since `paid_tokens` spells it. Its ONE implementation, [keyReading], is
-// handed a key's text a piece at a time, its state never growing with it.
+// lowercase: a password's (redact.NamesPassword); `token`, `key` and `auth`
+// only as the whole key; or a name a credential carries anywhere in it (an API
+// key or token, an access, refresh, session, security, auth, bearer, identity
+// or registry token, a private key or token, an authorization, a secret, a
+// credential, an OpenID Connect ID token), its SEPARATORS DROPPED, since each
+// format joins a name's words its own way (`aws_session_token`, `SessionToken`,
+// `X-Amz-Security-Token`). Never `token`, `key` or `auth` at large: a transcript
+// counts its tokens (`input_tokens`), and an access key's id is no secret
+// (`AccessKeyId`), nor a commit's `author`; an ID token's `id` is read only as a
+// whole word, since `paid_tokens` spells it. [keyReading], its ONE
+// implementation, takes a key a piece at a time, its state never growing.
+//
+// A HARNESS'S OWN FIELD named so and holding none is kept ([ownFields]), since
+// its harness reads it back: taken out, one cost Kimi Code its to-do list and
+// one Muse Code the session. Its runner declares it, as a narrower rule for
+// every session would free a tool's credentials.
 //
 // # The scrub holds no value whole
 //
@@ -1215,18 +1216,17 @@
 //
 // A box is asked its harness's release before a run continues a session in it
 // ([Runner.CheckCarry], [Runner.CheckInPlace]) or its point is read
-// ([Runner.ReadBoxPoint]). The answer holds only while it names the release
-// the run runs, so:
+// ([Runner.ReadBoxPoint]). It holds only while it names the release the run
+// runs, so:
 //   - Every read runs under its launch's switches ([releaseAsk]): the unsets
-//     and pins of the harness's [Harness.Output] and [Harness.Pins], never a
-//     list beside them. Copilot 1.0.129 with auto-update on runs a newer
-//     cached package (measured). No pin a request moves (a model, an
-//     endpoint) picks a release.
+//     and pins of [Harness.Output] and [Harness.Pins], never a list beside
+//     them. Copilot on auto-update runs a newer cached package
+//     (measured); Hermes is asked in a home of its own ([hermesReleaseRead]).
+//     No pin a request moves (a model, an endpoint) picks a release.
 //   - No release changes under a session: Claude Code updates itself in the
-//     background by default, so every Claude Code run pins
-//     DISABLE_AUTOUPDATER=1 in the wrapper ([claudeSessionLayout]) and its
-//     settings pin ([claudeSettingsPin]), a managed settings file still
-//     winning.
+//     background, so each of its runs pins DISABLE_AUTOUPDATER=1 in the
+//     wrapper ([claudeSessionLayout]) and its settings ([claudeSettingsPin]),
+//     a managed settings file still winning.
 //
 // # A run ends on request
 //

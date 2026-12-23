@@ -710,17 +710,19 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		}
 		d.narrow(ctx, handle, held, surviving)
 	}
-	// ENDS ARE THE NOTICES THAT THEIR ITEM IS OVER: no answer and no turn's work,
-	// and a run at work on the item hears them ([Dispatcher.waitBeside]). So they
-	// stay in the delivery to there, and asks is what it holds besides.
+	// ENDS ARE THE NOTICES THAT THEIR ITEM IS OVER and start no turn; a run at work
+	// on the item hears them ([Dispatcher.waitBeside]), so they stay in the delivery to
+	// there. asks is what is not the notice of an end at all: one that starts a turn
+	// for another role of the seat is nobody's answer either.
 	var ends []*events.Event
 	if d.StaleWakes != nil {
 		if surviving, ends = d.StaleWakes(ctx, handle, surviving); len(surviving) == 0 {
 			return nil, queue.Ack(), true
 		}
+		ends = append(ends, d.readPastEnds(ctx, handle, surviving)...)
 		d.narrow(ctx, handle, held, surviving)
 	}
-	asks := without(surviving, ends)
+	asks := slices.DeleteFunc(slices.Clone(surviving), tellsOwnEnd)
 
 	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT. A run parked on a
 	// question does not hold its seat, so the reply reaches here on the ordinary
@@ -740,13 +742,12 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 			// the run, the coordinator owns its resume from here, and no
 			// turn runs on it here.
 			d.SpendAnswer(ctx, handle, asks)
-			if len(ends) == 0 {
-				return nil, queue.Ack(), true
-			}
 			// THE RUN CARRIES ON, and an end told beside its answer is news to
 			// it: that notice goes on alone, and the ledger holds the answer if
 			// the delivery comes back.
-			surviving, asks = ends, nil
+			if surviving = without(surviving, asks); len(surviving) == 0 {
+				return nil, queue.Ack(), true
+			}
 			d.narrow(ctx, handle, held, surviving)
 		case sandbox.AnswerDeferred:
 			// STILL OWED TO A RUN and not recorded against it (its runs
@@ -800,7 +801,7 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	// NO RUN IS AT WORK ON WHAT ENDED, so its notice is let go of: it starts no turn.
 	if len(ends) > 0 {
 		noteUnheard(ctx, handle, ends)
-		if surviving = asks; len(surviving) == 0 {
+		if surviving = without(surviving, ends); len(surviving) == 0 {
 			return nil, queue.Ack(), true
 		}
 		d.narrow(ctx, handle, held, surviving)
@@ -1741,7 +1742,7 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			drops[ev.ID] = skipInThread
 		case hasShown && worked[shown]:
 			drops[ev.ID] = skipShown
-		case d.absorbed(ctx, handle, ev, marks):
+		case d.absorbed(ctx, handle, ev, marks) && !d.tellsEnd(ctx, handle, ev):
 			drops[ev.ID] = skipAbsorbed
 		}
 	}

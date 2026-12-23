@@ -254,11 +254,54 @@ func TestAJobsEndIsRememberedPastAListingOlderThanTheJob(t *testing.T) {
 	}
 }
 
+// A JOB SEEN AT WORK HOLDS ITS ROOM AGAIN, whatever was let in since it was said to
+// be over, unless it was said so once more after the poll that saw it began: that
+// poll's word is the older one. A listing asked for while the job read as over does
+// not take the room back, and nothing is let in beside it until all of it fits.
+//
+// Mutations, each red: hold the room only where it fits, take the word of a poll
+// older than the job's end, not count an end said again as one, or not count the
+// job's return as a move of its box.
+func TestAJobSeenAtWorkHoldsItsRoomAgain(t *testing.T) {
+	t.Parallel()
+	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
+	job := sandbox.BoxHold{Launch: "job-1", Room: memoryRoom(7)}
+	at(t, b, "box-1", "job-1", 7)
+	b.JobOver("box-1", "job-1")
+	at(t, b, "box-2", "job-2", 6)
+	before := b.Mark()
+	b.JobOver("box-1", "job-1")
+	b.JobAtWork(before, "box-1", job)
+	if held := b.Held(); held != memoryRoom(6) {
+		t.Fatalf("a poll begun before the job was said over has %+v held, want the other job's 6", held)
+	}
+
+	listing := b.Mark()
+	b.JobAtWork(listing, "box-1", job)
+	if held := b.Held(); held != memoryRoom(13) {
+		t.Fatalf("%+v is held with the job seen at work beside the other, want 13", held)
+	}
+	got := b.Recount(listing, says("box-2", "job-2", 6))
+	if held := b.Held(); got != 0 || held != memoryRoom(13) {
+		t.Fatalf("a listing older than the job's return corrected %d and has %+v held, want the 13 kept", got, held)
+	}
+	next := admitting(t.Context(), t, b, memoryRoom(4))
+	b.Recount(b.Mark(), map[string]sandbox.BoxHold{"box-1": job, "box-2": {Launch: "job-2", Room: memoryRoom(6)}})
+	if held := b.Held(); held != memoryRoom(13) {
+		t.Fatalf("a recount has %+v held of the two jobs at work, want 13 and nothing let in", held)
+	}
+	b.JobOver("box-2", "job-2")
+	b.JobOver("box-1", "job-1")
+	if a := <-next; a == nil || a.Holds() != memoryRoom(4) {
+		t.Fatalf("the waiting launch was handed %v once both jobs are over, want its 4", a)
+	}
+}
+
 // A LATE WORD OF AN EARLIER JOB FREES NOTHING OF THE ONE AT WORK in the same
 // box: a poll started before the box's next launch may answer after it.
 //
-// Mutation: free what the box holds whichever job is said to be over, and it
-// goes red.
+// Mutations, each red: free what the box holds whichever job is said to be over,
+// or hold a job's room again whichever one was.
 func TestALateWordOfAnEarlierJobFreesNothingOfTheOneAtWork(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
@@ -266,6 +309,10 @@ func TestALateWordOfAnEarlierJobFreesNothingOfTheOneAtWork(t *testing.T) {
 	b.JobOver("box", "job-1")
 	if b.Holds("box") != memoryRoom(7) {
 		t.Errorf("the box holds %+v after a late word of its earlier job, want the 7 of the one at work", b.Holds("box"))
+	}
+	b.JobAtWork(b.Mark(), "box", sandbox.BoxHold{Launch: "job-1", Room: memoryRoom(9)})
+	if held := b.Holds("box"); held != memoryRoom(7) {
+		t.Errorf("an earlier job found at work late has the box hold %+v, want the later job's 7", held)
 	}
 	b.JobOver("box", "job-2")
 	if b.Held() != memoryRoom(0) {
@@ -313,6 +360,65 @@ func TestARecountCorrectsOnlyWhatTheBudgetMissed(t *testing.T) {
 	}
 	if told.corrected != 4 || told.held != memoryRoom(4) {
 		t.Errorf("the meter was told of %d corrected and %+v held, want 4 and 4", told.corrected, told.held)
+	}
+}
+
+// A LAUNCH'S HOLD IS COUNTED ONCE between its row naming its box and the hold
+// moving onto that box, in a box of its own and in one whose last job's end the
+// budget missed: that one's room goes, as the miss it is.
+//
+// Mutation: hold the box the row names beside the admission, and the launch
+// counts twice.
+func TestARecountCountsALaunchOnceBeforeItsHoldIsBound(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ missed, corrected int64 }{
+		"in a box of its own":           {},
+		"in one whose release was lost": {missed: 3, corrected: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := sandbox.NewBoxBudget(memoryRoom(10), nil)
+			b.Recount(b.Mark(), nil)
+			if tc.missed > 0 {
+				before, err := b.Admit(t.Context(), memoryRoom(tc.missed), nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before.Bind("box", "job-1")
+			}
+			a, err := b.Admit(t.Context(), memoryRoom(6), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.OpenedAs("job-2")
+			if got := b.Recount(b.Mark(), says("box", "job-2", 6)); got != tc.corrected || b.Held() != memoryRoom(6) {
+				t.Errorf("before the bind a recount corrected %d and holds %+v, want %d and 6", got, b.Held(), tc.corrected)
+			}
+			a.Bind("box", "job-2")
+			if got := b.Recount(b.Mark(), says("box", "job-2", 6)); got != 0 || b.Holds("box") != memoryRoom(6) || b.Held() != memoryRoom(6) {
+				t.Errorf("once bound a recount corrected %d and holds %+v, want 0 and 6", got, b.Held())
+			}
+		})
+	}
+}
+
+// AN ADMISSION GIVEN BACK SPEAKS FOR ITS LAUNCH NO MORE: where the row still
+// names that launch at work, the recount counts by the row again.
+//
+// Mutation: leave a given-back admission among the granted ones, and the job's
+// room is counted by nobody.
+func TestARecountCountsByTheRowOnceAnAdmissionIsGivenBack(t *testing.T) {
+	t.Parallel()
+	b := sandbox.NewBoxBudget(memoryRoom(10), nil)
+	b.Recount(b.Mark(), nil)
+	a, err := b.Admit(t.Context(), memoryRoom(6), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.OpenedAs("job")
+	a.Release()
+	if got := b.Recount(b.Mark(), says("box", "job", 6)); got != 6 || b.Holds("box") != memoryRoom(6) || b.Held() != memoryRoom(6) {
+		t.Errorf("a recount corrected %d and holds %+v, want the row's 6 counted again", got, b.Held())
 	}
 }
 

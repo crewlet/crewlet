@@ -149,7 +149,7 @@ func TestABoxReadForAnotherNodeSaysTheRunsSeatMoved(t *testing.T) {
 		t.Fatalf("ClaimForResume = %v, %v", won, err)
 	}
 	if _, _, err := rig.coordinator.ReadHostedBox(t.Context(), "t1", run.LaunchID, run.SandboxID,
-		BoxReadCollect); err != nil {
+		BoxReadCollect, false); err != nil {
 		t.Fatalf("ReadHostedBox: %v", err)
 	}
 	if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {

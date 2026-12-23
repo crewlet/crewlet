@@ -30,8 +30,8 @@ var (
 		"shell-hooks-allowlist.json", "shell-hooks-allowlist.json.lock", "ESTOP", "memory_store.db"}
 
 	// hermesFoundLinks are linked only where they stand. An account's own install
-	// of Hermes keeps its programs in installs and tools, and prepares them again
-	// in a home that has none: 497 MB, and offline no start (measured on 0.23.3).
+	// of Hermes keeps its programs in installs and tools, and a home that has none
+	// must be prepared ([hermesReleaseRead]).
 	// Not `installs` where the linked home has profiles: Hermes picks the
 	// environment there by the plugins of the home and its profiles, so a run's
 	// start, which has no profiles, would pick another for everybody (read in its
@@ -113,18 +113,6 @@ func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
 %BESIDE%  [ -z "$hhl" ] || unchecked %NOT%"$hhl$hhk"
 fi
 `)
-}
-
-// startsFrom has a read of the box's release run in the home its runs have
-// ([startsFrom]), since any `hermes` writes in its home: the box's own where it has
-// one, else as a run's script settles it ([hermesOwnHome]). That makes the link of a
-// home in the box anew each time, so for a moment there is none: no read of the release
-// runs beside a live run.
-func (Hermes) startsFrom(paths Paths) string {
-	q := shellword.Quote
-	return hermesStopGateway(paths, hermesGatewayStop) + "( umask 077; mkdir -p " + q(paths.WorkDir()) + " )\n" +
-		"if [ -d " + q(paths.HermesRunHome()) + " ] && [ ! -L " + q(paths.HermesRunHome()) + " ]; then HERMES_HOME=" +
-		q(paths.HermesRunHome()) + "; export HERMES_HOME; else\n" + hermesOwnHome(paths) + "fi\n"
 }
 
 // hermesOwnConfig keeps the config.yaml of a home of the run's own, A COPY OF THE

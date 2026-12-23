@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 )
 
@@ -31,12 +32,13 @@ func (f *fact) answersOnTheHost(t *testing.T) {
 		}
 	}
 	diagnosis := f.check.provider.Diagnose(t.Context(), harness.DiagnoseOptions{Smoke: true})
+	f.check.named(harnessprofile.Release(diagnosis.Version))
 	var report strings.Builder
 	diagnosis.Render(&report)
 	t.Logf("the doctor:\n%s", report.String())
 	for _, one := range diagnosis.Checks {
 		switch one.Name {
-		case harness.CheckSmoke, harness.CheckShell, harness.CheckBinary:
+		case harness.CheckBinary, harness.CheckVersion, harness.CheckSmoke, harness.CheckShell:
 			if !one.OK {
 				f.broke("the doctor's %s check: %s", one.Name, one.Remedy)
 			}

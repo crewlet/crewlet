@@ -104,6 +104,10 @@ type heartbeatTarget struct {
 	lease     coord.Lease
 	renewedAt time.Time
 	undead    bool
+
+	// answered says that the store still answered this node once a renewal was overdue: as the
+	// pass began, its presence had been claimed more than a beat after renewedAt.
+	answered bool
 }
 
 // renewConcurrency is how many of a pass's renewals are in flight at once.
@@ -169,6 +173,11 @@ func (h *Host) Heartbeat(ctx context.Context) []string {
 		h.stampBeat()
 		now, alive, err := r.sent, r.alive, r.err
 		if err != nil {
+			if t.answered {
+				h.mu.Lock()
+				t.entry.unkept = true
+				h.mu.Unlock()
+			}
 			// Unknown is not lost — the row is untouched and still held, so
 			// shedding on a blip would tear down a healthy node while no
 			// peer could claim the seats anyway.
@@ -217,6 +226,7 @@ func (h *Host) Heartbeat(ctx context.Context) []string {
 			h.mu.Lock()
 			if cur := h.undead[t.handle]; cur != nil && cur.held == t.entry {
 				delete(h.undead, t.handle)
+				h.standBackLocked(t.seat) // Not beside what this process may still run of it.
 				recounted = true
 			}
 			h.mu.Unlock()
@@ -337,16 +347,17 @@ func (h *Host) heartbeatTargets() []heartbeatTarget {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]heartbeatTarget, 0, len(h.held)+len(h.undead))
+	add := func(handle string, e *heldSeat, undead bool) {
+		out = append(out, heartbeatTarget{seat: e.seat, handle: handle, entry: e, lease: e.lease, renewedAt: e.renewedAt,
+			undead: undead, answered: h.presenceRenewedAt.After(e.renewedAt.Add(h.heartbeat))})
+	}
 	for _, handle := range slices.Sorted(maps.Keys(h.held)) {
-		e := h.held[handle]
-		if e.isCut() {
-			continue
+		if e := h.held[handle]; !e.isCut() {
+			add(handle, e, false)
 		}
-		out = append(out, heartbeatTarget{seat: e.seat, handle: handle, entry: e, lease: e.lease, renewedAt: e.renewedAt})
 	}
 	for _, handle := range slices.Sorted(maps.Keys(h.undead)) {
-		e := h.undead[handle].held
-		out = append(out, heartbeatTarget{seat: e.seat, handle: handle, entry: e, lease: e.lease, renewedAt: e.renewedAt, undead: true})
+		add(handle, h.undead[handle].held, true)
 	}
 	return out
 }
@@ -365,7 +376,7 @@ func (h *Host) recordRenew(t heartbeatTarget, now time.Time) {
 		}
 	}
 	if current == t.entry {
-		current.renewedAt = now
+		current.renewedAt, current.unkept = now, false
 	}
 }
 
@@ -375,9 +386,8 @@ func (h *Host) recordRenew(t heartbeatTarget, now time.Time) {
 //
 // It never takes the seat's lock, which the claim holds for the whole hook:
 // it ends the hook's context instead ([heldSeat.cut]), and the claim gives the
-// seat back as never established and backs off it once the hook returns. A
-// seat a drain cut already keeps that cause and is reported lost all the same,
-// since its lease is.
+// seat back as never established once the hook returns. A seat a drain cut
+// already keeps that cause and is reported lost all the same, since its lease is.
 func (h *Host) cutLostEstablishing(ctx context.Context, t heartbeatTarget) bool {
 	h.mu.Lock()
 	current := h.held[t.handle]
@@ -385,16 +395,29 @@ func (h *Host) cutLostEstablishing(ctx context.Context, t heartbeatTarget) bool 
 		h.mu.Unlock()
 		return false
 	}
-	cut := current.cutLocked(cutLeaseLost)
+	cut, unkept := current.cutLocked(cutLeaseLost), current.unkept
+	if unkept {
+		h.standBackLocked(t.seat)
+	}
 	h.mu.Unlock()
 	if cut != nil {
 		cut()
 	}
 	log.WarnContext(ctx, "seat_lease_lost", "seat", t.handle, "epoch", t.lease.Epoch,
 		"establishing", true,
+		"stands_back", unkept,
 		"hint", "a peer may already own this seat; its acquire hook is cut, and the claim "+
-			"that was taking it gives it back and stands back for one backoff")
+			"that was taking it gives it back")
 	return true
+}
+
+// standBackLocked leaves a seat this node could not start or keep to a peer: the failure counts
+// ([placement.Failures]), so every node deals the seat elsewhere at once, and this one tries it
+// no sooner than one [Config.AcquireBackoff] on. The caller holds Host.mu.
+func (h *Host) standBackLocked(seat placement.Seat) {
+	now := h.now()
+	h.failures.Note(now, seat.ID)
+	h.acquireBackoffs[seat.Handle] = now.Add(h.acquireBackoff)
 }
 
 // dropLostSeat gives up a seat whose lease is definitively gone, reporting
@@ -414,23 +437,16 @@ func (h *Host) dropLostSeat(ctx context.Context, t heartbeatTarget) bool {
 	}
 	delete(h.held, t.handle)
 	delete(h.unprovenAdmission, t.handle)
-	// Stand back from this seat, the negative stickiness a failed acquire
-	// gets: this node has just shown it cannot hold it, so a peer should get
-	// the next attempt. Without it a node whose renews fail while its claims
-	// succeed (a degraded store, as a timeout under load looks) re-takes the
-	// seat on its next sweep and loses it a TTL on, an unbroken claim/lose
-	// cycle that respawns the seat's runtime each time and abandons its
-	// in-flight work while a healthy peer never wins a race.
-	//
-	// One backoff is AcquireBackoff, defaulting to the lease TTL: long enough
-	// for a peer to claim and prove it can renew. A blip shorter than the TTL
-	// never reaches here, because an unreachable store KEEPS the seat.
-	h.acquireBackoffs[t.handle] = h.now().Add(h.acquireBackoff)
+	unkept := current.unkept
+	if unkept {
+		h.standBackLocked(t.seat)
+	}
 	h.mu.Unlock()
 
 	log.WarnContext(ctx, "seat_lease_lost", "seat", t.handle, "epoch", t.lease.Epoch,
-		"hint", "a peer may already own this seat; dropping it locally, and standing back "+
-			"for one backoff so a peer gets the next attempt")
+		"stands_back", unkept,
+		"hint", "a peer may already own this seat, so this node drops it; one it stands back "+
+			"from it could not keep though the store answered it, and leaves to a peer")
 
 	// Fenced: a peer may already be running this seat, so in-flight work is
 	// abandoned rather than finished. There is nothing to fail closed ON —

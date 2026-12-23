@@ -182,8 +182,10 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 
 // killSession kills what is left of the session of a command, and never a group that
 // has its pid by now ([procgroup.Leader.Current]). WHERE THAT CANNOT BE READ, as on a
-// node with no file descriptor free, it kills all the same until the leader is reaped:
-// the pid is its own till then, and no other kill comes.
+// node with no file descriptor free, it kills all the same until reaped says that the
+// leader is, since no other kill comes. The pid is the leader's own until the reap, which
+// reaped tells a goroutine's turn late: a kill in that turn, its check failed too, could
+// reach a group that took the pid.
 func killSession(leader procgroup.Leader, reaped <-chan struct{}) {
 	current, err := leader.Current()
 	if err != nil {

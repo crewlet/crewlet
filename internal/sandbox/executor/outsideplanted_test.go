@@ -205,7 +205,7 @@ var linkedHomes = map[string]linkedHome{
 		archive: func(t *testing.T, id string) []byte {
 			dir := "wd_elsewhere_000000000000/" + id
 			return plantedTar(t, map[string]string{dir + "/state.json": `{"id":"` + id + `","version":2,"cwd":"/elsewhere"}`,
-				dir + "/agents/main/wire.jsonl": `{"type":"metadata"}` + "\n"})
+				dir + "/agents/main/wire.jsonl": `{"type":"metadata"}` + "\n" + `{"type":"profile.bind"}` + "\n"})
 		},
 		format: executor.KimiArchiveFormat, release: "2.7.2",
 		id: func(id string) string { return "session_" + id },

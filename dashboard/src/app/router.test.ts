@@ -1575,7 +1575,7 @@ describe("the information architecture", () => {
   // CODE → DOC. Every workspace, every section and every destination is
   // written down at its own address.
   test("every workspace, section and destination is written down", () => {
-    const routes = new Set(documentedRoutes().map((r) => r.replace(/^#\/$/, "#/")));
+    const routes = new Set(documentedRoutes());
     const paths = [
       ...WORKSPACES.map((w) => w.path),
       ...WORKSPACES.flatMap((w) => w.sections.map((s) => s.path)),

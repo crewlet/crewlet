@@ -226,9 +226,9 @@
 //
 // # Launching a run
 //
-// The row is written and the box attached BEFORE the job starts, so no crash
-// leaves a box unnamed. A launch failing once its row may be written ends that
-// job ([UnopenedLaunchError]): a row left launching is claimed by nothing.
+// The row comes first and names the box right BEFORE its job starts; one a
+// crash leaves unnamed is its host's ([Waiter.sweep]). A launch failing once its
+// row may be written ends that job ([UnopenedLaunchError]): nothing claims it.
 //
 // # The seat is held from the row, not from the announcement
 //
@@ -368,9 +368,8 @@
 //
 // # Owed refusals
 //
-// Every refusal the control topic acknowledges is owed on the job's record
-// ([LaunchRecord.RefusalOwed]) first; one whose record does not land is not
-// acknowledged. [Draining] and [SeatLost] are handed on.
+// On the job's record ([LaunchRecord.RefusalOwed]) before it is acknowledged,
+// but an unreached job's, which may still be at work.
 //
 // # Re-arming owed refusals and holds
 //

@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -53,21 +52,11 @@ func (p releasePulls) Repo(address string) (builtin.PullRef, bool) {
 	if lookup == nil {
 		return builtin.PullRef{}, false
 	}
-	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(lookup.Opts.WebBase), "/"))
-	if err != nil || base.Host == "" {
+	owner, repo, ok := github.ParseRepoURL(lookup.Opts.WebBase, address)
+	if !ok || !owned(owners, owner) {
 		return builtin.PullRef{}, false
 	}
-	link, err := url.Parse(strings.TrimSpace(address))
-	if err != nil || !strings.EqualFold(link.Scheme, base.Scheme) || !strings.EqualFold(link.Host, base.Host) ||
-		link.RawQuery != "" || link.Fragment != "" {
-		return builtin.PullRef{}, false
-	}
-	rest, ok := strings.CutPrefix(link.Path, base.Path+"/")
-	parts := strings.Split(strings.TrimSuffix(strings.TrimRight(rest, "/"), ".git"), "/")
-	if !ok || len(parts) != 2 || parts[0] == "" || parts[1] == "" || !owned(owners, parts[0]) {
-		return builtin.PullRef{}, false
-	}
-	return builtin.PullRef{Owner: strings.ToLower(parts[0]), Repo: strings.ToLower(parts[1])}, true
+	return builtin.PullRef{Owner: strings.ToLower(owner), Repo: strings.ToLower(repo)}, true
 }
 
 // client is a client acting as seat's own app.

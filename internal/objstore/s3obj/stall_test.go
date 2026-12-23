@@ -414,6 +414,18 @@ func TestADeadlineThatComesBetweenAttemptsSaysNothingOfAQuietAttempt(t *testing.
 	}
 }
 
+// waitFor polls cond until it holds, failing the case with what after the
+// deadline.
+func waitFor(t *testing.T, within time.Duration, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(within); !cond(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("after %v: %s", within, what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // A WAIT AT THE GATE IS NO STALL: the watch begins where the SDK hands the
 // attempt to the HTTP client, after the throttle gate has let it out, so an
 // attempt held in line behind others' places is never ended for the wait.

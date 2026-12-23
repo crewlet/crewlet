@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -30,7 +30,7 @@ func keepsATaskAlone(t *testing.T, b *config.Bootstrap, cfg *config.Company, pas
 	e, back := bootNode(t, b, cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, e))
 	at := time.Now().UTC()
-	mustApply(t, "the task on B alone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "the task on B alone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.CreateTask(t.Context(), "op-only-b", worklet.Task{
 			V: worklet.DocumentVersion, ID: onlyOnB, Project: "ENG", Type: "task", Title: onlyOnBTitle,
 			Status: worklet.StatusTodo, StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal,
@@ -90,16 +90,15 @@ func TestARecordOfAnotherOpenersGenerationDecidesNothing(t *testing.T) {
 	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, onlyOnB, onlyOnBTitle)
 }
 
-// THE SECOND RECOVERY STARTED FROM AN EMPTY BROKER, so A's reanchor asks for no flag and
-// applies the whole new log at 2: B's opener of 1 and its newest record among them. A's rows
-// hold both, and still never went through B's generation 1.
+// THE SECOND RECOVERY STARTED FROM AN EMPTY BROKER, and B re-anchored it first, into 1. A
+// came from a generation 1 of its own on the log before, so it goes on only once B is
+// evicted ([TestARowOfTheDeletedLogStopsNobodyOnTheNewOne] has the refusal), asks for no
+// flag, and takes nothing B wrote: its next reanchor says its rows went through 0 and 2.
 //
-// Mutations: look for an opener at the rows' later generations; let a donor answer from a
-// later generation with no reanchor saying so.
-func TestRowsThatReplayedAnotherOpenersRecordNeverWentThroughIt(t *testing.T) {
+// Mutations: void only what lies above A's own number; go through a generation by number.
+func TestARebuiltLogsOtherOpenerIsVoidOnceItIsEvicted(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredBroker(t)
-	loseAlarmsOfA(t, d)
 	alone := d.b
 	restoreBroker(t, d.a.Stream.StoreDir, &alone)
 	keepsATaskAlone(t, &alone, d.cfg, 0)
@@ -109,14 +108,18 @@ func TestRowsThatReplayedAnotherOpenersRecordNeverWentThroughIt(t *testing.T) {
 	d.a.Stream.StoreDir, d.b.Stream.StoreDir = empty, empty
 	reanchorsAndOffers(t, &d.b, d.cfg)
 	writesOnEveryLog(t, &d.b, d.cfg)
+	eb, backB := bootNode(t, &d.b, d.cfg)
+	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
+	res, err := eb.core.Load().gate.Evict(t.Context(), GateRequest{Node: d.b.Node.ID,
+		OpID: statelog.NewOpID(time.Now(), "evict-b"), By: gateOperator, Force: true})
+	if err != nil || !res.Complete() {
+		t.Fatalf("B's eviction of itself: %v (%+v)", err, res)
+	}
+	stopNode(eb, backB)
 
-	ea, backA := bootNode(t, &d.a, d.cfg)
+	ea, _ := bootNode(t, &d.a, d.cfg)
 	a := ea.core.Load().log
-	tracker := a.Domain(worklet.Domain{}.Name())
-	waitUntil(t, 20*time.Second, "A to find its tracker rebuilt", func() bool {
-		a.publishPositions(t.Context())
-		return errors.Is(tracker.runner.StreamIdentity(), statelog.ErrStreamRecreated)
-	})
+	tracker := findsItsTrackerElsewhere(t, ea)
 	for _, running := range a.running() {
 		if running.runner.StreamIdentity() == nil {
 			continue
@@ -130,24 +133,59 @@ func TestRowsThatReplayedAnotherOpenersRecordNeverWentThroughIt(t *testing.T) {
 			t.Fatalf("A's reanchor of %s with no flag: %v", running.spec.Name, err)
 		}
 	}
-	waitUntil(t, 20*time.Second, "A to apply the whole log at generation 2", func() bool {
+	waitUntil(t, 20*time.Second, "A to pass the whole log at generation 2", func() bool {
 		stats, err := tracker.log.Stats(t.Context())
 		at := trackerStands(ea)
 		return err == nil && at.Generation == 2 && at.Seq >= stats.LastSeq
 	})
-	// WHAT ITS NEXT REANCHOR WOULD SAY: B's opener of 1 was consumed at 2, by rows of A's.
+	if got := taskState(t, ea, "t-1"); got != d.before {
+		t.Errorf("A holds the task as %+v, want its own %+v: B's edits are void", got, d.before)
+	}
 	enc, err := generationEncoder(tracker.domain)
 	if err != nil {
 		t.Fatal(err)
 	}
 	through, err := statelog.WentThrough(t.Context(), a.estate().Reader(), tracker.domain, tracker.spec, enc, tracker.standing(), 2)
 	if err != nil || !slices.Equal(through, []uint32{0, 2}) {
-		t.Errorf("A's rows went through %v (%v), want 0 and its own 2: 1 is B's, which they only replayed", through, err)
+		t.Errorf("A's rows went through %v (%v), want 0 and its own 2", through, err)
 	}
-	a.publishPositions(t.Context())
-	offered := snapshotOf(t, ea, d.a.Node.ID)
-	stopNode(ea, backA)
-	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, onlyOnB, onlyOnBTitle)
+}
+
+// THE FLOOR AN EVICTED PEER LEFT KEEPS NO NODE FROM STARTING. It re-anchored the log, trimmed
+// it and is gone for good, so its generation is not the fleet's: a node with rows of the one
+// before comes up on them, which is what the reanchor after an eviction is run on.
+//
+// Mutation: hold the boot to a floor above the generation the fleet is on.
+func TestANodeStartsBesideTheFloorOfAnEvictedPeer(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+	SeedStore(t, &b)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	e, back := bootNode(t, &b, cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: "node-gone",
+		OpID: statelog.NewOpID(time.Now(), "evict-gone"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("evict the peer: %v (%+v)", err, res)
+	}
+	running, before := e.core.Load().log.Domain(worklet.Domain{}.Name()), trackerStands(e)
+	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+		Domain: running.domain.Name(), Generation: before.Generation + 1, TrimTo: 1, Floor: 1,
+		RemovedFrom: running.runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-gone",
+	}); err != nil {
+		t.Fatalf("publish the floor the peer left: %v", err)
+	}
+	stopNode(e, back)
+
+	e, _ = bootNode(t, &b, cfg)
+	if at := trackerStands(e); at.Generation != before.Generation || at.Seq < before.Seq {
+		t.Errorf("the node came up at %s, want its own rows' %s or past it", at, before)
+	}
 }
 
 // A DISCARD FROM A LATER GENERATION DECIDES ABOUT ONE ITS ROWS WENT THROUGH. A went on from 1

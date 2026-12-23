@@ -51,9 +51,11 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 		for _, running := range identity {
 			at := running.runner.Committed()
 			rows[0].Domains[running.domain.Name()] = coord.DomainPosition{
-				Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq}
+				Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq,
+				StreamCreatedAt: running.runner.KeyedTo()}
 			rows[1].Domains[running.domain.Name()] = coord.DomainPosition{
-				Generation: at.Generation, Seq: 1, AppliedThrough: 1}
+				Generation: at.Generation, Seq: 1, AppliedThrough: 1,
+				StreamCreatedAt: running.runner.KeyedTo()}
 		}
 		return rows
 	}
@@ -251,7 +253,8 @@ func TestAReadmissionWritesTheInverseCommitToEveryLog(t *testing.T) {
 	for _, running := range identity {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{
-			Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq}
+			Generation: at.Generation, Seq: at.Seq, AppliedThrough: at.Seq,
+			StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	if err := back.Fleet.PutPositions(t.Context(), row); err != nil {
 		t.Fatalf("publish %s's position: %v", away, err)
@@ -265,9 +268,10 @@ func TestAReadmissionWritesTheInverseCommitToEveryLog(t *testing.T) {
 	for i, running := range identity {
 		name := running.domain.Name()
 		d := res.Domains[i]
-		if d.Domain != name || d.Outcome != statelog.OutcomeApplied {
-			t.Fatalf("the readmission's answer for %s is %+v, want applied", name, d)
+		if d.Domain != name {
+			t.Fatalf("the readmission's answer for %s is %+v, want that log's own", name, d)
 		}
+		requireGate(t, s, "the readmission", d)
 		rows, err := running.domain.(evictionLister).Evictions(t.Context(), back.Store.Replicated().Reader())
 		if err != nil {
 			t.Fatalf("read %s's evictions: %v", name, err)
@@ -456,7 +460,7 @@ func TestTheLogsWithoutEvictionsLetGoOfANodeEvictedOnEveryOther(t *testing.T) {
 	now := time.Now().UTC()
 	past := now.Add(statelog.EvictionFenceWindow + time.Minute)
 	check("before any eviction", past, true)
-	mustApply(t, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
+	mustApply(t, e, "evict the node on the tracker's log alone", func() (worklet.WriteResult, error) {
 		return e.native.Load().writer.EvictNode(t.Context(), statelog.NewOpID(now, "evict-one"), away)
 	})
 	check("evicted on one log", past, true)
@@ -568,7 +572,8 @@ func TestTheReportReadsAnEvictionEffectiveOnItsLogsClocks(t *testing.T) {
 	for _, running := range identityLogs(t, e.core.Load().log) {
 		at := running.runner.Committed()
 		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
-			Seq: at.Seq, AppliedThrough: at.Seq}
+			Seq: at.Seq, AppliedThrough: at.Seq,
+			StreamCreatedAt: running.runner.KeyedTo()}
 	}
 	if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
 		t.Fatalf("publish %s's row: %v", away, err)

@@ -51,24 +51,42 @@ func (r PendingRun) capturesMayLand(now time.Time) bool {
 }
 
 // jobOver reports whether the row records its current job as over, or its
-// completion as announced, whatever its status says: a FINAL capture of this
-// launch as its newest or kept capture (nothing of a job is taken once a take
-// found it ended, [Coordinator.takeCapture]), how its harness ended
-// ([LaunchRecord.HarnessEnd]), its wall-clock cap or its launching node ending
-// it ([LaunchRecord.EndedAtDeadline], [LaunchRecord.beingEnded]), its box read back
-// ([LaunchRecord.Collected]), a collection whose read failed
-// ([LaunchRecord.CollectFailures]), a refused delivery of its completion owed
-// its re-fire ([LaunchRecord.RefusalOwed]), or its loss ([PendingRun.Lost]).
-// Every arm is the launch's own: the next launch clears each, and a claim
-// handed back leaves the job over, since one that clears its failures
-// ([Release.BoxAnswered]) writes how its harness ended, or is a lost job's.
-func (r PendingRun) jobOver() bool {
+// completion as announced, whatever its status says: a job known to be over
+// ([PendingRun.seenOver]), or a collection whose read failed
+// ([LaunchRecord.CollectFailures]), which a claimed completion alone makes. What
+// a save's license reads. Every arm is the launch's own: the next launch clears
+// each. A claim handed back leaves the job over, since one that clears its
+// failures ([Release.BoxAnswered]) writes how its harness ended, or is a lost
+// job's; one that found the job at work does not ([errJobAtWork]).
+func (r PendingRun) jobOver() bool { return r.seenOver() || r.Launch.CollectFailures > 0 }
+
+// seenOver reports whether the row KNOWS its current job is over: a FINAL
+// capture of this launch as its newest or kept capture (nothing of a job is
+// taken once a take found it ended, [Coordinator.takeCapture]), how its harness
+// ended ([LaunchRecord.HarnessEnd]), its wall-clock cap or its launching node
+// ending it ([LaunchRecord.EndedAtDeadline], [LaunchRecord.beingEnded]), its box
+// read back ([LaunchRecord.Collected]), a completion that said so whose
+// collection failed ([LaunchRecord.SeenOver]), a refused delivery owed its
+// re-fire ([LaunchRecord.RefusalOwed]), or its loss ([PendingRun.Lost]). NEVER A
+// FAILED COLLECTION ALONE: a job given up with its box out of reach fails its
+// first one as a rule, and may be at work.
+func (r PendingRun) seenOver() bool {
 	finalOfThisLaunch := func(c *SessionCapture) bool {
 		return c != nil && c.Final && c.Launch == r.LaunchID && c.LaunchSeq == r.LaunchSeq
 	}
 	job := r.Launch
 	return finalOfThisLaunch(r.Capture) || finalOfThisLaunch(r.Kept) || job.HarnessEnd != "" ||
-		job.EndedAtDeadline || job.beingEnded() || job.Collected || job.CollectFailures > 0 || job.RefusalOwed != "" || r.Lost != nil
+		job.EndedAtDeadline || job.beingEnded() || job.Collected || job.SeenOver || job.RefusalOwed != "" || r.Lost != nil
+}
+
+// ToolsOver reports whether the row says nothing of its run may call its seat's
+// tools any more: its ending is decided, its job is over ([PendingRun.seenOver]),
+// or its turn's answer is ready and only its harness's own passes run
+// ([PendingRun.JobPasses]). What a node taking the run over asks before it serves
+// the job its tools again, since a row whose turn waits to go on reads running,
+// as a job at work does.
+func (r PendingRun) ToolsOver() bool {
+	return r.Ending != nil || r.seenOver() || r.JobPasses() != nil
 }
 
 // licensesSave is why run's row refuses save's reservation as of now, empty

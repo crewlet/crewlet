@@ -1247,8 +1247,8 @@ type resumeInput struct {
 	Company *Company
 	Run     sandbox.PendingRun
 	// Bridged is the run's bridged tool log as the resume read it
-	// ([sandbox.ResumeRequest.Bridged]); empty on a close that judges no
-	// calls.
+	// ([sandbox.ResumeRequest.Bridged]), or as its ending did on a stopped
+	// turn's close ([sandbox.RunCalls]); empty on a reopening.
 	Bridged sandbox.BridgeLog
 	// BridgedRead is that read ([sandbox.ResumeRequest.BridgedRead]).
 	BridgedRead sandbox.LogRead
@@ -1728,6 +1728,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
+		TaskLeft:     e.taskLeftFor(in.Run),
 		Publisher:    e.backends.Queue,
 		Turn:         turnIdentity,
 		Sessions:     e.sessions,
@@ -3037,6 +3038,10 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// from every settle path, so a run that failed before it ever
 		// had a box closes its session too.
 		Ended: e.bridge.Close,
+		// AND A JOB'S WITH THE JOB, its completion waiting for its turn or not:
+		// by the job, so an earlier one's late completion leaves the tools of
+		// the job working now alone. See [sandbox.CoordinatorOptions.JobOver].
+		JobOver: e.bridge.CloseJob,
 		// AND IS SERVED AGAIN wherever the run is taken over while its box
 		// works: this node after a restart, or the seat's next holder —
 		// see [sandbox.CoordinatorOptions.Recovered].
@@ -3421,7 +3426,8 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 
 // Readmit hands back the seat's mail set aside under key, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
-// no turn, whoever ended the wait says so ([Engine.handBackIntakes]).
+// no turn, whoever ended the wait says so ([Engine.handBackIntakes],
+// [Engine.handBackAsked]).
 func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {

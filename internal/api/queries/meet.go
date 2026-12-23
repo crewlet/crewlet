@@ -277,12 +277,22 @@ func meetRow(m meet.Meet) MeetRow {
 		worksFor = m.WorkingFor.Seat
 	}
 	return MeetRow{
-		ID: m.ID.String(), Summary: m.Summary, Work: refOf(&m.Work), Depth: m.Depth,
+		ID: m.ID.String(), Summary: m.Summary, Work: workOf(m), Depth: m.Depth,
 		Caller:       MeetCaller{Seat: m.Caller.Seat, TurnID: m.Caller.TurnID, LaunchID: m.Caller.LaunchID, WorksFor: worksFor},
 		Participants: parts, Status: status, Budget: m.Budget, Used: m.Used,
 		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason), OutcomePosted: refOf(m.OutcomePosted),
 		OpenedAt: isoOrEmpty(m.OpenedAt), LastAt: isoOrEmpty(m.LastAt), ClosedAt: isoOrEmpty(m.ClosedAt),
 	}
+}
+
+// workOf is what the meet is about as a line names it: its item by the key the
+// meet's turns are charged under, since an id is no word a person knows it by.
+func workOf(m meet.Meet) *named.Ref {
+	if item := m.WorkItem; item != nil && m.Work.Kind == named.WorkItem && m.Work.ID == item.ID {
+		ref := named.Item(item.ID, item.Key)
+		return &ref
+	}
+	return refOf(&m.Work)
 }
 
 // refOf is a record's reference as a line names one, or nil for none. Its

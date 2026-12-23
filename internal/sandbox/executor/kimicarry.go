@@ -29,6 +29,10 @@ func (Kimi) VersionCommand() string { return "kimi --version" }
 // layout is a Kimi archive's: a gzipped tar of the session's files.
 func (Kimi) layout() archiveLayout { return archiveTar }
 
+// ownFields are Kimi Code's: a `tools.update_store` record names the store it
+// writes as its `key`, and only the one named `todo` is read as the to-do list.
+func (Kimi) ownFields() ownFields { return ownFields{record: []string{"key"}} }
+
 // charges is false: its meter counts nothing ([carrier.charges]).
 func (Kimi) charges(string, string) bool { return false }
 
@@ -37,28 +41,16 @@ func (Kimi) charges(string, string) bool { return false }
 // 2.7.2).
 func (Kimi) Resumes() bool { return true }
 
-// Continues reports whether a session written by Kimi Code release writer can
-// be continued in a box whose Kimi is release box ([carrier]): only both on
-// [kimiSupported], the one release a session's record and its renewed
-// instructions were measured on. A release that cannot be read is no release.
-func (Kimi) Continues(box, writer string) (bool, string) {
-	if box == kimiSupported() && writer == kimiSupported() {
-		return true, ""
-	}
-	return false, fmt.Sprintf("a Kimi Code session is continued only from %[1]s to %[1]s, the release Crewlet "+
-		"supports; this box runs %.64[2]q and the session was written by %.64[3]q", kimiSupported(), box, writer)
+// releases is which releases of Kimi Code continue a session ([releaseRule]).
+func (Kimi) releases() releaseRule { return releaseRule{harness: "Kimi Code", floor: kimiSupported()} }
+
+// Continues is the rule of [Kimi.releases] on a session carried to box ([carrier]).
+func (k Kimi) Continues(box, writer string) (bool, string) {
+	return k.releases().continues(box, writer)
 }
 
-// ContinuesWriter is [Kimi.Continues] judged of the writer alone ([carrier]):
-// only a session [kimiSupported] wrote, one written by any other release or by
-// one that cannot be read refused, saying so.
-func (Kimi) ContinuesWriter(writer string) (bool, string) {
-	if writer == kimiSupported() {
-		return true, ""
-	}
-	return false, fmt.Sprintf("a Kimi Code session is continued only from %[1]s to %[1]s, the release Crewlet "+
-		"supports; the session was written by %.64[2]q", kimiSupported(), writer)
-}
+// ContinuesWriter is [Kimi.Continues] judged of the writer alone ([carrier]).
+func (k Kimi) ContinuesWriter(writer string) (bool, string) { return k.releases().writer(writer) }
 
 // meter is the take's meter of a Kimi archive ([carrier.meter]): no figure.
 // This build reads no count or estimate of a Kimi session's next request off
@@ -68,22 +60,6 @@ func (Kimi) meter(context.Context, io.Reader, string, string, *passBudget) (mete
 	return meterReading{}, nil
 }
 
-// continuesInPlace reports whether a box whose Kimi Code is release box
-// continues a session at all, the copy it holds as much as one carried to it
-// ([inPlaceGate]): only on [kimiSupported], as the run's own gate holds it
-// ([kimiSessionGate]), so the engine asks before a relaunch hands the brief
-// that continues the box's copy.
-func (Kimi) continuesInPlace(box string) (bool, string) {
-	if box == kimiSupported() {
-		return true, ""
-	}
-	if box == "" {
-		box = "a release it could not read"
-	}
-	return false, fmt.Sprintf("this box runs Kimi Code %.64s, and a session is continued only on %s, the "+
-		"release Crewlet supports", box, kimiSupported())
-}
-
 // kimiSessionGate is the part of a run's script that names the session its
 // driver runs in (s), whether it continues the one asked (k) and, where it
 // could not, why (w), setting the driver's arguments. As [copilotSessionGate]:
@@ -91,8 +67,8 @@ func (Kimi) continuesInPlace(box string) (bool, string) {
 // (a digest not in [Paths.SessionDigests]); that archive is restored once it
 // holds the session's main record and no link, its digest recorded; either is
 // then filed under the run's own directory by the driver (kimi_driver.js's
-// rekey), since Kimi runs a session in the cwd its state.json names. On any
-// box release but [kimiSupported] nothing is touched. Neither held nor
+// rekey), since Kimi runs a session in the cwd its state.json names. Where
+// [Kimi.releases] continues nothing, nothing is touched. Neither held nor
 // restored nor filed, the run starts a session of its own, which its driver
 // reports, and says why.
 func kimiSessionGate(session Session, paths Paths, rewired bool) string {
@@ -114,7 +90,7 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 		`x=$(for y in ` + in + `/*/"$s"; do [ -d "$y" ] && printf '%s\n' "$y"; done)`,
 		`[ -n "$x" ]`,
 		`[ "$(printf '%s\n' "$x" | wc -l | tr -d ' ')" = 1 ]`,
-		`[ ! -L "$x" ]`, `[ -f "$x/state.json" ]`, `[ -f "$x/agents/main/wire.jsonl" ]`,
+		`[ ! -L "$x" ]`, `[ -f "$x/state.json" ]`, `[ -s "$x/agents/main/wire.jsonl" ]`,
 		// NO LINK ANYWHERE IN IT: the session's files are moved into the
 		// home and written by the harness, so one could reach past it.
 		`[ -z "$(find "$x" -type l 2> /dev/null)" ]`,
@@ -124,11 +100,6 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 		`src=$x`,
 	}, " && ")
 	line(`s=%s k=yes w= h= d= src=`, q(session.ID))
-	// THE SUPPORTED RELEASE ALONE CONTINUES ONE, read bare as the engine reads
-	// it ([bareReleaseShell], [Kimi.continuesInPlace]): the run's loose n takes
-	// 2.7.2-rc.1 for 2.7.2, which the engine reads as no release.
-	line(`%s[ "$rv" = %s ] || w="this box runs Kimi Code ${rv:-a release it could not read}, and a session is continued only on %s, the release Crewlet supports"`,
-		bareReleaseShell("rv"), kimiSupported(), kimiSupported())
 	line(`for y in %s/*/"$s"; do [ -s "$y/agents/main/wire.jsonl" ] && [ ! -L "$y" ] && src=$y && h=1; done`, sessions)
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
@@ -137,9 +108,9 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$s $d" %s 2> /dev/null; then h=; fi`,
 			q(paths.SessionDigests()))
 	}
+	b.WriteString(Kimi{}.releases().gate(session, paths))
 	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
-	line(`  if [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`  elif ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
+	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! { %s; }; then w='its archive could not be restored'`, restore)
 	// Continued only once its digest is recorded and read back, for
 	// [claudeSessionGate]'s reason.

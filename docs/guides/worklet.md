@@ -322,12 +322,13 @@ month.
 
 **One turn, one task.** A turn is charged to the one work item it is on, or to
 nothing, never split. The item is the one its wake was about (a task
-notification, or a Jira, GitHub or GitLab event about one issue), the one the
-colleague who asked for help was on, or the one its executor was launched on
-when it resumes from it; failing all three, the one task its own writes
-touched, if exactly one. A chat message leading to no task write is charged to
-nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
-attributed on its events and adds to no row here.
+notification, a ready task the engine handed the seat, or a Jira, GitHub or
+GitLab event about one issue), the one the colleague who called it into a meet
+was on, or the one its executor was launched on when it resumes from it; failing
+all three, the one task its own writes touched, if exactly one. A chat message
+leading to no task write is charged to nothing. Only the engine's own tasks
+carry counters: a turn on a Jira issue is attributed on its events and adds to
+no row here.
 
 **What a turn's tokens include.** Its own phases and executor launches (its
 harness's own sub-agents included), in input and output with the prompt
@@ -1574,12 +1575,12 @@ the seat
 | `assignee`, `collaborator`, `reporter`, `lead_fallback` | for every change except another agent's comment, a person's comment that names somebody, and a change to who watches the task and nothing else; `lead_fallback` also not for a change the task's owner made to work it keeps |
 | `watcher` | for a person's comment that names nobody |
 | `thread` | for a seat with a stake in the thread (an open ask it made there, or one made of it that it still owes) on any reply by somebody else, whatever it names, except a reply by a co-asker (agent or person) whose only stake is awaiting the same seat; and for every participant on a person's comment that names nobody |
-| `unassigned`, `unwatched` | never |
+| `unassigned`, `unwatched` | never by itself; a run of the seat at work on a task taken from it is [told](../concepts/code-sandbox.md#who-reaches-a-running-run) `unassigned` |
 
 - **A person's comment that names nobody wakes everyone on the task.**
 - **A comment that names somebody is addressed to them**: an @-mention, an `ask` or an answer wakes the seats it names; everyone else reads it in their inbox.
 - **Another agent's comment wakes only the seats it asks**: by @-mention with `asks: true`, with `ask`, or by answering their question. An @-mention with `asks: false` is a reference, read in the inbox, waking nobody. A reply in a thread wakes only seats with a stake there (the asker of an open ask and the seat that owes it), so two agents' thanks to each other end at the first. An agent that needs the assignee or reporter to act names them; the comment tool's description says so and warns when a comment reaches the assignee's inbox and no further.
-- A **reporter** hears of its task finishing or reopening, being reassigned or removed, and of every comment, and is woken by all but another agent's comment (those are when it verifies the outcome).
+- A **reporter** hears of its task finishing or reopening, being reassigned or removed, and of every comment, and is woken by all but another agent's comment (those are when it verifies the outcome). So is one that also held the task, which hears of it once, unless the task was left with nobody: that it reads in its inbox.
 - A **watcher** gets every change in its inbox; only a person's comment starts its turn.
 
 The line sits where turns were spent for nothing: seats woken by another agent's status note, or by an acknowledgement of their own note, changed nothing or answered with an acknowledgement that woke the first back. A seat woken by somebody else's change to a task it answers for (status moved back, new dependency, reassignment) acted on it.

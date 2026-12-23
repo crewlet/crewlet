@@ -581,7 +581,7 @@ func TestAContinuingMuseRunNamesItsServersAsItsSessionDid(t *testing.T) {
 	if !strings.Contains(string(own), "Bearer continued") {
 		t.Errorf("a run handed one wiring names no server for the session it may start: %q", own)
 	}
-	if !strings.Contains(museScript(req, Session{ID: session, Continues: true, Fresh: freshID}, p, time.Second),
+	if !strings.Contains(museScript(req, Session{ID: session, Continues: true, Fresh: freshID}.by(museSupported()), p, time.Second),
 		p.MuseServersFresh()) {
 		t.Error("the script of a run handed one wiring installs no servers for the session it may start")
 	}
@@ -628,7 +628,7 @@ func TestAMuseSessionPacksAndRestoresUnderItsDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := "v=" + shellword.Quote("Muse Code "+museSupported()) + "\n" +
-		museSessionGate(Session{ID: id, Continues: true, Replaces: true, Fresh: "fresh"}, to, false) +
+		museSessionGate(Session{ID: id, Continues: true, Replaces: true, Fresh: "fresh"}.by(museSupported()), to, false) +
 		`printf '%s\n' "$s" "$k" "$w"`
 	if got := string(runSh(t, gate)); got != id+"\nyes\n\n" {
 		t.Fatalf("the gate said %q, want the carried session continued", got)
@@ -664,14 +664,12 @@ func tarFiles(t *testing.T, raw []byte) []string {
 	}
 }
 
-// A MUSE SESSION CONTINUES ONLY BETWEEN TWO BOXES ON EXACTLY 1.4.25, each
-// release as `muse --version` prints it, read as the engine reads it
-// ([releaseOf]): any other pair, a newer release or a pre-release included,
-// starts a session of its own, naming the release it found.
+// A MUSE SESSION IS HELD TO THE RULE ON EACH RELEASE AS `muse --version` PRINTS
+// IT, read as the engine reads it ([releaseOf]): 1.4.25 or later on both sides, a
+// box never older than the writer, and a pre-release on neither.
 //
-// Mutation: compare by a floor, read a release from its first digit, or drop
-// the writer's release.
-func TestAMuseSessionContinuesOnlyBetweenBoxesOnTheSupportedRelease(t *testing.T) {
+// Mutation: read a release from its first digit, or drop the writer's release.
+func TestAMuseSessionIsHeldToTheRuleOnWhatMusePrints(t *testing.T) {
 	const supported, newer, older, pre = "Muse Code 1.4.25 (1.4.25-R9361.1)", "Muse Code 1.4.30 (1.4.30-R1.1)",
 		"Muse Code 1.4.13 (1.4.13-R6996.1)", "Muse Code 1.4.25-rc.1"
 	cases := []struct {
@@ -680,11 +678,11 @@ func TestAMuseSessionContinuesOnlyBetweenBoxesOnTheSupportedRelease(t *testing.T
 		names       string
 	}{
 		{supported, supported, true, ""},
-		{newer, supported, false, "1.4.30"},
+		{newer, supported, true, ""},
 		{supported, newer, false, "1.4.30"},
 		{older, supported, false, "1.4.13"},
 		{supported, older, false, "1.4.13"},
-		{pre, supported, false, "a release it could not read"},
+		{pre, supported, false, "named no release this build reads"},
 		{supported, pre, false, "named no release this build reads"},
 		{supported, "", false, "named no release this build reads"},
 	}
@@ -696,14 +694,12 @@ func TestAMuseSessionContinuesOnlyBetweenBoxesOnTheSupportedRelease(t *testing.T
 	}
 }
 
-// A BOX'S RELEASE DECIDES THE RUN: an older one is refused before anything
-// runs, a newer one or a pre-release starts a session of its own where a
-// session was to be continued, saying so in the engine's words
-// ([Muse.continuesInPlace]), and only 1.4.25 continues it (the script as a box
-// runs it, its `muse --version` a stand-in's).
+// A BOX'S RELEASE DECIDES THE RUN: an older one is refused before anything runs; a
+// pre-release starts a session of its own where one was to be continued, saying so
+// in the engine's words; 1.4.25 and a newer one continue it (the script as a box runs
+// it, its `muse --version` a stand-in's).
 //
-// Mutation: let a newer release or a pre-release continue, or start an older
-// one.
+// Mutation: let a pre-release continue, refuse a newer release, or start an older one.
 func TestAMuseBoxsReleaseDecidesTheRun(t *testing.T) {
 	const id = "0b5e0000-0000-4000-8000-0000000000c9"
 	for _, c := range []struct {
@@ -712,7 +708,7 @@ func TestAMuseBoxsReleaseDecidesTheRun(t *testing.T) {
 		k       string
 	}{
 		{"Muse Code 1.4.13 (1.4.13-R6996.1)", true, ""},
-		{"Muse Code 1.4.30 (1.4.30-R1.1)", false, "no"},
+		{"Muse Code 1.4.30 (1.4.30-R1.1)", false, "yes"},
 		{"Muse Code 1.4.25-rc.1", false, "no"},
 		{"Muse Code 1.4.25 (1.4.25-R9361.1)", false, "yes"},
 	} {
@@ -723,7 +719,7 @@ func TestAMuseBoxsReleaseDecidesTheRun(t *testing.T) {
 		writeHostProgram(t, filepath.Join(bin, "muse"), []byte("#!/bin/sh\necho '"+c.version+"'\n"), 0o700)
 		script := "PATH=" + bin + ":$PATH\n" + museRelease +
 			fmt.Sprintf(`if ! at %s; then echo refused; exit 0; fi`+"\n", floorArgs(museSupported())) +
-			museSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}, p, false) +
+			museSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}.by(museSupported()), p, false) +
 			`printf '%s %s\n' "$k" "$w"`
 		out := strings.TrimSpace(string(runSh(t, script)))
 		k, _, _ := strings.Cut(out, " ")
@@ -741,7 +737,7 @@ func TestAMuseBoxsReleaseDecidesTheRun(t *testing.T) {
 // inPlaceWhy is why the engine's check refuses a box whose `muse --version`
 // printed printed to continue a session in place.
 func inPlaceWhy(printed string) string {
-	_, why := (Muse{}).continuesInPlace(releaseOf(printed))
+	_, why := (Muse{}).Continues(releaseOf(printed), museSupported())
 	return why
 }
 

@@ -22,7 +22,8 @@ func (c *Coordinator) BoxBudget() *BoxBudget { return c.boxBudget }
 // where it does not fit, the row marked as waiting meanwhile. The admission is
 // given back unbound by its caller's release where the launch gets no box
 // ([BoxAdmission.Release]). The wait ends with the launch, which is asked after only
-// once it waits ([Coordinator.endOnceOver]), and its context with it.
+// once it waits ([Coordinator.endOnceOver]), and its context with it: it would else
+// hold its turn and its place in the line for as long as other runs hold the room.
 func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmission, error) {
 	had := c.roomGiven(req.Turn.TurnID, req.Spec.Placement)
 	if req.BoxRoom.Memory <= 0 || !c.boxBudget.keeps() {
@@ -37,6 +38,10 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 	defer end(context.Canceled)
 	waited := false
 	waiting := func() {
+		if over := c.waitOver(waitCtx, req); over != nil {
+			end(over) // Over already: it says nothing of a wait it does not make.
+			return
+		}
 		waited = true
 		go c.endOnceOver(waitCtx, req, end)
 		c.roomWaits.add(req.Turn.TurnID, req.Turn.AgentHandle, c.now())
@@ -45,11 +50,14 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest) (*BoxAdmi
 			"held", c.boxBudget.Held(), "room", c.boxBudget.Room(),
 			"detail", "the room the node has for runs is held by runs at work; the launch waits its "+
 				"turn, and a run gives its room back once its job is over")
-		c.markRoomWait(ctx, req)
+		c.markRoomWait(ctx, req, c.now())
 	}
 	admission, err := c.boxBudget.Admit(waitCtx, req.BoxRoom, had, waiting)
 	if waited {
 		c.roomWaits.done(req.Turn.TurnID)
+		if err == nil {
+			c.markRoomWait(ctx, req, time.Time{})
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: waiting for room on the node for the run's box: %w", waitedUntil(waitCtx, err))
@@ -166,11 +174,12 @@ func (w *roomWaits) read() RoomWaits {
 	return out
 }
 
-// markRoomWait records on the launch's row that it waits for room on the node
-// ([PendingRun.RoomWaitSince]), which every reader of the run shows;
-// warn-only, as the wait goes on whether or not it is shown.
-func (c *Coordinator) markRoomWait(ctx context.Context, req LaunchRequest) {
-	if err := c.pending.MarkRoomWait(ctx, req.Turn.TurnID, c.now()); err != nil {
+// markRoomWait records on the launch's row since when it waits for room on the
+// node ([PendingRun.RoomWaitSince]), zero once it no longer does, which every
+// reader of the run shows; warn-only, as the launch goes on whether or not it is
+// shown.
+func (c *Coordinator) markRoomWait(ctx context.Context, req LaunchRequest, since time.Time) {
+	if err := c.pending.MarkRoomWait(ctx, req.Turn.TurnID, since); err != nil {
 		log.WarnContext(ctx, "sandbox_room_wait_unmarked", "turn_id", req.Turn.TurnID, "error", err.Error())
 	}
 }
@@ -226,9 +235,9 @@ func (c *Coordinator) recountBoxes(ctx context.Context, mark uint64, runs []Pend
 // what holds the box's room ([BoxBudget]): launched into it and not claimed, or
 // in its harness's own passes, which run on whatever the turn does. Claimed,
 // parked, read back or paused, the job is over: a collection ends what is left of
-// it before it reads the box ([Coordinator.readBox]). A job its node found over
-// under a row still reading as running is the budget's to know
-// ([BoxBudget.JobOver]).
+// it before it reads the box ([Coordinator.readBox]), or hands its claim back
+// where it finds the job at work ([errJobAtWork]). A job its node found over under
+// a row still reading as running is the budget's to know ([BoxBudget.JobOver]).
 func (r PendingRun) jobAtWork() bool {
 	if p := r.JobPasses(); p != nil {
 		return p.Over == "" && !p.Collected

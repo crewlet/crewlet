@@ -433,7 +433,7 @@ func TestBuiltinHandsBackAnIndependentCopy(t *testing.T) {
 		// Every []string on the struct, poisoned in place through the
 		// slice header the caller was given.
 		for _, s := range [][]string{
-			first.VersionArgs, first.CompleteArgs, first.ModelArgs,
+			first.VersionArgs, first.PrepareArgs, first.CompleteArgs, first.ModelArgs,
 			first.SystemPrompt.Args, first.AppendSystemPrompt.Args, first.PromptArgs, first.LoginArgs,
 			first.CaptureTokenArgs, first.StatusArgs, first.LogoutArgs,
 			first.PassthroughEnv, first.CredentialPaths, first.VolatilePaths,
@@ -553,9 +553,9 @@ func TestTheVersionProbeGetsTheAllowlistedEnvironment(t *testing.T) {
 	// stops passing an environment, because os/exec then hands the child
 	// the engine's own and the fake never sees the marker that tells it to
 	// answer at all.
-	if got, err := p.probeVersion(t.Context()); err != nil || got != "SLACK_BOT_TOKEN present=false" {
-		t.Errorf("the version probe reported %q (%v) — it must run with the same "+
-			"allowlisted environment a completion gets", got, err)
+	if got, failed, err := p.probeVersion(t.Context()); err != nil || got != "SLACK_BOT_TOKEN present=false" {
+		t.Errorf("the version probe reported %q (%s%v) — it must run with the same "+
+			"allowlisted environment a completion gets", got, failed, err)
 	}
 
 	env := p.probeEnv()

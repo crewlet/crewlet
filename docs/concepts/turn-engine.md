@@ -925,7 +925,7 @@ an item wins:
 
 | Basis | When | Where the item comes from |
 |---|---|---|
-| `trigger` | the wake is about one item | a Worklet wake names its task; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>` and a GitLab one `<project id>!<iid>` (or `#<iid>` for an issue). A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's) |
+| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>` and a GitLab one `<project id>!<iid>` (or `#<iid>` for an issue). A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's) |
 | `called_by` | the turn hears a meet's message | the item the meet is about, the **calling** turn's, carried on the `meet_message` wake: work in a meet on a task is work on it |
 | `resume` | the turn resumes after its executor parked it | the item the executor's row recorded at launch (the resuming event, a box's completion or a person's chat answer, names none) |
 | `sole_write` | nothing above named an item, and the turn's own writes committed to **exactly one** task | resolved at completion only, because only then is "exactly one" a fact |
@@ -935,7 +935,7 @@ keys are **absent**, not null. A wake that names no item (a person's priority
 list changing, a branch build, a Jira delivery that carried an issue key and no
 issue id) names nothing rather than an item keyed on a label.
 
-The first four are known before the turn runs, so `agent_turn_started`, every
+The first three are known before the turn runs, so `agent_turn_started`, every
 phase record and the live frames carry them from the start. The fourth appears
 only on the two completion records. **A write** is a task record Worklet's
 writer *committed* (`applied` or `pending`), made through any of the turn's
@@ -945,9 +945,11 @@ somebody's list) count for nothing.
 
 **Every turn parks on its executor's run**, so a turn is one turn in several
 segments. What it wrote before the park travels on its parked state
-(`execstate`, `Written`), and a segment that parks concludes no sole write (the
-resumed half may write a second item), so the segment that finishes the turn
-judges "exactly one" over the whole turn.
+(`execstate`, `Written`), what the run's own calls wrote is on the run's call log,
+and a segment that parks concludes no sole write (the resumed half may write a
+second item), so the segment that finishes the turn judges "exactly one" over the
+whole turn. A person's stop ends the turn the same way; a log that could not be
+read then may hold another item, so the turn is on none.
 
 **A Worklet item is charged for the turn.** Each completed segment adds what it
 spent to the task's own counters: its phases and, on a resumed segment, the

@@ -263,7 +263,7 @@ func grokUnplacedNote(held storeTally) string {
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (storeTally, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	res, err := box.Exec(ctx, boundedInBox(grokNamedUnread+`crthere `+start+` || exit 0; if crplain `+start+`; then s=$(sed -n 's/^id //p' `+
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(grokNamedUnread+`crthere `+start+` || exit 0; if crplain `+start+`; then s=$(sed -n 's/^id //p' `+
 		q(paths.SessionRecord())+` 2> /dev/null); `+grokCapLines(paths)+`; else crunread; fi`+
 		` | awk -v unread=`+q(unreadRecordMark)+` -v most=`+strconv.Itoa(grokUnplacedNamed)+` '$1 == unread { r = 1; `+
 		`if (NF > 1 && !seen[$2]++ && ++b <= most) bad = bad " " $2 } $0 == "s" { n++ } $0 == "u" { a++ } `+

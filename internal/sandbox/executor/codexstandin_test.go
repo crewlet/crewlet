@@ -487,3 +487,18 @@ func codexBox(t *testing.T, release string) (*executor.Runner, sandbox.Sandbox, 
 	codexStandIn(t, box, release, record)
 	return runner, box, record
 }
+
+// seedCodexThread leaves thread in box as an earlier run on 0.171.0 did: rollout as
+// its file, and the run's record, which names the release that wrote it.
+func seedCodexThread(t *testing.T, box sandbox.Sandbox, thread, rollout string) {
+	t.Helper()
+	p := executor.PathsFor(box)
+	for file, body := range map[string]string{
+		p.CodexSessions() + "/2026/11/21/rollout-2026-11-21T09-00-00-" + thread + ".jsonl": rollout,
+		p.SessionRecord(): "id " + thread + "\ncontinued no\nwhy \nrelease codex-cli 0.171.0\n",
+	} {
+		if err := box.WriteFile(t.Context(), file, []byte(body)); err != nil {
+			t.Fatalf("seed the session: %v", err)
+		}
+	}
+}

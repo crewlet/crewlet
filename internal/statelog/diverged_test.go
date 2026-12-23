@@ -544,14 +544,14 @@ func TestACheckpointThatNamesNoRecordIsComparedWithNothing(t *testing.T) {
 		if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(t.Context(), `
 				UPDATE statelog_cursor SET generation = ?, seq = ?, stored_at = 0,
-					stream_created_at = ?, void_after = 1, void_before = ?, stale_after = 0
+					stream_created_at = ?
 				WHERE stream = ?`,
-				int64(at.Generation), int64(at.Seq), store.EncodeTime(live),
-				int64(at.Generation), probeStream)
+				int64(at.Generation), int64(at.Seq), store.EncodeTime(live), probeStream)
 			return err
 		}); err != nil {
 			t.Fatalf("place the reanchor's checkpoint: %v", err)
 		}
+		placeReanchor(t, h.estate, at.Generation, 1, 0, statelog.Opener{})
 		h.rebuild(probeDomain{}, live)
 		if got := h.runner.Committed(); got != at {
 			t.Fatalf("the runner stands at %s, want the reanchor's %s", got, at)

@@ -49,8 +49,8 @@ func (Codex) MCPCallCeiling() time.Duration { return 0 }
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Codex) ResidentPeak() ResidentPeak { return measuredPeak("0.171.0", 192, 254, 503, 843, 1474) }
 
-// resumesOnLaunchRoute: measured on 0.171.0, the one release supported
-// ([launchRouted]): created on a config provider at stub A, resumed through
+// resumesOnLaunchRoute: measured on 0.171.0 ([launchRouted]):
+// created on a config provider at stub A, resumed through
 // `app-server` and `exec --remote resume` with its base_url at stub B; the
 // resumed request (40767 bytes, the first run's prompt in it) reached B. A
 // resume under another provider id exits 1 with no request, which no launch

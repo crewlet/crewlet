@@ -23,7 +23,7 @@ import (
 // time, as every start does. On 0.28.4 a session counted just under it went out
 // whole and one just over it was compressed first.
 
-// qwenPointWait bounds the question, in the box as well ([boundedInBox]): one
+// qwenPointWait bounds the question, in the box as well ([sandbox.BoundedInBox]): one
 // start of the harness, on the ground [harnessVersionWait] gives one.
 const qwenPointWait = harnessVersionWait
 
@@ -66,7 +66,7 @@ func qwenPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Point
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, boundedInBox("sh -lc "+shellword.Quote(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+shellword.Quote(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: qwenPointWait.Seconds()})
 	if err != nil {
 		return sandbox.BoxPoint{}, fmt.Errorf("executor: asking the box's Qwen Code where it compacts: %w", err)
