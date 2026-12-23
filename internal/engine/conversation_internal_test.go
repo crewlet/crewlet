@@ -81,6 +81,10 @@ func (r headRestore) Session(ctx context.Context, handle, turn string) (executor
 	return restoreRow(r.headLog.Session(ctx, handle, turn, executordomain.RelaunchRead()))
 }
 
+func (r headRestore) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	return restoreRow(r.headLog.Session(ctx, handle, turn, executordomain.LookRead()))
+}
+
 func newHeadLog() *headLog {
 	return &headLog{rows: map[string]executordomain.Session{}, tombs: map[string]bool{},
 		archives: map[string][]byte{}}

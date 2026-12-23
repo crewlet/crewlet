@@ -38,6 +38,12 @@ type conversationLog struct {
 
 	begins   []BeginRecord
 	captures []CaptureRecord
+
+	// asks counts the reads of a turn's row off the log itself, each of which
+	// writes a log a record; unread has it answer none of them, and behind has a
+	// copy of it hold no row yet.
+	asks           int
+	unread, behind bool
 }
 
 // logRow is one turn's row: what the restore reads ([executorkeep.TurnRow]),
@@ -318,6 +324,29 @@ func (l *conversationLog) capturesOf(turn string) []CaptureRecord {
 // Session answers a turn's row at the level a relaunch reads (the engine's
 // adapter's), so an end another node published is seen.
 func (l *conversationLog) Session(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	l.mu.Lock()
+	l.asks++
+	unread := l.unread
+	l.mu.Unlock()
+	if unread {
+		return executorkeep.TurnRow{}, errors.New("the log did not answer")
+	}
+	return l.row(ctx, handle, turn)
+}
+
+// CopiedSession reads a turn's row off a copy of the log.
+func (l *conversationLog) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	l.mu.Lock()
+	behind := l.behind
+	l.mu.Unlock()
+	if behind {
+		return executorkeep.TurnRow{}, ErrTurnRowNotFound
+	}
+	return l.row(ctx, handle, turn)
+}
+
+// row is the row the log holds for turn.
+func (l *conversationLog) row(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
 	// A READ UNDER A CONTEXT THAT ENDED IS NOT ANSWERED, as the estate
 	// router's is not: a fake that answered it settled what a wait whose
 	// time had run out could not have read.

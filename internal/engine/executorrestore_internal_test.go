@@ -12,10 +12,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/runner"
@@ -24,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -32,10 +36,12 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // keptLog is the executor log and the session store a relaunch continues a kept
@@ -1078,6 +1084,62 @@ func TestARunTakenOverIsHeldToWhatItsBoxSaysAsItsRecordNamesTheBrief(t *testing.
 				time.Sleep(10 * time.Millisecond)
 			}
 		})
+	}
+}
+
+// askedLevels is an executor log holding no row, which keeps the level each read of
+// one asked for.
+type askedLevels struct {
+	estate.ExecutorReader
+
+	mu     sync.Mutex
+	levels []statelog.ReadLevel
+}
+
+func (a *askedLevels) Session(_ context.Context, _, _ string,
+	fresh statelog.Freshness) (executordomain.SessionRead, error) {
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.levels = append(a.levels, fresh.Level)
+	return executordomain.SessionRead{}, executordomain.ErrNotFound
+}
+
+// A LOOK AT A TURN'S ROW WRITES THE LOG NOTHING: it is read off a copy as the copy
+// stands, and the read something is decided on is the log's own. Either answers a row
+// it lacks in the sandbox's words, which the watch over kept boxes goes on to ask the
+// log on.
+//
+// Mutation: look at the level a relaunch reads at, or read a relaunch's row off a
+// copy, and this goes red.
+func TestALookAtATurnsRowIsReadOffACopyOfTheLog(t *testing.T) {
+	t.Parallel()
+	queue := memory.NewBroker().Client()
+	if err := queue.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = queue.Stop(context.WithoutCancel(t.Context())) })
+	reads := &askedLevels{}
+	router, err := estate.NewRouter(estate.RouterOptions{
+		Self: "data-1", Queue: queue, Placement: oneDataNode{}, Git: noGitletNodes{},
+		Local:   &servedEstate{backend: estate.Backend{Executor: estate.ExecutorHalf{Reader: reads}}},
+		Session: estate.NewSession(), Timing: estate.Production(), Envelopes: routerEnvelopes(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := executorRestore{engine: &Engine{router: router}}
+	for name, read := range map[statelog.ReadLevel]func(context.Context, string, string) (executorkeep.TurnRow, error){
+		statelog.ReadConsistentPrefix: restore.CopiedSession,
+		statelog.ReadLinearizable:     restore.Session,
+	} {
+		reads.levels = nil
+		if _, err := read(t.Context(), "swe", uuid.NewString()); !errors.Is(err, sandbox.ErrTurnRowNotFound) {
+			t.Errorf("a row the log lacks read at %s = %v; want %v", name, err, sandbox.ErrTurnRowNotFound)
+		}
+		if !slices.Equal(reads.levels, []statelog.ReadLevel{name}) {
+			t.Errorf("the row was read at %v; want once, at %s", reads.levels, name)
+		}
 	}
 }
 

@@ -699,6 +699,10 @@ func (s storeRestore) Session(_ context.Context, _, turn string) (executorkeep.T
 	return row, nil
 }
 
+func (s storeRestore) CopiedSession(ctx context.Context, handle, turn string) (executorkeep.TurnRow, error) {
+	return s.Session(ctx, handle, turn)
+}
+
 func (s storeRestore) Open(ctx context.Context, row executorkeep.TurnRow) (io.ReadCloser, error) {
 	return s.store.Open(ctx, executordomain.Session{Handle: row.Handle, Turn: row.Turn, Object: row.Object,
 		Media: row.Media, ArchiveBytes: row.ArchiveBytes})
