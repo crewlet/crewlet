@@ -15,6 +15,42 @@ var stampTable = statelog.RecordFields{
 	{Name: "subject file", Path: []string{"subject", "kind"}, Equals: "file"},
 	{Name: "Part.Size", Path: []string{"parts", "size"}},
 	{Name: "Evict.Reason", Path: []string{"reason"}, Gate: true},
+	{Name: "Turn.Gone", Retired: true},
+}
+
+// A RETIRED FIELD IS READ FOR GOOD AND STATED NO MORE: the records, checkpoints
+// and snapshots that name it outlive it, and a table that lost the name would
+// retain and refuse them. A record encoded again keeps the name it came with.
+//
+// Mutations: leave it out of Names; count it unread; look for it on a record.
+func TestARetiredFieldIsReadAndNeverStated(t *testing.T) {
+	if !slices.Contains(stampTable.Names(), "Turn.Gone") {
+		t.Errorf("a build says it reads %q, without the field its table retired", stampTable.Names())
+	}
+	if got := stampTable.Unread([]string{"Turn.Gone", "Turn.Later"}); !slices.Equal(got, []string{"Turn.Later"}) {
+		t.Errorf("of a retired field and one never known, unread are %q, want the second alone", got)
+	}
+	record := []byte(`{"payload":{"gone":1},"gone":1,"":1}`)
+	for _, stated := range [][]string{nil, {"Turn.Gone"}} {
+		if got, err := stampTable.Stamp("turn", record, stated, false); err != nil || !slices.Equal(got, stated) {
+			t.Errorf("a record that stated %q names %q (%v), want what it stated", stated, got, err)
+		}
+	}
+	for name, field := range map[string]statelog.VersionedField{
+		"a path":  {Name: "Turn.Gone", Path: []string{"gone"}, Retired: true},
+		"an op":   {Name: "Turn.Gone", Op: "turn", Retired: true},
+		"a value": {Name: "Turn.Gone", Equals: "gone", Retired: true},
+	} {
+		if err := (statelog.RecordFields{field}).Check(); err == nil {
+			t.Errorf("a retired row with %s is accepted, want it refused", name)
+		}
+	}
+	if err := stampTable.Check(); err != nil {
+		t.Errorf("a table with a retired row and no path is refused: %v", err)
+	}
+	if err := (statelog.RecordFields{{Name: "Turn.Lost"}}).Check(); err == nil {
+		t.Error("a row in use with no path is accepted, want it refused")
+	}
 }
 
 // A RECORD NAMES EXACTLY THE FIELDS IT CARRIES: one short, an older node

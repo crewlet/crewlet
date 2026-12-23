@@ -703,7 +703,23 @@ path from the record's root. A writer names every row its record carries (presen
 with any value but null), and a build reads exactly its own table's rows. A name
 means one thing for ever: it is never changed and never given to another field.
 The conformance suite every domain passes holds each table to the records its
-encoder actually writes.
+encoder actually writes, and every key those records may hold to a row or to the
+domain's list of the keys that need none.
+
+**A row is never removed.** The records on the log, each node's checkpoint and
+every snapshot go on naming the field, and a build whose table lost it would
+retain those records and refuse those copies. A field no record is given any more
+is **retired** instead: its row keeps the name alone, which the build still reads
+and no longer writes. Retire a field only once nothing a record holds under it
+ends in a row, or the nodes on the newer build and the older one would hold
+different rows.
+
+A log's table holds at most 64 rows, the retired ones among them
+(`coord.MaxReadFields`, the size of the record each node keeps of it); a test
+fails from 49 on, while there is still room. Then raise the bound, with the time
+its readers take measured again (`sandbox.MediaReadersRoom`), or bring what the
+records gain together: a new object, or a new operation, is one row for
+everything it arrives with.
 
 A domain's table starts **empty**, everything its first build writes needing no
 name, and gains a row per field its records gain. Some of the code log's rows

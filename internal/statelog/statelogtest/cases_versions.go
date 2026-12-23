@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // Stamping is every contract a domain can break in the fields it states its
@@ -60,16 +62,21 @@ func stampsBaseRecords(c Candidate) []error {
 
 // stampsCarriedFields: a record carrying a versioned field names it, and names
 // nothing it does not carry: retained by every build that does not read the
-// field, applied by this one.
+// field, applied by this one. A retired field is carried by no record, so the
+// candidate is asked for none.
 func stampsCarriedFields(c Candidate) []error {
 	name := c.Domain.Name()
 	fields := c.Domain.RecordFields()
 	var out []error
-	if len(fields) != 0 && c.Carrying == nil {
+	live := slices.ContainsFunc(fields, func(f statelog.VersionedField) bool { return !f.Retired })
+	if live && c.Carrying == nil {
 		return append(out, fmt.Errorf("%s declares versioned fields and no "+
 			"record carrying one", name))
 	}
 	for _, field := range fields {
+		if field.Retired {
+			continue
+		}
 		body, err := c.Carrying(field)
 		if err != nil {
 			out = append(out, fmt.Errorf("%s could not encode a record carrying "+

@@ -51,6 +51,14 @@ type VersionedField struct {
 	// way without diverging rows nor deferred, so halting older nodes is the
 	// one honest answer. Chosen per field in the table, never by a writer.
 	Gate bool
+
+	// Retired marks a field no record is given any more, a NAME WITHOUT A PATH:
+	// this build still reads the records, checkpoints and snapshots that state
+	// it, and states it on none of its own. The row stays for good, since a build
+	// whose table lost it would retain those records and refuse those copies.
+	// A field may be retired once nothing a record holds under it ends in a row,
+	// or this build's rows would differ from an older one's.
+	Retired bool
 }
 
 // RecordFields is a domain's table of every field its records have gained
@@ -72,7 +80,7 @@ func (f RecordFields) Clone() RecordFields {
 	return out
 }
 
-// Names is every field this build reads, sorted.
+// Names is every field this build reads, a retired one too, sorted.
 func (f RecordFields) Names() []string {
 	out := make([]string, len(f))
 	for i, field := range f {
@@ -126,7 +134,7 @@ func (f RecordFields) carried(op string, record []byte, want func(VersionedField
 	}
 	var out []string
 	for _, field := range f {
-		if want(field) && (field.Op == "" || field.Op == op) && field.carriedBy(root) {
+		if !field.Retired && want(field) && (field.Op == "" || field.Op == op) && field.carriedBy(root) {
 			out = append(out, field.Name)
 		}
 	}
@@ -167,14 +175,16 @@ func (f RecordFields) Stamp(op string, record []byte, stated []string, everyBuil
 }
 
 // Check refuses a table that cannot be honoured, in the suite and never at run
-// time, bounded by the record each node keeps of it ([coord.RecordReads]): a field with no name, a name
-// listed twice, one past [coord.MaxReadFieldBytes] or holding anything but plain
-// printable ASCII, a field with no path, and more than [coord.MaxReadFields].
+// time, bounded by the record each node keeps of it ([coord.RecordReads]): a
+// field with no name, a name listed twice, one past [coord.MaxReadFieldBytes] or
+// holding anything but plain printable ASCII, a field with no path, a retired one
+// with anything but its name and gate, and more than [coord.MaxReadFields].
 func (f RecordFields) Check() error {
 	if len(f) > coord.MaxReadFields {
 		return fmt.Errorf("statelog: the table holds %d versioned fields and a node's record "+
-			"of what it reads holds %d: raise coord.MaxReadFields with the media gate's room "+
-			"measured again, or fold fields no log still carries into the base format",
+			"of what it reads holds %d, retired ones among them, and no row may go: raise "+
+			"coord.MaxReadFields with the media gate's room measured again, or bring what the "+
+			"records gain together under one new field, which is one row",
 			len(f), coord.MaxReadFields)
 	}
 	names := map[string]bool{}
@@ -189,7 +199,10 @@ func (f RecordFields) Check() error {
 			return fmt.Errorf("statelog: the versioned field %q is not at most %d plain "+
 				"characters — every node keeps the name in the coordination store",
 				field.Name, coord.MaxReadFieldBytes)
-		case len(field.Path) == 0 || slices.Contains(field.Path, ""):
+		case field.Retired && (len(field.Path) > 0 || field.Op != "" || field.Equals != ""):
+			return fmt.Errorf("statelog: the versioned field %s is retired and says where a "+
+				"record carries it: a retired row is its name, and its gate mark", field.Name)
+		case !field.Retired && len(field.Path) == 0 || slices.Contains(field.Path, ""):
 			return fmt.Errorf("statelog: the versioned field %s has no path to "+
 				"the key it is carried under", field.Name)
 		}

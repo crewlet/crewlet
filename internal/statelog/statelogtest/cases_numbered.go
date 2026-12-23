@@ -59,6 +59,9 @@ func StopsANumberedBuild(c Candidate) error {
 		add("a "+kind+" record", body, err)
 	}
 	for _, field := range c.Domain.RecordFields() {
+		if field.Retired {
+			continue
+		}
 		if c.Carrying == nil {
 			return fmt.Errorf("%s declares versioned fields and no record carrying one", name)
 		}
