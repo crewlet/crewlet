@@ -461,7 +461,7 @@ func (b *directBox) KillJob(ctx context.Context, commandID string) error {
 // reap waits on a detached job so it does not linger as a zombie. Its exit
 // status is discarded: the runner reads the job's outcome from its marker and
 // result files.
-func (b *directBox) reap(proc *exec.Cmd) { _ = waitOf(proc, b.layout.id) }
+func (b *directBox) reap(proc *exec.Cmd) { _, _ = waitOf(proc.Process, b.layout.id) }
 
 // homeRel maps an in-box path onto the box's home: the path relative to it,
 // which every access then makes through the home opened as an os.Root

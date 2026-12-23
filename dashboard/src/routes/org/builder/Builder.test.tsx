@@ -910,17 +910,17 @@ describe("checking the draft", () => {
    */
   test("the banner and the review say the same warnings, each class once, in a person's words", async () => {
     const engine = new Engine(company());
-    const triaging = (seat: string, at: number) => ({
+    const intakeOn = (seat: string, at: number) => ({
       kind: "advisory",
       ref: "",
-      path: `roles[${at}].llm_triage`,
-      segments: ["roles", at, "llm_triage"],
+      path: `roles[${at}].llm_intake`,
+      segments: ["roles", at, "llm_intake"],
       seat,
       unit: "",
       from: "",
       to: "",
       message: `${seat}'s intake runs on providers.llm.default, the model its executor runs on`,
-      class: "models.shared_triage",
+      class: "models.shared_intake",
       person: "The intake runs on the same model as the agent's own work.",
     });
     const advise = (answer: Record<string, unknown>) =>
@@ -940,8 +940,8 @@ describe("checking the draft", () => {
             class: "sandbox.direct_box",
             person: "Agents run their work directly on the engine's own server.",
           },
-          triaging("ceo", 0),
-          triaging("designer", 1),
+          intakeOn("ceo", 0),
+          intakeOn("designer", 1),
         ],
       });
     engine.script = (r, e) =>

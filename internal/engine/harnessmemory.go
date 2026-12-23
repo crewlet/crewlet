@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -35,6 +36,8 @@ import (
 type harnessLogReads interface {
 	HarnessSet(ctx context.Context, handle, harness string,
 		fresh statelog.Freshness) (executordomain.HarnessRead, error)
+	HarnessInstants(ctx context.Context, handle, harness string,
+		fresh statelog.Freshness) (executordomain.HarnessInstants, error)
 }
 
 // harnessLogWrites is the executor log's write a take applies a seat's
@@ -52,6 +55,8 @@ type harnessObjects interface {
 	PutHarnessStore(ctx context.Context, handle, harness, path string, r io.Reader, size int64,
 		digest string) (executorkeep.SealedObject, error)
 	OpenHarnessStore(ctx context.Context, f executordomain.HarnessFile) (io.ReadCloser, error)
+	HoldsHarnessObject(ctx context.Context, key objstore.Key) (bool, error)
+	HarnessKeyID() string
 }
 
 // launchMemory is the seat's stored memory for harness, as its launch hands
@@ -65,21 +70,18 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sand
 		return nil
 	}
 	// WHAT WAITS IS APPLIED FIRST, so the run is given what the seat's last turns
-	// saved. What still cannot be is not waited for past [harnessPendingWait]:
-	// the run starts from the stored set.
+	// saved. What still cannot be is not waited for past [harnessPendingWait]: the
+	// run starts from the stored set with what of it opens laid over.
+	laying := harnessLaying{}
 	if writes, ok := harnessMemoryOf(e).(harnessMemoryWrites); ok && writes.pending != nil {
-		draining, cancel := context.WithTimeout(ctx, harnessPendingWait)
-		if err := writes.pending.drain(draining, handle, harness); err != nil {
-			stillWaits(ctx, handle, harness, err)
-		}
-		cancel()
+		laying = writes.pending.beforeLaunch(ctx, handle, harness)
 	}
 	store, err := e.ExecutorSessions()
 	var objects harnessObjects
 	if err == nil && store != nil {
 		objects = store
 	}
-	mem, err := readMemory(ctx, e.router.ExecutorReads(), objects, handle, harness)
+	mem, err := laying.memory(ctx, e.router.ExecutorReads(), objects, handle, harness)
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_not_restored", "seat", handle, "harness", harness,
 			"detail", err.Error())
@@ -88,22 +90,29 @@ func (e *Engine) launchMemory(ctx context.Context, handle, harness string) *sand
 	return mem
 }
 
-// readMemory reads handle's whole set for harness, each file's content opened,
-// a store's only as the box is written.
-func readMemory(ctx context.Context, reads harnessLogReads, objects harnessObjects, handle,
-	harness string) (*sandbox.HarnessMemory, error) {
+// readSet reads handle's whole set for harness.
+func readSet(ctx context.Context, reads harnessLogReads, handle, harness string) (executordomain.HarnessSet, error) {
 	// LINEARIZABLE: the seat's previous turn applied its take just before
 	// this launch, and a lagging copy would restore the memory without it,
 	// whose next take then merges against a base the store has moved past.
 	read, err := reads.HarnessSet(ctx, handle, harness, statelog.Freshness{Level: statelog.ReadLinearizable})
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("reading the seat's harness set: %w", err)
+		return executordomain.HarnessSet{}, fmt.Errorf("reading the seat's harness set: %w", err)
 	case !read.Complete:
-		return nil, errors.New("the seat's harness set may hold a record this build cannot read")
+		return executordomain.HarnessSet{}, errors.New("the seat's harness set may hold a record this build cannot read")
 	}
-	mem := &sandbox.HarnessMemory{Files: make([]sandbox.HarnessMemoryFile, 0, len(read.Set.Files))}
-	for _, f := range read.Set.Files {
+	return read.Set, nil
+}
+
+// openMemory is set as a launch hands it to its box, each file's content opened, a
+// store's only as the box is written.
+func openMemory(ctx context.Context, objects harnessObjects, set executordomain.HarnessSet) (*sandbox.HarnessMemory,
+	error) {
+
+	var err error
+	mem := &sandbox.HarnessMemory{Files: make([]sandbox.HarnessMemoryFile, 0, len(set.Files))}
+	for _, f := range set.Files {
 		content := f.Content
 		if !f.Inline {
 			if objects == nil {
@@ -340,8 +349,7 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 	if err != nil {
 		return executordomain.HarnessResult{}, err
 	}
-	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
-		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt}
+	turn := harnessTurnOf(c, changes, filedAt)
 	if c.State != executorkeep.TakeFinal {
 		final := c
 		final.State = executorkeep.TakeFinal
@@ -357,6 +365,13 @@ func (w harnessMemoryWrites) apply(ctx context.Context, c sandbox.MemoryCapture,
 		return res, errors.New("the executor log did not say whether the apply landed")
 	}
 	return res, nil
+}
+
+// harnessTurnOf is c with changes for its own, filed at filedAt, as the log's writer
+// is asked to apply it.
+func harnessTurnOf(c sandbox.MemoryCapture, changes []executorkeep.FileChange, filedAt time.Time) executordomain.HarnessTurn {
+	return executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
+		Files: changes, LeftOut: c.LeftOut, Beside: c.Beside, Together: c.Together, FiledAt: filedAt}
 }
 
 // sealStores is c with each store it changed sealed into its object. One that

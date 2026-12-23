@@ -3,6 +3,7 @@ package executordomain
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,8 @@ func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
 		f.Entries = append(f.Entries, HarnessEntry{Key: fmt.Sprintf("%064d", i), Turn: turn.Turn,
 			Provenance: &turn})
 	}
-	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files}
+	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files,
+		Version: fmt.Sprintf("%d.%d", len(files), int64(math.MaxInt64))}
 	if set.Bytes() > executorkeep.HarnessSetMaxBytes {
 		t.Fatalf("the premise: the worst set keeps %d bytes, past its bound", set.Bytes())
 	}

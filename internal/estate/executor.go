@@ -49,6 +49,8 @@ type ExecutorReader interface {
 	SealedKeys(ctx context.Context) (executordomain.SealedCount, error)
 	HarnessSet(ctx context.Context, handle, harness string,
 		fresh statelog.Freshness) (executordomain.HarnessRead, error)
+	HarnessInstants(ctx context.Context, handle, harness string,
+		fresh statelog.Freshness) (executordomain.HarnessInstants, error)
 	HarnessSets(ctx context.Context, handle, after string,
 		fresh statelog.Freshness) (executordomain.HarnessPage, error)
 	HarnessFile(ctx context.Context, handle, harness, path string,
@@ -312,6 +314,18 @@ var opExecutorHarnessSet = define("executor.harness_set", opRead, executorDomain
 			return executordomain.HarnessRead{}, err
 		}
 		return r.HarnessSet(ctx, a.Handle, a.Harness, a.Fresh)
+	}).ownBound(statelog.AnswerBytes)
+
+// When each part of that set was last changed: read by a launch of a seat whose
+// captures wait, and by none other, apart from the set, whose answer at its caps
+// has no room for it.
+var opExecutorHarnessInstants = define("executor.harness_instants", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessArgs) (executordomain.HarnessInstants, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessInstants{}, err
+		}
+		return r.HarnessInstants(ctx, a.Handle, a.Harness, a.Fresh)
 	}).ownBound(statelog.AnswerBytes)
 
 type executorHarnessPageArgs struct {
@@ -812,6 +826,14 @@ func (x ExecutorReads) SealedKeys(ctx context.Context) (executordomain.SealedCou
 func (x ExecutorReads) HarnessSet(ctx context.Context, handle, harness string,
 	fresh statelog.Freshness) (executordomain.HarnessRead, error) {
 	return call(ctx, x.r, opExecutorHarnessSet, nil, executorHarnessArgs{Handle: handle, Harness: harness, Fresh: fresh})
+}
+
+// HarnessInstants answers when each part of one harness's set of a seat was last
+// changed, at the level fresh asks for.
+func (x ExecutorReads) HarnessInstants(ctx context.Context, handle, harness string,
+	fresh statelog.Freshness) (executordomain.HarnessInstants, error) {
+	return call(ctx, x.r, opExecutorHarnessInstants, nil, executorHarnessArgs{Handle: handle, Harness: harness,
+		Fresh: fresh})
 }
 
 // HarnessSets answers one page of a seat's harness sets, contents left out,
