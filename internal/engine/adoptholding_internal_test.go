@@ -63,8 +63,9 @@ func reanchorsAndOffers(t *testing.T, node *config.Bootstrap, cfg *config.Compan
 }
 
 // keepsItsRows boots b with a peer's snapshot on offer, and holds it to its own title of
-// task and to saying which log's records keep it from adopting.
-func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offered func(*Backends), task, title string) {
+// task and to saying which log's records keep it from adopting, stopped by cause.
+func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offered func(*Backends), cause statelog.StopCause,
+	task, title string) {
 	t.Helper()
 	e, _ := bootNodeWith(t, b, cfg, offered)
 	got := "no such task"
@@ -78,7 +79,7 @@ func keepsItsRows(t *testing.T, b *config.Bootstrap, cfg *config.Company, offere
 	waitUntil(t, 20*time.Second, "the node to say which records keep it from adopting", func() bool {
 		s.publishPositions(t.Context())
 		halt, stands := s.Domain(worklet.Domain{}.Name()).runner.Halted(time.Now())
-		return stands && halt.Cause == statelog.StopUndecided &&
+		return stands && halt.Cause == cause &&
 			strings.Contains(halt.Kept, "records of "+worklet.Domain{}.Stream().Name+" up to ")
 	})
 }
@@ -113,7 +114,7 @@ func TestANodeDownAcrossTwoRestoresKeepsItsRows(t *testing.T) {
 	_, offered := reanchorsAndOffers(t, &again, d.cfg)
 
 	d.b.Stream.StoreDir = again.Stream.StoreDir
-	keepsItsRows(t, &d.b, d.cfg, offered, "t-1", last)
+	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, "t-1", last)
 }
 
 // AN EMPTY BROKER CAME FIRST, and a node with no rows wrote there before the copy was
@@ -160,7 +161,7 @@ func TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows(t *testing.T) {
 	if was.Seq < stood.Seq {
 		t.Fatalf("A re-anchored at %s, below B's %s, so a position would tell them apart: the premise fails", was, stood)
 	}
-	keepsItsRows(t, &d.b, d.cfg, offered, "t-only-b", only)
+	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecidedRebuilt, "t-only-b", only)
 }
 
 // THE BROKER WAS RESTORED TWICE AND B WROTE IN BETWEEN: one stream, two histories, and A
@@ -185,7 +186,7 @@ func TestANodeThatWroteBetweenTwoRestoresKeepsItsRows(t *testing.T) {
 	if was.Seq < stood.Seq {
 		t.Fatalf("A re-anchored at %s, below B's %s, so a position would tell them apart: the premise fails", was, stood)
 	}
-	keepsItsRows(t, &againB, d.cfg, offered, "t-1", only)
+	keepsItsRows(t, &againB, d.cfg, offered, statelog.StopUndecided, "t-1", only)
 }
 
 // THE RESTORE TOOK B'S READMISSION AND LEFT ITS EVICTION. The operator's last word was to
@@ -231,7 +232,7 @@ func TestARestoredEvictionDoesNotGiveUpAReadmittedNodesRows(t *testing.T) {
 
 	restoreBroker(t, copyDir, &d.a, &d.b)
 	_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
-	keepsItsRows(t, &d.b, d.cfg, offered, "t-1", last)
+	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, "t-1", last)
 }
 
 // becomes gives node the rows of from, whose engine is stopped.
