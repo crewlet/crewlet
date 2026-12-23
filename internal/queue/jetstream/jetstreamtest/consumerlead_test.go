@@ -1,0 +1,152 @@
+package jetstreamtest
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+)
+
+// A MAILBOX'S CONSUMER IS NOT LEFT TO A SHORT COPY. Its leader hands out from its own copy
+// and steps over what that lacks, and a letter every consumer was past is deleted from the
+// whole copies too. Here the member that lost a block of letters is given each consumer on
+// purpose, twice, with nobody asking for letters: it gives them up by itself each time, and
+// every letter is handed out once. A consumer that never handed any out is no case here: the
+// server places it by the short copy in the very step that elects it.
+//
+// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead isn't.
+//
+// Mutation: give no consumer up in shortcopy's record, and the short member keeps them.
+func TestAConsumerIsNotLeftToAShortCopy(t *testing.T) {
+	const mail, letters, taken, short = "SHORT_MAIL", 300, 5, 1
+	c := StartCluster(t, 3, js.Config{})
+	conn, api := memberAPI(t, c, 0)
+	readers := []string{"one", "two"}
+	mailboxOf(t, api, mail, readers, letters)
+	had := map[string]map[uint64]bool{}
+	for _, reader := range readers {
+		had[reader] = map[uint64]bool{}
+		lettersFor(t, api, mail, reader, had[reader], taken)
+	}
+	elected := make(chan server.JSConsumerLeaderElectedAdvisory, 64)
+	if _, err := conn.Subscribe(server.JSAdvisoryConsumerLeaderElectedPre+"."+mail+".*", func(m *nats.Msg) {
+		var adv server.JSConsumerLeaderElectedAdvisory
+		if json.Unmarshal(m.Data, &adv) == nil {
+			elected <- adv
+		}
+	}); err != nil {
+		t.Fatalf("listen for elections: %v", err)
+	}
+	c.StopMember(short)
+	loseFirstBlock(t, c, short, mail)
+	c.restartServer(t, short)
+
+	name := c.Configs[short].ServerName
+	// wins is how often the short member was given each consumer, and led by whom it is.
+	wins, led := map[string]int{}, map[string]string{}
+	back := func() bool {
+		for _, reader := range readers {
+			if wins[reader] < 2 || led[reader] == name {
+				return false
+			}
+		}
+		return true
+	}
+	deadline := time.After(time.Minute)           //fixedwait:liveness
+	ask := time.NewTicker(500 * time.Millisecond) //fixedwait:liveness
+	defer ask.Stop()
+	for !back() {
+		select {
+		case adv := <-elected:
+			led[adv.Consumer] = adv.Leader
+			if adv.Leader == name {
+				wins[adv.Consumer]++
+			}
+		case <-ask.C:
+			for _, reader := range readers {
+				if wins[reader] < 2 && led[reader] != name {
+					askConsumerToMove(t, conn, mail, reader, name)
+				}
+			}
+		case <-deadline:
+			t.Fatalf("a minute later the short %s has won the consumers %v times, and they are led by %v", name, wins, led)
+		}
+	}
+	for _, reader := range readers {
+		lettersFor(t, api, mail, reader, had[reader], letters)
+	}
+}
+
+// mailboxOf is a stream of three copies that drops a letter once every reader has
+// acknowledged it, with letters of 64 KiB: a few blocks of 8 MiB, the first read last.
+func mailboxOf(t *testing.T, api jetstream.JetStream, name string, readers []string, letters int) {
+	t.Helper()
+	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name + ".>"}, Replicas: 3,
+		Retention: jetstream.InterestPolicy}); err != nil {
+		t.Fatalf("make the mailbox: %v", err)
+	}
+	for _, reader := range readers {
+		if _, err := api.CreateConsumer(t.Context(), name, jetstream.ConsumerConfig{Durable: reader,
+			AckPolicy: jetstream.AckExplicitPolicy, AckWait: time.Minute, MaxAckPending: 10000}); err != nil {
+			t.Fatalf("make reader %s: %v", reader, err)
+		}
+	}
+	letter := make([]byte, 64<<10)
+	for i := range letters {
+		if _, err := api.Publish(t.Context(), name+".letter", letter); err != nil {
+			t.Fatalf("letter %d: %v", i, err)
+		}
+	}
+}
+
+// lettersFor takes letters for reader, whose acknowledged ones are in had, until it has had
+// want of them or none comes any more. One that comes again after its acknowledgement was
+// confirmed fails the test.
+func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, had map[uint64]bool, want int) {
+	t.Helper()
+	consumer, err := api.Consumer(t.Context(), mailbox, reader)
+	if err != nil {
+		t.Fatalf("open reader %s: %v", reader, err)
+	}
+	for empty := 0; len(had) < want && empty < 3; empty++ {
+		batch, err := consumer.Fetch(min(100, want-len(had)), jetstream.FetchMaxWait(5*time.Second))
+		if err != nil {
+			t.Fatalf("take letters for %s: %v", reader, err)
+		}
+		for m := range batch.Messages() {
+			at, err := m.Metadata()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if had[at.Sequence.Stream] {
+				t.Errorf("reader %s was handed letter %d again after its acknowledgement", reader, at.Sequence.Stream)
+			}
+			if err := m.DoubleAck(t.Context()); err != nil {
+				t.Logf("acknowledge letter %d: %v", at.Sequence.Stream, err)
+				continue
+			}
+			had[at.Sequence.Stream], empty = true, -1
+		}
+	}
+	if len(had) != want {
+		t.Errorf("reader %s was handed %d letters, want %d", reader, len(had), want)
+	}
+}
+
+// askConsumerToMove asks a consumer's leader to hand its lead to the member name.
+func askConsumerToMove(t *testing.T, conn *nats.Conn, stream, consumer, name string) {
+	t.Helper()
+	body, err := json.Marshal(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.PublishRequest(fmt.Sprintf(server.JSApiConsumerLeaderStepDownT, stream, consumer), conn.NewInbox(), body); err != nil {
+		t.Fatalf("ask for %s to lead consumer %s: %v", name, consumer, err)
+	}
+}
