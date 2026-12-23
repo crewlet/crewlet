@@ -2616,7 +2616,17 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				}
 			}
 
+			void, isVoid := r.reanchors.voids(rec.Gen, rec.Position.Seq)
 			switch {
+			case isVoid:
+				// THE REANCHORS' RULES BEFORE EVERY OTHER ARM: a generation one abandoned,
+				// and a record a restored one overtook. Retained unread, it would outlive the
+				// rows that made it void, which the next reanchor that moves the checkpoint
+				// removes, and be applied by the build that reads it. Asked of the record's
+				// OWN generation (the writer's stamp), never the loop's composed position.
+				tally.gated++
+				notes = append(notes, applyNote{rec: rec, kind: noteGated, gate: void})
+
 			case rec.verdict == recordseal.KeyUnknown:
 				// Same disposition as a record from a newer build: "cannot read
 				// this yet". Retained under its own scope, so later records on the
@@ -2835,24 +2845,18 @@ type applyResult struct {
 	reason Reason
 }
 
-// applyOne runs the domain's state machine for one record, unless a gate says
-// it must produce no rows, reporting which. It says NOTHING: it runs inside a
+// applyOne runs the domain's state machine for one record, unless a gate of the domain's
+// says it must produce no rows, reporting which. The reanchors' rules were asked as the
+// record was consumed ([Runner.applyRun]), and one retained then is these rows' history,
+// which no reanchor since makes void. It says NOTHING: it runs inside a
 // body the store may run again, so the caller notes the drop ([applyNote], or
 // the reprocess's answer) for [Runner.gatedRecord] after commit.
 func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts ApplyOptions) (applyResult, error) {
 	started := r.now()
 	opts.StoredAt = rec.StoredAt
-	// The framework's gates first, the reanchors' rules: a generation one
-	// abandoned, and a record a restored one overtook. Asked of
-	// the record's OWN generation (the writer's stamp), never the loop's composed
-	// position, which carries the checkpoint's generation for every record.
-	reason, gated := r.reanchors.voids(rec.Gen, rec.Position.Seq)
-	if !gated {
-		var err error
-		reason, gated, err = r.applier.Gated(ctx, tx, rec)
-		if err != nil {
-			return applyResult{}, fmt.Errorf("statelog: read the apply gates at %s: %w", rec.Position, err)
-		}
+	reason, gated, err := r.applier.Gated(ctx, tx, rec)
+	if err != nil {
+		return applyResult{}, fmt.Errorf("statelog: read the apply gates at %s: %w", rec.Position, err)
 	}
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil

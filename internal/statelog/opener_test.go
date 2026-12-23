@@ -762,3 +762,135 @@ func TestARestoreThatTookSeveralReanchorsIsSeenWhole(t *testing.T) {
 		}
 	}
 }
+
+// A VOID RECORD THIS BUILD CAN'T READ IS DROPPED, NOT KEPT. Kept, it would outlive the
+// rows that made it void: the restored reanchor here removes them, and the upgraded build
+// would then apply what an abandoned generation wrote.
+//
+// Mutations: ask the reanchors' rules after a record is retained; count it as retained.
+func TestAVoidRecordThisBuildCannotReadIsNotKept(t *testing.T) {
+	t.Parallel()
+	for name, restoredSince := range map[string]bool{"upgraded at once": false, "restored in between": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, f := newApplyHarness(t, probeDomain{}), newReanchorFixture(t)
+			f.estate = h.estate
+			seedCursor(t, h.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 10}, reanchorCreated)
+			in := reanchorInputs()
+			in.KeyedTo, in.Generation, in.Abandoned = reanchorCreated, 1, 2
+			in.Position, in.Highest, in.FirstSeq, in.LastSeq = 10, 10, 1, 12
+			f.log.seq = 12
+			if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil {
+				t.Fatal(err)
+			}
+			h.rebuild(probeDomain{}, reanchorCreated)
+			offerUnread(t, h, f, 11, 2)
+			offerWritten(t, h, f, 12, 1)
+			offerWritten(t, h, f, 13, 3)
+			if err := h.run(13); err != nil {
+				t.Fatal(err)
+			}
+			if kept := deferredCount(t, h.estate); kept != 0 {
+				t.Errorf("%d records are kept, want none: the one unread is void", kept)
+			}
+			if restoredSince {
+				restoredFrom(t, h, 3, 13, 12)
+			}
+			upgradedReads(t, h)
+			if appliedAt(h, 11) {
+				t.Error("the upgraded build applied a record the abandoned generation wrote")
+			}
+		})
+	}
+}
+
+// A RECORD KEPT UNREAD IS THE ROWS' HISTORY, and no reanchor since makes it void: the rows
+// consumed it before. A restored log ends below it and the reanchor's own record takes a
+// lower sequence, which alone would read as having overtaken it.
+//
+// Mutations: ask the reanchors' rules again as the upgraded build applies it.
+func TestARecordKeptUnreadOutlivesARestoredReanchor(t *testing.T) {
+	t.Parallel()
+	h, f := newApplyHarness(t, probeDomain{}), newReanchorFixture(t)
+	seedCursor(t, h.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 10}, reanchorCreated)
+	h.rebuild(probeDomain{}, reanchorCreated)
+	offerUnread(t, h, f, 11, 1)
+	offerWritten(t, h, f, 12, 1)
+	if err := h.run(12); err != nil {
+		t.Fatal(err)
+	}
+	if kept := deferredCount(t, h.estate); kept != 1 {
+		t.Fatalf("%d records are kept, want the one unread: the premise fails", kept)
+	}
+	restoredFrom(t, h, 1, 12, 5)
+	upgradedReads(t, h)
+	if !appliedAt(h, 11) {
+		t.Error("the upgraded build dropped a record these rows had consumed before the reanchor")
+	}
+}
+
+// offerWritten hands h's applier the record at seq, written in gen, under the instant f's
+// log has for it.
+func offerWritten(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32) {
+	t.Helper()
+	offerAt(t, h, f, seq, gen, 1)
+}
+
+// offerUnread is [offerWritten] of a record only a later build reads.
+func offerUnread(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32) {
+	t.Helper()
+	offerAt(t, h, f, seq, gen, 2)
+}
+
+func offerAt(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32, version int) {
+	t.Helper()
+	letter := string(rune('a' + seq))
+	e := env(seq, "edit", letter, "op-"+letter, version)
+	e.Gen = gen
+	_, _, stored, ok, err := f.log.At(t.Context(), seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		stored = reanchorCreated.Add(time.Duration(seq) * time.Second)
+	}
+	h.fetch.offerStored(seq, stored, e)
+}
+
+// restoredFrom re-anchors h's rows, at seq of gen, over a log restored to end at last.
+func restoredFrom(t *testing.T, h *applyHarness, gen uint32, seq, last uint64) {
+	t.Helper()
+	f := newReanchorFixture(t)
+	f.estate, f.log.seq = h.estate, last
+	in := reanchorInputs()
+	in.KeyedTo, in.Generation, in.Position, in.Highest, in.FirstSeq, in.LastSeq = reanchorCreated, gen, seq, seq, 1, last
+	if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||
+		plan.Case != statelog.ReanchorRestored {
+		t.Fatalf("the restored reanchor = %+v (%v)", plan, err)
+	}
+}
+
+// upgradedReads restarts h under the build that reads what it kept, up to one more record.
+func upgradedReads(t *testing.T, h *applyHarness) {
+	t.Helper()
+	h.rebuild(upgradedDomain{reads: 2}, reanchorCreated)
+	at, _ := cursorOf(t, h.estate, probeStream)
+	e := env(at.Seq+1, "edit", "z", "op-z", 1)
+	e.Gen = at.Generation
+	h.fetch.offerStored(at.Seq+1, reanchorCreated.Add(time.Duration(at.Seq+1)*time.Second), e)
+	if err := h.run(at.Seq + 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deferredCount is how many records db keeps for a build that reads them.
+func deferredCount(t *testing.T, db store.ReplicatedHandle) int {
+	t.Helper()
+	var n int
+	if err := db.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM probe_log_deferred`).Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
