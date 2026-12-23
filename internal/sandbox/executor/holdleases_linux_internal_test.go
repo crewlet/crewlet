@@ -101,7 +101,8 @@ func leaseOutlastsTheLimit(t *testing.T, argv []string, told bool) {
 		times = 1
 	}
 	until("the shell gave up at the limit and began again often enough", func() bool {
-		if len(refreshers(nonce)) == 0 {
+		// By its state: its command line reads empty for a moment as it begins again.
+		if status := readAt("/proc/" + id + "/status"); status == "" || strings.Contains(status, "\nState:\tZ") {
 			t.Fatalf("the refresher ended after beginning again %d times", strings.Count(readAt(went), "\n"))
 		}
 		return strings.Count(readAt(went), "\n") >= times
