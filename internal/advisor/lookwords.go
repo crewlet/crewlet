@@ -203,9 +203,10 @@ var dottedShaped = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+/?`)
 })
 
-// fileEndings end the names of files the engine and its host keep, none of them an end a
-// host's name has.
-var fileEndings = []string{"conf", "crt", "csr", "db", "env", "js", "json", "key", "log", "pem", "sock", "toml", "yaml", "yml"}
+// fileEndings end the names of files the engine and its host keep and of the engine's own
+// source, none of them an end a host's name has.
+var fileEndings = []string{"conf", "crt", "csr", "db", "env", "go", "js", "json", "key", "log", "mjs", "pem", "sock",
+	"sql", "toml", "yaml", "yml"}
 
 // address is the first thing in text that leads somewhere: a mail address or a login, an IP
 // address, or a host's name. A setting and a file are none, nor is a name the engine's own
