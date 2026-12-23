@@ -528,7 +528,8 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 // wide one's version out of either gate.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
-	const ops, executable, unloaded, binary, late, wide = 16, 20, 23, 25, 26, 27
+	const ops, executable, unloaded, binary, late = 16, 20, 23, 25, 26
+	const wide = executordomain.HarnessWideVersion
 	for name, want := range map[string]int{
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
@@ -556,6 +557,9 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 			t.Errorf("a record carrying %s is stamped %d; want %d, at most the %d its writers' gate asks",
 				name, env.V, want, gate)
 		}
+	}
+	if wide <= late {
+		t.Errorf("a wide record is stamped %d, no more than a late one's %d", wide, late)
 	}
 	if a, b := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion; a != wide || b != wide {
 		t.Errorf("the gates ask for %d, and of a late record %d; want %d of both, since either may be wide", a, b, wide)
