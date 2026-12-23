@@ -7,16 +7,15 @@
  */
 
 import { Text } from "@crewlethq/ui";
+import { AgoTime } from "~/components/AgoTime.tsx";
 import { QueryState } from "~/components/common.tsx";
-import { useNow } from "~/lib/clock.ts";
-import { plural, relTime } from "~/lib/format.ts";
+import { plural } from "~/lib/format.ts";
 import type { EngineErrorNode } from "~/contract/engineErrors.ts";
 import type { AdvisorFindingDetail } from "~/protocol/advisorFindings.ts";
 import { useEngineErrors } from "./api.ts";
 
 export function LoggedError({ finding: f }: { finding: AdvisorFindingDetail }) {
   const read = useEngineErrors();
-  const now = useNow();
   const nodes = read.data?.errors.find((e) => e.name === f.item)?.nodes ?? [];
   const silent = read.data?.silent ?? [];
   return (
@@ -33,7 +32,7 @@ export function LoggedError({ finding: f }: { finding: AdvisorFindingDetail }) {
         {nodes.length > 0 ? (
           <ul className="run-ledger">
             {nodes.map((n) => (
-              <SaidRow key={n.node} said={n} now={now} />
+              <SaidRow key={n.node} said={n} />
             ))}
           </ul>
         ) : null}
@@ -54,13 +53,13 @@ export function LoggedError({ finding: f }: { finding: AdvisorFindingDetail }) {
 }
 
 /** One server's newest line of it, under how often it came there. */
-function SaidRow({ said: n, now }: { said: EngineErrorNode; now: number }) {
+function SaidRow({ said: n }: { said: EngineErrorNode }) {
   return (
     <li className="run step-mark">
       <div className="run-head">
         <span className="mono t-caption">{n.node}</span>
         <span className="t-caption muted">
-          {plural(n.lines, "time")} in the last hour, last {relTime(n.last, now)}
+          {plural(n.lines, "time")} in the last hour, most recently <AgoTime value={n.last} />
         </span>
       </div>
       {n.said && <div className="mono t-caption">{n.said}</div>}

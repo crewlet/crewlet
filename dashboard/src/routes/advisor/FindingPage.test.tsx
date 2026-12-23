@@ -632,7 +632,7 @@ const logged = (name: string, ...nodes: [node: string, lines: number, said: stri
     node,
     lines,
     since: ago(120),
-    last: ago(3),
+    last: ago(3.5),
     said,
   })),
 });
@@ -650,10 +650,10 @@ test("an error that keeps coming back shows each server's own words", async () =
     silent: [],
   });
   const said = await screen.findByRole("region", { name: "What the servers said" });
-  const rows = within(said).getAllByRole("listitem");
+  const rows = await within(said).findAllByRole("listitem");
   expect(rows.map((r) => r.textContent)).toEqual([
-    "node-b7 times in the last hour, last 3m agono space left",
-    "node-a1 time in the last hour, last 3m ago",
+    "node-b7 times in the last hour, most recently 3 minutes agono space left",
+    "node-a1 time in the last hour, most recently 3 minutes ago",
   ]);
   expect(within(said).queryByText(/not heard from/)).toBeNull();
 });
