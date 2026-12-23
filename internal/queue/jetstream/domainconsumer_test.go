@@ -2189,29 +2189,35 @@ func TestAReaderOnALogWithGapsIsJudgedByWhatTheLogHolds(t *testing.T) {
 }
 
 // THE FIRST RECORD HELD IS THE LOG'S OWN, whether the ones before it were trimmed, replaced or
-// purged, and the leader is asked for a record, whose payload comes with it, only by a log with
-// gaps: a strict log's may be megabytes.
+// deleted, and the leader is asked for a record, whose payload comes with it, only by a log with
+// gaps: a strict log's may be megabytes. The fleet's own logs refuse a delete, so this is on a
+// stream without that rule.
 //
 // Mutation: ask the leader without a gap, and the first read waits for an answer nobody gives.
 func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 	t.Parallel()
-	spec := probeDomain()
-	spec.MaxPerSubject = 1
-	ns, q := accountQueue(t, spec)
-	log, err := q.DomainLog(t.Context(), spec.Name)
+	const name, prefix = "CREWLET_DELETABLE_LOG", "crewlet.deletable.log."
+	ns, q := accountQueue(t, probeDomain())
+	stream, err := q.js.CreateStream(t.Context(), jetstream.StreamConfig{
+		Name: name, Subjects: []string{prefix + ">"}, MaxMsgsPerSubject: 1,
+	})
+	if err != nil {
+		t.Fatalf("create the stream: %v", err)
+	}
+	log, err := q.DomainLog(t.Context(), name)
 	if err != nil {
 		t.Fatalf("open the log: %v", err)
 	}
 	holds := func(state string, past, want uint64) {
 		t.Helper()
-		if got, err := q.firstHeld(t.Context(), spec.Name, past); err != nil || got != want {
+		if got, err := q.firstHeld(t.Context(), name, past); err != nil || got != want {
 			t.Errorf("%s: the first record held past %d is %d (%v), want %d", state, past, got, err, want)
 		}
 	}
-	for _, name := range []string{"kept", "a", "b"} {
-		appendN(t, log, "crewlet.probe.log."+name, 1)
+	for _, record := range []string{"kept", "a", "b"} {
+		appendN(t, log, prefix+record, 1)
 	}
-	subject := jsapitest.MsgGet(spec.Name)
+	subject := jsapitest.MsgGet(name)
 	held := jsapitest.Hold(t, ns, subject, nats.Token(leaderReadsToken))
 	holds("no gap", 1, 2)
 	holds("no gap", 3, 4)
@@ -2220,19 +2226,23 @@ func TestTheFirstRecordHeldIsTheLogsOwn(t *testing.T) {
 	}
 	held.Release()
 
-	appendN(t, log, "crewlet.probe.log.a", 1)
+	appendN(t, log, prefix+"a", 1)
 	holds("2 replaced by 4", 0, 1)
 	holds("2 replaced by 4", 1, 3)
-	stream, err := q.js.Stream(t.Context(), spec.Name)
+	if err := stream.DeleteMsg(t.Context(), 4); err != nil {
+		t.Fatalf("delete the last record: %v", err)
+	}
+	info, err := stream.Info(t.Context())
 	if err != nil {
-		t.Fatalf("open the stream: %v", err)
+		t.Fatalf("read the stream: %v", err)
 	}
-	if err := stream.Purge(t.Context(), jetstream.WithPurgeSubject("crewlet.probe.log.a")); err != nil {
-		t.Fatalf("purge a: %v", err)
+	if s := info.State; s.FirstSeq != 1 || s.LastSeq != 4 || s.Msgs != 2 {
+		t.Fatalf("the log holds %d records from %d to %d, want 1 and 3 with its end still at 4: the premise fails",
+			s.Msgs, s.FirstSeq, s.LastSeq)
 	}
-	holds("4 purged, the last", 1, 3)
-	holds("4 purged, the last", 3, 5)
-	holds("4 purged, the last", 7, 8)
+	holds("4 deleted, the last", 1, 3)
+	holds("4 deleted, the last", 3, 5)
+	holds("4 deleted, the last", 7, 8)
 	if err := log.Purge(t.Context(), 3); err != nil {
 		t.Fatalf("trim: %v", err)
 	}
