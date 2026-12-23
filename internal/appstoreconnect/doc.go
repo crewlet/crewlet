@@ -58,8 +58,10 @@
 // apps before anything is sent; any other resource it names needs the seat's
 // team_resources. Placement reads up the resource's to-one links to its app
 // where its instance read can include one, which is exact; it searches down
-// from the seat's apps through owned types alone only where none exists. An
-// owned resource whose links are all empty is in no app, and the team's.
+// from the seat's apps through owned types alone only where none exists, by
+// the lists of the parents each type is made under, since any other list holds
+// only some of them. An owned resource whose links are all empty is in no app,
+// and the team's.
 // Every placement read goes through the calling agent's own key.
 //
 // The cache of placements is filled only from placements and from answers

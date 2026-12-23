@@ -125,7 +125,7 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/perfPowerMetrics":
 		w.Header().Set("Content-Type", "application/vnd.apple.xcode-metrics+json")
 		_, _ = io.WriteString(w, `{"version": "1.0", "productData": [{"platform": "IOS", "metricCategories": [{"identifier": "LAUNCH"}]}]}`)
-	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/inAppPurchases":
+	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/inAppPurchasesV2":
 		_, _ = io.WriteString(w, `{"data": [{"type": "inAppPurchases", "id": "IAP1"}]}`)
 	case r.Method == "GET" && r.URL.Path == "/v2/inAppPurchases/IAP1/offerCodes":
 		_, _ = io.WriteString(w, `{"data": [{"type": "inAppPurchaseOfferCodes", "id": "OC1"}]}`)

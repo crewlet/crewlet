@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -140,19 +141,25 @@ type upLink struct {
 	rels []string
 }
 
-// hop is one related read below a parent; one answers a resource, not a list.
+// hop is one related read below a parent; one answers a resource, not a list,
+// and limit is the most a page of the list holds, 0 for listPage.
 type hop struct {
-	path string
-	one  bool
+	path  string
+	one   bool
+	limit int
 }
+
+// listPage is the page most of Apple's lists hold at most.
+const listPage = 200
 
 // maxUp bounds an upward walk: the deepest owned type is six to-one links
 // below its app.
 const maxUp = 8
 
 // searchPages bounds the pages one hop of a search reads per parent: twenty
-// pages of 200 is 4,000 children, past which the agent is told to read the
-// resource through its app's list first.
+// pages of 200 is 4,000 children, and twenty of the 8,000 price points Apple
+// lists a page hold 900 prices in each of its 175 territories. Past it the
+// agent is told to read the resource through its app's list first.
 const searchPages = 20
 
 // errElsewhere is a resource its team does not hold: another team may.
@@ -280,7 +287,7 @@ func (pl placer) children(ctx context.Context, h hop, parent string) ([]resource
 	for range searchPages {
 		q := url.Values{}
 		if !h.one {
-			q.Set("limit", "200")
+			q.Set("limit", strconv.Itoa(max(h.limit, listPage)))
 		}
 		if cursor != "" {
 			q.Set("cursor", cursor)
