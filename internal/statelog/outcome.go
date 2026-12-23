@@ -269,10 +269,10 @@ const (
 	ReasonDeleted Reason = "deleted"
 
 	// ReasonAbandoned — the record was written in a generation a reanchor
-	// ABANDONED: one only a node the fleet has since evicted held, whose
-	// history is on no disk the fleet still has. It was decided from rows
-	// nobody holds, so it produces rows nowhere the reanchor's checkpoint is
-	// followed from — see [ReanchorPlan.From].
+	// ABANDONED: one only a node the fleet has since evicted held, or one opened
+	// in place of the re-anchored node's own ([ReanchorRepeated]). It was decided
+	// from rows the reanchor did not keep, so it produces rows nowhere that
+	// checkpoint is followed from — see [ReanchorPlan.From].
 	ReasonAbandoned Reason = "abandoned"
 
 	// ReasonOvertaken — the record was written after a RESTORED reanchor's

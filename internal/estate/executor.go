@@ -55,6 +55,8 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.HarnessPage, error)
 	HarnessFile(ctx context.Context, handle, harness, path string,
 		fresh statelog.Freshness) (executordomain.HarnessFile, error)
+	HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+		fresh statelog.Freshness) (executordomain.HarnessUnmerged, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
@@ -86,6 +88,8 @@ type ExecutorWriter interface {
 		handle, harness, path string, with []string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
+	RemoveHarnessUnmerged(ctx context.Context, c executordomain.Call,
+		handle, harness, path, digest string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
 		n executordomain.NewBoxArchive) (statelog.Result, error)
 	TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
@@ -360,6 +364,24 @@ var opExecutorHarnessFile = define("executor.harness_file", opRead, executorDoma
 		return r.HarnessFile(ctx, a.Handle, a.Harness, a.Path, a.Fresh)
 	}).oneAnswer()
 
+type executorHarnessUnmergedArgs struct {
+	Handle  string
+	Harness string
+	Path    string
+	Digest  string
+	Fresh   statelog.Freshness
+}
+
+// One text of a file no run has merged yet, always inline within a record.
+var opExecutorHarnessUnmerged = define("executor.harness_unmerged", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessUnmergedArgs) (executordomain.HarnessUnmerged, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessUnmerged{}, err
+		}
+		return r.HarnessUnmerged(ctx, a.Handle, a.Harness, a.Path, a.Digest, a.Fresh)
+	}).oneAnswer()
+
 type executorBoxArchiveArgs struct {
 	Handle string
 	Turn   string
@@ -541,6 +563,24 @@ var opExecutorRemoveHarnessEntry = define("executor.remove_harness_entry", opIde
 			return executordomain.HarnessResult{}, err
 		}
 		return w.RemoveHarnessEntry(ctx, a.Call, a.Handle, a.Harness, a.Path, a.Key)
+	}).byEngine()
+
+type executorHarnessDropArgs struct {
+	Call    executordomain.Call
+	Handle  string
+	Harness string
+	Path    string
+	Digest  string
+}
+
+var opExecutorRemoveHarnessUnmerged = define("executor.remove_harness_unmerged", opIdempotentWrite,
+	executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessDropArgs) (executordomain.HarnessResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.HarnessResult{}, err
+		}
+		return w.RemoveHarnessUnmerged(ctx, a.Call, a.Handle, a.Harness, a.Path, a.Digest)
 	}).byEngine()
 
 type executorNameBoxArgs struct {
@@ -850,6 +890,13 @@ func (x ExecutorReads) HarnessFile(ctx context.Context, handle, harness, path st
 		executorHarnessFileArgs{Handle: handle, Harness: harness, Path: path, Fresh: fresh})
 }
 
+// HarnessUnmerged answers one text of a seat's harness file no run has merged yet.
+func (x ExecutorReads) HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+	fresh statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	return call(ctx, x.r, opExecutorHarnessUnmerged, nil, executorHarnessUnmergedArgs{Handle: handle,
+		Harness: harness, Path: path, Digest: digest, Fresh: fresh})
+}
+
 // BoxArchive answers the sealed box a turn left, at the level fresh asks for.
 func (x ExecutorReads) BoxArchive(ctx context.Context, handle, turn string,
 	fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error) {
@@ -971,6 +1018,13 @@ func (x ExecutorWrites) RemoveHarnessEntry(ctx context.Context, c executordomain
 	handle, harness, path, key string) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessEntry, nil,
 		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, Key: key}))
+}
+
+// RemoveHarnessUnmerged removes one text of a seat's harness file no run has merged yet.
+func (x ExecutorWrites) RemoveHarnessUnmerged(ctx context.Context, c executordomain.Call,
+	handle, harness, path, digest string) (executordomain.HarnessResult, error) {
+	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessUnmerged, nil,
+		executorHarnessDropArgs{Call: c, Handle: handle, Harness: harness, Path: path, Digest: digest}))
 }
 
 // harness observes a harness write's position as the next read's floor.

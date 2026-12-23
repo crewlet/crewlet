@@ -1647,6 +1647,7 @@ func removeSeat(ctx context.Context, tx *sql.Tx, c applyContext, handle string) 
 		{seatHarnessTurnsStatement, []any{handle}},
 		{seatHarnessLeftOutStatement, []any{handle}},
 		{seatHarnessRemovalsStatement, []any{handle}},
+		{seatHarnessUnmergedStatement, []any{handle}},
 		{seatPlanResetsStatement, []any{handle}},
 		{seatFollowUpsDropStatement, []any{handle}},
 		{removeSeatStatement, []any{handle, c.packed, c.at()}},

@@ -767,6 +767,8 @@ type FakeProvider struct {
 	// WITHOUT the provider's lock, and a non-nil answer fails the Attach: a
 	// runtime slow or silent for one box while it answers the rest.
 	AttachFunc func(ctx context.Context, sandboxID string) error
+	// ConnectFunc is AttachFunc for every Connect.
+	ConnectFunc func(ctx context.Context, sandboxID string) error
 	// KillFunc, when set, is called by every Kill on a live context before
 	// it answers, WITHOUT the provider's lock, and a non-nil answer fails
 	// the Kill unrecorded: a runtime slow or silent on a reclaim.
@@ -943,6 +945,14 @@ func (s *FakeSandbox) ScriptLogin(script FakeLogin) {
 
 // Connect returns a previously created box, resumed.
 func (p *FakeProvider) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
+	p.mu.Lock()
+	connect := p.ConnectFunc
+	p.mu.Unlock()
+	if connect != nil {
+		if err := connect(ctx, sandboxID); err != nil {
+			return nil, err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.vanished[sandboxID] {

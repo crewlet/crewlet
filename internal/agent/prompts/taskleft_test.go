@@ -20,11 +20,12 @@ func TestTheBriefSaysWhatBecameOfTheTask(t *testing.T) {
 		left TaskLeft
 		want string
 	}{
-		"finished":  {TaskLeft{Key: "ENG-7", Finished: "done", By: "ceo"}, "is over\n\nENG-7 was set to done by ceo while"},
-		"removed":   {TaskLeft{Key: "ENG-7", Removed: true, By: "ceo"}, "is over\n\nENG-7 was removed by ceo while"},
-		"purged":    {TaskLeft{Key: "ENG-7", Removed: true}, "is over\n\nENG-7 was removed while"},
-		"handed on": {TaskLeft{Key: "ENG-7", Holder: "qa", By: "ceo"}, "is no longer yours\n\nENG-7 was handed to qa by ceo while"},
-		"taken":     {TaskLeft{Key: "ENG-7", By: "ceo"}, "is no longer yours\n\nENG-7 was taken off you by ceo while this work was under way, and nobody holds it now."},
+		"finished":  {TaskLeft{Key: "ENG-7", Finished: "done", By: "ceo"}, "is over\n\nENG-7 was set to done by ceo after"},
+		"removed":   {TaskLeft{Key: "ENG-7", Removed: true, By: "ceo"}, "is over\n\nENG-7 was removed by ceo after"},
+		"purged":    {TaskLeft{Key: "ENG-7", Removed: true}, "is over\n\nENG-7 was removed after"},
+		"over":      {TaskLeft{Key: "ENG-7", Finished: "done", By: "ceo", Before: true}, "is over\n\nENG-7 was set to done by ceo before this work was asked for."},
+		"handed on": {TaskLeft{Key: "ENG-7", Holder: "qa", By: "ceo"}, "is no longer yours\n\nENG-7 was handed to qa by ceo after"},
+		"taken":     {TaskLeft{Key: "ENG-7", By: "ceo"}, "is no longer yours\n\nENG-7 was taken off you by ceo after this work was asked for, and nobody holds it now."},
 	} {
 		if got := c.left.Section(b); !strings.Contains(got, c.want) {
 			t.Errorf("a task %s is told as:\n%s\nwant %q in it", name, got, c.want)

@@ -261,7 +261,9 @@ func TestAMeetMessageNeverWaitsOnAHeldInbox(t *testing.T) {
 
 // THE BUDGET CLOSES THE MEET BEHIND ITS LAST MESSAGE, in the write that numbers
 // it: that message is sent, then the engine's closing word, uncounted, and the
-// meet is closed for its budget.
+// meet is closed for its budget. The word's number follows the message's, never
+// the budget: one that swe's run had no room for is told to its writer meanwhile,
+// under a number of its own.
 //
 // Mutation: close before numbering the last message, and this goes red.
 func TestAMeetsLastMessageClosesItBehindIt(t *testing.T) {
@@ -276,14 +278,14 @@ func TestAMeetsLastMessageClosesItBehindIt(t *testing.T) {
 			t.Fatalf("sendMeet: %v", err)
 		}
 	}
-	if !sent.Closed || sent.Seq != m.Budget || !slices.Equal(sent.To, []string{"swe"}) {
-		t.Errorf("the last send was %+v, want message %d to swe, the meet closed behind it", sent, m.Budget)
+	if !sent.Closed || !slices.Equal(sent.To, []string{"swe"}) {
+		t.Errorf("the last send was %+v, want a message to swe, the meet closed behind it", sent)
 	}
 	got, err := r.e.meets.Get(t.Context(), m.ID)
-	if err != nil || got.Open() || got.CloseReason != meet.CloseBudget || got.Seq != m.Budget+1 ||
+	if err != nil || got.Open() || got.CloseReason != meet.CloseBudget || got.Seq != sent.Seq+1 ||
 		got.Used != m.Budget {
 		t.Errorf("the meet is open %v, closed for %q at seq %d, used %d (%v), want closed for its budget "+
-			"after the engine's word", got.Open(), got.CloseReason, got.Seq, got.Used, err)
+			"by the engine's word behind message %d", got.Open(), got.CloseReason, got.Seq, got.Used, err, sent.Seq)
 	}
 }
 

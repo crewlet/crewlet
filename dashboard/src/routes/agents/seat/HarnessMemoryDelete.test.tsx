@@ -119,6 +119,30 @@ test("deleting a file asks first, then sends the seat, harness and path alone", 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+// A TEXT NOT MERGED YET GOES ALONE: the dialog says its file stays, and the request
+// names the text's digest, or the engine would delete the file.
+test("deleting a text not merged yet sends its digest and says the file stays", async () => {
+  const target = {
+    handle: "ana",
+    harness: "claude-code",
+    path: "a.md",
+    unmerged: "d1",
+    turn: "t1",
+  };
+  mount(<DeleteMemoryButton target={target} />);
+  fireEvent.click(screen.getByRole("button", { name: "Delete turn t1's text of a.md" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("still has the file a.md, it stays as it is");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body.args).toEqual({
+    handle: "ana",
+    harness: "claude-code",
+    path: "a.md",
+    unmerged: "d1",
+  });
+});
+
 // AN ENTRY'S DELETE NAMES ITS KEY, and says its file goes once emptied.
 test("deleting an entry sends its key and says an emptied file goes", async () => {
   const target = { handle: "ana", harness: "claude-code", path: "MEMORY.md", entry: "notes.md" };

@@ -983,14 +983,14 @@ func TestAReadOnAReplicaBehindTheLeaderReadsWhatTheLeaderHolds(t *testing.T) {
 }
 
 // A LISTING ON A REPLICA BEHIND THE STREAM'S LEADER NAMES WHAT THE LEADER HELD,
-// or fails — and a pass over the unfinished uploads fails with it, rather than
-// hand the collector the pieces of an upload the listing missed.
+// and a pass over the unfinished uploads hands the collector no pieces of an
+// upload the replica had not stored.
 //
 // A replica still catching up has stored the metadata of the uploads before
 // "late" but not "late" itself. Made there with nothing at all, the consumer
 // is made again; made there part way through, it cannot go on from a consumer
-// made again (that would deliver superseded messages too) and fails, to be
-// asked again. Taken for the end, the listing named only "early" and
+// made again (that would deliver superseded messages too), and the rest is read
+// from the leader. Taken for the end, the listing named only "early" and
 // [natsobj.Backend.Pending] answered "late"'s pieces as an unfinished upload,
 // which the collector abandons a day later: purging a whole live object.
 func TestAListingOnAReplicaBehindTheLeaderNamesWhatTheLeaderHeld(t *testing.T) {
@@ -1000,12 +1000,9 @@ func TestAListingOnAReplicaBehindTheLeaderNamesWhatTheLeaderHeld(t *testing.T) {
 		// holds is how many of the bucket's messages the replica behind
 		// has stored: none, or the first upload's piece and metadata.
 		holds uint64
-		// fails says the listing must fail; otherwise it names both
-		// names on a consumer made again.
-		fails bool
 	}{
-		{"on_a_replica_holding_none", 0, false},
-		{"on_a_replica_holding_part", 2, true},
+		{"on_a_replica_holding_none", 0},
+		{"on_a_replica_holding_part", 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1029,15 +1026,8 @@ func TestAListingOnAReplicaBehindTheLeaderNamesWhatTheLeaderHeld(t *testing.T) {
 				names = append(names, info.Name)
 				return nil
 			})
-			switch {
-			case c.fails && err == nil:
-				t.Fatalf("a listing that ended short of the leader passed, naming %v", names)
-			case c.fails && !strings.Contains(err.Error(), "behind the stream's leader"):
-				t.Fatalf("a listing that ended short of the leader failed without saying why: %v", err)
-			case !c.fails && err != nil:
-				t.Fatalf("a listing whose first consumer held nothing: %v", err)
-			case !c.fails && !slices.Equal(names, []string{"early", "late"}):
-				t.Fatalf("a listing whose first consumer held nothing named %v, want both", names)
+			if err != nil || !slices.Equal(names, []string{"early", "late"}) {
+				t.Fatalf("a listing on a replica behind the leader named %v (%v), want both", names, err)
 			}
 
 			lag.lagging.Store(1)
@@ -1046,14 +1036,12 @@ func TestAListingOnAReplicaBehindTheLeaderNamesWhatTheLeaderHeld(t *testing.T) {
 				pending = append(pending, p)
 				return nil
 			})
-			switch {
-			case len(pending) != 0:
+			if len(pending) != 0 {
 				t.Fatalf("Pending over a listing behind the leader answered %v: finished "+
 					"uploads, for the collector to abandon", pending)
-			case c.fails && err == nil:
-				t.Fatal("Pending over a listing that ended short of the leader passed")
-			case !c.fails && err != nil:
-				t.Fatalf("Pending over a listing whose first consumer held nothing: %v", err)
+			}
+			if err != nil {
+				t.Fatalf("Pending over a listing behind the leader: %v", err)
 			}
 			if left := consumers(t, client); left != 0 {
 				t.Fatalf("the listings left %d consumers behind", left)
@@ -1231,6 +1219,8 @@ func (m lastHeld) Metadata() (*jetstream.MsgMetadata, error) {
 type skippingStream struct {
 	jetstream.Stream
 	after int
+	// forever spends every wait after that one on nothing too.
+	forever bool
 	// skipped counts the waits spent hearing nothing.
 	skipped atomic.Int32
 }
@@ -1280,7 +1270,7 @@ type skippingMessages struct {
 }
 
 func (m *skippingMessages) Next(opts ...jetstream.NextOpt) (jetstream.Msg, error) {
-	if m.taken == m.s.after && !m.spent {
+	if m.taken == m.s.after && (m.s.forever || !m.spent) {
 		m.spent = true
 		m.s.skipped.Add(1)
 		return m.quiet.Next(opts...)

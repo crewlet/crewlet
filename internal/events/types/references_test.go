@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/named"
 )
@@ -128,6 +130,13 @@ func TestEveryLineSaysWhatItNames(t *testing.T) {
 			SubjectRefs: []named.Ref{{Kind: named.Change, ID: "web!42", Text: "web!42"}}},
 		want: "Message from ana: web!42: Fix login",
 		refs: []named.Ref{{Kind: named.Change, ID: "web!42", Text: "web!42"}},
+	}, {
+		name: "a posted outcome names its meet and where it is",
+		payload: MeetOutcomePosted{MeetID: uuid.MustParse("7f3c2a90-0000-4000-8000-000000000001"), Seat: "lead",
+			On: named.Item("0198-task", "ENG-287")},
+		want: "lead posted the outcome of meet 7f3c2a90-0000-4000-8000-000000000001 on ENG-287",
+		refs: []named.Ref{{Kind: named.Meet, ID: "7f3c2a90-0000-4000-8000-000000000001",
+			Text: "7f3c2a90-0000-4000-8000-000000000001"}, {Kind: named.WorkItem, ID: "0198-task", Text: "ENG-287"}},
 	}, {
 		name:    "a vendor's notification names nothing",
 		payload: ExternalNotification{Sender: "ana", Subject: "ENG-1 looks broken"},

@@ -424,6 +424,101 @@ func TestAReadThatEndsAJobGivesItsMemoryBack(t *testing.T) {
 	}
 }
 
+// A JOB GIVEN UP AND FOUND AT WORK HOLDS ITS MEMORY AGAIN, at once and through
+// every pass after. The poll that gave it up let its memory go, its box out of
+// reach, and nothing on its row says that it is not at work; its collection found
+// it so and left it, so the node must not start more beside it than fits.
+//
+// Mutation: hand the claim back and say nothing to the budget, and no pass counts
+// the job again for as long as it works.
+func TestAJobGivenUpAndFoundAtWorkHoldsItsMemoryAgain(t *testing.T) {
+	t.Parallel()
+	rig := budgeted(t)
+	silent := rig.silencer()
+	holdsMemory(t, rig, rig.launch("t1"), 6)
+	budget := rig.coordinator.boxBudget
+	ev, _ := rig.givenUp(t, silent)
+	if budget.Held() != (BoxRoom{}) {
+		t.Fatalf("the control: the budget holds %+v for a job given up, want nothing", budget.Held())
+	}
+
+	silent.Store(false)
+	if err := rig.coordinator.OnEvent(delivery(t.Context(), ev), ev); err != nil {
+		t.Fatalf("collecting the job given up: %v", err)
+	}
+	if row := rig.get("t1"); row.Status != StatusRunning {
+		t.Fatalf("the control: the row is %s, want the job left at work", row.Status)
+	}
+	if budget.Held() != memoryRoom(6) {
+		t.Errorf("the budget holds %+v for the job found at work, want its 6", budget.Held())
+	}
+	rig.tick()
+	if budget.Held() != memoryRoom(6) {
+		t.Errorf("a pass later the budget holds %+v for the job at work, want its 6", budget.Held())
+	}
+
+	rig.runner.Finish(Result{Success: true})
+	rig.tick()
+	if budget.Held() != (BoxRoom{}) {
+		t.Errorf("the budget holds %+v once the job is over, want nothing", budget.Held())
+	}
+}
+
+// A JOB GIVEN UP HOLDS ITS MEMORY AGAIN FROM THE FIRST POLL THAT SEES IT AT WORK,
+// with no collection of it to wait for, which its seat may refuse for hours. A run
+// let in meanwhile stays, so the two may hold more than the node has: nothing is
+// ended for it, and the next launch waits. A poll that fails has seen nothing.
+//
+// Mutations, each red: hold nothing on a poll that sees the job at work, or that
+// finds it entering its harness's passes; or hold it on a poll that failed.
+func TestAJobGivenUpHoldsItsMemoryAgainOnceAPollSeesItAtWork(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		state JobState
+		err   error
+		holds int64 // both runs' memory after the poll
+	}{
+		"at work":                       {state: JobRunning, holds: 12},
+		"entering its harness's passes": {state: JobFinishing, holds: 12},
+		"its box does not say":          {err: errors.New("exec: i/o timeout"), holds: 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := budgeted(t)
+			silent, killed := rig.silencer(), rig.killed()
+			run := holdsMemory(t, rig, rig.launch("t1"), 6)
+			rig.givenUp(t, silent)
+			holdsMemory(t, rig, rig.launch("t2"), 6)
+			budget := rig.coordinator.boxBudget
+			if budget.Held() != memoryRoom(6) {
+				t.Fatalf("the control: %+v is held with one job given up and one at work, want 6", budget.Held())
+			}
+
+			silent.Store(false)
+			rig.runner.PassCeiling = time.Hour
+			rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: time.Hour})
+			rig.runner.PollFunc = func(_ context.Context, box Sandbox) (JobState, error) {
+				if box.ID() != run.SandboxID {
+					return JobRunning, nil
+				}
+				return tc.state, tc.err
+			}
+			rig.now = rig.now.Add(DefaultPollInterval)
+			rig.tick()
+			if budget.Held() != memoryRoom(tc.holds) {
+				t.Errorf("%+v is held after the poll, want %d", budget.Held(), tc.holds)
+			}
+			if *killed != 0 || rig.get("t1").Status != StatusRunning || rig.get("t2").Status != StatusRunning {
+				t.Errorf("%d jobs were killed and the runs are %s and %s, want both left at work", *killed,
+					rig.get("t1").Status, rig.get("t2").Status)
+			}
+			if tc.holds > 6 {
+				waiting(t, budget, 1)
+			}
+		})
+	}
+}
+
 // A PASS HEALS A BOX TORN DOWN WITHOUT ITS RELEASE: the budget is
 // recounted from the runs the pass listed, so room no row names is given
 // back and a waiting launch let in, rather than held for good.

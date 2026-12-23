@@ -316,6 +316,63 @@ func TestASubjectPageNobodyAnsweredTeachesTheNextListingItsTerm(t *testing.T) {
 	}
 }
 
+// A READER GIVEN A BOUND ASKS A PAGE FOR THAT LONG, THREE TIMES AT MOST, never
+// for less than its client's own bound nor past the lookup ceiling: a page that
+// takes ten seconds to sort, asked a second at a time, had the leader sort it
+// five times at once. What it learns stays its own. In a bubble, as above.
+//
+// Mutation: start its first page at the read term, or keep the client's bound.
+func TestAReaderGivenABoundAsksAPageForThatLong(t *testing.T) {
+	t.Parallel()
+	const own = 5 * time.Second
+	for _, c := range []struct {
+		name          string
+		within, lasts time.Duration
+		asks          int
+	}{
+		{"longer_than_the_clients", 15 * time.Second, 15 * time.Second, 3},
+		{"shorter_than_the_clients", time.Second, own, 2},
+		{"past_the_lookup_ceiling", time.Hour, jsprovision.LookupBudget, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			srv, js := leaderServerFor(t, jetstream.WithDefaultTimeout(own))
+			leader, err := jsapi.NewLeader(js, "LOG")
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := jsapitest.Hold(t, srv, jsapitest.StreamInfo("LOG"))
+			asks := func(l *jsapi.Leader, lasts time.Duration) int {
+				t.Helper()
+				synctest.Test(t, func(t *testing.T) {
+					began := time.Now()
+					_, _, err := l.SubjectCount(t.Context(), "log.>")
+					if !jsprovision.Unanswered(t.Context(), err) {
+						t.Fatalf("a count nobody answered ended %v rather than as silence", err)
+					}
+					if took := time.Since(began); took != lasts {
+						t.Errorf("a count nobody answered ended after %v, want %v", took, lasts)
+					}
+				})
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				n, err := held.Fence(ctx, js.Conn())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			if n := asks(leader.Within(c.within), c.lasts); n != c.asks {
+				t.Errorf("a count given %v was asked %d times, want %d", c.within, n, c.asks)
+			}
+			if n := asks(leader, own); n != 3 {
+				t.Errorf("the reader it was made from then asked %d times inside %v, want 3: "+
+					"at none, two and four seconds", n, own)
+			}
+		})
+	}
+}
+
 // A PAGE ANSWERED AFTER A DROPPED REQUEST TOOK WHAT ITS OWN REQUEST TOOK.
 //
 // The term a reader gives its next page is what the page before it took, and
@@ -441,6 +498,47 @@ func TestASubjectListingAnswersItsFirstPagesLastSequence(t *testing.T) {
 	if err != nil || visited || last != 42 {
 		t.Errorf("a listing of nothing answered %d (%v, visited %v), want 42 and nothing visited",
 			last, err, visited)
+	}
+}
+
+// A SUBJECT COUNT IS ONE PAGE, whatever the subjects, with the sequence that
+// page states: a listing of a million objects takes one, where the names are
+// ten pages and as many sorts of them all. And a member with no leader counts
+// nothing: its own copy can hold less than the quorum.
+//
+// Mutation: ask the page at the listing's start, and the leader sends the names
+// too; take the leaderless answer, and a count of three passes for the stream's.
+func TestASubjectCountIsOnePagePastTheNames(t *testing.T) {
+	t.Parallel()
+	list := []string{"log.a", "log.b", "log.c", "log.d", "log.e", "log.f", "log.g"}
+	subject := fmt.Sprintf(server.JSApiStreamInfoT, "LOG")
+	f := fakeBroker(t, subject, func(_ int, req []byte) any {
+		page := subjectsPage(list, offsetOf(req), 3)
+		page.State.LastSeq = 9
+		return page
+	})
+	leader, err := jsapi.NewLeader(f.js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, last, err := leader.SubjectCount(t.Context(), "log.>")
+	if err != nil || held != len(list) || last != 9 {
+		t.Fatalf("counted %d through %d (%v), want %d through 9", held, last, err, len(list))
+	}
+	if offsets := f.offsets(t); len(offsets) != 1 || offsets[0] < len(list) {
+		t.Errorf("the count asked the pages at %v, want one past the last name", offsets)
+	}
+
+	alone := fakeBroker(t, subject, func(int, []byte) any {
+		page := subjectsPage(list[:3], 3, 3)
+		page.Cluster.Leader = ""
+		return page
+	})
+	if leader, err = jsapi.NewLeader(alone.js, "LOG"); err != nil {
+		t.Fatal(err)
+	}
+	if held, _, err = leader.SubjectCount(t.Context(), "log.>"); !errors.Is(err, jsapi.ErrLeaderless) {
+		t.Errorf("a member without a leader counted %d (%v), want %v", held, err, jsapi.ErrLeaderless)
 	}
 }
 

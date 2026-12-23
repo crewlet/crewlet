@@ -660,9 +660,10 @@ func (h *applyHarness) rebuildWith(domain statelog.Domain, created time.Time,
 		DB:                 h.estate,
 		Checkpoint:         checkpoint.At,
 		CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
-		StreamCreatedAt: created,
-		Epoch:           h.epoch,
-		Metrics:         recorder,
+		CheckpointOpener: checkpoint.Opener,
+		StreamCreatedAt:  created,
+		Epoch:            h.epoch,
+		Metrics:          recorder,
 	})
 	if err != nil {
 		h.t.Fatalf("NewRunner: %v", err)

@@ -16,7 +16,7 @@ var _ tools.Targeted = artifactTarget{}
 
 // RefusalTarget implements [tools.Targeted].
 func (artifactTarget) RefusalTarget(args map[string]any) string {
-	return named("artifact", argString(args, "artifact"))
+	return targetNamed("artifact", argString(args, "artifact"))
 }
 
 // itemTarget marks a tool whose every call acts on the work item its `item`
@@ -27,12 +27,12 @@ var _ tools.Targeted = itemTarget{}
 
 // RefusalTarget implements [tools.Targeted].
 func (itemTarget) RefusalTarget(args map[string]any) string {
-	return named("work item", argString(args, "item"))
+	return targetNamed("work item", argString(args, "item"))
 }
 
-// named is a target as the guard's answer names it, or "" (the whole tool)
+// targetNamed is a target as the guard's answer names it, or "" (the whole tool)
 // for a call that names none.
-func named(what, id string) string {
+func targetNamed(what, id string) string {
 	if id == "" {
 		return ""
 	}

@@ -297,6 +297,7 @@ func TestATickRemovesTheAnchorsBelowWhatItPurged(t *testing.T) {
 			NodeID: r.nodeID, At: now,
 			Domains: map[string]coord.DomainPosition{name: {
 				Generation: committed.Generation, Seq: committed.Seq,
+				StreamCreatedAt: running.runner.KeyedTo(),
 			}},
 		}},
 		backups: []coord.BackupPoint{{
@@ -474,7 +475,7 @@ func TestATickWithNoAnchorBelowTheLogAppendsNothing(t *testing.T) {
 		statelog.TrimDecision{
 			BlockedBy: statelog.TermApplied,
 			Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, logMade, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}

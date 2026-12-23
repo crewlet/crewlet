@@ -44,6 +44,7 @@ func init() {
 	events.Register[MeetMessageSent]()
 	events.Register[MeetClosed]()
 	events.Register[MeetConfirmed]()
+	events.Register[MeetOutcomePosted]()
 }
 
 // MeetMessage is the wake one message of a meet puts on one seat's inbox, one
@@ -364,6 +365,29 @@ func (e MeetConfirmed) Actor() string { return e.Seat }
 func (e MeetConfirmed) PhraseFor(string) named.Line {
 	return leadLine(e.Seat, named.Words("answered the outcome of meet ").Name(named.MeetRef(e.MeetID.String())).
 		Words(" ("+e.Verdict+")"))
+}
+
+// MeetOutcomePosted records where a closed meet's outcome was posted: the
+// object the seat whose post it is wrote on, citing the meet, as a line names
+// it.
+type MeetOutcomePosted struct {
+	MeetID  uuid.UUID `json:"meet_id"`
+	Seat    string    `json:"seat"`
+	On      named.Ref `json:"on"`
+	TurnID  string    `json:"turn_id"`
+	WorkKey string    `json:"work_key,omitempty"`
+}
+
+// EventType is the "meet_outcome_posted" wire type.
+func (MeetOutcomePosted) EventType() string { return "meet_outcome_posted" }
+
+// Actor is the seat that posted it.
+func (e MeetOutcomePosted) Actor() string { return e.Seat }
+
+// PhraseFor names the meet and where its outcome was posted.
+func (e MeetOutcomePosted) PhraseFor(string) named.Line {
+	return leadLine(e.Seat, named.Words("posted the outcome of meet ").Name(named.MeetRef(e.MeetID.String())).
+		Words(" on ").Name(e.On))
 }
 
 // meetKeyOf is the key of seat's participant, run's where run is set

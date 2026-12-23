@@ -40,7 +40,8 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 		t.Helper()
 		if peer != "" {
 			row := coord.NodePositions{NodeID: peer, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{
-				tracker.domain.Name(): {Generation: trackerGen, Seq: 1, AppliedThrough: 1},
+				tracker.domain.Name(): {Generation: trackerGen, Seq: 1, AppliedThrough: 1,
+					StreamCreatedAt: tracker.runner.StreamCreatedAt()},
 			}}
 			if onPages != nil {
 				row.Domains[pages.domain.Name()] = *onPages

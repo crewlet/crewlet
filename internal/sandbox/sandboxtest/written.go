@@ -3,6 +3,7 @@ package sandboxtest
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -18,6 +19,7 @@ var writtenCases = []struct {
 }{
 	{"WhatARunWroteIsKeptOnceThroughEveryOpeningOfItsLog", testWhatARunWroteIsKeptOnceThroughEveryOpeningOfItsLog},
 	{"ARunsWrittenSetTakesNoMorePastItsBoundAndDropsNothing", testARunsWrittenSetTakesNoMorePastItsBoundAndDropsNothing},
+	{"TheFirstItemARunWroteIsKeptWholeThroughEveryOpeningOfItsLog", testTheFirstItemARunWroteIsKeptWholeThroughEveryOpeningOfItsLog},
 }
 
 // writtenFleetCases are [writtenCases] over two nodes' stores on one backend.
@@ -143,6 +145,68 @@ func testARunsWrittenSetTakesNoMorePastItsBoundAndDropsNothing(t *testing.T, s s
 	if keys := mustGet(t, s, turn).WroteKeys; len(keys) != types.MaxWrittenRecords {
 		t.Errorf("the row keeps %d keys of a set past its bound, want %d", len(keys), types.MaxWrittenRecords)
 	}
+}
+
+// THE FIRST ITEM A RUN WROTE IS KEPT WHOLE THROUGH EVERY OPENING OF ITS LOG, its
+// key and project with it: a turn nothing at dispatch named an item for is
+// charged to the one item it wrote (ADR-0022), so a second, whoever's call it
+// was, leaves the first and says there were more. An item whose key is past a
+// record's bound is none the log names, never one cut.
+//
+// Mutation: drop the item from a new round's opening, let a later call's replace
+// it, keep an earlier round's nowhere, or keep one past the bound, and a read is
+// off.
+func testTheFirstItemARunWroteIsKeptWholeThroughEveryOpeningOfItsLog(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-wrote-item"
+	item := func(id, key string) types.WorkItem {
+		return types.WorkItem{Backend: types.WorkWorklet, ID: id, Key: key, Project: "ENG"}
+	}
+	wrote := func(launch, round string, call sandbox.BridgeCall, it types.WorkItem) sandbox.BridgeAppend {
+		return sandbox.BridgeAppend{Launch: launch, Round: round, Call: call,
+			Wrote: []types.WrittenRecord{types.ItemWritten(it)}, WroteItem: &it}
+	}
+	reads := func(turn, when string, want []types.WorkItem, more bool) {
+		t.Helper()
+		log, err := s.TurnLog(t.Context(), mustGet(t, s, turn))
+		if err != nil {
+			t.Fatalf("read the turn log of %s: %v", turn, err)
+		}
+		if got, gotMore := log.WrittenItems(); !slices.Equal(got, want) || gotMore != more {
+			t.Errorf("%s, the run reads as writing %+v (more %v), want %+v (more %v)", when, got, gotMore,
+				want, more)
+		}
+	}
+	first := mustLaunched(t, s, run(turn))
+	round := mustGet(t, s, turn).Round
+	mine := item("task-1", "ENG-1")
+	reads(turn, "before any call", nil, false)
+	for range 2 {
+		recordCall(t, s, turn, wrote(first, round, madeAt("create_work_item", 1, 1), mine))
+	}
+	reads(turn, "after its first call", []types.WorkItem{mine}, false)
+	carried := carryRoundOn(t, s, turn)
+	reads(turn, "after a relaunch carried the round on", []types.WorkItem{mine}, false)
+	sendBack(t, s, turn)
+	reads(turn, "in the send-back's new round", []types.WorkItem{mine}, false)
+	if !recordLate(t, s, turn, wrote(carried, round, madeAt("create_work_item", 2, 2), item("task-2", "ENG-2"))) {
+		t.Fatal("the earlier round's record was not recorded")
+	}
+	reads(turn, "after the earlier round's call wrote a second", []types.WorkItem{mine}, true)
+
+	const late = "t-wrote-item-late"
+	before := mustLaunched(t, s, run(late))
+	was := mustGet(t, s, late).Round
+	sendBack(t, s, late)
+	if !recordLate(t, s, late, wrote(before, was, madeAt("create_work_item", 1, 1), mine)) {
+		t.Fatal("the earlier round's only record was not recorded")
+	}
+	reads(late, "after an earlier round's call wrote the only item", []types.WorkItem{mine}, false)
+
+	const long = "t-wrote-long-key"
+	job := mustLaunched(t, s, run(long))
+	recordCall(t, s, long, wrote(job, mustGet(t, s, long).Round, madeAt("create_work_item", 1, 1),
+		item("task-3", strings.Repeat("K", types.MaxWrittenIDBytes+1))))
+	reads(long, "after a call wrote an item with a key past the bound", nil, true)
 }
 
 // WHAT A RUN WROTE IS READ BY THE NODE THAT TAKES IT OVER, and what that node's

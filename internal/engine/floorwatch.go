@@ -21,10 +21,11 @@ import (
 // every key readable. The keys are read at once: one round trip per beat.
 
 // floorSubject is one domain the watch asks about, at the generation its
-// applier is on.
+// applier is on and of the stream created at created.
 type floorSubject struct {
 	domain     statelog.Domain
 	generation uint32
+	created    time.Time
 }
 
 // floorWatch is how long each domain's floor has been unreadable on this node.
@@ -73,7 +74,7 @@ func (w *floorWatch) observe(ctx context.Context, now time.Time, subjects []floo
 		seen[name] = true
 		// The read path's own error ([publishedFloors.floor]), so the cause
 		// names the key or the generation rather than a bare transport error.
-		_, err := read.floor(s.domain, s.generation)
+		_, err := read.floor(s.domain, s.generation, s.created)
 		if err == nil {
 			delete(w.first, name)
 			delete(w.cause, name)

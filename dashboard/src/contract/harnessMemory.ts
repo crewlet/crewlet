@@ -109,7 +109,9 @@ export type HarnessLeftOutWhy =
   | "state_file"
   | "rebuilt"
   | "untaken"
-  | "unanswered";
+  | "unanswered"
+  | "unmerged_evicted"
+  | "changed_unkept";
 
 /** One file a set's takes left out, by why, however many of them did: `size` is
  *  a store's bytes, those of any file `changed_meanwhile`, or the disk space of
@@ -138,6 +140,21 @@ export interface HarnessMemorySet {
   harness: string;
   files: HarnessMemoryFile[];
   left_outs: HarnessMemoryLeftOut[] | null;
+  /** Each text a run left that another change stands in the place of, kept
+   *  until it is merged: null as `left_outs` is. */
+  unmerged: HarnessMemoryUnmerged[] | null;
+}
+
+/** One text of a file no run has merged yet, named by its digest: the turn that
+ *  wrote it, what that turn had read, and when the log recorded it. */
+export interface HarnessMemoryUnmerged {
+  path: string;
+  kind: HarnessFileKind;
+  digest: string;
+  size: number;
+  turn_id: string;
+  read: HarnessTurnRead | null;
+  at: string;
 }
 
 /** What waits of a seat's harness memory for a node that can apply it. */
@@ -191,5 +208,8 @@ export interface HarnessFileAnswer {
    *  whole size is `file.size`. */
   cut: boolean;
   file: HarnessFileRow;
+  /** The digest of the text no run has merged yet that `parts` is, absent for the
+   *  file itself. */
+  unmerged?: string;
   read_level: string;
 }

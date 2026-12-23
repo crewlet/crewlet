@@ -1,0 +1,383 @@
+package executordomain
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// THE TEXTS OF A SET NO RUN HAS MERGED YET. A file kept whole holds one run's
+// change alone: where another run or a person changed it first, theirs stands
+// and the later run's text is kept here, beside the set and never in it, so no
+// launch restores it and it takes none of the set's room. A row is one text of one
+// path, by its digest, so a text lost twice is one row. Its bounds are the
+// writer's ([harnessPlanner.keepUnmerged]), as the set's are.
+
+// HarnessUnmerged is one text a set's take could not keep, as its record and its
+// row carry it: what a turn left at Path while what is stored there stood
+// ([executorkeep.LeftChangedMeanwhile]).
+type HarnessUnmerged struct {
+	Path   string                `json:"path" untrusted:"name"`
+	Kind   executorkeep.FileKind `json:"kind"`
+	Digest string                `json:"digest"`
+	Size   int64                 `json:"size"`
+
+	// Content is the text, ALWAYS INLINE: one past what a record holds is not
+	// kept, and the take's left-out files alone name it. Empty in a listing.
+	Content string `json:"content,omitempty" untrusted:"fence"`
+
+	// Turn is the turn whose text it is, the record's own or one the set keeps the
+	// provenance of. Provenance is what that turn had read and KeptAt the log's
+	// instant of the text: a row's alone.
+	Turn       string                       `json:"turn,omitempty"`
+	Provenance *executorkeep.TurnProvenance `json:"provenance,omitempty"`
+	KeptAt     time.Time                    `json:"kept_at,omitzero"`
+}
+
+// unmergedRow is a text's row and the position of the last record that lost it, by
+// which the oldest goes first and which no reader is answered.
+type unmergedRow struct {
+	HarnessUnmerged
+	version int64
+}
+
+// HarnessUnmergedText names one such text: its path and its digest.
+type HarnessUnmergedText struct {
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
+}
+
+func (u HarnessUnmerged) key() HarnessUnmergedText {
+	return HarnessUnmergedText{Path: u.Path, Digest: u.Digest}
+}
+
+// The statements the unmerged texts are read and written by.
+const (
+	harnessUnmergedKey = "sqlite_autoindex_executor_harness_unmerged_1"
+
+	// harnessUnmergedStatement is a set's, in path order, contents left out:
+	// what a listing shows and a plan is a function of.
+	harnessUnmergedStatement = `SELECT path, digest, kind, size, '', turn_id, kept_at, version
+		FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
+		WHERE agent_handle = ? AND harness = ? ORDER BY path, digest`
+	harnessUnmergedTextStatement = `SELECT path, digest, kind, size, content, turn_id, kept_at, version
+		FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
+		WHERE agent_handle = ? AND harness = ? AND path = ? AND digest = ?`
+
+	// harnessNextUnmergedStatement is [harnessNextStatement] over them: a set
+	// whose files a person deleted may keep a text alone.
+	harnessNextUnmergedStatement = `SELECT harness FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
+		WHERE agent_handle = ? AND harness > ? ORDER BY harness LIMIT 1`
+
+	// harnessUnmergedTurnStatement is whether a text of a set is a turn's.
+	harnessUnmergedTurnStatement = `SELECT 1 FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
+		WHERE agent_handle = ? AND harness = ? AND turn_id = ? LIMIT 1`
+)
+
+// scanHarnessUnmerged reads one row in [harnessUnmergedStatement]'s order.
+func scanHarnessUnmerged(row rowScanner) (unmergedRow, error) {
+	var u unmergedRow
+	var kind string
+	var at int64
+	if err := row.Scan(&u.Path, &u.Digest, &kind, &u.Size, &u.Content, &u.Turn, &at, &u.version); err != nil {
+		return unmergedRow{}, err
+	}
+	u.Kind, u.KeptAt = executorkeep.FileKind(kind), store.DecodeTime(at)
+	return u, nil
+}
+
+// readHarnessUnmerged is a set's unmerged texts in tx, their contents left out,
+// empty and never nil for none.
+func readHarnessUnmerged(ctx context.Context, tx *sql.Tx, handle, harness string) ([]unmergedRow, error) {
+	rows, err := tx.QueryContext(ctx, harnessUnmergedStatement, handle, harness)
+	if err != nil {
+		return nil, err
+	}
+	out := []unmergedRow{}
+	for rows.Next() {
+		u, scanErr := scanHarnessUnmerged(rows)
+		if scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		out = append(out, u)
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// listHarnessUnmerged is [readHarnessUnmerged] with what each text's turn had read.
+func listHarnessUnmerged(ctx context.Context, tx *sql.Tx, handle, harness string) ([]HarnessUnmerged, error) {
+	rows, err := readHarnessUnmerged(ctx, tx, handle, harness)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]HarnessUnmerged, 0, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	turns, err := readHarnessTurns(ctx, tx, handle, harness)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range rows {
+		if p, ok := turns[u.Turn]; ok {
+			u.Provenance = &p
+		}
+		out = append(out, u.HarnessUnmerged)
+	}
+	return out, nil
+}
+
+// HarnessUnmerged reads one unmerged text of a seat's harness file whole, by its
+// digest, at the level fresh asks for; one the set does not keep is [ErrNotFound].
+func (r *Reader) HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+	fresh statelog.Freshness) (HarnessUnmerged, error) {
+
+	if err := checkHarnessFile(handle, harness, path); err != nil {
+		return HarnessUnmerged{}, err
+	}
+	var out HarnessUnmerged
+	var found bool
+	_, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), false), func(tx *sql.Tx) error {
+		found = false
+		row, err := scanHarnessUnmerged(tx.QueryRowContext(ctx, harnessUnmergedTextStatement, handle, harness, path,
+			digest))
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil
+		case err != nil:
+			return err
+		}
+		out, found = row.HarnessUnmerged, true
+		switch turn, turnErr := scanHarnessTurn(tx.QueryRowContext(ctx, harnessTurnStatement, handle, harness,
+			out.Turn)); {
+		case turnErr == nil:
+			out.Provenance = &turn
+		case !errors.Is(turnErr, sql.ErrNoRows):
+			return turnErr
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return HarnessUnmerged{}, fmt.Errorf("executordomain: read %s's %s file %q as a run left it: %w", handle,
+			harness, path, err)
+	case !found:
+		return HarnessUnmerged{}, fmt.Errorf("%w: %s's %s file %q, text %s", ErrNotFound, handle, harness, path, digest)
+	}
+	return out, nil
+}
+
+// keepUnmerged plans what the set keeps of t's texts that something changed
+// meanwhile stands in the place of, once the rest of t is planned.
+//
+// NOT A FILE ITS HARNESS WRITES AGAIN or that goes with a store
+// ([executorkeep.Together]), nor one of its state, whose text is no note; not an
+// index a later line stands in, which names notes and says nothing of its own; and
+// not a text the turn was given and left as it was. A text the set keeps already is
+// as new as this turn. WHAT NO RECORD OR SET HAS ROOM FOR, in path order, is not
+// kept ([executorkeep.LeftChangedUnkept]): a turn past a bound loses those texts
+// and never its other changes.
+func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
+	held := map[HarnessUnmergedText]unmergedRow{}
+	for _, u := range p.snap.unmerged {
+		// SAID BY THE FILE ITSELF NOW: nothing of it is left to merge.
+		if p.digestAfter(u.Path) == u.Digest {
+			p.unmergedGone = append(p.unmergedGone, u.key())
+			continue
+		}
+		held[u.key()] = u
+	}
+	var lost []HarnessUnmerged
+	size := int64(0)
+	for _, f := range p.changes {
+		overtaken := p.lostText[f.Path] || p.losses.files[f.Path].Why == executorkeep.LeftChangedMeanwhile
+		if !overtaken || f.Removed() || f.Binary || f.Base != nil && f.Base.Digest == f.Digest ||
+			p.digestAfter(f.Path) == f.Digest ||
+			slices.ContainsFunc(t.Together, func(at executorkeep.Together) bool { return at.Holds(f.Path) }) {
+			continue
+		}
+		u := HarnessUnmerged{Path: f.Path, Kind: f.Kind, Digest: f.Digest, Size: f.Size, Turn: t.Provenance.Turn}
+		if _, ok := held[u.key()]; ok {
+			p.unmergedAgain, size = append(p.unmergedAgain, u.key()), size+u.Size
+			delete(held, u.key())
+			continue
+		}
+		lost = append(lost, u)
+	}
+	slices.SortFunc(p.unmergedAgain, func(a, b HarnessUnmergedText) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(lost, func(a, b HarnessUnmerged) int { return strings.Compare(a.Path, b.Path) })
+	p.unmergedStay = slices.SortedFunc(maps.Values(held), func(a, b unmergedRow) int {
+		return cmp.Or(cmp.Compare(a.version, b.version), strings.Compare(a.Path, b.Path))
+	})
+	encoded := 0
+	for _, u := range lost {
+		if u.Size > HarnessInlineMaxBytes || size+u.Size > executorkeep.HarnessUnmergedMaxBytes ||
+			len(p.unmergedAgain)+len(p.unmerged) == executorkeep.HarnessUnmergedMax {
+			p.unkept = append(p.unkept, u)
+			continue
+		}
+		text, err := p.captured(t, p.changes[u.Path])
+		if err != nil {
+			return err
+		}
+		switch {
+		case text == nil || *text == "":
+		case !utf8.ValidString(*text) || encoded+encodedLen(*text) > HarnessInlineMaxBytes:
+			p.unkept = append(p.unkept, u)
+		default:
+			u.Content = *text
+			encoded, size = encoded+encodedLen(*text), size+u.Size
+			p.unmerged = append(p.unmerged, u)
+		}
+	}
+	return nil
+}
+
+// roomForUnmerged is what the record that carries of the turn's new texts drops of
+// those the set keeps, and what it left out: the oldest of them give their room to
+// THE TEXTS THE RECORD REALLY CARRIES, each named [executorkeep.LeftUnmergedEvicted],
+// and a text of the turn's it does not carry is named one kept nowhere, before those
+// that are, whose text a reader finds beside the set.
+func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) ([]HarnessUnmergedText, executorkeep.LeftOuts) {
+	gone, left, stay := slices.Clone(p.unmergedGone), p.leftOut, p.unmergedStay
+	left.Files = slices.Clone(left.Files)
+	kept, size := map[string]bool{}, int64(0)
+	for _, u := range carries {
+		kept[u.Path], size = true, size+u.Size
+	}
+	for _, u := range p.snap.unmerged {
+		if !slices.Contains(p.unmergedGone, u.key()) {
+			size += u.Size
+		}
+	}
+	unkept := slices.Clone(p.unkept)
+	for _, u := range p.unmerged {
+		if !kept[u.Path] {
+			unkept = append(unkept, u)
+		}
+	}
+	for _, u := range unkept {
+		at := slices.IndexFunc(left.Files, func(f executorkeep.LeftOut) bool { return f.Path == u.Path })
+		if at < 0 { // counted alone
+			at = slices.IndexFunc(left.Files, func(f executorkeep.LeftOut) bool {
+				return f.Why == executorkeep.LeftChangedMeanwhile && kept[f.Path]
+			})
+		}
+		if at >= 0 {
+			left.Files[at] = executorkeep.LeftOut{Path: u.Path, Why: executorkeep.LeftChangedUnkept, Size: u.Size}
+		}
+	}
+	for len(stay) > 0 && (len(stay)+len(p.unmergedAgain)+len(carries) > executorkeep.HarnessUnmergedMax ||
+		size > executorkeep.HarnessUnmergedMaxBytes) {
+		gone = append(gone, stay[0].key())
+		left.AddSized(stay[0].Path, executorkeep.LeftUnmergedEvicted, stay[0].Size)
+		size, stay = size-stay[0].Size, stay[1:]
+	}
+	return gone, left
+}
+
+// dropUnmerged plans the going of every unmerged text whose path at answers true
+// for, and reports whether there was one.
+func (p *harnessPlanner) dropUnmerged(at func(u unmergedRow) bool) bool {
+	gone := len(p.unmergedGone)
+	for _, u := range p.snap.unmerged {
+		if at(u) {
+			p.unmergedGone = append(p.unmergedGone, u.key())
+		}
+	}
+	return len(p.unmergedGone) > gone
+}
+
+// RemoveHarnessUnmerged removes one unmerged text of a seat's harness file, by its
+// digest; one the set does not keep is [ErrNotFound].
+func (w *Writer) RemoveHarnessUnmerged(ctx context.Context, c Call,
+	handle, harness, path, digest string) (HarnessResult, error) {
+
+	return w.writeHarness(ctx, c, handle, harness, harnessWrite{op: OpHarnessRemove,
+		plan: func(p *harnessPlanner) error {
+			if !p.dropUnmerged(func(u unmergedRow) bool { return u.Path == path && u.Digest == digest }) {
+				return fmt.Errorf("%w: %s's %s file %q, text %s", ErrNotFound, handle, harness, path, digest)
+			}
+			return nil
+		}})
+}
+
+// HarnessRemoveUnmergedOpID is [HarnessRemoveOpID] for one unmerged text, by its
+// digest: under a key no entry has ([executorkeep.ValidEntryKey]).
+func HarnessRemoveUnmergedOpID(asked time.Time, ask string, by iam.Actor, handle, harness, path, digest string) string {
+	return HarnessRemoveOpID(asked, ask, by, handle, harness, path, "\x00unmerged\x00"+digest)
+}
+
+// largestUnmerged is the text that takes most of a record.
+func largestUnmerged(texts []HarnessUnmerged) int {
+	at, most := 0, -1
+	for i, u := range texts {
+		if n := len(u.Content); n > most {
+			at, most = i, n
+		}
+	}
+	return at
+}
+
+// unmergedWellFormed refuses texts no writer keeps: past what a take may, one at
+// no path or that is not what its digest names, one named twice, or one both kept
+// and gone, or of no turn.
+func (p HarnessFiles) unmergedWellFormed(op OpKind) error {
+	if len(p.Unmerged)+len(p.UnmergedAgain) > 0 && op != OpHarnessApply {
+		return invalid("only an apply keeps a text no run has merged")
+	}
+	if n := len(p.Unmerged) + len(p.UnmergedAgain); n > executorkeep.HarnessUnmergedMax ||
+		len(p.UnmergedGone) > executorkeep.HarnessUnmergedMax {
+		return invalid("the record keeps %d unmerged texts and drops %d, past the %d a set holds", n,
+			len(p.UnmergedGone), executorkeep.HarnessUnmergedMax)
+	}
+	named := map[HarnessUnmergedText]bool{}
+	check := func(k HarnessUnmergedText) error {
+		digest, err := hex.DecodeString(k.Digest)
+		if err != nil || len(digest) != 32 || hex.EncodeToString(digest) != k.Digest ||
+			!executorkeep.ValidHarnessPath(k.Path) || named[k] {
+			return invalid("the unmerged text %q of %q is at no path, has no digest, or is named twice", k.Digest,
+				k.Path)
+		}
+		named[k] = true
+		return nil
+	}
+	for _, k := range slices.Concat(p.UnmergedGone, p.UnmergedAgain) {
+		if err := check(k); err != nil {
+			return err
+		}
+	}
+	for _, u := range p.Unmerged {
+		if err := check(u.key()); err != nil {
+			return err
+		}
+		if !u.Kind.Valid() {
+			return invalid("the unmerged text of %q is of kind %q, not one of %s", u.Path, u.Kind,
+				words.Or(executorkeep.FileKinds))
+		}
+		if u.Turn == "" || len(u.Turn) > executorkeep.TurnIDMaxBytes {
+			return invalid("the unmerged text of %q names turn %q as the one whose text it is", u.Path, u.Turn)
+		}
+		if u.Content == "" || u.Size != int64(len(u.Content)) || executorkeep.FileDigest(u.Content) != u.Digest ||
+			!utf8.ValidString(u.Content) || encodedLen(u.Content) > HarnessInlineMaxBytes {
+			return invalid("the unmerged text of %q is not the %d bytes its digest names, within %d encoded", u.Path,
+				u.Size, HarnessInlineMaxBytes)
+		}
+	}
+	return nil
+}
