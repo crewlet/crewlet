@@ -45,6 +45,10 @@ type HarnessUnmerged struct {
 	Turn       string                       `json:"turn,omitempty"`
 	Provenance *executorkeep.TurnProvenance `json:"provenance,omitempty"`
 	KeptAt     time.Time                    `json:"kept_at,omitzero"`
+
+	// Shown is how many runs were shown the text and ended without merging it, a
+	// row's alone: [executorkeep.HarnessUnmergedRuns] of them and no launch shows it.
+	Shown int `json:"shown,omitempty"`
 }
 
 // unmergedRow is a text's row and the position that wrote it, which no reader is
@@ -70,10 +74,10 @@ const (
 
 	// harnessUnmergedStatement is a set's, in path order, contents left out:
 	// what a listing shows and a plan is a function of.
-	harnessUnmergedStatement = `SELECT path, digest, kind, size, '', turn_id, kept_at, version
+	harnessUnmergedStatement = `SELECT path, digest, kind, size, '', turn_id, kept_at, shown, version
 		FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
 		WHERE agent_handle = ? AND harness = ? ORDER BY path, digest`
-	harnessUnmergedTextStatement = `SELECT path, digest, kind, size, content, turn_id, kept_at, version
+	harnessUnmergedTextStatement = `SELECT path, digest, kind, size, content, turn_id, kept_at, shown, version
 		FROM executor_harness_unmerged INDEXED BY ` + harnessUnmergedKey + `
 		WHERE agent_handle = ? AND harness = ? AND path = ? AND digest = ?`
 
@@ -92,7 +96,8 @@ func scanHarnessUnmerged(row rowScanner) (unmergedRow, error) {
 	var u unmergedRow
 	var kind string
 	var at int64
-	if err := row.Scan(&u.Path, &u.Digest, &kind, &u.Size, &u.Content, &u.Turn, &at, &u.version); err != nil {
+	if err := row.Scan(&u.Path, &u.Digest, &kind, &u.Size, &u.Content, &u.Turn, &at, &u.Shown,
+		&u.version); err != nil {
 		return unmergedRow{}, err
 	}
 	u.Kind, u.KeptAt = executorkeep.FileKind(kind), store.DecodeTime(at)
@@ -196,7 +201,7 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 	stay := make([]unmergedRow, 0, len(p.snap.unmerged))
 	for _, u := range p.snap.unmerged {
 		// SAID BY THE FILE ITSELF NOW: nothing of it is left to merge.
-		if p.digestAfter(u.Path) == u.Digest {
+		if p.digestAfter(u.Path) == u.Digest || p.landed(t, u.key()) {
 			p.unmergedGone = append(p.unmergedGone, u.key())
 			continue
 		}
@@ -207,8 +212,7 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 	})
 	encoded, size := 0, int64(0)
 	for _, f := range files {
-		overtaken := p.lostText[f.Path] || p.losses.files[f.Path].Why == executorkeep.LeftChangedMeanwhile
-		if !overtaken || f.Removed() || f.Binary ||
+		if !p.isOvertaken(f.Path) || f.Removed() || f.Binary ||
 			slices.ContainsFunc(t.Together, func(at executorkeep.Together) bool { return at.Holds(f.Path) }) {
 			continue
 		}
@@ -231,6 +235,14 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 		encoded, size = encoded+n, size+u.Size
 		p.unmerged = append(p.unmerged, u)
 	}
+	for _, u := range p.replaced {
+		if n := encodedLen(u.Content); !held[u.key()] && !p.lostHere(u.Path) && encoded+n <= HarnessInlineMaxBytes {
+			encoded, size = encoded+n, size+u.Size
+			p.unmerged = append(p.unmerged, u)
+		} else if !held[u.key()] && !p.lostHere(u.Path) {
+			p.leaveSized(u.Path, executorkeep.LeftUnmergedEvicted, u.Size)
+		}
+	}
 	slices.SortFunc(stay, func(a, b unmergedRow) int { return int(a.version - b.version) })
 	for _, u := range stay {
 		size += u.Size
@@ -242,6 +254,24 @@ func (p *harnessPlanner) keepUnmerged(t HarnessTurn) error {
 		size, stay = size-stay[0].Size, stay[1:]
 	}
 	return nil
+}
+
+// isOvertaken reports whether another's text stands in the place of what the turn
+// wrote at path.
+func (p *harnessPlanner) isOvertaken(path string) bool {
+	return p.lostText[path] || p.losses.files[path].Why == executorkeep.LeftChangedMeanwhile
+}
+
+// lostHere reports whether the turn's change to path is not kept by this plan.
+func (p *harnessPlanner) lostHere(path string) bool {
+	_, lost := p.losses.files[path]
+	return lost || p.lostText[path] || p.noRoom[path]
+}
+
+// landed reports whether k is a text the capture holds in its own ([HarnessJob.Past])
+// and that one is in the set after this plan.
+func (p *harnessPlanner) landed(t HarnessTurn, k HarnessUnmergedText) bool {
+	return t.Job != nil && slices.Contains(t.Job.Past, k) && !p.lostHere(k.Path)
 }
 
 // dropUnmerged plans the going of every unmerged text whose path at answers true

@@ -252,6 +252,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Digest: executorkeep.FileDigest(left), Size: int64(len(left)), Content: left}}
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.Saved":
+		h := harnessOf(id)
+		h.Saved = &executordomain.HarnessSaved{Launch: "launch-" + id, Files: []executordomain.HarnessSavedFile{
+			{Path: "memory/" + id + ".md", Base: &executorkeep.FileBase{Digest: executorkeep.FileDigest(id)},
+				Stored: executorkeep.FileDigest(id)}}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.UnmergedGone":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"), executordomain.OpHarnessRemove, seatScope(id)
 		payload = executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code",
@@ -549,6 +556,7 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
 	const ops, executable, unloaded, binary, late = 16, 20, 23, 25, 26
 	const wide, unmerged = executordomain.HarnessWideVersion, executordomain.HarnessUnmergedVersion
+	const saved = executordomain.HarnessSavedVersion
 	for name, want := range map[string]int{
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
@@ -561,6 +569,7 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"HarnessFiles.Wide":                                                wide,
 		"HarnessFiles.Unmerged":                                            unmerged,
 		"HarnessFiles.UnmergedGone":                                        unmerged,
+		"HarnessFiles.Saved":                                               saved,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
@@ -582,8 +591,8 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	if wide <= late {
 		t.Errorf("a wide record is stamped %d, no more than a late one's %d", wide, late)
 	}
-	if a, b := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion; a != unmerged || b != unmerged {
-		t.Errorf("the gates ask for %d, and of a late record %d; want %d of both, since either may keep a text no "+
-			"run has merged", a, b, unmerged)
+	if a, b := executordomain.HarnessRecordVersion, executordomain.HarnessLateRecordVersion; a != saved || b != saved {
+		t.Errorf("the gates ask for %d, and of a late record %d; want %d of both, since either may say what its job "+
+			"saved", a, b, saved)
 	}
 }

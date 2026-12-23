@@ -196,6 +196,11 @@ const (
 	HarnessUnmergedMax      = 32
 	HarnessUnmergedMaxBytes = 256 << 10
 
+	// HarnessUnmergedRuns is how many runs are shown such a text: a run that ends
+	// at its limit is no reason to give up on it, and one three runs left alone is
+	// for a person to judge, who finds it on the seat's page.
+	HarnessUnmergedRuns = 3
+
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in
 	// hex fits, and keys are of [ValidEntryKey]'s alphabet, which JSON writes

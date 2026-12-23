@@ -195,6 +195,9 @@ const HarnessWideVersion = harnessWideVersion
 // HarnessUnmergedVersion is [harnessUnmergedVersion], likewise.
 const HarnessUnmergedVersion = harnessUnmergedVersion
 
+// HarnessSavedVersion is [harnessSavedVersion], likewise.
+const HarnessSavedVersion = harnessSavedVersion
+
 // A RECORD PAST WHAT AN EARLIER BUILD HOLDS SAYS SO, AND IS STAMPED ABOVE THAT BUILD:
 // one file written or removed past 256, or one keyed entry past 512, takes the version
 // such a build retains, and one at those counts does not. The apply writes no row for

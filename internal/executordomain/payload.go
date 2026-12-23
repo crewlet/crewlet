@@ -268,6 +268,10 @@ type HarnessFiles struct {
 	Unmerged     []HarnessUnmerged     `json:"unmerged,omitempty"`
 	UnmergedGone []HarnessUnmergedText `json:"unmerged_gone,omitempty"`
 
+	// Saved is what the record says of its job's saved copies, nil for a job that
+	// saves nothing while it runs. Stamped [harnessSavedVersion].
+	Saved *HarnessSaved `json:"saved,omitempty"`
+
 	// AsOf is the instant a late apply's change is of, its capture's filing
 	// ([HarnessTurn.FiledAt]); zero on every other record, whose change is of
 	// the instant it lands at. Stamped [harnessAsOfVersion].

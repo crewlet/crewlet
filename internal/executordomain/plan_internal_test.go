@@ -307,6 +307,11 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a harness set's unmerged texts":  inOrder(harnessUnmergedKey, harnessUnmergedStatement, seat, "claude-code"),
 		"an unmerged text":                seek(harnessUnmergedKey, harnessUnmergedTextStatement, seat, "claude-code", "a.md", "d1"),
 		"a seat's next harness unmerged":  inOrder(harnessUnmergedKey, harnessNextUnmergedStatement, seat, ""),
+		"an unmerged text shown": seek(harnessUnmergedKey, showHarnessUnmergedStatement, 1, seat, "claude-code", "a.md",
+			"d1", 1),
+		"what a job saved":              inOrder(harnessSavedKey, harnessSavedStatement, seat, "claude-code", "l1"),
+		"a job's saved copies ended":    seek(harnessSavedKey, endHarnessSavedStatement, seat, "claude-code", "l1", int64(9)),
+		"a dead job's copies forgotten": seek(harnessSavedKey, forgetHarnessSavedStatement, seat, "claude-code", int64(9)),
 		"an unmerged text dropped": seek(harnessUnmergedKey, dropHarnessUnmergedStatement, seat, "claude-code", "a.md",
 			"d1", int64(9)),
 	}
@@ -399,6 +404,7 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
 		"a removed seat's harness removals":    {seatHarnessRemovalsStatement, []any{"ana"}},
 		"a removed seat's unmerged texts":      {seatHarnessUnmergedStatement, []any{"ana"}},
+		"a removed seat's saved copies":        {seatHarnessSavedStatement, []any{"ana"}},
 		// A set's few, thirty-two at most.
 		"whether an unmerged text names a turn": {harnessUnmergedTurnStatement, []any{"ana", "claude-code", "turn"}},
 		"a removed seat's box archives":         {seatArchivesStatement, []any{"ana"}},

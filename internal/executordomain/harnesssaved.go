@@ -1,0 +1,331 @@
+package executordomain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// WHAT A RUNNING JOB HAS SAVED. A job saves its notes while it works, each save a
+// record of the files changed since the last. What its box holds of a file and
+// what the set holds then differ: another run's entries are merged in the set
+// alone, and a text another run overtook is in the box alone. So the record that
+// saves a file says what the box held of it, and the job's next save, and its
+// final take, are judged against that instead of what the launch restored: against
+// the launch's, a job would meet its own earlier text as another run's.
+
+// HarnessJob is the job a turn's capture is of, for one that saves while it runs.
+type HarnessJob struct {
+	// Launch is the job's launch, which its saved copies are kept under.
+	Launch string
+
+	// Running is a save of a job that goes on. Its final take is not, and its
+	// record ends the job's copies.
+	Running bool
+
+	// Handed is each stored text the job's agent was handed to merge, by path:
+	// where it is still what is stored, the agent wrote its file having seen it,
+	// so the file replaces it.
+	Handed map[string]HandedText
+
+	// Past is each text kept beside the set that this capture's own holds now: one
+	// the job left there itself and has written on since, or one an earlier run left
+	// that its agent merged. It goes with the change that holds it, never before.
+	Past []HarnessUnmergedText
+
+	// Shown is each text an earlier run left that this job was shown and did not
+	// merge, said by its final take alone: each counts one run more.
+	Shown []HarnessUnmergedText
+}
+
+// launch is the launch t's saved copies are kept under, "" for a turn with none.
+func (t HarnessTurn) launch() string {
+	if t.Job == nil {
+		return ""
+	}
+	return t.Job.Launch
+}
+
+// HandedText is one text a job's agent was handed to merge into a file: Digest is
+// "" where it was told the file was removed.
+type HandedText struct {
+	Digest string
+
+	// Merged is that the agent said the file holds what both texts say. Without
+	// it the text the file replaces is kept beside the set ([HarnessUnmerged]).
+	Merged bool
+}
+
+// HarnessStanding is a file a running job changed that stands as stored: what its
+// agent merges.
+type HarnessStanding struct {
+	Path string `json:"path" untrusted:"name"`
+
+	// Wrote is the digest of what the job wrote, kept beside the set where it had
+	// room ([HarnessUnmerged]).
+	Wrote string `json:"wrote"`
+
+	// Stored is the digest of what is stored, "" for a file removed meanwhile, and
+	// Content its text, left out where one record could not hold it or the answer
+	// has no room for it.
+	Stored  string `json:"stored,omitempty"`
+	Content string `json:"content,omitempty" untrusted:"fence"`
+}
+
+// HarnessSaved is what a record says of its job's saved copies.
+type HarnessSaved struct {
+	Launch string             `json:"launch"`
+	Files  []HarnessSavedFile `json:"files,omitempty"`
+
+	// Ended is the job's final take: every copy of the launch goes, and none is
+	// written.
+	Ended bool `json:"ended,omitempty"`
+
+	// Shown is each text the job was shown and did not merge, with how many runs
+	// that makes ([HarnessUnmerged]'s Shown): an ended job's alone.
+	Shown []HarnessShown `json:"shown,omitempty"`
+}
+
+// HarnessShown is one text kept beside a set and how many runs were shown it.
+type HarnessShown struct {
+	HarnessUnmergedText
+	Runs int `json:"runs"`
+}
+
+// HarnessSavedFile is one file as the job's box held it when it was saved: Base,
+// nil for one the box no longer held, and Stored the digest of the set's file once
+// the record landed, "" for none.
+type HarnessSavedFile struct {
+	Path   string                 `json:"path"`
+	Base   *executorkeep.FileBase `json:"base,omitempty"`
+	Stored string                 `json:"stored,omitempty"`
+}
+
+// savedRow is a saved copy's row and the position that wrote it.
+type savedRow struct {
+	HarnessSavedFile
+	version int64
+}
+
+// How the saved copies are read; the applier writes them (apply_harnesssaved.go).
+const (
+	harnessSavedKey = "sqlite_autoindex_executor_harness_saved_1"
+
+	harnessSavedStatement = `SELECT path, base, stored, version FROM executor_harness_saved INDEXED BY ` +
+		harnessSavedKey + ` WHERE agent_handle = ? AND harness = ? AND launch = ? ORDER BY path`
+)
+
+// readHarnessSaved is a job's saved copies in tx, by path: none for a launch of "".
+func readHarnessSaved(ctx context.Context, tx *sql.Tx, handle, harness, launch string) (map[string]savedRow, error) {
+	out := map[string]savedRow{}
+	if launch == "" {
+		return out, nil
+	}
+	rows, err := tx.QueryContext(ctx, harnessSavedStatement, handle, harness, launch)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r savedRow
+		var base string
+		err = rows.Scan(&r.Path, &base, &r.Stored, &r.version)
+		if err == nil && base != "" {
+			err = json.Unmarshal([]byte(base), &r.Base)
+		}
+		if err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("executordomain: read what launch %s saved of %s's %s files: %w", launch, handle,
+				harness, err)
+		}
+		out[r.Path] = r
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// HarnessSaved reads what the job of launch saved last of each of a seat's harness
+// files, by path, at the level fresh asks for: what its final take compares its box
+// with ([HarnessJob]).
+func (r *Reader) HarnessSaved(ctx context.Context, handle, harness, launch string,
+	fresh statelog.Freshness) (map[string]HarnessSavedFile, error) {
+
+	if err := checkHarness(handle, harness); err != nil {
+		return nil, err
+	}
+	var out map[string]HarnessSavedFile
+	_, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), false), func(tx *sql.Tx) error {
+		rows, err := readHarnessSaved(ctx, tx, handle, harness, launch)
+		out = make(map[string]HarnessSavedFile, len(rows))
+		for path, row := range rows {
+			out[path] = row.HarnessSavedFile
+		}
+		return err
+	})
+	return out, err
+}
+
+// asSaved is t judged against what its job saved last: each change's base the
+// saved copy's, or the text its agent was handed where that is what is stored, and
+// no change of a file that is as it was saved.
+func (p *harnessPlanner) asSaved(t HarnessTurn) (HarnessTurn, error) {
+	p.replaced = nil
+	if t.Job == nil {
+		return t, nil
+	}
+	files := make([]executorkeep.FileChange, 0, len(t.Files))
+	for _, f := range t.Files {
+		was := p.stored(f.Path)
+		row, saved := p.snap.saved[f.Path]
+		if saved {
+			f.Base = row.Base
+		}
+		handed, told := t.Job.Handed[f.Path]
+		if told && was == nil && handed.Digest == "" {
+			// TOLD IT WAS REMOVED, and written again since: a file of its own.
+			f.Base, files = nil, append(files, f)
+			continue
+		}
+		told = told && was != nil && !was.Binary && was.Digest == handed.Digest
+		if !told && saved && asSavedLast(f, row.Base) {
+			continue
+		}
+		// AN UNSPLIT COPY MERGES WHOLE, by its digest: where nobody wrote the set's
+		// since the save, that one is the base, though the box's reads otherwise.
+		if told || saved && was != nil && !was.Binary && row.Base != nil && row.Base.Unsplit && was.Digest == row.Stored {
+			text, err := p.content(was)
+			if err != nil {
+				return HarnessTurn{}, err
+			}
+			base := executorkeep.BaseOf(p.format(f.Format), *text)
+			base.Executable = was.Executable
+			f.Base = &base
+			if told && !handed.Merged && f.Digest != was.Digest {
+				p.replaced = append(p.replaced, HarnessUnmerged{Path: f.Path, Kind: was.Kind, Digest: was.Digest,
+					Size: was.Size, Content: *text})
+			}
+		}
+		files = append(files, f)
+	}
+	t.Files = files
+	return t, nil
+}
+
+// asSavedLast reports whether f leaves its file as base, the copy its job saved
+// last, has it.
+func asSavedLast(f executorkeep.FileChange, base *executorkeep.FileBase) bool {
+	if base == nil || f.Removed() {
+		return base == nil && f.Removed()
+	}
+	return f.Digest == base.Digest && f.Executable == base.Executable
+}
+
+// savedNow is what the record says of the job's copies: each file of t the plan
+// kept, as the box holds it. One it left out keeps the copy before, so the job's
+// next save offers it again.
+func (p *harnessPlanner) savedNow(t HarnessTurn) (*HarnessSaved, error) {
+	if t.Job == nil {
+		return nil, nil
+	}
+	if !t.Job.Running {
+		out := &HarnessSaved{Launch: t.Job.Launch, Ended: true}
+		for _, u := range p.snap.unmerged {
+			if slices.Contains(t.Job.Shown, u.key()) && !slices.Contains(p.unmergedGone, u.key()) {
+				out.Shown = append(out.Shown, HarnessShown{HarnessUnmergedText: u.key(), Runs: u.Shown + 1})
+			}
+		}
+		return out, nil
+	}
+	out := &HarnessSaved{Launch: t.Job.Launch}
+	for _, path := range slices.Sorted(maps.Keys(p.changes)) {
+		f := p.changes[path]
+		if p.lostHere(path) {
+			continue
+		}
+		file := HarnessSavedFile{Path: path, Stored: p.digestAfter(path)}
+		if !f.Removed() {
+			text, err := p.captured(t, f)
+			if err != nil {
+				return nil, err
+			}
+			if text == nil {
+				continue // a database: its harness's own, never saved while it writes
+			}
+			base := executorkeep.BaseOf(p.format(f.Format), *text)
+			base.Executable = f.Executable
+			file.Base = &base
+		}
+		out.Files = append(out.Files, file)
+	}
+	return out, nil
+}
+
+// standingFor is each file of t that stands as stored in the place of what the job
+// wrote, in path order, the texts an answer has no room for left out.
+func (p *harnessPlanner) standingFor(t HarnessTurn) ([]HarnessStanding, error) {
+	if t.Job == nil || !t.Job.Running {
+		return nil, nil
+	}
+	var out []HarnessStanding
+	room := statelog.AnswerBytes
+	for _, path := range slices.Sorted(maps.Keys(p.changes)) {
+		f := p.changes[path]
+		if f.Binary || !p.isOvertaken(path) || p.digestAfter(path) == f.Digest {
+			continue
+		}
+		s := HarnessStanding{Path: path, Wrote: f.Digest}
+		if was := p.stored(path); was != nil && !was.Binary {
+			text, err := p.content(was)
+			if err != nil {
+				return nil, err
+			}
+			s.Stored = was.Digest
+			if n := encodedLen(*text); n <= HarnessInlineMaxBytes && n <= room {
+				s.Content, room = *text, room-n
+			}
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// savesNothing reports whether p is a running job's save that keeps no text.
+func (p HarnessFiles) savesNothing() bool {
+	return p.Saved != nil && !p.Saved.Ended && len(p.Saved.Files)+len(p.Unmerged) == 0
+}
+
+// savedWellFormed refuses saved copies no writer records.
+func (p HarnessFiles) savedWellFormed(op OpKind) error {
+	s := p.Saved
+	if s == nil {
+		return nil
+	}
+	if op != OpHarnessApply || s.Launch == "" || len(s.Launch) > executorkeep.TurnIDMaxBytes ||
+		s.Ended && len(s.Files) > 0 || !s.Ended && len(s.Shown) > 0 || len(s.Files) > executorkeep.HarnessSetMaxFiles ||
+		len(s.Shown) > executorkeep.HarnessUnmergedMax {
+		return invalid("the record saves %d files of launch %q (ended: %t): only an apply does, of a named launch, "+
+			"at most %d, and none once it ended", len(s.Files), s.Launch, s.Ended, executorkeep.HarnessSetMaxFiles)
+	}
+	for _, u := range s.Shown {
+		if !executorkeep.ValidHarnessPath(u.Path) || u.Runs < 1 {
+			return invalid("the text of %q is at no path, or was shown to %d runs", u.Path, u.Runs)
+		}
+	}
+	named := map[string]bool{}
+	for _, f := range s.Files {
+		digest, err := hex.DecodeString(f.Stored)
+		if !executorkeep.ValidHarnessPath(f.Path) || named[f.Path] || f.Base != nil && !f.Base.Within() ||
+			err != nil || len(digest) != 0 && len(digest) != 32 {
+			return invalid("the saved copy of %q is at no path, named twice, past its bounds, or names a stored digest "+
+				"that is none", f.Path)
+		}
+		named[f.Path] = true
+	}
+	return nil
+}

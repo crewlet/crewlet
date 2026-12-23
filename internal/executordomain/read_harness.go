@@ -311,7 +311,7 @@ func (r *Reader) HarnessInstants(ctx context.Context, handle, harness string, fr
 
 // readInstants is a set's [HarnessInstants] in tx.
 func readInstants(ctx context.Context, tx *sql.Tx, handle, harness string) (HarnessInstants, error) {
-	basis, err := readHarnessBasis(ctx, tx, handle, harness, "")
+	basis, err := readHarnessBasis(ctx, tx, handle, harness, "", "")
 	if err != nil {
 		return HarnessInstants{}, err
 	}

@@ -196,6 +196,9 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 	if err = w.unmerged(); err != nil {
 		return w.written, err
 	}
+	if err = w.saved(); err != nil {
+		return w.written, err
+	}
 	if p.Turn != nil {
 		if err = w.putTurn(*p.Turn); err != nil {
 			return w.written, err
@@ -577,6 +580,9 @@ func harnessWellFormed(op OpKind, p HarnessFiles) error {
 		return invalid("the record writes and removes nothing")
 	}
 	if err := p.unmergedWellFormed(op); err != nil {
+		return err
+	}
+	if err := p.savedWellFormed(op); err != nil {
 		return err
 	}
 	if p.Turn != nil {

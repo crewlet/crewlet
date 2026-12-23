@@ -86,6 +86,11 @@ type HarnessTurn struct {
 	// none, and like Beside no record carries it.
 	Unless string
 
+	// Job is the job the capture is of, for one that saves while it runs
+	// ([HarnessJob]); nil for one that is taken once, at its end. Like Unless, no
+	// record carries it as asked.
+	Job *HarnessJob
+
 	// FiledAt is when a capture that waited was filed to wait, BY THE BROKER'S
 	// CLOCK as every record it is judged against is, zero for one applied as it is
 	// taken. Late, it lands as if it had landed then: an entry another turn or a
@@ -120,6 +125,9 @@ type HarnessResult struct {
 	// Yielded is that the turn's Unless had landed: nothing of this apply is on
 	// the log, and LeftOut is what that operation left out.
 	Yielded bool
+
+	// Standing is each file a running job's save changed that stands as stored.
+	Standing []HarnessStanding
 }
 
 // harnessRounds is how many plans a write makes before [ErrConflict]: a
@@ -157,8 +165,8 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	}
 	turn := t.Provenance
 	res, err := w.writeHarness(ctx, c, t.Handle, t.Harness, harnessWrite{op: OpHarnessApply, turn: &turn,
-		unless: t.Unless, filedAt: t.FiledAt, plan: func(p *harnessPlanner) error { return p.applyTurn(t) },
-		uploads: capturedObjects(t)})
+		unless: t.Unless, launch: t.launch(), filedAt: t.FiledAt, uploads: capturedObjects(t),
+		plan: func(p *harnessPlanner) error { return p.applyTurn(t) }})
 	switch {
 	case errors.Is(err, errHarnessYields):
 		return w.yielded(ctx, c, t)
@@ -439,6 +447,7 @@ type harnessWrite struct {
 	plan    func(*harnessPlanner) error
 	turn    *executorkeep.TurnProvenance
 	unless  string
+	launch  string // the job's whose saved copies the plan is judged against, "" for none
 	filedAt time.Time
 	uploads harnessUploads
 }
@@ -499,7 +508,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 	}
 	held := map[objstore.Key]bool{}
 	for range harnessRounds {
-		snap, err := w.harnessSnapshot(ctx, handle, harness, turnID)
+		snap, err := w.harnessSnapshot(ctx, handle, harness, turnID, write.launch)
 		if err != nil {
 			return HarnessResult{}, err
 		}
@@ -519,8 +528,11 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if err != nil {
 			return w.landedUnplanned(ctx, c, op, subject, scope, unless, err)
 		}
-		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
-		if op != OpHarnessApply && len(record.Put)+len(record.Remove)+len(record.UnmergedGone) == 0 {
+		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept, Standing: planner.answers}
+		// A SAVE THAT CHANGES NOTHING PUTS NOTHING ON THE LOG: one asked again for a
+		// text its answer lost, or a file as its job saved it last.
+		if (op != OpHarnessApply || record.savesNothing()) &&
+			len(record.Put)+len(record.Remove)+len(record.UnmergedGone) == 0 {
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
 			return out, nil
 		}
@@ -549,7 +561,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 						return statelog.Decision{}, errHarnessYields
 					}
 				}
-				now, decideErr := readHarnessBasis(ctx, tx, handle, harness, turnID)
+				now, decideErr := readHarnessBasis(ctx, tx, handle, harness, turnID, write.launch)
 				if decideErr != nil {
 					return statelog.Decision{}, decideErr
 				}
@@ -724,6 +736,7 @@ func (w *Writer) landedUnplanned(ctx context.Context, c Call, op OpKind, subject
 type harnessSnap struct {
 	set       HarnessSet
 	unmerged  []unmergedRow // contents left out
+	saved     map[string]savedRow
 	basis     harnessBasis
 	removedAt time.Time
 }
@@ -741,6 +754,9 @@ type harnessBasis struct {
 
 	// unmerged is the position each text no run has merged was kept at.
 	unmerged map[HarnessUnmergedText]int64
+
+	// saved is the position each file its job saved was saved at, by path.
+	saved map[string]int64
 
 	// outside and web are what the set's row of the writing turn says it read.
 	outside, web bool
@@ -769,12 +785,12 @@ func readHarnessVersion(ctx context.Context, tx *sql.Tx, handle, harness, path s
 func (b harnessBasis) equal(o harnessBasis) bool {
 	return b.removal == o.removal && b.outside == o.outside && b.web == o.web &&
 		slices.Equal(b.versions, o.versions) && maps.Equal(b.turns, o.turns) && maps.Equal(b.lost, o.lost) &&
-		maps.Equal(b.unmerged, o.unmerged)
+		maps.Equal(b.unmerged, o.unmerged) && maps.Equal(b.saved, o.saved)
 }
 
-// harnessSnapshot reads a set and its basis for turn's write ("" for none's) in
-// one transaction of this node's rows.
-func (w *Writer) harnessSnapshot(ctx context.Context, handle, harness, turn string) (harnessSnap, error) {
+// harnessSnapshot reads a set, what launch's job saved of it, and its basis for
+// turn's write ("" for none's) in one transaction of this node's rows.
+func (w *Writer) harnessSnapshot(ctx context.Context, handle, harness, turn, launch string) (harnessSnap, error) {
 	var snap harnessSnap
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -784,10 +800,13 @@ func (w *Writer) harnessSnapshot(ctx context.Context, handle, harness, turn stri
 		if snap.unmerged, err = readHarnessUnmerged(ctx, tx, handle, harness); err != nil {
 			return err
 		}
+		if snap.saved, err = readHarnessSaved(ctx, tx, handle, harness, launch); err != nil {
+			return err
+		}
 		if snap.removedAt, err = readRemovedAt(ctx, tx, handle); err != nil {
 			return err
 		}
-		snap.basis, err = readHarnessBasis(ctx, tx, handle, harness, turn)
+		snap.basis, err = readHarnessBasis(ctx, tx, handle, harness, turn, launch)
 		return err
 	})
 	if err != nil {
@@ -809,8 +828,8 @@ func readRemovedAt(ctx context.Context, tx *sql.Tx, handle string) (time.Time, e
 	return store.DecodeTime(at), nil
 }
 
-// readHarnessBasis is a set's basis for turn's write in tx.
-func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness, turn string) (harnessBasis, error) {
+// readHarnessBasis is a set's basis for a write of turn, of launch's job, in tx.
+func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness, turn, launch string) (harnessBasis, error) {
 	removal, err := readRemoval(ctx, tx, handle)
 	if err != nil {
 		return harnessBasis{}, err
@@ -847,6 +866,14 @@ func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness, turn str
 	b.unmerged = make(map[HarnessUnmergedText]int64, len(texts))
 	for _, u := range texts {
 		b.unmerged[u.key()] = u.version
+	}
+	saved, err := readHarnessSaved(ctx, tx, handle, harness, launch)
+	if err != nil {
+		return harnessBasis{}, err
+	}
+	b.saved = make(map[string]int64, len(saved))
+	for path, row := range saved {
+		b.saved[path] = row.version
 	}
 	if b.turns, err = readHarnessInstants(ctx, tx, harnessTurnsAsOfStatement, handle, harness); err != nil {
 		return harnessBasis{}, err
@@ -931,7 +958,7 @@ func (w harnessPlans) packHarness(ctx context.Context, c Call, objects HarnessOb
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
 		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, AsOf: p.filedAt,
-		Unmerged: slices.Clone(p.unmerged), UnmergedGone: p.unmergedGone,
+		Unmerged: slices.Clone(p.unmerged), UnmergedGone: p.unmergedGone, Saved: p.saved,
 		SeenRemoval: p.snap.basis.removal}
 	names := func(put *HarnessPut, sealed executorkeep.SealedObject) {
 		put.Content, put.Object, put.ObjectHash = "", sealed.Object.Key.String(), string(sealed.Object.Hash)
@@ -1135,6 +1162,14 @@ type harnessPlanner struct {
 	unmerged     []HarnessUnmerged
 	unmergedGone []HarnessUnmergedText
 	lostText     map[string]bool
+
+	// saved is what the record says of its job's copies, and replaced each stored
+	// text the job's agent wrote over having seen it, not said to be merged.
+	saved    *HarnessSaved
+	replaced []HarnessUnmerged
+
+	// answers is each file that stands as stored for a running job's save.
+	answers []HarnessStanding
 }
 
 // turnLosses is what plans of one turn's change, from one snapshot, could not
@@ -1731,6 +1766,10 @@ func (p *harnessPlanner) overtaken(f executorkeep.FileChange, m executorkeep.Mer
 // applyTurn plans a turn's capture, file by file in path order, after what
 // the capture already left out.
 func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
+	t, err := p.asSaved(t)
+	if err != nil {
+		return err
+	}
 	p.stand(t)
 	split := p.splitSkills(t)
 	p.leftOut.Join(t.LeftOut)
@@ -1741,9 +1780,9 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	}
 	files := slices.Clone(t.Files)
 	slices.SortFunc(files, func(a, b executorkeep.FileChange) int { return strings.Compare(a.Path, b.Path) })
-	lined, linedErr := p.linedSince(t)
-	if linedErr != nil {
-		return linedErr
+	lined, err := p.linedSince(t)
+	if err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, f := range files {
@@ -1828,7 +1867,14 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	if p.together(t); p.losses.grew {
 		return nil
 	}
-	return p.keepUnmerged(t)
+	if err = p.keepUnmerged(t); err != nil {
+		return err
+	}
+	if p.saved, err = p.savedNow(t); err != nil {
+		return err
+	}
+	p.answers, err = p.standingFor(t)
+	return err
 }
 
 // captured is what the turn left of f: inline, or read back out of the object

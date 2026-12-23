@@ -18,7 +18,7 @@ import (
 // that table, exactly to its highest version. A record above it is RETAINED
 // rather than skipped (the framework's deferral contract), so a rolling upgrade
 // reduces coverage rather than causing an outage.
-const RecordVersion = harnessUnmergedVersion
+const RecordVersion = harnessSavedVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -118,7 +118,7 @@ const harnessVersion = 16
 // log reads them all (statelog.Readers), so a rolling upgrade defers none of a
 // seat's records behind one.
 const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion,
-	harnessBinaryVersion, harnessWideVersion, harnessUnmergedVersion)
+	harnessBinaryVersion, harnessWideVersion, harnessUnmergedVersion, harnessSavedVersion)
 
 // HarnessLateRecordVersion is the highest version a late apply's record is stamped
 // at: any other apply's, since it may write whatever one writes, or its own field's
@@ -228,6 +228,12 @@ const unstartedVersion = 28
 // retains it: applied without it, its rows would lack the text for good, and no run
 // or person would be handed it there. Gated as [HarnessRecordVersion] is.
 const harnessUnmergedVersion = 29
+
+// harnessSavedVersion stamps a record that says what its job saved
+// ([HarnessFiles.Saved]). An older build retains it: applied without it, its rows
+// would lack the job's copies, and the job's next save decided there would meet the
+// job's own text as another run's. Gated as [HarnessRecordVersion] is.
+const harnessSavedVersion = 30
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
@@ -339,6 +345,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "HarnessFiles.Wide", Since: harnessWideVersion, Path: []string{"mutation", "wide"}},
 	{Name: "HarnessFiles.Unmerged", Since: harnessUnmergedVersion, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "unmerged"}},
+	{Name: "HarnessFiles.Saved", Since: harnessSavedVersion, Op: string(OpHarnessApply),
+		Path: []string{"mutation", "saved"}},
 	{Name: "HarnessFiles.UnmergedGone", Since: harnessUnmergedVersion,
 		Path: []string{"mutation", "unmerged_gone"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
