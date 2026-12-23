@@ -523,7 +523,7 @@ func TestATeardownReadsAndRemovesClaudeCodesLog(t *testing.T) {
 		dir := t.TempDir()
 		writeStandIn(t, filepath.Join(dir, "claude"), "#!/bin/sh\n[ \"$1\" = --version ] && { echo '2.1.330 (Claude Code)'; exit 0; }\n"+
 			claudeLosesOne("kill -"+sig+" \"$PPID\"\nexec sleep 30\n"))
-		cmd := exec.Command("sh", "-c", scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")) //nolint:gosec // the script under test
+		cmd := exec.Command("sh", scriptFile(t, scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))) //nolint:gosec // the script under test
 		cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 		out, err := cmd.CombinedOutput()
 		if code := cmd.ProcessState.ExitCode(); code < 129 {

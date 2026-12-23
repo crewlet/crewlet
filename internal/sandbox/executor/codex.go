@@ -49,8 +49,8 @@ func (Codex) MCPCallCeiling() time.Duration { return 0 }
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Codex) ResidentPeak() ResidentPeak { return measuredPeak("0.171.0", 192, 254, 503, 843, 1474) }
 
-// resumesOnLaunchRoute: measured on 0.171.0, the one release supported
-// ([launchRouted]): created on a config provider at stub A, resumed through
+// resumesOnLaunchRoute: measured on 0.171.0 ([launchRouted]):
+// created on a config provider at stub A, resumed through
 // `app-server` and `exec --remote resume` with its base_url at stub B; the
 // resumed request (40767 bytes, the first run's prompt in it) reached B. A
 // resume under another provider id exits 1 with no request, which no launch
@@ -159,28 +159,23 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
-	// THE HOME'S OWN CONFIGURATION, held before the script began, back on an exit
-	// or a signal ahead of the traps below that end the server first.
-	line(`cxput() { %s; }; trap cxput EXIT`, codexRestoreHome(paths))
-	b.WriteString(putOnSignal("cxput"))
+	// THE HOME'S OWN CONFIGURATION BACK, and what the nested hook left out said
+	// ([checkoutHome.ended]), however the script ends, its prologue included,
+	// which ends it over one hold that lapsed, or by a signal ahead of the traps
+	// below that end the server first.
+	line(`cput() { %s; }; trap cput EXIT`, Codex{}.checkoutHome(paths).ended(codexRestoreHome(paths)))
+	b.WriteString(putOnSignal("cput"))
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(endHarness(""))
-	line(`command -v codex > /dev/null || { echo 'crewlet: no codex on the box PATH' >&2; exit 127; }`)
-	b.WriteString(codexReleaseRead)
-	b.WriteString(codexReleaseParse())
-	b.WriteString(codexReleaseRefusal())
-	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
-		q(paths.CodexHome()))
 	line(`apid= hpid= tpid= gpid= tid= before=0 r=`)
 	watch, unwatch := watcher("tpid", `while ! gone $$; do thread && break; sleep 0.1; done; while ! gone $$; do rollout && break; sleep 0.1; done; `+
 		`while ! gone $$; do spawned; `+watcherPoll+`; done`)
 	// stop: the watcher, the helper, then the app-server, TERM again on each
 	// probe: on TERM it finishes the running turn first, and a second TERM
 	// ends it at once (measured on 0.171.0), all within the job's grace.
-	// THEN what the nested hook left out said ([checkoutHome.saySkipped]) and
-	// THE HOME'S OWN CONFIGURATION BACK once the server is gone ([codexRestoreHome]).
-	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; %s; %s; }`,
-		strings.TrimSpace(unwatch), sock, Codex{}.checkoutHome(paths).saySkipped(), codexRestoreHome(paths))
+	// THEN THE HOME'S OWN BACK, once the server is gone.
+	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; cput; }`,
+		strings.TrimSpace(unwatch), sock)
 	// THE THREAD, off the stream's first line past [recordsDueMark], the one
 	// `exec --json` prints as the server starts the thread, before its turn:
 	// written for the helper and reported for collection, with where the run
@@ -201,9 +196,16 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// says why it ended in plain words.
 	line(`said() { if [ "${1-}" = all ]; then grep -a -v -e %[3]s %[1]s | tail -c %[4]d; else if grep -a -v -e %[2]s %[1]s | tr -d '\000' | grep -a -q .; then echo %[5]s; fi; grep -a -e %[2]s %[1]s | grep -a -v -e %[3]s | tail -c %[4]d; fi; }`,
 		serverLog, q(codexRecordOpens), q(codexRetryRecord), codexServerLogShown, q(codexLogUnformed))
-	// The server's log goes however the script ends, before the run as after it.
+	// The server's log goes too from here on: armed before anything below can end
+	// the script.
 	line(`trap 'stop; rm -f %s' EXIT`, serverLog)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
+	line(`command -v codex > /dev/null || { echo 'crewlet: no codex on the box PATH' >&2; exit 127; }`)
+	b.WriteString(codexReleaseRead)
+	b.WriteString(codexReleaseParse())
+	b.WriteString(codexReleaseRefusal())
+	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
+		q(paths.CodexHome()))
 	b.WriteString(codexForget(paths))
 	b.WriteString(codexSessionGate(session, paths, req.FreshWiring != nil))
 	if session.Continues && req.FreshWiring != nil {
@@ -546,7 +548,7 @@ func codexRunStart(paths Paths, thread string) string {
 // ([codexEvents.keepRollout]). A compressed rollout alone is no resume's, so
 // it holds no line of the run's, and is passed over, as finish passes it.
 func codexAborted(paths Paths) string {
-	return fmt.Sprintf(`aborted() { as=${tid:-$sid}; [ -n "$as" ] || return 1; af=$(find %s -type f -name "rollout-*-$as.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$af" ] && `+linesPast("before", `"$af"`)+` | grep -E '"type": *"turn_aborted"' | grep -qE '"reason": *"interrupted"'; }`+"\n",
+	return fmt.Sprintf(`aborted() { as=${tid:-$sid}; [ -n "$as" ] || return 1; af=$(find -H %s -type f -name "rollout-*-$as.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$af" ] && `+linesPast("before", `"$af"`)+` | grep -E '"type": *"turn_aborted"' | grep -qE '"reason": *"interrupted"'; }`+"\n",
 		shellword.Quote(paths.CodexSessions()))
 }
 
@@ -567,16 +569,16 @@ func codexFinish(paths Paths) string {
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	sessions := shellword.Quote(paths.CodexSessions())
 	lost := lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n"
-	b.WriteString(unreadRecordShell)
+	b.WriteString(unreadRecordShell + codexNamed)
 	line(`settled() {`)
 	b.WriteString(codexSettledLine(paths))
 	line(`}`)
-	line(`found() { [ -z "$tid" ] || sid=$tid; r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); }`,
+	line(`found() { [ -z "$tid" ] || sid=$tid; r=; [ -z "$sid" ] || r=$(find -H %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); }`,
 		sessions)
 	line(`answered() {`)
 	line(`found; rr=`)
 	b.WriteString(codexRequestsOpen())
-	line(`if [ -n "$sid" ] && crrecords %[1]s; then cu=$(find %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
+	line(`if [ -n "$sid" ] && crroot %[1]s; then cu=$(find -H %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
 if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`,
 		sessions, codexRolloutKinds, unreadRecordERE, wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 	b.WriteString(codexSpawned(paths))
@@ -695,20 +697,40 @@ func codexRequestsRead(paths Paths) string {
 // place among the keys, in every other rollout written since the run's record
 // ([Paths.SessionRecord]) is appended, and the result counts those under the
 // run's own turns ([codexRollout.Usage]); so is a rollout's last line left
-// torn without it, for the result to mark ([codexTornUsage]). One that cannot
-// be read is said ([unreadRecordShell]), found by name whatever stands there.
+// torn without it, for the result to mark ([codexTornUsage]). A rollout that is
+// another session's is passed over ([codexNamed]); one that cannot be read, or
+// told, is said ([unreadRecordShell]), found by name whatever stands there.
 func codexSpawned(paths Paths) string {
-	return fmt.Sprintf(`%[1]s | while IFS= read -r sf; do ! crrecord "$sf" || { { cat "$sf" || crunread; } | grep -E -e '^%[2]s.*"session_id":"'"$sid"'"' -e '%[3]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; }; done | %[4]s`+"\n",
-		codexSpawnedRollouts(paths), codexSpawnedRecord, unreadRecordERE,
+	return fmt.Sprintf(`%[1]s | while IFS= read -r sf; do crrecord "$sf" || continue; codexnamed "$sf" "$sid"; case $? in 1) continue ;; 2) crunread; continue ;; esac; { cat "$sf" || crunread; } | grep -E -e '^%[2]s.*"session_id":"'"$sid"'"' -e '%[3]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; done | %[4]s`+"\n",
+		codexOtherRollouts(paths), codexSpawnedRecord, unreadRecordERE,
 		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
 }
 
-// codexSpawnedRollouts lists the rollout of every other thread written since the
-// run's record.
-func codexSpawnedRollouts(paths Paths) string {
-	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort`,
+// codexOtherRollouts lists the rollout of every other thread written since the
+// run's record, another session's among them ([codexNamed]).
+func codexOtherRollouts(paths Paths) string {
+	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find -H %[1]s -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort`,
 		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()))
 }
+
+// codexSpawnedRollouts lists the rollouts of the run's sub-agents that can be
+// read, no other session's; [codexSpawned] says each it cannot tell.
+func codexSpawnedRollouts(paths Paths) string {
+	return codexOtherRollouts(paths) + ` | while IFS= read -r sf; do ! crplain "$sf" || ! codexnamed "$sf" "$sid" || printf '%s\n' "$sf"; done`
+}
+
+// codexNamed defines codexnamed, whether the rollout $1 is of the session $2:
+// 0 where it is, 1 where it is another's or holds no whole line yet, so no
+// request, 2 where that cannot be told. TWO HOMES MAY LEAD TO ONE ~/.codex, so
+// another run's rollouts, or the person's, are written beside this run's while
+// it works. Codex opens every rollout with a session_meta line whose session_id
+// is the root thread's, a sub-agent's too (measured on 0.171.0), and a text
+// that quotes the key has its quotes escaped.
+const codexNamed = `codexnamed() { cm=$(head -n 1 "$1" 2> /dev/null) || return 2
+  case $cm in *'"session_id":"'"$2"'"'*) return 0 ;; *'"session_id":"'*) return 1 ;; esac
+  case "$(head -n 1 "$1" 2> /dev/null; echo x)" in *'
+x') return 2 ;; esac; return 1; }
+`
 
 // codexSpawnedRecord opens a token_usage_record line, as Codex 0.171.0 writes
 // one: its envelope, before the record's own keys.
@@ -725,7 +747,7 @@ var codexKept = sync.OnceValue(func() *regexp.Regexp {
 // written it.
 func codexPointer(paths Paths) string {
 	pointer := shellword.Quote(paths.CountRecord())
-	return fmt.Sprintf(`rollout() { [ -n "$tid" ] || return 1; f=$(find %s -type f -name "rollout-*-$tid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$f" ] || return 1; printf '%%s\n%%s\n' "$f" "$before" > %s.next && mv -f %s.next %s; }`+"\n",
+	return fmt.Sprintf(`rollout() { [ -n "$tid" ] || return 1; f=$(find -H %s -type f -name "rollout-*-$tid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$f" ] || return 1; printf '%%s\n%%s\n' "$f" "$before" > %s.next && mv -f %s.next %s; }`+"\n",
 		shellword.Quote(paths.CodexSessions()), pointer, pointer, pointer)
 }
 
@@ -742,11 +764,11 @@ const spawnedRecordsPoll = "1"
 
 // codexSpawnedPointer defines the script's `spawned`: every rollout but the
 // run's own written since its record was, found as `finish` finds them
-// ([codexSpawned]), named in [Paths.CodexSpawnedRecords] for the live count
-// ([Codex.threadsCount]).
+// ([codexSpawned]) and left out where it is another session's ([codexNamed]),
+// named in [Paths.CodexSpawnedRecords] for the live count ([Codex.threadsCount]).
 func codexSpawnedPointer(paths Paths) string {
 	names := shellword.Quote(paths.CodexSpawnedRecords())
-	return fmt.Sprintf(`spawned() { { printf '%%s\n' "$tid"; find %s -type f -name 'rollout-*.jsonl' ! -name "rollout-*-$tid.jsonl" -newer %s 2> /dev/null | LC_ALL=C sort; } > %s.next && mv -f %s.next %s; }`+"\n",
+	return fmt.Sprintf(`spawned() { { printf '%%s\n' "$tid"; find -H %s -type f -name 'rollout-*.jsonl' ! -name "rollout-*-$tid.jsonl" -newer %s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do codexnamed "$sf" "$tid"; [ $? = 1 ] || printf '%%s\n' "$sf"; done; } > %s.next && mv -f %s.next %s; }`+"\n",
 		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), names, names, names)
 }
 
@@ -803,5 +825,5 @@ func (Codex) artifactFiles(p Paths) []string {
 
 // artifactDirs is the directory a Codex run's launch leaves in its box. Never
 // its skills': they sit in CODEX_HOME's own skill root beside the home's, and
-// the next Codex run removes the run's ([writeCodexSkills]).
+// the run gives up its own as it ends ([releaseRunSkills]).
 func (Codex) artifactDirs(p Paths) []string { return []string{p.CodexPoint()} }

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -721,6 +722,25 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		ends = append(ends, d.readPastEnds(ctx, handle, surviving)...)
 		d.narrow(ctx, handle, held, surviving)
 	}
+	// AN END A RUN OF THE SEAT MADE is offered to its other runs now and WAITS FOR NONE: set
+	// aside, it would wait on the run that made it, and cut its harness's passes short as
+	// mail does. A run that takes none now reads it as it is carried on.
+	if own := slices.DeleteFunc(slices.Clone(ends), func(ev *events.Event) bool {
+		return endedIn(ev) == ""
+	}); len(own) > 0 {
+		at, result, unread := d.askBeside(ctx, handle, own)
+		switch {
+		case unread:
+			return nil, result, true
+		case at.Asked:
+			return d.gates(ctx, handle, surviving, held)
+		}
+		ends = without(ends, own)
+		if surviving = without(surviving, own); len(surviving) == 0 {
+			return nil, queue.Ack(), true
+		}
+		d.narrow(ctx, handle, held, surviving)
+	}
 	asks := slices.DeleteFunc(slices.Clone(surviving), tellsOwnEnd)
 
 	// THE ANSWER IS CLAIMED BEFORE ANYTHING ELSE EATS IT. A run parked on a
@@ -1036,6 +1056,18 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 					"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 				return queue.Defer(queue.DeferSeatMoved, "the seat moved to another node mid-turn")
 			}
+			// AND A DRAIN THAT ENDED A WAIT OF ITS LAUNCH'S
+			// ([sandbox.LaunchRequest.Draining]): handed on as this node hands
+			// on a delivery it admits no turn for ([node.Node]), counted as no
+			// failure of the seat's or the mail's.
+			if errors.Is(err, node.ErrDraining) {
+				if d.NoteDeferred != nil {
+					d.NoteDeferred(handle)
+				}
+				log.InfoContext(ctx, "turn_drained", "seat", handle,
+					"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
+				return queue.Defer(queue.DeferDraining, "this node drains, and the turn had yet to start its run")
+			}
 			// AND THE BUDGET STAGE'S CONDITION, found a phase later: parked
 			// until the window turns over, not NAKed into a redelivery
 			// refused the same way. Below [turn.Abandon] as above. Parked on
@@ -1205,15 +1237,22 @@ func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, ca
 
 // goesBack reports whether the messages of req go back to its seat's inbox once
 // its turn ended on res and err, as [Dispatcher.Dispatch] decides when the turn
-// returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and none
-// of them is on its last delivery ([onLastDelivery]). SAID HERE TOO because the
+// returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and they
+// can go back ([handsBack]). SAID HERE TOO because the
 // turn's completion is published before that decision, and no later record says it.
 func goesBack(ctx context.Context, req Request, res turn.Result, err error) bool {
-	if !req.HandsBack || err == nil || turn.Stopped(err) {
+	if err == nil || turn.Stopped(err) {
 		return false
 	}
 	_, abandon := turn.Abandon(res, err)
-	return !abandon && !onLastDelivery(ctx, req.Events)
+	return !abandon && handsBack(ctx, req)
+}
+
+// handsBack reports whether the messages of req can go back to its seat's inbox at
+// all: not a meet's start's, settled before its turn ran, nor where one of them is on
+// its last delivery, which going back would retire ([onLastDelivery]).
+func handsBack(ctx context.Context, req Request) bool {
+	return req.HandsBack && !onLastDelivery(ctx, req.Events)
 }
 
 // recordUnrun records evs worked without a turn, so a redelivery is dropped.
@@ -1623,16 +1662,16 @@ func nakFailure(ctx context.Context, err error) queue.Result {
 // handed, is THIS NODE'S OWN or its infrastructure's rather than the work's:
 // the one answer the seat's mailbox ([nakFailure]) and its control topic
 // ([controlOutcome]) NAK by, and the sandbox coordinator counts a failed resume
-// toward its give-up by ([sandbox.CoordinatorOptions.NodesFailure]), since the
-// same failure reaches all three. The node's: what the queue tells as the
-// node's ([queue.NodeFault]), a condition of the infrastructure by the one
-// classification ([builtin.InfrastructureKind], read off the failure), and the
-// sandbox coordinator's marks ([sandbox.ErrStoreSilent],
-// [sandbox.ErrUnannounced]); never [sandbox.ErrResumeElsewhere], which the
-// give-up counts once no node can make it. The package doc's "A failure of
-// this node's is never the mail's own" says why.
+// toward its give-up by ([sandbox.CoordinatorOptions.NodesFailure]). The
+// node's: its drain ([node.ErrDraining]), what the queue tells as the node's
+// ([queue.NodeFault]), a condition of the infrastructure by the one
+// classification ([builtin.InfrastructureKind]), and the sandbox coordinator's
+// marks ([storeUnheard]); never [sandbox.ErrResumeElsewhere], which the give-up
+// counts once no node can make it. The package doc's "A failure of this node's
+// is never the mail's own" says why.
 func nodesFailure(ctx context.Context, err error) bool {
-	return storeUnheard(err) || queue.NodeFault(ctx, err) || infrastructureFailure(err)
+	return errors.Is(err, node.ErrDraining) || storeUnheard(err) || queue.NodeFault(ctx, err) ||
+		infrastructureFailure(err)
 }
 
 // storeUnheard reports whether err carries one of the sandbox coordinator's

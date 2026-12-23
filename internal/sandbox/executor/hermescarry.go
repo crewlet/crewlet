@@ -62,60 +62,18 @@ func (Hermes) VersionCommand() string { return "hermes --version" }
 // layout is a Hermes archive's: a gzipped tar of one `.jsonl` member.
 func (Hermes) layout() archiveLayout { return archiveTar }
 
-// Continues reports whether a session written by Hermes release writer can be
-// continued in a box whose Hermes is release box ([carrier]): only where the
-// box continues any session and the writer is as [Hermes.ContinuesWriter]
-// holds it.
+// releases is which releases of Hermes Agent continue a session ([releaseRule]).
+func (Hermes) releases() releaseRule {
+	return releaseRule{harness: "Hermes Agent", floor: hermesFloor()}
+}
+
+// Continues is the rule of [Hermes.releases] on a session carried to box ([carrier]).
 func (h Hermes) Continues(box, writer string) (bool, string) {
-	if ok, why := h.continuesInPlace(box); !ok {
-		return false, why
-	}
-	return h.ContinuesWriter(writer)
+	return h.releases().continues(box, writer)
 }
 
-// continuesInPlace reports whether a box whose Hermes is release box continues
-// a session at all, its own copy as much as a carried one ([inPlaceGate]):
-// only on exactly [hermesFloor]. Any other, older or newer or none that
-// reads, starts fresh, saying which it found.
-func (Hermes) continuesInPlace(box string) (bool, string) {
-	switch {
-	case !releaseReads(box):
-		return false, hermesNoRelease
-	case box != hermesFloor():
-		return false, fmt.Sprintf(hermesBoxRefused, hermesReleaseFound(box), hermesFloor())
-	}
-	return true, ""
-}
-
-// ContinuesWriter reports whether a session Hermes release writer wrote can be
-// continued at all ([carrier]): only where the writer is exactly
-// [hermesFloor], the release whose store this build reads and writes.
-func (Hermes) ContinuesWriter(writer string) (bool, string) {
-	if writer != hermesFloor() {
-		return false, fmt.Sprintf("the session was written by %s, and only a session Hermes Agent %s wrote "+
-			"is continued", hermesReleaseFound(writer), hermesFloor())
-	}
-	return true, ""
-}
-
-// hermesBoxRefused is why a box whose Hermes is not [hermesFloor] continues no
-// session, the release found and the one needed: the engine's checks and the
-// run's own gate say it alike ([hermesSessionGate]).
-const hermesBoxRefused = "this box runs %s, and only Hermes Agent %s continues a session, the box's own " +
-	"copy or one carried from another box"
-
-// hermesNoRelease is why a box whose Hermes named no release this build reads
-// continues no session.
-const hermesNoRelease = "this box's Hermes named no release this build reads, so it continues no session, " +
-	"its own copy nor one carried from another box"
-
-// hermesReleaseFound is release as a reason names the Hermes found.
-func hermesReleaseFound(release string) string {
-	if release == "" {
-		return "a Hermes that named no release"
-	}
-	return "Hermes Agent " + release
-}
+// ContinuesWriter is [Hermes.Continues] judged of the writer alone ([carrier]).
+func (h Hermes) ContinuesWriter(writer string) (bool, string) { return h.releases().writer(writer) }
 
 // Pack packs session now ([carrier]), as the run's script does once Hermes
 // exits ([hermesFinish]). Whether Hermes may still be working changes
@@ -196,8 +154,7 @@ func hermesPackAt(paths Paths, staged, dest, nothing string, at trimPoints) stri
 	return b.String()
 }
 
-// trimRelease is the release Hermes's trim was measured on ([trimmer]): the
-// one whose sessions it continues ([hermesFloor]).
+// trimRelease is the release Hermes's trim was measured on ([trimmer]).
 func (Hermes) trimRelease() string { return hermesFloor() }
 
 // trimRecord is the carry script's trim of the dump at src into dst
@@ -214,8 +171,8 @@ func (Hermes) trimRecord(src, dst string) string {
 // hermesSessionGate is the part of a run's script that names the session its
 // Hermes runs in, as sid, whether it is the one asked to continue, as k, and
 // why not, as w; and installs the run's overlay. The script creates sid where
-// k is no (`--create-if-missing`) and continues it where k is yes: only on a
-// box whose Hermes (n) is exactly [hermesFloor], in the session its box HOLDS
+// k is no (`--create-if-missing`) and continues it where k is yes: only
+// under [Hermes.releases], in the session its box HOLDS
 // ([Paths.HermesSessions]) unless a carried archive holds what the copy does
 // not (a digest not among [Paths.SessionDigests]) or Hermes was cut off in it
 // ([Session.Replaces]), when the archive is RESTORED ([hermesRestore]); only
@@ -246,10 +203,8 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 		line(`if [ -n "$h" ] && [ -n "$d" ] && ! grep -qxF "$sid $d" %s 2> /dev/null; then h=; fi`,
 			q(paths.SessionDigests()))
 	}
-	line(`if [ -z "$h" ] && [ ! -s %s ]; then w='it is not in this box, and no archive of it was carried here'`, carried)
-	line(`elif [ -z "$n" ]; then w=%s`, q(hermesNoRelease))
-	line(`elif [ "$n" != %s ]; then w="%s"`, hermesFloor(), fmt.Sprintf(hermesBoxRefused, "Hermes Agent $n", hermesFloor()))
-	line(`elif [ -z "$h" ]; then`)
+	b.WriteString(Hermes{}.releases().gate(session, paths))
+	line(`if [ -z "$w" ] && [ -z "$h" ]; then`)
 	line(`  if ! command -v tar > /dev/null 2>&1 || ! command -v gzip > /dev/null 2>&1; then w='this box has no tar and gzip to restore its archive with'`)
 	line(`  elif ! { %s; }; then w='its archive could not be restored'`, hermesRestore(paths))
 	line(`  elif ! { %s; }; then w=%s`, recordDigest(paths, "sid"), q(restoreDigestUnrecorded))
@@ -511,6 +466,22 @@ const hermesLauncherSaidMax = 300
 func hermesCarryAlone(paths Paths) string {
 	return fmt.Sprintf("hhown=; [ -L %[1]s ] || [ ! -d %[1]s ] || { HERMES_HOME=%[1]s; export HERMES_HOME; }\n",
 		shellword.Quote(paths.HermesRunHome())) + hermesCarryRun(paths)
+}
+
+// hermesCarryAsk runs args of `hcarry` as an exec of its own, on the Hermes the
+// run was launched with: in a login shell, whose profile may name the one an
+// installer put in the home, the box's own bin directory first ([withBoxBin]),
+// and under the run's own home ([hermesCarryAlone]). An exec's own PATH may hold
+// none, or another. [hermesCarryAnswer] reads it.
+func hermesCarryAsk(paths Paths, args string) string {
+	return "sh -lc " + shellword.Quote("PATH="+shellword.Quote(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
+		hermesCarryAlone(paths)+"hcarry "+args)
+}
+
+// hermesCarryAnswer is what [hermesCarryAsk] answered: its last line, since the
+// profile a login shell reads may print before it.
+func hermesCarryAnswer(res sandbox.ExecResult) string {
+	return string(lastLine([]byte(strings.TrimSpace(res.Stdout))))
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.

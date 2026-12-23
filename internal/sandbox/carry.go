@@ -257,8 +257,8 @@ func (c CarryCheck) refusal() executorkeep.Loss {
 
 // ValidSessionID reports whether id has the shape every session id a harness
 // mints has — Claude Code's UUID, OpenCode's `ses_` and its characters —
-// loosely: letters, digits, `-` and `_`, at most
-// [executorkeep.SessionIDMaxBytes] of them.
+// loosely ([executorkeep.ValidSessionID], which the executor log's writer holds an
+// end to as well).
 //
 // ONE RULE, HELD WHEREVER A BOX NAMES A SESSION. The id is the box's word —
 // a line of its session record, or what its harness printed, which its own
@@ -267,9 +267,7 @@ func (c CarryCheck) refusal() executorkeep.Loss {
 // a runner refuses any other as it reads the box (internal/sandbox/executor),
 // and the record refuses it again as it is published ([collectedRecord]),
 // whatever runner, or host of another build, read the box.
-func ValidSessionID(id string) bool {
-	return id != "" && len(id) <= executorkeep.SessionIDMaxBytes && !strings.ContainsFunc(id, outsideIDCharset)
-}
+func ValidSessionID(id string) bool { return executorkeep.ValidSessionID(id) }
 
 // ValidMessageID reports whether id is one a box may name a message of its
 // session by, as the engine keeps one ([RunStart.After]): letters, digits, `-`
@@ -279,18 +277,7 @@ func ValidSessionID(id string) bool {
 // (internal/sandbox/executor) and the take as it keeps the start
 // ([SessionCapture.Bounded]).
 func ValidMessageID(id string) bool {
-	return id != "" && len(id) <= MaxMessageIDBytes && !strings.ContainsFunc(id, outsideIDCharset)
-}
-
-// outsideIDCharset reports whether r is outside the characters an id a box
-// hands the engine is held to — letters, digits, `-` and `_` — which a
-// session's id ([ValidSessionID]), a call's ([ValidCallID]) and a message's
-// ([ValidMessageID]) are each held to, at bounds of their own, and the call a
-// hook's serve answered as well ([keptCallOf]): each is the box's word, and
-// each written as itself by the store's encoder, so none costs more than its
-// length but for a string id's own two quotes.
-func outsideIDCharset(r rune) bool {
-	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_'
+	return id != "" && len(id) <= MaxMessageIDBytes && !strings.ContainsFunc(id, executorkeep.OutsideIDCharset)
 }
 
 // ValidRelease reports whether release has the shape of a harness's release as
@@ -337,9 +324,9 @@ type SessionRestorer interface {
 	// CheckInPlace asks box whether its harness continues the copy of a
 	// session the box itself holds, before a relaunch there hands the brief
 	// that continues it: [Runner.CheckInPlace] in internal/sandbox/executor,
-	// which holds a harness that continues no session on a release it was not
-	// read for (Codex, Copilot, Kimi Code, Muse Code, Pi, Grok Build) to it, the
-	// box's release and the release that wrote the copy alike. Three answers, as CheckCarry's.
+	// which holds every harness but Claude Code to its release rule, on the
+	// box's release and the release that wrote the copy. Three answers, as
+	// CheckCarry's.
 	CheckInPlace(ctx context.Context, box Sandbox) (CarryCheck, error)
 }
 

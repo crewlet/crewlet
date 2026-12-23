@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -125,6 +126,11 @@ func (d ArtifactDeps) target(ctx context.Context, turn *turnctx.Turn, tool strin
 		return commentTarget{}, refusal
 	}
 	return commentTarget{c: c, h: h, ref: ref, dec: dec}, nil
+}
+
+// posting is [posting] on t's artifact.
+func (t commentTarget) posting(words string) func(tools.Result, error) (tools.Result, error) {
+	return posting(named.ArtifactRef(t.h.ID.String(), t.h.Title), words)
 }
 
 // commentAnswer is a comment write's answer: the outcome, where it landed and
@@ -553,8 +559,8 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		Artifact: tg.h.ID, Body: body, Version: write.Version, Anchor: anchor,
 		Quote: write.Quote, Mentions: mentions, Notify: notify,
 	})
-	return t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
-		"thread": out.Thread.String(), "remark": out.Remark.String(), "mentioned": mentions})
+	return tg.posting(body)(t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
+		"thread": out.Thread.String(), "remark": out.Remark.String(), "mentioned": mentions}))
 }
 
 // reply answers a thread.
@@ -584,8 +590,8 @@ func (t *commentOnArtifact) reply(ctx context.Context, turn *turnctx.Turn, tg co
 		Artifact: tg.h.ID, Thread: thread, Body: body, ReplyTo: replyTo,
 		Mentions: write.Mentions, Notify: notify,
 	})
-	return t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
-		"thread": thread.String(), "remark": out.Remark.String(), "mentioned": write.Mentions})
+	return tg.posting(body)(t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
+		"thread": thread.String(), "remark": out.Remark.String(), "mentioned": write.Mentions}))
 }
 
 // personsAsked is the people an agent's asking remark names: a person is asked
@@ -766,8 +772,8 @@ func (t *editArtifactComment) CallForTurn(ctx context.Context, turn *turnctx.Tur
 	ref.Artifact = tg.h.ID
 	out, err := t.deps.Comments.EditRemark(ctx, t.deps.call(tg.c, tg.dec.Standing.Role, tg.dec.Elevated),
 		artifactsdomain.RemarkEdit{RemarkRef: ref, Body: body, Mentions: t.deps.Routing.Mention(body)})
-	return t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
-		"thread": ref.Thread.String(), "remark": ref.Remark.String(), "edited": true})
+	return tg.posting(body)(t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
+		"thread": ref.Thread.String(), "remark": ref.Remark.String(), "edited": true}))
 }
 
 // remarkArgs reads the `thread` and `remark` a remark write names.

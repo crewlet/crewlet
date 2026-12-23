@@ -32,8 +32,8 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 	turn := statelog.NewOpID(monday, "")
 	conversation := worst(ConversationKeyMaxBytes)
 	ending := worstEnding()
-	if !ending.Within() {
-		t.Fatal("the premise: an ending fitted to its caps is outside them")
+	if err := ending.Validate(); err != nil {
+		t.Fatalf("the premise: the writer refuses an ending fitted to its caps: %v", err)
 	}
 	// DISTINCT AND NONE THE TURN'S OWN, every byte one JSON escapes to six.
 	served := make([]string, MaxServed)
@@ -59,6 +59,9 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 		"an end": {ConversationSubject(handle, conversation, turn), OpEnd, seatScope(handle),
 			End{V: 1, Handle: handle, Turn: turn, ConversationKey: conversation,
 				WorkKey: worst(WorkKeyMaxBytes), AskExcerpt: worst(AskExcerptMaxBytes),
+				WorkItem: strings.Repeat("w", executorkeep.WorkItemMaxBytes),
+				WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForKind(strings.Repeat("k", executorkeep.WordMaxBytes)),
+					Name: worst(executorkeep.ActorMaxBytes)},
 				Ending: ending, Served: served, SeenRemoval: 1 << 62}},
 		"a capture": {ConversationSubject(handle, conversation, turn), OpCapture, seatScope(handle),
 			Capture{V: 1, Handle: handle, Turn: turn, ConversationKey: conversation,
@@ -121,10 +124,10 @@ func worst(n int) string { return strings.Repeat("<", n) }
 
 // worstEnding is an ending with every field at its cap, at its heaviest: what
 // [executorkeep.Ending.Validate] admits, the longest outcome, both delivery
-// marks, and every engine word and surface at its cap, each a word JSON writes
-// as itself (the ending refuses one it escapes).
+// marks, and every engine word, surface and session id at its cap, each one JSON
+// writes as itself (the ending refuses one it escapes).
 func worstEnding() executorkeep.Ending {
-	word := strings.Repeat("s", executorkeep.WordMaxBytes)
+	word, session := strings.Repeat("s", executorkeep.WordMaxBytes), strings.Repeat("s", executorkeep.SessionIDMaxBytes)
 	return executorkeep.Ending{
 		Outcome: slices.MaxFunc(executorkeep.Outcomes, func(a, b executorkeep.Outcome) int {
 			return len(a) - len(b)
@@ -138,9 +141,9 @@ func worstEnding() executorkeep.Ending {
 			Reason: worst(executorkeep.UnkeptReasonMaxBytes)},
 		WentOn:   true,
 		LastWord: &executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62},
-		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: worst(executorkeep.SessionIDMaxBytes),
+		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: session,
 			Loss: executorkeep.Loss(word)}}, executorkeep.SpentMaxSessions),
-		Unstarted: &executorkeep.Unstarted{Session: worst(executorkeep.SessionIDMaxBytes), Times: executorkeep.UnstartedLimit},
+		Unstarted: &executorkeep.Unstarted{Session: session, Times: executorkeep.UnstartedLimit},
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{{Loss: executorkeep.Loss(word),
 			Instead: executorkeep.Instead(word), LostTurn: worst(executorkeep.TurnIDMaxBytes),
 			OlderTurn: worst(executorkeep.TurnIDMaxBytes), Detail: worst(executorkeep.UnkeptReasonMaxBytes)}},
@@ -149,7 +152,7 @@ func worstEnding() executorkeep.Ending {
 			Hash: objstore.Hash(strings.Repeat("f", 64)), Size: executorkeep.SummarySealedMaxBytes},
 			ContentKey: worst(secrets.MaxStreamKeyIDBytes), At: monday.Add(123456789), Bytes: 1 << 62,
 			Kept: executorkeep.SummaryMaxBytes, Cut: true, Harness: worst(executorkeep.HarnessMaxBytes),
-			Session: worst(executorkeep.SessionIDMaxBytes),
+			Session: session,
 			Place:   executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62}},
 	}.Fit()
 }

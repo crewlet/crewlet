@@ -57,6 +57,7 @@ func threadRecordsOf(root *recordCount, of threadRecords) *threadRecordsCount {
 // Read implements [boxCount]: a record that could not be read fails the read,
 // the others' count still standing.
 func (c *threadRecordsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	return c.read(ctx, box, false)
 }
 
@@ -154,6 +155,7 @@ func (besideThreads) Sources() (streamed, boxed bool) { return true, true }
 // Read implements [sandbox.Counter]: the stream's main-agent steps
 // ([sandbox.RequestCount.Main]) beside every agent's records.
 func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	threads, err := b.threads.Read(ctx, box)
 	steps := b.root.steps()
 	threads.Requests = b.of.besideStream(stream.Main, steps, threads.Requests-steps)
@@ -198,6 +200,7 @@ func (childCounter) Sources() (streamed, boxed bool) { return true, true }
 // Read implements [sandbox.Counter]: a record that could not be read fails the
 // read, the others' count still standing.
 func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	return c.read(ctx, box, stream, false)
 }
 
@@ -472,14 +475,16 @@ func (p Paths) ClaudeAgentRecords() string { return p.WorkDir() + "/claude-agent
 
 // claudeThreads is the part of a run's script, once its session s is settled,
 // that counts the lines every sub-agent's transcript of it holds already and
-// defines what its watcher names them by ([threadsNamed]). BY NAME, NOT find: an
-// image may hold none, and a session files an agent at two places alone.
+// defines what its watcher names them by ([threadsNamed]): no file where one could
+// not be counted or its count not written, so none is named from wrong lines. BY
+// NAME, NOT find: an image may hold none, and a session files an agent at two
+// places alone.
 func claudeThreads(paths Paths) string {
 	q := shellword.Quote
 	lines := q(paths.ClaudeThreadLines())
 	dir := q(paths.ClaudeConfigDir()+"/projects") + `/*/"$s"/subagents`
 	list := `printf '%s\n' ` + dir + `/agent-*.jsonl ` + dir + `/workflows/*/agent-*.jsonl`
 	return unreadRecordShell + `{ ` + list + `; } | { cl=; while IFS= read -r f; do [ -f "$f" ] || continue; ` +
-		`n=$(wc -l < "$f") || cl=1; printf '%s %s\n' "${n##* }" "$f"; done > ` + lines + `; [ -z "$cl" ] || rm -f ` + lines + `; }
+		`n=$(wc -l < "$f") && printf '%s %s\n' "${n##* }" "$f" || cl=1; done > ` + lines + `; [ -z "$cl" ] || rm -f ` + lines + `; }
 ` + threadsNamed(paths, list, "", paths.ClaudeThreadLines(), paths.ClaudeAgentRecords())
 }

@@ -50,7 +50,8 @@ type Meet struct {
 	// engine.
 	ClosedBy    string
 	CloseReason CloseReason
-	// OutcomePosted is where the closing seat posted the outcome.
+	// OutcomePosted is where the outcome was posted, nil while no post the
+	// engine carried cites the meet ([Meet.PostOutcome]).
 	OutcomePosted *Ref
 	Confirmations []Confirmation
 

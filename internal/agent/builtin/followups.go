@@ -202,7 +202,7 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	n := executordomain.NewFollowUp{ID: id, Handle: handle, Turn: turn.RunID,
 		ConversationKey: turn.ConversationKey, Task: argString(args, "task"),
-		WorkingFor: followUpWorkingFor(ceiling)}
+		WorkingFor: followUpWorkingFor(ceiling), WorkItem: turn.WorkItem}
 	var fires executordomain.FollowUpFires
 	faults := readFollowUpTiming(args, now, loc, &n)
 	if faults == nil {

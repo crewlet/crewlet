@@ -15,6 +15,10 @@ import (
 // pull holds.
 const WalkAhead = walkAhead
 
+// ListedName is [listedName], for a case that gives a listing's pull across a
+// link room for so many names.
+const ListedName = listedName
+
 // ReadAhead, PullHeartbeat, QuietWait and FirstPullRemakes are [readAhead],
 // [pullHeartbeat], [quietWait] and [jsapi.FirstPullRemakes], for the cases
 // that hold a read's waits to the floor and to the pulls it can lose.
@@ -30,6 +34,16 @@ const (
 func SwapStream(b *Backend, wrap func(jetstream.Stream) jetstream.Stream) {
 	b.stream = wrap(b.stream)
 }
+
+// SwapClient puts what wrap makes of b's client between b and the broker, so a
+// case can state who leads the stream.
+func SwapClient(b *Backend, wrap func(jetstream.JetStream) jetstream.JetStream) { b.js = wrap(b.js) }
+
+// SetExpiry sets how long one of b's pulls across a link is served.
+func SetExpiry(b *Backend, d time.Duration) { b.expiry = d }
+
+// LeftOutMost is [leftOutMost].
+const LeftOutMost = leftOutMost
 
 // OpenAt is [Open] at timing, so a case that exhausts a lookup's ceiling on
 // purpose spends a fraction of a second rather than the production thirty.
@@ -105,3 +119,10 @@ const (
 	ServedBufferBytes = servedBufferBytes
 	ServedPlainBytes  = objstore.ServedReads * servedGetHeldBytes
 )
+
+// LeftOut settles subjects a listing was not handed ([Backend.leftOut]),
+// calling visited for each it hands on.
+func LeftOut(ctx context.Context, b *Backend, left []string, since uint64, visited func()) error {
+	_, err := b.leftOut(ctx, left, since, func(*jetstream.ObjectInfo) error { visited(); return nil })
+	return err
+}

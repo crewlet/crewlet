@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -154,6 +155,84 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 		got.Meet.CloseReason != "outcome" || got.Meet.Status != "closed" {
 		t.Errorf("the record as served: %+v, want eng objecting, qa declined on conversation_held, "+
 			"closed with an outcome", got.Meet)
+	}
+}
+
+// A MEET SAYS WHAT IT IS ABOUT BY THE KEY PEOPLE KNOW, never the id the record
+// keeps: the page draws the words it is given, and links by the id.
+//
+// Mutation: name the work by its id, or name it by the key of an item that is
+// not the meet's work.
+func TestAMeetNamesItsWorkByItsKey(t *testing.T) {
+	t.Parallel()
+	about := func(work meet.Ref, item *types.WorkItem) *named.Ref {
+		records := meet.NewStore(coordmemory.NewFleet())
+		m := recordMeet(t, records, "lead", []string{"eng"}, meetOpened(), func(m *meet.Meet) {
+			m.Work, m.WorkItem = work, item
+		})
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Meets: records})
+		got := askRaw(t, r, "meets", map[string]any{"state": "all"}).(queries.MeetsAnswer)
+		if len(got.Meets) != 1 || got.Meets[0].ID != m.ID.String() {
+			t.Fatalf("listed %+v, want the one meet", got.Meets)
+		}
+		return got.Meets[0].Work
+	}
+	item := &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-7", Project: "ENG"}
+	for name, c := range map[string]struct {
+		work meet.Ref
+		item *types.WorkItem
+		want *named.Ref
+	}{
+		"its item": {meet.Ref{Kind: named.WorkItem, ID: "t-1"}, item,
+			&named.Ref{Kind: named.WorkItem, ID: "t-1", Text: "ENG-7"}},
+		"another object": {meet.Ref{Kind: named.Page, ID: "p-1"}, item,
+			&named.Ref{Kind: named.Page, ID: "p-1", Text: "p-1"}},
+		"nothing": {meet.Ref{}, nil, nil},
+	} {
+		if got := about(c.work, c.item); (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: the meet is about %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// A MEET SAYS WHERE ITS OUTCOME WAS POSTED IN THE WORDS PEOPLE KNOW THE PLACE
+// BY, which the post's own row holds and the record does not: the row's where it
+// is of the place the record names, else the key of the meet's own task, else
+// the id.
+//
+// Mutation: leave the place's words to the record, or take them from a row of
+// another place.
+func TestAMeetNamesWhereItsOutcomeWasPosted(t *testing.T) {
+	t.Parallel()
+	task, page := meet.Ref{Kind: named.WorkItem, ID: "t-1"}, meet.Ref{Kind: named.Page, ID: "p-1"}
+	for name, c := range map[string]struct {
+		posted meet.Ref
+		rows   []named.Ref
+		want   named.Ref
+	}{
+		"its row": {page, []named.Ref{named.PageRef("p-1", "Release plan")}, named.PageRef("p-1", "Release plan")},
+		"moved since its first row": {task, []named.Ref{named.PageRef("p-1", "Release plan"),
+			named.Item("t-1", "ENG-7")}, named.Item("t-1", "ENG-7")},
+		"another place's row":  {page, []named.Ref{named.PageRef("p-2", "Launch notes")}, named.PageRef("p-1", "p-1")},
+		"its own task, no row": {task, nil, named.Item("t-1", "ENG-7")},
+	} {
+		fleet, a, _ := twoNodes(t)
+		records := meet.NewStore(coordmemory.NewFleet())
+		at := meetOpened()
+		m := recordMeet(t, records, "lead", []string{"eng"}, at, func(m *meet.Meet) {
+			m.Work, m.WorkItem = task, &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-7", Project: "ENG"}
+			m.ClosedAt, m.ClosedBy, m.CloseReason = at.Add(time.Minute), "lead", meet.CloseOutcome
+			m.OutcomePosted = &c.posted
+		})
+		for i, on := range c.rows {
+			publish(t, a, "posted-"+on.ID, at.Add(time.Duration(i+2)*time.Minute),
+				types.MeetOutcomePosted{MeetID: m.ID, Seat: "lead", On: on, TurnID: "turn-lead"})
+		}
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet, Meets: records})
+		got := askRaw(t, r, "meet", map[string]any{"id": m.ID.String()}).(queries.MeetAnswer)
+		if got.Meet == nil || got.Meet.OutcomePosted == nil || *got.Meet.OutcomePosted != c.want {
+			t.Errorf("%s: the meet says its outcome was posted on %+v, want %+v", name, got.Meet, c.want)
+		}
 	}
 }
 

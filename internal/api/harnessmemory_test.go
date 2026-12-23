@@ -51,6 +51,11 @@ func (o *oneHarnessFile) HarnessFile(_ context.Context, handle, harness, path st
 	return o.file, nil
 }
 
+func (o *oneHarnessFile) HarnessUnmerged(_ context.Context, _, _, path, digest string,
+	_ statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	return executordomain.HarnessUnmerged{Path: path, Digest: digest}, nil
+}
+
 func (o *oneHarnessFile) OpenHarnessFile(_ context.Context, f executordomain.HarnessFile) (string, error) {
 	return f.Content, nil
 }

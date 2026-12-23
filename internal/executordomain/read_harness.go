@@ -172,6 +172,11 @@ type HarnessSet struct {
 	Files    []HarnessFile
 	LeftOuts []HarnessLeftOut
 
+	// Unmerged is each text a take left out that is kept beside the set, in path
+	// order without its content, read by [Reader.HarnessSets] alone. Nil is not
+	// read, as LeftOuts is.
+	Unmerged []HarnessUnmerged
+
 	// Version is the set the files are of, whichever node answered: how many
 	// files it holds and the last position one was written at. A write puts that
 	// past every earlier one and a delete leaves one file fewer, so two sets of
@@ -358,6 +363,9 @@ func (r *Reader) HarnessSets(ctx context.Context, handle, after string,
 			if set.LeftOuts, err = readLeftOuts(ctx, tx, handle, harness); err != nil {
 				return err
 			}
+			if set.Unmerged, err = listHarnessUnmerged(ctx, tx, handle, harness); err != nil {
+				return err
+			}
 			if !held.TakeEncoded(set) {
 				out.Next = at
 				return nil
@@ -376,10 +384,10 @@ func (r *Reader) HarnessSets(ctx context.Context, handle, after string,
 }
 
 // nextHarness is the first of handle's harnesses after `after` that keeps a
-// file or names one left out, "" past the last.
+// file, names one left out or keeps an unmerged text, "" past the last.
 func nextHarness(ctx context.Context, tx *sql.Tx, handle, after string) (string, error) {
 	next := ""
-	for _, statement := range []string{harnessNextStatement, harnessNextLeftOutStatement} {
+	for _, statement := range []string{harnessNextStatement, harnessNextLeftOutStatement, harnessNextUnmergedStatement} {
 		var harness string
 		err := tx.QueryRowContext(ctx, statement, handle, after).Scan(&harness)
 		switch {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -3872,7 +3873,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
 	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
-		deliveryOf(req.Events), nil, nil)
+		deliveryOf(req.Events), handsBack(ctx, req), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,
@@ -3882,6 +3883,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Reply:   reply,
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
 		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
+		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
+			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),
 		// Bounded at render: newest endings whole while they fit, the rest
 		// counted ([prompts.EndingsMaxBytes]), frozen on every park.
 		Endings: conversation.endingsBlock(),

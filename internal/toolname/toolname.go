@@ -140,6 +140,10 @@ const WaitForBrowser = "wait_for_browser"
 // the engine hands it to the runner.
 const TrustRepositoryConfig = "trust_repository_config"
 
+// ListSessions lists the calling seat's own turns. The builtins implement it,
+// and a carried-on run's brief names it for the turns it only counts.
+const ListSessions = "list_sessions"
+
 // ReadSession reads a page of one of the calling seat's own kept executor
 // sessions. The builtins implement it; the authority table names its row, and
 // the executor's brief names it to a launch that does not continue the kept

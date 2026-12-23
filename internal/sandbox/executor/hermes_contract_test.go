@@ -145,9 +145,11 @@ hooks["post_tool_call"](tool_name="skill_view", args={"name": sys.argv[2]},
 
 // HERMES'S PLUGIN REPORTS A SKILL LOAD ONLY OF THE FILE AS INSTALLED: a
 // skill_view whose content is the SKILL.md the runner wrote is reported to the
-// skill route by its listed name; one whose file the model rewrote is not.
+// skill route by its listed name; one whose file the model rewrote is not. The
+// file is a real box's, where the launch's shell writes it ([holdRunSkills]).
 //
-// Mutation: report every skill_view, or report by another name, and a row
+// Mutation: report every skill_view, report by another name, or let that shell
+// write a byte more than the text the settings hold the digest of, and a row
 // goes red.
 func TestHermesReportsASkillLoadOnlyOfTheFileAsInstalled(t *testing.T) {
 	t.Parallel()
@@ -163,7 +165,7 @@ func TestHermesReportsASkillLoadOnlyOfTheFileAsInstalled(t *testing.T) {
 	}))
 	t.Cleanup(route.Close)
 	skill := sandbox.Skill{Name: "deploy", Description: "Deploy it.", Body: "Run make deploy."}
-	box := sandbox.NewFakeSandbox("b")
+	_, box := standInBox(t, executor.NewHermes(), nil)
 	p := executor.PathsFor(box)
 	req := sandbox.RunRequest{Skills: []sandbox.Skill{skill},
 		SkillLoads: sandbox.SkillWiring{Server: "crewlet", Tool: "skill", URL: route.URL}}
@@ -171,9 +173,9 @@ func TestHermesReportsASkillLoadOnlyOfTheFileAsInstalled(t *testing.T) {
 	if _, err := (executor.Hermes{}).WriteConfig(t.Context(), box, req, executor.Session{}, p); err != nil {
 		t.Fatal(err)
 	}
-	installed, err := box.ReadFile(t.Context(), p.HermesStage()+"/skills/"+skill.Listed()+"/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
+	installed, err := box.ReadFile(t.Context(), p.HermesSkills()+"/"+skill.Listed()+"/SKILL.md")
+	if err != nil || len(installed) == 0 {
+		t.Fatalf("the launch installed the skill as %q (%v)", installed, err)
 	}
 	dir := t.TempDir()
 	settingsFile := filepath.Join(dir, "settings.json")
@@ -189,14 +191,15 @@ func TestHermesReportsASkillLoadOnlyOfTheFileAsInstalled(t *testing.T) {
 		want int
 	}{{"rewritten", 0}, {"as-installed", 1}} {
 		cmd := exec.Command(python, "-I", "-c", hermesSkillsProbe, plugin, skill.Listed(), filepath.Join(dir, c.file), settingsFile)
-		if out, err := cmd.CombinedOutput(); err != nil {
+		var out []byte
+		if out, err = cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: the plugin's hook: %v: %s", c.file, err, out)
 		}
 		mu.Lock()
 		got := slices.Clone(reports)
 		mu.Unlock()
 		if len(got) != c.want {
-			t.Fatalf("%s: reports %q, want %d", c.file, got, c.want)
+			t.Fatalf("%s: reports %q, want %d; the plugin said %q", c.file, got, c.want, out)
 		}
 	}
 	if reports[0] != `{"skill": "`+skill.Listed()+`"}` {

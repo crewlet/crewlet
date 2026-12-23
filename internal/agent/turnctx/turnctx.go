@@ -117,6 +117,10 @@ type Turn struct {
 	// SAME events the key is, for that reason (inbox.WorkSinceFor).
 	WorkSince time.Time
 
+	// WakeIDs is the events the turn was dispatched for, by id, which its run's row
+	// keeps for a relaunch (internal/sandbox's PendingRun.WakeIDs).
+	WakeIDs []string
+
 	// RebasedTo is the instant every operation id this turn derives carries IN
 	// PLACE OF the start of its seed identity (WorkSince, or the run's start
 	// without a work key); zero when the ids carry that start, i.e. work began

@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -540,9 +541,12 @@ func TestALaunchHandsItsBoxAStoreToStream(t *testing.T) {
 // the runner that launches there. The take's copy is gone before the launch
 // reads, so nothing but the object can have carried it.
 //
+// AND A TEXT THAT BOX LOSES TO ANOTHER RUN'S IS KEPT WITHOUT A SECRET, one its job
+// was handed or one told by its shape: read from its row, which a person is shown.
+//
 // Mutations, each red: seal the store under another path; hand the launch the
 // store as text; apply the change without its store; leave the kept copy out of
-// the box.
+// the box; take the box's files without what its job was handed.
 func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	t.Parallel()
 	e := bootDirectoryNode(t, nil)
@@ -622,6 +626,53 @@ func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(paths.Home, path))
 	if err != nil || !bytes.Equal(got, content) {
 		t.Errorf("the next box holds %d bytes of the store (%v), want the %d taken", len(got), err, len(content))
+	}
+
+	const note, handed = ".claude/projects/crewlet/memory/release.md", "made-up-handed-value-0123456789"
+	theirs, shaped := "the first's\n", "gh"+"p_"+strings.Repeat("aB3dE6", 6)
+	apply := func(launch string, take sandbox.MemoryTake) {
+		t.Helper()
+		left, as, _ := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
+			Harness: executor.ClaudeCodeName, Provenance: executorkeep.TurnProvenance{Turn: uuid.NewString()},
+			Changes: take.Changes, LeftOut: take.LeftOut, Beside: take.Beside, Launch: launch,
+			State: executorkeep.TakeFinal, MintedAt: time.Now()})
+		if as != executorkeep.TakeFinal {
+			t.Fatalf("%s was taken as %q and left out %+v", launch, as, left.Files)
+		}
+	}
+	apply("launch-2", sandbox.MemoryTake{Changes: []executorkeep.FileChange{{Path: note,
+		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
+		Digest: executorkeep.FileDigest(theirs), Size: int64(len(theirs)), Captured: &theirs}}})
+	if err = os.WriteFile(filepath.Join(paths.Home, note),
+		[]byte("the second's\nhanded "+handed+"\nshaped "+shaped+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if take, err = next.TakeMemory(t.Context(), box, []string{handed}, nil, true); err != nil {
+		t.Fatalf("the take of the next box: %v", err)
+	}
+	apply("launch-3", take)
+	var kept []string
+	if err = e.backends.Store.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
+		kept = nil
+		rows, err := tx.QueryContext(t.Context(), "SELECT content FROM executor_harness_unmerged WHERE path = ?", note)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var text string
+			if err = rows.Scan(&text); err != nil {
+				return err
+			}
+			kept = append(kept, text)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 1 || !strings.HasPrefix(kept[0], "the second's\nhanded [REDACTED") ||
+		strings.Contains(kept[0], handed) || strings.Contains(kept[0], shaped) {
+		t.Errorf("the text kept to merge is %q; want the second run's, both secrets out", kept)
 	}
 }
 

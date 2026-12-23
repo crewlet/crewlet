@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // A wake handed to a running run: somebody's message about the work its job is
@@ -142,7 +143,7 @@ func wakeItemID(job, first string) string { return "wake:" + job + ":" + first }
 // [MaxWakeIDBytes] bytes of the id charset, so it is written as itself and the
 // row's worst case holds it (TestTheWholeRowFitsItsBudget).
 func validWakeID(id string) bool {
-	return id != "" && len(id) <= MaxWakeIDBytes && !strings.ContainsFunc(id, outsideIDCharset)
+	return id != "" && len(id) <= MaxWakeIDBytes && !strings.ContainsFunc(id, executorkeep.OutsideIDCharset)
 }
 
 // WakeFiling is one wake to file for a run's job ([PendingStore.FileWake]).

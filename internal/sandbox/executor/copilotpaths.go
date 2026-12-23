@@ -102,6 +102,11 @@ func (p Paths) CopilotRepoInstructions() string { return p.WorkDir() + "/copilot
 // them and none of the home's.
 func (p Paths) CopilotRepoSkills() string { return p.WorkDir() + "/copilot-repo-skills" }
 
+// CopilotTrustAdded records the folder a run's start added to a config.json not
+// known to lie in the box's home, for the script's end, or the clear after a run
+// that was killed, to take out ([copilotUntrust]).
+func (p Paths) CopilotTrustAdded() string { return p.WorkDir() + "/copilot-trust-added.json" }
+
 // CopilotRunInstructions is the run's standing instructions, which its script
 // writes first into [Paths.CopilotInstructions], the home's own after them.
 func (p Paths) CopilotRunInstructions() string { return p.WorkDir() + "/copilot-run-instructions.md" }

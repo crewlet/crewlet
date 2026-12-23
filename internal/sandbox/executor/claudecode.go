@@ -909,6 +909,7 @@ func floorArgs(version string) string {
 // ([claudeSettingsPin]), handed to a release that takes it ([claudePinGate]).
 func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	if req.System != "" {
 		if err := box.WriteFile(ctx, paths.System(), []byte(req.System)); err != nil {
 			return "", fmt.Errorf("executor: writing the system prompt: %w", err)
@@ -1291,6 +1292,12 @@ func (ClaudeCode) layout() archiveLayout { return archiveTar }
 // sendsDefinitions says a resumed Claude Code session sends each loaded tool
 // definition its transcript keeps again ([definitionsSender]).
 func (ClaudeCode) sendsDefinitions() {}
+
+// ownFields are Claude Code's: an `api-request-route` record says which kind of
+// sign-in the session's requests used (`login`, `key`) as its `credential`, and
+// a workflow's journal which call a line is of as its `key` (a digest), by which
+// a workflow started again takes up the answers it already has.
+func (ClaudeCode) ownFields() ownFields { return ownFields{record: []string{"credential", "key"}} }
 
 // charges reports whether member is session's main thread, whose lines after
 // the counted reply the count charges ([carrier.charges], [meterArchive]).

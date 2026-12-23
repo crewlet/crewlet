@@ -1384,13 +1384,13 @@ func TestACopilotRunNeverWritesTheHomesSettings(t *testing.T) {
 }
 
 // noHelperBox is a box no note helper is built for.
-type noHelperBox struct{ sandbox.Sandbox }
+type noHelperBox struct{ homeBox }
 
 func (b noHelperBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	if cmd == noteHelperUname {
 		return sandbox.ExecResult{Stdout: "Plan9 mips\n"}, nil
 	}
-	return b.Sandbox.Exec(ctx, cmd, opts)
+	return b.homeBox.Exec(ctx, cmd, opts)
 }
 
 // A CONFIG COPILOT COULD NOT READ REFUSES THE RUN BEFORE ANYTHING IS WRITTEN:
@@ -1398,12 +1398,13 @@ func (b noHelperBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOpti
 // each naming the file (and the key). A BOX WITH NO NOTE HELPER starts in no
 // checkout, so its engine leaves Copilot trusting no folder there, whatever a
 // link in one may lead to in the box, and on a direct box the person's alone,
-// through a link into the file it leads to.
+// through a link into the file it leads to. IN A FILE KEPT OUTSIDE THE HOME it takes
+// out the workspace's entries alone, and refuses one that trusts config the
+// workspace holds, but on a direct box.
 //
-// Mutations, each red: replace an unreadable file; judge another box's entries
-// by this host's files; leave the entries where no
-// helper sets them; put a file in a link's place; create a file through a link
-// leading nowhere.
+// Mutations, each red: replace an unreadable file; judge another box's entries by
+// this host's files; leave them there; put a file in a link's place; create one
+// through one leading nowhere; set a file outside the home; read its links on this host alone.
 func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 	if copilottrust.MaxBytes != hostbox.MaxCredentialBytes {
 		t.Errorf("a config.json is read to %d bytes, want a login file's bound, %d", copilottrust.MaxBytes, hostbox.MaxCredentialBytes)
@@ -1474,7 +1475,7 @@ func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 			if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := write(t, noHelperBox{box}, paths, placement); err != nil {
+			if err := write(t, noHelperBox{asHomeBox(box)}, paths, placement); err != nil {
 				t.Fatalf("WriteConfig through a linked config.json: %v", err)
 			}
 			if raw, _ := os.ReadFile(target); string(raw) != want {
@@ -1484,8 +1485,86 @@ func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 		if fi, err := os.Lstat(paths.CopilotConfig()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("config.json is no longer a link (%v)", err)
 		}
-		if _, err := os.Lstat(paths.HomeStaged()); !os.IsNotExist(err) {
-			t.Errorf("%s was left behind (%v)", paths.HomeStaged(), err)
+		if left, _ := filepath.Glob(path.Dir(target) + "/.crewlet-home-*"); len(left) > 0 {
+			t.Errorf("the write left its stage %v beside the file", left)
+		}
+	})
+	t.Run("no helper, a config kept outside the home", func(t *testing.T) {
+		box, paths, _ := linked(t, "")
+		if err := os.Remove(paths.CopilotConfig()); err != nil {
+			t.Fatal(err)
+		}
+		away := t.TempDir()
+		target := away + "/config.json"
+		if err := os.Symlink(target, paths.CopilotConfig()); err != nil {
+			t.Fatal(err)
+		}
+		work := sandbox.Workspace(paths.Home)
+		if err := os.MkdirAll(work+"/app", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(work+"/app", away+"/to-app"); err != nil {
+			t.Fatal(err)
+		}
+		const others = `{"a":1,"trustedFolders":["/srv/mine", "rel"`
+		plain, above := others+`]}`, others+`, "`+paths.Home+`"]}`
+		for _, tc := range []struct{ name, content, want, held string }{
+			{"entries of the workspace", others + `, "` + work + `/gone", "` + away + `/to-app"]}`, plain, ".mcp.json"},
+			{"none of the workspace", plain, plain, ".mcp.json"},
+			{"one above a workspace holding no config", above, above, ".github/workflows/ci.yml"},
+			{"one above a workspace holding config", above, above, ".github/hooks/h.json"},
+		} {
+			at := work + "/" + tc.held
+			if err := os.MkdirAll(path.Dir(at), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(at, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, placement := range []sandbox.Placement{sandbox.Container, sandbox.Direct} {
+				if err := os.WriteFile(target, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				before, err := os.Stat(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = write(t, noHelperBox{asHomeBox(box)}, paths, placement)
+				refused := placement == sandbox.Container && strings.Contains(tc.held, "hooks")
+				switch {
+				case !refused && err != nil:
+					t.Errorf("%s, in a %s box: %v", tc.name, placement, err)
+				case refused && (err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) ||
+					!strings.Contains(err.Error(), "the folder "+paths.Home+",") || !strings.Contains(err.Error(), ".github/hooks")):
+					t.Errorf("%s, in a %s box: %v, want a refusal naming the file, the folder and the config", tc.name, placement, err)
+				}
+				if raw, _ := os.ReadFile(target); string(raw) != tc.want {
+					t.Errorf("%s, in a %s box: the linked file = %s, want %s", tc.name, placement, raw, tc.want)
+				}
+				if now, err := os.Stat(target); tc.content == tc.want && (err != nil || !now.ModTime().Equal(before.ModTime())) {
+					t.Errorf("%s, in a %s box: the linked file was written though nothing changes (%v)", tc.name, placement, err)
+				}
+			}
+			if err := os.Remove(at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// One the box may not write refuses the run where an entry has to go, and
+		// only there.
+		for content, refused := range map[string]bool{others + `, "` + work + `/app"]}`: true, plain: false} {
+			if err := os.Remove(target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(target, []byte(content), 0o400); err != nil {
+				t.Fatal(err)
+			}
+			err := write(t, noHelperBox{asHomeBox(box)}, paths, sandbox.Container)
+			if (err != nil) != refused || refused && !strings.Contains(err.Error(), paths.CopilotConfig()) {
+				t.Errorf("a read-only file holding %s: %v, want it refused by name: %v", content, err, refused)
+			}
+			if raw, _ := os.ReadFile(target); string(raw) != content {
+				t.Errorf("a read-only file holding %s now holds %s", content, raw)
+			}
 		}
 	})
 	t.Run("a link leading nowhere", func(t *testing.T) {
@@ -1608,7 +1687,7 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 	}
 	files, dirs := (Copilot{}).artifactFiles(paths), (Copilot{}).artifactDirs(paths)
 	if !slices.Equal(files, []string{paths.CopilotExtensionFresh(), paths.CopilotNotesState(),
-		paths.CopilotNotesState() + ".tmp", paths.CopilotRunInstructions(),
+		paths.CopilotNotesState() + ".tmp", paths.CopilotTrustAdded() + ".next", paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
 		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotSettingsAside(), paths.CopilotEnding(),
@@ -1700,31 +1779,6 @@ func TestACopilotExtensionWithoutItsStateOrGraceIsRefused(t *testing.T) {
 	}
 }
 
-// A session carried from another box continues only between boxes on the one
-// release supported, 1.0.129: a newer or older box or writer, or a release
-// that cannot be read, starts it fresh.
-//
-// Mutation: take the floor as a minimum, as a run's start does — the newer
-// cases continue; read an unreadable release as matching — its case does.
-func TestACopilotSessionContinuesOnlyOnTheReleaseSupported(t *testing.T) {
-	cases := []struct {
-		box, writer string
-		ok          bool
-	}{
-		{"1.0.129", "1.0.129", true},
-		{"1.0.135", "1.0.129", false},
-		{"1.0.129", "1.0.135", false},
-		{"1.0.103", "1.0.129", false},
-		{"1.0.129", "1.0.103", false},
-		{"", "1.0.129", false},
-	}
-	for _, c := range cases {
-		if ok, why := (Copilot{}).Continues(c.box, c.writer); ok != c.ok {
-			t.Errorf("Continues(%s, %s) = %v (%s), want %v", c.box, c.writer, ok, why, c.ok)
-		}
-	}
-}
-
 // A pack carries the conversation and what a resume lists of its checkpoints:
 // events.jsonl, workspace.yaml and checkpoints/, never session.db or its
 // journal, a binary file the archive's text scrub would corrupt, nor the login,
@@ -1802,7 +1856,7 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 	if err := os.WriteFile(to.SessionCarried(), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gate := copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}, to, false) +
+	gate := copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}.by(copilotFloor()), to, false) +
 		`printf '%s\n' "$s" "$k" "$w" "$@"`
 	out, err := exec.Command(sh, "-c", "set --\nv='GitHub Copilot CLI 1.0.129.'\n"+gate).CombinedOutput()
 	if err != nil {
@@ -1818,20 +1872,19 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 	}
 }
 
-// A COPILOT BOX CONTINUES EVEN ITS OWN COPY ONLY ON THE RELEASE SUPPORTED:
-// a box that holds the session, nothing carried, continues it only where its
-// Copilot is exactly the profile's executor floor (1.0.129); a newer,
-// older, pre-release or unreadable one starts the fresh session, saying why,
-// and the engine's own check answers the same.
+// A COPILOT BOX IS HELD TO THE RULE FOR ITS OWN COPY: with nothing carried, one at
+// least as new as the release that wrote it (1.0.129) continues it; an older,
+// pre-release or unreadable one starts the fresh session, saying why, and the
+// engine's own check answers the same.
 //
-// Mutation: drop the release check on the path where the box holds its copy,
-// or answer yes in continuesInPlace, and a row goes red.
-func TestACopilotBoxContinuesItsOwnCopyOnlyOnTheReleaseSupported(t *testing.T) {
+// Mutation: drop the release check on the path where the box holds its copy, and a
+// row goes red.
+func TestACopilotBoxHoldsItsOwnCopyToTheRule(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's session gate", "install a POSIX shell")
 	const id = "66666666-6666-4666-8666-666666666666"
 	for printed, want := range map[string]bool{
-		"GitHub Copilot CLI 1.0.129.": true, "GitHub Copilot CLI 1.0.135.": false,
+		"GitHub Copilot CLI 1.0.129.": true, "GitHub Copilot CLI 1.0.135.": true,
 		"GitHub Copilot CLI 1.0.103.": false, "GitHub Copilot CLI 1.0.129-beta.1.": false, "": false,
 	} {
 		p := Paths{Home: t.TempDir()}
@@ -1843,18 +1896,17 @@ func TestACopilotBoxContinuesItsOwnCopyOnlyOnTheReleaseSupported(t *testing.T) {
 			t.Fatal(err)
 		}
 		gate := "set --\nv=" + shellword.Quote(printed) + "\n" +
-			copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}, p, false) +
+			copilotSessionGate(Session{ID: id, Continues: true, Fresh: "fresh-id"}.by(copilotFloor()), p, false) +
 			`printf '%s\n' "$k" "$w"`
-		out, err := exec.Command(sh, "-c", gate).CombinedOutput()
+		out, err := exec.Command(sh, "-c", gate).Output()
 		if err != nil {
 			t.Fatalf("%q: gate: %v\n%s", printed, err, out)
 		}
 		k, w, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
-		if (k == "yes") != want || (!want && !strings.Contains(w, "continues only on "+copilotFloor())) {
-			t.Errorf("%q: the box's own copy continued %q because %q, want continued %v", printed, k, w, want)
-		}
-		if ok, _ := (Copilot{}).continuesInPlace(releaseOf(printed)); ok != want {
-			t.Errorf("%q: the engine's check answers %v, want %v", printed, ok, want)
+		ok, why := (Copilot{}).Continues(releaseOf(printed), copilotFloor())
+		if (k == "yes") != want || ok != want || w != why {
+			t.Errorf("%q: the box's own copy continued %q because %q, the engine's check %v because %q, want continued %v",
+				printed, k, w, ok, why, want)
 		}
 	}
 	if copilotFloor() == "" {

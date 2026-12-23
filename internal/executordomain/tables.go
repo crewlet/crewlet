@@ -17,6 +17,9 @@ var ReproducibleTables = []string{
 
 	// The other conversations an ended turn served, each reading its row.
 	"executor_session_serves",
+	// The ended turns whose row a later end took, as a waiting run is told
+	// them, and the conversations that no longer read one they served.
+	"executor_ended_turns", "executor_ended_serves",
 
 	// The media objects a turn's row names, which go with its object.
 	"executor_session_media",
@@ -30,10 +33,10 @@ var ReproducibleTables = []string{
 	"executor_followups",
 
 	// A seat's harness files, the turn that wrote each entry, what each
-	// such turn had read, what each of a set's newest takes left out, and when
-	// each file it lost went.
+	// such turn had read, what each of a set's newest takes left out, when each
+	// file it lost went, and each text no run has merged yet.
 	"executor_harness_files", "executor_harness_entries", "executor_harness_turns",
-	"executor_harness_left_out", "executor_harness_removals",
+	"executor_harness_left_out", "executor_harness_removals", "executor_harness_unmerged",
 
 	// The node gate's table and the reanchor's audit row.
 	"executor_evictions", "executor_log_generations",

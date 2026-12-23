@@ -96,7 +96,8 @@ type WorkItemBasis string
 // The rules that can charge a turn to an item.
 const (
 	// BasisTrigger: the event that woke the turn names the item — a
-	// tracker assignment, a comment, a vendor issue's webhook.
+	// tracker assignment, a comment, a pickup, a vendor issue's webhook, a
+	// follow-up its seat scheduled while on one.
 	BasisTrigger WorkItemBasis = "trigger"
 
 	// BasisCalledBy: the turn hears a meet's message, and inherits the item

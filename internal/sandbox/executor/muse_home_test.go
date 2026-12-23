@@ -37,10 +37,10 @@ cp "$HOME/.config/muse/settings.json" "$HOME/observed.settings"
 // `--no-foreign-personal-context`. As `muse exec` starts each is there, the
 // home's settings with the run's instructions set in them, telemetry off as
 // `-c`; its notes plugin (its hook) replaces an earlier one; its MCP server is
-// added beside the home's after the last run's goes, and taken out once Muse
-// exits; its skills replace an earlier run's `crewlet:*`. Mutations, each red:
-// clear a home place again; restore the flag; write the settings whole; drop
-// the plugin's removal, the servers' (either end) or the skills' clear.
+// added beside the home's after a killed run's settings are put back, and the
+// home's own are back whole once Muse exits; its skills sit beside the home's,
+// another box's `crewlet:` one too. Mutations, each red: clear a home place or
+// every `crewlet:` skill; restore the flag; drop the plugin's removal or a put-back.
 func museLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 	p := executor.PathsFor(box)
@@ -55,10 +55,10 @@ func museLoads(t *testing.T) {
 	plantFile(t, p.MuseInstalled(), `{"version":1,"plugins":{"home":{"enabled":true}}}`)
 	settings := `{"schema_version":1,"provider_retry":{"max_retries":3},` +
 		`"mcpServers":{"home":{"type":"stdio","command":"home-server"}}}`
+	plantFile(t, p.MuseHeldSettings(), settings)
 	plantFile(t, p.MuseSettings(), strings.Replace(settings, `"mcpServers":{`,
 		`"mcpServers":{"crewlet-0ld000":{"type":"http","url":"http://e/mcp/OLD-TOKEN"},`, 1))
-	plantFile(t, p.MuseSkills()+"/crewlet:earlier/SKILL.md", "an earlier run's\n")
-	plantFile(t, p.MuseServersAdded(), "crewlet-0ld000\n")
+	plantFile(t, p.MuseSkills()+"/crewlet:earlier/SKILL.md", "another box's\n")
 
 	runObserved(t, runner, box, sandbox.RunRequest{Brief: "x", System: "SEAT", Skills: handedSkills(),
 		SkillLoads: skillWiring(),
@@ -76,8 +76,8 @@ func museLoads(t *testing.T) {
 			t.Errorf("the run's own skill %s was not there beside the home's", s.Listed())
 		}
 	}
-	if slices.Contains(files, "./.agents/skills/crewlet:earlier/SKILL.md") {
-		t.Error("an earlier run's skill crewlet:earlier was still there")
+	if !slices.Contains(files, "./.agents/skills/crewlet:earlier/SKILL.md") {
+		t.Error("crewlet:earlier, a skill this box never wrote, was gone")
 	}
 	var got, want map[string]any
 	if err := json.Unmarshal([]byte(boxFile(t, box, box.Home()+"/observed.settings")), &got); err != nil {
@@ -101,7 +101,7 @@ func museLoads(t *testing.T) {
 	_, added, _ := strings.Cut(calls, "mcp add-json ")
 	added, _, _ = strings.Cut(added, " ")
 	for _, step := range []string{"plugins remove crewlet-notes", "plugins install " + p.MuseNotesPlugin(),
-		"plugins approve crewlet-notes", "mcp add-json crewlet-", "exec ", "mcp remove " + added + " --user"} {
+		"plugins approve crewlet-notes", "mcp add-json crewlet-", "exec "} {
 		at := strings.Index(calls, step)
 		if at <= last {
 			t.Fatalf("%q is not after the step before it in the calls:\n%s", step, calls)
@@ -111,8 +111,8 @@ func museLoads(t *testing.T) {
 	if added == "crewlet-0ld000" || strings.Contains(calls, "crewlet-0ld000") {
 		t.Errorf("the run added or removed the last run's server by muse, want it gone before:\n%s", calls)
 	}
-	if got := boxFile(t, box, p.MuseServersAdded()); got != "" {
-		t.Errorf("the record of the servers added holds %q after the run, want them all taken out", got)
+	if got := boxFile(t, box, p.MuseSettings()); got != settings {
+		t.Errorf("the home's settings read %s after the run, want the home's own %s", got, settings)
 	}
 }
 
@@ -166,51 +166,69 @@ func TestAMuseRunKeepsTheHomesOwnStandingInstructions(t *testing.T) {
 
 // A KILLED MUSE RUN'S LEFTOVERS GO AT THE NEXT START. A run killed before its
 // script put the home's settings back leaves its servers and its standing
-// instructions in them; the clear before the next run takes the servers out
-// and puts the home's own append back (or none, where it had none), keeping
-// every other key, an edit made since included, and no held copy stays.
+// instructions in them; the clear before the next run puts the home's own
+// back whole, through a link where the home keeps one, and no held copy stays.
 //
-// Mutations, each red: skip the append's return in the clear; keep the held
-// copy; write the held copy whole over the file.
+// Mutation: leave Muse's put-back out of the clear.
 func TestAKilledMuseRunsInstructionsLeaveTheHomeAtTheNextStart(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name, held, want string
-	}{
-		{name: "the home's own append",
-			held: `{"schema_version":1,"run":{"system_prompt_append":"HOME"}}`,
-			want: `{"provider_retry":{"max_retries":5},"run":{"system_prompt_append":"HOME"},"schema_version":1}`},
-		{name: "no append of the home's", held: `{"schema_version":1}`,
-			want: `{"provider_retry":{"max_retries":5},"schema_version":1}`},
-		{name: "no settings of the home's", held: "",
-			want: `{"provider_retry":{"max_retries":5},"schema_version":1}`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("linked %t", linked), func(t *testing.T) {
 			t.Parallel()
 			runner, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 			p := executor.PathsFor(box)
-			plantFile(t, p.MuseHeldSettings(), c.held)
-			plantFile(t, p.MuseServersAdded(), "crewlet-0ld000\n")
-			plantFile(t, p.MuseSettings(), `{"schema_version":1,"run":{"system_prompt_append":"HOME\n\nSEAT"},`+
-				`"provider_retry":{"max_retries":5},"mcpServers":{"crewlet-0ld000":{"url":"http://e/mcp/OLD-TOKEN"}}}`)
+			const held = `{"schema_version":1,"run":{"system_prompt_append":"HOME"}}`
+			live := p.MuseSettings()
+			if linked {
+				live = box.Home() + "/dotfiles/muse-settings.json"
+				plantFile(t, live, "")
+				if err := os.MkdirAll(filepath.Dir(p.MuseSettings()), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(live, p.MuseSettings()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plantFile(t, p.MuseHeldSettings(), held)
+			plantFile(t, live, `{"schema_version":1,"run":{"system_prompt_append":"HOME\n\nSEAT"},`+
+				`"mcpServers":{"crewlet-0ld000":{"url":"http://e/mcp/OLD-TOKEN"}}}`)
 			if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 				t.Fatalf("the clear: %v", err)
 			}
-			var got map[string]any
-			if err := json.Unmarshal([]byte(boxFile(t, box, p.MuseSettings())), &got); err != nil {
-				t.Fatalf("the home's settings after the clear: %v", err)
+			if got := boxFile(t, box, live); got != held {
+				t.Errorf("the home's settings read %s after the clear, want its own %s", got, held)
 			}
-			if servers, _ := got["mcpServers"].(map[string]any); len(servers) == 0 {
-				delete(got, "mcpServers")
+			if fi, err := os.Lstat(p.MuseSettings()); linked && (err != nil || fi.Mode()&os.ModeSymlink == 0) {
+				t.Errorf("the home's link to its settings is gone (%v)", err)
 			}
-			if out, _ := json.Marshal(got); string(out) != c.want {
-				t.Errorf("the home's settings read %s after the clear, want %s", out, c.want)
-			}
-			for _, f := range []string{p.MuseHeldSettings(), p.MuseServersAdded()} {
-				if _, err := os.Stat(f); !os.IsNotExist(err) {
-					t.Errorf("%s is still there after the clear (%v)", f, err)
-				}
+			if _, err := os.Stat(p.MuseHeldSettings()); !os.IsNotExist(err) {
+				t.Errorf("the held copy is still there after the clear (%v)", err)
 			}
 		})
+	}
+}
+
+// A KILLED MUSE RUN'S PLUGIN RECORDS COME BACK AS THE HOME HELD THEM: the
+// run's remove and install of its plugin drop a person's reject of a hook and
+// approve the run's own; killed, it leaves the home's settings so, and the
+// next run's clear, whichever harness it drives, puts them back as the hold
+// took them: the person's reject back, the run's approvals gone, every other
+// capability as the person had it. The row plants what the killed run leaves.
+//
+// Mutation: leave Muse's put-back out of the clear, and this goes red.
+func TestAKilledMuseRunsPluginRecordsComeBackAsTheHomeHeldThem(t *testing.T) {
+	t.Parallel()
+	_, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
+	p := executor.PathsFor(box)
+	const own = `{"runtime_capabilities":{"plugin:crewlet-notes:hook:posttooluse-checkouts":{"enabled":false},` +
+		`"plugin:other:hook:x":{"enabled":false}}}`
+	plantFile(t, p.MuseHeldSettings(), own)
+	plantFile(t, p.MuseSettings(), `{"runtime_capabilities":{"plugin:crewlet-notes:hook:stop":{"enabled":true},`+
+		`"plugin:other:hook:x":{"enabled":false}}}`)
+	if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatalf("the next run's clear: %v", err)
+	}
+	if got := boxFile(t, box, p.MuseSettings()); got != own {
+		t.Errorf("after the next run's clear the home's settings are %s, want them as the home held them, %s", got, own)
 	}
 }

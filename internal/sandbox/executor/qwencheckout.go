@@ -40,7 +40,7 @@ var qwenFiringLimit = 192 << 10
 // beside the run, and ~/.qwen/skills.
 func (QwenCode) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.QwenCheckouts(), helper: paths.QwenNoteHelper(), launch: paths.QwenCheckoutLaunch(),
-		agentsFrom: paths.QwenContextHomes(), held: paths.QwenHomeInstructions(),
+		agentsFrom: paths.QwenContextHomes(), listFrom: qwenContextNames(paths), held: paths.QwenHomeInstructions(),
 		sections: paths.QwenCheckoutSections(), skills: paths.QwenDir() + "/skills", copied: paths.QwenCheckoutSkills()}
 }
 
@@ -48,12 +48,10 @@ var _ homeKeeper = QwenCode{}
 
 // homeRestore puts the home's own QWEN.md back, removes the checkouts' copies
 // ([checkoutHome.restore]) and the chats placed for the dream ([qwenUnplace]),
-// dropping a skip log no script printed, and removes the debug log a run
-// recorded ([qwenDebuggedGone]): as a run ends, and by the clear before every
-// run whichever harness it runs.
+// and removes the debug log a run recorded ([qwenDebuggedGone]): as a run ends,
+// and by the clear before every run whichever harness it runs.
 func (q QwenCode) homeRestore(p Paths) string {
-	h := q.checkoutHome(p)
-	return everyStep(h.restore(), h.dropSkipped(), qwenDebuggedGone(p), qwenUnplace(p))
+	return everyStep(q.checkoutHome(p).restore(), qwenDebuggedGone(p), qwenUnplace(p))
 }
 
 // writeQwenCheckouts writes what a Qwen Code run hands its checkouts with: the
@@ -93,19 +91,26 @@ func qwenCheckoutsEntry(paths Paths) map[string]any {
 // qwenCheckoutsGate is the part of a run's script that hands its checkouts'
 // instructions and skills before Qwen Code starts ([checkoutHome.gate], which
 // sets hk where the helper ran), the home's own put back however the script
-// ends, a teardown's signal included, after what the hook left out is said.
+// ends, a teardown's signal included, and what the hook left out said.
 // The run's helper first names the context files context.fileName settles
 // on, in the launch config and the home's list (qwen_helper.mjs `checkouts`),
 // its line where they are none going into the skip log
 // ([qwenBlankNamesSaid]).
 func qwenCheckoutsGate(paths Paths) string {
 	h := QwenCode{}.checkoutHome(paths)
-	q := shellword.Quote
-	return "qrestore() { " + h.saySkipped() + "; " + QwenCode{}.homeRestore(paths) + `; [ -z "${qd-}" ] || qrgone; }; trap qrestore EXIT` + "\n" +
+	return "qrestore() { " + h.ended(QwenCode{}.homeRestore(paths)) + `; [ -z "${qd-}" ] || qrgone; }; trap qrestore EXIT` + "\n" +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 143' TERM; trap 'end "$harness"; qrestore; trap - EXIT; exit 130' INT; ` +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 129' HUP` + "\n" +
-		"qn=$(node " + q(paths.QwenHelper()) + " checkouts " + q(paths.QwenContextHomes()) + " " +
-		q(paths.QwenCheckoutLaunch()) + " < /dev/null) || exit 1\n" + h.gate() + qwenBlankNamesSaid(h)
+		"qn=$(" + h.listFrom + ") || exit 1\n" + h.gate() + qwenBlankNamesSaid(h)
+}
+
+// qwenContextNames is the shell by which the run's helper names the context
+// files context.fileName settles on, in the home's list and the launch config
+// ([Paths.QwenContextHomes]); run again, it changes neither.
+func qwenContextNames(paths Paths) string {
+	q := shellword.Quote
+	return "node " + q(paths.QwenHelper()) + " checkouts " + q(paths.QwenContextHomes()) + " " +
+		q(paths.QwenCheckoutLaunch()) + " < /dev/null"
 }
 
 // qwenBlankNamesSaid is the shell putting the helper's line on blank-only

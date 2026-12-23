@@ -305,6 +305,41 @@ func TestAnIssuedDocumentIsScrubbedByEveryStringItHolds(t *testing.T) {
 	})
 }
 
+// A LOGIN KEPT AS A LINK IS SCRUBBED AS IT IS NOW, in the home and beyond it: a
+// box's login file may be a link, and what its harness refreshed is where it
+// leads. One that cannot be read refuses the capture, naming the login.
+//
+// Mutation: read the login through the box's own contract, and every linked
+// one refuses; pass over one that cannot be read, and the loop is scrubbed of
+// less.
+func TestALoginKeptAsALinkIsReadForTheScrub(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		const login = ".claude/.credentials.json"
+		rig, _, _ := keepingRig(t)
+		run := rig.launchKept(t, "t1")
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken},
+			Logins: map[string]string{login: filepath.Join(t.TempDir(), "no-login")}})
+		box := rig.provider.Box(run.SandboxID)
+		at := boxLoginPath(box, login)
+		for name, target := range map[string]string{"in the home": box.Home() + "/dotfiles/login.json",
+			"beyond": "/srv/dotfiles/login.json"} {
+			box.PlantInPlace(target, []byte(`{"accessToken":"refreshed `+name+`"}`))
+			box.LinkInPlace(at, target)
+			scrub, err := rig.coordinator.scrubValues(t.Context(), rig.get("t1"), box)
+			if err != nil || !slices.Contains(scrub, "refreshed "+name) {
+				t.Errorf("a login linked %s is scrubbed by %q (%v), want what its harness refreshed there",
+					name, scrub, err)
+			}
+		}
+		box.LinkInPlace(at, at)
+		if _, err := rig.coordinator.scrubValues(t.Context(), rig.get("t1"), box); !errors.Is(err, ErrHandedUnknown) ||
+			!strings.Contains(err.Error(), login) {
+			t.Errorf("a login linked to itself = %v, want the capture refused naming it", err)
+		}
+	})
+}
+
 // A RENEWED VALUE STAYS UNTIL ITS ISSUER'S CLOCK IS PAST ITS EXPIRY too: the
 // expiry is the issuer's instant, the drop is judged on the node's clock, and
 // the two may stand twice objstore.AssumedClockSkew apart with no clock_skew
@@ -550,7 +585,7 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 					t.Errorf("writing the renewal: %v", err)
 				}
 			},
-			Record: rig.coordinator.RecordHanded,
+			Record: rig.coordinator.RecordHanded, Hold: rig.coordinator.HoldBox,
 		})
 		if err != nil {
 			t.Fatalf("NewWaiter: %v", err)
@@ -609,7 +644,7 @@ func TestARenewalTheStoreDidNotAnswerIsKeptOutOfTheBox(t *testing.T) {
 					t.Errorf("writing the renewal: %v", err)
 				}
 			},
-			Record: rig.coordinator.RecordHanded,
+			Record: rig.coordinator.RecordHanded, Hold: rig.coordinator.HoldBox,
 		})
 		if err != nil {
 			t.Fatalf("NewWaiter: %v", err)

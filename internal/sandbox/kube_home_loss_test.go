@@ -649,7 +649,7 @@ func TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt(t *testing.T) {
 			old, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code",
 				MemoryLaunch: tc.record, BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
 			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
-			node.RevertsSetup(t, "m-1")
+			node.RevertsSetup(t, "m-1", nil)
 			made := podsMade(f)
 			uses.down.Store(tc.away)
 			uses.reads.Store(0)
@@ -680,14 +680,14 @@ func TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt(t *testing.T) {
 }
 
 // A BOX KEPT ON A NODE'S DISK IS NEVER ASKED OF THE KUBERNETES CELL: a cluster
-// that does not answer fails neither its lead's read nor its count. A turn
-// whose end named no node may have left a home there, so that cluster's
-// silence is the read's error, and its next turn is counted `failed`; so is
-// one whose lead was read while the cell could not be, though it answers by
-// the take.
+// that does not answer fails neither its lead's read nor its count, and is not
+// asked. A turn whose end named no node may have left a home there, so that
+// cluster's silence is the read's error; and a next turn whose lead was read
+// before the home was kept is counted `failed`.
 //
-// Mutation: ask the cell whatever the end named, or count a launch with no
-// lead for a home waiting there `not_kept`, and this goes red.
+// Mutation: ask the cell whatever the end named, at the lead's read or at the
+// take, or count a launch with no lead for a home waiting there `not_kept`, and
+// this goes red.
 func TestABoxKeptOnANodesDiskIsNotAskedOfTheCell(t *testing.T) {
 	t.Parallel()
 	f := newKeptKube(t)
@@ -700,21 +700,26 @@ func TestABoxKeptOnANodesDiskIsNotAskedOfTheCell(t *testing.T) {
 		t.Errorf("a launch with no lead for the home waiting = %q, counted %q; want failed", loss, counted)
 	}
 	node.NoLead = false
-	onClaims(f, "list", func(k8stesting.Action) (bool, error) { return true, errors.New("the API server is away") })
+	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, 2*time.Second, time.Hour, time.Second, time.Hour)
+	var asked atomic.Int64
+	onClaims(f, "list", func(k8stesting.Action) (bool, error) {
+		asked.Add(1)
+		return true, errors.New("the API server is away")
+	})
 	if err := node.LeadRead(t, "t1", "node-9"); err != nil {
 		t.Errorf("the lead's read of a box node-9 keeps = %v, want the cell not asked", err)
 	}
-	if err := node.LeadRead(t, "t1", ""); err == nil {
-		t.Error("the lead's read of a home the cell could not be asked for answered no error")
-	}
-	if loss, counted := node.Take(t, "t1", "t3", conversing("t3")); loss != executorkeep.BoxFailed ||
-		counted != "fresh/failed" {
-		t.Errorf("the take of a home the cell could not be asked for = %q, counted %q; want failed", loss, counted)
-	}
 	node.KeptOn = "node-9"
-	if loss, counted := node.Take(t, "t1", "t4", conversing("t4")); loss != executorkeep.BoxElsewhere ||
+	if loss, counted := node.Take(t, "t1", "t3", conversing("t3")); loss != executorkeep.BoxElsewhere ||
 		counted != "fresh/elsewhere" {
 		t.Errorf("the take of a box node-9 keeps = %q, counted %q; want elsewhere", loss, counted)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the cell was asked %d times for a box node-9 keeps, want never", n)
+	}
+	if err := node.LeadRead(t, "t1", ""); err == nil || asked.Load() == 0 {
+		t.Errorf("the lead's read of a home the cell could not be asked for = %v after %d calls, want its error",
+			err, asked.Load())
 	}
 }
 

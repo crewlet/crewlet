@@ -73,13 +73,12 @@ func crossesTheRouter(t *testing.T, spec *opSpec, result any) int {
 // builds after the hop (queries.SeatHarnessFileViewMaxBytes). One file, its
 // content inline at a record's cap and a set's every entry on it at theirs
 // (`executor.harness_file`), and a page of one set of every file a set holds,
-// its entries spread over them and every take's left-outs it keeps at their
-// widest (`executor.harness_sets`), each within
+// its entries spread over them, every take's left-outs and every text not merged yet
+// it keeps at their widest (`executor.harness_sets`), and one such text, each within
 // statelog.AnswerBytes sealed, half the reply a message carries. A file kept
 // in an object is opened on the API node and crosses no router.
 //
-// Mutation: raise a file's inline cap, a set's entries, files or takes, or a
-// turn's authors past what the answer holds, and a check goes red.
+// Mutation: raise any of those caps past what the answer holds.
 func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 	t.Parallel()
 	maxPath := strings.Repeat("<", executorkeep.HarnessPathMaxBytes)
@@ -103,6 +102,15 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 	for range executorkeep.HarnessLeftOutTakes {
 		set.LeftOuts = append(set.LeftOuts, left)
 	}
+	read := set.Files[0].Entries[0]
+	for i := range executorkeep.HarnessUnmergedMax {
+		set.Unmerged = append(set.Unmerged, executordomain.HarnessUnmerged{Path: maxPath,
+			Kind: executorkeep.FileInstructions, Digest: fmt.Sprintf("%064d", i), Size: executorkeep.HarnessFileMaxBytes,
+			Turn: strings.Repeat("t", executorkeep.TurnIDMaxBytes), Provenance: read.Provenance, KeptAt: left.At})
+	}
+	text := set.Unmerged[0]
+	text.Content = strings.Repeat("<", executordomain.HarnessInlineMaxBytes/6)
+	crossesTheRouter(t, opExecutorHarnessUnmerged.spec, text)
 	page := crossesTheRouter(t, opExecutorHarnessSets.spec,
 		executordomain.HarnessPage{Sets: []executordomain.HarnessSet{set}, Next: set.Harness})
 	t.Logf("sealed at their caps: a file %d bytes, a page of one set %d, of %d", file, page, statelog.AnswerBytes)

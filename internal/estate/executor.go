@@ -35,6 +35,8 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.Head, error)
 	Searched(ctx context.Context, handle, conversationKey, harness string,
 		kept executorkeep.SearchedKept, fresh statelog.Freshness) (executordomain.SearchedHeads, error)
+	EndedSince(ctx context.Context, ask executordomain.EndedSinceAsk,
+		fresh statelog.Freshness) (executordomain.EndedSince, error)
 	Session(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
 	Sessions(ctx context.Context, handle, cursor string, limit int,
@@ -55,6 +57,8 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.HarnessPage, error)
 	HarnessFile(ctx context.Context, handle, harness, path string,
 		fresh statelog.Freshness) (executordomain.HarnessFile, error)
+	HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+		fresh statelog.Freshness) (executordomain.HarnessUnmerged, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
@@ -86,6 +90,8 @@ type ExecutorWriter interface {
 		handle, harness, path string, with []string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
+	RemoveHarnessUnmerged(ctx context.Context, c executordomain.Call,
+		handle, harness, path, digest string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
 		n executordomain.NewBoxArchive) (statelog.Result, error)
 	TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
@@ -173,6 +179,24 @@ var opExecutorSearched = define("executor.searched", opRead, executorDomain, fal
 		}
 		return r.Searched(ctx, a.Handle, a.ConversationKey, a.Harness, a.Kept, a.Fresh)
 	}).cappedAt(executorkeep.SearchedMaxSessions, executordomain.SessionRowMaxBytes)
+
+type executorEndedSinceArgs struct {
+	Ask   executordomain.EndedSinceAsk
+	Fresh statelog.Freshness
+}
+
+// The turns of a seat that ended while one of its runs waited, which that
+// run's next brief tells: a relaunch asks `linearizable`, as it reads its own
+// row. An older data node answers it unknown, unserved, and the router asks the
+// next.
+var opExecutorEndedSince = define("executor.ended_since", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorEndedSinceArgs) (executordomain.EndedSince, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.EndedSince{}, err
+		}
+		return r.EndedSince(ctx, a.Ask, a.Fresh)
+	}).cappedAt(executordomain.MaxEndedSince, executordomain.SessionRowMaxBytes)
 
 type executorSessionArgs struct {
 	Handle string
@@ -360,6 +384,24 @@ var opExecutorHarnessFile = define("executor.harness_file", opRead, executorDoma
 		return r.HarnessFile(ctx, a.Handle, a.Harness, a.Path, a.Fresh)
 	}).oneAnswer()
 
+type executorHarnessUnmergedArgs struct {
+	Handle  string
+	Harness string
+	Path    string
+	Digest  string
+	Fresh   statelog.Freshness
+}
+
+// One text of a file no run has merged yet, always inline within a record.
+var opExecutorHarnessUnmerged = define("executor.harness_unmerged", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessUnmergedArgs) (executordomain.HarnessUnmerged, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessUnmerged{}, err
+		}
+		return r.HarnessUnmerged(ctx, a.Handle, a.Harness, a.Path, a.Digest, a.Fresh)
+	}).oneAnswer()
+
 type executorBoxArchiveArgs struct {
 	Handle string
 	Turn   string
@@ -541,6 +583,24 @@ var opExecutorRemoveHarnessEntry = define("executor.remove_harness_entry", opIde
 			return executordomain.HarnessResult{}, err
 		}
 		return w.RemoveHarnessEntry(ctx, a.Call, a.Handle, a.Harness, a.Path, a.Key)
+	}).byEngine()
+
+type executorHarnessDropArgs struct {
+	Call    executordomain.Call
+	Handle  string
+	Harness string
+	Path    string
+	Digest  string
+}
+
+var opExecutorRemoveHarnessUnmerged = define("executor.remove_harness_unmerged", opIdempotentWrite,
+	executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessDropArgs) (executordomain.HarnessResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.HarnessResult{}, err
+		}
+		return w.RemoveHarnessUnmerged(ctx, a.Call, a.Handle, a.Harness, a.Path, a.Digest)
 	}).byEngine()
 
 type executorNameBoxArgs struct {
@@ -752,6 +812,13 @@ func (x ExecutorReads) Session(ctx context.Context, handle, turn string,
 	return call(ctx, x.r, opExecutorSession, nil, executorSessionArgs{Handle: handle, Turn: turn, Fresh: fresh})
 }
 
+// EndedSince answers the turns of a seat that ended while one of its runs
+// waited, at the level fresh asks for ([executordomain.Reader.EndedSince]).
+func (x ExecutorReads) EndedSince(ctx context.Context, ask executordomain.EndedSinceAsk,
+	fresh statelog.Freshness) (executordomain.EndedSince, error) {
+	return call(ctx, x.r, opExecutorEndedSince, nil, executorEndedSinceArgs{Ask: ask, Fresh: fresh})
+}
+
 // Sessions answers one page of a seat's rows, the latest begun first.
 func (x ExecutorReads) Sessions(ctx context.Context, handle, cursor string, limit int,
 	fresh statelog.Freshness) (executordomain.Page, error) {
@@ -848,6 +915,13 @@ func (x ExecutorReads) HarnessFile(ctx context.Context, handle, harness, path st
 	fresh statelog.Freshness) (executordomain.HarnessFile, error) {
 	return call(ctx, x.r, opExecutorHarnessFile, nil,
 		executorHarnessFileArgs{Handle: handle, Harness: harness, Path: path, Fresh: fresh})
+}
+
+// HarnessUnmerged answers one text of a seat's harness file no run has merged yet.
+func (x ExecutorReads) HarnessUnmerged(ctx context.Context, handle, harness, path, digest string,
+	fresh statelog.Freshness) (executordomain.HarnessUnmerged, error) {
+	return call(ctx, x.r, opExecutorHarnessUnmerged, nil, executorHarnessUnmergedArgs{Handle: handle,
+		Harness: harness, Path: path, Digest: digest, Fresh: fresh})
 }
 
 // BoxArchive answers the sealed box a turn left, at the level fresh asks for.
@@ -971,6 +1045,13 @@ func (x ExecutorWrites) RemoveHarnessEntry(ctx context.Context, c executordomain
 	handle, harness, path, key string) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessEntry, nil,
 		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, Key: key}))
+}
+
+// RemoveHarnessUnmerged removes one text of a seat's harness file no run has merged yet.
+func (x ExecutorWrites) RemoveHarnessUnmerged(ctx context.Context, c executordomain.Call,
+	handle, harness, path, digest string) (executordomain.HarnessResult, error) {
+	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessUnmerged, nil,
+		executorHarnessDropArgs{Call: c, Handle: handle, Harness: harness, Path: path, Digest: digest}))
 }
 
 // harness observes a harness write's position as the next read's floor.

@@ -179,7 +179,8 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 	if l.conversation != nil {
 		// THE TURN'S FIRST LAUNCH: the head its dispatch read, which no
 		// record or row of the turn exists yet to say anything more of.
-		return keptBoxBasis(ctx, rt.coordinator, l.engine, l.boxAsker(), l.conversation.basis(restores)), nil
+		return keptBoxBasis(ctx, l.boxesLeft(rt.coordinator, manager), l.engine, l.boxAsker(),
+			l.conversation.basis(restores)), nil
 	}
 	continued, why := rt.coordinator.ContinuedCapture(ctx, l.turn.RunID, restores)
 	if base := continued.Base; base != nil {
@@ -189,7 +190,8 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		basis.KeptTurn, basis.CopyNextRequest = continued.KeptTurn, continued.CopyNextRequest
 		basis.CopyPlain = continued.CopyPlain
 		basis.NotContinued = continued.NotContinued
-		return keptBoxBasis(ctx, rt.coordinator, l.engine, l.boxAsker(), basis), continued.Summary
+		return keptBoxBasis(ctx, l.boxesLeft(rt.coordinator, manager), l.engine, l.boxAsker(), basis),
+			continued.Summary
 	}
 	if why != "" {
 		// THE SESSION THE TURN KEEPS, or else the base it froze, where the
@@ -539,6 +541,37 @@ type boxesLeft interface {
 	SealedBoxOf(ctx context.Context, handle, turn string) (executorkeep.BoxArchiveRow, bool, error)
 }
 
+// seatBoxesLeft is the coordinator's boxes left as one seat's launch reads them.
+type seatBoxesLeft struct {
+	*sandbox.Coordinator
+	by sandbox.HomeReader
+}
+
+func (s seatBoxesLeft) KeptBoxOf(ctx context.Context, turn, keptOn string) (sandbox.KeptBox, bool, error) {
+	return s.Coordinator.KeptBoxOf(ctx, turn, keptOn, s.by)
+}
+
+// boxesLeft is coordinator's boxes left as this launch reads them, over the
+// cells its chain can land in: those of the members that can take a run now
+// first, in chain order, as [agentLauncher.member] picks, then of those sitting
+// out. The first is the cell the launch takes unless a member's plan is spent or
+// comes back before it picks.
+func (l *agentLauncher) boxesLeft(coordinator *sandbox.Coordinator, manager *sandbox.Manager) seatBoxesLeft {
+	// A CHAIN THAT CANNOT BE WALKED names no cell, and its launch is refused.
+	members, _ := executorRunners(l.company, l.seat, manager)
+	var ready, sitting []sandbox.Placement
+	for _, m := range members {
+		cell := memberCell(l.company, manager, m.Key)
+		if m.Provider.(*harness.Provider).SittingOut() == nil {
+			ready = append(ready, cell)
+		} else {
+			sitting = append(sitting, cell)
+		}
+	}
+	return seatBoxesLeft{coordinator, sandbox.HomeReader{Cells: append(ready, sitting...),
+		Fence: l.fence, Draining: l.draining()}}
+}
+
 // keptBoxBasis is basis with the box its conversation's last turn left, where
 // this node keeps it for the launch to take ([sandbox.Coordinator.KeptBoxOf]),
 // else where the executor log names it sealed to move
@@ -547,7 +580,8 @@ type boxesLeft interface {
 // this turn's own earlier launch took is its to take back. A box another turn
 // took, or one gone, is said lost, for the leads the launch picks by why, and
 // so is one whose record cannot be read where no sealed box stands in for it:
-// the launch then takes none, and is told by what its own read finds.
+// the launch then takes none, and is told by what its own read finds, or ends
+// where a cluster that may hold it did not answer ([sandbox.HomeUnread]).
 func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
 	basis runner.SessionBasis) runner.SessionBasis {
 
@@ -558,8 +592,9 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 	kept, found, unread := coordinator.KeptBoxOf(ctx, base.Turn, base.KeptOn)
 	if unread != nil {
 		log.WarnContext(ctx, "executor_kept_box_unread", "turn", base.Turn, "error", unread.Error(),
-			"detail", "the launch starts in a new box unless its last turn's is sealed to move")
+			"detail", "the launch has no lead for the box its last turn left unless it is sealed to move")
 		base.BoxLost = true
+		errors.As(unread, &base.HomeUnread)
 	}
 	switch {
 	case found && kept.WaitsFor(asker.turn):
@@ -583,7 +618,7 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 				break
 			}
 		}
-		base.Sealed, base.BoxLost = &sealed, false
+		base.Sealed, base.BoxLost, base.HomeUnread = &sealed, false, nil
 	}
 	basis.Base = &base
 	return basis
@@ -633,7 +668,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Unrestored: s.Unrestored,
 			Mismatch: s.Mismatch, Unreachable: s.Unreachable, SetupUnknown: s.SetupUnknown,
 			Recreated: s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
-			Sealed: s.Basis.Base.Sealed, Unmoved: s.Basis.Base.Unmoved}
+			Sealed: s.Basis.Base.Sealed, Unmoved: s.Basis.Base.Unmoved, HomeUnread: s.Basis.Base.HomeUnread}
 	case !s.Basis.Continues():
 		return nil
 	}

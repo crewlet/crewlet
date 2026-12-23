@@ -724,21 +724,22 @@
 // directory is left out: no session is kept in one.
 //
 // A CREDENTIAL'S KEY ([credentialKey]) is read on the key's own words,
-// lowercase: a password's, as redact names them (redact.NamesPassword);
-// `token`, `key` and `auth` only as the whole key; or a name a credential
-// carries anywhere in it (an API key or token, an access, refresh, session,
-// security, auth, bearer, identity or registry token, a private key or token,
-// an authorization, a secret, a credential, an OpenID Connect ID token). The
-// names are read WITH THE KEY'S SEPARATORS DROPPED, since each format joins a
-// name's words its own way: `aws_session_token`, `SessionToken` and
-// `sessionToken` are one key, and AWS's `X-Amz-Security-Token` header is read
-// by its security token. Never `token`, `key` or `auth` at large: a transcript
-// counts its tokens and names its sessions in keys of its own (`input_tokens`,
-// `sessionId`), an access key's id is no secret (`AccessKeyId`), and a
-// commit's author and a server's OAuth settings are no credential (`author`,
-// `oauth_provider`); an ID token's `id` is read only as a word of its own,
-// since `paid_tokens` spells it. Its ONE implementation, [keyReading], is
-// handed a key's text a piece at a time, its state never growing with it.
+// lowercase: a password's (redact.NamesPassword); `token`, `key` and `auth`
+// only as the whole key; or a name a credential carries anywhere in it (an API
+// key or token, an access, refresh, session, security, auth, bearer, identity
+// or registry token, a private key or token, an authorization, a secret, a
+// credential, an OpenID Connect ID token), its SEPARATORS DROPPED, since each
+// format joins a name's words its own way (`aws_session_token`, `SessionToken`,
+// `X-Amz-Security-Token`). Never `token`, `key` or `auth` at large: a transcript
+// counts its tokens (`input_tokens`), and an access key's id is no secret
+// (`AccessKeyId`), nor a commit's `author`; an ID token's `id` is read only as a
+// whole word, since `paid_tokens` spells it. [keyReading], its ONE
+// implementation, takes a key a piece at a time, its state never growing.
+//
+// A HARNESS'S OWN FIELD named so and holding none is kept ([ownFields]), since
+// its harness reads it back: taken out, one cost Kimi Code its to-do list and
+// one Muse Code the session. Its runner declares it, as a narrower rule for
+// every session would free a tool's credentials.
 //
 // # The scrub holds no value whole
 //
@@ -1243,7 +1244,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -1260,14 +1260,11 @@ type Paths struct{ Home, Box string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
-	home, id := sandbox.DefaultHome, ""
+	id := ""
 	if box != nil {
-		if h := strings.TrimRight(box.Home(), "/"); h != "" {
-			home = h
-		}
 		id = box.ID()
 	}
-	return Paths{Home: home, Box: id}
+	return Paths{Home: sandbox.BoxHome(box), Box: id}
 }
 
 // WorkDir is the side directory for the detached artefacts.
@@ -1277,7 +1274,7 @@ func (p Paths) WorkDir() string { return p.Home + "/" + workDirName }
 
 // workDirName is [Paths.WorkDir]'s name under the box's home, never memory
 // ([memoryStore.neverCarried]).
-const workDirName = ".crewlet"
+const workDirName = sandbox.WorkDirName
 
 // Result is where the agent's RESULT is read from whole: its stdout, for a
 // harness whose stdout is its result or its event stream; the stream's last line,
@@ -1686,7 +1683,3 @@ func (p Paths) GitHooks() string { return p.CommitAttribution() + "/hooks" }
 // treats its presence as the success signal. Under WorkDir for the same reason
 // the rest is.
 func (p Paths) Findings() string { return p.WorkDir() + "/findings.md" }
-
-// HomeStaged is where the engine stages a home file it writes through a link
-// for the box's shell to copy ([writeHome]).
-func (p Paths) HomeStaged() string { return p.WorkDir() + "/home-staged" }

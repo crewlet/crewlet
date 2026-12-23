@@ -329,13 +329,15 @@ func standInStatuses(record string) []map[string]any {
 // record/clone-src names a directory it is copied to record/clone-dst, and
 // the PostToolUse hook the server was declared runs twice, as Codex runs it
 // after a tool call, its answers in record/nested-1 and nested-2; then the
-// run's skills as the turn sees them are kept in record/skills.
+// run's skills as the turn sees them are kept in record/skills, in place of
+// those the server started on; the directory may be a link, so its entries are
+// copied, never it.
 const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
     cp -R "$(cat "$rec/clone-src")" "$(cat "$rec/clone-dst")"
     hc=$(sed -n 's/^hooks\.PostToolUse=.*command="\([^"]*\)".*/\1/p' "$rec/server-argv")
     for i in 1 2; do printf '%s\n' '{"hook_event_name":"PostToolUse","tool_name":"exec_command"}' | sh -c "$hc" > "$rec/nested-$i" 2> "$rec/nested-$i.err"; done
   fi
-  cp -R "${CODEX_HOME:-$HOME/.codex}/skills" "$rec/skills" 2> /dev/null || :`
+  rm -rf "$rec/skills"; cp -R "${CODEX_HOME:-$HOME/.codex}/skills/." "$rec/skills" 2> /dev/null || :`
 
 // codexStandInThread is the thread the stand-in `codex exec` reports for a
 // session it starts.
@@ -381,7 +383,7 @@ case "$1" in
 --version) echo 'codex-cli %[2]s'; exit 0;;
 app-server)
   printf '%%s\n' "$@" > "$rec/server-argv"; pwd > "$rec/server-cwd"
-  cp "$CODEX_HOME/config.toml" "$rec/config.toml" 2> /dev/null; cp "$CODEX_HOME/AGENTS.md" "$rec/AGENTS.md" 2> /dev/null; stat -c %%a "$CODEX_HOME/config.toml" > "$rec/config-mode" 2> /dev/null
+  cp "$CODEX_HOME/config.toml" "$rec/config.toml" 2> /dev/null; cp "$CODEX_HOME/AGENTS.md" "$rec/AGENTS.md" 2> /dev/null; rm -rf "$rec/skills"; cp -R "$CODEX_HOME/skills/." "$rec/skills" 2> /dev/null; stat -c %%a "$CODEX_HOME/config.toml" > "$rec/config-mode" 2> /dev/null
   for a; do case "$a" in unix://*) s=${a#unix://};; esac; done; echo "$$" > "$rec/server-pid"
   %[3]s="$s" %[4]s="$rec" exec %[5]s;;
 exec)
@@ -420,7 +422,12 @@ EOF
   } | { if [ -e "$rec/turn-lines" ]; then cat "$rec/turn-lines"; elif [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
   [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
-  [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do case "$name" in *!) printf '%%s' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl";; *) printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl";; esac; done
+  # EACH OPENED WITH WHOSE IT IS, as Codex opens every rollout: its lines' session, the run's where none names one.
+  [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do
+    g="$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-${name%%!}.jsonl"; of=$tid
+    case "$body" in *'"session_id":"'*) of=${body#*'"session_id":"'}; of=${of%%%%\"*};; esac
+    [ -e "$g" ] || printf %[13]s "$of" "${name%%!}" > "$g"
+    case "$name" in *!) printf '%%s' "$body" >> "$g";; *) printf '%%s\n' "$body" >> "$g";; esac; done
   if [ -e "$rec/first-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"refused"}}'; exit 1; fi
   if [ -e "$rec/block" ]; then stood=; [ -e "$rec/stand-one" ] || stood=1; trap 'if [ -z "$stood" ]; then stood=1; else trap "" TERM; echo exec >> "$rec/order"; exit 143; fi' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
@@ -429,7 +436,8 @@ esac
 exit 2
 `, shellword.Quote(record), release, codexStandInSocket, codexStandInRecord, shellword.Quote(bin), codexStandInThread, rollout,
 		shellword.Quote(codexInstructionsLine("the stand-in's first launch")), codexStandInClone,
-		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()))
+		shellword.Quote(p.CodexHelperLost()), shellword.Quote(p.CodexHelperEnded()), shellword.Quote(p.CodexHome()),
+		shellword.Quote(executor.CodexMetaLine("%s", "%s")))
 	writeBoxStandIn(t, box, p.BinDir()+"/codex", script)
 }
 
@@ -478,4 +486,19 @@ func codexBox(t *testing.T, release string) (*executor.Runner, sandbox.Sandbox, 
 	record := t.TempDir()
 	codexStandIn(t, box, release, record)
 	return runner, box, record
+}
+
+// seedCodexThread leaves thread in box as an earlier run on 0.171.0 did: rollout as
+// its file, and the run's record, which names the release that wrote it.
+func seedCodexThread(t *testing.T, box sandbox.Sandbox, thread, rollout string) {
+	t.Helper()
+	p := executor.PathsFor(box)
+	for file, body := range map[string]string{
+		p.CodexSessions() + "/2026/11/21/rollout-2026-11-21T09-00-00-" + thread + ".jsonl": rollout,
+		p.SessionRecord(): "id " + thread + "\ncontinued no\nwhy \nrelease codex-cli 0.171.0\n",
+	} {
+		if err := box.WriteFile(t.Context(), file, []byte(body)); err != nil {
+			t.Fatalf("seed the session: %v", err)
+		}
+	}
 }

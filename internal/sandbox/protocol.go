@@ -110,6 +110,12 @@ type Spec struct {
 	// never by a caller.
 	Conversation string
 
+	// SeatEpoch is the epoch of the lease the launch runs under, 0 for none: a
+	// kept home several nodes reach goes to the newest lease's launch of its
+	// turn ([KubeBoxes.ownClaim]). Set by [Coordinator.Launch], never by a
+	// caller.
+	SeatEpoch int64
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose
@@ -1592,6 +1598,17 @@ type RunRequest struct {
 	// the runner passes its harness its own way. Empty: the harness's default.
 	Effort string
 
+	// Logins is the files of the company's login this run's box is meant to hold
+	// ([Spec.CredentialFiles]), by their paths under its home, sorted: those the
+	// shared login holds as the run starts, whether or not the box took them. A
+	// runner whose harness signs in with another login all the same says so.
+	Logins []string
+
+	// LoginFiles is every file that login's seed writes, named as Logins are and
+	// those among them: a file of settings alone too, since a box takes all of a
+	// login's files or none, so one it refuses costs the run the login.
+	LoginFiles []string
+
 	// Memory is the seat's own memory for the run's harness, restored into
 	// the box before the harness starts (harnessmemory.go), nil where the
 	// launch carries none: the runner then neither restores nor takes it.
@@ -1850,6 +1867,31 @@ type Wiring struct {
 	Hold       string
 	SkillLoads SkillWiring
 	Browser    BrowserWiring
+}
+
+// DialledFrom is w as box dials it: each address in it a loopback one's of the engine
+// host by the name box reaches it by ([EngineAddress]), which is not the box's own. THE
+// WHOLE OF W IS COPIED, never a field at a time: a route left out of one of a run's two
+// wirings has its launch refused.
+func (w Wiring) DialledFrom(box Sandbox) Wiring {
+	w.MCPServers = EngineServers(box, w.MCPServers)
+	for _, at := range []*string{&w.Steer.URL, &w.Hold, &w.SkillLoads.URL, &w.Browser.URL} {
+		*at = EngineAddress(box, *at)
+	}
+	return w
+}
+
+// DialledFrom is r with both its wirings as box dials them ([Wiring.DialledFrom]): the
+// one its session continues on, which r holds as fields of its own, and FreshWiring.
+func (r RunRequest) DialledFrom(box Sandbox) RunRequest {
+	own := Wiring{MCPServers: r.MCPServers, Steer: r.Steer, Hold: r.Hold, SkillLoads: r.SkillLoads,
+		Browser: r.Browser}.DialledFrom(box)
+	r.MCPServers, r.Steer, r.Hold, r.SkillLoads, r.Browser = own.MCPServers, own.Steer, own.Hold, own.SkillLoads,
+		own.Browser
+	if r.FreshWiring != nil {
+		r.FreshWiring = new(r.FreshWiring.DialledFrom(box))
+	}
+	return r
 }
 
 // BrowserWiring is where a run's browser relay posts its browser's screen:

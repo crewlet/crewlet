@@ -169,7 +169,7 @@ func TestARunIsWiredToTheSessionItsBoxStarted(t *testing.T) {
 // strippedBox is a box from which path is gone by the time the run's script
 // starts: a run whose start wrote less than it should have.
 type strippedBox struct {
-	sandbox.Sandbox
+	homeBox
 	path string
 }
 
@@ -177,7 +177,7 @@ func (b strippedBox) StartBackground(ctx context.Context, cmd string, opts sandb
 	if _, err := b.Exec(ctx, "rm -f "+shellword.Quote(b.path), sandbox.ExecOptions{}); err != nil {
 		return "", err
 	}
-	return b.Sandbox.StartBackground(ctx, cmd, opts)
+	return b.homeBox.StartBackground(ctx, cmd, opts)
 }
 
 // A CLAUDE CODE RUN WHOSE FRESH WIRING IS MISSING DOES NOT START. A continuing
@@ -193,7 +193,7 @@ func TestAClaudeCodeRunWhoseFreshWiringIsMissingDoesNotStart(t *testing.T) {
 	t.Parallel()
 	runner, box := realBox(t)
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", wiredHarness("2.1.310"))
-	stripped := strippedBox{Sandbox: box, path: executor.PathsFor(box).MCPConfigFresh()}
+	stripped := strippedBox{homeBox: asHomeBox(box), path: executor.PathsFor(box).MCPConfigFresh()}
 	_, res := runToEnd(t, runner, stripped, sandbox.RunRequest{Brief: "carry on where you stopped",
 		FreshBrief: "the task, from the top", Resume: uuid.NewString(), MCPServers: bridgeAt("continued-token"),
 		FreshWiring: &sandbox.Wiring{MCPServers: bridgeAt("fresh-token")}})
@@ -914,26 +914,26 @@ func TestARunnerRestoresOnlyWhatItCouldContinue(t *testing.T) {
 			Format: executor.CopilotArchiveFormat, Version: "1.0.129"}, true, ""},
 		"muse's own": {executor.NewMuse(), sandbox.SessionArchive{Harness: executor.MuseName,
 			Format: executor.MuseArchiveFormat, Version: "1.4.25"}, true, ""},
-		"muse, another release's writer": {executor.NewMuse(), sandbox.SessionArchive{Harness: executor.MuseName,
-			Format: executor.MuseArchiveFormat, Version: "1.4.26"}, false, "only a session 1.4.25 wrote"},
+		"muse, a newer writer": {executor.NewMuse(), sandbox.SessionArchive{Harness: executor.MuseName,
+			Format: executor.MuseArchiveFormat, Version: "1.4.26"}, true, ""},
 		"hermes's own": {executor.NewHermes(), sandbox.SessionArchive{Harness: executor.HermesName,
 			Format: executor.HermesArchiveFormat, Version: "0.23.3"}, true, ""},
-		"hermes, another release's writer": {executor.NewHermes(), sandbox.SessionArchive{Harness: executor.HermesName,
-			Format: executor.HermesArchiveFormat, Version: "0.23.4"}, false, "only a session Hermes Agent 0.23.3 wrote"},
+		"hermes, a newer writer": {executor.NewHermes(), sandbox.SessionArchive{Harness: executor.HermesName,
+			Format: executor.HermesArchiveFormat, Version: "0.23.4"}, true, ""},
 		"qwen's own": {executor.NewQwenCode(), sandbox.SessionArchive{Harness: executor.QwenCodeName,
 			Format: executor.QwenArchiveFormat, Version: "0.28.4"}, true, ""},
 		"qwen, another format": {executor.NewQwenCode(), sandbox.SessionArchive{Harness: executor.QwenCodeName,
 			Format: executor.QwenArchiveFormat + 1, Version: "0.28.4"}, false, "format"},
 		"qwen, an older writer": {executor.NewQwenCode(), sandbox.SessionArchive{Harness: executor.QwenCodeName,
-			Format: executor.QwenArchiveFormat, Version: "0.26.1"}, false, "only on 0.28.4, and the session was written by 0.26.1"},
+			Format: executor.QwenArchiveFormat, Version: "0.26.1"}, false, "written by Qwen Code 0.26.1, older than 0.28.4"},
 		"qwen, a newer writer": {executor.NewQwenCode(), sandbox.SessionArchive{Harness: executor.QwenCodeName,
-			Format: executor.QwenArchiveFormat, Version: "0.29.0"}, false, "only on 0.28.4, and the session was written by 0.29.0"},
+			Format: executor.QwenArchiveFormat, Version: "0.29.0"}, true, ""},
 		"qwen, an unrecorded writer": {executor.NewQwenCode(), sandbox.SessionArchive{Harness: executor.QwenCodeName,
 			Format: executor.QwenArchiveFormat}, false, "named no release"},
 		"grok's own": {executor.NewGrok(), sandbox.SessionArchive{Harness: executor.GrokName,
 			Format: executor.GrokArchiveFormat, Version: "2.0.15"}, true, ""},
-		"grok, another release's writer": {executor.NewGrok(), sandbox.SessionArchive{Harness: executor.GrokName,
-			Format: executor.GrokArchiveFormat, Version: "2.0.16"}, false, "only a session 2.0.15 wrote"},
+		"grok, a newer writer": {executor.NewGrok(), sandbox.SessionArchive{Harness: executor.GrokName,
+			Format: executor.GrokArchiveFormat, Version: "2.0.16"}, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

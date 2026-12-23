@@ -74,6 +74,8 @@ func TestASessionsRowIsShownRedacted(t *testing.T) {
 			Summary: summary(), KeptOn: "node-a"},
 		AskExcerpt: "fix the deploy with " + plantedToken,
 		Summary:    summary(),
+		WorkItem:   "worklet:" + plantedToken,
+		WorkedFor:  &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"},
 	}
 	everyFieldSet(t, "the row", reflect.ValueOf(row))
 

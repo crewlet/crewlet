@@ -18,10 +18,24 @@ import (
 
 // launchTrusts is where a harness that starts in a checkout keeps the folders
 // it trusts (Copilot's config.json), and whether the file is a person's own, so
-// that what it lists outside the workspace stays ([copilottrust.Run]).
+// that what it lists outside the workspace stays ([copilottrust.Run]); Home, the
+// box's home, outside which the file may be anybody's; Added, the record of the
+// folder a start added to such a file ([addedTrust]); and Lock, the engine's shell
+// that holds the file's lock ([editTrusts]).
 type launchTrusts struct {
 	File   string `json:"file"`
 	Person bool   `json:"person,omitempty"`
+	Home   string `json:"home"`
+	Added  string `json:"added"`
+	Lock   string `json:"lock"`
+}
+
+// addedTrust is the record of the one folder a start added to a file of trusted
+// folders that is not the box's own, where its links led: the run's end takes it
+// out ([runCopilotUntrust]), the next clear or start after a run that was killed.
+type addedTrust struct {
+	File   string `json:"file"`
+	Folder string `json:"folder"`
 }
 
 // checkoutStart is the checkout a run's harness starts in: its name in the
@@ -34,38 +48,55 @@ type checkoutStart struct {
 // startIn decides, for a harness that starts in a checkout, which one: the
 // first under work, in hand order, whose clone has finished, WHATEVER its
 // trust, since an untrusted start still loads its instructions and skills
-// (measured on Copilot 1.0.129); nil for none. The harness's trusted folders
-// are set to what the seat trusts at this start ([copilottrust.Kept]), with no
+// (measured on Copilot 1.0.129); nil for none, AND FOR ONE THAT A FOLDER THE RUN
+// MAY NOT TAKE OUT TRUSTS WHERE THE SEAT DOES NOT ([copilottrust.Decision]). The
+// harness's trusted folders are set to what the seat trusts at this start, with no
 // checkout too, and what of the checkouts' config does not load is written for
 // the run, for a start there and for one that leaves it ([repoConfigListLeft]).
-func (rc *launchRepoConfig) startIn(state, work string, first []string, gitlet string, stderr io.Writer) (
+func (rc *launchRepoConfig) startIn(ctx context.Context, state, work string, first []string, gitlet string, stderr io.Writer) (
 	*checkoutStart, error) {
 	names, err := finishedCheckouts(work, first)
 	if err != nil {
 		return nil, err
 	}
 	if len(names) == 0 {
-		_, err = rc.setTrusts(copilottrust.Run{Workspace: work, Person: rc.Trusts.Person}, replaceUnchanged)
+		_, err = rc.setTrusts(ctx, copilottrust.Run{Workspace: work, Person: rc.Trusts.Person}, replaceUnchanged, stderr)
 		return nil, err
 	}
 	run, why := rc.startTrust(work, names[0], gitlet, stderr)
-	folders, err := rc.setTrusts(run, replaceUnchanged)
+	d, err := rc.setTrusts(ctx, run, replaceUnchanged, stderr)
 	if err != nil {
 		return nil, err
 	}
-	// THE PERSON'S OWN ENTRY COUNTS, as it does in a session they start there.
-	start := &checkoutStart{name: names[0], trusted: copilottrust.Trusts(folders, run.Start)}
+	type listing struct{ file, dir string }
+	lists := []listing{{repoConfigListLeft, ""}}
+	var start *checkoutStart
+	trusted := false
+	if d.Untrusted == "" {
+		// THE PERSON'S OWN ENTRY COUNTS, as it does in a session they start there.
+		trusted = copilottrust.Trusts(d.Folders, run.Start)
+		start = &checkoutStart{name: names[0], trusted: trusted}
+		lists = append(lists, listing{repoConfigList, start.name})
+	} else {
+		moved := fmt.Sprintf("%s trusts the folder %s, and with it this checkout, whose %s config your seat does not "+
+			"trust: the run starts in the workspace", rc.Trusts.File, d.Untrusted, rc.Harness)
+		fmt.Fprintf(stderr, "notehelper: the checkout %q: %s\n", names[0], moved)
+		if why != "" {
+			moved = why + "; " + moved
+		}
+		why = moved
+	}
 	reasons := []string{why}
-	loads := []bool{run.Trusted || start.trusted && why != ""}
+	loads := []bool{run.Trusted || trusted && why != ""}
 	for _, name := range names[1:] {
 		does, why := rc.loads(name, filepath.Join(work, name), gitlet, stderr)
 		loads, reasons = append(loads, does), append(reasons, why)
 	}
-	for _, at := range []struct{ file, dir string }{{repoConfigList, start.name}, {repoConfigListLeft, ""}} {
+	for _, at := range lists {
 		where, loaded := "the workspace", ""
 		if at.dir != "" {
 			where = "`" + at.dir + "`"
-			if start.trusted {
+			if trusted {
 				loaded = at.dir
 			}
 		}
@@ -153,10 +184,13 @@ func loadedStart(config, gitlet string, stderr io.Writer) (string, error) {
 		return "", err
 	}
 	names, err := finishedCheckouts(work, c.First)
-	if err != nil || len(names) == 0 {
+	if err != nil {
 		return "", err
 	}
-	run, _ := c.RepoConfig.startTrust(work, names[0], gitlet, stderr)
+	run := copilottrust.Run{Workspace: work, Person: c.RepoConfig.Trusts.Person}
+	if len(names) > 0 {
+		run, _ = c.RepoConfig.startTrust(work, names[0], gitlet, stderr)
+	}
 	file, _, err := c.RepoConfig.trustsFile()
 	if err != nil {
 		return "", err
@@ -169,10 +203,53 @@ func loadedStart(config, gitlet string, stderr io.Writer) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s %w", file, err)
 	}
-	if !copilottrust.Trusts(copilottrust.Kept(listed, run), run.Start) {
-		return "", nil
+	run.Shared = !inHome(c.RepoConfig.Trusts.Home, file)
+	d, err := c.RepoConfig.decideTrusts(file, listed, run)
+	if err != nil || run.Start == "" || d.Untrusted != "" || !copilottrust.Trusts(d.Folders, run.Start) {
+		return "", err
 	}
 	return run.Start, nil
+}
+
+// decideTrusts is what a start r makes of listed, the folders of the config.json
+// at file, for the start and for what names it before the run ([loadedStart]):
+// refused where a folder it may not take out trusts the workspace itself and that
+// holds config of its own ([copilottrust.Refusal]).
+func (rc *launchRepoConfig) decideTrusts(file string, listed []string, r copilottrust.Run) (copilottrust.Decision, error) {
+	d := copilottrust.Decide(listed, r)
+	if d.Above == "" {
+		return d, nil
+	}
+	files, err := repoconfig.Walk(checkoutFiles(r.Workspace), rc.Harness)
+	if err == nil && len(files) == 0 {
+		return d, nil
+	}
+	var held []string // what the walk refuses stands there too
+	for _, root := range repoconfig.Roots(rc.Harness) {
+		if _, serr := os.Lstat(filepath.Join(r.Workspace, root)); serr == nil {
+			held = append(held, root)
+		}
+	}
+	return copilottrust.Decision{}, copilottrust.Refusal(file, d.Above, r.Workspace, held)
+}
+
+// inHome reports whether file is known to lie in home, the box's, both as their
+// links resolve, what is not there yet lying where the directory above it does.
+// NOT KNOWN COUNTS AS OUTSIDE: what stands there may be somebody else's.
+func inHome(home, file string) bool {
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return false
+	}
+	for at := file; ; at = filepath.Dir(at) {
+		if real, unread := filepath.EvalSymlinks(at); unread == nil {
+			below, rerr := filepath.Rel(home, real)
+			return rerr == nil && filepath.IsLocal(below)
+		}
+		if _, err = os.Lstat(at); !errors.Is(err, os.ErrNotExist) {
+			return false // a link leading nowhere, or one that cannot be read
+		}
+	}
 }
 
 // trustsFile is where the links of the file of the trusted folders lead, and
@@ -218,77 +295,200 @@ const trustsStaged = ".crewlet-trusts-"
 // times over, is no refreshed sign-in but a program that keeps writing.
 const trustsTries = 5
 
-// setTrusts sets the harness's trusted folders for r, and is what they are,
-// putting the file's next content in place by replace ([replaceUnchanged]).
+// setTrusts sets the harness's trusted folders for r, and is what it decided,
+// putting the file's next content in place by replace ([replaceUnchanged]), once
+// what an earlier run's record names is out ([untrust]).
 // THE FILE IS THE LOGIN'S TOO: it is replaced whole, in its own mode, where its
 // links lead, by a rename no cut leaves half done, and one another program
 // wrote meanwhile, a sign-in refreshed, is read again rather than written over.
-// WHAT IS WRITTEN BETWEEN THAT READING AND THE RENAME IS STILL LOST: Copilot
-// takes no lock another program could wait on, so the gap is kept small, never
-// closed.
-func (rc *launchRepoConfig) setTrusts(r copilottrust.Run, replace func(file string, was, next []byte) (bool, error)) (
-	[]string, error) {
+// WHAT COPILOT WRITES BETWEEN THAT READING AND THE RENAME IS STILL LOST: it takes
+// no lock, so the gap is kept small, never closed. Crewlet's own writers take one
+// ([editTrusts]).
+func (rc *launchRepoConfig) setTrusts(ctx context.Context, r copilottrust.Run,
+	replace func(file string, was, next []byte) (bool, error), stderr io.Writer) (copilottrust.Decision, error) {
+	var none copilottrust.Decision
+	if err := untrust(ctx, rc.Trusts.Added, rc.Trusts.Lock, stderr); err != nil {
+		return none, err
+	}
 	file, missing, err := rc.trustsFile()
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	dir := filepath.Dir(file)
 	if missing {
 		if err = os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
+			return none, err
 		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), trustsStaged) && e.Type().IsRegular() {
 			if err = os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, err
+				return none, err
 			}
 		}
 	}
+	r.Shared = !inHome(rc.Trusts.Home, file)
+	var d copilottrust.Decision
+	if err = editTrusts(ctx, file, rc.Trusts.Lock, rc.startEdit(file, r, &d), replace); err != nil {
+		return none, err
+	}
+	return d, nil
+}
+
+// startEdit is the [editTrusts] step of a start r of the config.json file, which
+// leaves in d what it decided: a file of the box's own is set whole, any other
+// edited, what is added to it recorded first.
+func (rc *launchRepoConfig) startEdit(file string, r copilottrust.Run, d *copilottrust.Decision) func([]byte) (
+	[]byte, bool, error) {
+	return func(raw []byte) ([]byte, bool, error) {
+		listed, err := copilottrust.Folders(raw)
+		if err != nil {
+			return nil, false, fmt.Errorf("%s %w", file, err)
+		}
+		if *d, err = rc.decideTrusts(file, listed, r); err != nil {
+			return nil, false, err
+		}
+		if !r.Shared {
+			return copilottrust.Set(raw, d.Folders)
+		}
+		if err = recordAdded(rc.Trusts.Added, addedTrust{File: file, Folder: d.Added}); err != nil {
+			return nil, false, err
+		}
+		return copilottrust.Edit(raw, d.Dropped, d.Added)
+	}
+}
+
+// editTrusts puts what next makes of the config.json file in its place by
+// replace, writing nothing where it changes nothing, and reads it again where
+// another program wrote it meanwhile, [trustsTries] times at most. EACH TRY HOLDS
+// THE FILE'S LOCK from its read to its rename (lock, the shell that takes it), so
+// no other start or end of a run writes between them: an entry one run took out
+// would come back, and one it added would go.
+func editTrusts(ctx context.Context, file, lock string, next func(raw []byte) ([]byte, bool, error),
+	replace func(file string, was, next []byte) (bool, error)) error {
 	for range trustsTries {
-		folders, done, err := setTrustsOnce(file, r, replace)
-		if err != nil || done {
-			return folders, err
+		if done, err := tryTrusts(ctx, file, lock, next, replace); err != nil || done {
+			return err
 		}
 	}
-	return nil, fmt.Errorf("%s changed each of the %d times its folders were set: another program, or another run's "+
+	return fmt.Errorf("%s changed each of the %d times its folders were set: another program, or another run's "+
 		"start, keeps writing it", file, trustsTries)
 }
 
-// setTrustsOnce sets the folders of the config.json file for r, false where
-// the file changed while its next content was written.
-func setTrustsOnce(file string, r copilottrust.Run, replace func(file string, was, next []byte) (bool, error)) (
-	[]string, bool, error) {
+// tryTrusts is one try of [editTrusts], false where the file has to be read again:
+// it changed, or the lock was broken as this run stalled, so another may be writing.
+func tryTrusts(ctx context.Context, file, lock string, next func(raw []byte) ([]byte, bool, error),
+	replace func(file string, was, next []byte) (bool, error)) (bool, error) {
+	held, err := takeSharedLock(ctx, lock, 0, file+copyShared)
+	if err != nil {
+		return false, fmt.Errorf("the lock of %s was not taken: %w", file, err)
+	}
+	defer held.release()
 	raw, err := readTrusts(file)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
-	listed, err := copilottrust.Folders(raw)
+	body, changed, err := next(raw)
+	if err != nil || !changed {
+		return true, err
+	}
+	if !held.ours() {
+		return false, nil
+	}
+	return replace(file, raw, body)
+}
+
+// recordAdded writes at record what a start is about to add, BEFORE IT ADDS IT, so
+// a run killed between the two leaves none that nobody takes out; and removes the
+// record where it adds none, an entry that stood before being somebody else's. It is
+// renamed into place, so a run killed as it writes leaves the whole record or none.
+func recordAdded(record string, added addedTrust) error {
+	if added.Folder == "" {
+		if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	raw, err := json.Marshal(added)
 	if err != nil {
-		return nil, false, fmt.Errorf("%s %w", file, err)
+		return err
 	}
-	folders := copilottrust.Kept(listed, r)
-	next, changed, err := copilottrust.Set(raw, folders)
+	if err = os.WriteFile(record+".next", raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(record+".next", record)
+}
+
+// runCopilotUntrust takes out the folder a run's start added to a config.json that
+// is not the box's own, as the record at -config names it, and then the record,
+// which stays where the file could not be read or written. Its input is the shell
+// that holds the file's lock ([editTrusts]).
+func runCopilotUntrust(ctx context.Context, f flags, stdin io.Reader, _, stderr io.Writer, _ func(string) string) int {
+	lock, err := io.ReadAll(io.LimitReader(stdin, maxConfig))
+	if err == nil {
+		err = untrust(ctx, f.config, string(lock), stderr)
+	}
 	if err != nil {
-		return nil, false, fmt.Errorf("%s %w", file, err)
+		fmt.Fprintf(stderr, "notehelper: taking out the folder the run's start trusted: %v\n", err)
+		return exitError
 	}
-	if !changed {
-		return folders, true, nil
+	return exitDone
+}
+
+// untrust is [runCopilotUntrust] for the record at record, nothing where there is
+// none. ANOTHER BOX MAY HAVE FOUND THE ENTRY STANDING, where it links the same file
+// and keeps its workspace at the same path: it recorded nothing, and loses the
+// entry here. Copilot reads the list once as it starts, so its run goes on, only
+// a subagent it starts later loading no hook of the checkout's (1.0.129).
+//
+// A RECORD THAT DOES NOT READ IS DROPPED, and said: a start puts it there whole
+// before it adds the folder ([recordAdded]), so this one names none, and kept, it
+// would refuse every start after it.
+func untrust(ctx context.Context, record, lock string, stderr io.Writer) error {
+	raw, err := readBounded(record, maxConfig)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	done, err := replace(file, raw, next)
-	return folders, done, err
+	if err != nil {
+		return err
+	}
+	var added addedTrust
+	if err = json.Unmarshal(raw, &added); err != nil {
+		fmt.Fprintf(stderr, "notehelper: the record of the folder a run trusted, %s, does not read and is dropped: %v\n", record, err)
+		return os.Remove(record)
+	}
+	file, err := filepath.EvalSymlinks(added.File)
+	if err == nil {
+		err = editTrusts(ctx, file, lock, func(raw []byte) ([]byte, bool, error) {
+			next, changed, eerr := copilottrust.Edit(raw, []string{added.Folder}, "")
+			if eerr != nil {
+				eerr = fmt.Errorf("%s %w", file, eerr)
+			}
+			return next, changed, eerr
+		}, replaceUnchanged)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Remove(record)
 }
 
 // replaceUnchanged puts next in the place of file, in file's mode, where it
-// still holds was; false, the file as it is, where it does not.
+// still holds was; false, the file as it is, where it does not. A FILE WHOSE MODE
+// GRANTS NO WRITE IS REFUSED, as the engine's own write of a home file is: the
+// person made it read-only, though its directory would let the rename through.
 func replaceUnchanged(file string, was, next []byte) (bool, error) {
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(file); err == nil {
 		mode = info.Mode().Perm()
+	}
+	if mode&0o222 == 0 {
+		return false, fmt.Errorf("%s is read-only, its mode granting no write, so its trusted folders were not set: "+
+			"make it writable (chmod u+w), or point a link at a writable copy", file)
 	}
 	staged, err := stageBeside(file, trustsStaged+"*", next, mode)
 	if err != nil {

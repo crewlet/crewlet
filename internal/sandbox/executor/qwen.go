@@ -47,8 +47,7 @@ func (QwenCode) MCPCallCeiling() time.Duration { return 0 }
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (QwenCode) ResidentPeak() ResidentPeak { return measuredPeak("0.28.4", 283, 372, 699, 1159, 2045) }
 
-// resumesOnLaunchRoute: measured on 0.28.4, the one release that continues a
-// carried session ([launchRouted]): created over ACP
+// resumesOnLaunchRoute: measured on 0.28.4 ([launchRouted]): created over ACP
 // with OPENAI_BASE_URL at stub A, `session/load` and `session/prompt` with it
 // at stub B; all three resumed requests (61873 bytes the first, the first run's
 // prompt in each) reached B.
@@ -80,8 +79,8 @@ func (QwenCode) Script(req sandbox.RunRequest, session Session, paths Paths, _ s
 // qwenRelease is the Qwen Code release this build drives, its profile's
 // executor floor ([runnerFloor]): the newest, whose ACP messages, chat file
 // and session/load it was measured against (testdata/qwen/0.28.4). An older
-// one is refused at the run's start, a newer one runs on sessions of its own,
-// and only this one continues a carried session ([releaseGate], [exactCarry]).
+// one is refused at the run's start ([releaseGate]), a newer one runs, and it is
+// the oldest whose sessions are continued ([releaseRule]).
 func qwenRelease() string { return runnerFloor(QwenCodeName) }
 
 // qwenScript is a Qwen Code run's script, giving its helper stop to go once
@@ -308,6 +307,7 @@ func (QwenCode) artifactDirs(p Paths) []string { return []string{p.QwenSkills()}
 // finds its settings by a variable, and the helper hands it no MCP servers.
 func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	system := req.System
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, q.NoteInstruction())
