@@ -165,6 +165,10 @@ type retention struct {
 	// copy of ([Engine.shortCopiesReading]). Nil reads as nothing to report.
 	shortCopies func(now time.Time, out *statelog.Reading)
 
+	// stoppedWrites fills what this node's embedded broker no longer writes
+	// ([Engine.stoppedWritesReading]). Nil reads as nothing to report.
+	stoppedWrites func(out *statelog.Reading)
+
 	// waiting fills the harness memory that waits to be applied, on the node
 	// holding the maintenance duty ([Engine.harnessPendingReading]).
 	waiting func(now time.Time, out *statelog.Reading)
@@ -318,37 +322,38 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		return
 	}
 	r := &retention{
-		fleet:       e.backends.Fleet,
-		holders:     e.holdersOf(),
-		state:       s,
-		db:          e.backends.Store,
-		estate:      func() statelog.ReadEstate { return s.estate().Reader() },
-		cfg:         boot.Stream.TrackerRetention,
-		backupOwner: boot.Retention.BackupOwner,
-		metrics:     e.metrics,
-		objectives:  e.objectives,
-		boxes:       e.boxReading,
-		claim:       e.workerDuty(retentionDutyName, retentionDutyTTL),
-		giveBack:    e.workerGiveBack(retentionDutyName),
-		copies:      e.copyOutOfService,
-		judge:       e.judgeWindow,
-		fleetTime:   e.FleetTime(),
-		nodeID:      s.nodeID,
-		coverage:    e.vectorCoverage,
-		index:       e.indexReading,
-		objects:     e.objectsReading,
-		waiting:     e.harnessPendingReading,
-		shortCopies: e.shortCopiesReading,
-		code:        e.codeReading,
-		refs:        e.refsNearLimit,
-		entries:     e.entriesReading,
-		feeds:       e.feedsReading,
-		executors:   e.executorReading,
-		feedSources: e.feedSources(s.running()),
-		feedLetters: newDeadLetterWatch(e.deadLetterLedger, e.backends.Fleet, e.metrics),
-		seats:       func() int { return seatCount(e.Company()) },
-		background:  e.backgroundBarriers,
-		pooled:      map[string]poolCounters{},
+		fleet:         e.backends.Fleet,
+		holders:       e.holdersOf(),
+		state:         s,
+		db:            e.backends.Store,
+		estate:        func() statelog.ReadEstate { return s.estate().Reader() },
+		cfg:           boot.Stream.TrackerRetention,
+		backupOwner:   boot.Retention.BackupOwner,
+		metrics:       e.metrics,
+		objectives:    e.objectives,
+		boxes:         e.boxReading,
+		claim:         e.workerDuty(retentionDutyName, retentionDutyTTL),
+		giveBack:      e.workerGiveBack(retentionDutyName),
+		copies:        e.copyOutOfService,
+		judge:         e.judgeWindow,
+		fleetTime:     e.FleetTime(),
+		nodeID:        s.nodeID,
+		coverage:      e.vectorCoverage,
+		index:         e.indexReading,
+		objects:       e.objectsReading,
+		waiting:       e.harnessPendingReading,
+		shortCopies:   e.shortCopiesReading,
+		stoppedWrites: e.stoppedWritesReading,
+		code:          e.codeReading,
+		refs:          e.refsNearLimit,
+		entries:       e.entriesReading,
+		feeds:         e.feedsReading,
+		executors:     e.executorReading,
+		feedSources:   e.feedSources(s.running()),
+		feedLetters:   newDeadLetterWatch(e.deadLetterLedger, e.backends.Fleet, e.metrics),
+		seats:         func() int { return seatCount(e.Company()) },
+		background:    e.backgroundBarriers,
+		pooled:        map[string]poolCounters{},
 		floors: newFloorWatch(func(ctx context.Context, domains []string) publishedFloors {
 			return readFloorsOf(ctx, e.backends.Fleet, domains)
 		}),

@@ -364,6 +364,29 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"holds fewer messages of 2 stream(s) than another member's: KV_crewlet_leases lacks 69 " +
 				"that node-b holds, for 7m",
 		},
+		"a stream of one copy this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 3, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 1},
+			"no longer writes stream KV_crewlet_leases, and no other member has a copy: every write to it is " +
+				"refused, and 2 more",
+		},
+		"a copy of a stream this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
+			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written",
+		},
+		"a consumer's position this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesConsumer: "c", StoppedWritesCopies: 3},
+			"its copy of where consumer c of stream S stands",
+		},
+		"a broker whose list of streams is no longer written": {
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1}, "its copy of the list of streams",
+		},
+		"a broker that switched its streams off": {
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true},
+			"switched all its streams off",
+		},
 		"a clock further from the fleet's than the deletions assume": {
 			statelog.KindClockSkew,
 			statelog.Reading{ClockSkew: time.Hour + time.Minute, ClockSkewNodes: 3,
