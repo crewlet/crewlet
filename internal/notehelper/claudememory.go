@@ -372,7 +372,7 @@ func (m memorySaver) save(ctx context.Context, dir, event string, s *memoryState
 	case errors.Is(sendErr, errMemorySlow) && s.Slow >= memorySlow:
 		// THE ENGINE HAS THE FILES, and what it made of them goes to the run's end.
 		s.took(sent, nil)
-		s.leave(func(t memoryText) bool { return req.ends(t) })
+		s.leave(req.ends)
 		sendErr = nil
 	case errors.Is(sendErr, errMemorySlow):
 		s.Slow++
