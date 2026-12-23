@@ -1479,8 +1479,9 @@ the machine, in Tier A:
 - **A check of a change is not one of the runs.** `gitlet.max_checks` says how many of
   those go at once ([What a check costs](../concepts/gitlet.md#what-a-check-costs)),
   and what they use counts as any other program's does.
-- **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, within
-  their namespace's quota ([Kubernetes boxes](../concepts/code-sandbox.md#kubernetes-boxes)).
+- **Boxes on Kubernetes are not counted.** They run on the cluster's nodes, and a
+  message for one waits for [room in their namespace's
+  quota](../concepts/code-sandbox.md#a-message-waits-for-room-in-the-boxes-quota).
 - A node whose `max_memory_mib` is less than one run takes does not start, and
   refuses a later revision that needs more, naming the least that would do. The room
   is measured once, as the node starts.
@@ -1488,7 +1489,9 @@ the machine, in Tier A:
 `crewlet.executor.box_room.memory_bytes` and `.cores` show how much is held, and
 `.wait` how long runs waited to start. One waiting past ten minutes raises
 `box_room_held`, naming the seat waiting longest and what the first in line is short
-of; a node whose agents keep waiting is the Advisor's `sandbox.box_room_held`. A
+of; a node whose agents keep waiting is the Advisor's `sandbox.box_room_held`.
+Agents waiting so for the quota of boxes on Kubernetes raise `box_quota_held`, and
+the Advisor's `sandbox.box_quota_held` for the company. A
 harness whose largest resumed session the node has no room for raises
 `box_line_short`, naming the largest session it resumes there and the memory to add
 ([Alarms](../reference/alarms.md)).

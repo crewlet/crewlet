@@ -211,6 +211,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"2 run(s) wait for room on this node, swe's for 25m, past 10m: the first in line is short of " +
 				"1.5 GiB of memory and 0.26 cores",
 		},
+		"agents waiting past the threshold for the boxes' quota": {
+			statelog.KindBoxQuotaHeld,
+			statelog.Reading{BoxQuotaHeld: 2, BoxQuotaHeldSeat: "swe", BoxQuotaHeldFor: 25 * time.Minute,
+				BoxQuotaLacks: "1 in pods and 0.5 in requests.cpu"},
+			"past 10m: the first in line is short of 1 in pods and 0.5 in requests.cpu",
+		},
 		"a held run's reports turned away for a check interval": {
 			statelog.KindRunHoldTurnedAway,
 			statelog.Reading{HoldsTurnedAway: 2, HoldsTurnedAwaySeat: "swe", HoldsTurnedAwayFor: 150 * time.Minute},
@@ -2222,6 +2228,10 @@ func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
 			BoxRoomHeldFor: statelog.BoxRoomHeldAlarm}, false},
 		{statelog.KindBoxRoomHeld, statelog.Reading{BoxRoomHeld: 1, BoxRoomHeldSeat: "swe",
 			BoxRoomHeldFor: statelog.BoxRoomHeldAlarm + time.Nanosecond}, true},
+		{statelog.KindBoxQuotaHeld, statelog.Reading{BoxQuotaHeld: 1, BoxQuotaHeldSeat: "swe",
+			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm}, false},
+		{statelog.KindBoxQuotaHeld, statelog.Reading{BoxQuotaHeld: 1, BoxQuotaHeldSeat: "swe",
+			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm + time.Nanosecond}, true},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 100,
 			ReadingBudget: 100}, false},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 101,

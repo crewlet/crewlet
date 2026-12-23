@@ -249,15 +249,18 @@ func (h meetHolder) standing(ctx context.Context, seat string) (answer meetSeatA
 	if why := h.e.meetMayStart(ctx, h.conversation, seat); why != "" {
 		return declined(seat, why), true
 	}
-	if !h.rt.coordinator.HasRoom(seat, h.e.turnNeeds(ctx, seat)) {
+	switch room, err := h.rt.coordinator.HasRoom(ctx, seat, h.e.turnNeeds(ctx, seat)); {
+	case err != nil:
+		sayRoomUnasked(ctx, seat, err)
+		return declined(seat, claimRefusal(err)), true
+	case !room:
 		return declined(seat, meet.ReasonNoRoom), true
 	}
 	return meetSeatAnswer{}, false
 }
 
-// claim is seat's answer with a slot, and its run's room on the node, claimed for its
-// start. The coordinator holds the seat's cap and the node's room under its lock,
-// whatever was read before.
+// claim is seat's answer with a slot, and its run's room, claimed for its start. The
+// coordinator holds the seat's cap and the room under its lock, whatever was read before.
 func (h meetHolder) claim(ctx context.Context, seat string) meetSeatAnswer {
 	epoch, owned := h.e.node.Host().MayStart(seat)
 	if !owned {
@@ -323,10 +326,14 @@ func (e *Engine) meetRunRoom(ctx context.Context, seat, turn string) (*sandbox.R
 	}
 	room, err := rt.coordinator.RoomNow(ctx, seat, turn, e.turnNeeds(ctx, seat))
 	if err != nil && !errors.Is(err, sandbox.ErrNoRoom) {
-		log.WarnContext(ctx, "meet_room_unasked", "seat", seat, "error", err.Error(),
-			"detail", "whether there is room for the seat's run could not be read, so it leaves the meet")
+		sayRoomUnasked(ctx, seat, err)
 	}
 	return room, err
+}
+
+func sayRoomUnasked(ctx context.Context, seat string, err error) {
+	log.WarnContext(ctx, "meet_room_unasked", "seat", seat, "error", err.Error(),
+		"detail", "whether there is room for the seat's run could not be read, so it is not in the meet")
 }
 
 // joined is seat's answer where one of its runs is on the caller's work: joined

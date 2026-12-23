@@ -577,6 +577,10 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the launches and agents waiting for room on the node, read for an alarm",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.RoomWaits() },
 	}},
+	"PodWaits": {{
+		name: "the agents waiting for room in their boxes' namespace, read for an alarm",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.PodWaits() },
+	}},
 	"ClaimRoom": {{
 		// IT ENDS NOTHING: a turn's room is held in the coordinator's memory, and a
 		// turn refused it waits on the seat's inbox.
@@ -584,7 +588,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
 		call: func(t *testing.T, rig *coordRig) {
 			claim, _, _ := rig.coordinator.ClaimRoom(t.Context(),
-				RoomAsk{Handle: "swe", Wakes: []string{"w1"}, Needs: memoryRoom(4)})
+				RoomAsk{Handle: "swe", Wakes: []string{"w1"}, Needs: hostRoom(4)})
 			claim.Release()
 		},
 	}},
@@ -594,7 +598,7 @@ var coordinatorEntries = map[string][]entryDrive{
 		name:    "a meet's turn asking for its run's room",
 		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
 		call: func(t *testing.T, rig *coordRig) {
-			claim, _ := rig.coordinator.RoomNow(t.Context(), "swe", "t-meet", memoryRoom(4))
+			claim, _ := rig.coordinator.RoomNow(t.Context(), "swe", "t-meet", hostRoom(4))
 			claim.Release()
 		},
 	}},
@@ -605,7 +609,9 @@ var coordinatorEntries = map[string][]entryDrive{
 	"HasRoom": {{
 		name:    "whether a turn of the seat would be given room",
 		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.boxBudget = NewBoxBudget(memoryRoom(4), nil) },
-		call:    func(_ *testing.T, rig *coordRig) { rig.coordinator.HasRoom("swe", memoryRoom(4)) },
+		call: func(t *testing.T, rig *coordRig) {
+			_, _ = rig.coordinator.HasRoom(t.Context(), "swe", hostRoom(4))
+		},
 	}},
 	"LeaveRoomLine": {{
 		name: "mail of the seat that waits for room no more",

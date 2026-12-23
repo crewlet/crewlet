@@ -16,7 +16,7 @@ export const MEET_REASONS = {
   out_of_budget: "It is out of budget.",
   models_at_limit: "Its models are at their limit.",
   at_capacity: "Every run it may have at once is on other work.",
-  no_room: "Its machine has no room for another run now.",
+  no_room: "There is no room for another of its runs now.",
   busy_on_work: "Its run on this work can’t take a message now.",
   depth: "The chain of calls is already at its depth limit.",
   not_reachable: "The org chart doesn’t let the caller call it.",

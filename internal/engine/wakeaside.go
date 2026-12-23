@@ -298,6 +298,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideLine
 	case at.Rule == ruleRoom:
 		why, news = asideRoomLine, e.waitsTold.tell
+	case at.Rule == ruleQuota:
+		why, news = asideQuotaLine, e.waitsTold.tell
 	case at.Rule == ruleIntakeSaveUsage:
 		why, news = savesUsageLine, e.waitsTold.tell
 	case at.Key == sandbox.AnyRunKey:

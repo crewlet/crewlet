@@ -14,6 +14,9 @@
   - `internal/sandbox.TestAnAgentWithARunLeavesAnIdleOneRoomToStart`
   - `internal/sandbox.TestWhatElseUsesTheMachineCountsAgainstANewTurn`
   - `internal/engine.TestAMeetsStartWaitsForItsNodesTurnHoldingNoRoom`
+  - `internal/sandbox.TestAMessageWaitsUntilTheQuotaHasRoomForItsBox`
+  - `internal/sandbox.TestATurnsBoxCountsOnceAgainstItsNamespace`
+  - `internal/engine.TestAMessageWaitsForRoomInTheCompanysQuota`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -77,5 +80,29 @@ where all of them going at once only makes each slower.
 
 ## What this does not decide
 
-How many runs one agent may have at once (ADR-0169), and boxes on Kubernetes, which
-ask the cluster for what they need (ADR-0194).
+How many runs one agent may have at once (ADR-0169), and what a box on Kubernetes asks
+the cluster for (ADR-0194).
+
+## Amendment: a box on Kubernetes waits for its namespace's quota
+
+A box that is a pod takes nothing of its node's machine. What bounds it is the quota of
+its namespace, which counts processors and memory already and holds the whole company's
+boxes. So a message whose run goes in one waits for room there in the same way: before
+its turn starts, on its agent's inbox, the agent with the fewest runs first.
+
+- **The quota is read, never kept.** What frees it is mostly another node's box, so it is
+  read again each time the line is judged, and every 15 seconds while a message waits.
+- **A box is judged at the size its create will ask for** (ADR-0194), beside those of the
+  turns this node gave room to and whose pods the quota has not counted.
+- **Each node judges its own agents alone.** Two may give out the same last room at once:
+  the cluster then refuses one box, its turn is tried again, and its message keeps its
+  place. And an agent on one node may start a further run before an idle one on another
+  starts its first. One line for the fleet would order those too, at the price of every
+  waiting message in the coordination store, written each time it asks.
+- **A quota that cannot be read makes nobody start to wait**, since the cluster still
+  refuses what does not fit. Those in line stay there until it can be read, and newer mail
+  of theirs joins them: called at once, each would ask the same cluster for a box.
+
+A dry-run create, by which a code check asks for its box (ADR-0195), says only whether one
+more box fits now. It cannot count those given room and not made yet, nor say what is left
+for whoever stands behind.

@@ -32,7 +32,7 @@ func newRoomMeetRig(t *testing.T) (*meetRig, sandbox.BoxRoom) {
 	r := meetRigOn(t, on, meetCompanyDoc, func(*Engine) int { return 0 })
 	withLaunchModels(t, r.e, harnessProvider(t, chainMember{key: "default", agent: executor.ClaudeCodeName,
 		model: "claude-golden", runIn: config.PlacementDirect}))
-	if got := r.e.turnNeeds(t.Context(), "swe"); got != needs {
+	if got := r.e.turnNeeds(t.Context(), "swe"); got != (sandbox.RunRoom{Host: needs}) {
 		t.Fatalf("the premise: a run of swe's needs %+v, want %+v, all the node has", got, needs)
 	}
 	return r, needs
@@ -98,7 +98,7 @@ func TestAMeetsStartWaitsForItsNodesTurnHoldingNoRoom(t *testing.T) {
 			r, needs := newRoomMeetRig(t)
 			c := r.rt.coordinator
 			claim, err := c.ClaimMeet(t.Context(), sandbox.MeetAsk{Handle: "swe", Conversation: "chatlet:c1",
-				Meet: uuid.New(), Needs: needs})
+				Meet: uuid.New(), Needs: sandbox.RunRoom{Host: needs}})
 			if err != nil {
 				t.Fatal(err)
 			}

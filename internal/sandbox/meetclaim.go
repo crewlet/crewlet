@@ -19,9 +19,9 @@ import (
 // the turn it runs ([Coordinator.BindMeetClaim]), and that turn's launch takes
 // it over as its write's slot ([Coordinator.writingCountLocked]); a claim no
 // start binds lapses at [MeetClaimLife], and one bound and never launched is
-// given back by its binder. IT TAKES THE RUN'S ROOM ON THE NODE TOO, now or not at
-// all: a meet's callers wait for the answer, so a seat with no room says so rather
-// than stand in line (roomline.go).
+// given back by its binder. IT TAKES THE RUN'S ROOM TOO, now or not at all: a meet's
+// callers wait for the answer, so a seat with no room says so rather than stand in
+// line (roomline.go).
 
 // MeetClaimLife is how long a claim keeps its slot for a start that has not
 // bound it: THIRTY SECONDS. Between the claim and the start lie the claim Ask's
@@ -47,20 +47,20 @@ type meetClaim struct {
 	room                 *RoomClaim
 }
 
-// MeetAsk is the turn a meet asks of a seat: in conversation, and needs what its run
-// needs of the node, nothing for one that takes none of it.
+// MeetAsk is the turn a meet asks of a seat: in conversation, and needs the room its run
+// needs, nothing for one that waits for none.
 type MeetAsk struct {
 	Handle, Conversation string
 	Meet                 uuid.UUID
-	Needs                BoxRoom
+	Needs                RunRoom
 }
 
-// ClaimMeet reserves one of the seat's slots, and the node's room, for ask's turn, the
+// ClaimMeet reserves one of the seat's slots, and its run's room, for ask's turn, the
 // check and the claim in one step under the lock, and returns the claim's
 // id. It is refused with the [*TurnRefused] [Coordinator.seatRefusalLocked]
 // names ([ErrSeatFull], [ErrConversationBusy]) where the seat has no slot, with
-// [ErrNoRoom] where its node has no room, and with [ErrSeatNotHeld] for a seat this
-// node does not hold.
+// [ErrNoRoom] where there is no room for its run, and with [ErrSeatNotHeld] for a seat
+// this node does not hold.
 func (c *Coordinator) ClaimMeet(ctx context.Context, ask MeetAsk) (uuid.UUID, error) {
 	handle, conversation := ask.Handle, ask.Conversation
 	if handle == "" || conversation == "" || ask.Meet == uuid.Nil {
@@ -70,20 +70,20 @@ func (c *Coordinator) ClaimMeet(ctx context.Context, ask MeetAsk) (uuid.UUID, er
 		return uuid.Nil, fmt.Errorf("%w: %s", ErrSeatNotHeld, handle)
 	}
 	needs := ask.Needs
-	if !c.boxBudget.keeps() {
-		needs = BoxRoom{}
-	} else if err := c.boxesCounted(ctx); err != nil {
+	if !needs.Pod && !c.boxBudget.keeps() {
+		needs = RunRoom{}
+	}
+	j, err := c.judgeRoom(ctx, needs.Pod)
+	if err != nil {
 		return uuid.Nil, err
 	}
-	starts := c.seatStarts()
 	id := uuid.New()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if refused := c.seatRefusalLocked("", handle, conversation); refused != nil {
 		return uuid.Nil, refused
 	}
-	now := c.now()
-	room, err := c.takeRoomLocked(roomTurn{handle: handle, needs: needs, since: now}, starts, now)
+	room, err := j.claim(roomTurn{handle: handle, needs: needs, since: j.now})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("%w: %s", err, handle)
 	}
