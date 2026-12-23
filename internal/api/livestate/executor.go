@@ -53,6 +53,30 @@ func runEnding(eventType string) bool {
 	return false
 }
 
+// endingKey is the key a REPEAT of an ending is known by. A run's LOSS AND ITS
+// STOP have one of their own: a run whose job ended can still be lost, its box
+// not read back, or be stopped before its turn resumes, which repeats nothing.
+func endingKey(eventType, turnID, launch string) string {
+	key := runKey(turnID, launch)
+	if eventType == "executor_failed" || eventType == "executor_stopped" {
+		return key + "|run"
+	}
+	return key
+}
+
+// repeatedEnding reports whether env is an ending the set was already moved by.
+func (s *LiveState) repeatedEnding(env Envelope, payload map[string]any) bool {
+	return runEnding(env.Type) &&
+		s.endedRuns.has(endingKey(env.Type, str(payload, "turn_id"), str(payload, "launch_id")), s.clock())
+}
+
+// launchEnded reports whether any ending of the launch was seen.
+func (s *LiveState) launchEnded(turnID, launch string) bool {
+	now := s.clock()
+	return s.endedRuns.has(runKey(turnID, launch), now) ||
+		s.endedRuns.has(endingKey("executor_failed", turnID, launch), now)
+}
+
 // leaveFinishing drops turnID's run from the set where it holds launch
 // finishing, reporting whether it did.
 func (s *LiveState) leaveFinishing(turnID, launch string) bool {
@@ -104,6 +128,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		// horizon while the turn's next launch runs.
 		launch := str(payload, "launch_id")
 		s.endedRuns.put(runKey(turnID, launch), s.clock())
+		s.endedRuns.put(endingKey(env.Type, turnID, launch), s.clock())
 		switch held := s.executors[turnID]; {
 		case held == nil:
 			return endUnheld
@@ -111,6 +136,9 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 			return endLeft
 		}
 		delete(s.executors, turnID)
+		if env.Type == "executor_finished" {
+			s.noteJobOver(str(payload, "agent_id"), turnID, launch)
+		}
 		return endHeld
 
 	case "executor_answered":
@@ -230,7 +258,7 @@ func (s *LiveState) ReconcileExecutors(records []ExecutorRecord, asOf time.Time)
 		moved = true
 	}
 	for turnID, rec := range listed {
-		if s.endedRuns.has(runKey(turnID, rec.LaunchID), s.clock()) {
+		if s.launchEnded(turnID, rec.LaunchID) {
 			continue
 		}
 		held := s.executors[turnID]
