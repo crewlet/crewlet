@@ -404,7 +404,7 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	stopNode(eb, backB)
 
 	ea, backA = bootNode(t, &d.a, d.cfg)
-	goesOn(t, ea, "A, beside B's row")
+	servesItsRows(t, ea, "A, beside B's row")
 	addsATask(t, ea, "t-a-later", "ENG", "on A beside B's row")
 	stopNode(ea, backA)
 
@@ -414,7 +414,7 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 		eb.core.Load().log.publishPositions(t.Context())
 		return trackerStands(eb).Generation == 1 && countRows(t, eb, `SELECT COUNT(*) FROM tracker_tasks WHERE id = 't-a-later'`) == 1
 	})
-	goesOn(t, eb, "B, over A's rows")
+	servesItsRows(t, eb, "B, over A's rows")
 	holdsExactly(t, eb, "t-a", "t-a-later")
 
 	res, err := eb.NodeGate().Evict(t.Context(), GateRequest{Node: d.a.Node.ID, OpID: statelog.NewOpID(time.Now(), "evict-a"),
@@ -428,12 +428,12 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	eb, _ = bootNode(t, &d.b, d.cfg)
 	findsItsTrackerElsewhere(t, eb)
 	reanchorWhatItIsAheadOn(t, eb)
-	goesOn(t, eb, "B, over its own rows again")
+	servesItsRows(t, eb, "B, over its own rows again")
 	holdsExactly(t, eb, onlyOnB)
 }
 
-// goesOn holds e to serving its tracker, over several beats.
-func goesOn(t *testing.T, e *Engine, who string) {
+// servesItsRows holds e to serving its tracker, over several beats.
+func servesItsRows(t *testing.T, e *Engine, who string) {
 	t.Helper()
 	s := e.core.Load().log
 	tracker := s.Domain(worklet.Domain{}.Name())
