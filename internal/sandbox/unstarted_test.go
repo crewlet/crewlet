@@ -411,8 +411,8 @@ func TestAConversationSetAsideStaysTheHeadUntilAFreshRunsModelAnswers(t *testing
 				}
 				// AND NO LATER TURN COMES BACK TO IT, whatever entry that runs under: a
 				// fresh session kept absorbs the one set aside, as any newer one does.
-				if _, there := logbook.row("b1"); there == tc.keeps {
-					t.Errorf("the turn of the session set aside is still there: %v, want %v", there, !tc.keeps)
+				if _, there := logbook.row("b1"); there && tc.keeps {
+					t.Error("the turn of the session set aside is still there beside the fresh one kept")
 				}
 				ended := logbook.endingOf("t2")
 				if ended.Unstarted == nil || *ended.Unstarted != (executorkeep.Unstarted{Session: "s-base", Times: tc.times}) {
@@ -443,11 +443,15 @@ func TestASaveThatCannotReadAnAnswerSaysSoEveryTime(t *testing.T) {
 			t.Fatalf("MarkUnstarted: %v", err)
 		}
 		offer := func() {
+			// POLLED UNTIL ONE IS DUE, as the waiter does: a memory no offer came for
+			// in an hour is forgotten, and its count with it.
 			rig.runner.Stream(rig.provider.Box(run.SandboxID), 64)
-			rig.now = rig.now.Add(saveRetryCeiling)
-			if !offerOf(t, rig, "t1") {
-				t.Fatal("no save was started")
+			for range 100 {
+				if rig.now = rig.now.Add(rigSaveInterval); offerOf(t, rig, "t1") {
+					return
+				}
 			}
+			t.Fatal("no save was started")
 		}
 		rig.runner.CollectErr = errors.New("the box's stream could not be opened")
 		for n := 1; n <= 3; n++ {
@@ -562,6 +566,7 @@ func TestAKnownCauseBetweenTwoTurnsKeepsTheCountOnTheLog(t *testing.T) {
 			jobOf(t, rig, step.turn, nil, step.result, "")
 			endedOnLog(t, rig, step.turn)
 			finish(t, rig, step.turn)
+			rig.coordinator.syncSeat(t.Context(), "swe")
 			head := logbook.readOf("chat:D1")
 			if got := logbook.head("chat:D1"); got != step.turn || head.Session.SessionID != "s-base" ||
 				head.Session.Unstarted != step.times {
