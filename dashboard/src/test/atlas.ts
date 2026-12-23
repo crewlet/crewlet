@@ -785,14 +785,14 @@ export function waitingItems(company: GrownCompany): AtlasReviewItem[] {
   const guess = summary("service", "ledger", { word: "unconfirmed", state: "discovered" });
   return [
     {
-      id: `${company.web1.id}/disagreement/fact/address`,
+      id: "5b0f3c62-8a1d-8f4e-9b27-6c1d2e3f4a5b",
       kind: "disagreement",
       entry: company.web1,
       fact: address,
       since: "2026-11-11T10:30:00Z",
     },
     {
-      id: `${guess.id}/unconfirmed`,
+      id: "9c4e1a70-2b3d-8c5f-a6e8-7f90112b3c4d",
       kind: "unconfirmed",
       entry: guess,
       // WHAT THE AGENT SAID BEHIND IT: a message it read, which the engine

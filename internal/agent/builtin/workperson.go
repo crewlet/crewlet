@@ -1002,8 +1002,9 @@ func (t *workInbox) Call(ctx context.Context, args map[string]any) (tools.Result
 		return readFailure(ctx, worklet.WorkInboxTool, err), nil
 	}
 	// Each notice's text is its change's maker's words, fenced as the activity
-	// feed fences that change (ADR-0040); an ask's decision is a name with no
-	// recorded writer. Read as the caller, so their own change is their words.
+	// feed fences that change (ADR-0040); an ask's decision and the task's title
+	// are names with no recorded writer. Read as the caller, so their own change
+	// is their words.
 	self := ""
 	if actor, err := t.deps.actor(ctx, nil); err == nil {
 		self = actor.Handle
@@ -1012,6 +1013,9 @@ func (t *workInbox) Call(ctx context.Context, args map[string]any) (tools.Result
 	for i, n := range answer.Notices {
 		fenceExcerpt(read, fieldPath{}.key("notices").index(i).key("excerpt"),
 			n.Kind, n.Actor, n.ActorKind, n.Excerpt)
+		if n.TaskNow != nil {
+			namesBy(read)
+		}
 		if n.Ask != nil {
 			namesBy(read)
 			fenceWithdrawn(read, fieldPath{}.key("notices").index(i).key("ask"), n.Ask)

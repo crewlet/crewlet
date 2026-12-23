@@ -72,7 +72,7 @@ type AskFollowUp struct {
 	// history is ([ActivityRecord.At]).
 	At        time.Time        `json:"at"`
 	Kind      ChangeKind       `json:"kind"`
-	Excerpt   string           `json:"excerpt,omitempty"`
+	Excerpt   string           `json:"excerpt,omitempty" untrusted:"fence"`
 	Fields    map[string]Delta `json:"fields,omitempty"`
 	CommentID string           `json:"comment_id,omitempty"`
 }

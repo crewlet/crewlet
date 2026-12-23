@@ -167,53 +167,16 @@ func (s Sources) composedInbox(ctx context.Context, p Params) (any, error) {
 	if err = fresh.OnlyOn(topics.TrackerLogStream, topics.CodeLogStream, topics.ArtifactsLogStream); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadParams, err)
 	}
-	var sources []inbox.Source
-	kept, err := keptHere(s.Work)
+	tracker, err := s.trackerSource(ctx, principal, handle, fresh)
 	if err != nil {
 		return nil, err
 	}
-	if kept {
-		d := authz.Decide(ctx, principal, authz.ActionInboxRead,
-			authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, s.FleetTime)
-		switch {
-		case d.Unknown():
-			return nil, fmt.Errorf("%w: this node cannot decide whether %s's work notices are the caller's to "+
-				"read yet: %w", ErrUnavailable, handle, d.Err)
-		case d.Allowed:
-			sources = append(sources, trackerInbox{work: s.Work, fresh: fresh.On(topics.TrackerLogStream),
-				now: s.trackerNow()})
-		}
+	code, err := s.codeSource(ctx, principal, fresh)
+	if err != nil {
+		return nil, err
 	}
-	// THE CODE HALF IS GITLET'S, as the tracker's is Worklet's: a caller
-	// without the app is listed and counted no code notice (ADR-0110). Decided
-	// as Gitlet's rows are ([authz.ActionCodeRead]) — whose inbox it is was
-	// decided for the whole inbox above, so the app is all that is left.
-	codeHalf := authz.Decide(ctx, principal, authz.ActionCodeRead, authz.Object{}, s.Chart, s.FleetTime)
-	if codeHalf.Unknown() {
-		return nil, fmt.Errorf("%w: this node cannot decide whether the caller uses Gitlet yet: %w",
-			ErrUnavailable, codeHalf.Err)
-	}
-	if s.Code != nil && codeHalf.Allowed {
-		//nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
-		reads, err := s.Code.CodeReads()
-		var notFound *NotFound
-		switch {
-		case errors.As(err, &notFound):
-			// A COMPANY THAT HOSTS NO CODE has no code notices, and its
-			// inbox is the rest.
-		case err != nil:
-			return nil, err
-		default:
-			sources = append(sources, codeInbox{reads: reads, asker: codeAsker(principal),
-				fresh: fresh.On(topics.CodeLogStream), now: s.clock()})
-		}
-	}
-	if s.Artifacts != nil && s.Artifacts.Reads != nil {
-		gate := s.Artifacts.Gate
-		gate.Now = s.clock
-		sources = append(sources, artifactsInbox{reads: s.Artifacts.Reads, gate: gate, asker: principal,
-			fresh: fresh.On(topics.ArtifactsLogStream), now: s.clock()})
-	}
+	sources := slices.DeleteFunc([]inbox.Source{tracker, code, s.artifactsSource(principal, fresh)},
+		func(source inbox.Source) bool { return source == nil })
 	page, err := inbox.Compose(ctx, q, sources)
 	var refused codeReadRefused
 	switch {
@@ -226,6 +189,72 @@ func (s Sources) composedInbox(ctx context.Context, p Params) (any, error) {
 		return nil, err
 	}
 	return page, nil
+}
+
+// trackerSource is the tracker's half of handle's inbox as principal reads it:
+// nil where no tracker is kept here ([keptHere]), and where Worklet is not
+// theirs to read.
+func (s Sources) trackerSource(ctx context.Context, principal iam.Principal, handle string,
+	fresh statelog.Freshness) (inbox.Source, error) {
+
+	kept, err := keptHere(s.Work)
+	if err != nil || !kept {
+		return nil, err
+	}
+	d := authz.Decide(ctx, principal, authz.ActionInboxRead,
+		authz.Object{Kind: authz.KindPerson, ID: handle, Owner: handle}, s.Chart, s.FleetTime)
+	switch {
+	case d.Unknown():
+		return nil, fmt.Errorf("%w: this node cannot decide whether %s's work notices are the caller's to "+
+			"read yet: %w", ErrUnavailable, handle, d.Err)
+	case !d.Allowed:
+		return nil, nil
+	}
+	return trackerInbox{work: s.Work, fresh: fresh.On(topics.TrackerLogStream), now: s.trackerNow()}, nil
+}
+
+// codeSource is Gitlet's half of an inbox as principal reads it: nil where the
+// company hosts no code, and where Gitlet is not theirs to read.
+//
+// THE CODE HALF IS GITLET'S, as the tracker's is Worklet's: a caller without
+// the app is listed and counted no code notice (ADR-0110). Decided as Gitlet's
+// rows are ([authz.ActionCodeRead]): whose inbox it is is decided for the whole
+// inbox, so the app is all that is left.
+func (s Sources) codeSource(ctx context.Context, principal iam.Principal,
+	fresh statelog.Freshness) (inbox.Source, error) {
+
+	d := authz.Decide(ctx, principal, authz.ActionCodeRead, authz.Object{}, s.Chart, s.FleetTime)
+	switch {
+	case d.Unknown():
+		return nil, fmt.Errorf("%w: this node cannot decide whether the caller uses Gitlet yet: %w",
+			ErrUnavailable, d.Err)
+	case !d.Allowed || s.Code == nil:
+		return nil, nil
+	}
+	reads, err := s.Code.CodeReads()
+	var notFound *NotFound
+	switch {
+	case errors.As(err, &notFound):
+		// A COMPANY THAT HOSTS NO CODE has no code notices, and its inbox is
+		// the rest.
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return codeInbox{reads: reads, asker: codeAsker(principal), fresh: fresh.On(topics.CodeLogStream),
+		now: s.clock()}, nil
+}
+
+// artifactsSource is the artifacts' half of an inbox, each notice held to
+// principal's access to its artifact; nil on a node that serves none.
+func (s Sources) artifactsSource(principal iam.Principal, fresh statelog.Freshness) inbox.Source {
+	if s.Artifacts == nil || s.Artifacts.Reads == nil {
+		return nil
+	}
+	gate := s.Artifacts.Gate
+	gate.Now = s.clock
+	return artifactsInbox{reads: s.Artifacts.Reads, gate: gate, asker: principal,
+		fresh: fresh.On(topics.ArtifactsLogStream), now: s.clock()}
 }
 
 // trackerInbox is the tracker's half of a composed inbox: a page of
@@ -252,11 +281,14 @@ func (t trackerInbox) Notices(ctx context.Context, q inbox.SourceQuery) (inbox.S
 		page.PrimaryReasons = append(page.PrimaryReasons, string(r))
 	}
 	for _, n := range answer.Notices {
+		subject := inbox.Subject{ID: n.SubjectID, Key: n.SubjectKey}
+		if n.TaskNow != nil {
+			subject.Title = n.TaskNow.Title
+		}
 		page.Notices = append(page.Notices, inbox.Notice{RecordID: n.RecordID,
 			Position: inbox.Position{Stream: n.LogStream, Generation: n.LogGeneration, Seq: n.LogSeq},
 			At:       n.At, Reason: string(n.Reason), Primary: n.Primary, Addressed: n.Addressed,
-			Fallback: n.Fallback, Kind: string(n.Kind),
-			Subject: inbox.Subject{ID: n.SubjectID, Key: n.SubjectKey}, Excerpt: n.Excerpt,
+			Fallback: n.Fallback, Kind: string(n.Kind), Subject: subject, Excerpt: n.Excerpt,
 			Actor: n.Actor, ActorKind: string(n.ActorKind), Read: n.Read, Snoozed: n.Snoozed,
 			SnoozedUntil: n.SnoozedUntil, Extra: n})
 	}

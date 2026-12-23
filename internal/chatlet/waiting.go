@@ -31,14 +31,25 @@ const waitingRoomsLimit = MaxRailChannels
 // Activity's unread counts both take ([waiting]).
 type tally struct {
 	places map[waitPlace]int
+	// newest is each place's newest waiting message, for [Reader.Waiting].
+	newest map[waitPlace]waitMessage
 	// floors are the rooms whose count stopped at their window.
 	floors map[string]bool
 	// mentions and replies are the waiting rows Activity lists, by kind.
 	mentions, replies int
-	capped            bool
+	// cut says rooms were left out ([waitingRoomsLimit]), and capped that some
+	// count is a floor, by that or by a window.
+	cut, capped bool
 }
 
 type waitPlace struct{ channel, root string }
+
+// waitMessage is one waiting message and when it came to wait, as the store
+// encodes it.
+type waitMessage struct {
+	id string
+	at int64
+}
 
 // waitRoom is one room a count reads.
 type waitRoom struct {
@@ -61,16 +72,18 @@ func (t tally) list() []Waiting {
 }
 
 // waiting counts what waits on the reader ROOM BY ROOM: every room they are
-// in, and every room they may read and are not in where they were named or
-// follow a thread. Each is counted over its own newest [UnreadLimit] messages
-// ([tally.room]), which hold everything above the reader's place there unless
-// all of them are above it, and then the count says it is a floor: read rows
-// elsewhere never push an unread one out. known holds rooms' newest messages
-// a caller already read, which saves reading them again.
+// in, and every room they may read and are not in where they were named,
+// follow a thread or asked for every message. Each is counted over its own
+// newest [UnreadLimit] messages ([tally.room]), which hold everything above
+// the reader's place there unless all of them are above it, and then the
+// count says it is a floor: read rows elsewhere never push an unread one out.
+// known holds rooms' newest messages a caller already read, which saves
+// reading them again.
 func waiting(ctx context.Context, tx *sql.Tx, who string, marks ReaderMarks,
 	known map[string]*MessagePreview) (tally, error) {
 
-	t := tally{places: map[waitPlace]int{}, floors: map[string]bool{}}
+	t := tally{places: map[waitPlace]int{}, newest: map[waitPlace]waitMessage{},
+		floors: map[string]bool{}}
 	if !marks.Known {
 		return t, nil
 	}
@@ -78,7 +91,7 @@ func waiting(ctx context.Context, tx *sql.Tx, who string, marks ReaderMarks,
 	if err != nil {
 		return tally{}, err
 	}
-	t.capped = cut
+	t.cut, t.capped = cut, cut
 	follows := waitFollows(marks)
 	for _, room := range rooms {
 		if marks.Muted[room.id] {
@@ -148,6 +161,11 @@ func waitingRooms(ctx context.Context, tx *sql.Tx, who string,
 	for _, t := range marks.Following {
 		ids[t.ChannelID] = true
 	}
+	for id, on := range marks.Every {
+		if on {
+			ids[id] = true
+		}
+	}
 	if len(ids) == 0 {
 		return nil, false, nil
 	}
@@ -197,15 +215,17 @@ func waitingRooms(ctx context.Context, tx *sql.Tx, who string,
 }
 
 // roomWaitingStatement is one room's newest [UnreadLimit] messages, each with
-// whether it names the reader and whether they spoke in or were named in its
-// thread. LEFT JOINs over the window, never a correlated EXISTS the driver may
-// decorrelate over the whole table ([storetest.Decorrelated]).
+// whether it names the reader, whether they spoke in or were named in its
+// thread, and when it was said or, where it names them, when it did. LEFT
+// JOINs over the window, never a correlated EXISTS the driver may decorrelate
+// over the whole table ([storetest.Decorrelated]).
 const roomWaitingStatement = `
 	SELECT t.id, t.version, t.thread_root, t.author_handle, t.author_kind,
 	       t.deleted_at IS NOT NULL, t.collective,
-	       n.handle IS NOT NULL, tp.handle IS NOT NULL, f.handle IS NOT NULL
+	       n.handle IS NOT NULL, tp.handle IS NOT NULL, f.handle IS NOT NULL,
+	       COALESCE(n.named_at, t.created_at)
 	  FROM (SELECT id, version, thread_root, author_handle, author_kind,
-	               deleted_at, collective, channel_seq
+	               deleted_at, collective, channel_seq, created_at
 	          FROM chat_messages
 	         WHERE channel_id = ? AND event = ''
 	         ORDER BY channel_seq DESC
@@ -220,7 +240,8 @@ const roomWaitingStatement = `
 // room counts what waits on the reader in one room, by the rule Activity
 // lists: a message above both its places, not theirs, not taken back, and
 // naming them (or the room they are in), replying in a thread they follow,
-// or posted in their direct conversation. Each message counts once.
+// or posted in their direct conversation or in a room they set to every
+// message. Each message counts once.
 func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 	marks ReaderMarks, follows waitMarks) error {
 
@@ -231,15 +252,16 @@ func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 	}
 	defer func() { _ = rows.Close() }()
 	cursor := marks.Cursors[room.id]
+	everyPost := room.kind.Direct() || marks.Every[room.id]
 	seen, above := 0, 0
 	for rows.Next() {
 		var (
 			id, root, author, authorKind              string
-			version                                   int64
+			version, at                               int64
 			deleted, collective, named, spoke, follow bool
 		)
 		if err := rows.Scan(&id, &version, &root, &author, &authorKind, &deleted,
-			&collective, &named, &spoke, &follow); err != nil {
+			&collective, &named, &spoke, &follow, &at); err != nil {
 			return fmt.Errorf("chatlet: scan what waits on %s in room %s: %w", who, room.id, err)
 		}
 		seen++
@@ -259,11 +281,15 @@ func (t *tally) room(ctx context.Context, tx *sql.Tx, who string, room waitRoom,
 			t.mentions++
 		case reply:
 			t.replies++
-		case root == "" && room.kind.Direct():
+		case root == "" && everyPost:
 		default:
 			continue
 		}
-		t.places[waitPlace{room.id, root}]++
+		place := waitPlace{room.id, root}
+		t.places[place]++
+		if newest, ok := t.newest[place]; !ok || at > newest.at {
+			t.newest[place] = waitMessage{id, at}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("chatlet: count what waits on %s in room %s: %w", who, room.id, err)

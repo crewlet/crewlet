@@ -58,7 +58,7 @@ type PageChange struct {
 	OperatorID string `json:"operator_id,omitempty"`
 
 	CommentID string `json:"comment_id,omitempty"`
-	Excerpt   string `json:"excerpt,omitempty"`
+	Excerpt   string `json:"excerpt,omitempty" untrusted:"fence"`
 
 	// TurnID is what makes a page edit traceable to the work that caused
 	// it — the field a wiki cannot have and this one records on every

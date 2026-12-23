@@ -2,6 +2,7 @@ package queries
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -73,23 +74,10 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 
 	// The durable half. A counter that cannot be read leaves `durable` false
 	// and every figure absent.
-	if s.Budget == nil {
-		return out, nil
-	}
-	rows, err := s.Budget.Usage(ctx, windows)
+	read, err := s.spent(ctx, windows)
 	if err != nil {
 		//nolint:nilerr // Deliberate: see the paragraph above.
 		return out, nil
-	}
-	used := make(map[string]coord.Usage, len(rows))
-	for _, u := range rows {
-		used[u.Scope] = u
-	}
-	read := func(scope string) coord.Usage {
-		if u, found := used[scope]; found {
-			return u
-		}
-		return coord.Unspent(scope, windows)
 	}
 	out["durable"] = true
 	out["org"] = map[string]any{
@@ -127,4 +115,26 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 		"windows": engine.BudgetWindows(caps, mine),
 	}
 	return out, nil
+}
+
+// spent is what each scope has spent in windows by the counters the engine
+// enforces with, a scope nobody has charged as [coord.Unspent].
+func (s Sources) spent(ctx context.Context, windows coord.Windows) (func(scope string) coord.Usage, error) {
+	if s.Budget == nil {
+		return nil, fmt.Errorf("%w: this node reads no token counters", ErrUnavailable)
+	}
+	rows, err := s.Budget.Usage(ctx, windows)
+	if err != nil {
+		return nil, err
+	}
+	used := make(map[string]coord.Usage, len(rows))
+	for _, u := range rows {
+		used[u.Scope] = u
+	}
+	return func(scope string) coord.Usage {
+		if u, found := used[scope]; found {
+			return u
+		}
+		return coord.Unspent(scope, windows)
+	}, nil
 }

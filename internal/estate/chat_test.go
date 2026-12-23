@@ -139,6 +139,12 @@ func (d *chatDesk) Activity(_ context.Context, viewer string, q chatlet.Activity
 		ReadState: q.Marks.Known}, nil
 }
 
+func (d *chatDesk) Waiting(_ context.Context, viewer string, q chatlet.WaitingQuery,
+	fresh statelog.Freshness) (chatlet.WaitingMessages, error) {
+	served := d.read("waiting", viewer, fresh)
+	return chatlet.WaitingMessages{Served: served, Truncated: q.Marks.Every["room-1"]}, nil
+}
+
 func (d *chatDesk) Threads(_ context.Context, viewer string, q chatlet.ThreadsQuery,
 	fresh statelog.Freshness) (chatlet.FollowedThreads, error) {
 	served := d.read("threads", viewer, fresh)
@@ -423,6 +429,11 @@ func TestEveryChatReadIsAnsweredForItsViewerAtItsLevel(t *testing.T) {
 			out, err := c.Activity(ctx, "jane", chatlet.ActivityQuery{Cursor: "c5",
 				Marks: chatlet.ReaderMarks{Known: true}}, linear)
 			return out.Served, out.ReadState && out.NextCursor == "c5", err
+		}},
+		{"waiting", func() (chatlet.Served, bool, error) {
+			out, err := c.Waiting(ctx, "jane", chatlet.WaitingQuery{
+				Marks: chatlet.ReaderMarks{Known: true, Every: map[string]bool{"room-1": true}}}, linear)
+			return out.Served, out.Truncated, err
 		}},
 		{"threads", func() (chatlet.Served, bool, error) {
 			out, err := c.Threads(ctx, "jane", chatlet.ThreadsQuery{Cursor: "c6",

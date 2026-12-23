@@ -96,7 +96,7 @@ const DRIFT_ENTRY = {
   name: "web-1",
 } as AtlasReviewItem["entry"];
 const DRIFT: AtlasReviewItem = {
-  id: `${DRIFT_ENTRY.id}/disagreement/fact/address`,
+  id: "5b0f3c62-8a1d-8f4e-9b27-6c1d2e3f4a5b",
   kind: "disagreement",
   entry: DRIFT_ENTRY,
   fact: {
@@ -1187,4 +1187,54 @@ test("OAuth clients a moved address left behind are one row carrying the URI and
   expect(row?.spread).toBe(2);
   expect(conditionsToDecide(queue)).toContainEqual(row);
   expect(attentionQueue(input()).some((a) => a.id === "notice-oauth_redirect_moved")).toBe(false);
+});
+
+/** What a growth integration met at its vendor, as the engine words it: no finding, no alarm. */
+const VENDOR_NOTICES: Notice[] = [
+  {
+    class: "api_version_retiring",
+    subject: { kind: "integration", name: "google_ads/v26" },
+    since: "2026-08-03T00:00:00Z",
+    title: "Google Ads API v26 is retiring",
+    person:
+      "This Crewlet build calls Google Ads API v26, which the vendor retires on 1 November 2026. Update Crewlet before then.",
+    finding: null,
+  },
+  {
+    class: "clock_skew",
+    subject: { kind: "integration", name: "apple_ads" },
+    nodes: ["node-a", "node-b"],
+    title: "Apple refuses the tokens Crewlet signs",
+    person:
+      "The clocks of 2 nodes are up to 5m ahead of Apple's, so Apple refuses the tokens Crewlet signs. Fix their time synchronisation.",
+    finding: null,
+  },
+];
+
+test("a notice no finding or alarm stands behind is a row in the engine's own words", () => {
+  const rows = conditionsToDecide(attentionQueue(input({ notices: VENDOR_NOTICES })));
+  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-google_ads/v26");
+  expect(retiring?.title).toBe("Google Ads API v26 is retiring");
+  expect(retiring?.detail).toBe(VENDOR_NOTICES[0]!.person);
+  expect(retiring?.at).toBe("2026-08-03T00:00:00Z");
+  // ITS PRODUCT'S PAGE, the version left off its address.
+  expect(retiring?.path).toEqual(["company", "integrations", "google_ads"]);
+  const clocks = rows.find((a) => a.id === "notice-clock_skew-apple_ads");
+  expect(clocks?.title).toBe("Apple refuses the tokens Crewlet signs");
+  expect(clocks?.technical).toBe("Standing on node-a, node-b.");
+  // ONE MORE SERVER BRINGS A PUT-OFF ROW BACK.
+  expect(clocks?.spread).toBe(2);
+  // A CLASS THIS BUILD HAS NEVER HEARD OF is said all the same.
+  const later: Notice = {
+    class: "something_new",
+    subject: { kind: "company" },
+    title: "Something new needs you",
+    person: "Look at it.",
+    finding: null,
+  };
+  const row = conditionsToDecide(attentionQueue(input({ notices: [later] }))).find(
+    (a) => a.id === "notice-something_new",
+  );
+  expect(row?.title).toBe("Something new needs you");
+  expect(row?.path).toBeUndefined();
 });
