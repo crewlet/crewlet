@@ -178,8 +178,10 @@ type BackupScheduleRow struct {
 	// zero where nobody could say.
 	Needs int64 `json:"needs"`
 	Free  int64 `json:"free"`
-	// Test is where its test restores of them stand.
-	Test BackupTestRow `json:"test"`
+	// Test is where its test restores of them stand, and Copies its copies of them in
+	// a bucket, null on a node that makes none.
+	Test   BackupTestRow    `json:"test"`
+	Copies *BackupCopiesRow `json:"copies"`
 }
 
 // BackupTestRow is where one node's test restores of its backups stand
@@ -202,6 +204,27 @@ type BackupTestRow struct {
 	// which the Advisor's `durability.backup_unproven` goes by and sends a person
 	// here for.
 	Unproven bool `json:"unproven"`
+}
+
+// BackupCopiesRow is where one node's copies of its backups in a bucket stand
+// ([coord.BackupCopies]).
+type BackupCopiesRow struct {
+	// Where is the node's part of the bucket, as the provider's own tools name it.
+	Where string `json:"where"`
+	// Kept is how many finished ones are there, Newest when the backup began that the
+	// last of them is of, null where there is none, and Copying when the one on its way
+	// there did, null while none is.
+	Kept    int        `json:"kept"`
+	Newest  *time.Time `json:"newest"`
+	Copying *time.Time `json:"copying"`
+	// Since is when the node first had a backup newer than any there, null where it
+	// has none, and Failure why the last try to copy it did not, the bucket's answer in
+	// it, empty where none has failed.
+	Since   *time.Time `json:"since"`
+	Failure string     `json:"failure" untrusted:"fence"`
+	// Overdue is the node's word that one has waited too long, which the Advisor's
+	// `durability.backup_uncopied` goes by and sends a person here for.
+	Overdue bool `json:"overdue"`
 }
 
 // BackupRunRow is one backup in the history, or one test restore, from its
@@ -408,7 +431,12 @@ func backupSchedule(b *coord.BackupSchedule) *BackupScheduleRow {
 		at = at.UTC()
 		return &at
 	}
-	return &BackupScheduleRow{Dir: b.Dir, IntervalSeconds: int64(b.Interval / time.Second),
+	var copies *BackupCopiesRow
+	if c := b.Copies; c != nil {
+		copies = &BackupCopiesRow{Where: c.Where, Kept: c.Kept, Newest: set(c.Newest), Copying: set(c.Copying),
+			Since: set(c.Since), Failure: c.Failure, Overdue: c.Overdue}
+	}
+	return &BackupScheduleRow{Dir: b.Dir, IntervalSeconds: int64(b.Interval / time.Second), Copies: copies,
 		Kept: b.Kept, Bytes: b.Bytes, Newest: set(b.Newest), Next: b.Next.UTC(), Taking: set(b.Taking),
 		Owed: b.Owed, Since: set(b.Since), Needs: b.Needs, Free: b.Free,
 		Test: BackupTestRow{Passed: set(b.Tests.Passed), Refused: set(b.Tests.Refused), InARow: b.Tests.InARow,

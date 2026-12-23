@@ -14,7 +14,7 @@ subcommand below is served by it.
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
 | `crewlet backup [-dir PATH] [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule: the one named, else with those. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
-| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
+| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup, a directory or a copy in a bucket, back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. `-list` prints the copies in the bucket. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
@@ -1225,13 +1225,26 @@ the copy is a copy *of*, and how a restore uses it.
 ## `crewlet restore`
 
 ```
-crewlet restore [<config.yaml>] -from <backup dir> [-dry-run] [-force] [-rename-node]
+crewlet restore [<config.yaml>] -from <backup dir | s3:// address> [-dry-run] [-force] [-rename-node]
+crewlet restore [<config.yaml>] -list [-node <id>]
 ```
 
-Puts a backup `crewlet backup` wrote back onto the node the config describes,
-**with its engine stopped**: it opens the store files and starts the node's own
-broker on `stream.store_dir` (or dials the external cluster in `stream.url`),
-which only a stopped node allows, so it talks to no node and needs no token.
+Puts a backup a node took back onto the node the config describes, **with its
+engine stopped**: it opens the store files and starts the node's own broker on
+`stream.store_dir` (or dials the external cluster in `stream.url`), which only a
+stopped node allows, so it talks to no node and needs no token.
+
+**`-list` prints the finished backups in the bucket** `backup.offsite.s3` names,
+oldest first for each node: when each was taken, its node, its size without the
+company's files, and the address `-from` takes. It restores nothing, and runs
+beside a running node. `-node` reads that node's part of the bucket alone, which
+is all a credential scoped to it reaches.
+
+**`-from` an address fetches that copy first**, to `restoring/` beside
+`store.path`, once its manifest fits the node and the disk has room for it. What
+was fetched is removed once the restore completes; after a dry run or a failure it
+stays, and the command says where. See [Restoring from a
+bucket](../guides/backup.md#restoring-from-a-bucket).
 
 **Nothing is written until the whole backup verifies and fits the node.** The
 manifest must be present; every store copy, stream snapshot and (on `s3`)
@@ -1251,8 +1264,9 @@ the node's own broker every stream, on an external one the backup's streams
 and those named as this engine names its own, never others. On an external
 broker every node using those streams must be stopped first, and the restore
 is refused while any holds a presence lease there. `-dry-run` verifies and
-reports what would be replaced, writing nothing, opening no bucket and
-restoring no stream; it fails wherever the restore would.
+reports what would be replaced, writing nothing (but the copy it fetched, from an
+address), opening no object store and restoring no stream; it fails wherever the
+restore would.
 
 Once it has reached the object store and the broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then

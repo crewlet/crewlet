@@ -28,7 +28,7 @@ type StoreObjects struct {
 	Backend ObjectBackend `yaml:"backend,omitempty" json:"backend,omitempty" desc:"Where the company's files are kept: nats (the default — a bucket on the fleet's own broker, replicated at stream.replicas) or s3 (an S3-compatible bucket, named under s3)."`
 
 	// S3 is the bucket, for the `s3` backend; refused for any other.
-	S3 ObjectsS3 `yaml:"s3,omitempty" json:"s3,omitzero"`
+	S3 S3Bucket `yaml:"s3,omitempty" json:"s3,omitzero"`
 
 	// NatsMaxBytes is the byte RESERVATION of the `nats` backend's bucket on
 	// the fleet's broker.
@@ -60,8 +60,8 @@ var ObjectBackends = []ObjectBackend{ObjectBackendNATS, ObjectBackendS3}
 // Valid reports whether b is a backend this build speaks.
 func (b ObjectBackend) Valid() bool { return slices.Contains(ObjectBackends, b) }
 
-// ObjectsS3 is an S3-compatible bucket.
-type ObjectsS3 struct {
+// S3Bucket is an S3-compatible bucket and how a node reaches it.
+type S3Bucket struct {
 	// Endpoint is the S3 API's base URL; empty is Amazon's own for the
 	// region. R2, MinIO, GCS's interoperability endpoint and Ceph's gateway
 	// each name theirs here. One no request can reach is refused naming
@@ -72,7 +72,8 @@ type ObjectsS3 struct {
 	Region string `yaml:"region,omitempty" json:"region,omitempty" desc:"The bucket's region; required (R2: auto, MinIO: us-east-1)."`
 	// Bucket is the bucket's name.
 	Bucket string `yaml:"bucket,omitempty" json:"bucket,omitempty" js:"maxlen=255" desc:"The bucket's name; required. At most 255 characters."`
-	// Prefix is prepended to every key: an object is `<prefix>files/<key>`.
+	// Prefix is prepended to every key: a file's object is `<prefix>files/<key>`,
+	// and a node's backups are under `<prefix><node id>/`.
 	// It keeps keys from colliding where companies share a bucket, and
 	// nothing more: what keeps one company out of another's files is a
 	// credential scoped to its own prefix (see docs/concepts/object-store.md).
@@ -115,22 +116,9 @@ func (o StoreObjects) validate(path Path) error {
 	s3 := at(path, "s3")
 	switch {
 	case o.BackendOrDefault() == ObjectBackendS3:
-		if strings.TrimSpace(o.S3.Bucket) == "" {
-			p.add(at(s3, "bucket"), ErrMissing, "the s3 backend keeps the files in a bucket; name it")
-		}
-		if strings.TrimSpace(o.S3.Region) == "" {
-			p.add(at(s3, "region"), ErrMissing,
-				"every S3 request is signed for a region, even where the provider "+
-					"ignores it; name the bucket's (R2: auto, MinIO: us-east-1)")
-		}
-		if (o.S3.AccessKeyID == "") != (o.S3.SecretAccessKey == "") {
-			p.add(s3, ErrConflict,
-				"access_key_id and secret_access_key are given together, or neither "+
-					"to take the environment's or the instance's credentials")
-		}
-		p.wrap(checkS3Endpoint(at(s3, "endpoint"), o.S3.Endpoint))
+		p.wrap(o.S3.validate(s3, "the s3 backend keeps the files"))
 		p.wrap(checkObjectIdentity(s3, o.S3))
-	case o.S3 != (ObjectsS3{}):
+	case o.S3 != (S3Bucket{}):
 		p.add(s3, ErrConflict,
 			"names a bucket, and store.objects.backend is %q; set backend: s3 to use it",
 			o.BackendOrDefault())
@@ -143,6 +131,26 @@ func (o StoreObjects) validate(path Path) error {
 	}
 	bytesInRange(&p, path, "nats_max_bytes", o.NatsMaxBytes,
 		NatsObjectsMaxBytesFloor, NatsObjectsMaxBytesCeiling)
+	return p.err()
+}
+
+// validate refuses a bucket no request can be sent to; kept says what goes into it.
+func (b S3Bucket) validate(path Path, kept string) error {
+	var p problems
+	if strings.TrimSpace(b.Bucket) == "" {
+		p.add(at(path, "bucket"), ErrMissing, "%s in a bucket; name it", kept)
+	}
+	if strings.TrimSpace(b.Region) == "" {
+		p.add(at(path, "region"), ErrMissing,
+			"every S3 request is signed for a region, even where the provider "+
+				"ignores it; name the bucket's (R2: auto, MinIO: us-east-1)")
+	}
+	if (b.AccessKeyID == "") != (b.SecretAccessKey == "") {
+		p.add(path, ErrConflict,
+			"access_key_id and secret_access_key are given together, or neither "+
+				"to take the environment's or the instance's credentials")
+	}
+	p.wrap(checkS3Endpoint(at(path, "endpoint"), b.Endpoint))
 	return p.err()
 }
 
@@ -162,7 +170,7 @@ const (
 
 // checkObjectIdentity refuses an S3 store whose endpoint, bucket or prefix is
 // past its bound, naming the field.
-func checkObjectIdentity(s3 Path, o ObjectsS3) error {
+func checkObjectIdentity(s3 Path, o S3Bucket) error {
 	var p problems
 	for _, f := range []struct {
 		name, value string

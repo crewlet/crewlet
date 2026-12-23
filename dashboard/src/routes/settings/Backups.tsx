@@ -18,8 +18,8 @@
  * every test restore leaves on the node that ran it, failures included, for as far
  * back as the event log reads — the span the engine reports as
  * `event_history_seconds`, never a number written here. And neither says when the
- * next is due, why the one that was due is not there, or when one was last shown to
- * restore: each node's own schedule does.
+ * next is due, why the one that was due is not there, when one was last shown to
+ * restore, or whether any has left its node: each node's own schedule does.
  * `backups` answers all three; none is derived from another here.
  */
 
@@ -75,6 +75,7 @@ import {
   TAKE_BACKUP,
   backupStanding,
   backupTrouble,
+  copyTrouble,
   coverWords,
   oldestRead,
   OWNER_KIND_WORDS,
@@ -531,15 +532,18 @@ function BackupSchedules({ nodes }: { nodes: BackupNodeRow[] }) {
         rows={nodes}
         rowKey={(n) => n.node}
         rowTone={(n) =>
-          backupStanding(n).warns || (n.schedule && testTrouble(n.schedule, now))
+          backupStanding(n).warns ||
+          (n.schedule && (testTrouble(n.schedule, now) || copyTrouble(n.schedule, now)))
             ? "warning"
             : undefined
         }
         rowAccessory={(n) => {
           const troubles = n.schedule
-            ? [backupTrouble(n.schedule, now), testTrouble(n.schedule, now)?.says].filter(
-                (says) => says !== undefined,
-              )
+            ? [
+                backupTrouble(n.schedule, now),
+                testTrouble(n.schedule, now)?.says,
+                copyTrouble(n.schedule, now)?.says,
+              ].filter((says) => says !== undefined)
             : [];
           // NOTHING TO SAY IS NO ROW: an empty stack would draw one.
           return troubles.length > 0 ? (
@@ -610,6 +614,26 @@ function BackupSchedules({ nodes }: { nodes: BackupNodeRow[] }) {
             },
           },
           {
+            key: "copied",
+            align: "right",
+            header: "Copied",
+            shrink: true,
+            sortValue: (n) => n.schedule?.copies?.newest ?? null,
+            cell: (n) => {
+              if (!n.schedule) return <EmptyValue label="None is scheduled" />;
+              const copies = n.schedule.copies;
+              if (!copies) return <TableTextCell>No bucket</TableTextCell>;
+              const trouble = copyTrouble(n.schedule, now);
+              if (trouble) return <Tag variant="warning">{trouble.label}</Tag>;
+              if (copies.copying) return <TableTextCell>Copying now</TableTextCell>;
+              return copies.newest ? (
+                <TableDateCell value={copies.newest} now={now} />
+              ) : (
+                <TableTextCell>Not yet</TableTextCell>
+              );
+            },
+          },
+          {
             key: "every",
             align: "right",
             header: "Every",
@@ -663,6 +687,30 @@ function BackupSchedules({ nodes }: { nodes: BackupNodeRow[] }) {
                 <EmptyValue label="None is scheduled" />
               ),
           },
+          // WHERE SOME NODE HAS ONE: a company with no bucket is told so by every row's
+          // Copied already.
+          ...(nodes.some((n) => n.schedule?.copies)
+            ? [
+                {
+                  key: "bucket",
+                  header: "Bucket",
+                  sortValue: (n: BackupNodeRow) => n.schedule?.copies?.where ?? "",
+                  cell: (n: BackupNodeRow) => {
+                    const copies = n.schedule?.copies;
+                    return copies ? (
+                      <span
+                        className="mono truncate"
+                        title={`${copies.where}, ${plural(copies.kept, "backup")} there`}
+                      >
+                        {copies.where}
+                      </span>
+                    ) : (
+                      <EmptyValue label="Copied to no bucket" />
+                    );
+                  },
+                },
+              ]
+            : []),
         ]}
       />
     </Card>

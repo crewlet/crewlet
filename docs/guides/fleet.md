@@ -678,12 +678,20 @@ need and nothing more.
 
 ### Removing a data node for good
 
-There is nothing to drain for the files. On `nats` the node is a broker member:
-stop it, then remove it from the broker's membership as
-[A member that is gone for good](#a-member-that-is-gone-for-good) describes, and
-the broker re-places its copies of every stream (the files' included) on the
-remaining members, where there are enough. On `s3` it held no object. See
-[Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+There is nothing to drain for the files. Stop the node, then end both things
+that go on counting it:
+
+1. **The broker's membership**, where the node is a member: remove it as
+   [A member that is gone for good](#a-member-that-is-gone-for-good) describes,
+   and the broker re-places its copies of every stream (the files' included, on
+   `nats`) on the remaining members, where there are enough. On `s3` it held no
+   object. See
+   [Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
+2. **The state logs**, which keep every change it has not applied until it is
+   [evicted](retention.md#eviction).
+
+The [Advisor](advisor.md) lists a node gone for an hour or more with either left
+to do.
 
 **Upgrade one node at a time, and let each one finish.** Leases carry a
 protocol version, and a node refuses to claim seats while any live presence or
@@ -921,6 +929,13 @@ what is using the machine listed under it. `GET /fleet` carries every figure
 ([`machine`](../reference/api-endpoints.md#get-fleet)), `fleet_health` reads them
 to an assistant or an agent, and each node exports its own as `crewlet.node.*`
 [metrics](../reference/metrics.md).
+
+**What each machine did is kept for 30 days**, a node that is gone included. A
+node's page draws its last hour, day, week or month: CPU and memory with Crewlet's
+own part of them, each disk, the network and how long work waited. A server that
+died has left the table, so it's listed under it, with when it was last heard of,
+and its page opens on its last hour. Ask Crewlet reads the same history
+([`GET /fleet/history`](../reference/api-endpoints.md#what-each-nodes-machine-did)).
 
 - **A node held to less CPU or memory than its machine has is measured against
   that**: a container's limit, a service's, or the processors it is pinned to. On

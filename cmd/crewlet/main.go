@@ -284,7 +284,8 @@ Usage:
                               the running engine, to a path on ITS host, or
                               beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
-                              engine stopped (-dry-run reports, -force replaces)
+                              engine stopped (-dry-run reports, -force replaces),
+                              or one from its bucket by the address -list prints
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to
@@ -2162,6 +2163,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Backups:     e.Backends().Fleet,
 			BackupFloor: boot.Stream.TrackerRetention.Floor(),
 			EachOwnLogs: engine.EachOwnLogs(),
+			// Whom the logs and the broker still count that is not there, for the Advisor.
+			GoneNodes:   e.GoneNodes,
 			NodeID:      nodeID,
 			Incarnation: e.Node().Owner(),
 			// Artifacts, decided per artifact and shaped by the reader's role;

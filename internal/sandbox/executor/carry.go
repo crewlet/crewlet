@@ -75,7 +75,8 @@ type sessionRecord struct {
 	unremoved string
 	// unchecked is the record's `unchecked` line: what the launch could not
 	// check of its box, or loses, on the harness's release there
-	// ([hermesUnchecked]); "" where nothing. Hermes's alone writes one.
+	// ([hermesUnchecked]) or of the session it continues ([piUnchecked],
+	// [piEarlier], [piBehind]); "" where nothing. Hermes's and Pi's write one.
 	unchecked string
 }
 

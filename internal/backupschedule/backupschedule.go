@@ -48,6 +48,18 @@
 // what [Keep] says, until a later one has been tested, and no older one is tested
 // in its place. Only a disk that is short takes it before that, ahead of the rest.
 //
+// # The copy off the node
+//
+// A backup beside what it backs up is lost with it. Where a bucket is named, a [Copier]
+// puts each newest finished one there, on a loop of its own: a slow link holds up no
+// backup, and a bucket that cannot be reached is tried again while they go on. It falls
+// behind by skipping, never by queueing, since only the newest is worth the link.
+//
+// WHAT THE BUCKET NO LONGER NEEDS is told without reading a copy there. A backup's own
+// files go with it. The company's are shared by all of them, so each copy notes the ones
+// it does not hold beside the older copies there were ([spare]), and they go once those
+// have.
+//
 // # What the rest of the node makes of them
 //
 // A node sizes some things from its free space once, at its start: its broker's
@@ -243,6 +255,11 @@ type Schedule struct {
 	// began: an unfinished one that is no crash's.
 	writing map[string]time.Time
 
+	// shelved is every finished backup the last look counted, oldest first, and
+	// copying the one a [Copier] is sending off the node.
+	shelved []held
+	copying string
+
 	status Status
 }
 
@@ -435,6 +452,7 @@ func (s *Schedule) stand(ctx context.Context, on shelf) time.Time {
 	if fresh && err == nil {
 		s.measured, s.status.Bytes = dirs, bytes
 	}
+	s.shelved = slices.Clone(on.copies)
 	var newest time.Time
 	if n := len(on.copies); n > 0 {
 		newest = on.copies[n-1].at
@@ -583,8 +601,34 @@ func (s *Schedule) isWriting(dir string) bool {
 	return taken
 }
 
+// finishedOnes is every finished backup the last look counted, oldest first.
+func (s *Schedule) finishedOnes() []held {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.shelved)
+}
+
+// hold keeps the backup in dir from [Keep] until release, for a copy of it that may
+// take longer than the next ones do to be taken. A disk that is short takes it still.
+func (s *Schedule) hold(dir string) (release func()) {
+	set := func(to string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.copying = to
+	}
+	set(dir)
+	return func() { set("") }
+}
+
+func (s *Schedule) onItsWay() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.copying
+}
+
 // prune removes what [Keep] lets go of copies, one more taken at next counted
-// where next is set, and answers what is left. The newest stays either way.
+// where next is set, and answers what is left. The newest stays either way, and one
+// being copied off the node until it has been.
 func (s *Schedule) prune(ctx context.Context, copies []held, next time.Time) []held {
 	if len(copies) == 0 {
 		return copies
@@ -596,11 +640,11 @@ func (s *Schedule) prune(ctx context.Context, copies []held, next time.Time) []h
 	if !next.IsZero() {
 		stamps = append(stamps, next)
 	}
-	drops := s.opts.Keep.drops(stamps)
+	drops, sending := s.opts.Keep.drops(stamps), s.onItsWay()
 	newest := len(copies) - 1
 	var left []held
 	for i, c := range copies {
-		if i != newest && slices.ContainsFunc(drops, c.at.Equal) {
+		if i != newest && c.dir != sending && slices.ContainsFunc(drops, c.at.Equal) {
 			s.remove(ctx, c.dir, "kept long enough")
 			continue
 		}
