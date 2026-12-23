@@ -2536,13 +2536,18 @@ type PendingStore interface {
 	MoveToFinishing(ctx context.Context, turnID, ending string) (bool, error)
 
 	// HastenPasses brings the bound of job launch's passes forward to within
-	// from now on the store's clock, for a message waiting on them
-	// ([RunPasses.ForMail]): a FINISHING run's, or a RESUMED one's, whose caller
-	// says that its frame waits on them ([Coordinator.FinishingOn]). ONCE PER JOB,
-	// so the first message times it and no later one, and no next holder of the
-	// seat, puts it off. FALSE IS NOT AN ERROR: brought forward already, due
-	// sooner, ended, or another job's.
-	HastenPasses(ctx context.Context, turnID, launch string, within time.Duration) (bool, error)
+	// from now on the store's clock, for why ([RunPasses.Hastened]).
+	//
+	// [HasteForMail] takes a FINISHING run's, or a RESUMED one's, whose caller
+	// says that its frame waits on them ([Coordinator.FinishingOn]): never one
+	// whose answer waits. [HasteForRoom] takes that one alone, a RUNNING run with
+	// no ending: a launch waiting for the room they hold may be what its answer
+	// waits behind, and once claimed the answer waits for nothing.
+	//
+	// ONCE PER JOB, whatever for, so the first message times it and no later one,
+	// and no next holder of the seat, puts it off. FALSE IS NOT AN ERROR: brought
+	// forward already, due sooner, ended, or another job's.
+	HastenPasses(ctx context.Context, turnID, launch string, why PassHaste, within time.Duration) (bool, error)
 
 	// EndPasses records the engine's end of job launch's passes ([RunPasses.Over]):
 	// their bound, a stop, a loss. THE FIRST END STANDS. FALSE IS NOT AN ERROR:

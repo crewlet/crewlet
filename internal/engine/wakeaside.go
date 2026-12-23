@@ -266,7 +266,8 @@ func (e *Engine) noteStarted(ctx context.Context, handle string, evs []*events.E
 // reason told before, since it may choose again for another ([intakeDecision]).
 func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
 	if at.Finishing != "" && e.runSteers != nil {
-		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.PassesMailWait)
+		hastened, err := e.runSteers.store.HastenPasses(ctx, at.Run, at.Finishing, sandbox.HasteForMail,
+			sandbox.PassesMailWait)
 		if err != nil {
 			return err
 		}

@@ -53,6 +53,8 @@ func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run 
 			ended := *p
 			ended.Over, ended.Why = outcome, why
 			run.Passes = &ended
+		} else {
+			w.hastenForRoom(ctx, run, *p)
 		}
 	}
 	// ITS ROOM GOES BACK HERE, as a job's does on its poll's verdict
@@ -70,6 +72,37 @@ func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run 
 		return w.announce(ctx, run, read)
 	}
 	return false
+}
+
+// hastenForRoom brings the passes p of run's job forward where they may be what its
+// own answer waits for. A LAUNCH WAITING FOR ROOM HOLDS its turn's slot and its
+// seat's control topic, and the answer needs both to be claimed: with these passes
+// holding the room, each waits for the other until the passes' bound. So asked at
+// every poll, for a launch may start to wait long after the answer went out.
+//
+// NEVER WITHIN A POLL'S INTERVAL of the passes' start, a nudge polling again within
+// seconds: an answer claimed in time keeps its passes whole, or a full node would
+// never let a seat finish writing down what it learned.
+func (w *Waiter) hastenForRoom(ctx context.Context, run PendingRun, p RunPasses) {
+	budget := w.budget()
+	if !HasteForRoom.hastens(&run) || run.Held(w.fleet()) || p.Hastened != "" ||
+		budget.Short() == (BoxRoom{}) || budget.Holds(run.SandboxID) == (BoxRoom{}) {
+		return
+	}
+	if now, err := w.pending.RunsNow(ctx); err != nil || !p.Since.StoodFor(now, w.interval) {
+		return
+	}
+	won, err := w.pending.HastenPasses(ctx, run.TurnID, run.LaunchID, HasteForRoom, PassesRoomWait)
+	switch {
+	case err != nil:
+		log.WarnContext(ctx, "sandbox_passes_unhastened", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"error", err.Error())
+	case won:
+		log.InfoContext(ctx, "sandbox_passes_hastened", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"why", passesForRoom, "within", PassesRoomWait.String(),
+			"detail", "the turn's answer is held up while a launch waits for the room its harness's own "+
+				"passes hold; they are cut then, unless they end sooner")
+	}
 }
 
 // askPassesEnd asks run's job to end, its passes cut or stopped on the row while
@@ -143,7 +176,7 @@ func (w *Waiter) enterFinishing(ctx context.Context, run PendingRun, box Sandbox
 		// as it stands, and a job marked in its passes is theirs to announce.
 		return pollRunning
 	}
-	return pollDone
+	return pollAnswered
 }
 
 // passesState is how this poll finds a job's passes: over (done, lost, or cut at
