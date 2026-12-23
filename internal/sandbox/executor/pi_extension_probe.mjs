@@ -9,7 +9,7 @@
 //   {"op":"settings","settings":S}         what pi.getSettings() answers
 //   {"op":"usage","usage":U}               what ctx.getContextUsage() answers
 //   {"op":"model","model":M}               ctx.model
-//   {"op":"session","id":I,"roles":[...]}  the session ctx.sessionManager holds: its id and its messages' roles
+//   {"op":"session","id":I,"roles":[...]}  the session ctx.sessionManager holds: its id and its messages' roles ("fails": reading them throws)
 //   {"op":"event","name":N,"event":E}      every handler of N, awaited in order
 //
 // Reports, one JSON object a line on stdout: `loaded`, `register` (name,
@@ -78,7 +78,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (command.op === "session") {
       ctx.sessionManager = {
         getSessionId: () => command.id,
-        buildSessionContext: () => ({ messages: command.roles.map((role) => ({ role })) }),
+        buildSessionContext: () => {
+          if (command.fails) throw new Error("the session cannot be read")
+          return { messages: command.roles.map((role) => ({ role })) }
+        },
       }
     }
     if (command.op === "model") ctx.model = command.model ?? undefined

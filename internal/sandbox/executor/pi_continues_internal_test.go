@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -17,14 +18,16 @@ import (
 // resume. A new session, one pi holds, and a pi that does not say what it holds
 // go on; so does a session opened later in the run.
 //
-// Mutation: ask a new session too, count the system text as a message, or ask
-// at every session_start: a case goes red.
+// Mutation: ask a new session too, count the system text as a message, let a
+// failure to say end the handler, or ask at every session_start: a case goes red.
 func TestThePiExtensionEndsARunWhoseSessionPiHoldsNothingOf(t *testing.T) {
 	t.Parallel()
 	const id, other = "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
 	type held struct {
 		id    string
 		roles []string
+		// fails has pi throw where it is asked for the session's messages.
+		fails bool
 	}
 	for name, tc := range map[string]struct {
 		continued string
@@ -32,14 +35,15 @@ func TestThePiExtensionEndsARunWhoseSessionPiHoldsNothingOf(t *testing.T) {
 		opened []*held
 		ends   bool
 	}{
-		"held":                         {"yes", []*held{{id, []string{"system", "user", "assistant"}}}, false},
-		"compacted":                    {"yes", []*held{{id, []string{"system", "compactionSummary"}}}, false},
-		"no message":                   {"yes", []*held{{id, []string{}}}, true},
-		"the system text alone":        {"yes", []*held{{id, []string{"system"}}}, true},
-		"another session":              {"yes", []*held{{other, []string{"user"}}}, true},
-		"a new session":                {"no", []*held{{id, []string{}}}, false},
+		"held":                         {"yes", []*held{{id: id, roles: []string{"system", "user", "assistant"}}}, false},
+		"compacted":                    {"yes", []*held{{id: id, roles: []string{"system", "compactionSummary"}}}, false},
+		"no message":                   {"yes", []*held{{id: id, roles: []string{}}}, true},
+		"the system text alone":        {"yes", []*held{{id: id, roles: []string{"system"}}}, true},
+		"another session":              {"yes", []*held{{id: other, roles: []string{"user"}}}, true},
+		"a new session":                {"no", []*held{{id: id, roles: []string{}}}, false},
 		"a pi that says nothing":       {"yes", []*held{nil}, false},
-		"a later session of the run's": {"yes", []*held{{id, []string{"user"}}, {other, []string{}}}, false},
+		"a pi that fails to say":       {"yes", []*held{{id: id, fails: true}}, false},
+		"a later session of the run's": {"yes", []*held{{id: id, roles: []string{"user"}}, {id: other, roles: []string{}}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -51,7 +55,7 @@ func TestThePiExtensionEndsARunWhoseSessionPiHoldsNothingOf(t *testing.T) {
 			p.expect("loaded")
 			for _, s := range tc.opened {
 				if s != nil {
-					p.send(map[string]any{"op": "session", "id": s.id, "roles": s.roles})
+					p.send(map[string]any{"op": "session", "id": s.id, "roles": s.roles, "fails": s.fails})
 				}
 				p.event("session_start", nil)
 				if !tc.ends {
@@ -73,8 +77,25 @@ func TestThePiExtensionEndsARunWhoseSessionPiHoldsNothingOf(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !refusedIn(Pi{}.resumeRefusals(), string(said)) || !strings.Contains(string(said), id) {
-				t.Errorf("the run ended saying %q, which is no refused resume of %s", said, id)
+			// COLLECTED beside the stream pi leaves, ended as its session starts:
+			// none (1.6.0 and 1.11.0).
+			b := sandbox.NewFakeSandbox("box-1")
+			at := PathsFor(b)
+			left, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Put(at.SessionRecord(), string(left))
+			b.Put(Pi{}.Output(at).Stdout, "")
+			b.Put(at.Err(), string(said))
+			b.Put(at.ExitCode(), "1")
+			res, err := NewPi().Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.ResumeRefused || !res.NotStarted || !strings.Contains(res.Error, id) {
+				t.Errorf("the run that ended saying %q is collected as a refused resume %v, not started %v (%q)", said,
+					res.ResumeRefused, res.NotStarted, res.Error)
 			}
 		})
 	}

@@ -546,13 +546,17 @@ function continued(record) {
 }
 
 // holdsNothing reports whether pi opened another session than id, or one with
-// no message but its own system text.
+// no message but its own system text. A pi that cannot say decides nothing.
 function holdsNothing(session, id) {
-  const open = session?.getSessionId?.()
-  if (typeof open !== "string") return false
-  if (open !== id) return true
-  const messages = session.buildSessionContext?.()?.messages
-  return Array.isArray(messages) && messages.every((message) => message?.role === "system")
+  try {
+    const open = session?.getSessionId?.()
+    if (typeof open !== "string") return false
+    if (open !== id) return true
+    const messages = session.buildSessionContext?.()?.messages
+    return Array.isArray(messages) && messages.every((message) => message?.role === "system")
+  } catch {
+    return false
+  }
 }
 
 function sleep(ms, ...signals) {
