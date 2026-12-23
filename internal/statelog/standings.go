@@ -143,9 +143,9 @@ func (f foldedGates) lasts(gate standingRecord) bool {
 func (g gateReader) fold(ctx context.Context) (foldedGates, error) {
 	f := foldedGates{standing: map[string]standingRecord{}, last: map[string]uint64{}, whole: true,
 		subject: g.subject}
-	before, _, _, err := g.log.Span(ctx)
-	if err != nil {
-		return foldedGates{}, fmt.Errorf("statelog: read which stream %s is: %w", g.stream, err)
+	before, _, _, unread := g.log.Span(ctx)
+	if unread != nil {
+		return foldedGates{}, fmt.Errorf("statelog: read which stream %s is: %w", g.stream, unread)
 	}
 	every := wireSubject(g.prefix, Subject{Kind: g.probe.EvictionSubject("").Kind, ID: ">"})
 	for from := uint64(1); ; {
