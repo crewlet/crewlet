@@ -1070,8 +1070,8 @@ func TestABoxServerWithheldForAMintedCredentialIsSaidAtInfo(t *testing.T) {
 	seat := c.Org.AgentSeatByHandle("swe")
 	e := &Engine{}
 
-	e.boxServers(t.Context(), c, seat, &org.RoleSandbox{
-		MCP: org.RoleSandboxMCP{Servers: []string{"gitlab"}}})
+	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"gitlab"}}}
+	e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
 	withheld := logs.records("sandbox_mcp_server_withheld", "swe")
 	if len(withheld) != 1 || withheld[0]["level"] != "INFO" ||
 		!strings.Contains(withheld[0]["detail"].(string), "a launch made once the seal") {
@@ -1203,8 +1203,9 @@ roles:
     handle: ceo
     llm: zulu
 `)
-	(&Engine{}).boxServers(t.Context(), c, c.Org.AgentSeatByHandle("ceo"), &org.RoleSandbox{
-		MCP: org.RoleSandboxMCP{Servers: []string{"search", "search", "no-such-server"}}})
+	e, seat := &Engine{}, c.Org.AgentSeatByHandle("ceo")
+	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"search", "search", "no-such-server"}}}
+	e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
 	withheld := logs.records("sandbox_mcp_server_withheld", "ceo")
 	if len(withheld) != 1 || withheld[0]["level"] != "WARN" ||
 		!strings.Contains(withheld[0]["detail"].(string), "${SEARCH_KEY_NOBODY_SETS} is not set") {
@@ -1249,7 +1250,7 @@ roles:
 	env := config.NewResolver(config.MapSource{"DOCS_TOKEN": "docs-secret"})
 	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"search", "docs"}}}
 
-	got, withheld := sandboxMCP(env, company, seat, gate, nil)
+	got, withheld := sandboxMCP(t.Context(), env, company, seat, gate, nil)
 	if _, offered := got["search"]; offered {
 		t.Error("the box was offered a server whose key does not resolve")
 	}

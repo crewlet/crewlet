@@ -403,7 +403,7 @@ func TestARunEnvironmentCarriesTheSeatsAppToken(t *testing.T) {
 		Name:  "git-auth",
 		Files: map[string]string{".config/crewlet/github-token": "${GITHUB_APP_TOKEN_BUILDER}"},
 	}}
-	run := e.runEnvironment(t.Context(), c, builder,
+	run := launchEnvironment(t.Context(), e, c, builder,
 		&org.RoleSandbox{Env: map[string]string{"GITHUB_TOKEN": "${GITHUB_APP_TOKEN_BUILDER}"}},
 		defaults, nil)
 	if run.gap != nil {
@@ -434,7 +434,7 @@ func TestAGitHubAgentsBoxHoldsItsAppTokenAndItsFileWithNoLine(t *testing.T) {
 		t.Fatal("the agent writes box settings, so this would not prove Crewlet sets the token")
 	}
 
-	run := e.runEnvironment(t.Context(), c, builder, nil, nil, e.boxDefaults(c.Config, "builder"))
+	run := launchEnvironment(t.Context(), e, c, builder, nil, nil, e.boxDefaults(c.Config, "builder"))
 	token := run.credentials["GITHUB_TOKEN"]
 	if run.gap != nil || !strings.HasPrefix(token, "ghs_test_") {
 		t.Fatalf("GITHUB_TOKEN = %q (gap %v), want the seat's app token", token, run.gap)
@@ -459,7 +459,7 @@ func TestAGitHubAgentsBoxHoldsItsAppTokenAndItsFileWithNoLine(t *testing.T) {
 		Env:   map[string]string{"GITHUB_TOKEN": "${SHARED_PAT}"},
 		Setup: []org.SandboxSetupStep{{Name: "pat", Files: map[string]string{"~/" + path: "${SHARED_PAT}"}}},
 	}
-	run = e.runEnvironment(t.Context(), c, builder, own, nil, e.boxDefaults(c.Config, "builder"))
+	run = launchEnvironment(t.Context(), e, c, builder, own, nil, e.boxDefaults(c.Config, "builder"))
 	if _, kept := run.env["GITHUB_TOKEN"]; kept || !strings.HasPrefix(run.credentials["GITHUB_TOKEN"], "ghs_test_") {
 		t.Errorf("env = %v, credentials = %v: want the seat's line ignored for its app token", run.env, run.credentials)
 	}

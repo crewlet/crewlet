@@ -73,12 +73,15 @@ func TestACheckpointNamesTheRecordItStandsOn(t *testing.T) {
 			"consumed there, %s", got, probeStoredAt(3))
 	}
 	// REDELIVERIES ONLY: the checkpoint and the record it names stay at the
-	// one consumed at 3, never the run's own tail or none.
-	h.fetch.offer(2, env(2, "edit", "2", "op-2", 1))
-	h.fetch.offer(3, env(3, "edit", "3", "op-3", 1))
+	// one consumed at 3, never the run's own tail or none. Delivered to a loop
+	// already reading: one begins past its checkpoint.
+	fetched := h.fetch.fetchCount()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	errs := make(chan error, 1)
 	go func() { errs <- h.runner.Run(ctx) }()
+	until(t, "the loop reading the log", func() bool { return h.fetch.fetchCount() > fetched })
+	h.fetch.offer(2, env(2, "edit", "2", "op-2", 1))
+	h.fetch.offer(3, env(3, "edit", "3", "op-3", 1))
 	for h.fetch.ackCount(3) < 2 && ctx.Err() == nil {
 		time.Sleep(2 * time.Millisecond)
 	}

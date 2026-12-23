@@ -101,6 +101,52 @@ func TestAKeptBoxHoldsNoCredentialItWasHanded(t *testing.T) {
 	}
 }
 
+// A LOGIN TAKEN OUT OF A BOX IS WRITTEN BACK FIRST, AND GONE FOR GOOD: what the
+// job before refreshed reaches the host, the box's file and its record go, and
+// the box's end writes nothing over a login the host has since.
+//
+// Mutations, each red: remove the file without writing it back; leave the box's
+// own record of the login.
+func TestALoginTakenOutOfABoxIsWrittenBackFirst(t *testing.T) {
+	t.Parallel()
+	for name, held := range map[string]string{
+		"refreshed by the run": `{"token":"rotated"}`, "as it was seeded": `{"token":"first"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shared := filepath.Join(t.TempDir(), "credentials.json")
+			if err := os.WriteFile(shared, []byte(`{"token":"first"}`), 0o600); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			files := map[string]string{".claude/.credentials.json": shared}
+			local := newDirect(t)
+			made := mustCreate(t, local, Spec{TurnID: "t1", Placement: Direct, CredentialFiles: files,
+				CredentialRules: testRules(files)})
+			writeHome(t, made, ".claude/.credentials.json", held)
+			box, err := local.Connect(t.Context(), made.ID())
+			if err != nil {
+				t.Fatalf("Connect: %v", err)
+			}
+			if _, err = box.(loginHolder).DropLogin(t.Context(), nil); err != nil {
+				t.Fatalf("DropLogin: %v", err)
+			}
+			if inHome(box, ".claude/.credentials.json") {
+				t.Error("the box still holds the login")
+			}
+			if got, err := os.ReadFile(shared); err != nil || string(got) != held {
+				t.Errorf("the host's login = %q, %v; want the one the box held, %q", got, err, held)
+			}
+			writeHome(t, box, ".claude/.credentials.json", `{"token":"the run's own"}`)
+			if err = box.Close(t.Context()); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if got, err := os.ReadFile(shared); err != nil || string(got) != held {
+				t.Errorf("the host's login = %q, %v after the box ended; want nothing written over it", got, err)
+			}
+		})
+	}
+}
+
 // A BOX WITH NO SETUP KEY IS NEVER KEPT: no next turn could prove its setup is
 // the one it would make. Mutation: default a missing record to "", and the
 // keep succeeds.

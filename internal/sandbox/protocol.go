@@ -158,6 +158,11 @@ type Spec struct {
 	// never written back.
 	CredentialRules map[string]harnessprofile.FileRule
 
+	// LoginPaths is every path under a box's home where Harness keeps a login,
+	// whether or not the launch hands it one: what a launch that continues in a
+	// box looks at there ([Coordinator.settleLogin]).
+	LoginPaths []string
+
 	// Secrets is every value the launch hands the box from a credential
 	// position ([HandedSecrets.Values]). A container box's home cache
 	// ([Local.CreateProvisioned]) caches no step that writes one into a file,

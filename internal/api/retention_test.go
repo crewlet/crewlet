@@ -843,7 +843,7 @@ func TestEveryLogsAcknowledgementStandsBesideTheOthers(t *testing.T) {
 	}
 	counted := coord.CountedBackups(points, true)
 	for _, ack := range acks {
-		newest, ok := coord.NewestBackupOf(counted, ack.stream)
+		newest, ok := coord.NewestBackupOf(counted, ack.stream, ack.generation, false)
 		if !ok {
 			t.Errorf("%s is covered by no acknowledgement after all three were "+
 				"given — a later one replaced it (register %+v)", ack.stream, points)

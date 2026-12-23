@@ -124,8 +124,8 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 		killJobGroup(ctx, layout)
 		endMarked(ctx, layout, JobStopGrace)
 	}
-	collectCredentials(ctx, layout, readCredentialMap(layout))
-	if err = dropLogins(layout); err != nil {
+	// THE VALUES THE LOGINS HELD ARE IN secrets ALREADY, read before the keep.
+	if _, err = dropLogin(ctx, layout, nil); err != nil {
 		return KeptFacts{}, err
 	}
 	removed, bytes, err := homecache.Scrub(layout.home(), secrets)
@@ -208,29 +208,24 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 	return fields[0], size, nil
 }
 
-// dropLogins removes from a kept box every file the engine wrote into it from
-// a credential that it can name: each login it was seeded with, by its record,
-// and the run's Gitlet credential ([GitAccessFile]); then the record. Every
-// other such file is the scan's ([homecache.Scrub]). Through the home's root, so
-// no link the box made leads a removal elsewhere.
-func dropLogins(layout boxLayout) error {
+// dropLogins removes from a box every file the engine wrote into it from a
+// credential that it can name: the login files at names and the run's Gitlet
+// credential ([GitAccessFile]); then the record of the logins it was seeded with.
+// Every other such file is the scan's ([homecache.Scrub]). Through the home's root,
+// so no link the box made leads a removal elsewhere.
+func dropLogins(layout boxLayout, names []string) error {
 	home, err := layout.openHome()
 	if err != nil {
-		return fmt.Errorf("sandbox: opening kept box %s's home: %w", layout.id, err)
+		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
 	}
 	defer func() { _ = home.Close() }()
-	names := []string{GitAccessFile}
-	for rel := range readCredentialMap(layout) {
-		names = append(names, rel)
-	}
-	slices.Sort(names)
-	for _, rel := range names {
+	for _, rel := range slices.Concat(names, []string{GitAccessFile}) {
 		if err := home.Remove(rel); err != nil && !absent(err) {
-			return fmt.Errorf("sandbox: removing %s from kept box %s: %w", rel, layout.id, err)
+			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
 		}
 	}
 	if err := removeRecord(layout, credentialsRecord); err != nil {
-		return fmt.Errorf("sandbox: removing kept box %s's login record: %w", layout.id, err)
+		return fmt.Errorf("sandbox: removing box %s's login record: %w", layout.id, err)
 	}
 	return nil
 }

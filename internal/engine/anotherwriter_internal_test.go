@@ -192,13 +192,15 @@ func TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem(t *testing.T) {
 	}
 }
 
-// WHAT IS NO COMMENT RUNS AS ITS OWN TURN, WHOSEVER IT IS: the engine's report of
-// a failed check on a change the run opened is more than its words, so its turn
-// is told the whole of it, and the run is handed none of it.
+// A FAILED CHECK ON A CHANGE THE RUN OPENED REACHES THE RUN, told as what
+// happened and as nobody's words, several of one head in one message; and one
+// its source states nothing of runs as its own turn, the run handed none of it.
 //
-// Mutation: join a wake its source declares no comment, and this goes red.
-func TestAFailedCheckOnARunsOwnChangeRunsAsItsOwnTurn(t *testing.T) {
+// Mutation: leave a stated event queued, open an item for each, or join one its
+// source states nothing of, and this goes red.
+func TestAFailedCheckOnARunsOwnChangeReachesTheRun(t *testing.T) {
 	t.Parallel()
+	const did = "A check of your change's head failed."
 	ctx := t.Context()
 	r := newChartRig(t)
 	counts := r.routedCounts(t)
@@ -210,21 +212,35 @@ func TestAFailedCheckOnARunsOwnChangeRunsAsItsOwnTurn(t *testing.T) {
 		Wrote:     []types.WrittenRecord{types.ConversationWritten(change)}}); err != nil {
 		t.Fatal(err)
 	}
-	ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "checks",
-		Sender: "swe", Body: "the check `unit` failed on web!7", Addressed: true,
-		Writer: notify.FirstPartyWriter(iam.ActorAgent, "swe", nil, nil),
-		Metadata: map[string]string{notify.ActorField: "swe", gitlet.MetaChangeID: "c-1",
-			gitlet.MetaVia: string(gitlet.ReasonChecksFailed)}}, events.TraceContext{})
-	ev.Payload = map[string]any{notify.ConversationField: change, notify.PartitionField: change}
-	if err := r.q.Publish(ctx, r.subject, ev); err != nil {
-		t.Fatal(err)
+	for _, stated := range []*types.NotificationEvent{nil,
+		notify.Happening(did, types.NotificationFact{Label: "Check", Value: "unit"}),
+		notify.Happening(did, types.NotificationFact{Label: "Check", Value: "lint"})} {
+		ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source, SourceEventType: "checks",
+			Sender: "swe", Addressed: true, Happened: stated,
+			Writer: notify.FirstPartyWriter(iam.ActorAgent, "swe", nil, nil),
+			Metadata: map[string]string{notify.ActorField: "swe", gitlet.MetaChangeID: "c-1",
+				gitlet.MetaVia: string(gitlet.ReasonChecksFailed)}}, events.TraceContext{})
+		ev.Payload = map[string]any{notify.ConversationField: change, notify.PartitionField: change}
+		if err := r.q.Publish(ctx, r.subject, ev); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
-	if got := r.wakesFiled(t); len(got) != 0 {
-		t.Errorf("the run's record holds %+v, want the failed check left to a turn of its own", got)
+	got := r.wakesFiled(t)
+	if len(got) != 2 || len(mustRow(t, r.store, "run-1").Steer.Notes) != 1 {
+		t.Fatalf("the run's record holds %+v, want the two stated failures in one item", got)
+	}
+	told := wakeItemMessage(got, provenance.NewBoundary(), "chat:C1")
+	for _, want := range []string{did, `- Check: "unit"`, `- Check: "lint"`, "Done by this seat."} {
+		if !strings.Contains(told, want) {
+			t.Errorf("the run is not told %q:\n%s", want, told)
+		}
+	}
+	if strings.Contains(told, "wrote") {
+		t.Errorf("the run is told somebody wrote the failures:\n%s", told)
 	}
 	if got := counts(); got["left_queued/none"] != 1 {
-		t.Errorf("counted %v, want the failed check left queued", got)
+		t.Errorf("counted %v, want the unstated one left queued", got)
 	}
 }
 

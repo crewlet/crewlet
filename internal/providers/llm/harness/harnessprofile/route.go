@@ -65,12 +65,13 @@ var ErrRouteHoldsCredential = errors.New("the value, or a segment of its path, i
 var plainName = regexp.MustCompile(`^[A-Za-z0-9._/~+-]+$`)
 
 // chosenNames is the route variables that hold a name somebody chose, spelled as
-// they like: an AWS profile's may hold a space, a domain-scoped Google
-// project's a colon (example.com:my-project), and Hermes names a provider its
-// configuration defines custom:<name>. A region is no such name: it is the
-// cloud's own word, always a plain name, so any other value is a mistake.
-var chosenNames = []string{"AWS_PROFILE", "ANTHROPIC_VERTEX_PROJECT_ID", "VERTEX_PROJECT_ID",
-	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"}
+// they like: an AWS profile's, or its file's path, may hold a space, a
+// domain-scoped Google project's a colon (example.com:my-project), and Hermes
+// names a provider its configuration defines custom:<name>. A region is no such
+// name: it is the cloud's own word, always a plain name, so any other value is a
+// mistake.
+var chosenNames = []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "ANTHROPIC_VERTEX_PROJECT_ID",
+	"VERTEX_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GOOGLE_VERTEX_PROJECT", "GCP_PROJECT", "HERMES_INFERENCE_PROVIDER"}
 
 // credentialPrefixes is how the registered runners' credentials begin where no
 // profile declares it (token_prefix, api_key_prefix): Anthropic's, OpenAI's and

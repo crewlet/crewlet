@@ -722,11 +722,12 @@ func TestAQwenRunStopsWithCancelNeverASignal(t *testing.T) {
 // with their own chat files: the helper exits 173 and quotes the provider's
 // words of the request that failed last, the first record naming it, so a
 // record a process of the box appended later under the same request is never
-// read; a turn that finished never reads the chat file, whatever it holds.
+// read; a turn that finished never reads the chat file, whatever it holds. The
+// records may be in the file beside it, as 0.31.0 keeps them.
 //
 // Mutations, each red: quote the last api_error record of the file; quote
 // the last record naming the failed request; read the record on a turn that
-// did not fail; exit 1 on the 429.
+// did not fail; exit 1 on the 429; read either file alone.
 func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.T) {
 	t.Parallel()
 	captures := filepath.Join("testdata", "qwen", "0.28.4")
@@ -763,11 +764,14 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 	}
 	for name, tc := range map[string]struct {
 		turn, seed string
+		beside     bool // the records are in the file beside the chat file
 		code       int
 		said       string // the limit line's words, "" for none
 	}{
 		"a spent quota": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"), code: 173,
 			said: "429 You exceeded your current quota"},
+		"a spent quota recorded beside the chat file": {turn: "acp-quota.jsonl", seed: filepath.Join(captures, "chat-quota.jsonl"),
+			beside: true, code: 173, said: "429 You exceeded your current quota"},
 		"a rate limit with a quota record appended": {turn: "acp-rate.jsonl", seed: forged, code: 173,
 			said: "429 Rate limit reached"},
 		"a finished turn with quota records": {turn: "acp-note.jsonl",
@@ -779,7 +783,11 @@ func TestAfterQwensOwn429TheHelperQuotesOnlyTheFailingRequestsRecord(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, nil, "QWEN_FAKE_CHAT_SEED="+seed)
+			into := "QWEN_FAKE_CHAT_SEED="
+			if tc.beside {
+				into = "QWEN_FAKE_TELEMETRY_SEED="
+			}
+			run := startQwenHelper(t, newQwenBridge(t).steer(), tc.turn, nil, into+seed)
 			lines, code := run.finish(t)
 			if code != tc.code {
 				t.Errorf("the helper exited %d, want %d", code, tc.code)

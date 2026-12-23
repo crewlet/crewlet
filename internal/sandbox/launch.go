@@ -213,23 +213,20 @@ type LaunchRequest struct {
 	// lead its seat.
 	Ask AskBrief
 
-	Spec       Spec
-	Setup      []SetupStep
-	MCPServers map[string]MCPServer
+	// Spec is the box asked for. Its Env, Secrets and seat are the launch's to
+	// fill, from Given and Turn.
+	Spec Spec
 
-	// Secrets is every value the ENGINE put in the job's environment and
-	// setup out of a credential position, which a capture of the box's
-	// session scrubs out by value ([HandedSecrets]): what each `${...}`
-	// reference resolved to — in the run environment, and a setup file that
-	// is one reference whole — and the value of every variable whose name
-	// says it carries a credential, the entry's sign-in among them. The
-	// ENGINE'S, because only it knows where a value came from: the
-	// environment this package is handed is resolved, a setting and a token
-	// alike. What else is in the environment — the engine's identity facts,
-	// a setting written in the document, a setup step's script — is not a
-	// secret, and scrubbed by value it was lost from every kept transcript
-	// that named it. Nil hands none.
-	Secrets []string
+	// Given reads what the job's box is given that can go stale: its
+	// environment, setup and tool servers, with every credential in them.
+	// ASKED ONCE, AFTER THE WAIT FOR THE BOX'S MEMORY, and before any box is
+	// taken or made: read as the request was built, a token could be over
+	// before the job began. A kubernetes box's pod may wait for a node after
+	// that. Never asked by a launch that ends waiting; nil gives nothing.
+	//
+	// An error ends the launch before its box, whatever the read answered: the
+	// box could not be given what it needs (the caller's to say, in its words).
+	Given func(context.Context) (Given, error)
 
 	// Skills are the skills the job's harness is handed as its own — see
 	// [RunRequest.Skills]. Nil hands none. Where the job reports loading one
@@ -288,10 +285,6 @@ type LaunchRequest struct {
 	// Fleet is why ProviderKey took the run where an LLM fleet picked it, for
 	// the launch's announcement ([types.ExecutorLaunched]); empty when pinned.
 	Fleet types.FleetDecision
-
-	// SignInID is the sign-in identity the run's harness is handed, written onto
-	// the job's record ([LaunchRecord.SignInID]).
-	SignInID string
 
 	// Entry is the providers.llm entry the run is launched under, as an
 	// identity naming no credential (internal/providers/llm/harness's
@@ -374,18 +367,17 @@ type LaunchRequest struct {
 	// ([Result.Continued]).
 	Decided func(LaunchDecision)
 
-	// Fence is the launching turn's own seat fence — its seat still held
-	// under the grant the turn was admitted on, and no person's pause asking
-	// its running work to stop — asked AGAIN once the job's row exists and
-	// before any box does. Nil asks nothing: a launch no turn makes.
+	// Fence is the launching turn's own seat fence: its seat still held under
+	// the grant the turn was admitted on, and no person's pause asking its
+	// running work to stop. Asked AGAIN once the job's row exists, after the
+	// wait for room and after the read of Given, all before any box does.
+	// Nil asks nothing: a launch no turn makes.
 	//
-	// ASKED AFTER THE ROW, not only before the launch, because a stop is
-	// carried out by listing the seat's rows ([Coordinator.StopSeat]): one
-	// that lands while a launch is between its first check and its row finds
-	// no row to end, and the launch then starts a job on a seat a person has
-	// just stopped. With the check after the row, every stop either finds
-	// the row and ends it, or happened before this check and is refused by
-	// it — the node takes the pause into its copy before it lists.
+	// ASKED AFTER THE ROW, not only before the launch, because a stop lists the
+	// seat's rows ([Coordinator.StopSeat]): one landing between the first check
+	// and the row finds none to end, and the launch would start a job on a seat
+	// just stopped. Now every stop finds the row or is refused here, since the
+	// node takes the pause into its copy before it lists.
 	Fence func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
@@ -424,7 +416,7 @@ type LaunchRequest struct {
 	// from the row, the name could be the next job's for a call that
 	// outlived its job. Also where calls are numbered from ([OpenedJob.LastSeq]).
 	// It answers what the box is given that needs the name ([Opening]): MCP
-	// servers BESIDE MCPServers (the tool bridge, its token naming the job, so
+	// servers BESIDE [Given.MCPServers] (the tool bridge, its token naming the job, so
 	// a takeover node serves the session under the box's token and a
 	// relaunch's box cannot reach its predecessor's; a same-named answer
 	// replaces the MCPServers one), where the harness asks for notes and where
@@ -466,23 +458,10 @@ type LaunchRequest struct {
 	// cell ([Manager.EngineHost]), under which an address of the engine's it
 	// hands is written ([EngineHost.Address]). Its variables win over every
 	// other source of the run environment for the names they set, and an
-	// error abandons the launch like every failure past the row. Nil adds
+	// error abandons the launch like every failure past the row. env is the
+	// environment they join, [Given]'s, to judge and never to keep. Nil adds
 	// nothing.
-	RunEnv func(launchID string, host EngineHost) (LaunchEnv, error)
-
-	// HomePaths is each variable the job is handed a path in its box under,
-	// to that path relative to the box's home: a file a CLI is pointed at by
-	// its absolute path, which differs by backend and so is joined only once
-	// the box is known ([jobEnvFor]). Beneath every other source of the job's
-	// environment for the names it shares. Nil sets none.
-	HomePaths map[string]string
-
-	// MCPTools is how many tools MCPServers list the run's harness in all, as
-	// the seat's tools hold them: every tool of each, since a box reaches a
-	// server whole. What a harness that hides every MCP server's tools past a
-	// count of them weighs the box's browser against, beside the bridge's
-	// ([Opening.Tools], [EnsureBrowser]). Zero says none.
-	MCPTools int
+	RunEnv func(launchID string, host EngineHost, env map[string]string) (LaunchEnv, error)
 
 	// Now is the clock. Nil takes time.Now.
 	Now func() time.Time
@@ -495,7 +474,63 @@ type LaunchRequest struct {
 	keptOutcome  executorkeep.BoxOutcome
 	keptHomeOnly bool
 	keptLoss     executorkeep.BoxLoss
+
+	// given is what Given read, the job's servers and credential joined to it:
+	// set by [Coordinator.Launch] alone.
+	given Given
 }
+
+// Given is what a job's box is given, as [LaunchRequest.Given] read it.
+type Given struct {
+	// Env is the run environment, resolved, and Setup the box's setup steps.
+	Env   map[string]string
+	Setup []SetupStep
+
+	// MCPServers are the box's own tool servers, which the job's join
+	// ([Opening.Servers]). MCPTools is how many tools they list the run's
+	// harness in all, as the seat's tools hold them: every tool of each, since
+	// a box reaches a server whole. What a harness that hides every MCP
+	// server's tools past a count of them weighs the box's browser against,
+	// beside the bridge's ([Opening.Tools], [EnsureBrowser]). Zero says none.
+	MCPServers map[string]MCPServer
+	MCPTools   int
+
+	// Secrets is every value the ENGINE put in Env and Setup out of a
+	// credential position, which a capture of the box's session scrubs out by
+	// value ([HandedSecrets]): what each `${...}` reference resolved to, and
+	// the value of every variable whose name says it carries a credential, the
+	// entry's sign-in among them. The ENGINE'S, because only it knows where a
+	// value came from: here a setting and a token are resolved alike. What else
+	// is in either is no secret, and scrubbed by value it was lost from every
+	// kept transcript that named it. Nil hands none.
+	Secrets []string
+
+	// SignInID is the sign-in identity of what Env and the box's login sign the
+	// run's harness in with, written onto the job's record by the attach naming
+	// its command ([LaunchRecord.SignInID]). READ WITH THEM: named as the
+	// request was built, a credential replaced during the launch's waits would
+	// leave the job on record under the one before it. [NoSignIn] is a run
+	// none of the entry's signs in.
+	SignInID string
+
+	// NoLogin is a run its entry's login ([Spec.CredentialFiles]) has no part
+	// in signing in, since its agent signs in itself, or nothing does: its box
+	// is seeded with none and keeps none. A run signs in only at the address that
+	// sign-in was configured with.
+	NoLogin bool
+
+	// HomePaths is each variable the job is handed a path in its box under,
+	// to that path relative to the box's home: a file a CLI is pointed at by
+	// its absolute path, which differs by backend and so is joined only once
+	// the box is known ([jobEnvFor]). Beneath every other source of the job's
+	// environment for the names it shares. Nil sets none.
+	HomePaths map[string]string
+}
+
+// NoSignIn is the [Given.SignInID] of a run no sign-in of its entry's signs in:
+// its agent signs in itself, or would and what it does so by resolved to nothing.
+// How the run ends says nothing of any sign-in of the entry's.
+const NoSignIn = "none"
 
 // AskBrief is what a run is told of asking a person ([LaunchRequest.Ask]). The
 // ENGINE composes it, because the tools and the names are the seat's and the
@@ -896,6 +931,14 @@ type LaunchResult struct {
 	Brief     BriefKind
 }
 
+// fenced asks the launch's fence whether it may go on ([LaunchRequest.Fence]).
+func (r LaunchRequest) fenced() error {
+	if r.Fence == nil {
+		return nil
+	}
+	return r.Fence()
+}
+
 // openLaunch writes a launch's row ([PendingStore.BeginLaunch]) with the seat's
 // slot reserved in the same step, or nothing is written: a seat at its cap, or
 // with the conversation worked by another of its runs, starts no run
@@ -1044,8 +1087,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// The model and the entry the launch's own record is filed under;
 		// the store keys the rest of that record on the launch it mints.
 		Launch: LaunchRecord{Model: req.Model, ProviderKey: req.ProviderKey,
-			SignInID: req.SignInID, Entry: req.Entry, FollowUp: followUpOf(req.Continue),
-			TurnCap: req.Spec.MaxTurns},
+			Entry: req.Entry, FollowUp: followUpOf(req.Continue), TurnCap: req.Spec.MaxTurns},
 		// THE TURN'S NOTES: the seat anchor, the brief's notes and the ones it
 		// tells again, read by the job this write opens, and the box's,
 		// waiting after them. See [PendingStore.BeginLaunch].
@@ -1110,11 +1152,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// [LaunchRequest.Fence]. Refused, the launch is over before any box
 	// exists, and the error is the fence's own, so the turn reads it as the
 	// stop or the move it is.
-	if req.Fence != nil {
-		if fenceErr := req.Fence(); fenceErr != nil {
-			c.abandon(ctx, m, req, fence, "")
-			return LaunchResult{}, fenceErr
-		}
+	if err = req.fenced(); err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
 	}
 	// THE TURN'S FIRST READ, RECORDED ON THE EXECUTOR LOG once the record that
 	// froze it exists and the fence has passed: the turn's row then holds the
@@ -1129,13 +1169,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		begun = c.recordBegin(ctx, req, opened)
 	}
 	// THE JOB IS NAMED BEFORE ITS BOX EXISTS, so nothing the box does can be
-	// filed under a job that is not its own — see [LaunchRequest.Opened] —
-	// and what it answers joins the box's servers, on the request every step
-	// below reads: the job's own runner and the standing instructions that
-	// list the servers a box has.
+	// filed under a job that is not its own — see [LaunchRequest.Opened]. The
+	// servers it answers join the box's own once those are read, below.
 	var steer SteerWiring
 	var hold string
 	var skillLoads SkillWiring
+	// servers and freshServers are what naming the job adds to the box's own
+	// tool servers, joined once those are read.
+	var servers, freshServers map[string]MCPServer
 	// bridgedTools is how many tools the servers naming the job joins list in
 	// all ([Opening.Tools]).
 	var bridgedTools int
@@ -1163,23 +1204,62 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			return LaunchResult{}, fmt.Errorf("sandbox: naming the job to what serves its box: %w", openErr)
 		}
 		if f := named.Fresh; f != nil {
-			fresh = &Wiring{MCPServers: withServers(req.MCPServers, f.Servers), Steer: f.Steer,
-				Hold: f.Hold, SkillLoads: f.SkillLoads}
+			fresh = &Wiring{Steer: f.Steer, Hold: f.Hold, SkillLoads: f.SkillLoads}
+			freshServers = f.Servers
 			freshBrowser = f.Browser
 		}
-		req.MCPServers, bridgedTools = withServers(req.MCPServers, named.Servers), named.Tools
+		servers, bridgedTools = named.Servers, named.Tools
 		steer, hold = named.Steer, named.Hold
 		skillLoads = named.SkillLoads
 		browserWiring, browserReady = named.Browser, named.BrowserReady
 	}
 
+	// THE BOX IS MADE FOR THIS TURN, which the box records so its host
+	// can tell when no run names it any more ([Spec.TurnID]).
+	req.Spec.TurnID = req.Turn.TurnID
+	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
+	req.Spec.Seat = req.Turn.AgentID
+	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
+	req.Spec.Conversation = req.Turn.ConversationKey
+	// ROOM ON THE NODE FOR THE RUN, waited for in arrival order before the box
+	// is made or reattached, and given back unbound wherever the launch gets no
+	// box (boxadmit.go).
+	admission, err := c.admitBox(ctx, req)
+	if err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
+	}
+	defer admission.Release()
+	// WHAT THE BOX IS GIVEN, READ NOW: past the wait for room, which has no
+	// bound, and before anything of the box exists, since it is made with these
+	// ([LaunchRequest.Given]). What a cell still waits for to make the box, a
+	// kubernetes pod its node, runs on their time. NOT FOR A LAUNCH THAT ENDED
+	// IN ITS WAIT, whose credentials nobody would use ([Coordinator.launchOver]).
+	if err = c.launchOver(ctx, req); err == nil && req.Given != nil {
+		if req.given, err = req.Given(ctx); err != nil {
+			err = fmt.Errorf("sandbox: what the run's box is given: %w", err)
+		}
+	}
+	if err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
+	}
+	if fresh != nil {
+		fresh.MCPServers = withServers(req.given.MCPServers, freshServers)
+	}
+	req.given.MCPServers = withServers(req.given.MCPServers, servers)
+	req.Spec.Env = req.given.Env
+	if req.given.NoLogin {
+		req.Spec.CredentialFiles, req.Spec.CredentialRules = nil, nil
+	}
+
 	// THE LAUNCH'S OWN ENVIRONMENT, now that the store has named the job
 	// its credentials are minted for ([LaunchRequest.RunEnv]). It is what
 	// the box is made with, what its setup steps run with and, with the
-	// run's telemetry, what the harness runs with — the clones it runs
-	// once a checkout answers need the job's credential; and it lives in this frame alone: the spec
-	// is never persisted, and a job that continues the run hours later is
-	// launched anew, with credentials of its own.
+	// run's telemetry, what the harness runs with — the clones it runs once a
+	// checkout answers need the job's credential; and it lives in this frame
+	// alone: the spec is never persisted, and a job that continues the run hours
+	// later is launched anew, with credentials of its own.
 	env, added, err := launchEnv(req, opened.LaunchID, m.EngineHost(req.Spec.Placement))
 	if err != nil {
 		c.abandon(ctx, m, req, fence, "")
@@ -1191,40 +1271,32 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// THE CREDENTIAL'S FILE, named to the job by its path in the box once the
 		// box is known, and the credential kept for the session's scrub: in no
 		// variable, it is in nothing else a scrub reads.
-		paths := maps.Clone(req.HomePaths)
+		paths := maps.Clone(req.given.HomePaths)
 		if paths == nil {
 			paths = map[string]string{}
 		}
 		paths[GitAccessFileVar] = GitAccessFile
-		req.HomePaths = paths
-		req.Secrets = append(slices.Clone(req.Secrets), gitAccess)
+		req.given.HomePaths = paths
+		req.given.Secrets = append(slices.Clone(req.given.Secrets), gitAccess)
 	}
-	// THE BOX IS MADE FOR THIS TURN, which the box records so its host
-	// can tell when no run names it any more ([Spec.TurnID]).
-	req.Spec.TurnID = req.Turn.TurnID
-	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
-	req.Spec.Seat = req.Turn.AgentID
-	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
-	req.Spec.Conversation = req.Turn.ConversationKey
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
-	// ROOM ON THE NODE FOR THE RUN, waited for in arrival order before the box
-	// is made or reattached, and given back unbound wherever the launch gets no
-	// box (boxadmit.go).
-	admission, err := c.admitBox(ctx, req)
-	if err != nil {
+	// STILL NOT OVER, asked right before a box is taken or made: the read above
+	// may have waited on a vendor. NEVER AFTER A TAKE, whose refusal would
+	// delete the box it took and what a person's work left in it.
+	if err = c.launchOver(ctx, req); err != nil {
 		c.abandon(ctx, m, req, fence, "")
 		return LaunchResult{}, err
 	}
-	defer admission.Release()
 	// THE BOX THE CONVERSATION'S LAST TURN LEFT, where it is kept here and this
 	// launch continues that turn's session (keptbox.go); else the turn's own
 	// previous box or a new one.
 	var (
-		box    Sandbox
-		runner Runner
-		reused bool
+		box     Sandbox
+		runner  Runner
+		reused  bool
+		dropped droppedLogin
 	)
 	defer c.launchTakes(req.Turn.TurnID)()
 	took := c.takeKept(ctx, m, req, opened)
@@ -1232,7 +1304,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if took.box != nil {
 		box, runner = took.box, took.runner
 	} else {
-		box, runner, reused, err = c.acquire(ctx, m, req, opened.Prior)
+		box, runner, reused, dropped, err = c.acquire(ctx, m, req, opened.Prior)
 	}
 	if err != nil {
 		// The row is open and this launch is over. Every failure past this
@@ -1307,7 +1379,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		outcome, browserErr := EnsureBrowser(ctx, box, BrowserStep{Placement: req.Spec.Placement,
 			Browser: *req.Browser, Env: req.Spec.Env, LaunchID: opened.LaunchID, WebDenied: req.WebDenied,
 			ProviderKey: req.ProviderKey, Harness: req.Spec.Harness, DeferAt: defersMCPAt(runner),
-			Bridged: bridgedTools, InBox: req.MCPTools})
+			Bridged: bridgedTools, InBox: req.given.MCPTools})
 		if browserErr != nil {
 			c.abandon(ctx, m, req, fence, box.ID())
 			return LaunchResult{}, fmt.Errorf("sandbox: readying the seat's browser: %w", browserErr)
@@ -1316,7 +1388,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		browserOut = &outcome
 		if outcome.Server != nil {
 			served := map[string]MCPServer{browser.ServerName: *outcome.Server}
-			req.MCPServers = withServers(req.MCPServers, served)
+			req.given.MCPServers = withServers(req.given.MCPServers, served)
 			if fresh != nil {
 				fresh.MCPServers = withServers(fresh.MCPServers, served)
 			}
@@ -1418,7 +1490,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
 		// made for this job, or the record of the job it was made for.
 		MemorySetup: memorySetupOf(took, reused, opened.Prior),
-		MCPServers:  req.MCPServers,
+		MCPServers:  req.given.MCPServers,
 		// WHERE THE JOB'S HARNESS ASKS FOR ITS TURN'S NOTES, as the job's own
 		// opening answered it — see [Opening.Steer].
 		Steer: steer,
@@ -1481,11 +1553,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// in it: the box holds them still, and the session it resumes their
 		// lines ([PriorBox.Handed]); and the tokens the refresh above wrote
 		// into it.
-		Handed: c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed),
+		Handed: c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed, dropped),
 		// AND WHICH BRIEF IT WAS HANDED, for the record its collection
 		// publishes beside whether its run did continue the session, with the
 		// launch's verdict on the session it did not.
 		Brief: continued.kind, NotContinued: continued.notContinued,
+		// AND WHAT IT SIGNS IN AS, read with the values that sign it in.
+		SignInID: req.given.SignInID,
 		// AND WHAT EACH OF ITS BRIEFS HANDS OF THE LOST SESSION'S SUMMARY, counted
 		// by the one its run reads.
 		Handover: continued.handover, FreshHandover: continued.freshHandover,
@@ -1619,7 +1693,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 // fresh box exists: the attach overwrites the row's reference, so nothing
 // else would name it. Its own cell: a fallback onto a member with another
 // run_in moves the run. An unreattachable box is reclaimed, then replaced.
-func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) (_ Sandbox, _ Runner, _ bool, err error) {
+func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest, prior PriorBox) (_ Sandbox, _ Runner, reused bool, _ droppedLogin, err error) {
 	defer origin.Stamp(&err)
 	if prior.SandboxID != "" && !prior.ReachableFrom(c.node) {
 		// ANOTHER NODE'S HOST: the seat moved since the previous job
@@ -1644,21 +1718,28 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 		}
 		if prior.ContinuesIn(req.Spec, now) {
 			box, runner, reconnectErr := m.Reconnect(ctx, req.Spec.Placement, prior.SandboxID, req.Spec.Harness)
+			detail := "the turn's previous box could not be reattached"
 			if reconnectErr == nil {
-				return box, runner, true, nil
+				// THIS JOB'S SIGN-IN, NOT THE LAST ONE'S, before anything of this
+				// job's is written there. A box whose login could not be written
+				// back or put in is reclaimed, which tries the write-back again.
+				var dropped droppedLogin
+				if dropped, reconnectErr = c.settleLogin(ctx, req, prior, box); reconnectErr == nil {
+					return box, runner, true, dropped, nil
+				}
+				detail = "the login of the turn's previous box could not be settled for this job"
 			}
 			log.WarnContext(ctx, "sandbox_reuse_failed",
 				"turn_id", req.Turn.TurnID, "sandbox_id", prior.SandboxID, "error", reconnectErr.Error(),
-				"detail", "the turn's previous box could not be reattached; it is reclaimed "+
-					"and the job starts in a fresh one, from the pushed branch")
+				"detail", detail+"; it is reclaimed and the job starts in a fresh one, from the pushed branch")
 		}
 		c.reclaimPrior(ctx, m, req, prior)
 	}
-	box, runner, err := m.Acquire(ctx, req.Spec, req.Setup)
+	box, runner, err := m.Acquire(ctx, req.Spec, req.given.Setup)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, droppedLogin{}, err
 	}
-	return box, runner, false, nil
+	return box, runner, false, droppedLogin{}, nil
 }
 
 // checkRepos refuses a launch whose repositories its row could not carry:
@@ -1729,7 +1810,7 @@ type LaunchEnv struct {
 func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[string]string, added LaunchEnv, err error) {
 	defer origin.Stamp(&err)
 	if req.RunEnv != nil {
-		if added, err = req.RunEnv(launchID, host); err != nil {
+		if added, err = req.RunEnv(launchID, host, req.Spec.Env); err != nil {
 			return nil, LaunchEnv{}, err
 		}
 	}
@@ -1777,6 +1858,28 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 		"placement", prior.Placement, "harness", prior.Harness,
 		"box_since", prior.Since.Shown(),
 		"next_placement", string(req.Spec.Placement), "next_harness", req.Spec.Harness)
+}
+
+// launchOver is why a launch that has waited goes no further, nil where it
+// does: a stop decided on its run meanwhile, its turn's own fence, or its
+// caller's end, LAST, since a stop may end the caller too and is told as the
+// stop. The stop is looked at beside the fence because a person may resume the
+// seat before the wait is over, which opens the fence again and leaves the run
+// ended; it stays kept for the launching frame ([Coordinator.LaunchStopped]).
+func (c *Coordinator) launchOver(ctx context.Context, req LaunchRequest) error {
+	c.mu.Lock()
+	_, stopped := c.launchStops[req.Turn.TurnID]
+	c.mu.Unlock()
+	if stopped {
+		return fmt.Errorf("sandbox: a person stopped the run before its box was made: %w", ErrRunEnding)
+	}
+	if err := req.fenced(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("sandbox: the launch ended before its box was made: %w", err)
+	}
+	return nil
 }
 
 // abandon closes out a launch that could not finish: the box reclaimed, the
@@ -1891,10 +1994,10 @@ func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome
 	if own != "" {
 		own = agentRunNote + "\n\n" + own
 	}
-	listed := toolsListed(req.MCPServers)
+	listed := toolsListed(req.given.MCPServers)
 	parts := []string{
 		own,
-		strings.TrimSpace(EnvironmentBrief(workspace, req.Setup, req.MCPServers,
+		strings.TrimSpace(EnvironmentBrief(workspace, req.given.Setup, req.given.MCPServers,
 			browserOut.Brief(listed, req.Ask.Leads))),
 		strings.TrimSpace(req.Ask.text(listed)),
 		workLeftRunning(listed),
@@ -1966,14 +2069,14 @@ func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[s
 	return withHomePaths(env, req, box), nil
 }
 
-// withHomePaths is a copy of env with each of [LaunchRequest.HomePaths] joined
+// withHomePaths is a copy of env with each of [Given.HomePaths] joined
 // onto box's own home beneath it, so the path is right in every backend's box,
 // and box's workspace above it ([WorkspaceVar]): the environment a job is
 // started with but for its telemetry ([jobEnvFor]), which is also what the
 // launch reads an OpenCode box's point under ([PointAsk.Env]).
 func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[string]string {
-	out := make(map[string]string, len(env)+len(req.HomePaths)+1)
-	for name, rel := range req.HomePaths {
+	out := make(map[string]string, len(env)+len(req.given.HomePaths)+1)
+	for name, rel := range req.given.HomePaths {
 		out[name] = path.Join(box.Home(), rel)
 	}
 	maps.Copy(out, env)

@@ -73,7 +73,7 @@ func TestABackupNamesEveryLogTheBuildRegisters(t *testing.T) {
 			t.Errorf("the hold pins %s at %+v (pinned %v), want %+v: the trim may take "+
 				"the records a restore replays it from while the copy runs", stream, pinned, ok, at)
 		}
-		newest, covered := coord.NewestBackupOf(points, stream)
+		newest, covered := coord.NewestBackupOf(points, stream, statelog.MaxGeneration, false)
 		if !covered {
 			t.Errorf("no announced backup covers %s, so its trim and its backup alarm "+
 				"wait for a backup no backup can give", stream)

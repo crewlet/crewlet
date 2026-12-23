@@ -523,7 +523,7 @@ func TestAMergedWakeWhoseCloseWasNotMadeSaysWhy(t *testing.T) {
 		t.Errorf("a merged wake whose close was not made does not say so and why:\n%s", text)
 	}
 	if text := wake(map[string]string{}); strings.Contains(text, "not closed") ||
-		!strings.Contains(text, "web!42 was merged.") {
+		!strings.Contains(text, "Your change was merged.") {
 		t.Errorf("a plain merged wake says more than that the change merged:\n%s", text)
 	}
 }

@@ -138,17 +138,17 @@ func pairChart(r *routerRig) {
 }
 
 // WHO GETS A MESSAGE THAT TWO OF A SEAT'S RUNS ARE ABOUT, FOR EVERY PAIR OF STATES
-// (ADR-3065, "How a wake is handed over"), written in run-1's conversation. A row
-// is run-1's state, a column run-2's: the run it is filed on (1, 2) or waits for
-// (w1, w2), or none (-). FIRST A RUN THAT CAN TAKE IT, run-1 of two, since the
-// conversation is its own; then one that waits; then one left to a person. A wait
-// for a run counts from its ask, one in a meet or on calls once parked and at the
-// cap alone. Skipped (_) is what cannot occur: two runs share a conversation only
-// while one waits on a person, whose answer is no wake below the cap.
+// (ADR-3065, "How a wake is handed over"), written in run-1's conversation, and the
+// same whether the seat's router or its dispatcher reads it. A row is run-1's state, a
+// column run-2's: the run it is filed on (1, 2) or waits for (w1, w2), or none (-).
+// FIRST A RUN THAT CAN TAKE IT, run-1 of two; then one that waits; then one left to a
+// person. Skipped (_) is what cannot occur: two runs share a conversation only while
+// one waits on a person, whose answer is no wake below the cap.
 //
 // Mutation: rank a waiting run by its relation alone, no better than one left to a
-// person, only once it is parked, once it is carried on, or for its own calls too; rank a meet or a call
-// alike at the cap and below it; tell nobody at the cap, or of a run in review.
+// person, only once it is parked, once it is carried on, or for its own calls too; rank
+// a meet or a call alike at the cap and below it, in the router or the dispatcher; tell
+// nobody at the cap, or of a run in review.
 func TestEveryPairOfRunsAMessageIsAbout(t *testing.T) {
 	t.Parallel()
 	// The columns: working, review, person, run, meet, call, then a job that asked
@@ -172,13 +172,17 @@ func TestEveryPairOfRunsAMessageIsAbout(t *testing.T) {
 	for name, c := range map[string]struct {
 		conversation string // run-2's
 		capped       bool
+		routed       bool     // below the cap, the router reads before the dispatcher
 		want         []string // a row for each state of run-1
 	}{
-		"the same conversation, at the cap":    {"chat:C1", true, same},
-		"the same conversation, below the cap": {"chat:C1", false, same},
-		"another conversation, at the cap": {"chat:C2", true,
+		"the same conversation, at the cap":    {"chat:C1", true, false, same},
+		"the same conversation, below the cap": {"chat:C1", false, false, same},
+		"the same conversation, routed first":  {"chat:C1", false, true, same},
+		"another conversation, at the cap": {"chat:C2", true, false,
 			[]string{works, reviewed, asks, parked, parked, parked, asked, parked, reviewed, reviewed, reviewed}},
-		"another conversation, below the cap": {"chat:C2", false,
+		"another conversation, below the cap": {"chat:C2", false, false,
+			[]string{works, reviewed, asks, waits, reviewed, reviewed, askedFor, waits, reviewed, reviewed, reviewed}},
+		"another conversation, routed first": {"chat:C2", false, true,
 			[]string{works, reviewed, asks, waits, reviewed, reviewed, askedFor, waits, reviewed, reviewed, reviewed}},
 	} {
 		for i, first := range pairStates {
@@ -189,7 +193,7 @@ func TestEveryPairOfRunsAMessageIsAbout(t *testing.T) {
 				}
 				t.Run(name+", "+first+" and "+second, func(t *testing.T) {
 					t.Parallel()
-					checkPair(t, c.conversation, first, second, want[j], c.capped)
+					checkPair(t, c.conversation, first, second, want[j], c.capped, c.routed)
 				})
 			}
 		}
@@ -197,7 +201,7 @@ func TestEveryPairOfRunsAMessageIsAbout(t *testing.T) {
 }
 
 // checkPair is one cell of [TestEveryPairOfRunsAMessageIsAbout], for each writer.
-func checkPair(t *testing.T, conversation, first, second, want string, capped bool) {
+func checkPair(t *testing.T, conversation, first, second, want string, capped, routed bool) {
 	t.Helper()
 	ctx := t.Context()
 	r := newRouterRigFor(t, requesterIn(first), "chat:C1")
@@ -237,7 +241,7 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped bo
 			told = runsAfterLine
 		}
 		var at besideAnswer
-		if capped {
+		if capped || routed {
 			r.e.routeSeat(ctx, "swe", r.subject, r.group, memo)
 		} else {
 			var err error
@@ -253,7 +257,7 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped bo
 		if got := toldOf(r, ev); got != told {
 			t.Errorf("%s is told %q as it is routed, want %q", by, got, told)
 		}
-		if capped {
+		if capped || routed {
 			continue
 		}
 		// THE KEY IT WAITS ASIDE UNDER: the conversation, where a run keeps it busy.

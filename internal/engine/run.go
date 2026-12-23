@@ -1233,6 +1233,10 @@ type Engine struct {
 	// handed the next message for its job's run (meetlisten.go).
 	meetListens meetListens
 
+	// wakeTasks is the tracker a state notice is judged moot on ([Engine.moot],
+	// [Engine.dropStaleWakes]); nil is the router's, and a case hands its own.
+	wakeTasks taskReader
+
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).
 	waitsTold waitsTold
@@ -3926,6 +3930,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// wake made for the same whom.
 	res.WorkedThrough = workedThroughKeys(threadOf(req.Ask()), blocks.ThreadContextAnswered,
 		tel.workingFor)
+	res.ShownThrough = shownThroughKeys(threadOf(req.Ask()), blocks.ThreadContextShown, blocks.ThreadContextAnswered)
 	// The box closes the moment the turn returns: no later step reads a note, and
 	// one offered from here on is answered `closed`, or filed on the run's record
 	// where the turn launched one.

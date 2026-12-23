@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -96,20 +97,12 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 			guard: confirmed(),
 			names: "already re-anchored",
 		},
-		"this is not the most caught-up node": {
-			in: func() statelog.ReanchorInputs {
-				in := reanchorInputs()
-				in.Position = 4_000
-				return in
-			}(),
-			guard: confirmed(),
-			names: "what the reanchor discards",
-		},
 		// THE REFUSAL NAMES WHO IS AHEAD, and sends the operator there.
 		"a named peer holds history the log does not": {
 			in: func() statelog.ReanchorInputs {
 				in := reanchorInputs()
 				in.Position, in.HighestPeer = 4_000, "node-ahead"
+				in.Ahead = []statelog.GivenUp{{Node: "node-ahead", Generation: 1, Seq: 9_000}}
 				return in
 			}(),
 			guard: confirmed(),
@@ -269,6 +262,32 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 	}
 }
 
+// A LOG THAT STARTS PAST THE NEXT RECORD IS NOT SAID TO HOLD WHAT THE ROWS ARE MISSING: a
+// node away while it was trimmed has nothing to re-anchor either, and is told why.
+//
+// Mutation: promise it to every node, or to none.
+func TestTheRefusalPromisesNoRecordTheLogMayHaveRemoved(t *testing.T) {
+	t.Parallel()
+	const all, some = "It still holds every record the rows are missing", "It may no longer hold every record the rows are missing"
+	in := reanchorInputs()
+	in.KeyedTo = reanchorCreated.Truncate(time.Microsecond)
+	in.LastSeq = in.Position + 50
+	for name, tc := range map[string]struct {
+		first     uint64
+		says, not string
+	}{
+		"it starts at the next record": {first: in.Position + 1, says: all, not: some},
+		"it starts one further on":     {first: in.Position + 2, says: some, not: all},
+	} {
+		in.FirstSeq = tc.first
+		_, err := statelog.PermitReanchor(in, confirmed())
+		said, _ := statelog.Tell(err)
+		if !strings.Contains(said, "nothing to re-anchor") || !strings.Contains(said, tc.says) || strings.Contains(said, tc.not) {
+			t.Errorf("%s: the refusal says %q, want %q and not %q", name, said, tc.says, tc.not)
+		}
+	}
+}
+
 // A REANCHOR THAT WOULD SPLIT THE FLEET IS REFUSED, FORCED OR NOT, and says what to
 // do instead by whether the peer has this log to re-anchor.
 //
@@ -301,7 +320,7 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 		}
 	}
 	within := says(restored(statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2"}))
-	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, "move its replicated database aside") ||
+	if !strings.Contains(within, "nothing to re-anchor there") || !strings.Contains(within, statelog.MoveAside) ||
 		strings.Contains(within, "-force") {
 		t.Errorf("where the peer's rows end within the log the refusal says %q, want this node's rows given up", within)
 	}
@@ -562,7 +581,7 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 			if want := (statelog.ReanchorPlan{
 				Generation: tc.in.Generation + 1 + tc.skip, Case: tc.want,
 				Cursor: tc.cursor, From: tc.in.Generation,
-			}); plan != want {
+			}); !reflect.DeepEqual(plan, want) {
 				t.Fatalf("PermitReanchor = %+v, want %+v — the plan is the case the "+
 					"status names", plan, want)
 			}
@@ -734,6 +753,10 @@ func (p probeGeneration) GenerationRecord(f statelog.GenerationFacts) (statelog.
 			`{"gen":%d,"by":%q,"by_kind":%q,"operator_id":%q,"writer":%q}`,
 			f.Generation, f.By, f.ByKind, f.OperatorID, f.Writer)),
 	}, true, nil
+}
+
+func (probeGeneration) GenerationDecided([]byte) (statelog.Decided, error) {
+	return statelog.Decided{}, nil
 }
 
 // reanchorConsumer records where it was moved to, and can refuse.
@@ -2539,6 +2562,52 @@ func TestWhoOpenedEachGenerationIsReadOffTheLog(t *testing.T) {
 	if got, err := statelog.GenerationOpeners(t.Context(), probeDomain{}, specOf(probeDomain{}),
 		probeGeneration{keeps: false}, log, 1, 5); err != nil || len(got) != 0 {
 		t.Fatalf("a domain keeping no generation record = %v, %v, want nothing", got, err)
+	}
+}
+
+// WHICH GENERATIONS A NODE'S ROWS WENT THROUGH is each whose opener on this log they
+// consumed at that opener's own generation. A number alone is another history's too: two
+// recoveries can each open generation 1. Rows that replayed a rebuilt log at 3 consumed the
+// opener of its 2 there, and hold none of what it kept. One that is gone from the log hides
+// none before it.
+//
+// Mutations: list every generation the rows name; take a record at the opener's sequence for
+// it; look for the opener at the rows' later generations; stop at the first one missing.
+func TestTheGenerationsRowsWentThroughAreThoseWhoseOpenersTheyConsumed(t *testing.T) {
+	t.Parallel()
+	log, h := newReanchorLog(nil), newApplyHarness(t, probeDomain{})
+	open := func(gen uint32) statelog.ConsumedRecord {
+		t.Helper()
+		rec, _, err := probeGeneration{keeps: true}.GenerationRecord(statelog.GenerationFacts{Generation: gen, Writer: "node-b"})
+		if err != nil {
+			t.Fatalf("encode generation %d: %v", gen, err)
+		}
+		seq := log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
+		_, _, stored, _, err := log.At(t.Context(), seq)
+		if err != nil {
+			t.Fatalf("read generation %d's record: %v", gen, err)
+		}
+		return statelog.ConsumedRecord{Generation: gen, Seq: seq, StoredAt: stored}
+	}
+	first, replayed, another, last := open(1), open(2), open(4), open(6)
+	replayed.Generation = 3
+	another.StoredAt = another.StoredAt.Add(-time.Hour)
+	gone := statelog.ConsumedRecord{Generation: 5, Seq: 40, StoredAt: reanchorCreated}
+	for _, held := range []statelog.ConsumedRecord{first, replayed, another, gone, last} {
+		if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+				probeStream, statelog.Position{Stream: probeStream, Generation: held.Generation, Seq: held.Seq}.Packed(),
+				store.EncodeTime(held.StoredAt))
+			return err
+		}); err != nil {
+			t.Fatalf("name %+v: %v", held, err)
+		}
+	}
+	for upTo, want := range map[uint32][]uint32{6: {0, 1, 6}, 5: {0, 1}, 1: {0, 1}, 0: {0}, 9: {0, 1, 6}} {
+		got, err := statelog.WentThrough(t.Context(), h.estate, probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, log, upTo)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("up to %d the rows went through %v (%v), want %v", upTo, got, err, want)
+		}
 	}
 }
 

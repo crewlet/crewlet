@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/notify/notifytest"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -49,6 +50,7 @@ func TestASelfHostedCodeHostWakeFencesWhatSomebodyWrote(t *testing.T) {
 		body  map[string]any
 		label string
 		// comment is whether the source declares it one ([types.ExternalNotification.Comment]).
+		// NONE STATES WHAT HAPPENED: each reaches the seat as a mention.
 		comment bool
 	}{
 		"a note just written by a colleague": {"note", note(agentLead, "create"),
@@ -81,6 +83,7 @@ func TestASelfHostedCodeHostWakeFencesWhatSomebodyWrote(t *testing.T) {
 			n.Fence = b
 			n.Metadata[notify.RecipientField] = "swe"
 			got := notify.Render(gitlab.Prompt{}, *n, reg)
+			notifytest.States(t, *n, got, false, probe, n.Subject)
 			fences := provenance.Fences(got, b)
 			if len(fences) != 1 {
 				t.Fatalf("the wake carries %d fences of its token, want the body's:\n%s",

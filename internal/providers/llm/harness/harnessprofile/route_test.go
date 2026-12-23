@@ -160,8 +160,8 @@ func TestANameSomebodyChoseIsARouteHoweverItIsSpelled(t *testing.T) {
 	key := "sk-" + strings.Repeat("planted0", 5)
 	names := []string{"Planted Team", "planted team", "example.com:planted-project", "example.org:planted-project",
 		"custom:planted", "user:planted-1", "USER:11434", "user:11434", "https://user:planted-2@example.com/", "planted\nname"}
-	for _, variable := range []string{"AWS_PROFILE", "ANTHROPIC_VERTEX_PROJECT_ID", "VERTEX_PROJECT_ID",
-		"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"} {
+	for _, variable := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE", "ANTHROPIC_VERTEX_PROJECT_ID",
+		"VERTEX_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "HERMES_INFERENCE_PROVIDER"} {
 		t.Run(variable, func(t *testing.T) {
 			t.Parallel()
 			seen := map[string]string{}

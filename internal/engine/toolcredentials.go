@@ -125,6 +125,26 @@ func (e *Engine) mintedFor(c *Company, handle string) map[string]integration.Kin
 type seatMint struct {
 	kinds map[string]integration.Kind
 	token *seatToken
+
+	// withdrawn are the variables the seat's configuration stopped naming
+	// while the launch reading them waited ([Engine.launchValues]).
+	withdrawn map[string]string
+
+	// moved are the tool servers the running company reaches otherwise than
+	// the launch's own ([movedServers]).
+	moved map[string]bool
+}
+
+// movedAway reports whether the tool server named name is one of moved.
+func (m *seatMint) movedAway(name string) bool { return m != nil && m.moved[name] }
+
+// took reports whether name was withdrawn from the seat.
+func (m *seatMint) took(name string) bool {
+	if m == nil {
+		return false
+	}
+	_, gone := m.withdrawn[name]
+	return gone
 }
 
 // kind is the integration that mints or issues name for the seat, if any.
@@ -186,6 +206,14 @@ type credentialMissing struct {
 	// unset are the variables nothing sets and nothing this engine mints, and
 	// empty the ones set to nothing: the operator's, with different remedies.
 	unset, empty []string
+
+	// withdrawn are the variables the seat's configuration stopped naming
+	// while the launch waited ([seatMint]): a launch's alone.
+	withdrawn []string
+
+	// moved is whether the server is reached otherwise in the running company,
+	// which the launch's wait outlasted ([seatMint]): a launch's alone.
+	moved bool
 
 	// issued are those of unset that a seat's own block holds (its bot's or
 	// account's credential), which the integration's provision command can
@@ -424,6 +452,12 @@ func credentialGap(
 		if m == nil {
 			m = &credentialMissing{seat: seat}
 		}
+		// WITHDRAWN IS NEITHER WAITING NOR EMPTY: nothing brings it back but
+		// the person who took it away.
+		if mint.took(name) {
+			m.withdrawn = append(m.withdrawn, name)
+			continue
+		}
 		// TRIED AND REFUSED IS NOT WAITING: a token the vendor would not
 		// issue is a failure with its reason, retried, never "waiting for
 		// the integration", which reads as a step somebody has yet to take.
@@ -463,7 +497,7 @@ func credentialGap(
 // recorded says a person must act first.
 func (m *credentialMissing) waiting() bool {
 	return len(m.unset) == 0 && len(m.empty) == 0 && len(m.stopped) == 0 && len(m.unissued) == 0 &&
-		len(m.unsure) == 0
+		len(m.unsure) == 0 && len(m.withdrawn) == 0 && !m.moved
 }
 
 // unsureAlone reports whether all that holds the child is integrations that
@@ -471,7 +505,7 @@ func (m *credentialMissing) waiting() bool {
 // wait either, so a person sees it as a warning.
 func (m *credentialMissing) unsureAlone() bool {
 	return len(m.unsure) > 0 && len(m.unset) == 0 && len(m.empty) == 0 && len(m.stopped) == 0 &&
-		len(m.unissued) == 0
+		len(m.unissued) == 0 && len(m.withdrawn) == 0 && !m.moved
 }
 
 // reading reports whether all that holds the child is findings this node is
@@ -670,6 +704,14 @@ func (m *credentialMissing) reason() string {
 			"a running node re-activates the company for as it stores it",
 			varRefs(m.empty), plural(m.empty, "is set to an empty value", "are set to empty values")))
 	}
+	if len(m.withdrawn) > 0 {
+		parts = append(parts, fmt.Sprintf("%s %s taken out of this agent's configuration while the run "+
+			"waited to start", varRefs(m.withdrawn), plural(m.withdrawn, "was", "were")))
+	}
+	if m.moved {
+		parts = append(parts, "its address, command or settings were changed, or it was taken out of the "+
+			"company's configuration, while the run waited to start")
+	}
 	for _, name := range slices.Sorted(maps.Keys(m.unissued)) {
 		failure := m.unissued[name]
 		// Refused is a person's to fix, which asking again does not change.
@@ -762,6 +804,12 @@ func (m *credentialMissing) logAttrs() []any {
 	}
 	if len(m.empty) > 0 {
 		attrs = append(attrs, "empty", m.empty)
+	}
+	if len(m.withdrawn) > 0 {
+		attrs = append(attrs, "withdrawn", m.withdrawn)
+	}
+	if m.moved {
+		attrs = append(attrs, "moved", true)
 	}
 	if len(m.unissued) > 0 {
 		attrs = append(attrs, "unissued", slices.Sorted(maps.Keys(m.unissued)))

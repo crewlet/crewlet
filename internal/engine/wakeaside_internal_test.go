@@ -556,7 +556,7 @@ func TestASecondTurnNeverStartsInAFinishingRunsConversation(t *testing.T) {
 		t.Errorf("the follow-up's writer was told %q, want %q", why, asideFinishingLine)
 	}
 	first := mustRow(t, r.store, "run-1").JobPasses()
-	if !first.ForMail || first.Until.Since(first.Since) >= passesOwnBound {
+	if first.Hastened != sandbox.HasteForMail || first.Until.Since(first.Since) >= passesOwnBound {
 		t.Fatalf("the passes read %+v, want their end brought forward for the message", first)
 	}
 	r.post(t, "lead", "chat:C1", "and ping me after", 8)
@@ -590,7 +590,7 @@ func TestAMessageHastensThePassesARelaunchWaitsOn(t *testing.T) {
 		Finishing: r.job}, []*events.Event{ev}); err != nil {
 		t.Fatalf("setAside: %v", err)
 	}
-	if p := mustRow(t, r.store, "run-1").JobPasses(); !p.ForMail || p.Until.Since(p.Since) >= passesOwnBound {
+	if p := mustRow(t, r.store, "run-1").JobPasses(); p.Hastened != sandbox.HasteForMail || p.Until.Since(p.Since) >= passesOwnBound {
 		t.Errorf("the passes read %+v, want their end brought forward for the message", p)
 	}
 	r.e.waitsTold.mu.Lock()
@@ -686,7 +686,7 @@ func TestOnlyUnreadMailHastensAFinishingRunsPasses(t *testing.T) {
 			if got := ran(); len(got) != 0 {
 				t.Fatalf("turns ran on %v in the finishing run's conversation", got)
 			}
-			if p := mustRow(t, r.store, "run-1").JobPasses(); p.ForMail == read {
+			if p := mustRow(t, r.store, "run-1").JobPasses(); (p.Hastened == sandbox.HasteForMail) == read {
 				t.Errorf("the passes read %+v, want them hastened %v", p, !read)
 			}
 		})

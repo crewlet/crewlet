@@ -679,6 +679,15 @@ const (
 	RecallLogMissingMark = recallLogMissingMark
 )
 
+// QwenNamed is the parts of Qwen Code's script that name the file session's
+// requests are recorded in ([qwenPointer]), from what the session holds as its
+// harness starts ("yes" to continued where it goes on in one) to its end.
+func QwenNamed(p Paths, session, continued string) (before, after string) {
+	start, stop := qwenPointer(p)
+	return "s=" + shellword.Quote(session) + " k=" + continued + "\n" + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n" + qwenRequestsFrom() +
+		start, stop
+}
+
 // QwenRecallParts are the parts of Qwen Code's script that keep its debug log and
 // read it with the session's chat file.
 func QwenRecallParts(p Paths) (start, read string) {
@@ -751,7 +760,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		tracesBefore, traces := museTraces(p)
 		return s + childrenBefore + tracesBefore, traces + children
 	case QwenCodeName:
-		return s + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n", qwenOwn(p) + "\n" + qwenLost()
+		return s + qwenOwn(p) + "\n" + chatRunStartFrom() + "\n" + qwenRequestsFrom(), qwenOwn(p) + "\n" + qwenLost()
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
@@ -43,6 +45,33 @@ func chatMessageKey(backend, channel, id string) string {
 func chatEditKey(backend, channel, id, version string, workingFor *types.WorkingFor) string {
 	return workkey.Derive([]string{"chat-edit", backend, channel, id, version,
 		notify.WorkingForKey(workingFor)})
+}
+
+// chatShownKey is the completion-ledger key for one chat message a completed
+// turn's thread block showed it, whoever wrote it: of the message itself where
+// version is empty, whose post any version shown stands for, and of one edit
+// where it is not. Apart from [chatMessageKey], which says the turn ANSWERED it:
+// this one drops only a wake that asks the seat for nothing ([shownKeyOf]).
+func chatShownKey(backend, channel, id, version string) string {
+	return workkey.Derive([]string{"chat-shown", backend, channel, id, version})
+}
+
+// shownKeyOf is the key that drops ev where a completed turn was shown its
+// message, and whether it has one: a chat message or edit in a thread that asks
+// the seat for nothing. One that asks is owed a turn whoever was shown it
+// (ADR-0109).
+func shownKeyOf(ev *events.Event) (string, bool) {
+	_, edit, ok := chatKeyOf(ev)
+	if !ok || obliges(ev) {
+		return "", false
+	}
+	n, _ := events.DataAs[*types.ExternalNotification](ev)
+	thread, _ := notify.ThreadOf(n.Metadata)
+	version := ""
+	if edit {
+		version = notify.TriggerOf(ev)
+	}
+	return chatShownKey(thread.Backend, thread.Channel, n.Metadata[notify.MessageIDField], version), true
 }
 
 // chatKeyOf is the completion-ledger key for the chat message a trigger
@@ -103,7 +132,7 @@ func triggerMessageOf(evs []*events.Event) string {
 // for the same whom, after the seat's last reply: another's is owed a turn of
 // its own, ADR-0109): each one's own key, and for an edited one the key of the
 // version it was shown at ([chatEditKey]).
-func workedThroughKeys(thread notify.Thread, answered []prefetch.Answered,
+func workedThroughKeys(thread notify.Thread, answered []prefetch.ShownMessage,
 	workingFor *types.WorkingFor) []string {
 
 	if thread.Backend == "" || thread.Channel == "" || len(answered) == 0 {
@@ -115,6 +144,30 @@ func workedThroughKeys(thread notify.Thread, answered []prefetch.Answered,
 		if a.Version != "" {
 			keys = append(keys, chatEditKey(thread.Backend, thread.Channel, a.ID, a.Version,
 				workingFor))
+		}
+	}
+	return keys
+}
+
+// shownThroughKeys are the completion-ledger keys for every message of another's
+// a turn's thread block showed it ([prefetch.Blocks.ThreadContextShown]).
+//
+// A KEY A MESSAGE, NEVER A POSITION: a block past its bound leaves out messages
+// older than ones it shows, and those were shown to nobody. The block's own bound
+// on bytes is what bounds them. A post the turn answered has none: its own key
+// ([workedThroughKeys]) drops every wake of it. Its edits keep theirs, since an
+// answered edit's key is only for whom the turn worked.
+func shownThroughKeys(thread notify.Thread, shown, answered []prefetch.ShownMessage) []string {
+	if thread.Backend == "" || thread.Channel == "" {
+		return nil
+	}
+	var keys []string
+	for _, m := range shown {
+		if !slices.ContainsFunc(answered, func(a prefetch.ShownMessage) bool { return a.ID == m.ID }) {
+			keys = append(keys, chatShownKey(thread.Backend, thread.Channel, m.ID, ""))
+		}
+		if m.Version != "" {
+			keys = append(keys, chatShownKey(thread.Backend, thread.Channel, m.ID, m.Version))
 		}
 	}
 	return keys

@@ -293,6 +293,12 @@ func inbound(t statelog.AlarmTransition) notify.Inbound {
 		Subject:   subject(t),
 		Body:      t.Detail,
 		Metadata:  meta,
+		Happened: notify.Happening(did[t.Change],
+			types.NotificationFact{Label: "Alarm", Value: string(t.Kind)},
+			types.NotificationFact{Label: "Node", Value: t.Node},
+			types.NotificationFact{Label: "Log", Value: t.Domain},
+			types.NotificationFact{Label: "Entry", Value: t.Entry},
+			types.NotificationFact{Label: "At", Value: meta[AtField]}),
 		// THE ENGINE WROTE IT, as no actor: a wake names it as the engine's.
 		Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
 		// WHAT STARTS THE TURN THIS WAKES: the alarm instance, under what it

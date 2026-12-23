@@ -247,11 +247,11 @@ func (s *readingsSpy) seen() []string {
 
 // A RUN'S READING IS ADVANCED FROM ITS FIRST POLL UNTIL ITS COLLECTION, AND
 // FORGOTTEN WHERE NONE WILL COME: every poll that finds the job working, and
-// every one that finds it done, advances it; a poll that finds the job lost
-// with its engine forgets it.
+// every one that finds it done, or answered and in its harness's passes, advances
+// it; a poll that finds the job lost with its engine forgets it.
 //
 // Mutations, each red: advance only a working job, or only once it is done;
-// leave a lost job's reading to the sweep.
+// advance none answered; leave a lost job's reading to the sweep.
 func TestARunsReadingIsAdvancedUntilItsCollection(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
@@ -263,6 +263,20 @@ func TestARunsReadingIsAdvancedUntilItsCollection(t *testing.T) {
 	rig.tick()
 	if got := spy.seen(); !slices.Equal(got, []string{"advance t1", "advance t1"}) {
 		t.Errorf("polls of a working job, then of it done, asked %v; want it advanced at both", got)
+	}
+
+	answered := newWaiterRig(t)
+	answeredSpy := &readingsSpy{}
+	answered.waiter.readings = answeredSpy
+	answered.launch("t3")
+	state := JobFinishing
+	answered.polls(&state)
+	answered.finishesWithin(time.Hour)
+	if fired := answered.tick(); fired != 1 {
+		t.Fatalf("the premise: the poll fired %d, want the answer announced", fired)
+	}
+	if got := answeredSpy.seen(); !slices.Equal(got, []string{"advance t3"}) {
+		t.Errorf("a poll of a job answered and in its passes asked %v; want its reading advanced", got)
 	}
 
 	lost := newWaiterRig(t)
