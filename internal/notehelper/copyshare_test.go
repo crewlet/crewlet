@@ -216,6 +216,27 @@ func TestAFileTheListDoesNotNameIsNoCopys(t *testing.T) {
 	}
 }
 
+// A LOCK ANSWERED AS A FIRING'S WAIT ENDS IS NOT HAD: the shell told to end lets
+// go of it, so what came with it would be held by nothing.
+//
+// Mutation: take the answer whatever became of the wait, and it goes red.
+func TestALockAnsweredAsTheWaitEndsIsNotHad(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	spec := checkoutSpec{Skills: filepath.Join(root, "skills"), Share: standInShare(filepath.Join(root, "state"))}
+	spec.Share.Lock = `trap 'printf t > "$1.lock"; echo t; exit 0' TERM; while :; do sleep 0.02; done`
+	held, err := holdCopies(t.Context(), root, spec, 200*time.Millisecond) // for the trap to be set first
+	if err == nil {
+		held.release()
+	}
+	if !errors.Is(err, errLockAwaited) {
+		t.Errorf("the hold answered %v, want the lock waited for by a later firing", err)
+	}
+	if _, err = os.Lstat(spec.Skills + ".crewlet-shared.d"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an entry was recorded without the lock (%v)", err)
+	}
+}
+
 // A COPY OF ANOTHER VERSION NO RUN USES IS TAKEN OUT UNDER THE LOCK THE HELPER
 // HOLDS, by its token, and the run's own lands.
 //
