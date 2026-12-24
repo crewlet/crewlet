@@ -440,59 +440,70 @@ func TestGivenWorkItsRunDoesNotAnswerRunsATurnOfItsOwn(t *testing.T) {
 
 // A MESSAGE A RUN READ IS THAT RUN'S WHILE IT WAITS FOR A PERSON, though it holds no
 // slot of its seat meanwhile, so nothing keeps the delivery aside for it: another run
-// gave it the work, or handed the message back before it read it. What it never read is
-// nobody's by then, and starts a turn at once. As it ends without answering, what it read runs.
+// gave it the work, or handed the message back before it read it. What it never read, or
+// handed back, is nobody's, and starts a turn. As it ends without answering, what it read
+// runs.
 //
 // Mutations: start a turn on a delivery handed back whoever read it since, and the work
 // is done beside the run that waits; drop it with no copy kept beside that run, and
-// nobody is left to answer it.
+// nobody is left to answer it; keep for the run what it only holds, and what it handed
+// back waits for a person's answer to something else.
 func TestAMessageARunReadStaysItsOwnWhileItWaitsForAPerson(t *testing.T) {
 	t.Parallel()
+	gave := prompts.EarlierRun{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}
 	lost := prompts.EarlierRun{Turn: "run-1", Outcome: executorkeep.OutcomeLost}
 	for name, tc := range map[string]struct {
 		// comes has the giver's messages come to run-1, and answers which.
 		comes func(t *testing.T, g *gaveRig) []string
-		read  bool
-		told  []prompts.EarlierRun
+		// read is that run-1 read them, and back that it handed them back then.
+		read, back bool
+		told       []prompts.EarlierRun
 	}{
-		"given with the work, and read": {comes: givesAll, read: true,
-			told: []prompts.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}, lost}},
-		"given with the work, unread": {comes: givesAll,
-			told: []prompts.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted, GaveTo: "run-1"}}},
+		"given with the work, and read": {comes: givesAll, read: true, told: []prompts.EarlierRun{gave, lost}},
+		"given with the work, unread":   {comes: givesAll, told: []prompts.EarlierRun{gave}},
+		"given with the work, read and handed back": {comes: givesAll, read: true, back: true,
+			told: []prompts.EarlierRun{gave}},
 		"handed back by another run": {comes: backFromAnother, read: true, told: []prompts.EarlierRun{lost}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			g := newGaveRig(t, 3)
-			ids := tc.comes(t, g)
-			if got := g.idsOn(t, "run-1"); !slices.Equal(slices.Sorted(slices.Values(got)),
-				slices.Sorted(slices.Values(ids))) {
-				t.Fatalf("run-1 holds %v, want %v", got, ids)
-			}
-			if tc.read {
-				readBy(t, g.routerRig, "run-1")
-			}
-			g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
-			g.recount(t, "run-1")
-			if !tc.read {
-				g.ranOnce(t, "unread by the run that waits", tc.told, ids...)
-				return
-			}
-			g.ranOnce(t, "read by the run that waits", nil)
-			g.mu.Lock()
-			for _, id := range ids {
-				if !strings.Contains(g.joined[id], "waits for a person's answer") {
-					t.Errorf("message %s is recorded dropped for %q, want the run that waits named", id, g.joined[id])
+		for _, limit := range []int{3, 1} {
+			t.Run(fmt.Sprintf("%s, a cap of %d", name, limit), func(t *testing.T) {
+				t.Parallel()
+				g := newGaveRig(t, limit)
+				ids := tc.comes(t, g)
+				if got := g.idsOn(t, "run-1"); !slices.Equal(slices.Sorted(slices.Values(got)),
+					slices.Sorted(slices.Values(ids))) {
+					t.Fatalf("run-1 holds %v, want %v", got, ids)
 				}
-			}
-			g.mu.Unlock()
-			g.ends(t, "run-1", `{"outcome":"lost"}`)
-			var want []string
-			for _, id := range ids {
-				want = append(want, givenBackID("run-1", id).String())
-			}
-			g.ranOnce(t, "once it was lost", tc.told, want...)
-		})
+				if tc.read {
+					readBy(t, g.routerRig, "run-1")
+				}
+				if tc.back {
+					if err := g.runs.handBack(t.Context(), "run-1", g.job, ids); err != nil {
+						t.Fatalf("handing them back: %v", err)
+					}
+				}
+				g.park(t, "run-1", sandboxtest.Question("which region?", sandbox.AskToRequester), "boss")
+				g.recount(t, "run-1")
+				if !tc.read || tc.back {
+					g.ranOnce(t, "left by the run that waits", tc.told, ids...)
+					return
+				}
+				g.ranOnce(t, "read by the run that waits", nil)
+				g.mu.Lock()
+				for _, id := range ids {
+					if !strings.Contains(g.joined[id], "waits for a person's answer") {
+						t.Errorf("message %s is recorded dropped for %q, want the run that waits named", id, g.joined[id])
+					}
+				}
+				g.mu.Unlock()
+				g.ends(t, "run-1", `{"outcome":"lost"}`)
+				var want []string
+				for _, id := range ids {
+					want = append(want, givenBackID("run-1", id).String())
+				}
+				g.ranOnce(t, "once it was lost", tc.told, want...)
+			})
+		}
 	}
 }
 
@@ -551,6 +562,7 @@ func backFromAnother(t *testing.T, g *gaveRig) []string {
 	g.wroteIn(t, "run-1", "chat:C2")
 	g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
 	late := g.post(t, "ceo", "chat:C2", "by Friday, please", 9)
+	g.routes(t)
 	readBy(t, g.routerRig, "giver")
 	row := mustRow(t, g.store, "giver")
 	if err := g.runs.handBack(t.Context(), "giver", row.LaunchID, []string{late.ID.String()}); err != nil {
