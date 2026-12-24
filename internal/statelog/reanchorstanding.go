@@ -19,8 +19,8 @@ import (
 // the log will be read once this node's record is on it, which makes some gates void, and on
 // a log built again as it stands too.
 //
-// reopen is whether an earlier attempt's record stands under the plan's number and doesn't say
-// that this node counts, which this run has to.
+// reopen is whether an earlier attempt's record stands under the plan's number and this node was
+// evicted since, on a log over which this run says that it counts.
 func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in ReanchorInputs, plan ReanchorPlan,
 	guard ReanchorGuard) (says DecidedGates, reopen bool, err error) {
 
@@ -44,7 +44,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 			return says, false, in.lostBeginning(d.NodeID, evicts)
 		}
 		says.Back = !gates.whole
-		says.Evicted, err = d.carries(ctx, gates, guard.Force && in.goesOn())
+		says.Evicted, err = d.carries(ctx, gates)
 	} else {
 		says, err = d.stood(ctx, gates, in, plan)
 		// ALONE PAST A LOG NOBODY CAN PUT IN ORDER, as on one built again: a restore can take
@@ -60,9 +60,6 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	events, back := gates.events, says.Back
 	own, held := opens(events, plan.Generation, d.NodeID)
 	if held {
-		if back && !own.decided.Gates.Back {
-			return says, true, nil
-		}
 		says.Back = own.decided.Gates.Back
 	} else {
 		events = append(events[:len(events):len(events)], opening(d.NodeID, in, plan, says))
@@ -72,7 +69,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	if !out {
 		self = after.standing[g.subject(d.NodeID)]
 	}
-	if _, untold := after.unplaced[d.NodeID]; held && back && guard.Force && (self.evicts || untold) {
+	if _, untold := after.unplaced[d.NodeID]; held && back && (self.evicts || untold) {
 		return says, true, nil // evicted since that record, which these rows would apply after it
 	}
 	if !self.evicts {
@@ -86,13 +83,10 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	}
 	err = evictedOnLog(d.NodeID, spec.Name, self, "")
 	if in.offLog() && !gates.whole {
-		err = fmt.Errorf("%w. %s", err, aloneRemedy)
+		err = fmt.Errorf("%w. If no node that counts is left to do that, re-run with the force flag", err)
 	}
 	return says, false, err
 }
-
-// aloneRemedy is what an evicted node is told besides where nobody may be left to readmit it.
-const aloneRemedy = "If no node that counts is left to do that, re-run with the force flag"
 
 // gates reads the node gates off d's log, and is false for a domain that keeps none, or no
 // generation record to say anything of them in.
@@ -112,9 +106,10 @@ func opening(node string, in ReanchorInputs, plan ReanchorPlan, says DecidedGate
 }
 
 // carries is the evictions brought onto a log built again: those of a log deleted before that
-// still stand on it, or the rows' own while no generation record does. FORCED OVER A LOG that
-// lost its beginning, a node its own rows hold evicted goes on too: it may be the only one.
-func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates, forced bool) ([]CarriedEviction, error) {
+// still stand on it, or the rows' own while no generation record does. OVER A LOG that lost its
+// beginning, which takes the force flag, a node its own rows hold evicted goes on too: it may be
+// the only one.
+func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates) ([]CarriedEviction, error) {
 	carried := gates.carried()
 	if gates.opened > 0 {
 		return carried, nil
@@ -123,11 +118,8 @@ func (d ReanchorDeps) carries(ctx context.Context, gates foldedGates, forced boo
 		// SINCE THE EVICTION ITS ROWS HOLD, which is of the deleted log.
 	} else if err := d.rowsStand(ctx); err != nil {
 		var no *Unavailable
-		switch out := errors.As(err, &no) && no.Reason == ReasonEvicted; {
-		case !out || gates.whole:
+		if out := errors.As(err, &no) && no.Reason == ReasonEvicted; !out || gates.whole {
 			return nil, err
-		case !forced:
-			return nil, fmt.Errorf("%w. %s", err, aloneRemedy)
 		}
 	}
 	rows, err := d.evictions(ctx)
