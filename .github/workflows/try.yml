@@ -14,7 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'fp 356e92c971952799f764d4cd95d33e0ce7dd51cd f103d7c9c78eac484c008ed28d21403a4adecc88'
+          - 'cases'
+          - 'suite ./internal/statelog/... ./internal/chatlet'
+          - 'suite ./internal/engine -run Reanchor|Retention|Report|Rebuilt|LostPeer|PeerLost|Evict'
+          - 'suite ./internal/store/... ./internal/docsgate ./internal/commentgate ./internal/fixedwait ./internal/adr'
+          - 'step 4600e7b31263c534ec504d5a8cdb69e6346f38ff'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: bfb15e2ed92cd8bf5811743e10d49ee7af05970c
+          ref: cdfd825b1f3b381c1264762d0de4d50873f3de56
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
