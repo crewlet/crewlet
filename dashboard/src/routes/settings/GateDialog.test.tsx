@@ -94,13 +94,16 @@ test("a gesture pending on a log is not rendered as success and says not to retr
 });
 
 // A RECORD THAT WAITS ON A REANCHOR HERE is pending for as long as nobody runs one, so the
-// log says so. Mutation: show a hint on an unfinished log alone.
+// log says so and the headline never promises it finishes by itself. Mutations: show a
+// hint on an unfinished log alone; keep the headline of a log that is still applying.
 test("a log whose record waits on a reanchor says so", () => {
   const result = answer("pending");
   result.domains[1]!.hint = "This node applies it once you re-anchor that log here.";
   render(<GateOutcome result={result} evict />);
   expect(screen.getByText(result.domains[1]!.hint)).toBeTruthy();
   expect(screen.getByText("Don’t retry.")).toBeTruthy();
+  expect(screen.getByText(/waiting for you here/)).toBeTruthy();
+  expect(screen.queryByText(/still applying here/)).toBeNull();
 });
 
 // AN UNKNOWN LOG HAS NO POSITION — never "sequence 0", which reads as a record
