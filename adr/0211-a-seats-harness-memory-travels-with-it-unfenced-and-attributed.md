@@ -98,6 +98,7 @@
   - `internal/executordomain.TestATextRefusedOnceIsLeftBesideTheSetOnce`
   - `internal/executordomain.TestWhoDeletedANoteDecidesWhatBecomesOfARunsText`
   - `internal/executordomain.TestADeletedNoteComesBackByNoJobThatDidNotKnow`
+  - `internal/executordomain.TestNoHistoryOfSavesLosesAWord`
   - `internal/executordomain.TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored`
   - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
   - `internal/executordomain.TestATakesOperationIsWhatNamesIt`
