@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,6 +67,100 @@ func TestASeatHearsItsMailAfterItsLeaderDiesWithAReadOnTheWire(t *testing.T) {
 	case <-time.After(time.Minute): //fixedwait:liveness
 		t.Fatal("the message did not run within a minute: the loop still waits for the answer to a read " +
 			"that died with the lane's leader")
+	}
+}
+
+// A SEAT WHOSE READ WENT TO A LEADER CUT OFF FROM ITS GROUP HEARS ITS MAIL ONCE THE LINK IS
+// BACK. Such a member goes on taking reads until it finds out it no longer leads, and then
+// drops them in silence, while the others elected the next leader before the read was sent.
+// Only the leader an earlier question found shows it.
+//
+// Mutation: forget who led at the question before, and the seat hears nothing for a third
+// of its ack window, ten minutes.
+func TestASeatHearsItsMailAfterItsLeaderWasCutOff(t *testing.T) {
+	c := StartPartitionableCluster(t, 3, js.Config{})
+	q, ctx := c.Client(t, 0), t.Context()
+	seat := uuid.New() // Only a seat's own inbox carries a lane.
+	topic, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
+	running, end, got := make(chan struct{}), make(chan struct{}), make(chan struct{}, 8)
+	first := true
+	if err := q.SubscribeBatch(ctx, topic, group, func(_ context.Context, evs []*events.Event) queue.Result {
+		if first {
+			first = false
+			close(running)
+			<-end
+			return queue.Ack()
+		}
+		for range evs {
+			got <- struct{}{}
+		}
+		return queue.Ack()
+	}, nil, nil); err != nil {
+		t.Fatalf("SubscribeBatch: %v", err)
+	}
+	endTurn := sync.OnceFunc(func() { close(end) })
+	t.Cleanup(endTurn)
+	var conns [2]*nats.Conn // The seat's own member, cut off below, and one that stays.
+	for i := range conns {
+		nc, err := c.Servers[i].Conn()
+		if err != nil {
+			t.Fatalf("conn: %v", err)
+		}
+		t.Cleanup(nc.Close)
+		conns[i] = nc
+	}
+
+	// ITS NEXT READ WAITS FOR A TURN, so it goes out only once another member leads. The
+	// message it is for is in the lane before the cut.
+	if err := q.Publish(ctx, topic, events.New(handedBack{N: 1}, events.TraceContext{})); err != nil {
+		t.Fatalf("publish the first message: %v", err)
+	}
+	<-running
+	urgent := events.New(handedBack{N: 2}, events.TraceContext{})
+	urgent.Payload = map[string]any{queue.PriorityField: true}
+	if err := q.Publish(ctx, topic, urgent); err != nil {
+		t.Fatalf("publish the second message: %v", err)
+	}
+	cutOff := c.Configs[0].ServerName
+	stream, lane := ledBy(t, conns[0], topics.AgentInboxLane(topic), cutOff)
+	c.Partition(t, 0)
+	others, err := jetstream.New(conns[1])
+	if err != nil {
+		t.Fatalf("jetstream: %v", err)
+	}
+	retry(t, "the members left to elect another leader", func() error {
+		ask, cancel := context.WithTimeout(ctx, jsprovision.AskTerm(true))
+		defer cancel()
+		consumer, err := others.Consumer(ask, stream, lane)
+		if err != nil {
+			return err
+		}
+		if l := consumer.CachedInfo().Cluster.Leader; l == "" || l == cutOff {
+			return fmt.Errorf("they name %q", l)
+		}
+		return nil
+	})
+
+	// THE LINK COMES BACK ONCE THE OLD LEADER HAS THE READ AND HAS ANSWERED FOR IT: an
+	// answer of its to this case comes after its answer to the seat.
+	const api = "$JS.API.CONSUMER."
+	asked, err := conns[0].SubscribeSync(api + "INFO." + stream + "." + lane)
+	if err != nil {
+		t.Fatalf("listen for the seat's question: %v", err)
+	}
+	endTurn()
+	if _, err := asked.NextMsg(30 * time.Second); err != nil {
+		t.Fatalf("the seat never asked whether its read was lost: %v", err)
+	}
+	if _, err := conns[0].Request(api+"INFO."+stream+"."+lane, nil, 30*time.Second); err != nil {
+		t.Fatalf("the member cut off no longer answers as the leader: %v", err)
+	}
+	c.Heal(t, 0)
+	select {
+	case <-got:
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("the message did not run within a minute of the link's return: the loop still waits for " +
+			"the answer to a read its old leader dropped")
 	}
 }
 
