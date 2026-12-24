@@ -193,6 +193,9 @@ type boxLayout struct {
 	// loginStep observes each step of a change of the login the box holds, its
 	// backend's ([Local.loginStep]): nil in production.
 	loginStep func(step string)
+	// opening observes each directory the box's removal is about to open
+	// ([openDirs]), its backend's ([Local.opening]): nil in production.
+	opening func(dir string)
 	// statTaken observes each read's open once the one stat that sizes it
 	// and that its change check compares with is taken ([boxLayout.opened]):
 	// nil in production, a test's writer growing the file there.
@@ -1403,6 +1406,9 @@ type Local struct {
 	// loginStep observes each step of a change of the login a box of this backend
 	// holds ([holdLogin]): nil in production, a test's ending the box there.
 	loginStep func(step string)
+	// opening observes each directory a removal of a box of this backend opens
+	// ([openDirs]): nil in production, a test's link swapped in there.
+	opening func(dir string)
 	// groups is where this machine counts what each container box uses.
 	groups boxGroups
 }
@@ -1465,7 +1471,7 @@ func (l *Local) layout(id string) (boxLayout, error) {
 // layoutOf is [Local.layout] of an id known to be a box's.
 func (l *Local) layoutOf(id string) boxLayout {
 	layout := boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
-		credentialSteps: l.credentialSteps, loginStep: l.loginStep}
+		credentialSteps: l.credentialSteps, loginStep: l.loginStep, opening: l.opening}
 	if l.opts.Placement == Container {
 		layout.seenHome = DefaultHome
 	}
@@ -1601,7 +1607,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 		err = opts.fill(layout)
 		stop()
 		if err != nil {
-			_ = os.RemoveAll(layout.root)
+			discardBox(layout)
 			return nil, err
 		}
 	}
@@ -1609,7 +1615,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	layout.handing = spec.Handing
 	seeded, err := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
 	if err != nil {
-		_ = os.RemoveAll(layout.root)
+		discardBox(layout)
 		return nil, localErrorf("could not seed local sandbox %s with its login: %v", id, err)
 	}
 	if !opts.build {
@@ -1618,7 +1624,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 
 			// NO BOX WITHOUT IT: until its job starts nothing else says whose the
 			// box is, so one left by a crash would stand unclaimed.
-			_ = os.RemoveAll(layout.root)
+			discardBox(layout)
 			return nil, localErrorf("could not record what local sandbox %s is made for: %v", id, err)
 		}
 	}
@@ -1803,6 +1809,8 @@ func (l *Local) reattach(sandboxID string) (Sandbox, error) {
 // through it would restart the work purely to stop it. A box already gone is
 // not an error; a container its runtime keeps is, and the box is left whole,
 // its record with it, for the caller's next reclaim ([containerBox.remove]).
+// So is a box that ended and whose files could not all be deleted, which no
+// reclaim finds again ([ErrBoxFilesLeft]).
 func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	layout, err := l.layout(sandboxID)
 	if err != nil {
@@ -1842,34 +1850,8 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	if l.opts.Placement == Direct {
 		sweepPlaced(layout)
 	}
-	removeBox(layout)
 	localLog.Debug("local_sandbox_killed", "sandbox_id", sandboxID)
-	return nil
-}
-
-// removeBox deletes a box's directory, saying so when it cannot: a box that
-// survives its teardown holds the seeded login and the run's writes, and only
-// a later reclaim, its host's sweep or a create's orphan reaper, would clean it.
-//
-// THROUGH THE ROOT OF THE DIRECTORY HOLDING EVERY BOX, by the box's name, so
-// no link in the box leads the removal anywhere else.
-func removeBox(l boxLayout) {
-	boxTally.Forget(l.id)
-	err := func() error {
-		boxes, err := os.OpenRoot(filepath.Dir(l.root))
-		if err != nil {
-			if absent(err) {
-				return nil
-			}
-			return err
-		}
-		defer func() { _ = boxes.Close() }()
-		return boxes.RemoveAll(filepath.Base(l.root))
-	}()
-	if err != nil {
-		localLog.Warn("local_sandbox_not_removed", "sandbox_id", l.id,
-			"path", l.root, "error", err.Error())
-	}
+	return removeBox(layout)
 }
 
 // awaitJobExit waits for a signalled job group to actually be gone.
@@ -2112,7 +2094,13 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if l.opts.Placement == Direct {
 			sweepPlaced(layout)
 		}
-		removeBox(layout)
+		if !discardBox(layout) {
+			// A GRACE LATER AGAIN, not at every create from now on: its age
+			// is its directory's own ([lastSeen]), its stamp gone with its records.
+			now := time.Now()
+			_ = os.Chtimes(layout.root, now, now)
+			continue
+		}
 		localLog.Info("local_sandbox_orphan_reaped", "sandbox_id", layout.id)
 	}
 }
