@@ -411,6 +411,13 @@ A running node does the same where the log lost records from between two it stil
 holds and a peer applied them before they went (`statelog_records_lost`): no replay
 brings those back, and that peer's rows are where they still are.
 
+An adoption replaces the rows of every log, so **no node takes a copy that stops
+before a record its own rows applied and a log has lost since**: those rows may be
+the last that hold it. The node asks for a copy past every such record, and holds
+the one it is offered to that again before the transfer and before the install. A
+peer whose rows cover them all takes a newer snapshot for it. Where none does, the
+node keeps its rows and logs which records keep it (`statelog_adoption_undecided`).
+
 Every data node runs every state-log domain whatever its other roles, so a
 donor's artefact covers everything the recipient applies and is installed whole:
 
@@ -1113,7 +1120,7 @@ Eight are about a peer's reanchor ([a node a peer re-anchored past](retention.md
 - `statelog_generation_passed` (`WARN`): the heartbeat found a log re-anchored past this node's generation, naming both (`generation`, `fleet_generation`); from then the domain refuses.
 - `statelog_generation_not_passed` (`INFO`): no node's row stands past this node's generation of the log any more (`generation`), and the log holds no record that opened a later one, so the refusal is lifted and that log's applier starts again from this node's own rows, with no restart.
 - `statelog_behind_a_reanchor` (`WARN`): the join asks the fleet for a snapshot at the new generation, naming the domains and the generations.
-- `statelog_adoption_undecided` (`ERROR`): this node adopts nothing, because the snapshot would replace rows nobody is known to hold but this node, and nobody gave them up: what a log lost that no peer re-anchored (it then asks for no snapshot), or, on a log a peer did re-anchor, records that no node that answered holds (it goes on asking). It names the domains that need the snapshot (`domains`) and the records those rows hold (`kept`), and the logs that couldn't be asked whether they lost some too (`unread`): that list may lack theirs. Where a peer re-anchored one of those domains' logs, `log_stopped` says how to choose; a node that is only below its log's first record says it on this line.
+- `statelog_adoption_undecided` (`ERROR`): this node adopts nothing, because the snapshot would replace rows nobody is known to hold but this node, and nobody gave them up: what a log lost off its end that no peer re-anchored (it then asks for no snapshot), or records that no node that answered is shown to hold, on a log a peer did re-anchor or one that lost them from [inside it](#adopting-a-peers-copy) (it goes on asking). It names the domains that need the snapshot (`domains`) and the records those rows hold (`kept`), and the logs that couldn't be asked whether they lost some too (`unread`): that list may lack theirs. Where a peer re-anchored one of those domains' logs, `log_stopped` says how to choose; a node that is only below its log's first record says it on this line.
 - `statelog_logs_unanswered` (`WARN`): before it asks for that snapshot, this node asks each log whether its rows hold records that log lost, and these logs (`domains`) haven't answered within 5 seconds (`waited`). It waits up to 41 seconds for all of them, then the join fails and names every log that didn't answer: a running node tries again by itself, and a starting one ends. Where another log has said that this node's rows hold records it lost, it waits no longer than the 5 seconds and adopts nothing (`statelog_adoption_undecided`).
 - `statelog_snapshot_offer_unanswered` (`WARN`): a node offering its snapshot could not read whether its rows hold the newest records of the node that asked. That node takes no answer for a no: it keeps its rows and asks again.
 - `statelog_generation_holder_unread` (`WARN`): a beat could not read whether the node that opened that generation is evicted, which decides whether the refusal names the adoption or a reanchor, or whether it is still running, which decides whether `log_stopped` says that no snapshot is coming; both stay as they were, and once such beats have gone on for more than a minute `log_stopped` says that this node cannot find out.
@@ -1124,7 +1131,7 @@ Two are about a broker restored from an older copy:
 - `statelog_log_diverged` (`ERROR`): the log holds, at this node's checkpoint, another record than the one it consumed there — the restored log was written past this node's rows — or, where the node had still to read the record of its own last reanchor, another node's record in its place. Written once, at boot or by the heartbeat; from then the domain applies nothing past its checkpoint and refuses until it is [re-anchored](retention.md#re-anchoring-a-recreated-or-restored-log) or its rows are replaced.
 - `statelog_checkpoint_unverified` (`WARN`): at boot or on a heartbeat, the record at the checkpoint could not be read to compare it, or a divergence found there could not be recorded in the node's database (the divergence is still logged and refused on). The applier asks again before it applies past the checkpoint, and so does every heartbeat.
 
-Two are about records gone from inside a log, between two it still holds (a damaged file of the broker's, or a purge by subject):
+Two are about records gone from inside a log, between two it still holds (a damaged file of the broker's, or a purge by subject). The broker's leader for the log answers which: where its copy alone is damaged, a follower may still hold them, and they are back once another member leads:
 
 - `statelog_records_lost` (`WARN`): the heartbeat found the log holding a later record where the one after this node's checkpoint should be. It names the records lost (`from`, `through`) and a peer that applied them all (`applied_by`), whose snapshot this node then [adopts on its own](#adopting-a-peers-copy). With `applied_by` empty no node that reports its position has them: this node's rows for that log stand there until one does. Written again when that peer changes.
 - `statelog_records_lost_unread` (`WARN`): a beat could not read the log, or which nodes are evicted, to tell. The next one asks again.

@@ -2310,7 +2310,7 @@ const (
 
 	// joinKeptOut: this node is behind, and its rows hold what an artefact would lose
 	// ([joinNeed.kept]): what a log lost that nobody re-anchored, so nobody was asked, or
-	// what no donor that answered is shown to hold.
+	// what no donor that answered is shown to hold, a record gone from inside a log among it.
 	joinKeptOut joinOutcome = "kept_out"
 )
 
@@ -2335,7 +2335,7 @@ func (o joinOutcome) waits() statelog.StopCause {
 // believing ([statelog.SnapshotAwaited]).
 func (n joinNeed) unanswered(none *statelog.NoOffer) joinOutcome {
 	switch {
-	case none.Busy || slices.ContainsFunc(none.Unready, n.donates):
+	case none.Busy || slices.ContainsFunc(none.Unready, n.donates) || slices.ContainsFunc(none.Short, n.covers):
 		return joinDonorUnready
 	case none.Unfit:
 		return joinUnfit
@@ -2362,9 +2362,34 @@ func (n joinNeed) donates(node string) bool {
 			return false
 		}
 	}
+	return takesOne(n.rows[i])
+}
+
+// covers reports whether node, whose artefact stops short of what this node asked, stands
+// where one it takes now does not: its rows cover ALL of the ask, which had it take
+// another ([stateLog.snapshotAskedFor]).
+func (n joinNeed) covers(node string) bool {
+	i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == node })
+	if i < 0 || node == n.want.NodeID {
+		return false
+	}
+	for name, needs := range n.want.Need {
+		at, named := n.rows[i].Domains[name]
+		gen, asked := n.want.Generations[name]
+		if !named || at.Seq < needs || asked && at.Generation != gen ||
+			!sameStream(at.StreamCreatedAt, n.want.StreamCreatedAt[name]) {
+			return false
+		}
+	}
+	return takesOne(n.rows[i])
+}
+
+// takesOne reports whether the node of row takes a snapshot of the rows it has with
+// nobody acting, by why it took none last.
+func takesOne(row coord.NodePositions) bool {
 	// Empty is a node that has not concluded since its reanchor
 	// ([stateLog.forgetSkip]).
-	switch statelog.SkipReason(n.rows[i].SnapshotSkip) {
+	switch statelog.SkipReason(row.SnapshotSkip) {
 	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging,
 		// Of a later reanchor, which this node is about to learn of: it adopts too.
 		statelog.SkipGenerationPassed:
@@ -2737,6 +2762,10 @@ type joinNeed struct {
 	// gave no answer to the first, so kept may lack what they lost.
 	kept   []statelog.LostRows
 	unread []string
+
+	// lost is, by log, what these rows applied and the log lost from inside it since,
+	// which an artefact has to cover ([stateLog.lostInside]).
+	lost map[string]statelog.LostRows
 }
 
 // replayable answers, for every registered domain, whether this node can reach
@@ -2750,6 +2779,9 @@ type joinNeed struct {
 func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.DomainLog) (joinNeed, error) {
 	var behind, passed []string
 	want := statelog.OfferRequest{
+		NodeID:          s.nodeID,
+		Holding:         map[string]statelog.AskedRecord{},
+		Lost:            map[string]uint64{},
 		Need:            map[string]uint64{},
 		Generations:     map[string]uint32{},
 		StreamCreatedAt: map[string]time.Time{},
@@ -2776,7 +2808,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			"fleet's published positions to establish which generation each "+
 			"domain is on: %w", err)
 	}
-	ends := map[string]statelog.LogEnds{}
+	held := map[string]jetstream.LogStats{}
 	floors := s.readFloors(ctx)
 	fleet, _, unread := s.fleetGenerations(ctx, rows, floors, logs, above)
 	// Every domain: an artefact covers them all, so a join with any domain
@@ -2788,8 +2820,8 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	}
 	for _, domain := range registeredDomains() {
 		name := domain.Name()
-		appendTo, held := logs[name]
-		if !held {
+		appendTo, provisioned := logs[name]
+		if !provisioned {
 			return joinNeed{}, fmt.Errorf("engine: the %s "+
 				"log was not provisioned before the join asked what it holds", name)
 		}
@@ -2836,7 +2868,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			want.Generations[name] = generation
 		}
 		want.StreamCreatedAt[name] = stats.CreatedAt
-		ends[name] = statelog.LogEnds{First: first, Last: stats.LastSeq}
+		held[name] = stats
 		if usable := max(first, floor); usable > 0 {
 			want.Need[name] = usable - 1
 		}
@@ -2882,13 +2914,11 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			}
 		}
 	}
-	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows}
+	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows, lost: map[string]statelog.LostRows{}}
 	if len(behind)+len(passed) > 0 {
-		kept, holding, unread, err := s.undecided(ctx, logs, want.StreamCreatedAt, ends, fleet)
-		if err != nil {
+		if err := s.undecided(ctx, &need, logs, held, fleet); err != nil {
 			return joinNeed{}, err
 		}
-		need.kept, need.want.Holding, need.unread = kept, holding, unread
 	}
 	return need, nil
 }
@@ -3051,6 +3081,10 @@ func (s *stateLog) weighCopy(ctx context.Context, logs map[string]*jetstream.Dom
 			if running := s.Domain(domain.Name()); running != nil && running.gapThrough.Load() > 0 &&
 				found[i].refused == nil && found[i].unread == nil {
 				found[i] = weighOnGap(ctx, domain.Name(), l, at.Seq)
+			}
+			if found[i].refused == nil && found[i].unread == nil {
+				kept := s.weighOnRows(ctx, domain, l, at)
+				found[i].refused, found[i].unread = kept.refused, kept.unread
 			}
 		})
 	}

@@ -93,9 +93,14 @@ type OfferRequest struct {
 	// Need is, per domain, the lowest position an artefact must name to
 	// be usable: one below the higher of the stream's first surviving
 	// sequence and the published trim floor, or the last of the records the
-	// log lost after the joiner's checkpoint, where that is higher. An offer
-	// below it names a resume point whose records are already gone.
+	// log lost from inside it that the joiner needs, or that only rows hold
+	// now ([OfferRequest.Lost]), where that is higher.
 	Need map[string]uint64 `json:"need"`
+
+	// Lost is, for each log that lost records the joiner's rows applied, the last of
+	// them: an artefact that stops before it would replace what may be their last copy.
+	// THE JOINER'S OWN, to tell that refusal from a floor's: a donor reads it in Need.
+	Lost map[string]uint64 `json:"-"`
 
 	// Generations is, per domain, the generation the joiner's live stream
 	// is on. An artefact from another generation names a different
@@ -144,8 +149,18 @@ type Offer struct {
 	Holds map[string]bool `json:"holds,omitempty"`
 }
 
-// lacks is the logs of the request whose newest record this offer doesn't say it holds.
-func (o Offer) lacks(req OfferRequest) []string { return notHeld(req.Holding, o.Holds) }
+// lacks is the logs of which this offer isn't shown to hold what the joiner's rows do:
+// their newest record, or those the log lost since. Sorted.
+func (o Offer) lacks(req OfferRequest) []string {
+	out := notHeld(req.Holding, o.Holds)
+	for name, last := range req.Lost {
+		if o.Manifest.Domains[name].Seq < last {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
 
 // notHeld is the logs asked about that held doesn't answer for, sorted.
 func notHeld(asked map[string]AskedRecord, held map[string]bool) []string {
@@ -245,7 +260,8 @@ func (o Offer) Usable(req OfferRequest, build map[string]Registered, known []str
 				name, pos.StreamCreatedAt.UTC().Format(time.RFC3339Nano),
 				created.UTC().Format(time.RFC3339Nano))
 		}
-		if need, named := req.Need[name]; named && pos.Seq < need {
+		// What it lacks of [OfferRequest.Lost] is refused by [Offer.lacks].
+		if need, named := req.Need[name]; named && pos.Seq < need && pos.Seq >= req.Lost[name] {
 			return fmt.Errorf("%s names position %d and this node needs at least "+
 				"%d — an artefact below the floor resumes at records that are "+
 				"already gone", name, pos.Seq, need)

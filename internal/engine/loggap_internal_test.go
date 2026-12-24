@@ -10,8 +10,10 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -318,5 +320,187 @@ func TestASnapshotIsTakenForAPeerOnlyWhereItCoversTheAsk(t *testing.T) {
 		if s.wantsNewer(covers) {
 			t.Errorf("%s: a snapshot that covers the ask is still too old", what)
 		}
+	}
+}
+
+// loseApplied has a running node apply a record of domain's log that the log then loses
+// from between two it keeps, and returns its log and the record's sequence.
+func loseApplied(t *testing.T, e *Engine, q *jetstream.Queue, domain string) (*runningLog, uint64) {
+	t.Helper()
+	running, w := e.core.Load().log.Domain(domain), evictedWriters[domain]
+	evict := func(node string) uint64 {
+		return appendRecord(t, running, w.evictionSubject(node), w.eviction(t, node))
+	}
+	evict("node-before")
+	lost := evict("node-lost")
+	evict("node-after")
+	waitApplied(t, running)
+	stream, err := q.JetStream().Stream(t.Context(), running.spec.Name)
+	if err != nil {
+		t.Fatalf("open the stream: %v", err)
+	}
+	if err := stream.Purge(t.Context(), natsjs.WithPurgeSubject(
+		running.spec.SubjectPrefix+"."+w.evictionSubject("node-lost"))); err != nil {
+		t.Fatalf("purge the record: %v", err)
+	}
+	return running, lost
+}
+
+// A COPY COVERS WHAT ONLY THESE ROWS MAY HOLD, on every log and whatever the node adopts
+// for: a record they applied and the log lost since. It is asked for, and every snapshot is
+// held to it before the transfer and before the install, until an eviction gives this
+// node's rows up.
+//
+// Mutations, each red: ask for the floor alone; hold no snapshot to it, before the transfer
+// or after; look only where a gap stopped this node; keep an evicted node's; or judge a
+// copy of a later generation, rows of another stream, or a log that keeps one record a key.
+func TestACopyCoversWhatALogLostSinceTheseRowsAppliedIt(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	pages, logs := doclet.Domain{}.Name(), s.openLogs()
+	other, lost := loseApplied(t, e, q, pages)
+	tracker := s.Domain(worklet.Domain{}.Name())
+	refused := func(seq uint64, later uint32) (before, after bool) {
+		t.Helper()
+		m := statelog.Manifest{Domains: map[string]statelog.DomainPosition{}}
+		for _, running := range s.running() {
+			at := running.runner.Committed()
+			m.Domains[running.domain.Name()] = statelog.DomainPosition{Stream: at.Stream,
+				Generation: at.Generation, Seq: at.Seq}
+		}
+		pos := m.Domains[pages]
+		pos.Seq, pos.Generation = seq, pos.Generation+later
+		m.Domains[pages] = pos
+		_, beforeErr := s.weighOffer(t.Context(), logs, m)
+		_, afterErr := s.stillUsable(t.Context(), logs, m)
+		return beforeErr != nil, afterErr != nil
+	}
+	needs := func() joinNeed {
+		t.Helper()
+		need, err := s.replayable(t.Context(), logs)
+		if err != nil {
+			t.Fatalf("what the node needs: %v", err)
+		}
+		return need
+	}
+
+	if need := needs(); len(need.behind) != 0 || len(need.lost) != 0 {
+		t.Errorf("a node that can read on asks for a copy: %+v", need)
+	}
+	// BELOW THE TRACKER'S FLOOR, as the heartbeat finds it: no gap stopped this node.
+	tracker.lacksSince.Store(true)
+	need := needs()
+	want := statelog.LostRows{Stream: other.spec.Name, From: lost, To: lost, Count: 1}
+	if need.lost[pages] != want || need.want.Lost[pages] != lost || need.want.Need[pages] != lost || len(need.lost) != 1 {
+		t.Errorf("the ask is for %+v past %+v, want the pages' log through %d", need.want, need.lost, lost)
+	}
+	for seq, want := range map[uint64]bool{lost - 1: true, lost: false} {
+		if before, after := refused(seq, 0); before != want || after != want {
+			t.Errorf("a snapshot at %d is refused before the transfer = %v, after = %v; want %v", seq, before, after, want)
+		}
+	}
+	if before, after := refused(lost-1, 1); before || after {
+		t.Errorf("a snapshot past a reanchor is judged by position (before %v, after %v)", before, after)
+	}
+	keyed := other.runner.KeyedTo()
+	holed := jetstream.LogStats{FirstSeq: 1, LastSeq: 1 << 40, Messages: 1, CreatedAt: keyed}
+	for name, tc := range map[string]struct {
+		domain  statelog.Domain
+		created time.Time
+		keeps   bool
+	}{
+		"rows of this stream":               {doclet.Domain{}, keyed, true},
+		"rows of another":                   {doclet.Domain{}, keyed.Add(-time.Hour), false},
+		"a log that keeps one record a key": {usage.Domain{}, keyed, false},
+	} {
+		at := statelog.Position{Stream: tc.domain.Stream().Name, Seq: 5}
+		got, err := s.lostInside(t.Context(), tc.domain, logs[tc.domain.Name()], at, tc.created, holed, 0)
+		if err != nil || (got != nil) != tc.keeps {
+			t.Errorf("%s: only these rows may hold %v (%v), want some %v", name, got, err, tc.keeps)
+		}
+	}
+
+	w := evictedWriters[pages]
+	appendRecord(t, other, w.evictionSubject(s.nodeID), w.eviction(t, s.nodeID))
+	waitApplied(t, other)
+	if need := needs(); len(need.lost) != 0 {
+		t.Errorf("evicted, the node still keeps %+v", need.lost)
+	}
+	if before, after := refused(lost-1, 0); before || after {
+		t.Errorf("evicted, the node refuses a snapshot over its rows (before %v, after %v)", before, after)
+	}
+}
+
+// TWO LOGS LOST A RECORD EACH, AND EACH NODE HOLDS THE OTHER'S. No copy may replace this
+// node's rows then: it stays, and says which records keep it. Once the peer's rows hold
+// both, its snapshot from before is no reason to ask an operator, and the next is adopted.
+//
+// Mutations, each red: ask only for what this node lacks; name no record; or call a donor
+// that will take another one that has none.
+func TestCrossedLossesKeepTheRowsUntilAPeerHoldsBoth(t *testing.T) {
+	t.Parallel()
+	e, back, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	pages := doclet.Domain{}.Name()
+	other, lost := loseApplied(t, e, q, pages)
+	running, at, last := loseRecords(t, e, q, 2)
+
+	offered := &staleOffer{on: pages, seq: lost - 1}
+	offered.stuck.Store(true)
+	serveAdvancedDonor(t, e, back, q, running, at, last, offered)
+	stands := func(onPages uint64) {
+		t.Helper()
+		row := coord.NodePositions{NodeID: "donor", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{}}
+		for _, r := range s.running() {
+			pos := r.runner.Committed()
+			row.Domains[r.domain.Name()] = coord.DomainPosition{Seq: pos.Seq, Generation: pos.Generation,
+				StreamCreatedAt: r.runner.KeyedTo()}
+		}
+		for name, seq := range map[string]uint64{running.domain.Name(): last, pages: onPages} {
+			pos := row.Domains[name]
+			pos.Seq = seq
+			row.Domains[name] = pos
+		}
+		if err := s.fleet.PutPositions(t.Context(), row); err != nil {
+			t.Fatalf("publish the peer's position: %v", err)
+		}
+	}
+	joins := func() (joinOutcome, joinNeed) {
+		t.Helper()
+		s.recovering.Lock()
+		defer s.recovering.Unlock()
+		s.haltAppliers()
+		defer s.launchAppliers(s.run)
+		outcome, need, err := e.join(t.Context(), s, s.openLogs())
+		if err != nil {
+			t.Fatalf("join: %v", err)
+		}
+		return outcome, need
+	}
+	running.gapThrough.Store(last - 1)
+
+	stands(lost - 1)
+	outcome, need := joins()
+	if want := (statelog.LostRows{Stream: other.spec.Name, From: lost, To: lost, Count: 1}); outcome != joinKeptOut ||
+		!slices.Equal(need.kept, []statelog.LostRows{want}) {
+		t.Errorf("the join ended %q over %+v, want %q over %+v", outcome, need.kept, joinKeptOut, want)
+	}
+	if now := running.runner.Committed(); now != at {
+		t.Errorf("the node stands at %+v, want its rows kept at %+v", now, at)
+	}
+
+	stands(other.runner.Committed().Seq)
+	offered.stuck.Store(false)
+	if outcome, _ := joins(); outcome != joinDonorUnready {
+		t.Errorf("with a peer that holds both and an older snapshot the join ended %q, want %q", outcome, joinDonorUnready)
+	}
+	if err := e.rejoin(t.Context(), s); err != nil {
+		t.Fatalf("rejoin: %v", err)
+	}
+	if now := running.runner.Committed().Seq; now < last {
+		t.Errorf("the node stands at %d, want the peer's snapshot adopted at %d", now, last)
 	}
 }

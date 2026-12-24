@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -426,14 +427,17 @@ func serveAdvancedDonor(t *testing.T, e *Engine, back *Backends, q *jetstream.Qu
 }
 
 // staleOffer is a donor whose newest snapshot is older than its rows, until an ask it is
-// too old for has it take another.
+// too old for has it take another. The snapshot stops at seq on the log on, the tracker's
+// where empty; stuck, where set, is a donor whose rows stop there too.
 type staleOffer struct {
+	on      string
 	seq     uint64
+	stuck   atomic.Bool
 	retaken atomic.Bool
 }
 
 func (o *staleOffer) asked(statelog.OfferRequest) {
-	if o != nil {
+	if o != nil && !o.stuck.Load() {
 		o.retaken.Store(true)
 	}
 }
@@ -443,9 +447,10 @@ func (o *staleOffer) newest(m statelog.Manifest) statelog.Manifest {
 		return m
 	}
 	m.Domains = maps.Clone(m.Domains)
-	pos := m.Domains[worklet.Domain{}.Name()]
+	on := cmp.Or(o.on, worklet.Domain{}.Name())
+	pos := m.Domains[on]
 	pos.Seq = o.seq
-	m.Domains[worklet.Domain{}.Name()] = pos
+	m.Domains[on] = pos
 	return m
 }
 

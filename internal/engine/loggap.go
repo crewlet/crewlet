@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -21,6 +22,11 @@ import (
 // contiguous sequences alone, so none steps over a gap within a generation; a snapshot
 // carries its donor's checkpoint with its rows; and what does step, a reanchor, opens
 // another generation, whose peers are not asked here.
+
+// AND WHAT THESE ROWS APPLIED BEFORE IT WENT IS PERHAPS NOWHERE ELSE. An adoption replaces
+// the rows of every log, so no node takes a copy that stops before a record its own rows
+// hold and the log lost: it asks for one past them all, and holds it to that again before
+// the transfer and before the install. With no such copy it keeps its rows and says which.
 
 // logGap is the records a log lost right after this node's checkpoint: from the first to
 // through, the last before the next one it holds. peer is a node that applied them all,
@@ -96,6 +102,60 @@ func weighOnGap(ctx context.Context, name string, l *jetstream.DomainLog, seq ui
 	return logWeighed{}
 }
 
+// lostInside is what the rows at checkpoint at, keyed to the stream created at keyed, hold
+// past above that l lost from between two records it holds; nil for none, and where an
+// eviction of this node gives its rows up. stats is a reading of l just made.
+func (s *stateLog) lostInside(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
+	at statelog.Position, keyed time.Time, stats jetstream.LogStats, above uint64) (*statelog.LostRows, error) {
+
+	spec := domain.Stream()
+	if spec.Replay != statelog.ReplayStrict || at.Seq <= above || !sameStream(stats.CreatedAt, keyed) {
+		return nil, nil
+	}
+	run, err := l.LostIn(ctx, stats, above+1, at.Seq)
+	if err != nil || run.Last == 0 {
+		return nil, err
+	}
+	verifier, err := s.verifierFor(domain)
+	if err != nil {
+		return nil, err
+	}
+	givenUp, err := s.evictedForGood(ctx, domain, spec, statelog.StandingOf(l, verifier))
+	if err != nil || givenUp {
+		return nil, err
+	}
+	return &statelog.LostRows{Stream: spec.Name, From: run.First, To: run.Last, Count: run.Count}, nil
+}
+
+// weighOnRows refuses a copy that stops before a record this node's rows applied and the
+// log lost. Every joiner's, since the log may lose one after the ask; and only against rows
+// of the copy's own generation, a passed node's being answered for by record
+// ([statelog.OfferRequest.Holding]).
+func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
+	artefact statelog.DomainPosition) logWeighed {
+
+	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
+	if err != nil {
+		return logWeighed{unread: err}
+	}
+	if !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+		return logWeighed{}
+	}
+	stats, err := l.Stats(ctx)
+	if err != nil {
+		return logWeighed{unread: err}
+	}
+	lost, err := s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
+	switch {
+	case err != nil:
+		return logWeighed{unread: err}
+	case lost != nil:
+		return logWeighed{refused: fmt.Errorf("the log lost %s, which this node's rows hold and the "+
+			"artefact's, at %d, do not, so adopting it could lose the last copy", lost, artefact.Seq)}
+	}
+	return logWeighed{}
+}
+
 // appliedThrough is a peer whose rows applied running's log through seq, "" for none: on
 // this node's stream and generation, since a sequence of another names another record, and
 // not evicted, since an evicted node donates nothing.
@@ -130,6 +190,7 @@ func sayGap(ctx context.Context, running *runningLog, gap logGap) {
 	if gap == (logGap{}) {
 		return
 	}
+	const leader = ". The log's leader answers for it: a follower of the broker's may still hold them"
 	detail := "no node's row says it applied these records, so no snapshot brings them, and this " +
 		"node's rows for this log stand here; a peer that comes back having applied them ends it"
 	if gap.peer != "" {
@@ -138,7 +199,7 @@ func sayGap(ctx context.Context, running *runningLog, gap logGap) {
 	}
 	log.WarnContext(ctx, "statelog_records_lost",
 		"domain", running.domain.Name(), "stream", running.spec.Name,
-		"from", gap.from, "through", gap.through, "applied_by", gap.peer, "detail", detail)
+		"from", gap.from, "through", gap.through, "applied_by", gap.peer, "detail", detail+leader)
 }
 
 // snapshotWants is what peers asked this node's next snapshot to cover, by log.

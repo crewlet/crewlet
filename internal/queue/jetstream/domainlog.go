@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -396,7 +397,7 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 // a nil error where it holds none. FOUND BY SEQUENCE, so a record in a file the server
 // cannot open or read is an error, never passed over; one damaged in a file that reads, or
 // whose file the server lost, is ([jsapi.Leader.At]). Across a leaf's link it reads headers
-// alone.
+// alone. The leader's copy answers: a follower may still hold a record it lacks.
 func (l *DomainLog) FirstFrom(ctx context.Context, seq uint64) (uint64, bool, error) {
 	var first uint64
 	var err error
@@ -487,6 +488,76 @@ type LogStats struct {
 	// OldestAge is how old the first record held is by the leader that answered, the
 	// clock that stamped it; zero where the log holds none.
 	OldestAge time.Duration
+}
+
+// Lost is how many records are gone from between the log's two ends.
+func (s LogStats) Lost() uint64 {
+	if span := s.LastSeq + 1 - s.FirstSeq; span > s.Messages {
+		return span - s.Messages
+	}
+	return 0
+}
+
+// LostRun is records a log lost from between two it holds: Count of them, the first and
+// the last. Held ones may lie among them. A Last alone is "any up to it, too many to
+// name", and the zero value none.
+type LostRun struct{ First, Last, Count uint64 }
+
+// lostSeqBytes is the most one sequence takes in the leader's list of them: a uint64's
+// twenty digits and a comma.
+const lostSeqBytes = 21
+
+// LostIn is what the log lost from inside it among the sequences from through to, by the
+// leader's own copy: a follower may still hold one. stats is a reading of the log just
+// made, and one that lost nothing is asked nothing more.
+//
+// THE LEADER LISTS THEM IN ONE ANSWER, never found by walking what is left, which can be
+// millions. A list past half the transport's limit is not asked for ([jsapi.Leader.Removed]):
+// that answers to, so a caller takes them all for lost.
+func (l *DomainLog) LostIn(ctx context.Context, stats LogStats, from, to uint64) (LostRun, error) {
+	from, to = max(from, stats.FirstSeq), min(to, stats.LastSeq)
+	lost := stats.Lost()
+	if lost == 0 || from > to {
+		return LostRun{}, nil
+	}
+	if lost > uint64(l.q.nc.MaxPayload())/2/lostSeqBytes {
+		return LostRun{Last: to}, nil
+	}
+	state, err := l.leader.Removed(ctx, jsapi.Delivering(int(lost*lostSeqBytes), l.q.link.pace))
+	if err != nil {
+		return LostRun{}, fmt.Errorf("jetstream: read what %q lost: %w", l.name, err)
+	}
+	return lostAmong(state, from, to), nil
+}
+
+// lostAmong is what state lacks among the sequences from through to.
+//
+// WHAT IS COUNTED AND NOT LISTED IS THE LOG'S TAIL: the server lists what is missing up to
+// the last file it holds, so records whose file went, under a last sequence that stayed,
+// are in the count alone (nats-server v2.15.4, fileStore.State).
+func lostAmong(state server.StreamState, from, to uint64) LostRun {
+	gone := slices.DeleteFunc(slices.Clone(state.Deleted), func(seq uint64) bool {
+		return seq < state.FirstSeq || seq > state.LastSeq
+	})
+	slices.Sort(gone)
+	gone = slices.Compact(gone)
+	var run LostRun
+	add := func(first, last uint64) {
+		if first, last = max(first, from), min(last, to); first > last {
+			return
+		}
+		if run.Count == 0 {
+			run.First = first
+		}
+		run.Last, run.Count = last, run.Count+last-first+1
+	}
+	for _, seq := range gone {
+		add(seq, seq)
+	}
+	if span, known := state.LastSeq+1-state.FirstSeq, state.Msgs+uint64(len(gone)); span > known {
+		add(state.LastSeq+1-(span-known), state.LastSeq)
+	}
+	return run
 }
 
 // Clock reads the log's clock now: the timestamp its stream's leader puts on
