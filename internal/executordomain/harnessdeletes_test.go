@@ -463,6 +463,38 @@ func TestAHeldRemovalIsMadeByTheNextSave(t *testing.T) {
 	}
 }
 
+// A SAVE THAT CHANGES NOTHING ANSWERS WHAT STANDS NOW, its job's own last save among it,
+// though the node it is planned on has not applied that one yet: by older rows a removal
+// would meet the text its job has merged since, and its agent be asked to merge it again.
+//
+// Mutation, red: answer it from the rows it was planned on.
+func TestASaveAnsweredByANodeBehindIsNoOlderThanItsJobsLast(t *testing.T) {
+	t.Parallel()
+	const path = "memory/a.md"
+	log := openExecutorLog(t)
+	ahead, behind := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	objects, _ := sessionStore(t, "k1")
+	w, late := harnessWriter(t, ahead, objects), harnessWriter(t, behind, objects)
+	launched, turn := readAt(t, ahead), newTurnID()
+	save := func(says *string) executordomain.HarnessTurn {
+		ht := savedBy("l1", turn, true, memory(path, nil, says))
+		ht.SetAt = launched
+		return ht
+	}
+	applyTurn(t, w, turnOf(newTurnID(), memory(path, nil, some("theirs"))))
+	if res := applyTurn(t, w, save(some("ours"))); len(res.Standing) != 1 {
+		t.Fatalf("the save answered %+v; want the other's text", res.Standing)
+	}
+	behind.drain()
+	merged := save(some("ours and theirs"))
+	merged.Job.Handed = map[string]executordomain.HandedText{path: {Digest: executorkeep.FileDigest("theirs"), Merged: true}}
+	applyTurn(t, w, merged)
+	res := applyTurn(t, late, save(nil))
+	if f, there := fileIn(harnessSet(t, behind), path); there || len(res.Standing) != 0 {
+		t.Errorf("the set holds %q (%t) and the save answered %+v; want the job's own note gone", f.Content, there, res.Standing)
+	}
+}
+
 // A TEXT THE JOB SAYS IT MERGED STAYS BESIDE THE SET while a note of the same capture is
 // kept nowhere: what it said may have moved into that one. It goes with the first save
 // that keeps every note.

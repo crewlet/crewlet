@@ -513,6 +513,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 	}
 	held := map[objstore.Key]bool{}
 	for range harnessRounds {
+		reached := w.publisher.Reached()
 		snap, err := w.harnessSnapshot(ctx, handle, harness, turnID, write.launch)
 		if err != nil {
 			return HarnessResult{}, err
@@ -538,6 +539,14 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		// text its answer lost, or a file as its job saved it last.
 		if (op != OpHarnessApply || record.savesNothing()) &&
 			len(record.Put)+len(record.Remove)+len(record.UnmergedGone) == 0 {
+			// Its answer is what stands: never as of before the job's own last save.
+			var covered bool
+			switch covered, err = w.publisher.Covers(ctx, subject.framework(), c.OpID, reached); {
+			case err != nil:
+				return HarnessResult{}, err
+			case !covered:
+				continue
+			}
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
 			return out, nil
 		}

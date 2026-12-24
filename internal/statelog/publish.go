@@ -1708,6 +1708,27 @@ func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) er
 	return nil
 }
 
+// Reached is how far this node's rows reach at least, for [Publisher.Covers].
+func (p *Publisher) Reached() Position { return p.waiter.Reached() }
+
+// Covers reports whether rows read once this node had reached at hold every record on
+// subject, and where they may not, returns once this node has applied the rest. FOR A
+// WRITE PLANNED OUTSIDE ITS DECISION THAT FINDS NOTHING TO PUBLISH: the broker arbitrates
+// none, so a node behind a peer's record would answer from rows the caller's own last
+// write is not in. The caller plans again on false.
+func (p *Publisher) Covers(ctx context.Context, subject Subject, opID string, at Position) (bool, error) {
+	seq, found, err := p.log.LastSeq(ctx, p.subjectOf(subject))
+	if err != nil {
+		return false, fmt.Errorf("statelog: read the last message on %s: %w", p.subjectOf(subject), err)
+	}
+	gen := p.generation()
+	if !found || at.Generation == gen && seq <= at.Seq {
+		return true, nil
+	}
+	return false, p.waitBehind(ctx, Request{Subject: subject, OpID: opID},
+		Position{Stream: p.stream, Generation: gen, Seq: seq})
+}
+
 // subjectOf renders a subject as the wire string: the domain's prefix plus
 // the object's kind and id. The anchor's key comes from the table helper on
 // both sides, which is the pairing that has to agree.
