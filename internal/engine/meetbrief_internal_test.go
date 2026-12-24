@@ -185,3 +185,56 @@ func TestAMessageToldByTheBriefOfAJobThatNeverStartedIsReportedUnread(t *testing
 		}
 	}
 }
+
+// WHAT THE NEXT BRIEF IS HANDED: what a step read, what was served and not shown read,
+// and every meet's message no step read, under its item's id. An ordinary message
+// nothing served is LEFT OUT, since its delivery runs as a turn of its own.
+//
+// Mutations, each red: carry every unread item, or none; name no item; or call a served
+// one unserved.
+func TestTheNextBriefIsHandedEveryUnreadMessageOfAMeetAndNoOther(t *testing.T) {
+	t.Parallel()
+	runs, _ := steersOver(t, steerRing, nil)
+	run := sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", LaunchID: "job-1"}
+	add := func(id string, inMeet bool, change func(*sandbox.RunNote)) {
+		t.Helper()
+		sealed, err := runs.sealWake("run-1", "job-1", steer.Wake{ID: id, By: "ops", Text: id,
+			Label: provenance.Label{Source: provenance.SourceMeetMessage}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := sandbox.RunNote{ID: "wake:job-1:" + id, For: "job-1",
+			Wake: &sandbox.WakeItem{Meet: inMeet, Wakes: []sandbox.SealedWake{sealed}}}
+		change(&n)
+		run.Steer.Notes = append(run.Steer.Notes, n)
+	}
+	unread := func(*sandbox.RunNote) {}
+	served := func(n *sandbox.RunNote) { n.Served, n.Place = "take-1", 3 }
+	read := func(n *sandbox.RunNote) { n.Read = &sandbox.NoteRead{Launch: "job-1", Order: 2} }
+	add("unread", false, unread)
+	add("served", false, served)
+	add("read", false, read)
+	add("meet-unread", true, unread)
+	add("meet-served", true, served)
+	add("meet-read", true, read)
+
+	type handed struct {
+		id, item       string
+		unserved, read bool
+		place          int64
+	}
+	var got []handed
+	for _, h := range runs.carriedWakes(run) {
+		got = append(got, handed{h.Wake.ID, h.Item, h.Unserved, h.Read, int64(h.Place)})
+	}
+	want := []handed{
+		{id: "served", place: 3},
+		{id: "read", read: true, place: 2},
+		{id: "meet-unread", item: "wake:job-1:meet-unread", unserved: true},
+		{id: "meet-served", item: "wake:job-1:meet-served", place: 3},
+		{id: "meet-read", read: true, place: 2},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the next brief is handed\n%+v, want\n%+v", got, want)
+	}
+}

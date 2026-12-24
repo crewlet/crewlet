@@ -4039,8 +4039,9 @@ type PriorBox struct {
 	// the copy is continued in place. "" where none was named.
 	Writer string
 	// Wakes are the wake items of the job that used the box that no step read and the
-	// next brief tells not, which the reset removed ([openNotes]): that job is over, so the launch reports each
-	// ([CoordinatorOptions.WakesEnded]), and its delivery runs as a turn of its own.
+	// next brief does not tell, which the reset removed ([openNotes]): that job is
+	// over, so the launch reports each ([CoordinatorOptions.WakesEnded]), and its
+	// delivery runs as a turn of its own.
 	Wakes []RunNote
 
 	// MemoryLaunch is the digest of the box's record of what that job's
