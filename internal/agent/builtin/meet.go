@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -31,7 +32,7 @@ import (
 // surface of its own, as the tools for the runs around it are. Each acts
 // through the engine's [MeetDesk], which decides every refusal on the meet's
 // record; the tools check their arguments, word the answer, and fence what a
-// colleague said as that colleague's words (ADR-0040).
+// member said as its seat's words (ADR-0040, [memberLabel]).
 
 // The tools' wire names, each declared once in internal/toolname.
 const (
@@ -842,37 +843,59 @@ func heardNext(ctx context.Context, heard MeetHeard) string {
 		"settled what it was for."
 }
 
-// render answers a, each message fenced as its writer's words and each
-// answer's reason as its seat's.
+// render answers a, each message fenced as its member's words and each
+// answer's reason as its seat's. NONE IS THE READER'S OWN: a wait hears the
+// other members, and a close their answers.
 func (a meetAnswer) render(ctx context.Context, turn *turnctx.Turn, tool string) (tools.Result, error) {
 	read := newForeignRead(turn, turn.Seat.Handle())
-	fenceMessages(read, a.Messages)
-	fenceAnswers(read, a.Answers)
+	fenceMessages(read, a.Messages, "")
+	fenceAnswers(read, a.Answers, "")
 	return read.answer(ctx, tool, a, "")
 }
 
-// fenceMessages fences the text of each message under the answer's
-// `messages` as its writer's words, from a meet: a seat's as an agent's,
-// Crewlet's own as the engine's.
-func fenceMessages(read *foreignRead, messages []MeetMessage) {
+// memberLabel is what the words of the member key names ([meet.Participant.Key],
+// "" for Crewlet) are read as by the member mine names. THE WRITER IS THE
+// MEMBER'S SEAT: a run's key is no seat's handle, and nothing that reads who
+// wrote a text, the turn's memory among it, takes one. EACH MEMBER SPEAKS FOR
+// ITSELF, so mine's words alone are the reader's own: another run of its seat is
+// read as a colleague is, as a note of it is ([types.MeetMessage.Quoted]).
+func memberLabel(read *foreignRead, key, mine string) provenance.Label {
+	switch key {
+	case "":
+		return read.label(provenance.SourceMeetMessage, []provenance.Author{{Kind: iam.ActorSystem}}, false)
+	case mine:
+		return read.label(provenance.SourceMeetMessage,
+			[]provenance.Author{read.writer(types.MeetSeatOf(key), iam.ActorAgent)}, false)
+	}
+	return types.ColleagueLabel(types.MeetSeatOf(key))
+}
+
+// fenceSaid fences the string at path as what the member key names said, for the
+// member mine ([memberLabel]). Empty text is not fenced.
+func fenceSaid(read *foreignRead, path fieldPath, key, mine, text string) {
+	if text == "" {
+		return
+	}
+	label := memberLabel(read, key, mine)
+	read.adopt(label)
+	read.fenceLabelled(path, label, text)
+}
+
+// fenceMessages fences the text of each message under the answer's `messages`
+// as its member's words, for the member mine.
+func fenceMessages(read *foreignRead, messages []MeetMessage, mine string) {
 	at := fieldPath{}.key("messages")
 	for i, m := range messages {
-		writer := provenance.Author{Kind: iam.ActorSystem}
-		if m.From != "" {
-			writer = read.writer(m.From, iam.ActorAgent)
-		}
-		read.fence(at.index(i).key("text"), provenance.SourceMeetMessage, []provenance.Author{writer}, false,
-			m.Text)
+		fenceSaid(read, at.index(i).key("text"), m.From, mine, m.Text)
 	}
 }
 
 // fenceAnswers fences the reason of each answer under the answer's `answers`
-// as its seat's words.
-func fenceAnswers(read *foreignRead, answers []MeetAnswer) {
+// as its seat's words, for the member mine.
+func fenceAnswers(read *foreignRead, answers []MeetAnswer, mine string) {
 	at := fieldPath{}.key("answers")
 	for i, a := range answers {
-		read.fence(at.index(i).key("reason"), provenance.SourceMeetMessage,
-			[]provenance.Author{read.writer(a.Seat, iam.ActorAgent)}, false, a.Reason)
+		fenceSaid(read, at.index(i).key("reason"), a.Seat, mine, a.Reason)
 	}
 }
 
@@ -1172,16 +1195,26 @@ func (t *readMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	if err != nil {
 		return meetRefusal(ctx, ReadMeetTool, err, ""), nil
 	}
-	read := newForeignRead(turn, turn.Seat.Handle())
+	read, mine := newForeignRead(turn, turn.Seat.Handle()), got.memberOf(turn)
 	// The summary is a name, the caller's: the envelope says whose.
 	if got.Summary != "" {
-		read.attribute([]provenance.Author{read.writer(got.CalledBy, iam.ActorAgent)}, false)
+		read.adopt(memberLabel(read, got.CalledBy, mine))
 	}
 	if got.ClosedBy != "" {
-		read.fence(fieldPath{}.key("meet_outcome"), provenance.SourceMeetMessage,
-			[]provenance.Author{read.writer(got.ClosedBy, iam.ActorAgent)}, false, got.MeetOutcome)
+		fenceSaid(read, fieldPath{}.key("meet_outcome"), got.ClosedBy, mine, got.MeetOutcome)
 	}
-	fenceMessages(read, got.Messages)
-	fenceAnswers(read, got.Answers)
+	fenceMessages(read, got.Messages, mine)
+	fenceAnswers(read, got.Answers, mine)
 	return read.answer(ctx, ReadMeetTool, got, "")
+}
+
+// memberOf is the key of the member turn's run reads m as: the run's own where
+// it is in the meet as one of the caller's runs, else its seat's, whose place a
+// later run of the seat reads its own words in.
+func (m MeetRead) memberOf(turn *turnctx.Turn) string {
+	run := meet.Participant{Seat: turn.Seat.Handle(), Run: turn.RunID}.Key()
+	if slices.ContainsFunc(m.Participants, func(p MeetSeat) bool { return p.Seat == run }) {
+		return run
+	}
+	return turn.Seat.Handle()
 }
