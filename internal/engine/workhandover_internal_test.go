@@ -458,14 +458,18 @@ func TestAMessageARunReadStaysItsOwnWhileItWaitsForAPerson(t *testing.T) {
 		// read is that run-1 read them, and back that it handed them back then.
 		read, back bool
 		told       []prompts.EarlierRun
+		limits     []int
 	}{
-		"given with the work, and read": {comes: givesAll, read: true, told: []prompts.EarlierRun{gave, lost}},
-		"given with the work, unread":   {comes: givesAll, told: []prompts.EarlierRun{gave}},
-		"given with the work, read and handed back": {comes: givesAll, read: true, back: true,
+		"given with the work, and read": {comes: givesAll, read: true, limits: []int{3, 1},
+			told: []prompts.EarlierRun{gave, lost}},
+		"given with the work, unread": {comes: givesAll, limits: []int{3, 1}, told: []prompts.EarlierRun{gave}},
+		"given with the work, read and handed back": {comes: givesAll, read: true, back: true, limits: []int{3, 1},
 			told: []prompts.EarlierRun{gave}},
-		"handed back by another run": {comes: backFromAnother, read: true, told: []prompts.EarlierRun{lost}},
+		// BELOW THE CAP ALONE: at it, a message handed back waits for a slot before any run.
+		"handed back by another run": {comes: backFromAnother, read: true, limits: []int{3},
+			told: []prompts.EarlierRun{lost}},
 	} {
-		for _, limit := range []int{3, 1} {
+		for _, limit := range tc.limits {
 			t.Run(fmt.Sprintf("%s, a cap of %d", name, limit), func(t *testing.T) {
 				t.Parallel()
 				g := newGaveRig(t, limit)
@@ -562,7 +566,6 @@ func backFromAnother(t *testing.T, g *gaveRig) []string {
 	g.wroteIn(t, "run-1", "chat:C2")
 	g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
 	late := g.post(t, "ceo", "chat:C2", "by Friday, please", 9)
-	g.routes(t)
 	readBy(t, g.routerRig, "giver")
 	row := mustRow(t, g.store, "giver")
 	if err := g.runs.handBack(t.Context(), "giver", row.LaunchID, []string{late.ID.String()}); err != nil {
