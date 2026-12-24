@@ -328,6 +328,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideWaitLine
 	case at.Rule == ruleConversation:
 		why = asideLine
+	case at.Rule == ruleRun:
+		why = asideRunLine
 	case at.Rule == ruleRoom:
 		why, news = asideRoomLine, e.waitsTold.tell
 	case at.Rule == ruleQuota:
@@ -343,9 +345,13 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 	return nil
 }
 
-// asideLine is why a wake of a conversation another run works waits, as its
-// writer is told it beside the seat's name.
-const asideLine = "is working on this conversation in another run; this runs after it"
+// asideLine and asideRunLine are why a wake of a conversation another run works, or
+// about that run's work, waits, as its writer is told it beside the seat's name: THE
+// RUN IS HANDED IT as it works, and only what the run leaves runs after it.
+const (
+	asideLine    = "is working on this conversation in another run; that run takes this in, or this runs after it"
+	asideRunLine = "is working on this in another run; that run takes this in, or this runs after it"
+)
 
 // asideWaitLine is why a wake of a conversation whose run waits on another of
 // the seat's runs waits (ADR-0176), as its writer is told it.

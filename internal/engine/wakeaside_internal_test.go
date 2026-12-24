@@ -459,6 +459,25 @@ func parks(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, turn st
 	}
 }
 
+// A PERSON WHOSE MESSAGE IS A RUN'S IS TOLD THAT THE RUN TAKES IT IN: of the run's own
+// conversation, or of its work wherever they wrote, never that the seat is on other
+// work.
+//
+// Mutation: tell the second as one about none of the seat's runs is told, and this goes
+// red.
+func TestAPersonIsToldTheRunTheirMessageIsAboutTakesItIn(t *testing.T) {
+	t.Parallel()
+	r, _ := besideRig(t)
+	chartRigFor(t, r)
+	r.wroteIn(t, "run-1", "chat:C9")
+	subscribeBeside(t, r)
+	for conversation, want := range map[string]string{"chat:C1": asideLine, "chat:C9": asideRunLine} {
+		if told := toldOf(r, r.post(t, "ceo", conversation, "and mind the EU region", 7)); told != want {
+			t.Errorf("a message in %s was told %q, want %q", conversation, told, want)
+		}
+	}
+}
+
 // A WAKE SET ASIDE IS TOLD WHY ONCE, AND A REASON ITS ROUTING TOLD FIRST STANDS.
 // A delivery is set aside again each time a readmit finds its run still there,
 // and its person is told on the routing's own memory ([waitsTold]), so the
