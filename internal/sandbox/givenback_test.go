@@ -316,13 +316,13 @@ func TestABoxClearedPastItsBoundWaits(t *testing.T) {
 	}
 }
 
-// A BOX THAT CANNOT BE DELETED IS NOT SAID TO BE GONE: its record stays and each pass of the
+// A BOX WHOSE KILL IS REFUSED IS NOT SAID TO BE GONE: its record stays and each pass of the
 // watch deletes it again, without clearing it again. No turn waits for it or takes it, its
 // own turn's relaunch included: it starts in a new box, told why.
 //
 // Mutations: write it gone whatever the delete answered; clear it again at each pass; let
 // its turn's relaunch take it.
-func TestABoxThatCannotBeDeletedIsTriedAgain(t *testing.T) {
+func TestABoxWhoseKillIsRefusedIsTriedAgain(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
@@ -332,7 +332,7 @@ func TestABoxThatCannotBeDeletedIsTriedAgain(t *testing.T) {
 			clears.Add(1)
 			return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box)
 		}
-		provider.KillErr = errors.New("a directory in it stays")
+		provider.KillErr = errors.New("the runtime refuses")
 		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
 		for range 2 {
 			rig.coordinator.WatchKept(t.Context())
@@ -351,6 +351,26 @@ func TestABoxThatCannotBeDeletedIsTriedAgain(t *testing.T) {
 		synctest.Wait()
 		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || !slices.Contains(provider.KilledIDs(), kept.Box) {
 			t.Errorf("once it can be deleted the box is recorded as %+v, killed %v", r, provider.KilledIDs())
+		}
+	})
+}
+
+// A BOX THAT LEFT FILES IS OVER, its record closed at once: no later pass of the watch
+// could do better, and nothing continues in it.
+//
+// Mutation: keep its record as a refused kill's.
+func TestABoxGivenBackThatLeavesFilesIsGone(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		provider.onKeep = func() error { return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box) }
+		provider.KillErr = fmt.Errorf("%w: another user's", ErrBoxFilesLeft)
+		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+		rig.coordinator.WatchKept(t.Context())
+		synctest.Wait()
+		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxFailed || rig.coordinator.undeletedFor(kept.Box) != "" {
+			t.Errorf("the box is recorded as %+v, want it gone", r)
 		}
 	})
 }

@@ -53,7 +53,6 @@ func TestABoxThatHoldsItsLoginFastIsNotGivenBack(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _ = setDirMode(filepath.Join(layout.home(), ".claude"), 0o700) })
 				writeFile(t, fast, "")
 				if marked {
 					writeFile(t, replaces, "")
@@ -70,8 +69,8 @@ func TestABoxThatHoldsItsLoginFastIsNotGivenBack(t *testing.T) {
 					t.Errorf("the premise: the box was marked by its setup's end: %v, want %v", isMarked, marked)
 				}
 				r, _ := store.record(run.SandboxID)
-				if why := rig.coordinator.undeletedFor(run.SandboxID); r.Gone != executorkeep.BoxFailed && why != executorkeep.BoxFailed {
-					t.Errorf("the box is recorded as %+v, to go for %q; want it let go", r, why)
+				if _, err = os.Lstat(layout.root); r.Gone != executorkeep.BoxFailed || !os.IsNotExist(err) {
+					t.Errorf("the box is recorded as %+v, its directory: %v; want it deleted", r, err)
 				}
 				for _, flag := range []string{fast, replaces} {
 					if err = os.RemoveAll(flag); err != nil {
